@@ -5,9 +5,11 @@ import {
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  ChevronRight,
   GitCompare,
   Minus,
   MoveVertical,
+  Plus,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,13 +33,38 @@ import {
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
+import { Expand } from '../mcp/parts';
 import { describeError, usePageDetail, usePageDiff } from './api';
 import { localizeSnapshotBlocks, PageBlockCard } from './blocks/PageView';
 import { PageRenderContext } from './blocks/RichText';
-import { extractBlockMetricDeltas, extractHeaderMetricDeltas, type MetricDelta } from './diffMetrics';
+import {
+  collectUnchangedBlocks,
+  extractBlockMetricDeltas,
+  extractHeaderMetricDeltas,
+  isEmptyDiff,
+  isMovedOnlyChange,
+  type MetricDelta,
+  type MetricDeltaTone,
+} from './diffMetrics';
+import {
+  diffParagraphs,
+  diffPointList,
+  diffSentences,
+  hasSentenceChanges,
+  type PointDiffItem,
+  type SentenceDiffSegment,
+} from './diffText';
 import { formatMetricValue } from './format';
 import { usePageLabels } from './labels';
-import type { BlockChange, BlockChangeKind, DiffHeader, HeaderDiff, ResolvedBlock } from './types';
+import type {
+  BlockChange,
+  BlockChangeKind,
+  CalloutBlockData,
+  DiffHeader,
+  HeaderDiff,
+  ResolvedBlock,
+  TextBlockData,
+} from './types';
 
 type DiffViewMode = 'side-by-side' | 'unified';
 type ChangeFilter = 'all' | BlockChangeKind;
@@ -49,11 +76,26 @@ const changeBadgeTone: Record<BlockChangeKind, Tone> = {
   moved: 'info',
 };
 
+const changeBadgeMarker: Record<BlockChangeKind, string> = {
+  added: '+',
+  removed: '\u2212',
+  changed: '~',
+  moved: '↕',
+};
+
 const changeStripeClass: Record<BlockChangeKind, string> = {
   added: 'border-l-[3px] border-l-ok',
   removed: 'border-l-[3px] border-l-bad',
   changed: 'border-l-[3px] border-l-warn',
   moved: 'border-l-[3px] border-l-info',
+};
+
+const deltaToneClass: Record<MetricDeltaTone, string> = {
+  ok: 'text-ok',
+  bad: 'text-bad',
+  warn: 'text-warn',
+  info: 'text-info',
+  neutral: 'text-muted',
 };
 
 function primaryChangeKind(changes: BlockChangeKind[]): BlockChangeKind {
@@ -63,47 +105,59 @@ function primaryChangeKind(changes: BlockChangeKind[]): BlockChangeKind {
   return 'moved';
 }
 
+function formatDeltaDisplay(raw: string, ppUnit: string): string {
+  if (ppUnit && ppUnit !== 'pp' && raw.endsWith(' pp')) {
+    return `${raw.slice(0, -3)} ${ppUnit}`;
+  }
+  return raw;
+}
+
 function DeltaPillStrip({ deltas }: { deltas: MetricDelta[] }) {
   const { t } = useTranslation('reports');
   if (deltas.length === 0) return null;
+  const ppUnit = t('kpiCompare.ppUnit');
 
   return (
-    <div className="border-b border-panel-2 bg-bg/45 px-4 py-2.5">
-      <p className="m-0 mb-2 text-[11px] font-medium text-dim">{t('diff.numericChanges')}</p>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="border-b border-line bg-panel-2/35 px-4 py-3">
+      <p className="m-0 mb-2 text-[12px] font-medium leading-4 text-dim">{t('diff.numericChanges')}</p>
+      <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3">
         {deltas.map(d => {
-          const Arrow =
-            d.direction === 'up'
-              ? ArrowUpRight
-              : d.direction === 'down'
-                ? ArrowDownRight
-                : Minus;
-          const deltaTone =
-            d.direction === 'up'
-              ? 'text-warn'
-              : d.direction === 'down'
-                ? 'text-info'
-                : 'text-muted';
+          const Icon =
+            d.kind === 'added'
+              ? Plus
+              : d.kind === 'removed'
+                ? Minus
+                : d.direction === 'up'
+                  ? ArrowUpRight
+                  : d.direction === 'down'
+                    ? ArrowDownRight
+                    : Minus;
+          const toneClass = deltaToneClass[d.tone];
           return (
             <div
               key={d.key}
-              className="flex min-w-0 flex-col gap-1 rounded-lg border border-panel-2 bg-panel px-2.5 py-2"
+              className="flex min-w-0 flex-col gap-0.5 border-l-2 border-l-line-strong pl-2.5"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[11.5px] font-medium text-muted" title={d.label}>
+                <span className="truncate text-[13px] font-medium leading-5 text-muted" title={d.label}>
                   {d.label}
                 </span>
                 {d.deltaText && (
-                  <span className={cx('inline-flex shrink-0 items-center gap-0.5 font-mono text-[11.5px] font-semibold tabular-nums', deltaTone)}>
-                    <Arrow size={12} aria-hidden />
-                    <span>{d.deltaText}</span>
-                    {d.percentText && <span className="text-[10.5px] opacity-85">({d.percentText})</span>}
+                  <span
+                    className={cx(
+                      'inline-flex shrink-0 items-center gap-0.5 text-[12px] font-semibold leading-4 tabular-nums lining-nums',
+                      toneClass,
+                    )}
+                  >
+                    <Icon size={12} aria-hidden />
+                    <span>{formatDeltaDisplay(d.deltaText, ppUnit)}</span>
+                    {d.percentText && <span className="text-[11px] font-medium opacity-85">({d.percentText})</span>}
                   </span>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs tabular-nums">
+              <div className="flex flex-wrap items-center gap-1.5 text-[13px] leading-5 tabular-nums lining-nums">
                 <span className="text-muted">{d.beforeText}</span>
-                <ArrowRight size={11} aria-hidden className="shrink-0 text-dim" />
+                <ArrowRight size={12} aria-hidden className="shrink-0 text-dim" />
                 <span className="font-semibold text-fg">{d.afterText}</span>
               </div>
             </div>
@@ -114,7 +168,270 @@ function DeltaPillStrip({ deltas }: { deltas: MetricDelta[] }) {
   );
 }
 
-function HeaderSnapshotCard({
+function SentenceDiffInline({ segments }: { segments: SentenceDiffSegment[] }) {
+  return (
+    <>
+      {segments.map((seg, idx) => {
+        if (seg.kind === 'removed') {
+          return (
+            <del
+              key={idx}
+              className="rounded bg-bad-soft px-1 py-px text-bad-text line-through decoration-bad/60"
+            >
+              {seg.text}
+            </del>
+          );
+        }
+        if (seg.kind === 'added') {
+          return (
+            <ins
+              key={idx}
+              className="rounded bg-ok-soft px-1 py-px font-medium text-ok no-underline"
+            >
+              {seg.text}
+            </ins>
+          );
+        }
+        return (
+          <span key={idx} className="text-fg/85">
+            {seg.text}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+function SentenceDiffSide({
+  segments,
+  side,
+}: {
+  segments: SentenceDiffSegment[];
+  side: 'before' | 'after';
+}) {
+  const visible = segments.filter(seg =>
+    side === 'before' ? seg.kind !== 'added' : seg.kind !== 'removed',
+  );
+  if (visible.length === 0) {
+    return <span className="text-dim">—</span>;
+  }
+  return (
+    <>
+      {visible.map((seg, idx) => {
+        if (seg.kind === 'removed') {
+          return (
+            <span key={idx} className="rounded bg-bad-soft px-1 py-px text-bad-text">
+              {seg.text}
+            </span>
+          );
+        }
+        if (seg.kind === 'added') {
+          return (
+            <span key={idx} className="rounded bg-ok-soft px-1 py-px font-medium text-ok">
+              {seg.text}
+            </span>
+          );
+        }
+        return (
+          <span key={idx} className="text-muted">
+            {seg.text}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+function PointListDiffView({
+  items,
+  viewMode,
+  beforeLabel,
+  afterLabel,
+}: {
+  items: PointDiffItem[];
+  viewMode: DiffViewMode;
+  beforeLabel: string;
+  afterLabel: string;
+}) {
+  if (items.length === 0) return null;
+
+  if (viewMode === 'unified') {
+    return (
+      <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-5">
+        {items.map((item, idx) => {
+          if (item.kind === 'removed') {
+            return (
+              <li key={idx} className="flex items-start gap-2 rounded bg-bad-soft/35 px-2.5 py-1 text-bad-text">
+                <span aria-hidden className="shrink-0 font-semibold select-none">−</span>
+                <span className="min-w-0 break-words line-through decoration-bad/60">{item.beforeText}</span>
+              </li>
+            );
+          }
+          if (item.kind === 'added') {
+            return (
+              <li key={idx} className="flex items-start gap-2 rounded bg-ok-soft/35 px-2.5 py-1 text-ok">
+                <span aria-hidden className="shrink-0 font-semibold select-none">+</span>
+                <span className="min-w-0 break-words font-medium">{item.afterText}</span>
+              </li>
+            );
+          }
+          if (item.kind === 'changed' && item.segments) {
+            return (
+              <li key={idx} className="flex items-start gap-2 rounded bg-panel-2/40 px-2.5 py-1">
+                <span aria-hidden className="shrink-0 font-semibold text-warn select-none">~</span>
+                <span className="min-w-0 break-words">
+                  <SentenceDiffInline segments={item.segments} />
+                </span>
+              </li>
+            );
+          }
+          return (
+            <li key={idx} className="flex items-start gap-2 px-2.5 py-0.5 text-muted">
+              <span aria-hidden className="shrink-0 text-dim select-none">·</span>
+              <span className="min-w-0 break-words">{item.afterText ?? item.beforeText}</span>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  const leftItems = items.filter(i => i.kind !== 'added');
+  const rightItems = items.filter(i => i.kind !== 'removed');
+
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="min-w-0 border-l-2 border-l-bad pl-3">
+        <p className="m-0 mb-1.5 text-[12px] font-semibold leading-4 text-bad-text">{`− ${beforeLabel}`}</p>
+        {leftItems.length === 0 ? (
+          <p className="m-0 text-[13px] text-dim">—</p>
+        ) : (
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-5">
+            {leftItems.map((item, idx) => (
+              <li key={idx} className="flex items-start gap-1.5 break-words">
+                <span
+                  aria-hidden
+                  className={cx(
+                    'shrink-0 select-none',
+                    item.kind === 'removed' ? 'font-semibold text-bad-text' : 'text-dim',
+                  )}
+                >
+                  {item.kind === 'removed' ? '−' : '·'}
+                </span>
+                <span className="min-w-0 break-words">
+                  {item.kind === 'changed' && item.segments ? (
+                    <SentenceDiffSide segments={item.segments} side="before" />
+                  ) : item.kind === 'removed' ? (
+                    <span className="rounded bg-bad-soft px-1 py-px text-bad-text">{item.beforeText}</span>
+                  ) : (
+                    <span className="text-muted">{item.beforeText}</span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="min-w-0 border-l-2 border-l-ok pl-3">
+        <p className="m-0 mb-1.5 text-[12px] font-semibold leading-4 text-ok">{`+ ${afterLabel}`}</p>
+        {rightItems.length === 0 ? (
+          <p className="m-0 text-[13px] text-dim">—</p>
+        ) : (
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-5">
+            {rightItems.map((item, idx) => (
+              <li key={idx} className="flex items-start gap-1.5 break-words">
+                <span
+                  aria-hidden
+                  className={cx(
+                    'shrink-0 select-none',
+                    item.kind === 'added' ? 'font-semibold text-ok' : 'text-dim',
+                  )}
+                >
+                  {item.kind === 'added' ? '+' : '·'}
+                </span>
+                <span className="min-w-0 break-words">
+                  {item.kind === 'changed' && item.segments ? (
+                    <SentenceDiffSide segments={item.segments} side="after" />
+                  ) : item.kind === 'added' ? (
+                    <span className="rounded bg-ok-soft px-1 py-px font-medium text-ok">{item.afterText}</span>
+                  ) : (
+                    <span className="text-muted">{item.afterText}</span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TextBodyDiffView({
+  beforeBody,
+  afterBody,
+  viewMode,
+  beforeLabel,
+  afterLabel,
+}: {
+  beforeBody: string;
+  afterBody: string;
+  viewMode: DiffViewMode;
+  beforeLabel: string;
+  afterLabel: string;
+}) {
+  const paragraphs = useMemo(() => diffParagraphs(beforeBody, afterBody), [beforeBody, afterBody]);
+  if (paragraphs.length === 0) return null;
+
+  if (viewMode === 'unified') {
+    return (
+      <div className="space-y-2.5 text-[14px] leading-[22px]">
+        {paragraphs.map((segs, idx) => (
+          <p key={idx} className="m-0 break-words">
+            <SentenceDiffInline segments={segs} />
+          </p>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="min-w-0 border-l-2 border-l-bad pl-3">
+        <p className="m-0 mb-2 text-[12px] font-semibold leading-4 text-bad-text">{`− ${beforeLabel}`}</p>
+        <div className="space-y-2 text-[14px] leading-[22px]">
+          {paragraphs.map((segs, idx) => {
+            const hasBefore = segs.some(s => s.kind !== 'added');
+            if (!hasBefore) return null;
+            return (
+              <p key={idx} className="m-0 break-words">
+                <SentenceDiffSide segments={segs} side="before" />
+              </p>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="min-w-0 border-l-2 border-l-ok pl-3">
+        <p className="m-0 mb-2 text-[12px] font-semibold leading-4 text-ok">{`+ ${afterLabel}`}</p>
+        <div className="space-y-2 text-[14px] leading-[22px]">
+          {paragraphs.map((segs, idx) => {
+            const hasAfter = segs.some(s => s.kind !== 'removed');
+            if (!hasAfter) return null;
+            return (
+              <p key={idx} className="m-0 break-words">
+                <SentenceDiffSide segments={segs} side="after" />
+              </p>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HeaderMetaRow({
   header,
   label,
   tint,
@@ -125,71 +442,39 @@ function HeaderSnapshotCard({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
-  const title = resolveLabel(header.title_key, header.title);
-  const summary = resolveLabel(header.summary_key, header.summary);
-
   return (
     <div
       className={cx(
-        'flex flex-col gap-2 rounded-lg border p-3',
-        tint === 'before'
-          ? 'border-bad-line/50 bg-bad-soft/15'
-          : 'border-ok-line/50 bg-ok-soft/15',
+        'flex flex-wrap items-center justify-between gap-2 border-l-2 pl-3 text-[12px] leading-4',
+        tint === 'before' ? 'border-l-bad' : 'border-l-ok',
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] font-semibold text-muted">{label}</span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {header.object && (
-            <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[10.5px] text-muted">
-              {header.object}
+      <span className={cx('font-semibold', tint === 'before' ? 'text-bad-text' : 'text-ok')}>
+        {tint === 'before' ? `− ${label}` : `+ ${label}`}
+      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        {header.object && (
+          <span className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[11px] text-muted">
+            {header.object}
+          </span>
+        )}
+        {header.status && (
+          <Badge tone="neutral">
+            {t(`table.values.${header.status}`, { defaultValue: header.status })}
+          </Badge>
+        )}
+        {(header.badges ?? []).map((badge, idx) => (
+          <span
+            key={`${badge.ref}-${badge.pick}-${idx}`}
+            className="inline-flex items-center gap-1.5 text-[12px] text-muted tabular-nums lining-nums"
+          >
+            <span className="text-dim">{resolveLabel(badge.label_key, badge.label) || badge.pick}</span>
+            <span className="font-semibold text-fg">
+              {badge.state === 'missing' ? '—' : formatMetricValue(badge.value, badge.unit)}
             </span>
-          )}
-          {header.status && (
-            <Badge tone="neutral">
-              {t(`table.values.${header.status}`, { defaultValue: header.status })}
-            </Badge>
-          )}
-        </div>
+          </span>
+        ))}
       </div>
-
-      {title && (
-        <div>
-          <span className="text-[10.5px] text-dim">{t('diff.fieldTitle')}</span>
-          <p className="m-0 break-words text-sm font-semibold text-fg">{title}</p>
-        </div>
-      )}
-
-      {summary && (
-        <div>
-          <span className="text-[10.5px] text-dim">{t('diff.fieldSummary')}</span>
-          <p className="m-0 break-words text-xs leading-5 text-muted">{summary}</p>
-        </div>
-      )}
-
-      {header.points && header.points.length > 0 && (
-        <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-xs leading-5 text-muted">
-          {header.points.map((pt, idx) => (
-            <li key={idx} className="break-words">{pt}</li>
-          ))}
-        </ul>
-      )}
-
-      {header.badges && header.badges.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          {header.badges.map((badge, idx) => (
-            <span
-              key={`${badge.ref}-${badge.pick}-${idx}`}
-              className="inline-flex items-center gap-1.5 rounded border border-panel-2 bg-bg/60 px-2 py-0.5 text-[11.5px]"
-            >
-              <span className="text-dim">{resolveLabel(badge.label_key, badge.label) || badge.pick}</span>
-              <span className="font-mono font-semibold tabular-nums text-fg">
-                {badge.state === 'missing' ? '—' : formatMetricValue(badge.value, badge.unit)}
-              </span>
-            </span>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -209,31 +494,272 @@ function HeaderDiffSection({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const beforeLabel = previousIssue ? t('diff.previousIssue') : t('diff.beforeLabel', { version: from });
+  const afterLabel = previousIssue ? t('diff.currentIssue') : t('diff.afterLabel', { version: to });
+
   const deltas = useMemo(
     () => extractHeaderMetricDeltas(header, resolveLabel),
     [header, resolveLabel],
   );
 
+  const beforeTitle = resolveLabel(header.before.title_key, header.before.title);
+  const afterTitle = resolveLabel(header.after.title_key, header.after.title);
+  const beforeSummary = resolveLabel(header.before.summary_key, header.before.summary);
+  const afterSummary = resolveLabel(header.after.summary_key, header.after.summary);
+
+  const titleSegments = useMemo(
+    () => diffSentences(beforeTitle, afterTitle),
+    [beforeTitle, afterTitle],
+  );
+  const summarySegments = useMemo(
+    () => diffSentences(beforeSummary, afterSummary),
+    [beforeSummary, afterSummary],
+  );
+  const pointItems = useMemo(
+    () => diffPointList(header.before.points, header.after.points),
+    [header.before.points, header.after.points],
+  );
+
+  const titleChanged = hasSentenceChanges(titleSegments);
+  const summaryChanged = hasSentenceChanges(summarySegments);
+  const pointsChanged = pointItems.some(p => p.kind !== 'equal');
+  const metaChanged =
+    (header.before.object ?? '') !== (header.after.object ?? '') ||
+    header.before.status !== header.after.status ||
+    (header.before.badges?.length ?? 0) > 0 ||
+    (header.after.badges?.length ?? 0) > 0;
+
   return (
-    <section className="overflow-hidden rounded-[10px] border border-line border-l-[3px] border-l-warn bg-panel">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-panel-2 px-4 py-2.5">
+    <section className="overflow-hidden rounded-lg border border-line border-l-[3px] border-l-warn bg-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-[13px] font-semibold text-fg">{t('diff.headerTitle')}</h2>
-          <Badge tone="warn">{t('diff.badges.changed')}</Badge>
+          <h2 className="m-0 text-[14px] font-semibold leading-5 text-fg">{t('diff.headerTitle')}</h2>
+          <Badge tone="warn">{`${changeBadgeMarker.changed} ${t('diff.badges.changed')}`}</Badge>
         </div>
       </div>
 
       <DeltaPillStrip deltas={deltas} />
 
-      <div
-        className={cx(
-          'grid gap-3 p-4',
-          viewMode === 'side-by-side' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1',
+      <div className="space-y-4 p-4">
+        {metaChanged && (
+          <div className={cx('grid gap-3', viewMode === 'side-by-side' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')}>
+            <HeaderMetaRow header={header.before} label={beforeLabel} tint="before" />
+            <HeaderMetaRow header={header.after} label={afterLabel} tint="after" />
+          </div>
         )}
-      >
-        <HeaderSnapshotCard header={header.before} label={previousIssue ? t('diff.previousIssue') : `v${from}`} tint="before" />
-        <HeaderSnapshotCard header={header.after} label={previousIssue ? t('diff.currentIssue') : `v${to}`} tint="after" />
+
+        {(titleChanged || (!summaryChanged && !pointsChanged && (beforeTitle || afterTitle))) && (
+          <div className="space-y-1.5">
+            <p className="m-0 text-[12px] font-medium leading-4 text-dim">{t('diff.fieldTitle')}</p>
+            {viewMode === 'unified' ? (
+              <p className="m-0 break-words text-[14px] font-semibold leading-6 text-fg">
+                <SentenceDiffInline segments={titleSegments} />
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <p className="m-0 break-words border-l-2 border-l-bad pl-3 text-[14px] font-semibold leading-6">
+                  <SentenceDiffSide segments={titleSegments} side="before" />
+                </p>
+                <p className="m-0 break-words border-l-2 border-l-ok pl-3 text-[14px] font-semibold leading-6">
+                  <SentenceDiffSide segments={titleSegments} side="after" />
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(summaryChanged || (beforeSummary || afterSummary)) && (
+          <div className="space-y-1.5">
+            <p className="m-0 text-[12px] font-medium leading-4 text-dim">{t('diff.fieldSummary')}</p>
+            {viewMode === 'unified' ? (
+              <p className="m-0 break-words text-[14px] leading-[22px]">
+                <SentenceDiffInline segments={summarySegments} />
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <p className="m-0 break-words border-l-2 border-l-bad pl-3 text-[14px] leading-[22px]">
+                  <SentenceDiffSide segments={summarySegments} side="before" />
+                </p>
+                <p className="m-0 break-words border-l-2 border-l-ok pl-3 text-[14px] leading-[22px]">
+                  <SentenceDiffSide segments={summarySegments} side="after" />
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(pointsChanged || pointItems.length > 0) && (
+          <div className="space-y-1.5">
+            <p className="m-0 text-[12px] font-medium leading-4 text-dim">{t('diff.fieldPoints')}</p>
+            <PointListDiffView
+              items={pointItems}
+              viewMode={viewMode}
+              beforeLabel={beforeLabel}
+              afterLabel={afterLabel}
+            />
+          </div>
+        )}
       </div>
+    </section>
+  );
+}
+
+function MovedOnlyBlockRow({
+  change,
+  heading,
+  typeLabel,
+  movedPos,
+  localizedBlock,
+}: {
+  change: BlockChange;
+  heading: string;
+  typeLabel: string;
+  movedPos: string | null;
+  localizedBlock: ResolvedBlock | undefined;
+}) {
+  const { t } = useTranslation('reports');
+  const [open, setOpen] = useState(false);
+
+  return (
+    <section className="overflow-hidden rounded-lg border border-line border-l-[3px] border-l-info bg-panel">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
+        className="motion-fast flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-panel-2/40"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <ChevronRight
+            size={14}
+            aria-hidden
+            className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')}
+          />
+          <span className="truncate text-[14px] font-semibold leading-5 text-fg">{heading}</span>
+          {typeLabel !== heading && (
+            <span className="text-[12px] leading-4 text-dim">{typeLabel}</span>
+          )}
+          <span className="text-[12px] leading-4 text-muted">{t('diff.movedOnlyNote')}</span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <Badge tone="info">{`${changeBadgeMarker.moved} ${t('diff.badges.moved')}`}</Badge>
+          {movedPos && (
+            <span className="inline-flex items-center gap-1 text-[12px] font-medium text-info tabular-nums lining-nums">
+              <MoveVertical size={12} aria-hidden />
+              {movedPos}
+            </span>
+          )}
+        </div>
+      </button>
+
+      {localizedBlock && (
+        <Expand open={open} id={`moved-block-${change.key}`}>
+          <div className="border-t border-line p-4">
+            <PageBlockCard block={localizedBlock} staticMode compact spanCols={12} />
+          </div>
+        </Expand>
+      )}
+    </section>
+  );
+}
+
+function UnchangedBlockRow({ block }: { block: ResolvedBlock }) {
+  const { t } = useTranslation('reports');
+  const [open, setOpen] = useState(false);
+  const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
+  const typeLabel = t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
+
+  return (
+    <div className="border-t border-line">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
+        className="motion-fast flex w-full items-center justify-between gap-2 px-4 py-2 text-left transition-colors hover:bg-panel-2/35"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <ChevronRight
+            size={13}
+            aria-hidden
+            className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')}
+          />
+          <span className="truncate text-[13px] font-medium leading-5 text-fg">{heading}</span>
+          {typeLabel !== heading && (
+            <span className="shrink-0 text-[12px] leading-4 text-dim">{typeLabel}</span>
+          )}
+        </span>
+        <span className="shrink-0 text-[12px] leading-4 text-dim">
+          {open ? t('blocks.collapse') : t('diff.expandBlock')}
+        </span>
+      </button>
+      <Expand open={open} id={`unchanged-block-${block.key}`}>
+        <div className="border-t border-line bg-bg/35 p-4">
+          <PageBlockCard block={block} staticMode compact spanCols={12} />
+        </div>
+      </Expand>
+    </div>
+  );
+}
+
+function UnchangedBlocksSection({
+  blocks,
+  timezone,
+}: {
+  blocks: ResolvedBlock[];
+  timezone: string | undefined;
+}) {
+  const { t } = useTranslation('reports');
+  const [expanded, setExpanded] = useState(false);
+  const renderContextValue = useMemo(
+    () => ({ sources: new Map(), timezone, staticMode: true }),
+    [timezone],
+  );
+
+  if (blocks.length === 0) return null;
+
+  const previewTitles = blocks
+    .slice(0, 4)
+    .map(b => b.title || t(`blocks.defaultTitle.${b.type}`, { defaultValue: b.type }))
+    .join(' · ');
+
+  return (
+    <section className="overflow-hidden rounded-lg border border-line bg-panel">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(v => !v)}
+        className="motion-fast flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-panel-2/40"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <ChevronRight
+            size={14}
+            aria-hidden
+            className={cx('motion-base shrink-0 text-dim transition-transform', expanded && 'rotate-90')}
+          />
+          <span className="shrink-0 text-[13px] font-medium leading-5 text-muted">
+            {t('diff.unchangedSummary', { count: blocks.length })}
+          </span>
+          {!expanded && (
+            <span className="min-w-0 truncate text-[12px] leading-4 text-dim">
+              {previewTitles}
+              {blocks.length > 4 ? ` +${blocks.length - 4}` : ''}
+            </span>
+          )}
+        </div>
+        <span className="shrink-0 text-[12px] font-medium leading-4 text-muted">
+          {expanded ? t('blocks.collapse') : t('diff.showUnchanged')}
+        </span>
+      </button>
+
+      <Expand open={expanded} id="diff-unchanged-blocks">
+        <PageRenderContext.Provider value={renderContextValue}>
+          <div>
+            {blocks.map(block => (
+              <UnchangedBlockRow key={block.key} block={block} />
+            ))}
+          </div>
+        </PageRenderContext.Provider>
+      </Expand>
     </section>
   );
 }
@@ -277,8 +803,10 @@ function BlockDiffCard({
   const heading =
     sample?.title ||
     (sample ? t(`blocks.defaultTitle.${sample.type}`, { defaultValue: sample.type }) : change.key);
+  const typeLabel = sample
+    ? t(`blocks.defaultTitle.${sample.type}`, { defaultValue: sample.type })
+    : '';
   const primary = primaryChangeKind(change.changes);
-  const movedOnly = change.changes.length === 1 && change.changes[0] === 'moved';
   const movedPos =
     change.before_index !== undefined && change.after_index !== undefined
       ? t('diff.movedFromTo', { from: change.before_index + 1, to: change.after_index + 1 })
@@ -289,33 +817,62 @@ function BlockDiffCard({
     [timezone],
   );
 
+  if (isMovedOnlyChange(change)) {
+    return (
+      <PageRenderContext.Provider value={renderContextValue}>
+        <MovedOnlyBlockRow
+          change={change}
+          heading={heading}
+          typeLabel={typeLabel}
+          movedPos={movedPos}
+          localizedBlock={localizedAfter ?? localizedBefore}
+        />
+      </PageRenderContext.Provider>
+    );
+  }
+
+  const isChangedText =
+    change.changes.includes('changed') &&
+    localizedBefore?.type === 'text' &&
+    localizedAfter?.type === 'text';
+  const isChangedCallout =
+    change.changes.includes('changed') &&
+    localizedBefore?.type === 'callout' &&
+    localizedAfter?.type === 'callout';
+
+  const beforeTextBody = isChangedText ? ((localizedBefore.data as TextBlockData | undefined)?.body ?? '') : '';
+  const afterTextBody = isChangedText ? ((localizedAfter.data as TextBlockData | undefined)?.body ?? '') : '';
+  const calloutPointItems = isChangedCallout
+    ? diffPointList(
+        (localizedBefore.data as CalloutBlockData | undefined)?.points,
+        (localizedAfter.data as CalloutBlockData | undefined)?.points,
+      )
+    : [];
+
   return (
     <section
       className={cx(
-        'overflow-hidden rounded-[10px] border border-line bg-panel',
+        'overflow-hidden rounded-lg border border-line bg-panel',
         changeStripeClass[primary],
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-panel-2 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="m-0 truncate text-[13.5px] font-semibold text-fg">{heading}</h2>
-          {sample && (
-            <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[10.5px] text-dim">
-              {sample.type}
-            </span>
+          <h2 className="m-0 truncate text-[14px] font-semibold leading-5 text-fg">{heading}</h2>
+          {typeLabel && typeLabel !== heading && (
+            <span className="text-[12px] leading-4 text-dim">{typeLabel}</span>
           )}
-          <span className="font-mono text-[10.5px] text-dim">#{change.key}</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {change.changes.map(kind => (
             <Badge key={kind} tone={changeBadgeTone[kind]}>
-              {t(`diff.badges.${kind}`)}
+              {`${changeBadgeMarker[kind]} ${t(`diff.badges.${kind}`)}`}
             </Badge>
           ))}
           {movedPos && (
-            <span className="inline-flex items-center gap-1 rounded border border-panel-2 bg-bg/60 px-1.5 py-px font-mono text-[11px] text-info">
-              <MoveVertical size={11} aria-hidden />
+            <span className="inline-flex items-center gap-1 text-[12px] font-medium text-info tabular-nums lining-nums">
+              <MoveVertical size={12} aria-hidden />
               {movedPos}
             </span>
           )}
@@ -325,69 +882,79 @@ function BlockDiffCard({
       <DeltaPillStrip deltas={deltas} />
 
       <PageRenderContext.Provider value={renderContextValue}>
-        {movedOnly && localizedAfter ? (
-          <div className="space-y-2.5 p-4">
-            <p className="m-0 text-xs text-muted">{t('diff.movedOnlyNote')}</p>
-            <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
+        {isChangedText && (beforeTextBody || afterTextBody) ? (
+          <div className="p-4">
+            <TextBodyDiffView
+              beforeBody={beforeTextBody}
+              afterBody={afterTextBody}
+              viewMode={viewMode}
+              beforeLabel={beforeLabel}
+              afterLabel={afterLabel}
+            />
+          </div>
+        ) : isChangedCallout && calloutPointItems.length > 0 ? (
+          <div className="p-4">
+            <PointListDiffView
+              items={calloutPointItems}
+              viewMode={viewMode}
+              beforeLabel={beforeLabel}
+              afterLabel={afterLabel}
+            />
           </div>
         ) : viewMode === 'side-by-side' ? (
-          <div className="grid grid-cols-1 gap-3 p-4 xl:grid-cols-2">
-            <div className="flex min-w-0 flex-col gap-2">
-              <div className="flex items-center justify-between text-[11px] font-mono">
-                <span className="font-semibold text-muted">{beforeLabel}</span>
+          <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-2 border-l-2 border-l-bad pl-3">
+              <div className="flex items-center justify-between text-[12px] leading-4">
+                <span className="font-semibold text-bad-text">{`− ${beforeLabel}`}</span>
                 {change.before_index !== undefined && (
-                  <span className="text-dim">#{change.before_index + 1}</span>
+                  <span className="text-dim tabular-nums lining-nums">#{change.before_index + 1}</span>
                 )}
               </div>
               {localizedBefore ? (
-                <div className="rounded-lg border border-bad-line/40 bg-bad-soft/10 p-2">
+                <div className="min-w-0">
                   <PageBlockCard block={localizedBefore} staticMode compact spanCols={12} />
                 </div>
               ) : (
-                <div className="flex min-h-24 items-center justify-center rounded-lg border border-dashed border-line bg-bg/35 px-3 py-6 text-xs text-dim">
+                <div className="flex min-h-20 items-center justify-center rounded-lg border border-dashed border-line bg-bg/35 px-3 py-5 text-[13px] text-dim">
                   {previousIssue ? t('diff.notInPreviousIssue') : t('diff.notInVersion', { version: from })}
                 </div>
               )}
             </div>
 
-            <div className="flex min-w-0 flex-col gap-2">
-              <div className="flex items-center justify-between text-[11px] font-mono">
-                <span className="font-semibold text-muted">{afterLabel}</span>
+            <div className="flex min-w-0 flex-col gap-2 border-l-2 border-l-ok pl-3">
+              <div className="flex items-center justify-between text-[12px] leading-4">
+                <span className="font-semibold text-ok">{`+ ${afterLabel}`}</span>
                 {change.after_index !== undefined && (
-                  <span className="text-dim">#{change.after_index + 1}</span>
+                  <span className="text-dim tabular-nums lining-nums">#{change.after_index + 1}</span>
                 )}
               </div>
               {localizedAfter ? (
-                <div className="rounded-lg border border-ok-line/40 bg-ok-soft/10 p-2">
+                <div className="min-w-0">
                   <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
                 </div>
               ) : (
-                <div className="flex min-h-24 items-center justify-center rounded-lg border border-dashed border-line bg-bg/35 px-3 py-6 text-xs text-dim">
+                <div className="flex min-h-20 items-center justify-center rounded-lg border border-dashed border-line bg-bg/35 px-3 py-5 text-[13px] text-dim">
                   {previousIssue ? t('diff.notInCurrentIssue') : t('diff.removedInVersion', { version: to })}
                 </div>
               )}
             </div>
           </div>
         ) : (
-          <div className="flex flex-col gap-3 p-4">
+          <div className="flex flex-col gap-4 p-4">
             {localizedBefore && (
-              <div className="flex flex-col gap-1.5">
-                <span className="font-mono text-[11px] font-semibold text-bad-text">
+              <div className="flex flex-col gap-2 border-l-2 border-l-bad pl-3">
+                <span className="text-[12px] font-semibold leading-4 text-bad-text">
                   {`− ${beforeLabel}`}
                 </span>
-                <div className="rounded-lg border border-bad-line/50 bg-bad-soft/15 p-2">
-                  <PageBlockCard block={localizedBefore} staticMode compact spanCols={12} />
-                </div>
+                <PageBlockCard block={localizedBefore} staticMode compact spanCols={12} />
               </div>
             )}
             {localizedAfter && (
-              <div className="flex flex-col gap-1.5">
-                <span className="font-mono text-[11px] font-semibold text-ok">
+              <div className="flex flex-col gap-2 border-l-2 border-l-ok pl-3">
+                <span className="text-[12px] font-semibold leading-4 text-ok">
                   {`+ ${afterLabel}`}
                 </span>
-                <div className="rounded-lg border border-ok-line/50 bg-ok-soft/15 p-2">
-                  <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
-                </div>
+                <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
               </div>
             )}
           </div>
@@ -400,8 +967,8 @@ function BlockDiffCard({
 function DiffSkeleton() {
   return (
     <div className="space-y-4 animate-pulse motion-reduce:animate-none">
-      <div className="h-32 rounded-[10px] border border-panel-2 bg-panel" />
-      <div className="h-56 rounded-[10px] border border-panel-2 bg-panel" />
+      <div className="h-32 rounded-lg border border-line bg-panel" />
+      <div className="h-56 rounded-lg border border-line bg-panel" />
     </div>
   );
 }
@@ -455,6 +1022,13 @@ export function ReportDiffPage() {
   const toVersion = parsedTo ?? (page && page.current_version >= 2 ? page.current_version : null);
 
   const diffQuery = usePageDiff(pageId, fromVersion, toVersion, previousIssue);
+  const needTargetFetch =
+    !previousIssue &&
+    toVersion !== null &&
+    page !== undefined &&
+    toVersion !== page.current_version;
+  const targetDetail = usePageDetail(pageId, toVersion, needTargetFetch);
+  const targetSnapshot = needTargetFetch ? targetDetail.data?.snapshot : page?.snapshot;
 
   const versionOptions = useMemo(() => {
     const set = new Set<number>();
@@ -498,6 +1072,12 @@ export function ReportDiffPage() {
     return diff.blocks.filter(b => b.changes.includes(changeFilter));
   }, [changeFilter, diff]);
 
+  const unchangedBlocks = useMemo(() => {
+    if (!diff || !targetSnapshot?.blocks) return [];
+    const rawUnchanged = collectUnchangedBlocks(diff.blocks, targetSnapshot.blocks);
+    return localizeSnapshotBlocks(rawUnchanged, targetSnapshot.warnings, resolveLabel, t);
+  }, [diff, targetSnapshot, resolveLabel, t]);
+
   if (pageId === null) {
     return (
       <Page>
@@ -530,15 +1110,18 @@ export function ReportDiffPage() {
     diffQuery.error instanceof ApiError && diffQuery.error.code === 'pages.previous_issue_unavailable';
   const isPage404 =
     (detail.error instanceof ApiError && detail.error.status === 404) ||
-    (diffQuery.error instanceof ApiError && diffQuery.error.status === 404 && !isVersionUnavailable && !isPreviousIssueUnavailable);
+    (diffQuery.error instanceof ApiError &&
+      diffQuery.error.status === 404 &&
+      !isVersionUnavailable &&
+      !isPreviousIssueUnavailable);
 
   return (
     <Page>
-      <header className="flex flex-col gap-3">
+      <header className="flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             to={backTarget}
-            className="motion-fast inline-flex items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
+            className="motion-fast inline-flex items-center gap-1.5 text-[12px] font-medium leading-4 text-muted transition-colors hover:text-fg"
           >
             <ArrowLeft size={13} aria-hidden />
             <span>{t('diff.backToReport')}</span>
@@ -546,40 +1129,45 @@ export function ReportDiffPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="m-0 break-words text-[20px] font-semibold leading-snug tracking-tight text-fg sm:text-[22px]">
+          <h1 className="m-0 break-words text-[22px] font-semibold leading-[30px] tracking-tight text-fg">
             {pageTitle}
           </h1>
           <Badge tone="accent">
             <span className="inline-flex items-center gap-1">
-              <GitCompare size={11} aria-hidden />
+              <GitCompare size={12} aria-hidden />
               {t(previousIssue ? 'diff.comparePreviousIssue' : 'diff.title')}
             </span>
           </Badge>
         </div>
       </header>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-panel p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           {previousIssue && diff?.before_path && diff.after_path && (
             <>
               <Link to={diff.before_path} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
-                {t('diff.previousIssue')} <span className="font-mono text-dim">v{diff.from}</span>
+                {t('diff.previousIssue')}{' '}
+                <span className="text-dim tabular-nums lining-nums">v{diff.from}</span>
               </Link>
               <Link to={diff.after_path} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
-                {t('diff.currentIssue')} <span className="font-mono text-dim">v{diff.to}</span>
+                {t('diff.currentIssue')}{' '}
+                <span className="text-dim tabular-nums lining-nums">v{diff.to}</span>
               </Link>
             </>
           )}
           {!previousIssue && fromVersion !== null && toVersion !== null && versionOptions.length > 0 && (
             <>
               <div className="flex items-center gap-1.5">
-                <span className="text-xs text-dim">{t('diff.fromLabel')}</span>
+                <span className="text-[12px] leading-4 text-dim">{t('diff.fromLabel')}</span>
                 <div className="min-w-[8.5rem] shrink-0">
                   <Select
                     value={String(fromVersion)}
                     onValueChange={val => setPair(Number.parseInt(val, 10), toVersion)}
                   >
-                    <SelectTrigger className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap font-mono text-xs" aria-label={t('diff.fromLabel')}>
+                    <SelectTrigger
+                      className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap text-[12px] tabular-nums lining-nums"
+                      aria-label={t('diff.fromLabel')}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -603,13 +1191,16 @@ export function ReportDiffPage() {
               </IconButton>
 
               <div className="flex items-center gap-1.5">
-                <span className="text-xs text-dim">{t('diff.toLabel')}</span>
+                <span className="text-[12px] leading-4 text-dim">{t('diff.toLabel')}</span>
                 <div className="min-w-[8.5rem] shrink-0">
                   <Select
                     value={String(toVersion)}
                     onValueChange={val => setPair(fromVersion, Number.parseInt(val, 10))}
                   >
-                    <SelectTrigger className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap font-mono text-xs" aria-label={t('diff.toLabel')}>
+                    <SelectTrigger
+                      className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap text-[12px] tabular-nums lining-nums"
+                      aria-label={t('diff.toLabel')}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -644,7 +1235,7 @@ export function ReportDiffPage() {
       </div>
 
       {isPage404 ? (
-        <div className="rounded-[12px] border border-line bg-panel">
+        <div className="rounded-lg border border-line bg-panel">
           <EmptyState
             tone="neutral"
             title={t('detail.notFoundTitle')}
@@ -659,11 +1250,11 @@ export function ReportDiffPage() {
           </EmptyState>
         </div>
       ) : isPreviousIssueUnavailable ? (
-        <div className="rounded-[12px] border border-line bg-panel">
+        <div className="rounded-lg border border-line bg-panel">
           <EmptyState title={t('diff.previousIssueUnavailable')} />
         </div>
       ) : isVersionUnavailable ? (
-        <div className="rounded-[12px] border border-warn/35 bg-warn-soft/20">
+        <div className="rounded-lg border border-warn/35 bg-warn-soft/20">
           <EmptyState
             tone="neutral"
             title={t('diff.versionUnavailableTitle')}
@@ -691,7 +1282,7 @@ export function ReportDiffPage() {
           </EmptyState>
         </div>
       ) : !previousIssue && page && page.current_version < 2 && (fromVersion === null || toVersion === null || fromVersion === toVersion) ? (
-        <div className="rounded-[12px] border border-line bg-panel">
+        <div className="rounded-lg border border-line bg-panel">
           <EmptyState
             title={t('diff.singleVersionNotice')}
             action={
@@ -702,13 +1293,31 @@ export function ReportDiffPage() {
           />
         </div>
       ) : !previousIssue && fromVersion !== null && toVersion !== null && fromVersion === toVersion ? (
-        <div className="rounded-[12px] border border-line bg-panel">
-          <EmptyState title={t('diff.sameVersionNotice', { version: fromVersion })} />
+        <div className="rounded-lg border border-line bg-panel">
+          <EmptyState
+            title={t('diff.sameVersionNotice', { version: fromVersion })}
+            action={
+              page && page.current_version >= 2 ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setPair(page.current_version - 1, page.current_version)}
+                >
+                  {t('diff.compareLatestTwo', {
+                    from: page.current_version - 1,
+                    to: page.current_version,
+                  })}
+                </Button>
+              ) : undefined
+            }
+          >
+            {t('diff.identicalVersionsHint')}
+          </EmptyState>
         </div>
       ) : detail.isPending || diffQuery.isPending ? (
         <DiffSkeleton />
       ) : diffQuery.isError ? (
-        <div className="rounded-[12px] border border-line bg-panel">
+        <div className="rounded-lg border border-line bg-panel">
           <EmptyState
             tone="bad"
             title={t('diff.loadFailed')}
@@ -721,15 +1330,21 @@ export function ReportDiffPage() {
             {describeError(diffQuery.error, t('detail.notFoundHint'))}
           </EmptyState>
         </div>
-      ) : !diff ? null : !diff.header && diff.blocks.length === 0 ? (
-        <div className="flex items-center gap-2.5 rounded-[12px] border border-ok-line/60 bg-ok-soft/20 px-4 py-4">
-          <CheckCircle2 size={18} aria-hidden className="shrink-0 text-ok" />
-          <div>
-            <p className="m-0 text-sm font-semibold text-fg">
-              {previousIssue ? t('diff.noIssueChanges') : t('diff.noChangesTitle', { from: diff.from, to: diff.to })}
-            </p>
-            <p className="m-0 mt-0.5 text-xs text-muted">{t('diff.noChangesHint')}</p>
+      ) : !diff ? null : isEmptyDiff(diff) ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line border-l-[3px] border-l-ok bg-panel px-4 py-4">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 size={18} aria-hidden className="mt-0.5 shrink-0 text-ok" />
+            <div>
+              <p className="m-0 text-[14px] font-semibold leading-5 text-fg">
+                {previousIssue ? t('diff.noIssueChanges') : t('diff.noChangesTitle', { from: diff.from, to: diff.to })}
+              </p>
+              <p className="m-0 mt-1 text-[13px] leading-5 text-muted">{t('diff.noChangesHint')}</p>
+            </div>
           </div>
+          <Link to={backTarget} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+            <ArrowLeft size={13} aria-hidden />
+            {t('diff.backToReport')}
+          </Link>
         </div>
       ) : (
         <div className="space-y-4">
@@ -739,6 +1354,9 @@ export function ReportDiffPage() {
               {counts.removed > 0 && <Badge tone="bad">{t('diff.summary.removed', { count: counts.removed })}</Badge>}
               {counts.changed > 0 && <Badge tone="warn">{t('diff.summary.changed', { count: counts.changed })}</Badge>}
               {counts.moved > 0 && <Badge tone="info">{t('diff.summary.moved', { count: counts.moved })}</Badge>}
+              {unchangedBlocks.length > 0 && (
+                <Badge tone="neutral">{t('diff.unchangedBadge', { count: unchangedBlocks.length })}</Badge>
+              )}
             </div>
 
             {activeCategories > 1 && (
@@ -762,17 +1380,23 @@ export function ReportDiffPage() {
           </div>
 
           {diff.header && (changeFilter === 'all' || changeFilter === 'changed') && (
-            <HeaderDiffSection header={diff.header} from={diff.from} to={diff.to} previousIssue={previousIssue} viewMode={viewMode} />
+            <HeaderDiffSection
+              header={diff.header}
+              from={diff.from}
+              to={diff.to}
+              previousIssue={previousIssue}
+              viewMode={viewMode}
+            />
           )}
 
           {filteredBlocks.length === 0 ? (
             diff.header && (changeFilter === 'all' || changeFilter === 'changed') ? null : (
-              <div className="rounded-[12px] border border-line bg-panel">
+              <div className="rounded-lg border border-line bg-panel">
                 <EmptyState title={t('diff.emptyFiltered')} />
               </div>
             )
           ) : (
-            <div className="space-y-3.5">
+            <div className="space-y-4">
               {filteredBlocks.map(change => (
                 <BlockDiffCard
                   key={change.key}
@@ -785,6 +1409,10 @@ export function ReportDiffPage() {
                 />
               ))}
             </div>
+          )}
+
+          {changeFilter === 'all' && unchangedBlocks.length > 0 && (
+            <UnchangedBlocksSection blocks={unchangedBlocks} timezone={timezone} />
           )}
         </div>
       )}

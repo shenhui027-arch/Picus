@@ -43,9 +43,13 @@ function toSupported(detected: string): Language {
   return fallback;
 }
 
-i18n.on('languageChanged', language => {
-  document.documentElement.lang = language;
-});
+function syncDocumentLang(language: string | undefined) {
+  if (typeof document !== 'undefined' && language) {
+    document.documentElement.lang = language;
+  }
+}
+
+i18n.on('languageChanged', syncDocumentLang);
 
 i18n
   .use(backend)
@@ -68,7 +72,7 @@ i18n
     interpolation: { escapeValue: false },
   })
   .then(() => {
-    document.documentElement.lang = i18n.language;
+    syncDocumentLang(i18n.language);
   });
 
 export { i18n };

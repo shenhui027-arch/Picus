@@ -132,57 +132,69 @@ function buildMonthlyTrendCategories() {
 
 export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunction<'reports'>): unknown {
   const tr = (key: string, fallback: string) => (t ? t(key, { defaultValue: fallback }) : fallback);
-  if (blk.type === 'chart' && (tplKey === 'error-latency-dual-axis' || blk.key === 'signals')) {
+
+  // Legacy dual-axis artifact alias keeps dual-axis payload for backward-compatible preview tests.
+  if (blk.type === 'chart' && tplKey === 'error-latency-dual-axis') {
     return {
       kind: 'line',
       palette: 'signals',
       axis_units: ['ratio', 'ms'],
       series: [
         {
-          label: 'order-api (%)',
+          label: `${tr('templates.samples.objects.orderCore', '下单服务')} (%)`,
           unit: 'ratio',
           axis: 0,
           semantic: 'error',
           points: [
-            [tsAt(0), 0.004],
-            [tsAt(5), 0.008],
-            [tsAt(10), 0.048],
-            [tsAt(15), 0.032],
-            [tsAt(20), 0.012],
+            [tsAt(0), 0.002],
+            [tsAt(5), 0.004],
+            [tsAt(10), 0.056],
+            [tsAt(15), 0.038],
+            [tsAt(20), 0.009],
           ],
         },
         {
-          label: 'order-api (ms)',
+          label: `${tr('templates.samples.objects.orderCore', '下单服务')} (ms)`,
           unit: 'ms',
           axis: 1,
           points: [
-            [tsAt(0), 120],
-            [tsAt(5), 185],
-            [tsAt(10), 640],
-            [tsAt(15), 420],
-            [tsAt(20), 210],
+            [tsAt(0), 95],
+            [tsAt(5), 140],
+            [tsAt(10), 890],
+            [tsAt(15), 540],
+            [tsAt(20), 175],
           ],
         },
       ],
     };
   }
+
   const canonicalKey = canonicalTemplateKey(tplKey);
   const k = `${canonicalKey}:${blk.key}`;
 
   switch (k) {
+    /* ---------- 1. Incident templates ---------- */
+    case 'rca-investigation:conclusion':
+      return {
+        tone: 'bad',
+        points: [
+          tr('templates.samples.items.rcaPoint1', '账务主库连接池耗尽，引发结算核心超时并拖慢交易网关（P99 升至 3.42 s）。'),
+          tr('templates.samples.items.rcaPoint2', '对账缓存命中率保持 99.1%，已排除缓存穿透。'),
+        ],
+      };
     case 'rca-investigation:metrics':
       return {
         items: [
-          makeField(tr('templates.samples.metrics.incidentDuration', 'Incident duration'), 18, 'min', {
-            compare: makeCompare('previous', 10, 8, 'min', 'bad'),
+          makeField(tr('templates.samples.metrics.incidentDuration', '事件时长'), 14, 'min', {
+            compare: makeCompare('previous', 8, 6, 'min', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.p99Peak', 'P99 peak'), 2450, 'ms', {
-            compare: makeCompare('threshold', 500, 1950, 'ms', 'bad'),
+          makeField(tr('templates.samples.metrics.p99Peak', 'P99 峰值'), 3420, 'ms', {
+            compare: makeCompare('threshold', 500, 2920, 'ms', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.errorRate', 'Error rate'), 0.048, 'ratio', {
-            compare: makeCompare('threshold', 0.01, 0.038, 'ratio', 'bad'),
+          makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.068, 'ratio', {
+            compare: makeCompare('threshold', 0.01, 0.058, 'ratio', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.affectedServices', 'Affected services'), 3, undefined, {
+          makeField(tr('templates.samples.metrics.affectedServices', '受影响服务'), 3, undefined, {
             compare: makeCompare('baseline', 1, 2, undefined, 'bad'),
           }),
         ],
@@ -190,60 +202,191 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'rca-investigation:candidates':
       return {
         items: [
-          { object: 'datastore-01 · pool', kind: 'datastore', bar: 0.86, status: 'adopted', reason: 'lock wait' },
-          { object: 'order-service · api', kind: 'service', bar: 0.54, status: 'undecided', reason: 'timeout' },
-          { object: 'cache-01 · cluster', kind: 'cache', bar: 0.21, status: 'excluded', reason: 'latency' },
+          {
+            object: `${tr('templates.samples.objects.ledgerDb', '账务主库')} · ${tr('templates.samples.items.connPool', '连接池')}`,
+            kind: 'datastore',
+            bar: 0.91,
+            status: 'adopted',
+            reason: tr('templates.samples.items.reasonLockWait', '锁等待队列积压'),
+          },
+          {
+            object: `${tr('templates.samples.objects.settleCore', '结算核心')} · ${tr('templates.samples.items.workerThread', '工作线程')}`,
+            kind: 'service',
+            bar: 0.47,
+            status: 'undecided',
+            reason: tr('templates.samples.items.reasonRetryStorm', '上游重试放大'),
+          },
+          {
+            object: `${tr('templates.samples.objects.reconCache', '对账缓存')} · ${tr('templates.samples.items.clusterLabel', '集群')}`,
+            kind: 'cache',
+            bar: 0.14,
+            status: 'excluded',
+            reason: tr('templates.samples.items.reasonCacheNormal', '命中率与延迟平稳'),
+          },
         ],
       };
-    case 'service-health:metrics':
-    case 'service-health:signals':
+    case 'rca-investigation:timeline':
+      return {
+        events: [
+          { at: tsAt(0), label: tr('templates.samples.items.rcaOnset', '账务主库慢查占比跃升'), kind: 'onset' },
+          { at: tsAt(4), label: tr('templates.samples.items.rcaAlert', '交易网关 5xx 告警触发'), kind: 'first_alert' },
+          { at: tsAt(9), label: tr('templates.samples.items.rcaMitigate', '限流降级生效，连接释放'), kind: 'recovery' },
+          { at: tsAt(14), label: tr('templates.samples.items.rcaResolved', 'P99 回落至 180 ms 以内'), kind: 'resolved' },
+        ],
+      };
+    case 'rca-investigation:topology':
+      return {
+        center: tr('templates.samples.objects.settleCore', '结算核心'),
+        nodes: [
+          { id: 'gw', name: tr('templates.samples.objects.tradeGw', '交易网关'), kind: 'service', status: 'warn' },
+          { id: 'settle', name: tr('templates.samples.objects.settleCore', '结算核心'), kind: 'service', status: 'bad', highlight: true },
+          { id: 'db', name: tr('templates.samples.objects.ledgerDb', '账务主库'), kind: 'datastore', status: 'bad' },
+          { id: 'cache', name: tr('templates.samples.objects.reconCache', '对账缓存'), kind: 'cache', status: 'ok' },
+        ],
+        edges: [
+          { from: 'gw', to: 'settle', state: 'bad' },
+          { from: 'settle', to: 'db', state: 'bad' },
+          { from: 'settle', to: 'cache', state: 'ok' },
+        ],
+      };
+    case 'rca-investigation:impact':
+      return {
+        pairs: [
+          { key: tr('doc.cover.object', '对象'), text: tr('templates.samples.objects.tradeGw', '交易网关') },
+          { key: tr('pages.impact.agreement', '算法一致性'), text: tr('agreement.top', '与算法首选一致') },
+        ],
+      };
+    case 'rca-investigation:verification':
       return {
         items: [
-          makeField(tr('templates.samples.metrics.requestRate', 'Request rate'), 1280, 'rps', {
+          { text: tr('templates.samples.items.verifyCpu', '主库所在宿主机 CPU 与磁盘 I/O 低于 45%'), result: 'pass' },
+          { text: tr('templates.samples.items.verifyCache', '对账缓存命中率维持 99.1%'), result: 'pass' },
+          { text: tr('templates.samples.items.verifyPool', '连接池等待线程数达上限 200'), result: 'fail' },
+        ],
+      };
+    case 'rca-investigation:evidence':
+      return {
+        rows: [
+          { ref: 'E1', tool: 'query_promql', state: 'abnormal', finding: tr('templates.samples.items.rcaEvid1', '连接池活跃数 200/200，等待 68') },
+          { ref: 'E2', tool: 'get_trace', state: 'abnormal', finding: tr('templates.samples.items.rcaEvid2', '账务写入阶段耗时 3.12 s') },
+          { ref: 'E3', tool: 'query_logql', state: 'normal', finding: tr('templates.samples.items.rcaEvid3', '缓存节点无异常错误日志') },
+        ],
+      };
+    case 'rca-investigation:context':
+      return {
+        body: tr('templates.samples.items.rcaContext', '故障发生前 12 分钟完成一轮批量对账任务调度，并发查询占用大量长连接，叠加定时清理未释放触发排队。'),
+      };
+    case 'rca-investigation:gaps':
+      return {
+        items: [
+          { text: tr('templates.samples.items.rcaGap1', '下游外部回调通道缺少独立延迟采样'), result: 'unknown' },
+        ],
+      };
+    case 'rca-investigation:actions':
+      return {
+        items: [
+          { title: tr('templates.samples.items.rcaAction1', '限制批量对账并发度并设置连接超时'), kind: 'approval' },
+          { title: tr('templates.samples.items.actionInspect', '检查连接池占用与活跃会话'), kind: 'read_only' },
+        ],
+      };
+    case 'rca-investigation:process':
+      return {
+        items: [
+          makeField(tr('pages.stats.evidence', '依据'), 16, 'count', { polarity: 'neutral' }),
+          makeField(tr('pages.stats.gaps', '缺口'), 1, 'count', { polarity: 'lower_better' }),
+          makeField(tr('pages.stats.checks', '核验'), 3, 'count', { polarity: 'higher_better' }),
+          makeField(tr('pages.stats.duration', '用时'), 98, 's', { polarity: 'lower_better' }),
+        ],
+      };
+
+    /* ---------- 2. Service health & merged analysis templates ---------- */
+    case 'service-health:metrics':
+      return {
+        items: [
+          makeField(tr('templates.samples.metrics.requestRate', '请求速率'), 1920, 'rps', {
             polarity: 'higher_better',
-            compare: makeCompare('baseline', 1120, 160, 'rps', 'ok'),
+            compare: makeCompare('baseline', 1480, 440, 'rps', 'ok'),
           }),
-          makeField(tr('templates.samples.metrics.errorRate', 'Error rate'), 0.048, 'ratio', {
-            compare: makeCompare('threshold', 0.01, 0.038, 'ratio', 'bad'),
+          makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.056, 'ratio', {
+            compare: makeCompare('threshold', 0.02, 0.036, 'ratio', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.p95Latency', 'P95 latency'), 420, 'ms', {
-            compare: makeCompare('baseline', 185, 235, 'ms', 'bad'),
+          makeField(tr('templates.samples.metrics.p95Latency', 'P95 延迟'), 385, 'ms', {
+            compare: makeCompare('baseline', 165, 220, 'ms', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.p99Latency', 'P99 latency'), 1480, 'ms', {
-            compare: makeCompare('threshold', 500, 980, 'ms', 'bad'),
+          makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 890, 'ms', {
+            compare: makeCompare('threshold', 500, 390, 'ms', 'bad'),
           }),
         ],
       };
     case 'service-health:quantiles':
       return {
         items: [
-          makeField(tr('templates.samples.metrics.p50Latency', 'P50 latency'), 42, 'ms', {
-            compare: makeCompare('baseline', 38, 4, 'ms', 'info'),
+          makeField(tr('templates.samples.metrics.p50Latency', 'P50 延迟'), 36, 'ms', {
+            compare: makeCompare('baseline', 32, 4, 'ms', 'info'),
           }),
-          makeField(tr('templates.samples.metrics.p95Latency', 'P95 latency'), 420, 'ms', {
-            compare: makeCompare('threshold', 300, 120, 'ms', 'bad'),
+          makeField(tr('templates.samples.metrics.p95Latency', 'P95 延迟'), 385, 'ms', {
+            compare: makeCompare('threshold', 300, 85, 'ms', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.p99Latency', 'P99 latency'), 1480, 'ms', {
-            compare: makeCompare('threshold', 500, 980, 'ms', 'bad'),
+          makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 890, 'ms', {
+            compare: makeCompare('threshold', 500, 390, 'ms', 'bad'),
           }),
+        ],
+      };
+    case 'service-health:signals':
+      return {
+        kind: 'line',
+        palette: 'signals',
+        axis_units: ['ratio', 'ms'],
+        series: [
+          {
+            label: `${tr('templates.samples.objects.orderCore', '下单服务')} (%)`,
+            unit: 'ratio',
+            axis: 0,
+            semantic: 'error',
+            points: [
+              [tsAt(0), 0.002],
+              [tsAt(4), 0.003],
+              [tsAt(8), 0.018],
+              [tsAt(12), 0.056],
+              [tsAt(16), 0.041],
+              [tsAt(20), 0.014],
+              [tsAt(24), 0.004],
+            ],
+          },
+          {
+            label: `${tr('templates.samples.objects.orderCore', '下单服务')} (ms)`,
+            unit: 'ms',
+            axis: 1,
+            points: [
+              [tsAt(0), 95],
+              [tsAt(4), 118],
+              [tsAt(8), 360],
+              [tsAt(12), 890],
+              [tsAt(16), 620],
+              [tsAt(20), 240],
+              [tsAt(24), 130],
+            ],
+          },
         ],
       };
     case 'service-health:error_rate':
       return {
         kind: 'line',
         unit: 'ratio',
-        threshold: makeField(tr('kpiCompare.threshold', 'Threshold'), 0.02, 'ratio'),
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 0.02, 'ratio'),
         series: [
           {
-            label: tr('templates.samples.metrics.errorRate', 'Error rate'),
+            label: tr('templates.samples.metrics.errorRate', '错误率'),
             unit: 'ratio',
             semantic: 'error',
             points: [
               [tsAt(0), 0.002],
-              [tsAt(5), 0.003],
-              [tsAt(10), 0.048],
-              [tsAt(15), 0.036],
-              [tsAt(20), 0.011],
+              [tsAt(4), 0.003],
+              [tsAt(8), 0.018],
+              [tsAt(12), 0.056],
+              [tsAt(16), 0.041],
+              [tsAt(20), 0.014],
+              [tsAt(24), 0.004],
             ],
           },
         ],
@@ -255,14 +398,16 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
         unit: 'rps',
         series: [
           {
-            label: tr('templates.samples.metrics.requestRate', 'Request rate'),
+            label: tr('templates.samples.metrics.requestRate', '请求速率'),
             unit: 'rps',
             points: [
-              [tsAt(0), 1120],
-              [tsAt(5), 1180],
-              [tsAt(10), 1340],
-              [tsAt(15), 1290],
-              [tsAt(20), 1280],
+              [tsAt(0), 860],
+              [tsAt(4), 910],
+              [tsAt(8), 1480],
+              [tsAt(12), 1920],
+              [tsAt(16), 1650],
+              [tsAt(20), 1310],
+              [tsAt(24), 1180],
             ],
           },
         ],
@@ -270,99 +415,714 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'service-health:error_groups':
       return {
         kind: 'bar',
-        unit: '',
+        unit: 'count',
         categories: [
-          { label: '504 Gateway Timeout', value: 184, semantic: 'error' },
-          { label: '503 Service Unavailable', value: 76, semantic: 'warn' },
-          { label: '500 Internal Error', value: 42 },
-          { label: '429 Rate Limited', value: 19 },
+          { label: '504 Gateway Timeout', value: 218, unit: 'count', semantic: 'error' },
+          { label: '503 Service Unavailable', value: 94, unit: 'count', semantic: 'warn' },
+          { label: '500 Internal Error', value: 38, unit: 'count' },
+          { label: '429 Rate Limited', value: 14, unit: 'count' },
         ],
       };
     case 'service-health:hotspots':
       return {
         items: [
-          { label: 'POST /api/v1/orders', value: 1480, unit: 'ms' },
-          { label: 'GET /api/v1/inventory', value: 640, unit: 'ms' },
-          { label: 'GET /api/v1/catalog', value: 120, unit: 'ms' },
+          { label: 'POST /orders/submit', value: 890, unit: 'ms' },
+          { label: 'POST /inventory/lock', value: 520, unit: 'ms' },
+          { label: 'GET /orders/detail', value: 96, unit: 'ms' },
         ],
       };
+    case 'service-health:topology':
+      return {
+        center: tr('templates.samples.objects.orderCore', '下单服务'),
+        nodes: [
+          { id: 'edge', name: tr('templates.samples.objects.routeEntry', '路由入口'), status: 'ok' },
+          { id: 'order', name: tr('templates.samples.objects.orderCore', '下单服务'), status: 'warn' },
+          { id: 'stock', name: tr('templates.samples.objects.stockSvc', '库存服务'), status: 'bad' },
+        ],
+        edges: [
+          { from: 'edge', to: 'order', state: 'ok' },
+          { from: 'order', to: 'stock', state: 'bad' },
+        ],
+      };
+    case 'service-health:trace':
+      return {
+        duration_ms: 890,
+        rows: [
+          { service: tr('templates.samples.objects.routeEntry', '路由入口'), operation: 'POST /orders/submit', offset_ms: 0, duration_ms: 890, status: 'ok' },
+          { service: tr('templates.samples.objects.orderCore', '下单服务'), operation: 'createOrder', offset_ms: 14, duration_ms: 842, status: 'error' },
+          { service: tr('templates.samples.objects.stockSvc', '库存服务'), operation: 'reserveStock', offset_ms: 32, duration_ms: 785, status: 'error' },
+        ],
+      };
+    case 'service-health:distribution':
+      return {
+        kind: 'heatmap',
+        unit: 'count',
+        points: [
+          { x: tsAt(0), y: '20ms', value: 64 },
+          { x: tsAt(0), y: '100ms', value: 22 },
+          { x: tsAt(0), y: '500ms', value: 4 },
+          { x: tsAt(8), y: '100ms', value: 38 },
+          { x: tsAt(8), y: '500ms', value: 51 },
+          { x: tsAt(8), y: '1s', value: 27 },
+          { x: tsAt(16), y: '20ms', value: 52 },
+          { x: tsAt(16), y: '100ms', value: 29 },
+          { x: tsAt(16), y: '500ms', value: 9 },
+        ],
+      };
+    case 'service-health:logs':
+      return {
+        lines: [
+          { index: 1, at: tsAt(12), level: 'ERROR', line: tr('templates.samples.items.svcLog1', '下游库存扣减请求超时（800 ms）') },
+          { index: 2, at: tsAt(13), level: 'WARN', line: tr('templates.samples.items.svcLog2', '触发熔断半开探测，失败率 5.6%') },
+        ],
+      };
+    case 'service-health:actions':
+      return {
+        items: [
+          { title: tr('templates.samples.items.svcAction1', '核查库存服务锁竞争与下游超时配置'), kind: 'read_only' },
+        ],
+      };
+
+    /* ---------- 3. Pod OOM & restart review (sawtooth climb & drop) ---------- */
     case 'pod-oom-restart:metrics':
       return {
         items: [
-          makeField(tr('templates.samples.metrics.memoryUsage', 'Memory usage'), 0.94, 'ratio', {
-            compare: makeCompare('threshold', 0.85, 0.09, 'ratio', 'bad'),
+          makeField(tr('templates.samples.metrics.memoryPeak', '内存峰值'), 1022, 'MiB', {
+            compare: makeCompare('threshold', 1024, -2, 'MiB', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.restarts', 'Restarts'), 7, undefined, {
-            compare: makeCompare('threshold', 0, 7, undefined, 'bad'),
+          makeField(tr('templates.samples.metrics.restarts', '重启次数'), 4, 'count', {
+            compare: makeCompare('threshold', 0, 4, 'count', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.oomKills', 'OOM kills'), 3, undefined, {
-            compare: makeCompare('previous', 0, 3, undefined, 'bad'),
+          makeField(tr('templates.samples.metrics.oomKills', 'OOM 次数'), 3, 'count', {
+            compare: makeCompare('previous', 0, 3, 'count', 'bad'),
           }),
         ],
       };
+    case 'pod-oom-restart:memory':
+      // Sawtooth climb-to-limit & sudden drop on each OOM kill restart.
+      return {
+        kind: 'line',
+        unit: 'MiB',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 1024, 'MiB'),
+        series: [
+          {
+            label: tr('templates.samples.objects.transcodePod', '转码工作负载'),
+            unit: 'MiB',
+            points: [
+              [tsAt(0), 410],
+              [tsAt(3), 620],
+              [tsAt(6), 845],
+              [tsAt(9), 1018],
+              [tsAt(10), 290],
+              [tsAt(13), 560],
+              [tsAt(16), 830],
+              [tsAt(19), 1022],
+              [tsAt(20), 310],
+              [tsAt(23), 690],
+              [tsAt(26), 948],
+            ],
+          },
+        ],
+      };
+    case 'pod-oom-restart:timeline':
+      return {
+        events: [
+          { at: tsAt(9), label: tr('templates.samples.items.oomEvent1', '内存超限触发重启（退出码 137）'), kind: 'restart' },
+          { at: tsAt(19), label: tr('templates.samples.items.oomEvent2', '二次 OOM 被内核终止（退出码 137）'), kind: 'restart' },
+          { at: tsAt(26), label: tr('templates.samples.items.oomEvent3', '当前常驻内存升至 948 MiB，逼近限额'), kind: 'alert' },
+        ],
+      };
+    case 'pod-oom-restart:identity':
+      return {
+        pairs: [
+          { key: tr('templates.samples.items.workloadLabel', '工作负载'), text: tr('templates.samples.objects.transcodePod', '转码工作负载') },
+          { key: tr('table.columns.host', '主机'), text: tr('templates.samples.objects.computeNode07', '计算宿主机-07') },
+          { key: tr('pages.slots.memory_limit', '内存限额'), field: makeField(tr('pages.slots.memory_limit', '内存限额'), 1024, 'MiB') },
+        ],
+      };
+    case 'pod-oom-restart:actions':
+      return {
+        items: [
+          { title: tr('templates.samples.items.oomAction1', '将容器内存限额由 1 GiB 调整至 2 GiB 并限制批处理缓存'), kind: 'approval' },
+        ],
+      };
+
+    /* ---------- 4. Log surge analysis (sharp sudden spike in stacked bars) ---------- */
     case 'log-surge-analysis:metrics':
       return {
         items: [
-          makeField(tr('templates.samples.metrics.errorLogRate', 'Error log rate'), 2840, '/s', {
-            compare: makeCompare('baseline', 120, 2720, '/s', 'bad'),
+          makeField(tr('templates.samples.metrics.errorLogRate', '错误日志速率'), 610, '/min', {
+            compare: makeCompare('baseline', 34, 576, '/min', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.errorShare', 'Error share'), 0.184, 'ratio', {
-            compare: makeCompare('threshold', 0.05, 0.134, 'ratio', 'bad'),
+          makeField(tr('templates.samples.metrics.errorShare', '异常日志占比'), 0.314, 'ratio', {
+            compare: makeCompare('threshold', 0.05, 0.264, 'ratio', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.newPatterns', 'New patterns'), 4, undefined, {
-            compare: makeCompare('previous', 1, 3, undefined, 'bad'),
+          makeField(tr('templates.samples.metrics.newPatterns', '新增异常模式'), 5, 'count', {
+            compare: makeCompare('previous', 0, 5, 'count', 'bad'),
           }),
         ],
       };
+    case 'log-surge-analysis:levels':
+      // Calm baseline followed by a sudden 18x error surge, then gradual decay after rollback.
+      return {
+        kind: 'stacked_bar',
+        orientation: 'vertical',
+        unit: 'count',
+        categories: [
+          { label: '14:00', series: 'INFO', value: 180, unit: 'count' },
+          { label: '14:00', series: 'WARN', value: 24, unit: 'count', semantic: 'warn' },
+          { label: '14:00', series: 'ERROR', value: 8, unit: 'count', semantic: 'error' },
+          { label: '14:05', series: 'INFO', value: 195, unit: 'count' },
+          { label: '14:05', series: 'WARN', value: 28, unit: 'count', semantic: 'warn' },
+          { label: '14:05', series: 'ERROR', value: 11, unit: 'count', semantic: 'error' },
+          { label: '14:10', series: 'INFO', value: 188, unit: 'count' },
+          { label: '14:10', series: 'WARN', value: 26, unit: 'count', semantic: 'warn' },
+          { label: '14:10', series: 'ERROR', value: 9, unit: 'count', semantic: 'error' },
+          { label: '14:15', series: 'INFO', value: 210, unit: 'count' },
+          { label: '14:15', series: 'WARN', value: 110, unit: 'count', semantic: 'warn' },
+          { label: '14:15', series: 'ERROR', value: 420, unit: 'count', semantic: 'error' },
+          { label: '14:20', series: 'INFO', value: 205, unit: 'count' },
+          { label: '14:20', series: 'WARN', value: 145, unit: 'count', semantic: 'warn' },
+          { label: '14:20', series: 'ERROR', value: 610, unit: 'count', semantic: 'error' },
+          { label: '14:25', series: 'INFO', value: 198, unit: 'count' },
+          { label: '14:25', series: 'WARN', value: 118, unit: 'count', semantic: 'warn' },
+          { label: '14:25', series: 'ERROR', value: 540, unit: 'count', semantic: 'error' },
+          { label: '14:30', series: 'INFO', value: 192, unit: 'count' },
+          { label: '14:30', series: 'WARN', value: 64, unit: 'count', semantic: 'warn' },
+          { label: '14:30', series: 'ERROR', value: 290, unit: 'count', semantic: 'error' },
+          { label: '14:35', series: 'INFO', value: 186, unit: 'count' },
+          { label: '14:35', series: 'WARN', value: 32, unit: 'count', semantic: 'warn' },
+          { label: '14:35', series: 'ERROR', value: 95, unit: 'count', semantic: 'error' },
+        ],
+      };
+    case 'log-surge-analysis:patterns':
+      return {
+        items: [
+          { label: tr('templates.samples.items.logPat1', '规则引擎字典加载空指针异常'), value: 1420, unit: 'count' },
+          { label: tr('templates.samples.items.logPat2', '下游超时后熔断拒绝请求'), value: 486, unit: 'count' },
+          { label: tr('templates.samples.items.logPat3', '配置版本号解析校验失败'), value: 173, unit: 'count' },
+        ],
+      };
+    case 'log-surge-analysis:samples':
+      return {
+        lines: [
+          { index: 1, at: tsAt(15), level: 'ERROR', service: tr('templates.samples.objects.riskSvc', '风控校验服务'), line: tr('templates.samples.items.logSample1', '规则快照校验异常：缺少必填字段 rule_epoch') },
+          { index: 2, at: tsAt(16), level: 'WARN', service: tr('templates.samples.objects.riskSvc', '风控校验服务'), line: tr('templates.samples.items.logSample2', '降级使用本地上一份可用规则集（版本 41）') },
+        ],
+      };
+    case 'log-surge-analysis:changes':
+      return {
+        events: [
+          { at: tsAt(14), label: tr('templates.samples.items.logChange1', '下发风控规则包 v42'), kind: 'change' },
+          { at: tsAt(15), label: tr('templates.samples.items.logChange2', 'ERROR 日志量跃升至基线 18 倍'), kind: 'alert' },
+          { at: tsAt(27), label: tr('templates.samples.items.logChange3', '回退规则包至 v41'), kind: 'recovery' },
+        ],
+      };
+
+    /* ---------- 5. Post-release verification (step-down improvement) ---------- */
+    case 'post-release-verify:conclusion':
+      return {
+        tone: 'ok',
+        points: [
+          tr('templates.samples.items.releaseVerdict', '建议放行：检索推荐服务变更后错误率由 2.45% 降至 0.35%，P99 延迟由 352 ms 降至 152 ms。'),
+        ],
+      };
+    case 'post-release-verify:comparison':
+      return {
+        items: [
+          {
+            label: tr('templates.samples.metrics.errorRate', '错误率'),
+            direction: 'lower_better',
+            before: makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.0245, 'ratio'),
+            after: makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.0035, 'ratio'),
+            delta: -0.021,
+            tone: 'ok',
+            state: 'ok',
+          },
+          {
+            label: tr('templates.samples.metrics.p99Latency', 'P99 延迟'),
+            direction: 'lower_better',
+            before: makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 352, 'ms'),
+            after: makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 152, 'ms'),
+            delta: -200,
+            tone: 'ok',
+            state: 'ok',
+          },
+          {
+            label: tr('templates.samples.metrics.requestRate', '请求速率'),
+            direction: 'higher_better',
+            before: makeField(tr('templates.samples.metrics.requestRate', '请求速率'), 2140, 'rps'),
+            after: makeField(tr('templates.samples.metrics.requestRate', '请求速率'), 2290, 'rps'),
+            delta: 150,
+            tone: 'ok',
+            state: 'ok',
+          },
+        ],
+      };
+    case 'post-release-verify:error_rate':
+      // Step-down transition after deployment.
+      return {
+        kind: 'line',
+        unit: 'ratio',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 0.01, 'ratio'),
+        series: [
+          {
+            label: `${tr('templates.samples.objects.searchSvc', '检索推荐服务')} · ${tr('templates.samples.metrics.errorRate', '错误率')}`,
+            unit: 'ratio',
+            points: [
+              [tsAt(0), 0.024],
+              [tsAt(3), 0.026],
+              [tsAt(6), 0.023],
+              [tsAt(9), 0.025],
+              [tsAt(12), 0.005],
+              [tsAt(15), 0.004],
+              [tsAt(18), 0.003],
+              [tsAt(21), 0.003],
+            ],
+          },
+        ],
+      };
+    case 'post-release-verify:p99':
+      // Step-down latency drop after release.
+      return {
+        kind: 'line',
+        unit: 'ms',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 250, 'ms'),
+        series: [
+          {
+            label: `${tr('templates.samples.objects.searchSvc', '检索推荐服务')} · P99`,
+            unit: 'ms',
+            points: [
+              [tsAt(0), 340],
+              [tsAt(3), 355],
+              [tsAt(6), 348],
+              [tsAt(9), 362],
+              [tsAt(12), 168],
+              [tsAt(15), 155],
+              [tsAt(18), 149],
+              [tsAt(21), 152],
+            ],
+          },
+        ],
+      };
+    case 'post-release-verify:errors':
+      return {
+        lines: [
+          { index: 1, at: tsAt(15), level: 'INFO', line: tr('templates.samples.items.releaseLogOk', '变更窗口后未再捕获新的异常堆栈') },
+        ],
+      };
+    case 'post-release-verify:probes':
+      return {
+        items: [
+          { text: tr('templates.samples.items.probeReady', '健康探针连续 15 分钟全绿'), result: 'pass' },
+          { text: tr('templates.samples.items.probeCanary', '灰度流量切换后错误率为 0.35%'), result: 'pass' },
+          { text: tr('templates.samples.items.probeRollback', '上一稳定版本镜像与配置已保留'), result: 'pass' },
+        ],
+      };
+    case 'post-release-verify:evidence':
+      return {
+        rows: [
+          { ref: 'E1', tool: 'query_promql', state: 'ok', finding: tr('templates.samples.items.releaseEvid1', '变更前 30 分钟错误率 2.45%，P99 352 ms') },
+          { ref: 'E2', tool: 'query_promql', state: 'normal', finding: tr('templates.samples.items.releaseEvid2', '变更后 30 分钟错误率 0.35%，P99 152 ms') },
+        ],
+      };
+
+    /* ---------- 6. General analysis (smooth diurnal/traffic wave) ---------- */
+    case 'general-analysis:conclusion':
+      return {
+        tone: 'ok',
+        points: [
+          tr('templates.samples.items.genConclusion', '消息推送服务在高峰时段延迟平滑抬升至 312 ms，始终低于 350 ms 阈值，投递成功率维持 99.94%。'),
+        ],
+      };
+    case 'general-analysis:metrics':
+      return {
+        items: [
+          makeField(tr('templates.samples.metrics.p95Latency', 'P95 延迟'), 238, 'ms', {
+            compare: makeCompare('threshold', 350, -112, 'ms', 'ok', 'down'),
+          }),
+          makeField(tr('templates.samples.metrics.deliverySuccess', '投递成功率'), 99.94, '%', {
+            polarity: 'higher_better',
+            compare: makeCompare('target', 99.9, 0.04, '%', 'ok', 'up', 'pp'),
+          }),
+          makeField(tr('templates.samples.metrics.queueBacklog', '队列积压'), 120, 'count', {
+            compare: makeCompare('baseline', 145, -25, 'count', 'ok', 'down'),
+          }),
+        ],
+      };
+    case 'general-analysis:main':
+      // Smooth periodic traffic-driven latency wave staying below threshold.
+      return {
+        kind: 'line',
+        unit: 'ms',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 350, 'ms'),
+        series: [
+          {
+            label: tr('templates.samples.objects.pushSvc', '消息推送服务'),
+            unit: 'ms',
+            points: [
+              [tsAt(0), 142],
+              [tsAt(3), 168],
+              [tsAt(6), 224],
+              [tsAt(9), 312],
+              [tsAt(12), 295],
+              [tsAt(15), 238],
+              [tsAt(18), 184],
+              [tsAt(21), 156],
+            ],
+          },
+        ],
+      };
+    case 'general-analysis:evidence':
+      return {
+        rows: [
+          { ref: 'E1', tool: 'query_promql', state: 'ok', finding: tr('templates.samples.items.genEvid1', '投递延迟峰值 312 ms（阈值 350 ms）') },
+          { ref: 'E2', tool: 'query_logql', state: 'normal', finding: tr('templates.samples.items.genEvid2', '近 1 小时死信队列新增为 0') },
+        ],
+      };
+
+    /* ---------- 7. Daily health brief ---------- */
     case 'daily-health-brief:metrics':
       return {
         items: [
-          makeField(tr('templates.samples.metrics.totalChecks', 'Total checks'), 1840, undefined, {
-            polarity: 'higher_better',
-            compare: makeCompare('previous', 1810, 30, undefined, 'ok'),
+          makeField(tr('pages.briefSlots.alerts', '活跃告警'), 3, 'count', {
+            compare: makeCompare('previous', 6, -3, 'count', 'ok', 'down'),
           }),
-          makeField(tr('templates.samples.metrics.warnCount', 'Warnings'), 2, undefined, {
-            compare: makeCompare('target', 0, 2, undefined, 'bad'),
+          makeField(tr('pages.briefSlots.activeIncidents', '未解决事件'), 1, 'count', {
+            compare: makeCompare('target', 0, 1, 'count', 'bad', 'up'),
           }),
-          makeField(tr('templates.samples.metrics.healthScore', 'Health score'), 96.2, '%', {
-            polarity: 'higher_better',
-            compare: makeCompare('target', 95, 1.2, '%', 'ok'),
+          makeField(tr('pages.briefSlots.approvals', '待审批'), 4, 'count', {
+            compare: makeCompare('previous', 2, 2, 'count', 'bad', 'up'),
           }),
         ],
       };
-    case 'daily-health-brief:checklist':
-    case 'scheduled-inspection:checklist':
+    case 'daily-health-brief:incidents':
+      return {
+        kind: 'bar',
+        unit: 'count',
+        categories: [
+          { label: '11-19', value: 2, unit: 'count' },
+          { label: '11-20', value: 5, unit: 'count', semantic: 'warn' },
+          { label: '11-21', value: 3, unit: 'count' },
+          { label: '11-22', value: 1, unit: 'count' },
+          { label: '11-23', value: 4, unit: 'count' },
+          { label: '11-24', value: 2, unit: 'count' },
+          { label: '11-25', value: 1, unit: 'count' },
+        ],
+      };
+    case 'daily-health-brief:waterline':
+      return {
+        kind: 'bar',
+        orientation: 'horizontal',
+        unit: '%',
+        categories: [
+          { label: `${tr('templates.samples.objects.eastStorage01', '华东存储节点-01')} /data`, value: 84.6, unit: '%', semantic: 'warn' },
+          { label: `${tr('templates.samples.objects.northCompute04', '华北计算节点-04')} /var`, value: 76.2, unit: '%' },
+          { label: `${tr('templates.samples.objects.backupNode02', '备份归档节点-02')} /archive`, value: 63.5, unit: '%' },
+          { label: `${tr('templates.samples.objects.appNode08', '应用节点-08')} /`, value: 51.8, unit: '%' },
+        ],
+      };
+    case 'daily-health-brief:services':
+      return {
+        columns: [
+          { key: 'name' },
+          { key: 'namespace' },
+          { key: 'environment' },
+          { key: 'status' },
+          { key: 'error_rate' },
+          { key: 'p99_seconds' },
+        ],
+        rows: [
+          {
+            name: tr('templates.samples.objects.coreTradeSvc', '核心交易服务'),
+            namespace: 'prod-core',
+            environment: 'prod',
+            status: 'healthy',
+            error_rate: 0.001,
+            p99_seconds: 0.14,
+          },
+          {
+            name: tr('templates.samples.objects.billSyncSvc', '账单同步服务'),
+            namespace: 'prod-fin',
+            environment: 'prod',
+            status: 'degraded',
+            error_rate: 0.024,
+            p99_seconds: 0.68,
+          },
+          {
+            name: tr('templates.samples.objects.userAuthSvc', '用户认证服务'),
+            namespace: 'prod-auth',
+            environment: 'prod',
+            status: 'healthy',
+            error_rate: 0.0005,
+            p99_seconds: 0.09,
+          },
+        ],
+      };
+
+    /* ---------- 8. Scheduled inspection ---------- */
+    case 'scheduled-inspection:score':
+      return {
+        score: 93.4,
+        dimensions: [
+          { key: 'hosts', passed: 27, judged: 29, unknown: 0, score: 93.1 },
+          { key: 'services', passed: 16, judged: 16, unknown: 0, score: 100 },
+          { key: 'security', passed: 11, judged: 15, unknown: 1, score: 86.7 },
+        ],
+      };
+    case 'scheduled-inspection:counts':
       return {
         items: [
-          { text: tr('templates.samples.items.checkPrimary', 'Primary store reachable'), result: 'pass' },
-          { text: tr('templates.samples.items.checkLag', 'Replication lag under 50 ms'), result: 'pass' },
-          { text: tr('templates.samples.items.checkBudget', 'Error budget check'), result: 'fail' },
+          makeField(tr('pages.inspection.pass', '通过'), 54, 'count', {
+            polarity: 'higher_better',
+            compare: makeCompare('previous', 51, 3, 'count', 'ok', 'up'),
+          }),
+          makeField(tr('pages.inspection.warn', '警告'), 4, 'count', {
+            compare: makeCompare('previous', 5, -1, 'count', 'ok', 'down'),
+          }),
+          makeField(tr('pages.inspection.fail', '失败'), 2, 'count', {
+            compare: makeCompare('previous', 1, 1, 'count', 'bad', 'up'),
+          }),
         ],
       };
-    case 'daily-health-brief:top_hosts':
+    case 'scheduled-inspection:distribution':
+      return {
+        kind: 'donut',
+        unit: 'count',
+        slices: [
+          { key: 'pass', label: tr('pages.inspection.pass', '通过'), value: 54 },
+          { key: 'warn', label: tr('pages.inspection.warn', '警告'), value: 4 },
+          { key: 'fail', label: tr('pages.inspection.fail', '失败'), value: 2 },
+          { key: 'nodata', label: tr('pages.inspection.nodata', '无数据'), value: 1 },
+        ],
+      };
+    case 'scheduled-inspection:changes':
+      return {
+        columns: [
+          { key: 'device_name' },
+          { key: 'check_id' },
+          { key: 'value' },
+          { key: 'status' },
+          { key: 'change' },
+        ],
+        rows: [
+          { device_name: tr('templates.samples.objects.prodNode11', '生产节点-11'), check_id: 'disk', value: '94.2%', status: 'fail', change: 'new' },
+          { device_name: tr('templates.samples.objects.prodNode14', '生产节点-14'), check_id: 'memory', value: '86.5%', status: 'warn', change: 'worse' },
+          { device_name: tr('templates.samples.objects.coreStore02', '核心存储-02'), check_id: 'time', value: '3 ms', status: 'pass', change: 'recovered' },
+        ],
+      };
+    case 'scheduled-inspection:checks':
       return {
         items: [
-          { label: 'db-01 /data', value: 0.86, unit: 'ratio' },
-          { label: 'api-node-01 /', value: 0.72, unit: 'ratio' },
-          { label: 'cache-01 /var', value: 0.58, unit: 'ratio' },
+          { text: tr('templates.samples.items.checkPrimary', '主库连接可用性正常'), result: 'pass' },
+          { text: tr('templates.samples.items.checkLag', '主从复制延迟低于 50 ms'), result: 'pass' },
+          { text: tr('templates.samples.items.checkDiskCap', '生产节点-11 /var/log 分区容量低于 90%'), result: 'fail' },
         ],
       };
+
+    /* ---------- 9. Capacity forecast (steady climb crossing threshold) ---------- */
+    case 'capacity-forecast:hosts':
+      // Steady monotonic climb crossing the 85% warning line over 7 days.
+      return {
+        kind: 'line',
+        unit: '%',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 85, '%'),
+        series: [
+          {
+            label: tr('templates.samples.objects.primaryVolA', '主库存储卷-甲'),
+            unit: '%',
+            points: [
+              [dayTsAt(0), 74.2],
+              [dayTsAt(1), 76.5],
+              [dayTsAt(2), 78.9],
+              [dayTsAt(3), 81.1],
+              [dayTsAt(4), 83.4],
+              [dayTsAt(5), 85.8],
+              [dayTsAt(6), 88.1],
+            ],
+          },
+          {
+            label: tr('templates.samples.objects.archiveVolB', '日志归档卷-乙'),
+            unit: '%',
+            points: [
+              [dayTsAt(0), 58.0],
+              [dayTsAt(1), 59.6],
+              [dayTsAt(2), 61.2],
+              [dayTsAt(3), 62.5],
+              [dayTsAt(4), 64.1],
+              [dayTsAt(5), 65.8],
+              [dayTsAt(6), 67.3],
+            ],
+          },
+        ],
+      };
+    case 'capacity-forecast:services':
+      return {
+        kind: 'line',
+        unit: '%',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 80, '%'),
+        series: [
+          {
+            label: tr('templates.samples.objects.reportComputeSvc', '报表计算服务'),
+            unit: '%',
+            points: [
+              [dayTsAt(0), 61.4],
+              [dayTsAt(1), 63.8],
+              [dayTsAt(2), 66.2],
+              [dayTsAt(3), 68.5],
+              [dayTsAt(4), 70.9],
+              [dayTsAt(5), 73.1],
+              [dayTsAt(6), 75.4],
+            ],
+          },
+          {
+            label: tr('templates.samples.objects.streamAggSvc', '流式聚合服务'),
+            unit: '%',
+            points: [
+              [dayTsAt(0), 48.2],
+              [dayTsAt(1), 49.5],
+              [dayTsAt(2), 51.0],
+              [dayTsAt(3), 52.8],
+              [dayTsAt(4), 54.3],
+              [dayTsAt(5), 55.9],
+              [dayTsAt(6), 57.6],
+            ],
+          },
+        ],
+      };
+    case 'capacity-forecast:top':
+      return {
+        kind: 'bar',
+        orientation: 'horizontal',
+        unit: '%',
+        categories: [
+          { label: tr('templates.samples.objects.primaryVolA', '主库存储卷-甲'), value: 88.1, unit: '%', semantic: 'error' },
+          { label: tr('templates.samples.objects.reportComputeSvc', '报表计算服务'), value: 79.4, unit: '%', semantic: 'warn' },
+          { label: tr('templates.samples.objects.archiveVolB', '日志归档卷-乙'), value: 67.3, unit: '%' },
+          { label: tr('templates.samples.objects.streamAggSvc', '流式聚合服务'), value: 54.8, unit: '%' },
+        ],
+      };
+    case 'capacity-forecast:forecast':
+      return {
+        kind: 'bar',
+        orientation: 'horizontal',
+        unit: '%',
+        categories: [
+          { label: tr('templates.samples.objects.primaryVolA', '主库存储卷-甲'), value: 97.6, unit: '%', semantic: 'error' },
+          { label: tr('templates.samples.objects.reportComputeSvc', '报表计算服务'), value: 89.2, unit: '%', semantic: 'warn' },
+          { label: tr('templates.samples.objects.archiveVolB', '日志归档卷-乙'), value: 78.5, unit: '%' },
+          { label: tr('templates.samples.objects.streamAggSvc', '流式聚合服务'), value: 62.1, unit: '%' },
+        ],
+      };
+    case 'capacity-forecast:waterline':
+      return {
+        kind: 'gauge',
+        unit: '%',
+        field: makeField(tr('templates.samples.metrics.currentWaterline', '当前水位'), 88.1, '%'),
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 85, '%'),
+      };
+    case 'capacity-forecast:trend':
+      return {
+        kind: 'area',
+        unit: '%',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 85, '%'),
+        series: [
+          {
+            label: tr('templates.samples.objects.primaryVolA', '主库存储卷-甲'),
+            unit: '%',
+            points: [
+              [dayTsAt(0), 71.5],
+              [dayTsAt(2), 75.2],
+              [dayTsAt(4), 79.4],
+              [dayTsAt(6), 83.8],
+              [dayTsAt(8), 88.1],
+            ],
+          },
+        ],
+      };
+
+    /* ---------- 10. Security posture (findings & remediation) ---------- */
+    case 'security-posture:severity':
+      return {
+        items: [
+          makeField(tr('pages.slots.critical', '严重告警'), 2, 'count', {
+            compare: makeCompare('previous', 4, -2, 'count', 'ok', 'down'),
+          }),
+          makeField(tr('pages.slots.high', '高危基线'), 7, 'count', {
+            compare: makeCompare('previous', 12, -5, 'count', 'ok', 'down'),
+          }),
+          makeField(tr('pages.slots.fixed', '近 7 天已修复'), 19, 'count', {
+            polarity: 'higher_better',
+            compare: makeCompare('previous', 11, 8, 'count', 'ok', 'up'),
+          }),
+          makeField(tr('pages.slots.scanned', '已扫描主机'), 36, 'count', {
+            polarity: 'higher_better',
+            compare: makeCompare('previous', 36, 0, 'count', 'info', 'flat'),
+          }),
+        ],
+      };
+    case 'security-posture:progress':
+      return {
+        kind: 'donut',
+        unit: 'count',
+        slices: [
+          { key: 'fixed', label: tr('table.values.fixed', '已修复'), value: 19 },
+          { key: 'open', label: tr('table.values.open', '未处置'), value: 9 },
+          { key: 'accepted', label: tr('table.values.accepted', '已接受'), value: 4 },
+          { key: 'ignored', label: tr('table.values.ignored', '已忽略'), value: 2 },
+        ],
+      };
+    case 'security-posture:findings':
+      return {
+        columns: [
+          { key: 'host' },
+          { key: 'rule' },
+          { key: 'severity' },
+          { key: 'status' },
+          { key: 'title' },
+        ],
+        rows: [
+          {
+            host: tr('templates.samples.objects.edgeAccess03', '边缘接入机-03'),
+            rule: 'SEC-SSH-001',
+            severity: 'critical',
+            status: 'open',
+            title: tr('templates.samples.items.findingRootLogin', '服务配置允许高权限远程登录'),
+          },
+          {
+            host: tr('templates.samples.objects.bastion01', '运维跳板机-01'),
+            rule: 'SEC-PERM-004',
+            severity: 'high',
+            status: 'open',
+            title: tr('templates.samples.items.findingPrivEsc', '存在未受限的提权规则'),
+          },
+          {
+            host: tr('templates.samples.objects.dataAgg05', '数据汇聚机-05'),
+            rule: 'SEC-FS-012',
+            severity: 'high',
+            status: 'fixed',
+            title: tr('templates.samples.items.findingWritable', '服务单元目录存在全局可写权限'),
+          },
+        ],
+      };
+
+    /* ---------- 11. Monthly ops review ---------- */
     case 'monthly-ops-review:metrics':
       return {
         items: [
-          makeField(tr('pages.briefSlots.monthIncidents', 'Incidents'), 42, 'count', {
+          makeField(tr('pages.briefSlots.monthIncidents', '事件数'), 42, 'count', {
             polarity: 'lower_better',
             compare: makeCompare('previous', 48, -6, 'count', 'ok', 'down'),
           }),
-          makeField(tr('pages.briefSlots.monthDetect', 'Mean time to detect'), 6.4, 'min', {
+          makeField(tr('pages.briefSlots.monthDetect', '平均发现用时'), 6.4, 'min', {
             polarity: 'lower_better',
             compare: makeCompare('previous', 8.2, -1.8, 'min', 'ok', 'down'),
           }),
-          makeField(tr('pages.briefSlots.monthRecover', 'Mean time to recover'), 28.5, 'min', {
+          makeField(tr('pages.briefSlots.monthRecover', '平均恢复用时'), 28.5, 'min', {
             polarity: 'lower_better',
             compare: makeCompare('previous', 34, -5.5, 'min', 'ok', 'down'),
           }),
-          makeField(tr('pages.briefSlots.monthAdoption', 'AI diagnosis adoption'), 82, '%', {
+          makeField(tr('pages.briefSlots.monthAdoption', 'AI 定位采纳率'), 82, '%', {
             polarity: 'higher_better',
             compare: makeCompare('previous', 74, 8, '%', 'ok', 'up', 'pp'),
           }),
@@ -381,11 +1141,11 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
         orientation: 'horizontal',
         unit: 'count',
         categories: [
-          { label: '订单服务', value: 11, unit: 'count' },
-          { label: '支付服务', value: 9, unit: 'count' },
-          { label: '网关服务', value: 7, unit: 'count' },
-          { label: '用户服务', value: 6, unit: 'count' },
-          { label: '通知服务', value: 4, unit: 'count' },
+          { label: tr('templates.samples.objects.orderCore', '订单服务'), value: 11, unit: 'count' },
+          { label: tr('templates.samples.objects.paySvc', '支付服务'), value: 9, unit: 'count' },
+          { label: tr('templates.samples.objects.gwSvc', '网关服务'), value: 7, unit: 'count' },
+          { label: tr('templates.samples.objects.userAuthSvc', '用户服务'), value: 6, unit: 'count' },
+          { label: tr('templates.samples.objects.notifySvc', '通知服务'), value: 4, unit: 'count' },
         ],
       };
     case 'monthly-ops-review:rules':
@@ -394,11 +1154,11 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
         orientation: 'horizontal',
         unit: 'count',
         categories: [
-          { label: '接口 P99 延迟过高', value: 12, unit: 'count' },
-          { label: '服务 5xx 错误率突增', value: 9, unit: 'count' },
-          { label: '主机磁盘使用率超限', value: 7, unit: 'count' },
-          { label: '容器内存逼近限额', value: 5, unit: 'count' },
-          { label: '主库连接数过高', value: 4, unit: 'count' },
+          { label: tr('templates.samples.monthly.rule1', '接口 P99 延迟过高'), value: 12, unit: 'count' },
+          { label: tr('templates.samples.monthly.rule2', '服务 5xx 错误率突增'), value: 9, unit: 'count' },
+          { label: tr('templates.samples.monthly.rule3', '主机磁盘使用率超限'), value: 7, unit: 'count' },
+          { label: tr('templates.samples.monthly.rule4', '容器内存逼近限额'), value: 5, unit: 'count' },
+          { label: tr('templates.samples.monthly.rule5', '主库连接数过高'), value: 4, unit: 'count' },
         ],
       };
     case 'monthly-ops-review:major':
@@ -413,27 +1173,27 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
         ],
         rows: [
           {
-            title: '订单创建接口 P99 延迟突增',
+            title: tr('templates.samples.monthly.major1Title', '订单创建接口 P99 延迟突增'),
             severity: 'P1',
-            service: '订单服务',
+            service: tr('templates.samples.objects.orderCore', '订单服务'),
             duration_minutes: 42,
-            root_cause: '下游连接池耗尽导致请求排队',
+            root_cause: tr('templates.samples.monthly.major1Cause', '下游连接池耗尽导致请求排队'),
             postmortem: 'confirmed',
           },
           {
-            title: '支付回调 5xx 错误率超阈值',
+            title: tr('templates.samples.monthly.major2Title', '支付回调 5xx 错误率超阈值'),
             severity: 'P2',
-            service: '支付服务',
+            service: tr('templates.samples.objects.paySvc', '支付服务'),
             duration_minutes: 28,
-            root_cause: '变更后超时配置过短触发重试风暴',
+            root_cause: tr('templates.samples.monthly.major2Cause', '变更后超时配置过短触发重试风暴'),
             postmortem: 'confirmed',
           },
           {
-            title: '网关上游健康检查间歇超时',
+            title: tr('templates.samples.monthly.major3Title', '网关上游健康检查间歇超时'),
             severity: 'P2',
-            service: '网关服务',
+            service: tr('templates.samples.objects.gwSvc', '网关服务'),
             duration_minutes: 19,
-            root_cause: '单节点满载未及时摘流',
+            root_cause: tr('templates.samples.monthly.major3Cause', '单节点满载未及时摘流'),
             postmortem: 'draft',
           },
         ],
@@ -448,257 +1208,266 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
         ],
         rows: [
           {
-            text: '为下游访问链路补充连接池上限告警与熔断降级',
-            owner: '值班研发',
+            text: tr('templates.samples.monthly.act1Text', '为下游访问链路补充连接池上限告警与熔断降级'),
+            owner: tr('templates.samples.monthly.act1Owner', '值班研发'),
             status: 'done',
-            incident: '订单创建接口 P99 延迟突增',
+            incident: tr('templates.samples.monthly.major1Title', '订单创建接口 P99 延迟突增'),
           },
           {
-            text: '发布前自动校验上游与下游超时层级配置',
-            owner: '平台运维',
+            text: tr('templates.samples.monthly.act2Text', '发布前自动校验上游与下游超时层级配置'),
+            owner: tr('templates.samples.monthly.act2Owner', '平台运维'),
             status: 'open',
-            incident: '支付回调 5xx 错误率超阈值',
+            incident: tr('templates.samples.monthly.major2Title', '支付回调 5xx 错误率超阈值'),
           },
           {
-            text: '在网关层增加慢节点自动摘除与半开探测',
-            owner: '基础设施组',
+            text: tr('templates.samples.monthly.act3Text', '在网关层增加慢节点自动摘除与半开探测'),
+            owner: tr('templates.samples.monthly.act3Owner', '基础设施组'),
             status: 'open',
-            incident: '网关上游健康检查间歇超时',
+            incident: tr('templates.samples.monthly.major3Title', '网关上游健康检查间歇超时'),
           },
         ],
       };
-    case 'scheduled-inspection:summary':
-      return {
-        kind: 'pie',
-        unit: '',
-        slices: [
-          { key: 'passed', label: tr('checklist.pass', 'Passed'), value: 42 },
-          { key: 'warn', label: tr('evidence.state.warn', 'Warn'), value: 3 },
-          { key: 'failed', label: tr('checklist.fail', 'Failed'), value: 1 },
-        ],
-      };
-    case 'post-release-verify:metrics':
-      return {
-        items: [
-          makeField(tr('templates.samples.metrics.errorRate', 'Error rate'), 0.004, 'ratio', {
-            compare: makeCompare('previous', 0.018, -0.014, 'ratio', 'ok', 'down'),
-          }),
-          makeField(tr('templates.samples.metrics.p99Latency', 'P99 latency'), 185, 'ms', {
-            compare: makeCompare('previous', 310, -125, 'ms', 'ok', 'down'),
-          }),
-          makeField(tr('templates.samples.metrics.requestRate', 'Request rate'), 1420, 'rps', {
-            polarity: 'higher_better',
-            compare: makeCompare('previous', 1380, 40, 'rps', 'ok', 'up'),
-          }),
-        ],
-      };
-    case 'post-release-verify:error_compare':
-      return {
-        items: [
-          {
-            label: tr('templates.samples.metrics.errorRate', 'Error rate'),
-            direction: 'lower_better',
-            before: makeField(tr('templates.samples.metrics.errorRate', 'Error rate'), 0.018, 'ratio'),
-            after: makeField(tr('templates.samples.metrics.errorRate', 'Error rate'), 0.004, 'ratio'),
-            delta: -0.014,
-            tone: 'ok',
-            state: 'ok',
-          },
-          {
-            label: tr('templates.samples.metrics.p99Latency', 'P99 latency'),
-            direction: 'lower_better',
-            before: makeField(tr('templates.samples.metrics.p99Latency', 'P99 latency'), 310, 'ms'),
-            after: makeField(tr('templates.samples.metrics.p99Latency', 'P99 latency'), 185, 'ms'),
-            delta: -125,
-            tone: 'ok',
-            state: 'ok',
-          },
-        ],
-      };
-    case 'capacity-forecast:metrics':
-      return {
-        items: [
-          makeField(tr('templates.samples.metrics.currentWaterline', 'Current waterline'), 0.78, 'ratio', {
-            compare: makeCompare('threshold', 0.85, -0.07, 'ratio', 'ok', 'down'),
-          }),
-          makeField(tr('templates.samples.metrics.cpuUsage', 'CPU usage'), 0.62, 'ratio', {
-            compare: makeCompare('baseline', 0.54, 0.08, 'ratio', 'bad', 'up'),
-          }),
-          makeField(tr('templates.samples.metrics.memoryUsage', 'Memory usage'), 0.74, 'ratio', {
-            compare: makeCompare('baseline', 0.68, 0.06, 'ratio', 'bad', 'up'),
-          }),
-        ],
-      };
-    case 'capacity-forecast:trend':
-      return {
-        kind: 'line',
-        unit: 'ratio',
-        threshold: makeField(tr('kpiCompare.threshold', 'Threshold'), 0.85, 'ratio'),
-        series: [
-          {
-            label: 'db-01 /data',
-            unit: 'ratio',
-            points: [
-              [dayTsAt(0), 0.68],
-              [dayTsAt(1), 0.71],
-              [dayTsAt(2), 0.74],
-              [dayTsAt(3), 0.76],
-              [dayTsAt(4), 0.78],
-            ],
-          },
-          {
-            label: 'order-service (mem)',
-            unit: 'ratio',
-            points: [
-              [dayTsAt(0), 0.52],
-              [dayTsAt(1), 0.54],
-              [dayTsAt(2), 0.58],
-              [dayTsAt(3), 0.61],
-              [dayTsAt(4), 0.64],
-            ],
-          },
-        ],
-      };
-    case 'capacity-forecast:waterline':
-      return {
-        kind: 'gauge',
-        unit: 'ratio',
-        field: makeField(tr('templates.samples.metrics.currentWaterline', 'Current waterline'), 0.78, 'ratio'),
-        threshold: makeField(tr('kpiCompare.threshold', 'Threshold'), 0.85, 'ratio'),
-      };
-    case 'capacity-forecast:ranking':
-      return {
-        items: [
-          { label: 'db-01 /data', value: 0.86, unit: 'ratio' },
-          { label: 'worker-02 /var', value: 0.72, unit: 'ratio' },
-          { label: 'api-01 /', value: 0.54, unit: 'ratio' },
-        ],
-      };
-    case 'security-posture:metrics':
-      return {
-        items: [
-          makeField(tr('templates.samples.metrics.healthScore', 'Health score'), 89.5, '%', {
-            polarity: 'higher_better',
-            compare: makeCompare('target', 90, -0.5, '%', 'bad', 'down'),
-          }),
-          makeField(tr('templates.samples.metrics.warnCount', 'Warnings'), 3, undefined, {
-            compare: makeCompare('target', 0, 3, undefined, 'bad', 'up'),
-          }),
-          makeField(tr('templates.samples.metrics.totalChecks', 'Total checks'), 148, undefined, {
-            polarity: 'higher_better',
-            compare: makeCompare('previous', 148, 0, undefined, 'info', 'flat'),
-          }),
-        ],
-      };
-    case 'security-posture:severity_pie':
-      return {
-        kind: 'pie',
-        unit: '',
-        slices: [
-          { key: 'high', label: tr('evidence.state.abnormal', 'High'), value: 3 },
-          { key: 'medium', label: tr('evidence.state.warn', 'Medium'), value: 11 },
-          { key: 'low', label: tr('evidence.state.normal', 'Low'), value: 24 },
-        ],
-      };
-    case 'security-posture:findings':
-      return {
-        items: [
-          {
-            text: `node-01 · ${tr('templates.samples.items.findingRootLogin', 'Privileged remote login enabled')}`,
-            result: 'fail',
-          },
-          {
-            text: `node-02 · ${tr('templates.samples.items.findingPrivEsc', 'Unrestricted privilege escalation rule')}`,
-            result: 'fail',
-          },
-          {
-            text: `node-01 · ${tr('templates.samples.items.findingWritable', 'World-writable directory permission')}`,
-            result: 'unknown',
-          },
-        ],
-      };
+
+    /* ---------- 12. Chart card templates (diverging curves, throughput ranking, heatmap) ---------- */
+    case 'trend-comparison:trend':
     case 'trend-comparison:chart':
+      // Two regional clusters diverging during a transient spike.
       return {
         kind: 'line',
         unit: 'ms',
         series: [
           {
-            label: 'gateway',
+            label: tr('templates.samples.objects.eastAz', '华东可用区'),
             unit: 'ms',
             points: [
-              [tsAt(0), 22],
-              [tsAt(5), 28],
-              [tsAt(10), 48],
-              [tsAt(15), 35],
-              [tsAt(20), 26],
+              [tsAt(0), 32],
+              [tsAt(4), 36],
+              [tsAt(8), 41],
+              [tsAt(12), 78],
+              [tsAt(16), 96],
+              [tsAt(20), 84],
+              [tsAt(24), 62],
             ],
           },
           {
-            label: 'order-service',
+            label: tr('templates.samples.objects.southAz', '华南可用区'),
             unit: 'ms',
             points: [
-              [tsAt(0), 44],
-              [tsAt(5), 52],
-              [tsAt(10), 118],
-              [tsAt(15), 82],
-              [tsAt(20), 50],
+              [tsAt(0), 29],
+              [tsAt(4), 31],
+              [tsAt(8), 33],
+              [tsAt(12), 35],
+              [tsAt(16), 38],
+              [tsAt(20), 36],
+              [tsAt(24), 34],
             ],
           },
         ],
       };
+    case 'top-n-ranking:ranking':
     case 'top-n-ranking:chart':
+      // Distinct unit (MiB/s) and distinct node names.
       return {
         kind: 'bar',
-        unit: 'ratio',
+        orientation: 'horizontal',
+        unit: 'MiB/s',
         categories: [
-          { label: 'datastore-01', value: 0.86, unit: 'ratio', semantic: 'error' },
-          { label: 'order-service', value: 0.64, unit: 'ratio', semantic: 'warn' },
-          { label: 'cache-01', value: 0.42, unit: 'ratio' },
-          { label: 'gateway', value: 0.28, unit: 'ratio' },
+          { label: tr('templates.samples.objects.cdnNode', '内容分发节点'), value: 486, unit: 'MiB/s', semantic: 'error' },
+          { label: tr('templates.samples.objects.mediaNode', '媒体处理节点'), value: 342, unit: 'MiB/s', semantic: 'warn' },
+          { label: tr('templates.samples.objects.syncNode', '数据同步节点'), value: 218, unit: 'MiB/s' },
+          { label: tr('templates.samples.objects.searchNode', '搜索索引节点'), value: 129, unit: 'MiB/s' },
+          { label: tr('templates.samples.objects.backupXferNode', '备份传输节点'), value: 74, unit: 'MiB/s' },
         ],
       };
+    case 'distribution-heatmap:heatmap':
     case 'distribution-heatmap:chart':
       return {
         kind: 'heatmap',
-        unit: '',
+        unit: 'count',
         points: [
-          { x: tsAt(0), y: '10ms', value: 42 },
-          { x: tsAt(0), y: '50ms', value: 28 },
-          { x: tsAt(0), y: '200ms', value: 9 },
-          { x: tsAt(5), y: '50ms', value: 36 },
-          { x: tsAt(5), y: '200ms', value: 44 },
-          { x: tsAt(5), y: '500ms', value: 18 },
-          { x: tsAt(10), y: '200ms', value: 24 },
-          { x: tsAt(10), y: '500ms', value: 52 },
-          { x: tsAt(10), y: '1s', value: 19 },
+          { x: tsAt(0), y: '20ms', value: 84 },
+          { x: tsAt(0), y: '80ms', value: 31 },
+          { x: tsAt(0), y: '250ms', value: 7 },
+          { x: tsAt(0), y: '800ms', value: 1 },
+          { x: tsAt(5), y: '20ms', value: 46 },
+          { x: tsAt(5), y: '80ms', value: 58 },
+          { x: tsAt(5), y: '250ms', value: 39 },
+          { x: tsAt(5), y: '800ms', value: 14 },
+          { x: tsAt(10), y: '20ms', value: 19 },
+          { x: tsAt(10), y: '80ms', value: 44 },
+          { x: tsAt(10), y: '250ms', value: 68 },
+          { x: tsAt(10), y: '800ms', value: 33 },
+          { x: tsAt(15), y: '20ms', value: 54 },
+          { x: tsAt(15), y: '80ms', value: 49 },
+          { x: tsAt(15), y: '250ms', value: 22 },
+          { x: tsAt(15), y: '800ms', value: 5 },
+        ],
+      };
+
+    /* ---------- 13. Hidden templates (kept coherent if previewed directly) ---------- */
+    case 'k8s-cluster-audit:metrics':
+      return {
+        items: [
+          makeField(tr('templates.samples.metrics.cpuAlloc', 'CPU 分配率'), 68.5, '%', {
+            compare: makeCompare('threshold', 80, -11.5, '%', 'ok', 'down', 'pp'),
+          }),
+          makeField(tr('templates.samples.metrics.memAlloc', '内存分配率'), 74.2, '%', {
+            compare: makeCompare('threshold', 85, -10.8, '%', 'ok', 'down', 'pp'),
+          }),
+          makeField(tr('templates.samples.metrics.restarts', '重启次数'), 2, 'count', {
+            compare: makeCompare('previous', 5, -3, 'count', 'ok', 'down'),
+          }),
+        ],
+      };
+    case 'k8s-cluster-audit:nodes':
+      return {
+        kind: 'bar',
+        orientation: 'horizontal',
+        unit: '%',
+        categories: [
+          { label: tr('templates.samples.objects.clusterNode01', '计算节点-01'), value: 78.4, unit: '%' },
+          { label: tr('templates.samples.objects.clusterNode02', '计算节点-02'), value: 64.1, unit: '%' },
+          { label: tr('templates.samples.objects.clusterNode03', '计算节点-03'), value: 52.7, unit: '%' },
+        ],
+      };
+    case 'k8s-cluster-audit:workloads':
+      return {
+        columns: [{ key: 'name' }, { key: 'ready' }, { key: 'restarts' }],
+        rows: [
+          { name: tr('templates.samples.objects.workerGroupA', '计算工作组-A'), ready: '6/6', restarts: 0 },
+          { name: tr('templates.samples.objects.workerGroupB', '异步消费组-B'), ready: '3/4', restarts: 2 },
+        ],
+      };
+    case 'k8s-cluster-audit:events':
+      return {
+        columns: [{ key: 'at' }, { key: 'object' }, { key: 'title' }],
+        rows: [
+          { at: '10:12', object: tr('templates.samples.objects.workerGroupB', '异步消费组-B'), title: tr('templates.samples.items.clusterWarnEvent', '调度等待可用内存资源') },
+        ],
+      };
+    case 'middleware-health:instance':
+      return {
+        pairs: [
+          { key: tr('pages.slots.instance', '实例'), text: tr('templates.samples.objects.coreStorePool', '核心存储实例-01') },
+          { key: tr('table.columns.status', '状态'), text: tr('table.values.healthy', '健康') },
+        ],
+      };
+    case 'middleware-health:metrics':
+      return {
+        items: [
+          makeField(tr('pages.slots.connections', '连接数'), 64.2, '%', {
+            compare: makeCompare('threshold', 80, -15.8, '%', 'ok', 'down', 'pp'),
+          }),
+          makeField(tr('pages.slots.throughput', '吞吐量'), 3420, 'rps', {
+            polarity: 'higher_better',
+            compare: makeCompare('baseline', 3100, 320, 'rps', 'ok', 'up'),
+          }),
+          makeField(tr('pages.slots.latency', '延迟'), 4.6, 'ms', {
+            compare: makeCompare('threshold', 10, -5.4, 'ms', 'ok', 'down'),
+          }),
+        ],
+      };
+    case 'middleware-health:connections':
+      return {
+        kind: 'gauge',
+        unit: '%',
+        field: makeField(tr('pages.slots.connections', '连接数'), 64.2, '%'),
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 80, '%'),
+      };
+    case 'middleware-health:series':
+      return {
+        kind: 'line',
+        unit: 'ms',
+        series: [
+          {
+            label: tr('templates.samples.objects.coreStorePool', '核心存储实例-01'),
+            unit: 'ms',
+            points: [
+              [tsAt(0), 4.1],
+              [tsAt(5), 4.4],
+              [tsAt(10), 4.9],
+              [tsAt(15), 4.5],
+              [tsAt(20), 4.6],
+            ],
+          },
+        ],
+      };
+    case 'cert-and-dep-expiry:counts':
+      return {
+        items: [
+          makeField(tr('templates.samples.metrics.expiring14d', '14 日内到期'), 1, 'count', {
+            compare: makeCompare('target', 0, 1, 'count', 'bad', 'up'),
+          }),
+          makeField(tr('templates.samples.metrics.expiring30d', '30 日内到期'), 3, 'count', {
+            compare: makeCompare('previous', 2, 1, 'count', 'bad', 'up'),
+          }),
+        ],
+      };
+    case 'cert-and-dep-expiry:expiry':
+      return {
+        kind: 'bar',
+        orientation: 'horizontal',
+        unit: 'd',
+        categories: [
+          { label: tr('templates.samples.objects.authGatewayEndpoint', '认证网关入口'), value: 9, unit: 'd', semantic: 'error' },
+          { label: tr('templates.samples.objects.extCallbackEndpoint', '外部回调端点'), value: 21, unit: 'd', semantic: 'warn' },
+          { label: tr('templates.samples.objects.portalEndpoint', '控制台入口'), value: 58, unit: 'd' },
+        ],
+      };
+    case 'cert-and-dep-expiry:dependencies':
+      return {
+        columns: [{ key: 'object' }, { key: 'days_remaining' }, { key: 'status' }],
+        rows: [
+          { object: tr('templates.samples.objects.authGatewayEndpoint', '认证网关入口'), days_remaining: 9, status: 'warn' },
+          { object: tr('templates.samples.objects.extCallbackEndpoint', '外部回调端点'), days_remaining: 21, status: 'ok' },
         ],
       };
   }
 
+  /* ---------- Generic fallback per block type ---------- */
   switch (blk.type) {
     case 'callout': {
-      const title = blk.title_key ? tr(blk.title_key, blk.title || '') : (blk.title || tr('blocks.defaultTitle.callout', 'Conclusion'));
+      const title = blk.title_key ? tr(blk.title_key, blk.title || '') : (blk.title || tr('blocks.defaultTitle.callout', '结论'));
       return {
         tone: 'warn',
         points: [tr(`templates.summaries.${canonicalKey}`, title)],
       };
     }
     case 'text':
-      return { body: tr(`templates.summaries.${canonicalKey}`, tr('blocks.defaultTitle.text', 'Notes')) };
+      return { body: tr(`templates.summaries.${canonicalKey}`, tr('blocks.defaultTitle.text', '补充说明')) };
     case 'stats':
       return {
         items: [
-          makeField(tr('templates.samples.metrics.totalChecks', 'Total checks'), 128, undefined, {
+          makeField(tr('templates.samples.metrics.totalChecks', '检查总数'), 128, 'count', {
             polarity: 'higher_better',
-            compare: makeCompare('previous', 120, 8, undefined, 'ok'),
+            compare: makeCompare('previous', 120, 8, 'count', 'ok'),
           }),
-          makeField(tr('templates.samples.metrics.warnCount', 'Warnings'), 2, undefined, {
-            compare: makeCompare('target', 0, 2, undefined, 'bad'),
+          makeField(tr('templates.samples.metrics.warnCount', '告警项数'), 2, 'count', {
+            compare: makeCompare('target', 0, 2, 'count', 'bad'),
           }),
-          makeField(tr('templates.samples.metrics.healthScore', 'Health score'), 96, '%', {
+          makeField(tr('templates.samples.metrics.healthScore', '健康评分'), 96, '%', {
             polarity: 'higher_better',
-            compare: makeCompare('target', 95, 1, '%', 'ok'),
+            compare: makeCompare('target', 95, 1, '%', 'ok', 'up', 'pp'),
           }),
+        ],
+      };
+    case 'sparkline':
+      return {
+        kind: 'line',
+        unit: 'ms',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 300, 'ms'),
+        series: [
+          {
+            label: tr('templates.samples.objects.coreService', '核心服务'),
+            unit: 'ms',
+            points: [
+              [tsAt(0), 115],
+              [tsAt(5), 142],
+              [tsAt(10), 268],
+              [tsAt(15), 210],
+              [tsAt(20), 148],
+            ],
+          },
         ],
       };
     case 'chart': {
@@ -706,48 +1475,48 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       if (kind === 'pie' || kind === 'donut') {
         return {
           kind,
-          unit: '',
+          unit: 'count',
           slices: [
-            { key: 'passed', label: tr('checklist.pass', 'Passed'), value: 38 },
-            { key: 'warn', label: tr('evidence.state.warn', 'Warn'), value: 4 },
-            { key: 'failed', label: tr('checklist.fail', 'Failed'), value: 1 },
+            { key: 'passed', label: tr('checklist.pass', '通过'), value: 38 },
+            { key: 'warn', label: tr('evidence.state.warn', '告警'), value: 4 },
+            { key: 'failed', label: tr('checklist.fail', '未通过'), value: 1 },
           ],
         };
       }
       if (kind === 'bar' || kind === 'stacked_bar') {
         return {
           kind,
-          unit: 'ratio',
+          unit: '%',
           categories: [
-            { label: 'api-01', value: 0.82, unit: 'ratio', semantic: 'warn' },
-            { label: 'api-02', value: 0.64, unit: 'ratio' },
-            { label: 'api-03', value: 0.41, unit: 'ratio' },
+            { label: tr('templates.samples.objects.eastStorage01', '华东存储节点-01'), value: 82.4, unit: '%', semantic: 'warn' },
+            { label: tr('templates.samples.objects.northCompute04', '华北计算节点-04'), value: 64.1, unit: '%' },
+            { label: tr('templates.samples.objects.appNode08', '应用节点-08'), value: 41.8, unit: '%' },
           ],
         };
       }
       if (kind === 'gauge' || kind === 'progress') {
         return {
           kind,
-          unit: 'ratio',
-          field: makeField(tr('templates.samples.metrics.currentWaterline', 'Current waterline'), 0.74, 'ratio'),
-          threshold: makeField(tr('kpiCompare.threshold', 'Threshold'), 0.85, 'ratio'),
+          unit: '%',
+          field: makeField(tr('templates.samples.metrics.currentWaterline', '当前水位'), 74.5, '%'),
+          threshold: makeField(tr('kpiCompare.threshold', '阈值'), 85, '%'),
         };
       }
       if (kind === 'area') {
         return {
           kind: 'area',
-          unit: 'ratio',
-          threshold: makeField(tr('kpiCompare.threshold', 'Threshold'), 0.8, 'ratio'),
+          unit: '%',
+          threshold: makeField(tr('kpiCompare.threshold', '阈值'), 80, '%'),
           series: [
             {
-              label: tr('templates.samples.metrics.cpuUsage', 'CPU usage'),
-              unit: 'ratio',
+              label: tr('templates.samples.metrics.cpuUsage', 'CPU 使用率'),
+              unit: '%',
               points: [
-                [tsAt(0), 0.32],
-                [tsAt(5), 0.44],
-                [tsAt(10), 0.68],
-                [tsAt(15), 0.56],
-                [tsAt(20), 0.42],
+                [tsAt(0), 32],
+                [tsAt(5), 44],
+                [tsAt(10), 68],
+                [tsAt(15), 56],
+                [tsAt(20), 42],
               ],
             },
           ],
@@ -756,7 +1525,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       return {
         kind: 'line',
         unit: 'ms',
-        threshold: makeField(tr('kpiCompare.threshold', 'Threshold'), 300, 'ms'),
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 300, 'ms'),
         series: [
           {
             label: 'P99',
@@ -775,25 +1544,25 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'ranking':
       return {
         items: [
-          { label: 'gateway', value: 84, unit: '%' },
-          { label: 'order-service', value: 62, unit: '%' },
-          { label: 'datastore-01', value: 41, unit: '%' },
+          { label: tr('templates.samples.objects.gwSvc', '网关服务'), value: 84, unit: '%' },
+          { label: tr('templates.samples.objects.orderCore', '订单服务'), value: 62, unit: '%' },
+          { label: tr('templates.samples.objects.ledgerDb', '账务主库'), value: 41, unit: '%' },
         ],
       };
     case 'timeline':
       return {
         events: [
-          { at: tsAt(0), label: 'P99 latency breach', kind: 'alert' },
-          { at: tsAt(6), label: 'Traffic shifted to backup pool', kind: 'change' },
-          { at: tsAt(12), label: 'Metrics recovered below threshold', kind: 'normal' },
+          { at: tsAt(0), label: tr('templates.samples.items.timelineAlert', 'P99 延迟超出阈值'), kind: 'alert' },
+          { at: tsAt(6), label: tr('templates.samples.items.timelineShift', '流量切换至备用池'), kind: 'change' },
+          { at: tsAt(12), label: tr('templates.samples.items.timelineRecover', '指标回落至正常区间'), kind: 'normal' },
         ],
       };
     case 'topology':
       return {
         nodes: [
-          { id: 'gw', name: 'gateway', status: 'ok' },
-          { id: 'ord', name: 'order-service', status: 'warn' },
-          { id: 'ds', name: 'datastore-01', status: 'bad' },
+          { id: 'gw', name: tr('templates.samples.objects.gwSvc', '网关服务'), status: 'ok' },
+          { id: 'ord', name: tr('templates.samples.objects.orderCore', '订单服务'), status: 'warn' },
+          { id: 'ds', name: tr('templates.samples.objects.ledgerDb', '账务主库'), status: 'bad' },
         ],
         edges: [
           { from: 'gw', to: 'ord' },
@@ -803,37 +1572,37 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'table':
       return {
         columns: [
-          { key: 'object', label: tr('blocks.defaultTitle.kv', 'Object') },
-          { key: 'value', label: tr('templates.samples.metrics.errorRate', 'Error rate') },
-          { key: 'status', label: tr('evidence.state.warn', 'Status') },
+          { key: 'object', label: tr('table.columns.object', '对象') },
+          { key: 'value', label: tr('templates.samples.metrics.errorRate', '错误率') },
+          { key: 'status', label: tr('table.columns.status', '状态') },
         ],
         rows: [
-          { object: 'order-service', value: 0.048, status: tr('evidence.state.abnormal', 'Abnormal') },
-          { object: 'gateway', value: 0.003, status: tr('evidence.state.normal', 'Normal') },
+          { object: tr('templates.samples.objects.orderCore', '订单服务'), value: 0.048, status: tr('evidence.state.abnormal', '异常') },
+          { object: tr('templates.samples.objects.gwSvc', '网关服务'), value: 0.003, status: tr('evidence.state.normal', '正常') },
         ],
       };
     case 'kv':
       return {
         pairs: [
-          { key: 'order-service', text: 'v2.4.1' },
+          { key: tr('templates.samples.objects.orderCore', '订单服务'), text: 'v2.4.1' },
           {
-            key: tr('templates.samples.metrics.errorRate', 'Error rate'),
-            field: makeField(tr('templates.samples.metrics.errorRate', 'Error rate'), 0.048, 'ratio'),
+            key: tr('templates.samples.metrics.errorRate', '错误率'),
+            field: makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.048, 'ratio'),
           },
         ],
       };
     case 'evidence':
       return {
         rows: [
-          { ref: 'e1', tool: 'query_promql', state: 'ok', summary: 'P99 = 1480 ms (> 500 ms)' },
-          { ref: 'e2', tool: 'query_logql', state: 'abnormal', summary: 'timeout x 184' },
+          { ref: 'e1', tool: 'query_promql', state: 'ok', summary: 'P99 = 890 ms (> 500 ms)' },
+          { ref: 'e2', tool: 'query_logql', state: 'abnormal', summary: tr('templates.samples.items.evidTimeoutCount', '连接超时 184 次') },
         ],
       };
     case 'checklist':
       return {
         items: [
-          { text: tr('templates.samples.items.checkPrimary', 'Primary store reachable'), result: 'pass' },
-          { text: tr('templates.samples.items.checkLag', 'Replication lag under 50 ms'), result: 'pass' },
+          { text: tr('templates.samples.items.checkPrimary', '主库连接可用性正常'), result: 'pass' },
+          { text: tr('templates.samples.items.checkLag', '主从复制延迟低于 50 ms'), result: 'pass' },
         ],
       };
     case 'scorecard':
@@ -849,19 +1618,19 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       return {
         items: [
           {
-            label: tr('templates.samples.metrics.errorRate', 'Error rate'),
+            label: tr('templates.samples.metrics.errorRate', '错误率'),
             direction: 'lower_better',
-            before: makeField(tr('templates.samples.metrics.errorRate', 'Error rate'), 0.042, 'ratio'),
-            after: makeField(tr('templates.samples.metrics.errorRate', 'Error rate'), 0.008, 'ratio'),
+            before: makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.042, 'ratio'),
+            after: makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.008, 'ratio'),
             delta: -0.034,
             tone: 'ok',
             state: 'ok',
           },
           {
-            label: tr('templates.samples.metrics.p99Latency', 'P99 latency'),
+            label: tr('templates.samples.metrics.p99Latency', 'P99 延迟'),
             direction: 'lower_better',
-            before: makeField(tr('templates.samples.metrics.p99Latency', 'P99 latency'), 1240, 'ms'),
-            after: makeField(tr('templates.samples.metrics.p99Latency', 'P99 latency'), 185, 'ms'),
+            before: makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 1240, 'ms'),
+            after: makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 185, 'ms'),
             delta: -1055,
             tone: 'ok',
             state: 'ok',
@@ -871,23 +1640,23 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'action_list':
       return {
         items: [
-          { title: tr('templates.samples.items.actionInspect', 'Inspect connection pool saturation'), kind: 'read_only' },
+          { title: tr('templates.samples.items.actionInspect', '检查连接池占用与活跃会话'), kind: 'read_only' },
         ],
       };
     case 'waterfall':
       return {
-        duration_ms: 1480,
+        duration_ms: 890,
         rows: [
-          { service: 'gateway', operation: 'HTTP POST', offset_ms: 0, duration_ms: 1480, status: 'ok' },
-          { service: 'order-service', operation: 'writeOrder', offset_ms: 12, duration_ms: 1410, status: 'error' },
-          { service: 'datastore-01', operation: 'INSERT', offset_ms: 24, duration_ms: 1360, status: 'error' },
+          { service: tr('templates.samples.objects.gwSvc', '网关服务'), operation: 'HTTP POST', offset_ms: 0, duration_ms: 890, status: 'ok' },
+          { service: tr('templates.samples.objects.orderCore', '订单服务'), operation: 'writeOrder', offset_ms: 12, duration_ms: 842, status: 'error' },
+          { service: tr('templates.samples.objects.ledgerDb', '账务主库'), operation: 'INSERT', offset_ms: 24, duration_ms: 785, status: 'error' },
         ],
       };
     case 'log_excerpt':
       return {
         lines: [
-          { index: 1, at: tsAt(10), level: 'ERROR', line: tr('templates.samples.items.logTimeout', 'Connection timeout (5432)') },
-          { index: 2, at: tsAt(11), level: 'WARN', line: tr('templates.samples.items.logRetry', 'Retry backoff 200 ms (#2)') },
+          { index: 1, at: tsAt(10), level: 'ERROR', line: tr('templates.samples.items.logTimeout', '连接后端节点超时（5432）') },
+          { index: 2, at: tsAt(11), level: 'WARN', line: tr('templates.samples.items.logRetry', '退避重试 200 ms（第 2 次）') },
         ],
       };
     default:

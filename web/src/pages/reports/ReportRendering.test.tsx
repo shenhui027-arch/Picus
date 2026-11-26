@@ -425,11 +425,11 @@ it('renders the dual-axis template as a labeled two-color SVG example', () => {
   }
 
   const legend = [...html.matchAll(
-    /<span\b[^>]*style="background:(var\(--chart-cat-\d\))"[^>]*><\/span><span\b[^>]*>(order-api \((?:%|ms)\))<\/span>/g,
+    /<span\b[^>]*style="background:(var\(--chart-cat-\d\))"[^>]*><\/span><span\b[^>]*>(Order Service \((?:%|ms)\))<\/span>/g,
   )];
   expect(legend.map(([, color, label]) => [label, color])).toEqual([
-    ['order-api (%)', 'var(--chart-cat-1)'],
-    ['order-api (ms)', 'var(--chart-cat-2)'],
+    ['Order Service (%)', 'var(--chart-cat-1)'],
+    ['Order Service (ms)', 'var(--chart-cat-2)'],
   ]);
 });
 
