@@ -72,6 +72,7 @@ type Publication struct {
 	Document                                   Document
 	LayoutBindings                             map[string]SlotSource
 	TemplateVersion                            int
+	ReportThreshold                            *IncidentThreshold
 	frozenCover                                []byte
 }
 
@@ -163,31 +164,42 @@ func (s *Service) Publish(ctx context.Context, tx pgx.Tx, in Publication) error 
 // Its caller holds the source row lock, just as when publishing the initial investigation.
 func (s *Service) RepublishStatus(ctx context.Context, tx pgx.Tx, sourceType string, sourceID int64,
 	status, publishKey, actor string, createdBy *int64, confirmedBy string, confirmedAt *time.Time) (bool, error) {
-	in := Publication{SourceType: sourceType, SourceID: sourceID, Status: status,
-		PublishKey: publishKey, Actor: actor, CreatedBy: createdBy}
-	var doc, resolved []byte
-	err := tx.QueryRow(ctx, `SELECT p.id, p.kind, v.language, v.min_role, v.doc, v.resolved, v.object, v.run_id, v.template_key, v.template_version, v.cover
-		FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
-		WHERE p.source_type = $1 AND p.source_id = $2 AND p.deleted_at IS NULL`, sourceType, sourceID).
-		Scan(&in.PageID, &in.Kind, &in.Language, &in.MinRole, &doc, &resolved, &in.Object, &in.RunID, &in.TemplateKey, &in.TemplateVersion, &in.frozenCover)
+	in, err := currentPublication(ctx, tx, sourceType, sourceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if err := json.Unmarshal(doc, &in.Document); err != nil {
-		return false, err
-	}
-	if err := json.Unmarshal(resolved, &in.Snapshot); err != nil {
-		return false, err
-	}
+	in.Status, in.PublishKey, in.Actor, in.CreatedBy = status, publishKey, actor, createdBy
 	in.Snapshot.Header.ConfirmedBy, in.Snapshot.Header.ConfirmedAt = "", ""
 	if status == "confirmed" && confirmedAt != nil {
 		in.Snapshot.Header.ConfirmedBy = confirmedBy
 		in.Snapshot.Header.ConfirmedAt = confirmedAt.UTC().Format(time.RFC3339Nano)
 	}
 	return true, s.Publish(ctx, tx, in)
+}
+
+func CurrentReportPublication(ctx context.Context, db pageQuerier, reportID int64) (Publication, error) {
+	return currentPublication(ctx, db, "report", reportID)
+}
+
+func currentPublication(ctx context.Context, db pageQuerier, sourceType string, sourceID int64) (Publication, error) {
+	in := Publication{SourceType: sourceType, SourceID: sourceID}
+	var doc, resolved []byte
+	err := db.QueryRow(ctx, `SELECT p.id, p.kind, v.language, v.min_role, v.doc, v.resolved, v.object, v.run_id,
+		v.template_key, v.template_version, v.cover, v.status, v.layout_bindings, v.report_threshold
+		FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+		WHERE p.source_type = $1 AND p.source_id = $2 AND p.deleted_at IS NULL`, sourceType, sourceID).
+		Scan(&in.PageID, &in.Kind, &in.Language, &in.MinRole, &doc, &resolved, &in.Object, &in.RunID,
+			&in.TemplateKey, &in.TemplateVersion, &in.frozenCover, &in.Status, &in.LayoutBindings, &in.ReportThreshold)
+	if err != nil {
+		return in, err
+	}
+	if err := json.Unmarshal(doc, &in.Document); err != nil {
+		return in, err
+	}
+	return in, json.Unmarshal(resolved, &in.Snapshot)
 }
 
 func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version int, in Publication) error {
@@ -245,14 +257,14 @@ func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version 
 		layoutBindings = in.LayoutBindings
 	}
 	written, err := tx.Exec(ctx, `INSERT INTO page_versions
-		(page_id, version, doc, resolved, run_id, created_by, publish_key, template_key, template_version, status, object, language, min_role, cover, layout_bindings)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		(page_id, version, doc, resolved, run_id, created_by, publish_key, template_key, template_version, status, object, language, min_role, cover, layout_bindings, report_threshold)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT (page_id, version) DO UPDATE SET doc = EXCLUDED.doc, resolved = EXCLUDED.resolved,
 			run_id = EXCLUDED.run_id, template_key = EXCLUDED.template_key, template_version = EXCLUDED.template_version,
 			status = EXCLUDED.status, object = EXCLUDED.object, language = EXCLUDED.language, min_role = EXCLUDED.min_role,
-			cover = EXCLUDED.cover, layout_bindings = EXCLUDED.layout_bindings
+			cover = EXCLUDED.cover, layout_bindings = EXCLUDED.layout_bindings, report_threshold = EXCLUDED.report_threshold
 			WHERE page_versions.publish_key = EXCLUDED.publish_key`, id, version, doc, resolved, in.RunID, in.CreatedBy,
-		in.PublishKey, in.TemplateKey, versionOfTemplate, in.Status, in.Object, in.Language, in.MinRole, cover, layoutBindings)
+		in.PublishKey, in.TemplateKey, versionOfTemplate, in.Status, in.Object, in.Language, in.MinRole, cover, layoutBindings, in.ReportThreshold)
 	if err != nil {
 		return err
 	}

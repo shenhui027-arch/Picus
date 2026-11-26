@@ -99,17 +99,8 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inp
 	if createdBy == nil && actor == r.RequestedBy {
 		createdBy = ownerID
 	}
-	p := pages.ReportPage{AlertName: inc.Labels["alertname"]}
-	if m.pageSources != nil {
-		for _, source := range m.pageSources.Components() {
-			switch source.Name {
-			case "Grafana":
-				p.GrafanaURL = source.PublicURL
-			case "Prometheus":
-				p.GrafanaSource = source.Explore
-			}
-		}
-	}
+	p := m.reportPageVisuals(r)
+	p.AlertName = inc.Labels["alertname"]
 	start := events[0].At
 	if episodeStart != nil {
 		start = *episodeStart
@@ -198,12 +189,29 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inp
 		Kind: "investigation", SourceType: "report", SourceID: r.ID, OwnerID: ownerID, Status: r.Status,
 		Language: language, Object: object, TemplateKey: "rca-investigation", MinRole: "viewer",
 		RunID: r.RunID, CreatedBy: createdBy, PublishKey: key, Actor: actor, Document: doc, Snapshot: snapshot,
+		ReportThreshold: threshold,
 	})
 }
 
+func (m *Module) reportPageVisuals(r Report) pages.ReportPage {
+	p := pages.ReportPage{ChartPeriod: reportChartPeriod(r)}
+	if m.pageSources != nil {
+		p.GrafanaURL = m.pageSources.Source("Grafana").PublicURL
+		p.GrafanaSource = m.pageSources.Source("Prometheus").Explore
+	}
+	return p
+}
+
+func reportChartPeriod(r Report) *pages.Period {
+	if r.WindowStart == nil || r.WindowEnd == nil {
+		return nil
+	}
+	return &pages.Period{Start: r.WindowStart.UTC().Format(time.RFC3339Nano), End: r.WindowEnd.UTC().Format(time.RFC3339Nano)}
+}
+
 // reportChartSources reads the same telemetry endpoint as query_promql, before taking publication locks.
-func (m *Module) reportChartSources(ctx context.Context, evidence []Evidence, steps []agent.Step, reportID int64) map[string]pages.Source {
-	if m.api == nil {
+func (m *Module) reportChartSources(ctx context.Context, report Report, steps []agent.Step, frozen map[string]pages.Source) map[string]pages.Source {
+	if m.api == nil || len(frozen) >= pages.ReportChartLimit {
 		return nil
 	}
 	const defaultSource = "Prometheus"
@@ -212,17 +220,28 @@ func (m *Module) reportChartSources(ctx context.Context, evidence []Evidence, st
 		sourceLabel = m.pageSources.Source(defaultSource).Label
 	}
 	byRef, _ := citable(steps)
-	charts := make(map[string]pages.Source)
-	seen := make(map[string]bool)
-	for _, e := range evidence {
-		if len(seen) == pages.ReportChartLimit || ctx.Err() != nil {
-			break
+	type candidate struct {
+		ref, minRole, source string
+		query                pages.ReportChartQuery
+		overlaps             bool
+	}
+	var candidates []candidate
+	queued := make(map[pages.ReportChartQuery]bool)
+	for _, source := range frozen {
+		if source.Meta != nil {
+			queued[source.Meta.ReportChartQuery()] = true
+		}
+	}
+	for _, e := range report.Evidence {
+		ref := "prom:" + e.Ref
+		if frozen[ref].Ref != "" || frozen[e.Ref].Ref != "" {
+			continue
 		}
 		step, ok := origin(byRef[e.Ref], byRef)
 		if !ok || step.Name != "query_promql" {
 			continue
 		}
-		source := pageStep(e.Ref, step, reportID)
+		source := pageStep(e.Ref, step, report.ID)
 		var data struct {
 			Source, Mode, Query string
 			Window              *struct{ Start, End string }
@@ -232,7 +251,7 @@ func (m *Module) reportChartSources(ctx context.Context, evidence []Evidence, st
 			continue
 		}
 		query := strings.TrimSpace(data.Query)
-		if query == "" || seen[query] || strings.Contains(query, redact.Placeholder) ||
+		if query == "" || strings.Contains(query, redact.Placeholder) ||
 			(data.Source != "" && data.Source != sourceLabel && !strings.EqualFold(data.Source, defaultSource)) {
 			continue
 		}
@@ -243,18 +262,38 @@ func (m *Module) reportChartSources(ctx context.Context, evidence []Evidence, st
 		if data.Window != nil && data.Window.Start != "" && data.Window.End != "" {
 			start, end = data.Window.Start, data.Window.End
 		}
-		from, fromErr := time.Parse(time.RFC3339Nano, start)
-		to, toErr := time.Parse(time.RFC3339Nano, end)
-		if fromErr != nil || toErr != nil || !from.Before(to) || data.StepSeconds <= 0 {
+		key := (pages.SourceMeta{Datasource: cmp.Or(sourceLabel, data.Source), Query: query,
+			WindowStart: start, WindowEnd: end, StepSeconds: data.StepSeconds}).ReportChartQuery()
+		if key.Start.IsZero() || key.End.IsZero() || !key.Start.Before(key.End) || key.StepSeconds <= 0 || queued[key] {
 			continue
 		}
-		seen[query] = true
-		params := url.Values{"query": {query}, "start": {strconv.FormatInt(from.Unix(), 10)},
-			"end": {strconv.FormatInt(to.Unix(), 10)}, "step": {strconv.Itoa(data.StepSeconds)}}
+		queued[key] = true
+		overlaps := report.WindowStart != nil && report.WindowEnd != nil && key.Overlaps(*report.WindowStart, *report.WindowEnd)
+		candidates = append(candidates, candidate{ref, source.MinRole, data.Source, key, overlaps})
+	}
+	slices.SortStableFunc(candidates, func(a, b candidate) int {
+		if a.overlaps == b.overlaps {
+			return 0
+		}
+		if a.overlaps {
+			return -1
+		}
+		return 1
+	})
+	charts := make(map[string]pages.Source)
+	// Keep the network budget independent of how many queries yield a chart.
+	for _, c := range candidates[:min(len(candidates), pages.ReportChartLimit)] {
+		if len(charts)+len(frozen) == pages.ReportChartLimit || ctx.Err() != nil {
+			break
+		}
+		key := c.query
+		params := url.Values{"query": {key.Query}, "start": {strconv.FormatInt(key.Start.Unix(), 10)},
+			"end": {strconv.FormatInt(key.End.Unix(), 10)}, "step": {strconv.Itoa(key.StepSeconds)}}
 		callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/telemetry/metrics/query_range?"+params.Encode(), nil)
 		rec := httptest.NewRecorder()
 		m.api.ServeHTTP(rec, req.WithContext(httpapi.WithUser(callCtx, investigator)))
+		callErr := callCtx.Err()
 		cancel()
 		type gap struct {
 			Start float64 `json:"start"`
@@ -272,13 +311,13 @@ func (m *Module) reportChartSources(ctx context.Context, evidence []Evidence, st
 				Points [][2]*float64     `json:"points"`
 			}
 		}
-		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil ||
-			(data.Source != "" && !strings.EqualFold(data.Source, defaultSource) && result.Source != data.Source) {
+		if callErr != nil || rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil ||
+			(c.source != "" && !strings.EqualFold(c.source, defaultSource) && result.Source != c.source) {
 			continue
 		}
 		var series []line
 		sampleCount, omitted := 0, 0
-		stepMS := float64(data.StepSeconds) * 1000
+		stepMS := float64(key.StepSeconds) * 1000
 		for _, item := range result.Items {
 			observed := 0
 			itemLine := line{Labels: item.Labels, Samples: item.Points, Points: len(item.Points)}
@@ -308,15 +347,16 @@ func (m *Module) reportChartSources(ctx context.Context, evidence []Evidence, st
 		if len(series) == 0 {
 			continue
 		}
-		wire, err := json.Marshal(map[string]any{"query": query, "window": map[string]string{"start": start, "end": end},
-			"step_seconds": data.StepSeconds, "series": series, "omitted_series": omitted})
+		start, end := key.Start.Format(time.RFC3339Nano), key.End.Format(time.RFC3339Nano)
+		wire, err := json.Marshal(map[string]any{"query": key.Query, "window": map[string]string{"start": start, "end": end},
+			"step_seconds": key.StepSeconds, "series": series, "omitted_series": omitted})
 		if err != nil {
 			continue
 		}
 		masked, _ := redact.String(string(wire))
-		ref := "prom:" + e.Ref
-		charts[ref] = pages.Source{Ref: ref, Kind: "platform", MinRole: source.MinRole, SourceType: "report", SourceID: reportID,
-			Result: json.RawMessage(masked), Meta: &pages.SourceMeta{Datasource: cmp.Or(result.Source, defaultSource), Samples: sampleCount,
+		charts[c.ref] = pages.Source{Ref: c.ref, Kind: "platform", MinRole: c.minRole, SourceType: "report", SourceID: report.ID,
+			Result: json.RawMessage(masked), Meta: &pages.SourceMeta{Datasource: cmp.Or(result.Source, key.Datasource), Samples: sampleCount,
+				Query: key.Query, WindowStart: start, WindowEnd: end, StepSeconds: key.StepSeconds,
 				FetchedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
 	}
 	return charts
@@ -395,6 +435,9 @@ func reportAlertThreshold(alert reportAlertValue, rule reportPageRule) *pages.In
 	name, unit := reportAlertMetric(alert.Annotations)
 	threshold := &pages.IncidentThreshold{Metric: name, Unit: unit, Value: value}
 	if rule.name != "" && rule.expr != "" && alert.Rule == rule.name {
+		if masked, _ := redact.String(rule.expr); masked != rule.expr {
+			return threshold
+		}
 		scope := make(map[string]string)
 		hasObject := false
 		for key, val := range alert.Labels {
@@ -405,6 +448,10 @@ func reportAlertThreshold(alert reportAlertValue, rule reportPageRule) *pages.In
 			// Rule-added routing labels are not selectors on the measured series.
 			if !object && !incidents.IsScopeLabel(key) && string(rule.labels[model.LabelName(key)]) == val {
 				continue
+			}
+			label := key + "=" + strconv.Quote(val)
+			if masked, _ := redact.String(label); masked != label {
+				return threshold
 			}
 			scope[key] = val
 			hasObject = hasObject || object
@@ -422,9 +469,8 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	p.Title, p.Object, p.Headline, p.Conclusion = title, object, r.Headline, cmp.Or(r.RootCause, r.NoFault)
 	p.Status, p.LegacyRefutation, p.ReportRef, p.IncidentRef = r.Status, r.Refutation, reportRef, incidentRef
 	p.HasObject, p.HasAgreement = object != "", r.Agreement != ""
-	if p.Period == nil && r.WindowStart != nil && r.WindowEnd != nil {
-		p.Period = &pages.Period{Start: r.WindowStart.UTC().Format(time.RFC3339Nano), End: r.WindowEnd.UTC().Format(time.RFC3339Nano)}
-	}
+	p.ChartPeriod = reportChartPeriod(r)
+	p.Period = cmp.Or(p.Period, p.ChartPeriod)
 	if r.Status == StatusConfirmed && r.ReviewedAt != nil {
 		p.ConfirmedBy, p.ConfirmedAt = r.ReviewedByName, r.ReviewedAt.UTC().Format(time.RFC3339Nano)
 	}
@@ -850,38 +896,57 @@ func (m *Module) reviewPageInputs(ctx context.Context, id int64) reportPageInput
 }
 
 func (m *Module) storedPageInputs(ctx context.Context, r Report) (reportPageInputs, error) {
-	if r.RunID == nil {
-		return reportPageInputs{}, nil
-	}
-	steps, err := m.runner.Steps(ctx, *r.RunID)
+	steps, err := m.storedPageSteps(ctx, r)
 	if err != nil {
 		return reportPageInputs{}, err
 	}
-	steps = m.completePageSteps(ctx, steps, outcome{evidence: r.Evidence, refutationChecks: r.RefutationChecks, ruledOut: r.RuledOut})
-	return reportPageInputs{steps: steps, charts: m.reportChartSources(ctx, r.Evidence, steps, r.ID)}, nil
+	return reportPageInputs{steps: steps, charts: m.reportChartSources(ctx, r, steps, nil)}, nil
 }
 
-// republish rebuilds an existing page from saved investigation material. The original alert
-// expression is only available at live completion, so a rebuild cannot assert rule equivalence.
+func (m *Module) storedPageSteps(ctx context.Context, r Report) ([]agent.Step, error) {
+	if r.RunID == nil {
+		return nil, nil
+	}
+	steps, err := m.runner.Steps(ctx, *r.RunID)
+	if err != nil {
+		return nil, err
+	}
+	return m.completePageSteps(ctx, steps, outcome{evidence: r.Evidence, refutationChecks: r.RefutationChecks, ruledOut: r.RuledOut}), nil
+}
+
+// republish fills missing metric charts on the current frozen version.
 func (m *Module) republish(w http.ResponseWriter, req *http.Request, user auth.User) {
 	id, ok := idParam(w, req.PathValue("id"), "investigate.report_not_found", "报告不存在")
 	if !ok {
 		return
 	}
 	ctx := req.Context()
+	published := false
 	err := func() error {
 		if m.pages == nil {
 			return errNotFound
 		}
-		const published = ` AND EXISTS (SELECT 1 FROM pages p WHERE p.source_type = 'report' AND p.source_id = $1 AND p.deleted_at IS NULL)`
-		const selectReport = `SELECT ` + reportColumns + ` FROM investigation_reports WHERE id = $1` + published
+		const selectReport = `SELECT ` + reportColumns + ` FROM investigation_reports WHERE id = $1
+			AND EXISTS (SELECT 1 FROM pages p WHERE p.source_type = 'report' AND p.source_id = $1 AND p.deleted_at IS NULL)`
 		report, err := scanReport(m.pool.QueryRow(ctx, selectReport, id))
 		if err != nil {
 			return err
 		}
-		inputs, err := m.storedPageInputs(ctx, report)
+		current, err := pages.CurrentReportPublication(ctx, m.pool, id)
 		if err != nil {
 			return err
+		}
+		frozen := current.ReportChartSources()
+		if len(frozen) >= pages.ReportChartLimit {
+			return nil
+		}
+		steps, err := m.storedPageSteps(ctx, report)
+		if err != nil {
+			return err
+		}
+		charts := m.reportChartSources(ctx, report, steps, frozen)
+		if len(charts) == 0 {
+			return nil
 		}
 		return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 			report, err := scanReport(tx.QueryRow(ctx, selectReport+` FOR UPDATE`, id))
@@ -891,17 +956,32 @@ func (m *Module) republish(w http.ResponseWriter, req *http.Request, user auth.U
 			if !reportPageStatus(report.Status) {
 				return errNotFound
 			}
-			key := "republish:" + time.Now().UTC().Format(time.RFC3339Nano)
-			return m.publishReportPage(ctx, tx, report, inputs, key, user.Username, &user.ID, reportPageRule{})
+			current, err := pages.CurrentReportPublication(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			p := m.reportPageVisuals(report)
+			for _, e := range report.Evidence {
+				p.Evidence = append(p.Evidence, pages.EvidenceRow{Ref: e.Ref})
+			}
+			published, err = current.AddReportCharts(p, charts)
+			if err != nil || !published {
+				return err
+			}
+			current.PublishKey = "republish:" + time.Now().UTC().Format(time.RFC3339Nano)
+			current.Actor, current.CreatedBy = user.Username, &user.ID
+			return m.pages.Publish(ctx, tx, current)
 		})
 	}()
 	switch {
-	case errors.Is(err, errNotFound):
+	case errors.Is(err, errNotFound), errors.Is(err, pgx.ErrNoRows):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.report_not_found", "已发布的报告不存在")
 	case err != nil:
 		httpapi.Fail(m.log, w, req, err)
+	case !published:
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"published": false, "reason": "no_new_charts"})
 	default:
-		w.WriteHeader(http.StatusNoContent)
+		httpapi.WriteJSON(w, http.StatusOK, map[string]bool{"published": true})
 	}
 }
 

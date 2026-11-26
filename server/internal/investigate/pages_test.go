@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/auth"
@@ -717,7 +719,7 @@ func TestReportPagePublishesStoredTopologyAndIncidentFacts(t *testing.T) {
 	}
 }
 
-func TestReportTopologyUsesFaultWindowOnPublishAndRepublish(t *testing.T) {
+func TestReportTopologyUsesFaultWindowAndStaysFrozenOnRepublish(t *testing.T) {
 	setup(t, nil)
 	ctx := t.Context()
 	graph := topology.New(testPool, nil, nil, nil, nil, nil, config.Config{}, testModule.log)
@@ -807,25 +809,30 @@ func TestReportTopologyUsesFaultWindowOnPublishAndRepublish(t *testing.T) {
 	}
 	original := loadVersion(1)
 	assertTopology(original, pages.TopologyHistorical, "report-db-old", "report-db-new")
-	republish := func() {
-		t.Helper()
-		path := fmt.Sprintf("/api/v1/investigations/%d/republish", reportID)
-		if status, raw := api(t, "admin", http.MethodPost, path, nil); status != http.StatusNoContent {
-			t.Fatalf("republish: %d %s", status, raw)
-		}
-	}
-	republish()
-	assertTopology(loadVersion(2), pages.TopologyHistorical, "report-db-old", "report-db-new")
-
 	// The presence journal alone no longer identifies the deleted endpoint as a graph node.
 	if _, err := testPool.Exec(ctx, `DELETE FROM topology_nodes WHERE id = $1`, oldDB); err != nil {
 		t.Fatal(err)
 	}
-	republish()
-	assertTopology(loadVersion(3), pages.TopologyReference, "report-db-new", "report-db-old")
+	path := fmt.Sprintf("/api/v1/investigations/%d/republish", reportID)
+	assertRepublish(t, path, false)
 	if !bytes.Equal(loadVersion(1), original) {
 		t.Fatal("republish changed the original frozen snapshot")
 	}
+	var current int
+	if err := testPool.QueryRow(ctx, `SELECT current_version FROM pages WHERE source_type = 'report' AND source_id = $1`,
+		reportID).Scan(&current); err != nil || current != 1 {
+		t.Fatalf("current version = %d, error = %v", current, err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports
+		(incident_id, trigger, status, root_cause, window_start, window_end, finished_at)
+		VALUES ($1, 'manual', 'awaiting_review', 'Checkout latency', $2, $3, $3) RETURNING id`,
+		incidentID, start, end).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testModule.BackfillPages(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertTopology(loadVersion(1), pages.TopologyReference, "report-db-new", "report-db-old")
 }
 
 func TestReportPageChartThresholdUsesSelectedAlertScope(t *testing.T) {
@@ -954,7 +961,7 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 		report.Evidence = append(report.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
 	}
 	slices.Reverse(steps)
-	charts := m.reportChartSources(context.Background(), report.Evidence, steps, report.ID)
+	charts := m.reportChartSources(context.Background(), report, steps, nil)
 	if len(calls) != 3 || len(charts) != 1 || charts["prom:E5"].MinRole != "viewer" {
 		t.Fatalf("Prometheus calls = %d, chart sources = %v", len(calls), charts)
 	}
@@ -987,6 +994,83 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 	points := line["points"].([]any)
 	if len(points) != 204 || points[203].([]any)[1] != float64(203) {
 		t.Fatalf("frozen points = %d, want 204 with last value 203", len(points))
+	}
+}
+
+func TestReportPageQueriesFaultWindowBeforeBaseline(t *testing.T) {
+	start := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	baseline := start.Add(-15 * time.Minute)
+	finish := start.Add(15 * time.Minute)
+	faultStart, faultEnd := start.Add(3*time.Minute), start.Add(10*time.Minute)
+	step := func(ref string, a, b time.Time, interval int) agent.Step {
+		return agent.Step{Ref: ref, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK,
+			Result: fmt.Sprintf(`{"query":"node_load1","mode":"range","window":{"start":%q,"end":%q},"step_seconds":%d}`,
+				a.Format(time.RFC3339), b.Format(time.RFC3339), interval)}
+	}
+	zone := time.FixedZone("CST", 8*60*60)
+	steps := []agent.Step{
+		step("E1", baseline, start, 60),
+		step("E2", start, finish, 60),
+		step("E3", start.In(zone), finish.In(zone), 60),
+		step("E4", baseline, start, 30),
+		step("E5", baseline.Add(-time.Hour), baseline, 60),
+	}
+	for _, tc := range []struct {
+		name          string
+		refs          []string
+		emptyBaseline bool
+		wantCalls     []string
+		wantCharts    int
+	}{
+		{"baseline cited first", []string{"E1", "E2", "E3"}, false, []string{"fault/60", "baseline/60"}, 2},
+		{"fault cited first", []string{"E3", "E2", "E1"}, false, []string{"fault/60", "baseline/60"}, 2},
+		{"baseline expired", []string{"E1", "E2", "E3"}, true, []string{"fault/60", "baseline/60"}, 1},
+		{"fault would exceed budget", []string{"E1", "E4", "E5", "E2"}, false, []string{"fault/60", "baseline/60", "baseline/30"}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			m := Module{api: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				at, until, value, window := baseline, start, 1, "baseline"
+				if q.Get("start") == fmt.Sprint(start.Unix()) {
+					at, until, value, window = start, finish, 9, "fault"
+				}
+				if q.Get("start") != fmt.Sprint(at.Unix()) || q.Get("end") != fmt.Sprint(until.Unix()) || q.Get("query") != "node_load1" {
+					t.Fatalf("wrong query replay: %v", q)
+				}
+				calls = append(calls, window+"/"+q.Get("step"))
+				if window == "baseline" && tc.emptyBaseline {
+					fmt.Fprint(w, `{"items":[]}`)
+				} else {
+					fmt.Fprintf(w, `{"items":[{"points":[[%d,1],[%d,%d]]}]}`, at.UnixMilli(), until.UnixMilli(), value)
+				}
+			})}
+			r := Report{ID: 511, IncidentID: 1, Status: StatusAwaitingReview, WindowStart: &faultStart, WindowEnd: &faultEnd}
+			for _, ref := range tc.refs {
+				r.Evidence = append(r.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
+			}
+			sources := m.reportChartSources(context.Background(), r, steps, nil)
+			if !slices.Equal(calls, tc.wantCalls) || len(sources) != tc.wantCharts {
+				t.Fatalf("requests = %v, wanted %v, usable sources = %d", calls, tc.wantCalls, len(sources))
+			}
+			_, snapshot, err := buildReportPage(r, steps, "High load", "", "zh-CN", nil, pages.ReportPage{}, false, nil, sources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var charts []pages.ResolvedBlock
+			for _, b := range snapshot.Blocks {
+				if b.Type == "chart" {
+					charts = append(charts, b)
+				}
+			}
+			if len(charts) != tc.wantCharts || !charts[0].Cover ||
+				!slices.Contains(charts[0].Refs, "prom:E2") && !slices.Contains(charts[0].Refs, "prom:E3") {
+				t.Fatalf("fault chart did not lead the report: %+v", charts)
+			}
+			if len(charts) > 1 && (!strings.HasSuffix(charts[0].Title, "故障窗") || !strings.HasSuffix(charts[1].Title, "基线")) {
+				t.Fatalf("unlabeled windows: %q, %q", charts[0].Title, charts[1].Title)
+			}
+		})
 	}
 }
 
@@ -1047,9 +1131,8 @@ func TestRepublishReportPreservesReview(t *testing.T) {
 	if status, raw := api(t, "operator", http.MethodPost, path, nil); status != http.StatusForbidden {
 		t.Fatalf("operator republish: %d %s", status, raw)
 	}
-	if status, raw := api(t, "admin", http.MethodPost, path, nil); status != http.StatusNoContent {
-		t.Fatalf("admin republish: %d %s", status, raw)
-	}
+	assertRepublish(t, path, true)
+	assertRepublish(t, path, false)
 	var preserved bool
 	if err := testPool.QueryRow(ctx, `SELECT p.current_version = 2 AND p.status = 'confirmed' AND old.status = 'confirmed' AND v.status = 'confirmed'
 		AND r.status = 'confirmed' AND r.reviewed_by_name = 'Original reviewer' AND r.review_note = 'review note'
@@ -1063,5 +1146,169 @@ func TestRepublishReportPreservesReview(t *testing.T) {
 		JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
 		WHERE r.id = $1`, reportID).Scan(&preserved); err != nil || !preserved {
 		t.Fatalf("republish did not preserve review or create a new version: %v, %v", preserved, err)
+	}
+}
+
+func TestRepublishReportAddsChartsWithoutReplacingFrozenEvidence(t *testing.T) {
+	setup(t, nil)
+	testModule.SetPages(pages.New(testPool, testModule.log, 180, 20))
+	oldAPI := testModule.api
+	t.Cleanup(func() {
+		testModule.SetPages(nil)
+		testModule.api = oldAPI
+	})
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	end := start.Add(2 * time.Minute)
+	baseline := start.Add(-2 * time.Minute)
+	const query = `node_load1{job="node",instance="node-1"}`
+	var incidentID, runID, reportID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO incidents
+		(group_key, title, severity, status, started_at, last_seen_at)
+		VALUES ('report-republish-threshold', 'High load', 'P2', 'firing', $1, $2) RETURNING id`, start, end).Scan(&incidentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, starts_at, labels, annotations)
+		VALUES ($1, 'load', 'firing', $2, '{"alertname":"HighLoad","job":"node","instance":"node-1"}',
+		'{"threshold":"4","metric":"node_load1","unit":"count","peak":"9"}')`, incidentID, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO agent_runs (kind, status) VALUES ('investigation','completed') RETURNING id`).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	for i, window := range [][2]time.Time{{start, end}, {baseline, start}} {
+		ref := fmt.Sprintf("E%d", i+1)
+		wire := fmt.Sprintf(`{"query":%q,"mode":"range","window":{"start":%q,"end":%q},"step_seconds":60}`,
+			query, window[0].Format(time.RFC3339), window[1].Format(time.RFC3339))
+		if _, err := testPool.Exec(ctx, `INSERT INTO agent_steps (run_id, seq, kind, name, result, status, ref, started_at)
+			VALUES ($1, $2, 'tool', 'query_promql', $3, 'ok', $4, now())`, runID, i+1, wire, ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports
+		(incident_id, run_id, trigger, status, root_cause, window_start, window_end, evidence, finished_at, reviewed_at, reviewed_by_name, review_note)
+		VALUES ($1, $2, 'manual', 'confirmed', 'load spike', $3, $4, '[{"ref":"E2","tool":"query_promql"},{"ref":"E1","tool":"query_promql"}]',
+			$4, now(), 'Original reviewer', 'review note') RETURNING id`, incidentID, runID, start, end).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
+	mode := "timeout"
+	var calls []string
+	testModule.api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		calls = append(calls, q.Get("start"))
+		if q.Get("query") != query {
+			t.Errorf("unexpected replay: %v", q)
+		}
+		if q.Get("start") == fmt.Sprint(start.Unix()) {
+			fmt.Fprintf(w, `{"items":[{"points":[[%d,2],[%d,9]]}]}`, start.UnixMilli(), end.UnixMilli())
+			return
+		}
+		switch mode {
+		case "timeout":
+			w.WriteHeader(http.StatusGatewayTimeout)
+		case "empty":
+			fmt.Fprint(w, `{"items":[]}`)
+		default:
+			fmt.Fprintf(w, `{"items":[{"points":[[%d,1],[%d,1]]}]}`, baseline.UnixMilli(), start.UnixMilli())
+		}
+	})
+	report, err := getReport(ctx, testPool, reportID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := testModule.storedPageInputs(ctx, report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error {
+		return testModule.publishReportPage(ctx, tx, report, inputs, "finished", "system", nil,
+			reportPageRule{name: "HighLoad", expr: "node_load1 > 4"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(version, current int) ([]byte, pages.Snapshot) {
+		t.Helper()
+		var raw []byte
+		var got int
+		var status string
+		err := testPool.QueryRow(ctx, `SELECT v.resolved, p.current_version, v.status
+			FROM pages p JOIN page_versions v ON v.page_id = p.id WHERE p.source_type = 'report' AND p.source_id = $1 AND v.version = $2`,
+			reportID, version).Scan(&raw, &got, &status)
+		if err != nil || got != current || status != "confirmed" {
+			t.Fatalf("read v%d: current version = %d, status = %s, error = %v", version, got, status, err)
+		}
+		snapshot := decode[pages.Snapshot](t, raw)
+		if snapshot.Header.ConfirmedBy != "Original reviewer" || snapshot.Header.ConfirmedAt == "" {
+			t.Fatalf("confirmation was lost: %+v", snapshot.Header)
+		}
+		return raw, snapshot
+	}
+	chart := func(s pages.Snapshot, ref string) map[string]any {
+		t.Helper()
+		for _, b := range s.Blocks {
+			if b.Type == "chart" && slices.Contains(b.Refs, ref) {
+				data := b.Data.(map[string]any)
+				if data["threshold"] == nil {
+					t.Fatalf("verified threshold missing on %s: %+v", ref, b)
+				}
+				return data
+			}
+		}
+		t.Fatalf("missing chart %s", ref)
+		return nil
+	}
+	original, v1 := read(1, 1)
+	initialChart := chart(v1, "prom:E1")
+	publication, err := pages.CurrentReportPublication(ctx, testPool, reportID)
+	if err != nil || publication.ReportThreshold == nil || publication.ReportThreshold.RuleExpr != "node_load1 > 4" {
+		t.Fatalf("could not load the frozen rule identity: %v, %v", publication.ReportThreshold, err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE incident_alerts SET annotations = '{}' WHERE incident_id = $1`, incidentID); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/v1/investigations/%d/republish", reportID)
+	for _, mode = range []string{"timeout", "empty", "success"} {
+		t.Run(mode, func(t *testing.T) {
+			calls = nil
+			assertRepublish(t, path, mode == "success")
+			if !slices.Equal(calls, []string{fmt.Sprint(baseline.Unix())}) {
+				t.Fatalf("republish calls = %v, wanted only the missing baseline", calls)
+			}
+			current := 1
+			if mode == "success" {
+				current = 2
+				_, v2 := read(2, 2)
+				added := chart(v2, "prom:E2")
+				got, _ := json.Marshal(chart(v2, "prom:E1"))
+				want, _ := json.Marshal(initialChart)
+				if !bytes.Equal(got, want) || added["threshold"].(map[string]any)["value"] != float64(4) {
+					t.Fatalf("frozen samples or threshold changed: %s", got)
+				}
+				source := func(s pages.Snapshot) pages.Source {
+					return s.Sources[slices.IndexFunc(s.Sources, func(src pages.Source) bool { return src.Ref == "prom:E1" })]
+				}
+				if source(v1).Meta.FetchedAt != source(v2).Meta.FetchedAt {
+					t.Fatal("original chart provenance changed")
+				}
+			}
+			if got, _ := read(1, current); !bytes.Equal(got, original) {
+				t.Fatal("the pinned v1 snapshot changed")
+			}
+		})
+	}
+}
+
+func assertRepublish(t *testing.T, path string, published bool) {
+	t.Helper()
+	status, raw := api(t, "admin", http.MethodPost, path, nil)
+	if status != http.StatusOK {
+		t.Fatalf("republish: %d %s", status, raw)
+	}
+	response := decode[struct {
+		Published *bool  `json:"published"`
+		Reason    string `json:"reason"`
+	}](t, raw)
+	if response.Published == nil || *response.Published != published || !published && response.Reason != "no_new_charts" {
+		t.Fatalf("republish response = %s, want published=%t", raw, published)
 	}
 }

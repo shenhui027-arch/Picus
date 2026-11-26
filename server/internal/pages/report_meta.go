@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"picus/internal/agent"
@@ -22,6 +23,27 @@ type SourceMeta struct {
 	StepSeconds int    `json:"step_seconds,omitempty"`
 	Samples     int    `json:"samples,omitempty"`
 	FetchedAt   string `json:"fetched_at,omitempty"`
+}
+
+// ReportChartQuery identifies a range query independently of the evidence ref that cites it.
+type ReportChartQuery struct {
+	Datasource, Query string
+	Start, End        time.Time
+	StepSeconds       int
+}
+
+func (m SourceMeta) ReportChartQuery() ReportChartQuery {
+	source := m.Datasource
+	if source == "" || strings.EqualFold(source, "Prometheus") {
+		source = "Prometheus"
+	}
+	start, _ := time.Parse(time.RFC3339Nano, m.WindowStart)
+	end, _ := time.Parse(time.RFC3339Nano, m.WindowEnd)
+	return ReportChartQuery{source, strings.TrimSpace(m.Query), start.UTC(), end.UTC(), m.StepSeconds}
+}
+
+func (q ReportChartQuery) Overlaps(start, end time.Time) bool {
+	return !start.IsZero() && !end.IsZero() && q.Start.Before(end) && q.End.After(start)
 }
 
 const (

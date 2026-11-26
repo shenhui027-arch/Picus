@@ -821,7 +821,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			pageCtx, done := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 			pageInputs.steps = m.completePageSteps(pageCtx, steps, f.outcome)
 			done()
-			pageInputs.charts = m.reportChartSources(context.WithoutCancel(ctx), f.evidence, pageInputs.steps, reportID)
+			report := Report{ID: reportID, Evidence: f.evidence, WindowStart: f.windowStart, WindowEnd: f.windowEnd}
+			pageInputs.charts = m.reportChartSources(context.WithoutCancel(ctx), report, pageInputs.steps, nil)
 		}
 		finalForSeen := res.Final
 		if suggestOnly {
