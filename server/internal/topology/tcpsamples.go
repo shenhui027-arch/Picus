@@ -20,6 +20,7 @@ import (
 // TCPSampleTarget is a topology-backed filter for live TCP sampling.
 type TCPSampleTarget struct {
 	Host, HostName, Remote string
+	Container              string // full container ID for a topology-verified caller
 	LocalPort              int
 	PeerIP                 string // actual or inferred peer of the local listener
 	PeerUnverified         bool   // inferred peer: history may only support a port aggregate
@@ -30,7 +31,7 @@ type TCPSampleTarget struct {
 
 // TCPRTTLookback is the pre-fault window requested for RTT trend detection.
 const TCPRTTLookback = time.Hour
-const tcpRTTRetention = 2 * time.Hour
+const tcpRTTRetention = 7 * 24 * time.Hour
 
 // TCPRTTSample is the recorded RTT median for one device and endpoint in a minute.
 type TCPRTTSample struct {
@@ -43,14 +44,45 @@ func (s *store) recordTCPRTT(ctx context.Context, deviceID int64, at time.Time, 
 		return nil
 	}
 	for key, rtt := range rtts {
-		if len(key) > 53 || rtt == 0 {
+		container, endpoint, scoped := strings.Cut(key, "/")
+		if !scoped {
+			endpoint = key
+		}
+		if len(endpoint) == 0 || len(endpoint) > 53 || rtt == 0 ||
+			scoped && !edgeproto.ValidTCPContainerID(container) {
 			return nil
 		}
 	}
-	// The server's receive time keeps Edge clock skew out of the pre-fault window.
 	_, err := s.pool.Exec(ctx, `INSERT INTO topology_tcp_rtt (device_id, bucket, observed_at, rtt_us)
 		SELECT id, $2::timestamptz, $3::timestamptz, $4::jsonb FROM devices WHERE id = $1 FOR KEY SHARE
 		ON CONFLICT (device_id, bucket) DO NOTHING`, deviceID, at.Truncate(time.Minute), at, rtts)
+	return err
+}
+
+func (s *store) recordTCPRTTHistory(ctx context.Context, deviceID int64, received time.Time, seen edgeproto.HostObservation) error {
+	if len(seen.TCPRTTHistory) == 0 {
+		// Older Edges have no per-minute sample time.
+		return s.recordTCPRTT(ctx, deviceID, received, seen.TCPRTTUS)
+	}
+	cutoff := received.Truncate(time.Minute).Add(-(edgeproto.MaxTCPRTTMinutes + 1) * time.Minute)
+	for _, minute := range seen.TCPRTTHistory[:min(len(seen.TCPRTTHistory), edgeproto.MaxTCPRTTMinutes)] {
+		// Reject stale and future reports without assigning a different minute to a retry.
+		if minute.ObservedAt.Before(cutoff) || minute.ObservedAt.After(received) {
+			continue
+		}
+		if err := s.recordTCPRTT(ctx, deviceID, minute.ObservedAt, minute.RTTUS); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *store) pruneTCPRTT(ctx context.Context, now time.Time, maxRows int) error {
+	// Use the device ID as a stable tie-breaker when the limit falls within a minute.
+	_, err := s.pool.Exec(ctx, `DELETE FROM topology_tcp_rtt WHERE bucket < $1 OR (bucket, device_id) <= (
+		SELECT bucket, device_id FROM topology_tcp_rtt
+		WHERE bucket >= $1 ORDER BY bucket DESC, device_id DESC OFFSET $2 LIMIT 1
+	)`, now.Add(-tcpRTTRetention).Truncate(time.Minute), maxRows)
 	return err
 }
 
@@ -76,6 +108,7 @@ func (m *Module) TCPSampleHistory(ctx context.Context, target TCPSampleTarget, f
 	} else {
 		return nil, nil
 	}
+	key = edgeproto.TCPContainerRTTKey(target.Container, key)
 	from := faultStart.Add(-TCPRTTLookback)
 	if from.Before(retained) {
 		from = retained
@@ -98,6 +131,24 @@ func (m *Module) TCPSampleHistory(ctx context.Context, target TCPSampleTarget, f
 		history = append(history, sample)
 	}
 	return history, rows.Err()
+}
+
+// TCPContainerSnapshot reads only the container and endpoint selected by the topology planner.
+func (m *Module) TCPContainerSnapshot(ctx context.Context, target TCPSampleTarget) (edgeproto.TCPInfoSnapshot, error) {
+	var out edgeproto.TCPInfoSnapshot
+	deviceID, ok := deviceIDOf(target.Host)
+	if !ok || !edgeproto.ValidTCPContainerID(target.Container) {
+		return out, fmt.Errorf("无法定位容器取样设备")
+	}
+	params := edgeproto.TCPInfoParams{Remote: target.Remote, Container: target.Container}
+	if err := m.callEdge(ctx, deviceID, edgeproto.MethodTCPInfo, params, 4*time.Second, &out); err != nil {
+		return out, err
+	}
+	// An older Edge may ignore the new selector and return samples from the host.
+	if out.Container != target.Container {
+		return edgeproto.TCPInfoSnapshot{}, fmt.Errorf("当前 Edge 不支持按容器直接取样")
+	}
+	return out, nil
 }
 
 // TCPSampleGap is a reason safe to show when topology cannot plan a sample.
@@ -261,15 +312,25 @@ func (v *fusionView) tcpSampleTargets(service string, scope incidents.Scope, dev
 		}
 		targets = append(targets, resolved[0])
 		extra = append(extra, resolved[1:]...)
-		if !path.backend && len(resolved) == 1 && resolved[0].LocalPort != 0 {
-			preferredProxy = resolved[0]
+		if !path.backend {
+			for _, target := range resolved {
+				if target.LocalPort == 0 {
+					continue
+				}
+				if preferredProxy.Host != "" {
+					preferredProxy = TCPSampleTarget{}
+					break
+				}
+				preferredProxy = target
+			}
 		}
 	}
 	targets = append(targets, extra...)
 	var unique []TCPSampleTarget
 	for _, target := range targets {
 		if slices.ContainsFunc(unique, func(t TCPSampleTarget) bool {
-			return t.Host == target.Host && t.LocalPort == target.LocalPort && t.PeerIP == target.PeerIP && t.Remote == target.Remote && t.Gap == target.Gap
+			return t.Host == target.Host && t.Container == target.Container && t.LocalPort == target.LocalPort &&
+				t.PeerIP == target.PeerIP && t.Remote == target.Remote && t.Gap == target.Gap
 		}) {
 			continue
 		}
@@ -437,9 +498,10 @@ func (p tcpSamplePlanner) lastSeen(host *gnode, key string) time.Time {
 }
 
 type tcpEndpointEvidence struct {
-	endpoint netip.AddrPort
-	from     *gnode
-	edge     bool
+	endpoint  netip.AddrPort
+	from      *gnode
+	container string
+	edge      bool
 }
 
 type tcpPathEvidence struct {
@@ -452,13 +514,13 @@ type tcpPathEvidence struct {
 
 func (p tcpSamplePlanner) evidence(path tcpSamplePath, toHosts []*gnode) tcpPathEvidence {
 	evidence := tcpPathEvidence{accepted: map[*gnode]map[netip.AddrPort]time.Time{}}
-	add := func(address string, port int, from *gnode, edge bool) {
+	add := func(address string, port int, from *gnode, container string, edge bool) {
 		if port <= 0 || port > 65535 {
 			return
 		}
 		evidence.ports = append(evidence.ports, port)
 		if ip := tcpIP(address); ip.IsValid() {
-			evidence.endpoints = append(evidence.endpoints, tcpEndpointEvidence{netip.AddrPortFrom(ip, uint16(port)), from, edge})
+			evidence.endpoints = append(evidence.endpoints, tcpEndpointEvidence{netip.AddrPortFrom(ip, uint16(port)), from, container, edge})
 		}
 	}
 	for _, e := range path.edges {
@@ -469,7 +531,7 @@ func (p tcpSamplePlanner) evidence(path tcpSamplePath, toHosts []*gnode) tcpPath
 			}
 			detail := s.row.Detail
 			evidence.ports = append(evidence.ports, instancePorts(detail, "ports")...)
-			add("", instancePortNumber(detail["port"]), nil, false)
+			add("", instancePortNumber(detail["port"]), nil, "", false)
 			if s.isTCP() {
 				// Raw edge endpoints can still identify the actual machine after folding.
 				from, to := p.g.tcpEdgeHost(s.row.From), p.g.tcpEdgeHost(s.row.To)
@@ -483,7 +545,7 @@ func (p tcpSamplePlanner) evidence(path tcpSamplePath, toHosts []*gnode) tcpPath
 				}
 				for _, raw := range tcpStrings(detail[discover.EdgeTCPRemotes]) {
 					if endpoint, err := netip.ParseAddrPort(raw); err == nil {
-						add(endpoint.Addr().String(), int(endpoint.Port()), from, true)
+						add(endpoint.Addr().String(), int(endpoint.Port()), from, tcpContainerID(p.g.nodes[s.row.From]), true)
 					}
 				}
 				if to != nil {
@@ -511,7 +573,7 @@ func (p tcpSamplePlanner) evidence(path tcpSamplePath, toHosts []*gnode) tcpPath
 				address, _ := selector["client_server_address"].(string)
 				rawPort, _ := selector["client_server_port"].(string)
 				port, _ := strconv.Atoi(rawPort)
-				add(address, port, nil, false)
+				add(address, port, nil, "", false)
 			}
 			if len(selectors) == 0 && s.Source == string(discover.SourceTraces) {
 				rows := p.g.joinedRows[e.To]
@@ -521,7 +583,7 @@ func (p tcpSamplePlanner) evidence(path tcpSamplePath, toHosts []*gnode) tcpPath
 				for _, row := range rows {
 					if row.ID == s.row.To {
 						for _, peer := range peerEndpoints(row.Attrs) {
-							add(peer.Address, peer.Port, nil, false)
+							add(peer.Address, peer.Port, nil, "", false)
 						}
 					}
 				}
@@ -529,6 +591,20 @@ func (p tcpSamplePlanner) evidence(path tcpSamplePath, toHosts []*gnode) tcpPath
 		}
 	}
 	return evidence
+}
+
+func tcpContainerID(node *gnode) string {
+	if node == nil {
+		return ""
+	}
+	id, _ := node.row.Attrs[discover.AttrContainerID].(string)
+	if node.kind() == string(discover.KindContainer) {
+		id = node.row.Key
+	}
+	if !edgeproto.ValidTCPContainerID(id) {
+		return ""
+	}
+	return id
 }
 
 func (g *graph) tcpEdgeHost(id int64) *gnode {
@@ -560,13 +636,28 @@ func (p tcpSamplePlanner) targets(path tcpSamplePath, preferredProxy string) ([]
 	evidence := p.evidence(path, toHosts)
 	isolated := g.tcpIsolated(path.from)
 	needsInstanceRTT := path.backend && preferredProxy != "" && len(fromHosts) > 1
+	containers := map[*gnode][]string{}
+	addContainer := func(node *gnode) {
+		if container := tcpContainerID(node); container != "" {
+			for _, host := range g.tcpHosts(node.row.ID) {
+				if !slices.Contains(containers[host], container) {
+					containers[host] = append(containers[host], container)
+				}
+			}
+		}
+	}
+	addContainer(g.nodes[path.from])
+	for _, placement := range g.tcpPlacements(path.from) {
+		addContainer(g.nodes[placement.To])
+	}
 	var clients []tcpRankedTarget
-	addClient := func(host *gnode, endpoint netip.AddrPort, observed, inferred, hostBound bool) {
+	addClient := func(host *gnode, endpoint netip.AddrPort, container string, observed, inferred, hostBound bool) {
 		if !p.online(host) {
 			return
 		}
-		seen := p.lastSeen(host, endpoint.String())
-		if seen.IsZero() && (isolated || !observed && !path.backend && len(fromHosts) > 1 || needsInstanceRTT && !hostBound) {
+		seen := p.lastSeen(host, edgeproto.TCPContainerRTTKey(container, endpoint.String()))
+		if container == "" && isolated || seen.IsZero() &&
+			(!observed && !path.backend && len(fromHosts) > 1 || needsInstanceRTT && !hostBound) {
 			return
 		}
 		reason := "调用端 TCP 端点来自调用链"
@@ -575,19 +666,36 @@ func (p tcpSamplePlanner) targets(path tcpSamplePath, preferredProxy string) ([]
 			reason = "代理出向 TCP 边，按后端运行主机地址取样"
 		case path.backend:
 			reason = "代理出向 TCP 边记录了后端端点"
+		case container != "":
+			reason = "拓扑定位到调用端容器，直接读取容器内连接"
 		case !seen.IsZero():
 			reason = "调用端 Edge 有该连接的近期 RTT"
 		case observed:
 			reason = "调用端 Edge 观测到出向 TCP 端点"
 		}
 		clients = append(clients, tcpRankedTarget{target: TCPSampleTarget{
-			Host: tcpSampleHost(host), HostName: host.row.Name, Remote: endpoint.String(), Path: label, Reason: reason,
+			Host: tcpSampleHost(host), HostName: host.row.Name, Remote: endpoint.String(), Container: container, Path: label, Reason: reason,
 		}, seen: seen, edgeEndpoint: observed})
 	}
 	for _, e := range evidence.endpoints {
 		for _, host := range fromHosts {
 			if e.from == nil || e.from == host {
-				addClient(host, e.endpoint, e.edge, false, e.from != nil)
+				if e.container != "" {
+					if e.from != nil || slices.Contains(containers[host], e.container) {
+						addClient(host, e.endpoint, e.container, e.edge, false, true)
+					}
+					continue
+				}
+				if !isolated {
+					addClient(host, e.endpoint, "", e.edge, false, e.from != nil)
+					continue
+				}
+				for _, container := range containers[host] {
+					known := !p.lastSeen(host, edgeproto.TCPContainerRTTKey(container, e.endpoint.String())).IsZero()
+					if known || len(containers[host]) == 1 {
+						addClient(host, e.endpoint, container, known, false, e.from != nil)
+					}
+				}
 			}
 		}
 	}
@@ -626,7 +734,7 @@ func (p tcpSamplePlanner) targets(path tcpSamplePath, preferredProxy string) ([]
 						}
 						knownSender := slices.Contains(evidence.senders, host)
 						if evidence.anySender || knownSender {
-							addClient(host, netip.AddrPortFrom(ip, uint16(port)), false, true, knownSender)
+							addClient(host, netip.AddrPortFrom(ip, uint16(port)), "", false, true, knownSender)
 						}
 					}
 				}
@@ -640,6 +748,11 @@ func (p tcpSamplePlanner) targets(path tcpSamplePath, preferredProxy string) ([]
 		})
 		if path.backend {
 			return []TCPSampleTarget{clients[0].target}, ""
+		}
+		if clients[0].target.Container != "" {
+			// Keep the receiving leg as well, including on Edges that can read connections only.
+			out := []TCPSampleTarget{clients[0].target}
+			return append(out, p.serverTargets(label, fromHosts, toHosts, ports, evidence, true)...), ""
 		}
 		out := make([]TCPSampleTarget, 0, len(clients))
 		for _, client := range clients {

@@ -3,7 +3,7 @@ package edgeproto
 import "time"
 
 // Topology discovery rides on request / response: the server asks, the Edge answers. Nothing
-// here is pushed by the Edge, and the Edge keeps no state between calls.
+// here is pushed by the Edge. The Edge buffers recent RTT minutes in memory for the next poll.
 //
 //	topology.observe   no params          -> HostObservation   what this machine sees of its own network
 //	snmp.probe         SNMPProbeParams    -> SNMPProbeResult   which of the given addresses answer SNMP
@@ -48,6 +48,7 @@ const (
 	MaxListeners       = 1000
 	MaxConnections     = 2000
 	MaxTCPRTTLinks     = 512
+	MaxTCPRTTMinutes   = 3
 	MaxARPEntries      = 4000
 	MaxContainers      = 500 // running ones are kept first
 	MaxContainerPorts  = 16  // per container
@@ -100,10 +101,18 @@ type HostObservation struct {
 	// Missing was not read at all; one in Incomplete is there but may lack entries. "services" is
 	// the OpenTelemetry identities of Listener, Connection and Container.
 	Incomplete map[string]string `json:"incomplete,omitempty"`
-	// TCPRTTUS holds median RTTs in the Edge's network namespace. Keys are peer IP:port
-	// for outbound sockets and port@peer-IP for accepted sockets. A decimal port alone
-	// holds the median across all accepted sockets on that port.
+	// TCPRTTUS is the legacy one-shot host RTT sample.
 	TCPRTTUS map[string]uint32 `json:"tcp_rtt_us,omitempty"`
+	// TCPRTTHistory contains completed UTC minutes, newest first.
+	TCPRTTHistory []TCPRTTMinute `json:"tcp_rtt_history,omitempty"`
+}
+
+// TCPRTTMinute holds median RTTs across samples in one UTC minute. Keys are peer IP:port
+// for outbound sockets and port@peer-IP or port for accepted sockets. Container keys
+// include the full container ID so that identical endpoints never share a baseline.
+type TCPRTTMinute struct {
+	ObservedAt time.Time         `json:"observed_at"`
+	RTTUS      map[string]uint32 `json:"rtt_us"`
 }
 
 // ServiceIdentity is the OpenTelemetry identity a process gives itself through its environment:

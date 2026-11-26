@@ -104,6 +104,28 @@ func TestTCPSampleTargetsF07(t *testing.T) {
 	if err != nil || len(targets) != 2 || targets[0].Host != "device:1" || targets[0].LocalPort != 3307 {
 		t.Fatalf("VIP holder targets = %+v, error = %v", targets, err)
 	}
+
+	container := strings.Repeat("a", 64)
+	f.node(7, "container", container, 2)
+	f.snap.nodes[len(f.snap.nodes)-1].Key = container
+	f.edge(18, 4, 7, relationRunsOn, map[string]any{"via": "otel"}, 0)
+	f.edge(19, 7, 5, relationTalksTo, map[string]any{
+		"via": "tcp", discover.EdgeTCPRemotes: []any{"192.168.10.100:3307"},
+	}, 0)
+	view = newFusionView(build(f.snap, staleAfter, true, true), nil)
+	targets, err = view.tcpSampleTargets("ruoyi", incidents.Scope{}, devs, func([]int64) (tcpRTTActivity, error) {
+		return tcpRTTActivity{2: {
+			container + "/192.168.10.100:3307": testNow,
+			"3307@192.168.10.102":              testNow,
+			"192.168.10.102:3306":              testNow,
+		}}, nil
+	})
+	if err != nil || len(targets) != 3 ||
+		targets[0].Host != "device:2" || targets[0].Container != container || targets[0].Remote != "192.168.10.100:3307" ||
+		targets[1].Host != "device:2" || targets[1].Remote != "192.168.10.102:3306" ||
+		targets[2].Host != "device:2" || targets[2].LocalPort != 3307 || targets[2].PeerUnverified {
+		t.Fatalf("F-07 container caller, proxy and backend targets = %+v, error = %v", targets, err)
+	}
 }
 
 func TestTCPSampleTargetsDirectAndGaps(t *testing.T) {

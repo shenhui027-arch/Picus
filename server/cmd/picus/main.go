@@ -331,6 +331,7 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.SetAlertRules(telemetryModule)
 	investigateModule.SetTransportCheck(topologyModule.TCPSampleTargets, topologyModule.TCPSampleHistory, skillsModule.RunBuiltinScript)
+	investigateModule.SetContainerTransportCheck(topologyModule.TCPContainerSnapshot)
 	investigateModule.SetPages(pagesModule)
 	investigateModule.SetPageVisualSources(topologyModule.ReportSubgraph, sources)
 	pagesModule.RegisterMaintenance(ctx, queue, investigateModule.BackfillPages, inspectionsModule.BackfillPages)

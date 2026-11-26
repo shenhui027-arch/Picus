@@ -40,7 +40,7 @@ const (
 // collectTopology reads this machine's listeners, connections, ARP table, LLDP neighbors and, when
 // the owner allows it, containers under one overall deadline. The encoded result does not exceed
 // edgeproto.MaxObservationBytes.
-func collectTopology(ctx context.Context, containers ContainerConfig, results *outcomes) edgeproto.HostObservation {
+func collectTopology(ctx context.Context, containers ContainerConfig, results *outcomes, history *tcpRTTHistory) edgeproto.HostObservation {
 	ctx, cancel := context.WithTimeout(ctx, observeDeadline)
 	defer cancel()
 	obs := edgeproto.HostObservation{At: time.Now().UTC()}
@@ -51,6 +51,16 @@ func collectTopology(ctx context.Context, containers ContainerConfig, results *o
 	c.sockets(ctx)
 	c.arp()
 	c.lldp(ctx)
+	if history != nil {
+		obs.TCPRTTHistory = history.observations(time.Now().UTC(), c.scan)
+		for len(obs.TCPRTTHistory) > 0 {
+			data, _ := json.Marshal(obs)
+			if len(data) <= edgeproto.MaxObservationBytes {
+				break
+			}
+			obs.TCPRTTHistory = obs.TCPRTTHistory[:len(obs.TCPRTTHistory)-1]
+		}
+	}
 	c.containers(ctx, containers)
 	if c.ids.denied != nil {
 		c.incomplete("services", edgeproto.IncompletePermissionDenied+": "+c.ids.denied.Error())
@@ -117,7 +127,6 @@ func (c *collector) sockets(ctx context.Context) {
 			socks = append(socks, sk)
 		}
 	}
-	c.obs.TCPRTTUS = topologyTCPRTT(ctx, socks, readTCPInfo)
 	names := newProcessNames(ctx)
 	// A process of a container on the host's network holds host sockets.
 	for i := range socks {

@@ -14,7 +14,8 @@ func TestTopologyTCPRTTUsesPeerAndListeningPort(t *testing.T) {
 	socks := []sock{{proto: "tcp", status: "LISTEN", lport: 3306}, {proto: "udp", status: "LISTEN", lport: 5353}}
 	listener := netip.MustParseAddrPort("192.0.2.80:3306")
 	peer := netip.MustParseAddrPort("192.0.2.44:51000")
-	got := topologyTCPRTT(t.Context(), socks, func(_ context.Context, addr netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
+	byLink := map[string][]uint32{}
+	addTopologyTCPRTT(t.Context(), byLink, socks, func(_ context.Context, addr netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
 		if addr.IsValid() {
 			t.Fatal("topology must collect across address families")
 		}
@@ -25,7 +26,8 @@ func TestTopologyTCPRTTUsesPeerAndListeningPort(t *testing.T) {
 		record(listener, peer, edgeproto.TCPInfoSample{})
 		record(netip.MustParseAddrPort("192.0.2.80:5353"), netip.MustParseAddrPort("192.0.2.44:8443"), edgeproto.TCPInfoSample{RTTUS: 400})
 		return false, nil
-	})
+	}, false)
+	got := medianTCPRTT(byLink)
 	want := map[string]uint32{
 		"192.0.2.44:8443": 400, "3306": 4000, "3306@192.0.2.41": 2000,
 		"3306@192.0.2.42": 4000, "3306@2001:db8::1": 6000, "3306@192.0.2.44": 75000,
@@ -40,14 +42,16 @@ func TestTopologyTCPRTTLimitKeepsBusiestLinks(t *testing.T) {
 	listener := netip.MustParseAddrPort("192.0.2.80:3306")
 	client := netip.MustParseAddrPort("192.0.2.80:51000")
 	peer := netip.MustParseAddr("192.0.2.44")
-	got := topologyTCPRTT(t.Context(), socks, func(_ context.Context, _ netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
+	byLink := map[string][]uint32{}
+	addTopologyTCPRTT(t.Context(), byLink, socks, func(_ context.Context, _ netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
 		for i := range edgeproto.MaxTCPRTTLinks {
 			record(client, netip.AddrPortFrom(peer, uint16(10000+i)), edgeproto.TCPInfoSample{RTTUS: 2000})
 		}
 		record(listener, netip.AddrPortFrom(peer, 51001), edgeproto.TCPInfoSample{RTTUS: 75000})
 		record(listener, netip.MustParseAddrPort("[::ffff:192.0.2.44]:51002"), edgeproto.TCPInfoSample{RTTUS: 76000})
 		return false, nil
-	})
+	}, false)
+	got := medianTCPRTT(byLink)
 	if len(got) != edgeproto.MaxTCPRTTLinks || got["3306@192.0.2.44"] != 75000 || got["3306"] != 75000 {
 		t.Fatalf("got %d keys, peer RTT %d, port RTT %d", len(got), got["3306@192.0.2.44"], got["3306"])
 	}

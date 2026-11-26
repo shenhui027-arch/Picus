@@ -24,31 +24,54 @@ func compareTCPInfoCandidates(a, b edgeproto.TCPInfoCandidate) int {
 }
 
 type tcpInfoSource func(context.Context, netip.Addr, func(local, peer netip.AddrPort, info edgeproto.TCPInfoSample)) (limited bool, err error)
+type namespacedTCPInfoSource func(context.Context, int32, string, netip.Addr, func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error)
 
-// Use the same network namespace as the process-runtime transport skill. Container
-// namespace sockets are discovered separately and must not feed its baseline.
-func topologyTCPRTT(ctx context.Context, socks []sock, source tcpInfoSource) map[string]uint32 {
+type tcpSocketPair struct{ local, peer netip.AddrPort }
+
+func (s sock) tcpPair() tcpSocketPair {
+	return tcpSocketPair{netip.AddrPortFrom(s.local, s.lport), netip.AddrPortFrom(s.remote, s.rport)}
+}
+
+func addTopologyTCPRTT(ctx context.Context, byLink map[string][]uint32, socks []sock, source tcpInfoSource, scoped bool) {
 	listening := map[uint16]string{}
+	owners := map[tcpSocketPair]string{}
 	for _, s := range socks {
 		if s.proto == "tcp" && s.status == "LISTEN" && s.lport != 0 {
 			listening[s.lport] = strconv.Itoa(int(s.lport))
 		}
+		if scoped && s.proto == "tcp" && s.status == "ESTABLISHED" && s.container != "" {
+			owners[s.tcpPair()] = s.container
+		}
 	}
-	byLink := map[string][]uint32{}
+	values := map[string][]uint32{}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	limited, err := source(ctx, netip.Addr{}, func(local, peer netip.AddrPort, info edgeproto.TCPInfoSample) {
 		if info.RTTUS == 0 || peer.Port() == 0 || peer.Addr().IsUnspecified() {
 			return
 		}
+		container := owners[tcpSocketPair{local, peer}]
+		if scoped && container == "" {
+			return
+		}
 		key := peer.String()
 		if portKey := listening[local.Port()]; portKey != "" {
 			key = edgeproto.TCPServerRTTKey(local.Port(), peer.Addr())
-			byLink[portKey] = append(byLink[portKey], info.RTTUS)
+			portKey = edgeproto.TCPContainerRTTKey(container, portKey)
+			values[portKey] = append(values[portKey], info.RTTUS)
 		}
-		byLink[key] = append(byLink[key], info.RTTUS)
+		key = edgeproto.TCPContainerRTTKey(container, key)
+		values[key] = append(values[key], info.RTTUS)
 	})
-	if err != nil || limited {
+	if err == nil && !limited {
+		for key, rtts := range values {
+			byLink[key] = append(byLink[key], rtts...)
+		}
+	}
+}
+
+func medianTCPRTT(byLink map[string][]uint32) map[string]uint32 {
+	if len(byLink) == 0 {
 		return nil
 	}
 	keys := make([]string, 0, len(byLink))
@@ -97,6 +120,12 @@ func tcpInfoMethod(slots chan struct{}, source tcpInfoSource) Method {
 		}
 		if remote.IsValid() {
 			out.Remote = remote.String()
+		}
+		if p.Container != "" {
+			if !edgeproto.ValidTCPContainerID(p.Container) {
+				return nil, errors.New("容器标识须为完整 ID")
+			}
+			return containerTCPInfo(ctx, p.Container, remote, out), nil
 		}
 		limited, err := source(ctx, remote.Addr(), func(local, peer netip.AddrPort, info edgeproto.TCPInfoSample) {
 			if p.LocalPort != 0 && local.Port() != p.LocalPort {
@@ -151,4 +180,78 @@ func tcpInfoMethod(slots chan struct{}, source tcpInfoSource) Method {
 		}
 		return out, nil
 	}
+}
+
+func snapshotContainerTCP(ctx context.Context, proc procReader, container string, remote netip.AddrPort, out edgeproto.TCPInfoSnapshot, query namespacedTCPInfoSource) edgeproto.TCPInfoSnapshot {
+	out.Container = container
+	scan := scanProcesses(ctx, proc)
+	var link string
+	var members []nsMember
+	for _, pid := range scan.members[container] {
+		ns, err := proc.Readlink(pidPath(pid, "ns/net"))
+		if err != nil {
+			continue
+		}
+		group := scan.namespaces[ns]
+		if ns == scan.hostNamespace {
+			group = scan.hostMembers
+		}
+		for _, member := range group {
+			if member.container == container {
+				members = append(members, member)
+			}
+		}
+		if len(members) != 0 {
+			link = ns
+			break
+		}
+	}
+	if len(members) == 0 {
+		out.RTTUnavailable = "无法定位或读取该容器的进程网络命名空间"
+		return out
+	}
+	sockets, pid, err := readNamespaceSockets(ctx, proc, members, link, false)
+	pairs := map[tcpSocketPair]int{}
+	for _, s := range sockets {
+		pair := s.tcpPair()
+		if s.status != "ESTABLISHED" || s.remote.IsUnspecified() ||
+			out.LocalPort != 0 && s.lport != out.LocalPort || remote.IsValid() && pair.peer != remote {
+			continue
+		}
+		out.Matched++
+		if len(out.Endpoints) < maxTCPInfoRows {
+			pairs[pair] = len(out.Endpoints)
+			out.Endpoints = append(out.Endpoints, edgeproto.TCPConnectionEndpoint{Local: pair.local.String(), Remote: pair.peer.String()})
+		}
+	}
+	if err != nil {
+		out.ScanLimited = true
+		out.RTTUnavailable = "容器 TCP 连接读取不完整：" + err.Error()
+		return out
+	}
+	if out.Matched == 0 {
+		return out
+	}
+	if link == scan.hostNamespace {
+		pid = 0 // The container shares Edge's namespace.
+	}
+	samples := make([]edgeproto.TCPInfoSample, len(out.Endpoints))
+	limited, err := query(ctx, pid, link, remote.Addr(), func(local, peer netip.AddrPort, info edgeproto.TCPInfoSample) {
+		if i, ok := pairs[tcpSocketPair{local, peer}]; ok && info.RTTUS > 0 {
+			info.Local, info.Remote = local.String(), peer.String()
+			samples[i] = info
+		}
+	})
+	out.ScanLimited = limited
+	switch {
+	case err != nil:
+		out.RTTUnavailable = err.Error()
+	case limited:
+		out.RTTUnavailable = "容器 TCP_INFO 查询未读全"
+	case !slices.ContainsFunc(samples, func(s edgeproto.TCPInfoSample) bool { return s.RTTUS > 0 }):
+		out.RTTUnavailable = "匹配连接没有可读的 TCP RTT"
+	default:
+		out.Connections = slices.DeleteFunc(samples, func(s edgeproto.TCPInfoSample) bool { return s.RTTUS == 0 })
+	}
+	return out
 }

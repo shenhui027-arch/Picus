@@ -73,6 +73,7 @@ type Module struct {
 	tcpTargets      tcpTargetLookup
 	tcpHistory      tcpHistoryLookup
 	transportScript transportScript
+	tcpContainer    tcpContainerLookup
 	loc             *time.Location
 	language        string // of automatic investigations, and of manual ones that named none
 	proposals       func(reportID, incidentID int64, requestedBy string) []agent.Tool

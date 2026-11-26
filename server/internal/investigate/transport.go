@@ -25,11 +25,16 @@ import (
 
 type tcpTargetLookup func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error)
 type tcpHistoryLookup func(context.Context, topology.TCPSampleTarget, time.Time, time.Time) ([]topology.TCPRTTSample, error)
+type tcpContainerLookup func(context.Context, topology.TCPSampleTarget) (edgeproto.TCPInfoSnapshot, error)
 type transportScript func(context.Context, auth.User, json.RawMessage) (edgeproto.SkillToolResult, error)
 
 // SetTransportCheck supplies topology and the shipped skill script runner before investigations start.
 func (m *Module) SetTransportCheck(lookup tcpTargetLookup, history tcpHistoryLookup, script transportScript) {
 	m.tcpTargets, m.tcpHistory, m.transportScript = lookup, history, script
+}
+
+func (m *Module) SetContainerTransportCheck(read tcpContainerLookup) {
+	m.tcpContainer = read
 }
 
 func transportFaultStart(detail incidentDetail, ruleWait time.Duration) time.Time {
@@ -84,6 +89,7 @@ func isLatencyAlert(inc incidents.Incident, query string) bool {
 
 type transportSample struct {
 	Host           string `json:"host,omitempty"`
+	Container      string `json:"container,omitempty"`
 	HostName       string `json:"host_name,omitempty"`
 	Path           string `json:"path,omitempty"`
 	Port           int    `json:"port,omitempty"`
@@ -140,7 +146,7 @@ func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, 
 	var out []agent.Prefetch
 	seen := map[transportSample]bool{}
 	for _, target := range targets {
-		sample := transportSample{Host: target.Host, Gap: target.Gap}
+		sample := transportSample{Host: target.Host, Container: target.Container, Gap: target.Gap}
 		if sample.Host != "" || sample.Gap == "" {
 			sample.Port, sample.Direction = target.RemotePort, "client"
 			if target.LocalPort != 0 {
@@ -179,7 +185,7 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 		return transportGap("", sample.Gap)
 	}
 	direction, endpoint := "服务端", fmt.Sprintf("监听端口 %d", sample.Port)
-	target := topology.TCPSampleTarget{Host: sample.Host}
+	target := topology.TCPSampleTarget{Host: sample.Host, Container: sample.Container}
 	var verdict struct {
 		Basis             string `json:"basis"`
 		PeerIP            string `json:"peer_ip,omitempty"`
@@ -215,6 +221,9 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 	}
 	if sample.Reason != "" {
 		endpoint += "，" + sample.Reason
+	}
+	if sample.Container != "" {
+		endpoint += "，容器 " + sample.Container
 	}
 	path := fmt.Sprintf("%s（%s，%s，%s）", sample.Path, host, direction, endpoint)
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -260,38 +269,73 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 			}
 		}
 	}
-	reply := edgeproto.SkillToolResult{Unavailable: "Edge 传输检查不可用"}
-	if m.transportScript != nil {
-		args := map[string]any{"port": sample.Port, "direction": sample.Direction}
-		if sample.RemoteIP != "" {
-			args["remote_ip"] = sample.RemoteIP
-		}
-		raw, _ := json.Marshal(map[string]any{"skill": "service-latency", "tool": TransportCheckName, "host": sample.Host, "args": args})
-		var err error
-		reply, err = m.transportScript(ctx, user, raw)
-		if err != nil {
-			var userErr *agent.UserError
-			switch {
-			case ctx.Err() != nil:
-				reply.TimedOut = true
-			case errors.As(err, &userErr):
-				reply.Unavailable = userErr.Message
-			default:
-				reply.Unavailable = "Edge 传输检查不可用"
-			}
-		}
+	var observation string
+	if target.Container != "" {
+		observation, result.Content = m.transportContainerObservation(ctx, target)
+	} else {
+		reply := m.runTransportScript(ctx, user, sample)
+		observation, result.Content = transportScriptObservation(reply), reply.Output
 	}
-	result.Content = reply.Output
 	if sample.Gap != "" {
 		result.Conclusion += "。\n" + path + "：另一代理实例，独立旁证，不与入口段串成同一路径"
 	}
-	result.Conclusion += "。\n" + transportScriptObservation(reply) + "。"
+	result.Conclusion += "。\n" + observation + "。"
 	if sample.Direction == "server" || sample.Gap != "" {
 		// Conclusion is the only part of this result included in the model's opening context.
 		fields, _ := json.Marshal(verdict)
 		result.Conclusion += "\n" + string(fields)
 	}
 	return result
+}
+
+func (m *Module) runTransportScript(ctx context.Context, user auth.User, sample transportSample) edgeproto.SkillToolResult {
+	if m.transportScript == nil {
+		return edgeproto.SkillToolResult{Unavailable: "Edge 传输检查不可用"}
+	}
+	args := map[string]any{"port": sample.Port, "direction": sample.Direction}
+	if sample.RemoteIP != "" {
+		args["remote_ip"] = sample.RemoteIP
+	}
+	raw, _ := json.Marshal(map[string]any{"skill": "service-latency", "tool": TransportCheckName, "host": sample.Host, "args": args})
+	reply, err := m.transportScript(ctx, user, raw)
+	if err != nil {
+		var userErr *agent.UserError
+		switch {
+		case ctx.Err() != nil:
+			reply.TimedOut = true
+		case errors.As(err, &userErr):
+			reply.Unavailable = userErr.Message
+		default:
+			reply.Unavailable = "Edge 传输检查不可用"
+		}
+	}
+	return reply
+}
+
+func (m *Module) transportContainerObservation(ctx context.Context, target topology.TCPSampleTarget) (string, string) {
+	if m.tcpContainer == nil {
+		return "当场取样缺口：Edge 容器传输检查不可用", ""
+	}
+	snapshot, err := m.tcpContainer(ctx, target)
+	if err != nil {
+		return "当场取样缺口：无法读取 Edge 容器连接，" + err.Error(), ""
+	}
+	content, _ := json.Marshal(snapshot)
+	if snapshot.RTTUnavailable != "" {
+		return fmt.Sprintf("容器内匹配 %d 条 TCP 连接，RTT 缺失：%s", snapshot.Matched, snapshot.RTTUnavailable), string(content)
+	}
+	var rtts []uint32
+	for _, sample := range snapshot.Connections {
+		if sample.RTTUS > 0 {
+			rtts = append(rtts, sample.RTTUS)
+		}
+	}
+	if len(rtts) == 0 {
+		return "当场取样缺口：容器内没有匹配的已建立 TCP 连接", string(content)
+	}
+	slices.Sort(rtts)
+	return fmt.Sprintf("容器内匹配 %d 条 TCP 连接，当场采样 RTT 中位 %.3f ms（%d 条样本）",
+		snapshot.Matched, float64(rtts[(len(rtts)-1)/2])/1000, len(rtts)), string(content)
 }
 
 func transportGap(path, reason string) agent.ToolResult {
@@ -350,7 +394,7 @@ func transportTrend(path string, history []topology.TCPRTTSample, faultStart, no
 	for _, point := range history {
 		i := int(point.Bucket.Sub(start) / step)
 		series.Values[i] = float64(point.RTTUS) / 1e6 // MetricLatency uses seconds.
-		// For the bucket straddling the fault start, use the sample's receive time.
+		// For the bucket straddling the fault start, use the sample timestamp.
 		if point.Bucket.Equal(faultBucket) && point.ObservedAt.Before(faultStart) {
 			faultBucket = faultBucket.Add(step)
 		}

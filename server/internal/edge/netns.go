@@ -1,5 +1,3 @@
-//go:build linux
-
 package edge
 
 import (
@@ -66,6 +64,7 @@ func scanProcesses(ctx context.Context, proc procReader) *procScan {
 		}
 	}
 	self, selfErr := proc.Readlink("self/ns/net")
+	scan.hostNamespace = self
 	noteDenied(selfErr)
 	entries, err := proc.ReadDir("")
 	noteDenied(err)
@@ -92,9 +91,14 @@ func scanProcesses(ctx context.Context, proc procReader) *procScan {
 		}
 		scan.containerOf[pid] = container
 		scan.members[container] = append(scan.members[container], pid)
-		if selfErr == nil && linkErr == nil && link != self {
-			scan.namespaces[link] = append(scan.namespaces[link], nsMember{pid: pid, container: container})
-			scan.scopes[container] = netScopeOf(link)
+		if selfErr == nil && linkErr == nil {
+			member := nsMember{pid: pid, container: container}
+			if link == self {
+				scan.hostMembers = append(scan.hostMembers, member)
+			} else {
+				scan.namespaces[link] = append(scan.namespaces[link], member)
+				scan.scopes[container] = netScopeOf(link)
+			}
 		}
 	}
 	for _, members := range scan.members {
@@ -119,7 +123,6 @@ func scanProcesses(ctx context.Context, proc procReader) *procScan {
 // Permission errors go to scan.denied; ctx running out sets scan.cut and stops between
 // namespaces.
 func namespaceSockets(ctx context.Context, proc procReader, scan *procScan, procName func(int32) string) ([]edgeproto.Listener, []sock) {
-	const tableLimit = 16 << 20
 	var listeners []edgeproto.Listener
 	var connections []sock
 	namespaces := make([]string, 0, len(scan.namespaces))
@@ -138,64 +141,20 @@ func namespaceSockets(ctx context.Context, proc procReader, scan *procScan, proc
 			break
 		}
 		members := scan.namespaces[link]
-		holders := map[string]nsMember{}
-		for _, member := range members {
-			inodes, err := socketInodes(proc, member.pid)
-			noteDenied(err)
-			for _, inode := range inodes {
-				if _, exists := holders[inode]; !exists {
-					holders[inode] = member
-				}
-			}
-		}
-		if len(holders) == 0 {
-			continue
-		}
-
-		var tablePID int32
-		var tcp []byte
-		for _, member := range members {
-			data, err := proc.ReadFile(pidPath(member.pid, "net/tcp"), tableLimit)
-			if err != nil {
-				noteDenied(err)
-				continue
-			}
-			tablePID, tcp = member.pid, data
-			break
-		}
-		if tablePID == 0 {
-			continue
-		}
-
 		scope := netScopeOf(link)
 		groups := map[string][]sock{}
-		collect := func(data []byte, proto string) {
-			for _, row := range parseSocketTable(data, proto) {
-				holder, ok := holders[row.inode]
-				if !ok {
-					continue
-				}
-				s := row.sock
-				s.pid, s.container, s.scope = holder.pid, holder.container, scope
-				// The listening ones tell foldConnections which connections are inbound.
-				if s.proto == "tcp" && (s.status == "ESTABLISHED" || s.status == "LISTEN") {
-					connections = append(connections, s)
-				}
-				if s.status != "ESTABLISHED" {
-					groups[s.container] = append(groups[s.container], s)
-				}
+		sockets, _, err := readNamespaceSockets(ctx, proc, members, link, true)
+		noteDenied(err)
+		scan.cut = scan.cut || ctx.Err() != nil
+		for _, s := range sockets {
+			s.scope = scope
+			// The listening ones tell foldConnections which connections are inbound.
+			if s.proto == "tcp" && (s.status == "ESTABLISHED" || s.status == "LISTEN") {
+				connections = append(connections, s)
 			}
-		}
-		collect(tcp, "tcp")
-		for _, table := range []struct{ name, proto string }{
-			{"tcp6", "tcp"}, {"udp", "udp"}, {"udp6", "udp"},
-		} {
-			data, err := proc.ReadFile(pidPath(tablePID, "net/"+table.name), tableLimit)
-			if err != nil {
-				noteDenied(err)
-				continue
+			if s.status != "ESTABLISHED" {
+				groups[s.container] = append(groups[s.container], s)
 			}
-			collect(data, table.proto)
 		}
 
 		containers := make([]string, 0, len(groups))
@@ -213,6 +172,91 @@ func namespaceSockets(ctx context.Context, proc procReader, scan *procScan, proc
 		}
 	}
 	return listeners, connections
+}
+
+// readNamespaceSockets joins each table to the file descriptors of the specified members.
+// Recheck cached members, since a PID may have been recycled.
+func readNamespaceSockets(ctx context.Context, proc procReader, members []nsMember, link string, udp bool) ([]sock, int32, error) {
+	const tableLimit = 16 << 20
+	holders := map[string]nsMember{}
+	var denied error
+	noteDenied := func(err error) {
+		if denied == nil && errors.Is(err, os.ErrPermission) {
+			denied = err
+		}
+	}
+	for _, member := range members {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, errors.Join(denied, err)
+		}
+		current, err := proc.Readlink(pidPath(member.pid, "ns/net"))
+		noteDenied(err)
+		if err != nil || current != link {
+			continue
+		}
+		cgroup, err := proc.ReadFile(pidPath(member.pid, "cgroup"), 64<<10)
+		noteDenied(err)
+		if err != nil || containerOfCgroup(cgroup) != member.container {
+			continue
+		}
+		inodes, err := socketInodes(proc, member.pid)
+		noteDenied(err)
+		for _, inode := range inodes {
+			if _, exists := holders[inode]; !exists {
+				holders[inode] = member
+			}
+		}
+	}
+	if len(holders) == 0 {
+		return nil, 0, denied
+	}
+	var pid int32
+	var tcp []byte
+	for _, member := range members {
+		current, err := proc.Readlink(pidPath(member.pid, "ns/net"))
+		noteDenied(err)
+		if err != nil || current != link {
+			continue
+		}
+		data, err := proc.ReadFile(pidPath(member.pid, "net/tcp"), tableLimit)
+		if err != nil {
+			noteDenied(err)
+			continue
+		}
+		pid, tcp = member.pid, data
+		break
+	}
+	if pid == 0 {
+		return nil, 0, errors.Join(denied, errors.New("无法读取容器 TCP 表"))
+	}
+	var sockets []sock
+	collect := func(data []byte, proto string) {
+		for _, row := range parseSocketTable(data, proto) {
+			if holder, ok := holders[row.inode]; ok {
+				s := row.sock
+				s.pid, s.container = holder.pid, holder.container
+				sockets = append(sockets, s)
+			}
+		}
+	}
+	collect(tcp, "tcp")
+	for _, table := range []struct{ name, proto string }{
+		{"tcp6", "tcp"}, {"udp", "udp"}, {"udp6", "udp"},
+	} {
+		if table.proto == "udp" && !udp {
+			continue
+		}
+		data, err := proc.ReadFile(pidPath(pid, "net/"+table.name), tableLimit)
+		if err != nil {
+			noteDenied(err)
+			if table.name == "tcp6" && !errors.Is(err, os.ErrNotExist) && denied == nil {
+				denied = err
+			}
+			continue
+		}
+		collect(data, table.proto)
+	}
+	return sockets, pid, denied
 }
 
 // socketInodes are the inodes of the sockets a process holds, from its fd directory. The first

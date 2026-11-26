@@ -328,7 +328,7 @@ func TestCollectTopologyReal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("child: %q", line)
 	}
-	obs := collectTopology(context.Background(), ContainerConfig{}, &outcomes{})
+	obs := collectTopology(context.Background(), ContainerConfig{}, &outcomes{}, nil)
 	pid := int32(child.Process.Pid)
 	var listened, inbound, outbound bool
 	for _, l := range obs.Listeners {
