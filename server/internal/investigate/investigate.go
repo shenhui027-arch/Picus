@@ -27,6 +27,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/auth"
+	"picus/internal/datasources"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/investigate/toolsets"
@@ -64,6 +65,8 @@ type Module struct {
 	api             http.Handler
 	queue           *jobs.Queue
 	pages           *pages.Service
+	pageTopology    func(context.Context, pgx.Tx, incidents.Incident) (json.RawMessage, error)
+	pageSources     *datasources.Service
 	log             *slog.Logger
 	limits          agent.Limits
 	rules           AlertRules // see SetAlertRules

@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,8 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/incidents"
 	"picus/internal/topology/discover"
 )
 
@@ -63,6 +67,37 @@ func (m *Module) Query(ctx context.Context, user auth.User, q agent.TopologyQuer
 		return json.Marshal(g.agentOverview(warnings))
 	}
 	return json.Marshal(g.agentQuery(id, q, m.agentLimits(q), warnings))
+}
+
+// ReportSubgraph reads the stored topology in the publication transaction. It uses the same
+// object resolution as fault grouping and does not fetch live health data during publication.
+func (m *Module) ReportSubgraph(ctx context.Context, tx pgx.Tx, inc incidents.Incident) (json.RawMessage, error) {
+	service := cmp.Or(inc.Labels["service"], inc.Labels["service_name"], inc.Service)
+	if service == inc.Labels["job"] && inc.Labels["service"] == "" && inc.Labels["service_name"] == "" {
+		service = ""
+	}
+	if inc.Object == "" && service == "" && len(incidents.ExactObjectNames(inc.Labels, "")) == 0 {
+		return nil, nil
+	}
+	g, snap, err := m.graphIn(ctx, tx, statusData{}, true, true)
+	if err != nil {
+		return nil, err
+	}
+	view := newFusionView(g, snap.aliases)
+	ids := incidents.LocateHistoryIncident(view, inc)
+	if len(ids) == 0 && inc.ObjectKind == "" && inc.Object != "" {
+		if id, err := g.resolveNode(inc.Object, ""); err == nil {
+			ids = []int64{id}
+		}
+	}
+	if len(ids) == 0 && service != "" {
+		ids = view.Locate(incidents.ObjectService, service, incidents.ScopeOf(inc.Labels))
+	}
+	if len(ids) != 1 {
+		return nil, nil
+	}
+	q := agent.TopologyQuery{Direction: "both", Hops: 2, Detail: true}
+	return json.Marshal(g.agentQuery(ids[0], q, m.agentLimits(q), nil))
 }
 
 // Impact returns what is affected when node is unavailable, nearest first.

@@ -67,13 +67,16 @@ type ChartWindow struct {
 	End   string `json:"end"`
 }
 
-// IncidentPeak is the worst value of the alerting metric and its threshold.
+// IncidentPeak is an alert value or the saved maximum of a cited time series.
 type IncidentPeak struct {
-	Metric    string   `json:"metric"`
-	Value     float64  `json:"value"`
-	Unit      string   `json:"unit,omitempty"`
-	Threshold *float64 `json:"threshold,omitempty"`
-	At        string   `json:"at,omitempty"`
+	Metric, Unit, At string
+	Value            float64
+	SeriesRef        string
+}
+
+type IncidentThreshold struct {
+	Metric, Unit string
+	Value        float64
 }
 
 // ProcessFacts are the investigation's own numbers, shown in the process block, not as KPIs.

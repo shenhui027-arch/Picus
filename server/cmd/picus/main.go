@@ -326,6 +326,7 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetAlertRules(telemetryModule)
 	investigateModule.SetTransportCheck(topologyModule.TCPSampleTargets, topologyModule.TCPSampleHistory, skillsModule.RunBuiltinScript)
 	investigateModule.SetPages(pagesModule)
+	investigateModule.SetPageVisualSources(topologyModule.ReportSubgraph, sources)
 	pagesModule.RegisterMaintenance(ctx, queue, investigateModule.BackfillPages, inspectionsModule.BackfillPages)
 	investigateModule.SetLanguage(cfg.Server.ReportLanguage)
 	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
