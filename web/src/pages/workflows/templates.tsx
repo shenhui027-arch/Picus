@@ -116,10 +116,6 @@ function PresetBriefCard({
           snapshot={snapshot}
           title={tpl.name}
           summary={tpl.description}
-          object={tpl.key}
-          path={freqLabel}
-          templateLabel={tpl.name}
-          status="done"
           example
         />
       ) : (
@@ -128,15 +124,9 @@ function PresetBriefCard({
         </div>
       )}
 
-      <div className="flex flex-1 flex-col justify-between gap-3 p-4">
+      <div className="flex flex-1 flex-col justify-between gap-3 px-4 pb-4">
         <div className="space-y-2">
-          <div className="flex items-start justify-between gap-2">
-            <h3 className="m-0 text-[14px] font-semibold leading-5 text-fg">{tpl.name}</h3>
-            {existingWorkflow && <Badge tone="neutral">{t(stopped ? 'templates.disabled' : 'templates.added')}</Badge>}
-          </div>
-          <p className="m-0 line-clamp-2 text-xs leading-[18px] text-muted">{tpl.description}</p>
-
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone="info">
               <span className="inline-flex items-center gap-1">
                 <Clock size={11} aria-hidden />
@@ -144,6 +134,11 @@ function PresetBriefCard({
               </span>
             </Badge>
             <Badge tone="ok">{t('templates.noModel')}</Badge>
+            {existingWorkflow && (
+              <span className="ml-auto">
+                <Badge tone="neutral">{t(stopped ? 'templates.disabled' : 'templates.added')}</Badge>
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1 rounded-lg border border-panel-2 bg-bg/50 px-2 py-1.5">
