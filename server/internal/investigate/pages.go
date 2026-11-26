@@ -1073,10 +1073,15 @@ func (m *Module) completePageSteps(ctx context.Context, steps []agent.Step, out 
 	}
 	steps = slices.Clone(steps)
 	for i, s := range steps {
-		if wanted[s.Ref] && s.ID > 0 && (s.Truncated || s.Concluded) && s.FullResult == "" {
-			if full, err := reader.Step(ctx, s.ID); err == nil {
-				steps[i].FullResult = full.FullResult
-			}
+		if !wanted[s.Ref] || s.ID <= 0 || s.FullResult != "" {
+			continue
+		}
+		// A PromQL digest includes a paging note and can have neither truncation nor conclusion flags.
+		if !s.Truncated && !s.Concluded && (s.Name != "query_promql" || json.Valid([]byte(s.ResultContent()))) {
+			continue
+		}
+		if full, err := reader.Step(ctx, s.ID); err == nil {
+			steps[i].FullResult = full.FullResult
 		}
 	}
 	return steps

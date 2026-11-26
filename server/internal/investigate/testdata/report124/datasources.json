@@ -1,0 +1,52 @@
+[
+  {
+    "kind": "prometheus",
+    "url": "http://10.0.0.30:9090",
+    "public_url": "",
+    "auth_type": "none",
+    "grafana_uid": "",
+    "grafana_name": "",
+    "grafana_type": "",
+    "grafana_org_id": 0
+  },
+  {
+    "kind": "loki",
+    "url": "http://10.0.0.30:3100",
+    "public_url": "",
+    "auth_type": "none",
+    "grafana_uid": "",
+    "grafana_name": "",
+    "grafana_type": "",
+    "grafana_org_id": 0
+  },
+  {
+    "kind": "tempo",
+    "url": "http://10.0.0.30:3200",
+    "public_url": "",
+    "auth_type": "none",
+    "grafana_uid": "",
+    "grafana_name": "",
+    "grafana_type": "",
+    "grafana_org_id": 0
+  },
+  {
+    "kind": "alertmanager",
+    "url": "http://10.0.0.30:9093",
+    "public_url": "",
+    "auth_type": "none",
+    "grafana_uid": "",
+    "grafana_name": "",
+    "grafana_type": "",
+    "grafana_org_id": 0
+  },
+  {
+    "kind": "grafana",
+    "url": "http://10.0.0.30:3000",
+    "public_url": "http://10.0.0.30:3000",
+    "auth_type": "none",
+    "grafana_uid": "",
+    "grafana_name": "",
+    "grafana_type": "",
+    "grafana_org_id": 0
+  }
+]
