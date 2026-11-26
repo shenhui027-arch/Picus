@@ -16,6 +16,11 @@ import { layerTierTone, tierTokens } from '../../topology/map/visual';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import type { LineSeriesVisual } from './chart/buildOption';
 import type { PrerenderedChart } from './chart/ssrChart';
+import {
+  TIMELINE_RAIL_MAX,
+  TIMELINE_VERTICAL_CAP,
+  topologyShape,
+} from './dashLayout';
 import { PhaseTimeline } from './PhaseTimeline';
 import { hasPhaseTimeline } from './phaseModel';
 import { RefChips, usePageRenderContext } from './RichText';
@@ -345,7 +350,7 @@ function eventDotClass(kind: string): string {
   }
 }
 
-/** Event timeline: horizontal rail when <= 6 points in wide containers, vertical timeline otherwise (capped at 8 rows when interactive). */
+/** Event timeline: horizontal rail when <= 6 points in wide containers, otherwise a vertical list that splits into columns with the card width (capped at 12 rows when interactive). */
 export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
@@ -361,10 +366,10 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
     return <PhaseTimeline data={data} variant="dashboard" />;
   }
 
-  const useHorizontal = events.length <= 6;
+  const useHorizontal = events.length <= TIMELINE_RAIL_MAX;
   const showHoriz = events.length >= 5 ? 'hidden @[560px]:block' : 'hidden @[460px]:block';
   const showVert = events.length >= 5 ? '@[560px]:hidden' : '@[460px]:hidden';
-  const verticalCap = 8;
+  const verticalCap = TIMELINE_VERTICAL_CAP;
   const canFoldVertical = !staticMode && !useHorizontal && events.length > verticalCap;
   const visibleVertical = canFoldVertical && !showAll ? events.slice(0, verticalCap) : events;
   const eventFallback = staticMode ? t('table.values.unknown') : undefined;
@@ -405,7 +410,15 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
         </div>
       )}
 
-      <ol className={cx('m-0 flex list-none flex-col gap-1.5 p-0', useHorizontal && showVert)}>
+      {/* A long list runs in newspaper columns once the card is wide enough, so it grows sideways before it grows tall. */}
+      <ol
+        className={cx(
+          'm-0 list-none p-0',
+          useHorizontal
+            ? cx('flex flex-col gap-1.5', showVert)
+            : 'gap-x-8 @[640px]:columns-2 @[980px]:columns-3 [&>li]:mb-1.5 [&>li]:break-inside-avoid',
+        )}
+      >
         {visibleVertical.map((event, idx) => {
           const iso = new Date(event.at).toISOString();
           const label = resolveTimelineEvent(event, eventFallback);
@@ -465,40 +478,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
 
-  // Columns follow the direction of the calls: what depends on the centre sits to its left, what
-  // the centre depends on to its right, so the graph reads as the path a failure travels.
-  const column = new Map<string, number>();
-  const centerId = String(data.center ?? nodes[0].id);
-  column.set(centerId, 0);
-  for (let pass = 0; pass < nodes.length; pass += 1) {
-    let placed = false;
-    for (const edge of edges) {
-      const from = column.get(edge.from);
-      const to = column.get(edge.to);
-      if (from !== undefined && to === undefined) {
-        column.set(edge.to, from + 1);
-        placed = true;
-      } else if (to !== undefined && from === undefined) {
-        column.set(edge.from, to - 1);
-        placed = true;
-      }
-    }
-    if (!placed) break;
-  }
-  const byHop = new Map<number, TopologyNodeCard[]>();
-  for (const node of nodes) {
-    const hop = column.get(String(node.id)) ?? node.hops ?? 0;
-    const list = byHop.get(hop) ?? [];
-    list.push(node);
-    byHop.set(hop, list);
-  }
-  const hops = [...byHop.keys()].sort((a, b) => a - b);
-  const maxRows = Math.max(1, ...hops.map(h => byHop.get(h)!.length));
-  // Wide enough that a name is not clipped to a stub when the path runs four or five columns.
-  const svgW = Math.max(420, hops.length * 148);
-  const rowH = 44;
-  const padY = 14;
-  const svgH = Math.max(120, padY * 2 + maxRows * rowH);
+  const { hops, byHop, width: svgW, height: svgH, rowHeight: rowH, maxScale } = topologyShape(data);
   const colW = svgW / Math.max(1, hops.length);
   const cardW = Math.min(124, Math.max(88, colW - 22));
   const cardH = 28;
@@ -517,9 +497,16 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
   });
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="rounded-lg border border-panel-2 bg-bg/50 p-2">
-        <svg viewBox={`0 0 ${svgW} ${svgH}`} role="img" aria-label={t('topology.aria')} className="block h-auto w-full select-none">
+    <div className="flex h-full flex-col gap-2">
+      <div className="flex flex-1 items-center justify-center rounded-lg border border-panel-2 bg-bg/50 p-2">
+        {/* Drawn near its natural size: a two-node path stays a short band instead of being blown up to the card width. */}
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          role="img"
+          aria-label={t('topology.aria')}
+          className="block h-auto w-full select-none"
+          style={{ maxWidth: svgW * maxScale }}
+        >
           {edges.map((edge, idx) => {
             const from = pos.get(edge.from);
             const to = pos.get(edge.to);

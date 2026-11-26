@@ -13,7 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { TFunction } from 'i18next';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { dayKey, formatDateTime } from '../../../lib/format';
@@ -309,6 +309,12 @@ export function SeriesMetricCard({
   );
 }
 
+/** True when a stats strip holds plain figures only (no comparison tiles), so it renders as one slim band. */
+export function isPlainStatsBand(data: StatsBlockData): boolean {
+  const items = data.items ?? [];
+  return items.length > 0 && items.every(item => !item.compare && !POSTMORTEM_KPI_PICKS.has(item.pick));
+}
+
 /** 1–4 KPI stat cards with 4-row anatomy (label, value+unit, compare, scope); items without compare degrade to key-value rows (§3.4). */
 export function StatsBlock({
   data,
@@ -317,11 +323,14 @@ export function StatsBlock({
   variant = 'panel',
   canClickItem,
   onItemClick,
+  trailing,
 }: {
   data: StatsBlockData;
   subject?: ResolvedBlock['subject'];
   compact?: boolean;
   variant?: 'panel' | 'strip';
+  /** Panel actions shown at the end of the band when the strip holds plain figures only. */
+  trailing?: ReactNode;
   canClickItem?: (item: ResolvedField) => boolean;
   onItemClick?: (item: ResolvedField) => void;
 }) {
@@ -363,12 +372,12 @@ export function StatsBlock({
           : 'grid-cols-2 @[640px]:grid-cols-4';
 
   const renderKvFallback = (entries: ResolvedField[]) => {
-    const kvGridClass =
-      entries.length <= 2
-        ? 'grid-cols-1 gap-x-6 gap-y-2 @[420px]:grid-cols-2'
-        : entries.length === 3
-          ? 'grid-cols-1 gap-x-6 gap-y-2 @[420px]:grid-cols-2 @[640px]:grid-cols-3'
-          : 'grid-cols-1 gap-x-6 gap-y-2 @[420px]:grid-cols-2 @[720px]:grid-cols-4';
+    // Up to four figures read as one band: label and value sit together and the group keeps to the left,
+    // so two numbers are not pushed to opposite ends of a full-width row.
+    const band = isStrip && entries.length <= 4;
+    const kvGridClass = band
+      ? 'grid-cols-1 gap-y-2 @[420px]:flex @[420px]:flex-wrap @[420px]:items-baseline @[420px]:gap-x-10'
+      : 'grid-cols-1 gap-x-6 gap-y-2 @[420px]:grid-cols-2 @[720px]:grid-cols-4';
 
     const dlBody = (
       <dl
@@ -391,6 +400,7 @@ export function StatsBlock({
               key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
               className={cx(
                 'flex min-w-0 items-baseline justify-between gap-3',
+                band && '@[420px]:justify-start @[420px]:gap-2.5',
                 isStrip
                   ? 'border-b border-line pb-1.5 last:border-b-0 last:pb-0 @[420px]:border-b-0 @[420px]:pb-0'
                   : 'py-2 first:pt-0 last:pb-0',
@@ -420,8 +430,9 @@ export function StatsBlock({
 
     if (isStrip) {
       return (
-        <div className="rounded-lg border border-line bg-panel px-4 py-3">
-          {dlBody}
+        <div className="flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-3">
+          <div className="min-w-0 flex-1">{dlBody}</div>
+          {kpiItems.length === 0 && trailing}
         </div>
       );
     }

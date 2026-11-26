@@ -846,3 +846,27 @@ it.each([false, true])('only disables copying for a truncated command (complete 
     vi.unstubAllGlobals();
   }
 });
+
+it('lifts a short stats block into the band under the conclusion and drops an impact card the header already covers', () => {
+  const html = render(<PageView snapshot={{
+    header: { title: 'Checkout latency', summary: 'Pool exhausted', verdict: 'root_cause' },
+    blocks: [
+      { type: 'callout', key: 'conclusion', width: 'two-thirds', state: 'ok', data: { points: ['Pool exhausted'] } },
+      { type: 'stats', key: 'metrics', title: 'Key metrics', width: 'one-third', state: 'ok', data: { items: [
+        { label: 'Incident duration', ref: 'R1', pick: 'incident_duration_seconds', value: 795, unit: 's', state: 'ok' },
+        { label: 'Affected services', ref: 'R1', pick: 'affected_service_count', value: 2, state: 'ok' },
+      ] } },
+      { type: 'kv', key: 'impact', title: 'Impact', width: 'one-third', state: 'ok', data: { pairs: [
+        { key: 'Object', field: { ref: 'R1', pick: 'object', value: 'checkout', state: 'ok' } },
+      ] } },
+      { type: 'text', key: 'notes', title: 'Notes', width: 'full', state: 'ok', data: { body: 'Detail' } },
+    ],
+    sources: [],
+  }} />);
+
+  expect(html).toContain('Incident duration');
+  expect(html).not.toMatch(/data-block-key="metrics"/);
+  expect(html).not.toMatch(/data-block-key="impact"/);
+  expect(html).toContain('>checkout<');
+  expect(html).toMatch(/data-block-key="notes"/);
+});

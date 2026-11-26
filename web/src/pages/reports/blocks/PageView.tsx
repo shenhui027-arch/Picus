@@ -28,6 +28,7 @@ import {
   ChecklistBlock,
   ComparisonBlock,
   EvidenceBlock,
+  isPlainStatsBand,
   isSeriesRollupItems,
   KvBlock,
   ScorecardBlock,
@@ -38,6 +39,7 @@ import {
 } from './CoreBlocks';
 import { resolveLineSeriesVisuals, safeExploreUrl } from './chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
+import { packDashboardBlocks, widthCols } from './dashLayout';
 import { InterpolatedText, PageRenderContext, RefChips, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
 import {
   ChartBlock,
@@ -50,7 +52,6 @@ import {
 } from './VisualBlocks';
 import type {
   ActionListBlockData,
-  BlockWidth,
   CalloutBlockData,
   ChartBlockData,
   ChecklistBlockData,
@@ -74,13 +75,6 @@ import type {
   WaterfallBlockData,
 } from '../types';
 
-const widthCols: Record<BlockWidth, number> = {
-  full: 12,
-  'two-thirds': 8,
-  half: 6,
-  'one-third': 4,
-};
-
 const colSpanClass: Record<number, string> = {
   12: '@[720px]/dash:col-span-12',
   8: '@[720px]/dash:col-span-8',
@@ -102,8 +96,13 @@ function getEmptyBlockNotice(
   }
   const data = block.data ?? {};
   switch (block.type) {
-    case 'stats':
-      return ((data as StatsBlockData).items?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'stats': {
+      // A card of dashes says nothing; a stats block with no value at all folds to the one-line notice.
+      const items = (data as StatsBlockData).items ?? [];
+      return items.every(item => item.state === 'missing' || item.value === null || item.value === undefined)
+        ? t('blocks.missingData')
+        : null;
+    }
     case 'ranking': {
       const rank = data as RankingBlockData;
       const isRca = rank.verdict !== undefined || (rank.items ?? []).some(item => 'ranks' in item || 'object' in item);
@@ -156,59 +155,6 @@ function getEmptyBlockNotice(
     default:
       return null;
   }
-}
-
-function fitRowSpans(row: ResolvedBlock[]): number[] {
-  if (row.length === 1) return [12];
-  const cols = row.map(b => widthCols[b.width] ?? 12);
-  const sum = cols.reduce((acc, n) => acc + n, 0);
-  if (sum === 12) return cols;
-  if (row.length === 2 && sum < 12) {
-    if (cols[0] === cols[1]) return [6, 6];
-    return cols[0] > cols[1] ? [8, 4] : [4, 8];
-  }
-  if (row.length === 3 && sum < 12) return [4, 4, 4];
-  return cols;
-}
-
-/** Packs blocks into 12-column rows and expands sparse rows so panels align without trailing gaps. */
-function packDashboardBlocks(
-  blocks: ResolvedBlock[],
-  emptyBlockKeys?: ReadonlySet<string>,
-): { block: ResolvedBlock; span: number; stretch: boolean }[] {
-  const rows: ResolvedBlock[][] = [];
-  let current: ResolvedBlock[] = [];
-  let sum = 0;
-
-  for (const block of blocks) {
-    const cols = emptyBlockKeys?.has(block.key) ? 12 : widthCols[block.width] ?? 12;
-    if (current.length > 0 && sum + cols > 12) {
-      rows.push(current);
-      current = [block];
-      sum = cols;
-    } else {
-      current.push(block);
-      sum += cols;
-      if (sum >= 12) {
-        rows.push(current);
-        current = [];
-        sum = 0;
-      }
-    }
-  }
-  if (current.length > 0) rows.push(current);
-
-  const packed: { block: ResolvedBlock; span: number; stretch: boolean }[] = [];
-  for (const row of rows) {
-    const spans = fitRowSpans(row);
-    const stretch =
-      row.length >= 2 &&
-      row.every(b => !emptyBlockKeys?.has(b.key) && (b.type === 'chart' || b.type === 'sparkline'));
-    row.forEach((block, idx) => {
-      packed.push({ block, span: spans[idx] ?? 12, stretch });
-    });
-  }
-  return packed;
 }
 
 function BlockBody({
@@ -591,7 +537,15 @@ export function PageBlockCard({
               />
             )}
           </div>
-          <div ref={bodyRef} className={cx('flex-1', compact ? 'p-3' : 'p-4')}>
+          <div
+            ref={bodyRef}
+            className={cx(
+              'flex-1',
+              compact ? 'p-3' : 'p-4',
+              // A small graph sits centred in a card stretched to its row instead of clinging to the top.
+              block.type === 'topology' && 'flex flex-col [&>div]:flex-1',
+            )}
+          >
             {referenceNote}
             <BlockBody
               block={block}
@@ -1048,7 +1002,13 @@ export function PageView({
     const checkBlock = filtered.find(b => b.key === 'verification' && b.type === 'checklist');
     const checks = ((checkBlock?.data as ChecklistBlockData | undefined)?.items ?? []).slice(0, 2);
 
-    const keys = new Set(filtered.map(b => b.key));
+    // The header already names the affected object; a card that only repeats it is dropped.
+    const body =
+      header.verdict && impactBlock && impactPairs.length === 1 && objFromImpact
+        ? filtered.filter(b => b !== impactBlock)
+        : filtered;
+
+    const keys = new Set(body.map(b => b.key));
     const mergedRefs = [...new Set([...(header.refs ?? []), ...extraRefs])];
     return {
       conclusionTone: tone,
@@ -1058,15 +1018,20 @@ export function PageView({
       headerGapCount: gapCount,
       keyEvidenceRows: !detail && headerPoints.length === 0 && header.verdict ? evRows : [],
       keyCheckItems: !detail && headerPoints.length === 0 && header.verdict && evRows.length === 0 ? checks : [],
-      bodyBlocks: filtered,
+      bodyBlocks: body,
       presentBlockKeys: keys,
     };
   }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, preview]);
 
   // Extract leading stats blocks into a unified top KPI strip when they stand as the KPI row.
-  const { topStats, restBlocks, seriesColorMap, seriesPointsMap } = useMemo(() => {
+  const { prefaceBlocks, topStats, restBlocks, seriesColorMap, seriesPointsMap } = useMemo(() => {
+    // Banners that open the page stay above the figures, so a conclusion never shares a row with a KPI card.
+    let prefaceEnd = 0;
+    while (prefaceEnd < bodyBlocks.length && bodyBlocks[prefaceEnd].type === 'callout' && !bodyBlocks[prefaceEnd].fold) {
+      prefaceEnd += 1;
+    }
     const leading: ResolvedBlock[] = [];
-    for (const block of bodyBlocks) {
+    for (const block of bodyBlocks.slice(prefaceEnd)) {
       if (block.type === 'stats' && !block.fold && block.state !== 'missing') {
         leading.push(block);
       } else {
@@ -1076,12 +1041,12 @@ export function PageView({
 
     const leadingSingleItems =
       leading.length === 1 ? ((leading[0].data as StatsBlockData | undefined)?.items?.length ?? 0) : 0;
-    const useTopStrip =
-      leading.length >= 2 ||
-      (leading.length === 1 && (leading[0].width === 'full' || bodyBlocks.length === 1 || leadingSingleItems >= 3));
+    // A handful of numbers reads as a band under the conclusion, never as a narrow card of its own.
+    const useTopStrip = leading.length >= 2 || (leading.length === 1 && leadingSingleItems >= 1);
 
     const extracted = useTopStrip ? leading : [];
-    const remainder = useTopStrip ? bodyBlocks.slice(leading.length) : bodyBlocks;
+    const preface = useTopStrip ? bodyBlocks.slice(0, prefaceEnd) : [];
+    const remainder = useTopStrip ? bodyBlocks.slice(prefaceEnd + leading.length) : bodyBlocks;
 
     const colorMap = new Map<string, string>();
     const pointsMap = new Map<string, [number, number | null][]>();
@@ -1101,7 +1066,7 @@ export function PageView({
       });
     }
 
-    return { topStats: extracted, restBlocks: remainder, seriesColorMap: colorMap, seriesPointsMap: pointsMap };
+    return { prefaceBlocks: preface, topStats: extracted, restBlocks: remainder, seriesColorMap: colorMap, seriesPointsMap: pointsMap };
   }, [bodyBlocks]);
 
   const emptyBlockKeys = useMemo(() => {
@@ -1351,6 +1316,10 @@ export function PageView({
           )
         )}
 
+        {prefaceBlocks.map(block => (
+          <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} staticMode={staticMode} spanCols={null} />
+        ))}
+
         {topStats.length === 1 && (
           <div className="flex flex-col gap-1.5">
             {(() => {
@@ -1360,9 +1329,12 @@ export function PageView({
               const showEyebrow = Boolean(rawTitle && rawTitle !== genericTitle);
               const data = (b.data ?? {}) as StatsBlockData;
               const exportTitle = rawTitle || genericTitle;
+              const interactive = !preview && !staticMode;
+              // A plain band carries its own actions at the end, so no empty toolbar row sits above it.
+              const inlineActions = !showEyebrow && isPlainStatsBand(data);
               return (
                 <>
-                  {(showEyebrow || (!preview && !staticMode)) && (
+                  {!inlineActions && (showEyebrow || interactive) && (
                     <div className="flex items-center justify-between gap-2 px-0.5">
                       <span className="truncate text-[13px] font-medium text-muted">
                         {showEyebrow ? rawTitle : ''}
@@ -1385,6 +1357,16 @@ export function PageView({
                       subject={b.subject}
                       variant="strip"
                       compact={preview}
+                      trailing={
+                        inlineActions && (interactive || (b.refs?.length ?? 0) > 0) ? (
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <RefChips refs={b.refs} />
+                            {interactive && (
+                              <PanelMoreMenu block={b} getPanelEl={() => topStripRef.current} title={exportTitle} />
+                            )}
+                          </span>
+                        ) : undefined
+                      }
                       canClickItem={
                         !preview && !staticMode
                           ? item => {
