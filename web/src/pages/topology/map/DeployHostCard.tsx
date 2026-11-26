@@ -1,7 +1,7 @@
 import type { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MapStatus, MapTier } from './api';
-import type { DeployCard, DeployChip, DeployHostInfo } from './deployModel';
+import { dualEdgeRuntimes, type DeployCard, type DeployChip, type DeployHostInfo } from './deployModel';
 import { statusDotShape, tierTokens, tierTone } from './visual';
 
 /** Compact 16px tier badge inside a 24px deployment chip (audit §3.6: tier colors <= 24px). */
@@ -152,9 +152,14 @@ export function DeployHostCard({
   onSelectChip: (chip: DeployChip) => void;
   onHoverChip: (info: { chip: DeployChip; host: DeployHostInfo; event: MouseEvent<HTMLButtonElement> } | null) => void;
 }) {
-  const { t } = useTranslation('topology');
+  const { t } = useTranslation(['topology', 'devices']);
   const { host, sections } = card;
   const fullSectionByKey = new Map((fullCard ?? card).sections.map(s => [s.key, s]));
+  const dualRuntimes = dualEdgeRuntimes(host.edgeRuntimes);
+  const dualRuntimeText =
+    dualRuntimes.length >= 2
+      ? dualRuntimes.map(r => t(`devices:edgeAgents.runtime.${r}`)).join(t('devices:edgeAgents.join'))
+      : '';
 
   const hostSelected = selectedKey === `host:${host.id}`;
   const cardToneCls = !host.online
@@ -201,6 +206,15 @@ export function DeployHostCard({
             </span>
           )}
         </button>
+
+        {dualRuntimeText && (
+          <span
+            title={t('devices:edgeAgents.oneDevice', { runtimes: dualRuntimeText })}
+            className="shrink-0 whitespace-nowrap rounded border border-info/30 bg-info-soft px-1.5 py-px text-[10.5px] font-medium leading-[15px] text-info"
+          >
+            {dualRuntimeText}
+          </span>
+        )}
 
         {totalAbnormal > 0 && (
           <span

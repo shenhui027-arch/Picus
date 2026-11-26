@@ -3,6 +3,7 @@ import type { MapComponent, MapSystem, MapView } from './api';
 import { routeDeployUnitLinks, type DeployMemberAnchor } from './deployLinks';
 import {
   buildDeployModel,
+  dualEdgeRuntimes,
   placeColumns,
   unitMembers,
   type DeployHostInfo,
@@ -272,6 +273,22 @@ describe('buildDeployModel', () => {
     );
     expect([...unitMembers(model, 'cache')]).toEqual(['cache']);
     expect(unitMembers(model, 'missing').size).toBe(0);
+  });
+
+  it('normalizes dual edge runtimes only when two distinct runtimes exist', () => {
+    expect(dualEdgeRuntimes(['host', 'k8s'])).toEqual(['host', 'k8s']);
+    expect(dualEdgeRuntimes(['host'])).toEqual([]);
+    expect(dualEdgeRuntimes(['host', 'host'])).toEqual([]);
+    expect(dualEdgeRuntimes(undefined)).toEqual([]);
+  });
+
+  it('preserves edgeRuntimes on built deploy cards', () => {
+    const model = buildDeployModel(
+      makeView({ components: [comp({ key: 'svc-1', name: 'svc-1', host_ids: [1] })] }),
+      [host({ id: 1, name: 'node-1', edgeRuntimes: ['host', 'k8s'] })],
+      { chipsPerSection: 6, language: 'en' },
+    );
+    expect(model.cards[0].host.edgeRuntimes).toEqual(['host', 'k8s']);
   });
 });
 

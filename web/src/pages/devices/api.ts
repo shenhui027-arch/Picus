@@ -99,8 +99,34 @@ export interface DeviceMetrics {
   disk_mountpoint: string;
 }
 
+export type EdgeRuntime = 'host' | 'k8s' | 'unknown';
+export type AgentCapability = 'host' | 'terminal' | 'action' | 'skill' | 'containers' | 'kube';
+export type AgentStatus = 'online' | 'offline' | 'pending_approval';
+
+export interface Agent {
+  id: number;
+  runtime: EdgeRuntime;
+  status: AgentStatus;
+  hostname: string;
+  edge_version: string;
+  edge_link?: EdgeLink;
+  capabilities: AgentCapability[];
+  enrolled_at: string;
+  last_seen_at: string | null;
+  /** Set by the server while a same-runtime replacement waits for an administrator. */
+  pending_replacement?: boolean;
+}
+
+/** The status shown for an Edge: a pending replacement overrides its live state. */
+export function agentStatus(agent: Pick<Agent, 'status' | 'pending_replacement'>): AgentStatus {
+  return agent.pending_replacement ? 'pending_approval' : agent.status;
+}
+
 export interface Device {
-  edge_runtime?: 'host' | 'k8s' | 'unknown';
+  edge_runtime?: EdgeRuntime;
+  edge_runtimes: string[];
+  agents: Agent[];
+  machine_conflict: boolean;
   id: number;
   name: string;
   status: 'online' | 'offline';
@@ -146,6 +172,46 @@ export function useRemoveDevice() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api<void>(`/devices/${id}`, { method: 'DELETE' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: devicesKey }),
+  });
+}
+
+/** Removes one Edge of a device; its work moves to the device's other Edges. */
+export function useRemoveAgent() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ deviceId, agentId }: { deviceId: number; agentId: number }) =>
+      api<void>(`/devices/${deviceId}/agents/${agentId}`, { method: 'DELETE' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: devicesKey }),
+  });
+}
+
+/** Splits one Edge off into its own device and prevents future automatic merging. */
+export function useSplitAgent() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ deviceId, agentId }: { deviceId: number; agentId: number }) =>
+      api<{ device_id: number }>(`/devices/${deviceId}/agents/${agentId}/split`, { method: 'POST', body: {} }),
+    onSuccess: () => client.invalidateQueries({ queryKey: devicesKey }),
+  });
+}
+
+/** Approves a pending replacement Edge so it replaces the existing Edge of the same runtime. */
+export function useApproveAgent() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ deviceId, agentId }: { deviceId: number; agentId: number }) =>
+      api<void>(`/devices/${deviceId}/agents/${agentId}/approve`, { method: 'POST', body: {} }),
+    onSuccess: () => client.invalidateQueries({ queryKey: devicesKey }),
+  });
+}
+
+/** Rejects a pending replacement Edge and revokes its credential. */
+export function useRejectAgent() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ deviceId, agentId }: { deviceId: number; agentId: number }) =>
+      api<void>(`/devices/${deviceId}/agents/${agentId}`, { method: 'DELETE' }),
     onSuccess: () => client.invalidateQueries({ queryKey: devicesKey }),
   });
 }

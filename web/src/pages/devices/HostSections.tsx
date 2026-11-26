@@ -5,6 +5,8 @@ import { Info } from 'lucide-react';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
 import { useDevices, useRemoveDevice, type Device, type DeviceCapability } from './api';
 import { ConnectionsCommands } from './ConnectionsCommands';
+import { multiAgentSegments } from './edgeAgents';
+import { EdgeAgentsList } from './EdgeAgentsSection';
 import { coveredCaps, skillToolsBlocked } from './grantCaps';
 import { RestartObservers } from '../restarts/Observers';
 import { ScopeBadges } from '../terminal/parts';
@@ -32,7 +34,14 @@ export const hostNameOf = (device: Device) => device.facts.hostname || device.na
 /** Edge runtime and reported hardware facts. */
 export function hostSummary(device: Device, t: ReturnType<typeof useTranslation>['t']): string {
   const { facts } = device;
-  const parts = [t(`edgeRuntime.${device.edge_runtime ?? 'unknown'}`)];
+  const segments = multiAgentSegments(device);
+  const runtimePart =
+    segments.length >= 2
+      ? t('edgeAgents.oneDevice', {
+          runtimes: segments.map(seg => t(`edgeAgents.runtime.${seg.runtime}`)).join(t('edgeAgents.join')),
+        })
+      : t(`edgeRuntime.${device.edge_runtime ?? 'unknown'}`);
+  const parts = [runtimePart];
   if (facts.cpu_cores > 0) parts.push(t('summary.cores', { count: facts.cpu_cores }));
   if (facts.memory_bytes > 0) parts.push(t('summary.memory', { size: formatBytes(facts.memory_bytes) }));
   if (facts.disks && facts.disks.length > 0) parts.push(t('summary.disks', { count: facts.disks.length }));
@@ -230,11 +239,23 @@ function Capabilities({ items, covered }: { items: DeviceCapability[]; covered: 
  * The Edge itself: its version and protocol against what the platform speaks and ships, and what the machine's owner lets the platform do there,
  * as the Edge last reported. An Edge that never reported a grant shows it as unknown, never as off.
  */
-export function EdgeGrantsSection({ device }: { device: Device }) {
+export function EdgeGrantsSection({
+  device,
+  now,
+  timezone,
+  isAdmin = false,
+}: {
+  device: Device;
+  now?: string;
+  timezone?: string;
+  isAdmin?: boolean;
+}) {
   const { t } = useTranslation('devices', { keyPrefix: 'grants' });
+  const { t: td } = useTranslation('devices');
   const { t: term } = useTranslation('terminal', { keyPrefix: 'scope' });
   const recommended = useDevices().data?.recommended_edge ?? '';
   const { scope, terminal, containers, skill_tools: skillTools, capabilities, host } = device.facts;
+  const agents = device.agents ?? [];
   const link = device.edge_link;
   const upgrade = !!device.edge_version && link?.status !== 'edge_outdated' && newerRelease(recommended, device.edge_version);
   const hostLine = host && [
@@ -296,24 +317,29 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
   // Skill tools are on by default and read-only: not a warning.
   const tone = (key: string, state: Grant['state']) => (state === 'on' ? (key === 'actions' ? 'accent' : key === 'skillTools' ? 'info' : 'warn') : 'neutral');
   return (
-    <Section title={t('title')}>
+    <Section title={agents.length > 1 ? td('edgeAgents.title') : t('title')}>
+      <EdgeAgentsList device={device} now={now} timezone={timezone} isAdmin={isAdmin} recommended={recommended} />
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-[13px] leading-5">
-        <dt className="text-muted">{t('version')}</dt>
-        <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {device.edge_version ? <span className="font-mono text-xs">{device.edge_version}</span> : <span className="text-dim">{t('unknown')}</span>}
-          {link && <span className="text-xs tabular-nums text-muted">{t('protocol', { n: link.protocol || '—' })}</span>}
-          {link?.status === 'edge_outdated' && (recommended ? (
-            <Tooltip content={t('upgradeHint', { version: recommended })}>
-              <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="bad">{t('edgeOutdated')}</Badge></span>
-            </Tooltip>
-          ) : <Badge tone="bad">{t('edgeOutdated')}</Badge>)}
-          {link?.status === 'server_outdated' && <Badge tone="warn">{t('serverOutdated')}</Badge>}
-          {upgrade && (
-            <Tooltip content={t('upgradeHint', { version: recommended })}>
-              <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="info">{t('upgrade', { version: recommended })}</Badge></span>
-            </Tooltip>
-          )}
-        </dd>
+        {agents.length === 0 && (
+          <>
+            <dt className="text-muted">{t('version')}</dt>
+            <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {device.edge_version ? <span className="font-mono text-xs">{device.edge_version}</span> : <span className="text-dim">{t('unknown')}</span>}
+              {link && <span className="text-xs tabular-nums text-muted">{t('protocol', { n: link.protocol || '—' })}</span>}
+              {link?.status === 'edge_outdated' && (recommended ? (
+                <Tooltip content={t('upgradeHint', { version: recommended })}>
+                  <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="bad">{t('edgeOutdated')}</Badge></span>
+                </Tooltip>
+              ) : <Badge tone="bad">{t('edgeOutdated')}</Badge>)}
+              {link?.status === 'server_outdated' && <Badge tone="warn">{t('serverOutdated')}</Badge>}
+              {upgrade && (
+                <Tooltip content={t('upgradeHint', { version: recommended })}>
+                  <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="info">{t('upgrade', { version: recommended })}</Badge></span>
+                </Tooltip>
+              )}
+            </dd>
+          </>
+        )}
         {hostLine && (
           <>
             <dt className="text-muted">{t('host')}</dt>

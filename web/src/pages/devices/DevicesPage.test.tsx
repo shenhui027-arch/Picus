@@ -19,7 +19,7 @@ it('shows the correct ID and Edge runtime in each row for hosts with the same na
   const host: Device = {
     id: 27, name: 'hadoop102', edge_runtime: 'host', edge_version: '0.1.1',
     status: 'online', health: 'ok', warning_codes: [], primary_ip: '',
-    enrolled_at: now, last_seen_at: null, metrics: null,
+    enrolled_at: now, last_seen_at: null, metrics: null, edge_runtimes: ['host'], agents: [], machine_conflict: false,
     facts: {
       hostname: 'hadoop102', os: 'linux', platform: '', platform_version: '',
       kernel_version: '', arch: '', cpu_model: '', cpu_cores: 0, memory_bytes: 0,

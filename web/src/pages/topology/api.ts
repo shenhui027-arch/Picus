@@ -55,6 +55,7 @@ export interface HostViewInfo {
   primary_ip?: string;
   ips: string[];
   edge_runtime?: 'host' | 'k8s';
+  edge_runtimes?: string[];
   online: boolean;
   last_seen?: string;
   metrics?: HostMetrics;
