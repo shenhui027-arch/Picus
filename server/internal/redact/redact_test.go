@@ -246,7 +246,9 @@ func TestPathologicalInputsStayFast(t *testing.T) {
 		text := strings.Repeat(unit, (1<<20)/len(unit))
 		start := time.Now()
 		Default().Redact(text)
-		if took := time.Since(start); took > 2*time.Second {
+		// The guard is against re-reading values (quadratic on 1 MB: minutes), not machine speed;
+		// a loaded CI box can take several seconds for the linear scan, so the bound is generous.
+		if took := time.Since(start); took > 20*time.Second {
 			t.Errorf("%s: 1 MB took %s", name, took)
 		}
 	}
