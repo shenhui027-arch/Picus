@@ -1,6 +1,6 @@
 ---
 name: loki-troubleshooting
-description: "日志索引异常、模块不可用、环成员异常或查询请求延迟升高时，核对模块、环成员、索引或对象存储，确定问题实例和最早可确认的异常证据。"
+description: "Loki 日志写入被拒、按租户或标签查不到日志、查询变慢或模块未就绪时，核对 distributor、ingester、ring 心跳、索引标签与 index_stats，结合拒写计数、对象存储和模块日志确定故障环节。应用本身打印量激增时选 log-surge。"
 compatibility: "loki >=2.9 <4"
 metadata:
   category: "可观测性"

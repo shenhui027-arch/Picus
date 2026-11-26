@@ -1,11 +1,11 @@
 ---
 name: tidb-troubleshooting
-description: "TiDB 查询变慢、报错或节点告警时，按 TiDB 节点、TiKV 存储节点、PD 与 Region 调度、锁冲突与长事务、DDL 卡住五个方向取证，确定是哪一类、哪个节点、从何时开始。"
+description: "TiDB 查询耗时或 backoff 升高、TiKV Write stall、PD Region 热点或副本异常时，核对 regionMiss、tikvRPC、txnLock 与各组件指标，定位 SQL 层、存储节点或调度。锁冲突、长事务、DDL 卡住或 RU 限流时，按事务、DDL job、MDL 阻塞和资源组取证。"
 compatibility: "tidb >=6.5; tidb-pd >=6.5"
 metadata:
   category: "数据库"
-  description.en: "Investigate TiDB slowdowns, errors, or node alerts across TiDB servers, TiKV stores, PD and Region scheduling, lock contention and long transactions, and stuck DDL. Identify the failure type, affected node, and onset."
-  description.zh-TW: "TiDB 查詢變慢、報錯或節點告警時，從 TiDB 節點、TiKV 儲存節點、PD 與 Region 排程、鎖衝突與長交易、DDL 卡住五個方向蒐證，確認故障類型、節點與開始時間。"
+  description.en: "For TiDB backoff, TiKV Write stall or PD Region hotspot or replica alerts, compare regionMiss, tikvRPC and txnLock to locate the layer. For blocked transactions, stuck DDL or RU throttling, check transactions, DDL jobs, MDL blockers and resource groups."
+  description.zh-TW: "TiDB 查詢耗時或 backoff 上升、TiKV 出現 Write stall、PD Region 熱點或複本異常時，核對 regionMiss、tikvRPC、txnLock 和各元件指標，定位 SQL 層、儲存節點或排程。鎖定衝突、長交易、DDL 卡住或 RU 限流時，依交易、DDL job、MDL 阻塞和資源群組蒐集證據。"
   picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql get_restarts query_kube query_devices get_topology search_knowledge"
   title: "TiDB 故障排查"
   title.en: "TiDB troubleshooting"

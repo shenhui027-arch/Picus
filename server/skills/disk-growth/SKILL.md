@@ -1,10 +1,10 @@
 ---
 name: disk-growth
-description: "磁盘使用率告警或空间不断减少时，算出还能撑多久、是缓慢增长还是突然增长，并找线索。"
+description: "主机挂载点空间或 inode 持续下降、磁盘使用率告警或文件系统变只读时，核对挂载点和 volume 口径，用 node_filesystem_avail_bytes 与 predict_linear 在趋势稳定时估算写满时间，再结合目录占用、可写层和日志排查增长来源。容器 OOM 或 CPU 限流选 container-resources，整机 iowait 高选 host-load-memory。"
 metadata:
   category: "主机"
-  description.en: "Estimate when a filesystem might fill up and investigate when and why disk use started growing."
-  description.zh-TW: "磁碟使用率告警或可用空間持續減少時，估算剩餘時間並找出成長的起點與可能原因。"
+  description.en: "Check mount space, inode depletion, or read-only status. Forecast steady growth with node_filesystem_avail_bytes and predict_linear. Check paths, writable layers and logs. Use container-resources for OOM or throttling and host-load-memory for high host iowait."
+  description.zh-TW: "主機掛載點空間或 inode 持續減少、磁碟使用率告警或檔案系統變成唯讀時，核對掛載點與 volume 的統計口徑，以 node_filesystem_avail_bytes 和 predict_linear 在趨勢穩定時預估寫滿時間，再用目錄占用、可寫層和日誌找出成長來源。容器 OOM 或 CPU 限流用 container-resources，整台主機的 iowait 偏高用 host-load-memory。"
   picus-tools: "query_devices get_metric_capabilities query_promql log_stats log_overview query_incidents search_knowledge"
   title: "磁盘空间增长分析"
   title.en: "Disk space growth"

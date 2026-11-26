@@ -1,6 +1,6 @@
 ---
 name: otel-collector-troubleshooting
-description: "Collector 拒收、发送失败、队列积压、扩展未就绪或管道配置异常时，核对输入、处理器、输出队列或扩展，确定问题实例和最早可确认的异常证据。"
+description: "OpenTelemetry Collector 管道出现 receiver_refused、exporter 发送失败、发送队列积压或扩展未就绪时，按 metrics、logs、traces 各信号核对接收、拒收、队列容量和重试，再用 health_check、zPages 的 pipelinez 和 extensionz 检查接线和扩展。后端已经收到数据但查询异常时，按组件查 Loki 或 Tempo。"
 compatibility: "otel-collector >=0.96 <1"
 metadata:
   category: "可观测性"

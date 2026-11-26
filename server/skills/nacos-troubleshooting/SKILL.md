@@ -1,6 +1,6 @@
 ---
 name: nacos-troubleshooting
-description: "服务发现缺实例、注册失败或集群反复选主时，核对 Nacos 就绪、命名空间、实例健康与节点负载。"
+description: "Nacos 注册失败、服务发现缺实例、客户端频繁重连或集群反复选主时，按 namespace、group、service 核对实例的 healthy、enabled 和保护阈值，并检查模块就绪、Raft leader、term、gRPC 连接与订阅。Eureka 租约续约和自我保护选 eureka-troubleshooting。"
 compatibility: "nacos >=1.4 <1.5 || >=2.4 <2.5 || >=3.0 <3.1"
 metadata:
   category: "中间件"

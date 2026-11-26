@@ -1,6 +1,6 @@
 ---
 name: grafana-troubleshooting
-description: "Grafana 页面报错、数据源不可用、规则评估异常或组织资源不可见时，核对实例数据库、数据源、统一告警或组织权限，确定问题实例和最早可确认的异常证据。"
+description: "Grafana 面板空白、数据源报错、组织内看不到面板或统一告警评估失败时，按组织和数据源 UID 核对可见性、Grafana 自身数据库、插件健康与规则组状态。Prometheus 确有抓取失败选 prometheus-troubleshooting，外部 Alertmanager 已收告警但漏发选 alertmanager-troubleshooting。"
 compatibility: "grafana >=9.5 <13"
 metadata:
   category: "可观测性"

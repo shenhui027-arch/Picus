@@ -1,10 +1,10 @@
 ---
 name: k8s-pod-restarts
-description: "Pod 反复重启或处于 CrashLoopBackOff 时，查清重启次数、容器上次终止的原因和退出码、崩溃前的日志与相关事件。"
+description: "Kubernetes Pod 出现 CrashLoopBackOff、重启次数上涨或实例数反复波动时，按集群、命名空间、Pod 和容器核对 last_termination、退出码、previous 日志及 Warning 事件，区分应用启动、探针、镜像或节点压力。检查 OOM、CPU 限流和限额证据时加载 container-resources。"
 metadata:
   category: "Kubernetes"
-  description.en: "Investigate repeated Pod restarts or CrashLoopBackOff using restart counts, termination reasons, exit codes, logs, and events."
-  description.zh-TW: "Pod 反覆重新啟動或出現 CrashLoopBackOff 時，查明重啟次數、上次終止的原因、結束代碼、日誌與事件。"
+  description.en: "For CrashLoopBackOff or rising Kubernetes Pod restarts, check last_termination, exit codes, previous logs and Warning events for app startup, probes, image pulls and node pressure. Use container-resources for OOM and CPU or memory limit evidence."
+  description.zh-TW: "Kubernetes Pod 出現 CrashLoopBackOff、重新啟動次數上升或執行個體數反覆波動時，依叢集、命名空間、Pod 和容器核對 last_termination、結束代碼、previous 日誌和 Warning 事件，區分應用程式啟動、探查、映像或節點壓力。核對 OOM、CPU 限流及限額時載入 container-resources。"
   picus-tools: "get_restarts query_kube get_metric_capabilities query_promql log_overview log_samples query_logql query_incidents get_topology"
   title: "Kubernetes Pod 反复重启"
   title.en: "Kubernetes Pod restarts"

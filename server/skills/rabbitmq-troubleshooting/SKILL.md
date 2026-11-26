@@ -1,6 +1,6 @@
 ---
 name: rabbitmq-troubleshooting
-description: "当 RabbitMQ 出现节点告警、队列积压、消费确认延迟或路由、监听与联邦链路异常时，核对故障范围。"
+description: "RabbitMQ 发布阻塞、队列 ready 或 unacknowledged 积压、确认延迟或消息无路由时，按节点、vhost 和队列查资源水位、消费者、prefetch、ack 速率及 exchange bindings。监听失败、quorum queue 成员异常或 Shovel、Federation 链路异常时，查管理 API 对应状态。"
 compatibility: "rabbitmq >=3.8 <3.9 || >=3.12 <3.13 || >=4.1 <4.2"
 metadata:
   category: "数据服务"

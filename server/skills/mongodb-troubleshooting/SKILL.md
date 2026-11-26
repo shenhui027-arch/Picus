@@ -1,11 +1,11 @@
 ---
 name: mongodb-troubleshooting
-description: "MongoDB 连接打满、响应慢、复制落后或存储告警时，按目标节点角色、操作耗时、缓存和容量取证。"
+description: "MongoDB 副本集成员掉线、复制落后、连接余量低或操作变慢时，用 hello、replica status 的 term、心跳和 optimeDate 核对角色与位点，再查 current ops、锁和连接创建速率。WiredTiger 缓存或存储告警时，对照 eviction、脏页、cgroup 限额和数据及索引占用。"
 compatibility: "mongodb >=4.4 <9"
 metadata:
   category: "数据库"
-  description.en: "MongoDB troubleshooting"
-  description.zh-TW: "MongoDB 故障診斷"
+  description.en: "For MongoDB member loss, replica lag, low connection headroom or slow ops, compare hello, replica status, term, heartbeats and optimeDate. Check current ops, locks and connection churn, or WiredTiger eviction, dirty data, cgroup limits and disk use."
+  description.zh-TW: "MongoDB 複本集成員離線、複寫落後、連線餘裕低或操作變慢時，用 hello、replica status 的 term、心跳和 optimeDate 核對角色與位點，再查 current ops、鎖與連線建立速率。WiredTiger 快取或儲存告警時，對照 eviction、髒頁、cgroup 限額和資料及索引占用。"
   picus-tools: "get_topology get_metric_capabilities query_promql log_overview log_samples query_logql"
   title: "MongoDB 排查"
   title.zh-TW: "MongoDB 故障診斷"

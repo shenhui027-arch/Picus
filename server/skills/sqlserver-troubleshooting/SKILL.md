@@ -1,11 +1,11 @@
 ---
 name: sqlserver-troubleshooting
-description: "SQL Server 连接拒绝、阻塞、运行缓慢或磁盘告警时，按实例版本、等待、资源与高可用状态定位。"
+description: "SQL Server 请求被阻塞、响应变慢、连接拒绝、tempdb 或事务日志空间告警时，按实例查 DMV 中的 head blocker、长事务、wait stats、memory grants、日志复用和文件 I/O 延迟。Always On 可用性组同步异常查 HADR 副本状态，备份告警查 SQL Server Agent 作业。"
 compatibility: "sqlserver >=15.0"
 metadata:
   category: "数据库"
-  description.en: "SQL Server troubleshooting"
-  description.zh-TW: "SQL Server 故障診斷"
+  description.en: "For SQL Server blocking, slowness, connection refusals, or tempdb or log pressure, check DMV blockers, transactions, waits, memory grants, log reuse and file I/O. Check HADR replicas for Always On lag, and SQL Server Agent jobs for failed backups."
+  description.zh-TW: "SQL Server 請求受阻、回應變慢、連線遭拒、tempdb 或交易日誌空間告警時，依執行個體查 DMV 中的 head blocker、長交易、wait stats、memory grants、日誌重複使用與檔案 I/O 延遲。Always On 可用性群組同步異常時查 HADR 複本狀態，備份告警時查 SQL Server Agent 作業。"
   picus-tools: "get_topology get_metric_capabilities query_promql log_overview log_samples query_logql"
   title: "SQL Server 排查"
   title.zh-TW: "SQL Server 故障診斷"

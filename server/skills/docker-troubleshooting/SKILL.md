@@ -1,6 +1,6 @@
 ---
 name: docker-troubleshooting
-description: "容器循环重启、健康检查失败、资源限制或磁盘空间告警时，核对容器状态、重启事件、资源限制或镜像卷占用，确定问题实例和最早可确认的异常证据。"
+description: "Docker Engine socket 不可用、容器 restarting 或 unhealthy、镜像或卷占用告警时，用本机 Engine 查询核对 healthcheck、inspect、events、退出日志及镜像、卷、可写层占用，按 oom、die、restart 事件还原先后。Kubernetes Pod 重启选 k8s-pod-restarts，持续限流或工作集贴近限额选 container-resources。"
 compatibility: "docker >=20.10"
 metadata:
   category: "容器"

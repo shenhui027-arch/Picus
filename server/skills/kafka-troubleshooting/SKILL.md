@@ -1,11 +1,11 @@
 ---
 name: kafka-troubleshooting
-description: "Kafka broker 下线、controller 切换、离线分区或副本不足、消费积压、请求变慢、磁盘告急时，用现有指标定位是哪一个 broker、主题或消费组，以及问题出在生产侧、消费侧还是 broker 自身。"
+description: "Kafka 离线分区、副本不足、ISR 收缩或 consumer lag 增长时，按 broker、topic、partition 和消费组查分区状态、位点、成员以及生产和消费速率，区分生产突增、消费变慢与 broker 瓶颈。也查 KRaft 仲裁、Produce 或 Fetch 耗时与 log dirs。ZooKeeper 模式多 broker 同报会话过期时，先选 zookeeper-troubleshooting。"
 compatibility: "kafka >=2.8"
 metadata:
   category: "消息队列"
-  description.en: "For broker loss, controller changes, offline or under-replicated partitions, consumer lag, slow requests or disk pressure: use existing metrics to find the broker, topic or consumer group involved, and whether the producer side, the consumer side or the broker itself is at fault."
-  description.zh-TW: "Kafka broker 下線、controller 切換、離線分割區或副本不足、消費積壓、請求變慢、磁碟告急時，用現有指標定位是哪一個 broker、主題或消費群組，以及問題出在生產端、消費端還是 broker 本身。"
+  description.en: "Check Kafka offline partitions, ISR shrinkage or consumer lag by broker, topic, partition and group. Compare produce and consume rates, offsets, KRaft quorum, request latency and log dirs. Use zookeeper-troubleshooting for widespread ZooKeeper session expiry."
+  description.zh-TW: "Kafka 出現離線分割區、副本不足、ISR 收縮或 consumer lag 上升時，依 broker、topic、partition 和消費者群組查分割區、位點、成員及生產和消費速率，區分生產突增、消費變慢及 broker 瓶頸。也查 KRaft 仲裁、Produce 或 Fetch 耗時及 log dirs。ZooKeeper 模式有多個 broker 同時回報工作階段過期時，先用 zookeeper-troubleshooting。"
   picus-tools: "query_promql get_metric_capabilities get_restarts log_overview log_samples query_logql get_topology query_incidents"
   title: "Kafka 排查"
   title.en: "Kafka troubleshooting"

@@ -1,6 +1,6 @@
 ---
 name: alertmanager-troubleshooting
-description: "通知发送失败、告警被静默或抑制、集群成员与配置不一致时，核对集群成员、路由、静默或外部投递，确定问题实例和最早可确认的异常证据。"
+description: "Alertmanager 已收到告警但通知未送达、接收器不符，或告警被静默、抑制时，查 alert groups、receiver、silence matcher 和通知失败计数 alertmanager_notifications_failed_total，核对路由与集群成员配置。规则未触发或 Prometheus 未发现接收端时，选 prometheus-troubleshooting。"
 compatibility: "alertmanager >=0.25 <1"
 metadata:
   category: "可观测性"

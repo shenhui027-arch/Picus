@@ -1,6 +1,6 @@
 ---
 name: mysqlrouter-troubleshooting
-description: "MySQL Router 出现路由不可用、新连接被拒、连接数触顶或切换后路由异常时，定位受影响的路由并核对目标和元数据缓存。"
+description: "MySQL Router 某监听端口间歇拒绝、路由没有可用后端或切主后仍连旧主时，通过 REST 按端口和协议查 route health、destinations 与 metadata cache，核对 isAlive、refreshFailed、连接上限和 blockedHosts。MySQL 自动切换的检测与恢复记录选 orchestrator-troubleshooting。"
 compatibility: "mysqlrouter >=8.0 <10"
 metadata:
   category: "数据库"

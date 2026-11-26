@@ -1,6 +1,6 @@
 ---
 name: orchestrator-troubleshooting
-description: "MySQL 复制延迟、主库失联、切换异常或 Orchestrator 无法自动恢复时，核对拓扑、分析码、恢复记录和节点健康。"
+description: "Orchestrator 报 DeadMaster 或 UnreachableMaster、MySQL 切主失败、自动恢复停滞或 Raft 失去多数派时，查探测拓扑、analysis、故障检测与 recovery audit，核对恢复开关、过滤、维护和后继实例。单个 IO／SQL 复制通道异常选 mysql-replication，切换后 Router 仍指向旧主选 mysqlrouter-troubleshooting。"
 compatibility: "orchestrator >=3.1 <4"
 metadata:
   category: "数据库"

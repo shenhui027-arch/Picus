@@ -1,11 +1,11 @@
 ---
 name: mysql-replication
-description: "MySQL 复制线程停止或复制延迟时，确定受影响的实例和通道、状态起止以及可能的停止原因。"
+description: "MySQL 或 MariaDB 异步、半同步复制延迟，或 IO／SQL 线程停止时，按实例和通道对照 Seconds_Behind_Source／Seconds_Behind_Master、位点、心跳、Last_IO_Errno 和 Last_SQL_Errno，用历史采样与日志界定中断和恢复。Galera、Group Replication 仲裁或流控选 mysql-cluster-troubleshooting。"
 compatibility: "mysql >=5.7"
 metadata:
   category: "数据库"
-  description.en: "Investigate stopped replication threads or replication lag to identify the affected instance and channel, the timing, and the likely cause."
-  description.zh-TW: "MySQL 複寫執行緒停止或複寫延遲時，確認受影響的執行個體與通道、狀態起訖及可能的停止原因。"
+  description.en: "For MySQL or MariaDB async or semisync lag or stopped IO/SQL threads, check each channel's positions, heartbeat, Seconds_Behind_Source and thread errors. Use mysql-cluster-troubleshooting for Galera or Group Replication quorum and flow control."
+  description.zh-TW: "MySQL 或 MariaDB 非同步、半同步複寫延遲，或 IO／SQL 執行緒停止時，依執行個體和通道對照 Seconds_Behind_Source／Seconds_Behind_Master、位點、心跳、Last_IO_Errno 和 Last_SQL_Errno，用歷史樣本與日誌界定中斷及恢復時間。Galera、Group Replication 仲裁或流量控制用 mysql-cluster-troubleshooting。"
   picus-tools: "query_promql query_logql"
   title: "MySQL 复制排查"
   title.en: "MySQL replication troubleshooting"

@@ -1,11 +1,11 @@
 ---
 name: etcd-troubleshooting
-description: "etcd 失去 leader、出现 NOSPACE 或 CORRUPT、选举和磁盘延迟异常时，逐成员核对健康、Raft 与指标。"
+description: "etcd 出现 NOSPACE、CORRUPT、leader 丢失、频繁选举或读写延迟时，逐成员核对 Raft term、投票状态、提交与应用索引、失败提案和配额。对比 WAL fsync、后端提交延迟和 peer RTT，定位仲裁、磁盘或成员通信异常。Kubernetes 告警涉及 etcd 时也用此技能核对存储层。"
 compatibility: "etcd >=3.4 <3.8"
 metadata:
   category: "协调服务"
-  description.en: "etcd troubleshooting"
-  description.zh-TW: "etcd 故障診斷"
+  description.en: "On etcd NOSPACE, CORRUPT, leader loss, elections or slow reads and writes, check voter health, Raft term, commit and apply indexes, quotas and failed proposals per member. Compare WAL fsync, backend commit latency and peer RTT, including for Kubernetes etcd."
+  description.zh-TW: "etcd 出現 NOSPACE、CORRUPT、leader 遺失、頻繁選舉或讀寫延遲時，逐一核對成員的 Raft term、投票狀態、提交與套用索引、失敗提案及配額。比較 WAL fsync、後端提交延遲與 peer RTT，定位仲裁、磁碟或成員通訊異常。Kubernetes 告警涉及 etcd 時也用此技能核對儲存層。"
   picus-tools: "get_topology get_metric_capabilities query_promql log_overview log_samples query_logql"
   title: "etcd 排查"
   title.zh-TW: "etcd 故障診斷"

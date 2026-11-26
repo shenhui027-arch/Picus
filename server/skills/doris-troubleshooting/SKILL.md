@@ -1,10 +1,10 @@
 ---
 name: doris-troubleshooting
-description: "Doris 查询失败、变慢、导入失败或节点告警时，按 FE 失联与主节点切换、BE 下线、查询失败与延迟、导入失败或积压、Compaction 积压、BE 磁盘与内存六个方向取证，确定是哪一类、哪个节点、从何时开始。"
+description: "Apache Doris 导入报 too many versions、-235 或 publish timeout，或查询变慢、FE 切主、BE 下线时，按 doris_fe_、doris_be_ 指标和日志核对 Routine Load、Stream Load、Compaction Score、tablet 版本与 BE 磁盘内存。对齐导入频率和合并吞吐，区分小批高频与资源压力。缺明细时由运维人员补查只读 SHOW。"
 metadata:
   category: "数据库"
-  description.en: "Investigate query failures, slowness, load failures, or node alerts across FE reachability and leader changes, BE outages, query errors and latency, load failures and backlog, compaction backlog, and BE disk and memory. Identify the failure type, affected node, and onset."
-  description.zh-TW: "Doris 查詢失敗、變慢、匯入失敗或節點告警時，從 FE 失聯與主節點切換、BE 離線、查詢失敗與延遲、匯入失敗或積壓、Compaction 積壓及 BE 磁碟與記憶體六個方向蒐證，確認故障類型、節點與開始時間。"
+  description.en: "On Doris too many versions, -235, publish timeout, query regressions or FE/BE alerts, compare doris_fe_ and doris_be_ metrics and logs for load rate, Compaction Score, tablet versions, disk and memory. Ask an operator for read-only SHOW if details are missing."
+  description.zh-TW: "Apache Doris 匯入出現 too many versions、-235 或 publish timeout，或查詢變慢、FE 主節點切換、BE 離線時，依 doris_fe_、doris_be_ 指標和日誌核對 Routine Load、Stream Load、Compaction Score、tablet 版本與 BE 磁碟和記憶體。對照匯入頻率與合併吞吐量，區分小批高頻及資源壓力。缺少明細時由維運人員補查唯讀 SHOW。"
   picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql"
   title: "Doris 故障排查"
   title.en: "Doris troubleshooting"

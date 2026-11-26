@@ -1,10 +1,10 @@
 ---
 name: host-load-memory
-description: "主机 CPU 打满、负载高、变卡或内存告警时，判断是 CPU、内存还是磁盘 IO 造成，用进程或容器维度的指标找出占用者，并找出时间线索。"
+description: "整台主机 CPU 饱和、负载高、服务普遍变慢或发生内核 OOM 时，按 CPU 模式、node_load5、MemAvailable、swap、iowait 和磁盘忙碌度区分算力、内存与 I/O 压力，用进程或容器指标核对占用者。单容器限额选 container-resources，挂载点剩余空间下降选 disk-growth。"
 metadata:
   category: "主机"
-  description.en: "Investigate CPU, memory, and disk I/O when a host saturates its CPU, slows down, runs under high load, or raises a memory alert, and name the consumer from per-process or per-container metrics."
-  description.zh-TW: "主機 CPU 滿載、負載過高、反應變慢或出現記憶體告警時，調查 CPU、記憶體及磁碟 I/O，並用行程或容器層級的指標找出占用者。"
+  description.en: "Investigate host-wide CPU saturation, high load, memory pressure or kernel OOM. Compare CPU modes, load, MemAvailable, swap and iowait with process or container use. Use container-resources for per-container limits and disk-growth for shrinking mount space."
+  description.zh-TW: "整台主機 CPU 滿載、負載高、服務普遍變慢或發生核心 OOM 時，依 CPU 模式、node_load5、MemAvailable、swap、iowait 和磁碟忙碌度區分運算、記憶體與 I/O 壓力，用行程或容器指標核對資源占用者。單一容器的限額用 container-resources，掛載點剩餘空間下降用 disk-growth。"
   picus-tools: "query_devices get_metric_capabilities query_promql query_logql query_incidents search_knowledge"
   title: "主机负载与内存压力"
   title.en: "Host load and memory pressure"

@@ -1,6 +1,6 @@
 ---
 name: dolphinscheduler-troubleshooting
-description: "任务排队、工作流失败、Worker 失联或告警不发送时，核对 DolphinScheduler 节点心跳、状态计数和连接池。"
+description: "DolphinScheduler 工作流失败、任务迟迟不派发、Worker 失联或告警不发送时，按项目和 Worker Group 核对 Master、Worker 心跳及过载状态，对照 queue count、任务与命令状态、Hikari pending 和元数据库健康。调度正常但告警滞留时查待发告警及 Alert Server 注册。"
 compatibility: "dolphinscheduler >=3.1 <3.4"
 metadata:
   category: "中间件"

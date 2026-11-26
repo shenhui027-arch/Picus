@@ -1,10 +1,10 @@
 ---
 name: post-release-check
-description: "服务发布或变更之后，对比前后的错误率、延迟和新增错误，判断这次发布是否健康。"
+description: "服务刚发布、升级或改配置，且变更时间已确认，需要判断是否引入回退时，按同一部署比较前后等长窗口的 RPS、错误率、P99 和新增或突增日志模板，用 trace 抽样核对受影响接口或实例。单独追查错误率或延迟告警时选 service-error-rate 或 service-latency。"
 metadata:
   category: "发布"
-  description.en: "Compare error rate, latency, and new errors before and after a service release or change."
-  description.zh-TW: "比較服務發布或變更前後的錯誤率、延遲和新出現的錯誤。"
+  description.en: "After a confirmed release, upgrade or config change, compare equal windows for the same deployment's RPS, error rate, P99, and new or surging log templates. Sample traces. Use service-error-rate or service-latency to investigate the individual symptoms."
+  description.zh-TW: "服務剛發布、升級或變更設定，且變更時間已確認，需要判斷是否造成退化時，按同一部署比較前後等長時段的 RPS、錯誤率、P99 和新增或驟增的日誌範本，用 trace 抽樣核對受影響的端點或執行個體。單獨追查錯誤率或延遲告警時用 service-error-rate 或 service-latency。"
   picus-tools: "get_service_overview query_promql log_overview log_samples query_traces get_trace query_incidents search_knowledge"
   title: "发布后健康检查"
   title.en: "Post-release health check"

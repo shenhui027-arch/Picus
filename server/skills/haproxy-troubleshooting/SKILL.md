@@ -1,6 +1,6 @@
 ---
 name: haproxy-troubleshooting
-description: "HAProxy 后端不可用、队列积压、响应错误或进程连接触顶时，从 stats 核对检查状态、连接、计数与进程上限。"
+description: "HAProxy 后端 DOWN、探活失败、前端 503 或会话持续排队时，用 stats CSV 定位 frontend、backend 和 server，比较 check_status、qcur、scur、maxconn 及 5xx、econ、eresp 增量，区分后端失效、后端限额或进程连接上限。告警指向 VIP 漂移选 keepalived-troubleshooting。"
 compatibility: "haproxy >=2.2 <2.3 || >=3.0 <3.2"
 metadata:
   category: "网络"

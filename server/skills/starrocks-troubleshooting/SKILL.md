@@ -1,11 +1,11 @@
 ---
 name: starrocks-troubleshooting
-description: "StarRocks 查询失败、变慢、导入失败或节点告警时，按 FE 失联与主节点切换、BE 下线、查询失败与延迟、导入失败或积压、Compaction 积压、BE 磁盘与内存六个方向取证，确定是哪一类、哪个节点、从何时开始。"
+description: "StarRocks 查询排队、FE 切主、BE／CN 下线或导入报 too many versions、-235 时，按部署形态核对 FE 角色、节点心跳、存算一体的 Tablet 副本、运行查询与 Load 作业。对照 starrocks_fe_routine_load_max_lag_of_partition、Compaction Score、rowset 版本数和合并吞吐，区分导入压力与磁盘或内存瓶颈。"
 compatibility: "starrocks >=2.5"
 metadata:
   category: "数据库"
-  description.en: "Investigate query failures, slowness, load failures, or node alerts across FE reachability and leader changes, BE outages, query errors and latency, load failures and backlog, compaction backlog, and BE disk and memory. Identify the failure type, affected node, and onset."
-  description.zh-TW: "StarRocks 查詢失敗、變慢、匯入失敗或節點告警時，從 FE 失聯與主節點切換、BE 離線、查詢失敗與延遲、匯入失敗或積壓、Compaction 積壓及 BE 磁碟與記憶體六個方向蒐證，確認故障類型、節點與開始時間。"
+  description.en: "For StarRocks query queues, FE failover, BE/CN loss or load errors like too many versions, check roles, heartbeats, tablet replicas, live queries and Load jobs. Compare Routine Load lag, Compaction Score, rowset counts and throughput with disk and memory."
+  description.zh-TW: "StarRocks 查詢排隊、FE 主節點切換、BE／CN 離線或匯入出現 too many versions、-235 時，依部署型態核對 FE 角色、節點心跳、存算一體的 Tablet 複本、執行中的查詢與 Load 作業。對照 starrocks_fe_routine_load_max_lag_of_partition、Compaction Score、rowset 版本數和合併吞吐量，區分匯入壓力與磁碟或記憶體瓶頸。"
   picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql get_restarts query_kube query_devices get_topology search_knowledge"
   title: "StarRocks 故障排查"
   title.en: "StarRocks troubleshooting"

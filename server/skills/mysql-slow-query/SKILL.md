@@ -1,11 +1,11 @@
 ---
 name: mysql-slow-query
-description: "数据库变慢、接口因数据库超时时，判断是不是慢查询、集中在哪类语句、影响哪些服务；每条语句都固定变慢而数据库内部正常时，转向应用到数据库之间的网络路径。"
+description: "MySQL 或 MariaDB 慢查询计数、SQL 耗时或锁等待上升时，比对 Slow_queries、慢日志 Query_time、Performance Schema 语句指纹、活跃会话和阻塞 PID，定位拖慢接口的语句、长查询或死锁。连接池耗尽选 db-connections。若每次调用固定多出一段时间且库内指标正常，选 service-latency 核对连接取得和传输。"
 compatibility: "mysql >=5.7"
 metadata:
   category: "数据库"
-  description.en: "Investigate slow queries, affected statements, and impacted services when the database slows down or requests time out, and turn to the network path between application and database when every statement is slower by the same amount while the database itself looks normal."
-  description.zh-TW: "資料庫變慢或端點逾時時，調查慢查詢、涉及的語句與受影響的服務；每條語句都固定變慢而資料庫內部正常時，轉向應用程式到資料庫之間的網路路徑。"
+  description.en: "For MySQL or MariaDB slow queries, lock waits or deadlocks, compare Slow_queries, Query_time, statement digests and blocker PIDs. Use db-connections for pool exhaustion and service-latency for fixed added delay with normal database execution."
+  description.zh-TW: "MySQL 或 MariaDB 慢查詢計數、SQL 耗時或鎖定等待增加時，比對 Slow_queries、慢查詢日誌的 Query_time、Performance Schema 語句指紋、作用中工作階段和阻塞 PID，定位拖慢端點的語句、長查詢或死結。連線池耗盡用 db-connections。若每次呼叫固定多出一段時間且資料庫內部指標正常，用 service-latency 核對取得連線與傳輸的耗時。"
   picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql query_traces get_trace query_devices search_knowledge"
   title: "MySQL 慢查询排查"
   title.en: "MySQL slow queries"

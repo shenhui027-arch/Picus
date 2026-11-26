@@ -1,11 +1,11 @@
 ---
 name: mysql-troubleshooting
-description: "MySQL 或 MariaDB 连接打满、被拒、缓冲池或刷盘变慢、表空间增长时，定位实例、时间和资源瓶颈；也可从这里转至复制或慢查询专项。"
+description: "MySQL 或 MariaDB 实例出现 InnoDB 刷盘等待、wait_free 上升、Threads_running 堆积、连接被拒或 datadir 容量告警时，核对缓冲池、脏页、表空间、max_connections 和拒绝计数。定位连接池耗尽层选 db-connections，锁等待或慢 SQL 选 mysql-slow-query，复制通道异常选 mysql-replication。"
 compatibility: "mysql >=5.7"
 metadata:
   category: "数据库"
-  description.en: "Investigate MySQL or MariaDB connection saturation, refused connections, buffer pool pressure, flushing stalls and storage growth. Route replication and slow-query incidents to the specialist skills."
-  description.zh-TW: "排查 MySQL 或 MariaDB 連線用盡、連線遭拒、緩衝池壓力、刷盤延遲與儲存空間成長，並導向複寫和慢查詢專項。"
+  description.en: "Check MySQL or MariaDB flushing stalls, wait_free, Threads_running, refusals or datadir pressure via InnoDB, tablespaces and limits. Use db-connections to locate pool saturation, mysql-slow-query for locks or slow SQL, and mysql-replication for channel faults."
+  description.zh-TW: "MySQL 或 MariaDB 執行個體出現 InnoDB 刷盤等待、wait_free 上升、Threads_running 堆積、連線遭拒或 datadir 容量告警時，核對緩衝池、髒頁、表格空間、max_connections 和拒絕計數。定位連線池耗盡的層級用 db-connections，鎖定等待或慢速 SQL 用 mysql-slow-query，複寫通道異常用 mysql-replication。"
   picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql get_restarts get_topology"
   title: "MySQL 实例排查"
   title.en: "MySQL instance troubleshooting"
