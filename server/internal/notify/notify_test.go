@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -26,7 +25,7 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/jobs"
 	"picus/internal/secrets"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
 var channelSeq atomic.Int64
@@ -45,38 +44,22 @@ func TestMain(m *testing.M) {
 
 // run gives this package its own database so packages can test in parallel.
 func run(m *testing.M) int {
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
+	db := testdb.New("notify")
+	defer db.Close()
+	testPool = db.Open()
+	if testPool == nil {
 		return m.Run() // the database tests skip themselves
 	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		panic(err)
-	}
-	defer admin.Close()
-	const name = "picus_test_notify"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			panic(err)
-		}
-	}
-	parsed, err := url.Parse(base)
-	if err != nil {
-		panic(err)
-	}
-	parsed.Path = "/" + name
-	if testPool, err = store.Open(ctx, parsed.String()); err != nil {
-		panic(err)
-	}
-	defer testPool.Close()
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := config.Config{Server: config.Server{Timezone: "Asia/Shanghai", PublicURL: "https://picus.example.com"}}
 	authService := auth.NewService(testPool)
-	if testBox, err = secrets.New("test-master-key-test-master-key-00"); err != nil {
+	box, err := secrets.New("test-master-key-test-master-key-00")
+	if err != nil {
 		panic(err)
 	}
+	testBox = box
 	queue := jobs.New(testPool, log)
 	testService = New(testPool, authService, testBox, queue, cfg, log)
 	testService.retryAt = func(int) time.Time { return time.Now() }

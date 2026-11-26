@@ -1,0 +1,98 @@
+# NGINX 的变更提炼知识：组件自己的命令怎么归类、版本怎么查、写操作映射到哪个白名单动作、
+# 升级和改配置的处置计划。动作 ID 不在动作目录里（actioncatalog）的映射照样列出，
+# 草稿里映射到它的步骤判为不可执行，等动作目录登记后自动变为可执行。
+name: nginx
+title: NGINX
+# 服务单元，结尾 * 为前缀通配。参数 unit 只能取匹配这些模式、且在主机 --action-units 里的单元。
+units: [nginx.service, "nginx-*"]
+# 发行包名。参数 package 只能取这些。
+packages: [nginx, nginx-core, nginx-full, nginx-light, nginx-extras]
+# 配置根：只有这些目录下的配置差异算本组件的改动，参数 config_root 只能取这里的键。
+config_roots:
+  - {key: config_root, paths: [/etc/nginx/]}
+commands:
+  - programs: [nginx]
+    class: unknown
+    subcommands:
+      observe: [-v, -V, -t, -T, -h]
+      write: [-s]
+    evidence: {-v: version, -V: version, -t: config, -T: config}
+# 版本检查：只能用这里登记的固定探测器，不能按终端里的命令或模型输出临时拼探测程序。
+versions:
+  - id: nginx.package
+    kind: package
+    package_param: package
+  - id: nginx.binary
+    kind: binary
+    path: /usr/sbin/nginx
+    args: ["-v"]
+    pattern: 'nginx/(\d+\.\d+\.\d+)'
+# 前后断言可用的只读检查。
+checks:
+  - {id: nginx.unit_active, kind: unit_active, unit_param: unit}
+  - {id: nginx.config_test, kind: binary, path: /usr/sbin/nginx, args: ["-t"], expect_exit: 0}
+  - {id: nginx.status, kind: skill_op, op: nginx.stub_status}
+# 写操作 → 白名单动作。match 按归类后的程序和子命令匹配，params 说动作参数从哪来。
+actions:
+  - name: restart
+    title: 重启服务
+    match: {programs: [systemctl, service], subcommands: [restart, try-restart, reload-or-restart]}
+    action: service.restart
+    params: {unit: {param: unit}}
+    verify: [nginx.unit_active, nginx.binary]
+    rollback: {manual: 重启没有可撤销的状态；失败时查看 journalctl 与 nginx -t 的结果，人工处置。}
+  - name: reload
+    title: 重新加载配置
+    match: {programs: [systemctl, service], subcommands: [reload, force-reload]}
+    action: service.reload
+    params: {unit: {param: unit}}
+    verify: [nginx.unit_active, nginx.config_test]
+    rollback: {action: config.restore}
+  - name: reload-signal
+    title: 重新加载配置（nginx -s reload）
+    # args 里的词都要出现在子命令之后的参数里；nginx -s stop 不匹配。
+    match: {programs: [nginx], subcommands: [-s], args: [reload]}
+    action: service.reload
+    params: {unit: {param: unit}}
+    verify: [nginx.unit_active, nginx.config_test]
+    rollback: {action: config.restore}
+  - name: switch-package
+    title: 切换发行包版本
+    match: {programs: [yum, dnf, apt, apt-get, rpm, dpkg], subcommands: [install, update, upgrade, downgrade, localinstall, -U, -Uvh, -i, -ivh, --install, --upgrade]}
+    action: package.switch_version
+    params: {package: {param: package}, from_version: {param: from_version}, to_version: {param: to_version}}
+    prechecks: [nginx.package, nginx.config_test]
+    verify: [nginx.package, nginx.binary, nginx.unit_active]
+    rollback: {action: package.switch_version, swap_versions: true}
+  - name: backup-config
+    title: 备份配置
+    match: {programs: [cp, rsync, tar], config_root: config_root}
+    action: config.backup
+    params: {root: {param: config_root}}
+    rollback: {manual: 备份本身不改动配置，无需回滚。}
+  - name: apply-config
+    title: 修改登记的配置
+    # 交互编辑和 sed -i 只能由配置差异表达意图：改写成固定的配置动作，字段由审核过的差异给出。
+    match: {classes: [edit, write], config_root: config_root}
+    action: config.apply
+    params: {root: {param: config_root}}
+    prechecks: [nginx.config_test]
+    verify: [nginx.config_test]
+    rollback: {action: config.restore}
+# 处置计划：同一类变更的角色、顺序、前后检查和回滚顺序。模型按它组织步骤，校验按它查覆盖。
+plans:
+  - kind: upgrade
+    roles: [{name: canary, min_nodes: 1}, {name: follower, min_nodes: 0}]
+    order: canary_first
+    observe_seconds: 300
+    prechecks: [nginx.package, nginx.binary, nginx.config_test, nginx.unit_active]
+    verify: [nginx.package, nginx.binary, nginx.unit_active, nginx.status]
+    rollback_order: [config.restore, package.switch_version, service.restart]
+    manual: 安装包自带脚本或依赖变化要在包动作审批里逐台确认；无法界定影响范围时停止。
+  - kind: config_change
+    roles: [{name: canary, min_nodes: 1}, {name: follower, min_nodes: 0}]
+    order: canary_first
+    observe_seconds: 120
+    prechecks: [nginx.config_test, nginx.unit_active]
+    verify: [nginx.config_test, nginx.unit_active, nginx.status]
+    rollback_order: [config.restore, service.reload]

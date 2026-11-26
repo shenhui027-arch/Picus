@@ -74,6 +74,7 @@ export interface Skill {
   skill_tools: SkillTool[];
   source: 'builtin' | 'user';
   overrides_builtin: boolean;
+  change_revision?: number;
   enabled: boolean;
   uses: number;
   last_used_at: string | null;

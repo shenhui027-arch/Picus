@@ -42,7 +42,7 @@ func skillView(e entry, s state, toolStates map[string]toolState, runStats map[s
 	item := Skill{
 		Name: meta.Name, Title: meta.Title(""), Description: meta.Description,
 		DisplayTitle: meta.Title(lang), DisplayDescription: meta.DescriptionIn(lang),
-		Category: meta.Category(), Tools: meta.Tools(), Source: e.source, OverridesBuiltin: e.overrides,
+		Category: meta.Category(), Tools: meta.Tools(), Source: e.source, OverridesBuiltin: e.overrides, ChangeRevision: meta.ChangeRevision(),
 		Enabled: s.Enabled, Uses: s.Uses, LastUsedAt: s.LastUsedAt, UpdatedAt: e.modified, Files: files,
 	}
 	if detail {

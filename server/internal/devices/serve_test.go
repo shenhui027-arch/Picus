@@ -6,28 +6,17 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-
-	picusstore "picus/internal/store"
 )
 
 // A tunnel registered for a device that no longer exists, which is what remains when a removal
 // lands between the credential check and the registration, is closed before it reads a frame.
 func TestServeClosesTunnelOfMissingDevice(t *testing.T) {
-	url := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	pool, err := picusstore.Open(context.Background(), url)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(pool.Close)
+	pool := DatabaseForTest(t)
 
 	h := newHub(&store{pool: pool}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	const missing = int64(987654321)

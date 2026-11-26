@@ -84,6 +84,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/devices/{id}", "admin", m.remove)
 	r.Handle("DELETE /api/v1/devices/{id}/agents/{agent}", "admin", m.removeAgent)
 	r.Handle("POST /api/v1/devices/{id}/agents/{agent}/split", "admin", m.splitAgent)
+	r.Handle("POST /api/v1/devices/{id}/agents/{agent}/approve", "admin", m.approveAgent)
 	r.Handle("POST /api/v1/devices/enrollment-tokens", "admin", m.createToken)
 	r.Handle("GET /api/v1/devices/enrollment-tokens", "admin", m.activeTokens)
 	r.Handle("DELETE /api/v1/devices/enrollment-tokens/{id}", "admin", m.revokeToken)
@@ -109,10 +110,13 @@ func (m *Module) Call(ctx context.Context, deviceID int64, method string, params
 }
 
 // Link returns the negotiation result of the device's host layer Edge, after hello.
-func (m *Module) Link(deviceID int64) (Link, bool) {
-	// TODO(codex): 取设备主机层属主的 link。这里没有 ctx：给 Link 加 ctx 参数（调用方只有本包：
-	// skilltool.go 的 asToolHost），或让调用方传入已取出的 agents，用 pickAgent(agents, live, MethodPing, routeHint{})。
-	return m.hub.link(deviceID)
+func (m *Module) Link(ctx context.Context, deviceID int64) (Link, bool) {
+	byDevice, err := m.store.agentsOf(ctx, deviceID)
+	if err != nil {
+		return Link{}, false
+	}
+	owner := assignCapabilities(byDevice[deviceID])[CapabilityHost]
+	return m.hub.link(owner)
 }
 
 // Stop implements httpapi.Stopper: it ends every tunnel.
@@ -205,6 +209,22 @@ func (m *Module) splitAgent(w http.ResponseWriter, r *http.Request, user auth.Us
 	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"device_id": newID})
 }
 
+// approveAgent activates the pending Edge and closes the connections it replaced.
+func (m *Module) approveAgent(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, agentID, ok := agentPath(w, r)
+	if !ok {
+		return
+	}
+	replaced, err := m.store.approveAgent(r.Context(), user.Username, id, agentID)
+	if m.agentChangeFailed(w, r, err) {
+		return
+	}
+	for _, old := range replaced {
+		m.hub.disconnect(old)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // agentChangeFailed answers a failed removeAgent or splitAgent and reports whether there was a failure.
 func (m *Module) agentChangeFailed(w http.ResponseWriter, r *http.Request, err error) bool {
 	switch {
@@ -214,6 +234,8 @@ func (m *Module) agentChangeFailed(w http.ResponseWriter, r *http.Request, err e
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.agent_not_found", "这台设备上没有这个 Edge")
 	case errors.Is(err, errLastAgent):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "devices.last_agent", "这是设备唯一的 Edge，请直接移除设备")
+	case errors.Is(err, errPendingReplacement), errors.Is(err, errReplacementChanged):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "devices.replacement_conflict", "此 Edge 正在等待替换确认，仍与设备匹配时才可确认")
 	default:
 		httpapi.Fail(m.log, w, r, err)
 	}

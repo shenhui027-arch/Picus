@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -24,46 +23,16 @@ import (
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
 const webhookToken = "push-test-token"
 
-var (
-	poolOnce sync.Once
-	testPool *pgxpool.Pool
-	poolErr  error
-)
+var testDatabase = testdb.New("alertpush")
 
-func openPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	poolOnce.Do(func() {
-		ctx := context.Background()
-		conn, err := pgx.Connect(ctx, base)
-		if err != nil {
-			poolErr = err
-			return
-		}
-		defer conn.Close(ctx)
-		for _, sql := range []string{`DROP DATABASE IF EXISTS picus_test_alertpush WITH (FORCE)`, `CREATE DATABASE picus_test_alertpush`} {
-			if _, err := conn.Exec(ctx, sql); err != nil {
-				poolErr = err
-				return
-			}
-		}
-		u, _ := url.Parse(base)
-		u.Path = "/picus_test_alertpush"
-		testPool, poolErr = store.Open(ctx, u.String())
-	})
-	if poolErr != nil {
-		t.Fatal(poolErr)
-	}
-	return testPool
-}
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
+
+func openPool(t *testing.T) *pgxpool.Pool { return testDatabase.Pool(t) }
 
 // fakeAM is an Alertmanager: it keeps what is posted, answers GET /api/v2/alerts with each alert in
 // the state set for it, and can deliver what it holds to Picus's webhook the way it would.

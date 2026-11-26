@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +15,6 @@ import (
 
 	"picus/internal/actioncatalog"
 	"picus/internal/edgeproto"
-	picusstore "picus/internal/store"
 )
 
 // An Edge's history: the first hello is "online"; a tunnel that drops and comes back within the
@@ -24,22 +22,19 @@ import (
 // report of a grant is its baseline, a later different one is a "scope" change naming that grant,
 // changes within a minute of each other share one row; what the Edge found on its own (a container runtime's name) is no grant.
 func TestEdgeHistory(t *testing.T) {
-	url := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
+	pool := DatabaseForTest(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	pool, err := picusstore.Open(ctx, url)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(pool.Close)
 	var id int64
 	if err := pool.QueryRow(ctx, `INSERT INTO devices (name, facts) VALUES ('history-test', '{}') RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM devices WHERE id = $1`, id) })
+
+	var agentID int64
+	if err := pool.QueryRow(ctx, "INSERT INTO edge_agents (device_id) VALUES ($1) RETURNING id", id).Scan(&agentID); err != nil {
+		t.Fatal(err)
+	}
 
 	s := &store{pool: pool}
 	h := newHub(s, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -50,7 +45,7 @@ func TestEdgeHistory(t *testing.T) {
 		if err != nil {
 			return
 		}
-		h.serve(r.Context(), id, conn)
+		h.serve(r.Context(), agentID, conn)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -123,16 +118,8 @@ func TestEdgeHistory(t *testing.T) {
 // Edges left online in the history by a platform that stopped are closed once the new process
 // has given them the grace period to come back.
 func TestSweepClosesHistoryLeftOnline(t *testing.T) {
-	url := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
+	pool := DatabaseForTest(t)
 	ctx := context.Background()
-	pool, err := picusstore.Open(ctx, url)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(pool.Close)
 	var id int64
 	if err := pool.QueryRow(ctx, `INSERT INTO devices (name, facts, last_seen_at) VALUES ('sweep-test', '{}', now() - interval '1 hour') RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
@@ -155,4 +142,9 @@ func TestSweepClosesHistoryLeftOnline(t *testing.T) {
 	if len(events) != 2 || events[0].Kind != "offline" {
 		t.Fatalf("events = %+v, want offline after online", events)
 	}
+}
+
+// SetOfflineGraceForTest shortens the disconnect grace for the HTTP tunnel tests.
+func SetOfflineGraceForTest(m *Module, grace time.Duration) {
+	m.hub.offlineGrace = grace
 }

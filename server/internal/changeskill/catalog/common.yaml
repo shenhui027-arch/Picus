@@ -1,0 +1,82 @@
+# 通用去噪规则：按程序名（去掉 sudo 等前缀后的第一个词）和子命令把一条命令归类。
+# 归类只决定这条命令在提炼里放哪：折叠、作为检查保留、作为写操作保留、交人处理。
+# 时间线上的原始命令记录不受影响。组件自己的命令写在组件条目里（nginx.yaml 等）。
+#
+# class 取值：
+#   browse    无副作用的浏览，从候选折叠
+#   cwd       切换目录，转成后续步骤的工作目录
+#   observe   查看；证明版本、前提、失败原因、验收结果的保留为检查，其余折叠
+#   write     有副作用，保留为写步骤，再去找白名单动作映射
+#   identity  身份切换、嵌套会话、交互客户端：保留时间和缺口，不能原样转成执行步骤
+#   edit      交互编辑：编辑意图只能由配置差异表达，交人补录
+# 没有匹配任何规则的命令归为 unknown，交人处理。
+name: common
+# 这些前缀不改变命令的归类，先去掉再看后面的程序。sudo -i、sudo -s、sudo su 是身份切换，单独列在下面。
+wrappers: [sudo, time, nice, ionice, nohup, command, stdbuf, timeout]
+# 写到这些目录下的文件算临时文件，相关命令移到旁证。
+temp_paths: [/tmp/, /var/tmp/, /dev/shm/]
+commands:
+  - {programs: [ls, ll, la, pwd, clear, reset, history, whoami, id, hostname, date, uptime, which, type, alias, tty, w, who, last], class: browse}
+  - {programs: [cd, pushd, popd], class: cwd}
+  - programs: [cat, less, more, head, tail, grep, egrep, fgrep, zgrep, zcat, wc, stat, file, diff, md5sum, sha1sum, sha256sum, readlink, realpath, ps, pgrep, pidof, top, htop, ss, netstat, lsof, df, du, free, vmstat, iostat, mpstat, dmesg, journalctl, uname, lsblk, mount, getenforce, sestatus, ip, ping, dig, nslookup, openssl]
+    class: observe
+    # 这些选项带副作用：tail -f 不算，但 journalctl --vacuum、dmesg -C 会清理。
+    write_args: [--vacuum-size, --vacuum-time, --rotate, -C, --clear]
+  - {programs: [sed], class: observe, write_args: [-i, --in-place]}
+  - {programs: [find], class: observe, write_args: [-delete, -exec, -execdir, -ok, -fprint]}
+  - {programs: [curl, wget], class: observe, write_args: [-X, --request, -d, --data, --data-binary, -F, --form, -T, --upload-file, -o, --output, -O, --remote-name]}
+  - programs: [systemctl]
+    class: unknown
+    subcommands:
+      observe: [status, is-active, is-enabled, is-failed, show, cat, list-units, list-unit-files, list-dependencies]
+      write: [restart, start, stop, reload, try-restart, reload-or-restart, enable, disable, daemon-reload, mask, unmask, kill, reset-failed]
+    evidence: {status: health, is-active: health, is-failed: health}
+  - programs: [service]
+    class: unknown
+    # service <单元> <动作>：动作在第二个位置参数。
+    subcommand_at: 1
+    subcommands:
+      observe: [status]
+      write: [restart, start, stop, reload, force-reload]
+    evidence: {status: health}
+  - programs: [rpm]
+    class: unknown
+    subcommands:
+      observe: [-q, -qa, -qi, -ql, -qc, -qf, -V, --query, --verify]
+      write: [-U, -Uvh, -i, -ivh, -e, -F, -Fvh, --upgrade, --install, --erase, --freshen]
+    evidence: {-q: version, -qa: version, -qi: version, --query: version}
+  - {programs: [dpkg-query], class: observe, evidence: {"*": version}}
+  - programs: [dpkg]
+    class: unknown
+    subcommands:
+      observe: [-l, -s, -L, --list, --status, --listfiles]
+      write: [-i, -r, -P, --install, --remove, --purge, --configure]
+    evidence: {-l: version, -s: version, --status: version}
+  - programs: [yum, dnf]
+    class: unknown
+    subcommands:
+      observe: [list, info, check-update, history, repolist, provides, search, deplist]
+      write: [install, update, upgrade, downgrade, remove, erase, reinstall, localinstall, swap, autoremove, clean]
+    evidence: {list: version, info: version}
+  - programs: [apt, apt-get]
+    class: unknown
+    subcommands:
+      observe: [list, show, policy, search, changelog]
+      write: [install, upgrade, full-upgrade, dist-upgrade, remove, purge, autoremove, reinstall]
+    evidence: {list: version, show: version, policy: version}
+  - {programs: [apt-cache], class: observe, evidence: {policy: version, show: version}}
+  - programs: [docker, podman, nerdctl, crictl]
+    class: unknown
+    subcommands:
+      observe: [ps, logs, inspect, images, version, info, stats, top, port]
+      identity: [exec, attach]
+      write: [restart, stop, start, rm, rmi, pull, run, kill, update, cp, compose]
+  - programs: [kubectl]
+    class: unknown
+    subcommands:
+      observe: [get, describe, logs, top, version, explain, api-resources]
+      identity: [exec, attach, port-forward, debug]
+      write: [apply, create, delete, replace, rollout, scale, edit, patch, set, label, annotate, drain, cordon, uncordon]
+  - {programs: [cp, mv, rm, ln, mkdir, rmdir, touch, chmod, chown, chgrp, tee, tar, unzip, gzip, gunzip, install, rsync, scp, truncate, kill, pkill, killall, useradd, usermod, userdel, groupadd, crontab, sysctl, setenforce, ulimit, iptables, firewall-cmd, ufw], class: write}
+  - {programs: [su, ssh, telnet, nsenter, chroot, tmux, screen, bash, sh, zsh, dash, ksh, exec], class: identity}
+  - {programs: [vi, vim, nano, emacs, vimdiff, visudo, vipw, mcedit, joe], class: edit}

@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -30,44 +28,16 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
 var testPool *pgxpool.Pool
 
 func TestMain(m *testing.M) {
-	os.Exit(run(m))
-}
-
-// run gives this package its own database so packages can test in parallel.
-func run(m *testing.M) int {
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		return m.Run() // tests skip themselves
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		panic(err)
-	}
-	defer admin.Close()
-	const name = "picus_test_actions"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			panic(err)
-		}
-	}
-	parsed, err := url.Parse(base)
-	if err != nil {
-		panic(err)
-	}
-	parsed.Path = "/" + name
-	testPool, err = store.Open(ctx, parsed.String())
-	if err != nil {
-		panic(err)
-	}
-	defer testPool.Close()
-	return m.Run()
+	db := testdb.New("actions")
+	defer db.Close()
+	testPool = db.Open()
+	m.Run()
 }
 
 // fakeDevices has one device, 3, which reports scope (nil when unreported), and answers every call with result or err.

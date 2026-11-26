@@ -226,7 +226,8 @@
     "ruler_rejected": "規則沒有儲存：Ruler 拒絕了請求（{{detail}}）",
     "ruler_restore_failed": "規則沒有儲存，也沒能恢復 Ruler 中的上一份規則組（{{detail}}）；Ruler 裡的規則可能與已儲存的不一致",
     "ruler_unreachable": "規則沒有儲存：連不上 Ruler（$t(errors:connection.{{reason}})）",
-    "ruler_url_invalid": "規則沒有儲存：Ruler 配置介面地址不合法"
+    "ruler_url_invalid": "規則沒有儲存：Ruler 配置介面地址不合法",
+    "anomaly_invalid": "異常檢測規則無法生成：{{detail}}"
   },
   "knowledge": {
     "repo_name_invalid": "名稱不能為空，不能含控制字元，也不能太長",
@@ -310,5 +311,23 @@
     "version_unavailable": "所選版本已被清理或不可用",
     "forbidden": "你沒有權限存取或操作這份報告",
     "not_found": "這份報告不存在或已超過恢復期限"
+  },
+  "change_skill": {
+    "invalid_id": "技能編號無效",
+    "invalid_status": "狀態必須為 draft、published 或 archived",
+    "invalid_body": "請求內容不正確",
+    "invalid_text": "文本不能包含空字元",
+    "not_found": "技能草稿不存在",
+    "change_not_found": "變更不存在",
+    "change_open": "變更還沒收尾，收尾後才能提煉",
+    "no_component": "目錄裡沒有這個元件的提煉規則",
+    "no_model": "還沒有設定預設對話模型",
+    "proposal_failed": "模型沒有給出可用的技能計劃，請稍後重試",
+    "edit_forbidden": "只有作者可以編輯草稿",
+    "self_publish": "作者不能釋出自己的草稿，請另一位管理員稽核",
+    "archive_forbidden": "只有管理員或草稿作者可以歸檔",
+    "not_draft": "技能已釋出或已歸檔，不能再改",
+    "digest_changed": "草稿在你開啟後被修改過，請重新核對後再發布",
+    "name_taken": "技能庫裡已有同名技能，且不是來自變更"
   }
 }

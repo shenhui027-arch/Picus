@@ -1,14 +1,12 @@
 package alertrules
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,44 +26,17 @@ import (
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
-	"picus/internal/store"
 	"picus/internal/telemetry"
+	"picus/internal/testdb"
 )
 
 var testPool *pgxpool.Pool
 
 func TestMain(m *testing.M) {
-	os.Exit(run(m))
-}
-
-// run gives this package its own database so packages can test in parallel.
-func run(m *testing.M) int {
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		return m.Run() // the database tests skip themselves
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		panic(err)
-	}
-	defer admin.Close()
-	const name = "picus_test_alertrules"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			panic(err)
-		}
-	}
-	parsed, err := url.Parse(base)
-	if err != nil {
-		panic(err)
-	}
-	parsed.Path = "/" + name
-	if testPool, err = store.Open(ctx, parsed.String()); err != nil {
-		panic(err)
-	}
-	defer testPool.Close()
-	return m.Run()
+	db := testdb.New("alertrules")
+	defer db.Close()
+	testPool = db.Open()
+	m.Run()
 }
 
 // The severities offered in the form are the only link to incidents: each must raise its own level.
@@ -184,7 +155,7 @@ func TestListedCustomRulesUseCatalogValues(t *testing.T) {
 	}
 	at, actor := time.Now(), "ops"
 	versions := map[string]catalogedit.VersionInfo{"Slow": {Version: 7, UpdatedAt: &at, UpdatedBy: &actor}}
-	got := byName(merge(groups, rules, versions, "not_configured", nil))
+	got := byName(merge(groups, rules, nil, versions, "not_configured", nil))
 	slow := got["Slow"]
 	if slow.Expr != rules[0].Expr || slow.For != "5m" || slow.Annotations["summary"] != "慢" || slow.Labels["team"] != "ops" ||
 		slow.Version != 7 || slow.UpdatedAt != &at || slow.UpdatedBy != &actor || slow.State != "firing" ||
@@ -197,7 +168,7 @@ func TestListedCustomRulesUseCatalogValues(t *testing.T) {
 		len(got["HostDown"].CatalogLayers) != 0 || got["HostDown"].CatalogSource != "" {
 		t.Fatalf("not configured: %+v", got)
 	}
-	got = byName(merge(groups[:1], rules, versions, "file", nil))
+	got = byName(merge(groups[:1], rules, nil, versions, "file", nil))
 	if got["HostDown"].Source != "external" || got["Slow"].State != "unknown" || got["Slow"].Source != "custom" {
 		t.Fatalf("external source: %+v", got)
 	}
@@ -240,7 +211,11 @@ func TestCatalogWritePublishesAndRevertsOnFailure(t *testing.T) {
 				for _, group := range parsed.Groups {
 					var rules []map[string]any
 					for _, rule := range group.Rules {
-						rules = append(rules, map[string]any{"type": "alerting", "name": rule.Alert, "query": rule.Expr})
+						kind, name := "alerting", rule.Alert
+						if rule.Record != "" {
+							kind, name = "recording", rule.Record
+						}
+						rules = append(rules, map[string]any{"type": kind, "name": name, "query": rule.Expr})
 					}
 					groups = append(groups, map[string]any{"name": group.Name, "file": "/etc/prometheus/rules-custom/" + fileName, "rules": rules})
 				}

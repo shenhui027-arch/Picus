@@ -1,64 +1,382 @@
 package devices_test
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
 )
 
-// These run against PICUS_TEST_DATABASE_URL through setup (http_test.go), like the other device tests.
-// TODO(codex): 在 http_test.go 补一个 enrollAs(hostname, runtime, machineID, bootID) 辅助（rawEnroll 带 facts），
-// setup 里清表顺序加上 edge_agents（devices 级联即可）。
+const (
+	machineA = "123456789abcdef0123456789abcdef0"
+	machineB = "23456789abcdef0123456789abcdef01"
+	bootA    = "12345678-1234-4321-8123-123456789abc"
+	bootB    = "23456789-1234-4321-8123-123456789abc"
+)
+
+func deviceAgentPath(deviceID, agentID int64) string {
+	return "/api/v1/devices/" + itoa(deviceID) + "/agents/" + itoa(agentID)
+}
+
+func expectCapabilities(t *testing.T, a devices.Agent, want ...devices.Capability) {
+	t.Helper()
+	if !slices.Equal(a.Capabilities, want) {
+		t.Errorf("agent %d (%s): capabilities = %v, want %v", a.ID, a.Runtime, a.Capabilities, want)
+	}
+}
+
+func expectBothEdges(t *testing.T, d devices.Device) {
+	t.Helper()
+	if !slices.Equal(d.EdgeRuntimes, []string{"host", "k8s"}) || len(d.Agents) != 2 ||
+		d.Agents[0].Runtime != "host" || d.Agents[1].Runtime != "k8s" {
+		t.Fatalf("runtimes = %v, agents = %+v", d.EdgeRuntimes, d.Agents)
+	}
+	expectCapabilities(t, d.Agents[0], devices.CapabilityHost, devices.CapabilityTerminal, devices.CapabilityAction, devices.CapabilitySkill)
+	expectCapabilities(t, d.Agents[1], devices.CapabilityContainers, devices.CapabilityKube)
+}
+
+func expectAllCapabilities(t *testing.T, d devices.Device) {
+	t.Helper()
+	if len(d.Agents) != 1 {
+		t.Fatalf("agents = %+v, want one", d.Agents)
+	}
+	expectCapabilities(t, d.Agents[0], devices.CapabilityHost, devices.CapabilityTerminal, devices.CapabilityAction,
+		devices.CapabilitySkill, devices.CapabilityContainers, devices.CapabilityKube)
+}
 
 func TestEnrollBothEdgesOfOneMachineMakesOneDevice(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 先以 host 形态接入、再以 k8s 形态接入，machine_id 与 boot_id 相同：
-	// 两次 EnrollResponse.DeviceID 相同；GET /api/v1/devices 只有一项，edge_runtimes = ["host","k8s"]，
-	// agents 两项，主机版 capabilities = [host terminal action skill]，K8s 版 = [containers kube]；
-	// device_events 有一条 agent_joined；审计文本含 joined device/<id>。顺序反过来（先 k8s 后 host）结果相同。
+	for _, pair := range [][2]string{{"host", "k8s"}, {"k8s", "host"}} {
+		t.Run(pair[0]+"-first", func(t *testing.T) {
+			e := setup(t, t.TempDir())
+			first := e.enrollAs("node", pair[0], machineA, bootA)
+			second := e.enrollAs("node", pair[1], machineA, bootA)
+			list := e.listDevices()
+			if first.ID != second.ID || len(list) != 1 || list[0].ID != first.ID {
+				t.Fatalf("enrollment IDs %d and %d, device count %d", first.ID, second.ID, len(list))
+			}
+			expectBothEdges(t, list[0])
+			if n := e.count(`SELECT count(*) FROM device_events WHERE device_id = $1 AND kind = 'agent_joined'
+				AND agent_id IN (SELECT id FROM edge_agents WHERE device_id = $1)`, first.ID); n != 2 {
+				t.Errorf("agent_joined events = %d, want one per enrollment", n)
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'device.enroll' AND target LIKE $1`,
+				"%joined device/"+itoa(first.ID)); n != 1 {
+				t.Errorf("join audit rows = %d, want 1", n)
+			}
+			for _, path := range []string{"/api/v1/devices", "/api/v1/devices/" + itoa(first.ID)} {
+				status, body := e.do(http.MethodGet, path, e.viewerCookie, nil)
+				raw := string(body)
+				if status != http.StatusOK || strings.Contains(raw, "boot_id") || strings.Contains(raw, machineA) ||
+					!strings.Contains(raw, `"machine_id":"12345678"`) {
+					t.Errorf("identity exposure in %s: %d %s", path, status, body)
+				}
+			}
+		})
+	}
 }
 
 func TestEnrollWithoutMachineIDStaysSeparate(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 两次接入都不带 machine_id（旧 Edge）：两台设备，与今天的行为一致。
+	e := setup(t, t.TempDir())
+	host := e.enrollAs("node", "host", "", bootA)
+	k8s := e.enrollAs("node", "k8s", "", bootA)
+	if n := len(e.listDevices()); host.ID == k8s.ID || n != 2 {
+		t.Fatalf("enrollment IDs %d and %d, device count %d", host.ID, k8s.ID, n)
+	}
+}
+
+func reportMachine(t *testing.T, conn *websocket.Conn, mode, machineID, bootID string) {
+	t.Helper()
+	f := facts("node")
+	f.EdgeRuntime, f.MachineID, f.BootID = mode, machineID, bootID
+	send(t, conn, edgeproto.TypeFacts, "", f)
 }
 
 func TestEnrollClonedMachinesAreFlagged(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 两个 host Edge 同 machine_id、不同 boot_id、先接入的在线：两台设备，都带 machine_conflict = true；
-	// 其中一台改报新的 machine_id 后（facts 帧）两台的 machine_conflict 都复位。
+	e := setup(t, t.TempDir())
+	a := e.enrollAs("node", "host", machineA, bootA)
+	e.bringOnline(a, "1.0")
+	b := e.enrollAs("node", "host", machineA, bootB)
+	if a.ID == b.ID || !e.getDevice(a.ID).MachineConflict || !e.getDevice(b.ID).MachineConflict {
+		t.Fatalf("clone flags = %+v", e.listDevices())
+	}
+	conn := e.bringOnline(b, "1.0")
+	reportMachine(t, conn, "host", machineB, bootB)
+	eventually(t, "both clone flags clear", func() bool {
+		return !e.getDevice(a.ID).MachineConflict && !e.getDevice(b.ID).MachineConflict
+	})
+}
+
+func replyToCall(t *testing.T, conn *websocket.Conn, method string, value any) {
+	t.Helper()
+	frame := readEnvelope(t, conn)
+	var r edgeproto.Request
+	if frame.Type != edgeproto.TypeRequest || json.Unmarshal(frame.Payload, &r) != nil || r.Method != method {
+		t.Fatalf("expected %s request, got %s %s", method, frame.Type, frame.Payload)
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(t, conn, edgeproto.TypeResponse, frame.ID, edgeproto.Response{Result: raw})
+}
+
+func expectCall(t *testing.T, e *env, d enrolled, conn *websocket.Conn, method string, params any) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		raw, err := e.mod.Call(ctx, d.ID, method, params)
+		if err == nil && string(raw) != "true" {
+			done <- errors.New("unexpected Edge result")
+			return
+		}
+		done <- err
+	}()
+	replyToCall(t, conn, method, true)
+	if err := <-done; err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
 }
 
 func TestDaemonSetOnlyDoesEverything(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 只接入 k8s 形态：一台设备、一个 agent，capabilities 六项全在它上；Call(MethodActionRun) 与
-	// OpenTerminal 都落到它的隧道（用 bringOnline 起隧道，看 Edge 侧收到的请求）。
+	e := setup(t, t.TempDir())
+	d := e.enrollAs("node", "k8s", machineA, bootA)
+	conn := e.bringOnline(d, "1.0")
+	expectAllCapabilities(t, e.getDevice(d.ID))
+	expectCall(t, e, d, conn, edgeproto.MethodActionRun, nil)
+	openStream(t, e, context.Background(), d, conn)
 }
 
 func TestHostEdgeJoiningTakesOverHostLayer(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 先只有 k8s 版在线；再接入同机 host 版并上线：Call(MethodInspectRun)、OpenTerminal、Call(MethodActionRun)
-	// 落到 host 版隧道，Call(MethodKubeGet)、skilltool.run 带 Container 落到 k8s 版隧道。
+	e := setup(t, t.TempDir())
+	k8s := e.enrollAs("node", "k8s", machineA, bootA)
+	podConn := e.bringOnline(k8s, "1.0")
+	host := e.enrollAs("node", "host", machineA, bootA)
+	hostConn := e.bringOnline(host, "1.1")
+	expectBothEdges(t, e.getDevice(host.ID))
+	expectCall(t, e, host, hostConn, edgeproto.MethodInspectRun, nil)
+	expectCall(t, e, host, hostConn, edgeproto.MethodActionRun, nil)
+	expectCall(t, e, host, podConn, edgeproto.MethodKubeGet, nil)
+	expectCall(t, e, host, podConn, edgeproto.MethodSkillToolRun, edgeproto.SkillToolRunParams{Container: "container"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	type outcome struct {
+		raw json.RawMessage
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		raw, err := e.mod.Call(ctx, host.ID, edgeproto.MethodTopologyObserve, nil)
+		done <- outcome{raw, err}
+	}()
+	// Answer from the container owner first so the test also exercises concurrent dispatch.
+	replyToCall(t, podConn, edgeproto.MethodTopologyObserve, edgeproto.HostObservation{
+		Containers: []edgeproto.Container{{ID: "pod-container"}}, Truncated: map[string]int{"containers": 2},
+		Incomplete: map[string]string{"containers": "partial"},
+	})
+	replyToCall(t, hostConn, edgeproto.MethodTopologyObserve, edgeproto.HostObservation{
+		Listeners: []edgeproto.Listener{{Port: 1234}},
+		Missing:   map[string]string{"containers": "not_enabled", "arp": "unavailable"},
+	})
+	answer := <-done
+	var obs edgeproto.HostObservation
+	if answer.err != nil || json.Unmarshal(answer.raw, &obs) != nil ||
+		len(obs.Listeners) != 1 || obs.Listeners[0].Port != 1234 || len(obs.Containers) != 1 || obs.Containers[0].ID != "pod-container" ||
+		obs.Missing["containers"] != "" || obs.Missing["arp"] != "unavailable" ||
+		obs.Truncated["containers"] != 2 || obs.Incomplete["containers"] != "partial" {
+		t.Fatalf("merged observation = %s (%v)", answer.raw, answer.err)
+	}
+	openStream(t, e, ctx, host, hostConn)
+}
+
+func expectRevoked(t *testing.T, e *env, credential string) {
+	t.Helper()
+	conn, response, err := e.dial(credential)
+	if conn != nil {
+		_ = conn.CloseNow()
+	}
+	if err == nil || response == nil || response.StatusCode != http.StatusUnauthorized || response.Header.Get(edgeproto.RevokedHeader) != "1" {
+		t.Fatalf("revoked Edge handshake: %v, %v", response, err)
+	}
 }
 
 func TestRemovingHostEdgeHandsBackToDaemonSet(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// DELETE /api/v1/devices/{id}/agents/{host agent}：设备还在，host 版凭据被吊销（重连得到 RevokedHeader），
-	// k8s 版 capabilities 变为六项，Call(MethodActionRun) 落到 k8s 版；对唯一 agent 调用返回 409 devices.last_agent。
+	e := setup(t, t.TempDir())
+	k8s := e.enrollAs("node", "k8s", machineA, bootA)
+	podConn := e.bringOnline(k8s, "1.0")
+	host := e.enrollAs("node", "host", machineA, bootA)
+	hostConn := e.bringOnline(host, "1.1")
+	d := e.getDevice(host.ID)
+	expectBothEdges(t, d)
+	gone := watchClose(hostConn)
+	if status, body := e.do(http.MethodDelete, deviceAgentPath(d.ID, d.Agents[0].ID), e.adminCookie, nil); status != http.StatusNoContent {
+		t.Fatalf("remove host: %d %s", status, body)
+	}
+	waitClosed(t, gone, "removed host Edge")
+	expectRevoked(t, e, host.Credential)
+	d = e.getDevice(host.ID)
+	expectAllCapabilities(t, d)
+	expectCall(t, e, k8s, podConn, edgeproto.MethodActionRun, nil)
+	if status, body := e.do(http.MethodDelete, deviceAgentPath(d.ID, d.Agents[0].ID), e.adminCookie, nil); status != http.StatusConflict || !strings.Contains(string(body), "devices.last_agent") {
+		t.Errorf("remove last agent: %d %s", status, body)
+	}
 }
 
 func TestFactsWithNewMachineIDMergesExistingDevices(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 旧数据：两台设备（host、k8s 各一个 agent，都没有 machine_id）。两边先后发 facts 帧报同一 machine_id/boot_id：
-	// 合并成一台，存活的是有 host agent 的那台；被并设备的 terminal_windows、action_requests 等引用改指存活设备；
-	// OnMerge 钩子被调用一次（from、into 正确）；两条隧道都不断开，之后的 Call 按分工路由。
+	e := setup(t, t.TempDir())
+	k8s := e.enrollAs("node", "k8s", "", "")
+	host := e.enrollAs("node", "host", "", "")
+	hooks := make(chan [2]int64, 4)
+	e.mod.OnMerge(func(_ context.Context, _ pgx.Tx, _ string, from, into int64) error {
+		hooks <- [2]int64{from, into}
+		return nil
+	})
+	var request int64
+	if err := e.pool.QueryRow(context.Background(), `INSERT INTO action_requests
+		(action, steps, risk, device_id, reason, source, requested_by, status, expires_at)
+		VALUES ('terminal', '[]', 'low', $1, '', 'manual', 'operator', 'pending', now()) RETURNING id`, k8s.ID).Scan(&request); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mustExec(t, e.pool, "DELETE FROM action_requests WHERE id = $1", request) })
+	mustExec(t, e.pool, `INSERT INTO terminal_windows (request_id, device_id, username, user_id, starts_at, expires_at)
+		VALUES ($1, $2, 'operator', 1, now(), now())`, request, k8s.ID)
+	t.Cleanup(func() { mustExec(t, e.pool, "DELETE FROM terminal_windows WHERE request_id = $1", request) })
+
+	podConn := e.bringOnline(k8s, "1.0")
+	hostConn := e.bringOnline(host, "1.1")
+	reportMachine(t, podConn, "k8s", machineA, bootA)
+	eventually(t, "legacy pod identity stored", func() bool { return e.getDevice(k8s.ID).Facts.MachineID == machineA[:8] })
+	reportMachine(t, hostConn, "host", machineA, bootA)
+	eventually(t, "one merged device", func() bool {
+		list := e.listDevices()
+		return len(list) == 1 && list[0].ID == host.ID
+	})
+	expectBothEdges(t, e.getDevice(host.ID))
+	for _, table := range []string{"action_requests", "terminal_windows"} {
+		if n := e.count("SELECT count(*) FROM "+table+" WHERE device_id = $1", host.ID); n != 1 {
+			t.Errorf("%s references to survivor = %d, want 1", table, n)
+		}
+	}
+	select {
+	case got := <-hooks:
+		if want := [2]int64{k8s.ID, host.ID}; got != want {
+			t.Errorf("merge hook = %v, want %v", got, want)
+		}
+	default:
+		t.Fatal("merge hook was not called")
+	}
+	expectCall(t, e, host, hostConn, edgeproto.MethodActionRun, nil)
+	expectCall(t, e, host, podConn, edgeproto.MethodKubeGet, nil)
+	select {
+	case got := <-hooks:
+		t.Errorf("merge hook called again with %v", got)
+	default:
+	}
 }
 
 func TestSplitAgentStopsMerging(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// POST /api/v1/devices/{id}/agents/{agent}/split：返回新设备 ID，原设备只剩一个 agent；该 agent 再报相同
-	// machine_id 也不再并回（merge_blocked）。
+	e := setup(t, t.TempDir())
+	d := e.enrollAs("node", "host", machineA, bootA)
+	k8s := e.enrollAs("node", "k8s", machineA, bootA)
+	podConn := e.bringOnline(k8s, "1.0")
+	agents := e.getDevice(d.ID).Agents
+	status, raw := e.do(http.MethodPost, deviceAgentPath(d.ID, agents[1].ID)+"/split", e.adminCookie, nil)
+	var out struct {
+		DeviceID int64 `json:"device_id"`
+	}
+	if status != http.StatusCreated || json.Unmarshal(raw, &out) != nil || out.DeviceID == d.ID || out.DeviceID == 0 {
+		t.Fatalf("split: %d %s", status, raw)
+	}
+	expectAllCapabilities(t, e.getDevice(d.ID))
+	expectAllCapabilities(t, e.getDevice(out.DeviceID))
+	reportMachine(t, podConn, "k8s", machineA, bootB)
+	// The same connection handles this frame after the facts report.
+	send(t, podConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{CPUPercent: pct(21)}})
+	eventually(t, "split agent keeps sending to the new device", func() bool {
+		device := e.getDevice(out.DeviceID)
+		return device.Metrics != nil && device.Metrics.CPUPercent != nil && *device.Metrics.CPUPercent == 21
+	})
+	if n := len(e.listDevices()); n != 2 || e.count("SELECT count(*) FROM edge_agents WHERE device_id = $1 AND merge_blocked", out.DeviceID) != 1 {
+		t.Errorf("split device remerged: %+v", e.listDevices())
+	}
 }
 
 func TestDeviceOnlineWhileAnyEdgeIsConnected(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 合并设备的两个 Edge 都在线：断开其中一个，宽限期过后不记 offline，设备仍 online；两个都断开才记 offline。
+	e := setup(t, t.TempDir())
+	grace := 250 * time.Millisecond
+	devices.SetOfflineGraceForTest(e.mod, grace)
+	d := e.enrollAs("node", "host", machineA, bootA)
+	k8s := e.enrollAs("node", "k8s", machineA, bootA)
+	hostConn, podConn := e.bringOnline(d, "1.0"), e.bringOnline(k8s, "1.0")
+	count := func(kind string) int {
+		return e.count("SELECT count(*) FROM device_events WHERE device_id = $1 AND kind = $2", d.ID, kind)
+	}
+	_ = hostConn.CloseNow()
+	eventually(t, "host disconnected", func() bool { return e.getDevice(d.ID).Agents[0].Status == "offline" })
+	time.Sleep(2 * grace)
+	if device := e.getDevice(d.ID); device.Status != "online" || count("offline") != 0 || count("online") != 1 {
+		t.Fatalf("device with one Edge: status %s, online events %d, offline events %d", device.Status, count("online"), count("offline"))
+	}
+	// Grace expiry of a recent connection must still wait for its last frame.
+	send(t, podConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{CPUPercent: pct(11)}})
+	eventually(t, "pod heartbeat stored", func() bool {
+		return e.count("SELECT count(*) FROM edge_agents WHERE device_id = $1 AND runtime = 'k8s' AND metrics IS NOT NULL", d.ID) == 1
+	})
+	_ = podConn.CloseNow()
+	eventually(t, "one device offline event", func() bool { return count("offline") == 1 })
+}
+
+func TestSameRuntimeReplacementRequiresApproval(t *testing.T) {
+	e := setup(t, t.TempDir())
+	old := e.enrollAs("node", "host", machineA, bootA)
+	oldConn := e.bringOnline(old, "1.0")
+	for _, approve := range []bool{false, true} {
+		replacement := e.enrollAs("node", "host", machineA, bootA)
+		if replacement.ID != old.ID {
+			t.Fatal("replacement was not shown on its device")
+		}
+		conn := e.bringOnline(replacement, "2.0")
+		d := e.getDevice(old.ID)
+		if len(d.Agents) != 2 || d.Agents[0].PendingReplacement || !d.Agents[1].PendingReplacement || d.EdgeVersion != "1.0" {
+			t.Fatalf("pending replacement displaced the active agent: %+v", d)
+		}
+		expectCapabilities(t, d.Agents[1])
+		expectCall(t, e, old, oldConn, edgeproto.MethodActionRun, nil)
+		path := deviceAgentPath(d.ID, d.Agents[1].ID)
+		if !approve {
+			if status, body := e.do(http.MethodDelete, path, e.adminCookie, nil); status != http.StatusNoContent {
+				t.Fatalf("reject replacement: %d %s", status, body)
+			}
+			expectRevoked(t, e, replacement.Credential)
+			continue
+		}
+		if status, body := e.do(http.MethodPost, path+"/approve", e.viewerCookie, nil); status != http.StatusForbidden {
+			t.Fatalf("viewer approval: %d %s", status, body)
+		}
+		gone := watchClose(oldConn)
+		if status, body := e.do(http.MethodPost, path+"/approve", e.adminCookie, nil); status != http.StatusNoContent {
+			t.Fatalf("approve replacement: %d %s", status, body)
+		}
+		waitClosed(t, gone, "replaced Edge")
+		expectRevoked(t, e, old.Credential)
+		expectAllCapabilities(t, e.getDevice(old.ID))
+		expectCall(t, e, old, conn, edgeproto.MethodActionRun, nil)
+	}
+	for _, action := range []string{"device.agent.reject", "device.agent.approve"} {
+		if n := e.count("SELECT count(*) FROM audit_log WHERE actor = $1 AND action = $2", adminName, action); n != 1 {
+			t.Errorf("%s audit rows = %d, want 1", action, n)
+		}
+	}
 }

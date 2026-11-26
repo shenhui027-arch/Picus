@@ -30,6 +30,7 @@ import (
 	"picus/internal/catalog"
 	"picus/internal/catalogedit"
 	"picus/internal/changes"
+	"picus/internal/changeskill"
 	"picus/internal/config"
 	"picus/internal/datasources"
 	"picus/internal/devices"
@@ -297,6 +298,10 @@ func run(log *slog.Logger, path string) error {
 	// agent, not for outside MCP clients, so it is not in builtinTools either.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)
+	// Change records distilled into skill drafts; drafts share the terminal purge job.
+	changeSkillModule := changeskill.New(pool, changesModule, llmService, skillsModule,
+		changeskill.Options{DraftRetentionDays: cfg.Changes.DraftRetentionDays})
+	changesModule.AlsoPurge(changeSkillModule.Purge)
 	knowledgeModule.UseEmbeddings(llmService, queue, cfg.Knowledge.Embedding)
 	knowledgeModule.DetectVector(ctx)
 	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
@@ -439,6 +444,7 @@ func run(log *slog.Logger, path string) error {
 		imbotModule,
 		terminalModule,
 		changesModule,
+		changeSkillModule,
 		postmortemModule,
 		homeModule,
 		assets.New(topologyModule, incidentService, homeModule, log),

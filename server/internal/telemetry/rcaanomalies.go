@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/common/model"
 	"golang.org/x/sync/errgroup"
 
+	"picus/internal/anomaly"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/rca"
@@ -1079,9 +1080,11 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 	if q := byID["scopes"]; q != nil && q.queried && q.err == nil {
 		body.Ambiguous = rcaScopeConflicts(rcaMetricScopes(*q, inScope))
 	}
-	options := rca.DefaultOnsetOptions()
-	options.FaultStart = fault.start
-	options.FaultEnd = fault.end
+	options := func(kind rca.MetricKind) rca.OnsetOptions {
+		opt := anomaly.OnsetOptions(kind)
+		opt.FaultStart, opt.FaultEnd = fault.start, fault.end
+		return opt
+	}
 	metric := func(name, id, title string, kind rca.MetricKind) RCAMetric {
 		q := byID[id]
 		s := series[id][name]
@@ -1109,13 +1112,13 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			if len(s.Values) == 0 || !rcaHasFault(series[requestID][name], fault) {
 				return rcaMissingMetric(title, kind, query, "故障窗内没有延迟数据或同窗请求量")
 			}
-			onset := rcaLatencyOnset(s, series[requestID][name], rateWindowSeconds, fault, options)
+			onset := rcaLatencyOnset(s, series[requestID][name], rateWindowSeconds, fault, options(kind))
 			return RCAMetric{Metric: title, Kind: kind, Query: query, Onset: rcaWireOnset(onset)}
 		}
 		if !rcaHasFault(s, fault) {
 			return rcaMissingMetric(title, kind, q.query, "故障窗内没有可用的指标数据")
 		}
-		return RCAMetric{Metric: title, Kind: kind, Query: q.query, Onset: rcaWireOnset(rca.DetectOnset(kind, s, options))}
+		return RCAMetric{Metric: title, Kind: kind, Query: q.query, Onset: rcaWireOnset(rca.DetectOnset(kind, s, options(kind)))}
 	}
 	errorMetric := func(name, totalID, failedID string) RCAMetric {
 		total, failed := byID[totalID], byID[failedID]
@@ -1144,7 +1147,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			denominator.Values[i] *= float64(step)
 			numerator.Values[i] *= float64(step)
 		}
-		onset := rca.DetectErrorRateOnset(numerator, denominator, options)
+		onset := rca.DetectErrorRateOnset(numerator, denominator, options(rca.MetricErrorRate))
 		row := RCAMetric{Metric: "error_rate", Kind: rca.MetricErrorRate, Query: query, Onset: rcaWireOnset(onset)}
 		if rcaFinite(onset.Baseline) && (onset.Status == rca.StatusNormal || onset.Status == rca.StatusAnomalous) {
 			extra := 0.0
@@ -1245,7 +1248,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 		if !rcaHasFault(s, fault) {
 			return rcaMissingMetric(title, rca.MetricSaturation, query, "没有这类资源的用量或上限数据")
 		}
-		return RCAMetric{Metric: title, Kind: rca.MetricSaturation, Query: query, Onset: rcaWireOnset(rca.DetectOnset(rca.MetricSaturation, s, options))}
+		return RCAMetric{Metric: title, Kind: rca.MetricSaturation, Query: query, Onset: rcaWireOnset(rca.DetectOnset(rca.MetricSaturation, s, options(rca.MetricSaturation)))}
 	}
 	for _, host := range rcaNames(hosts) {
 		object := RCAObject{Name: host, Kind: rca.KindHost, Metrics: []RCAMetric{
@@ -1371,7 +1374,7 @@ func rcaSaturationChange(row RCAMetric, bounded bool, fault timeRange) *rca.Chan
 func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRange, step int) []rca.Change {
 	changes := []rca.Change{}
 	previous, fresh := []time.Time{}, []string{}
-	lookback := fault.start.Add(-rca.DefaultOnsetOptions().Backtrack)
+	lookback := fault.start.Add(-anomaly.OnsetOptions(rca.MetricLatency).Backtrack)
 	var first, latest time.Time
 	for _, stream := range query.matrix {
 		if string(stream.Metric["service"]) != name {

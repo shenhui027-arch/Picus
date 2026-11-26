@@ -38,7 +38,10 @@
   },
   "source": {
     "builtin": "Built-in",
-    "user": "Custom"
+    "user": "Custom",
+    "fromChange": "From a change",
+    "fromChangeHint": "Distilled from a change record and published after admin review",
+    "viewRevision": "View review record"
   },
   "categories": {
     "Kubernetes": "Kubernetes",

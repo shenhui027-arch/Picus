@@ -32,6 +32,7 @@
     "inspections": "Inspections",
     "approvals": "Approvals",
     "skills": "Skills",
+    "changeSkills": "Change skills",
     "mcp": "MCP",
     "knowledge": "Knowledge",
     "settings": "Settings"
@@ -191,6 +192,13 @@
         "actionHint": "Browse or edit troubleshooting skills",
         "absentHint": "No skills library loaded",
         "emptyHint": "No troubleshooting skills available"
+      },
+      "changeSkills": {
+        "unit": "drafts",
+        "subtitle": "Skills distilled from changes and reviewed before publishing",
+        "actionHint": "Inspect evidence, edit plans and publish skills",
+        "absentHint": "Change skill distillation is not enabled",
+        "emptyHint": "No skills distilled from changes yet"
       },
       "mcp": {
         "unit": "servers",

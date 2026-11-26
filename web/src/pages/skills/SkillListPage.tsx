@@ -1,11 +1,12 @@
 import { ArrowDownWideNarrow } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Navigate, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { useMe } from '../../lib/session';
 import { Badge, Button, EmptyState, PageHeader, PinnedPage, Tooltip, useKept } from '../../ui';
 import { SearchBox } from '../mcp/parts';
 import { useSkills, type Skill } from './api';
-import { SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
+import { FromChangeBadge, SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
 import { SkillDrawer } from './SkillDrawer';
 import { SkillEditor } from './SkillEditor';
 import { UploadDialog } from './UploadDialog';
@@ -24,9 +25,11 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   );
 }
 
-function SkillCard({ skill, selected, onOpen }: { skill: Skill; selected: boolean; onOpen: () => void }) {
+function SkillCard({ skill, selected, canViewRevision, onOpen }: { skill: Skill; selected: boolean; canViewRevision: boolean; onOpen: () => void }) {
   const { t } = useTranslation('skills', { keyPrefix: 'list' });
+  const { t: tc } = useTranslation('skills');
   const title = skill.display_title || skill.title || skill.name;
+  const revisionId = skill.change_revision ?? 0;
   return (
     <article
       className={`motion-fast relative flex flex-col gap-2.5 rounded-[10px] border bg-panel px-4 py-3.5 transition-[border-color,background-color,translate,box-shadow]
@@ -51,7 +54,10 @@ function SkillCard({ skill, selected, onOpen }: { skill: Skill; selected: boolea
           </div>
           {title !== skill.name && <p className="m-0 mt-0.5 truncate font-mono text-xs leading-4 text-dim">{skill.name}</p>}
         </div>
-        <SourceTag source={skill.source} />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <FromChangeBadge revision={skill.change_revision} />
+          <SourceTag source={skill.source} />
+        </div>
       </div>
       <p
         title={skill.display_description || skill.description}
@@ -62,6 +68,15 @@ function SkillCard({ skill, selected, onOpen }: { skill: Skill; selected: boolea
       <ToolTags tools={skill.tools} max={3} />
       <div className="mt-auto flex items-center gap-3 pt-1 text-xs text-dim">
         <StateText skill={skill} />
+        {revisionId > 0 && canViewRevision && (
+          <Link
+            to={`/change-skills/${revisionId}`}
+            onClick={event => event.stopPropagation()}
+            className="relative z-10 text-accent-fg hover:underline"
+          >
+            {tc('source.viewRevision')}
+          </Link>
+        )}
         <span className="ml-auto tabular-nums">{t('usedTimes', { count: skill.uses })}</span>
       </div>
     </article>
@@ -100,6 +115,8 @@ export function SkillListPage() {
   const categoryLabel = useCategoryLabel();
   const skills = useSkills();
   const isAdmin = useIsAdmin();
+  const meRole = useMe().data?.role;
+  const canViewRevision = meRole === 'admin' || meRole === 'operator';
   const navigate = useNavigate();
   const location = useLocation();
   const [query, setQuery] = useState('');
@@ -222,6 +239,7 @@ export function SkillListPage() {
                 key={skill.name}
                 skill={skill}
                 selected={skill.name === openName}
+                canViewRevision={canViewRevision}
                 onOpen={() => void navigate(`/skills/${encodeURIComponent(skill.name)}`)}
               />
             ))}

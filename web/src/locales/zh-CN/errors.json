@@ -226,7 +226,8 @@
     "ruler_rejected": "规则没有保存：Ruler 拒绝了请求（{{detail}}）",
     "ruler_restore_failed": "规则没有保存，也没能恢复 Ruler 中的上一份规则组（{{detail}}）；Ruler 里的规则可能与已保存的不一致",
     "ruler_unreachable": "规则没有保存：连不上 Ruler（$t(errors:connection.{{reason}})）",
-    "ruler_url_invalid": "规则没有保存：Ruler 配置接口地址不合法"
+    "ruler_url_invalid": "规则没有保存：Ruler 配置接口地址不合法",
+    "anomaly_invalid": "异常检测规则无法生成：{{detail}}"
   },
   "knowledge": {
     "repo_name_invalid": "名称不能为空，不能含控制字符，也不能太长",
@@ -310,5 +311,23 @@
     "version_unavailable": "所选版本已被清理或不可用",
     "forbidden": "你没有权限访问或操作这份报告",
     "not_found": "这份报告不存在或已超过恢复期限"
+  },
+  "change_skill": {
+    "invalid_id": "技能编号无效",
+    "invalid_status": "状态必须为 draft、published 或 archived",
+    "invalid_body": "请求内容不正确",
+    "invalid_text": "文本不能包含空字符",
+    "not_found": "技能草稿不存在",
+    "change_not_found": "变更不存在",
+    "change_open": "变更还没收尾，收尾后才能提炼",
+    "no_component": "目录里没有这个组件的提炼规则",
+    "no_model": "还没有设置默认对话模型",
+    "proposal_failed": "模型没有给出可用的技能计划，请稍后重试",
+    "edit_forbidden": "只有作者可以编辑草稿",
+    "self_publish": "作者不能发布自己的草稿，请另一位管理员审核",
+    "archive_forbidden": "只有管理员或草稿作者可以归档",
+    "not_draft": "技能已发布或已归档，不能再改",
+    "digest_changed": "草稿在你打开后被修改过，请重新核对后再发布",
+    "name_taken": "技能库里已有同名技能，且不是来自变更"
   }
 }

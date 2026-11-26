@@ -51,7 +51,7 @@ type Link struct {
 // tunnelDBTimeout bounds each database call made inside a tunnel.
 const tunnelDBTimeout = 10 * time.Second
 
-// hub holds the open tunnels, one per device.
+// hub holds the open tunnels, one per agent.
 type hub struct {
 	store         *store
 	log           *slog.Logger
@@ -234,14 +234,19 @@ func (h *hub) offlineAfterGrace(agentID int64) {
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, tunnelDBTimeout)
 	defer cancel()
-	// TODO(codex): online / offline 是设备级事件：设备的任一 Edge 还连着就不记 offline。
-	// 用 h.store.deviceOfAgent(ctx, agentID) 取设备，再看该设备其余 agent 是否有 h.sessions 里的会话
-	// （h.liveAgents），都没有才 markOffline(deviceID)。agent 已被删除（ErrNotFound）时什么都不写。
 	deviceID, err := h.store.deviceOfAgent(ctx, agentID)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
 			h.log.Error("record edge offline", "agent", agentID, "error", err)
 		}
+		return
+	}
+	byDevice, err := h.store.agentsOf(ctx, deviceID)
+	if err != nil {
+		h.log.Error("record edge offline", "device", deviceID, "error", err)
+		return
+	}
+	if h.deviceHasTunnel(byDevice[deviceID]) {
 		return
 	}
 	if err := h.store.markOffline(ctx, deviceID, h.offlineGrace); err != nil {
@@ -262,6 +267,16 @@ func (h *hub) liveAgents(agentIDs []int64) map[int64]bool {
 	return live
 }
 
+func (h *hub) deviceHasTunnel(agents []agentRow) bool {
+	ids := make([]int64, 0, len(agents))
+	for _, a := range agents {
+		if !a.PendingReplacement {
+			ids = append(ids, a.ID)
+		}
+	}
+	return len(h.liveAgents(ids)) != 0
+}
+
 // Give Edges time to reconnect before closing history left online by the previous process.
 func (h *hub) sweepOffline() {
 	defer h.serving.Done()
@@ -279,12 +294,16 @@ func (h *hub) sweepOffline() {
 		h.log.Error("record edge offline", "error", err)
 		return
 	}
+	if len(ids) == 0 {
+		return
+	}
+	byDevice, err := h.store.agentsOf(ctx, ids...)
+	if err != nil {
+		h.log.Error("record edge offline", "error", err)
+		return
+	}
 	for _, id := range ids {
-		// TODO(codex): id 是设备；改成「该设备任一 agent 有会话就跳过」（store.agentsOf + h.liveAgents）。
-		h.mu.Lock()
-		back := h.sessions[id] != nil
-		h.mu.Unlock()
-		if back {
+		if h.deviceHasTunnel(byDevice[id]) {
 			continue
 		}
 		if err := h.store.markOffline(ctx, id, h.offlineGrace); err != nil {

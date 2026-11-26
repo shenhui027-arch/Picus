@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -25,7 +24,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/secrets"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
 var (
@@ -33,43 +32,19 @@ var (
 	testService *Service
 	testHandler http.Handler
 	testCookies map[string]*http.Cookie // role -> session
-	testBase    string                  // the database server, for tests that need a database of their own
 	nameSeq     atomic.Int64
 )
 
 func TestMain(m *testing.M) { os.Exit(run(m)) }
 
-// createDatabase gives a test its own database so packages can test in parallel.
-func createDatabase(ctx context.Context, base, name string) string {
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		panic(err)
-	}
-	defer admin.Close()
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			panic(err)
-		}
-	}
-	parsed, err := url.Parse(base)
-	if err != nil {
-		panic(err)
-	}
-	parsed.Path = "/" + name
-	return parsed.String()
-}
-
 func run(m *testing.M) int {
-	testBase = os.Getenv("PICUS_TEST_DATABASE_URL")
-	if testBase == "" {
+	db := testdb.New("llm")
+	defer db.Close()
+	testPool = db.Open()
+	if testPool == nil {
 		return m.Run() // the database tests skip themselves
 	}
 	ctx := context.Background()
-	var err error
-	if testPool, err = store.Open(ctx, createDatabase(ctx, testBase, "picus_test_llm")); err != nil {
-		panic(err)
-	}
-	defer testPool.Close()
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	authService := auth.NewService(testPool)

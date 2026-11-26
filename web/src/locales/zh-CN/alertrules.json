@@ -36,7 +36,8 @@
   "source": {
     "builtin": "内置",
     "custom": "自定义",
-    "external": "外部"
+    "external": "外部",
+    "anomaly": "异常检测"
   },
   "readonly": {
     "label": "只读",
@@ -175,5 +176,58 @@
     "pickService": "选择服务",
     "serviceName": "服务名",
     "servicePlaceholder": "服务名，如 checkout"
+  },
+  "anomaly": {
+    "badge": "异常检测",
+    "params": "检测参数",
+    "readonly": "参数在目录「异常检测参数」「异常检测规则」中维护，这里只读",
+    "editInCatalog": "参数在现场目录中调整：",
+    "toggleHint": "停用后不再下发这条规则的记录规则和告警",
+    "category": {
+      "latency": "延迟",
+      "error_rate": "错误率",
+      "saturation": "饱和度",
+      "backlog": "积压"
+    },
+    "form": {
+      "service": "服务",
+      "host": "主机",
+      "container": "容器",
+      "pod": "Pod",
+      "process": "进程",
+      "component": "组件"
+    },
+    "method": {
+      "baseline": "与日基线比",
+      "weekly": "与日基线和上周同时段比"
+    },
+    "field": {
+      "signal": "信号",
+      "by": "按对象",
+      "unit": "单位",
+      "baseline": "基线",
+      "baselineValue": "过去 {{window}} 的 {{quantile}} 分位，不含最近 {{exclude}}",
+      "weekly": "上周同时段",
+      "weeklyValue": "上周同一时刻前后共 {{window}}",
+      "weeklyOff": "不比较",
+      "ratio": "倍数",
+      "ratioValue": "超过基线的 {{ratio}} 倍",
+      "absoluteMin": "绝对下限",
+      "volumeMin": "流量下限",
+      "volumeMinValue": "每秒 {{value}} 次",
+      "volumeNone": "不限",
+      "for": "持续时长",
+      "coverage": "基线覆盖率",
+      "coverageValue": "窗口内至少 {{percent}}% 有数据",
+      "newNormal": "新常态",
+      "newNormalValue": "偏离持续 {{duration}} 后不再告警",
+      "newNormalOff": "不启用",
+      "records": "记录规则"
+    },
+    "unsuitable": {
+      "binary": "0/1 状态类指标不适合基线检测，请用静态规则",
+      "bounded": "有物理上限的指标请继续用 predict_linear 推算写满时间",
+      "excluded": "所选指标被该类别排除"
+    }
   }
 }

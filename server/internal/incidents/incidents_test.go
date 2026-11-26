@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -25,54 +24,16 @@ import (
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
 const testToken = "test-webhook-token"
 
-var (
-	poolOnce  sync.Once
-	testPool  *pgxpool.Pool
-	poolError error
-)
+var testDatabase = testdb.New("incidents")
 
-// openTestPool creates this package's own database once, so packages tested in parallel never share one.
-func openTestPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	poolOnce.Do(func() {
-		ctx := context.Background()
-		conn, err := pgx.Connect(ctx, base)
-		if err != nil {
-			poolError = err
-			return
-		}
-		defer conn.Close(ctx)
-		for _, sql := range []string{
-			`DROP DATABASE IF EXISTS picus_test_incidents WITH (FORCE)`,
-			`CREATE DATABASE picus_test_incidents`,
-		} {
-			if _, err := conn.Exec(ctx, sql); err != nil {
-				poolError = err
-				return
-			}
-		}
-		u, err := url.Parse(base)
-		if err != nil {
-			poolError = err
-			return
-		}
-		u.Path = "/picus_test_incidents"
-		testPool, poolError = store.Open(ctx, u.String())
-	})
-	if poolError != nil {
-		t.Fatal(poolError)
-	}
-	return testPool
-}
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
+
+func openTestPool(t *testing.T) *pgxpool.Pool { return testDatabase.Pool(t) }
 
 type testEnv struct {
 	t       *testing.T

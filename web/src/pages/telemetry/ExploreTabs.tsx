@@ -28,7 +28,13 @@ export function exploreTabParams(params: URLSearchParams, activeTab: ExploreTab,
 
   if (nextTab === 'metrics') {
     const query = params.get('query');
+    const upper = params.get('upper');
+    const unit = params.get('unit');
+    const title = params.get('title');
     if (query) next.set('query', query);
+    if (upper) next.set('upper', upper);
+    if (unit) next.set('unit', unit);
+    if (title) next.set('title', title);
   } else if (nextTab === 'logs' && rawQ !== null) {
     next.set('q', rawQ);
   }

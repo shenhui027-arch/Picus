@@ -13,11 +13,11 @@ import (
 
 // ForgetDevice removes the topology brought by a device in the caller's removal transaction.
 func (m *Module) ForgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) error {
-	removed, hostKept, err := forgetDevice(ctx, tx, actor, deviceID)
+	removed, keptHostID, err := forgetDevice(ctx, tx, actor, deviceID)
 	if err != nil {
 		return err
 	}
-	m.log.Info("forget device topology", "device_id", deviceID, "removed", removed, "host_kept", hostKept)
+	m.log.Info("forget device topology", "device_id", deviceID, "removed", removed, "host_kept", keptHostID != 0)
 	return nil
 }
 
@@ -25,21 +25,58 @@ func (m *Module) ForgetDevice(ctx context.Context, tx pgx.Tx, actor string, devi
 // machine as device into (devices.Module.OnMerge): from's host node goes away and into's Edge
 // observes the machine again in its next round.
 func (m *Module) MergeDevice(ctx context.Context, tx pgx.Tx, actor string, from, into int64) error {
-	// TODO(codex): 先 forgetDevice(from)。hostKept 为 true（from 的主机节点下有手工节点或手工连线）时，
-	// 把该节点改挂到 into 的主机节点：into 已有主机节点则把 from 节点的 owner 子节点与手工边改指 into 节点后
-	// 删 from 节点；into 还没有主机节点则直接把 from 节点的 key 改为 discover.DeviceKey(into)、
-	// attrs.device_id 改为 into。全程已在 applyLock 下（forgetDevice 取了锁）。
-	removed, hostKept, err := forgetDevice(ctx, tx, actor, from)
+	removed, keptHostID, err := forgetDevice(ctx, tx, actor, from)
 	if err != nil {
 		return err
 	}
-	m.log.Info("merge device topology", "from", from, "into", into, "removed", removed, "host_kept", hostKept)
+	if keptHostID != 0 {
+		key := discover.DeviceKey(into)
+		var target int64
+		err := tx.QueryRow(ctx, `SELECT id FROM topology_nodes
+			WHERE key = $1 AND kind = 'host' AND owner_id IS NULL`, key).Scan(&target)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			if _, err := tx.Exec(ctx, `UPDATE topology_nodes SET key = $2,
+				attrs = attrs || jsonb_build_object('device_id', $3::bigint) WHERE id = $1`, keptHostID, key, into); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		default:
+			batch := &pgx.Batch{}
+			// Both hosts can already have a child with the same key. Retain the moved
+			// node and its relations under an independent key in that case.
+			batch.Queue(`UPDATE topology_nodes n SET owner_id = $2,
+				key = CASE WHEN EXISTS (SELECT 1 FROM topology_nodes p
+					WHERE p.owner_id = $2 AND p.kind = n.kind AND p.key = n.key)
+				THEN 'auto:' || gen_random_uuid() ELSE n.key END WHERE n.owner_id = $1`, keptHostID, target)
+			batch.Queue(`WITH moved AS (
+				SELECT id, relation, source,
+					CASE WHEN from_id = $1 THEN $2 ELSE from_id END AS from_id,
+					CASE WHEN to_id = $1 THEN $2 ELSE to_id END AS to_id
+				FROM topology_edges WHERE source = $3 AND $1 IN (from_id, to_id)
+			)
+			UPDATE topology_edges e SET from_id = m.from_id, to_id = m.to_id FROM moved m
+			WHERE e.id = m.id AND m.from_id <> m.to_id AND NOT EXISTS (
+				SELECT 1 FROM topology_edges p WHERE p.from_id = m.from_id AND p.to_id = m.to_id
+					AND p.relation = m.relation AND p.source = m.source)`, keptHostID, target, string(discover.SourceManual))
+			batch.Queue(`INSERT INTO topology_node_sources (node_id, source, weak, last_seen_at)
+				SELECT $2, source, weak, last_seen_at FROM topology_node_sources WHERE node_id = $1
+				ON CONFLICT (node_id, source) DO NOTHING`, keptHostID, target)
+			batch.Queue(`DELETE FROM topology_presence WHERE $1 IN (node_id, from_id, to_id)`, keptHostID)
+			batch.Queue("DELETE FROM topology_nodes WHERE id = $1", keptHostID)
+			if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+				return err
+			}
+		}
+	}
+	m.log.Info("merge device topology", "from", from, "into", into, "removed", removed, "host_kept", keptHostID != 0)
 	return nil
 }
 
-func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) (removed int, hostKept bool, err error) {
+func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) (removed int, keptHostID int64, err error) {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(applyLock)); err != nil {
-		return 0, false, fmt.Errorf("lock topology: %w", err)
+		return 0, 0, fmt.Errorf("lock topology: %w", err)
 	}
 	var hostID int64
 	var hostName string
@@ -47,10 +84,10 @@ func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) 
 	err = tx.QueryRow(ctx, `SELECT id, name FROM topology_nodes
 		WHERE key = $1 AND kind = 'host' AND owner_id IS NULL`, key).Scan(&hostID, &hostName)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil
+		return 0, 0, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("find device host: %w", err)
+		return 0, 0, fmt.Errorf("find device host: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx, `WITH RECURSIVE subtree(id) AS (
@@ -61,7 +98,7 @@ func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) 
 	DELETE FROM topology_node_sources
 	WHERE node_id IN (SELECT id FROM subtree) AND source IN ($2, $3)`,
 		hostID, string(discover.SourceEdge), string(discover.SourceDevices)); err != nil {
-		return 0, false, fmt.Errorf("remove device topology sources: %w", err)
+		return 0, 0, fmt.Errorf("remove device topology sources: %w", err)
 	}
 
 	// Keep the ancestors of every protected node so no owner's deletion can cascade into them.
@@ -102,7 +139,7 @@ func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) 
 		ELSE ''
 	END`, hostID, string(discover.SourceEdge), string(discover.SourceManual)).Scan(&ids, &keptFor)
 	if err != nil {
-		return 0, false, fmt.Errorf("select device topology to remove: %w", err)
+		return 0, 0, fmt.Errorf("select device topology to remove: %w", err)
 	}
 
 	var removedNodes []nodeRow
@@ -113,7 +150,7 @@ func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) 
 		}
 		rows, err := tx.Query(ctx, `SELECT object, state FROM topology_presence WHERE object = ANY($1::text[])`, objects)
 		if err != nil {
-			return 0, false, fmt.Errorf("read device topology presence: %w", err)
+			return 0, 0, fmt.Errorf("read device topology presence: %w", err)
 		}
 		states := make(map[string]string)
 		var object, state string
@@ -121,13 +158,13 @@ func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) 
 			states[object] = state
 			return nil
 		}); err != nil {
-			return 0, false, fmt.Errorf("read device topology presence: %w", err)
+			return 0, 0, fmt.Errorf("read device topology presence: %w", err)
 		}
 
 		rows, err = tx.Query(ctx, `DELETE FROM topology_nodes WHERE id = ANY($1::bigint[])
 			RETURNING id, kind, key, name`, ids)
 		if err != nil {
-			return 0, false, fmt.Errorf("remove device topology nodes: %w", err)
+			return 0, 0, fmt.Errorf("remove device topology nodes: %w", err)
 		}
 		removedNodes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
 			var n nodeRow
@@ -135,7 +172,7 @@ func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) 
 			return n, err
 		})
 		if err != nil {
-			return 0, false, fmt.Errorf("remove device topology nodes: %w", err)
+			return 0, 0, fmt.Errorf("remove device topology nodes: %w", err)
 		}
 
 		batch := &pgx.Batch{}
@@ -149,28 +186,28 @@ func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) 
 		}
 		if batch.Len() > 0 {
 			if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-				return 0, false, fmt.Errorf("record removed device topology presence: %w", err)
+				return 0, 0, fmt.Errorf("record removed device topology presence: %w", err)
 			}
 		}
 		for _, n := range removedNodes {
 			detail := map[string]any{"kind": n.Kind, "name": n.Name, "key": n.Key, "device_id": deviceID, "reason": "its device was removed"}
 			if err := auth.AuditDetailIn(ctx, tx, actor, "topology.device_node_removed", fmt.Sprintf("topology_node/%d", n.ID), detail); err != nil {
-				return 0, false, err
+				return 0, 0, err
 			}
 		}
 	}
 
-	hostKept = keptFor != ""
-	if hostKept {
+	if keptFor != "" {
+		keptHostID = hostID
 		if _, err := tx.Exec(ctx, `UPDATE topology_nodes
 			SET key = 'auto:' || gen_random_uuid(), attrs = (attrs - 'device_id') || '{"discovered": true}'
 			WHERE id = $1`, hostID); err != nil {
-			return 0, false, fmt.Errorf("detach device topology host: %w", err)
+			return 0, 0, fmt.Errorf("detach device topology host: %w", err)
 		}
 		detail := map[string]any{"name": hostName, "key": key, "device_id": deviceID, "kept_for": keptFor}
 		if err := auth.AuditDetailIn(ctx, tx, actor, "topology.device_host_detached", fmt.Sprintf("topology_node/%d", hostID), detail); err != nil {
-			return 0, false, err
+			return 0, 0, err
 		}
 	}
-	return len(removedNodes), hostKept, nil
+	return len(removedNodes), keptHostID, nil
 }

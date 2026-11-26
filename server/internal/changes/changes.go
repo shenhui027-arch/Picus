@@ -134,6 +134,14 @@ type Options struct {
 type Module struct {
 	pool *pgxpool.Pool
 	opts Options
+	// alsoPurge run after Purge, in the same job (the change skill drafts).
+	alsoPurge []func(context.Context, time.Time) error
+}
+
+// AlsoPurge adds a cleanup Purge runs after its own, so the change skill drafts share the existing
+// terminal purge job instead of a scheduler of their own. Call before the job starts.
+func (m *Module) AlsoPurge(f func(context.Context, time.Time) error) {
+	m.alsoPurge = append(m.alsoPurge, f)
 }
 
 // New returns the module with defaults for zero Options.
@@ -202,36 +210,46 @@ func (m *Module) List(ctx context.Context, status string, limit int) ([]Record, 
 func (m *Module) Get(ctx context.Context, id int64, actor string) (Detail, error) {
 	var result Detail
 	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, recordQuery+`WHERE c.id = $1`, id)
+		var err error
+		result, err = readDetail(ctx, tx, id)
 		if err != nil {
-			return err
-		}
-		if result.Record, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Record]); err != nil {
-			return err
-		}
-		rows, err = tx.Query(ctx, `SELECT w.request_id, w.device_id, w.device_name,
-			coalesce(nullif(w.user_display_name, ''), w.username), w.starts_at,
-			ARRAY(SELECT s.id FROM terminal_sessions s WHERE s.request_id = w.request_id ORDER BY s.id)
-			FROM terminal_windows w WHERE w.change_id = $1 ORDER BY w.starts_at, w.request_id`, id)
-		if err != nil {
-			return err
-		}
-		if result.Windows, err = pgx.CollectRows(rows, pgx.RowToStructByPos[WindowRef]); err != nil {
-			return err
-		}
-		rows, err = tx.Query(ctx, `SELECT e.id, e.window_id, e.session_id, e.device_id, coalesce(w.device_name, ''),
-			e.seq, e.kind, e.started_at, e.ended_at, e.cwd, e.command, e.exit_code, e.gap
-			FROM change_events e LEFT JOIN terminal_windows w ON w.request_id = e.window_id
-			WHERE e.change_id = $1 ORDER BY e.started_at, e.session_id, e.seq`, id)
-		if err != nil {
-			return err
-		}
-		if result.Events, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Event]); err != nil {
 			return err
 		}
 		return auth.AuditDetailIn(ctx, tx, actor, "change.view", "change:"+strconv.FormatInt(id, 10), map[string]any{"change_id": id})
 	})
 	return result, err
+}
+
+func readDetail(ctx context.Context, tx pgx.Tx, id int64) (Detail, error) {
+	var result Detail
+	rows, err := tx.Query(ctx, recordQuery+`WHERE c.id = $1`, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	if result.Record, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Record]); err != nil {
+		return Detail{}, err
+	}
+	rows, err = tx.Query(ctx, `SELECT w.request_id, w.device_id, w.device_name,
+		coalesce(nullif(w.user_display_name, ''), w.username), w.starts_at,
+		ARRAY(SELECT s.id FROM terminal_sessions s WHERE s.request_id = w.request_id ORDER BY s.id)
+		FROM terminal_windows w WHERE w.change_id = $1 ORDER BY w.starts_at, w.request_id`, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	if result.Windows, err = pgx.CollectRows(rows, pgx.RowToStructByPos[WindowRef]); err != nil {
+		return Detail{}, err
+	}
+	rows, err = tx.Query(ctx, `SELECT e.id, e.window_id, e.session_id, e.device_id, coalesce(w.device_name, ''),
+		e.seq, e.kind, e.started_at, e.ended_at, e.cwd, e.command, e.exit_code, e.gap
+		FROM change_events e LEFT JOIN terminal_windows w ON w.request_id = e.window_id
+		WHERE e.change_id = $1 ORDER BY e.started_at, e.session_id, e.seq`, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	if result.Events, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Event]); err != nil {
+		return Detail{}, err
+	}
+	return result, nil
 }
 
 // CloseRecord closes an open record with an outcome. Only its creator or an admin may close it.
@@ -318,5 +336,43 @@ func (m *Module) Append(ctx context.Context, changeID, windowID, sessionID, devi
 func (m *Module) Purge(ctx context.Context, now time.Time) error {
 	_, err := m.pool.Exec(ctx, `DELETE FROM change_records WHERE status = 'closed' AND closed_at < $1`,
 		now.UTC().AddDate(0, 0, -m.opts.RetentionDays))
+	for _, f := range m.alsoPurge {
+		err = errors.Join(err, f(ctx, now))
+	}
 	return err
+}
+
+// Snapshot is a change as extraction reads it: the detail plus when each linked session started,
+// so evidence can point at a moment of the replay.
+type Snapshot struct {
+	Detail
+	SessionStarts map[int64]time.Time
+}
+
+// Snapshot reads a record, its windows and events like Get, without auditing a view: extraction
+// audits its own action. Called by the change skill module.
+func (m *Module) Snapshot(ctx context.Context, id int64) (Snapshot, error) {
+	var result Snapshot
+	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		detail, err := readDetail(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT s.id, s.started_at
+			FROM terminal_sessions s JOIN terminal_windows w ON w.request_id = s.request_id
+			WHERE w.change_id = $1`, id)
+		if err != nil {
+			return err
+		}
+		starts := map[int64]time.Time{}
+		var session int64
+		var started time.Time
+		_, err = pgx.ForEachRow(rows, []any{&session, &started}, func() error {
+			starts[session] = started
+			return nil
+		})
+		result = Snapshot{Detail: detail, SessionStarts: starts}
+		return err
+	})
+	return result, err
 }

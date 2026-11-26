@@ -1,0 +1,91 @@
+# Redis 的变更提炼知识。redis-cli 的运行时改动（CONFIG SET、FAILOVER 等）没有白名单动作，
+# 只能交人处置；CONFIG REWRITE 会写配置文件，同样交人。
+name: redis
+title: Redis
+units: [redis.service, redis-server.service, "redis-*", "redis@*"]
+packages: [redis, redis-server, redis-tools]
+config_roots:
+  - {key: config_root, paths: [/etc/redis/, /etc/redis.conf]}
+commands:
+  - programs: [redis-cli, valkey-cli]
+    class: unknown
+    # 不带命令的 redis-cli 是交互客户端；里面敲的命令不经过 shell，采集不到。
+    interactive_without_args: true
+    # 子命令是跳过选项及其取值之后的第一个词；两个词的子命令（CONFIG SET）先按两个词匹配。
+    options_with_value: [-h, -p, -a, -n, -s, -u, --user, --pass, --askpass, --tls, --cacert, --cert, --key, -r, -i]
+    case_insensitive: true
+    subcommands:
+      observe: [INFO, PING, ROLE, CONFIG GET, DBSIZE, SLOWLOG, CLIENT LIST, CLIENT INFO, MEMORY, LATENCY, CLUSTER INFO, CLUSTER NODES]
+      write: [CONFIG SET, CONFIG REWRITE, CONFIG RESETSTAT, SHUTDOWN, FAILOVER, REPLICAOF, SLAVEOF, FLUSHALL, FLUSHDB, BGREWRITEAOF, BGSAVE, SAVE, DEBUG, CLIENT KILL, CLUSTER FAILOVER, CLUSTER RESET, CLUSTER FORGET]
+    evidence: {INFO: version, PING: health, ROLE: health}
+  - programs: [redis-server, valkey-server]
+    class: unknown
+    subcommands:
+      observe: [--version, -v, --test-memory]
+    evidence: {--version: version, -v: version}
+versions:
+  - id: redis.package
+    kind: package
+    package_param: package
+  - id: redis.binary
+    kind: binary
+    path: /usr/bin/redis-server
+    args: ["--version"]
+    pattern: 'v=(\d+\.\d+\.\d+)'
+  - id: redis.running
+    kind: skill_op
+    op: redis.info
+    op_params: {section: server}
+    field: redis_version
+checks:
+  - {id: redis.unit_active, kind: unit_active, unit_param: unit}
+  - {id: redis.role, kind: skill_op, op: redis.role}
+  - {id: redis.replication, kind: skill_op, op: redis.info, op_params: {section: replication}}
+  - {id: redis.persistence, kind: skill_op, op: redis.info, op_params: {section: persistence}}
+actions:
+  - name: restart
+    title: 重启服务
+    match: {programs: [systemctl, service], subcommands: [restart, try-restart, reload-or-restart]}
+    action: service.restart
+    params: {unit: {param: unit}}
+    prechecks: [redis.role, redis.persistence]
+    verify: [redis.unit_active, redis.running, redis.role]
+    rollback: {manual: 重启前确认持久化与主从角色；失败时按角色检查复制状态，人工处置。}
+  - name: switch-package
+    title: 切换发行包版本
+    match: {programs: [yum, dnf, apt, apt-get, rpm, dpkg], subcommands: [install, update, upgrade, downgrade, localinstall, -U, -Uvh, -i, -ivh, --install, --upgrade]}
+    action: package.switch_version
+    params: {package: {param: package}, from_version: {param: from_version}, to_version: {param: to_version}}
+    prechecks: [redis.package, redis.role, redis.persistence]
+    verify: [redis.package, redis.running, redis.unit_active, redis.replication]
+    rollback: {action: package.switch_version, swap_versions: true}
+  - name: backup-config
+    title: 备份配置
+    match: {programs: [cp, rsync, tar], config_root: config_root}
+    action: config.backup
+    params: {root: {param: config_root}}
+    rollback: {manual: 备份本身不改动配置，无需回滚。}
+  - name: apply-config
+    title: 修改登记的配置
+    match: {classes: [edit, write], config_root: config_root}
+    action: config.apply
+    params: {root: {param: config_root}}
+    verify: [redis.unit_active]
+    rollback: {action: config.restore}
+plans:
+  - kind: upgrade
+    # 先升从节点，主节点最后升级或先做主从切换（切换本身交人处置）。
+    roles: [{name: replica, min_nodes: 1}, {name: primary, min_nodes: 0}]
+    order: replicas_first
+    observe_seconds: 300
+    prechecks: [redis.package, redis.running, redis.role, redis.replication, redis.persistence]
+    verify: [redis.package, redis.running, redis.unit_active, redis.replication]
+    rollback_order: [config.restore, package.switch_version, service.restart]
+    manual: 主从切换、CONFIG SET 等运行时改动没有白名单动作，留作人工步骤。
+  - kind: config_change
+    roles: [{name: replica, min_nodes: 1}, {name: primary, min_nodes: 0}]
+    order: replicas_first
+    observe_seconds: 120
+    prechecks: [redis.role, redis.persistence]
+    verify: [redis.unit_active, redis.role]
+    rollback_order: [config.restore, service.restart]
