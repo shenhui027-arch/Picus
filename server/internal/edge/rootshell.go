@@ -5,8 +5,10 @@ package edge
 //
 //	picus-edge root-shell
 //
-// The Edge sends "open <cols> <rows> <seconds>\n". The helper replies "ok <shell>\n" with the
-// pty master via SCM_RIGHTS, or "error <reason>\n". Terminal I/O goes over the pty, and the Edge
+// The Edge sends "open <cols> <rows> <seconds> [capture <nonce>]\n" (the last two fields are optional).
+// The helper replies "ok <shell>\n" with the pty master via SCM_RIGHTS, or "error <reason>\n".
+// For Bash capture it loads its own embedded rcfile and replies "ok-capture <shell>\n".
+// Terminal I/O goes over the pty, and the Edge
 // keeps the connection open for the life of the shell. The helper ends the session when the shell
 // exits, the connection closes, or the time limit runs out, then replies "exit <code>\n" if it can.
 //

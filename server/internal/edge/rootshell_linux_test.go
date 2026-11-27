@@ -3,16 +3,20 @@
 package edge
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"picus/internal/changes"
 )
 
 // fakeSocketUnit listens where the Edge looks for the helper and, like picus-edge-rootshell.socket
@@ -100,7 +104,7 @@ func TestRealRootShellHelper(t *testing.T) {
 	}
 	exits := fakeSocketUnit(t)
 
-	proc, shell, err := startRootShell(100, 30, time.Minute)
+	proc, shell, _, err := startRootShell(100, 30, time.Minute, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +149,7 @@ func TestRealRootShellHelper(t *testing.T) {
 	}
 
 	// The helper's own clock ends a shell even while the Edge stays connected.
-	proc, _, err = startRootShell(80, 24, time.Second)
+	proc, _, _, err = startRootShell(80, 24, time.Second, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,17 +167,105 @@ func TestRealRootShellHelper(t *testing.T) {
 	}
 	<-exits
 
-	// A request it does not understand is refused, nothing started.
-	conn, err := net.Dial("unix", RootShellSocket)
-	if err != nil {
-		t.Fatal(err)
+	for _, request := range []string{
+		"open 80 24 999999",
+		"open 80 24 60 capture /tmp/example.bash",
+		"open 80 24 60 capture 'echo sample'",
+		"open 80 24 60 capture ROOTCAP /tmp/example.bash",
+		"open 80 24 60 capture " + strings.Repeat("A", maxRootShellNonce+1),
+	} {
+		conn, err := net.DialTimeout("unix", RootShellSocket, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(conn, request+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := io.ReadAll(conn)
+		if string(reply) != "error invalid_request\n" || err != nil {
+			t.Errorf("request %q: reply %q, err %v", request, reply, err)
+		}
 	}
-	defer conn.Close()
-	if _, err := io.WriteString(conn, "open 80 24 999999\n"); err != nil {
-		t.Fatal(err)
+}
+
+func TestRealRootShellCapture(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the helper runs as root")
 	}
-	reply, _ := io.ReadAll(conn)
-	if string(reply) != "error invalid_request\n" {
-		t.Errorf("reply %q", reply)
+	fakeSocketUnit(t)
+	for _, tc := range []struct{ name, nonce string }{
+		{name: "unlinked"},
+		{name: "linked", nonce: "ROOTCAP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc, shell, capture, err := startRootShell(80, 24, time.Minute, tc.nonce)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer proc.Terminate()
+			wantArgs := []string{"-" + filepath.Base(shell)}
+			wantCapture := ""
+			if tc.nonce != "" {
+				if filepath.Base(shell) != "bash" {
+					t.Skipf("the root shell is %q", shell)
+				}
+				wantArgs = []string{shell, "--rcfile", "/proc/self/fd/3", "-i"}
+				wantCapture = "bash"
+
+				prefix := regexp.QuoteMeta("\x1b]6973;" + tc.nonce + ";D;")
+				readShell(t, proc, regexp.MustCompile(prefix+`0;[A-Za-z0-9+/=]+\x07`))
+				const command = "cd / && false"
+				if _, err := io.WriteString(proc, command+"\n"); err != nil {
+					t.Fatal(err)
+				}
+				var out bytes.Buffer
+				readShell(t, io.TeeReader(proc, &out), regexp.MustCompile(prefix+`1;[A-Za-z0-9+/=]+\x07`))
+				events := changes.NewParser(tc.nonce).Feed(out.Bytes(), time.Now())
+				if len(events) != 1 || events[0].Kind != changes.KindCommand ||
+					events[0].Command != command || events[0].Cwd != "/" ||
+					events[0].ExitCode == nil || *events[0].ExitCode != 1 {
+					t.Fatalf("capture: %+v, output %q", events, out.Bytes())
+				}
+			}
+			if capture != wantCapture {
+				t.Errorf("capture mode %q, want %q", capture, wantCapture)
+			}
+
+			// Linux exposes the initial exec environment even after the hook unsets the nonce.
+			if _, err := io.WriteString(proc, "printf 'PI''D=%s\\n' \"$$\"\n"); err != nil {
+				t.Fatal(err)
+			}
+			pid := readShell(t, proc, regexp.MustCompile(`PID=(\d+)\r?\n`))[1]
+			args, err := os.ReadFile(filepath.Join("/proc", pid, "cmdline"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"); !slices.Equal(got, wantArgs) {
+				t.Errorf("shell args %q, want %q", got, wantArgs)
+			}
+			env, err := os.ReadFile(filepath.Join("/proc", pid, "environ"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			const key = "PICUS_CAPTURE_NONCE="
+			wantEnv := ""
+			if tc.nonce != "" {
+				wantEnv = key + tc.nonce
+			}
+			var gotEnv string
+			for _, entry := range strings.Split(string(env), "\x00") {
+				if strings.HasPrefix(entry, key) {
+					gotEnv = entry
+					break
+				}
+			}
+			if gotEnv != wantEnv {
+				t.Errorf("shell nonce env %q, want %q", gotEnv, wantEnv)
+			}
+		})
 	}
 }

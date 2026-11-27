@@ -15,6 +15,6 @@ func RunRootShell(conn *os.File) int {
 	return 1
 }
 
-func startRootShell(int, int, time.Duration) (shellProcess, string, error) {
-	return nil, "", errors.New("root shells need Linux")
+func startRootShell(int, int, time.Duration, string) (shellProcess, string, string, error) {
+	return nil, "", "", errors.New("root shells need Linux")
 }
