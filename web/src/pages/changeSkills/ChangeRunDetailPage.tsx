@@ -309,7 +309,11 @@ export function ChangeRunDetailPage() {
             <ShieldAlert size={16} aria-hidden className="shrink-0 text-bad" />
             <div className="min-w-0 flex-1">
               <p className="m-0 font-semibold text-bad-text">{t('changeRuns:detail.nothingWritten')}</p>
-              {run.reason && <p className="m-0 mt-0.5 text-muted">{reasonText(run.reason)}</p>}
+              {run.reason && (
+                <p className="m-0 mt-0.5 text-muted">
+                  {reasonText(run.reason, run.precheck?.flatMap(host => host.reasons ?? []).find(item => item.reason === run.reason)?.detail)}
+                </p>
+              )}
             </div>
           </div>
         )}

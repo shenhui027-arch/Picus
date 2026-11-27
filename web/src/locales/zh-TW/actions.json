@@ -430,7 +430,10 @@
     "transaction_scope": "包事務會改動其他軟體包，沒有執行",
     "backup_missing": "恢復點不存在",
     "backup_expired": "恢復點已到期清理",
-    "helper_unavailable": "這台機器的變更輔助程式不可用"
+    "helper_unavailable": "這台機器的變更輔助程式不可用",
+    "artifact_unsafe": "製品目錄不可信：目錄及其各級上級須歸 root 所有，且組和其他使用者不可寫",
+    "artifact_untrusted": "安裝包沒有可信的簽名",
+    "artifact_ambiguous": "製品目錄裡有多個安裝包都匹配目標版本"
   },
   "statusTerminal": {
     "approved": "時間窗進行中",

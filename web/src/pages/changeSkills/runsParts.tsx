@@ -83,7 +83,7 @@ export function ApprovalClassBadges({ classes }: { classes?: string[] }) {
 
 /** Translates a changerun reason code and optional Edge/scope detail into the active language. */
 export function useReasonText(): (reason?: string, detail?: string) => string {
-  const { t } = useTranslation(['changeRuns', 'actions']);
+  const { t, i18n } = useTranslation(['changeRuns', 'actions']);
   return (reason, detail) => {
     if (!reason && !detail) return '';
     const base = reason ? t(`changeRuns:reasons.${reason}`, { defaultValue: reason }) : '';
@@ -94,6 +94,7 @@ export function useReasonText(): (reason?: string, detail?: string) => string {
           param: t(`actions:params.${param}.label`, { defaultValue: param }),
         })
       : t(`actions:refused.${refusalKey}`, { defaultValue: detail });
+    if (reason === 'not_allowed' && i18n.exists(`actions:refused.${refusalKey}`)) return detailText;
     return base && detailText !== base ? `${base}（${detailText}）` : detailText || base;
   };
 }

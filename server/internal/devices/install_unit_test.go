@@ -119,7 +119,9 @@ CHANGE_GIVEN=1
 			}
 		}
 		d := directives(t, unit)
-		mode, writable, deadline := "full", "ReadWriteDirectories", "TimeoutStartSec"
+		// Packages are granted here: systemd before 232 cannot reopen /usr below ProtectSystem=full,
+		// so the old unit leaves the file system protection off.
+		mode, writable, deadline := "", "ReadWriteDirectories", "TimeoutStartSec"
 		if modern {
 			mode, writable, deadline = "strict", "ReadWritePaths", "RuntimeMaxSec"
 		}

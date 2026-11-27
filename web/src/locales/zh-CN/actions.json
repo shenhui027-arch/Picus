@@ -430,7 +430,10 @@
     "transaction_scope": "包事务会改动其他软件包，没有执行",
     "backup_missing": "恢复点不存在",
     "backup_expired": "恢复点已到期清理",
-    "helper_unavailable": "这台机器的变更辅助程序不可用"
+    "helper_unavailable": "这台机器的变更辅助程序不可用",
+    "artifact_unsafe": "制品目录不可信：目录及其各级上级须归 root 所有，且组和其他用户不可写",
+    "artifact_untrusted": "安装包没有可信的签名",
+    "artifact_ambiguous": "制品目录里有多个安装包都匹配目标版本"
   },
   "statusTerminal": {
     "approved": "时间窗进行中",

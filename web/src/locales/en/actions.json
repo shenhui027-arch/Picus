@@ -434,7 +434,10 @@
     "transaction_scope": "The transaction would change other packages; nothing ran",
     "backup_missing": "The restore point does not exist",
     "backup_expired": "The restore point expired",
-    "helper_unavailable": "The host's change helper is unavailable"
+    "helper_unavailable": "The host's change helper is unavailable",
+    "artifact_unsafe": "The artifact directory is not trusted: it and every parent must be owned by root and not writable by group or others",
+    "artifact_untrusted": "The package has no trusted signature",
+    "artifact_ambiguous": "More than one package in the artifact directory matches the target version"
   },
   "statusTerminal": {
     "approved": "Window open",
