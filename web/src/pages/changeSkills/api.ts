@@ -33,7 +33,8 @@ export interface CandidateStep {
   exit_code?: number | null;
   ref: EvidenceRef;
   repeats?: EvidenceRef[];
-  reasons: string[];
+  /** Drafts stored before 0.1.2-rc.17 may carry null. */
+  reasons: string[] | null;
   needs_review: boolean;
 }
 
