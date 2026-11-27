@@ -106,6 +106,10 @@ type Rule struct {
 	Signal  Signal  `yaml:"signal"`
 	Volume  *Volume `yaml:"volume,omitempty"`
 	Enabled *bool   `yaml:"enabled,omitempty"` // omitted means enabled
+	// Mode is ModeActive (also when omitted) or ModeShadow: a shadow rule is generated and evaluated
+	// like any other, but its alerts carry LabelShadow and Picus only counts them (noise statistics),
+	// opening no incident and notifying no one. New rules can be watched this way before they go live.
+	Mode string `yaml:"mode,omitempty"`
 	// Severity overrides the profile's.
 	Severity string `yaml:"severity,omitempty"`
 	// Detect overrides single fields of the profile's detect block (zero values do not override,
@@ -143,6 +147,7 @@ type Resolved struct {
 	Rule          Rule
 	Profile       Profile // with the rule's overrides already applied to Detect and Seasonal
 	Enabled       bool
+	Shadow        bool // Rule.Mode == ModeShadow
 	Severity      string
 	CatalogLayers []string // builtin, file and ui in merge order
 }

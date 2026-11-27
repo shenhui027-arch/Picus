@@ -30,6 +30,7 @@ const (
 	LabelCategory       = "picus_anomaly_category" // Category
 	LabelMethod         = "picus_anomaly_method"   // MethodBaseline or MethodWeekly
 	LabelComponent      = "component"              // Rule.Family, for skill routing by alias
+	LabelShadow         = "picus_shadow"           // "true" on the alerts of a shadow rule (Rule.Mode)
 	MethodBaseline      = "baseline"               // day baseline only
 	MethodWeekly        = "weekly"                 // day baseline and the same time last week
 	alertNamePrefix     = "Anomaly"

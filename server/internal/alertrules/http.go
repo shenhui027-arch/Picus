@@ -82,6 +82,11 @@ type AnomalyInfo struct {
 	NewNormalAfter string   `json:"new_normal_after,omitempty"`
 	// Records are the recording rules the alert reads (anomaly.RecordName), for "在指标中查看".
 	Records map[string]string `json:"records"`
+	// Mode is anomaly.ModeActive or anomaly.ModeShadow; toggled through the catalog API like enabled
+	// (PUT /api/v1/catalog/anomaly-rules/entries/{rule} with {name, mode}).
+	Mode string `json:"mode"`
+	// Noise is how loud the rule has been; nil when the statistics could not be read.
+	Noise *AnomalyNoise `json:"noise,omitempty"`
 }
 
 type loadError struct {
