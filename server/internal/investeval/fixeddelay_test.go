@@ -112,8 +112,13 @@ func TestFixedDelayReplayScoresFramedEvidence(t *testing.T) {
 				t.Fatal("missing recorded observation")
 			}
 			call := s.Calls[i]
+			observationTurn := 0
 			model := llmtest.NewFunc(func(turn int, req llm.Request) llmtest.Step {
-				if turn == 0 {
+				if turn == 0 && !slices.ContainsFunc(req.Tools, func(tool llm.ToolSpec) bool { return tool.Name == call.Tool }) {
+					observationTurn = 1
+					return llmtest.Tools(llmtest.Call("load", agent.LoadToolsName, map[string][]string{"names": {call.Tool}}))
+				}
+				if turn == observationTurn {
 					return llmtest.Tools(llmtest.Call("observe", call.Tool, call.Args))
 				}
 				var ref string

@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,5 +120,22 @@ func TestCachedPrefixKeepsTheResidentSet(t *testing.T) {
 	if !strings.Contains(names, "tool_b") || strings.Contains(names, "tool_a") || !strings.Contains(names, LoadToolsName) ||
 		!strings.Contains(first.System, "- tool_a") || strings.Contains(first.System, "- tool_b") {
 		t.Fatalf("tools %s, system: %s", names, first.System)
+	}
+}
+
+func TestInvestigationPrefetchKeepsTheResidentSet(t *testing.T) {
+	var queried counter
+	e := NewMemory(nil)
+	model := caching{script(use("", call(LoadToolsName, `{"names":["tool_b"]}`)), say("完成。"))}
+	req := Request{Kind: KindInvestigation, Model: model, User: viewer, Role: RoleInvestigation, Tools: loadingTools(&queried), Resident: []string{"tool_a"},
+		Prefetch: []Prefetch{{Name: "tool_b", Arguments: json.RawMessage(`{}`)}}}
+	system, specs := e.Prefix(&req)
+	mustRun(t, e, t.Context(), req)
+	first, second := model.request(t, 0), model.request(t, 1)
+	if queried.n() != 1 || first.System != system || !reflect.DeepEqual(first.Tools, specs) {
+		t.Fatalf("prefetch ran %d times, first tool definitions: %v", queried.n(), toolNames(first.Tools))
+	}
+	if !slices.Contains(toolNames(second.Tools), "tool_b") {
+		t.Fatalf("load_tools did not expose tool_b: %v", toolNames(second.Tools))
 	}
 }

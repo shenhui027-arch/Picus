@@ -276,7 +276,7 @@ type submission struct {
 const submitName = "submit_report"
 
 const submitDescription = `提交本次事件调查的结构化结论，调查到此结束。
-正文（headline、root_cause、no_fault、refutation_checks 的 check、evidence 的 finding、gaps、actions 的 title、ruled_out 的 reason）一律用 {{language}} 写，简洁直接，只写关键信息。
+正文（headline、root_cause、no_fault、refutation_checks 的 check、evidence 的 finding、gaps、actions 的 title、ruled_out 的 reason）一律按首条消息指定的回答语言写，简洁直接，只写关键信息。
 - conclusion：root_cause（证据足以支持一个根因）、no_fault（本次工具结果正面表明这次告警不对应真实故障）或 inconclusive（证据不足，没能确定）；依据不足时如实提交已有依据和缺口。
 - no_fault：conclusion 为 no_fault 时必填，一句话写明为什么不是故障、属于哪种情况。这时 candidate 留空串、不写 root_cause；依据至少一条来自指标、日志、调用链等工具；有排第一的候选时要在 ruled_out 里排除它并带引用号。没查到问题、工具失败或数据缺失都不是 no_fault，提交 inconclusive。
 - root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。对象的补充说明（上下游、告警对象等）也写在这里。
@@ -299,50 +299,43 @@ var submitSchema = json.RawMessage(`{
   "required": ["conclusion"],
   "properties": {
     "conclusion": {"type": "string", "enum": ["root_cause", "no_fault", "inconclusive"], "description": "root_cause、no_fault 或 inconclusive；依据不足就用 inconclusive 如实提交已有依据和缺口"},
-    "root_cause": {"type": "string", "description": "用 {{language}} 写，一句话根因及对象的补充说明；conclusion 为 root_cause 时必填"},
-    "no_fault": {"type": "string", "description": "用 {{language}} 写，一句话说明为什么这次告警不是故障；conclusion 为 no_fault 时必填"},
+    "root_cause": {"type": "string", "description": "按指定的回答语言写，一句话根因及对象的补充说明；conclusion 为 root_cause 时必填"},
+    "no_fault": {"type": "string", "description": "按指定的回答语言写，一句话说明为什么这次告警不是故障；conclusion 为 no_fault 时必填"},
     "candidate": {"type": "string", "description": "只写最后一次成功的 get_rca_candidates 中的候选编号，如 C1；不在候选里时留空串。给了它，对象由平台按候选填写"},
-    "headline": {"type": "string", "maxLength": 40, "description": "用 {{language}} 写页首结论，可用 {{E5:value}} 引用有依据的数字"},
+    "headline": {"type": "string", "maxLength": 40, "description": "按指定的回答语言写页首结论，可用 {{E5:value}} 引用有依据的数字"},
     "refutation_checks": {"type": "array", "maxItems": 5, "items": {
       "type": "object", "additionalProperties": false, "required": ["check", "result", "refs"],
       "properties": {
-        "check": {"type": "string", "maxLength": 40, "description": "用 {{language}} 写核验问题与结果"},
+        "check": {"type": "string", "maxLength": 40, "description": "按指定的回答语言写核验问题与结果"},
         "result": {"type": "string", "enum": ["held", "refuted", "inconclusive"]},
         "refs": {"type": "array", "items": {"type": "string"}, "description": "支持该核验结果的本次工具调用引用号"}
       }}},
-    "refutation": {"type": "string", "description": "用 {{language}} 写，为推翻排第一的候选查了什么、有没有推翻；基线历史不足时写明本次其它工具的独立证据"},
+    "refutation": {"type": "string", "description": "按指定的回答语言写，为推翻排第一的候选查了什么、有没有推翻；基线历史不足时写明本次其它工具的独立证据"},
     "ruled_out": {"type": "array", "description": "没选的候选及理由", "items": {
       "type": "object", "additionalProperties": false, "required": ["candidate"],
-      "properties": {"candidate": {"type": "string", "description": "最后一次成功的 get_rca_candidates 中未选的候选编号，如 C2"}, "reason": {"type": "string", "description": "用 {{language}} 写未选该候选的理由"}}}},
+      "properties": {"candidate": {"type": "string", "description": "最后一次成功的 get_rca_candidates 中未选的候选编号，如 C2"}, "reason": {"type": "string", "description": "按指定的回答语言写未选该候选的理由"}}}},
     "object": {"type": "string", "description": "没有 candidate 时写涉及的对象名，例如 order-api。给了 candidate 时可以不写；候选是服务、而故障落在它的某一个实例上时，写到这个实例，例如 kafka@node-3:9092"},
     "window_start": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
     "window_end": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
-    "evidence": {"type": "array", "description": "依据，用 {{language}} 写；根因至少一条且不能只有知识库或代码", "items": {
+    "evidence": {"type": "array", "description": "依据，按指定的回答语言写；根因至少一条且不能只有知识库或代码", "items": {
       "type": "object", "additionalProperties": false, "required": ["ref"],
-      "properties": {"ref": {"type": "string", "description": "本次成功工具调用的引用号，如 E2"}, "finding": {"type": "string", "description": "用 {{language}} 写引用结果里的事实；提到的候选或日志模板编号须出现在该结果中"}}}},
-    "gaps": {"type": "array", "description": "用 {{language}} 写没查到或没能确认的部分", "items": {"type": "string"}},
-    "actions": {"type": "array", "description": "建议的后续操作，title 用 {{language}} 写", "items": {
+      "properties": {"ref": {"type": "string", "description": "本次成功工具调用的引用号，如 E2"}, "finding": {"type": "string", "description": "按指定的回答语言写引用结果里的事实；提到的候选或日志模板编号须出现在该结果中"}}}},
+    "gaps": {"type": "array", "description": "按指定的回答语言写没查到或没能确认的部分", "items": {"type": "string"}},
+    "actions": {"type": "array", "description": "建议的后续操作，title 按指定的回答语言写", "items": {
       "type": "object", "additionalProperties": false, "required": ["kind"],
       "properties": {
         "kind": {"type": "string", "enum": ["readonly", "approval", "ticket"], "description": "readonly（只读）、approval（需审批）或 ticket（工单）"},
-        "title": {"type": "string", "description": "用 {{language}} 写建议操作"},
+        "title": {"type": "string", "description": "按指定的回答语言写建议操作"},
         "command": {"type": "string", "description": "可选，只是建议命令，不代表执行过"},
         "request_id": {"type": "integer", "description": "这条建议已用 propose_action 提交成审批单时，写它返回的 request_id；没提交就不填"}}}}
   }
 }`)
 
-func submitTool(language string) *agent.FinalTool {
-	bodyLanguage := "简体中文"
-	switch language {
-	case "zh-TW":
-		bodyLanguage = "繁體中文"
-	case "en":
-		bodyLanguage = "English"
-	}
+func submitTool() *agent.FinalTool {
 	return &agent.FinalTool{
 		Name:        submitName,
-		Description: strings.ReplaceAll(submitDescription, "{{language}}", bodyLanguage),
-		Schema:      json.RawMessage(strings.ReplaceAll(string(submitSchema), "{{language}}", bodyLanguage)),
+		Description: submitDescription,
+		Schema:      submitSchema,
 		Check:       check,
 	}
 }

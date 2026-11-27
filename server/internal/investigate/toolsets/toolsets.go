@@ -1,12 +1,10 @@
-// Package toolsets is the catalog of the tools an investigation has in full from its first turn
-// (agent.Request.Resident). Every investigation of one kind of alert gets the same set, so a
-// service's prompt cache serves its turns; the tools left out are declared in one line each and
-// loaded when the model needs them (load_tools).
+// Package toolsets defines the shared set of resident investigation tools and recommends on-demand
+// tools for matching alerts. Recommendations go into the first user message so the system prompt
+// and initial tool definitions can be reused across alerts.
 //
 // The catalog is a list of rules, one built-in YAML file each, plus the site's additions under
-// catalog.d/toolsets. A tool is on demand when some rule lists it under on_demand and no rule the
-// alert matches lists it under resident; every other tool is resident, a tool added later among
-// them. A rule's on_demand applies to every alert; its resident only to the alerts it matches.
+// catalog.d/toolsets. A tool is on demand when any rule lists it under on_demand; all other tools
+// are resident. The resident field in a matching rule recommends the listed on-demand tools.
 package toolsets
 
 import (
@@ -37,9 +35,9 @@ type Rule struct {
 	// ID names the rule; a site entry with the ID of an existing rule adds to it.
 	ID    string `yaml:"id"`
 	Match Match  `yaml:"match"`
-	// Resident are the tools made resident on the alerts Match matches.
+	// Resident lists tools to recommend on matching alerts when they are on demand.
 	Resident []string `yaml:"resident"`
-	// OnDemand are the tools that start declared only, unless a rule the alert matches makes them resident.
+	// OnDemand lists tools that start declared only for every alert.
 	OnDemand []string `yaml:"on_demand"`
 	Samples  []Sample `yaml:"samples"`
 }
@@ -58,7 +56,7 @@ type Match struct {
 }
 
 // Sample is an alert and what the whole catalog makes of it: each tool under Resident is resident
-// and each under OnDemand is on demand (named as in Rule).
+// or recommended, and each under OnDemand is on demand without a recommendation.
 type Sample struct {
 	ObjectKind string            `yaml:"object_kind"`
 	Labels     map[string]string `yaml:"labels"`
@@ -106,7 +104,7 @@ func init() {
 		Try: tryToolsets,
 		Fields: []catalog.FieldRule{
 			{Path: "id", Merge: "fixed", Note: "已有工具集的键不能修改。"},
-			{Path: "resident", Merge: "append", Note: "常驻工具只追加。"},
+			{Path: "resident", Merge: "append", Note: "命中告警时推荐这些按需工具，只追加。"},
 			{Path: "on_demand", Merge: "append", Note: "按需工具只追加。"},
 			{Path: "match.object_kinds", Merge: "append", Note: "对象种类只追加。"},
 			{Path: "match.has_labels", Merge: "append", Note: "要求存在的标签只追加。"},
@@ -229,29 +227,31 @@ func loadBuiltin() (*Set, error) {
 	return &Set{rules: rules}, nil
 }
 
-// Resident names the tools of tools an investigation of inc has in full from the start, in the
-// order of tools.
-func (s *Set) Resident(inc incidents.Incident, tools []agent.Tool) []string {
-	return s.resident(inc, tools, componentFamily(inc.Labels))
+// Opening returns the shared resident tools and the on-demand tools recommended for inc.
+// Both lists follow the order of tools.
+func (s *Set) Opening(inc incidents.Incident, tools []agent.Tool) (resident, recommended []string) {
+	return s.opening(inc, tools, componentFamily(inc.Labels))
 }
 
-func (s *Set) resident(inc incidents.Incident, tools []agent.Tool, family string) []string {
-	var onDemand, resident []string
+func (s *Set) opening(inc incidents.Incident, tools []agent.Tool, family string) (resident, recommended []string) {
+	var onDemand, matched []string
 	for _, rule := range s.rules {
 		onDemand = append(onDemand, rule.OnDemand...)
 		for range rule.Match.conditions(inc, family) {
-			resident = append(resident, rule.Resident...)
+			matched = append(matched, rule.Resident...)
 			break
 		}
 	}
 
-	names := []string{}
+	resident = []string{} // a non-nil empty set keeps every tool on demand
 	for _, tool := range tools {
-		if !includesTool(onDemand, tool) || includesTool(resident, tool) {
-			names = append(names, tool.Name)
+		if !includesTool(onDemand, tool) {
+			resident = append(resident, tool.Name)
+		} else if includesTool(matched, tool) {
+			recommended = append(recommended, tool.Name)
 		}
 	}
-	return names
+	return resident, recommended
 }
 
 // Check tells whether the catalog makes of the sample's alert what the sample says; nil when it does.
@@ -268,16 +268,16 @@ func (s *Set) Check(sample Sample) error {
 		tools = append(tools, tool)
 	}
 
-	resident := s.Resident(inc, tools)
+	resident, recommended := s.Opening(inc, tools)
 	var issues catalog.Errors
 	for i, tool := range tools {
-		got := slices.Contains(resident, tool.Name)
+		got := slices.Contains(resident, tool.Name) || slices.Contains(recommended, tool.Name)
 		want := i < len(sample.Resident)
 		switch {
 		case want && !got:
-			issues.Add(fmt.Errorf("%s 应常驻，实际按需", names[i]))
+			issues.Add(fmt.Errorf("%s 应常驻或推荐，实际按需且未推荐", names[i]))
 		case !want && got:
-			issues.Add(fmt.Errorf("%s 应按需，实际常驻", names[i]))
+			issues.Add(fmt.Errorf("%s 应按需且不推荐，实际常驻或推荐", names[i]))
 		}
 	}
 	return issues.Err()
@@ -360,11 +360,12 @@ type tryTool struct {
 }
 
 type tryResult struct {
-	Matched    []tryMatch `json:"matched"`
-	Family     string     `json:"family"`
-	Resident   []tryTool  `json:"resident"`
-	OnDemand   []tryTool  `json:"on_demand"`
-	ToolsKnown bool       `json:"tools_known"`
+	Matched     []tryMatch `json:"matched"`
+	Family      string     `json:"family"`
+	Resident    []tryTool  `json:"resident"`
+	OnDemand    []tryTool  `json:"on_demand"`
+	Recommended []tryTool  `json:"recommended"`
+	ToolsKnown  bool       `json:"tools_known"`
 }
 
 func tryToolsets(root string, input json.RawMessage) (any, error) {
@@ -404,10 +405,11 @@ func (s *Set) trial(input json.RawMessage) (any, error) {
 	}
 	inc := incidents.Incident{ObjectKind: in.ObjectKind, Labels: labels, Rule: in.Rule}
 	result := tryResult{
-		Family:   componentFamily(labels),
-		Matched:  []tryMatch{},
-		Resident: []tryTool{},
-		OnDemand: []tryTool{},
+		Family:      componentFamily(labels),
+		Matched:     []tryMatch{},
+		Resident:    []tryTool{},
+		OnDemand:    []tryTool{},
+		Recommended: []tryTool{},
 	}
 	matched := make(map[string]bool)
 	for _, rule := range s.rules {
@@ -428,23 +430,27 @@ func (s *Set) trial(input json.RawMessage) (any, error) {
 	if !result.ToolsKnown {
 		tools = s.namedTools()
 	}
-	resident := s.resident(inc, tools, result.Family)
+	resident, recommended := s.opening(inc, tools, result.Family)
 	for _, tool := range tools {
 		item := tryTool{Name: tool.Name, By: []string{}}
 		if slices.Contains(resident, tool.Name) {
+			result.Resident = append(result.Resident, item)
+			continue
+		}
+		for _, rule := range s.rules {
+			if includesTool(rule.OnDemand, tool) {
+				item.By = append(item.By, rule.ID)
+			}
+		}
+		result.OnDemand = append(result.OnDemand, item)
+		if slices.Contains(recommended, tool.Name) {
+			item.By = []string{}
 			for _, rule := range s.rules {
 				if matched[rule.ID] && includesTool(rule.Resident, tool) {
 					item.By = append(item.By, rule.ID)
 				}
 			}
-			result.Resident = append(result.Resident, item)
-		} else {
-			for _, rule := range s.rules {
-				if includesTool(rule.OnDemand, tool) {
-					item.By = append(item.By, rule.ID)
-				}
-			}
-			result.OnDemand = append(result.OnDemand, item)
+			result.Recommended = append(result.Recommended, item)
 		}
 	}
 	return result, nil

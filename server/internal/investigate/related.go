@@ -224,7 +224,7 @@ type relatedEntry struct {
 }
 
 const relatedDescription = `
-- related：逐条交代组内成员（本次调查的事件除外），包括系统补充的成员，并交代所有展示过的组外告警。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了）。reason 用 {{language}} 写依据或还缺什么，refs 可填支撑判断的引用号。incident_id、incident_ids、category 三选一。组外 unrelated、unknown 优先用 {"category":"C2","relation":"unknown","reason":"还缺什么"} 整类交代，也可用 incident_ids 归并或逐条写。category 取最新 outside_categories 的键，事件编号取同期告警结果或系统补充说明。`
+- related：逐条交代组内成员（本次调查的事件除外），包括系统补充的成员，并交代所有展示过的组外告警。relation 取 symptom（同一根因的表现）、cause（起因）、unrelated（无关）或 unknown（判断不了）。reason 按指定的回答语言写依据或还缺什么，refs 可填支撑判断的引用号。incident_id、incident_ids、category 三选一。组外 unrelated、unknown 优先用 {"category":"C2","relation":"unknown","reason":"还缺什么"} 整类交代，也可用 incident_ids 归并或逐条写。category 取最新 outside_categories 的键，事件编号取同期告警结果或系统补充说明。`
 
 var relatedSchema = map[string]any{
 	"type": "array", "description": "组内每个成员（本次调查的事件除外）逐条写；组外全部交代，cause、symptom 逐条写，unrelated、unknown 优先用 category 整类交代，也可用 incident_ids 归并",
@@ -255,13 +255,9 @@ func withRelatedSchema(raw json.RawMessage) json.RawMessage {
 }
 
 // withRelated adds the related field and its check to submit_report.
-func withRelated(final *agent.FinalTool, language string, run *concurrentRun) *agent.FinalTool {
+func withRelated(final *agent.FinalTool, run *concurrentRun) *agent.FinalTool {
 	final.Schema = withRelatedSchema(final.Schema)
-	bodyLanguage := map[string]string{"zh-TW": "繁體中文", "en": "English"}[language]
-	if bodyLanguage == "" {
-		bodyLanguage = "简体中文"
-	}
-	final.Description += strings.ReplaceAll(relatedDescription, "{{language}}", bodyLanguage)
+	final.Description += relatedDescription
 	base := final.Check
 	final.Check = func(args json.RawMessage, steps []agent.Step) error {
 		var problems []string

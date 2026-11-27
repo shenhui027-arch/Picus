@@ -67,8 +67,10 @@ func TestTryToolsetsUsesCandidateMatches(t *testing.T) {
 		t.Errorf("missing %s in %v", name, items)
 	}
 	checkTool(got.Resident, "query_promql", nil)
-	checkTool(got.Resident, "query_kube", []string{"disk", "database"})
-	checkTool(got.Resident, "mcp_tickets__list", []string{"database"})
+	checkTool(got.Recommended, "query_kube", []string{"disk", "database"})
+	checkTool(got.Recommended, "mcp_tickets__list", []string{"database"})
+	checkTool(got.OnDemand, "query_kube", []string{"kubernetes"})
+	checkTool(got.OnDemand, "mcp_tickets__list", []string{"default"})
 	checkTool(got.OnDemand, "read_code", []string{"default"})
 	checkTool(got.OnDemand, "mcp_cmdb__find", []string{"default"})
 
@@ -83,7 +85,7 @@ func TestTryToolsetsUsesCandidateMatches(t *testing.T) {
 	}) {
 		t.Fatalf("unexpected fallback tools: %+v", got)
 	}
-	checkTool(got.Resident, "query_kube", []string{"disk", "database"})
+	checkTool(got.Recommended, "query_kube", []string{"disk", "database"})
 	checkTool(got.OnDemand, "read_code", []string{"default"})
 	if Active() != before {
 		t.Fatal("try changed the active toolsets")
@@ -147,18 +149,21 @@ func writeSite(t *testing.T, files map[string]string) string {
 	return root
 }
 
-func TestResidentKeepsToolOrderAndUnion(t *testing.T) {
+func TestOpeningKeepsToolOrderAndUnion(t *testing.T) {
 	set, err := Builtin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	inc := incidents.Incident{ObjectKind: incidents.ObjectPod, Labels: map[string]string{"source": "host_security"}}
-	got := set.Resident(inc, testTools())
-	if want := []string{"query_promql", "query_kube", "get_host_security"}; !slices.Equal(got, want) {
-		t.Fatalf("resident %v, want %v", got, want)
+	resident, recommended := set.Opening(inc, testTools())
+	if want := []string{"query_promql"}; !slices.Equal(resident, want) {
+		t.Fatalf("resident %v, want %v", resident, want)
 	}
-	if got := set.Resident(inc, nil); got == nil || len(got) != 0 {
-		t.Fatalf("no tools: %#v", got)
+	if want := []string{"query_kube", "get_host_security"}; !slices.Equal(recommended, want) {
+		t.Fatalf("recommended %v, want %v", recommended, want)
+	}
+	if got, _ := set.Opening(inc, nil); got == nil || len(got) != 0 {
+		t.Fatalf("no resident tools: %#v", got)
 	}
 }
 
@@ -195,10 +200,9 @@ func TestSiteAdditions(t *testing.T) {
 		{map[string]string{"category": "database"}, []string{"mcp_tickets__list"}},
 		{map[string]string{"category": "network"}, []string{}},
 	} {
-		got := Active().Resident(incidents.Incident{ObjectKind: incidents.ObjectService, Labels: c.labels}, testTools())
-		// query_promql is on demand by the second new rule, so only what the rules make resident is left.
-		if !slices.Equal(got, c.want) {
-			t.Errorf("%v: resident %v, want %v", c.labels, got, c.want)
+		resident, got := Active().Opening(incidents.Incident{ObjectKind: incidents.ObjectService, Labels: c.labels}, testTools())
+		if len(resident) != 0 || !slices.Equal(got, c.want) {
+			t.Errorf("%v: resident %v, recommended %v, want %v", c.labels, resident, got, c.want)
 		}
 	}
 }
@@ -216,9 +220,10 @@ func TestSiteLabelLaterFileWins(t *testing.T) {
 	activate()
 	t.Cleanup(func() { Use(before) })
 	for team, want := range map[string]bool{"a": false, "b": true} {
-		got := slices.Contains(Active().Resident(incidents.Incident{Labels: map[string]string{"team": team}}, testTools()), "read_code")
+		_, recommended := Active().Opening(incidents.Incident{Labels: map[string]string{"team": team}}, testTools())
+		got := slices.Contains(recommended, "read_code")
 		if got != want {
-			t.Errorf("team %s: read_code resident %v, want %v", team, got, want)
+			t.Errorf("team %s: read_code recommended %v, want %v", team, got, want)
 		}
 	}
 }

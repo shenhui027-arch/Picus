@@ -1,4 +1,4 @@
-# Kubernetes：query_kube 平时按需，告警对象在 Kubernetes 上时常驻。
+# Kubernetes：query_kube 统一按需，告警对象在 Kubernetes 上时推荐加载。
 # match 下各条件任一成立即命中：对象种类是 pod 或 workload，或者带有其中任一非空标签。
 id: kubernetes
 match:

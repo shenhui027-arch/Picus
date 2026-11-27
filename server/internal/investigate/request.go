@@ -15,6 +15,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/incidents"
+	"picus/internal/investigate/toolsets"
 	"picus/internal/llm"
 	"picus/internal/skills"
 )
@@ -76,7 +77,7 @@ func NewRequest(b Setup) agent.Request {
 	if slices.ContainsFunc(b.Tools, func(t agent.Tool) bool { return t.Name == concurrentTool }) {
 		prefetch = append(prefetch, agent.Prefetch{Name: concurrentTool, Arguments: json.RawMessage(`{}`)})
 	}
-	final := submitTool(b.Language)
+	final := submitTool()
 	final.Check = func(args json.RawMessage, steps []agent.Step) error {
 		return checkWithWaiver(args, steps, b.Limits)
 	}
@@ -85,35 +86,46 @@ func NewRequest(b Setup) agent.Request {
 		proposing = promptProposals
 	}
 	language := agent.AnswerLanguage(b.Language)
+	message := joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline, Alerts: b.Alerts}, loc), b.Context, language)
 	req := agent.Request{
-		Kind:          agent.KindInvestigation,
-		Role:          agent.RoleInvestigation,
-		User:          investigator,
-		Instructions:  joinNonEmpty(instructions, b.SiteNotes, proposing, b.Notes, fusion, language),
-		History:       []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline, Alerts: b.Alerts}, loc), b.Context)}},
-		Prefetch:      prefetch,
-		Tools:         b.Tools,
-		Resident:      residentTools(b.Incident, b.Tools),
-		Final:         withRelated(final, b.Language, b.Concurrent),
-		DelegateBrief: b.DelegateBrief,
-		Limits:        b.Limits,
+		Kind:           agent.KindInvestigation,
+		Role:           agent.RoleInvestigation,
+		User:           investigator,
+		Instructions:   joinNonEmpty(instructions, b.SiteNotes, proposing, b.Notes, fusion),
+		Prefetch:       prefetch,
+		Tools:          b.Tools,
+		Final:          withRelated(final, b.Concurrent),
+		DelegateBrief:  b.DelegateBrief,
+		AnswerLanguage: language,
+		Limits:         b.Limits,
 	}
 	if b.Followup != nil {
 		// All the few permitted tools fit in the initial prompt, without a load_tools turn.
 		req.Role, req.Resident = "", nil
 		req.NoDelegation = true
-	} else if route := b.SkillRoute; route != nil {
+	} else {
+		var recommended []string
+		req.Resident, recommended = toolsets.Active().Opening(b.Incident, b.Tools)
+		if len(recommended) != 0 {
+			message = joinNonEmpty(message, "本次告警可能用到的工具："+strings.Join(recommended, "、")+"。若工具表里没有，用 load_tools 一次加载所需工具。")
+		}
+	}
+	if route := b.SkillRoute; b.Followup == nil && route != nil {
 		if slices.ContainsFunc(b.Tools, func(tool agent.Tool) bool { return tool.Name == skills.LoadToolName }) {
 			req.RoutedSkills = slices.Clone(route.Skills)
 			for _, skill := range req.RoutedSkills {
 				args, _ := json.Marshal(map[string]string{"name": skill})
 				req.Prefetch = append(req.Prefetch, agent.Prefetch{Name: skills.LoadToolName, Arguments: args})
 			}
+			if len(req.RoutedSkills) != 0 {
+				message = joinNonEmpty(message, "本次路由技能："+strings.Join(req.RoutedSkills, "、")+"。正文见开局预取结果。")
+			}
 		}
 		req.SkillRouteNote = fmt.Sprintf("组件族 %s · 技能 %s · 匹配依据 %s",
 			cmp.Or(route.Family, "无"), cmp.Or(strings.Join(req.RoutedSkills, "、"), "无"), cmp.Or(route.Reason, "未匹配或有歧义"))
 	}
-	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(instructions, proposing, fusion, language))
+	req.History = []llm.Message{{Role: llm.RoleUser, Text: message}}
+	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(instructions, proposing, fusion))
 	return req
 }
 

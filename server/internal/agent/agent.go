@@ -258,8 +258,8 @@ type Request struct {
 	// gives the coordinator every tool in full. Specialists always get their tools in full.
 	Role string
 	// Resident, when not nil, names the tools of the run the coordinator gets in full from the start
-	// in place of those Role makes resident; the others it loads by name. It is chosen before the
-	// run from what the run is about (an investigation's alert), so runs of one kind send the same
+	// in place of those Role makes resident; the others it loads by name. Investigations use the
+	// same resident set across alerts so runs with the same available tools send the same
 	// tools and a service's prompt cache serves them: unlike Role, it holds for a model whose service
 	// caches the prefix (llm.StableTools), as loading one tool now and then costs less than sending
 	// every tool on every turn. A model that checks its prefix (llm.FixedPrefix) still gets every tool.
@@ -275,6 +275,8 @@ type Request struct {
 	// the selection in the run's steps before prefetch starts.
 	RoutedSkills   []string
 	SkillRouteNote string
+	// AnswerLanguage is the per-investigation language instruction, also sent to specialists.
+	AnswerLanguage string
 	// Reasoning is the thinking effort asked of the model on every turn (llm.Request.Reasoning).
 	Reasoning string
 	// ContextWindow is the context size of the model in tokens; 0 when not known. Older tool results

@@ -1,4 +1,4 @@
-# 主机安全：get_host_security 平时按需，主机安全产生的告警（source=host_security）上常驻。
+# 主机安全：get_host_security 统一按需，主机安全产生的告警（source=host_security）推荐加载。
 id: host_security
 match:
   labels: {source: host_security}
