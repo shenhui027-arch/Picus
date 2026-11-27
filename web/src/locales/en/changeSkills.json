@@ -189,7 +189,11 @@
       "path_key": "Host path key",
       "int": "Integer",
       "enum": "Enum"
-    }
+    },
+    "configEdit": "Configuration edit (applied as reviewed)",
+    "configFile": "File (relative to the config root)",
+    "configFormat": "Format",
+    "configFields": "Fields, one key=value per line"
   },
   "files": {
     "empty": "No rendered package files",

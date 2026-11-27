@@ -189,7 +189,11 @@
       "path_key": "主机登记路径",
       "int": "整数",
       "enum": "枚举"
-    }
+    },
+    "configEdit": "配置修改（审核后执行）",
+    "configFile": "文件（相对配置根）",
+    "configFormat": "格式",
+    "configFields": "字段，每行一个 key=value"
   },
   "files": {
     "empty": "暂无生成的技能包文件",

@@ -189,7 +189,11 @@
       "path_key": "主機登記路徑",
       "int": "整數",
       "enum": "列舉"
-    }
+    },
+    "configEdit": "配置修改（稽核後執行）",
+    "configFile": "檔案（相對配置根）",
+    "configFormat": "格式",
+    "configFields": "欄位，每行一個 key=value"
   },
   "files": {
     "empty": "暫無生成的技能包檔案",

@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { CandidateStep, DenoiseResult, Finding, Plan } from './api';
 import {
   buildReplayUrl,
+  configFieldsToText,
+  configTextToFields,
   formatParamsText,
   groupStepsByPhase,
   isStepEvidenceUnused,
+  normalizePlan,
   parseEventIdList,
   parseParamsText,
   partitionFindings,
@@ -189,5 +192,19 @@ describe('plan phases, findings, publish permissions, and package files', () => 
     expect(parseParamsText(text)).toEqual({ unit: '{{unit}}', timeout: '30' });
     expect(parseParamsText('  \n invalid_line \n')).toBeUndefined();
     expect(parseEventIdList('101, 102 0 -1 abc 103')).toEqual([101, 102, 103]);
+  });
+});
+
+describe('config edit fields', () => {
+  it('round-trips key=value lines through the API JSON', () => {
+    const json = configTextToFields('worker_processes=2\n\n worker_rlimit_nofile = 1024 \nnot a field');
+    expect(JSON.parse(json)).toEqual({ worker_processes: '2', worker_rlimit_nofile: '1024' });
+    expect(configFieldsToText(json)).toBe('worker_processes=2\nworker_rlimit_nofile=1024');
+    expect(configFieldsToText('not json')).toBe('');
+  });
+
+  it('keeps config_edits when normalizing a plan', () => {
+    const edits = { s5: { file: 'nginx.conf', format: 'nginx' as const, fields: '{"worker_processes":"2"}' } };
+    expect(normalizePlan({ config_edits: edits } as never).config_edits).toEqual(edits);
   });
 });
