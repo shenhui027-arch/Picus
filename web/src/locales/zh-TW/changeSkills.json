@@ -259,5 +259,14 @@
     "stats": "{{hosts}} 台主機 · {{windows}} 個視窗 · {{commands}} 條命令",
     "draftsHeading": "已提煉的草稿",
     "viewerForbidden": "只有維運或管理員可以檢視變更記錄"
+  },
+  "close": {
+    "action": "收尾變更",
+    "title": "收尾這次變更",
+    "note": "標記結果後變更關閉，不再接收新的終端記錄，之後可提煉成技能。",
+    "outcome": "結果",
+    "remark": "備註",
+    "cancel": "取消",
+    "submit": "收尾"
   }
 }

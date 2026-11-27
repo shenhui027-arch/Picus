@@ -259,5 +259,14 @@
     "stats": "{{hosts}} hosts · {{windows}} windows · {{commands}} commands",
     "draftsHeading": "Distilled drafts",
     "viewerForbidden": "Only operators and admins can view change records"
+  },
+  "close": {
+    "action": "Close change",
+    "title": "Close this change",
+    "note": "Once its outcome is set, the change stops taking terminal records and can be turned into a skill.",
+    "outcome": "Outcome",
+    "remark": "Note",
+    "cancel": "Cancel",
+    "submit": "Close change"
   }
 }

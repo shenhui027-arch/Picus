@@ -259,5 +259,14 @@
     "stats": "{{hosts}} 台主机 · {{windows}} 个窗口 · {{commands}} 条命令",
     "draftsHeading": "已提炼的草稿",
     "viewerForbidden": "只有运维或管理员可以查看变更记录"
+  },
+  "close": {
+    "action": "收尾变更",
+    "title": "收尾这次变更",
+    "note": "标记结果后变更关闭，不再接收新的终端记录，之后可提炼成技能。",
+    "outcome": "结果",
+    "remark": "备注",
+    "cancel": "取消",
+    "submit": "收尾"
   }
 }

@@ -24,6 +24,7 @@ import { Crumbs } from '../devices/blocks';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
 import { useChangeRecord, useChanges, useChangeSkills } from './api';
+import { CloseChangeTrigger } from './CloseChangeDialog';
 import { ExtractSkillTrigger } from './ExtractDialog';
 import { ExecutableBadge, OutcomeBadge, RevisionStatusBadge } from './parts';
 
@@ -142,7 +143,8 @@ function ChangeDetailPage() {
   const { t } = useTranslation(['changeSkills', 'terminal', 'common']);
   const id = Number(useParams().id);
   const timezone = useTimezone();
-  const role = useMe().data?.role;
+  const me = useMe().data;
+  const role = me?.role;
   const allowed = role === 'admin' || role === 'operator';
   const detailQuery = useChangeRecord(id, allowed);
   const draftsQuery = useChangeSkills({ changeId: id }, allowed && id > 0);
@@ -236,11 +238,16 @@ function ChangeDetailPage() {
             </div>
           </div>
 
-          <ExtractSkillTrigger
-            changeId={record.id}
-            status={record.status}
-            defaultComponent={record.component}
-          />
+          <div className="flex flex-wrap items-center gap-2.5">
+            {record.status === 'open' && (me?.role === 'admin' || me?.username === record.created_by) && (
+              <CloseChangeTrigger changeId={record.id} />
+            )}
+            <ExtractSkillTrigger
+              changeId={record.id}
+              status={record.status}
+              defaultComponent={record.component}
+            />
+          </div>
         </header>
 
         {record.note && (

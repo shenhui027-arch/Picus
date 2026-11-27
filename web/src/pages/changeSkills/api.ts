@@ -303,6 +303,17 @@ export function useChanges(status: '' | 'open' | 'closed' = '', enabled = true) 
   });
 }
 
+export type ChangeOutcome = 'success' | 'failed' | 'partial';
+
+/** Closes an open change with its outcome; only a closed change can become a skill. */
+export function useCloseChange(id: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { outcome: ChangeOutcome; note: string }) => api<ChangeRecord>(`/changes/${id}/close`, { method: 'POST', body: input }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['changes'] }),
+  });
+}
+
 export function useChangeRecord(id: number, enabled = true) {
   return useQuery({
     queryKey: ['changes', 'detail', id],
