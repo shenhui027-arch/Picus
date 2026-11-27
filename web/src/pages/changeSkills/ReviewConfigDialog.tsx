@@ -33,13 +33,14 @@ export function configApplySteps(draft: ChangeSkillDraft) {
 }
 
 /**
- * The same recorded edit repeated for each role (canary, follower) is one review: steps with the
- * same title and parameters share one set of fields.
+ * The same recorded edit repeated for each role (canary, follower) is one review: steps built from
+ * the same captured command (same evidence) with the same parameters share one set of fields. Titles
+ * are the model's prose and may differ between the copies.
  */
 function editGroups(draft: ChangeSkillDraft) {
   const groups = new Map<string, { ids: string[]; title: string }>();
   for (const step of configApplySteps(draft)) {
-    const key = JSON.stringify([step.title, Object.entries(step.params ?? {}).sort()]);
+    const key = JSON.stringify([step.evidence ?? [], Object.entries(step.params ?? {}).sort()]);
     const group = groups.get(key);
     if (group) group.ids.push(step.id);
     else groups.set(key, { ids: [step.id], title: step.title });

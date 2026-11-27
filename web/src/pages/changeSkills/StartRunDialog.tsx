@@ -371,9 +371,10 @@ function StartRunForm({
                     <div className="ui-scroll flex max-h-36 flex-col gap-1 overflow-y-auto pr-0.5">
                       {availableDevices.map(dev => {
                         const usable = dev.bindable && dev.online;
-                        const reasonLine = (dev.reasons ?? [])
+                        // Each step a host cannot take repeats its reason: say each reason once.
+                        const reasonLine = [...new Set((dev.reasons ?? [])
                           .map(r => formatHostReason(r, reasonText))
-                          .filter(Boolean)
+                          .filter(Boolean))]
                           .join(' · ');
                         return (
                           <button
