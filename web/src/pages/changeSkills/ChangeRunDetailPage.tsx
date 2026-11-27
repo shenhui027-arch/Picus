@@ -214,6 +214,11 @@ export function ChangeRunDetailPage() {
               <span>
                 {t('changeRuns:detail.expiresAt')}: {formatDateTime(run.expires_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
               </span>
+              {run.rollback_expires_at && (
+                <span>
+                  {t('changeRuns:detail.rollbackExpiresAt')}: {formatDateTime(run.rollback_expires_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
+                </span>
+              )}
               <Badge tone={run.eligibility.eligible ? 'ok' : 'neutral'}>
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck size={12} aria-hidden />
@@ -286,6 +291,12 @@ export function ChangeRunDetailPage() {
             )}
           </div>
         </header>
+
+        {run.rollback_unavailable_reason && (
+          <p role="status" className="m-0 text-xs text-muted">
+            {t('changeRuns:detail.rollbackUnavailable', { reason: reasonText(run.rollback_unavailable_reason) })}
+          </p>
+        )}
 
         {mutationError && (
           <p role="alert" className="m-0 rounded-lg border border-bad-line bg-bad-soft px-3.5 py-2 text-[13px] text-bad-text">
@@ -652,7 +663,7 @@ export function ChangeRunDetailPage() {
         />
       )}
 
-      <RollbackDialog run={run} open={rollbackOpen} onClose={() => setRollbackOpen(false)} />
+      <RollbackDialog run={run} open={rollbackOpen && run.can_rollback} onClose={() => setRollbackOpen(false)} />
 
       <ConfirmDialog
         open={groupOpen}

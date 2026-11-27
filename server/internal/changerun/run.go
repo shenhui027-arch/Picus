@@ -48,6 +48,9 @@ type Run struct {
 	Precheck    []HostPrecheck    `json:"precheck,omitempty"`
 	PrecheckAt  *time.Time        `json:"precheck_at,omitempty"`
 	Steps       []StepRecord      `json:"steps,omitempty"`
+
+	// RollbackExpiresAt is the deadline of a rollback plan, when one has been created.
+	RollbackExpiresAt *time.Time `json:"rollback_expires_at,omitempty"`
 	// GroupRequestID is the run's group approval request, if one was filed.
 	GroupRequestID *int64 `json:"group_request_id,omitempty"`
 	// Eligibility is the scope's count when the run is read (for the page's group button).
@@ -57,6 +60,9 @@ type Run struct {
 	CanCancel       bool `json:"can_cancel"`
 	CanRollback     bool `json:"can_rollback"`
 	CanRequestGroup bool `json:"can_request_group"`
+
+	// RollbackUnavailableReason reports a blocker known from the stored forward evidence.
+	RollbackUnavailableReason string `json:"rollback_unavailable_reason,omitempty"`
 }
 
 // Summary is a run as lists show it.
@@ -188,18 +194,24 @@ func (m *Module) Get(ctx context.Context, user auth.User, id int64) (Run, error)
 		if err != nil {
 			return err
 		}
+		now := m.now()
 		if mayManage(run, user) {
-			run.CanStart = m.now().Before(run.ExpiresAt) && (run.Status == RunReady || run.Status == RunPaused && resumable(run.Reason))
+			run.CanStart = now.Before(run.executionDeadline()) && (run.Status == RunReady || run.Status == RunPaused && resumable(run.Reason))
 			run.CanCancel = !terminalRun(run.Status) && !(run.Status == RunUnknown && run.Reason == ReasonApprovalCancelled)
 		}
-		if rollbackRun(run.Status) && m.now().Before(run.ExpiresAt) {
-			run.CanRollback, err = mayRollback(ctx, tx, run, user)
+		if canPlanRollback(run) {
+			allowed, err := mayRollback(ctx, tx, run, user)
 			if err != nil {
 				return err
 			}
+			if allowed {
+				steps, _, _, reason := planRollback(run, now)
+				run.CanRollback = len(steps) > 0 && reason == ""
+				run.RollbackUnavailableReason = reason
+			}
 		}
 		run.CanRequestGroup = run.Status == RunReady && run.Mode == ModeStepwise && run.GroupRequestID == nil &&
-			m.now().Before(run.ExpiresAt) && run.Eligibility.Eligible && user.ID == run.RequestedID &&
+			now.Before(run.ExpiresAt) && run.Eligibility.Eligible && user.ID == run.RequestedID &&
 			slices.ContainsFunc(run.Steps, func(s StepRecord) bool { return s.Action != "" && s.Approval == ApprovalGroupable })
 		return nil
 	})
@@ -260,7 +272,7 @@ func (m *Module) Refresh(ctx context.Context, user auth.User, id int64) (Run, er
 		if !mayManage(run, user) {
 			return ErrNotRequester
 		}
-		if !m.now().Before(run.ExpiresAt) {
+		if !m.now().Before(run.executionDeadline()) {
 			return ErrState
 		}
 		switch run.Status {
@@ -306,7 +318,7 @@ func (m *Module) Resume(ctx context.Context, user auth.User, id int64) (Run, err
 		if !mayManage(run, user) {
 			return ErrNotRequester
 		}
-		if !m.now().Before(run.ExpiresAt) {
+		if !m.now().Before(run.executionDeadline()) {
 			return ErrState
 		}
 		if run.Status == RunPaused && resumable(run.Reason) {
@@ -353,7 +365,7 @@ func (m *Module) Retry(ctx context.Context, user auth.User, runID, stepID int64)
 			return ErrNotRequester
 		}
 		step, ok := interruptedStep(run)
-		if !ok || step.ID != stepID || !m.now().Before(run.ExpiresAt) ||
+		if !ok || step.ID != stepID || !m.now().Before(run.executionDeadline()) ||
 			(run.Status != RunFailed && run.Status != RunPaused && run.Status != RunRollbackFailed) ||
 			(step.Status != StepFailed && step.Status != StepRefused) || step.FinishedAt == nil {
 			return ErrState
@@ -438,7 +450,7 @@ func (m *Module) Resolve(ctx context.Context, user auth.User, runID, stepID int6
 			var deadline *time.Time
 			if step.RequestID != nil {
 				if err := tx.QueryRow(ctx, `SELECT LEAST(execute_by, expires_at, $2) FROM action_requests WHERE id = $1`,
-					*step.RequestID, run.ExpiresAt).Scan(&deadline); err != nil {
+					*step.RequestID, run.executionDeadline()).Scan(&deadline); err != nil {
 					return err
 				}
 			}
@@ -506,7 +518,8 @@ func (m *Module) onApproved(ctx context.Context, tx pgx.Tx, req actions.Request)
 	if *req.DecidedByID == run.RequestedID || req.DecidedBy == run.RequestedBy {
 		return ErrNotRequester
 	}
-	if !m.now().Before(run.ExpiresAt) || req.Change.Digest != run.Digest {
+	now := m.now()
+	if !now.Before(run.executionDeadline()) || !now.Before(req.ExpiresAt) || req.Change.Digest != run.Digest {
 		return ErrState
 	}
 	if req.Action == actions.ActionChangeGroup {
@@ -536,7 +549,8 @@ func (m *Module) onApproved(ctx context.Context, tx pgx.Tx, req actions.Request)
 		if step.ID != req.Change.StepID {
 			continue
 		}
-		if step.Status != StepAwaitingApproval || step.RequestID == nil || *step.RequestID != req.ID || !stepBound(run, step, req) {
+		if (step.Direction == DirectionRollback) != (run.Status == RunRollingBack) ||
+			step.Status != StepAwaitingApproval || step.RequestID == nil || *step.RequestID != req.ID || !stepBound(run, step, req) {
 			return ErrState
 		}
 		if err := setStepStatus(ctx, tx, step, StepApproved, "", req.DecidedBy, ""); err != nil {
@@ -590,6 +604,12 @@ func (m *Module) onEnded(ctx context.Context, req actions.Request) {
 		}
 		for _, step := range run.Steps {
 			if step.RequestID != nil && *step.RequestID == req.ID && (step.Status == StepAwaitingApproval || step.Status == StepApproved) {
+				if req.Status == actions.StatusExpired && step.Direction == DirectionRollback && step.Action == "config.restore" {
+					_, backup := rollbackRestoreSource(run, step)
+					if reason := restorePointReason(backup, m.now()); reason != "" {
+						return m.stopRollback(ctx, tx, run, step, reason, "")
+					}
+				}
 				if err := setStepStatus(ctx, tx, step, status, reason, "system", ""); err != nil {
 					return err
 				}
@@ -605,7 +625,7 @@ func (m *Module) onEnded(ctx context.Context, req actions.Request) {
 
 const runColumns = `id, revision_id, skill_name, revision, content_digest, component, from_version, to_version,
 	environment, params, mode, status, reason, requested_by, requested_by_id, note, expires_at, created_at, updated_at,
-	finished_at, plan, plan_digest, scope_key, precheck, precheck_at, group_request_id`
+	finished_at, plan, plan_digest, scope_key, precheck, precheck_at, group_request_id, rollback_expires_at`
 
 const stepColumns = `id, run_id, seq, direction, attempt, plan_step, role, device_id, device_name, phase,
 	action, params, params_digest, approval, request_id, COALESCE(op_id, ''), status, reason, pre, post, receipt, backup, already_at,
@@ -620,7 +640,7 @@ func (m *Module) loadRun(ctx context.Context, tx pgx.Tx, id int64, lock bool) (R
 	err := tx.QueryRow(ctx, query, id).Scan(&r.ID, &r.RevisionID, &r.SkillName, &r.Revision, &r.Digest, &r.Component,
 		&r.FromVersion, &r.ToVersion, &r.Environment, &r.Params, &r.Mode, &r.Status, &r.Reason, &r.RequestedBy,
 		&r.RequestedID, &r.Note, &r.ExpiresAt, &r.CreatedAt, &r.UpdatedAt, &r.FinishedAt, &r.Plan, &r.PlanDigest,
-		&r.ScopeKey, &r.Precheck, &r.PrecheckAt, &r.GroupRequestID)
+		&r.ScopeKey, &r.Precheck, &r.PrecheckAt, &r.GroupRequestID, &r.RollbackExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, ErrNotFound
 	}
@@ -701,12 +721,20 @@ func terminalRun(status string) bool {
 	return false
 }
 
-func rollbackRun(status string) bool {
-	switch status {
-	case RunFailed, RunPaused, RunCancelled, RunSucceeded:
-		return true
+func canPlanRollback(run Run) bool {
+	switch run.Status {
+	case RunFailed, RunPaused, RunCancelled, RunSucceeded, RunExpired:
+		return activeDirection(run) == RunRunning && !changesInFlight(run)
 	}
 	return false
+}
+
+func (run Run) executionDeadline() time.Time {
+	if run.RollbackExpiresAt != nil {
+		return *run.RollbackExpiresAt
+	}
+	// Existing rollback plans keep the deadline under which they were filed.
+	return run.ExpiresAt
 }
 
 func resumable(reason string) bool {

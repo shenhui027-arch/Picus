@@ -278,6 +278,7 @@ export interface ChangeRun {
   requested_by: string;
   note?: string;
   expires_at: string;
+  rollback_expires_at?: string;
   created_at: string;
   updated_at: string;
   finished_at?: string | null;
@@ -291,6 +292,7 @@ export interface ChangeRun {
   can_start: boolean;
   can_cancel: boolean;
   can_rollback: boolean;
+  rollback_unavailable_reason?: string;
   can_request_group: boolean;
 }
 
@@ -371,7 +373,7 @@ export function useChangeRun(id: number, enabled = true) {
       const run = q.state.data;
       if (!run) return false;
       if (fastPollRunStatuses.has(run.status)) return 2000;
-      return terminalRunStatuses.has(run.status) ? false : 10_000;
+      return terminalRunStatuses.has(run.status) && !run.can_rollback ? false : 10_000;
     },
   });
 }
