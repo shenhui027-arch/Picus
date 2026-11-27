@@ -251,7 +251,7 @@
     "listFirings_other": "{{count}} in 7 days",
     "held": "Shadow not isolated",
     "heldHint": "Shadow alerts would also reach receivers other than Picus, so this rule's alerts are held back",
-    "heldReceivers": "Shadow alerts would also go to {{receivers}}, so this rule's alerts are held back. They resume once Alertmanager uses the configuration Picus manages.",
+    "heldReceivers": "Shadow alerts would also go to {{receivers}}, so this rule's alerts are held back. Route shadow alerts to picus alone (see \"Notification modes and Alertmanager routing\" in the deployment guide) or let Picus manage the Alertmanager configuration; delivery resumes within a minute.",
     "heldOther": "This rule's alerts are held back: {{reason}}. Picus checks again once Alertmanager can be read.",
     "receiverSeparator": ", "
   }

@@ -33,12 +33,16 @@ type Routing struct {
 	PicusReceivers map[string]struct{}
 	// SurePicusReceivers is the stricter set for what must reach Picus alone (shadow alerts): every
 	// integration of the receiver is a webhook that is shown to be Picus, by its URL path or, when
-	// the URL is hidden, by the Bearer token file Picus's generated configuration uses.
+	// the URL is hidden, by the token file of Picus's generated configuration or the receiver name
+	// picus that the generated configuration and the deployment guide use.
 	SurePicusReceivers map[string]struct{}
 }
 
 // PicusTokenFile is the base name of the token file in the configuration Picus generates.
 const PicusTokenFile = "picus_webhook_token"
+
+// PicusReceiver is the receiver name of the generated configuration and of the deployment guide.
+const PicusReceiver = "picus"
 
 // surePicus reports whether a receiver delivers to Picus and nowhere else.
 func surePicus(receiver config.Receiver) bool {
@@ -55,6 +59,9 @@ func surePicus(receiver config.Receiver) bool {
 			if !strings.HasSuffix(webhook.URL.URL.Path, PicusWebhookPath) {
 				return false
 			}
+			continue
+		}
+		if receiver.Name == PicusReceiver {
 			continue
 		}
 		auth := webhook.HTTPConfig
