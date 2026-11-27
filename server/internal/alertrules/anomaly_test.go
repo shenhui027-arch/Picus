@@ -314,7 +314,7 @@ func TestAnomalyListed(t *testing.T) {
 	root := t.TempDir()
 	const disabled = "container_cpu_throttling"
 	writeAnomalyOverride(t, root, "site.yaml", "name: "+disabled+"\ntitle: 现场限流比例\n")
-	writeAnomalyOverride(t, root, filepath.Join("ui", catalog.FileName(disabled)+".yaml"), "name: "+disabled+"\nenabled: false\n")
+	writeAnomalyOverride(t, root, filepath.Join("ui", catalog.FileName(disabled)+".yaml"), "name: "+disabled+"\nenabled: false\nmode: shadow\n")
 	activateTestAnomalies(t, root)
 	const ruleName = "service_entry_latency_p99"
 	name := anomaly.AlertName(ruleName)
@@ -340,14 +340,14 @@ func TestAnomalyListed(t *testing.T) {
 		item.Health != string(v1.RuleHealthGood) || item.FiringCount != 1 || item.PendingCount != 1 ||
 		item.LastEvaluation == nil || !item.LastEvaluation.Equal(at) || len(item.Incidents) != 1 || item.Incidents[0].ID != 42 ||
 		item.Version != 3 || item.UpdatedBy == nil || *item.UpdatedBy != actor || item.CatalogSource != "builtin" ||
-		item.For != "2m" || item.Expr == "up" || item.Anomaly == nil || !item.Anomaly.Weekly ||
+		item.For != "2m" || item.Expr == "up" || item.Anomaly == nil || !item.Anomaly.Weekly || item.Anomaly.Mode != anomaly.ModeActive ||
 		item.Anomaly.Records[anomaly.PartUpper] != anomaly.RecordName(ruleName, anomaly.PartUpper) {
 		t.Fatalf("listed anomaly = %+v", item)
 	}
 	for _, item := range items {
 		if item.Key == "anomaly:"+disabled && item.State == "disabled" && !item.Enabled &&
 			item.CatalogSource == "ui" && slices.Equal(item.CatalogLayers, []string{"builtin", "file", "ui"}) &&
-			item.Anomaly.Title == "现场限流比例" && item.Expr != "" && item.FiringCount == 0 {
+			item.Anomaly.Title == "现场限流比例" && item.Anomaly.Mode == anomaly.ModeShadow && item.Expr != "" && item.FiringCount == 0 {
 			return
 		}
 	}

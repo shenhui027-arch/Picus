@@ -229,5 +229,25 @@
       "bounded": "有物理上限的指標請繼續用 predict_linear 推算寫滿時間",
       "excluded": "所選指標被該類別排除"
     }
+  },
+  "noise": {
+    "title": "噪聲與執行方式",
+    "shadow": "影子執行",
+    "shadowHint": "告警只計入統計，不開事件、不通知、不觸發調查",
+    "shadowNote": "影子執行中：照常計算併發給 Alertmanager，Picus 只統計觸發情況，不開事件、不通知。觀察一段時間確認不吵後再轉為正式。",
+    "toShadow": "改為影子執行",
+    "goLive": "轉為正式",
+    "noPermission": "需要管理員且現場目錄可編輯",
+    "changeFailed": "切換執行方式失敗",
+    "firings": "觸發次數",
+    "firingsValue": "近 7 天 {{week}} 次，近 30 天 {{month}} 次",
+    "avgDuration": "平均持續",
+    "minutes": "{{value}} 分鐘",
+    "investigations": "調查結論",
+    "investigationsValue": "近 30 天 {{total}} 次調查，判為非故障 {{noFault}} 次，人工確認 {{confirmed}} 次",
+    "unavailable": "統計暫不可用",
+    "window": "統計來自事件、調查與影子記錄，截至當前。",
+    "listFirings_one": "7 天 {{count}} 次",
+    "listFirings_other": "7 天 {{count}} 次"
   }
 }

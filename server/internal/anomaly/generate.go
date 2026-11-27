@@ -179,6 +179,9 @@ func AlertLabels(r Resolved) map[string]string {
 	if r.Rule.Family != "" {
 		labels[LabelComponent] = r.Rule.Family
 	}
+	if r.Shadow {
+		labels[LabelShadow] = "true"
+	}
 	return labels
 }
 

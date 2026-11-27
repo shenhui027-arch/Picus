@@ -1,6 +1,7 @@
 package alertrules
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net/http"
@@ -161,6 +162,19 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
+	alertNames := make(map[string]string, len(anomalyItems))
+	for _, item := range anomalyItems {
+		alertNames[item.Anomaly.Rule] = item.Name
+	}
+	noise, err := anomalyNoise(ctx, s.pool, alertNames)
+	if err != nil {
+		s.log.Warn("read anomaly noise", "error", err)
+	}
+	for _, item := range anomalyItems {
+		if stats, ok := noise[item.Anomaly.Rule]; ok {
+			item.Anomaly.Noise = &stats
+		}
+	}
 	items := merge(groups, rules, anomalyItems, versions, d.Mode, firing)
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"items": items, "total": len(items), "editable": editable, "readonly_reason": reason,
@@ -212,7 +226,7 @@ func listedAnomalies(pack *anomaly.Pack, groups []v1.RuleGroup, versions map[str
 		alert, version := alerts[name], versions[r.Name]
 		params := &AnomalyInfo{
 			Rule: r.Name, Category: string(r.Category), Form: string(r.Form), Family: r.Family, Title: r.Title,
-			Signal: r.Signal.Expr, By: r.Signal.By, Unit: r.Signal.Unit,
+			Signal: r.Signal.Expr, By: r.Signal.By, Unit: r.Signal.Unit, Mode: cmp.Or(r.Mode, anomaly.ModeActive),
 			BaselineWindow: p.Baseline.Window.String(), Quantile: p.Baseline.Quantile,
 			ExcludeRecent: p.Baseline.ExcludeRecent.String(), MinCoverage: p.Baseline.MinCoverage,
 			Weekly: p.Seasonal.Weekly, Ratio: p.Detect.Ratio, AbsoluteMin: *p.Detect.AbsoluteMin, Records: map[string]string{},

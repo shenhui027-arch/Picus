@@ -1,0 +1,68 @@
+package alertrules
+
+import (
+	"testing"
+
+	"picus/internal/anomaly"
+)
+
+func TestAnomalyNoiseCombinesModesAndCountsLatestFinishedReports(t *testing.T) {
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx := t.Context()
+	const activeKey, shadowKey, quietKey = "test_noise_active", "test_noise_shadow", "test_noise_quiet"
+	activeName, shadowName := anomaly.AlertName(activeKey), anomaly.AlertName(shadowKey)
+	var first, second int64
+	for i, id := range []*int64{&first, &second} {
+		if err := testPool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, rule)
+			VALUES ($1 || $2::int::text, 'Noise test', 'P3', 'resolved', now() - interval '32 days', now(), $1) RETURNING id`, activeName, i).
+			Scan(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO incident_alert_generations (incident_id, fingerprint, starts_at, ends_at) VALUES
+		($1, 'recent', now() - interval '1 day', now() - interval '1 day' + interval '4 minutes'),
+		($1, 'open', now() - interval '9 days', NULL),
+		($1, 'old-start', now() - interval '744 hours', now() - interval '696 hours')`, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, finished_at, no_fault) VALUES
+		($1, 'auto', 'confirmed', now() - interval '4 days', ''),
+		($1, 'auto', 'awaiting_review', now() - interval '2 days', 'noise'),
+		($1, 'auto', 'investigating', NULL, ''),
+		($2, 'auto', 'rejected', now() - interval '35 days', 'noise'),
+		($2, 'auto', 'confirmed', now() - interval '1 day', '')`, first, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO anomaly_shadow_firings (fingerprint, starts_at, rule, ends_at) VALUES
+		('switched', now() - interval '8 days', $1, now() - interval '8 days' + interval '10 minutes'),
+		('shadow-ended', now() - interval '3 days', $2, now() - interval '3 days' + interval '6 minutes'),
+		('shadow-open', now() - interval '20 days', $2, NULL)`, activeKey, shadowKey); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := anomalyNoise(ctx, testPool, map[string]string{activeKey: activeName, shadowKey: shadowName, quietKey: anomaly.AlertName(quietKey)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key         string
+		want        AnomalyNoise
+		meanMinutes float64
+	}{
+		{activeKey, AnomalyNoise{Firings7d: 1, Firings30d: 3, Investigated30d: 2, NoFault30d: 1, Confirmed30d: 1}, (4.0 + 10 + 2880) / 3},
+		{shadowKey, AnomalyNoise{Firings7d: 1, Firings30d: 2}, 6},
+	} {
+		got := stats[tc.key]
+		if got.AvgMinutes30d == nil || *got.AvgMinutes30d != tc.meanMinutes {
+			t.Fatalf("%s: avg_minutes_30d = %v, want %v", tc.key, got.AvgMinutes30d, tc.meanMinutes)
+		}
+		got.AvgMinutes30d = nil
+		if got != tc.want {
+			t.Errorf("%s: stats = %+v, want %+v", tc.key, got, tc.want)
+		}
+	}
+	if got, ok := stats[quietKey]; !ok || got != (AnomalyNoise{}) {
+		t.Fatalf("quiet rule: %+v, present=%v", got, ok)
+	}
+}

@@ -304,6 +304,19 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 		}
 		resolved[name] = binding
 	}
+	if t.Key == "monthly-ops-review" {
+		// Workflows saved before the compression metric already bind the same query for incidents.
+		ref := resolved["incidents"].Ref
+		if source, err := r.source(ref); err == nil && source.Kind == "brief_month" {
+			data, _ := r.object(source)
+			for key, pick := range map[string]string{"compression": "compression_ratio", "previous_compression": "previous_compression_ratio"} {
+				_, bound := resolved[key]
+				if _, available := data[pick]; available && !bound {
+					resolved[key] = TemplateBinding{Ref: ref, Pick: pick}
+				}
+			}
+		}
+	}
 	layout, issues := t.Bind(resolved, sources, false)
 	if len(issues) > 0 {
 		return Document{}, nil, nil, issues

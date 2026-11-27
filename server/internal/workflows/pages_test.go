@@ -61,7 +61,8 @@ func briefTestTools(t *testing.T, alerts *int) []agent.Tool {
 		{Name: briefMonth, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{Content: `{` + window + `,"incidents":1,"previous_incidents":0,
 				"recover_minutes":8,"previous_recover_minutes":null,"detect_minutes":null,"previous_detect_minutes":null,
-				"adoption_pct":null,"previous_adoption_pct":null,"categories":[` + strings.Join(trend, ",") + `],
+				"adoption_pct":null,"previous_adoption_pct":null,"compression_ratio":2.5,"previous_compression_ratio":1.5,
+				"categories":[` + strings.Join(trend, ",") + `],
 				"rows":[{"title":"Error rate increased","severity":"P2","service":"checkout","duration_minutes":8,
 					"root_cause":null,"postmortem":"draft","status":"resolved"}],"total":1}`}, nil
 		}},
@@ -126,6 +127,22 @@ func TestBriefPresetsResolveFromTheirQuerySteps(t *testing.T) {
 			}
 			if len(snapshot.Blocks) < 3 {
 				t.Fatalf("incomplete brief: %+v", snapshot.Blocks)
+			}
+			if preset.Key == "monthly-ops-review" {
+				i := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "compression" })
+				if i < 0 || snapshot.Blocks[i].Title != "告警压缩率" {
+					t.Fatal("missing alert compression ratio in monthly report")
+				}
+				pairs := snapshot.Blocks[i].Data.(map[string]any)["pairs"].([]map[string]any)
+				if len(pairs) != 2 || pairs[0]["field"].(pages.ResolvedField).Value != 2.5 || pairs[1]["field"].(pages.ResolvedField).Value != 1.5 {
+					t.Fatalf("compression ratios: %+v", pairs)
+				}
+				delete(cfg.Bindings, "compression")
+				delete(cfg.Bindings, "previous_compression")
+				_, legacy, _, issues := pages.ExpandWorkflowTemplate(tpl, cfg.Bindings, sources)
+				if len(issues) != 0 || legacy["compression"].Pick != "compression_ratio" || legacy["previous_compression"].Pick != "previous_compression_ratio" {
+					t.Fatalf("compression bindings for a saved workflow: %v, issues=%v", legacy, issues)
+				}
 			}
 			if preset.Key == "capacity-forecast" {
 				if tpl.Version != 2 {

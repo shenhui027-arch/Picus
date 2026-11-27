@@ -4,11 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { incidentTitle } from '../incidents/parts';
 import { Link } from 'react-router';
 import { useCatalogEntry } from '../../lib/catalog';
-import { Ago, Badge, Button, Drawer, Switch, Tooltip } from '../../ui';
+import { Ago, Badge, Button, Drawer, Switch, toast, Tooltip } from '../../ui';
 import { EntryMenu, restoreTarget, SourceBadge } from '../../ui/catalog';
 import { useTimezone } from '../incidents/time';
+import { AnomalyNoiseCard } from './AnomalyNoiseCard';
 import { AnomalyParamsCard } from './AnomalyParamsCard';
-import { isAnomaly, isUnsaved, ruleMetricsHref, rulesDir, type Rule, type RuleDelivery, type RuleValue } from './api';
+import { isAnomaly, isUnsaved, ruleMetricsHref, rulesDir, useSetAnomalyMode, type Rule, type RuleDelivery, type RuleValue } from './api';
 import { AnomalyCategoryBadge, AnomalyFormBadge, LevelLabel, SourceLabel, StatePill, useRuleFields } from './parts';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -56,6 +57,7 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
   const custom = rule?.source === 'custom' && !isUnsaved(rule);
   const anomaly = rule && isAnomaly(rule) ? rule.anomaly : null;
   const fields = useRuleFields();
+  const setMode = useSetAnomalyMode();
   const entry = useCatalogEntry<RuleValue>(rulesDir, open && custom ? rule.name : null);
   // Only a rule the console created can be deleted; one from a server file is restored from the menu.
   const canDelete = !!entry.data?.layers.ui && restoreTarget(entry.data) === 'none';
@@ -121,6 +123,14 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
         <div key={rule.key} className="ui-swap">
           {anomaly && (
             <div className="border-b border-panel-2 px-5 py-4">
+              <AnomalyNoiseCard
+                anomaly={anomaly}
+                canChange={canToggleAnomaly}
+                changing={setMode.isPending}
+                onModeChange={mode => setMode.mutate({ rule, mode }, {
+                  onError: error => toast({ title: t('noise.changeFailed'), description: error.message, tone: 'bad' }),
+                })}
+              />
               <AnomalyParamsCard anomaly={anomaly} duration={rule.for} />
             </div>
           )}

@@ -154,3 +154,49 @@ func TestMonthDetectionIgnoresInvestigationWindow(t *testing.T) {
 	}
 	assertMissing()
 }
+
+func TestMonthCompressionUsesGenerationAndGroupStarts(t *testing.T) {
+	tx, start := beginMonthQueryTest(t)
+	const day = 24 * time.Hour
+	id := insertMonthIncident(t, tx, start.Add(-61*day))
+	for i, at := range []time.Time{
+		start.Add(-30*day - time.Second), start.Add(-30 * day), start.Add(-day), start.Add(-time.Second),
+		start, start.Add(day), start.Add(2 * day), start.Add(30*day - time.Second), start.Add(30 * day),
+	} {
+		if _, err := tx.Exec(t.Context(), `INSERT INTO incident_alert_generations (incident_id, fingerprint, starts_at)
+			VALUES ($1, $2::int::text, $3)`, id, i, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addGroups := func(starts ...time.Time) {
+		t.Helper()
+		if _, err := tx.Exec(t.Context(), `INSERT INTO fault_groups (started_at) SELECT unnest($1::timestamptz[])`, starts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertMetrics := func(want map[string]string) {
+		t.Helper()
+		var raw string
+		if err := tx.QueryRow(t.Context(), monthSQL, "UTC").Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var data map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			t.Fatal(err)
+		}
+		for key, expected := range want {
+			if got := string(data[key]); got != expected {
+				t.Errorf("%s = %q, want %q", key, got, expected)
+			}
+		}
+	}
+	addGroups(start.Add(-30*day-time.Second), start, start.Add(day), start.Add(30*day-time.Second), start.Add(30*day))
+	want := map[string]string{
+		"raw_firings": "4", "fault_groups": "3", "compression_ratio": "1.3",
+		"previous_raw_firings": "3", "previous_fault_groups": "0", "previous_compression_ratio": "null",
+	}
+	assertMetrics(want)
+	addGroups(start.Add(-30*day), start.Add(-time.Second))
+	want["previous_fault_groups"], want["previous_compression_ratio"] = "2", "1.5"
+	assertMetrics(want)
+}

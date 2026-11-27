@@ -26,6 +26,52 @@ func TestBuiltinLoads(t *testing.T) {
 	}
 }
 
+func TestRuleModeUIOverrideAndAlertLabel(t *testing.T) {
+	const name = "host_load_per_core"
+	for _, mode := range []string{ModeShadow, ModeActive, "observe"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			writeSite(t, root, filepath.Join(RulesDir, "ui"), catalog.FileName(name)+".yaml", "name: "+name+"\nmode: "+mode+"\n")
+			pack, _, _, err := resolve(root)
+			if mode == "observe" {
+				if err == nil || !strings.Contains(err.Error(), ".mode ") {
+					t.Fatalf("mode validation = %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantShadow := mode == ModeShadow
+			for _, r := range pack.Rules {
+				if r.Rule.Name != name {
+					continue
+				}
+				if r.Rule.Mode != mode || r.Shadow != wantShadow || r.Rule.Signal.Expr == "" {
+					t.Fatalf("resolved rule = %+v", r)
+				}
+				_, local := LocalAlertLabels(r, nil)
+				if value, ok := local[LabelShadow]; ok != wantShadow || ok && value != "true" {
+					t.Fatalf("local alert labels = %v", local)
+				}
+			}
+			group, err := Generate(pack)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range group.Rules {
+				if r.Alert == AlertName(name) {
+					if value, ok := r.Labels[LabelShadow]; ok != wantShadow || ok && value != "true" {
+						t.Fatalf("generated alert labels = %v", r.Labels)
+					}
+					return
+				}
+			}
+			t.Fatal("generated alert missing")
+		})
+	}
+}
+
 func writeSite(t *testing.T, root, dir, name, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {

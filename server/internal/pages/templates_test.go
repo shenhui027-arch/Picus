@@ -100,7 +100,7 @@ func TestPresetLayouts(t *testing.T) {
 		"post-release-verify":  {"callout", "comparison", "sparkline", "sparkline", "log_excerpt", "checklist", "evidence"},
 		"capacity-forecast":    {"chart/line", "chart/line", "chart/bar", "chart/bar", "chart/gauge", "chart/area"},
 		"security-posture":     {"stats", "chart/donut", "table"},
-		"monthly-ops-review":   {"stats", "chart/stacked_bar", "chart/bar", "chart/bar", "table", "table"},
+		"monthly-ops-review":   {"stats", "kv", "chart/stacked_bar", "chart/bar", "chart/bar", "table", "table"},
 	}
 	for _, preset := range Templates() {
 		expected, exists := want[preset.Key]
