@@ -1445,12 +1445,17 @@ ExecStart=$BIN change-helper --action-units "$ACTION_UNITS"$CHANGE_ARGS
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-NoNewPrivileges=yes
 ProtectHome=read-only
 PrivateTmp=yes
 RestrictAddressFamilies=AF_UNIX
 TimeoutStopSec=10s
 EOF
+  # A package's own scriptlets run in rpm_script_t: with SELinux enforcing, NoNewPrivileges denies
+  # that transition (nnp_transition) and every %pre fails with 127. The helper is root already, so
+  # the flag only guards against setuid gains it does not need to make; keep it without packages.
+  if [ -z "$ACTION_PACKAGES" ] || [ -z "$ACTION_PACKAGE_DIR" ]; then
+    printf '%s\n' 'NoNewPrivileges=yes'
+  fi
   if [ -n "$F_STRICT" ]; then
     printf '%s\n' 'ProtectSystem=strict'
     [ -z "$change_paths" ] || printf 'ReadWritePaths=%s\n' "${change_paths# }"

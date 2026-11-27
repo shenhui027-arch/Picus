@@ -111,7 +111,7 @@ CHANGE_GIVEN=1
 		unit := string(out)
 		for _, line := range []string{
 			"ListenStream=/run/picus-edge-change.sock", "SocketUser=root", "SocketGroup=picus-edge", "SocketMode=0660", "Accept=yes",
-			"User=root", "Group=root", "StandardInput=socket", "StandardOutput=socket", "NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=read-only",
+			"User=root", "Group=root", "StandardInput=socket", "StandardOutput=socket", "PrivateTmp=yes", "ProtectHome=read-only",
 			`ExecStart=/usr/local/bin/picus-edge change-helper --action-units "example.service" --action-packages "example" --action-package-dir "/opt/preloaded packages" --action-config "properties:/opt/example/settings.conf=worker.count|queues.*" --action-backup-dir "/var/lib/change-points" --action-backup-max-mb 32`,
 		} {
 			if !strings.Contains("\n"+unit, "\n"+line+"\n") {
@@ -119,6 +119,10 @@ CHANGE_GIVEN=1
 			}
 		}
 		d := directives(t, unit)
+		// Packages are granted: rpm scriptlets need the SELinux transition NoNewPrivileges denies.
+		if _, set := d["NoNewPrivileges"]; set {
+			t.Errorf("NoNewPrivileges with packages granted (modern %v)", modern)
+		}
 		// Packages are granted here: systemd before 232 cannot reopen /usr below ProtectSystem=full,
 		// so the old unit leaves the file system protection off.
 		mode, writable, deadline := "", "ReadWriteDirectories", "TimeoutStartSec"
