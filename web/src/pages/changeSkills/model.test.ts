@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CandidateStep, DenoiseResult, Finding, Plan } from './api';
 import {
   buildReplayUrl,
+  configEditGroups,
   configFieldsToText,
   configTextToFields,
   formatParamsText,
@@ -206,5 +207,31 @@ describe('config edit fields', () => {
   it('keeps config_edits when normalizing a plan', () => {
     const edits = { s5: { file: 'nginx.conf', format: 'nginx' as const, fields: '{"worker_processes":"2"}' } };
     expect(normalizePlan({ config_edits: edits } as never).config_edits).toEqual(edits);
+  });
+});
+
+describe('config edit review groups (#562)', () => {
+  const apply = (id: string, role: string, evidence: number[], title = '修改登记的配置') => ({
+    id, role, phase: 'change' as const, title, action: 'config.apply', params: { root: '{{config_root}}' }, evidence, executable: false,
+  });
+  const twoEditsTwoRoles = [
+    apply('s3', 'canary', [101]), apply('s4', 'canary', [102]),
+    apply('s9', 'follower', [101], '（与 s3 重复）修改登记的配置'), apply('s10', 'follower', [102]),
+  ];
+
+  it('groups only the role copies of the same recorded edit', () => {
+    expect(configEditGroups({ steps: twoEditsTwoRoles }).map(g => g.ids)).toEqual([['s3', 's9'], ['s4', 's10']]);
+  });
+
+  it('reviews a step without evidence on its own', () => {
+    const steps = [apply('s3', 'canary', []), apply('s9', 'follower', [])];
+    expect(configEditGroups({ steps }).map(g => g.ids)).toEqual([['s3'], ['s9']]);
+  });
+
+  it('keeps copies apart when their stored edits differ', () => {
+    const a = { file: 'nginx.conf', format: 'nginx' as const, fields: '{"worker_processes":"2"}' };
+    const b = { ...a, fields: '{"worker_processes":"4"}' };
+    const groups = configEditGroups({ steps: twoEditsTwoRoles, config_edits: { s3: a, s9: b, s4: a, s10: a } });
+    expect(groups.map(g => g.ids)).toEqual([['s3'], ['s4', 's10'], ['s9']]);
   });
 });

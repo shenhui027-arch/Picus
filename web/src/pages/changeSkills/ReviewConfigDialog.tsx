@@ -17,7 +17,7 @@ import {
   Textarea,
 } from '../../ui';
 import { useUpdateChangeSkill, type ChangeSkillDraft, type ConfigEdit, type ConfigFormat } from './api';
-import { configFieldsToText, configTextToFields, defaultConfigFormat } from './model';
+import { configEditGroups, configFieldsToText, configTextToFields, defaultConfigFormat } from './model';
 
 const formats: ConfigFormat[] = ['nginx', 'redis', 'properties'];
 
@@ -32,21 +32,6 @@ export function configApplySteps(draft: ChangeSkillDraft) {
   return (draft.plan?.steps ?? []).filter(s => s.phase === 'change' && s.action === 'config.apply');
 }
 
-/**
- * The same recorded edit repeated for each role (canary, follower) is one review: steps built from
- * the same captured command (same evidence) with the same parameters share one set of fields. Titles
- * are the model's prose and may differ between the copies.
- */
-function editGroups(draft: ChangeSkillDraft) {
-  const groups = new Map<string, { ids: string[]; title: string }>();
-  for (const step of configApplySteps(draft)) {
-    const key = JSON.stringify([step.evidence ?? [], Object.entries(step.params ?? {}).sort()]);
-    const group = groups.get(key);
-    if (group) group.ids.push(step.id);
-    else groups.set(key, { ids: [step.id], title: step.title });
-  }
-  return [...groups.values()];
-}
 
 /**
  * "Fill in the configuration edits": a reviewer (an admin other than the author) supplies the file,
@@ -56,14 +41,14 @@ function editGroups(draft: ChangeSkillDraft) {
 export function ReviewConfigTrigger({ draft, onSaved }: { draft: ChangeSkillDraft; onSaved?: (saved: ChangeSkillDraft) => void }) {
   const { t } = useTranslation('changeSkills', { keyPrefix: 'reviewConfig' });
   const update = useUpdateChangeSkill(draft.id);
-  const groups = editGroups(draft);
+  const groups = configEditGroups(draft.plan);
   const [open, setOpen] = useState(false);
   const [edits, setEdits] = useState<Record<string, EditDraft>>({});
 
   function load() {
     const next: Record<string, EditDraft> = {};
     for (const group of groups) {
-      const edit = group.ids.map(id => draft.plan.config_edits?.[id]).find(Boolean);
+      const edit = draft.plan.config_edits?.[group.ids[0]];
       next[group.ids[0]] = {
         file: edit?.file ?? '',
         format: edit?.format ?? defaultConfigFormat(draft.plan.component),

@@ -356,3 +356,23 @@ export function parseLines(text: string): string[] {
     .map(line => line.trim())
     .filter(Boolean);
 }
+
+/**
+ * Groups the config.apply steps a reviewer fills in. The copies of one recorded edit made for each
+ * role (canary, follower) share one set of fields: same captured command (evidence) and same
+ * parameters. A step without evidence, or a copy whose stored edit differs from the group's, is
+ * reviewed on its own, so opening and saving never overwrites an edit the reviewer did not see.
+ */
+export function configEditGroups(plan: Pick<Plan, 'steps' | 'config_edits'>): { ids: string[]; title: string }[] {
+  const groups: { key: string; ids: string[]; title: string }[] = [];
+  const editOf = (id: string) => JSON.stringify(plan.config_edits?.[id] ?? null);
+  for (const step of plan.steps ?? []) {
+    if (step.phase !== 'change' || step.action !== 'config.apply') continue;
+    const evidence = step.evidence ?? [];
+    const key = evidence.length > 0 ? JSON.stringify([evidence, Object.entries(step.params ?? {}).sort()]) : '';
+    const group = key ? groups.find(g => g.key === key && editOf(g.ids[0]) === editOf(step.id)) : undefined;
+    if (group) group.ids.push(step.id);
+    else groups.push({ key, ids: [step.id], title: step.title });
+  }
+  return groups.map(({ ids, title }) => ({ ids, title }));
+}
