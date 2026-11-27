@@ -32,6 +32,16 @@ export interface AnomalyInfo {
   mode?: 'active' | 'shadow' | string;
   /** How loud the rule has been; absent when the statistics could not be read. */
   noise?: AnomalyNoise | null;
+  /** Shadow rules only: whether the running Alertmanager sends their alerts to Picus alone. */
+  shadow_isolation?: ShadowIsolation | null;
+}
+
+/** Until a shadow rule's alerts reach only Picus, its alerting rule is held back. */
+export interface ShadowIsolation {
+  ok: boolean;
+  reason: string;
+  /** Receivers other than Picus that would get the shadow alerts. */
+  receivers: string[];
 }
 
 /** An anomaly rule's noise over the last 7 and 30 days (firings, and what its investigations found). */

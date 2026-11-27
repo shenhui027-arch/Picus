@@ -2,6 +2,7 @@ package alertrules
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"net/http"
@@ -88,6 +89,8 @@ type AnomalyInfo struct {
 	Mode string `json:"mode"`
 	// Noise is how loud the rule has been; nil when the statistics could not be read.
 	Noise *AnomalyNoise `json:"noise,omitempty"`
+	// ShadowIsolation is present for shadow rules, including disabled ones.
+	ShadowIsolation *ShadowIsolation `json:"shadow_isolation,omitempty"`
 }
 
 type loadError struct {
@@ -157,7 +160,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	anomalyItems, err := listedAnomalies(pack, groups, anomalyVersions)
+	anomalyItems, err := s.listedAnomalies(ctx, pack, groups, anomalyVersions)
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
@@ -182,7 +185,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	})
 }
 
-func listedAnomalies(pack *anomaly.Pack, groups []v1.RuleGroup, versions map[string]catalogedit.VersionInfo) ([]Rule, error) {
+func (s *Service) listedAnomalies(ctx context.Context, pack *anomaly.Pack, groups []v1.RuleGroup, versions map[string]catalogedit.VersionInfo) ([]Rule, error) {
 	if pack == nil {
 		return nil, nil
 	}
@@ -230,6 +233,9 @@ func listedAnomalies(pack *anomaly.Pack, groups []v1.RuleGroup, versions map[str
 			BaselineWindow: p.Baseline.Window.String(), Quantile: p.Baseline.Quantile,
 			ExcludeRecent: p.Baseline.ExcludeRecent.String(), MinCoverage: p.Baseline.MinCoverage,
 			Weekly: p.Seasonal.Weekly, Ratio: p.Detect.Ratio, AbsoluteMin: *p.Detect.AbsoluteMin, Records: map[string]string{},
+		}
+		if resolved.Shadow {
+			params.ShadowIsolation = s.shadowIsolation(ctx, resolved)
 		}
 		if p.Seasonal.Weekly {
 			params.WeeklyWindow = p.Seasonal.Window.String()
@@ -297,7 +303,7 @@ func (s *Service) externalLoadError(err error) *loadError {
 }
 
 func (s *Service) downloadFile(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	content, err := fileContent()
+	content, err := s.fileContent(r.Context())
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return

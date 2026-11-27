@@ -199,7 +199,7 @@ func run(log *slog.Logger, path string) error {
 	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)
 	telemetryModule.UseSources(sources)
 	telemetryModule.EnableCatalogTry()
-	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
+	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, amClient, cfg, log)
 	alertRulesModule.UseSources(sources)
 	// Healing alert rules also publishes them, so start it after wiring the Prometheus source.
 	if d, ok := catalog.Lookup(alertrules.Dir); ok {
@@ -477,6 +477,9 @@ func run(log *slog.Logger, path string) error {
 	devicesModule.Listening()
 	go telemetryModule.StartCapabilityProbe(ctx)
 	go skillsModule.Watch(ctx, cfg.Skills.RescanInterval)
+	go alertRulesModule.WatchShadowIsolation(ctx, time.Minute, func() {
+		managedModule.Changed(managed.KindPrometheusRules, "system")
+	})
 	go func() {
 		if err := incidentService.RefreshLegacyPrimaryReasons(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("refresh legacy fault group primary reasons", "error", err)

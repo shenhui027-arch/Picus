@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"maps"
 	"testing"
 	"time"
 )
@@ -42,11 +43,20 @@ func TestShadowAlertWebhookKeepsOnlyFiringHistory(t *testing.T) {
 		t.Fatalf("firing already ended at %v", end)
 	}
 	_, earlierReceived := read(earlier.StartsAt)
-	ordinary := firing("OrdinaryAlert", "ordinary", now.Add(-time.Minute), "instance", "host-1")
-	e.mustSend(ordinary, resolved(shadow), earlier)
+	ordinary := shadow
+	ordinary.Fingerprint = "ordinary"
+	ordinary.Labels = maps.Clone(shadow.Labels)
+	delete(ordinary.Labels, labelShadow)
+	ordinary.Labels["instance"] = "host-1"
+	e.mustSend(shadow, ordinary, resolved(shadow), earlier)
 	e.mustSend(shadow, resolved(shadow), resolved(earlier))
-	if incident := e.only(); incident.Rule != "OrdinaryAlert" {
+	if incident := e.only(); incident.Rule != ordinary.Labels["alertname"] || incident.Status != StatusFiring {
 		t.Fatalf("mixed body created the wrong incident: %+v", incident)
+	}
+	var count, ordinaryCount int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE fingerprint = $1 AND starts_at = $2)
+		FROM incident_alert_generations`, ordinary.Fingerprint, ordinary.StartsAt).Scan(&count, &ordinaryCount); err != nil || count != 1 || ordinaryCount != 1 {
+		t.Fatalf("incident generations = %d, ordinary = %d, want one ordinary generation (%v)", count, ordinaryCount, err)
 	}
 	for _, tc := range []struct {
 		alert    webhookAlert
@@ -57,9 +67,14 @@ func TestShadowAlertWebhookKeepsOnlyFiringHistory(t *testing.T) {
 			t.Fatalf("generation %v: end=%v, received=%v (initially %v)", tc.alert.StartsAt, end, gotReceived, tc.received)
 		}
 	}
-	var count int
+	next := shadow
+	next.StartsAt = now.Add(-time.Minute)
+	e.mustSend(next, next)
+	if end, _ := read(next.StartsAt); end != nil {
+		t.Fatalf("new shadow firing already ended at %v", end)
+	}
 	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM anomaly_shadow_firings
-		WHERE fingerprint IN ('shadow-generation', 'expired-shadow', 'missing-shadow-rule', 'ordinary')`).Scan(&count); err != nil || count != 2 {
-		t.Fatalf("shadow rows = %d, want 2 (%v)", count, err)
+		WHERE fingerprint IN ('shadow-generation', 'expired-shadow', 'missing-shadow-rule', 'ordinary')`).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("shadow rows = %d, want 3 (%v)", count, err)
 	}
 }

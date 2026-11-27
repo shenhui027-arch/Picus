@@ -238,7 +238,7 @@ func TestCatalogWritePublishesAndRevertsOnFailure(t *testing.T) {
 		activeService.Store(previousService)
 		activeRules.Store(previousRules)
 	})
-	s := New(testPool, telemetryModule, nil, cfg, log)
+	s := New(testPool, telemetryModule, nil, nil, cfg, log)
 	s.UseSources(source)
 	if err := catalog.Activate(root); err != nil {
 		t.Fatal(err)
