@@ -262,7 +262,13 @@ func TestReviewerSuppliesConfigEdits(t *testing.T) {
 	}
 	id := draft.Plan.Steps[i].ID
 	candidate := draft.Plan
-	candidate.ConfigEdits = map[string]ConfigEdit{id: {File: "nginx.conf", Format: "nginx", Fields: `{"worker_processes":"4"}`}}
+	// Each role repeats the edit: the reviewer supplies it for every config.apply step.
+	candidate.ConfigEdits = map[string]ConfigEdit{}
+	for _, s := range draft.Plan.Steps {
+		if s.Action == "config.apply" {
+			candidate.ConfigEdits[s.ID] = ConfigEdit{File: "nginx.conf", Format: "nginx", Fields: `{"worker_processes":"4"}`}
+		}
+	}
 	for _, user := range []auth.User{f.author, f.operator} {
 		if _, err := m.Update(f.ctx, user, draft.ID, candidate, nil); !errors.Is(err, ErrNotEditor) {
 			t.Fatalf("configuration edit by %s: %v", user.Username, err)
