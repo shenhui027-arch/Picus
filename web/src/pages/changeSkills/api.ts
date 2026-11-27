@@ -130,6 +130,18 @@ export interface Plan {
   steps: PlanStep[];
   rollback: RollbackStep[];
   open_questions: string[];
+  /** Reviewed configuration input of each config.apply step, by step id. */
+  config_edits?: Record<string, ConfigEdit>;
+}
+
+export type ConfigFormat = 'nginx' | 'redis' | 'properties';
+
+export interface ConfigEdit {
+  /** Relative to the step's config root. */
+  file: string;
+  format: ConfigFormat;
+  /** JSON object of field names and string values. */
+  fields: string;
 }
 
 export interface ChangeSkillSummary {

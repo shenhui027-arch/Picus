@@ -15,8 +15,11 @@ import {
   Switch,
   Textarea,
 } from '../../ui';
-import type { ParamKind, Plan, PlanKind, PlanParam, PlanPhase, PlanRole, PlanStep, RollbackStep, VersionPair } from './api';
+import type { ConfigEdit, ConfigFormat, ParamKind, Plan, PlanKind, PlanParam, PlanPhase, PlanRole, PlanStep, RollbackStep, VersionPair } from './api';
 import {
+  configFieldsToText,
+  configTextToFields,
+  defaultConfigFormat,
   formatParamsText,
   normalizePlan,
   paramKinds,
@@ -32,7 +35,13 @@ interface StepDraft extends Omit<PlanStep, 'params' | 'probes' | 'evidence' | 'd
   probesText: string;
   evidenceText: string;
   dependsText: string;
+  /** The reviewed edit of a config.apply step. */
+  configFile: string;
+  configFormat: ConfigFormat;
+  configFieldsText: string;
 }
+
+const configFormats: ConfigFormat[] = ['nginx', 'redis', 'properties'];
 
 interface RollbackDraft extends Omit<RollbackStep, 'params'> {
   paramsText: string;
@@ -93,6 +102,9 @@ function toEditorState(raw: Plan): EditorState {
       probesText: (s.probes ?? []).join(', '),
       evidenceText: (s.evidence ?? []).join(', '),
       dependsText: (s.depends_on ?? []).join(', '),
+      configFile: plan.config_edits?.[s.id]?.file ?? '',
+      configFormat: plan.config_edits?.[s.id]?.format ?? defaultConfigFormat(plan.component),
+      configFieldsText: configFieldsToText(plan.config_edits?.[s.id]?.fields),
     })),
     rollback: plan.rollback.map(rb => ({
       for_step: rb.for_step,
@@ -107,6 +119,11 @@ function toEditorState(raw: Plan): EditorState {
 }
 
 function toPlanPayload(state: EditorState): Plan {
+  const configEdits: Record<string, ConfigEdit> = {};
+  for (const s of state.steps) {
+    if (s.action?.trim() !== 'config.apply' || (!s.configFile.trim() && !s.configFieldsText.trim())) continue;
+    configEdits[s.id.trim()] = { file: s.configFile.trim(), format: s.configFormat, fields: configTextToFields(s.configFieldsText) };
+  }
   return {
     name: state.name,
     title: state.title.trim(),
@@ -165,6 +182,7 @@ function toPlanPayload(state: EditorState): Plan {
     risks: parseLines(state.risksText),
     manual: parseLines(state.manualText),
     open_questions: parseLines(state.openQuestionsText),
+    ...(Object.keys(configEdits).length > 0 ? { config_edits: configEdits } : {}),
   };
 }
 
@@ -186,6 +204,10 @@ export function PlanEditor({
   const { t } = useTranslation('changeSkills');
   const baseline = useMemo(() => JSON.stringify(toPlanPayload(toEditorState(initialPlan))), [initialPlan]);
   const [state, setState] = useState<EditorState>(() => toEditorState(initialPlan));
+
+  function setStep(idx: number, patch: Partial<StepDraft>) {
+    update(prev => ({ ...prev, steps: prev.steps.map((item, i) => (i === idx ? { ...item, ...patch } : item)) }));
+  }
 
   function update(updater: (prev: EditorState) => EditorState) {
     const next = updater(state);
@@ -607,6 +629,9 @@ export function PlanEditor({
                     probesText: '',
                     evidenceText: '',
                     dependsText: '',
+                    configFile: '',
+                    configFormat: defaultConfigFormat(prev.component),
+                    configFieldsText: '',
                   },
                 ],
               }))
@@ -785,6 +810,47 @@ export function PlanEditor({
                   )}
                 </Field>
               </div>
+
+              {step.action?.trim() === 'config.apply' && (
+                <fieldset className="ui-reveal m-0 grid grid-cols-1 gap-2 rounded-lg border border-line p-3 md:grid-cols-[1fr_140px]">
+                  <legend className="px-1 text-xs font-medium text-muted">{t('plan.configEdit')}</legend>
+                  <Field label={t('plan.configFile')}>
+                    {control => (
+                      <Input
+                        {...control}
+                        className="font-mono"
+                        placeholder="nginx.conf"
+                        value={step.configFile}
+                        onChange={event => setStep(idx, { configFile: event.target.value })}
+                      />
+                    )}
+                  </Field>
+                  <Field label={t('plan.configFormat')}>
+                    {control => (
+                      <Select value={step.configFormat} onValueChange={value => setStep(idx, { configFormat: value as ConfigFormat })}>
+                        <SelectTrigger id={control.id} aria-label={t('plan.configFormat')}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {configFormats.map(format => <SelectItem key={format} value={format}>{format}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </Field>
+                  <div className="md:col-span-2">
+                    <Field label={t('plan.configFields')}>
+                      {control => (
+                        <Textarea
+                          {...control}
+                          rows={3}
+                          className="font-mono"
+                          placeholder="worker_processes=2"
+                          value={step.configFieldsText}
+                          onChange={event => setStep(idx, { configFieldsText: event.target.value })}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                </fieldset>
+              )}
 
               <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                 <Field label={t('plan.evidence')}>
