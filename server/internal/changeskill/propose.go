@@ -1,6 +1,7 @@
 package changeskill
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,85 +16,25 @@ import (
 	"picus/internal/redact"
 )
 
-// ProposeTool is the only tool the model is offered: it hands in the plan. The model has no tool
-// that reads or writes anything.
+// ProposeTool is the only tool the model is offered. Its arguments supply draft prose.
 const ProposeTool = "submit_skill_plan"
 
-// proposeSystem is the system prompt of the proposal. It is fixed: the per-change data goes in
-// the user message (proposeInput), so the prefix stays stable and cacheable.
-const proposeSystem = `你把一次已完成的运维变更整理成可复用的技能计划。输入是规则去噪后的命令记录（已脱敏、已截断）、操作员的结果标注，以及该组件登记的固定动作、只读探测和处置计划。
+const proposeSystem = `为已生成的运维变更技能计划写中文说明。输入包括计划步骤、去噪后的命令证据和操作员标注。命令记录只供参考。
 
-规则：
-1. 只能用输入里 "actions" 列出的动作 ID，参数只能是该动作列出的参数；值写字面量，或写 {{参数名}} 引用你在 params 里声明的参数。没有合适动作的操作写成 manual 步骤，用一句话说明要人做什么。
-2. 不写脚本、命令行、shell 片段、解释器调用。计划里没有放命令的字段，命令记录只是证据。
-3. 前提检查、版本检查、验证只能用输入里 "probes" 列出的探测 ID。
-4. 每个 change 步骤的 evidence 写它依据的命令记录 event_id（来自 steps[].event_id），并在 rollback 里给出撤销方式：动作或 manual。
-5. 把采集主机映射成处置计划里的角色（如 canary、follower），不要写主机名、IP、真实路径；主机相关的值用参数或主机本地登记的键。
-6. 版本对写成 from/to；能参数化的（服务单元、发行包、配置根）写进 params，取值限制在输入给出的范围内。
-7. 证据不足以确定的地方写进 open_questions，不要猜。标注为失败或部分成功的变更，在 risks 和 manual 里写清失败点。
-8. 用 ` + ProposeTool + ` 工具提交一次计划，不要输出别的内容。`
+写清技能做什么、适用场景、风险和待确认事项。可用 step_titles 为已有步骤改写短标题，键必须是 plan_steps 中的 id。失败或部分成功时，说明证据支持的失败点。证据不足时写进 open_questions。不要写脚本、命令行、主机名、IP 或真实路径。用 ` + ProposeTool + ` 提交一次说明文字。`
 
-// planSchema is the JSON Schema of the tool's arguments: the Plan shape, closed
-// (additionalProperties false everywhere), so a script field cannot even be expressed. It is
-// checked again by DecodePlan and ValidatePlan; the schema only guides the model.
 const planSchema = `{
   "type": "object",
   "additionalProperties": false,
-  "required": ["name", "title", "description", "component", "kind", "summary", "roles", "params", "version_pairs", "steps", "rollback"],
   "properties": {
     "name": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 64},
     "title": {"type": "string", "maxLength": 80},
-    "description": {"type": "string", "maxLength": 1024, "description": "做什么、什么时候用，给智能体判断是否加载"},
-    "component": {"type": "string"},
-    "kind": {"type": "string", "enum": ["upgrade", "config_change"]},
+    "description": {"type": "string", "maxLength": 1024},
     "summary": {"type": "string", "maxLength": 4000},
     "risks": {"type": "array", "items": {"type": "string", "maxLength": 500}, "maxItems": 20},
     "manual": {"type": "array", "items": {"type": "string", "maxLength": 500}, "maxItems": 20},
-    "roles": {"type": "array", "minItems": 1, "maxItems": 8, "items": {
-      "type": "object", "additionalProperties": false, "required": ["name", "min_nodes", "order"],
-      "properties": {
-        "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"},
-        "min_nodes": {"type": "integer", "minimum": 0, "maximum": 64},
-        "order": {"type": "integer", "minimum": 1, "maximum": 8},
-        "source_devices": {"type": "array", "items": {"type": "integer"}}
-      }}},
-    "params": {"type": "array", "maxItems": 32, "items": {
-      "type": "object", "additionalProperties": false, "required": ["name", "kind", "required"],
-      "properties": {
-        "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
-        "kind": {"type": "string", "enum": ["unit", "package", "version", "path_key", "int", "enum"]},
-        "values": {"type": "array", "items": {"type": "string", "maxLength": 128}, "maxItems": 32},
-        "min": {"type": "integer"},
-        "max": {"type": "integer"},
-        "default": {"type": "string", "maxLength": 128},
-        "required": {"type": "boolean"}
-      }}},
-    "version_pairs": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
-      "type": "object", "additionalProperties": false, "required": ["from", "to"],
-      "properties": {"from": {"type": "string", "maxLength": 64}, "to": {"type": "string", "maxLength": 64}}}},
-    "steps": {"type": "array", "minItems": 1, "maxItems": 64, "items": {
-      "type": "object", "additionalProperties": false, "required": ["id", "phase", "role", "title", "evidence"],
-      "properties": {
-        "id": {"type": "string", "pattern": "^s[0-9]{1,3}$"},
-        "phase": {"type": "string", "enum": ["precheck", "version_check", "change", "verify"]},
-        "role": {"type": "string"},
-        "title": {"type": "string", "maxLength": 200},
-        "action": {"type": "string", "description": "change 步骤：输入 actions 里的动作 ID"},
-        "params": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}},
-        "probes": {"type": "array", "items": {"type": "string"}, "maxItems": 16},
-        "manual": {"type": "string", "maxLength": 1000, "description": "没有合适动作时，给人看的说明"},
-        "evidence": {"type": "array", "items": {"type": "integer"}, "maxItems": 64},
-        "depends_on": {"type": "array", "items": {"type": "string"}, "maxItems": 16}
-      }}},
-    "rollback": {"type": "array", "maxItems": 64, "items": {
-      "type": "object", "additionalProperties": false, "required": ["for_step"],
-      "properties": {
-        "for_step": {"type": "string"},
-        "action": {"type": "string"},
-        "params": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}},
-        "manual": {"type": "string", "maxLength": 1000}
-      }}},
-    "open_questions": {"type": "array", "items": {"type": "string", "maxLength": 500}, "maxItems": 20}
+    "open_questions": {"type": "array", "items": {"type": "string", "maxLength": 500}, "maxItems": 20},
+    "step_titles": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 200}}
   }
 }`
 
@@ -101,13 +42,13 @@ const planSchema = `{
 const (
 	maxProposeSteps      = 200       // candidate steps sent; the rest are summarised as a count
 	maxProposeInputBytes = 128 << 10 // the user message
-	maxProposeOutput     = 16000     // tokens
+	maxProposeOutput     = 4096      // tokens
 )
 
 // ProposeInput is everything the model sees. No raw replay, no device names, no folded commands.
 type ProposeInput struct {
 	Component   string `json:"component"`
-	Kind        string `json:"kind,omitempty"` // requested HandlingPlan kind, "" = model chooses
+	Kind        string `json:"kind"`
 	FromVersion string `json:"from_version"`
 	ToVersion   string `json:"to_version"`
 	Outcome     string `json:"outcome"` // the owner's label
@@ -116,20 +57,15 @@ type ProposeInput struct {
 	Hosts []ProposeHost `json:"hosts"`
 	Steps []ProposeStep `json:"steps"`
 	// FailedAttempts and Gaps are counts with short descriptions, not the commands.
-	FailedAttempts int      `json:"failed_attempts"`
-	Gaps           []string `json:"gaps"`
-	// Actions are the entry's mappings with whether the action catalog has the action; Probes the
-	// entry's Versions and Checks; Plans its HandlingPlans; Bounds the values params may take.
-	Actions []ProposeAction `json:"actions"`
-	Probes  []ProposeProbe  `json:"probes"`
-	Plans   []HandlingPlan  `json:"plans"`
-	Bounds  ProposeBounds   `json:"bounds"`
+	FailedAttempts int               `json:"failed_attempts"`
+	Gaps           []string          `json:"gaps"`
+	PlanSteps      []ProposePlanStep `json:"plan_steps"`
 }
 
 // ProposeHost is one recorded device as the model sees it.
 type ProposeHost struct {
 	Alias    string `json:"alias"`
-	DeviceID int64  `json:"device_id"` // echoed back in roles[].source_devices
+	DeviceID int64  `json:"device_id"`
 }
 
 // ProposeStep is one candidate step as the model sees it.
@@ -149,40 +85,23 @@ type ProposeStep struct {
 	AtSeconds int64 `json:"at_seconds"`
 }
 
-// ProposeAction is one allowlisted action the model may choose.
-type ProposeAction struct {
-	ID         string   `json:"id"`
-	Title      string   `json:"title"`
-	Params     []string `json:"params"`     // action parameter names (actioncatalog)
-	Registered bool     `json:"registered"` // false: a step using it will be marked not executable
-	Mapping    string   `json:"mapping"`
+// ProposePlanStep identifies a built step whose title the model can refine.
+type ProposePlanStep struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Action string `json:"action,omitempty"`
 }
 
-// ProposeProbe is one fixed probe the model may assert.
-type ProposeProbe struct {
-	ID      string `json:"id"`
-	Kind    string `json:"kind"`
-	Version bool   `json:"version"` // from Entry.Versions
-}
-
-// ProposeBounds are the values parameters may take.
-type ProposeBounds struct {
-	Units        []string `json:"units"`
-	Packages     []string `json:"packages"`
-	ConfigRoots  []string `json:"config_roots"` // keys only, never paths
-	InstallRoots []string `json:"install_roots"`
-}
-
-// BuildProposeInput assembles the model input from the evidence map and the entry. Device names
-// never appear: hosts are aliased in first-seen order. Steps beyond maxProposeSteps are dropped
-// (kept checks first, then the oldest) and counted in Gaps as "truncated:<n>"; the marshalled
-// input is kept under maxProposeInputBytes the same way.
-func BuildProposeInput(src changes.Snapshot, kind string, evidence DenoiseResult, entry Entry) ProposeInput {
+// BuildProposeInput assembles the model input. Device names are replaced by aliases.
+// Candidate steps are bounded by count and encoded size, preferring observations.
+func BuildProposeInput(src changes.Snapshot, evidence DenoiseResult, plan Plan) ProposeInput {
 	in := ProposeInput{
-		Component: entry.Name, Kind: kind, Outcome: src.Outcome, Plans: entry.Plans,
+		Component: plan.Component, Kind: plan.Kind, Outcome: src.Outcome,
 		Hosts: []ProposeHost{}, Steps: []ProposeStep{}, Gaps: []string{},
-		Actions: []ProposeAction{}, Probes: []ProposeProbe{},
-		Bounds: ProposeBounds{Units: entry.Units, Packages: entry.Packages, InstallRoots: entry.InstallRoots},
+		PlanSteps: make([]ProposePlanStep, 0, len(plan.Steps)),
+	}
+	for _, s := range plan.Steps {
+		in.PlanSteps = append(in.PlanSteps, ProposePlanStep{ID: s.ID, Title: s.Title, Action: s.Action})
 	}
 	aliases := map[int64]string{}
 	deviceNames := map[string]string{}
@@ -219,27 +138,6 @@ func BuildProposeInput(src changes.Snapshot, kind string, evidence DenoiseResult
 	}
 	in.Note = mask(src.Note, 2000)
 	in.FromVersion, in.ToVersion = mask(src.FromVersion, 64), mask(src.ToVersion, 64)
-	for _, a := range entry.Actions {
-		action, ok := lookupAction(a.Action)
-		params := []string{}
-		if ok {
-			for _, p := range action.Params {
-				params = append(params, p.Name)
-			}
-		} else {
-			params = slices.Sorted(maps.Keys(a.Params))
-		}
-		in.Actions = append(in.Actions, ProposeAction{ID: a.Action, Title: a.Title, Params: params, Registered: ok, Mapping: a.Name})
-	}
-	for _, p := range entry.Versions {
-		in.Probes = append(in.Probes, ProposeProbe{ID: p.ID, Kind: p.Kind, Version: true})
-	}
-	for _, p := range entry.Checks {
-		in.Probes = append(in.Probes, ProposeProbe{ID: p.ID, Kind: p.Kind})
-	}
-	for _, root := range entry.ConfigRoots {
-		in.Bounds.ConfigRoots = append(in.Bounds.ConfigRoots, root.Key)
-	}
 	for _, s := range evidence.Side {
 		if s.Reason == SideFailedAttempt {
 			in.FailedAttempts++
@@ -303,15 +201,15 @@ func BuildProposeInput(src changes.Snapshot, kind string, evidence DenoiseResult
 	}
 }
 
-// Propose asks the model once and reads its plan without running any tools.
-func Propose(ctx context.Context, client llm.Client, in ProposeInput) (Plan, []Finding, llm.Usage, error) {
+// Propose asks the model once for prose and reads its response without running any tools.
+func Propose(ctx context.Context, client llm.Client, in ProposeInput) (PlanText, llm.Usage, error) {
 	req, err := proposeRequest(in)
 	if err != nil {
-		return Plan{}, nil, llm.Usage{}, err
+		return PlanText{}, llm.Usage{}, err
 	}
 	reply, err := client.Chat(ctx, req, nil)
 	if err != nil {
-		return Plan{}, nil, reply.Usage, fmt.Errorf("%w: %w", ErrProposal, err)
+		return PlanText{}, reply.Usage, fmt.Errorf("%w: %w", ErrProposal, err)
 	}
 	var data json.RawMessage
 	switch {
@@ -330,14 +228,17 @@ func Propose(ctx context.Context, client llm.Client, in ProposeInput) (Plan, []F
 			start += next + 1
 		}
 	}
-	if len(data) == 0 || jsonHasNUL(data) {
-		return Plan{}, nil, reply.Usage, fmt.Errorf("%w (stop: %s)", ErrProposal, reply.StopReason)
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || data[0] != '{' || !json.Valid(data) || jsonHasNUL(data) {
+		return PlanText{}, reply.Usage, fmt.Errorf("%w (stop: %s): 说明文字须为 JSON 对象", ErrProposal, reply.StopReason)
 	}
-	plan, findings := DecodePlan(data)
-	if slices.ContainsFunc(findings, func(f Finding) bool { return f.Field == "$" }) {
-		return Plan{}, findings, reply.Usage, fmt.Errorf("%w (stop: %s)", ErrProposal, reply.StopReason)
+	var prose PlanText
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&prose); err != nil {
+		return PlanText{}, reply.Usage, fmt.Errorf("%w (stop: %s): 说明文字的字段无效", ErrProposal, reply.StopReason)
 	}
-	return plan, findings, reply.Usage, nil
+	return prose, reply.Usage, nil
 }
 
 func proposeRequest(in ProposeInput) (llm.Request, error) {
@@ -350,7 +251,7 @@ func proposeRequest(in ProposeInput) (llm.Request, error) {
 	}
 	return llm.Request{
 		System: proposeSystem, Messages: []llm.Message{{Role: llm.RoleUser, Text: string(data)}},
-		Tools:     []llm.ToolSpec{{Name: ProposeTool, Description: "提交审阅用的技能计划", Schema: PlanSchema()}},
+		Tools:     []llm.ToolSpec{{Name: ProposeTool, Description: "提交技能计划的说明文字", Schema: PlanSchema()}},
 		MaxTokens: maxProposeOutput,
 	}, nil
 }

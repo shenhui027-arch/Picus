@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,12 +25,18 @@ import (
 	"picus/internal/store"
 )
 
-// fakeModels answers every proposal with plan through the scripted fake model.
+// fakeModels uses the shared restart fixture's prose as the scripted model's response.
 type fakeModels struct{ plan Plan }
 
 func (f fakeModels) Default(context.Context, string) (llm.Client, llm.Model, error) {
-	data, _ := json.Marshal(f.plan)
+	data, _ := json.Marshal(PlanText{Name: f.plan.Name, Title: f.plan.Title, Description: f.plan.Description, Summary: f.plan.Summary})
 	return llmtest.NewScripted(llmtest.Tools(llmtest.Call("", ProposeTool, string(data)))), llm.Model{Name: "fake"}, nil
+}
+
+type brokenProposal struct{ reply llmtest.Step }
+
+func (m brokenProposal) Default(context.Context, string) (llm.Client, llm.Model, error) {
+	return llmtest.NewScripted(m.reply), llm.Model{Name: "fake"}, nil
 }
 
 type noModels struct{}
@@ -73,6 +80,12 @@ type fixture struct {
 // and an open one. Skips without PICUS_TEST_DATABASE_URL.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	in, _ := timeline()
+	return newFixtureWithEvidence(t, in)
+}
+
+func newFixtureWithEvidence(t *testing.T, in DenoiseInput) *fixture {
+	t.Helper()
 	dsn := os.Getenv("PICUS_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
@@ -108,7 +121,6 @@ func newFixture(t *testing.T) *fixture {
 			t.Fatal(err)
 		}
 	}
-	in, _ := timeline()
 	t0 := in.SessionStarts[101]
 	rec, err := f.changes.Create(ctx, f.author.ID, f.author.Username,
 		changes.NewRecord{Title: "NGINX 升级", Component: "nginx", FromVersion: "1.26.2", ToVersion: "1.26.3"})
@@ -203,24 +215,54 @@ func TestExtract(t *testing.T) {
 	if _, err := m.Extract(f.ctx, f.author, f.changeID, ExtractRequest{Component: "oracle"}); !errors.Is(err, ErrNoComponent) {
 		t.Errorf("unknown component: %v", err)
 	}
-	if _, err := f.module(noModels{}, Options{}).Extract(f.ctx, f.author, f.changeID, ExtractRequest{}); !errors.Is(err, llm.ErrNoModel) {
-		t.Errorf("no model: %v", err)
+}
+
+func TestExtractFallsBackWhenModelFails(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct {
+		name   string
+		models Models
+	}{
+		{"no model", noModels{}},
+		{"model service error", brokenProposal{llmtest.Fail(errors.New("model unavailable"))}},
+		{"invalid proposal", brokenProposal{llmtest.Text("无法生成说明")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := f.module(tc.models, Options{})
+			draft, err := m.Extract(f.ctx, f.author, f.changeID, ExtractRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if draft.Status != StatusDraft || draft.SkillName != "nginx-upgrade" || !draft.Executable ||
+				draft.ContentDigest == "" || !slices.ContainsFunc(draft.Plan.OpenQuestions, func(q string) bool {
+				return strings.Contains(q, "模型未给出说明文字")
+			}) {
+				t.Fatalf("fallback draft: %+v, questions %v", draft.Summary, draft.Plan.OpenQuestions)
+			}
+			stored, err := m.Get(f.ctx, f.author, draft.ID)
+			if err != nil || stored.ContentDigest != draft.ContentDigest || !slices.Equal(stored.Plan.OpenQuestions, draft.Plan.OpenQuestions) {
+				t.Fatalf("stored draft: %+v, %v", stored.Summary, err)
+			}
+		})
 	}
 }
 
 func TestReviewerSuppliesConfigEdits(t *testing.T) {
-	f := newFixture(t)
-	plan := restartPlan()
-	plan.Steps[2].Action = "config.apply"
-	plan.Steps[2].Params = map[string]string{"root": "/etc/example"}
-	plan.ConfigEdits = map[string]ConfigEdit{"s3": {File: "example.conf", Format: "nginx", Fields: `{"worker_processes":"4"}`}}
-	m := f.module(fakeModels{plan}, Options{})
+	in, _ := timeline()
+	in.Events[11].Command = "sed -i 's/^worker_processes .*/worker_processes 4;/' /etc/nginx/nginx.conf"
+	f := newFixtureWithEvidence(t, in)
+	m := f.module(fakeModels{restartPlan()}, Options{})
 	draft, err := m.Extract(f.ctx, f.author, f.changeID, ExtractRequest{})
 	if err != nil || draft.Executable || len(draft.Plan.ConfigEdits) != 0 {
-		t.Fatalf("model supplied edit made the draft executable: %v %v", draft.Executable, err)
+		t.Fatalf("unreviewed configuration draft: %v %v", draft.Executable, err)
 	}
+	i := slices.IndexFunc(draft.Plan.Steps, func(s PlanStep) bool { return s.Action == "config.apply" })
+	if i < 0 {
+		t.Fatal("configuration edit missing from the draft")
+	}
+	id := draft.Plan.Steps[i].ID
 	candidate := draft.Plan
-	candidate.ConfigEdits = plan.ConfigEdits
+	candidate.ConfigEdits = map[string]ConfigEdit{id: {File: "nginx.conf", Format: "nginx", Fields: `{"worker_processes":"4"}`}}
 	for _, user := range []auth.User{f.author, f.operator} {
 		if _, err := m.Update(f.ctx, user, draft.ID, candidate, nil); !errors.Is(err, ErrNotEditor) {
 			t.Fatalf("configuration edit by %s: %v", user.Username, err)
@@ -239,7 +281,7 @@ func TestReviewerSuppliesConfigEdits(t *testing.T) {
 		t.Fatalf("publication with stale digest: %v", err)
 	}
 	published, err := m.Publish(f.ctx, f.admin, draft.ID, PublishRequest{Digest: reviewed.ContentDigest})
-	if err != nil || !published.Executable || published.Plan.ConfigEdits["s3"] != candidate.ConfigEdits["s3"] {
+	if err != nil || !published.Executable || published.Plan.ConfigEdits[id] != candidate.ConfigEdits[id] {
 		t.Fatalf("published configuration edit: %+v, %v", published.Plan.ConfigEdits, err)
 	}
 }

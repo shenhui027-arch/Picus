@@ -31,12 +31,12 @@ func snapshot() changes.Snapshot {
 	}
 }
 
-// The model sees the denoised steps, aliases instead of device names, and the entry's actions.
+// The model sees the denoised steps, aliases instead of device names, and built step titles.
 func TestBuildProposeInput(t *testing.T) {
 	src := snapshot()
-	entry, _ := Current().Component("nginx")
 	evidence := Denoise(DenoiseInput{Events: src.Events, SessionStarts: src.SessionStarts, Component: "nginx"}, Current())
-	in := BuildProposeInput(src, "", evidence, entry)
+	plan := restartPlan()
+	in := BuildProposeInput(src, evidence, plan)
 	data, err := json.Marshal(in)
 	if err != nil {
 		t.Fatal(err)
@@ -56,19 +56,12 @@ func TestBuildProposeInput(t *testing.T) {
 	if in.FailedAttempts != 1 || len(in.Gaps) != 1 {
 		t.Errorf("failed attempts %d, gaps %v", in.FailedAttempts, in.Gaps)
 	}
-	registered := map[string]bool{}
-	for _, a := range in.Actions {
-		registered[a.ID] = a.Registered
+	if len(in.PlanSteps) != len(plan.Steps) ||
+		in.PlanSteps[2] != (ProposePlanStep{ID: "s3", Title: "重启", Action: "service.restart"}) {
+		t.Errorf("built steps: %+v", in.PlanSteps)
 	}
-	// PR 3 registered the change actions the built-in mappings name.
-	if !registered["service.restart"] || !registered["package.switch_version"] || !registered["config.apply"] {
-		t.Errorf("registered: %v", registered)
-	}
-	if in.FromVersion != "1.26.2" || in.ToVersion != "1.26.3" || in.Outcome != changes.OutcomeSuccess {
+	if in.FromVersion != "1.26.2" || in.ToVersion != "1.26.3" || in.Outcome != changes.OutcomeSuccess || in.Kind != plan.Kind {
 		t.Errorf("source: %+v", in)
-	}
-	if len(in.Bounds.ConfigRoots) == 0 || strings.Contains(strings.Join(in.Bounds.ConfigRoots, ","), "/") {
-		t.Errorf("config roots must be keys, not paths: %v", in.Bounds.ConfigRoots)
 	}
 }
 
@@ -111,9 +104,8 @@ func TestBuildProposeInputRetryEvidence(t *testing.T) {
 				tc.changeContext(succeeded)
 			}
 			rules := Current()
-			entry, _ := rules.Component("nginx")
 			evidence := Denoise(DenoiseInput{Events: src.Events, SessionStarts: src.SessionStarts, Component: "nginx"}, rules)
-			in := BuildProposeInput(src, "", evidence, entry)
+			in := BuildProposeInput(src, evidence, restartPlan())
 			failure := slices.IndexFunc(in.Steps, func(s ProposeStep) bool { return s.EventID == failed.ID })
 			success := slices.IndexFunc(in.Steps, func(s ProposeStep) bool { return s.EventID == succeeded.ID })
 			side := slices.IndexFunc(evidence.Side, func(s SideEvidence) bool { return s.Ref.EventID == failed.ID })
@@ -142,14 +134,10 @@ func TestBuildProposeInputRetryEvidence(t *testing.T) {
 }
 
 func TestPropose(t *testing.T) {
-	plan, err := json.Marshal(restartPlan())
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := llmtest.NewScripted(llmtest.Tools(llmtest.Call("", ProposeTool, string(plan))))
-	got, findings, _, err := Propose(context.Background(), client, ProposeInput{Component: "nginx"})
-	if err != nil || len(findings) != 0 || got.Name != "nginx-restart" || len(got.Steps) != 4 {
-		t.Fatalf("plan %+v, findings %+v, err %v", got, findings, err)
+	client := llmtest.NewScripted(llmtest.Tools(llmtest.Call("", ProposeTool, `{"name":"nginx-restart","step_titles":{"s3":"重启 NGINX"}}`)))
+	got, _, err := Propose(context.Background(), client, ProposeInput{Component: "nginx"})
+	if err != nil || got.Name != "nginx-restart" || got.StepTitles["s3"] != "重启 NGINX" {
+		t.Fatalf("text %+v, err %v", got, err)
 	}
 	reqs := client.Requests()
 	if len(reqs) != 1 {
@@ -165,67 +153,48 @@ func TestPropose(t *testing.T) {
 	}
 }
 
-// A model that answers in text instead of calling the tool still works when the text holds the plan.
+// A model that answers in text instead of calling the tool can still supply prose.
 func TestProposeTextFallback(t *testing.T) {
-	plan, _ := json.Marshal(restartPlan())
-	client := llmtest.NewScripted(llmtest.Text("计划如下：\n```json\n", string(plan), "\n```"))
-	got, _, _, err := Propose(context.Background(), client, ProposeInput{Component: "nginx"})
+	client := llmtest.NewScripted(llmtest.Text("说明如下：\n```json\n", `{"name":"nginx-restart"}`, "\n```"))
+	got, _, err := Propose(context.Background(), client, ProposeInput{Component: "nginx"})
 	if err != nil || got.Name != "nginx-restart" {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
 
 func TestProposeRefusals(t *testing.T) {
-	// Not a plan at all.
-	_, _, _, err := Propose(context.Background(), llmtest.NewScripted(llmtest.Text("我无法完成")), ProposeInput{})
-	if !errors.Is(err, ErrProposal) {
-		t.Errorf("garbage: %v", err)
-	}
-	// The service failed.
-	_, _, _, err = Propose(context.Background(), llmtest.NewScripted(llmtest.Fail(errors.New("boom"))), ProposeInput{})
-	if err == nil {
-		t.Error("service error swallowed")
-	}
-	// A plan that sneaks a script in decodes, with the script refused by name.
-	sneaky := `{"name":"nginx-restart","component":"nginx","steps":[{"id":"s1","phase":"change","role":"canary","title":"t","script":"systemctl restart nginx","evidence":[10]}]}`
-	plan, findings, _, err := Propose(context.Background(), llmtest.NewScripted(llmtest.Tools(llmtest.Call("", ProposeTool, sneaky))), ProposeInput{})
-	if err != nil || plan.Name != "nginx-restart" || !slices.Contains(rulesOf(findings, LevelError), RuleScript) {
-		t.Errorf("sneaky: %+v %+v %v", plan, findings, err)
-	}
-	// The model only ever gets the one tool: no tool reads or writes anything.
-	client := llmtest.NewScripted(llmtest.Tools(llmtest.Call("", "run_skill_tool", `{}`)))
-	if _, _, _, err := Propose(context.Background(), client, ProposeInput{}); !errors.Is(err, ErrProposal) {
-		t.Errorf("other tool call: %v", err)
+	call := func(body string) llmtest.Step { return llmtest.Tools(llmtest.Call("", ProposeTool, body)) }
+	for name, step := range map[string]llmtest.Step{
+		"garbage":          llmtest.Text("我无法完成"),
+		"service failure":  llmtest.Fail(errors.New("boom")),
+		"executable field": call(`{"title":"重启","steps":[{"action":"service.restart"}]}`),
+		"malformed field":  call(`{"step_titles":{"s3":{"action":"service.restart"}}}`),
+		"null object":      call(`null`),
+		"NUL":              call(`{"title":"重启\u0000"}`),
+		"other tool":       llmtest.Tools(llmtest.Call("", "run_skill_tool", `{}`)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := Propose(context.Background(), llmtest.NewScripted(step), ProposeInput{}); !errors.Is(err, ErrProposal) {
+				t.Errorf("proposal error = %v", err)
+			}
+		})
 	}
 }
 
-func TestPlanSchemaIsClosed(t *testing.T) {
-	var schema map[string]any
+func TestPlanSchemaContainsOnlyText(t *testing.T) {
+	var schema struct {
+		AdditionalProperties *bool                      `json:"additionalProperties"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+	}
 	if err := json.Unmarshal(PlanSchema(), &schema); err != nil {
 		t.Fatal(err)
 	}
-	// Every object in the schema forbids extra properties, so no script field can be expressed.
-	var walk func(path string, node any)
-	walk = func(path string, node any) {
-		m, ok := node.(map[string]any)
-		if !ok {
-			return
-		}
-		if m["type"] == "object" {
-			if _, isMap := m["additionalProperties"].(map[string]any); !isMap && m["additionalProperties"] != false {
-				t.Errorf("%s: additionalProperties not false", path)
-			}
-			if props, ok := m["properties"].(map[string]any); ok {
-				for name := range props {
-					if slices.Contains(scriptKeys, name) {
-						t.Errorf("%s.%s is a script channel", path, name)
-					}
-				}
-			}
-		}
-		for key, child := range m {
-			walk(path+"."+key, child)
+	if schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 8 {
+		t.Fatalf("schema: %s", PlanSchema())
+	}
+	for _, name := range []string{"name", "title", "description", "summary", "risks", "manual", "open_questions", "step_titles"} {
+		if _, ok := schema.Properties[name]; !ok {
+			t.Errorf("missing schema field %q", name)
 		}
 	}
-	walk("$", schema)
 }

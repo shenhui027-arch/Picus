@@ -37,10 +37,9 @@ const (
 //  2. Entry: req.Component, else the record's Component, lower-cased; Current().Component false
 //     -> ErrNoComponent.
 //  3. Denoise(DenoiseInput{Events, SessionStarts, Component}, Current()).
-//  4. m.models.Default(ctx, llm.PurposeChat): llm.ErrNoModel passes through (handler: 409).
-//     Propose(ctx with m.opts.ProposeTimeout, client, BuildProposeInput(...)).
-//  5. ValidatePlan(ValidateInput{plan, entry, evidence, outcome, from, to}); decode findings are
-//     prepended to its findings.
+//  4. BuildPlan from the evidence and catalog, then Propose optional prose with
+//     m.opts.ProposeTimeout. If the model is unavailable or fails, keep the default prose.
+//  5. ValidatePlan(ValidateInput{plan, entry, evidence, outcome, from, to}).
 //  6. In one transaction: revision = 1 + max(revision) for plan.Name (lock with
 //     pg_advisory_xact_lock(hashtext(plan.Name))); INSERT the row with evidence, the validated
 //     plan, findings, executable, model name; Render with the new id, CheckPackage error findings
@@ -66,36 +65,28 @@ func (m *Module) Extract(ctx context.Context, user auth.User, changeID int64, re
 		return Draft{}, ErrNoComponent
 	}
 	evidence := Denoise(DenoiseInput{Events: src.Events, SessionStarts: src.SessionStarts, Component: component}, rules)
-	client, model, err := m.models.Default(ctx, llm.PurposeChat)
-	if err != nil {
-		return Draft{}, err
-	}
-	callCtx, cancel := context.WithTimeout(ctx, m.opts.ProposeTimeout)
+	plan := BuildPlan(BuildPlanInput{Evidence: evidence, Entry: entry, Kind: req.Kind,
+		FromVersion: src.FromVersion, ToVersion: src.ToVersion, Component: component, ChangeID: changeID})
 	started := time.Now()
-	plan, findings, usage, err := Propose(callCtx, client, BuildProposeInput(src, req.Kind, evidence, entry))
-	cancel()
-	if err != nil {
-		// The API answers only "proposal_failed"; the cause (service error, stop reason, unreadable
-		// plan) is kept here so a failed extraction can be diagnosed without another paid call.
-		var top []string
-		for _, f := range findings {
-			if f.Field == "$" {
-				top = append(top, f.Message)
-			}
-		}
-		slog.Warn("change skill extraction failed", "change", changeID, "model", model.Name, "error", err,
-			"seconds", int(time.Since(started).Seconds()), "input_tokens", usage.InputTokens,
-			"output_tokens", usage.OutputTokens, "findings", top)
-		return Draft{}, err
+	client, model, err := m.models.Default(ctx, llm.PurposeChat)
+	var prose PlanText
+	var usage llm.Usage
+	if err == nil {
+		callCtx, cancel := context.WithTimeout(ctx, m.opts.ProposeTimeout)
+		prose, usage, err = Propose(callCtx, client, BuildProposeInput(src, evidence, plan))
+		cancel()
 	}
-	// Configuration edits are supplied by a human reviewer after extraction.
-	plan.ConfigEdits = nil
+	if err != nil {
+		slog.Warn("change skill proposal failed", "change", changeID, "model", model.Name, "error", err,
+			"seconds", int(time.Since(started).Seconds()), "input_tokens", usage.InputTokens,
+			"output_tokens", usage.OutputTokens)
+		plan.OpenQuestions = append(plan.OpenQuestions, "模型未给出说明文字，已保留默认说明。")
+	} else {
+		plan = ApplyText(plan, prose)
+	}
 	validated := ValidatePlan(ValidateInput{Plan: plan, Entry: entry, Evidence: evidence,
 		SourceOutcome: src.Outcome, FromVersion: src.FromVersion, ToVersion: src.ToVersion})
 	plan = validated.Plan
-	if !validSkillName(plan.Name) {
-		plan.Name = fmt.Sprintf("change-%d", changeID)
-	}
 	var out Draft
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var d draftRow
@@ -112,8 +103,7 @@ func (m *Module) Extract(ctx context.Context, user auth.User, changeID int64, re
 			Scan(&d.ID, &d.Revision); err != nil {
 			return err
 		}
-		validated.Plan = plan
-		if err := m.savePlan(ctx, tx, &d, validated, findings); err != nil {
+		if err := m.savePlan(ctx, tx, &d, validated, nil); err != nil {
 			return err
 		}
 		out, err = m.auditDraft(ctx, tx, user, d.ID, AuditExtract)
