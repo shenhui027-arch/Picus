@@ -14,18 +14,24 @@ type fakeRootShells struct {
 	mu     sync.Mutex
 	shells []*fakeShell
 	limits []time.Duration
+	nonces []string
 	err    error
 }
 
-func (f *fakeRootShells) spawn(cols, rows int, limit time.Duration) (shellProcess, string, error) {
+func (f *fakeRootShells) spawn(cols, rows int, limit time.Duration, nonce string) (shellProcess, string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return nil, "", f.err
+		return nil, "", "", f.err
 	}
 	s := newFakeShell()
 	f.shells, f.limits = append(f.shells, s), append(f.limits, limit)
-	return s, "/bin/bash", nil
+	f.nonces = append(f.nonces, nonce)
+	var capture string
+	if nonce != "" {
+		capture = "bash"
+	}
+	return s, "/bin/bash", capture, nil
 }
 
 // withRootHelper makes the helper look installed (problem "") or not, and starts root shells with f.
@@ -104,9 +110,11 @@ func TestRootGrantIsCheckedByTheEdge(t *testing.T) {
 			// A root shell, ending with the grant before its window.
 			o := open(80, 24, 3600)
 			o.Root = grant("w1", 2*time.Second)
+			o.CaptureNonce = "ROOTCAP"
 			start := time.Now()
 			tt.send(edgeproto.TypeTermOpen, "t3", o)
-			if opened := tt.expectOpened("t3"); !opened.Root || opened.User != "root" || opened.Shell != "/bin/bash" {
+			if opened := tt.expectOpened("t3"); !opened.Root || opened.User != "root" ||
+				opened.Shell != "/bin/bash" || opened.Capture != "bash" {
 				t.Errorf("opened %+v", opened)
 			}
 			// An ordinary shell of the same window is not touched by the grant.
@@ -124,6 +132,9 @@ func TestRootGrantIsCheckedByTheEdge(t *testing.T) {
 		}
 		if l := roots.limits[0]; l <= 0 || l > 2*time.Second {
 			t.Errorf("helper told %v", l)
+		}
+		if nonce := roots.nonces[0]; nonce != "ROOTCAP" {
+			t.Errorf("helper nonce %q", nonce)
 		}
 		select {
 		case <-roots.shells[0].terminated:

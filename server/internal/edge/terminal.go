@@ -301,8 +301,8 @@ type shellProcess interface {
 type spawnFunc func(cfg TerminalConfig, cols, rows int) (shellProcess, error)
 
 // spawnRootShell asks the root shell helper for a root login shell on a new pty of the given
-// size that the helper ends after limit at the latest; shell is the program it runs.
-var spawnRootShell func(cols, rows int, limit time.Duration) (proc shellProcess, shell string, err error) = startRootShell
+// size that the helper ends after limit at the latest. The helper reports the shell and capture mode.
+var spawnRootShell = startRootShell
 
 // outputDrain is how long a shell that exited by itself gets for its last output to be sent
 // before the pty is closed.
@@ -584,7 +584,7 @@ func (s *termSession) run(nonce string) {
 		defer timer.Stop()
 		rootExpired = timer.C
 		user = "root"
-		proc, shell, err = spawnRootShell(cols, rows, limit)
+		proc, shell, capture, err = spawnRootShell(cols, rows, limit, nonce)
 		if err != nil {
 			m.outcomes.fail(edgeproto.CapTerminalRoot, edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, err.Error())
 			m.log.Warn("starting the root terminal shell failed", "stream", s.id, "window", s.win.id,

@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,15 @@ import (
 
 	"picus/internal/edgeproto"
 )
+
+const maxRootShellNonce = 64
+
+// A nonce is an OSC identifier, so it cannot contain protocol or OSC delimiters.
+func validRootShellNonce(nonce string) bool {
+	return len(nonce) > 0 && len(nonce) <= maxRootShellNonce && !strings.ContainsFunc(nonce, func(r rune) bool {
+		return !(r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r == '-' || r == '_')
+	})
+}
 
 // RunRootShell serves one root shell on the socket systemd supplied as stdin.
 func RunRootShell(conn *os.File) int {
@@ -40,9 +50,10 @@ func RunRootShell(conn *os.File) int {
 		return 1
 	}
 	reader := bufio.NewReader(socket)
-	line, err := readLine(reader, 64)
+	line, err := readLine(reader, 64+len(" capture ")+maxRootShellNonce)
 	fields := strings.Fields(string(line))
-	if err != nil || len(fields) != 4 || fields[0] != "open" {
+	if err != nil || (len(fields) != 4 && len(fields) != 6) || fields[0] != "open" ||
+		len(fields) == 6 && (fields[4] != "capture" || !validRootShellNonce(fields[5])) {
 		_, _ = io.WriteString(socket, "error invalid_request\n")
 		return 0
 	}
@@ -91,7 +102,14 @@ func RunRootShell(conn *os.File) int {
 		return 1
 	}
 	cmd := loginShellCmd("root", home, shell, tty)
+	var hook *os.File
+	if len(fields) == 6 && filepath.Base(shell) == "bash" {
+		hook = useShellHook(cmd, fields[5])
+	}
 	err = cmd.Start()
+	if hook != nil {
+		hook.Close()
+	}
 	tty.Close() // the shell has its own copies of the slave
 	if err != nil {
 		master.Close()
@@ -103,7 +121,11 @@ func RunRootShell(conn *os.File) int {
 	timer := time.NewTimer(time.Duration(seconds) * time.Second)
 	defer timer.Stop()
 
-	reply := []byte("ok " + shell + "\n")
+	status := "ok"
+	if hook != nil {
+		status = "ok-capture"
+	}
+	reply := []byte(status + " " + shell + "\n")
 	rights := unix.UnixRights(int(master.Fd()))
 	n, oobn, err := socket.WriteMsgUnix(reply, rights, nil)
 	master.Close()
@@ -142,10 +164,13 @@ func RunRootShell(conn *os.File) int {
 	return 0
 }
 
-func startRootShell(cols, rows int, limit time.Duration) (shellProcess, string, error) {
+func startRootShell(cols, rows int, limit time.Duration, nonce string) (shellProcess, string, string, error) {
+	if nonce != "" && !validRootShellNonce(nonce) {
+		return nil, "", "", errors.New("invalid root shell capture nonce")
+	}
 	raw, err := net.DialTimeout("unix", RootShellSocket, 5*time.Second)
 	if err != nil {
-		return nil, "", fmt.Errorf("connect to root shell helper: %w", err)
+		return nil, "", "", fmt.Errorf("connect to root shell helper: %w", err)
 	}
 	conn := raw.(*net.UnixConn)
 	var fds []int
@@ -159,11 +184,15 @@ func startRootShell(cols, rows int, limit time.Duration) (shellProcess, string, 
 		}
 	}()
 	seconds := max(1, int(math.Ceil(min(limit, edgeproto.TermMaxWindow).Seconds())))
-	if _, err := fmt.Fprintf(conn, "open %d %d %d\n", cols, rows, seconds); err != nil {
-		return nil, "", fmt.Errorf("request root shell: %w", err)
+	request := fmt.Sprintf("open %d %d %d", cols, rows, seconds)
+	if nonce != "" {
+		request += " capture " + nonce
+	}
+	if _, err := io.WriteString(conn, request+"\n"); err != nil {
+		return nil, "", "", fmt.Errorf("request root shell: %w", err)
 	}
 	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 
 	const maxLine = 512
@@ -176,7 +205,7 @@ func startRootShell(cols, rows int, limit time.Duration) (shellProcess, string, 
 		if oobn > 0 {
 			messages, err := unix.ParseSocketControlMessage(oob[:oobn])
 			if err != nil {
-				return nil, "", fmt.Errorf("read root shell helper control message: %w", err)
+				return nil, "", "", fmt.Errorf("read root shell helper control message: %w", err)
 			}
 			for _, msg := range messages {
 				rights, err := unix.ParseUnixRights(&msg)
@@ -186,10 +215,10 @@ func startRootShell(cols, rows int, limit time.Duration) (shellProcess, string, 
 			}
 		}
 		if flags&unix.MSG_CTRUNC != 0 {
-			return nil, "", errors.New("truncated control message from root shell helper")
+			return nil, "", "", errors.New("truncated control message from root shell helper")
 		}
 		if err != nil {
-			return nil, "", fmt.Errorf("read root shell helper response: %w", err)
+			return nil, "", "", fmt.Errorf("read root shell helper response: %w", err)
 		}
 		used += n
 		lineEnd = bytes.IndexByte(data[:used], '\n')
@@ -197,22 +226,26 @@ func startRootShell(cols, rows int, limit time.Duration) (shellProcess, string, 
 			break
 		}
 		if used == len(data) {
-			return nil, "", errors.New("root shell helper response line too long")
+			return nil, "", "", errors.New("root shell helper response line too long")
 		}
 	}
 	line := string(data[:lineEnd])
 	if why, ok := strings.CutPrefix(line, "error "); ok {
-		return nil, "", fmt.Errorf("root shell helper: %s", why)
+		return nil, "", "", fmt.Errorf("root shell helper: %s", why)
 	}
-	shell, ok := strings.CutPrefix(line, "ok ")
-	if !ok || shell == "" || len(fds) != 1 {
-		return nil, "", fmt.Errorf("invalid root shell helper response: %q (%d descriptors)", line, len(fds))
+	status, shell, ok := strings.Cut(line, " ")
+	if !ok || (status != "ok" && status != "ok-capture") || shell == "" || len(fds) != 1 {
+		return nil, "", "", fmt.Errorf("invalid root shell helper response: %q (%d descriptors)", line, len(fds))
+	}
+	var capture string
+	if status == "ok-capture" {
+		capture = "bash"
 	}
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if err := unix.SetNonblock(fds[0], true); err != nil {
-		return nil, "", fmt.Errorf("set root pty nonblocking: %w", err)
+		return nil, "", "", fmt.Errorf("set root pty nonblocking: %w", err)
 	}
 	p := &rootShell{
 		conn: conn, master: os.NewFile(uintptr(fds[0]), "/dev/ptmx"),
@@ -235,7 +268,7 @@ func startRootShell(cols, rows int, limit time.Duration) (shellProcess, string, 
 			}
 		}
 	}()
-	return p, shell, nil
+	return p, shell, capture, nil
 }
 
 // rootShell is a root shell the helper runs: the Edge holds the pty master and the connection;
