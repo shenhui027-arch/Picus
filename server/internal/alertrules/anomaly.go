@@ -186,7 +186,8 @@ func (s *Service) shadowIsolation(ctx context.Context, rule anomaly.Resolved) *S
 	}
 	hits := routing.Match(labels)
 	for _, hit := range hits {
-		if !hit.Picus && !slices.Contains(result.Receivers, hit.Receiver) {
+		// Stricter than routing checks: a hidden URL counts as Picus only with Picus's token file.
+		if !hit.SurePicus && !slices.Contains(result.Receivers, hit.Receiver) {
 			result.Receivers = append(result.Receivers, hit.Receiver)
 		}
 	}
