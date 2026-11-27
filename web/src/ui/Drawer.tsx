@@ -31,7 +31,8 @@ export function Drawer({ open, onClose, title, meta, actions, footer, width = 'w
   return (
     <Primitive.Root open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <Primitive.Portal>
-        <Primitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/55" />
+        {/* One layer below dialogs (z-50), so a confirmation opened from a drawer is never under it. */}
+        <Primitive.Overlay className="ui-overlay fixed inset-0 z-40 bg-black/55" />
         <Primitive.Content
           aria-describedby={undefined}
           data-quiet-focus
@@ -41,7 +42,7 @@ export function Drawer({ open, onClose, title, meta, actions, footer, width = 'w
             (panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel).focus({ preventScroll: true });
           }}
           // The panel takes focus only so that Tab starts inside it; it is not a control, so it gets no ring.
-          className={cx('ui-drawer fixed inset-y-0 right-0 z-50 flex h-dvh max-w-[100vw] flex-col border-l border-line bg-panel text-fg shadow-2xl shadow-black/60 outline-none', width)}
+          className={cx('ui-drawer fixed inset-y-0 right-0 z-40 flex h-dvh max-w-[100vw] flex-col border-l border-line bg-panel text-fg shadow-2xl shadow-black/60 outline-none', width)}
         >
           <header className="flex shrink-0 items-start gap-3 border-b border-panel-2 px-5 py-4">
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
