@@ -18,6 +18,25 @@ import (
 
 // Unit tests without a database.
 
+func TestProbeFindingMatchesDeclaredVersion(t *testing.T) {
+	for _, tc := range []struct {
+		kind, actual, declared string
+		ok                     bool
+	}{
+		{changeskill.ProbePackage, "1:1.24.0-1.el7.ngx", "1.24.0", true},
+		{changeskill.ProbePackage, "1:1.24.0-1.el7.ngx", "1:1.24.0-2.el7.ngx", false},
+		{changeskill.ProbeBinary, "1.24.0", "1.24.0", true},
+		{changeskill.ProbeBinary, "1.24.0", "1:1.24.0-1.el7.ngx", false},
+	} {
+		p := ResolvedProbe{Probe: edgeproto.ChangeProbe{Key: "version", Kind: tc.kind}, ExpectVersion: tc.declared}
+		finding := edgeproto.ChangeProbeResult{Key: p.Probe.Key, OK: true, Version: tc.actual}
+		got := (&Module{}).probeFinding(context.Background(), 0, "nginx", p, []edgeproto.ChangeProbeResult{finding})
+		if got.OK != tc.ok || got.Version != tc.actual {
+			t.Errorf("%s probe declared %q, read %q: result=%+v, want OK=%t", tc.kind, tc.declared, tc.actual, got, tc.ok)
+		}
+	}
+}
+
 func buildInput() BuildInput {
 	const root = "/etc/example"
 	min, max := 1, 4

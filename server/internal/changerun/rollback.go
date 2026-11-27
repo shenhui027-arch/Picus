@@ -249,7 +249,7 @@ func restorePointReason(backup *edgeproto.BackupReceipt, now time.Time) string {
 func rollbackProbes(probes []ResolvedProbe, run Run) []ResolvedProbe {
 	out := slices.Clone(probes)
 	for i := range out {
-		if out[i].ExpectVersion == run.ToVersion {
+		if edgeproto.VersionMatches(out[i].ExpectVersion, run.ToVersion) {
 			out[i].ExpectVersion = run.FromVersion
 		}
 	}
@@ -294,10 +294,10 @@ func checkRollbackStep(run Run, step StepRecord, p PlannedStep, pre HostPrecheck
 		}
 	}
 	if step.Action == "package.switch_version" {
-		if finding.OK && finding.InstalledVersion == p.Params["to_version"] {
+		if finding.OK && edgeproto.VersionMatches(finding.InstalledVersion, p.Params["to_version"]) {
 			return true, time.Time{}, ""
 		}
-		if !finding.OK || finding.InstalledVersion != p.Params["from_version"] {
+		if !finding.OK || !edgeproto.VersionMatches(finding.InstalledVersion, p.Params["from_version"]) {
 			return false, time.Time{}, ReasonExternalChange
 		}
 	}

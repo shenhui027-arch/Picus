@@ -269,22 +269,32 @@ func TestPackageSwitchUsesOnlyPreplacedFiles(t *testing.T) {
 	}
 	x := &ChangeExecutor{Executor: &Executor{Scope: actioncatalog.Scope{PackageDir: dir, Actions: true, Packages: []string{"fixture"}}}, packageTest: &ops}
 	ctx := context.Background()
-	checkArtifact := func(digest, want string) {
+	checkArtifact := func(version, digest, want string) {
 		t.Helper()
-		r, refusal := x.findArtifact(ctx, "fixture", "0:2-1", digest)
-		if refusal != want || refusal == "" && (r.File != "fixture.rpm" || r.SHA256 != sha || !reflect.DeepEqual(r.Scriptlets, []string{"postinstall"})) {
+		r, refusal := x.findArtifact(ctx, "fixture", version, digest)
+		if refusal != want || refusal == "" && (r.File != "fixture.rpm" || r.SHA256 != sha || r.Version != "0:2-1" || !reflect.DeepEqual(r.Scriptlets, []string{"postinstall"})) {
 			t.Fatalf("artifact=%+v reason=%s want=%s", r, refusal, want)
 		}
 	}
-	checkArtifact(strings.Repeat("a", 64), "artifact_missing")
+	checkArtifact("2", strings.Repeat("a", 64), "artifact_missing")
 	name = "other"
-	checkArtifact(sha, "artifact_mismatch")
+	checkArtifact("2", sha, "artifact_mismatch")
 	name = "fixture"
-	checkArtifact(sha, "")
+	checkArtifact("0:2-1", sha, "")
+	checkArtifact("0:2-2", sha, "artifact_mismatch")
+	otherFile := filepath.Join(dir, "other.rpm")
+	if err := os.WriteFile(otherFile, []byte("other package bytes"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	checkArtifact("2", "", "artifact_ambiguous")
+	checkArtifact("2", sha, "")
+	if err := os.Remove(otherFile); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(file, 0664); err != nil {
 		t.Fatal(err)
 	}
-	checkArtifact(sha, "artifact_unsafe")
+	checkArtifact("2", sha, "artifact_unsafe")
 	if err := os.Chmod(file, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +305,7 @@ func TestPackageSwitchUsesOnlyPreplacedFiles(t *testing.T) {
 	if err := os.Symlink(hidden, file); err != nil {
 		t.Fatal(err)
 	}
-	checkArtifact(sha, "artifact_unsafe")
+	checkArtifact("2", sha, "artifact_unsafe")
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +313,7 @@ func TestPackageSwitchUsesOnlyPreplacedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	params := map[string]string{"package": "fixture", "from_version": "0:1-1", "to_version": "0:2-1", "artifact": sha}
+	params := map[string]string{"package": "fixture", "from_version": "1", "to_version": "2", "artifact": sha}
 	dependencies = true
 	finding := precheckPackage(ctx, x, params)
 	if finding.OK || finding.Reason != "transaction_scope" || managerCalls != 1 {
@@ -311,7 +321,8 @@ func TestPackageSwitchUsesOnlyPreplacedFiles(t *testing.T) {
 	}
 	dependencies = false
 	finding = precheckPackage(ctx, x, params)
-	if !finding.OK || finding.Artifact == nil || !reflect.DeepEqual(finding.Artifact.Transaction, []string{"fixture"}) {
+	if !finding.OK || finding.InstalledVersion != "0:1-1" || finding.Artifact == nil || finding.Artifact.Version != "0:2-1" ||
+		!reflect.DeepEqual(finding.Artifact.Transaction, []string{"fixture"}) {
 		t.Fatalf("single package rejected: %+v", finding)
 	}
 	installed = "0:2-1"

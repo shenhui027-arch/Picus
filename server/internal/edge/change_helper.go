@@ -26,16 +26,16 @@ import (
 //	picus-edge change-helper --action-packages "<list>" --action-package-dir <dir> \
 //	    --action-config "<grants>" --action-backup-dir <dir> --action-backup-max-mb <n>
 //
-// Those flags live in the root-owned unit: the Edge cannot widen them. The helper never accepts a
-// program, a path outside its grants, or an option; it re-validates everything with
-// actioncatalog.ChangeSteps and its own Scope (Actions forced true: the Edge's --allow-actions is
-// the switch, the helper's grants are the limit).
+// Those flags live in the root-owned unit: the Edge cannot widen them. The helper validates
+// changes with actioncatalog.ChangeSteps and its own Scope (Actions forced true: the Edge's
+// --allow-actions is the switch, the helper's grants are the limit). Binary probes use only fixed
+// path and argument pairs from binaryProbes.
 //
 // Protocol: one JSON request line (at most changeHelperRequestMax bytes), one JSON response, EOF.
 //
 //	{"op":"package.switch","op_id":"op-...","args":{...}}  -> changeHelperResponse
 //	ops: package.switch, package.preview, config.digest, config.backup, config.apply,
-//	     config.restore, config.sweep, check (grants, or whether a fixed root action holds its write lock)
+//	     config.restore, config.sweep, probe.binary, check (grants or write lock)
 //	anything else -> {"denied":true}
 //
 // Unit: NoNewPrivileges=yes, ProtectHome=read-only, PrivateTmp=yes, ReadWritePaths= the granted
@@ -47,6 +47,7 @@ const ChangeHelperCommand = "change-helper"
 const changeHelperRequestMax = 16 << 10
 const changeHelperResponseMax = maxActionOutput + (64 << 10)
 const changeExitRefused = -2
+const changeHelperBinaryProbe = "probe.binary"
 
 type changeHelperRequest struct {
 	Op   string            `json:"op"`
@@ -209,6 +210,21 @@ func executeChangeHelper(ctx context.Context, scope actioncatalog.Scope, req cha
 	}
 	var actionID string
 	switch req.Op {
+	case changeHelperBinaryProbe:
+		path, rawArgs := params["path"], params["args"]
+		var args []string
+		if req.OpID != "" || len(params) != 2 || path == "" || json.Unmarshal([]byte(rawArgs), &args) != nil {
+			return changeHelperDenied("invalid_request")
+		}
+		ctx, cancel := context.WithTimeout(ctx, changeProbeTimeout)
+		defer cancel()
+		out := &cappedBuffer{limit: changeProbeOutputLimit}
+		code, supported := runChangeBinary(ctx, path, args, out)
+		if !supported {
+			return changeHelperDenied("unsupported")
+		}
+		output, truncated := out.result()
+		return changeHelperResponse{ExitCode: code, Output: output, Truncated: truncated, TimedOut: ctx.Err() != nil}
 	case "check":
 		if len(params) == 1 && params["action"] != "" {
 			return checkChangeHelperBusy(scope, params["action"])
