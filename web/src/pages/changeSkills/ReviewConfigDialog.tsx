@@ -37,7 +37,7 @@ export function configApplySteps(draft: ChangeSkillDraft) {
  * format and fields of each config.apply step. Only config_edits changes; the rest of the plan is
  * sent back exactly as it was read, which is what the server checks.
  */
-export function ReviewConfigTrigger({ draft }: { draft: ChangeSkillDraft }) {
+export function ReviewConfigTrigger({ draft, onSaved }: { draft: ChangeSkillDraft; onSaved?: (saved: ChangeSkillDraft) => void }) {
   const { t } = useTranslation('changeSkills', { keyPrefix: 'reviewConfig' });
   const update = useUpdateChangeSkill(draft.id);
   const steps = configApplySteps(draft);
@@ -72,7 +72,13 @@ export function ReviewConfigTrigger({ draft }: { draft: ChangeSkillDraft }) {
     for (const [id, edit] of Object.entries(edits)) {
       configEdits[id] = { file: edit.file.trim(), format: edit.format, fields: configTextToFields(edit.fieldsText) };
     }
-    update.mutate({ ...draft.plan, config_edits: configEdits }, { onSuccess: () => setOpen(false) });
+    update.mutate({ ...draft.plan, config_edits: configEdits }, {
+      onSuccess: saved => {
+        // The reviewer saw what they saved: publishing it must not count as a change since review.
+        onSaved?.(saved);
+        setOpen(false);
+      },
+    });
   }
 
   const set = (id: string, patch: Partial<EditDraft>) => setEdits(prev => ({ ...prev, [id]: { ...prev[id], ...patch } }));
