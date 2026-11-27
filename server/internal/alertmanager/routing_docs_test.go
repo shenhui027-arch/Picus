@@ -1,6 +1,7 @@
 package alertmanager
 
 import (
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -87,5 +88,42 @@ receivers:
 	}
 	if hits := routing.Match(map[string]string{"alertname": "x"}); len(hits) != 1 || !hits[0].Picus {
 		t.Fatalf("hits %+v", hits)
+	}
+}
+
+// Shadow alerts must reach Picus alone, so a hidden URL is Picus only with Picus's token file, and a
+// receiver with any other integration is not.
+func TestSurePicusReceivers(t *testing.T) {
+	routing, err := ParseRouting(`
+route:
+  receiver: picus
+  routes:
+    - {receiver: picus, continue: true}
+    - {receiver: echo, continue: true}
+    - {receiver: visible, continue: true}
+    - {receiver: mixed}
+receivers:
+  - name: picus
+    webhook_configs:
+      - url: <secret>
+        http_config: {authorization: {type: Bearer, credentials_file: /etc/alertmanager/picus_webhook_token}}
+  - name: echo
+    webhook_configs: [{url: <secret>}]
+  - name: visible
+    webhook_configs: [{url: http://picus:8080/api/v1/incidents/alertmanager}]
+  - name: mixed
+    webhook_configs: [{url: http://picus:8080/api/v1/incidents/alertmanager}]
+    email_configs: [{to: ops@example.com, from: am@example.com, smarthost: mail.example.com:25}]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, hit := range routing.Match(map[string]string{"alertname": "x"}) {
+		got[hit.Receiver] = hit.SurePicus
+	}
+	want := map[string]bool{"picus": true, "echo": false, "visible": true, "mixed": false}
+	if !maps.Equal(got, want) {
+		t.Fatalf("sure Picus = %v, want %v", got, want)
 	}
 }

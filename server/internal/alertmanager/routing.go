@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +31,38 @@ type Routing struct {
 	// URL as <secret>, and a url_file is not read, so from a running Alertmanager a webhook receiver
 	// counts as Picus unless its URL shows otherwise.
 	PicusReceivers map[string]struct{}
+	// SurePicusReceivers is the stricter set for what must reach Picus alone (shadow alerts): every
+	// integration of the receiver is a webhook that is shown to be Picus, by its URL path or, when
+	// the URL is hidden, by the Bearer token file Picus's generated configuration uses.
+	SurePicusReceivers map[string]struct{}
+}
+
+// PicusTokenFile is the base name of the token file in the configuration Picus generates.
+const PicusTokenFile = "picus_webhook_token"
+
+// surePicus reports whether a receiver delivers to Picus and nowhere else.
+func surePicus(receiver config.Receiver) bool {
+	if len(receiver.WebhookConfigs) == 0 {
+		return false
+	}
+	others := receiver
+	others.Name, others.WebhookConfigs = "", nil
+	if !reflect.ValueOf(others).IsZero() {
+		return false
+	}
+	for _, webhook := range receiver.WebhookConfigs {
+		if webhook.URL != nil && webhook.URL.URL != nil && webhook.URL.URL.Host != "" {
+			if !strings.HasSuffix(webhook.URL.URL.Path, PicusWebhookPath) {
+				return false
+			}
+			continue
+		}
+		auth := webhook.HTTPConfig
+		if auth == nil || auth.Authorization == nil || path.Base(auth.Authorization.CredentialsFile) != PicusTokenFile {
+			return false
+		}
+	}
+	return true
 }
 
 // route is one node of the tree with the settings it ends up with: receiver and timers inherited from
@@ -115,8 +149,11 @@ func ParseRouting(yaml string) (*Routing, error) {
 	if err != nil {
 		return nil, err
 	}
-	routing := &Routing{root: newRoute(cfg.Route, nil), PicusReceivers: make(map[string]struct{})}
+	routing := &Routing{root: newRoute(cfg.Route, nil), PicusReceivers: make(map[string]struct{}), SurePicusReceivers: make(map[string]struct{})}
 	for _, receiver := range cfg.Receivers {
+		if surePicus(receiver) {
+			routing.SurePicusReceivers[receiver.Name] = struct{}{}
+		}
 		for _, webhook := range receiver.WebhookConfigs {
 			hidden := webhook.URL == nil || webhook.URL.URL == nil || webhook.URL.URL.Host == ""
 			if hidden || strings.HasSuffix(webhook.URL.URL.Path, PicusWebhookPath) {
@@ -132,6 +169,7 @@ func ParseRouting(yaml string) (*Routing, error) {
 type RouteHit struct {
 	Receiver      string
 	Picus         bool // the receiver may be a Picus receiver (PicusReceivers)
+	SurePicus     bool // the receiver delivers to Picus and nowhere else (SurePicusReceivers)
 	GroupWait     time.Duration
 	GroupInterval time.Duration
 	// MuteTimeIntervals and ActiveTimeIntervals name the route's time intervals.
@@ -145,8 +183,9 @@ func (r *Routing) Match(labels map[string]string) []RouteHit {
 	hits := make([]RouteHit, 0, len(routes))
 	for _, route := range routes {
 		_, picus := r.PicusReceivers[route.receiver]
+		_, sure := r.SurePicusReceivers[route.receiver]
 		hits = append(hits, RouteHit{
-			Receiver: route.receiver, Picus: picus, GroupWait: route.groupWait, GroupInterval: route.groupInterval,
+			Receiver: route.receiver, Picus: picus, SurePicus: sure, GroupWait: route.groupWait, GroupInterval: route.groupInterval,
 			MuteTimeIntervals: slices.Clone(route.mute), ActiveTimeIntervals: slices.Clone(route.active),
 		})
 	}
