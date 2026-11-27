@@ -160,12 +160,41 @@ export function useTerminate() {
   });
 }
 
+export interface TerminalRequestInput {
+  device_id: number;
+  reason: string;
+  minutes: number;
+  upload: boolean;
+  download: boolean;
+  root: boolean;
+  /** A change to record the terminal into: a new one to create, or the id of an open one. */
+  change?: NewChange | number;
+}
+
+/** Files a terminal request. A new change is created first so the request can be linked to it; if the
+ * request then fails, the open change stays and the next request can join it. */
+export async function requestTerminal({ change, ...input }: TerminalRequestInput): Promise<ActionRequest> {
+  const changeId = typeof change === 'object' ? (await api<{ id: number }>('/changes', { method: 'POST', body: change })).id : change;
+  return api<ActionRequest>('/terminal/requests', { method: 'POST', body: changeId ? { ...input, change_id: changeId } : input });
+}
+
 export function useRequestTerminal() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { device_id: number; reason: string; minutes: number; upload: boolean; download: boolean; root: boolean }) => api<ActionRequest>('/terminal/requests', { method: 'POST', body: input }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['actions', 'approvals'] }),
+    mutationFn: requestTerminal,
+    onSuccess: (_, input) => {
+      void client.invalidateQueries({ queryKey: ['actions', 'approvals'] });
+      if (input.change !== undefined) void client.invalidateQueries({ queryKey: ['changes'] });
+    },
   });
+}
+
+/** What POST /changes takes. */
+export interface NewChange {
+  title: string;
+  component: string;
+  from_version: string;
+  to_version: string;
 }
 
 export interface RecordingHeader {

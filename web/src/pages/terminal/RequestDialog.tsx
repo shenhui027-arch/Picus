@@ -1,11 +1,12 @@
-import { CircleCheck, ShieldAlert, TerminalSquare } from 'lucide-react';
+import { CircleCheck, History, ShieldAlert, TerminalSquare } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { formatDuration } from '../../lib/format';
-import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, Spinner, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
+import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
+import { useChanges } from '../changeSkills/api';
 import type { Device } from '../devices/api';
-import { defaultMinutes, durations, useRequestTerminal } from './api';
+import { defaultMinutes, durations, useRequestTerminal, type NewChange } from './api';
 import { RootRisk, useRootBlock } from './ApprovalCard';
 import { TerminalWho } from './parts';
 
@@ -19,15 +20,24 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
   const [download, setDownload] = useState(false);
   const [root, setRoot] = useState(false);
   const [tried, setTried] = useState(false);
+  const [record, setRecord] = useState(false);
+  const [joinId, setJoinId] = useState('');
+  const [mode, setMode] = useState<'new' | 'join'>('new');
+  const [draft, setDraft] = useState<NewChange>({ title: '', component: '', from_version: '', to_version: '' });
+  const openChanges = useChanges('open', record).data?.items ?? [];
+  const joining = mode === 'join' && openChanges.length > 0;
   const scope = device.facts.terminal;
   const rootBlock = useRootBlock()(device);
+  const changeMissing = record && (joining ? !joinId : !draft.title.trim());
 
   function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
-    if (!reason.trim()) return;
+    if (!reason.trim() || changeMissing) return;
+    const change = !record ? undefined : joining ? Number(joinId)
+      : { title: draft.title.trim(), component: draft.component.trim(), from_version: draft.from_version.trim(), to_version: draft.to_version.trim() };
     create.mutate(
-      { device_id: device.id, reason: reason.trim(), minutes, upload: !!scope?.upload && upload, download: !!scope?.download && download, root: !rootBlock && root },
+      { device_id: device.id, reason: reason.trim(), minutes, upload: !!scope?.upload && upload, download: !!scope?.download && download, root: !rootBlock && root, change },
       { onSuccess: () => toast({ title: t('done'), tone: 'ok' }) },
     );
   }
@@ -74,6 +84,55 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
           {scope.download && <label className="flex items-center gap-2.5 text-[13px]"><Switch checked={download} onCheckedChange={setDownload} />{t('download')}</label>}
         </div>
       )}
+      <div className="flex flex-col gap-2">
+        <label className="flex items-center gap-2.5 text-[13px]">
+          <Switch checked={record} onCheckedChange={setRecord} />
+          <History size={13} aria-hidden className={record ? 'text-accent-fg' : 'text-dim'} />{t('record')}
+        </label>
+        {record && (
+          <div className="ui-reveal flex flex-col gap-2.5 pl-[46px]">
+            <p className="m-0 text-xs leading-[18px] text-muted">{t('recordNote')}</p>
+            {openChanges.length > 0 && (
+              <ToggleChips
+                single aria-label={t('record')} value={[mode]}
+                options={[{ value: 'new', label: t('changeNew') }, { value: 'join', label: t('changeJoin') }]}
+                onChange={([next]) => setMode(next === 'join' ? 'join' : 'new')}
+              />
+            )}
+            {joining ? (
+              <Field label={t('changePick')} error={tried && !joinId ? t('required') : undefined}>
+                {control => (
+                  <Select value={joinId} onValueChange={setJoinId}>
+                    <SelectTrigger id={control.id} aria-label={t('changePick')}><SelectValue placeholder={t('changePick')} /></SelectTrigger>
+                    <SelectContent>
+                      {openChanges.map(item => (
+                        <SelectItem key={item.id} value={String(item.id)}>#{item.id} {item.title}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </Field>
+            ) : (
+              <>
+                <Field label={t('changeTitle')} error={tried && !draft.title.trim() ? t('required') : undefined}>
+                  {control => <Input {...control} maxLength={200} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} />}
+                </Field>
+                <div className="grid grid-cols-3 gap-2">
+                  <Field label={t('changeComponent')}>
+                    {control => <Input {...control} maxLength={100} placeholder="nginx" value={draft.component} onChange={event => setDraft({ ...draft, component: event.target.value })} />}
+                  </Field>
+                  <Field label={t('changeFrom')}>
+                    {control => <Input {...control} maxLength={100} value={draft.from_version} onChange={event => setDraft({ ...draft, from_version: event.target.value })} />}
+                  </Field>
+                  <Field label={t('changeTo')}>
+                    {control => <Input {...control} maxLength={100} value={draft.to_version} onChange={event => setDraft({ ...draft, to_version: event.target.value })} />}
+                  </Field>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
       {create.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{create.error.message}</p>}
       <DialogFooter>
         <Button onClick={onClose}>{t('cancel')}</Button>
