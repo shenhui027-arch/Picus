@@ -1711,9 +1711,10 @@ func TestDelegationSharesRoutedSkillNames(t *testing.T) {
 		Instructions: SkillCatalogHeading + "\n- another-skill：another description",
 		RoutedSkills: []string{"link-check"}, SkillRouteNote: "组件族 link · 技能 link-check · 匹配依据 rule_pack",
 	})
-	if got := model.request(t, 1).System; !strings.Contains(got, "本次路由技能：link-check。需要时按名 load_skill。") ||
-		strings.Contains(got, "another-skill") {
-		t.Fatalf("specialist system prompt = %q", got)
+	specialist := model.request(t, 1)
+	if strings.Contains(specialist.System, "link-check") || strings.Contains(specialist.System, "another-skill") ||
+		!strings.Contains(specialist.Messages[0].Text, "本次路由技能：link-check。需要时按名 load_skill。") {
+		t.Fatalf("specialist prompt = %q, message = %q", specialist.System, specialist.Messages[0].Text)
 	}
 	recorded := steps(t, e, res.RunID)
 	if len(recorded) == 0 || recorded[0].Kind != StepSteer || recorded[0].Name != SteerSystemName ||

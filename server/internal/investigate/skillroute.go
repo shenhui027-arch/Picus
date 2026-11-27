@@ -99,15 +99,9 @@ func CollectTools(ctx context.Context, toolbox agent.Toolbox, inc incidents.Inci
 	families := catalog.Active().Families()
 	var route SkillRoute
 	var hasCatalog bool
-	ctx = skills.WithCatalogOrder(ctx, func(available map[string]skills.Meta) []string {
+	ctx = skills.WithCatalogSnapshot(ctx, func(available map[string]skills.Meta) {
 		hasCatalog = true
 		route = routeSkills(inc, families, available)
-		for _, family := range families {
-			if family.Family == route.Family {
-				return slices.Concat(route.Skills, family.Skills)
-			}
-		}
-		return route.Skills
 	})
 	tools, notes, problems := toolbox.Collect(ctx)
 	if !hasCatalog || !slices.ContainsFunc(tools, func(tool agent.Tool) bool { return tool.Name == skills.LoadToolName }) {

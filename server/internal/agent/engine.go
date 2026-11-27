@@ -131,9 +131,12 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 		if _, ok := r.tools[p.Name]; !ok {
 			continue
 		}
-		// Its result opens the run, so the model has it in full to call again.
-		coordinator.loadTool(p.Name)
+		loadedForPrefetch := coordinator.loadTool(p.Name)
 		reply, _, stop := r.callTool(coordinator, llm.ToolCall{ID: fmt.Sprintf("prefetch_%d", i+1), Name: p.Name, Arguments: p.Arguments})
+		if loadedForPrefetch && req.Kind == KindInvestigation {
+			// Prefetch can vary by alert. Only its result goes to the model; it cannot change the initial tool table.
+			delete(coordinator.loaded, p.Name)
+		}
 		if p.Tool != nil {
 			delete(r.tools, p.Name)
 			coordinator.tools = coordinator.tools[:len(coordinator.tools)-1]
@@ -1376,18 +1379,23 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	if len(r.req.RoutedSkills) > 0 && slices.Contains(tools, skillToolName) {
 		skillNote = "本次路由技能：" + strings.Join(r.req.RoutedSkills, "、") + "。需要时按名 load_skill。"
 	}
-	language := AnswerLanguage(DefaultLanguage)
-	answerLines := slices.Collect(maps.Values(answerLanguages))
-	for section := range strings.SplitSeq(r.req.Instructions, "\n\n") {
-		if slices.Contains(answerLines, section) {
-			language = section
+	var systemLanguage, taskLanguage string
+	if r.req.Kind == KindInvestigation {
+		taskLanguage = cmp.Or(r.req.AnswerLanguage, AnswerLanguage(DefaultLanguage))
+	} else {
+		systemLanguage = AnswerLanguage(DefaultLanguage)
+		answerLines := slices.Collect(maps.Values(answerLanguages))
+		for section := range strings.SplitSeq(r.req.Instructions, "\n\n") {
+			if slices.Contains(answerLines, section) {
+				systemLanguage = section
+			}
 		}
 	}
 	sub := &loop{
 		parent:   &parent,
 		label:    sp.Name,
-		system:   joinPrompt(promptRules, sp.Prompt, promptSpecialistTail, skillNote, language),
-		messages: []llm.Message{{Role: llm.RoleUser, Text: joinPrompt(in.Task, r.req.DelegateBrief, promptNow(r.e.now()))}},
+		system:   joinPrompt(promptRules, sp.Prompt, promptSpecialistTail, systemLanguage),
+		messages: []llm.Message{{Role: llm.RoleUser, Text: joinPrompt(in.Task, r.req.DelegateBrief, skillNote, taskLanguage, promptNow(r.e.now()))}},
 		tools:    tools,
 	}
 	out := r.loop(sub)

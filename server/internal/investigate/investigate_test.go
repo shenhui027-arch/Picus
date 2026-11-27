@@ -1057,7 +1057,7 @@ func TestUnreadableEvidenceGivesNoRootCause(t *testing.T) {
 // A report is written in the language of the person who asked for it; an automatic one, or a request
 // that names none, in the deployment's language.
 func TestReportLanguage(t *testing.T) {
-	// The submit tool says which language the body is written in; the body itself is never sent back for it.
+	// The first user message specifies the language for the report fields.
 	english := call(submitName, map[string]any{
 		"conclusion": conclusionInconclusive, "root_cause": "", "object": "api",
 		"evidence": []map[string]string{}, "gaps": []string{"No metrics for api in the window"},
@@ -1085,17 +1085,13 @@ func TestReportLanguage(t *testing.T) {
 	}
 	requests := model.Requests()
 	for i, want := range []string{agent.AnswerLanguage("zh-TW"), agent.AnswerLanguage("en"), agent.AnswerLanguage("zh-TW")} {
-		if i >= len(requests) || !strings.Contains(requests[i].System, want) {
+		if i >= len(requests) || !strings.Contains(requests[i].Messages[0].Text, want) {
 			t.Fatalf("request %d does not ask for %q", i, want)
 		}
 	}
-	for i, want := range []string{"繁體中文", "English", "繁體中文"} {
-		var described bool
-		for _, spec := range requests[i].Tools {
-			described = described || spec.Name == submitName && strings.Contains(spec.Description, "用 "+want+" 写")
-		}
-		if !described {
-			t.Fatalf("request %d: submit_report does not name %s", i, want)
+	for i, request := range requests[1:] {
+		if request.System != requests[0].System || string(requestPartJSON(t, request.Tools)) != string(requestPartJSON(t, requests[0].Tools)) {
+			t.Fatalf("request %d changed the prefix", i+1)
 		}
 	}
 }

@@ -285,20 +285,18 @@ func TestClipFields(t *testing.T) {
 	}
 }
 
-// The report of an English investigation is not checked for its language: the tool tells the model.
+// The tool asks for the language specified in the message without checking the submitted text.
 func TestBodyLanguageIsOnlyAskedFor(t *testing.T) {
 	chinese := args(map[string]any{
 		"root_cause": "api 内存耗尽，进程被系统杀掉",
 		"evidence":   []map[string]string{{"ref": "E1", "finding": "内存使用率持续升高"}},
 	})
-	if err := submitTool("en").Check(chinese, runSteps); err != nil {
-		t.Fatalf("Chinese body in an English report: %v", err)
+	tool := submitTool()
+	if err := tool.Check(chinese, runSteps); err != nil {
+		t.Fatalf("Chinese report body: %v", err)
 	}
-	for language, want := range map[string]string{"en": "English", "zh-TW": "繁體中文", "zh-CN": "简体中文"} {
-		tool := submitTool(language)
-		if !strings.Contains(tool.Description, "用 "+want+" 写") || !strings.Contains(string(tool.Schema), "用 "+want+" 写") {
-			t.Errorf("%s: the tool does not name %s", language, want)
-		}
+	if !strings.Contains(tool.Description, "首条消息指定的回答语言") || !strings.Contains(string(tool.Schema), "按指定的回答语言写") {
+		t.Fatal("submit_report lacks the language instruction")
 	}
 }
 
@@ -738,7 +736,7 @@ func TestConcludedCallIsCitable(t *testing.T) {
 		{"ref": "E2", "finding": "db 的日志与基线相比无变化，已排除；模板 T-0a1b2c 一直存在"},
 	}})
 	// The model never fetched the detail: the template ID could only be a guess.
-	if err := submitTool("zh-CN").Check(submission, steps); err == nil || !strings.Contains(err.Error(), "T-0a1b2c") {
+	if err := submitTool().Check(submission, steps); err == nil || !strings.Contains(err.Error(), "T-0a1b2c") {
 		t.Fatalf("an ID of an unread detail was taken: %v", err)
 	}
 	read := func(id int64, seq int, ref, result string) agent.Step {
@@ -746,15 +744,15 @@ func TestConcludedCallIsCitable(t *testing.T) {
 			Arguments: json.RawMessage(`{"ref":"` + ref + `"}`), Result: result}
 	}
 	// A read of another ref does not count.
-	if err := submitTool("zh-CN").Check(submission, append(slices.Clone(steps), read(13, 4, "E1", `T-0a1b2c`))); err == nil {
+	if err := submitTool().Check(submission, append(slices.Clone(steps), read(13, 4, "E1", `T-0a1b2c`))); err == nil {
 		t.Fatal("a read of another ref made the ID count")
 	}
 	// Read after the call: the ID counts, and the conclusion alone stands as evidence.
-	if err := submitTool("zh-CN").Check(submission, append(slices.Clone(steps), read(13, 4, "E2", `{"templates":[{"id":"T-0a1b2c"}]}`))); err != nil {
+	if err := submitTool().Check(submission, append(slices.Clone(steps), read(13, 4, "E2", `{"templates":[{"id":"T-0a1b2c"}]}`))); err != nil {
 		t.Fatalf("a concluded call was refused as evidence after its detail was read: %v", err)
 	}
 	plain := args(map[string]any{"evidence": []map[string]string{{"ref": "E1", "finding": "CPU 98%"}, {"ref": "E2", "finding": "db 的日志与基线相比无变化，已排除"}}})
-	if err := submitTool("zh-CN").Check(plain, steps); err != nil {
+	if err := submitTool().Check(plain, steps); err != nil {
 		t.Fatalf("a concluded call was refused as evidence: %v", err)
 	}
 }
@@ -771,12 +769,12 @@ func TestTruncatedCallCountsPagesRead(t *testing.T) {
 	submission := args(map[string]any{"evidence": []map[string]string{
 		{"ref": "E1", "finding": "模板 T-0a1b2c 新出现，模板 T-9f8e7d 突增"},
 	}})
-	if err := submitTool("zh-CN").Check(submission, steps); err == nil || !strings.Contains(err.Error(), "T-9f8e7d") {
+	if err := submitTool().Check(submission, steps); err == nil || !strings.Contains(err.Error(), "T-9f8e7d") {
 		t.Fatalf("an ID past the head was taken unread: %v", err)
 	}
 	read := agent.Step{ID: 12, Seq: 3, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E2",
 		Arguments: json.RawMessage(`{"ref":"E1"}`), Result: `{"id":"T-9f8e7d","change":"surge"}`}
-	if err := submitTool("zh-CN").Check(submission, append(slices.Clone(steps), read)); err != nil {
+	if err := submitTool().Check(submission, append(slices.Clone(steps), read)); err != nil {
 		t.Fatalf("an ID read with read_result after a truncated call was refused: %v", err)
 	}
 }

@@ -24,12 +24,11 @@ const (
 	maxSuggestions = 8  // names offered when a skill is not found
 )
 
-type catalogOrderKey struct{}
+type catalogSnapshotKey struct{}
 
-// WithCatalogOrder lets an investigation put related skills first using the same enabled skills
-// the source uses to build its catalog.
-func WithCatalogOrder(ctx context.Context, order func(map[string]Meta) []string) context.Context {
-	return context.WithValue(ctx, catalogOrderKey{}, order)
+// WithCatalogSnapshot lets an investigation route using the enabled skills in its catalog.
+func WithCatalogSnapshot(ctx context.Context, visit func(map[string]Meta)) context.Context {
+	return context.WithValue(ctx, catalogSnapshotKey{}, visit)
 }
 
 const loadSkillSchema = `{
@@ -115,6 +114,13 @@ func skillTools(ctx context.Context, c catalog, states map[string]state, run fun
 	if len(names) == 0 {
 		return nil, ""
 	}
+	if visit, ok := ctx.Value(catalogSnapshotKey{}).(func(map[string]Meta)); ok {
+		available := make(map[string]Meta, len(names))
+		for _, name := range names {
+			available[name] = c.skills[name].Meta
+		}
+		visit(available)
+	}
 	tool := agent.Tool{
 		Name:        LoadToolName,
 		Category:    "技能",
@@ -129,30 +135,10 @@ func skillTools(ctx context.Context, c catalog, states map[string]state, run fun
 		TurnState:   agent.TurnStateSets,
 		Run:         run,
 	}
-	return []agent.Tool{tool}, catalogNote(ctx, c, names)
+	return []agent.Tool{tool}, catalogNote(c, names)
 }
 
-func catalogNote(ctx context.Context, c catalog, names []string) string {
-	if order, ok := ctx.Value(catalogOrderKey{}).(func(map[string]Meta) []string); ok {
-		available := make(map[string]Meta, len(names))
-		for _, name := range names {
-			available[name] = c.skills[name].Meta
-		}
-		ordered := make([]string, 0, len(names))
-		listed := make(map[string]bool)
-		for _, name := range order(available) {
-			if _, ok := available[name]; ok && !listed[name] {
-				ordered = append(ordered, name)
-				listed[name] = true
-			}
-		}
-		for _, name := range names {
-			if !listed[name] {
-				ordered = append(ordered, name)
-			}
-		}
-		names = ordered
-	}
+func catalogNote(c catalog, names []string) string {
 	var note strings.Builder
 	note.WriteString(agent.SkillCatalogHeading)
 	for _, name := range names[:min(len(names), maxListed)] {
