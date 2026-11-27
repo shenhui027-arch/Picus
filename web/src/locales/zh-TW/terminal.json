@@ -197,7 +197,16 @@
     "toApprovals": "前往審批",
     "note": "需另一位維運批准，批准後開始計時。",
     "unavailable": "這台主機的終端不可用：{{reason}}",
-    "root": "以 root 身份"
+    "root": "以 root 身份",
+    "record": "記錄為變更",
+    "recordNote": "記下這次終端裡的命令、目錄和退出碼，之後可提煉成變更技能。",
+    "changeNew": "新建變更",
+    "changeJoin": "加入進行中的變更",
+    "changePick": "選擇變更",
+    "changeTitle": "變更標題",
+    "changeComponent": "元件",
+    "changeFrom": "原版本",
+    "changeTo": "目標版本"
   },
   "replay": {
     "title": "會話回放",

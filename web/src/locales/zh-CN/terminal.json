@@ -197,7 +197,16 @@
     "toApprovals": "前往审批",
     "note": "需另一位运维批准，批准后开始计时。",
     "unavailable": "这台主机的终端不可用：{{reason}}",
-    "root": "以 root 身份"
+    "root": "以 root 身份",
+    "record": "记录为变更",
+    "recordNote": "记下这次终端里的命令、目录和退出码，之后可提炼成变更技能。",
+    "changeNew": "新建变更",
+    "changeJoin": "加入进行中的变更",
+    "changePick": "选择变更",
+    "changeTitle": "变更标题",
+    "changeComponent": "组件",
+    "changeFrom": "原版本",
+    "changeTo": "目标版本"
   },
   "replay": {
     "title": "会话回放",

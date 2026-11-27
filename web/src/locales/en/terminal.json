@@ -200,7 +200,16 @@
     "toApprovals": "Go to Approvals",
     "note": "Another operator must approve; the window starts then.",
     "unavailable": "Terminals do not work on this machine: {{reason}}",
-    "root": "As root"
+    "root": "As root",
+    "record": "Record as a change",
+    "recordNote": "Records the commands, directories and exit codes of this terminal so they can become a change skill.",
+    "changeNew": "New change",
+    "changeJoin": "Join an open change",
+    "changePick": "Choose a change",
+    "changeTitle": "Change title",
+    "changeComponent": "Component",
+    "changeFrom": "From version",
+    "changeTo": "To version"
   },
   "replay": {
     "title": "Session replay",
