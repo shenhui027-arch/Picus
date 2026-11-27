@@ -54,6 +54,9 @@ func TestBuildPlanRecordedNginxUpgrade(t *testing.T) {
 	if len(p.Steps) != 7 {
 		t.Fatalf("steps: %+v", p.Steps)
 	}
+	if i := slices.IndexFunc(p.Params, func(param PlanParam) bool { return param.Name == "package" }); i < 0 || p.Params[i].Default != "nginx" {
+		t.Fatalf("package parameter should default to nginx: %+v", p.Params)
+	}
 	pre, version, verify := p.Steps[0], p.Steps[1], p.Steps[6]
 	if pre.Phase != PhasePrecheck || version.Phase != PhaseVersionCheck || verify.Phase != PhaseVerify ||
 		len(pre.Evidence)+len(version.Evidence) != 0 ||

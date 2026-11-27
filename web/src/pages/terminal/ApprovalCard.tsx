@@ -1,6 +1,7 @@
-import { ArrowDownToLine, ArrowUpFromLine, Server, ShieldAlert, ShieldCheck, UserRound, Video } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, History, Server, ShieldAlert, ShieldCheck, UserRound, Video } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { formatDuration } from '../../lib/format';
 import { Ago, Monogram, Swap, Switch, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -21,6 +22,8 @@ export function askOf(request: Pick<ActionRequest, 'params'>) {
     user: p.user ?? '',
     shell: p.shell ?? '',
     privileged: p.privileged === 'true',
+    /** The change the window records into, 0 when none. */
+    changeId: Number(p.change_id) > 0 ? Number(p.change_id) : 0,
   };
 }
 
@@ -167,6 +170,11 @@ export function TerminalCard({ request, device, reason = true, choice, className
       )}
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line bg-panel-2/40 px-4 py-2 text-xs text-muted">
         <Files upload={upload} download={download} />
+        {ask.changeId > 0 && (
+          <Link to={`/changes/${ask.changeId}`} className="inline-flex items-center gap-1 text-accent-fg hover:underline">
+            <History size={12} aria-hidden />{t('recordsChange', { id: ask.changeId })}
+          </Link>
+        )}
         <span className="ml-auto"><AlwaysOn /></span>
       </footer>
     </section>

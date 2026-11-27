@@ -151,7 +151,8 @@ func BuildPlan(in BuildPlanInput) Plan {
 	slices.Sort(units)
 	bounds := map[string]PlanParam{
 		"unit":    {Kind: ParamUnit, Values: slices.Compact(units)},
-		"package": {Kind: ParamPackage, Values: slices.Clone(entry.Packages)},
+		// The component's own package (nginx for nginx) is the usual choice; the runner may pick another listed one.
+		"package": {Kind: ParamPackage, Values: slices.Clone(entry.Packages), Default: defaultPackage(entry)},
 	}
 	for _, key := range entry.InstallRoots {
 		bounds[key] = PlanParam{Kind: ParamPathKey, Values: []string{key}}
@@ -380,4 +381,15 @@ func clipPlanText(s string, maxRunes int) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\x00", ""))
 	runes := []rune(s)
 	return string(runes[:min(maxRunes, len(runes))])
+}
+
+// defaultPackage is the package named like the component, else the first one listed.
+func defaultPackage(entry Entry) string {
+	if slices.Contains(entry.Packages, entry.Name) {
+		return entry.Name
+	}
+	if len(entry.Packages) > 0 {
+		return entry.Packages[0]
+	}
+	return ""
 }

@@ -324,6 +324,7 @@
     "transfers": "傳輸次數",
     "unlimited": "不限",
     "limited": "限制",
-    "limitInvalid": "填 1 到 10000 的整數"
+    "limitInvalid": "填 1 到 10000 的整數",
+    "recordsChange": "記錄到變更 #{{id}}"
   }
 }
