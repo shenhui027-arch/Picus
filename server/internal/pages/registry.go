@@ -65,7 +65,8 @@ var scalarPicks = map[string][]string{
 	// 运行月报 (PR-H). previous_* is the same measure over the 30 days before; it feeds the KPI
 	// "previous" comparison, never a card of its own.
 	"brief_month": {"incidents", "previous_incidents", "detect_minutes", "previous_detect_minutes",
-		"recover_minutes", "previous_recover_minutes", "adoption_pct", "previous_adoption_pct"},
+		"recover_minutes", "previous_recover_minutes", "adoption_pct", "previous_adoption_pct",
+		"raw_firings", "previous_raw_firings", "fault_groups", "previous_fault_groups", "compression_ratio", "previous_compression_ratio"},
 	// 事件复盘 (PR-F). A timing is null unless both of its time points are reliable.
 	"postmortem": {"status", "object", "severity", "services", "service_count", "duration_seconds", "detect_seconds",
 		"recover_seconds", "episode_number", "episode_count", "incident_span_seconds", "metric_peak", "metric_threshold",
@@ -179,7 +180,7 @@ func unitOf(s Source, metric, pick string) string {
 	case strings.HasSuffix(pick, "_minutes") || pick == "minutes":
 		return "min"
 	case pick == "count" || strings.HasSuffix(pick, "_count") || strings.HasPrefix(pick, "levels."),
-		s.Kind == "brief_month" && oneOf(pick, "incidents", "previous_incidents"),
+		s.Kind == "brief_month" && oneOf(pick, "incidents", "previous_incidents", "raw_firings", "previous_raw_firings", "fault_groups", "previous_fault_groups"),
 		s.Kind == "inspection_run" && oneOf(pick, "pass", "fail", "warn", "nodata", "devices", "covered_devices", "coverage"),
 		oneOf(s.Kind, "log_stats", "log_samples", "query_logql", "get_restarts") && oneOf(pick, "total", "returned"),
 		s.Kind == "security" && oneOf(pick, "pass", "total", "unknown", "critical", "high", "medium", "low", "scanned"):

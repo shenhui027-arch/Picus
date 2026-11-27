@@ -264,5 +264,5 @@ func resolveRule(r Rule, profiles map[Category]Profile) (Resolved, error) {
 	if r.Severity != "" {
 		severity = r.Severity
 	}
-	return Resolved{Rule: r, Profile: p, Enabled: r.Enabled == nil || *r.Enabled, Severity: severity}, nil
+	return Resolved{Rule: r, Profile: p, Enabled: r.Enabled == nil || *r.Enabled, Shadow: r.Mode == ModeShadow, Severity: severity}, nil
 }

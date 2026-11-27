@@ -17,6 +17,7 @@ import { SkeletonRows } from '../mcp/parts';
 import { anomalyRulesDir, deletable, isAnomaly, isUnsaved, matchesRuleSearch, ruleMetricsHref, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleInput, type RuleSource } from './api';
 import { AnomalyCategoryBadge, AnomalyFormBadge, DeliveryBar, EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';
+import { ShadowBadge } from './AnomalyNoiseCard';
 import { RuleEditor, type EditorTarget } from './RuleEditor';
 
 type StateFilter = 'all' | 'firing' | 'pending' | 'inactive' | 'disabled';
@@ -290,6 +291,10 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
                           <span className="mt-1 flex flex-wrap items-center gap-1.5">
                             <AnomalyCategoryBadge category={rule.anomaly.category} />
                             <AnomalyFormBadge form={rule.anomaly.form} family={rule.anomaly.family} />
+                            <ShadowBadge anomaly={rule.anomaly} />
+                            {rule.anomaly.noise && (
+                              <span className="text-xs tabular-nums text-muted">{t('noise.listFirings', { count: rule.anomaly.noise.firings_7d })}</span>
+                            )}
                             {rule.group && <span className="truncate text-xs text-dim">{rule.group}</span>}
                           </span>
                         ) : (

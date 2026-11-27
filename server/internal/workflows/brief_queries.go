@@ -44,7 +44,7 @@ func BriefReadTools(pool *pgxpool.Pool, zone string) []agent.Tool {
 		read(briefActivity, "告警、事件和待审批汇总", activitySQL, zone),
 		read(briefSecurity, "主机安全高危发现与处置进度", securitySQL),
 		read(briefHostDisk, "在线 Edge 主机磁盘使用率前 10 名", hostDiskSQL, edgeproto.OfflineAfter.Seconds()),
-		read(briefMonth, "近 30 天事件数、发现与恢复用时、AI 定位采纳率与重大事件", monthSQL, zone),
+		read(briefMonth, "近 30 天事件数、发现与恢复用时、AI 定位采纳率、告警压缩率与重大事件", monthSQL, zone),
 		read(briefMonthServices, "近 30 天按服务的事件数", monthServicesSQL, zone),
 		read(briefMonthRules, "近 30 天重复触发最多的告警规则", monthRulesSQL, zone),
 		read(briefMonthActions, "复盘改进措施跟踪", monthActionsSQL, zone),
@@ -125,6 +125,21 @@ const monthSQL = monthEpisodeReportsSQL + `, episode_metrics AS (
 		round(100.0 * count(*) FILTER (WHERE NOT current_period AND status = 'confirmed') /
 			NULLIF(count(*) FILTER (WHERE NOT current_period), 0), 1) AS previous_adoption_pct
 	FROM reviews
+), firing_counts AS (
+	SELECT count(*) FILTER (WHERE g.starts_at >= p.period_start) AS raw_firings,
+		count(*) FILTER (WHERE g.starts_at < p.period_start) AS previous_raw_firings
+	FROM incident_alert_generations g CROSS JOIN period p
+	WHERE g.starts_at >= p.previous_start AND g.starts_at < p.period_end
+), group_counts AS (
+	SELECT count(*) FILTER (WHERE g.started_at >= p.period_start) AS fault_groups,
+		count(*) FILTER (WHERE g.started_at < p.period_start) AS previous_fault_groups
+	FROM fault_groups g CROSS JOIN period p
+	WHERE g.started_at >= p.previous_start AND g.started_at < p.period_end
+), compression AS (
+	SELECT f.*, g.*,
+		round(f.raw_firings::numeric / NULLIF(g.fault_groups, 0), 1) AS compression_ratio,
+		round(f.previous_raw_firings::numeric / NULLIF(g.previous_fault_groups, 0), 1) AS previous_compression_ratio
+	FROM firing_counts f CROSS JOIN group_counts g
 ), days AS (
 	SELECT p.start_day + n AS day FROM period p CROSS JOIN generate_series(0, 29) AS days(n)
 ), daily_counts AS (
@@ -158,14 +173,14 @@ const monthSQL = monthEpisodeReportsSQL + `, episode_metrics AS (
 	) r ON true
 	LEFT JOIN postmortems pm ON pm.incident_id = m.id
 )
-SELECT (to_jsonb(episode_metrics) || to_jsonb(adoption) || jsonb_build_object(
+SELECT (to_jsonb(episode_metrics) || to_jsonb(adoption) || to_jsonb(compression) || jsonb_build_object(
 	'window', jsonb_build_object('start', p.period_start, 'end', p.period_end),
 	'categories', (SELECT jsonb_agg(jsonb_build_object(
 		'label', to_char(day, 'MM-DD'), 'series', severity, 'value', value, 'unit', 'count') ORDER BY day, severity) FROM buckets),
 	'rows', (SELECT COALESCE(jsonb_agg(to_jsonb(r) - 'id' - 'started_at' ORDER BY severity, started_at, id), '[]'::jsonb) FROM major_rows r),
 	'total', (SELECT count(*) FROM major_durations)
 ))::text
-FROM period p CROSS JOIN episode_metrics CROSS JOIN adoption`
+FROM period p CROSS JOIN episode_metrics CROSS JOIN adoption CROSS JOIN compression`
 
 // monthServicesSQL ranks service or incident object labels by the number of episode starts.
 const monthServicesSQL = monthWindowSQL + `, counts AS (

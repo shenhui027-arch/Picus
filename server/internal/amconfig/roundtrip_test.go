@@ -54,6 +54,13 @@ func TestRoundTripKeepsWhereAlertsGo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generated configuration does not load: %v\n%s", err, generated)
 	}
+	for _, labels := range sampleAlerts {
+		shadow := maps.Clone(labels)
+		shadow["picus_shadow"] = "true"
+		if got := regenerated.Receivers(shadow); !slices.Equal(got, []string{"picus"}) {
+			t.Errorf("shadow alert %v reached %v, want only picus", shadow, got)
+		}
+	}
 	receiverOf := map[string]string{}
 	for _, ch := range imported.Channels {
 		receiverOf[ch.Name] = ch.Receiver
@@ -131,5 +138,21 @@ func TestRoundTripKeepsWhereAlertsGo(t *testing.T) {
 	}
 	if same, diff, err := Equivalent(generated, changed); err != nil || same || len(diff) == 0 {
 		t.Fatalf("a changed timer is not reported: %v %v %v", same, diff, err)
+	}
+}
+
+func TestGenerateInstallsShadowRouteWithoutPassthrough(t *testing.T) {
+	generated, err := Generate(GenerateInput{WebhookURL: "http://picus:8080/api/v1/incidents/alertmanager", TokenFile: "/tmp/t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(generated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := cfg.Route.Routes
+	if len(routes) != 1 || routes[0].Receiver != "picus" || routes[0].Continue ||
+		len(routes[0].Matchers) != 1 || routes[0].Matchers[0].String() != `picus_shadow="true"` {
+		t.Fatalf("unexpected shadow route:\n%s", generated)
 	}
 }

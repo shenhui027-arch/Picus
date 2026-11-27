@@ -28,6 +28,20 @@ export interface AnomalyInfo {
   volume_min: number | null;
   new_normal_after?: string;
   records: Record<string, string>;
+  /** `shadow`: alerts are only counted, no incident opens. */
+  mode?: 'active' | 'shadow' | string;
+  /** How loud the rule has been; absent when the statistics could not be read. */
+  noise?: AnomalyNoise | null;
+}
+
+/** An anomaly rule's noise over the last 7 and 30 days (firings, and what its investigations found). */
+export interface AnomalyNoise {
+  firings_7d: number;
+  firings_30d: number;
+  avg_minutes_30d: number | null;
+  investigated_30d: number;
+  no_fault_30d: number;
+  confirmed_30d: number;
 }
 
 export interface Rule {
@@ -142,6 +156,11 @@ export const rulesDir = 'alert-rules';
 export const anomalyRulesDir = 'anomaly-rules';
 export const anomalyProfilesDir = 'anomaly-profiles';
 
+/** Builds the catalog payload for an anomaly rule's mode (`{name, mode}` over any existing UI overrides). */
+export function buildAnomalyModeValue(ruleKey: string, mode: 'active' | 'shadow', uiValue?: Record<string, unknown> | null): Record<string, unknown> {
+  return { ...(uiValue ?? {}), name: ruleKey, mode };
+}
+
 /** Builds the catalog payload for toggling an anomaly rule (`{name, enabled}` over any existing UI overrides). */
 export function buildAnomalyToggleValue(ruleKey: string, enabled: boolean, uiValue?: Record<string, unknown> | null): Record<string, unknown> {
   return { ...(uiValue ?? {}), name: ruleKey, enabled };
@@ -235,6 +254,26 @@ function useRefreshList() {
 
 export function useRulesRefresh() {
   return useRefreshList();
+}
+
+/** Puts an anomaly rule in shadow or takes it live, through its catalog entry like enabling it. */
+export function useSetAnomalyMode() {
+  const refresh = useRefreshList();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ rule, mode }: { rule: Rule; mode: 'active' | 'shadow' }) => {
+      const key = rule.anomaly?.rule;
+      if (!key) throw new Error('missing anomaly rule key');
+      const path = `/catalog/${anomalyRulesDir}/entries/${encodeURIComponent(key)}`;
+      const entry = await client.fetchQuery({
+        queryKey: catalogKeys.entry(anomalyRulesDir, key),
+        queryFn: () => api<CatalogEntry<Record<string, unknown>>>(path),
+        staleTime: 0,
+      });
+      return api<unknown>(path, { method: 'PUT', body: { value: buildAnomalyModeValue(key, mode, entry.ui_value), base_version: entry.version } });
+    },
+    onSettled: refresh,
+  });
 }
 
 /** Enables or disables a custom or anomaly rule via its catalog entry. */

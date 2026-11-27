@@ -94,6 +94,7 @@ var (
 		{Path: "volume.expr", Merge: "fixed", Note: "已有规则的该字段不能修改。"},
 		{Path: "volume.min", Merge: "replace"},
 		{Path: "enabled", Merge: "replace"},
+		{Path: "mode", Merge: "replace"},
 		{Path: "severity", Merge: "replace"},
 		{Path: "detect.*", Merge: "replace", Note: "覆盖所属类别的同名参数。"},
 		{Path: "weekly", Merge: "replace"},
@@ -165,6 +166,10 @@ func resolve(root string) (*Pack, []Profile, []Rule, error) {
 	pack := &Pack{Profiles: byCategory}
 	alerts := make(map[string]string)
 	for _, r := range rules {
+		if !validMode(r.value.Mode) {
+			issues.Add(r.at(fieldErr("mode", "运行模式应为 active 或 shadow")))
+			continue
+		}
 		resolved, err := resolveRule(r.value, byCategory)
 		if err == nil {
 			err = validateRule(resolved)

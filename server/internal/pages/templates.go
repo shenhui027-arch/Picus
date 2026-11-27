@@ -632,7 +632,7 @@ var pageTemplates = append(append(artifactTemplates(), postmortemTemplate()), []
 		// incident count and the trend is optional so an environment with one incident still renders.
 		Key: "monthly-ops-review", Version: 1, Title: "运行月报", Category: TemplateCategoryPeriodic,
 		Sections: []TemplateSection{
-			{Number: "1", TitleKey: "doc.sections.monthlyTrend", BlockKeys: []string{"metrics", "trend"}},
+			{Number: "1", TitleKey: "doc.sections.monthlyTrend", BlockKeys: []string{"metrics", "compression", "trend"}},
 			{Number: "2", TitleKey: "doc.sections.monthlyHotspots", BlockKeys: []string{"services", "rules"}},
 			{Number: "3", TitleKey: "doc.sections.majorIncidents", BlockKeys: []string{"major"}},
 			{Number: "4", TitleKey: "doc.sections.improvementTracking", BlockKeys: []string{"actions"}},
@@ -643,6 +643,8 @@ var pageTemplates = append(append(artifactTemplates(), postmortemTemplate()), []
 			{Key: "detect", LabelKey: "pages.briefSlots.monthDetect", Sources: []SlotSource{{"brief_month", "detect_minutes"}}},
 			{Key: "recover", LabelKey: "pages.briefSlots.monthRecover", Sources: []SlotSource{{"brief_month", "recover_minutes"}}},
 			{Key: "adoption", LabelKey: "pages.briefSlots.monthAdoption", Sources: []SlotSource{{"brief_month", "adoption_pct"}}},
+			{Key: "compression", LabelKey: "diff.currentIssue", Sources: []SlotSource{{"brief_month", "compression_ratio"}}},
+			{Key: "previous_compression", LabelKey: "diff.previousIssue", Sources: []SlotSource{{"brief_month", "previous_compression_ratio"}}},
 			{Key: "trend", LabelKey: "pages.briefSlots.monthTrend", Required: true, Sources: []SlotSource{{"brief_month", "categories"}}},
 			{Key: "services", LabelKey: "pages.briefSlots.monthServices", Sources: []SlotSource{{"brief_month_services", "categories"}}},
 			{Key: "rules", LabelKey: "pages.briefSlots.monthRules", Sources: []SlotSource{{"brief_month_rules", "categories"}}},
@@ -651,6 +653,7 @@ var pageTemplates = append(append(artifactTemplates(), postmortemTemplate()), []
 		},
 		Blocks: []TemplateBlock{
 			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"incidents"}, OptionalSlots: []string{"detect", "recover", "adoption"}},
+			{Key: "compression", Type: "kv", Width: "full", Title: "告警压缩率", Slots: []string{"compression"}, OptionalSlots: []string{"previous_compression"}},
 			{Key: "trend", Type: "chart", Kind: "stacked_bar", Width: "full", TitleKey: "pages.panels.monthlyIncidentTrend", Unit: "count", Slots: []string{"trend"}},
 			{Key: "services", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.incidentsByService", Unit: "count", Orientation: "horizontal", Slots: []string{"services"}},
 			{Key: "rules", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.repeatedAlertRules", Unit: "count", Orientation: "horizontal", Slots: []string{"rules"}},

@@ -247,6 +247,7 @@ func briefTemplates(lang string) []Template {
 			query("month_rules", briefMonthRules, map[string]any{}), query("month_actions", briefMonthActions, map[string]any{}),
 		}, map[string]pages.TemplateBinding{"incidents": bind("month", "incidents"), "detect": bind("month", "detect_minutes"),
 			"recover": bind("month", "recover_minutes"), "adoption": bind("month", "adoption_pct"), "trend": bind("month", "categories"),
+			"compression": bind("month", "compression_ratio"), "previous_compression": bind("month", "previous_compression_ratio"),
 			"services": bind("month_services", "categories"), "rules": bind("month_rules", "categories"),
 			"major": bind("month", "rows"), "actions": bind("month_actions", "rows")}))
 	}

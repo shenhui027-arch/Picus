@@ -229,5 +229,25 @@
       "bounded": "For metrics with a physical limit, keep using predict_linear to estimate when they fill up",
       "excluded": "The selected metric is excluded for this category"
     }
+  },
+  "noise": {
+    "title": "Noise and mode",
+    "shadow": "Shadow",
+    "shadowHint": "Alerts are only counted: no incident, no notification, no investigation",
+    "shadowNote": "In shadow: evaluated and sent to Alertmanager as usual, but Picus only counts the firings. Take it live once it has proved quiet.",
+    "toShadow": "Run in shadow",
+    "goLive": "Take live",
+    "noPermission": "Needs an admin and an editable site catalog",
+    "changeFailed": "Could not change the mode",
+    "firings": "Firings",
+    "firingsValue": "{{week}} in 7 days, {{month}} in 30 days",
+    "avgDuration": "Average length",
+    "minutes": "{{value}} min",
+    "investigations": "Investigations",
+    "investigationsValue": "{{total}} in 30 days: {{noFault}} found no fault, {{confirmed}} confirmed",
+    "unavailable": "Statistics unavailable",
+    "window": "From incidents, investigations and shadow firings, up to now.",
+    "listFirings_one": "{{count}} in 7 days",
+    "listFirings_other": "{{count}} in 7 days"
   }
 }

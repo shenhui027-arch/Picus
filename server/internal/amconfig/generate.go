@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/common/model"
 	"gopkg.in/yaml.v3"
 	"picus/internal/alertpolicy"
+	"picus/internal/anomaly"
 )
 
 // ungroupedLabel keeps all alerts in one group by grouping on a label that is absent.
@@ -76,12 +77,15 @@ func Generate(in GenerateInput) (string, error) {
 		}
 		names[name.Value] = true
 	}
+	routes := []any{map[string]any{
+		"matchers": []string{anomaly.LabelShadow + `="true"`}, "receiver": "picus",
+	}}
 	if in.Policies != nil && slices.ContainsFunc(in.Policies.Entries, func(e alertpolicy.PolicyEntry) bool { return e.Passthrough != "" }) {
 		tree, useNull, err := passthroughRoute(in.Policies.Entries)
 		if err != nil {
 			return "", err
 		}
-		root["routes"] = []any{map[string]any{"receiver": "picus", "continue": true}, tree}
+		routes = append(routes, map[string]any{"receiver": "picus", "continue": true}, tree)
 		if useNull {
 			if names["picus-null"] {
 				return "", errors.New("透传接收器名称 picus-null 与空接收器重名")
@@ -89,6 +93,7 @@ func Generate(in GenerateInput) (string, error) {
 			receivers = append(receivers, map[string]any{"name": "picus-null"})
 		}
 	}
+	root["routes"] = routes
 	output["receivers"] = append(receivers, remaining...)
 	var inhibits []map[string]any
 	for _, rule := range in.Inhibits {

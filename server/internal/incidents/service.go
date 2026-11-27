@@ -61,13 +61,20 @@ func (e conflictError) Error() string { return e.text }
 // ingest applies one Alertmanager notification. Each group key commits on its own, so a failure
 // leaves earlier groups applied; Alertmanager retries the whole body and the repeats are no-ops.
 func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
-	var local, external []webhookAlert
+	var local, external, shadow []webhookAlert
 	for _, alert := range payload.Alerts {
+		if alert.Labels[labelShadow] == "true" {
+			shadow = append(shadow, alert)
+			continue
+		}
 		if _, ok := alert.Labels[LabelPicusKey]; ok {
 			local = append(local, alert)
 		} else {
 			external = append(external, alert)
 		}
+	}
+	if err := s.recordShadow(ctx, shadow); err != nil {
+		return err
 	}
 	if err := s.routeBack(ctx, local); err != nil {
 		return err
