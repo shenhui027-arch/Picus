@@ -33,6 +33,7 @@ import { publishBlockReason, shortDigest, type EvidenceSelection } from './model
 import { PackageFilesTab } from './PackageFilesTab';
 import { ExecutableBadge, FindingCountBadges, OutcomeBadge, RevisionStatusBadge } from './parts';
 import { PlanEditor } from './PlanEditor';
+import { configApplySteps, ReviewConfigTrigger } from './ReviewConfigDialog';
 import { PlanTab, type PlanFocusTarget } from './PlanTab';
 import { ArchiveDialog, PublishDialog } from './ReviewDialogs';
 import { StartRunDialog } from './StartRunDialog';
@@ -218,6 +219,10 @@ export function ChangeSkillDetailPage() {
                 <Pencil size={14} aria-hidden />
                 {t('review.edit')}
               </Button>
+            )}
+
+            {draft.status === 'draft' && !draft.can_edit && me?.role === 'admin' && configApplySteps(draft).length > 0 && (
+              <ReviewConfigTrigger draft={draft} />
             )}
 
             {draft.can_archive && (

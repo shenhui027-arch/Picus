@@ -41,8 +41,6 @@ interface StepDraft extends Omit<PlanStep, 'params' | 'probes' | 'evidence' | 'd
   configFieldsText: string;
 }
 
-const configFormats: ConfigFormat[] = ['nginx', 'redis', 'properties'];
-
 interface RollbackDraft extends Omit<RollbackStep, 'params'> {
   paramsText: string;
 }
@@ -204,10 +202,6 @@ export function PlanEditor({
   const { t } = useTranslation('changeSkills');
   const baseline = useMemo(() => JSON.stringify(toPlanPayload(toEditorState(initialPlan))), [initialPlan]);
   const [state, setState] = useState<EditorState>(() => toEditorState(initialPlan));
-
-  function setStep(idx: number, patch: Partial<StepDraft>) {
-    update(prev => ({ ...prev, steps: prev.steps.map((item, i) => (i === idx ? { ...item, ...patch } : item)) }));
-  }
 
   function update(updater: (prev: EditorState) => EditorState) {
     const next = updater(state);
@@ -811,46 +805,6 @@ export function PlanEditor({
                 </Field>
               </div>
 
-              {step.action?.trim() === 'config.apply' && (
-                <fieldset className="ui-reveal m-0 grid grid-cols-1 gap-2 rounded-lg border border-line p-3 md:grid-cols-[1fr_140px]">
-                  <legend className="px-1 text-xs font-medium text-muted">{t('plan.configEdit')}</legend>
-                  <Field label={t('plan.configFile')}>
-                    {control => (
-                      <Input
-                        {...control}
-                        className="font-mono"
-                        placeholder="nginx.conf"
-                        value={step.configFile}
-                        onChange={event => setStep(idx, { configFile: event.target.value })}
-                      />
-                    )}
-                  </Field>
-                  <Field label={t('plan.configFormat')}>
-                    {control => (
-                      <Select value={step.configFormat} onValueChange={value => setStep(idx, { configFormat: value as ConfigFormat })}>
-                        <SelectTrigger id={control.id} aria-label={t('plan.configFormat')}><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          {configFormats.map(format => <SelectItem key={format} value={format}>{format}</SelectItem>)}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  </Field>
-                  <div className="md:col-span-2">
-                    <Field label={t('plan.configFields')}>
-                      {control => (
-                        <Textarea
-                          {...control}
-                          rows={3}
-                          className="font-mono"
-                          placeholder="worker_processes=2"
-                          value={step.configFieldsText}
-                          onChange={event => setStep(idx, { configFieldsText: event.target.value })}
-                        />
-                      )}
-                    </Field>
-                  </div>
-                </fieldset>
-              )}
 
               <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                 <Field label={t('plan.evidence')}>

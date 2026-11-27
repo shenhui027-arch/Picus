@@ -189,11 +189,7 @@
       "path_key": "Host path key",
       "int": "Integer",
       "enum": "Enum"
-    },
-    "configEdit": "Configuration edit (applied as reviewed)",
-    "configFile": "File (relative to the config root)",
-    "configFormat": "Format",
-    "configFields": "Fields, one key=value per line"
+    }
   },
   "files": {
     "empty": "No rendered package files",
@@ -272,5 +268,15 @@
     "remark": "Note",
     "cancel": "Cancel",
     "submit": "Close change"
+  },
+  "reviewConfig": {
+    "action": "Fill in config edits",
+    "title": "Review and fill in config edits",
+    "note": "An admin other than the author fills in the configuration edits; only these change, the rest of the plan stays as it is.",
+    "file": "File (relative to the config root)",
+    "format": "Format",
+    "fields": "Fields, one key=value per line",
+    "cancel": "Cancel",
+    "submit": "Save config edits"
   }
 }

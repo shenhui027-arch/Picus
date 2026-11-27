@@ -240,3 +240,22 @@ func TestDenoiseKeepsUnretriedFailure(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// A check that throws its output away (curl -o /dev/null) is not a write of the change.
+func TestDenoiseDiscardedOutputIsNotAWrite(t *testing.T) {
+	ok := 0
+	t0 := time.Date(2026, 11, 27, 9, 26, 0, 0, time.UTC)
+	in := DenoiseInput{Component: "nginx", SessionStarts: map[int64]time.Time{4: t0}, Events: []changes.Event{{
+		ID: 7, WindowID: 6, SessionID: 4, DeviceID: 2, Seq: 1, Kind: changes.KindCommand, StartedAt: t0.Add(time.Minute),
+		Command: `curl -s -o /dev/null -w '%{http_code}\n' localhost:18080; nginx -v`, ExitCode: &ok,
+	}}}
+	got := Denoise(in, Current())
+	for _, s := range got.Steps {
+		if s.Kind == CandidateWrite {
+			t.Fatalf("discarded output became a write step: %+v", s)
+		}
+	}
+	if len(got.Side) != 1 || got.Side[0].Reason != SideTempFile {
+		t.Fatalf("side = %+v, steps = %+v", got.Side, got.Steps)
+	}
+}

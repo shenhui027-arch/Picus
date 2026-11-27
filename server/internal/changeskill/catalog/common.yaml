@@ -14,7 +14,7 @@ name: common
 # 这些前缀不改变命令的归类，先去掉再看后面的程序。sudo -i、sudo -s、sudo su 是身份切换，单独列在下面。
 wrappers: [sudo, time, nice, ionice, nohup, command, stdbuf, timeout]
 # 写到这些目录下的文件算临时文件，相关命令移到旁证。
-temp_paths: [/tmp/, /var/tmp/, /dev/shm/]
+temp_paths: [/tmp/, /var/tmp/, /dev/shm/, /dev/null]
 commands:
   - {programs: [ls, ll, la, pwd, clear, reset, history, whoami, id, hostname, date, uptime, which, type, alias, tty, w, who, last], class: browse}
   - {programs: [cd, pushd, popd], class: cwd}
