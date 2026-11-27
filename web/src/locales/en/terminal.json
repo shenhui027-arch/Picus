@@ -327,6 +327,7 @@
     "transfers": "Transfers",
     "unlimited": "Unlimited",
     "limited": "Limit",
-    "limitInvalid": "A whole number from 1 to 10000"
+    "limitInvalid": "A whole number from 1 to 10000",
+    "recordsChange": "Records into change #{{id}}"
   }
 }

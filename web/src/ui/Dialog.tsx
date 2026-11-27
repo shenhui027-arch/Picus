@@ -49,7 +49,8 @@ export function DialogContent({ title, description, size = 'md', align = 'center
 }
 
 export function DialogFooter({ children }: { children: ReactNode }) {
-  return <div className="mt-1 flex justify-end gap-2">{children}</div>;
+  // Sticky, so a long dialog that scrolls keeps its buttons in view.
+  return <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex justify-end gap-2 bg-panel px-4 pb-4 pt-1">{children}</div>;
 }
 
 /**
