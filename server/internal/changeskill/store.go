@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -70,9 +71,21 @@ func (m *Module) Extract(ctx context.Context, user auth.User, changeID int64, re
 		return Draft{}, err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, m.opts.ProposeTimeout)
-	plan, findings, _, err := Propose(callCtx, client, BuildProposeInput(src, req.Kind, evidence, entry))
+	started := time.Now()
+	plan, findings, usage, err := Propose(callCtx, client, BuildProposeInput(src, req.Kind, evidence, entry))
 	cancel()
 	if err != nil {
+		// The API answers only "proposal_failed"; the cause (service error, stop reason, unreadable
+		// plan) is kept here so a failed extraction can be diagnosed without another paid call.
+		var top []string
+		for _, f := range findings {
+			if f.Field == "$" {
+				top = append(top, f.Message)
+			}
+		}
+		slog.Warn("change skill extraction failed", "change", changeID, "model", model.Name, "error", err,
+			"seconds", int(time.Since(started).Seconds()), "input_tokens", usage.InputTokens,
+			"output_tokens", usage.OutputTokens, "findings", top)
 		return Draft{}, err
 	}
 	// Configuration edits are supplied by a human reviewer after extraction.
