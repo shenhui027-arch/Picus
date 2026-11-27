@@ -311,6 +311,35 @@ func TestScopeKey(t *testing.T) {
 	}
 }
 
+func TestRollbackPlanUsesRestorePointRetention(t *testing.T) {
+	createdAt := time.Date(2026, time.November, 27, 0, 0, 0, 0, time.UTC)
+	point := &edgeproto.BackupReceipt{
+		ID: backupID, Root: testRoot, CreatedAt: createdAt.Add(2 * time.Hour),
+		ExpiresAt: createdAt.Add(170 * time.Hour),
+		Files:     []edgeproto.BackupFile{{Path: testRoot + "/" + testFile, SHA256: beforeDigest}},
+	}
+	apply := StepRecord{
+		ID: 1, Seq: 1, DeviceID: canaryID, Direction: DirectionForward, Action: "config.apply", Status: StepSucceeded,
+		Params:  map[string]string{"root": testRoot, "file": testFile, "backup_id": point.ID},
+		Backup:  point,
+		Receipt: &edgeproto.ChangeReceipt{After: &edgeproto.ChangeState{Config: map[string]string{testRoot + "/" + testFile: afterDigest}}},
+	}
+	run := Run{Status: RunExpired, ExpiresAt: createdAt.Add(24 * time.Hour), Steps: []StepRecord{apply},
+		Plan: RunPlan{Rollback: []PlannedRollback{{ForSeq: apply.Seq, Action: "config.restore"}}}}
+	steps, _, _, reason := planRollback(run, createdAt.Add(36*time.Hour))
+	if !canPlanRollback(run) || reason != "" || len(steps) != 1 ||
+		steps[0].Params["backup_id"] != point.ID || steps[0].Params["expect"] != afterDigest {
+		t.Fatalf("next-day rollback: steps=%+v reason=%q", steps, reason)
+	}
+	if _, _, blocked, reason := planRollback(run, point.ExpiresAt); blocked.ID != apply.ID || reason != ReasonBackupExpired {
+		t.Fatalf("rollback at point expiry: step=%d reason=%q", blocked.ID, reason)
+	}
+	run.Steps[0].Backup = nil
+	if _, _, _, reason := planRollback(run, createdAt.Add(36*time.Hour)); reason != ReasonBackupMissing {
+		t.Fatalf("rollback without point evidence: reason=%q", reason)
+	}
+}
+
 func TestQualifies(t *testing.T) {
 	p, err := BuildPlan(buildInput())
 	if err != nil {

@@ -670,7 +670,20 @@ func TestResolveUnknown(t *testing.T) {
 }
 
 func TestRollbackRestoresOnlyTheAppliedPoint(t *testing.T) {
-	for _, tc := range []struct{ name, reason string }{{"valid", ""}, {"expired", ReasonRollbackManual}, {"external", ReasonExternalChange}, {"drift after approval", ""}} {
+	for _, tc := range []struct {
+		name      string
+		age, wait time.Duration
+		reason    string
+	}{
+		{name: "next day", age: 36 * time.Hour},
+		{name: "approval crosses forward deadline", age: 23 * time.Hour, wait: 75 * time.Minute},
+		{name: "expired point", age: 170 * time.Hour, reason: ReasonBackupExpired},
+		{name: "cleaned point", age: 36 * time.Hour, reason: ReasonBackupMissing},
+		{name: "external", age: 36 * time.Hour, reason: ReasonExternalChange},
+		{name: "drift after approval", age: 36 * time.Hour},
+		{name: "rollback plan expires", age: 36 * time.Hour},
+		{name: "point expires after approval", age: 36 * time.Hour},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newChangeRunEnv(t, true)
 			run, _ := e.first()
@@ -679,24 +692,59 @@ func TestRollbackRestoresOnlyTheAppliedPoint(t *testing.T) {
 			if run.Status != RunFailed || e.requestCount(run.ID, followerID) != 0 {
 				t.Fatalf("forward: %+v", run)
 			}
-			if tc.name == "expired" {
-				e.edge.points[canaryID].ExpiresAt = e.now.Add(-time.Hour)
-				e.exec(`UPDATE change_run_steps SET backup=jsonb_set(backup,'{expires_at}',to_jsonb($2::timestamptz))
-     WHERE run_id=$1 AND backup IS NOT NULL`, run.ID, e.now.Add(-time.Hour))
+			// Age the forward evidence, leaving the approval API's PostgreSQL clock near
+			// the simulated approval time. The restore point was made at hour 2.
+			approvalAt := e.now
+			e.now = approvalAt.Add(-tc.wait)
+			createdAt := e.now.Add(-tc.age)
+			forwardExpiry := createdAt.Add(e.m.opts.RunTTL)
+			point := e.edge.points[canaryID]
+			point.CreatedAt = createdAt.Add(2 * time.Hour)
+			point.ExpiresAt = e.m.BackupExpiry(point.CreatedAt)
+			if tc.name == "point expires after approval" {
+				point.ExpiresAt = approvalAt.Add(5 * time.Minute)
+			}
+			e.exec(`UPDATE change_runs SET created_at=$2, expires_at=$3, mode='group' WHERE id=$1`,
+				run.ID, createdAt, forwardExpiry)
+			e.exec(`UPDATE change_run_steps SET backup=$2 WHERE run_id=$1 AND backup IS NOT NULL`, run.ID, point)
+			if tc.name == "cleaned point" {
+				delete(e.edge.points, canaryID)
 			}
 			if tc.name == "external" {
 				e.edge.digests[canaryID] = strings.Repeat("e", 64)
 			}
-			e.exec(`UPDATE change_runs SET mode='group' WHERE id=$1`, run.ID)
-			run, err := e.m.PlanRollback(t.Context(), e.approver, run.ID, "restore previous state")
-			e.check(err)
+			call := func(method, suffix, body string) Run {
+				t.Helper()
+				req := httptest.NewRequest(method, fmt.Sprintf("/api/v1/change-runs/%d%s", run.ID, suffix), strings.NewReader(body))
+				req.AddCookie(e.cookies[e.requester.ID])
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				e.handler.ServeHTTP(w, req)
+				if w.Code != http.StatusOK {
+					t.Fatalf("%s %s: %d %s", method, suffix, w.Code, w.Body)
+				}
+				var result Run
+				e.check(json.Unmarshal(w.Body.Bytes(), &result))
+				return result
+			}
+			run = call(http.MethodGet, "", "")
+			eligible := tc.reason != ReasonBackupExpired // A cleaned point is discovered by the live host precheck.
+			if run.CanRollback != eligible || run.CanStart || !run.ExpiresAt.Equal(forwardExpiry) ||
+				(!eligible && run.RollbackUnavailableReason != ReasonBackupExpired) {
+				t.Fatalf("forward API capabilities: %+v", run)
+			}
+			run = call(http.MethodPost, "/rollback", `{"note":"restore previous state"}`)
 			if run.Status == RunRollingBack {
+				if run.RollbackExpiresAt == nil || !run.RollbackExpiresAt.Equal(e.now.Add(e.m.opts.RunTTL)) ||
+					!run.ExpiresAt.Equal(forwardExpiry) || run.CanRollback {
+					t.Fatalf("rollback API deadline: %+v", run)
+				}
 				e.check(e.m.precheck(t.Context(), run.ID, canaryID))
 				e.advance(run.ID)
 				run = e.get(run.ID)
 			}
 			if tc.reason != "" {
-				if run.Status != RunManual || run.Reason != tc.reason {
+				if run.Status != RunManual || run.Reason != tc.reason || run.CanRollback {
 					t.Fatalf("rollback: %+v", run)
 				}
 				if slices.ContainsFunc(run.Steps, func(s StepRecord) bool { return s.Direction == DirectionRollback && s.RequestID != nil }) {
@@ -708,6 +756,46 @@ func TestRollbackRestoresOnlyTheAppliedPoint(t *testing.T) {
 			if s.Direction != DirectionRollback || s.Approval != ApprovalPerStep || s.RequestID == nil ||
 				s.Params["backup_id"] != backupID || s.Params["expect"] != afterDigest || e.requestCount(run.ID, followerID) != 0 {
 				t.Fatalf("restore step: %+v", s)
+			}
+			var approvalExpiry time.Time
+			e.check(testPool.QueryRow(t.Context(), `SELECT expires_at FROM action_requests WHERE id=$1`, *s.RequestID).Scan(&approvalExpiry))
+			wantApprovalExpiry := earlierTime(e.now.Add(e.m.opts.StepApprovalTTL), point.ExpiresAt)
+			if !approvalExpiry.Equal(wantApprovalExpiry) || !approvalExpiry.After(forwardExpiry) {
+				t.Fatalf("approval expires at %v, want %v (forward deadline %v)", approvalExpiry, wantApprovalExpiry, forwardExpiry)
+			}
+			if tc.name == "rollback plan expires" {
+				e.now = *run.RollbackExpiresAt
+				e.check(e.m.sweep(t.Context(), e.now))
+				if got := call(http.MethodGet, "", ""); got.Status != RunExpired || got.CanRollback || got.CanStart {
+					t.Fatalf("rollback deadline did not expire the plan: %+v", got)
+				}
+				return
+			}
+			if tc.wait > 0 {
+				e.now = approvalAt
+				e.check(e.m.sweep(t.Context(), e.now))
+				afterSweep := call(http.MethodGet, "", "")
+				if !e.now.After(forwardExpiry) || afterSweep.Status != RunRollingBack {
+					t.Fatalf("forward deadline stopped rollback: %+v", afterSweep)
+				}
+				e.approve(*s.RequestID)
+				e.dispatch(s.ID)
+				last := e.edge.sent[len(e.edge.sent)-1]
+				if last.StepID != s.ID || !last.NotAfter.After(forwardExpiry) || last.NotAfter.After(approvalExpiry) {
+					t.Fatalf("restore dispatch deadline: %+v", last)
+				}
+				e.check(e.m.precheck(t.Context(), run.ID, canaryID))
+			}
+			if tc.name == "point expires after approval" {
+				e.approve(*s.RequestID)
+				e.now = point.ExpiresAt
+				sent := len(e.edge.sent)
+				e.dispatch(s.ID)
+				if got := call(http.MethodGet, "", ""); got.Status != RunManual || got.Reason != ReasonBackupExpired ||
+					len(e.edge.sent) != sent {
+					t.Fatalf("expired point accepted for dispatch: %+v", got)
+				}
+				return
 			}
 			if tc.name == "drift after approval" {
 				e.approve(*s.RequestID)
@@ -729,7 +817,35 @@ func TestRollbackRestoresOnlyTheAppliedPoint(t *testing.T) {
 					t.Fatalf("rollback bypassed own approval: %+v", p)
 				}
 			}
+			if !slices.ContainsFunc(run.Steps, func(s StepRecord) bool {
+				return s.Direction == DirectionRollback && s.Phase == changeskill.PhaseVerify &&
+					s.Status == StepSucceeded && len(s.Post) > 0
+			}) {
+				t.Fatal("rollback did not verify service health")
+			}
 		})
+	}
+}
+
+func TestForwardDeadlineStillStopsWrites(t *testing.T) {
+	e := newChangeRunEnv(t, true)
+	run, step := e.first()
+	for _, next := range []string{"config.backup", "config.apply", "service.reload"} {
+		e.approve(*step.RequestID)
+		e.dispatch(step.ID)
+		e.advance(run.ID)
+		step = e.writeStep(run.ID, canaryID, next, StepAwaitingApproval)
+	}
+	e.approve(*step.RequestID)
+	e.now = run.ExpiresAt
+	sent := len(e.edge.sent)
+	e.dispatch(step.ID)
+	if got := e.get(run.ID); got.Status != RunExpired || got.CanStart || !got.CanRollback ||
+		got.RollbackExpiresAt != nil || len(e.edge.sent) != sent {
+		t.Fatalf("forward run at its original deadline: %+v", got)
+	}
+	if _, err := e.m.Resume(t.Context(), e.requester, run.ID); !errors.Is(err, ErrState) {
+		t.Fatalf("expired forward run resumed: %v", err)
 	}
 }
 

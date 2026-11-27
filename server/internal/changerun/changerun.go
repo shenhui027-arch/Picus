@@ -130,7 +130,10 @@ const (
 	ReasonVerifyFailed      = "verify_failed"      // ran, but the post-check is not met
 	ReasonNoAnswer          = "no_answer"          // dispatched, no answer: unknown
 	ReasonRunExpired        = "run_expired"        // the run's deadline passed
-	ReasonRollbackManual    = "rollback_manual"    // a step has no allowlisted undo, or its backup is gone
+	ReasonRollbackManual    = "rollback_manual"    // a step has no allowlisted undo
+	ReasonBackupMissing     = "backup_missing"     // the restore point is missing
+	ReasonBackupExpired     = "backup_expired"     // the restore point's retention period ended
+	ReasonBackupMismatch    = "backup_mismatch"    // the restore point does not match the saved evidence
 	ReasonExternalChange    = "external_change"    // state on the host is neither the before nor the after
 	ReasonSelfApproval      = "self_approval"      // the requester tried to decide (API refusal)
 	ReasonNotEligible       = "not_eligible"       // group approval asked before 3 counted successes
@@ -144,7 +147,8 @@ func ReasonCodes() []string {
 		ReasonSourceVersion, ReasonConfigBaseline, ReasonArtifact, ReasonTransactionScope, ReasonBackupSpace,
 		ReasonProbeFailed, ReasonTerminalOpen, ReasonPrecheckStale, ReasonRejected, ReasonApprovalExpired,
 		ReasonApprovalCancelled, ReasonBindingMismatch, ReasonDigestChanged, ReasonEdgeRefused, ReasonStepFailed,
-		ReasonVerifyFailed, ReasonNoAnswer, ReasonRunExpired, ReasonRollbackManual, ReasonExternalChange,
+		ReasonVerifyFailed, ReasonNoAnswer, ReasonRunExpired, ReasonRollbackManual,
+		ReasonBackupMissing, ReasonBackupExpired, ReasonBackupMismatch, ReasonExternalChange,
 		ReasonSelfApproval, ReasonNotEligible, ReasonNothingToGroup,
 	}
 }
@@ -155,7 +159,7 @@ type Options struct {
 	AuditRetentionDays int
 	// BackupRetentionDays: sent to the Edge with every step that makes a restore point (default 7).
 	BackupRetentionDays int
-	// RunTTL bounds a whole run from creation; default 24h.
+	// RunTTL bounds forward execution from run creation and rollback from its own plan creation; default 24h.
 	RunTTL time.Duration
 	// StepApprovalTTL bounds one step's approval request; default 2h (and never past the run's deadline).
 	StepApprovalTTL time.Duration

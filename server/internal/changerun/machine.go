@@ -354,8 +354,8 @@ func precheckReason(code, fallback string) string {
 		return code
 	case "artifact_missing", "artifact_mismatch", "artifact_ambiguous":
 		return ReasonArtifact
-	case "backup_missing", "backup_expired", "backup_mismatch":
-		return ReasonRollbackManual
+	case ReasonBackupMissing, ReasonBackupExpired, ReasonBackupMismatch:
+		return code
 	default:
 		return fallback
 	}
@@ -511,7 +511,7 @@ func (m *Module) verifyStep(ctx context.Context, run Run, step StepRecord) bool 
 // advance moves a running run forward from its persisted state, under the run's row lock. It does
 // at most one thing per call and queues the next call when that thing finished synchronously:
 //
-//  1. run not running/rolling_back, or past expires_at (-> expired, steps skipped, pending
+//  1. run not running/rolling_back, or past its execution deadline (-> expired, steps skipped, pending
 //     requests withdrawn), or any step dispatched/unknown/approved-in-flight -> nothing.
 //  2. next step = the lowest seq (of the current direction) not succeeded/skipped whose DependsOn
 //     all succeeded. None left -> finish (succeeded / rolled_back) + CountSuccess or nothing.
@@ -525,7 +525,8 @@ func (m *Module) verifyStep(ctx context.Context, run Run, step StepRecord) bool 
 //     return. BindRuntime (reason -> paused with it). Group mode and ApprovalGroupable -> status
 //     approved with request_id = the group request (no own request), queue dispatch. Otherwise
 //     FileChangeStep (requester = run's requester, ExpiresAt = min(now+StepApprovalTTL,
-//     run.expires_at), View with precheck facts, classes and the rollback line), status
+//     execution deadline, also capped by the restore point's expiry for config.restore), View with
+//     precheck facts, classes and the rollback line), status
 //     awaiting_approval. Rollback direction: always FileChangeStep.
 //
 // Every status change is audited ("change_run.step" {step, seq, device, status, reason}) in tx.
@@ -543,7 +544,8 @@ func (m *Module) advance(ctx context.Context, tx pgx.Tx, runID int64) error {
 	if changesInFlight(run) {
 		return nil
 	}
-	if !m.now().Before(run.ExpiresAt) {
+	now := m.now()
+	if !now.Before(run.executionDeadline()) {
 		return expireRun(ctx, tx, run)
 	}
 	direction := DirectionForward
@@ -568,7 +570,7 @@ func (m *Module) advance(ctx context.Context, tx pgx.Tx, runID int64) error {
 			if err != nil {
 				return err
 			}
-			skip, reason := m.checkRollbackStep(run, s, p, pre)
+			skip, _, reason := checkRollbackStep(run, s, p, pre, now)
 			if reason != "" {
 				return m.stopRollback(ctx, tx, run, s, reason, "")
 			}
@@ -749,7 +751,8 @@ func (m *Module) recordProbe(ctx context.Context, tx pgx.Tx, run Run, step StepR
 
 func (m *Module) fileStep(ctx context.Context, tx pgx.Tx, run Run, step StepRecord, p PlannedStep) error {
 	pre := hostCheck(run, step.DeviceID)
-	if pre.At.IsZero() || m.now().Sub(pre.At) > m.opts.PrecheckMaxAge {
+	now := m.now()
+	if pre.At.IsZero() || now.Sub(pre.At) > m.opts.PrecheckMaxAge {
 		return m.queue.InsertTx(ctx, tx, precheckArgs{RunID: run.ID, DeviceID: step.DeviceID}, nil)
 	}
 	if !pre.OK {
@@ -762,8 +765,9 @@ func (m *Module) fileStep(ctx context.Context, tx pgx.Tx, run Run, step StepReco
 		}
 		return refuseStep(ctx, tx, run, step, StepRefused, ReasonPrecheckStale, detail)
 	}
+	expiresAt := earlierTime(now.Add(m.opts.StepApprovalTTL), run.executionDeadline())
 	if step.Direction == DirectionRollback {
-		skip, reason := m.checkRollbackStep(run, step, p, pre)
+		skip, backupExpiry, reason := checkRollbackStep(run, step, p, pre, now)
 		if reason != "" {
 			return m.stopRollback(ctx, tx, run, step, reason, "")
 		}
@@ -772,6 +776,9 @@ func (m *Module) fileStep(ctx context.Context, tx pgx.Tx, run Run, step StepReco
 				return err
 			}
 			return m.queueAdvance(ctx, tx, run.ID, time.Time{})
+		}
+		if !backupExpiry.IsZero() {
+			expiresAt = earlierTime(expiresAt, backupExpiry)
 		}
 	}
 	if step.Direction == DirectionForward && step.Action == "package.switch_version" && pre.Result != nil &&
@@ -848,7 +855,7 @@ func (m *Module) fileStep(ctx context.Context, tx pgx.Tx, run Run, step StepReco
 	request, err := m.approvals.FileChangeStep(ctx, tx, actions.ChangeStepProposal{
 		Requester: auth.User{ID: run.RequestedID, Username: run.RequestedBy}, DeviceID: step.DeviceID, DeviceName: step.DeviceName,
 		Action: step.Action, Params: params, Steps: commands, Reason: run.SkillName,
-		ExpiresAt: earlierTime(m.now().Add(m.opts.StepApprovalTTL), run.ExpiresAt), View: view,
+		ExpiresAt: expiresAt, View: view,
 	})
 	if err != nil {
 		return err
@@ -983,8 +990,15 @@ func (m *Module) dispatch(ctx context.Context, stepID int64) error {
 		if step.Direction != direction {
 			return nil
 		}
-		if !m.now().Before(run.ExpiresAt) {
+		now := m.now()
+		if !now.Before(run.executionDeadline()) {
 			return expireRun(ctx, tx, run)
+		}
+		if step.Direction == DirectionRollback && step.Action == "config.restore" {
+			_, backup := rollbackRestoreSource(run, step)
+			if reason := restorePointReason(backup, now); reason != "" {
+				return m.stopRollback(ctx, tx, run, step, reason, "")
+			}
 		}
 		if step.RequestID == nil || step.ParamsDigest == "" || step.ParamsDigest != ParamsDigest(step.Action, step.Params) {
 			return refuseStep(ctx, tx, run, step, StepRefused, ReasonBindingMismatch, "")
@@ -1257,7 +1271,7 @@ func approvalDeadline(run Run, req actions.Request) time.Time {
 	if req.ExecuteBy == nil {
 		return time.Time{}
 	}
-	return earlierTime(run.ExpiresAt, earlierTime(req.ExpiresAt, *req.ExecuteBy))
+	return earlierTime(run.executionDeadline(), earlierTime(req.ExpiresAt, *req.ExecuteBy))
 }
 
 func approvalInTime(run Run, req actions.Request, now time.Time) bool {
@@ -1319,10 +1333,12 @@ func (m *Module) recordDispatch(ctx context.Context, step StepRecord, receipt *e
 		case StepRefused:
 			if runStatus == "" {
 				if step.Direction == DirectionRollback {
-					switch precheckReason(detail, ReasonEdgeRefused) {
+					switch refusal := precheckReason(detail, ReasonEdgeRefused); refusal {
 					case ReasonConfigBaseline, ReasonSourceVersion:
 						return m.stopRollback(ctx, tx, run, step, ReasonExternalChange, detail)
-					case ReasonRollbackManual, ReasonArtifact:
+					case ReasonBackupMissing, ReasonBackupExpired, ReasonBackupMismatch:
+						return m.stopRollback(ctx, tx, run, step, refusal, detail)
+					case ReasonArtifact:
 						return m.stopRollback(ctx, tx, run, step, ReasonRollbackManual, detail)
 					}
 				}
@@ -1426,7 +1442,8 @@ func cleanChangeOutput(s string, maxBytes int, truncated bool) (string, bool) {
 // sweep expires runs past their deadline and purges what is past retention (retention.go).
 func (m *Module) sweep(ctx context.Context, now time.Time) error {
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT r.id FROM change_runs r WHERE r.expires_at <= $1 AND r.finished_at IS NULL
+		rows, err := tx.Query(ctx, `SELECT r.id FROM change_runs r
+			WHERE COALESCE(r.rollback_expires_at, r.expires_at) <= $1 AND r.finished_at IS NULL
 			AND NOT EXISTS (SELECT 1 FROM change_run_steps s WHERE s.run_id=r.id AND s.action<>'' AND s.status IN ('dispatched','unknown'))
 			ORDER BY r.id LIMIT 500 FOR UPDATE SKIP LOCKED`, now)
 		if err != nil {

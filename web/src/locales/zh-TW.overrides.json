@@ -233,7 +233,6 @@
     "detail.backToRuns": "返回執行列表",
     "detail.openSkill": "檢視技能",
     "detail.openGroupApproval": "檢視整組審批",
-    "detail.expiresAt": "執行截止",
     "detail.cancelConfirm": "取消後不會再派發後續步驟，未處理的審批單會被撤回。",
     "detail.backupFree": "恢復點可用空間 {{mb}} MB",
     "detail.backupExpired": "已到期",
