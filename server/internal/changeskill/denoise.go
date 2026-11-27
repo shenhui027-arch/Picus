@@ -726,6 +726,9 @@ func Denoise(in DenoiseInput, rules *Rules) DenoiseResult {
 				s.Kind = CandidateCheck
 			}
 			s.Index = len(out.Steps) + 1
+			if s.Reasons == nil {
+				s.Reasons = []string{} // the API sends an empty list, never null
+			}
 			out.Steps = append(out.Steps, *s)
 		case s.Class == ClassObserve && s.ExitCode != nil && *s.ExitCode != 0:
 			out.Side = append(out.Side, SideEvidence{Ref: s.Ref, Command: s.Command, ExitCode: s.ExitCode, Reason: SideExploration})

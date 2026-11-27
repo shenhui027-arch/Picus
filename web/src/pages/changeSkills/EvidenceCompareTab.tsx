@@ -186,9 +186,9 @@ function CandidateCard({
         )}
       </div>
 
-      {step.reasons.length > 0 && (
+      {(step.reasons?.length ?? 0) > 0 && (
         <div className="flex flex-wrap items-center gap-1">
-          {step.reasons.map(reason => (
+          {step.reasons!.map(reason => (
             <span key={reason} className="rounded bg-panel-2/80 px-1.5 py-0.5 text-[11px] text-muted">
               {t(`reason.${reason}`, { defaultValue: reason })}
             </span>
