@@ -218,8 +218,11 @@ func BuildPlan(in BuildInput) (RunPlan, error) {
 	for i, role := range roles {
 		ids, bound := request.Bindings[role.Name]
 		steps := roleSteps[role.Name]
-		if !bound || len(ids) < role.MinNodes || len(steps) != 0 && len(ids) == 0 {
+		if !bound || len(ids) < role.MinNodes || len(steps) != 0 && len(ids) == 0 && role.MinNodes > 0 {
 			return RunPlan{}, fmt.Errorf("%w: %s", ErrBadBinding, role.Name)
+		}
+		if len(ids) == 0 {
+			continue // an optional role left without hosts: its steps do not run
 		}
 		if slices.ContainsFunc(steps, func(s changeskill.PlanStep) bool { return s.Action != "" }) &&
 			!slices.ContainsFunc(steps, func(s changeskill.PlanStep) bool { return s.Phase == changeskill.PhaseVerify }) {

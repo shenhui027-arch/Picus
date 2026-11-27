@@ -53,6 +53,9 @@ func TestVerifyUsesHostBaseline(t *testing.T) {
 		{name: "recovers", before: 1, ok: true},
 		{name: "unavailable on this host", before: 1, after: 1, ok: true, unavailable: true},
 		{name: "regression", after: 1},
+		// -1: the skill op gets no answer (probe_result_missing), as on a host without the connection.
+		{name: "no answer before or after", before: -1, after: -1, ok: true, unavailable: true},
+		{name: "answered before, silent now", before: 1, after: -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -71,7 +74,7 @@ func TestVerifyUsesHostBaseline(t *testing.T) {
 			edge.stubStatusExit[canaryID] = tc.after
 			findings, ok := m.evalProbes(ctx, run, verify)
 			if ok != tc.ok || len(findings) != 1 || findings[0].OK != (tc.after == 0) || findings[0].Unavailable != tc.unavailable ||
-				tc.after != 0 && findings[0].Reason != ReasonProbeFailed {
+				tc.after > 0 && findings[0].Reason != ReasonProbeFailed || tc.after < 0 && findings[0].Reason != reasonProbeResultMissing {
 				t.Fatalf("after change: ok=%t, findings=%+v", ok, findings)
 			}
 			if tc.unavailable {
@@ -459,11 +462,10 @@ func TestRecordedNginxUpgradeCanPlanRollback(t *testing.T) {
 	}
 	evidence := changeskill.Denoise(changeskill.DenoiseInput{Events: events, Component: "nginx"}, rules)
 	draft := changeskill.BuildPlan(changeskill.BuildPlanInput{Entry: entry, Evidence: evidence, FromVersion: source, ToVersion: target})
+	draft.ConfigEdits = map[string]changeskill.ConfigEdit{}
 	for _, step := range draft.Steps {
 		if step.Action == "config.apply" {
-			draft.ConfigEdits = map[string]changeskill.ConfigEdit{step.ID: {
-				File: testFile, Format: actioncatalog.FormatNginx, Fields: `{"worker_processes":"2"}`,
-			}}
+			draft.ConfigEdits[step.ID] = changeskill.ConfigEdit{File: testFile, Format: actioncatalog.FormatNginx, Fields: `{"worker_processes":"2"}`}
 		}
 	}
 	checked := changeskill.ValidatePlan(changeskill.ValidateInput{Plan: draft, Entry: entry, Evidence: evidence,

@@ -284,6 +284,30 @@ func BuildPlan(in BuildPlanInput) Plan {
 	addCheck(PhaseVerify, "验证变更结果", verify, depends)
 	slices.Reverse(plan.Rollback)
 	slices.SortStableFunc(plan.Rollback, func(a, b RollbackStep) int { return cmp.Compare(rollbackRank[a.ForStep], rollbackRank[b.ForStep]) })
+	// Every role runs the same steps in role order: the hosts of a later role start only after the
+	// earlier role passed its checks. The recorded steps are written once for the first role and
+	// repeated here, with their own ids, dependencies and rollback entries.
+	first, firstRollback := slices.Clone(plan.Steps), slices.Clone(plan.Rollback)
+	for _, role := range plan.Roles[1:] {
+		ids := make(map[string]string, len(first))
+		for i, step := range first {
+			ids[step.ID] = fmt.Sprintf("s%d", len(plan.Steps)+i+1)
+		}
+		for _, step := range first {
+			step.ID, step.Role = ids[step.ID], role.Name
+			step.Params, step.Probes, step.Evidence = maps.Clone(step.Params), slices.Clone(step.Probes), slices.Clone(step.Evidence)
+			depends := make([]string, 0, len(step.DependsOn))
+			for _, id := range step.DependsOn {
+				depends = append(depends, ids[id])
+			}
+			step.DependsOn = depends
+			plan.Steps = append(plan.Steps, step)
+		}
+		for _, undo := range firstRollback {
+			undo.ForStep, undo.Params = ids[undo.ForStep], maps.Clone(undo.Params)
+			plan.Rollback = append(plan.Rollback, undo)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(declared)) {
 		plan.Params = append(plan.Params, declared[name])
 	}
