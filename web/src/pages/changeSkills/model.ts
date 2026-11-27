@@ -1,6 +1,7 @@
 import type {
   CandidateStep,
   ChangeSkillDraft,
+  ConfigFormat,
   DenoiseResult,
   EvidenceRef,
   Finding,
@@ -41,7 +42,35 @@ export function normalizePlan(plan: Plan | null | undefined): Plan {
     steps: Array.isArray(plan?.steps) ? plan.steps : [],
     rollback: Array.isArray(plan?.rollback) ? plan.rollback : [],
     open_questions: Array.isArray(plan?.open_questions) ? plan.open_questions : [],
+    ...(plan?.config_edits ? { config_edits: plan.config_edits } : {}),
   };
+}
+
+/** "key=value" lines of a config edit, as the editor shows them. */
+export function configFieldsToText(fields: string | undefined): string {
+  if (!fields) return '';
+  try {
+    const obj = JSON.parse(fields) as Record<string, unknown>;
+    return Object.entries(obj).map(([key, value]) => `${key}=${String(value)}`).join('\n');
+  } catch {
+    return '';
+  }
+}
+
+/** The JSON object the API takes for "key=value" lines; blank lines are skipped. */
+export function configTextToFields(text: string): string {
+  const obj: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const at = line.indexOf('=');
+    if (at <= 0) continue;
+    obj[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  return JSON.stringify(obj);
+}
+
+/** The usual configuration format of a component's main file. */
+export function defaultConfigFormat(component: string): ConfigFormat {
+  return component === 'redis' ? 'redis' : component === 'kafka' ? 'properties' : 'nginx';
 }
 
 export function normalizeFindings(findings: Finding[] | null | undefined): Finding[] {
