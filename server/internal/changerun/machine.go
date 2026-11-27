@@ -295,7 +295,7 @@ func (m *Module) checkHost(ctx context.Context, run Run, target BoundDevice, dev
 		if !finding.OK {
 			return refuse(precheckReason(finding.Reason, ReasonNotAllowed), seq, finding.Reason)
 		}
-		if action.Action == "package.switch_version" && finding.AlreadyAt && finding.InstalledVersion == run.ToVersion {
+		if action.Action == "package.switch_version" && finding.AlreadyAt && edgeproto.VersionMatches(finding.InstalledVersion, run.ToVersion) {
 			alreadyAt = true
 		}
 	}
@@ -439,18 +439,7 @@ func (m *Module) probeFinding(ctx context.Context, deviceID int64, component str
 		}
 	}
 	if result.OK && p.ExpectVersion != "" {
-		want := p.ExpectVersion
-		if p.Probe.Kind != changeskill.ProbePackage {
-			// Package probes compare the full distribution version. The fixed binary
-			// and wire probes report an upstream version without epoch or release.
-			if _, version, ok := strings.Cut(want, ":"); ok {
-				want = version
-			}
-			if version, _, ok := strings.Cut(want, "-"); ok {
-				want = version
-			}
-		}
-		result.OK = result.Version == p.ExpectVersion || result.Version == want
+		result.OK = edgeproto.VersionMatches(result.Version, p.ExpectVersion)
 	}
 	if result.OK {
 		result.Reason = ""
@@ -479,7 +468,7 @@ func (m *Module) evalProbes(ctx context.Context, run Run, step PlannedStep) ([]e
 		if step.Phase == changeskill.PhaseVersionCheck && p.ExpectVersion == run.FromVersion {
 			pre := hostCheck(run, step.DeviceID)
 			if pre.Result != nil && slices.ContainsFunc(pre.Result.Actions, func(f edgeproto.ChangeActionFinding) bool {
-				return f.AlreadyAt && f.InstalledVersion == run.ToVersion
+				return f.AlreadyAt && edgeproto.VersionMatches(f.InstalledVersion, run.ToVersion)
 			}) {
 				p.ExpectVersion = run.ToVersion
 			}
@@ -783,7 +772,7 @@ func (m *Module) fileStep(ctx context.Context, tx pgx.Tx, run Run, step StepReco
 	}
 	if step.Direction == DirectionForward && step.Action == "package.switch_version" && pre.Result != nil &&
 		slices.ContainsFunc(pre.Result.Actions, func(f edgeproto.ChangeActionFinding) bool {
-			return f.Key == strconv.Itoa(step.Seq) && f.OK && f.AlreadyAt && f.InstalledVersion == p.Params["to_version"]
+			return f.Key == strconv.Itoa(step.Seq) && f.OK && f.AlreadyAt && edgeproto.VersionMatches(f.InstalledVersion, p.Params["to_version"])
 		}) {
 		// A host already at the target has no artifact to approve. Recheck that
 		// fact at this step and still run the frozen post-change verification.
@@ -1358,7 +1347,7 @@ func satisfiesWrite(run Run, step StepRecord, receipt *edgeproto.ChangeReceipt) 
 	}
 	switch step.Action {
 	case "package.switch_version":
-		return receipt.After != nil && receipt.After.InstalledVersion == step.Params["to_version"]
+		return receipt.After != nil && edgeproto.VersionMatches(receipt.After.InstalledVersion, step.Params["to_version"])
 	case "config.backup":
 		return receipt.Backup != nil && actioncatalog.BackupIDPattern.MatchString(receipt.Backup.ID) &&
 			receipt.Backup.Root == step.Params["root"] && len(receipt.Backup.Files) != 0 &&

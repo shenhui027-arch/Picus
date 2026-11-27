@@ -39,8 +39,8 @@ import (
 // Each argv is fixed except the file name, which is a base name found by listing PackageDir; the
 // file is opened with O_NOFOLLOW, must be a regular file owned by root and not group/world
 // writable, and its sha256 must equal params["artifact"]. Metadata: rpm -qp --qf
-// '%{NAME} %{EPOCH}:%{VERSION}-%{RELEASE}' <file> / dpkg-deb -f <file> Package Version must equal
-// package / to_version. Scriptlets: rpm -qp --scripts / dpkg-deb -I (preinst, postinst, prerm,
+// '%{NAME} %{EPOCH}:%{VERSION}-%{RELEASE}' <file> / dpkg-deb -f <file> Package Version must match
+// package / to_version (see edgeproto.VersionMatches). Scriptlets: rpm -qp --scripts / dpkg-deb -I (preinst, postinst, prerm,
 // postrm) - reported, not refused (the approver saw them in the precheck).
 //
 // The package manager runs in the change helper (root). Timeout: the action's (10 minutes).
@@ -63,8 +63,7 @@ var detectPackageManager = sync.OnceValue(func() string {
 })
 
 // packageVersion is the installed version of name: "" when not installed. RPM versions are
-// "EPOCH:VERSION-RELEASE" with EPOCH "0" written when absent (so they compare as strings with the
-// plan's to_version written the same way); DEB versions as dpkg-query prints them.
+// "EPOCH:VERSION-RELEASE" with EPOCH "0" written when absent; DEB versions as dpkg-query prints them.
 func packageVersion(ctx context.Context, name string) (string, error) {
 	return readPackageVersion(ctx, detectPackageManager(), name, runPackageProgram)
 }
@@ -132,7 +131,7 @@ func (x *ChangeExecutor) findArtifact(ctx context.Context, name, version, digest
 			continue
 		}
 		actualName, actualVersion, scripts, ok := packageMetadata(ctx, ops, fullPath)
-		if !ok || actualName != name || actualVersion != version {
+		if !ok || actualName != name || !edgeproto.VersionMatches(actualVersion, version) {
 			if digest != "" {
 				return edgeproto.PackageReceipt{}, "artifact_mismatch"
 			}
@@ -141,7 +140,7 @@ func (x *ChangeExecutor) findArtifact(ctx context.Context, name, version, digest
 		if found.File != "" {
 			return edgeproto.PackageReceipt{}, "artifact_ambiguous"
 		}
-		found = edgeproto.PackageReceipt{Manager: ops.manager, File: file, SHA256: sha, Name: name, Version: version, Scriptlets: scripts}
+		found = edgeproto.PackageReceipt{Manager: ops.manager, File: file, SHA256: sha, Name: name, Version: actualVersion, Scriptlets: scripts}
 		if digest != "" {
 			return found, ""
 		}
@@ -324,14 +323,14 @@ func (x *ChangeExecutor) executePackage(ctx context.Context, params map[string]s
 	if err != nil {
 		return deny("precondition:" + edgeproto.ChangePreconditionVersion)
 	}
-	if version == params["to_version"] {
+	if edgeproto.VersionMatches(version, params["to_version"]) {
 		if write {
 			return deny("precondition:" + edgeproto.ChangePreconditionVersion)
 		}
 		finding.AlreadyAt = true
 		return changeHelperValue(finding)
 	}
-	if version != params["from_version"] {
+	if !edgeproto.VersionMatches(version, params["from_version"]) {
 		return deny("precondition:" + edgeproto.ChangePreconditionVersion)
 	}
 	if ops.busy(ops.manager) {
@@ -355,14 +354,14 @@ func (x *ChangeExecutor) executePackage(ctx context.Context, params map[string]s
 	// Re-read both the source version and the trusted file after the dry run. The package
 	// manager itself takes its native transaction lock when it opens the real transaction.
 	version, err = x.readPackageVersion(ctx, params["package"])
-	if err != nil || version != params["from_version"] {
+	if err != nil || !edgeproto.VersionMatches(version, params["from_version"]) {
 		return deny("precondition:" + edgeproto.ChangePreconditionVersion)
 	}
 	if ops.busy(ops.manager) {
 		return deny("precondition:" + edgeproto.ChangePreconditionRunning)
 	}
 	verified, reason := x.findArtifact(ctx, artifact.Name, artifact.Version, artifact.SHA256)
-	if reason != "" || verified.File != artifact.File {
+	if reason != "" || verified.File != artifact.File || verified.Version != artifact.Version {
 		if reason == "" {
 			reason = "artifact_mismatch"
 		}

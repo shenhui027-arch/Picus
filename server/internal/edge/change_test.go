@@ -352,6 +352,24 @@ func TestChangeRunPreconditions(t *testing.T) {
 	}
 }
 
+func TestChangeRunAlreadyAtUpstreamTarget(t *testing.T) {
+	const installed = "1:2-1.el7"
+	socket := changeTestHelper(t, func(req changeHelperRequest) changeHelperResponse {
+		if req.Op != "package.preview" {
+			t.Errorf("unexpected op %q", req.Op)
+			return changeHelperDenied("unexpected")
+		}
+		return changeHelperValue(edgeproto.ChangeActionFinding{InstalledVersion: installed, AlreadyAt: true})
+	})
+	x := &ChangeExecutor{Executor: &Executor{Scope: changeTestScope()}, Ledger: &ChangeLedger{Dir: t.TempDir()}, Helper: socket}
+	result, err := x.Run(context.Background(), changeTestRaw(changeTestPackage(t)))
+	r, ok := result.(edgeproto.ChangeReceipt)
+	if err != nil || !ok || r.Status != edgeproto.ChangeSucceeded || !r.AlreadyAt ||
+		r.Before == nil || r.Before.InstalledVersion != installed || r.After == nil || r.After.InstalledVersion != installed {
+		t.Fatalf("receipt=%+v error=%v", result, err)
+	}
+}
+
 func TestChangeOpAfterCrash(t *testing.T) {
 	ledger := &ChangeLedger{Dir: t.TempDir()}
 	id := changeTestOp(1)
@@ -420,6 +438,9 @@ func TestChangeHelperRefusesUnknownOrUnauthorizedRequests(t *testing.T) {
 		{`{"op":"run","args":{"program":"/bin/sh"}}`, "invalid_request"},
 		{`{"op":"package.preview","args":{"package":"other","from_version":"1","to_version":"2"}}`, "package_not_allowed"},
 		{`{"op":"config.digest","args":{"action":"config.apply","root":"/etc/fixture","file":"fixture.conf","fields":"{\"limit\":\"2\"}","format":"properties"}}`, "config_not_allowed"},
+		{`{"op":"probe.binary","args":{"path":"/bin/false","args":"[\"-t\"]"}}`, "unsupported"},
+		{`{"op":"probe.binary","args":{"path":"/usr/sbin/nginx","args":"[\"-t\",\"-q\"]"}}`, "unsupported"},
+		{`{"op":"probe.binary","args":{"path":"/usr/sbin/nginx","args":"[\"-t\"]","pattern":".*"}}`, "invalid_request"},
 	} {
 		var out bytes.Buffer
 		if code := RunChangeHelper(strings.NewReader(tc.line+"\n"), &out, scope); code != 0 {
@@ -429,6 +450,39 @@ func TestChangeHelperRefusesUnknownOrUnauthorizedRequests(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &response); err != nil || !response.Denied || response.Reason != tc.reason {
 			t.Fatalf("request=%s response=%s error=%v", tc.line, out.String(), err)
 		}
+	}
+}
+
+func TestChangeBinaryProbeWithHelper(t *testing.T) {
+	wantOutput := "nginx: configuration file test is successful\n"
+	socket := changeTestHelper(t, func(req changeHelperRequest) changeHelperResponse {
+		want := changeHelperRequest{Op: changeHelperBinaryProbe, Args: map[string]string{"path": "/usr/sbin/nginx", "args": `["-t"]`}}
+		if !reflect.DeepEqual(req, want) {
+			t.Errorf("request=%+v want=%+v", req, want)
+		}
+		return changeHelperResponse{Output: wantOutput}
+	})
+	x := &ChangeExecutor{Helper: socket}
+	got := x.runChangeProbe(context.Background(), edgeproto.ChangeProbe{Key: "config_test", Kind: "binary", Path: "/usr/sbin/nginx", Args: []string{"-t"}})
+	if !got.OK || got.Output != wantOutput || got.Key != "config_test" || got.Reason != "" {
+		t.Fatalf("probe result=%+v", got)
+	}
+}
+
+func TestChangeBinaryProbeWithoutHelper(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use this test executable to exercise the local subprocess without a system nginx.
+	allowed := &binaryProbes[0]
+	original := *allowed
+	t.Cleanup(func() { *allowed = original })
+	allowed.Path, allowed.Args = executable, []string{"-test.list=^TestChangeBinaryProbeWithoutHelper$"}
+	x := &ChangeExecutor{}
+	got := x.runChangeProbe(context.Background(), edgeproto.ChangeProbe{Kind: "binary", Path: allowed.Path, Args: allowed.Args})
+	if !got.OK || strings.TrimSpace(got.Output) != "TestChangeBinaryProbeWithoutHelper" {
+		t.Fatalf("local probe result=%+v", got)
 	}
 }
 

@@ -248,7 +248,7 @@ func (x *ChangeExecutor) Run(ctx context.Context, raw json.RawMessage) (any, err
 	if refusal != "" {
 		return finish(refusal)
 	}
-	if p.Action == "package.switch_version" && before.InstalledVersion == p.Params["to_version"] {
+	if p.Action == "package.switch_version" && edgeproto.VersionMatches(before.InstalledVersion, p.Params["to_version"]) {
 		receipt.Status, receipt.AlreadyAt, receipt.After = edgeproto.ChangeSucceeded, true, &before
 		return finish("")
 	}
@@ -370,6 +370,9 @@ func changeFingerprint(p edgeproto.ChangeRunParams) string {
 	return hex.EncodeToString(sum[:])
 }
 
+const changeProbeTimeout = 10 * time.Second
+const changeProbeOutputLimit = 4 << 10
+
 // runChangeProbe runs one fixed read-only probe (edgeproto.ChangeProbe).
 func (x *ChangeExecutor) runChangeProbe(ctx context.Context, p edgeproto.ChangeProbe) edgeproto.ChangeProbeResult {
 	r := edgeproto.ChangeProbeResult{Key: p.Key}
@@ -390,9 +393,9 @@ func (x *ChangeExecutor) runChangeProbe(ctx context.Context, p edgeproto.ChangeP
 			return r
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, changeProbeTimeout)
 	defer cancel()
-	out := &cappedBuffer{limit: 4 << 10}
+	out := &cappedBuffer{limit: changeProbeOutputLimit}
 	switch p.Kind {
 	case "package":
 		// The package parameter is checked with the same kind as the fixed package action.
@@ -416,12 +419,24 @@ func (x *ChangeExecutor) runChangeProbe(ctx context.Context, p edgeproto.ChangeP
 		state := x.changeUnitState(ctx, unit)
 		r.Output, r.OK = state, state == "active"
 	case "binary":
-		code, supported := runChangeBinary(ctx, p.Path, p.Args, out)
-		if !supported {
-			r.Reason = "unsupported"
-			return r
+		if x.Helper != "" {
+			args, _ := json.Marshal(p.Args)
+			response, err := callChangeHelper(ctx, x, changeHelperRequest{Op: changeHelperBinaryProbe, Args: map[string]string{
+				"path": p.Path, "args": string(args),
+			}}, out)
+			if reason := helperReadRefusal(response, err); reason != "" {
+				r.Reason = reason
+				return r
+			}
+			r.OK = response.ExitCode == 0 && !response.TimedOut
+		} else {
+			code, supported := runChangeBinary(ctx, p.Path, p.Args, out)
+			if !supported {
+				r.Reason = "unsupported"
+				return r
+			}
+			r.OK = code == 0
 		}
-		r.OK = code == 0
 		r.Output, _ = out.result()
 	case "release_dir":
 		dir, glob := p.Root, p.Glob
@@ -517,7 +532,7 @@ func runChangeBinary(ctx context.Context, program string, args []string, out *ca
 
 // checkExpect compares the state read with the approved expectations: "" or a ChangePrecondition*.
 func checkExpect(before edgeproto.ChangeState, expect edgeproto.ChangeExpect) string {
-	if expect.FromVersion != "" && before.InstalledVersion != expect.FromVersion {
+	if expect.FromVersion != "" && !edgeproto.VersionMatches(before.InstalledVersion, expect.FromVersion) {
 		return edgeproto.ChangePreconditionVersion
 	}
 	for file, digest := range expect.Config {

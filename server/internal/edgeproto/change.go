@@ -1,6 +1,7 @@
 package edgeproto
 
 import (
+	"strings"
 	"time"
 
 	"picus/internal/actioncatalog"
@@ -95,10 +96,31 @@ const ChangeClockSkew = 2 * time.Minute
 // it before writing and refuses on any difference.
 type ChangeExpect struct {
 	Package     string `json:"package,omitempty"`
-	FromVersion string `json:"from_version,omitempty"` // installed version, exact
+	FromVersion string `json:"from_version,omitempty"` // installed version or its upstream version
 	// Config maps a granted file (absolute path) to its sha256 (hex) the precheck saw.
 	Config map[string]string `json:"config,omitempty"`
 	Unit   string            `json:"unit,omitempty"` // must be loaded and in the unit allowlist
+}
+
+// VersionMatches compares a version as read with the declared version. A declaration without
+// epoch or release also accepts the upstream part of a distribution package version.
+func VersionMatches(installed, want string) bool {
+	if installed == "" || want == "" {
+		return false
+	}
+	if installed == want {
+		return true
+	}
+	if strings.ContainsAny(want, ":-") {
+		return false
+	}
+	if epoch, version, ok := strings.Cut(installed, ":"); ok && epoch != "" && strings.Trim(epoch, "0123456789") == "" {
+		installed = version
+	}
+	if i := strings.LastIndexByte(installed, '-'); i >= 0 {
+		installed = installed[:i]
+	}
+	return installed == want
 }
 
 // ChangeState is what the Edge read of the target before or after an attempt.
