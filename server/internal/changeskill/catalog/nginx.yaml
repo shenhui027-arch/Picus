@@ -40,7 +40,7 @@ actions:
     action: service.restart
     params: {unit: {param: unit}}
     verify: [nginx.unit_active, nginx.binary]
-    rollback: {manual: 重启没有可撤销的状态；失败时查看 journalctl 与 nginx -t 的结果，人工处置。}
+    rollback: {none: 重启没有可撤销的状态。}
   - name: reload
     title: 重新加载配置
     match: {programs: [systemctl, service], subcommands: [reload, force-reload]}
@@ -69,7 +69,7 @@ actions:
     match: {programs: [cp, rsync, tar], config_root: config_root}
     action: config.backup
     params: {root: {param: config_root}}
-    rollback: {manual: 备份本身不改动配置，无需回滚。}
+    rollback: {none: 备份本身不改动配置，无需回滚。}
   - name: apply-config
     title: 修改登记的配置
     # 交互编辑和 sed -i 只能由配置差异表达意图：改写成固定的配置动作，字段由审核过的差异给出。

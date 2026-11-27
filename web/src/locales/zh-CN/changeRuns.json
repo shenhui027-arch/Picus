@@ -174,7 +174,7 @@
     "backupFree": "恢复点可用空间 {{mb}} MB",
     "backupExpired": "已到期",
     "packageManager": "包管理器",
-    "probes": "探测结果",
+    "probes": "检查结果",
     "noChanges": "无变化",
     "resolvedBy": "由 {{name}} 核对",
     "observeRemaining": "观察窗口剩余 {{time}}",
@@ -213,5 +213,10 @@
     "empty": "没有需要回滚的写入步骤",
     "perStepNote": "每个回滚步骤都需逐台单独审批",
     "note": "回滚说明（可选）"
+  },
+  "probe": {
+    "ok": "通过",
+    "unavailable": "本机不可用",
+    "failed": "失败"
   }
 }

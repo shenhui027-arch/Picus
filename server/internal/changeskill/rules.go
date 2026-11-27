@@ -170,12 +170,23 @@ type Arg struct {
 	Param string `yaml:"param" json:"param"`
 }
 
-// Rollback of a mapped step: an action (with the versions swapped for a package switch), or a
-// manual instruction. One of the two is required.
+// Rollback of a mapped step specifies an action, manual instructions, or why no undo is needed.
 type Rollback struct {
 	Action       string `yaml:"action,omitempty" json:"action,omitempty"`
 	SwapVersions bool   `yaml:"swap_versions,omitempty" json:"swap_versions,omitempty"`
 	Manual       string `yaml:"manual,omitempty" json:"manual,omitempty"`
+	None         string `yaml:"none,omitempty" json:"none,omitempty"`
+}
+
+func validRollback(action, manual, none string) bool {
+	switch {
+	case action != "":
+		return manual == "" && none == ""
+	case manual != "":
+		return none == "" && strings.TrimSpace(manual) != ""
+	default:
+		return strings.TrimSpace(none) != ""
+	}
 }
 
 // HandlingPlan is how one kind of change is carried out on this component.
@@ -380,9 +391,9 @@ func checkRules(r *Rules) error {
 					return fail(field+".params."+name, "引用的计划参数未登记")
 				}
 			}
-			if (a.Rollback.Action == "") == (a.Rollback.Manual == "") ||
+			if !validRollback(a.Rollback.Action, a.Rollback.Manual, a.Rollback.None) ||
 				a.Rollback.Action != "" && !actionIDPattern.MatchString(a.Rollback.Action) {
-				return fail(field+".rollback", "回滚须指定一个动作或人工说明")
+				return fail(field+".rollback", "回滚须指定一个动作、人工说明或无需回滚的原因")
 			}
 			if slices.ContainsFunc(slices.Concat(a.Prechecks, a.Verify), unknownProbe) {
 				return fail(field, "前置或验证探测未登记")

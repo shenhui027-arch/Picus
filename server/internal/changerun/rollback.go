@@ -30,8 +30,8 @@ import (
 //	                           expect = the file's digest in the apply's receipt After. Only that
 //	                           restore point: never a newer or older one (核对后只恢复指定点).
 //	service.reload / restart -> follows the restore: the plan's own rollback says whether to
-//	                           reload/restart again (a step with Action) or nothing (Manual)
-//	config.backup           -> nothing (it changed nothing)
+//	                           reload/restart again (a step with Action) or skip it (None)
+//	config.backup           -> skip it (retained for plans predating None)
 //	Manual rollback         -> the run goes manual for that step: ReasonRollbackManual
 //
 // Refused before anything is filed (run manual with the specific reason): a
@@ -77,8 +77,8 @@ func (m *Module) PlanRollback(ctx context.Context, user auth.User, runID int64, 
 				"params_digest": ParamsDigest(step.Action, step.Params), "backup_id": step.Params["backup_id"]})
 		}
 		expiresAt := now.Add(m.opts.RunTTL)
-		if _, err := tx.Exec(ctx, `UPDATE change_runs SET precheck=NULL, precheck_at=NULL, rollback_expires_at=$2 WHERE id=$1`,
-			run.ID, expiresAt); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE change_runs SET precheck=$2, precheck_at=NULL, rollback_expires_at=$3 WHERE id=$1`,
+			run.ID, invalidatePrechecks(run.Precheck, 0), expiresAt); err != nil {
 			return err
 		}
 		if err := setRunStatus(ctx, tx, run.ID, RunRollingBack, "", user.Username, false); err != nil {
@@ -101,27 +101,35 @@ func (m *Module) PlanRollback(ctx context.Context, user auth.User, runID int64, 
 // confirm the current state and the presence of the exact point on each Edge.
 func planRollback(run Run, now time.Time) ([]PlannedStep, []int64, StepRecord, string) {
 	var steps []PlannedStep
-	var hosts []int64
+	var hostOrder []int64
 	perHost := make(map[int64][]StepRecord)
 	for _, step := range slices.Backward(run.Steps) {
 		if step.Direction != DirectionForward || step.Action == "" || step.Action == "config.backup" || !possiblyChanged(step) {
 			continue
 		}
 		if len(perHost[step.DeviceID]) == 0 {
-			hosts = append(hosts, step.DeviceID)
+			hostOrder = append(hostOrder, step.DeviceID)
 		}
 		perHost[step.DeviceID] = append(perHost[step.DeviceID], step)
 	}
-	for _, host := range hosts {
+	var hosts []int64
+	for _, host := range hostOrder {
 		forward := perHost[host]
+		start := len(steps)
 		var reloads []PlannedStep
 		for _, s := range forward {
 			undo, reason := RollbackFor(run.Plan, s)
 			if reason != "" {
-				if s.Action == "service.reload" && slices.ContainsFunc(forward, func(other StepRecord) bool { return other.Action == "config.apply" }) {
+				if s.Action == "service.reload" && slices.ContainsFunc(forward, func(other StepRecord) bool { return other.Action == "config.apply" }) &&
+					slices.ContainsFunc(run.Plan.Rollback, func(r PlannedRollback) bool {
+						return r.ForSeq == s.Seq && r.Action == "config.restore" && r.Manual == ""
+					}) {
 					continue // A reload after restoring the file is added below from the published mapping.
 				}
 				return nil, nil, s, reason
+			}
+			if undo.None != "" {
+				continue
 			}
 			step := PlannedStep{PlanStep: s.PlanStep, Role: s.Role, DeviceID: s.DeviceID, Device: s.DeviceName,
 				Phase: changeskill.PhaseChange, Action: undo.Action, Params: undo.Params, Approval: ApprovalPerStep}
@@ -148,6 +156,10 @@ func planRollback(run Run, now time.Time) ([]PlannedStep, []int64, StepRecord, s
 			}
 		}
 		steps = append(steps, reloads...)
+		if len(steps) == start {
+			continue
+		}
+		hosts = append(hosts, host)
 		for _, p := range run.Plan.Steps {
 			if p.DeviceID == host && p.Phase == changeskill.PhaseVerify {
 				p.Probes = rollbackProbes(p.Probes, run)
@@ -165,7 +177,13 @@ func RollbackFor(plan RunPlan, step StepRecord) (PlannedRollback, string) {
 		if undo.ForSeq != step.Seq {
 			continue
 		}
-		if undo.Action == "" || undo.Manual != "" {
+		if undo.Manual != "" {
+			return PlannedRollback{}, ReasonRollbackManual
+		}
+		if undo.None != "" {
+			return undo, ""
+		}
+		if undo.Action == "" {
 			return PlannedRollback{}, ReasonRollbackManual
 		}
 		if undo.Action != "config.restore" {

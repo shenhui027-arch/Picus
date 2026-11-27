@@ -189,7 +189,8 @@
       "path_key": "主机登记路径",
       "int": "整数",
       "enum": "枚举"
-    }
+    },
+    "rollbackNone": "无需回滚"
   },
   "files": {
     "empty": "暂无生成的技能包文件",

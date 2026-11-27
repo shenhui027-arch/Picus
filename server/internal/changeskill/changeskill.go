@@ -170,12 +170,13 @@ type PlanStep struct {
 	Executable bool `json:"executable"`
 }
 
-// RollbackStep undoes one change step.
+// RollbackStep describes how to undo one change step or why no undo is needed.
 type RollbackStep struct {
 	ForStep string            `json:"for_step"`
 	Action  string            `json:"action,omitempty"`
 	Params  map[string]string `json:"params,omitempty"`
 	Manual  string            `json:"manual,omitempty"`
+	None    string            `json:"none,omitempty"`
 }
 
 // Summary is a revision as lists show it.

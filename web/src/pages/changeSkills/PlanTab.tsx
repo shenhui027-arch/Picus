@@ -336,6 +336,12 @@ export function PlanTab({
                     ))}
                   </>
                 )}
+                {rb.none && (
+                  <>
+                    <Badge tone="neutral">{t('plan.rollbackNone')}</Badge>
+                    <span className="min-w-0 flex-1 text-muted">{rb.none}</span>
+                  </>
+                )}
                 {rb.manual && <span className="min-w-0 flex-1 text-muted">{rb.manual}</span>}
               </div>
             ))}

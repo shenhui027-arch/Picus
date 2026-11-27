@@ -106,14 +106,16 @@ type ResolvedProbe struct {
 	ExpectVersion string `json:"expect_version,omitempty"`
 	ExpectExit    *int   `json:"expect_exit,omitempty"`
 	ExpectEmpty   bool   `json:"expect_empty,omitempty"`
+	VersionProbe  bool   `json:"version_probe,omitempty"` // from Entry.Versions, including probes with no expected version string
 }
 
 // PlannedRollback is how one forward change step of one device is undone.
 type PlannedRollback struct {
 	ForSeq int               `json:"for_seq"`
-	Action string            `json:"action,omitempty"` // "" with Manual
+	Action string            `json:"action,omitempty"`
 	Params map[string]string `json:"params,omitempty"` // swap_versions applied
 	Manual string            `json:"manual,omitempty"`
+	None   string            `json:"none,omitempty"`
 }
 
 // BuildInput is everything BuildPlan reads; it does no I/O.
@@ -266,7 +268,7 @@ func BuildPlan(in BuildInput) (RunPlan, error) {
 						params["package"] = planned.Params["package"]
 						params["from_version"], params["to_version"] = planned.Params["to_version"], planned.Params["from_version"]
 					}
-					result.Rollback = append(result.Rollback, PlannedRollback{ForSeq: planned.Seq, Action: r.Action, Params: params, Manual: r.Manual})
+					result.Rollback = append(result.Rollback, PlannedRollback{ForSeq: planned.Seq, Action: r.Action, Params: params, Manual: r.Manual, None: r.None})
 				}
 			}
 			binding.Devices = append(binding.Devices, BoundDevice{ID: d.ID, Name: d.Name, ConfigRoots: roots,
@@ -395,7 +397,8 @@ func resolvePlanStep(step changeskill.PlanStep, entry changeskill.Entry, values,
 		probe := ResolvedProbe{ID: p.ID, Probe: edgeproto.ChangeProbe{Key: p.ID, Kind: p.Kind,
 			Package: values[p.PackageParam], Unit: values[p.UnitParam], Path: p.Path, Args: slices.Clone(p.Args),
 			Root: root, Glob: glob, Pattern: p.Pattern}, Op: p.Op,
-			OpParams: resolveStepParams(p.OpParams, values, kinds, roots), Field: p.Field, ExpectExit: p.ExpectExit, ExpectEmpty: p.ExpectEmpty}
+			OpParams: resolveStepParams(p.OpParams, values, kinds, roots), Field: p.Field, ExpectExit: p.ExpectExit,
+			ExpectEmpty: p.ExpectEmpty, VersionProbe: version >= 0}
 		if version >= 0 && (p.Kind != changeskill.ProbeSkillOp || p.Field != "" || p.Pattern != "") {
 			switch step.Phase {
 			case changeskill.PhaseVersionCheck:
@@ -574,6 +577,14 @@ type HostPrecheck struct {
 	Result  *edgeproto.ChangePrecheckResult `json:"result,omitempty"`
 	// SkillOps are the results of skill_op probes (run by the server).
 	SkillOps []edgeproto.ChangeProbeResult `json:"skill_ops,omitempty"`
+	// VerifyBaseline is the before-change finding for each verify probe on this host.
+	VerifyBaseline []edgeproto.ChangeProbeResult `json:"verify_baseline,omitempty"`
+}
+
+// ProbeFinding is a run's persisted probe result, with an optional verification exemption.
+type ProbeFinding struct {
+	edgeproto.ChangeProbeResult
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // HostReason is one refusal of a host's precheck.

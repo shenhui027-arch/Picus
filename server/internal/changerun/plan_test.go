@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"picus/internal/actioncatalog"
+	"picus/internal/changes"
 	"picus/internal/changeskill"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -28,11 +29,90 @@ func TestProbeFindingMatchesDeclaredVersion(t *testing.T) {
 		{changeskill.ProbeBinary, "1.24.0", "1.24.0", true},
 		{changeskill.ProbeBinary, "1.24.0", "1:1.24.0-1.el7.ngx", false},
 	} {
-		p := ResolvedProbe{Probe: edgeproto.ChangeProbe{Key: "version", Kind: tc.kind}, ExpectVersion: tc.declared}
-		finding := edgeproto.ChangeProbeResult{Key: p.Probe.Key, OK: true, Version: tc.actual}
-		got := (&Module{}).probeFinding(context.Background(), 0, "nginx", p, []edgeproto.ChangeProbeResult{finding})
+		finding := edgeproto.ChangeProbeResult{Key: "version", OK: true, Version: tc.actual}
+		got := checkProbeVersion(finding, tc.declared)
 		if got.OK != tc.ok || got.Version != tc.actual {
 			t.Errorf("%s probe declared %q, read %q: result=%+v, want OK=%t", tc.kind, tc.declared, tc.actual, got, tc.ok)
+		}
+	}
+}
+
+func TestVerifyUsesHostBaseline(t *testing.T) {
+	entry, _ := changeskill.Current().Component("nginx")
+	verify, err := resolvePlanStep(changeskill.PlanStep{Phase: changeskill.PhaseVerify, Probes: []string{"nginx.status"}},
+		entry, nil, nil, nil, beforeVersion, afterVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify.Seq, verify.DeviceID = 1, canaryID
+	for _, tc := range []struct {
+		name            string
+		before, after   int
+		ok, unavailable bool
+	}{
+		{name: "recovers", before: 1, ok: true},
+		{name: "unavailable on this host", before: 1, after: 1, ok: true, unavailable: true},
+		{name: "regression", after: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			edge := &changeTestEdge{now: time.Now, stubStatusExit: map[int64]int{canaryID: tc.before}}
+			m := &Module{devs: edge, now: time.Now}
+			device := devices.Device{ID: canaryID, Status: "online", EdgeLink: &devices.Link{Features: []string{edgeproto.FeatureChange}},
+				Facts: edgeproto.HostFacts{Scope: &actioncatalog.Scope{Actions: true}}}
+			run := Run{Component: "nginx", Status: RunPrechecking, FromVersion: beforeVersion, ToVersion: afterVersion,
+				Plan: RunPlan{Steps: []PlannedStep{verify}}}
+			target := BoundDevice{ID: device.ID, ScopeDigest: devicePlanScope(run, device)}
+			baseline := m.checkHost(ctx, run, target, device, run.Plan.Steps)
+			if !baseline.OK || len(baseline.VerifyBaseline) != 1 || baseline.VerifyBaseline[0].OK != (tc.before == 0) {
+				t.Fatalf("before change: %+v", baseline)
+			}
+			run.Precheck = []HostPrecheck{baseline}
+			edge.stubStatusExit[canaryID] = tc.after
+			findings, ok := m.evalProbes(ctx, run, verify)
+			if ok != tc.ok || len(findings) != 1 || findings[0].OK != (tc.after == 0) || findings[0].Unavailable != tc.unavailable ||
+				tc.after != 0 && findings[0].Reason != ReasonProbeFailed {
+				t.Fatalf("after change: ok=%t, findings=%+v", ok, findings)
+			}
+			if tc.unavailable {
+				run.Precheck[0].DeviceID = followerID
+				if _, ok := m.evalProbes(ctx, run, verify); ok {
+					t.Fatal("another host's baseline exempted a failed probe")
+				}
+			}
+		})
+	}
+}
+
+func TestVerifyOnlyVersionProbeRequiresSourceBaseline(t *testing.T) {
+	entry, _ := changeskill.Current().Component("nginx")
+	verify, err := resolvePlanStep(changeskill.PlanStep{Phase: changeskill.PhaseVerify, Probes: []string{"nginx.binary"}},
+		entry, nil, nil, nil, beforeVersion, afterVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify.Seq, verify.DeviceID = 1, canaryID
+	device := devices.Device{ID: canaryID, Status: "online", EdgeLink: &devices.Link{Features: []string{edgeproto.FeatureChange}},
+		Facts: edgeproto.HostFacts{Scope: &actioncatalog.Scope{Actions: true}}}
+	run := Run{Component: "nginx", Status: RunPrechecking, FromVersion: beforeVersion, ToVersion: afterVersion,
+		Plan: RunPlan{Steps: []PlannedStep{verify}}}
+	target := BoundDevice{ID: device.ID, ScopeDigest: devicePlanScope(run, device)}
+	edge := &changeTestEdge{now: time.Now, versions: map[int64]string{canaryID: beforeVersion}}
+	m := &Module{devs: edge, now: time.Now}
+	if got := m.checkHost(t.Context(), run, target, device, run.Plan.Steps); !got.OK {
+		t.Fatalf("source version failed the baseline: %+v", got)
+	}
+	for _, tc := range []struct{ version, reason string }{{"", ReasonProbeFailed}, {afterVersion, ReasonSourceVersion}} {
+		edge.versions[canaryID] = tc.version
+		got := m.checkHost(t.Context(), run, target, device, run.Plan.Steps)
+		if got.OK || len(got.VerifyBaseline) != 1 || got.VerifyBaseline[0].OK || len(got.Reasons) != 1 ||
+			got.Reasons[0].Reason != tc.reason || got.Reasons[0].Detail != "nginx.binary" {
+			t.Fatalf("baseline for version %q: %+v", tc.version, got)
+		}
+		run.Precheck = []HostPrecheck{got}
+		edge.versions[canaryID] = beforeVersion
+		if findings, ok := m.evalProbes(t.Context(), run, verify); ok || len(findings) != 1 || findings[0].Unavailable {
+			t.Fatalf("version failure was exempted: %+v", findings)
 		}
 	}
 }
@@ -156,6 +236,7 @@ func TestReleaseProbeUsesGrantedInstallDirectory(t *testing.T) {
 func TestBuildPlanKeepsServiceRestartPerStep(t *testing.T) {
 	in := buildInput()
 	in.Published.Plan.Steps[5].Action = "service.restart"
+	in.Published.Plan.Rollback = append(in.Published.Plan.Rollback, changeskill.RollbackStep{ForStep: "s6", None: "重启无需回滚"})
 	plan, err := BuildPlan(in)
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +245,9 @@ func TestBuildPlanKeepsServiceRestartPerStep(t *testing.T) {
 	if step.Action != "service.restart" || step.Approval != ApprovalPerStep ||
 		!slices.Equal(step.Classes, []string{actioncatalog.ClassRestart}) {
 		t.Fatalf("restart approval: %+v", step)
+	}
+	if undo := plan.Rollback[1]; undo.ForSeq != step.Seq || undo.None != "重启无需回滚" || undo.Manual != "" || undo.Action != "" {
+		t.Fatalf("restart undo: %+v", undo)
 	}
 	params, expect, reason := BindRuntime(step, HostPrecheck{}, nil)
 	if reason != "" || !maps.Equal(params, step.Params) || expect.Unit != "example-app.service" {
@@ -356,6 +440,77 @@ func TestRollbackPlanUsesRestorePointRetention(t *testing.T) {
 	run.Steps[0].Backup = nil
 	if _, _, _, reason := planRollback(run, createdAt.Add(36*time.Hour)); reason != ReasonBackupMissing {
 		t.Fatalf("rollback without point evidence: reason=%q", reason)
+	}
+}
+
+func TestRecordedNginxUpgradeCanPlanRollback(t *testing.T) {
+	const source, target = "1.24.0", "1.26.1"
+	rules := changeskill.Current()
+	entry, _ := rules.Component("nginx")
+	var events []changes.Event
+	exit := 0
+	for i, command := range []string{
+		"yum localinstall -y --disablerepo='*' /var/lib/picus-edge/packages/nginx-1.26.1-2.el7.ngx.x86_64.rpm",
+		"sed -i 's/^worker_processes .*/worker_processes  2;/' /etc/nginx/nginx.conf",
+		"systemctl restart nginx",
+	} {
+		events = append(events, changes.Event{ID: int64(i + 1), DeviceID: canaryID, Kind: changes.KindCommand,
+			Command: command, ExitCode: &exit})
+	}
+	evidence := changeskill.Denoise(changeskill.DenoiseInput{Events: events, Component: "nginx"}, rules)
+	draft := changeskill.BuildPlan(changeskill.BuildPlanInput{Entry: entry, Evidence: evidence, FromVersion: source, ToVersion: target})
+	for _, step := range draft.Steps {
+		if step.Action == "config.apply" {
+			draft.ConfigEdits = map[string]changeskill.ConfigEdit{step.ID: {
+				File: testFile, Format: actioncatalog.FormatNginx, Fields: `{"worker_processes":"2"}`,
+			}}
+		}
+	}
+	checked := changeskill.ValidatePlan(changeskill.ValidateInput{Plan: draft, Entry: entry, Evidence: evidence,
+		SourceOutcome: changes.OutcomeSuccess, FromVersion: source, ToVersion: target})
+	if !checked.Executable {
+		t.Fatalf("skill is not executable: %+v", checked.Findings)
+	}
+	scope := &actioncatalog.Scope{Actions: true, Units: []string{testUnit}, Packages: []string{"nginx"},
+		ConfigFiles: []actioncatalog.ConfigGrant{{Path: testRoot + "/" + testFile, Format: actioncatalog.FormatNginx, Fields: []string{"worker_processes"}}}}
+	frozen, err := BuildPlan(BuildInput{Entry: entry, Published: changeskill.Published{Executable: true, Component: "nginx", Plan: checked.Plan},
+		Request: StartRequest{FromVersion: source, ToVersion: target, Bindings: map[string][]int64{"canary": {canaryID}, "follower": nil},
+			Params: map[string]string{"unit": testUnit}}, Devices: []devices.Device{{ID: canaryID, Facts: edgeproto.HostFacts{Scope: scope}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	run := Run{Status: RunSucceeded, Plan: frozen, FromVersion: source, ToVersion: target}
+	var restartSeq int
+	for _, step := range frozen.Steps {
+		if step.Action == "" {
+			continue
+		}
+		record := StepRecord{ID: int64(step.Seq), Seq: step.Seq, DeviceID: step.DeviceID, PlanStep: step.PlanStep,
+			Action: step.Action, Params: maps.Clone(step.Params), Direction: DirectionForward, Status: StepSucceeded}
+		switch step.Action {
+		case "config.backup":
+			record.Backup = &edgeproto.BackupReceipt{ID: backupID, Root: testRoot, ExpiresAt: now.Add(time.Hour),
+				Files: []edgeproto.BackupFile{{Path: testRoot + "/" + testFile, SHA256: beforeDigest}}}
+		case "config.apply":
+			record.Params["backup_id"] = backupID
+			record.Receipt = &edgeproto.ChangeReceipt{After: &edgeproto.ChangeState{Config: map[string]string{testRoot + "/" + testFile: afterDigest}}}
+		case "service.restart":
+			restartSeq = step.Seq
+		}
+		run.Steps = append(run.Steps, record)
+	}
+	steps, hosts, _, reason := planRollback(run, now)
+	if reason != "" || !slices.Equal(hosts, []int64{canaryID}) || len(steps) != 3 ||
+		steps[0].Action != "config.restore" || steps[0].Params["backup_id"] != backupID ||
+		steps[1].Action != "package.switch_version" || steps[1].Params["to_version"] != source ||
+		steps[2].Phase != changeskill.PhaseVerify {
+		t.Fatalf("guided rollback: steps=%+v, hosts=%v, reason=%q", steps, hosts, reason)
+	}
+	index := slices.IndexFunc(frozen.Rollback, func(undo PlannedRollback) bool { return undo.ForSeq == restartSeq })
+	run.Plan.Rollback[index] = PlannedRollback{ForSeq: restartSeq, Manual: "人工处理服务"}
+	if _, _, blocked, reason := planRollback(run, now); reason != ReasonRollbackManual || blocked.Seq != restartSeq {
+		t.Fatalf("manual rollback: blocked=%+v, reason=%q", blocked, reason)
 	}
 }
 

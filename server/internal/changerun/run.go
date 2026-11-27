@@ -330,12 +330,7 @@ func (m *Module) Resume(ctx context.Context, user auth.User, id int64) (Run, err
 				return err
 			}
 			// The old request's precheck cannot authorize this newly approved attempt.
-			var checks []HostPrecheck
-			for _, p := range run.Precheck {
-				if p.DeviceID != step.DeviceID {
-					checks = append(checks, p)
-				}
-			}
+			checks := invalidatePrechecks(run.Precheck, step.DeviceID)
 			if _, err := tx.Exec(ctx, `UPDATE change_runs SET precheck=$2 WHERE id=$1`, id, checks); err != nil {
 				return err
 			}
@@ -794,6 +789,20 @@ func hostCheck(run Run, deviceID int64) HostPrecheck {
 		}
 	}
 	return HostPrecheck{}
+}
+
+// invalidatePrechecks discards write bindings while retaining before-change probe evidence.
+// A deviceID of zero invalidates all hosts.
+func invalidatePrechecks(checks []HostPrecheck, deviceID int64) []HostPrecheck {
+	var remaining []HostPrecheck
+	for _, check := range checks {
+		if deviceID != 0 && check.DeviceID != deviceID {
+			remaining = append(remaining, check)
+		} else if len(check.VerifyBaseline) != 0 {
+			remaining = append(remaining, HostPrecheck{DeviceID: check.DeviceID, Device: check.Device, VerifyBaseline: check.VerifyBaseline})
+		}
+	}
+	return remaining
 }
 
 func configPath(step StepRecord) string { return path.Join(step.Params["root"], step.Params["file"]) }
