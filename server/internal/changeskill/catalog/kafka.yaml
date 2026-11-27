@@ -67,6 +67,12 @@ actions:
     params: {root: {param: config_root}}
     verify: [kafka.unit_active]
     rollback: {action: config.restore}
+  # 仅登记回滚动作。终端分类不会产出名为 config.restore 的写入程序。
+  - name: restore-config
+    match: {programs: [config.restore], classes: [write]}
+    action: config.restore
+    params: {root: {param: config_root}}
+    rollback: {manual: 核对恢复点与当前配置，按审核记录人工处置。}
 plans:
   - kind: upgrade
     # 滚动升级：一次一台，前一台 ISR 恢复后才动下一台；特性版本（metadata.version）提升交人处置。
