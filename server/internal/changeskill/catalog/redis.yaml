@@ -50,7 +50,7 @@ actions:
     params: {unit: {param: unit}}
     prechecks: [redis.role, redis.persistence]
     verify: [redis.unit_active, redis.running, redis.role]
-    rollback: {manual: 重启前确认持久化与主从角色；失败时按角色检查复制状态，人工处置。}
+    rollback: {none: 重启本身没有可撤销的状态。}
   - name: switch-package
     title: 切换发行包版本
     match: {programs: [yum, dnf, apt, apt-get, rpm, dpkg], subcommands: [install, update, upgrade, downgrade, localinstall, -U, -Uvh, -i, -ivh, --install, --upgrade]}
@@ -64,7 +64,7 @@ actions:
     match: {programs: [cp, rsync, tar], config_root: config_root}
     action: config.backup
     params: {root: {param: config_root}}
-    rollback: {manual: 备份本身不改动配置，无需回滚。}
+    rollback: {none: 备份本身不改动配置，无需回滚。}
   - name: apply-config
     title: 修改登记的配置
     match: {classes: [edit, write], config_root: config_root}

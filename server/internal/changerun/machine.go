@@ -193,6 +193,7 @@ func (m *Module) precheck(ctx context.Context, runID, deviceID int64) error {
 			checks = current.Precheck
 			i := slices.IndexFunc(checks, func(p HostPrecheck) bool { return p.DeviceID == deviceID })
 			if i >= 0 {
+				results[0].VerifyBaseline = checks[i].VerifyBaseline
 				checks[i] = results[0]
 			} else {
 				checks = append(checks, results[0])
@@ -263,7 +264,8 @@ func (m *Module) checkHost(ctx context.Context, run Run, target BoundDevice, dev
 	callCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var req edgeproto.ChangePrecheckParams
-	var probes []ResolvedProbe
+	var probes, verifyProbes []ResolvedProbe
+	baselineSeq := make(map[string]int)
 	for _, step := range steps {
 		if step.Action != "" {
 			params := step.Params
@@ -276,8 +278,16 @@ func (m *Module) checkHost(ctx context.Context, run Run, target BoundDevice, dev
 		if step.Phase == changeskill.PhasePrecheck || step.Phase == changeskill.PhaseVersionCheck {
 			probes = append(probes, step.Probes...)
 		}
+		if run.Status == RunPrechecking && step.Phase == changeskill.PhaseVerify {
+			for _, probe := range step.Probes {
+				if _, seen := baselineSeq[probe.ID]; !seen {
+					verifyProbes = append(verifyProbes, probe)
+					baselineSeq[probe.ID] = step.Seq
+				}
+			}
+		}
 	}
-	req.Probes = edgeProbes(probes)
+	req.Probes = edgeProbes(append(probes, verifyProbes...))
 	result, err := m.readPrecheck(callCtx, device.ID, req)
 	if err != nil {
 		_, reason, detail, _ := classifyChange(nil, err)
@@ -299,11 +309,31 @@ func (m *Module) checkHost(ctx context.Context, run Run, target BoundDevice, dev
 			alreadyAt = true
 		}
 	}
-	for _, probe := range probes {
+	readings := make(map[string]edgeproto.ChangeProbeResult)
+	check := func(probe ResolvedProbe) edgeproto.ChangeProbeResult {
+		finding, found := readings[probe.ID]
+		if !found {
+			finding = m.readProbe(callCtx, device.ID, run.Component, probe, result.Probes)
+			readings[probe.ID] = finding
+		}
 		if alreadyAt && probe.ExpectVersion == run.FromVersion {
 			probe.ExpectVersion = run.ToVersion
 		}
-		finding := m.probeFinding(callCtx, device.ID, run.Component, probe, result.Probes)
+		return checkProbeVersion(finding, probe.ExpectVersion)
+	}
+	var failedVersion ResolvedProbe
+	for _, probe := range verifyProbes {
+		if probe.ExpectVersion != "" {
+			probe.ExpectVersion = run.FromVersion
+		}
+		finding := check(probe)
+		checked.VerifyBaseline = append(checked.VerifyBaseline, finding)
+		if !finding.OK && (probe.VersionProbe || probe.ExpectVersion != "") && failedVersion.ID == "" {
+			failedVersion = probe
+		}
+	}
+	for _, probe := range probes {
+		finding := check(probe)
 		if probe.Probe.Kind == changeskill.ProbeSkillOp {
 			checked.SkillOps = append(checked.SkillOps, finding)
 		}
@@ -314,6 +344,13 @@ func (m *Module) checkHost(ctx context.Context, run Run, target BoundDevice, dev
 			}
 			return refuse(reason, 0, probe.ID)
 		}
+	}
+	if failedVersion.ID != "" {
+		reason := ReasonProbeFailed
+		if failedVersion.ExpectVersion != "" && readings[failedVersion.ID].Version != "" {
+			reason = ReasonSourceVersion
+		}
+		return refuse(reason, baselineSeq[failedVersion.ID], failedVersion.ID)
 	}
 	if result.TerminalOpen && len(req.Actions) > 0 {
 		return refuse(ReasonTerminalOpen, 0, "")
@@ -394,8 +431,10 @@ func edgeProbes(probes []ResolvedProbe) []edgeproto.ChangeProbe {
 	return out
 }
 
-func (m *Module) probeFinding(ctx context.Context, deviceID int64, component string, p ResolvedProbe, findings []edgeproto.ChangeProbeResult) edgeproto.ChangeProbeResult {
-	result := edgeproto.ChangeProbeResult{Key: p.Probe.Key, Reason: ReasonProbeFailed}
+const reasonProbeResultMissing = "probe_result_missing"
+
+func (m *Module) readProbe(ctx context.Context, deviceID int64, component string, p ResolvedProbe, findings []edgeproto.ChangeProbeResult) edgeproto.ChangeProbeResult {
+	result := edgeproto.ChangeProbeResult{Key: p.Probe.Key, Reason: reasonProbeResultMissing}
 	if p.Probe.Kind == changeskill.ProbeSkillOp {
 		for _, operation := range skillops.Ops(component) {
 			if operation.ID != p.Op {
@@ -413,6 +452,7 @@ func (m *Module) probeFinding(ctx context.Context, deviceID int64, component str
 			if err != nil || json.Unmarshal(raw, &answer) != nil || answer == nil {
 				return result
 			}
+			result.Reason = ReasonProbeFailed
 			exit := 0
 			if p.ExpectExit != nil {
 				exit = *p.ExpectExit
@@ -438,16 +478,22 @@ func (m *Module) probeFinding(ctx context.Context, deviceID int64, component str
 			}
 		}
 	}
-	if result.OK && p.ExpectVersion != "" {
-		result.OK = edgeproto.VersionMatches(result.Version, p.ExpectVersion)
+	return result
+}
+
+func checkProbeVersion(result edgeproto.ChangeProbeResult, expected string) edgeproto.ChangeProbeResult {
+	if result.OK && expected != "" {
+		result.OK = edgeproto.VersionMatches(result.Version, expected)
 	}
 	if result.OK {
 		result.Reason = ""
+	} else if result.Reason == "" {
+		result.Reason = ReasonProbeFailed
 	}
 	return result
 }
 
-func (m *Module) evalProbes(ctx context.Context, run Run, step PlannedStep) ([]edgeproto.ChangeProbeResult, bool) {
+func (m *Module) evalProbes(ctx context.Context, run Run, step PlannedStep) ([]ProbeFinding, bool) {
 	if len(step.Probes) == 0 {
 		return nil, false
 	}
@@ -462,19 +508,26 @@ func (m *Module) evalProbes(ctx context.Context, run Run, step PlannedStep) ([]e
 		}
 		findings = answer.Probes
 	}
-	results := make([]edgeproto.ChangeProbeResult, 0, len(step.Probes))
+	pre := hostCheck(run, step.DeviceID)
+	results := make([]ProbeFinding, 0, len(step.Probes))
 	ok := true
 	for _, p := range step.Probes {
 		if step.Phase == changeskill.PhaseVersionCheck && p.ExpectVersion == run.FromVersion {
-			pre := hostCheck(run, step.DeviceID)
 			if pre.Result != nil && slices.ContainsFunc(pre.Result.Actions, func(f edgeproto.ChangeActionFinding) bool {
 				return f.AlreadyAt && edgeproto.VersionMatches(f.InstalledVersion, run.ToVersion)
 			}) {
 				p.ExpectVersion = run.ToVersion
 			}
 		}
-		finding := m.probeFinding(probeCtx, step.DeviceID, run.Component, p, findings)
-		ok = ok && finding.OK
+		reading := m.readProbe(probeCtx, step.DeviceID, run.Component, p, findings)
+		finding := ProbeFinding{ChangeProbeResult: checkProbeVersion(reading, p.ExpectVersion)}
+		if step.Phase == changeskill.PhaseVerify && !p.VersionProbe && p.ExpectVersion == "" &&
+			!finding.OK && finding.Reason != reasonProbeResultMissing {
+			finding.Unavailable = slices.ContainsFunc(pre.VerifyBaseline, func(before edgeproto.ChangeProbeResult) bool {
+				return before.Key == finding.Key && !before.OK && before.Reason != reasonProbeResultMissing
+			})
+		}
+		ok = ok && (finding.OK || finding.Unavailable)
 		results = append(results, finding)
 	}
 	return results, ok
@@ -693,7 +746,7 @@ func (m *Module) observe(ctx context.Context, tx pgx.Tx, run Run, step StepRecor
 	if now.Before(end) {
 		return m.queueAdvance(ctx, tx, run.ID, end)
 	}
-	var findings []edgeproto.ChangeProbeResult
+	var findings []ProbeFinding
 	ok := true
 	for _, p := range run.Plan.Steps {
 		if p.Seq >= step.Seq || p.Role != step.Role || p.Phase != changeskill.PhaseVerify {
@@ -709,7 +762,7 @@ func (m *Module) observe(ctx context.Context, tx pgx.Tx, run Run, step StepRecor
 	return m.recordProbe(ctx, tx, run, step, findings, ok)
 }
 
-func (m *Module) recordProbe(ctx context.Context, tx pgx.Tx, run Run, step StepRecord, findings []edgeproto.ChangeProbeResult, ok bool) error {
+func (m *Module) recordProbe(ctx context.Context, tx pgx.Tx, run Run, step StepRecord, findings []ProbeFinding, ok bool) error {
 	column := "pre"
 	if step.Phase == PhaseObserve || step.Phase == changeskill.PhaseVerify {
 		column = "post"

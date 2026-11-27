@@ -70,6 +70,7 @@ type changeTestEdge struct {
 	opCalls                      int
 	ledger, failAction, failWith string
 	failVerify                   bool
+	stubStatusExit               map[int64]int
 	clockOffset                  time.Duration
 }
 
@@ -120,6 +121,8 @@ func (e *changeTestEdge) Call(_ context.Context, id int64, method string, params
 			result.Probes = append(result.Probes, f)
 		}
 		return json.Marshal(result)
+	case edgeproto.MethodSkillToolRun:
+		return json.Marshal(edgeproto.SkillToolResult{ExitCode: e.stubStatusExit[id]})
 	case edgeproto.MethodChangeRun:
 		req := params.(edgeproto.ChangeRunParams)
 		e.sent, e.targets = append(e.sent, req), append(e.targets, id)
@@ -622,8 +625,8 @@ func TestPublishedServiceRestartApprovesAndDispatchesPerHost(t *testing.T) {
 			e.advance(run.ID)
 		}
 	}
-	if got := e.drive(run.ID); got.Status != RunSucceeded {
-		t.Fatalf("restart run did not succeed: %s (%s)", got.Status, got.Reason)
+	if got := e.drive(run.ID); got.Status != RunSucceeded || got.CanRollback || got.RollbackUnavailableReason != ReasonRollbackManual {
+		t.Fatalf("restart run with a manual undo: status=%s, can_rollback=%t, reason=%s", got.Status, got.CanRollback, got.RollbackUnavailableReason)
 	}
 }
 
@@ -666,6 +669,63 @@ func TestResolveUnknown(t *testing.T) {
 				t.Fatal("rollback unavailable after resolution")
 			}
 		})
+	}
+}
+
+func TestGuidedRollbackWithUnavailableVerifyProbe(t *testing.T) {
+	e := newChangeRunEnv(t, true, func(plan *changeskill.Plan) {
+		for i := range plan.Steps {
+			step := &plan.Steps[i]
+			switch step.Action {
+			case "config.backup":
+				plan.Rollback = append(plan.Rollback, changeskill.RollbackStep{ForStep: step.ID, None: "备份无需回滚"})
+			case "service.reload":
+				step.Action = "service.restart"
+				index := slices.IndexFunc(plan.Rollback, func(undo changeskill.RollbackStep) bool { return undo.ForStep == step.ID })
+				plan.Rollback[index] = changeskill.RollbackStep{ForStep: step.ID, None: "重启无需回滚"}
+			}
+			if step.Phase == changeskill.PhaseVerify {
+				step.Probes = append(step.Probes, "nginx.package", "nginx.status")
+			}
+		}
+	})
+	e.edge.stubStatusExit = map[int64]int{canaryID: 1}
+	run := e.start()
+	if run.Status != RunReady {
+		t.Fatalf("precheck: %+v", run.Precheck)
+	}
+	e.resume(run.ID)
+	run = e.drive(run.ID)
+	if run.Status != RunSucceeded || !run.CanRollback || run.RollbackUnavailableReason != "" {
+		t.Fatalf("forward: status=%s, can_rollback=%t, reason=%s", run.Status, run.CanRollback, run.RollbackUnavailableReason)
+	}
+	_, err := e.m.PlanRollback(t.Context(), e.requester, run.ID, "restore previous state")
+	e.check(err)
+	for _, host := range []int64{canaryID, followerID} {
+		e.check(e.m.precheck(t.Context(), run.ID, host))
+	}
+	run = e.drive(run.ID)
+	if run.Status != RunRolledBack {
+		t.Fatalf("rollback: %s (%s)", run.Status, run.Reason)
+	}
+	for _, host := range []int64{canaryID, followerID} {
+		if e.edge.versions[host] != beforeVersion || e.edge.digests[host] != beforeDigest {
+			t.Fatalf("rollback did not restore host %d", host)
+		}
+	}
+	for _, step := range run.Steps {
+		if step.Direction == DirectionRollback && (step.Action == "config.backup" || step.Action == "service.restart") {
+			t.Fatalf("step without undo was scheduled: %+v", step)
+		}
+		if step.Phase == changeskill.PhaseVerify && step.DeviceID == canaryID {
+			var results []ProbeFinding
+			e.check(json.Unmarshal(step.Post, &results))
+			if !slices.ContainsFunc(results, func(f ProbeFinding) bool {
+				return f.Key == "nginx.status" && !f.OK && f.Unavailable && f.Reason == ReasonProbeFailed
+			}) {
+				t.Fatalf("%s verification did not preserve the unavailable result: %+v", step.Direction, results)
+			}
+		}
 	}
 }
 

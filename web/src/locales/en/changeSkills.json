@@ -189,7 +189,8 @@
       "path_key": "Host path key",
       "int": "Integer",
       "enum": "Enum"
-    }
+    },
+    "rollbackNone": "Nothing to undo"
   },
   "files": {
     "empty": "No rendered package files",

@@ -174,7 +174,7 @@
     "backupFree": "{{mb}} MB free for restore points",
     "backupExpired": "Expired",
     "packageManager": "Package manager",
-    "probes": "Probes",
+    "probes": "Checks",
     "noChanges": "No changes",
     "resolvedBy": "Settled by {{name}}",
     "observeRemaining": "Observation window: {{time}} left",
@@ -213,5 +213,10 @@
     "empty": "No write steps to roll back",
     "perStepNote": "Every rollback step is approved individually per host",
     "note": "Note (optional)"
+  },
+  "probe": {
+    "ok": "Passed",
+    "unavailable": "Not available here",
+    "failed": "Failed"
   }
 }

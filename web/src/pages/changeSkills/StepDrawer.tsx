@@ -10,6 +10,7 @@ import { formatSpan } from '../investigate/format';
 import { shortDigest } from './model';
 import {
   useRetryRunStep,
+  type ChangeProbeResult,
   type ChangeRun,
   type PlannedStep,
   type StepRecord,
@@ -305,6 +306,24 @@ export function StepDrawer({
                   </ul>
                 )}
               </div>
+            </section>
+          )}
+
+          {Array.isArray(selected?.post) && selected.post.length > 0 && (
+            <section className="flex flex-col gap-2">
+              <h3 className="m-0 text-xs font-semibold text-muted">{t('changeRuns:detail.probes')}</h3>
+              <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-lg border border-line p-0">
+                {(selected.post as ChangeProbeResult[]).map(probe => (
+                  <li key={probe.key} className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px]">
+                    <code className="font-mono text-xs text-fg">{probe.key}</code>
+                    <Badge tone={probe.ok ? 'ok' : probe.unavailable ? 'neutral' : 'bad'}>
+                      {t(probe.ok ? 'changeRuns:probe.ok' : probe.unavailable ? 'changeRuns:probe.unavailable' : 'changeRuns:probe.failed')}
+                    </Badge>
+                    {probe.version && <span className="font-mono text-xs text-muted">{probe.version}</span>}
+                    {!probe.ok && probe.reason && <span className="text-xs text-dim">{reasonText(probe.reason)}</span>}
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
 

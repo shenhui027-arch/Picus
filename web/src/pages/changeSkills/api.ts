@@ -113,6 +113,8 @@ export interface RollbackStep {
   action?: string;
   params?: Record<string, string>;
   manual?: string;
+  /** Set when the step needs no undoing (a restart, a backup): why. */
+  none?: string;
 }
 
 export interface Plan {

@@ -210,6 +210,8 @@ export interface ChangeProbeResult {
   version?: string;
   output?: string;
   reason?: string;
+  /** A verify probe that also failed before the change: not available on this host, not a regression. */
+  unavailable?: boolean;
 }
 
 export interface ChangePrecheckResult {
@@ -229,6 +231,8 @@ export interface HostPrecheck {
   reasons?: HostReason[];
   result?: ChangePrecheckResult | null;
   skill_ops?: ChangeProbeResult[];
+  /** The verify probes of the host's role as they answered before the change. */
+  verify_baseline?: ChangeProbeResult[];
 }
 
 export interface StepRecord {

@@ -155,6 +155,7 @@ func TestValidatePlanRefuses(t *testing.T) {
 		{"command substitution", func(in *ValidateInput) { in.Plan.Steps[2].Params["unit"] = "$(curl x)" }, RuleScript, "s3", LevelError},
 		{"script parameter", func(in *ValidateInput) { in.Plan.Steps[2].Params["script"] = "restart.sh" }, RuleScript, "s3", LevelError},
 		{"no rollback", func(in *ValidateInput) { in.Plan.Rollback = nil }, RuleRollbackMissing, "s3", LevelError},
+		{"rollback manual and none", func(in *ValidateInput) { in.Plan.Rollback[0].None = "无需回滚" }, RuleSchema, "s3", LevelError},
 		{"no evidence", func(in *ValidateInput) { in.Plan.Steps[2].Evidence = nil }, RuleEvidenceMissing, "s3", LevelError},
 		{"evidence not in the map", func(in *ValidateInput) { in.Plan.Steps[2].Evidence = []int64{999} }, RuleEvidenceUnknown, "s3", LevelError},
 		{"unknown probe", func(in *ValidateInput) { in.Plan.Steps[0].Probes = []string{"nginx.whatever"} }, RuleProbeUnknown, "s1", LevelError},

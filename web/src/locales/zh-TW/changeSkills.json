@@ -189,7 +189,8 @@
       "path_key": "主機登記路徑",
       "int": "整數",
       "enum": "列舉"
-    }
+    },
+    "rollbackNone": "無需回滾"
   },
   "files": {
     "empty": "暫無生成的技能包檔案",

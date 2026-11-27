@@ -88,8 +88,8 @@ func TestBuildPlanRecordedNginxUpgrade(t *testing.T) {
 		p.Rollback[1].ForStep != pkg.ID || p.Rollback[1].Action != pkg.Action ||
 		!maps.Equal(p.Rollback[1].Params, map[string]string{
 			"package": "{{package}}", "from_version": "{{to_version}}", "to_version": "{{from_version}}",
-		}) || p.Rollback[2].ForStep != restart.ID || p.Rollback[2].Manual == "" ||
-		p.Rollback[3].ForStep != backup.ID || p.Rollback[3].Action != "" || p.Rollback[3].Manual == "" {
+		}) || p.Rollback[2].ForStep != restart.ID || p.Rollback[2].None == "" || p.Rollback[2].Manual != "" ||
+		p.Rollback[3].ForStep != backup.ID || p.Rollback[3].None == "" || p.Rollback[3].Manual != "" {
 		t.Fatalf("rollback: %+v", p.Rollback)
 	}
 	got := validateBuiltPlan(in, p)
@@ -109,6 +109,15 @@ func TestBuildPlanRecordedNginxUpgrade(t *testing.T) {
 	p.ConfigEdits = map[string]ConfigEdit{edit.ID: {File: "nginx.conf", Format: "nginx", Fields: `{"worker_processes":"2"}`}}
 	if reviewed := validateBuiltPlan(in, p); !reviewed.Executable {
 		t.Fatalf("reviewed plan: %+v", reviewed.Findings)
+	}
+	files, err := Render(p, Provenance{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, undo := range p.Rollback[2:] {
+		if !strings.Contains(string(files[FileChange]), "none: "+undo.None) {
+			t.Errorf("change.yaml does not explain the rollback for %s", undo.ForStep)
+		}
 	}
 }
 

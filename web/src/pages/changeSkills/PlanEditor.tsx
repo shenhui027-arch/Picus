@@ -108,6 +108,7 @@ function toEditorState(raw: Plan): EditorState {
       for_step: rb.for_step,
       action: rb.action ?? '',
       manual: rb.manual ?? '',
+      ...(rb.none ? { none: rb.none } : {}),
       paramsText: formatParamsText(rb.params),
     })),
     risksText: plan.risks.join('\n'),
@@ -175,6 +176,7 @@ function toPlanPayload(state: EditorState): Plan {
         ...(rb.action?.trim() ? { action: rb.action.trim() } : {}),
         ...(params ? { params } : {}),
         ...(rb.manual?.trim() ? { manual: rb.manual.trim() } : {}),
+        ...(rb.none ? { none: rb.none } : {}),
       };
     }),
     risks: parseLines(state.risksText),

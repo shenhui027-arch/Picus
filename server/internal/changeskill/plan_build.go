@@ -150,7 +150,7 @@ func BuildPlan(in BuildPlanInput) Plan {
 	}
 	slices.Sort(units)
 	bounds := map[string]PlanParam{
-		"unit":    {Kind: ParamUnit, Values: slices.Compact(units)},
+		"unit": {Kind: ParamUnit, Values: slices.Compact(units)},
 		// The component's own package (nginx for nginx) is the usual choice; the runner may pick another listed one.
 		"package": {Kind: ParamPackage, Values: slices.Clone(entry.Packages), Default: defaultPackage(entry)},
 	}
@@ -246,7 +246,7 @@ func BuildPlan(in BuildPlanInput) Plan {
 				step.DependsOn = append(step.DependsOn, id)
 			}
 		}
-		undo := RollbackStep{Action: m.Rollback.Action, Manual: m.Rollback.Manual}
+		undo := RollbackStep{Action: m.Rollback.Action, Manual: m.Rollback.Manual, None: m.Rollback.None}
 		switch {
 		case m.Action == "":
 			step.Title, step.Manual = "人工处置", "请核对来源操作并按审核结果人工处置。"

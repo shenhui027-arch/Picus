@@ -118,6 +118,9 @@ func Render(plan Plan, prov Provenance) (map[string][]byte, error) {
 	for _, r := range plan.Rollback {
 		line := map[string]any{"for_step": r.ForStep}
 		addStepFields(line, r.Action, r.Params, r.Manual)
+		if r.None != "" {
+			line["none"] = r.None
+		}
 		rollback = append(rollback, line)
 	}
 	change, err := yaml.Marshal(map[string]any{"version": 1, "roles": plan.Roles, "steps": steps, "rollback": rollback})

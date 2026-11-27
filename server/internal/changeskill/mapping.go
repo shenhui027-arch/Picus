@@ -166,8 +166,11 @@ func ValidatePlan(in ValidateInput) Validation {
 	for i, r := range p.Rollback {
 		rollbacks[r.ForStep]++
 		before := len(out.Findings)
-		if (r.Action == "") == (strings.TrimSpace(r.Manual) == "") {
-			fail(RuleSchema, r.ForStep, "rollback", "回滚须指定一个动作或人工说明")
+		if !validRollback(r.Action, r.Manual, r.None) {
+			fail(RuleSchema, r.ForStep, "rollback", "回滚须指定一个动作、人工说明或无需回滚的原因")
+		}
+		if r.None != "" && len(r.Params) != 0 {
+			fail(RuleSchema, r.ForStep, "rollback", "无需回滚的步骤不能带回滚参数")
 		}
 		checkActionInput(&r.Action, &r.Params, func(rule, field, message string) {
 			fail(rule, r.ForStep, field, message)
