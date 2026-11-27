@@ -156,3 +156,37 @@ func TestGenerateInstallsShadowRouteWithoutPassthrough(t *testing.T) {
 		t.Fatalf("unexpected shadow route:\n%s", generated)
 	}
 }
+
+func TestGeneratedInhibitionsExcludeShadowSources(t *testing.T) {
+	generated, err := Generate(GenerateInput{WebhookURL: "http://picus:8080" + alertmanager.PicusWebhookPath,
+		Inhibits: []alertpolicy.InhibitEntry{
+			{Enabled: true, Source: []alertpolicy.Matcher{{Label: "severity", Op: "=", Value: "critical"}}},
+			{Enabled: true, Source: []alertpolicy.Matcher{{Label: "severity", Op: "=~", Value: "critical|error"}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(generated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.InhibitRules) != 2 {
+		t.Fatalf("inhibit rules = %d, want 2", len(cfg.InhibitRules))
+	}
+	for _, rule := range cfg.InhibitRules {
+		matches := func(labels map[string]string) bool {
+			for _, m := range rule.SourceMatchers {
+				if !m.Matches(labels[m.Name]) {
+					return false
+				}
+			}
+			return true
+		}
+		if !matches(map[string]string{"severity": "critical"}) ||
+			matches(map[string]string{"severity": "critical", "picus_shadow": "true"}) ||
+			matches(map[string]string{"severity": "warning"}) {
+			t.Errorf("unexpected inhibition source selection: %v", rule.SourceMatchers)
+		}
+	}
+}

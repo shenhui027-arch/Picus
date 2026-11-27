@@ -54,6 +54,7 @@ type Service struct {
 	pool         *pgxpool.Pool
 	rules        Rules
 	incidents    Incidents
+	am           alertmanagerRouting
 	source       atomic.Pointer[func(string) config.Component]
 	dir          string
 	reloadURL    string
@@ -61,13 +62,15 @@ type Service struct {
 	log          *slog.Logger
 	ruleDelivery config.AlertRuleDelivery
 
-	publishMu sync.Mutex // the custom and anomaly catalogs publish to the same destination
-	probeMu   sync.Mutex
-	probe     *mimirProbe
+	publishMu        sync.Mutex               // the custom and anomaly catalogs publish to the same destination
+	publishedBlocked atomic.Pointer[[]string] // sorted and immutable, nil before the first successful publish
+	probeMu          sync.Mutex
+	probe            *mimirProbe
+	shadowRoutes     shadowRoutingCache
 }
 
-func New(pool *pgxpool.Pool, rules Rules, incidentService Incidents, cfg config.Config, log *slog.Logger) *Service {
-	s := &Service{pool: pool, rules: rules, incidents: incidentService,
+func New(pool *pgxpool.Pool, rules Rules, incidentService Incidents, am alertmanagerRouting, cfg config.Config, log *slog.Logger) *Service {
+	s := &Service{pool: pool, rules: rules, incidents: incidentService, am: am,
 		dir: cfg.RulesDir, reloadURL: cfg.PrometheusReloadURL, ruleDelivery: cfg.Alerting.Rules,
 		client: &http.Client{Timeout: reloadTimeout, CheckRedirect: httpapi.NoRedirect}, log: log}
 	if s.ruleDelivery.Namespace == "" {
@@ -232,7 +235,7 @@ func customGroup(g v1.RuleGroup, mode string) bool {
 	return isPicusGroup(g.Name)
 }
 
-func (s *Service) publish(ctx context.Context) error {
+func (s *Service) publish(ctx context.Context) (err error) {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
 
@@ -245,10 +248,15 @@ func (s *Service) publish(ctx context.Context) error {
 	}
 	value := activeRules.Load()
 	custom := expectedRuleGroup(value)
-	group, count, err := anomalyGroup()
+	group, count, blocked, err := s.anomalyGroup(ctx)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err == nil {
+			s.publishedBlocked.Store(&blocked)
+		}
+	}()
 	var rules []customRule
 	if value != nil {
 		rules = value.rules
@@ -490,7 +498,7 @@ func (s *Service) drift(ctx context.Context, d delivery) driftResult {
 	unlock := catalog.Lock(Dir)
 	value := activeRules.Load()
 	unlock()
-	anomalies, _, err := anomalyGroup()
+	anomalies, _, _, err := s.anomalyGroup(ctx)
 	if err != nil {
 		s.log.Warn("generate expected anomaly rules for drift", "error", err)
 		return driftResult{State: "unreadable", Differences: []string{}, Message: "无法生成预期的异常规则", Unverified: []string{}}
@@ -545,7 +553,7 @@ func (r *driftResult) addGroupDifferences(name string, group driftResult) {
 
 func (s *Service) fileDrift(ctx context.Context, value *ruleCatalog, groups []v1.RuleGroup) driftResult {
 	result := driftResult{State: "in_sync", Differences: []string{}, Unverified: []string{"group_interval", "group_query_offset"}}
-	anomalies, _, err := anomalyGroup()
+	anomalies, _, _, err := s.anomalyGroup(ctx)
 	if err != nil {
 		s.log.Warn("generate expected anomaly rules for drift", "error", err)
 		result.State, result.Message = "unreadable", "无法生成预期的异常规则"

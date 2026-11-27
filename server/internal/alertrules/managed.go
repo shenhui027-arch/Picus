@@ -7,11 +7,11 @@ import (
 )
 
 // fileContent is the rule file the file delivery offers, with both managed groups.
-func fileContent() ([]byte, error) {
+func (s *Service) fileContent(ctx context.Context) ([]byte, error) {
 	unlock := catalog.Lock(Dir)
 	value := activeRules.Load()
 	unlock()
-	group, _, err := anomalyGroup()
+	group, _, _, err := s.anomalyGroup(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -28,4 +28,4 @@ func (s *Service) ManagedReady(ctx context.Context) (code, message string) {
 }
 
 // ManagedContent is the rule file an Edge writes as picus-custom.yml.
-func (s *Service) ManagedContent(context.Context) ([]byte, error) { return fileContent() }
+func (s *Service) ManagedContent(ctx context.Context) ([]byte, error) { return s.fileContent(ctx) }

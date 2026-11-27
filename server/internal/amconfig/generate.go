@@ -104,6 +104,7 @@ func Generate(in GenerateInput) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		source = append(source, anomaly.LabelShadow+`!="true"`)
 		target, err := matcherStrings(rule.Target)
 		if err != nil {
 			return "", err

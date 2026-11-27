@@ -248,6 +248,11 @@
     "unavailable": "统计暂不可用",
     "window": "统计来自事件、调查与影子记录，截至当前。",
     "listFirings_one": "7 天 {{count}} 次",
-    "listFirings_other": "7 天 {{count}} 次"
+    "listFirings_other": "7 天 {{count}} 次",
+    "held": "影子未隔离",
+    "heldHint": "影子告警还会发到 Picus 以外的地方，这条规则的告警暂不下发",
+    "heldReceivers": "影子告警还会发给 {{receivers}}，为免打扰，这条规则的告警暂不下发。由 Picus 管理 Alertmanager 配置后会自动恢复。",
+    "heldOther": "暂不下发这条规则的告警：{{reason}}。Alertmanager 恢复可读后会自动重新判断。",
+    "receiverSeparator": "、"
   }
 }

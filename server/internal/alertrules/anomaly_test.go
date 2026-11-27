@@ -3,6 +3,7 @@ package alertrules
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,6 +21,9 @@ import (
 	"github.com/prometheus/prometheus/model/rulefmt"
 	"gopkg.in/yaml.v3"
 
+	"picus/internal/alertmanager"
+	"picus/internal/alertpolicy"
+	"picus/internal/amconfig"
 	"picus/internal/anomaly"
 	"picus/internal/catalog"
 	"picus/internal/catalogedit"
@@ -30,6 +34,10 @@ import (
 type anomalyRuleReader func(context.Context) ([]v1.RuleGroup, error)
 
 func (f anomalyRuleReader) AlertRules(ctx context.Context) ([]v1.RuleGroup, error) { return f(ctx) }
+
+type fakeShadowRouting func(context.Context) (*alertmanager.Routing, error)
+
+func (f fakeShadowRouting) Routing(ctx context.Context) (*alertmanager.Routing, error) { return f(ctx) }
 
 func loadedGroup(group rulefmt.RuleGroup) v1.RuleGroup {
 	loaded := v1.RuleGroup{Name: group.Name, File: "/rules/" + fileName}
@@ -74,7 +82,7 @@ func newBundledAnomalyService(t *testing.T, reader Rules, reload http.HandlerFun
 		}
 	})
 	cfg := config.Config{RulesDir: dir, PrometheusReloadURL: server.URL + "/-/reload"}
-	s := New(nil, reader, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := New(nil, reader, nil, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.UseSources(fixedSource(server.URL))
 	return s
 }
@@ -82,6 +90,9 @@ func newBundledAnomalyService(t *testing.T, reader Rules, reload http.HandlerFun
 // Bundled: the one rule file holds picus-custom and picus-anomaly; the reload is confirmed against
 // the alerts of both.
 func TestAnomalyBundledWritesBothGroups(t *testing.T) {
+	root := t.TempDir()
+	writeAnomalyOverride(t, root, "shadow.yaml", "name: host_load_per_core\nmode: shadow\n")
+	activateTestAnomalies(t, root)
 	dir := t.TempDir()
 	path := filepath.Join(dir, fileName)
 	var dropAnomalies, refuseReload atomic.Bool
@@ -144,7 +155,7 @@ func TestAnomalyBundledWritesBothGroups(t *testing.T) {
 	changed := rulerTestCatalog(t, true)
 	changed.group.Rules[0].Expr = "up == 1"
 	setTestRuleCatalog(t, changed)
-	anomalies, count, err := anomalyGroup()
+	anomalies, count, _, err := s.anomalyGroup(t.Context())
 	if err != nil || len(anomalies.Rules) <= count {
 		t.Fatalf("group %s: rules=%d alerts=%d, %v", anomalies.Name, len(anomalies.Rules), count, err)
 	}
@@ -181,6 +192,188 @@ func TestAnomalyManagedContentIncludesPack(t *testing.T) {
 	content, err = (&Service{}).ManagedContent(t.Context())
 	if err != nil || string(content) != "groups: []\n" {
 		t.Fatalf("empty managed file = %q, %v", content, err)
+	}
+}
+
+func TestAnomalyShadowIsolation(t *testing.T) {
+	const rule = "host_load_per_core"
+	root := t.TempDir()
+	writeAnomalyOverride(t, root, "shadow.yaml", "name: "+rule+"\nmode: shadow\nseverity: warning\n")
+	activateTestAnomalies(t, root)
+	setTestRuleCatalog(t, nil)
+	pack := anomaly.Active()
+	name := anomaly.AlertName(rule)
+	fullGroup, err := anomaly.Generate(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullCount := 0
+	for _, generated := range fullGroup.Rules {
+		if generated.Alert != "" {
+			fullCount++
+		}
+	}
+	const counter = `- name: counter
+  webhook_configs:
+  - url: http://counter.test/alerts
+`
+	isolated, err := amconfig.Generate(amconfig.GenerateInput{
+		WebhookURL: "http://picus:8080" + alertmanager.PicusWebhookPath,
+		Policies:   &alertpolicy.Policies{Entries: []alertpolicy.PolicyEntry{{Name: "default", Passthrough: "counter"}}},
+		Residual:   "receivers:\n" + counter,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const shared = `route:
+  receiver: picus
+  routes:
+  - receiver: picus
+    continue: true
+  - receiver: counter
+    matchers:
+    - alertname="AnomalyHostLoadPerCore"
+    - picus_shadow="true"
+    - picus_rule_pack="anomaly"
+    - picus_anomaly="host_load_per_core"
+    - severity="warning"
+    - instance!=""
+receivers:
+- name: picus
+  webhook_configs:
+  - url: http://picus:8080/api/v1/incidents/alertmanager
+` + counter
+	for _, tc := range []struct {
+		name, config, reason string
+		receivers            []string
+	}{
+		{name: "generated", config: isolated},
+		{name: "shared", config: shared, reason: "影子告警命中非 Picus 接收器：counter", receivers: []string{"counter"}},
+		{name: "read failure", reason: "无法读取 Alertmanager 运行配置"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v2/status" {
+					t.Errorf("unexpected Alertmanager request: %s %s", r.Method, r.URL.Path)
+				}
+				reads.Add(1)
+				if tc.config == "" {
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"config": map[string]string{"original": tc.config}})
+			}))
+			defer server.Close()
+			s := &Service{am: alertmanager.New(fixedSource(server.URL), nil)}
+			ctx := t.Context()
+			wantOK := tc.reason == ""
+			group, count, _, err := s.anomalyGroup(ctx)
+			wantCount, wantRules := fullCount, len(fullGroup.Rules)
+			if !wantOK {
+				wantCount--
+				wantRules--
+			}
+			if err != nil || count != wantCount || len(group.Rules) != wantRules {
+				t.Fatalf("group has %d alerts and %d rules, want %d and %d (%v)", count, len(group.Rules), wantCount, wantRules, err)
+			}
+			content, err := s.ManagedContent(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups, err := readRuleGroups(content)
+			if err != nil || len(groups) != 1 || groups[0].Name != anomaly.GroupName {
+				t.Fatalf("managed groups = %v (%v)", groups, err)
+			}
+			if slices.ContainsFunc(groups[0].Rules, func(r rulefmt.Rule) bool { return r.Alert == name }) != wantOK ||
+				!slices.ContainsFunc(groups[0].Rules, func(r rulefmt.Rule) bool { return r.Record == anomaly.RecordName(rule, anomaly.PartValue) }) {
+				t.Fatalf("unexpected alert or recording rule in managed file for %s", rule)
+			}
+			items, err := s.listedAnomalies(ctx, pack, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			item := slices.IndexFunc(items, func(item Rule) bool { return item.Name == name })
+			if item < 0 {
+				t.Fatalf("rule list is missing %s", name)
+			}
+			got := items[item].Anomaly.ShadowIsolation
+			if got == nil || got.OK != wantOK || got.Reason != tc.reason || got.Receivers == nil || !slices.Equal(got.Receivers, tc.receivers) {
+				t.Fatalf("shadow isolation = %+v, want ok=%t, reason=%q, receivers=%v", got, wantOK, tc.reason, tc.receivers)
+			}
+			if got := reads.Load(); got != 1 {
+				t.Fatalf("Alertmanager configuration read %d times, want 1", got)
+			}
+		})
+	}
+}
+
+func TestWatchShadowIsolationRepublishesOnChange(t *testing.T) {
+	root := t.TempDir()
+	writeAnomalyOverride(t, root, "shadow.yaml", `- {name: host_load_per_core, mode: shadow}
+- {name: container_cpu_throttling, mode: shadow}
+`)
+	activateTestAnomalies(t, root)
+	setTestRuleCatalog(t, nil)
+
+	const receivers = `receivers:
+- name: picus
+  webhook_configs:
+  - url: http://picus:8080/api/v1/incidents/alertmanager
+- name: counter
+`
+	shared, err := alertmanager.ParseRouting(`route:
+  receiver: picus
+  routes:
+  - receiver: picus
+    continue: true
+  - receiver: counter
+` + receivers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolated, err := alertmanager.ParseRouting("route: {receiver: picus}\n" + receivers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var reads, publishes int
+	s := &Service{
+		am: fakeShadowRouting(func(context.Context) (*alertmanager.Routing, error) {
+			reads++
+			if reads <= 2 { // Startup publish, then the first watch tick with the same routing.
+				return shared, nil
+			}
+			if reads == 5 { // Let the change and one unchanged tick finish before stopping.
+				cancel()
+			}
+			return isolated, nil
+		}),
+		rules: anomalyRuleReader(func(context.Context) ([]v1.RuleGroup, error) {
+			publishes++
+			return nil, nil
+		}),
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	prometheus := httptest.NewServer(http.NotFoundHandler())
+	defer prometheus.Close()
+	s.client = prometheus.Client()
+	s.UseSources(fixedSource(prometheus.URL))
+	if err := s.publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"container_cpu_throttling", "host_load_per_core"}
+	if last := s.publishedBlocked.Load(); last == nil || !slices.Equal(*last, want) {
+		t.Fatalf("initial published set = %v, want %v", last, want)
+	}
+	var notifiedAt []int
+	s.WatchShadowIsolation(ctx, time.Millisecond, func() { notifiedAt = append(notifiedAt, reads) })
+	if reads != 5 || publishes != 2 || !slices.Equal(notifiedAt, []int{3}) {
+		t.Fatalf("routing reads = %d, publishes = %d, changes after reads %v", reads, publishes, notifiedAt)
+	}
+	if last := s.publishedBlocked.Load(); last == nil || len(*last) != 0 {
+		t.Fatalf("published blocked set after isolation = %v, want empty", last)
 	}
 }
 
@@ -263,11 +456,11 @@ func TestAnomalyRulerPostsSecondGroup(t *testing.T) {
 // Drift tells the anomaly group apart: its recording rules are not "extra rules" of picus-custom.
 func TestAnomalyDriftComparedSeparately(t *testing.T) {
 	custom := rulerTestCatalog(t, true)
-	anomalies, _, err := anomalyGroup()
+	s := &Service{}
+	anomalies, _, _, err := s.anomalyGroup(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{}
 	groups := []v1.RuleGroup{loadedGroup(custom.group), loadedGroup(anomalies)}
 	if got := s.fileDrift(t.Context(), custom, groups); got.State != "in_sync" || len(got.Differences) != 0 {
 		t.Fatalf("both groups match: %+v", got)
@@ -327,7 +520,7 @@ func TestAnomalyListed(t *testing.T) {
 		},
 	}}
 	actor := "ops"
-	items, err := listedAnomalies(anomaly.Active(), groups, map[string]catalogedit.VersionInfo{ruleName: {Version: 3, UpdatedAt: &at, UpdatedBy: &actor}})
+	items, err := (&Service{}).listedAnomalies(t.Context(), anomaly.Active(), groups, map[string]catalogedit.VersionInfo{ruleName: {Version: 3, UpdatedAt: &at, UpdatedBy: &actor}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,13 +534,14 @@ func TestAnomalyListed(t *testing.T) {
 		item.LastEvaluation == nil || !item.LastEvaluation.Equal(at) || len(item.Incidents) != 1 || item.Incidents[0].ID != 42 ||
 		item.Version != 3 || item.UpdatedBy == nil || *item.UpdatedBy != actor || item.CatalogSource != "builtin" ||
 		item.For != "2m" || item.Expr == "up" || item.Anomaly == nil || !item.Anomaly.Weekly || item.Anomaly.Mode != anomaly.ModeActive ||
-		item.Anomaly.Records[anomaly.PartUpper] != anomaly.RecordName(ruleName, anomaly.PartUpper) {
+		item.Anomaly.ShadowIsolation != nil || item.Anomaly.Records[anomaly.PartUpper] != anomaly.RecordName(ruleName, anomaly.PartUpper) {
 		t.Fatalf("listed anomaly = %+v", item)
 	}
 	for _, item := range items {
 		if item.Key == "anomaly:"+disabled && item.State == "disabled" && !item.Enabled &&
 			item.CatalogSource == "ui" && slices.Equal(item.CatalogLayers, []string{"builtin", "file", "ui"}) &&
-			item.Anomaly.Title == "现场限流比例" && item.Anomaly.Mode == anomaly.ModeShadow && item.Expr != "" && item.FiringCount == 0 {
+			item.Anomaly.Title == "现场限流比例" && item.Anomaly.Mode == anomaly.ModeShadow && item.Expr != "" && item.FiringCount == 0 &&
+			item.Anomaly.ShadowIsolation != nil && !item.Anomaly.ShadowIsolation.OK && item.Anomaly.ShadowIsolation.Reason == "未配置 Alertmanager" {
 			return
 		}
 	}

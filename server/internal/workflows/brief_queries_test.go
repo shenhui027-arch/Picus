@@ -199,4 +199,9 @@ func TestMonthCompressionUsesGenerationAndGroupStarts(t *testing.T) {
 	addGroups(start.Add(-30*day), start.Add(-time.Second))
 	want["previous_fault_groups"], want["previous_compression_ratio"] = "2", "1.5"
 	assertMetrics(want)
+	if _, err := tx.Exec(t.Context(), `INSERT INTO anomaly_shadow_firings (fingerprint, starts_at, rule)
+		VALUES ('shadow', $1, 'host_load_per_core'), ('shadow', $2, 'host_load_per_core')`, start.Add(day), start.Add(-day)); err != nil {
+		t.Fatal(err)
+	}
+	assertMetrics(want)
 }
