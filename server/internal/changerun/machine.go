@@ -521,10 +521,13 @@ func (m *Module) evalProbes(ctx context.Context, run Run, step PlannedStep) ([]P
 		}
 		reading := m.readProbe(probeCtx, step.DeviceID, run.Component, p, findings)
 		finding := ProbeFinding{ChangeProbeResult: checkProbeVersion(reading, p.ExpectVersion)}
-		if step.Phase == changeskill.PhaseVerify && !p.VersionProbe && p.ExpectVersion == "" &&
-			!finding.OK && finding.Reason != reasonProbeResultMissing {
+		// A probe that did not answer before the change either (a skill op this host has no
+		// connection for: probe_result_missing both times) cannot run here; one that answered before
+		// and not now is still a failure, so an Edge that went away is never waved through.
+		if step.Phase == changeskill.PhaseVerify && !p.VersionProbe && p.ExpectVersion == "" && !finding.OK {
 			finding.Unavailable = slices.ContainsFunc(pre.VerifyBaseline, func(before edgeproto.ChangeProbeResult) bool {
-				return before.Key == finding.Key && !before.OK && before.Reason != reasonProbeResultMissing
+				return before.Key == finding.Key && !before.OK &&
+					(finding.Reason != reasonProbeResultMissing || before.Reason == reasonProbeResultMissing)
 			})
 		}
 		ok = ok && (finding.OK || finding.Unavailable)

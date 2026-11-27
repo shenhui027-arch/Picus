@@ -1,9 +1,11 @@
 package changeskill
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -51,8 +53,21 @@ func TestBuildPlanRecordedNginxUpgrade(t *testing.T) {
 		p.Roles[1].Order != 2 || len(p.Roles[1].SourceDevices) != 0 {
 		t.Fatalf("roles: %+v", p.Roles)
 	}
-	if len(p.Steps) != 7 {
+	// The follower repeats the canary's seven steps with its own ids and dependencies.
+	if len(p.Steps) != 14 || len(p.Rollback)%2 != 0 {
 		t.Fatalf("steps: %+v", p.Steps)
+	}
+	for i, follower := range p.Steps[7:] {
+		canary := p.Steps[i]
+		if follower.Role != "follower" || canary.Role != "canary" || follower.ID != fmt.Sprintf("s%d", i+8) ||
+			follower.Phase != canary.Phase || follower.Action != canary.Action || len(follower.DependsOn) != len(canary.DependsOn) {
+			t.Fatalf("follower step %d: %+v, canary %+v", i, follower, canary)
+		}
+		for _, id := range follower.DependsOn {
+			if n, err := strconv.Atoi(strings.TrimPrefix(id, "s")); err != nil || n < 8 {
+				t.Fatalf("follower step %s depends on %s outside its role", follower.ID, id)
+			}
+		}
 	}
 	if i := slices.IndexFunc(p.Params, func(param PlanParam) bool { return param.Name == "package" }); i < 0 || p.Params[i].Default != "nginx" {
 		t.Fatalf("package parameter should default to nginx: %+v", p.Params)
@@ -83,7 +98,7 @@ func TestBuildPlanRecordedNginxUpgrade(t *testing.T) {
 	if !slices.Contains(edit.DependsOn, backup.ID) {
 		t.Fatalf("config.apply does not depend on the backup: %+v", edit)
 	}
-	if len(p.Rollback) != 4 || p.Rollback[0].ForStep != edit.ID || p.Rollback[0].Action != "config.restore" ||
+	if len(p.Rollback) != 8 || p.Rollback[0].ForStep != edit.ID || p.Rollback[0].Action != "config.restore" ||
 		p.Rollback[0].Params["root"] != "{{config_root}}" ||
 		p.Rollback[1].ForStep != pkg.ID || p.Rollback[1].Action != pkg.Action ||
 		!maps.Equal(p.Rollback[1].Params, map[string]string{
@@ -92,21 +107,30 @@ func TestBuildPlanRecordedNginxUpgrade(t *testing.T) {
 		p.Rollback[3].ForStep != backup.ID || p.Rollback[3].None == "" || p.Rollback[3].Manual != "" {
 		t.Fatalf("rollback: %+v", p.Rollback)
 	}
+	for i, undo := range p.Rollback[4:] {
+		canary := p.Rollback[i]
+		n, _ := strconv.Atoi(strings.TrimPrefix(canary.ForStep, "s"))
+		if undo.ForStep != fmt.Sprintf("s%d", n+7) || undo.Action != canary.Action || undo.None != canary.None {
+			t.Fatalf("follower rollback %d: %+v, canary %+v", i, undo, canary)
+		}
+	}
+	followerEdit := fmt.Sprintf("s%d", mustAtoi(t, strings.TrimPrefix(edit.ID, "s"))+7)
 	got := validateBuiltPlan(in, p)
 	var fields []string
 	for _, f := range got.Findings {
 		if f.Level == LevelError {
-			if f.Step != edit.ID || f.Rule != RuleParamUnknown {
+			if f.Step != edit.ID && f.Step != followerEdit || f.Rule != RuleParamUnknown {
 				t.Errorf("unrelated error: %+v", f)
 			}
 			fields = append(fields, f.Field)
 		}
 	}
 	slices.Sort(fields)
-	if got.Executable || !slices.Equal(fields, []string{"config_edits", "params.fields", "params.file"}) {
+	if got.Executable || !slices.Equal(fields, []string{"config_edits", "config_edits", "params.fields", "params.fields", "params.file", "params.file"}) {
 		t.Fatalf("unreviewed configuration findings: %+v", got.Findings)
 	}
-	p.ConfigEdits = map[string]ConfigEdit{edit.ID: {File: "nginx.conf", Format: "nginx", Fields: `{"worker_processes":"2"}`}}
+	reviewedEdit := ConfigEdit{File: "nginx.conf", Format: "nginx", Fields: `{"worker_processes":"2"}`}
+	p.ConfigEdits = map[string]ConfigEdit{edit.ID: reviewedEdit, followerEdit: reviewedEdit}
 	if reviewed := validateBuiltPlan(in, p); !reviewed.Executable {
 		t.Fatalf("reviewed plan: %+v", reviewed.Findings)
 	}
@@ -114,7 +138,7 @@ func TestBuildPlanRecordedNginxUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, undo := range p.Rollback[2:] {
+	for _, undo := range p.Rollback[2:4] {
 		if !strings.Contains(string(files[FileChange]), "none: "+undo.None) {
 			t.Errorf("change.yaml does not explain the rollback for %s", undo.ForStep)
 		}
@@ -132,6 +156,9 @@ func TestBuildPlanReusesRecordedBackup(t *testing.T) {
 	var backupID string
 	var edits int
 	for _, s := range p.Steps {
+		if s.Role != "canary" { // the follower repeats the same steps
+			continue
+		}
 		switch s.Action {
 		case "config.backup":
 			if backupID != "" || !slices.Equal(s.Evidence, []int64{1}) {
@@ -219,4 +246,13 @@ func TestApplyTextOnlyChangesProse(t *testing.T) {
 	if got := ApplyText(base, PlanText{Name: "Bad_Name"}); got.Name != base.Name {
 		t.Errorf("invalid name accepted: %q", got.Name)
 	}
+}
+
+func mustAtoi(t *testing.T, text string) int {
+	t.Helper()
+	n, err := strconv.Atoi(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

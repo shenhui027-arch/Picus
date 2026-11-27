@@ -122,6 +122,9 @@ func (e *changeTestEdge) Call(_ context.Context, id int64, method string, params
 		}
 		return json.Marshal(result)
 	case edgeproto.MethodSkillToolRun:
+		if e.stubStatusExit[id] < 0 { // the host has no connection for the skill op: no answer
+			return nil, &devices.EdgeError{Message: "skill_tool_unavailable"}
+		}
 		return json.Marshal(edgeproto.SkillToolResult{ExitCode: e.stubStatusExit[id]})
 	case edgeproto.MethodChangeRun:
 		req := params.(edgeproto.ChangeRunParams)
