@@ -765,6 +765,26 @@ ACTION_PACKAGES=$(normalize_list "$ACTION_PACKAGES" package)
 ACTION_CONFIG=$(normalize_list "$ACTION_CONFIG" config)
 [ -z "$ACTION_PACKAGE_DIR" ] || check_change_path "$ACTION_PACKAGE_DIR"
 [ -z "$ACTION_BACKUP_DIR" ] || check_change_path "$ACTION_BACKUP_DIR"
+# The root helper trusts artifacts and restore points only in a directory no other user can swap:
+# every existing directory on the path must be owned by root and not writable by group or others.
+check_trusted_dir() {
+  dir=$1
+  while :; do
+    if [ -e "$dir" ]; then
+      owner=$(stat -c '%u' "$dir" 2>/dev/null) || owner=""
+      mode=$(stat -c '%a' "$dir" 2>/dev/null) || mode=""
+      if [ "$owner" != 0 ] || [ -z "$mode" ] || [ $((0$mode & 022)) -ne 0 ]; then
+        echo "$2 $1 不可信：$dir 须归 root 所有，且组和其他用户不可写。请改用 root 专有的目录（例如 /var/lib/picus-change/ 下），不要放在 Edge 的状态目录里。" >&2
+        exit 2
+      fi
+    fi
+    [ "$dir" = / ] && break
+    dir=${dir%/*}
+    [ -n "$dir" ] || dir=/
+  done
+}
+[ -z "$ACTION_PACKAGE_DIR" ] || check_trusted_dir "$ACTION_PACKAGE_DIR" "制品目录"
+[ -z "$ACTION_BACKUP_DIR" ] || check_trusted_dir "$ACTION_BACKUP_DIR" "备份目录"
 case "$ACTION_BACKUP_MAX_MB" in
   *[!0-9]*) echo "--action-backup-max-mb 必须是整数。" >&2; exit 2 ;;
 esac
@@ -1435,7 +1455,12 @@ EOF
     printf '%s\n' 'ProtectSystem=strict'
     [ -z "$change_paths" ] || printf 'ReadWritePaths=%s\n' "${change_paths# }"
   else
-    printf '%s\n' 'ProtectSystem=full'
+    # systemd before 232 cannot reopen /usr itself below ProtectSystem=full (a granted
+    # subdirectory such as /etc/nginx works, the protected mount point does not), and a package
+    # transaction writes all over /usr and /etc: with packages granted, leave them writable.
+    if [ -z "$ACTION_PACKAGES" ] || [ -z "$ACTION_PACKAGE_DIR" ]; then
+      printf '%s\n' 'ProtectSystem=full'
+    fi
     [ -z "$change_paths" ] || printf 'ReadWriteDirectories=%s\n' "${change_paths# }"
   fi
   if [ -n "$F_AMBIENT" ]; then
