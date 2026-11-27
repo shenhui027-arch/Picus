@@ -222,7 +222,7 @@ export function ChangeSkillDetailPage() {
             )}
 
             {draft.status === 'draft' && !draft.can_edit && me?.role === 'admin' && configApplySteps(draft).length > 0 && (
-              <ReviewConfigTrigger draft={draft} />
+              <ReviewConfigTrigger draft={draft} onSaved={saved => setSeenDigest({ id: saved.id, digest: saved.content_digest })} />
             )}
 
             {draft.can_archive && (
