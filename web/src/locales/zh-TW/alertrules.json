@@ -251,7 +251,7 @@
     "listFirings_other": "7 天 {{count}} 次",
     "held": "影子未隔離",
     "heldHint": "影子告警還會發到 Picus 以外的地方，這條規則的告警暫不下發",
-    "heldReceivers": "影子告警還會發給 {{receivers}}，為免打擾，這條規則的告警暫不下發。由 Picus 管理 Alertmanager 配置後會自動恢復。",
+    "heldReceivers": "影子告警還會發給 {{receivers}}，為免打擾，這條規則的告警暫不下發。給影子告警加一條只到 picus 的路由（見部署文件「通知模式與 Alertmanager 路由」），或改由 Picus 管理 Alertmanager 配置，一分鐘內自動恢復。",
     "heldOther": "暫不下發這條規則的告警：{{reason}}。Alertmanager 恢復可讀後會自動重新判斷。",
     "receiverSeparator": "、"
   }

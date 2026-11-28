@@ -38,6 +38,7 @@ func TestDocumentedRoutesDeliverWhereTheGuideSays(t *testing.T) {
 		{"conclusions_only", map[string]string{"alertname": "DiskFull", "severity": "warning"}, []string{"picus", "ops-email"}},
 		{"conclusions_only", map[string]string{"alertname": "HighErrorRate", "severity": "critical"}, []string{"picus", "ops-oncall-im"}},
 		{"conclusions_only", map[string]string{"alertname": "ssh_root_login", "source": "picus", "severity": "error"}, []string{"picus", "ops-email"}},
+		{"conclusions_only", map[string]string{"alertname": "AnomalyHostLoadPerCore", "severity": "critical", "picus_shadow": "true"}, []string{"picus"}},
 	}
 	for _, c := range cases {
 		routing, err := ParseRouting(docExample(t, c.example))
@@ -52,6 +53,9 @@ func TestDocumentedRoutesDeliverWhereTheGuideSays(t *testing.T) {
 		for _, hit := range routing.Match(c.labels) {
 			if hit.Picus {
 				picus++
+			}
+			if c.labels["picus_shadow"] == "true" && !hit.SurePicus {
+				t.Errorf("%s %v: shadow alert reaches %s, which is not surely Picus", c.example, c.labels, hit.Receiver)
 			}
 		}
 		if picus != 1 {
