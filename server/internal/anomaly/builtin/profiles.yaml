@@ -4,6 +4,7 @@
 # 判定（见 server/internal/anomaly/doc.go）：
 #   当前值 > max(日基线, 上周同时段基线) × ratio，且 > absolute_min，且基线窗口覆盖率 ≥ min_coverage，
 #   持续 for；偏离持续超过 new_normal_after 视为发版后的新常态，不再告警。
+# growth 判定长窗口趋势向上、涨幅超过起点比例和绝对下限，且当前值高于昨日同时段的指定倍数。
 # 日基线 = quantile_over_time(quantile, 值[window] offset exclude_recent)。
 # onset 段只给调查检测器用；for、absolute_min 两者共用。内置 onset 值与 rca 的常量一致，
 # 前三类的 for 也等于 rca 的 Sustain（2m），调查的既有行为不变；backlog 不对应独立的检测器种类，可另设。
@@ -57,3 +58,24 @@
   detect: {for: 5m, ratio: 2, new_normal_after: 6h}
   onset: {threshold: 3.5, backtrack: 15m, min_baseline: 5m, min_requests: 30}
   exclude_metrics: [up, '*_up', '*_info', '*_timestamp_seconds', '*_last_seen']
+
+- category: growth
+  # 检测内存、连接数和文件句柄的缓慢增长，用昨日同时段过滤日常爬坡。
+  # 持续泄漏不会成为新常态，触发后等指标回落到基线才恢复。
+  onset_kind: saturation
+  severity: warning
+  baseline: {window: 1d, quantile: 0.5, exclude_recent: 6h, min_coverage: 0.5}
+  seasonal: {weekly: false, window: 0s}
+  detect: {for: 15m, ratio: 1.2, new_normal_after: 0s}
+  growth: {window: 6h, start_window: 15m, min_rise_ratio: 0.2, day_window: 1h}
+  onset: {threshold: 3.5, backtrack: 15m, min_baseline: 5m, min_requests: 30}
+  exclude_metrics:
+    - up
+    - '*_up'
+    - '*_info'
+    - '*_timestamp_seconds'
+    - '*_last_seen'
+    - 'node_filesystem_*'
+    - 'kubelet_volume_stats_*'
+    - 'system_filesystem_*'
+    - '*_disk_free*'

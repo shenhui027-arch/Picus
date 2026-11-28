@@ -1,0 +1,14 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: stable memory with small fluctuations stays quiet
+    interval: 1m
+    input_series:
+      - series: 'test_memory_bytes{instance="host:9256",groupname="worker"}'
+        # Two small excursions within 1 MiB of the 512 MiB level.
+        values: '536870912+0x2159 536870912+1048576x1 536870912-1048576x1 536870912+0x2155 536870912+1048576x1 536870912-1048576x1 536870912+0x239'
+    promql_expr_test:
+      - expr: max_over_time(ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}[76h])
+        eval_time: 76h
+        exp_samples: []

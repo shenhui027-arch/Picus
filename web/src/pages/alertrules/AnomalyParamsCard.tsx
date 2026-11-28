@@ -16,6 +16,8 @@ const missing = <span className="text-dim">—</span>;
 export function AnomalyParamsCard({ anomaly, duration }: { anomaly: AnomalyInfo; duration: string }) {
   const { t } = useTranslation('alertrules');
   const recordEntries = Object.entries(anomaly.records ?? {});
+  const growth = anomaly.growth;
+  const method = growth ? 'growth' : anomaly.weekly ? 'weekly' : 'baseline';
 
   return (
     <section
@@ -26,7 +28,7 @@ export function AnomalyParamsCard({ anomaly, duration }: { anomaly: AnomalyInfo;
       <header className="flex flex-wrap items-center gap-2">
         <h3 className="m-0 text-[13px] font-semibold text-fg">{t('anomaly.params')}</h3>
         <span className="text-xs text-muted">
-          {t(anomaly.weekly ? 'anomaly.method.weekly' : 'anomaly.method.baseline')}
+          {t(`anomaly.method.${method}`)}
         </span>
         <span className="ml-auto">
           <Tooltip content={t('anomaly.readonly')}>
@@ -64,31 +66,67 @@ export function AnomalyParamsCard({ anomaly, duration }: { anomaly: AnomalyInfo;
         <dt className="text-dim">{t('anomaly.field.unit')}</dt>
         <dd className="m-0 font-mono text-xs text-fg">{anomaly.unit || '—'}</dd>
 
-        <dt className="text-dim">{t('anomaly.field.baseline')}</dt>
-        <dd className="m-0 text-fg">
-          {t('anomaly.field.baselineValue', {
-            window: anomaly.baseline_window,
-            quantile: formatNumber(anomaly.quantile, { maximumFractionDigits: 4 }),
-            exclude: anomaly.exclude_recent,
-          })}
-        </dd>
+        {growth ? (
+          <>
+            <dt className="text-dim">{t('anomaly.field.growthWindow')}</dt>
+            <dd className="m-0 text-fg">
+              {t('anomaly.field.growthWindowValue', { window: growth.window, start: growth.start_window })}
+            </dd>
 
-        <dt className="text-dim">{t('anomaly.field.weekly')}</dt>
-        <dd className={anomaly.weekly ? 'm-0 text-fg' : 'm-0 text-dim'}>
-          {anomaly.weekly
-            ? t('anomaly.field.weeklyValue', { window: anomaly.weekly_window || '—' })
-            : t('anomaly.field.weeklyOff')}
-        </dd>
+            <dt className="text-dim">{t('anomaly.field.rise')}</dt>
+            <dd className="m-0 text-fg">
+              {t('anomaly.field.riseValue', {
+                percent: formatNumber(growth.min_rise_ratio * 100, { maximumFractionDigits: 1 }),
+                min: formatUnit(anomaly.absolute_min, anomaly.unit),
+              })}
+            </dd>
 
-        <dt className="text-dim">{t('anomaly.field.ratio')}</dt>
-        <dd className="m-0 text-fg">
-          {t('anomaly.field.ratioValue', { ratio: formatNumber(anomaly.ratio, { maximumFractionDigits: 4 }) })}
-        </dd>
+            <dt className="text-dim">{t('anomaly.field.yesterday')}</dt>
+            <dd className="m-0 text-fg">
+              {t('anomaly.field.yesterdayValue', {
+                ratio: formatNumber(anomaly.ratio, { maximumFractionDigits: 4 }),
+                window: growth.day_window,
+              })}
+            </dd>
 
-        <dt className="text-dim">{t('anomaly.field.absoluteMin')}</dt>
-        <dd className="m-0 font-mono text-xs tabular-nums text-fg">
-          {formatUnit(anomaly.absolute_min, anomaly.unit)}
-        </dd>
+            <dt className="text-dim">{t('anomaly.field.recovery')}</dt>
+            <dd className="m-0 text-fg">
+              {t('anomaly.field.recoveryValue', {
+                window: anomaly.baseline_window,
+                quantile: formatNumber(anomaly.quantile, { maximumFractionDigits: 4 }),
+                exclude: anomaly.exclude_recent,
+              })}
+            </dd>
+          </>
+        ) : (
+          <>
+          <dt className="text-dim">{t('anomaly.field.baseline')}</dt>
+          <dd className="m-0 text-fg">
+            {t('anomaly.field.baselineValue', {
+              window: anomaly.baseline_window,
+              quantile: formatNumber(anomaly.quantile, { maximumFractionDigits: 4 }),
+              exclude: anomaly.exclude_recent,
+            })}
+          </dd>
+
+          <dt className="text-dim">{t('anomaly.field.weekly')}</dt>
+          <dd className={anomaly.weekly ? 'm-0 text-fg' : 'm-0 text-dim'}>
+            {anomaly.weekly
+              ? t('anomaly.field.weeklyValue', { window: anomaly.weekly_window || '—' })
+              : t('anomaly.field.weeklyOff')}
+          </dd>
+
+          <dt className="text-dim">{t('anomaly.field.ratio')}</dt>
+          <dd className="m-0 text-fg">
+            {t('anomaly.field.ratioValue', { ratio: formatNumber(anomaly.ratio, { maximumFractionDigits: 4 }) })}
+          </dd>
+
+          <dt className="text-dim">{t('anomaly.field.absoluteMin')}</dt>
+          <dd className="m-0 font-mono text-xs tabular-nums text-fg">
+            {formatUnit(anomaly.absolute_min, anomaly.unit)}
+          </dd>
+          </>
+        )}
 
         <dt className="text-dim">{t('anomaly.field.volumeMin')}</dt>
         <dd className={anomaly.volume_min != null ? 'm-0 text-fg' : 'm-0 text-dim'}>
@@ -105,12 +143,16 @@ export function AnomalyParamsCard({ anomaly, duration }: { anomaly: AnomalyInfo;
           {t('anomaly.field.coverageValue', { percent: formatCoveragePercent(anomaly.min_coverage) })}
         </dd>
 
-        <dt className="text-dim">{t('anomaly.field.newNormal')}</dt>
-        <dd className={anomaly.new_normal_after ? 'm-0 text-fg' : 'm-0 text-dim'}>
-          {anomaly.new_normal_after
-            ? t('anomaly.field.newNormalValue', { duration: anomaly.new_normal_after })
-            : t('anomaly.field.newNormalOff')}
-        </dd>
+        {!growth && (
+          <>
+            <dt className="text-dim">{t('anomaly.field.newNormal')}</dt>
+            <dd className={anomaly.new_normal_after ? 'm-0 text-fg' : 'm-0 text-dim'}>
+              {anomaly.new_normal_after
+                ? t('anomaly.field.newNormalValue', { duration: anomaly.new_normal_after })
+                : t('anomaly.field.newNormalOff')}
+            </dd>
+          </>
+        )}
 
         {recordEntries.length > 0 && (
           <>

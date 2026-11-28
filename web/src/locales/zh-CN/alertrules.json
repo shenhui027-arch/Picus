@@ -187,7 +187,8 @@
       "latency": "延迟",
       "error_rate": "错误率",
       "saturation": "饱和度",
-      "backlog": "积压"
+      "backlog": "积压",
+      "growth": "增长"
     },
     "form": {
       "service": "服务",
@@ -199,7 +200,8 @@
     },
     "method": {
       "baseline": "与日基线比",
-      "weekly": "与日基线和上周同时段比"
+      "weekly": "与日基线和上周同时段比",
+      "growth": "与起点和昨日同时段比"
     },
     "field": {
       "signal": "信号",
@@ -222,7 +224,15 @@
       "newNormal": "新常态",
       "newNormalValue": "偏离持续 {{duration}} 后不再告警",
       "newNormalOff": "不启用",
-      "records": "记录规则"
+      "records": "记录规则",
+      "growthWindow": "增长窗口",
+      "growthWindowValue": "近 {{window}} 趋势向上，起点取 {{start}} 均值",
+      "rise": "涨幅",
+      "riseValue": "超过起点的 {{percent}}%，且至少 {{min}}",
+      "yesterday": "昨日同时段",
+      "yesterdayValue": "高于昨日同一时刻前后共 {{window}} 均值的 {{ratio}} 倍",
+      "recovery": "恢复",
+      "recoveryValue": "回落到过去 {{window}} 的 {{quantile}} 分位以下（不含最近 {{exclude}}）"
     },
     "unsuitable": {
       "binary": "0/1 状态类指标不适合基线检测，请用静态规则",

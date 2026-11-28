@@ -1,5 +1,5 @@
 # 异常检测规则：每条是一种运行形态（service、host、container、pod、process、component）的一个信号，
-# 写法通用，不针对任何现场服务。参数取所属类别（profiles.yaml），detect、weekly 可逐项覆盖。
+# 写法通用，不针对任何现场服务。参数取所属类别（profiles.yaml），detect、weekly、growth 可逐项覆盖。
 # 生成的记录规则与告警规则见 server/internal/anomaly/generate.go；告警名为 Anomaly + 名称的驼峰写法。
 #
 # signal.expr 必须按 signal.by 聚合成每个对象一个瞬时值；volume 是同标签的流量守卫，低于 min 不判。
@@ -77,3 +77,70 @@
     by: [consumergroup, topic]
     unit: number
   detect: {absolute_min: 1000}
+
+# 按实例和进程组汇总常驻内存，检测缓慢增长。
+- name: process_resident_memory_growth
+  category: growth
+  form: process
+  title: 进程常驻内存
+  source: {kind: dialect, name: process_exporter}
+  mode: shadow
+  signal:
+    expr: sum by (instance, groupname) (namedprocess_namegroup_memory_bytes{memtype="resident"})
+    by: [instance, groupname]
+    unit: bytes
+  detect: {absolute_min: 268435456}
+
+# 按命名空间、Pod 和容器检测工作集内存增长。
+- name: container_memory_growth
+  category: growth
+  form: container
+  title: 容器工作集内存
+  source: {kind: dialect, name: cadvisor}
+  mode: shadow
+  signal:
+    expr: sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="", container!="POD"})
+    by: [namespace, pod, container]
+    unit: bytes
+  detect: {absolute_min: 268435456}
+
+# 按实例和进程组检测打开的文件描述符持续增长。
+- name: process_open_fds_growth
+  category: growth
+  form: process
+  title: 进程打开的文件描述符数
+  source: {kind: dialect, name: process_exporter}
+  mode: shadow
+  signal:
+    expr: sum by (instance, groupname) (namedprocess_namegroup_open_filedesc)
+    by: [instance, groupname]
+    unit: number
+  detect: {absolute_min: 500}
+
+# 按 MySQL 实例检测当前连接数持续增长。
+- name: mysql_connections_growth
+  category: growth
+  form: component
+  family: mysql
+  title: MySQL 连接数
+  source: {kind: component, name: mysql}
+  mode: shadow
+  signal:
+    expr: max by (instance) (mysql_global_status_threads_connected)
+    by: [instance]
+    unit: number
+  detect: {absolute_min: 50}
+
+# 汇总同一 PostgreSQL 实例的连接数，检测持续增长。
+- name: postgresql_connections_growth
+  category: growth
+  form: component
+  family: postgresql
+  title: PostgreSQL 连接数
+  source: {kind: component, name: postgresql}
+  mode: shadow
+  signal:
+    expr: sum by (instance) (pg_stat_activity_count)
+    by: [instance]
+    unit: number
+  detect: {absolute_min: 50}

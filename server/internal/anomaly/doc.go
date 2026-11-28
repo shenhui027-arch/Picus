@@ -12,9 +12,16 @@
 //   - "for" decides how long the deviation must last; a deviation that has lasted new_normal_after
 //     is taken as the new normal (a release that changed the level) and stops firing.
 //
+// Growth detects a positive slope over a long window. The rise from the smoothed window start must
+// exceed both an absolute floor and a fraction of the starting level, and the current value must
+// exceed a multiple of the same time yesterday. Growth disables new_normal_after. Once the alert
+// is firing, a branch matching its ALERTS{alertstate="firing"} series by object labels holds it
+// while the value remains above the historical baseline. It resolves on return to the baseline
+// or below, even if growth stopped earlier.
+//
 // Knowledge lives in the catalog, algorithms stay in code (catalog package):
 //
-//   - anomaly-profiles/: one entry per category (latency, error_rate, saturation, backlog) holding
+//   - anomaly-profiles/: one entry per category (latency, error_rate, saturation, backlog, growth) holding
 //     the shared parameters: baseline window and quantile, weekly comparison, for, ratio, absolute
 //     floor, new-normal cut-off, the rca.DetectOnset parameters, and metric globs the category refuses;
 //   - anomaly-rules/: one entry per signal, written per runtime form (service, host, container, pod,
@@ -37,7 +44,7 @@
 //   - recording rules:  picus_anomaly:<rule>:<part>, part one of the Part* constants
 //   - alert:            "Anomaly" + CamelCase(rule), e.g. service_entry_latency_p99 → AnomalyServiceEntryLatencyP99
 //   - alert labels:     severity, picus_rule_pack=anomaly, picus_anomaly=<rule>,
-//     picus_anomaly_category=<category>, picus_anomaly_method=baseline|weekly,
+//     picus_anomaly_category=<category>, picus_anomaly_method=baseline|weekly|growth,
 //     component=<family> when the rule names a component family (skill routing by alias),
 //     plus the rule's own "by" labels carried through from the series.
 //

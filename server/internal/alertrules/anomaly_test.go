@@ -213,6 +213,12 @@ func TestAnomalyShadowIsolation(t *testing.T) {
 			fullCount++
 		}
 	}
+	var shadowNames []string
+	for _, resolved := range pack.Rules {
+		if resolved.Enabled && resolved.Shadow {
+			shadowNames = append(shadowNames, resolved.Rule.Name)
+		}
+	}
 	const counter = `- name: counter
   webhook_configs:
   - url: http://counter.test/alerts
@@ -266,11 +272,12 @@ receivers:
 	for _, tc := range []struct {
 		name, config, reason string
 		receivers            []string
+		blocked              []string
 	}{
 		{name: "generated", config: isolated},
-		{name: "shared", config: shared, reason: "影子告警命中非 Picus 接收器：counter", receivers: []string{"counter"}},
-		{name: "read failure", reason: "无法读取 Alertmanager 运行配置"},
-		{name: "per instance", config: perInstance,
+		{name: "shared", config: shared, reason: "影子告警命中非 Picus 接收器：counter", receivers: []string{"counter"}, blocked: []string{rule}},
+		{name: "read failure", reason: "无法读取 Alertmanager 运行配置", blocked: shadowNames},
+		{name: "per instance", config: perInstance, blocked: shadowNames,
 			reason: "路由按 instance 分流，无法证明这条规则的每条影子告警都只到 Picus；在最前面加一条只匹配 picus_shadow=\"true\"、只到 picus 的路由"},
 		{name: "shadow route first", config: shadowFirst},
 	} {
@@ -291,14 +298,11 @@ receivers:
 			s := &Service{am: alertmanager.New(fixedSource(server.URL), nil)}
 			ctx := t.Context()
 			wantOK := tc.reason == ""
-			group, count, _, err := s.anomalyGroup(ctx)
-			wantCount, wantRules := fullCount, len(fullGroup.Rules)
-			if !wantOK {
-				wantCount--
-				wantRules--
-			}
-			if err != nil || count != wantCount || len(group.Rules) != wantRules {
-				t.Fatalf("group has %d alerts and %d rules, want %d and %d (%v)", count, len(group.Rules), wantCount, wantRules, err)
+			group, count, blocked, err := s.anomalyGroup(ctx)
+			wantCount, wantRules := fullCount-len(tc.blocked), len(fullGroup.Rules)-len(tc.blocked)
+			if err != nil || count != wantCount || len(group.Rules) != wantRules || !slices.Equal(blocked, tc.blocked) {
+				t.Fatalf("group has %d alerts and %d rules, blocked %v; want %d and %d, blocked %v (%v)",
+					count, len(group.Rules), blocked, wantCount, wantRules, tc.blocked, err)
 			}
 			content, err := s.ManagedContent(ctx)
 			if err != nil {
@@ -386,7 +390,12 @@ func TestWatchShadowIsolationRepublishesOnChange(t *testing.T) {
 	if err := s.publish(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"container_cpu_throttling", "host_load_per_core"}
+	var want []string
+	for _, resolved := range anomaly.Active().Rules {
+		if resolved.Enabled && resolved.Shadow {
+			want = append(want, resolved.Rule.Name)
+		}
+	}
 	if last := s.publishedBlocked.Load(); last == nil || !slices.Equal(*last, want) {
 		t.Fatalf("initial published set = %v, want %v", last, want)
 	}
@@ -557,8 +566,29 @@ func TestAnomalyListed(t *testing.T) {
 		item.LastEvaluation == nil || !item.LastEvaluation.Equal(at) || len(item.Incidents) != 1 || item.Incidents[0].ID != 42 ||
 		item.Version != 3 || item.UpdatedBy == nil || *item.UpdatedBy != actor || item.CatalogSource != "builtin" ||
 		item.For != "2m" || item.Expr == "up" || item.Anomaly == nil || !item.Anomaly.Weekly || item.Anomaly.Mode != anomaly.ModeActive ||
-		item.Anomaly.ShadowIsolation != nil || item.Anomaly.Records[anomaly.PartUpper] != anomaly.RecordName(ruleName, anomaly.PartUpper) {
+		item.Anomaly.ShadowIsolation != nil || item.Anomaly.Growth != nil ||
+		item.Anomaly.Records[anomaly.PartUpper] != anomaly.RecordName(ruleName, anomaly.PartUpper) {
 		t.Fatalf("listed anomaly = %+v", item)
+	}
+	const growthRule = "process_resident_memory_growth"
+	growthIndex := slices.IndexFunc(items, func(item Rule) bool { return item.Key == "anomaly:"+growthRule })
+	if growthIndex < 0 {
+		t.Fatalf("list is missing %s", growthRule)
+	}
+	growth := items[growthIndex].Anomaly
+	wantGrowth := AnomalyGrowth{Window: "6h", StartWindow: "15m", DayWindow: "1h", MinRiseRatio: 0.2}
+	if growth == nil || growth.Category != "growth" || growth.Mode != anomaly.ModeShadow || growth.Growth == nil || *growth.Growth != wantGrowth {
+		t.Fatalf("listed growth rule = %+v, want growth params %+v", growth, wantGrowth)
+	}
+	parts := []string{anomaly.PartValue, anomaly.PartBaseline, anomaly.PartCoverage, anomaly.PartStart,
+		anomaly.PartSlope, anomaly.PartRise, anomaly.PartYesterday, anomaly.PartUpper}
+	if len(growth.Records) != len(parts) {
+		t.Fatalf("listed growth records = %v, want parts %v", growth.Records, parts)
+	}
+	for _, part := range parts {
+		if want := anomaly.RecordName(growthRule, part); growth.Records[part] != want {
+			t.Errorf("listed growth record %s = %s, want %s", part, growth.Records[part], want)
+		}
 	}
 	for _, item := range items {
 		if item.Key == "anomaly:"+disabled && item.State == "disabled" && !item.Enabled &&

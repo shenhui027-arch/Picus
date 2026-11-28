@@ -187,7 +187,8 @@
       "latency": "Latency",
       "error_rate": "Error rate",
       "saturation": "Saturation",
-      "backlog": "Backlog"
+      "backlog": "Backlog",
+      "growth": "Growth"
     },
     "form": {
       "service": "Service",
@@ -199,7 +200,8 @@
     },
     "method": {
       "baseline": "Against the daily baseline",
-      "weekly": "Against the daily baseline and the same time last week"
+      "weekly": "Against the daily baseline and the same time last week",
+      "growth": "Compared with the window start and the same time yesterday"
     },
     "field": {
       "signal": "Signal",
@@ -222,7 +224,15 @@
       "newNormal": "New normal",
       "newNormalValue": "Stops alerting after deviating for {{duration}}",
       "newNormalOff": "Off",
-      "records": "Recording rules"
+      "records": "Recording rules",
+      "growthWindow": "Growth window",
+      "growthWindowValue": "Rising over the last {{window}}, start averaged over {{start}}",
+      "rise": "Rise",
+      "riseValue": "More than {{percent}}% above the start and at least {{min}}",
+      "yesterday": "Same time yesterday",
+      "yesterdayValue": "Above {{ratio}}× the {{window}} average around this time yesterday",
+      "recovery": "Recovery",
+      "recoveryValue": "Falls back below the {{quantile}} quantile of the past {{window}} (excluding the last {{exclude}})"
     },
     "unsuitable": {
       "binary": "0/1 state metrics do not suit baseline detection; use a static rule",

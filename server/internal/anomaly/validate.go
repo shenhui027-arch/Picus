@@ -37,10 +37,10 @@ func validateProfile(p Profile) error {
 		kind = rca.MetricLatency
 	case CategoryErrorRate:
 		kind = rca.MetricErrorRate
-	case CategorySaturation, CategoryBacklog:
+	case CategorySaturation, CategoryBacklog, CategoryGrowth:
 		kind = rca.MetricSaturation
 	default:
-		return fieldErr("category", "类别只能是 latency、error_rate、saturation 或 backlog")
+		return fieldErr("category", "类别只能是 latency、error_rate、saturation、backlog 或 growth")
 	}
 	if p.OnsetKind != kind {
 		return fieldErr("onset_kind", "类别 %s 的检测器种类必须为 %s", p.Category, kind)
@@ -49,6 +49,31 @@ func validateProfile(p Profile) error {
 		return fieldErr("severity", "级别只能是 critical、error、warning 或 info")
 	}
 	b, s, d, o := p.Baseline, p.Seasonal, p.Detect, p.Onset
+	if p.Category == CategoryGrowth {
+		g := p.Growth
+		switch {
+		case g == nil:
+			return fieldErr("growth", "增长类必须填写增长参数")
+		case time.Duration(g.Window) < time.Hour || time.Duration(g.Window) > 24*time.Hour:
+			return fieldErr("growth.window", "增长窗口必须在 1h 到 24h 之间")
+		case time.Duration(g.StartWindow) < 5*time.Minute || g.StartWindow > g.Window/4:
+			return fieldErr("growth.start_window", "起点窗口必须至少为 5m，且不超过增长窗口的四分之一")
+		case time.Duration(g.DayWindow) < 10*time.Minute || time.Duration(g.DayWindow) > 6*time.Hour:
+			return fieldErr("growth.day_window", "昨日同期窗口必须在 10m 到 6h 之间")
+		case !(g.MinRiseRatio > 0) || math.IsInf(g.MinRiseRatio, 0):
+			return fieldErr("growth.min_rise_ratio", "最小涨幅比例必须大于 0 且为有限值")
+		case d.NewNormalAfter != 0:
+			return fieldErr("detect.new_normal_after", "增长类的新常态时长必须为 0")
+		case s.Weekly:
+			return fieldErr("seasonal.weekly", "增长类的上周同期比较必须关闭")
+		case time.Duration(b.Window) < 24*time.Hour:
+			return fieldErr("baseline.window", "增长类的基线窗口必须至少为 1d")
+		case b.ExcludeRecent < g.Window:
+			return fieldErr("baseline.exclude_recent", "增长类的近期排除时间必须不短于增长窗口")
+		}
+	} else if p.Growth != nil {
+		return fieldErr("growth", "只有增长类可以填写增长参数")
+	}
 	switch {
 	case time.Duration(b.Window) < time.Hour || time.Duration(b.Window) > 7*24*time.Hour:
 		return fieldErr("baseline.window", "基线窗口必须在 1h 到 7d 之间")
@@ -94,6 +119,9 @@ func validateRule(r Resolved) error {
 	}
 	if rule.Category != r.Profile.Category {
 		return fieldErr("category", "没有类别 %q 的异常检测参数", rule.Category)
+	}
+	if rule.Category != CategoryGrowth && rule.Growth != nil {
+		return fieldErr("growth", "只有增长类规则可以覆盖增长参数")
 	}
 	if !slices.Contains([]Form{FormService, FormHost, FormContainer, FormPod, FormProcess, FormComponent}, rule.Form) {
 		return fieldErr("form", "运行形态只能是 service、host、container、pod、process 或 component")
@@ -222,7 +250,7 @@ func Unsuitable(r Resolved) (code, reason string) {
 					continue
 				}
 				unit := r.Rule.Signal.Unit
-				if r.Rule.Category == CategorySaturation && (unit == "percent" || unit == "ratio") &&
+				if (r.Rule.Category == CategorySaturation || r.Rule.Category == CategoryGrowth) && (unit == "percent" || unit == "ratio") &&
 					(strings.Contains(name, "filesystem") || strings.Contains(name, "volume") || strings.Contains(name, "disk")) {
 					code, reason = UnsuitableBounded, fmt.Sprintf("指标 %s 命中容量排除模式 %q，请改用 predict_linear", name, pattern)
 				} else {
@@ -259,6 +287,24 @@ func resolveRule(r Rule, profiles map[Category]Profile) (Resolved, error) {
 	}
 	if r.Weekly != nil {
 		p.Seasonal.Weekly = *r.Weekly
+	}
+	if p.Growth != nil {
+		growth := *p.Growth
+		if g := r.Growth; g != nil {
+			if g.Window != 0 {
+				growth.Window = g.Window
+			}
+			if g.StartWindow != 0 {
+				growth.StartWindow = g.StartWindow
+			}
+			if g.MinRiseRatio != 0 {
+				growth.MinRiseRatio = g.MinRiseRatio
+			}
+			if g.DayWindow != 0 {
+				growth.DayWindow = g.DayWindow
+			}
+		}
+		p.Growth = &growth
 	}
 	severity := p.Severity
 	if r.Severity != "" {
