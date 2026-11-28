@@ -114,6 +114,10 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const open = items.find(rule => rule.key === openKey) ?? null;
   const kept = useKept(open);
   const keptDeleting = useKept(deleting);
+  const activeAnomalyCategory = (open ?? kept)?.anomaly?.category;
+  const categoryRuleCount = activeAnomalyCategory
+    ? items.filter(rule => rule.source === 'anomaly' && rule.anomaly?.category === activeAnomalyCategory).length
+    : 0;
 
   const counts = useMemo(() => {
     const result: Record<StateFilter, number> = { all: items.length, firing: 0, pending: 0, inactive: 0, disabled: 0 };
@@ -348,7 +352,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
       </div>
 
       <RuleDetail
-        open={!!open} rule={open ?? kept} canWrite={canWrite} canToggleAnomaly={canToggleAnomaly} delivery={data?.delivery.mode} toggling={togglingValue(open ?? kept)} onClose={() => setOpen(null)}
+        open={!!open} rule={open ?? kept} canWrite={canWrite} canToggleAnomaly={canToggleAnomaly} delivery={data?.delivery.mode} toggling={togglingValue(open ?? kept)} severities={severities} categoryRuleCount={categoryRuleCount} onClose={() => setOpen(null)}
         onEdit={rule => edit({ mode: 'edit', rule })} onCopy={rule => edit({ mode: 'copy', rule })} onToggle={setEnabled} onDelete={setDeleting}
       />
       {editing && (

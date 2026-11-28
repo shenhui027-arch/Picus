@@ -9,7 +9,7 @@ import { EntryMenu, restoreTarget, SourceBadge } from '../../ui/catalog';
 import { useTimezone } from '../incidents/time';
 import { AnomalyNoiseCard } from './AnomalyNoiseCard';
 import { AnomalyParamsCard } from './AnomalyParamsCard';
-import { isAnomaly, isUnsaved, ruleMetricsHref, rulesDir, useSetAnomalyMode, type Rule, type RuleDelivery, type RuleValue } from './api';
+import { isAnomaly, isUnsaved, ruleMetricsHref, rulesDir, useSetAnomalyMode, type Rule, type RuleDelivery, type RuleValue, type SeverityLevel } from './api';
 import { AnomalyCategoryBadge, AnomalyFormBadge, LevelLabel, SourceLabel, StatePill, useRuleFields } from './parts';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -36,7 +36,7 @@ function Pairs({ pairs }: { pairs: Record<string, string> }) {
 }
 
 /** One rule in full: the facts the table has no room for, and the actions that fit the rule's source. */
-export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, toggling, onClose, onEdit, onCopy, onToggle, onDelete }: {
+export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, toggling, severities, categoryRuleCount, onClose, onEdit, onCopy, onToggle, onDelete }: {
   open: boolean;
   rule: Rule | null;
   canWrite: boolean;
@@ -44,6 +44,8 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
   delivery: RuleDelivery['mode'] | undefined;
   /** The value being saved while a switch is in flight; undefined when idle. */
   toggling: boolean | undefined;
+  severities: SeverityLevel[];
+  categoryRuleCount: number;
   onClose: () => void;
   onEdit: (rule: Rule) => void;
   onCopy: (rule: Rule) => void;
@@ -122,7 +124,7 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
       {rule && (
         <div key={rule.key} className="ui-swap">
           {anomaly && (
-            <div className="border-b border-panel-2 px-5 py-4">
+            <div className="flex flex-col gap-3 border-b border-panel-2 px-5 py-4">
               <AnomalyNoiseCard
                 anomaly={anomaly}
                 canChange={canToggleAnomaly}
@@ -131,7 +133,14 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
                   onError: error => toast({ title: t('noise.changeFailed'), description: error.message, tone: 'bad' }),
                 })}
               />
-              <AnomalyParamsCard anomaly={anomaly} duration={rule.for} />
+              <AnomalyParamsCard
+                anomaly={anomaly}
+                duration={rule.for}
+                severity={rule.severity}
+                severities={severities}
+                canEdit={canWrite || canToggleAnomaly}
+                categoryRuleCount={categoryRuleCount}
+              />
             </div>
           )}
 

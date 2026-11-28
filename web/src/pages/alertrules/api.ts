@@ -261,6 +261,7 @@ function useRefreshList() {
     void client.invalidateQueries({ queryKey: listKey });
     void client.invalidateQueries({ queryKey: ['catalog', rulesDir] });
     void client.invalidateQueries({ queryKey: ['catalog', anomalyRulesDir] });
+    void client.invalidateQueries({ queryKey: ['catalog', anomalyProfilesDir] });
   };
 }
 
