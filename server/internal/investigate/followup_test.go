@@ -73,6 +73,33 @@ func TestLightFollowupStartsFromTheBaselineReport(t *testing.T) {
 	})
 }
 
+func TestUnexplainedFollowupInvestigatesTheMemberAfresh(t *testing.T) {
+	joined := incidents.Incident{ID: 11, Title: "ServiceHighLatency"}
+	detail := incidentDetail{Incident: joined, Group: &incidents.Group{PrimaryID: 9}}
+	previous := Report{ID: 8, IncidentID: 9, Trigger: triggerFollowup, Status: StatusInconclusive}
+	current := Report{ID: 9, IncidentID: joined.ID, Trigger: triggerFollowup,
+		ReasonParams: map[string]any{"previous": 8.0, "why": whyUnexplained, "joined": 11.0, paramInvestigationPrimary: 9.0}}
+	message, base := followupContext(current, detail, time.UTC, func(id int64) (Report, error) {
+		if id != previous.ID {
+			t.Fatalf("load report #%d, want #%d", id, previous.ID)
+		}
+		return previous, nil
+	})
+	if base != nil || lightFollowup(whyUnexplained) || sameFollowupPrimary(current, detail.Group.PrimaryID) {
+		t.Fatalf("unexplained follow-up inherited the group's baseline: %+v", base)
+	}
+	for _, want := range []string{"上次补充调查没能把新加入的事件归到已有结论下，这次把它当作可能独立的故障从头调查", "上一份调查报告 #8"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("message lacks %q:\n%s", want, message)
+		}
+	}
+	limits := agent.DefaultLimits(agent.KindInvestigation)
+	req := NewRequest(Setup{Incident: joined, Context: message, Tools: fakeTools, Limits: limits, Followup: base})
+	if req.NoDelegation || req.Role != agent.RoleInvestigation || req.Limits.MaxInputTokens != limits.MaxInputTokens || !strings.Contains(req.History[0].Text, joined.Title) {
+		t.Fatalf("request did not use full investigation of the joined member: %+v", req)
+	}
+}
+
 func TestLightFollowupSharesThreeEvidenceReads(t *testing.T) {
 	reads := 0
 	read := func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
@@ -181,7 +208,10 @@ func TestConsecutiveFollowupsKeepTheBaseline(t *testing.T) {
 				return id, report, model.Requests()
 			}
 			source := fmt.Sprintf("沿用报告 #%d", first.ID)
+			// Use the first supplement as the predecessor for this baseline test.
+			testModule.SetGrouping(0, 0, 1)
 			_, second, _ := arrive("HighLoad", 2*time.Second, RelationSymptom, source+" 的 CPU 饱和观察", []string{})
+			testModule.SetGrouping(0, 0, DefaultMaxFollowups)
 			reason, gaps := source+" 的 CPU 饱和观察，新增节流告警相符", []string{}
 			if tc.relation == RelationUnknown {
 				reason, gaps = gap, []string{gap}

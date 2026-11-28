@@ -77,6 +77,8 @@ type groupReport struct {
 	CreatedAt  time.Time
 	FinishedAt *time.Time
 	GroupID    int64
+	Why        string
+	Joined     string
 }
 
 func (r groupReport) active() bool {
@@ -87,7 +89,8 @@ func (r groupReport) active() bool {
 // they were queued for; reports with no group or a deleted group follow their incident's current
 // group only if created at or after it started. A zero groupID looks up reports by incident only.
 func groupReports(ctx context.Context, db llm.Querier, groupID int64, incidentIDs []int64) ([]groupReport, error) {
-	rows, err := db.Query(ctx, `SELECT id, incident_id, trigger, status, created_at, finished_at, group_id FROM investigation_reports
+	rows, err := db.Query(ctx, `SELECT id, incident_id, trigger, status, created_at, finished_at, group_id,
+		COALESCE(reason_params->>'why', ''), COALESCE(reason_params->>'joined', '') FROM investigation_reports
 		WHERE trigger IN ('auto', 'followup') AND CASE WHEN $2 = 0 THEN incident_id = ANY($1)
 		ELSE group_id = $2 OR (incident_id = ANY($1)
 			AND (group_id = 0 OR NOT EXISTS (SELECT 1 FROM fault_groups g WHERE g.id = investigation_reports.group_id))
@@ -384,11 +387,15 @@ func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Gro
 	}
 	params["group"] = group.ID
 	encoded, _ := json.Marshal(params)
+	target := trigger
+	if params["why"] != whyUnexplained {
+		target = investigationTarget(group, trigger)
+	}
 	var id int64
 	err = tx.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, language, retry_at, reason_params, group_id)
 		VALUES ($1, $2, 'queued', $3, $4, $5, $6, $7)
 		ON CONFLICT (incident_id) WHERE status IN ('queued', 'investigating') DO NOTHING RETURNING id`,
-		investigationTarget(group, trigger), kind, reasonConverging, m.language, at, string(encoded), group.ID).Scan(&id)
+		target, kind, reasonConverging, m.language, at, string(encoded), group.ID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -407,34 +414,15 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	if m.maxFollowups == 0 || last.Status == StatusFailed {
 		return false, nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
+	if _, ok, err := m.followupRound(ctx, tx, group); err != nil || !ok {
 		return false, err
-	}
-	reports, err := groupReports(ctx, tx, group.ID, memberIDs(group))
-	if err != nil || slices.ContainsFunc(reports, groupReport.active) {
-		return false, err
-	}
-	var used int
-	for _, r := range reports {
-		if r.Status == StatusSkipped {
-			continue
-		}
-		if r.Trigger == "auto" {
-			break
-		}
-		if r.Trigger == triggerFollowup {
-			used++
-		}
-	}
-	if used >= m.maxFollowups {
-		return false, nil
 	}
 	report, err := getReport(ctx, tx, last.ID)
 	if err != nil {
 		return false, err
 	}
 	settings, err := loadSettings(ctx, tx)
-	if err != nil || !settings.Enabled {
+	if err != nil {
 		return false, err
 	}
 	why := ""
@@ -448,13 +436,47 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	default:
 		return false, nil
 	}
-	if ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation); err != nil || !ok {
-		return false, err
-	}
-	if settings, err = loadSettings(ctx, tx); err != nil || settings.UsedThisHour >= settings.MaxPerHour {
+	if ok, err := m.followupBudget(ctx, tx, settings); err != nil || !ok {
 		return false, err
 	}
 	return m.queueGroup(ctx, tx, group, inc.ID, triggerFollowup, map[string]any{"previous": last.ID, "why": why, "joined": inc.ID}, time.Time{})
+}
+
+// followupRound holds admission through the caller's transaction and returns the reports since the
+// last non-skipped automatic investigation when the group has room for another follow-up.
+func (m *Module) followupRound(ctx context.Context, tx pgx.Tx, group *incidents.Group) ([]groupReport, bool, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
+		return nil, false, err
+	}
+	reports, err := groupReports(ctx, tx, group.ID, memberIDs(group))
+	if err != nil || slices.ContainsFunc(reports, groupReport.active) {
+		return nil, false, err
+	}
+	var used int
+	for i, r := range reports {
+		if r.Status == StatusSkipped {
+			continue
+		}
+		if r.Trigger == "auto" {
+			reports = reports[:i]
+			break
+		}
+		if r.Trigger == triggerFollowup {
+			used++
+		}
+	}
+	return reports, used < m.maxFollowups, nil
+}
+
+func (m *Module) followupBudget(ctx context.Context, tx pgx.Tx, settings Settings) (bool, error) {
+	if !settings.Enabled {
+		return false, nil
+	}
+	if ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation); err != nil || !ok {
+		return false, err
+	}
+	settings, err := loadSettings(ctx, tx)
+	return err == nil && settings.UsedThisHour < settings.MaxPerHour, err
 }
 
 // over says whether what an automatic investigation would look at has ended: the incident, or, for
@@ -573,7 +595,8 @@ func groupMessage(d incidentDetail, previous *Report, why string, loc *time.Loca
 		}
 	}
 	if previous != nil {
-		reason := map[string]string{"primary_changed": "故障组的主事件变了", "joined_after": "故障组在上次调查完成后加入了新成员，上次调查没有看过它"}[why]
+		reason := map[string]string{"primary_changed": "故障组的主事件变了", "joined_after": "故障组在上次调查完成后加入了新成员，上次调查没有看过它",
+			whyUnexplained: "上次补充调查没能把新加入的事件归到已有结论下，这次把它当作可能独立的故障从头调查"}[why]
 		fmt.Fprintf(&b, "\n这是对故障组的补充调查（%s）。上一份调查报告 #%d（状态 %s）", reason, previous.ID, previous.Status)
 		if base != nil {
 			b.WriteString("。\n")
@@ -603,6 +626,68 @@ type followupBase struct {
 // lightFollowup tells whether a follow-up for why starts from the report it follows: a member joined
 // after it. A changed primary is investigated afresh.
 func lightFollowup(why string) bool { return why == "joined_after" }
+
+// whyUnexplained is the follow-up after a light one that could not put the member that joined under
+// the group's conclusion (it ended inconclusive, or judged that member unrelated or unknown): the
+// member is investigated afresh, with the earlier reports as background only.
+const whyUnexplained = "unexplained"
+
+// escalateFollowup queues one full follow-up for the member a finished light follow-up could not
+// explain. tx holds the groups' lock (it runs beside anchorToPrimary). It returns whether it queued.
+func (m *Module) escalateFollowup(ctx context.Context, tx pgx.Tx, reportID int64) (bool, error) {
+	if m.maxFollowups == 0 || m.incidents == nil {
+		return false, nil
+	}
+	var status, joinedText string
+	var groupID int64
+	err := tx.QueryRow(ctx, `SELECT status, group_id, COALESCE(reason_params->>'joined', '') FROM investigation_reports
+		WHERE id = $1 AND trigger = $2 AND reason_params->>'why' = 'joined_after'`, reportID, triggerFollowup).Scan(&status, &groupID, &joinedText)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	joined, err := strconv.ParseInt(joinedText, 10, 64)
+	if err != nil || joined <= 0 {
+		return false, nil
+	}
+	if status != StatusInconclusive {
+		var relation string
+		err := tx.QueryRow(ctx, `SELECT relation FROM investigation_related WHERE report_id = $1 AND incident_id = $2`, reportID, joined).Scan(&relation)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil || (relation != RelationUnrelated && relation != RelationUnknown) {
+			return false, err
+		}
+	}
+	group, err := m.incidents.GroupByIDIn(ctx, tx, groupID)
+	if err != nil || group == nil {
+		return false, err
+	}
+	if gm := member(group, joined); gm == nil || gm.Status == incidents.StatusClosed {
+		return false, nil
+	}
+	round, ok, err := m.followupRound(ctx, tx, group)
+	if err != nil || !ok {
+		return false, err
+	}
+	if slices.ContainsFunc(round, func(r groupReport) bool {
+		return r.Trigger == triggerFollowup && r.Why == whyUnexplained && r.Joined == joinedText
+	}) {
+		return false, nil
+	}
+	settings, err := loadSettings(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if ok, err := m.followupBudget(ctx, tx, settings); err != nil || !ok {
+		return false, err
+	}
+	return m.queueGroup(ctx, tx, group, joined, triggerFollowup,
+		map[string]any{"previous": reportID, "why": whyUnexplained, "joined": joined}, time.Time{})
+}
 
 const (
 	maxFollowupPredecessors   = 3
@@ -724,6 +809,9 @@ func followupContext(current Report, d incidentDetail, loc *time.Location, load 
 	if err != nil {
 		return groupMessage(d, nil, "", loc, nil), nil
 	}
+	if why == whyUnexplained {
+		return groupMessage(d, &previous, whyUnexplained, loc, nil), nil
+	}
 	if !lightFollowup(why) || !sameFollowupPrimary(previous, d.Group.PrimaryID) {
 		return groupMessage(d, &previous, "primary_changed", loc, nil), nil
 	}
@@ -756,6 +844,9 @@ func followupContext(current Report, d incidentDetail, loc *time.Location, load 
 }
 
 func sameFollowupPrimary(r Report, primaryID int64) bool {
+	if r.ReasonParams["why"] == whyUnexplained {
+		return false
+	}
 	if id, ok := r.ReasonParams[paramInvestigationPrimary].(float64); ok {
 		return int64(id) == primaryID
 	}
@@ -979,7 +1070,7 @@ func (m *Module) coverageOf(ctx context.Context, incidentID int64, own *Report) 
 		return nil, err
 	}
 	for _, r := range reports {
-		if r.IncidentID == incidentID || r.Status == StatusSkipped {
+		if r.IncidentID == incidentID || r.Status == StatusSkipped || r.Why == whyUnexplained {
 			continue
 		}
 		if ownActive || (own != nil && !own.CreatedAt.Before(r.CreatedAt)) || self == nil {

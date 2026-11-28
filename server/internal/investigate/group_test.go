@@ -228,9 +228,8 @@ func TestJoiningDuringTheInvestigationIsPassedOn(t *testing.T) {
 	}
 }
 
-// After the group's investigation is over, an incident joining outside what it looked at is followed
-// up, with the earlier conclusion as background, a limited number of times and outside the budget;
-// one inside what it looked at is only counted on the report.
+// The lighter and full follow-ups of a late member share the group's limit and do not add to the
+// hourly counter. The full report belongs to the late member.
 func TestLateJoinersAreFollowedUpWithinALimit(t *testing.T) {
 	var mu sync.Mutex
 	var messages []string
@@ -250,27 +249,118 @@ func TestLateJoinersAreFollowedUpWithinALimit(t *testing.T) {
 		t.Fatalf("first: %+v", first)
 	}
 
-	// Members joining after it, which it did not see: followed up twice, then no more.
-	var followups []Report
-	for n := 2; n <= 4; n++ {
-		alert(t, "RoleChanged", now.Add(time.Duration(n)*time.Second), false, "instance", db(n), "replicaset", cluster, "namespace", "data")
-		r := settled(t, a)
-		if n <= 3 {
-			if r.Trigger != triggerFollowup || r.ID == first.ID {
-				t.Fatalf("joiner %d: %+v", n, r)
-			}
-			followups = append(followups, r)
-		} else if r.ID != followups[1].ID {
-			t.Fatalf("a third follow-up: %+v", r)
-		}
+	join := func(n int) int64 {
+		return alert(t, "RoleChanged", now.Add(time.Duration(n)*time.Second), false, "instance", db(n), "replicaset", cluster, "namespace", "data")
+	}
+	b := join(2)
+	light := settled(t, a)
+	if light.ID == first.ID || light.ReasonParams["why"] != "joined_after" {
+		t.Fatalf("light follow-up: %+v", light)
+	}
+	full := settled(t, b)
+	if full.ID <= light.ID || full.Trigger != triggerFollowup || full.IncidentID != b || full.Status != StatusInconclusive ||
+		full.ReasonParams["why"] != whyUnexplained || full.ReasonParams["previous"] != float64(light.ID) {
+		t.Fatalf("full follow-up: %+v", full)
+	}
+	c := join(3)
+	if reports := groupReportsOf(t, a, b, c); len(reports) != 3 {
+		t.Fatalf("reports past the follow-up limit: %+v", reports)
+	}
+	if view := viewOf(t, a); view.Group == nil || view.Group.CoveredBy != nil {
+		t.Fatalf("the full member follow-up covered the primary: %+v", view.Group)
 	}
 	if got := usedThisHour(t); got != 1 {
 		t.Fatalf("budget used %d, want 1", got)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(messages) != 3 || !strings.Contains(messages[1], "补充调查") || !strings.Contains(messages[1], fmt.Sprintf("报告 #%d", first.ID)) {
+	if len(messages) != 3 || !strings.Contains(messages[1], fmt.Sprintf("报告 #%d", first.ID)) ||
+		!strings.Contains(messages[2], fmt.Sprintf("报告 #%d", light.ID)) {
 		t.Fatalf("follow-up message: %v", messages)
+	}
+}
+
+func TestEscalateFollowup(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, relation string
+		limit                  int
+		prior, queued          bool
+	}{
+		{name: "inconclusive", status: StatusInconclusive, limit: 2, queued: true},
+		{name: "symptom", status: StatusAwaitingReview, relation: RelationSymptom, limit: 2},
+		{name: "cause", status: StatusAwaitingReview, relation: RelationCause, limit: 2},
+		{name: "unrelated", status: StatusAwaitingReview, relation: RelationUnrelated, limit: 2, queued: true},
+		{name: "unknown", status: StatusAwaitingReview, relation: RelationUnknown, limit: 2, queued: true},
+		{name: "missing judgment", status: StatusAwaitingReview, limit: 2},
+		{name: "already escalated", status: StatusInconclusive, limit: 3, prior: true},
+		{name: "limit reached", status: StatusInconclusive, limit: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setup(t, llmtest.NewScripted(gapsOnly("node")))
+			putSettings(t, map[string]any{"enabled": false})
+			testModule.SetGrouping(0, 0, tc.limit)
+			host, now := unique("node"), time.Now().Add(-time.Minute)
+			primary := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+			joined := alert(t, "HighLoad", now.Add(time.Second), false, "host", host, "severity", "warning")
+			group := groupIDOfIncident(t, primary)
+			if got := groupIDOfIncident(t, joined); got != group {
+				t.Fatalf("joiner is in group %d, want %d", got, group)
+			}
+
+			ctx := t.Context()
+			tx, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx) //nolint:errcheck // Keep the arranged reports and queued job away from the worker.
+			if err := testIncidents.LockGroupsIn(ctx, tx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE investigation_settings SET enabled = TRUE`); err != nil {
+				t.Fatal(err)
+			}
+			insert := func(incidentID int64, trigger, status string, params map[string]any) int64 {
+				t.Helper()
+				var id int64
+				if err := tx.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, group_id, trigger, status, reason_params)
+					VALUES ($1, $2, $3, $4, $5) RETURNING id`, incidentID, group, trigger, status, params).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			auto := insert(primary, "auto", StatusInconclusive, map[string]any{})
+			if tc.prior {
+				insert(joined, triggerFollowup, StatusInconclusive, map[string]any{"why": whyUnexplained, "joined": joined})
+			}
+			light := insert(primary, triggerFollowup, tc.status, map[string]any{"previous": auto, "why": "joined_after", "joined": joined})
+			if tc.relation != "" {
+				if _, err := tx.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation)
+					VALUES ($1, $2, $3, true, $4)`, light, joined, group, tc.relation); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if queued, err := testModule.escalateFollowup(ctx, tx, light); err != nil || queued != tc.queued {
+				t.Fatalf("queued %t, want %t, error %v", queued, tc.queued, err)
+			}
+			reports, err := groupReports(ctx, tx, group, []int64{primary, joined})
+			if err != nil {
+				t.Fatal(err)
+			}
+			newReports := slices.IndexFunc(reports, func(r groupReport) bool { return r.ID == light })
+			wantNew := 0
+			if tc.queued {
+				wantNew = 1
+			}
+			if newReports != wantNew {
+				t.Fatalf("new reports: %d, want %d", newReports, wantNew)
+			}
+			if tc.queued {
+				full := reports[0]
+				if full.IncidentID != joined || full.Trigger != triggerFollowup || full.Status != StatusQueued || full.Why != whyUnexplained {
+					t.Fatalf("full follow-up: %+v", full)
+				}
+			}
+		})
 	}
 }
 
@@ -515,6 +605,7 @@ func TestTheLaterOfTwoWaitingInvestigationsGivesWay(t *testing.T) {
 // followed up when it lies outside what was looked at.
 func TestMovingAnIncidentInByHandIsFollowedUp(t *testing.T) {
 	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("node") }))
+	testModule.SetGrouping(0, 0, 1)
 	host, other := unique("node"), unique("billing")
 	now := time.Now().Add(-time.Minute)
 	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
@@ -626,6 +717,7 @@ func TestAMovedIncidentsOwnReportIsNotTheGroups(t *testing.T) {
 // going on is not admitted as a new round.
 func TestMovingAnIncidentBackKeepsTheGroupsRound(t *testing.T) {
 	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("node") }))
+	testModule.SetGrouping(0, 0, 1)
 	host := unique("node")
 	now := time.Now().Add(-time.Minute)
 	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
