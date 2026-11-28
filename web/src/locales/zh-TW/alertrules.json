@@ -187,7 +187,8 @@
       "latency": "延遲",
       "error_rate": "錯誤率",
       "saturation": "飽和度",
-      "backlog": "積壓"
+      "backlog": "積壓",
+      "growth": "增長"
     },
     "form": {
       "service": "服務",
@@ -199,7 +200,8 @@
     },
     "method": {
       "baseline": "與日基線比",
-      "weekly": "與日基線和上週同時段比"
+      "weekly": "與日基線和上週同時段比",
+      "growth": "與起點和昨日同時段比"
     },
     "field": {
       "signal": "訊號",
@@ -222,7 +224,15 @@
       "newNormal": "新常態",
       "newNormalValue": "偏離持續 {{duration}} 後不再告警",
       "newNormalOff": "不啟用",
-      "records": "記錄規則"
+      "records": "記錄規則",
+      "growthWindow": "增長窗口",
+      "growthWindowValue": "近 {{window}} 趨勢向上，起點取 {{start}} 平均",
+      "rise": "漲幅",
+      "riseValue": "超過起點的 {{percent}}%，且至少 {{min}}",
+      "yesterday": "昨日同時段",
+      "yesterdayValue": "高於昨日同一時刻前後共 {{window}} 平均的 {{ratio}} 倍",
+      "recovery": "恢復",
+      "recoveryValue": "回落到過去 {{window}} 的 {{quantile}} 分位以下（不含最近 {{exclude}}）"
     },
     "unsuitable": {
       "binary": "0/1 狀態類指標不適合基線檢測，請用靜態規則",

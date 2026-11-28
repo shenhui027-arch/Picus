@@ -1,0 +1,29 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: holds on a plateau and clears on return below baseline
+    interval: 1m
+    input_series:
+      - series: 'test_memory_bytes{instance="host:9256",groupname="worker"}'
+        # Reach 1 GiB at 40h16m, hold until 47h16m, then drop to 480 MiB.
+        values: '536870912+0x2160 538968064+2097152x255 1073741824+0x419 503316480+0x4'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="AnomalyProcessResidentMemoryGrowth",alertstate="firing"})
+        eval_time: 38h30m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: picus_anomaly:process_resident_memory_growth:rise == bool 0
+        eval_time: 47h
+        exp_samples:
+          - labels: '{instance="host:9256",groupname="worker"}'
+            value: 1
+      - expr: count(ALERTS{alertname="AnomalyProcessResidentMemoryGrowth",alertstate="firing"})
+        eval_time: 47h
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}
+        eval_time: 47h17m
+        exp_samples: []

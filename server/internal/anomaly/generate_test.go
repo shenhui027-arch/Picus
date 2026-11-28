@@ -283,3 +283,104 @@ func comparisonConstant(t *testing.T, rule rulefmt.Rule, record string, op parse
 	})
 	return value, found
 }
+
+func TestGenerateGrowthRecords(t *testing.T) {
+	r := builtinRule(t, "process_resident_memory_growth")
+	recordName := func(part string) string { return RecordName(r.Rule.Name, part) }
+	value := recordName(PartValue)
+	for _, volume := range []*Volume{nil, {Expr: "test_process_requests", Min: 1}} {
+		r.Rule.Volume = volume
+		group, err := Generate(&Pack{Rules: []Resolved{r}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := []string{PartValue}
+		if volume != nil {
+			parts = append(parts, PartVolume)
+		}
+		parts = append(parts, PartBaseline, PartCoverage, PartStart, PartSlope, PartRise, PartYesterday, PartUpper)
+		if len(group.Rules) != len(parts)+1 || group.Rules[len(parts)].Alert != AlertName(r.Rule.Name) {
+			t.Fatalf("growth rule group = %+v", group.Rules)
+		}
+		records := make(map[string]rulefmt.Rule, len(parts))
+		for i, part := range parts {
+			if rule := group.Rules[i]; rule.Record != recordName(part) {
+				t.Fatalf("growth rule %d = %s, want %s", i, rule.Record, recordName(part))
+			}
+			records[part] = group.Rules[i]
+		}
+		for _, want := range []struct {
+			part, fn       string
+			window, offset time.Duration
+		}{
+			{PartBaseline, "quantile_over_time", 24 * time.Hour, 6 * time.Hour},
+			{PartStart, "avg_over_time", 15 * time.Minute, 6 * time.Hour},
+			{PartSlope, "deriv", 6 * time.Hour, 0},
+			{PartYesterday, "avg_over_time", time.Hour, 23*time.Hour + 30*time.Minute},
+		} {
+			call, ok := parseRule(t, records[want.part]).(*parser.Call)
+			if !ok || call.Func.Name != want.fn {
+				t.Fatalf("%s expression = %s, want %s", want.part, records[want.part].Expr, want.fn)
+			}
+			if want.part == PartBaseline {
+				if q, ok := call.Args[0].(*parser.NumberLiteral); !ok || q.Val != 0.5 {
+					t.Errorf("growth baseline quantile = %v, want 0.5", call.Args[0])
+				}
+			}
+			matrix, ok := call.Args[len(call.Args)-1].(*parser.MatrixSelector)
+			if !ok || matrix.Range != want.window {
+				t.Fatalf("%s range = %v, want %s", want.part, call.Args, want.window)
+			}
+			selector := matrix.VectorSelector.(*parser.VectorSelector)
+			if selector.Name != value || selector.OriginalOffset != want.offset {
+				t.Errorf("%s selector = %v, want %s offset %s", want.part, selector, value, want.offset)
+			}
+		}
+		wantExpr := map[string]string{
+			PartValue:    r.Rule.Signal.Expr,
+			PartCoverage: "count_over_time(" + value + "[1d]) * 60 / 86400",
+			PartRise:     value + " - " + recordName(PartStart),
+			PartUpper:    recordName(PartYesterday) + " * 1.2",
+		}
+		if volume != nil {
+			wantExpr[PartVolume] = volume.Expr
+		}
+		for part, expr := range wantExpr {
+			want := parseRule(t, rulefmt.Rule{Expr: expr}).String()
+			if got := parseRule(t, records[part]).String(); got != want {
+				t.Errorf("%s expression = %s, want %s", part, got, want)
+			}
+		}
+	}
+}
+
+func TestGenerateGrowthAlert(t *testing.T) {
+	r := builtinRule(t, "process_resident_memory_growth")
+	r.Rule.Volume = &Volume{Expr: "test_process_requests", Min: 2}
+	alert := growthAlertingRule(r)
+	recordName := func(part string) string { return RecordName(r.Rule.Name, part) }
+	value, rise, start := recordName(PartValue), recordName(PartRise), recordName(PartStart)
+	binary, ok := parseRule(t, alert).(*parser.BinaryExpr)
+	if !ok || binary.Op != parser.LOR {
+		t.Fatalf("growth alert = %s, want onset and hold branches", alert.Expr)
+	}
+	wantTrigger := "(" + value + " > " + recordName(PartUpper) + " and " + recordName(PartSlope) + " > 0 and " +
+		rise + " > 268435456 and " + rise + " > " + start + " * 0.2 and " + recordName(PartCoverage) + " >= 0.5 and " +
+		recordName(PartVolume) + " >= 2)"
+	wantHold := "(" + value + " > " + recordName(PartBaseline) + ` and on(instance,groupname) ALERTS{alertname="AnomalyProcessResidentMemoryGrowth",alertstate="firing"})`
+	for _, branch := range []struct {
+		got  parser.Expr
+		want string
+	}{{binary.LHS, wantTrigger}, {binary.RHS, wantHold}} {
+		if want := parseRule(t, rulefmt.Rule{Expr: branch.want}).String(); branch.got.String() != want {
+			t.Errorf("growth alert branch = %s, want %s", branch.got, want)
+		}
+	}
+	if time.Duration(alert.For) != 15*time.Minute || alert.Labels[LabelMethod] != MethodGrowth || alert.Labels[LabelShadow] != "true" {
+		t.Errorf("growth alert for = %s, labels = %v", alert.For, alert.Labels)
+	}
+	if alert.Annotations[annotationBaseline] != recordName(PartUpper) || alert.Annotations[annotationValueUnit] != "bytes" ||
+		alert.Annotations["summary"] != "{{ $labels.instance }} 进程常驻内存持续增长" {
+		t.Errorf("growth alert annotations = %v", alert.Annotations)
+	}
+}

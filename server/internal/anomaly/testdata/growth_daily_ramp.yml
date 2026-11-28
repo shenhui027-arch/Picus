@@ -1,0 +1,19 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: two daily ramps at the same hour stay quiet
+    interval: 1m
+    input_series:
+      - series: 'test_memory_bytes{instance="host:9256",groupname="worker"}'
+        # At 18h and 42h, rise by 360 MiB over 3h, hold for 1h, then taper back to 512 MiB.
+        values: '536870912+0x1080 538968064+2097152x179 914358272+0x59 910163968-4194304x89 536870912+0x1109 538968064+2097152x179 914358272+0x59 910163968-4194304x89 536870912+0x29'
+    promql_expr_test:
+      - expr: picus_anomaly:process_resident_memory_growth:rise > bool 268435456
+        eval_time: 45h
+        exp_samples:
+          - labels: '{instance="host:9256",groupname="worker"}'
+            value: 1
+      - expr: max_over_time(ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}[48h])
+        eval_time: 48h
+        exp_samples: []

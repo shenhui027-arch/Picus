@@ -1,0 +1,24 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: fires before the process reaches 1 GiB
+    interval: 1m
+    input_series:
+      - series: 'test_memory_bytes{instance="host:9256",groupname="worker"}'
+        # Flat at 512 MiB through 36h, then up 2 MiB per minute to 1 GiB at 40h16m.
+        values: '536870912+0x2160 538968064+2097152x255'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}
+        eval_time: 38h8m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="AnomalyProcessResidentMemoryGrowth",alertstate="firing",instance="host:9256",groupname="worker"})
+        eval_time: 38h30m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: test_memory_bytes < bool 1073741824
+        eval_time: 38h30m
+        exp_samples:
+          - labels: '{instance="host:9256",groupname="worker"}'
+            value: 1

@@ -27,6 +27,8 @@ export interface AnomalyInfo {
   absolute_min: number;
   volume_min: number | null;
   new_normal_after?: string;
+  /** Growth rules only (category growth). */
+  growth?: { window: string; start_window: string; day_window: string; min_rise_ratio: number };
   records: Record<string, string>;
   /** `shadow`: alerts are only counted, no incident opens. */
   mode?: 'active' | 'shadow' | string;

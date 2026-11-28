@@ -28,11 +28,12 @@ const (
 	RulePackAnomaly     = "anomaly"
 	LabelAnomaly        = "picus_anomaly"          // the rule name
 	LabelCategory       = "picus_anomaly_category" // Category
-	LabelMethod         = "picus_anomaly_method"   // MethodBaseline or MethodWeekly
+	LabelMethod         = "picus_anomaly_method"   // MethodBaseline, MethodWeekly or MethodGrowth
 	LabelComponent      = "component"              // Rule.Family, for skill routing by alias
 	LabelShadow         = "picus_shadow"           // "true" on the alerts of a shadow rule (Rule.Mode)
 	MethodBaseline      = "baseline"               // day baseline only
 	MethodWeekly        = "weekly"                 // day baseline and the same time last week
+	MethodGrowth        = "growth"                 // CategoryGrowth: sustained rise and same time yesterday
 	alertNamePrefix     = "Anomaly"
 	recordNamePrefix    = "picus_anomaly:"
 	annotationBaseline  = "picus_baseline_record" // the record holding the upper bound, for the console
@@ -48,6 +49,13 @@ const (
 	PartUpper     = "upper"       // max(baseline, baseline_1w) × ratio
 	PartCoverage  = "coverage"    // share of the baseline window holding samples
 	PartBreach    = "breach"      // value > bool upper, for the new-normal cut-off
+
+	// CategoryGrowth only (GrowthParams). PartBaseline, PartCoverage, PartValue and PartVolume are
+	// shared; PartUpper is yesterday × ratio, so the console's baseline annotation still works.
+	PartStart     = "start"     // avg_over_time(value[start_window] offset window)
+	PartSlope     = "slope"     // deriv(value[window]), per second
+	PartRise      = "rise"      // value - start
+	PartYesterday = "yesterday" // avg_over_time(value[day_window] offset 1d - day_window/2)
 )
 
 // AlertName is the alert a rule raises: "Anomaly" + CamelCase(name).
@@ -75,7 +83,12 @@ func Generate(pack *Pack) (rulefmt.RuleGroup, error) {
 	group := rulefmt.RuleGroup{Name: GroupName, Interval: model.Duration(EvalInterval)}
 	if pack != nil {
 		for _, r := range pack.Rules {
-			if r.Enabled {
+			switch {
+			case !r.Enabled:
+			case r.Rule.Category == CategoryGrowth:
+				group.Rules = append(group.Rules, growthRecordingRules(r)...)
+				group.Rules = append(group.Rules, growthAlertingRule(r))
+			default:
 				group.Rules = append(group.Rules, recordingRules(r)...)
 				group.Rules = append(group.Rules, alertingRule(r))
 			}
@@ -173,7 +186,10 @@ func AlertLabels(r Resolved) map[string]string {
 		"severity": r.Severity, LabelRulePack: RulePackAnomaly, LabelAnomaly: r.Rule.Name,
 		LabelCategory: string(r.Rule.Category), LabelMethod: MethodBaseline,
 	}
-	if r.Profile.Seasonal.Weekly {
+	switch {
+	case r.Rule.Category == CategoryGrowth:
+		labels[LabelMethod] = MethodGrowth
+	case r.Profile.Seasonal.Weekly:
 		labels[LabelMethod] = MethodWeekly
 	}
 	if r.Rule.Family != "" {
@@ -196,4 +212,77 @@ func LocalAlertLabels(r Resolved, object map[string]string) (alertName string, l
 		}
 	}
 	return AlertName(r.Rule.Name), labels
+}
+
+// growthRecordingRules are a growth rule's recording rules (GrowthParams), each reading only the
+// ones before it: value, volume (optional), baseline, coverage, start, slope, rise, yesterday, upper.
+// baseline is quantile_over_time(q, value[baseline.window] offset baseline.exclude_recent).
+func growthRecordingRules(r Resolved) []rulefmt.Rule {
+	name, p := r.Rule.Name, r.Profile
+	record := func(part string) string { return RecordName(name, part) }
+	value := record(PartValue)
+	rules := []rulefmt.Rule{{Record: value, Expr: strings.TrimSpace(r.Rule.Signal.Expr)}}
+	if volume := r.Rule.Volume; volume != nil {
+		rules = append(rules, rulefmt.Rule{Record: record(PartVolume), Expr: strings.TrimSpace(volume.Expr)})
+	}
+	q := strconv.FormatFloat(p.Baseline.Quantile, 'g', -1, 64)
+	stepSeconds := strconv.FormatFloat(EvalInterval.Seconds(), 'g', -1, 64)
+	windowSeconds := strconv.FormatFloat(time.Duration(p.Baseline.Window).Seconds(), 'g', -1, 64)
+	dayOffset := model.Duration(24*time.Hour) - p.Growth.DayWindow/2
+	ratio := strconv.FormatFloat(p.Detect.Ratio, 'g', -1, 64)
+	return append(rules,
+		rulefmt.Rule{Record: record(PartBaseline), Expr: fmt.Sprintf(
+			"quantile_over_time(%s, %s[%s] offset %s)", q, value, p.Baseline.Window, p.Baseline.ExcludeRecent)},
+		rulefmt.Rule{Record: record(PartCoverage), Expr: fmt.Sprintf(
+			"count_over_time(%s[%s]) * %s / %s", value, p.Baseline.Window, stepSeconds, windowSeconds)},
+		rulefmt.Rule{Record: record(PartStart), Expr: fmt.Sprintf(
+			"avg_over_time(%s[%s] offset %s)", value, p.Growth.StartWindow, p.Growth.Window)},
+		rulefmt.Rule{Record: record(PartSlope), Expr: fmt.Sprintf("deriv(%s[%s])", value, p.Growth.Window)},
+		rulefmt.Rule{Record: record(PartRise), Expr: value + " - " + record(PartStart)},
+		rulefmt.Rule{Record: record(PartYesterday), Expr: fmt.Sprintf(
+			"avg_over_time(%s[%s] offset %s)", value, p.Growth.DayWindow, dayOffset)},
+		rulefmt.Rule{Record: record(PartUpper), Expr: record(PartYesterday) + " * " + ratio},
+	)
+}
+
+// growthAlertingRule is a growth rule's alert:
+//
+//	(value > upper and slope > 0 and rise > absolute_min and rise > start * min_rise_ratio
+//	   and coverage >= min_coverage [and volume >= volume.min])
+//	or
+//	(value > baseline and on(<by>) ALERTS{alertname="<AlertName>", alertstate="firing"})
+//
+// The second branch holds a firing alert until the level falls back to the baseline. Default
+// summary and description in Chinese like alertingRule's, naming the window, the rise floor and
+// ratio, the day-over-day ratio and the recovery condition. Labels: AlertLabels (method growth).
+func growthAlertingRule(r Resolved) rulefmt.Rule {
+	name, p := r.Rule.Name, r.Profile
+	record := func(part string) string { return RecordName(name, part) }
+	number := func(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
+	alert := AlertName(name)
+	value, upper, rise := record(PartValue), record(PartUpper), record(PartRise)
+	floor, riseRatio := number(*p.Detect.AbsoluteMin), number(p.Growth.MinRiseRatio)
+	trigger := value + " > " + upper + " and " + record(PartSlope) + " > 0" +
+		" and " + rise + " > " + floor + " and " + rise + " > " + record(PartStart) + " * " + riseRatio +
+		" and " + record(PartCoverage) + " >= " + number(p.Baseline.MinCoverage)
+	if r.Rule.Volume != nil {
+		trigger += " and " + record(PartVolume) + " >= " + number(r.Rule.Volume.Min)
+	}
+	hold := fmt.Sprintf(`%s > %s and on(%s) ALERTS{alertname="%s", alertstate="firing"}`,
+		value, record(PartBaseline), strings.Join(r.Rule.Signal.By, ","), alert)
+	summary, description := r.Rule.Summary, r.Rule.Description
+	if summary == "" {
+		summary = fmt.Sprintf("{{ $labels.%s }} %s持续增长", r.Rule.Signal.By[0], r.Rule.Title)
+	}
+	if description == "" {
+		description = fmt.Sprintf(`%s当前为 {{ $value | printf "%%.3g" }}。%s 窗口内的趋势向上，涨幅超过起点的 %s 倍且超过下限 %s，当前值高于昨日同时段的 %s 倍，持续 %s 后告警。回落到基线以下才恢复。`,
+			r.Rule.Title, p.Growth.Window, riseRatio, floor, number(p.Detect.Ratio), p.Detect.For)
+	}
+	return rulefmt.Rule{
+		Alert: alert, For: p.Detect.For, Expr: "(" + trigger + ") or (" + hold + ")", Labels: AlertLabels(r),
+		Annotations: map[string]string{
+			"summary": summary, "description": description,
+			annotationBaseline: upper, annotationValueUnit: r.Rule.Signal.Unit,
+		},
+	}
 }

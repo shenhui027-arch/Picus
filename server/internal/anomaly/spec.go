@@ -6,7 +6,7 @@ import (
 	"picus/internal/rca"
 )
 
-// Category is one of the four kinds of metric the pack covers. Every category is "higher is worse":
+// Category is one of the kinds of metric the pack covers. Every category is "higher is worse":
 // the pack only detects upward deviations.
 type Category string
 
@@ -15,10 +15,13 @@ const (
 	CategoryErrorRate  Category = "error_rate" // failed / total, a ratio 0..1
 	CategorySaturation Category = "saturation" // how busy a resource is (load per core, throttling)
 	CategoryBacklog    Category = "backlog"    // work waiting (consumer lag, queue depth)
+	// CategoryGrowth is a slow climb over hours (a memory, connection or file descriptor leak) that
+	// the day baseline would absorb. It is judged by GrowthParams, not by baseline × ratio alone.
+	CategoryGrowth Category = "growth"
 )
 
 // Categories lists the categories in display order.
-var Categories = []Category{CategoryLatency, CategoryErrorRate, CategorySaturation, CategoryBacklog}
+var Categories = []Category{CategoryLatency, CategoryErrorRate, CategorySaturation, CategoryBacklog, CategoryGrowth}
 
 // Form is the runtime form a rule is written for. Rules are generic per form, never per service of
 // one site (memory: 规则要通用，按运行形态写).
@@ -38,13 +41,15 @@ const (
 type Profile struct {
 	Category Category `yaml:"category"`
 	// OnsetKind is the rca.MetricKind the investigation detector judges this category as.
-	// backlog has no kind of its own and is judged as saturation (a raw gauge).
+	// Backlog and growth are judged as saturation (a raw gauge).
 	OnsetKind rca.MetricKind `yaml:"onset_kind"`
 	Severity  string         `yaml:"severity"` // critical, error, warning or info (alertrules severities)
 	Baseline  Baseline       `yaml:"baseline"`
 	Seasonal  Seasonal       `yaml:"seasonal"`
 	Detect    Detect         `yaml:"detect"`
 	Onset     OnsetParams    `yaml:"onset"`
+	// Growth is required for CategoryGrowth and must be absent for every other category.
+	Growth *GrowthParams `yaml:"growth,omitempty"`
 	// ExcludeMetrics are metric name globs (path.Match) this category refuses: 0/1 states, quantities
 	// with a physical limit, info and timestamp series. A rule whose signal selects one is invalid.
 	ExcludeMetrics []string `yaml:"exclude_metrics"`
@@ -84,6 +89,27 @@ type Detect struct {
 	NewNormalAfter model.Duration `yaml:"new_normal_after"`
 }
 
+// GrowthParams judge a slow climb (CategoryGrowth). The alert requires, for Detect.For:
+//
+//   - deriv(value[Window]) > 0: the level has been rising across the whole window;
+//   - rise = value - start > Detect.AbsoluteMin (the rise floor, in the signal's unit) and
+//     rise > start × MinRiseRatio, where start = avg_over_time(value[StartWindow] offset Window),
+//     the level when the window began;
+//   - value > yesterday × Detect.Ratio, where yesterday = avg_over_time(value[DayWindow] offset
+//     1d - DayWindow/2), so a climb that happens every day at this hour does not fire;
+//   - the baseline coverage and the volume guard, as in the other categories.
+//
+// There is no new-normal cut-off (Detect.NewNormalAfter must be 0: a leak does not become normal).
+// Once firing, the alert holds while value stays above the baseline (the profile's
+// quantile_over_time of the day before the window, Baseline.ExcludeRecent ≥ Window), and resolves
+// when the level falls back to it.
+type GrowthParams struct {
+	Window       model.Duration `yaml:"window"`         // deriv range and how far back start is, e.g. 6h
+	StartWindow  model.Duration `yaml:"start_window"`   // smoothing of start, e.g. 15m
+	MinRiseRatio float64        `yaml:"min_rise_ratio"` // rise / start must exceed this, e.g. 0.2
+	DayWindow    model.Duration `yaml:"day_window"`     // stretch around the same time yesterday, e.g. 1h
+}
+
 // OnsetParams are the rca.DetectOnset parameters that have no counterpart in the alert rule.
 // Built-in values equal rca's constants, so the investigation keeps its tuned behaviour.
 type OnsetParams struct {
@@ -114,10 +140,13 @@ type Rule struct {
 	Severity string `yaml:"severity,omitempty"`
 	// Detect overrides single fields of the profile's detect block (zero values do not override,
 	// AbsoluteMin by presence).
-	Detect      *Detect `yaml:"detect,omitempty"`
-	Weekly      *bool   `yaml:"weekly,omitempty"` // overrides seasonal.weekly
-	Summary     string  `yaml:"summary,omitempty"`
-	Description string  `yaml:"description,omitempty"`
+	Detect *Detect `yaml:"detect,omitempty"`
+	Weekly *bool   `yaml:"weekly,omitempty"` // overrides seasonal.weekly
+	// Growth overrides single fields of the profile's growth block (growth rules only; zero values
+	// do not override).
+	Growth      *GrowthParams `yaml:"growth,omitempty"`
+	Summary     string        `yaml:"summary,omitempty"`
+	Description string        `yaml:"description,omitempty"`
 }
 
 // Source says which metric dialect or data family the signal reads, so the console can tell which
@@ -145,7 +174,7 @@ type Volume struct {
 // Resolved is a rule with its profile applied: every parameter it is judged by.
 type Resolved struct {
 	Rule          Rule
-	Profile       Profile // with the rule's overrides already applied to Detect and Seasonal
+	Profile       Profile // with the rule's overrides already applied to Detect, Seasonal and Growth
 	Enabled       bool
 	Shadow        bool // Rule.Mode == ModeShadow
 	Severity      string

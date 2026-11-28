@@ -64,25 +64,26 @@ type Rule struct {
 // AnomalyInfo is what the console shows of an anomaly rule. It is toggled through the catalog API
 // (PUT /api/v1/catalog/anomaly-rules/entries/{rule} with {name, enabled}), not through this list.
 type AnomalyInfo struct {
-	Rule           string   `json:"rule"`     // anomaly-rules key
-	Category       string   `json:"category"` // latency, error_rate, saturation, backlog
-	Form           string   `json:"form"`
-	Family         string   `json:"family,omitempty"`
-	Title          string   `json:"title"`
-	Signal         string   `json:"signal"` // Signal.Expr
-	By             []string `json:"by"`
-	Unit           string   `json:"unit"`
-	BaselineWindow string   `json:"baseline_window"` // Prometheus duration, e.g. 1d
-	Quantile       float64  `json:"quantile"`
-	ExcludeRecent  string   `json:"exclude_recent"`
-	MinCoverage    float64  `json:"min_coverage"`
-	Weekly         bool     `json:"weekly"`
-	WeeklyWindow   string   `json:"weekly_window,omitempty"`
-	Ratio          float64  `json:"ratio"`
-	AbsoluteMin    float64  `json:"absolute_min"`
-	VolumeMin      *float64 `json:"volume_min"` // nil without a volume guard
-	NewNormalAfter string   `json:"new_normal_after,omitempty"`
-	// Records are the recording rules the alert reads (anomaly.RecordName), for "在指标中查看".
+	Rule           string         `json:"rule"`     // anomaly-rules key
+	Category       string         `json:"category"` // latency, error_rate, saturation, backlog, growth
+	Form           string         `json:"form"`
+	Family         string         `json:"family,omitempty"`
+	Title          string         `json:"title"`
+	Signal         string         `json:"signal"` // Signal.Expr
+	By             []string       `json:"by"`
+	Unit           string         `json:"unit"`
+	BaselineWindow string         `json:"baseline_window"` // Prometheus duration, e.g. 1d
+	Quantile       float64        `json:"quantile"`
+	ExcludeRecent  string         `json:"exclude_recent"`
+	MinCoverage    float64        `json:"min_coverage"`
+	Weekly         bool           `json:"weekly"`
+	WeeklyWindow   string         `json:"weekly_window,omitempty"`
+	Ratio          float64        `json:"ratio"`
+	AbsoluteMin    float64        `json:"absolute_min"`
+	VolumeMin      *float64       `json:"volume_min"` // nil without a volume guard
+	NewNormalAfter string         `json:"new_normal_after,omitempty"`
+	Growth         *AnomalyGrowth `json:"growth,omitempty"`
+	// Records are the recording rules generated for the rule (anomaly.RecordName), for "在指标中查看".
 	Records map[string]string `json:"records"`
 	// Mode is anomaly.ModeActive or anomaly.ModeShadow; toggled through the catalog API like enabled
 	// (PUT /api/v1/catalog/anomaly-rules/entries/{rule} with {name, mode}).
@@ -91,6 +92,14 @@ type AnomalyInfo struct {
 	Noise *AnomalyNoise `json:"noise,omitempty"`
 	// ShadowIsolation is present for shadow rules, including disabled ones.
 	ShadowIsolation *ShadowIsolation `json:"shadow_isolation,omitempty"`
+}
+
+// AnomalyGrowth holds the resolved parameters specific to growth detection.
+type AnomalyGrowth struct {
+	Window       string  `json:"window"` // Prometheus duration, e.g. 6h
+	StartWindow  string  `json:"start_window"`
+	DayWindow    string  `json:"day_window"`
+	MinRiseRatio float64 `json:"min_rise_ratio"`
 }
 
 type loadError struct {
@@ -246,8 +255,16 @@ func (s *Service) listedAnomalies(ctx context.Context, pack *anomaly.Pack, group
 		if p.Detect.NewNormalAfter > 0 {
 			params.NewNormalAfter = p.Detect.NewNormalAfter.String()
 		}
+		if r.Category == anomaly.CategoryGrowth {
+			g := p.Growth
+			params.Growth = &AnomalyGrowth{
+				Window: g.Window.String(), StartWindow: g.StartWindow.String(),
+				DayWindow: g.DayWindow.String(), MinRiseRatio: g.MinRiseRatio,
+			}
+		}
 		for _, part := range []string{anomaly.PartValue, anomaly.PartVolume, anomaly.PartBaseline, anomaly.PartBaselineW,
-			anomaly.PartUpper, anomaly.PartCoverage, anomaly.PartBreach} {
+			anomaly.PartUpper, anomaly.PartCoverage, anomaly.PartBreach, anomaly.PartStart, anomaly.PartSlope,
+			anomaly.PartRise, anomaly.PartYesterday} {
 			record := anomaly.RecordName(r.Name, part)
 			if records[record] {
 				params.Records[part] = record
