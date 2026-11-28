@@ -102,13 +102,21 @@
       }
     },
     "components": {
-      "title": "其他發現的元件",
-      "subtitle": "未接入呼叫鏈",
-      "label": "未接入呼叫鏈的元件",
+      "title": "待接入呼叫鏈",
+      "label": "發現的元件",
       "counts": {
         "abnormal": "異常",
-        "up": "存活",
-        "unknown": "未知"
+        "middleware": "中介軟體",
+        "observability": "觀測與平台",
+        "system": "系統程序"
+      },
+      "groups": {
+        "abnormal": "存活異常",
+        "application": "待接入呼叫鏈",
+        "middleware": "中介軟體",
+        "middlewareHint": "經指標與呼叫方觀測",
+        "observability": "觀測與平台元件",
+        "system": "系統程序"
       },
       "table": {
         "component": "元件",
@@ -127,13 +135,14 @@
         "container": "容器",
         "host": "主機程序"
       },
-      "hostSystem": "主機系統元件",
       "showRest": "展開其餘 {{count}} 個元件",
       "collapseRest": "只看前 10 個",
       "noMatch": "沒有符合條件的元件",
-      "alert_one": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",
-      "alert_other": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",
-      "middleware": "對應的中介軟體實例",
+      "alert_one": "{{count}} 個元件存活檢查失敗",
+      "alert_other": "{{count}} 個元件存活檢查失敗",
+      "middleware": "對應的中介軟體實例 · 經指標與呼叫方觀測",
+      "middlewareObserved": "指標與呼叫方",
+      "middlewareObservedHint": "中介軟體本身不產生呼叫鏈，從指標和呼叫方的呼叫鏈觀測",
       "monitors": "監控 {{name}}",
       "monitorsHint": "它採集或管理這個實例，本身不是該實例",
       "logs": "看日誌",

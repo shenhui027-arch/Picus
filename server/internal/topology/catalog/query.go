@@ -480,3 +480,11 @@ func (c *Catalog) CollectorProduct(process, image string) bool {
 	suffix := c.words.CollectorProductSuffix
 	return suffix != "" && (strings.HasSuffix(process, suffix) || strings.HasSuffix(image, suffix))
 }
+
+// ObservabilityProduct reports whether a component name is an observability or platform product
+// (observability_products in naming.yaml), compared case-insensitively on the entire name.
+func (c *Catalog) ObservabilityProduct(name string) bool {
+	return slices.ContainsFunc(c.words.ObservabilityProducts, func(product string) bool {
+		return strings.EqualFold(product, name)
+	})
+}

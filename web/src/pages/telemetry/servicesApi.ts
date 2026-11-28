@@ -35,6 +35,8 @@ export interface ServiceSummary {
 }
 
 export type Liveness = 'up' | 'partial' | 'down' | 'unknown';
+export type ComponentRole = 'application' | 'middleware' | 'observability' | 'system';
+export type ComponentRoleCounts = Record<ComponentRole, number>;
 
 /** A name without trace metrics: a Prometheus scrape job or a log stream's service_name. */
 export interface ServiceComponent {
@@ -48,8 +50,8 @@ export interface ServiceComponent {
   checks: LivenessCheck[];
   /** How its logs were collected: in a pod, a container, or from the machine (journal, syslog, files); "" when unknown. */
   runtime: 'pod' | 'container' | 'host' | '';
-  /** Only a machine's journal knows it, and nothing else: a part of the machine's own system. */
-  host_system: boolean;
+  /** What kind of program this component is; only `application` still needs tracing. */
+  role: ComponentRole;
   /** Machines and addresses it was seen on; `device_id` is set for a machine with an Edge. */
   places: { name: string; device_id?: number }[];
   /** The middleware instance (topology node) it is, when its socket or process says so. */
@@ -65,7 +67,7 @@ export interface ComponentCounts {
   partial: number;
   up: number;
   unknown: number;
-  host_system: number;
+  roles: ComponentRoleCounts;
 }
 
 export interface LivenessCheck {

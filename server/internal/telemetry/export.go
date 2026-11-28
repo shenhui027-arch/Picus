@@ -30,15 +30,17 @@ const (
 // ServiceState is one service's current verdict, as the /services overview judges it, with the
 // figures behind it rather than a worded reason.
 type ServiceState struct {
-	Name        string
-	Namespace   string
-	Environment string
-	Source      string   // "traces", "scrape" or "logs"
-	Status      string   // "ok", "degraded", "down", "idle", "unknown", "untraced"
-	RPS         *float64 // nil when unknown
-	ErrorRate   *float64
-	P99Seconds  *float64
-	Instances   *int // service.instance.id values seen; nil when unknown
+	Name           string
+	Namespace      string
+	Environment    string
+	Source         string   // "traces", "scrape" or "logs"
+	Status         string   // "ok", "degraded", "down", "idle", "unknown", "untraced"
+	Role           string   // a component's role (roleApplication, ...) when Status is "untraced", else ""
+	HistoricalOnly bool     // traced only in the extended lookback, outside the overview's default range and rate window
+	RPS            *float64 // nil when unknown
+	ErrorRate      *float64
+	P99Seconds     *float64
+	Instances      *int // service.instance.id values seen; nil when unknown
 	// DownDependencies names the callees that are down, which degrade an otherwise healthy service.
 	DownDependencies []string
 }
@@ -213,7 +215,7 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
 	end := m.now()
-	data, err := m.fetchServices(ctx, prom, timeRange{start: end.Add(-defaultRangeSpan), end: end}, false)
+	data, err := m.fetchServices(ctx, prom, timeRange{start: end.Add(-defaultRangeSpan), end: end})
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
@@ -228,11 +230,12 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 		}
 		out = append(out, ServiceState{
 			Name: item.Name, Namespace: item.Namespace, Environment: item.Environment, Source: item.Source,
-			Status: item.Status, RPS: item.RPS, ErrorRate: item.ErrorRate, P99Seconds: item.P99Seconds, Instances: item.Instances, DownDependencies: down,
+			Status: item.Status, HistoricalOnly: item.historicalOnly, RPS: item.RPS, ErrorRate: item.ErrorRate, P99Seconds: item.P99Seconds,
+			Instances: item.Instances, DownDependencies: down,
 		})
 	}
 	for _, c := range components {
-		out = append(out, ServiceState{Name: c.Name, Environment: c.Environment, Source: c.source(), Status: statusUntraced})
+		out = append(out, ServiceState{Name: c.Name, Environment: c.Environment, Source: c.source(), Status: statusUntraced, Role: c.Role})
 	}
 	return out, nil
 }

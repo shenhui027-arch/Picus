@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -385,7 +386,8 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	if got := out.componentOrder(); got != "legacy:down cron-runner:unknown demo-worker:unknown node:up" {
 		t.Fatalf("components = %s", got)
 	}
-	if c := out.ComponentCounts; c != (componentCounts{Total: 4, Down: 1, Up: 1, Unknown: 2}) || out.Total != 4 {
+	wantRoles := map[string]int{roleApplication: 3, roleMiddleware: 0, roleObservability: 1, roleSystem: 0}
+	if c := out.ComponentCounts; c.Total != 4 || c.Down != 1 || c.Up != 1 || c.Unknown != 2 || !maps.Equal(c.Roles, wantRoles) || out.Total != 4 {
 		t.Errorf("counts = %+v, total = %d", c, out.Total)
 	}
 	if len(out.Warnings) != 0 {
@@ -463,6 +465,46 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	}
 	if fmt.Sprint(demo.Evidence) != "[logs]" {
 		t.Errorf("demo-worker = %+v", demo)
+	}
+}
+
+func TestServicesKeepHistoricalTracesAsIdle(t *testing.T) {
+	const name = "quiet-api"
+	fallback := upOnly(promSample(1, "job", name, "instance", "host-a:8080"))
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		q := r.Form.Get("query")
+		if !strings.HasPrefix(q, "group by (service, service_namespace, deployment_environment)") {
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		// This service has samples two hours before the requested end, outside the one-hour range.
+		if !strings.Contains(q, "[3600s])) or 0 * ") || !strings.HasSuffix(q, "[86400s]))") {
+			t.Errorf("discovery query = %s", q)
+			_, _ = w.Write([]byte(promVector()))
+			return
+		}
+		_, _ = w.Write([]byte(promVector(promSample(0, "service", name, "service_namespace", "shop", "deployment_environment", "prod"))))
+	}))
+	defer prom.Close()
+	loki := lokiStreamsFixture(t, []string{name}, []map[string]string{{"service_name": name, "container": name}})
+	defer loki.Close()
+	m := newModule(prom.URL, loki.URL, "")
+	m.now = func() time.Time { return time.Unix(1790003600, 0) }
+
+	out := getServices(t, m)
+	item := out.byName()[name]
+	if out.Total != 1 || item.Source != "traces" || item.Status != statusIdle || item.ReasonCode != "no_requests" ||
+		item.RPS == nil || *item.RPS != 0 || item.ErrorRate != nil || item.P99 != nil || item.Namespace != "shop" || env(item) != "prod" {
+		t.Errorf("total = %d, service = %+v", out.Total, item)
+	}
+	if len(out.Components) != 0 {
+		t.Errorf("components = %s", out.componentOrder())
+	}
+	states, err := m.Services(t.Context())
+	if err != nil || len(states) != 1 || states[0].Name != name || states[0].Status != statusIdle || !states[0].HistoricalOnly {
+		t.Errorf("exported services = %+v, err = %v", states, err)
 	}
 }
 
@@ -732,7 +774,7 @@ func TestServicesWithoutTraceMetricsSaySo(t *testing.T) {
 	if !found {
 		t.Errorf("warnings = %v", out.Warnings)
 	}
-	if len(out.Items) != 0 || out.componentOrder() != "legacy:down node:up shop-web:up" {
+	if len(out.Items) != 0 || out.componentOrder() != "legacy:down shop-web:up node:up" {
 		t.Errorf("items = %v, components = %s", out.Items, out.componentOrder())
 	}
 }

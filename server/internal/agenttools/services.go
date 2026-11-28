@@ -17,7 +17,7 @@ const serviceOverviewSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "服务发现回看分钟数，默认 60。请求量、错误率和延迟固定取最近 5 分钟。"},
+    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "查询范围的分钟数，默认 60。服务发现至少回看 24 小时，请求量、错误率和延迟固定取最近 5 分钟。"},
     "service": {"type": "string", "description": "按名称精确查一个服务或组件，忽略大小写。"}
   }
 }`
@@ -27,7 +27,8 @@ func (t *toolset) getServiceOverview() agent.Tool {
 		brief("要看各服务现在是否健康时用：返回健康状态、请求量、错误率、P99 和下游依赖的状态。", agent.RoleAssistant, agent.RoleInvestigation),
 		"调查起步时查服务当前健康和异常下游。services 是有调用链的服务，含状态和原因、rps（次/秒）、error_rate（0–1）、p99_seconds（秒）、实例数和下游状态。"+
 			"状态 ok 正常，degraded 降级，down 故障，idle 无近期请求，unknown 指标停更或缺失。无请求时错误率和延迟为 null。warnings 说明指标缺失。"+
-			"components 是只有日志或 Prometheus 抓取的组件，含总数及 liveness 计数（up 存活、partial 部分异常、down 无响应、unknown 未知）。listed 默认只列 down 和 partial，详情含 checks、主机和中间件实例。",
+			"components 是从日志或 Prometheus 抓取发现的组件，含总数、角色计数 role_counts 和存活计数 liveness_counts（up 存活、partial 部分异常、down 无响应、unknown 未知）。"+
+			"角色有 application（业务应用，待接入调用链）、middleware（中间件）、observability（观测或平台组件）、system（系统组件）。listed 默认只列 down 和 partial，详情含 role、checks、主机和中间件实例。",
 		serviceOverviewSchema, t.runServiceOverview)
 }
 
@@ -52,7 +53,7 @@ type overviewComponent struct {
 	ReasonCode   string          `json:"reason_code"`
 	ReasonParams map[string]any  `json:"reason_params"`
 	Runtime      string          `json:"runtime"`
-	HostSystem   bool            `json:"host_system"`
+	Role         string          `json:"role"`
 	Places       []struct {
 		Name string `json:"name"`
 	} `json:"places"`
@@ -74,7 +75,7 @@ type componentOut struct {
 	Evidence    []string        `json:"evidence"`
 	Environment string          `json:"environment,omitempty"`
 	Runtime     string          `json:"runtime,omitempty"`
-	HostSystem  bool            `json:"host_system,omitempty"`
+	Role        string          `json:"role"`
 	Places      []string        `json:"places,omitempty"`
 	Middleware  []string        `json:"middleware,omitempty"`
 	Checks      []overviewCheck `json:"checks,omitempty"`
@@ -87,7 +88,7 @@ func newComponentOut(c overviewComponent) componentOut {
 		checks = checks[:maxComponentChecks]
 	}
 	out := componentOut{Name: c.Name, Liveness: c.Liveness, Reason: telemetry.ReasonText(c.ReasonCode, c.ReasonParams),
-		Evidence: c.Evidence, Environment: c.Environment, Runtime: c.Runtime, HostSystem: c.HostSystem, Checks: checks}
+		Evidence: c.Evidence, Environment: c.Environment, Runtime: c.Runtime, Role: c.Role, Checks: checks}
 	for i, p := range c.Places {
 		if i == maxComponentPlaces {
 			out.Places = append(out.Places, fmt.Sprintf("等共 %d 处", len(c.Places)))
@@ -105,7 +106,7 @@ func newComponentOut(c overviewComponent) componentOut {
 type componentsOut struct {
 	Total          int            `json:"total"`
 	LivenessCounts map[string]int `json:"liveness_counts"`
-	HostSystem     int            `json:"host_system,omitempty"`
+	RoleCounts     map[string]int `json:"role_counts"`
 	// Listed are the components whose liveness failed, or the one asked for by name.
 	Listed []componentOut `json:"listed"`
 	Note   string         `json:"note,omitempty"`
@@ -180,7 +181,10 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		Note          string         `json:"note,omitempty"`
 	}{
 		Window: win.out(), RateWindowSec: resp.WindowSeconds, StatusCounts: map[string]int{}, Services: []service{},
-		Components: componentsOut{LivenessCounts: map[string]int{}, Listed: []componentOut{}},
+		Components: componentsOut{
+			LivenessCounts: map[string]int{}, Listed: []componentOut{},
+			RoleCounts: map[string]int{"application": 0, "middleware": 0, "observability": 0, "system": 0},
+		},
 	}
 	for _, warning := range resp.Warnings {
 		out.Warnings = append(out.Warnings, telemetry.ReasonText(warning.Code, warning.Params))
@@ -218,16 +222,14 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		}
 		comps.Total++
 		comps.LivenessCounts[c.Liveness]++
-		if c.HostSystem {
-			comps.HostSystem++
-		}
+		comps.RoleCounts[c.Role]++
 		// Normal and unjudgeable ones are only counted: the model gets the conclusion, not the list.
 		if want != "" || c.Liveness == "down" || c.Liveness == "partial" {
 			comps.Listed = append(comps.Listed, newComponentOut(c))
 		}
 	}
 	if rest := comps.Total - len(comps.Listed); rest > 0 {
-		comps.Note = fmt.Sprintf("其余 %d 个组件只有日志或 Prometheus 抓取、没有调用链，存活或判断不了，未逐个列出；要看某一个用 service 参数。", rest)
+		comps.Note = fmt.Sprintf("其余 %d 个组件的存活检查通过或结果未知，详情可按名称用 service 参数查询。", rest)
 	}
 
 	if want != "" && out.Total == 0 && comps.Total == 0 {
@@ -265,9 +267,14 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		}
 	}
 	if comps.Total > 0 {
-		part := fmt.Sprintf("%d 个未接入调用链的组件", comps.Total)
+		part := fmt.Sprintf("%d 个组件", comps.Total)
 		if want != "" && out.Total == 0 {
-			part = fmt.Sprintf("组件 %s：未接入调用链", comps.Listed[0].Name)
+			part = "组件 " + comps.Listed[0].Name
+			if comps.Listed[0].Role == "application" {
+				part += "，待接入调用链"
+			}
+		} else if pending := comps.RoleCounts["application"]; pending > 0 {
+			part += fmt.Sprintf("，其中 %d 个业务应用待接入调用链", pending)
 		}
 		var parts []string
 		for _, liveness := range []string{"down", "partial", "up", "unknown"} {
@@ -306,7 +313,10 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			subject := "全部服务"
 			switch {
 			case askedComponent:
-				subject, found = "组件 "+comps.Listed[0].Name, "未接入调用链，存活检查为 up"
+				subject, found = "组件 "+comps.Listed[0].Name, "存活检查为 up"
+				if comps.Listed[0].Role == "application" {
+					found += "，待接入调用链"
+				}
 			case want != "":
 				subject, found = "服务 "+names[0], "状态为 ok"
 			case len(names) == 0:
@@ -319,19 +329,21 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			}
 			var blind []string
 			if want == "" && comps.Total > 0 {
-				found += fmt.Sprintf("；%d 个未接入调用链的组件没有存活检查失败的", comps.Total)
+				found += fmt.Sprintf("；%d 个组件的存活检查通过或结果未知", comps.Total)
+				if pending := comps.RoleCounts["application"]; pending > 0 {
+					blind = append(blind, fmt.Sprintf("%d 个业务应用待接入调用链", pending))
+				}
 				if n := comps.LivenessCounts["unknown"]; n > 0 {
 					blind = append(blind, fmt.Sprintf("%d 个组件的存活判断不了", n))
 				}
 			}
-			// The status is that of now, over the last rate window, not of the lookback: services are only
-			// found over that, and a fault that came and went within it does not show here.
+			// Status reflects the rate window. Discovery scans at least the minimum lookback.
 			now := "当前状态（最近的统计窗口"
 			if resp.WindowSeconds > 0 {
 				now = fmt.Sprintf("当前状态（最近 %d 秒统计", resp.WindowSeconds)
 			}
 			now += "，截至 " + win.end.In(t.location()).Format("2006-01-02 15:04:05 -07:00") + "）"
-			blind = append(blind, fmt.Sprintf("只反映当前状态，不说明 %s 这段时间里一直正常；这段时间只用来发现服务", t.span(win)))
+			blind = append(blind, "只反映当前状态，服务发现至少回看 24 小时")
 			return finish(concluded(out, summary, normalConclusion("get_service_overview", subject, now, "服务监控", found, blind...)))
 		}
 	}

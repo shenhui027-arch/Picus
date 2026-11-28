@@ -270,6 +270,8 @@ func (m *Module) runTraces(ctx context.Context) {
 		if err != nil {
 			return outcome{}, fail("upstream_unreachable", err.Error())
 		}
+		// The service overview remembers idle services beyond the window used to discover topology.
+		services = slices.DeleteFunc(slices.Clone(services), func(s telemetry.ServiceState) bool { return s.HistoricalOnly })
 		now := time.Now()
 		var backfill bool
 		if m.traceCursor.IsZero() {

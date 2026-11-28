@@ -102,13 +102,21 @@
       }
     },
     "components": {
-      "title": "Other discovered components",
-      "subtitle": "Not traced",
-      "label": "Components without traces",
+      "title": "Needs tracing",
+      "label": "Discovered components",
       "counts": {
         "abnormal": "Failing",
-        "up": "Alive",
-        "unknown": "Unknown"
+        "middleware": "Middleware",
+        "observability": "Observability",
+        "system": "System"
+      },
+      "groups": {
+        "abnormal": "Failing liveness",
+        "application": "Needs tracing",
+        "middleware": "Middleware",
+        "middlewareHint": "observed via metrics & callers",
+        "observability": "Observability & platform",
+        "system": "System processes"
       },
       "table": {
         "component": "Component",
@@ -127,13 +135,14 @@
         "container": "Container",
         "host": "Host process"
       },
-      "hostSystem": "Host system components",
       "showRest": "Show {{count}} more",
       "collapseRest": "Show first 10",
       "noMatch": "No matching components",
-      "alert_one": "{{count}} component without traces is failing its liveness check",
-      "alert_other": "{{count}} components without traces are failing their liveness checks",
-      "middleware": "The middleware instance it is",
+      "alert_one": "{{count}} component is failing its liveness check",
+      "alert_other": "{{count}} components are failing their liveness checks",
+      "middleware": "Middleware instance · observed via metrics and callers",
+      "middlewareObserved": "Metrics & callers",
+      "middlewareObservedHint": "Middleware doesn't emit traces; observed via metrics and callers' client spans",
       "monitors": "Monitors {{name}}",
       "monitorsHint": "Collects or manages this; it is not the instance",
       "logs": "Logs",

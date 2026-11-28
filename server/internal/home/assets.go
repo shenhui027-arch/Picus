@@ -34,7 +34,7 @@ const (
 //	nodes     OK ready · Bad not ready · Unknown ready condition unknown
 //	pods      OK running fine or done · Bad unhealthy (kube's own warn + error)
 //	network   OK answering SNMP · Bad not answering · Unknown never polled
-//	services  traced services in the default monitoring range · OK · Warn degraded · Bad down · Unknown no fresh samples · Idle no traffic
+//	services  traced services and applications awaiting tracing · OK · Warn degraded · Bad down · Unknown no tracing or no fresh samples · Idle no traffic
 type Asset struct {
 	Kind    string `json:"kind"`
 	State   string `json:"state"`
@@ -177,8 +177,7 @@ func (m *Module) assets(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	service := asset(AssetServices, servicesOK, servicesAbsent)
 	if service.State == StateOK {
 		for _, s := range services {
-			// The service monitoring list shows these components separately from traced services.
-			if s.Status == "untraced" {
+			if s.Status == "untraced" && s.Role != "application" {
 				continue
 			}
 			service.Total++

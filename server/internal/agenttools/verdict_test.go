@@ -381,13 +381,18 @@ func TestServiceOverviewConcludesWhenAllOK(t *testing.T) {
 	withComponents := func(liveness ...string) string {
 		var items []string
 		for i, l := range liveness {
-			items = append(items, fmt.Sprintf(`{"name":"comp-%d","liveness":%q,"evidence":["logs"]}`, i, l))
+			role := "observability"
+			if i == 1 {
+				role = "application"
+			}
+			items = append(items, fmt.Sprintf(`{"name":"comp-%d","liveness":%q,"role":%q,"evidence":["logs"]}`, i, l, role))
 		}
 		body := services("ok", "[]")
 		return strings.Replace(body, `,"window_seconds"`, `,"components":[`+strings.Join(items, ",")+`],"window_seconds"`, 1)
 	}
 	mixed, _ := mustRun(t, newFake(map[string]reply{servicesAPI: ok(withComponents("up", "unknown"))}), "get_service_overview", `{}`)
-	if !strings.Contains(mixed.Conclusion, "2 个未接入调用链的组件没有存活检查失败的") || !strings.Contains(mixed.Conclusion, "盲区：1 个组件的存活判断不了") {
+	if !strings.Contains(mixed.Conclusion, "2 个组件的存活检查通过或结果未知") ||
+		!strings.Contains(mixed.Conclusion, "1 个业务应用待接入调用链") || !strings.Contains(mixed.Conclusion, "1 个组件的存活判断不了") {
 		t.Errorf("components up/unknown: %q", mixed.Conclusion)
 	}
 	down, _ := mustRun(t, newFake(map[string]reply{servicesAPI: ok(withComponents("up", "down"))}), "get_service_overview", `{}`)
@@ -395,7 +400,7 @@ func TestServiceOverviewConcludesWhenAllOK(t *testing.T) {
 		t.Errorf("a component down concluded %q", down.Conclusion)
 	}
 	one, _ := mustRun(t, newFake(map[string]reply{servicesAPI: ok(withComponents("up"))}), "get_service_overview", `{"service":"comp-0"}`)
-	if !strings.Contains(one.Conclusion, "组件 comp-0") || !strings.Contains(one.Conclusion, "存活检查为 up") {
+	if !strings.Contains(one.Conclusion, "组件 comp-0") || !strings.Contains(one.Conclusion, "存活检查为 up") || strings.Contains(one.Conclusion, "待接入调用链") {
 		t.Errorf("one component up: %q", one.Conclusion)
 	}
 }

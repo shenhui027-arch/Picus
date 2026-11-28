@@ -98,6 +98,7 @@ type naming struct {
 	ToolWords              []string `yaml:"tool_words"`
 	RoleWords              []string `yaml:"role_words"`
 	CollectorProducts      []string `yaml:"collector_products"`
+	ObservabilityProducts  []string `yaml:"observability_products"`
 	CollectorProductSuffix string   `yaml:"collector_product_suffix"`
 	CollectorWordSuffix    string   `yaml:"collector_word_suffix"`
 }

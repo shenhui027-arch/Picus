@@ -102,13 +102,21 @@
       }
     },
     "components": {
-      "title": "其他发现的组件",
-      "subtitle": "未接入调用链",
-      "label": "未接入调用链的组件",
+      "title": "待接入调用链",
+      "label": "发现的组件",
       "counts": {
         "abnormal": "异常",
-        "up": "存活",
-        "unknown": "未知"
+        "middleware": "中间件",
+        "observability": "观测与平台",
+        "system": "系统进程"
+      },
+      "groups": {
+        "abnormal": "存活异常",
+        "application": "待接入调用链",
+        "middleware": "中间件",
+        "middlewareHint": "经指标与调用方观测",
+        "observability": "观测与平台组件",
+        "system": "系统进程"
       },
       "table": {
         "component": "组件",
@@ -127,13 +135,14 @@
         "container": "容器",
         "host": "主机进程"
       },
-      "hostSystem": "主机系统组件",
       "showRest": "展开其余 {{count}} 个组件",
       "collapseRest": "只看前 10 个",
       "noMatch": "没有符合条件的组件",
-      "alert_one": "{{count}} 个未接入调用链的组件存活检查失败",
-      "alert_other": "{{count}} 个未接入调用链的组件存活检查失败",
-      "middleware": "对应的中间件实例",
+      "alert_one": "{{count}} 个组件存活检查失败",
+      "alert_other": "{{count}} 个组件存活检查失败",
+      "middleware": "对应的中间件实例 · 经指标与调用方观测",
+      "middlewareObserved": "指标与调用方",
+      "middlewareObservedHint": "中间件本身不产生调用链，从指标和调用方的调用链观测",
       "monitors": "监控 {{name}}",
       "monitorsHint": "它采集或管理这个实例，本身不是该实例",
       "logs": "看日志",
