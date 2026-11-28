@@ -132,13 +132,16 @@ func (r *route) matches(labels map[string]string) bool {
 // match is the walk: a node that matches hands the alert to its children in order, stopping after the
 // first that matched unless that one says continue; when no child matched, the node itself is where
 // the alert goes.
-func (r *route) match(labels map[string]string) []*route {
+func (r *route) match(labels map[string]string, consulted func(*route)) []*route {
+	if consulted != nil {
+		consulted(r)
+	}
 	if !r.matches(labels) {
 		return nil
 	}
 	var all []*route
 	for _, child := range r.children {
-		hits := child.match(labels)
+		hits := child.match(labels, consulted)
 		all = append(all, hits...)
 		if len(hits) > 0 && !child.conf.Continue {
 			break
@@ -184,9 +187,43 @@ type RouteHit struct {
 	ActiveTimeIntervals []string
 }
 
+// matcherLabels lists the label names the node's matchers read.
+func (r *route) matcherLabels() []string {
+	var names []string
+	for name := range r.conf.Match {
+		names = append(names, name)
+	}
+	for name := range r.conf.MatchRE {
+		names = append(names, name)
+	}
+	for _, m := range r.conf.Matchers {
+		names = append(names, m.Name)
+	}
+	return names
+}
+
 // Match lists the routes an alert with these labels reaches, depth first, left to right, honouring continue.
 func (r *Routing) Match(labels map[string]string) []RouteHit {
-	routes := r.root.match(labels)
+	return r.hits(r.root.match(labels, nil))
+}
+
+// MatchFixed is Match for every alert that carries these labels plus any others with any values. The
+// hits hold for all of them only when no route consulted on the way reads another label; those other
+// labels are returned sorted, and the hits prove nothing when there are any.
+func (r *Routing) MatchFixed(fixed map[string]string) ([]RouteHit, []string) {
+	var varying []string
+	routes := r.root.match(fixed, func(node *route) {
+		for _, name := range node.matcherLabels() {
+			if _, ok := fixed[name]; !ok && !slices.Contains(varying, name) {
+				varying = append(varying, name)
+			}
+		}
+	})
+	slices.Sort(varying)
+	return r.hits(routes), varying
+}
+
+func (r *Routing) hits(routes []*route) []RouteHit {
 	hits := make([]RouteHit, 0, len(routes))
 	for _, route := range routes {
 		_, picus := r.PicusReceivers[route.receiver]

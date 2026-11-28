@@ -58,6 +58,11 @@ func TestDocumentedRoutesDeliverWhereTheGuideSays(t *testing.T) {
 				t.Errorf("%s %v: shadow alert reaches %s, which is not surely Picus", c.example, c.labels, hit.Receiver)
 			}
 		}
+		if c.labels["picus_shadow"] == "true" {
+			if _, varying := routing.MatchFixed(c.labels); len(varying) > 0 {
+				t.Errorf("%s: shadow routing reads %v, so it does not hold for every shadow alert", c.example, varying)
+			}
+		}
 		if picus != 1 {
 			t.Errorf("%s %v: reaches Picus %d times, want once", c.example, c.labels, picus)
 		}

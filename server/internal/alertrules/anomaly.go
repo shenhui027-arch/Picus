@@ -159,7 +159,7 @@ func (s *Service) shadowRouting(ctx context.Context, refresh bool) (*alertmanage
 	return routing, err
 }
 
-// ShadowIsolation is the running routing configuration's verdict for a sample of the rule's alerts.
+// ShadowIsolation is the running routing configuration's verdict for every alert of the rule.
 type ShadowIsolation struct {
 	OK        bool     `json:"ok"`
 	Reason    string   `json:"reason"`
@@ -177,14 +177,15 @@ func (s *Service) shadowIsolation(ctx context.Context, rule anomaly.Resolved) *S
 		result.Reason = "无法读取 Alertmanager 运行配置"
 		return result
 	}
+	// Only the labels every alert of the rule carries with the same value are known; the routing must
+	// not read any other (instance, service, …), or one sample would not stand for every alert.
 	labels := anomaly.AlertLabels(rule)
 	labels["alertname"] = anomaly.AlertName(rule.Rule.Name)
-	for _, name := range rule.Rule.Signal.By {
-		if _, static := labels[name]; !static {
-			labels[name] = "sample"
-		}
+	hits, varying := routing.MatchFixed(labels)
+	if len(varying) > 0 {
+		result.Reason = "路由按 " + strings.Join(varying, "、") + " 分流，无法证明这条规则的每条影子告警都只到 Picus；在最前面加一条只匹配 picus_shadow=\"true\"、只到 picus 的路由"
+		return result
 	}
-	hits := routing.Match(labels)
 	for _, hit := range hits {
 		// Stricter than routing checks: a hidden URL counts as Picus only with Picus's token file.
 		if !hit.SurePicus && !slices.Contains(result.Receivers, hit.Receiver) {
