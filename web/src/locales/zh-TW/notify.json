@@ -117,7 +117,7 @@
     "name_taken": "已有同名的通知管道",
     "credentials_lost": "這個管道的憑據用當前主金鑰解不開，請重新填寫地址",
     "not_failed": "只有傳送失敗的記錄可以重發",
-    "page_invalid": "分頁引數不合法",
+    "page_invalid": "分頁參數不合法",
     "email_host_invalid": "請填寫 SMTP 伺服器地址（不含協議和路徑）",
     "email_port_invalid": "埠要在 1～65535 之間",
     "email_security_invalid": "加密方式只能是 STARTTLS、SSL/TLS 或不加密",

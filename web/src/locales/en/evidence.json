@@ -44,7 +44,6 @@
     "loadFailed": "Could not load full result: {{error}}",
     "retry": "Retry",
     "emptyResult": "Nothing was returned",
-    "openInConsole": "Open in console",
     "approximateQuery": "Approximate query",
     "droppedConditions": "Conditions not fully applied: {{conditions}}",
     "redacted_one": "1 credential masked",

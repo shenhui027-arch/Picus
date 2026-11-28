@@ -372,7 +372,7 @@ export function EvidenceDrawer({ item, onClose }: { item: EvidenceItem | null; o
               aria-describedby={sourceLink.approximate ? sourceNoteId : undefined}
               className={buttonClass({ variant: 'primary', size: 'sm' })}
             >
-              <span>{t('drawer.openInConsole')} · {t(`source.${sourceLink.labelKey}`)}</span>
+              <span>{t(`source.${sourceLink.labelKey}`)}</span>
               <ExternalLink size={13} aria-hidden />
             </Link>
           </div>

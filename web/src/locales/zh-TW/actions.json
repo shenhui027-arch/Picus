@@ -89,7 +89,7 @@
     "mcp": {
       "call": {
         "name": "外部工具",
-        "impact": "平台會用上面的引數呼叫一次外部服務，它可能因此改動自己的資料",
+        "impact": "平台會用上面的參數呼叫一次外部服務，它可能因此改動自己的資料",
         "undo": "無法撤銷；是否可恢復取決於外部服務"
       }
     },
@@ -262,7 +262,7 @@
       "server_disabled": "這個外部服務已停用，沒有呼叫。",
       "tool_disabled": "這個工具已被停用，沒有呼叫。",
       "tool_gone": "外部服務不再提供這個工具，沒有呼叫。",
-      "tool_changed": "提出時的工具定義（名稱、描述、引數結構）與外部服務現在提供的不同，沒有呼叫；請重新發起。平台只比較這三項，不保證外部服務的行為不變。",
+      "tool_changed": "提出時的工具定義（名稱、描述、參數結構）與外部服務現在提供的不同，沒有呼叫；請重新發起。平台只比較這三項，不保證外部服務的行為不變。",
       "unreachable": "連不上外部服務，沒有呼叫。",
       "refused": "外部服務拒絕了這次呼叫。",
       "tool_error": "工具返回了錯誤。",
@@ -292,7 +292,7 @@
     "terminalConfirm": "批准",
     "terminalDone": "已批准，時間窗已開始",
     "mcpTitle": "批准呼叫 {{tool}}？",
-    "mcpConsequence": "批准後平台會按下面的引數呼叫一次 {{server}} 的 {{tool}}，無法撤銷。",
+    "mcpConsequence": "批准後平台會按下面的參數呼叫一次 {{server}} 的 {{tool}}，無法撤銷。",
     "approveRoot": "批准為 root"
   },
   "reject": {
@@ -374,7 +374,7 @@
   },
   "errors": {
     "unknown_action": "沒有這個動作",
-    "invalid_params": "引數 {{param}} 的值不合法",
+    "invalid_params": "參數 {{param}} 的值不合法",
     "device_not_found": "裝置不存在或已被移除",
     "incident_not_found": "沒有這個編號的事件",
     "reason_required": "請寫明理由",
@@ -407,7 +407,7 @@
   "refused": {
     "actions_disabled": "這台機器沒有開放動作",
     "unknown_action": "這台機器的 Edge 不認識這個動作，可能需要升級",
-    "invalid_params": "引數「{{param}}」不合法",
+    "invalid_params": "參數「{{param}}」不合法",
     "catalog_mismatch": "Edge 算出的步驟與批准時看到的不一致，為安全起見沒有執行（平台與 Edge 版本可能不一致）",
     "unit_not_allowed": "這個服務不在這台機器 Edge 的可重啟清單裡（安裝時的 --action-units），平台不會提出重啟",
     "dir_not_allowed": "這台機器不允許清理這個目錄",
@@ -444,11 +444,11 @@
   },
   "mcp": {
     "call": "將要呼叫",
-    "arguments": "引數",
-    "argsHidden": "唯讀帳號不能檢視引數",
+    "arguments": "參數",
+    "argsHidden": "唯讀帳號不能檢視參數",
     "contextHidden": "唯讀帳號不能檢視提出時的上下文",
     "credentialHidden": "[service credential] 處是該服務自己的憑據，已隱藏；執行時用真實值。",
-    "consequence": "批准後平台會按上面的引數呼叫一次外部服務，無法撤銷。",
+    "consequence": "批准後平台會按上面的參數呼叫一次外部服務，無法撤銷。",
     "context": "提出時的上下文"
   },
   "change": {

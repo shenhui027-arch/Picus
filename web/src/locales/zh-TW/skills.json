@@ -115,7 +115,7 @@
       "container": "容器",
       "pod": "Pod"
     },
-    "params": "引數",
+    "params": "參數",
     "required": "必填",
     "timeout": "超時 {{n}} 秒",
     "output": "輸出上限 {{n}} KB",

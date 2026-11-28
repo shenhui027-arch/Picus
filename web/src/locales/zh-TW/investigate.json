@@ -194,7 +194,7 @@
   "processEmpty": "這次調查沒有留下步驟記錄。",
   "processPurged": "過程記錄已超過保留期限被清理，依據與候選仍可檢視。",
   "processEarlier": "載入更早的步驟 · 還有 {{count}} 步",
-  "arguments": "引數",
+  "arguments": "參數",
   "result": "結果（模型看到的內容）",
   "noResult": "沒有返回內容。",
   "truncated": "結果已截斷",
@@ -261,7 +261,7 @@
     "clueSeparator": "；"
   },
   "draftProblems": {
-    "args_not_object": "引數不是合法的 JSON 物件",
+    "args_not_object": "參數不是合法的 JSON 物件",
     "root_cause_empty": "結論是根因，但沒寫根因",
     "root_cause_no_evidence": "結論是根因，但沒有依據",
     "object_unseen": "物件寫的實例 {{object}} 沒有出現在本次的工具結果裡",
