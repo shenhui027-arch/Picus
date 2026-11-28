@@ -4,9 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import { Button, Count, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
-import { componentAbnormal, groupComponents } from './components';
+import { componentAbnormal, componentRoleOrder, groupComponents } from './components';
 import { logsHref, metricsHref, quoted, serviceLogQuery } from './links';
-import type { ComponentCounts, LivenessCheck, ServiceComponent } from './servicesApi';
+import type { ComponentCounts, ComponentRole, LivenessCheck, ServiceComponent } from './servicesApi';
 
 export const componentsAnchor = 'service-components';
 
@@ -143,14 +143,22 @@ function Row({ component, seconds, quiet = false }: { component: ServiceComponen
               </Link>
             </Tooltip>
           ))
-          : component.monitors_kind?.map(kind => (
-            <Tooltip key={`k${kind}`} content={t('services.components.monitorsHint')}>
-              <span className="inline-flex items-center gap-1 rounded border border-line px-1.5 font-mono text-[11px] leading-[16px] text-muted">
-                <Gauge size={11} aria-hidden />
-                {t('services.components.monitors', { name: kind })}
-              </span>
-            </Tooltip>
-          ))}
+            : component.monitors_kind?.map(kind => (
+              <Tooltip key={`k${kind}`} content={t('services.components.monitorsHint')}>
+                <span className="inline-flex items-center gap-1 rounded border border-line px-1.5 font-mono text-[11px] leading-[16px] text-muted">
+                  <Gauge size={11} aria-hidden />
+                  {t('services.components.monitors', { name: kind })}
+                </span>
+              </Tooltip>
+            ))}
+        {component.role === 'middleware' && component.middleware.length === 0 && !component.monitors?.length && !component.monitors_kind?.length && (
+          <Tooltip content={t('services.components.middlewareObservedHint')}>
+            <span className="inline-flex items-center gap-1 rounded border border-line px-1.5 text-[11px] leading-[18px] text-dim">
+              <Database size={10} aria-hidden />
+              {t('services.components.middlewareObserved')}
+            </span>
+          </Tooltip>
+        )}
       </div>
       <div role="cell"><Evidence component={component} /></div>
       <div role="cell"><Liveness component={component} /></div>
@@ -195,42 +203,103 @@ function Onboard() {
   );
 }
 
-function Tally({ tone, label, value }: { tone: string; label: string; value: number }) {
+const defaultVisibleComponents = 10;
+
+const roleDefaults: Record<ComponentRole, { open: boolean; quiet: boolean }> = {
+  application: { open: true, quiet: false },
+  middleware: { open: true, quiet: false },
+  observability: { open: false, quiet: true },
+  system: { open: false, quiet: true },
+};
+
+const secondaryRoles: readonly Exclude<ComponentRole, 'application'>[] = ['middleware', 'observability', 'system'];
+
+function RoleGroup({
+  role,
+  items,
+  open,
+  searching,
+  seconds,
+  controlsId,
+  onToggle,
+}: {
+  role: ComponentRole;
+  items: ServiceComponent[];
+  open: boolean;
+  searching: boolean;
+  seconds: number;
+  controlsId: string;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation('telemetry');
+  const [showAll, setShowAll] = useState(false);
+  const { open: defaultOpen, quiet } = roleDefaults[role];
+  const capped = defaultOpen && !searching && !showAll && items.length > defaultVisibleComponents;
+  const shownItems = capped ? items.slice(0, defaultVisibleComponents) : items;
+
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs ${value > 0 ? 'text-muted' : 'text-dim'}`}>
-      <span aria-hidden className={`size-1.5 rounded-full ${value > 0 ? tone : 'bg-line-strong'}`} />
-      {label}
-      <Count value={value} className={`font-semibold ${value > 0 ? 'text-fg' : ''}`} />
-    </span>
+    <div role="rowgroup">
+      <div role="row" className="border-t border-panel-2 bg-bg/35">
+        <div role="cell" aria-colspan={5}>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={controlsId}
+            onClick={onToggle}
+            className="motion-fast flex w-full items-center gap-2 py-2 pl-4 pr-2 text-left text-xs font-medium text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+          >
+            <ChevronRight size={13} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
+            <span>{t(`services.components.groups.${role}`)}</span>
+            {role === 'middleware' && <span className="font-normal text-dim">· {t('services.components.groups.middlewareHint')}</span>}
+            <Count value={items.length} className={quiet ? 'text-dim' : 'rounded bg-panel-2 px-1.5 text-[11px] font-semibold leading-4 text-muted'} />
+          </button>
+        </div>
+      </div>
+      <Expand open={open} id={controlsId}>
+        {shownItems.map(item => (
+          <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} quiet={quiet} />
+        ))}
+        {defaultOpen && !searching && items.length > defaultVisibleComponents && (
+          <div role="row" className="border-t border-panel-2">
+            <div role="cell" aria-colspan={5} className="px-4 py-2">
+              <button
+                type="button"
+                onClick={() => setShowAll(prev => !prev)}
+                className="text-xs font-medium text-accent-fg hover:text-accent-text"
+              >
+                {showAll
+                  ? t('services.components.collapseRest')
+                  : t('services.components.showRest', { count: items.length - defaultVisibleComponents })}
+              </button>
+            </div>
+          </div>
+        )}
+      </Expand>
+    </div>
   );
 }
 
 /**
- * The names the stores know that have no trace metrics, apart from the services: folded by
- * default, open on its own when a liveness check failed, those rows pinned on top. A machine's
- * own system parts come last, behind one more click.
+ * Discovered programs without span metrics, grouped by role: failed liveness pinned on top,
+ * applications needing tracing and middleware open by default, observability and host system
+ * components collapsed behind one click unless matched by search.
  */
-const defaultVisibleComponents = 10;
-
 export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds, openSignal = 0 }: { items: ServiceComponent[]; counts: ComponentCounts; search: string; onlyAbnormal: boolean; seconds: number; openSignal?: number }) {
   const { t } = useTranslation('telemetry');
   const [open, setOpen] = useState<boolean | null>(null);
-  const [showAllRows, setShowAllRows] = useState(false);
   const [lastSignal, setLastSignal] = useState(openSignal);
   if (openSignal !== lastSignal) {
     setLastSignal(openSignal);
     setOpen(true);
   }
-  const [hostOpen, setHostOpen] = useState<boolean | null>(null);
+  const [groupOpen, setGroupOpen] = useState<Partial<Record<ComponentRole, boolean>>>({});
   const groups = groupComponents(items, { search, onlyAbnormal });
   const searching = search.trim() !== '';
-  const matched = groups.abnormal.length + groups.rest.length + groups.hostSystem.length;
+  const matched = groups.abnormal.length + componentRoleOrder.reduce((sum, role) => sum + groups[role].length, 0);
   const shown = open ?? true;
-  const hostShown = hostOpen ?? (searching && groups.hostSystem.length > 0);
-  const primaryRows = [...groups.abnormal, ...groups.rest];
-  const capped = !searching && !showAllRows && primaryRows.length > defaultVisibleComponents;
-  const shownPrimary = capped ? primaryRows.slice(0, defaultVisibleComponents) : primaryRows;
+  const applicationCount = counts.roles.application;
   const abnormal = counts.down + counts.partial;
+  const otherRoleCounts = secondaryRoles.map(role => ({ role, value: counts.roles[role] })).filter(entry => entry.value > 0);
   const panel = `${componentsAnchor}-list`;
 
   let body: ReactNode;
@@ -246,42 +315,37 @@ export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds
             <span role="columnheader">{t('services.components.table.places')}</span>
             <span role="columnheader" className="sr-only">{t('services.components.table.links')}</span>
           </div>
-          <div role="rowgroup">
-            {shownPrimary.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} />)}
-          </div>
-          {!searching && primaryRows.length > defaultVisibleComponents && (
-            <div className="border-t border-panel-2 px-4 py-2">
-              <button
-                type="button"
-                onClick={() => setShowAllRows(prev => !prev)}
-                className="text-xs font-medium text-accent-fg hover:text-accent-text"
-              >
-                {showAllRows
-                  ? t('services.components.collapseRest')
-                  : t('services.components.showRest', { count: primaryRows.length - defaultVisibleComponents })}
-              </button>
-            </div>
-          )}
-          {groups.hostSystem.length > 0 && (
+          {groups.abnormal.length > 0 && (
             <div role="rowgroup">
-              <div role="row" className="border-t border-panel-2">
-                <div role="cell" aria-colspan={5}>
-                  <button
-                    type="button" aria-expanded={hostShown} aria-controls={`${panel}-host`}
-                    onClick={() => setHostOpen(!hostShown)}
-                    className="motion-fast flex w-full items-center gap-2 py-2 pl-4 pr-2 text-left text-xs text-muted transition-colors hover:bg-panel-2 hover:text-fg"
-                  >
-                    <ChevronRight size={13} aria-hidden className={`motion-base transition-transform ${hostShown ? 'rotate-90' : ''}`} />
-                    {t('services.components.hostSystem')}
-                    <Count value={groups.hostSystem.length} className="text-dim" />
-                  </button>
+              <div role="row" className="border-t border-panel-2 bg-bad-soft/20">
+                <div role="cell" aria-colspan={5} className="flex items-center gap-2 py-2 pl-4 pr-2 text-xs font-medium text-bad-text">
+                  <span aria-hidden className="size-1.5 rounded-full bg-bad" />
+                  <span>{t('services.components.groups.abnormal')}</span>
+                  <Count value={groups.abnormal.length} className="rounded bg-bad-soft px-1.5 text-[11px] font-semibold leading-4 text-bad-text" />
                 </div>
               </div>
-              <Expand open={hostShown} id={`${panel}-host`}>
-                {groups.hostSystem.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} quiet />)}
-              </Expand>
+              {groups.abnormal.map(item => (
+                <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} />
+              ))}
             </div>
           )}
+          {componentRoleOrder.map(role => {
+            const list = groups[role];
+            if (list.length === 0) return null;
+            const roleShown = groupOpen[role] ?? (roleDefaults[role].open || (searching && list.length > 0));
+            return (
+              <RoleGroup
+                key={role}
+                role={role}
+                items={list}
+                open={roleShown}
+                searching={searching}
+                seconds={seconds}
+                controlsId={`${panel}-${role}`}
+                onToggle={() => setGroupOpen(prev => ({ ...prev, [role]: !roleShown }))}
+              />
+            );
+          })}
         </div>
       </div>
     );
@@ -297,14 +361,26 @@ export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds
         >
           <ChevronRight size={15} aria-hidden className={`motion-base shrink-0 text-muted transition-transform ${shown ? 'rotate-90' : ''}`} />
           <span className="text-sm font-semibold">{t('services.components.title')}</span>
-          <span className="text-xs text-dim">{t('services.components.subtitle')}</span>
-          <Count value={counts.total} className="rounded bg-panel-2 px-1.5 text-xs font-semibold leading-5 text-muted" />
+          <Count value={applicationCount} className={`rounded bg-panel-2 px-1.5 text-xs font-semibold leading-5 ${applicationCount > 0 ? 'text-fg' : 'text-dim'}`} />
         </button>
-        <span className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-          <Tally tone="bg-bad" label={t('services.components.counts.abnormal')} value={abnormal} />
-          <Tally tone="bg-ok" label={t('services.components.counts.up')} value={counts.up} />
-          <Tally tone="bg-dim" label={t('services.components.counts.unknown')} value={counts.unknown} />
-        </span>
+        {(abnormal > 0 || otherRoleCounts.length > 0) && (
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            {abnormal > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-bad-text">
+                <span aria-hidden className="size-1.5 rounded-full bg-bad" />
+                {t('services.components.counts.abnormal')}
+                <Count value={abnormal} className="font-semibold" />
+              </span>
+            )}
+            {otherRoleCounts.map((entry, idx) => (
+              <span key={entry.role} className="inline-flex items-center gap-1.5 text-dim">
+                {(abnormal > 0 || idx > 0) && <span aria-hidden className="mr-1.5 text-line-strong">·</span>}
+                {t(`services.components.counts.${entry.role}`)}
+                <Count value={entry.value} className="font-medium text-muted" />
+              </span>
+            ))}
+          </span>
+        )}
         <span className="ml-auto"><Onboard /></span>
       </div>
       <Expand open={shown} id={panel}>{body}</Expand>

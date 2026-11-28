@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"picus/internal/topology/catalog"
 )
 
 // Components are the names the stores know that have no trace metrics: a Prometheus scrape job,
@@ -25,6 +27,21 @@ const (
 	runtimePod       = "pod"
 	runtimeContainer = "container"
 	runtimeHost      = "host" // a bare process: its logs come from the machine's journal, syslog or files
+)
+
+// Roles of a component: what it is, which decides whether tracing it is expected.
+const (
+	// roleApplication is a program that serves requests and has no trace data: the only role that
+	// still needs instrumenting (an OTel SDK or agent, or OBI on the machine).
+	roleApplication = "application"
+	// roleMiddleware is a database, cache, queue or proxy. It produces no spans of its own; it is
+	// seen through its exporter metrics and its callers' client spans.
+	roleMiddleware = "middleware"
+	// roleObservability is part of the telemetry or the platform itself: collectors, exporters,
+	// telemetry stores and UIs, Picus and its Edge.
+	roleObservability = "observability"
+	// roleSystem is a part of the machine's own system (a journal or syslog identifier, a host daemon).
+	roleSystem = "system"
 )
 
 // maxPlaces caps the machines and addresses listed for one component.
@@ -56,9 +73,8 @@ type componentItem struct {
 	ReasonParams map[string]any  `json:"reason_params,omitempty"`
 	// Runtime is "pod", "container", "host" or "" (not known), from its log streams.
 	Runtime string `json:"runtime"`
-	// HostSystem marks a part of the machine's own system: every log stream comes from a host's
-	// journal or syslog and nothing else (no scrape, listening process or middleware) says more.
-	HostSystem bool                  `json:"host_system"`
+	// Role is roleApplication, roleMiddleware, roleObservability or roleSystem; see componentRole.
+	Role       string                `json:"role"`
 	Places     []componentPlace      `json:"places"`
 	Middleware []componentMiddleware `json:"middleware"`
 	// Monitors are the middleware instances an exporter or a console of this component is about,
@@ -132,18 +148,22 @@ func (c *componentItem) at(h *HostSockets, port int) {
 // source is the evidence ServiceState.Source reports: a scrape before logs.
 func (c *componentItem) source() string { return c.Evidence[0] }
 
-// componentCounts are the components by liveness, for the page's heading and the agent.
+// componentCounts are the components by liveness and role.
 type componentCounts struct {
-	Total      int `json:"total"`
-	Down       int `json:"down"`
-	Partial    int `json:"partial"`
-	Up         int `json:"up"`
-	Unknown    int `json:"unknown"`
-	HostSystem int `json:"host_system"`
+	Total   int `json:"total"`
+	Down    int `json:"down"`
+	Partial int `json:"partial"`
+	Up      int `json:"up"`
+	Unknown int `json:"unknown"`
+	// Roles counts the components of each role; every role is present, 0 when none.
+	Roles map[string]int `json:"roles"`
 }
 
 func countComponents(items []componentItem) componentCounts {
-	c := componentCounts{Total: len(items)}
+	c := componentCounts{
+		Total: len(items),
+		Roles: map[string]int{roleApplication: 0, roleMiddleware: 0, roleObservability: 0, roleSystem: 0},
+	}
 	for _, item := range items {
 		switch item.Liveness {
 		case "down":
@@ -155,22 +175,21 @@ func countComponents(items []componentItem) componentCounts {
 		default:
 			c.Unknown++
 		}
-		if item.HostSystem {
-			c.HostSystem++
-		}
+		c.Roles[item.Role]++
 	}
 	return c
 }
 
-// sortComponents puts failed liveness first, then the machine's own system parts last.
+// sortComponents puts failed liveness first, then orders by role and name.
 func sortComponents(items []componentItem) {
+	roleRank := map[string]int{roleApplication: 0, roleMiddleware: 1, roleObservability: 2, roleSystem: 3}
 	sort.Slice(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if ra, rb := livenessRank(a.Liveness), livenessRank(b.Liveness); ra != rb {
 			return ra < rb
 		}
-		if a.HostSystem != b.HostSystem {
-			return !a.HostSystem
+		if ra, rb := roleRank[a.Role], roleRank[b.Role]; ra != rb {
+			return ra < rb
 		}
 		if a.Name != b.Name {
 			return a.Name < b.Name
@@ -354,6 +373,7 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 	if lokiErr == nil {
 		lokiErr = data.demoErr
 	}
+	var origins map[string]*logOrigin
 	if lokiErr != nil {
 		_, code, message, params := m.classify(lokiSource, lokiErr)
 		m.log.Warn("telemetry upstream failed", "source", lokiSource.name, "error", lokiErr)
@@ -363,7 +383,7 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 		if data.streamsErr != nil {
 			m.log.Warn("telemetry could not read Loki streams", "error", data.streamsErr)
 		}
-		origins := logOrigins(data.streams)
+		origins = logOrigins(data.streams)
 		for _, name := range data.logNames {
 			if name == "unknown_service" || len(traced[name]) > 0 {
 				continue
@@ -384,7 +404,6 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 			}
 			if o := origins[name]; o != nil {
 				c.Runtime = o.runtime
-				c.HostSystem = o.journal
 				for _, host := range o.hosts {
 					if h := sockets.host(host); h != nil {
 						c.addPlace(componentPlace{h.Host, h.DeviceID})
@@ -407,11 +426,11 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 	}
 
 	items := make([]componentItem, 0, len(names))
+	cat := catalog.Active()
 	for _, name := range names {
 		c := byName[name]
-		// Anything beyond the journal (a scrape, a listening process, a middleware) makes it more
-		// than a part of the machine's system.
-		c.HostSystem = c.HostSystem && len(c.Evidence) == 1 && c.Evidence[0] == evidenceLogs && len(c.Middleware) == 0
+		o := origins[name]
+		c.Role = componentRole(cat, c, o != nil && o.journal)
 		if c.Places == nil {
 			c.Places = []componentPlace{}
 		}
@@ -425,4 +444,56 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 	}
 	sortComponents(items)
 	return items, warnings
+}
+
+// componentRole decides a component's role from what is known about it, in this order:
+//  1. roleSystem: every log stream comes from a host's journal or syslog and nothing else (no scrape,
+//     listening process or middleware) says more; or the name is a host daemon of the catalog
+//     (catalog.ProcessFamily resolves to a family of kind catalog.InfraDaemon).
+//  2. roleObservability: Monitors or MonitorsKind is set (an exporter or console of middleware); or
+//     catalog.CollectorProduct(name, ""); or a word of catalog.SplitWords(name) is a collector word
+//     (CollectorWord or CollectorWordSuffix); or catalog.ObservabilityProduct(name); or the name
+//     resolves to a family of kind catalog.Collector.
+//  3. roleMiddleware: Middleware is set; or the name (ComponentFamily, else ProcessFamily with OwnTail
+//     as the suffix check) resolves to a family of kind catalog.Middleware.
+//  4. roleApplication otherwise.
+//
+// journal is whether every log stream of the component came from a host journal or syslog.
+func componentRole(cat *catalog.Catalog, c *componentItem, journal bool) string {
+	if journal && len(c.Evidence) == 1 && c.Evidence[0] == evidenceLogs && len(c.Middleware) == 0 {
+		return roleSystem
+	}
+	name := strings.ToLower(c.Name)
+	processFamily, _ := cat.ProcessFamily(name, nil)
+	if cat.Kind(processFamily) == catalog.InfraDaemon {
+		return roleSystem
+	}
+	family := cat.ComponentFamily(name)
+	if len(c.Monitors) > 0 || len(c.MonitorsKind) > 0 || cat.CollectorProduct(name, "") ||
+		cat.ObservabilityProduct(name) || cat.Kind(family) == catalog.Collector || cat.Kind(processFamily) == catalog.Collector {
+		return roleObservability
+	}
+	for _, word := range catalog.SplitWords(name) {
+		if cat.CollectorWord(word) || cat.CollectorWordSuffix(word) {
+			return roleObservability
+		}
+	}
+	if len(c.Middleware) > 0 {
+		return roleMiddleware
+	}
+	if family == "" {
+		family, _ = cat.ProcessFamily(name, cat.OwnTail)
+	}
+	// A family name followed by one of its declared roles, such as starrocks-fe.
+	if words := catalog.SplitWords(name); family == "" && len(words) == 2 {
+		if f := cat.ComponentFamily(words[0]); f != "" {
+			if _, ok := cat.ComponentRole(f, words[1]); ok {
+				family = f
+			}
+		}
+	}
+	if cat.Kind(family) == catalog.Middleware {
+		return roleMiddleware
+	}
+	return roleApplication
 }

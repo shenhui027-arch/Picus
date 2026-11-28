@@ -1,6 +1,10 @@
-collector_words: ["exporter", "collector", "otelcol", "telegraf", "promtail", "filebeat", "metricbeat", "fluentd", "fluentbit", "fluent-bit", "scraper", "prometheus", "vmagent", "alloy", "grafana-agent"]
+collector_words: ["exporter", "collector", "otelcol", "telegraf", "promtail", "filebeat", "metricbeat", "fluentd", "fluentbit", "fluent-bit", "scraper", "prometheus", "vmagent", "alloy", "grafana-agent", "jmx"]
 tool_words: ["ui", "webui", "web", "gui", "manager", "admin", "console", "dashboard", "monitor", "cli", "client", "tool", "tools", "portal", "browser", "eagle", "insight", "commander"]
 role_words: ["server", "broker", "daemon", "node", "standalone", "srv", "d"]
+# Observability and platform products that are neither middleware nor business applications: storage and
+# UI of telemetry, alerting, agents. A component with one of these names is listed apart from the
+# components that still need tracing.
+observability_products: ["loki", "tempo", "grafana", "alertmanager", "mimir", "thanos", "victoriametrics", "jaeger", "zipkin", "pyroscope", "node", "cadvisor", "picus", "obi", "beyla"]
 collector_products: ["prometheus", "vmagent", "alloy", "grafana-agent", "otelcol", "opentelemetry-collector", "telegraf"]
 collector_product_suffix: "_exporter"
 collector_word_suffix: "exporter"

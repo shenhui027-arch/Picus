@@ -35,6 +35,21 @@ func TestBuiltinCatalog(t *testing.T) {
 	}
 }
 
+func TestObservabilityProductMatchesEntireName(t *testing.T) {
+	c := Active()
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"loki", true}, {"GrAfAnA", true}, {"GRAFANA", true},
+		{"loki-backend", false}, {"my-grafana", false}, {"picus-edge-ui", false}, {"", false},
+	} {
+		if got := c.ObservabilityProduct(tc.name); got != tc.want {
+			t.Errorf("ObservabilityProduct(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestBuiltinTraitsMatchTheFormerTables(t *testing.T) {
 	c, err := Builtin()
 	if err != nil {

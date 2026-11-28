@@ -97,16 +97,21 @@ func (m *Module) countNavPage(ctx context.Context, key string, user auth.User) (
 		services, err := m.services(ctx)
 		var affected, down, components int
 		for _, service := range services {
+			if service.Status == "untraced" {
+				if service.Role == "application" {
+					components++
+				}
+				continue
+			}
+			total++
 			switch service.Status {
 			case "degraded":
 				affected++
 			case "down":
 				down++
-			case "untraced":
-				components++
 			}
 		}
-		item.Counts = map[string]int{"total": len(services) - components, "affected": affected, "down": down, "components": components}
+		item.Counts = map[string]int{"total": total, "affected": affected, "down": down, "components": components}
 		return item, err
 	case "explore":
 		for _, source := range []string{"Prometheus", "Loki", "Tempo"} {

@@ -1,0 +1,10 @@
+family: keepalived
+display: "Keepalived"
+kind: middleware
+icon: generic
+tier: middleware
+abbr: Ka
+match:
+  process: ["keepalived"]
+samples:
+  - {process: "keepalived", expect: "keepalived"}

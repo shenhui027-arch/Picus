@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -74,8 +75,11 @@ func (overviewAssets) Source(string) config.Component { return config.Component{
 
 func (overviewAssets) Services(context.Context) ([]telemetry.ServiceState, error) {
 	return []telemetry.ServiceState{
-		{Name: "api", Status: "ok"}, {Name: "web", Status: "unknown"}, {Name: "queue", Status: "unknown"},
-		{Name: "exporter", Status: "untraced", Source: "scrape"}, {Name: "syslog", Status: "untraced", Source: "logs"},
+		{Name: "api", Status: "ok"}, {Name: "web", Status: "unknown"}, {Name: "queue", Status: "unknown"}, {Name: "idle-api", Status: "idle"},
+		{Name: "batch", Status: "untraced", Source: "logs", Role: "application"},
+		{Name: "exporter", Status: "untraced", Source: "scrape", Role: "observability"},
+		{Name: "syslog", Status: "untraced", Source: "logs", Role: "system"},
+		{Name: "mysql", Status: "untraced", Source: "scrape", Role: "middleware"},
 	}, nil
 }
 
@@ -94,14 +98,31 @@ func TestHomeAssetsMarksUnknownMajority(t *testing.T) {
 		byKind[item.Kind] = item
 	}
 	service := byKind[AssetServices]
-	if service.State != StateOK || service.Health != "unknown_majority" || service.Total != 3 || service.Idle != 0 || service.OK != 1 || service.Unknown != 2 ||
-		len(service.Issues) != 2 || service.Issues[0].Status != "unknown" {
+	wantIssues := []Issue{{"web", "unknown"}, {"queue", "unknown"}, {"batch", "unknown"}}
+	if service.State != StateOK || service.Health != "unknown_majority" || service.Total != 5 || service.Idle != 1 || service.OK != 1 || service.Unknown != 3 ||
+		len(service.Issues) != len(wantIssues) {
 		t.Fatalf("service health = %+v", service)
+	}
+	for i, issue := range service.Issues {
+		if issue != wantIssues[i] {
+			t.Errorf("service issues = %v, want %v", service.Issues, wantIssues)
+			break
+		}
 	}
 	network := byKind[AssetNetwork]
 	if network.Health != "unknown_majority" || network.Bad != 1 || network.Unknown != 3 || len(network.Issues) != 3 ||
 		network.Issues[0].Status != "bad" || network.Issues[1].Status != "unknown" {
 		t.Fatalf("network health = %+v", network)
+	}
+}
+
+func TestNavServiceCountsOnlyApplicationsAwaitingTracing(t *testing.T) {
+	assets := overviewAssets{}
+	m := New(Deps{Sources: assets, Telemetry: assets}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	got, err := m.countNavPage(t.Context(), "services", auth.User{Role: "viewer"})
+	want := map[string]int{"total": 4, "affected": 0, "down": 0, "components": 1}
+	if err != nil || got.State != StateOK || !maps.Equal(got.Counts, want) {
+		t.Errorf("service navigation = %+v, err = %v, want counts %v", got, err, want)
 	}
 }
 

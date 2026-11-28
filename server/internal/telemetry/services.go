@@ -25,6 +25,9 @@ const (
 	errorRateDegraded = 0.01 // at or above: degraded
 	p99DegradedSecs   = 2.0  // at or above: degraded
 	rateWindow        = 5 * time.Minute
+	// knownLookback is the least span-metrics history a service is remembered over: a traced service
+	// without requests in the selected range is listed as idle instead of falling back to a component.
+	knownLookback = 24 * time.Hour
 	// traceStaleAfter: the generator writes every few seconds, so a newest sample older than this
 	// means it stopped writing rather than lagging behind.
 	traceStaleAfter = 120 * time.Second
@@ -143,19 +146,20 @@ type dependency struct {
 }
 
 type serviceItem struct {
-	Name         string         `json:"name"`
-	Namespace    string         `json:"namespace"`
-	Environment  string         `json:"environment"`
-	Source       string         `json:"source"`
-	Status       string         `json:"status"`
-	ReasonCode   string         `json:"reason_code,omitempty"`
-	ReasonParams map[string]any `json:"reason_params,omitempty"`
-	RPS          *float64       `json:"rps"`
-	ErrorRate    *float64       `json:"error_rate"`
-	P99Seconds   *float64       `json:"p99_seconds"`
-	Instances    *int           `json:"instances"`
-	Trend        []point        `json:"trend"`
-	Dependencies []dependency   `json:"dependencies"`
+	Name           string         `json:"name"`
+	Namespace      string         `json:"namespace"`
+	Environment    string         `json:"environment"`
+	Source         string         `json:"source"`
+	Status         string         `json:"status"`
+	ReasonCode     string         `json:"reason_code,omitempty"`
+	ReasonParams   map[string]any `json:"reason_params,omitempty"`
+	RPS            *float64       `json:"rps"`
+	ErrorRate      *float64       `json:"error_rate"`
+	P99Seconds     *float64       `json:"p99_seconds"`
+	Instances      *int           `json:"instances"`
+	Trend          []point        `json:"trend"`
+	Dependencies   []dependency   `json:"dependencies"`
+	historicalOnly bool
 }
 
 // because records why the item has its status.
@@ -184,7 +188,7 @@ type edge struct{ client, server serviceIdentity }
 // fetched holds everything one /services request reads from the stores.
 type fetched struct {
 	end        time.Time
-	all        model.Vector                // group by (service, service_namespace, deployment_environment)
+	all        model.Vector                // by service identity: 1 in range, 0 only in the extended lookback
 	lastSample map[serviceIdentity]float64 // newest sample per identity, within the lookback
 	rps        map[serviceIdentity]float64
 	errors     map[serviceIdentity]float64
@@ -217,7 +221,7 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	data, err := m.fetchServices(ctx, prom, tr, true)
+	data, err := m.fetchServices(ctx, prom, tr)
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -232,9 +236,8 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-// fetchServices reads the stores; detailed adds what only the page shows: the Edges' sockets and
-// the log streams' labels.
-func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange, detailed bool) (*fetched, error) {
+// fetchServices reads the stores and the evidence used to classify components.
+func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (*fetched, error) {
 	k := serverKinds
 	win := promDuration(int(rateWindow.Seconds()))
 	trendStep := max(60, (tr.seconds()+29)/30)
@@ -283,8 +286,16 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange, d
 		})
 	}
 
-	instant(fmt.Sprintf(`group by (service, service_namespace, deployment_environment) (last_over_time(traces_spanmetrics_calls_total{%s}[%ds]))`, k, tr.seconds()),
-		func(v model.Vector) { data.all = v })
+	const discoverServices = `group by (service, service_namespace, deployment_environment) (last_over_time(traces_spanmetrics_calls_total{%s}[%ds]))`
+	seconds := tr.seconds()
+	lookback := max(seconds, int(knownLookback.Seconds()))
+	discovery := fmt.Sprintf(discoverServices, k, seconds)
+	if lookback > seconds {
+		// PromQL's or keeps the left-hand value for matching identities. The zero on the right
+		// identifies services found only in the extended lookback, separate from stale in-range data.
+		discovery += " or 0 * " + fmt.Sprintf(discoverServices, k, lookback)
+	}
+	instant(discovery, func(v model.Vector) { data.all = v })
 	instant(fmt.Sprintf(`max by (service, service_namespace, deployment_environment) (timestamp(traces_spanmetrics_calls_total{%s}))`, k), byService(&data.lastSample))
 	instant(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, win), byService(&data.rps))
 	instant(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, win), byService(&data.errors))
@@ -305,18 +316,16 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange, d
 	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, trendWindow), &data.trendErr)
 	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, trendWindow), &data.trendTotal)
 
-	// The Edges' sockets only refine liveness, so their failure must not fail the request either.
-	if detailed {
-		group.Go(func() error {
-			data.sockets, data.socketsErr = m.readSockets(ctx)
-			return nil
-		})
-		group.Go(func() error {
-			data.streams, data.streamsErr = m.lokiStreams(ctx, tr)
-			return nil
-		})
-	}
-	// Loki only adds log-only services, so its failures must not fail the request.
+	// Sockets and stream labels are optional evidence for component roles and liveness.
+	group.Go(func() error {
+		data.sockets, data.socketsErr = m.readSockets(ctx)
+		return nil
+	})
+	group.Go(func() error {
+		data.streams, data.streamsErr = m.lokiStreams(ctx, tr)
+		return nil
+	})
+	// Loki only adds log-only components, so its failures must not fail the request.
 	group.Go(func() error {
 		names, err := m.lokiLabelValues(ctx, "service_name", tr)
 		data.logNames, data.lokiErr = names, err
@@ -385,10 +394,10 @@ func trendPoints(errors, total model.Matrix) map[serviceIdentity][]point {
 // assembleServices judges the traced services and lists the components without traces apart.
 func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem, []cause) {
 	warnings := []cause{}
-	traced := map[serviceIdentity]bool{}
+	traced := map[serviceIdentity]bool{} // value: seen in the selected range or the rate window
 	for _, s := range data.all {
 		if id := identity(s.Metric); id.name != "" {
-			traced[id] = true
+			traced[id] = s.Value != 0
 		}
 	}
 	for id := range data.rps {
@@ -403,8 +412,10 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 	}
 	own := make(map[serviceIdentity]verdict, len(traced))
 	var newest *time.Time
-	for id := range traced {
-		byName[id.name] = append(byName[id.name], id)
+	for id, recent := range traced {
+		if recent {
+			byName[id.name] = append(byName[id.name], id)
+		}
 		var last *time.Time
 		if seconds, ok := data.lastSample[id]; ok {
 			at := time.UnixMilli(int64(math.Round(seconds * 1000)))
@@ -414,7 +425,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			}
 		}
 		rate, hasRate := data.rps[id]
-		if traceStaleness(last, data.end).Code != "" || !hasRate {
+		if recent && (traceStaleness(last, data.end).Code != "" || !hasRate) {
 			own[id] = verdict{status: statusUnknown, reason: stale}
 			continue
 		}
@@ -465,7 +476,11 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 
 	trends := trendPoints(data.trendErr, data.trendTotal)
 	items := make([]serviceItem, 0, len(traced))
-	for id := range traced {
+	for id, recent := range traced {
+		// Historical services also suppress components with the same name.
+		if !recent {
+			byName[id.name] = append(byName[id.name], id)
+		}
 		v := own[id]
 		deps := dependencies[id]
 		sort.Slice(deps, func(i, j int) bool {
@@ -485,6 +500,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		item := serviceItem{
 			Name: id.name, Namespace: id.namespace, Environment: id.environment, Source: "traces", Status: status,
 			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[id], Dependencies: deps,
+			historicalOnly: !recent,
 		}
 		item.because(reason)
 		if n, ok := data.instances[id]; ok {

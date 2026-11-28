@@ -3,11 +3,92 @@ package telemetry
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+
+	"picus/internal/topology/catalog"
 )
+
+func TestComponentRole(t *testing.T) {
+	cat := catalog.Active()
+	cases := []struct {
+		item    componentItem
+		journal bool
+		want    string
+	}{
+		{componentItem{Name: "CROND"}, false, roleSystem},
+		{componentItem{Name: "sshd", Evidence: []string{evidenceScrape}}, false, roleSystem},
+		{componentItem{Name: "systemd"}, false, roleSystem},
+		{componentItem{Name: "kernel", Evidence: []string{evidenceLogs}}, true, roleSystem},
+		{componentItem{Name: "yum", Evidence: []string{evidenceLogs}}, true, roleSystem},
+		{componentItem{Name: "dbus", Evidence: []string{evidenceLogs}}, true, roleSystem},
+		{componentItem{Name: "picus-edge"}, false, roleSystem}, // catalogued as a host daemon
+		{componentItem{Name: "prometheus"}, false, roleObservability},
+		{componentItem{Name: "Grafana"}, false, roleObservability},
+		{componentItem{Name: "loki"}, false, roleObservability},
+		{componentItem{Name: "otel-collector"}, false, roleObservability},
+		{componentItem{Name: "kafka-jmx"}, false, roleObservability},
+		{componentItem{Name: "nginx-exporter"}, false, roleObservability},
+		{componentItem{Name: "mysql"}, false, roleMiddleware},
+		{componentItem{Name: "redis-sentinel"}, false, roleMiddleware},
+		{componentItem{Name: "postgres"}, false, roleMiddleware},
+		{componentItem{Name: "NGINX"}, false, roleMiddleware},
+		{componentItem{Name: "starrocks-fe"}, false, roleMiddleware},
+		{componentItem{Name: "starrocks-be"}, false, roleMiddleware},
+		{componentItem{Name: "keepalived"}, false, roleMiddleware},
+		{componentItem{Name: "kafka-exporter"}, false, roleObservability},
+		{componentItem{Name: "ruoyi"}, false, roleApplication},
+		{componentItem{Name: "webhook-echo"}, false, roleApplication},
+		{componentItem{Name: "hungry_hodgkin"}, false, roleApplication},
+		{componentItem{Name: "journal-unit", Evidence: []string{evidenceLogs}}, true, roleSystem},
+		{componentItem{Name: "journal-scrape", Evidence: []string{evidenceScrape, evidenceLogs}}, true, roleApplication},
+		{componentItem{Name: "journal-listener", Evidence: []string{evidenceLogs, evidenceProcess}}, true, roleApplication},
+		{componentItem{Name: "db-metrics", Monitors: []componentMiddleware{{ID: 1}}, Middleware: []componentMiddleware{{ID: 2}}}, false, roleObservability},
+		{componentItem{Name: "db-console", MonitorsKind: []string{"mysql"}}, false, roleObservability},
+		{componentItem{Name: "custom-db", Evidence: []string{evidenceLogs}, Middleware: []componentMiddleware{{ID: 1}}}, true, roleMiddleware},
+	}
+	for _, tc := range cases {
+		t.Run(tc.item.Name, func(t *testing.T) {
+			if got := componentRole(cat, &tc.item, tc.journal); got != tc.want {
+				t.Errorf("role = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSortAndCountComponents(t *testing.T) {
+	items := []componentItem{
+		{Name: "a-system", Role: roleSystem, Liveness: "up"},
+		{Name: "z-app", Role: roleApplication, Liveness: "up"},
+		{Name: "z-down", Role: roleSystem, Liveness: "down"},
+		{Name: "a-observer", Role: roleObservability, Liveness: "up"},
+		{Name: "z-middleware", Role: roleMiddleware, Liveness: "unknown"},
+		{Name: "a-app", Role: roleApplication, Liveness: "unknown"},
+		{Name: "a-partial", Role: roleApplication, Liveness: "partial"},
+	}
+	sortComponents(items)
+	var names []string
+	for _, item := range items {
+		names = append(names, item.Name)
+	}
+	wantOrder := []string{"z-down", "a-partial", "a-app", "z-app", "z-middleware", "a-observer", "a-system"}
+	if !slices.Equal(names, wantOrder) {
+		t.Errorf("order = %v, want %v", names, wantOrder)
+	}
+	counts := countComponents(items)
+	wantRoles := map[string]int{roleApplication: 3, roleMiddleware: 1, roleObservability: 1, roleSystem: 2}
+	if counts.Total != 7 || counts.Down != 1 || counts.Partial != 1 || counts.Up != 3 || counts.Unknown != 2 || !maps.Equal(counts.Roles, wantRoles) {
+		t.Errorf("counts = %+v", counts)
+	}
+	zeros := map[string]int{roleApplication: 0, roleMiddleware: 0, roleObservability: 0, roleSystem: 0}
+	if got := countComponents(nil).Roles; !maps.Equal(got, zeros) {
+		t.Errorf("empty roles = %v, want %v", got, zeros)
+	}
+}
 
 func TestStreamForm(t *testing.T) {
 	cases := []struct {
@@ -161,41 +242,41 @@ func TestComponentsClassifiedByGenericSignals(t *testing.T) {
 	m.SetSockets(fakeSockets{hosts: []HostSockets{node1, node2}})
 	out := getServices(t, m)
 
-	// Failed liveness first, then the components, then the machines' own system parts.
-	want := "db-exporter:partial api:unknown batch:unknown edge-proxy:up kv-store:unknown queue:up timesync:up web:unknown late-unit:unknown timerd:unknown"
+	want := "db-exporter:partial api:unknown batch:unknown edge-proxy:up timesync:up web:unknown kv-store:unknown queue:up late-unit:unknown timerd:unknown"
 	if got := out.componentOrder(); got != want {
 		t.Fatalf("order = %s\nwant    %s", got, want)
 	}
-	if c := out.ComponentCounts; c != (componentCounts{Total: 10, Partial: 1, Up: 3, Unknown: 6, HostSystem: 2}) {
+	wantRoles := map[string]int{roleApplication: 5, roleMiddleware: 2, roleObservability: 1, roleSystem: 2}
+	if c := out.ComponentCounts; c.Total != 10 || c.Partial != 1 || c.Up != 3 || c.Unknown != 6 || !maps.Equal(c.Roles, wantRoles) {
 		t.Errorf("counts = %+v", c)
 	}
 	got := out.components()
 	type view struct {
 		Evidence   string
 		Runtime    string
-		HostSystem bool
+		Role       string
 		Places     string
 		Middleware string
 	}
 	show := func(c componentItem) view {
-		return view{fmt.Sprint(c.Evidence), c.Runtime, c.HostSystem, fmt.Sprint(c.Places), fmt.Sprint(c.Middleware)}
+		return view{fmt.Sprint(c.Evidence), c.Runtime, c.Role, fmt.Sprint(c.Places), fmt.Sprint(c.Middleware)}
 	}
 	for name, w := range map[string]view{
 		// The scrape reaches the database's own process on another port: it is that instance.
-		"db-exporter": {"[scrape]", "", false, "[{node-1 11}]", "[{101 db@node-1:5500}]"},
+		"db-exporter": {"[scrape]", "", roleObservability, "[{node-1 11}]", "[{101 db@node-1:5500}]"},
 		// Scraped at the middleware's own address and port, known by its IP.
-		"queue":      {"[scrape]", "", false, "[{node-1 11}]", "[{102 queue@node-1:6000}]"},
-		"edge-proxy": {"[scrape]", "", false, "[{203.0.113.9:80 0}]", "[]"},
+		"queue":      {"[scrape]", "", roleMiddleware, "[{node-1 11}]", "[{102 queue@node-1:6000}]"},
+		"edge-proxy": {"[scrape]", "", roleApplication, "[{203.0.113.9:80 0}]", "[]"},
 		// A journal unit that is also scraped is more than the machine's own.
-		"timesync": {"[scrape logs]", "host", false, "[{node-2 12}]", "[]"},
+		"timesync": {"[scrape logs]", "host", roleApplication, "[{node-2 12}]", "[]"},
 		// Only the journal says it exists: a part of the machine's system, listed after the rest.
-		"timerd":    {"[logs]", "host", true, "[{node-1 11} {node-9 0}]", "[]"},
-		"late-unit": {"[logs]", "host", true, "[{node-2 12}]", "[]"},
+		"timerd":    {"[logs]", "host", roleSystem, "[{node-1 11} {node-9 0}]", "[]"},
+		"late-unit": {"[logs]", "host", roleSystem, "[{node-2 12}]", "[]"},
 		// From the journal, but a process of its name listens on a middleware's socket.
-		"kv-store": {"[logs process]", "host", false, "[{node-1 11}]", "[{103 kv@node-1:6400}]"},
-		"web":      {"[logs]", "container", false, "[{node-1 11}]", "[]"},
-		"api":      {"[logs]", "pod", false, "[{node-2 12}]", "[]"},
-		"batch":    {"[logs]", "host", false, "[{node-2 12}]", "[]"},
+		"kv-store": {"[logs process]", "host", roleMiddleware, "[{node-1 11}]", "[{103 kv@node-1:6400}]"},
+		"web":      {"[logs]", "container", roleApplication, "[{node-1 11}]", "[]"},
+		"api":      {"[logs]", "pod", roleApplication, "[{node-2 12}]", "[]"},
+		"batch":    {"[logs]", "host", roleApplication, "[{node-2 12}]", "[]"},
 	} {
 		if g := show(got[name]); g != w {
 			t.Errorf("%s = %+v\n want %+v", name, g, w)
@@ -207,7 +288,7 @@ func TestComponentsClassifiedByGenericSignals(t *testing.T) {
 	defer noStreams.Close()
 	m = newModule(prom.URL, noStreams.URL, "")
 	out = getServices(t, m)
-	if len(out.Components) != 10 || out.ComponentCounts.HostSystem != 0 || len(out.Warnings) != 1 {
+	if len(out.Components) != 10 || out.ComponentCounts.Roles[roleSystem] != 0 || len(out.Warnings) != 1 {
 		t.Errorf("components = %s, counts = %+v, warnings = %v", out.componentOrder(), out.ComponentCounts, out.Warnings)
 	}
 }
@@ -216,7 +297,8 @@ func TestComponentsClassifiedByGenericSignals(t *testing.T) {
 func TestServicesExportKeepsComponents(t *testing.T) {
 	prom := httptest.NewServer(promFixture(fresh))
 	defer prom.Close()
-	loki := lokiFixture(200, demoLabelValues)
+	loki := lokiStreamsFixture(t, []string{"cron-runner", "demo-worker", "timerd"},
+		[]map[string]string{{"service_name": "timerd", "unit": "timerd.service"}})
 	defer loki.Close()
 	states, err := newModule(prom.URL, loki.URL, "").Services(t.Context())
 	if err != nil {
@@ -224,10 +306,11 @@ func TestServicesExportKeepsComponents(t *testing.T) {
 	}
 	var got []string
 	for _, s := range states {
-		got = append(got, s.Name+":"+s.Source+":"+s.Status)
+		got = append(got, s.Name+":"+s.Source+":"+s.Status+":"+s.Role)
 	}
-	want := "order-api:traces:down pay-api:traces:degraded shop-web:traces:degraded idle-svc:traces:idle " +
-		"legacy:scrape:untraced cron-runner:logs:untraced demo-worker:logs:untraced node:scrape:untraced"
+	want := "order-api:traces:down: pay-api:traces:degraded: shop-web:traces:degraded: idle-svc:traces:idle: " +
+		"legacy:scrape:untraced:application cron-runner:logs:untraced:application demo-worker:logs:untraced:application " +
+		"node:scrape:untraced:observability timerd:logs:untraced:system"
 	if strings.Join(got, " ") != want {
 		t.Errorf("states = %s", strings.Join(got, " "))
 	}

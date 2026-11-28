@@ -304,12 +304,12 @@ const servicesBody = `{"items":[
  {"name":"search","source":"traces","status":"idle","reason_code":"no_requests","reason_params":{"minutes":5},"rps":0,"error_rate":null,"p99_seconds":null,"instances":null,"trend":[],"dependencies":[]}
  ],"total":3,
  "components":[
- {"name":"db-exporter","environment":"","evidence":["scrape"],"liveness":"down","reason_code":"liveness_down","runtime":"","host_system":false,
+ {"name":"db-exporter","environment":"","evidence":["scrape"],"liveness":"down","reason_code":"liveness_down","runtime":"","role":"observability",
   "checks":[{"kind":"port","state":"unknown","instance":"node-1:9500","reason":"edge_stale"},{"kind":"scrape","state":"fail","instance":"node-1:9500"}],
   "places":[{"name":"node-1","device_id":3}],"middleware":[{"id":7,"name":"db@node-1:5500"}]},
- {"name":"batch","environment":"","evidence":["logs"],"liveness":"unknown","reason_code":"logs_only","runtime":"container","host_system":false,"checks":[],"places":[],"middleware":[]},
- {"name":"timerd","environment":"","evidence":["logs"],"liveness":"unknown","reason_code":"logs_only","runtime":"host","host_system":true,"checks":[],"places":[{"name":"node-1"}],"middleware":[]},
- {"name":"node","environment":"","evidence":["scrape"],"liveness":"up","reason_code":"liveness_up","runtime":"","host_system":false,"checks":[],"places":[],"middleware":[]}
+ {"name":"batch","environment":"","evidence":["logs"],"liveness":"unknown","reason_code":"logs_only","runtime":"container","role":"application","checks":[],"places":[],"middleware":[]},
+ {"name":"timerd","environment":"","evidence":["logs"],"liveness":"unknown","reason_code":"logs_only","runtime":"host","role":"system","checks":[],"places":[{"name":"node-1"}],"middleware":[]},
+ {"name":"node","environment":"","evidence":["scrape"],"liveness":"up","reason_code":"liveness_up","runtime":"","role":"observability","checks":[],"places":[],"middleware":[]}
  ],"window_seconds":300,"warnings":[{"code":"no_trace_metrics"}]}`
 
 func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
@@ -351,7 +351,8 @@ func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 
 	// Components are counted; only the failed ones are listed, with the evidence first.
 	comps := asMap(t, out["components"])
-	if comps["total"] != float64(4) || comps["host_system"] != float64(1) || fmt.Sprint(comps["liveness_counts"]) != "map[down:1 unknown:2 up:1]" {
+	if comps["total"] != float64(4) || fmt.Sprint(comps["role_counts"]) != "map[application:1 middleware:0 observability:2 system:1]" ||
+		fmt.Sprint(comps["liveness_counts"]) != "map[down:1 unknown:2 up:1]" {
 		t.Errorf("components = %v", comps)
 	}
 	listed := asList(t, comps["listed"])
@@ -360,14 +361,14 @@ func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 	}
 	exporter := asMap(t, listed[0])
 	checks := asList(t, exporter["checks"])
-	if exporter["name"] != "db-exporter" || fmt.Sprint(exporter["places"]) != "[node-1]" || fmt.Sprint(exporter["middleware"]) != "[db@node-1:5500]" ||
+	if exporter["name"] != "db-exporter" || exporter["role"] != "observability" || fmt.Sprint(exporter["places"]) != "[node-1]" || fmt.Sprint(exporter["middleware"]) != "[db@node-1:5500]" ||
 		len(checks) != 2 || asMap(t, checks[0])["state"] != "fail" {
 		t.Errorf("db-exporter = %v", exporter)
 	}
 	if !strings.Contains(fmt.Sprint(comps["note"]), "其余 3 个组件") {
 		t.Errorf("note = %v", comps["note"])
 	}
-	if res.Summary != "3 个服务：down 2、idle 1；另有 4 个未接入调用链的组件（liveness down 1、up 1、unknown 2）" {
+	if res.Summary != "3 个服务：down 2、idle 1；另有 4 个组件，其中 1 个业务应用待接入调用链（liveness down 1、up 1、unknown 2）" {
 		t.Errorf("summary = %q", res.Summary)
 	}
 }
@@ -385,10 +386,10 @@ func TestServiceOverviewSingleServiceAndMiss(t *testing.T) {
 	// A component asked for by name is listed whatever its liveness.
 	res, out = mustRun(t, newFake(map[string]reply{servicesAPI: ok(servicesBody)}), "get_service_overview", `{"service":"timerd"}`)
 	listed := asList(t, asMap(t, out["components"])["listed"])
-	if len(asList(t, out["services"])) != 0 || len(listed) != 1 || asMap(t, listed[0])["host_system"] != true {
+	if len(asList(t, out["services"])) != 0 || len(listed) != 1 || asMap(t, listed[0])["role"] != "system" {
 		t.Errorf("out = %v", out)
 	}
-	if res.Summary != "组件 timerd：未接入调用链（liveness unknown 1）" {
+	if res.Summary != "组件 timerd（liveness unknown 1）" {
 		t.Errorf("summary = %q", res.Summary)
 	}
 

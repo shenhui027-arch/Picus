@@ -45,8 +45,8 @@ const statusTones: Record<ServiceStatus, Tone> = {
 const abnormal = (service: ServiceSummary) => service.status === 'down' || service.status === 'degraded';
 
 // Literal class names so Tailwind can see them.
-const emphasis: Partial<Record<ServiceStatus, string>> = { down: 'font-semibold text-bad', degraded: 'font-semibold text-warn' };
-const trendColors: Partial<Record<ServiceStatus, string>> = { down: 'stroke-bad', degraded: 'stroke-warn', unknown: 'stroke-line-strong' };
+const emphasis: Partial<Record<ServiceStatus, string>> = { down: 'font-semibold text-bad', degraded: 'font-semibold text-warn', idle: 'text-muted' };
+const trendColors: Partial<Record<ServiceStatus, string>> = { down: 'stroke-bad', degraded: 'stroke-warn', unknown: 'stroke-line-strong', idle: 'stroke-line-strong' };
 
 /** The error-rate line scaled to 0..max(peak, 5%), so a service with no errors does not look like it is spiking. */
 function trendPath(trend: [number, number][]): string {
@@ -292,6 +292,7 @@ function ServicesPage() {
   const count = (status: ServiceStatus) => (data?.items ?? []).filter(item => item.status === status).length;
   const unknown = count('unknown');
   const down = count('down');
+  const idle = count('idle');
   const failedComponents = data ? data.component_counts.down + data.component_counts.partial : 0;
   const abnormalCount = data
     ? data.items.filter(item => (!namespace || item.namespace === namespace) && abnormal(item)).length + (namespace ? 0 : failedComponents)
@@ -348,6 +349,18 @@ function ServicesPage() {
                       {formatNumber(down)}
                     </strong>
                   </span>
+                  {idle > 0 && (
+                    <>
+                      <span aria-hidden className="text-line-strong">·</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span aria-hidden className="size-1.5 rounded-full bg-dim" />
+                        {t('services.status.idle')}{' '}
+                        <strong className="font-semibold tabular-nums text-muted">
+                          {formatNumber(idle)}
+                        </strong>
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
