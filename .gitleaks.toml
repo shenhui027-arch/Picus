@@ -11,6 +11,10 @@ paths = [
   '''server/internal/edge/security_security_test\.go''',
   '''server/internal/edge/security_malware_test\.go''',
 ]
+# A summary fact keyed "incidents_avg7" (Key: "...") matches generic-api-key; it is a field name.
+commits = [
+  '''1ed6e85fba03f3d0e63cd73b2e33b258b17f3922''',
+]
 # The redaction page's sample text carries a made-up JWT ("admin" / "signature_xyz") to show masking.
 regexes = [
   '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJhZG1pbiJ9\.c2lnbmF0dXJlX3h5eg''',
