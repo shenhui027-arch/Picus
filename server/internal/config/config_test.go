@@ -217,6 +217,24 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+func TestOTLPEndpoint(t *testing.T) {
+	for _, value := range []string{"", "http://collector:4318", "https://otel.example.com/otlp"} {
+		cfg, err := Parse([]byte("apm:\n  otlp_endpoint: \"" + value + "\"\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := cfg.Lookup("apm.otlp_endpoint"); err != nil || got != value || cfg.APM.OTLPEndpoint != value {
+			t.Errorf("apm.otlp_endpoint = %q, lookup = %q, err = %v, want %q", cfg.APM.OTLPEndpoint, got, err, value)
+		}
+	}
+	for _, value := range []string{"collector:4318", "ftp://collector:4318", "https://"} {
+		_, err := Parse([]byte("apm:\n  otlp_endpoint: " + value + "\n"))
+		if err == nil || !strings.Contains(err.Error(), "apm.otlp_endpoint") {
+			t.Errorf("apm.otlp_endpoint = %q: expected a validation error, got %v", value, err)
+		}
+	}
+}
+
 // The files the product ships must parse: the template install.sh fills (with every key), filled the
 // way it fills it, and the development stack's.
 func TestShippedFilesParse(t *testing.T) {

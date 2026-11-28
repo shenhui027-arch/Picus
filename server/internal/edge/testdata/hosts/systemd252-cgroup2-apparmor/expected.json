@@ -37,7 +37,8 @@
     "lsm": {
       "apparmor": true
     },
-    "locale": "C.UTF-8"
+    "locale": "C.UTF-8",
+    "btf": false
   },
   "journal": {
     "observable": false,

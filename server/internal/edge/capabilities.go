@@ -207,9 +207,11 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 
 func hostSummary(h *Host) *edgeproto.HostSummary {
 	return &edgeproto.HostSummary{
-		SystemdVersion: h.Init.Version,
-		Cgroup:         h.Cgroup.Version,
-		SELinux:        h.LSM.SELinux,
-		AppArmor:       h.LSM.AppArmor,
+		SystemdVersion:      h.Init.Version,
+		Cgroup:              h.Cgroup.Version,
+		SELinux:             h.LSM.SELinux,
+		AppArmor:            h.LSM.AppArmor,
+		BTF:                 h.BTF,
+		EBPFInstrumentation: h.ebpfInstrumentation(),
 	}
 }

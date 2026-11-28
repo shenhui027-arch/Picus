@@ -57,6 +57,8 @@ datasources:
 apm:
   # Apdex 的满意阈值，T 到 4T 为可容忍范围。
   apdex_threshold: 500ms
+  # 程序、探针和 OBI 发送调用链的 OTLP/HTTP 地址，留空时用自带 Collector 的对外端口。
+  otlp_endpoint: ""
   # 接入已有剖析服务时填写 provider 和 url。服务标签和剖析类型可按实际数据覆盖。
   profiles:
     provider: ""

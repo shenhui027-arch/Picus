@@ -60,4 +60,9 @@ type HostSummary struct {
 	Cgroup         int    `json:"cgroup,omitempty"`          // 1 or 2; 0 unknown
 	SELinux        string `json:"selinux,omitempty"`         // enforcing, permissive
 	AppArmor       bool   `json:"apparmor,omitempty"`
+	// BTF reports /sys/kernel/btf/vmlinux, which eBPF instrumentation such as OBI needs; nil from
+	// an Edge that does not report it.
+	BTF *bool `json:"btf,omitempty"`
+	// EBPFInstrumentation is "obi" or "beyla" when such a process runs on the machine, else "".
+	EBPFInstrumentation string `json:"ebpf_instrumentation,omitempty"`
 }

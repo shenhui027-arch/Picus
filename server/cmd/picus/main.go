@@ -42,6 +42,7 @@ import (
 	"picus/internal/imbot"
 	"picus/internal/incidents"
 	"picus/internal/inspections"
+	"picus/internal/instrument"
 	"picus/internal/investigate"
 	"picus/internal/jobs"
 	"picus/internal/knowledge"
@@ -218,6 +219,7 @@ func run(log *slog.Logger, path string) error {
 	topologyModule.UseKube(kubeModule)
 	incidentService.UseTopology(topologyModule)
 	telemetryModule.SetSockets(topologyModule)
+	instrumentModule := instrument.New(&cfg, devicesModule, topologyModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	actionsModule.AllowSelfApproval(cfg.Approval.AllowSelfApproval)
 	managedModule := managed.New(pool, queue, secretBox, devicesModule, actionsModule.SelfApprovalAllowed, map[string]managed.Source{
@@ -439,6 +441,7 @@ func run(log *slog.Logger, path string) error {
 		siteNotesModule,
 		feedbackModule,
 		topologyModule,
+		instrumentModule,
 		sources,
 		accounts.New(authService, log),
 		actionsModule,

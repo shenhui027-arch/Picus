@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Activity, Check, ChevronRight, Copy, Database, FileText, Gauge, Plug } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Activity, ChevronRight, Database, FileText, Gauge } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
-import { Button, Count, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
+import { Count, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
 import { componentAbnormal, componentRoleOrder, groupComponents } from './components';
+import { InstrumentationButton } from './InstrumentationDrawer';
 import { logsHref, metricsHref, quoted, serviceLogQuery } from './links';
 import type { ComponentCounts, ComponentRole, LivenessCheck, ServiceComponent } from './servicesApi';
 
@@ -26,25 +26,6 @@ function Expand({ open, id, children }: { open: boolean; id?: string; children: 
     >
       <div role="presentation" className="min-h-0 overflow-hidden">{opened && children}</div>
     </div>
-  );
-}
-
-function OnboardCopyButton({ text }: { text: string }) {
-  const { t } = useTranslation('telemetry');
-  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
-  const timer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  async function copy() {
-    setState(await copyToClipboard(text) ? 'done' : 'failed');
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setState('idle'), 2000);
-  }
-  const label = t('services.components.onboard.copy');
-  return (
-    <Button size="sm" aria-label={label} onClick={() => void copy()}>
-      {state === 'done' ? <Check size={14} aria-hidden className="text-ok" /> : <Copy size={14} aria-hidden />}
-      <span>{state === 'done' ? t('services.components.onboard.copied') : state === 'failed' ? t('services.components.onboard.copyFailed') : label}</span>
-    </Button>
   );
 }
 
@@ -181,27 +162,6 @@ function Row({ component, seconds, quiet = false }: { component: ServiceComponen
 
 // Literal class names so Tailwind can see them; the header and every group share the columns.
 const columns = 'grid-cols-[minmax(200px,1.5fr)_minmax(150px,1fr)_88px_minmax(150px,1.1fr)_64px] gap-x-3';
-
-/** Where to send traces: the two variables an OpenTelemetry SDK reads. */
-function Onboard() {
-  const { t } = useTranslation('telemetry');
-  const lines = [`OTEL_SERVICE_NAME=<${t('services.components.onboard.serviceName')}>`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://${window.location.hostname}:4318`];
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm"><Plug size={13} aria-hidden />{t('services.components.onboard.action')}</Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="flex w-[min(440px,calc(100vw-32px))] flex-col gap-2.5">
-        <p className="font-semibold">{t('services.components.onboard.title')}</p>
-        <pre className="whitespace-pre-wrap break-all rounded-md border border-line bg-bg px-2.5 py-2 font-mono text-xs leading-5 text-fg">{lines.join('\n')}</pre>
-        <div className="flex items-start justify-between gap-3">
-          <p className="text-xs leading-5 text-dim">{t('services.components.onboard.note')}</p>
-          <OnboardCopyButton text={lines.join('\n')} />
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
 
 const defaultVisibleComponents = 10;
 
@@ -381,7 +341,7 @@ export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds
             ))}
           </span>
         )}
-        <span className="ml-auto"><Onboard /></span>
+        <span className="ml-auto"><InstrumentationButton /></span>
       </div>
       <Expand open={shown} id={panel}>{body}</Expand>
     </section>

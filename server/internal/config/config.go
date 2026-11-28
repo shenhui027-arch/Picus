@@ -142,7 +142,10 @@ const DefaultApdexThreshold = 500 * time.Millisecond
 
 type APM struct {
 	ApdexThreshold time.Duration `yaml:"apdex_threshold"`
-	Profiles       Profiles      `yaml:"profiles"`
+	// OTLPEndpoint is the OTLP/HTTP address programs send traces to (SDK, agent or OBI); empty
+	// derives it from the bundled collector's published port.
+	OTLPEndpoint string   `yaml:"otlp_endpoint"`
+	Profiles     Profiles `yaml:"profiles"`
 }
 
 type Profiles struct {
@@ -754,6 +757,9 @@ func (c *Config) finish() error {
 	}
 	if c.APM.ApdexThreshold < time.Millisecond || c.APM.ApdexThreshold > time.Hour {
 		bad("apm.apdex_threshold 应在 1ms–1h 之间：%s", c.APM.ApdexThreshold)
+	}
+	if !httpURL(c.APM.OTLPEndpoint) {
+		bad("apm.otlp_endpoint 应为 http:// 或 https:// 开头的地址")
 	}
 	p := &c.APM.Profiles
 	p.URL = strings.TrimRight(strings.TrimSpace(p.URL), "/")

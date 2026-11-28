@@ -43,6 +43,8 @@ type Host struct {
 	LSM    LSMInfo    `json:"lsm"`
 	// Locale is the UTF-8 LANG found at startup, empty when none is installed.
 	Locale string `json:"locale"`
+	// BTF reports whether the kernel exposes vmlinux BTF, nil when the probe cannot tell.
+	BTF *bool `json:"btf,omitempty"`
 
 	mu        sync.Mutex
 	container ContainerInfo
@@ -186,6 +188,10 @@ func probeHost(ctx context.Context, cfg HostConfig, env hostEnv) *Host {
 	if data, err := os.ReadFile(env.root + "/sys/module/apparmor/parameters/enabled"); err == nil {
 		h.LSM.AppArmor = strings.TrimSpace(string(data)) == "Y"
 	}
+	_, err := os.Stat(env.root + "/sys/kernel/btf/vmlinux")
+	if present := err == nil; present || os.IsNotExist(err) {
+		h.BTF = &present
+	}
 	h.Locale = shellLang(env.root)
 
 	if path := h.Programs["systemctl"]; h.Init.Systemd && path != "" && env.run != nil {
@@ -206,6 +212,32 @@ func probeHost(ctx context.Context, cfg HostConfig, env hostEnv) *Host {
 		h.RefreshPTY(cfg.Terminal)
 	}
 	return h
+}
+
+// ebpfInstrumentation checks visible processes on each facts report. Processes can exit during
+// the scan or be hidden by hidepid, so unreadable entries are skipped.
+func (h *Host) ebpfInstrumentation() string {
+	proc := osProc{root: h.env.root + "/proc"}
+	entries, _ := proc.ReadDir("")
+	running := ""
+	for _, name := range entries {
+		pid, err := strconv.ParseUint(name, 10, 31)
+		if err != nil || pid == 0 {
+			continue
+		}
+		data, err := proc.ReadFile(pidPath(int32(pid), "comm"), 64)
+		if err != nil {
+			continue
+		}
+		comm := strings.TrimSuffix(string(data), "\n")
+		if comm == "obi" {
+			return "obi"
+		}
+		if strings.HasPrefix(comm, "beyla") {
+			running = "beyla"
+		}
+	}
+	return running
 }
 
 // machineEnv is the real machine.

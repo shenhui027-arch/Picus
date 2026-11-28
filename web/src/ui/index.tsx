@@ -26,6 +26,7 @@ export { useArrivals, useLeaving } from './motion';
 export { Pagination } from './Pagination';
 export { Popover, PopoverContent, PopoverTrigger } from './Popover';
 export { panelHeightClass, ScrollFade, type PanelHeight, type PanelHeightBreak } from './ScrollFade';
+export { Segmented } from './Segmented';
 export { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from './Select';
 export { Spinner } from './Spinner';
 export { Switch } from './Switch';
