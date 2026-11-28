@@ -146,16 +146,7 @@
       "monitors": "Monitors {{name}}",
       "monitorsHint": "Collects or manages this; it is not the instance",
       "logs": "Logs",
-      "metrics": "Scrape metrics",
-      "onboard": {
-        "action": "Send traces",
-        "title": "Send traces with OpenTelemetry",
-        "serviceName": "service name",
-        "note": "4318 is the default OTLP HTTP port; see the user manual, \"Service monitoring → Sending traces\", for the full steps.",
-        "copy": "Copy the variables",
-        "copied": "Copied",
-        "copyFailed": "Copy failed. Select it manually."
-      }
+      "metrics": "Scrape metrics"
     },
     "instancesHint": "Instance count comes from the service.instance.id reported with traces",
     "sparkline": {
@@ -672,6 +663,65 @@
       "unscoped": "No scope labels; services of this name cannot be told apart",
       "otherLabels": "Also on the series",
       "addTo": "Add to the {{dimension}} metric labels"
+    }
+  },
+  "instrumentation": {
+    "action": "Send traces",
+    "title": "Send traces",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "Copy failed. Select it manually.",
+    "endpoint": {
+      "label": "OTLP/HTTP",
+      "copy": "Copy endpoint",
+      "bundledHint": "Derived from the bundled collector; override via apm.otlp_endpoint"
+    },
+    "modes": {
+      "label": "Instrumentation mode",
+      "sdk": "Agent / SDK",
+      "obi": "eBPF / OBI"
+    },
+    "sdk": {
+      "languageLabel": "Language or runtime",
+      "languages": {
+        "java": "Java",
+        "python": "Python",
+        "node": "Node.js",
+        "go": "Go",
+        "dotnet": ".NET",
+        "generic": "Generic env"
+      },
+      "servicePlaceholder": "<service-name>",
+      "blockTitle": "{{language}} configuration",
+      "goNote": "Go requires the OpenTelemetry SDK in code, or use zero-code"
+    },
+    "obi": {
+      "noHosts": "No hosts with Edge reporting yet",
+      "noApps": "No candidate applications detected on any host yet",
+      "noHostApps": "No candidate applications detected on this host",
+      "appsCount_one": "{{count}} app",
+      "appsCount_other": "{{count}} apps",
+      "toggleHost": "Toggle {{name}}",
+      "download": "Download obi.yaml",
+      "runTitle": "Run",
+      "runModeLabel": "Run mode",
+      "systemd": "systemd",
+      "docker": "Docker",
+      "offlineHint": "Offline install: download {{file}} from OBI GitHub releases to /usr/local/bin/obi"
+    },
+    "status": {
+      "running": "{{agent}} running",
+      "ready": "Ready",
+      "no_propagation": "Ready · no cross-service propagation",
+      "unsupported": "Unsupported",
+      "unknown": "Not reported"
+    },
+    "reasons": {
+      "no_btf": "No BTF",
+      "kernel_too_old": "Kernel too old",
+      "arch": "Unsupported arch",
+      "kernel_below_5_17": "Kernel below 5.17",
+      "not_reported": "Edge has not reported host details yet"
     }
   }
 }

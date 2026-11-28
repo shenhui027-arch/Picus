@@ -146,16 +146,7 @@
       "monitors": "監控 {{name}}",
       "monitorsHint": "它採集或管理這個實例，本身不是該實例",
       "logs": "看日誌",
-      "metrics": "看抓取指標",
-      "onboard": {
-        "action": "接入呼叫鏈",
-        "title": "用 OpenTelemetry 上報呼叫鏈",
-        "serviceName": "服務名",
-        "note": "4318 是預設的 OTLP HTTP 埠；完整步驟見使用手冊「服務監控 → 接入呼叫鏈」。",
-        "copy": "複製環境變數",
-        "copied": "已複製",
-        "copyFailed": "複製失敗，請手動選中"
-      }
+      "metrics": "看抓取指標"
     },
     "instancesHint": "實例數來自呼叫鏈上報的 service.instance.id",
     "sparkline": {
@@ -672,6 +663,65 @@
       "unscoped": "沒有作用域標籤，同名服務無法區分",
       "otherLabels": "序列上還有",
       "addTo": "加到{{dimension}}的指標標籤"
+    }
+  },
+  "instrumentation": {
+    "action": "接入呼叫鏈",
+    "title": "接入呼叫鏈",
+    "copy": "複製",
+    "copied": "已複製",
+    "copyFailed": "複製失敗，請手動選中",
+    "endpoint": {
+      "label": "OTLP/HTTP",
+      "copy": "複製接入地址",
+      "bundledHint": "當前為內建採集器地址，可在配置中設為 apm.otlp_endpoint"
+    },
+    "modes": {
+      "label": "接入方式",
+      "sdk": "探針 / SDK",
+      "obi": "eBPF / OBI"
+    },
+    "sdk": {
+      "languageLabel": "語言與執行時",
+      "languages": {
+        "java": "Java",
+        "python": "Python",
+        "node": "Node.js",
+        "go": "Go",
+        "dotnet": ".NET",
+        "generic": "通用環境變數"
+      },
+      "servicePlaceholder": "<服務名>",
+      "blockTitle": "{{language}} 接入配置",
+      "goNote": "Go 需在程式碼裡整合 OpenTelemetry SDK，或改用無侵入的"
+    },
+    "obi": {
+      "noHosts": "還沒有線上的 Edge 主機",
+      "noApps": "各主機暫未發現需要接入的應用程序",
+      "noHostApps": "這台主機暫未發現可接入的應用程序",
+      "appsCount_one": "{{count}} 個應用",
+      "appsCount_other": "{{count}} 個應用",
+      "toggleHost": "展開或收起 {{name}}",
+      "download": "下載 obi.yaml",
+      "runTitle": "啟動方式",
+      "runModeLabel": "啟動方式",
+      "systemd": "systemd",
+      "docker": "Docker",
+      "offlineHint": "離線安裝：從 OBI GitHub Releases 下載 {{file}} 放到 /usr/local/bin/obi"
+    },
+    "status": {
+      "running": "{{agent}} 執行中",
+      "ready": "可部署",
+      "no_propagation": "可部署 · 不能跨服務串鏈",
+      "unsupported": "不支援",
+      "unknown": "Edge 未上報"
+    },
+    "reasons": {
+      "no_btf": "無 BTF",
+      "kernel_too_old": "核心過舊",
+      "arch": "架構不支援",
+      "kernel_below_5_17": "核心低於 5.17",
+      "not_reported": "Edge 尚未上報核心與程序資訊"
     }
   }
 }

@@ -29,7 +29,8 @@
       ]
     },
     "lsm": {},
-    "locale": ""
+    "locale": "",
+    "btf": false
   },
   "journal": {
     "observable": false,

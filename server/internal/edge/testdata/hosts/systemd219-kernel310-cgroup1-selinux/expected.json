@@ -42,7 +42,8 @@
     "lsm": {
       "selinux": "enforcing"
     },
-    "locale": "en_US.UTF-8"
+    "locale": "en_US.UTF-8",
+    "btf": false
   },
   "journal": {
     "observable": true,
