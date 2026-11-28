@@ -637,18 +637,20 @@ func TestServicesWithStaleTraceMetricsAreUnknown(t *testing.T) {
 
 // One service that stopped reporting is unknown, not idle with 0 requests, and the others keep
 // their numbers.
-func TestOneStaleServiceIsUnknown(t *testing.T) {
+// While other services keep getting new samples, the pipeline works: a service whose series stopped
+// has had no requests, so it is idle rather than unknown.
+func TestOneQuietServiceIsIdle(t *testing.T) {
 	prom := httptest.NewServer(promFixture(promOptions{traceMetrics: true, lastSample: fresh.lastSample, staleService: "order-api"}))
 	defer prom.Close()
 	loki := lokiFixture(200, demoLabelValues)
 	defer loki.Close()
 	out := getServices(t, newModule(prom.URL, loki.URL, ""))
 	if len(out.Warnings) != 0 {
-		t.Errorf("one stale service is not an outage of all trace metrics: %v", out.Warnings)
+		t.Errorf("one quiet service is not an outage of all trace metrics: %v", out.Warnings)
 	}
 	byName := out.byName()
-	if stale := byName["order-api"]; stale.Status != "unknown" || stale.RPS != nil || stale.ErrorRate != nil || stale.P99 != nil || stale.Instances != nil {
-		t.Errorf("stale service = %+v", stale)
+	if quiet := byName["order-api"]; quiet.Status != "idle" || quiet.ErrorRate != nil || quiet.P99 != nil {
+		t.Errorf("quiet service = %+v", quiet)
 	}
 	if pay := byName["pay-api"]; pay.Status != "degraded" || pay.RPS == nil || *pay.RPS != 5 {
 		t.Errorf("fresh service = %+v", pay)

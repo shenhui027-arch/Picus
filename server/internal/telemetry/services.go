@@ -412,31 +412,43 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 	}
 	own := make(map[serviceIdentity]verdict, len(traced))
 	var newest *time.Time
+	for id := range traced {
+		if seconds, ok := data.lastSample[id]; ok {
+			if at := time.UnixMilli(int64(math.Round(seconds * 1000))); newest == nil || at.After(*newest) {
+				newest = &at
+			}
+		}
+	}
+	// Only when no service gets new samples is the span-metrics pipeline broken. While others still
+	// do, a service without new samples or a rate has simply had no requests: the generator drops a
+	// series some minutes after its last span, so it is idle, not unknown.
+	pipelineStale := traceStaleness(newest, data.end)
 	for id, recent := range traced {
 		if recent {
 			byName[id.name] = append(byName[id.name], id)
+		}
+		rate, hasRate := data.rps[id]
+		if recent && pipelineStale.Code != "" {
+			own[id] = verdict{status: statusUnknown, reason: stale}
+			continue
 		}
 		var last *time.Time
 		if seconds, ok := data.lastSample[id]; ok {
 			at := time.UnixMilli(int64(math.Round(seconds * 1000)))
 			last = &at
-			if newest == nil || at.After(*newest) {
-				newest = last
-			}
 		}
-		rate, hasRate := data.rps[id]
-		if recent && (traceStaleness(last, data.end).Code != "" || !hasRate) {
-			own[id] = verdict{status: statusUnknown, reason: stale}
-			continue
+		errs, p99In := data.errors[id], optional(data.p99, id)
+		if !hasRate || traceStaleness(last, data.end).Code != "" {
+			rate, errs, p99In = 0, 0, nil
 		}
-		rps, errorRate, p99 := serviceMetrics(rate, data.errors[id], optional(data.p99, id))
+		rps, errorRate, p99 := serviceMetrics(rate, errs, p99In)
 		status, reason := ownStatus(*rps, errorRate, p99)
 		own[id] = verdict{rps, errorRate, p99, status, reason}
 	}
 	if len(traced) == 0 {
 		warnings = append(warnings, cause{Code: "no_trace_metrics"})
-	} else if warning := traceStaleness(newest, data.end); warning.Code != "" {
-		warnings = append(warnings, warning)
+	} else if pipelineStale.Code != "" {
+		warnings = append(warnings, pipelineStale)
 	}
 
 	// Labeled ends require an exact match; old generators can use names only when unique.
