@@ -335,8 +335,9 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 		return err
 	}
 	if report.Trigger == "auto" || report.Trigger == triggerFollowup {
+		memberFollowup := report.ReasonParams["why"] == whyUnexplained
 		detail, status, err := m.readIncident(ctx, investigator, report.IncidentID)
-		if err == nil && status < http.StatusInternalServerError && report.Status == StatusQueued {
+		if !memberFollowup && err == nil && status < http.StatusInternalServerError && report.Status == StatusQueued {
 			if id, ok := report.ReasonParams["group"].(float64); ok && id != 0 && (detail.Group == nil || detail.Group.ID != int64(id)) {
 				var group *incidents.Group
 				group, err = m.incidents.GroupByID(ctx, int64(id))
@@ -358,7 +359,7 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 			m.release()
 			return err
 		}
-		if status == http.StatusOK && report.Status == StatusQueued && detail.Group != nil {
+		if !memberFollowup && status == http.StatusOK && report.Status == StatusQueued && detail.Group != nil {
 			if err := repoint(ctx, m.pool, report, investigationTarget(detail.Group, report.IncidentID)); err != nil {
 				m.release()
 				return err
@@ -636,6 +637,12 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 				}); err != nil {
 					m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
 				}
+				if err := pgx.BeginFunc(saveCtx, tx, func(tx pgx.Tx) error {
+					_, err := m.escalateFollowup(saveCtx, tx, reportID)
+					return err
+				}); err != nil {
+					m.log.Warn("escalate unexplained follow-up", "report", reportID, "error", err)
+				}
 				if m.pages != nil && reportPageStatus(out.status) {
 					report, err := getReport(saveCtx, tx, reportID)
 					if err != nil {
@@ -859,14 +866,14 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	f.runID, f.toolCalls, f.durationMS = &runID, res.ToolCalls, res.Duration.Milliseconds()
 }
 
-// anchorToPrimary moves a finished group report to the current primary when the run saw it,
+// anchorToPrimary moves a finished group-wide report to the current primary when the run saw it,
 // keeping the incident it actually investigated in its reason params. tx holds the groups' lock.
 func (m *Module) anchorToPrimary(ctx context.Context, tx pgx.Tx, reportID int64) error {
 	if m.incidents == nil {
 		return nil
 	}
 	report, err := getReport(ctx, tx, reportID)
-	if err != nil || (report.Trigger != "auto" && report.Trigger != triggerFollowup) {
+	if err != nil || (report.Trigger != "auto" && report.Trigger != triggerFollowup) || report.ReasonParams["why"] == whyUnexplained {
 		return err
 	}
 	group, err := m.reportGroup(ctx, tx, report)
