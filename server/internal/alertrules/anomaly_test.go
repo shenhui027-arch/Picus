@@ -237,12 +237,32 @@ func TestAnomalyShadowIsolation(t *testing.T) {
     - picus_rule_pack="anomaly"
     - picus_anomaly="host_load_per_core"
     - severity="warning"
-    - instance!=""
 receivers:
 - name: picus
   webhook_configs:
   - url: http://picus:8080/api/v1/incidents/alertmanager
 ` + counter
+	// The issue #573 configuration: one instance of the rule is routed apart, so a sample alert
+	// without that instance says nothing about it.
+	const picusReceiver = `receivers:
+- name: picus
+  webhook_configs:
+  - url: http://picus:8080/api/v1/incidents/alertmanager
+` + counter
+	const perInstance = `route:
+  receiver: picus
+  routes:
+  - receiver: counter
+    matchers: [instance="special:9100"]
+` + picusReceiver
+	const shadowFirst = `route:
+  receiver: picus
+  routes:
+  - receiver: picus
+    matchers: [picus_shadow="true"]
+  - receiver: counter
+    matchers: [instance="special:9100"]
+` + picusReceiver
 	for _, tc := range []struct {
 		name, config, reason string
 		receivers            []string
@@ -250,6 +270,9 @@ receivers:
 		{name: "generated", config: isolated},
 		{name: "shared", config: shared, reason: "影子告警命中非 Picus 接收器：counter", receivers: []string{"counter"}},
 		{name: "read failure", reason: "无法读取 Alertmanager 运行配置"},
+		{name: "per instance", config: perInstance,
+			reason: "路由按 instance 分流，无法证明这条规则的每条影子告警都只到 Picus；在最前面加一条只匹配 picus_shadow=\"true\"、只到 picus 的路由"},
+		{name: "shadow route first", config: shadowFirst},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reads atomic.Int32
