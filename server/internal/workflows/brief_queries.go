@@ -125,21 +125,25 @@ const monthSQL = monthEpisodeReportsSQL + `, episode_metrics AS (
 		round(100.0 * count(*) FILTER (WHERE NOT current_period AND status = 'confirmed') /
 			NULLIF(count(*) FILTER (WHERE NOT current_period), 0), 1) AS previous_adoption_pct
 	FROM reviews
-), firing_counts AS (
-	SELECT count(*) FILTER (WHERE g.starts_at >= p.period_start) AS raw_firings,
-		count(*) FILTER (WHERE g.starts_at < p.period_start) AS previous_raw_firings
+), period_firings AS (
+	-- Each period's firings and the fault groups they belong to now, groups opened earlier included;
+	-- an incident outside any group counts as a group of its own.
+	SELECT g.starts_at >= p.period_start AS current_period,
+		COALESCE('g' || m.group_id, 'i' || g.incident_id) AS fault_group
 	FROM incident_alert_generations g CROSS JOIN period p
+	LEFT JOIN fault_group_members m ON m.incident_id = g.incident_id
 	WHERE g.starts_at >= p.previous_start AND g.starts_at < p.period_end
-), group_counts AS (
-	SELECT count(*) FILTER (WHERE g.started_at >= p.period_start) AS fault_groups,
-		count(*) FILTER (WHERE g.started_at < p.period_start) AS previous_fault_groups
-	FROM fault_groups g CROSS JOIN period p
-	WHERE g.started_at >= p.previous_start AND g.started_at < p.period_end
+), firing_counts AS (
+	SELECT count(*) FILTER (WHERE current_period) AS raw_firings,
+		count(*) FILTER (WHERE NOT current_period) AS previous_raw_firings,
+		count(DISTINCT fault_group) FILTER (WHERE current_period) AS fault_groups,
+		count(DISTINCT fault_group) FILTER (WHERE NOT current_period) AS previous_fault_groups
+	FROM period_firings
 ), compression AS (
-	SELECT f.*, g.*,
-		round(f.raw_firings::numeric / NULLIF(g.fault_groups, 0), 1) AS compression_ratio,
-		round(f.previous_raw_firings::numeric / NULLIF(g.previous_fault_groups, 0), 1) AS previous_compression_ratio
-	FROM firing_counts f CROSS JOIN group_counts g
+	SELECT f.*,
+		round(f.raw_firings::numeric / NULLIF(f.fault_groups, 0), 1) AS compression_ratio,
+		round(f.previous_raw_firings::numeric / NULLIF(f.previous_fault_groups, 0), 1) AS previous_compression_ratio
+	FROM firing_counts f
 ), days AS (
 	SELECT p.start_day + n AS day FROM period p CROSS JOIN generate_series(0, 29) AS days(n)
 ), daily_counts AS (
