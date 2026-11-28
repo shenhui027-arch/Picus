@@ -182,7 +182,10 @@ function RoleGroup({
   seconds,
   controlsId,
   onToggle,
+  headless = false,
 }: {
+  /** No header row: the section title already names this group and nothing sits above it. */
+  headless?: boolean;
   role: ComponentRole;
   items: ServiceComponent[];
   open: boolean;
@@ -199,7 +202,7 @@ function RoleGroup({
 
   return (
     <div role="rowgroup">
-      <div role="row" className="border-t border-panel-2 bg-bg/35">
+      {!headless && <div role="row" className="border-t border-panel-2 bg-bg/35">
         <div role="cell" aria-colspan={5}>
           <button
             type="button"
@@ -214,8 +217,8 @@ function RoleGroup({
             <Count value={items.length} className={quiet ? 'text-dim' : 'rounded bg-panel-2 px-1.5 text-[11px] font-semibold leading-4 text-muted'} />
           </button>
         </div>
-      </div>
-      <Expand open={open} id={controlsId}>
+      </div>}
+      <Expand open={headless || open} id={controlsId}>
         {shownItems.map(item => (
           <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} quiet={quiet} />
         ))}
@@ -303,6 +306,7 @@ export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds
                 seconds={seconds}
                 controlsId={`${panel}-${role}`}
                 onToggle={() => setGroupOpen(prev => ({ ...prev, [role]: !roleShown }))}
+                headless={role === 'application' && groups.abnormal.length === 0}
               />
             );
           })}
