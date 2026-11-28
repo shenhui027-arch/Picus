@@ -392,7 +392,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
       <>
         <div className="flex flex-col gap-3 border-b border-panel-2 px-4 py-3.5 md:px-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">{deliveryAndBanner}</div>
+            <div className="min-w-0 flex-[1_1_20rem]">{deliveryAndBanner}</div>
             {actionNode}
           </div>
           {filterRow}

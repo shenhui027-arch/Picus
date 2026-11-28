@@ -398,7 +398,7 @@
     "template_slot_required": "缺少必填槽位",
     "template_slot_required_named": "缺少必填槽位「{{slot}}」",
     "template_slot_mismatch": "所選上游查詢與該槽位不匹配",
-    "template_slot_mismatch_named": "槽位「{{slot}}」綁定的查詢類型或引數不匹配",
+    "template_slot_mismatch_named": "槽位「{{slot}}」綁定的查詢類型或參數不匹配",
     "template_slot_unknown": "模板中沒有這個槽位",
     "ref_not_found": "找不到可用的上游輸出",
     "ref_expired": "上游結果已清理",

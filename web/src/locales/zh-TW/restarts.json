@@ -114,7 +114,7 @@
     "note_other": "近 24 小時 {{count}} 個物件異常重啟"
   },
   "errors": {
-    "bad_query": "查詢引數不正確"
+    "bad_query": "查詢參數不正確"
   },
   "capped_other": "只列出最近 {{count}} 條，共 {{total}} 條",
   "capped_one": "只列出最近 {{count}} 條，共 {{total}} 條",

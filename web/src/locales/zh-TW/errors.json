@@ -51,18 +51,18 @@
     "enabled_needs_admin": "這個工作流已啟用，只有管理員可以儲存修改",
     "manual_trigger": "手動觸發的工作流不需要啟用",
     "concurrency_limit": "同時執行的數量已達上限，請等前面的執行結束",
-    "input_required": "請填寫輸入引數 {{name}}",
+    "input_required": "請填寫輸入參數 {{name}}",
     "incident_not_found": "沒有這個編號的事件",
     "version_conflict": "這個工作流剛儲存了新版本，請確認最新的定義後再啟用",
     "confirm_enabled_required": "這個工作流已啟用，儲存新定義前需要確認是否繼續啟用",
     "run_not_cancellable": "這次執行已經結束，不能取消",
-    "input_too_long": "輸入引數 {{name}} 太長，最多 4096 位元組",
+    "input_too_long": "輸入參數 {{name}} 太長，最多 4096 位元組",
     "edit_revision_required": "缺少讀取時的版本資訊，請重新整理頁面後再儲存"
   },
   "kube": {
     "not_found": "沒有這個叢集",
     "invalid_id": "叢集編號不對",
-    "invalid_query": "查詢引數不對",
+    "invalid_query": "查詢參數不對",
     "object_not_found": "叢集裡沒有這個物件",
     "unavailable": "叢集暫時讀不到",
     "log_unavailable": "讀不到這段日誌：{{detail}}",
@@ -299,8 +299,8 @@
     "disabled": "主機安全監測未啟用",
     "running": "這個任務正在執行，請等當前掃描結束後再試",
     "bad_rule": "包含無效的規則，或包含由告警規則覆蓋的規則",
-    "bad_task": "掃描任務引數不正確，請檢查名稱、週期以及所選主機和規則",
-    "bad_query": "查詢引數不正確"
+    "bad_task": "掃描任務參數不正確，請檢查名稱、週期以及所選主機和規則",
+    "bad_query": "查詢參數不正確"
   },
   "pages": {
     "invalid_filter": "篩選條件格式不正確",
@@ -341,7 +341,7 @@
     "not_executable": "技能有不可執行的步驟",
     "digest_changed": "技能內容已變化，請重新開啟",
     "bad_binding": "角色「{{role}}」的主機綁定不滿足要求",
-    "bad_params": "引數 {{param}} 超出允許範圍",
+    "bad_params": "參數 {{param}} 超出允許範圍",
     "bad_version_pair": "版本對不在技能的適用範圍內",
     "state": "運行當前的狀態不允許這個操作",
     "not_eligible": "同一受審範圍還沒有 3 次有效成功，不能整組審批",
