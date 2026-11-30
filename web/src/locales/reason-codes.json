@@ -32,7 +32,8 @@
       "step_failed",
       "terminal_open",
       "transaction_scope",
-      "verify_failed"
+      "verify_failed",
+      "version_unchecked"
     ]
   },
   "errors": {

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/actions"
+	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/notify"
 )
@@ -132,17 +133,24 @@ func (m *Module) approvalCard(req actions.Request, lang string) (c card, state s
 	if requester == "" {
 		requester = req.RequestedBy
 	}
+	reason := plain(req.Reason)
+	if req.Source == actions.SourceManaged {
+		parameters = "SHA-256 = " + plain(req.Params["sha256"])
+		reason = cardValue(lang, "card.approval.managed.trigger.", req.Params["trigger"])
+	}
 	c.Fields = []field{
 		{text(lang, "card.approval.action"), cardValue(lang, "card.approval.action.", req.Action)},
 		{text(lang, "card.approval.device"), plain(device)},
 		{text(lang, "card.approval.params"), parameters},
-		{text(lang, "card.approval.reason"), plain(req.Reason)},
+		{text(lang, "card.approval.reason"), reason},
 		{text(lang, "card.approval.source"), plain(source)},
 		{text(lang, "card.approval.requested_by"), plain(requester)},
 		{text(lang, "card.approval.risk"), cardValue(lang, "card.approval.risk.", req.Risk)},
 	}
 	if req.Status == actions.StatusPending {
-		c.Fields = append(c.Fields, field{text(lang, "card.approval.expires"), m.formatTime(req.ExpiresAt)})
+		if !req.ExpiresAt.IsZero() {
+			c.Fields = append(c.Fields, field{text(lang, "card.approval.expires"), m.formatTime(req.ExpiresAt)})
+		}
 		token := fmt.Sprintf("approval:%d:", req.ID)
 		c.Buttons = []button{
 			{Label: text(lang, "card.approval.btn_approve"), Token: token + "approve", Style: "primary"},
@@ -431,7 +439,7 @@ func (m *Module) pushApprovals(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if !m.deps.Approvals.MayDecide(req, b.user) || !req.ExpiresAt.After(time.Now()) {
+			if !m.deps.Approvals.MayDecide(req, b.user) || !req.AwaitingDecision(time.Now()) {
 				continue
 			}
 			if err := m.pushApproval(ctx, req, b); err != nil {
@@ -558,14 +566,16 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 	// A card sent to one person follows that person's account: one who must change the password, is
 	// disabled or no longer bound gets no more of it. The card is closed rather than skipped, so it
 	// does not stay at the head of the sync queue.
+	var recipient auth.User
 	if item.ChatID == "" && item.IMUserID != "" {
-		_, _, bound, err := m.bindingOf(ctx, item.Platform, item.IMUserID)
+		_, user, bound, err := m.bindingOf(ctx, item.Platform, item.IMUserID)
 		if err != nil && !errors.Is(err, errPasswordChangeRequired) {
 			return err
 		}
 		if err != nil || !bound {
 			return m.recordCardState(ctx, item.ID, item.State, true)
 		}
+		recipient = user
 	}
 	var c card
 	var state string
@@ -594,7 +604,7 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 		if err != nil {
 			return m.cardAttemptFailed(ctx, item.ID, err)
 		}
-		if actions.ConsoleOnly(req) {
+		if actions.ConsoleOnly(req) || (req.Source == actions.SourceManaged && !req.CanDecideRole(recipient)) {
 			return m.recordCardState(ctx, item.ID, item.State, true)
 		}
 		c, state, final = m.approvalCard(req, cfg.Language)

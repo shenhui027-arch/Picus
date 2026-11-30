@@ -204,7 +204,6 @@ function StartRunForm({
     setTried(true);
     if (validation.hasError) return;
     const pair = options.version_pairs[versionIndex];
-    if (!pair) return;
 
     const payloadParams: Record<string, string> = {};
     for (const param of formParams) {
@@ -215,8 +214,8 @@ function StartRunForm({
     startRun.mutate(
       {
         digest: options.content_digest,
-        from_version: pair.from,
-        to_version: pair.to,
+        from_version: pair?.from ?? '',
+        to_version: pair?.to ?? '',
         bindings,
         params: payloadParams,
         environment: environment.trim(),
@@ -253,32 +252,35 @@ function StartRunForm({
         )}
       </div>
 
-      {/* Version pair */}
-      <Field
-        label={t('versionPair')}
-        error={tried && validation.versionPair ? t('required') : undefined}
-      >
-        {control => (
-          <Select
-            value={options.version_pairs[versionIndex] ? String(versionIndex) : ''}
-            onValueChange={val => {
-              startRun.reset();
-              setVersionIndex(Number(val));
-            }}
-          >
-            <SelectTrigger {...control} data-autofocus className="font-mono">
-              <SelectValue placeholder={t('pickVersion')} />
-            </SelectTrigger>
-            <SelectContent>
-              {options.version_pairs.map((pair, idx) => (
-                <SelectItem key={`${pair.from}-${pair.to}-${idx}`} value={String(idx)}>
-                  <span className="font-mono">{pair.from} → {pair.to}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </Field>
+      {(options.requires_version_pair || options.version_pairs.length > 0) && (
+        <Field
+          label={t('versionPair')}
+          error={tried && validation.versionPair ? t('required') : undefined}
+        >
+          {control => (
+            <Select
+              value={options.version_pairs[versionIndex] ? String(versionIndex) : ''}
+              onValueChange={val => {
+                startRun.reset();
+                setVersionIndex(Number(val));
+              }}
+            >
+              <SelectTrigger {...control} data-autofocus className="font-mono">
+                <SelectValue placeholder={t(options.requires_version_pair ? 'pickVersion' : 'versionPair')} />
+              </SelectTrigger>
+              <SelectContent>
+                {options.version_pairs.map((pair, idx) => (
+                  <SelectItem key={`${pair.from}-${pair.to}-${idx}`} value={String(idx)}>
+                    <span className="font-mono">
+                      {options.requires_version_pair ? `${pair.from} → ${pair.to}` : pair.from || pair.to}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+      )}
 
       {/* Roles and host bindings */}
       <section className="flex flex-col gap-2.5">

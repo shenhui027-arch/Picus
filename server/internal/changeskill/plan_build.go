@@ -98,9 +98,13 @@ func BuildPlan(in BuildPlanInput) Plan {
 	plan.Title = clipPlanText(cmp.Or(entry.Title, plan.Component), 74) + " " + kindTitle
 	plan.Description = "用于执行并验证 " + plan.Title + "。"
 	plan.Summary = "按处置计划完成 " + plan.Title + "的检查、变更和验证。"
-	if in.FromVersion != "" && in.ToVersion != "" {
-		plan.VersionPairs = append(plan.VersionPairs, VersionPair{From: in.FromVersion, To: in.ToVersion})
-	} else {
+	pair := VersionPair{From: in.FromVersion, To: in.ToVersion}
+	if !hasPackageSwitch {
+		pair.From, pair.To = cmp.Or(pair.From, pair.To), cmp.Or(pair.To, pair.From)
+	}
+	if pair.From != "" && pair.To != "" {
+		plan.VersionPairs = append(plan.VersionPairs, pair)
+	} else if hasPackageSwitch {
 		plan.OpenQuestions = append(plan.OpenQuestions, "来源变更缺少完整版本对，请核实并补齐。")
 	}
 
@@ -232,7 +236,9 @@ func BuildPlan(in BuildPlanInput) Plan {
 		verify = append(verify, w.mapping.Verify...)
 	}
 	addCheck(PhasePrecheck, "检查变更前置条件", prechecks, nil)
-	addCheck(PhaseVersionCheck, "确认来源版本", versionProbes, nil)
+	if hasPackageSwitch || len(plan.VersionPairs) > 0 {
+		addCheck(PhaseVersionCheck, "确认来源版本", versionProbes, nil)
+	}
 
 	depends := slices.Clone(checks)
 	writeStepIDs := make([]string, 0, len(writes))

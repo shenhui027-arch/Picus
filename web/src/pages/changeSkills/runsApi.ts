@@ -68,6 +68,7 @@ export interface RunOptions {
   content_digest: string;
   component: string;
   kind: PlanKind | string;
+  requires_version_pair: boolean;
   version_pairs: VersionPair[];
   roles: PlanRole[];
   params: PlanParam[];

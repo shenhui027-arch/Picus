@@ -26,7 +26,7 @@ const (
 
 // The kinds of change, which are also the names of their sources.
 const (
-	ChangeAction   = "action"   // an approved action that ran on a machine
+	ChangeAction   = "action"   // an action that ran on a machine or a managed delivery decision
 	ChangeWorkflow = "workflow" // a workflow run
 	ChangeConfig   = "config"   // a change to the platform's own configuration, from the audit log
 	ChangeTerminal = "terminal" // a terminal access window, only in a device's feed
@@ -245,6 +245,15 @@ func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) Chang
 	}
 	if actionsOK {
 		for _, a := range executed {
+			if a.Source == actions.SourceManaged {
+				status := actions.StatusApproved
+				if a.Status == actions.StatusRejected {
+					status = actions.StatusRejected
+				}
+				body.Items = append(body.Items, Change{Kind: ChangeAction, At: *a.DecidedAt, Action: a.Action,
+					Status: status, Subject: a.DeviceName, Actor: a.DecidedBy, ID: a.ID})
+				continue
+			}
 			body.Items = append(body.Items, Change{Kind: ChangeAction, At: *a.FinishedAt, Action: a.Action,
 				Status: a.Status, Subject: a.DeviceName, Actor: a.RequestedBy, ID: a.ID})
 		}

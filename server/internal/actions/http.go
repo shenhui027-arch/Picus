@@ -86,6 +86,11 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "actions.scope_invalid", "scope 取值不正确")
 		return
 	}
+	kind := query.Get("type")
+	if kind != "" && kind != "action" && kind != "managed" {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "actions.type_invalid", "type 取值不正确")
+		return
+	}
 	page, ok := httpapi.PositiveInt(query.Get("page"), 1)
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "actions.page_invalid", "page 必须是正整数")
@@ -98,7 +103,8 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 	}
 	pageSize = min(pageSize, 100)
 	items, counts, err := listRequests(r.Context(), m.pool, listFilter{
-		scope: scope, username: user.Username, userID: user.ID, canDecide: user.Can("operator"), selfApproval: m.selfApproval, limit: pageSize, offset: (page - 1) * pageSize,
+		scope: scope, kind: kind, username: user.Username, userID: user.ID, canDecide: user.Can("operator"), canManage: user.Can("admin"),
+		selfApproval: m.selfApproval, limit: pageSize, offset: (page - 1) * pageSize,
 	})
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
@@ -117,8 +123,8 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 	if !ok {
 		return
 	}
-	req, err := getRequest(r.Context(), m.pool, id, false)
-	if errors.Is(err, errNotFound) {
+	req, err := m.Request(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
 		m.writeError(w, r, errNotFoundAPI)
 		return
 	}

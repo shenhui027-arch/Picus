@@ -5,9 +5,10 @@ export type Risk = 'low' | 'medium' | 'high';
 export type ParamKind = 'unit' | 'path' | 'int';
 /** `unknown`: the request reached the device but no answer came back, so it may or may not have run. */
 export type RequestStatus = 'pending' | 'approved' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'rejected' | 'expired' | 'cancelled';
-export type Source = 'manual' | 'incident' | 'ai' | 'workflow' | 'change_run';
+export type Source = 'manual' | 'incident' | 'ai' | 'workflow' | 'change_run' | 'managed';
 /** `waiting`: what the signed-in user asked for that still waits for someone else to decide. */
 export type Scope = 'todo' | 'waiting' | 'mine' | 'all';
+export type ApprovalType = 'all' | 'action' | 'managed';
 
 export interface ChangeGroupItem {
   step_id: number;
@@ -101,7 +102,7 @@ export interface ActionRequest {
   decided_at: string | null;
   decision_note: string;
   created_at: string;
-  expires_at: string;
+  expires_at?: string;
   /** Once approved: the run has to start before this, or the request expires. */
   execute_by: string | null;
   started_at: string | null;
@@ -175,10 +176,10 @@ export function useCatalog() {
 }
 
 /** One page of approvals; every 2 s while a listed request is running, every 15 s otherwise. The previous page stays while the next loads. */
-export function useApprovals(scope: Scope, page: number) {
+export function useApprovals(scope: Scope, page: number, type: ApprovalType) {
   return useQuery({
-    queryKey: ['actions', 'approvals', scope, page],
-    queryFn: () => api<ApprovalList>(`/approvals?scope=${scope}&page=${page}&page_size=${pageSize}`),
+    queryKey: ['actions', 'approvals', scope, page, type],
+    queryFn: () => api<ApprovalList>(`/approvals?scope=${scope}&page=${page}&page_size=${pageSize}${type === 'all' ? '' : `&type=${type}`}`),
     placeholderData: keepPreviousData,
     refetchInterval: query => (query.state.data?.items.some(fastPoll) ? 2000 : 15_000),
   });
@@ -223,6 +224,11 @@ function useRequestMutation<Input>(request: (input: Input) => Promise<ActionRequ
       void client.invalidateQueries({ queryKey: ['actions', 'approvals'] });
       if (result.source === 'change_run') {
         void client.invalidateQueries({ queryKey: ['change-runs'] });
+      }
+      if (result.source === 'managed') {
+        void client.invalidateQueries({ queryKey: ['managed'] });
+        void client.invalidateQueries({ queryKey: ['home', 'todo'] });
+        void client.invalidateQueries({ queryKey: ['home', 'changes'] });
       }
     },
   });

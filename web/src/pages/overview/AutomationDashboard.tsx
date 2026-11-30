@@ -84,7 +84,7 @@ function PendingApprovalsPanel({
       <ul>
         {shown.map(item => {
           const target = isMcp(item) ? [item.mcp?.server, item.mcp?.tool].filter(Boolean).join(' / ') : item.device_name;
-          const remainingMs = new Date(item.expires_at).getTime() - now;
+          const remainingMs = item.expires_at ? Date.parse(item.expires_at) - now : null;
           return (
             <li key={item.id} className="border-t border-panel-2 first:border-t-0">
               <Link
@@ -99,7 +99,7 @@ function PendingApprovalsPanel({
                 </span>
                 <span className="flex shrink-0 items-center gap-2 text-xs text-muted">
                   <span className="truncate">{requester(item)}</span>
-                  {remainingMs > 0 && (
+                  {remainingMs !== null && remainingMs > 0 && (
                     <span className={cx('whitespace-nowrap tabular-nums', remainingMs < soonMs && 'font-medium text-warn')}>
                       {formatDuration(remainingMs)}
                     </span>

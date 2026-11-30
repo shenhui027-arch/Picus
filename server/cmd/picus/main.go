@@ -228,6 +228,7 @@ func run(log *slog.Logger, path string) error {
 		managed.KindAlertmanager:    managed.SourceFuncs{ReadyFunc: amConfigModule.ManagedReady, ContentFunc: amConfigModule.ManagedContent},
 		managed.KindPrometheusRules: managed.SourceFuncs{ReadyFunc: alertRulesModule.ManagedReady, ContentFunc: alertRulesModule.ManagedContent},
 	}, log)
+	actionsModule.UseManagedDecisions(managedModule.DecideApproval)
 	// Subscribe after startup loads so they do not propose managed deliveries.
 	amConfigModule.OnChange(func(actor string) { managedModule.Changed(managed.KindAlertmanager, actor) })
 	for _, dir := range alertPolicyDirs {

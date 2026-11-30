@@ -31,7 +31,7 @@ export function sortRoles<T extends { name?: string; role?: string; order: numbe
 
 /**
  * Parameters a requester fills when starting a run.
- * Version-pair fields (`from_version`/`to_version`) are selected via the version pair picker,
+ * Version fields (`from_version`/`to_version`) come from the version picker or server defaults,
  * and `config_edits` / `fields` remain frozen in the approved plan.
  */
 export function editableRunParams(params: PlanParam[] | null | undefined): PlanParam[] {
@@ -82,6 +82,10 @@ export interface StartFormErrors {
   hasError: boolean;
 }
 
+export function formatRunVersions(from: string, to: string): string {
+  return from && to && from !== to ? `${from} → ${to}` : from || to;
+}
+
 function isCanonicalInt(raw: string): number | null {
   if (!/^-?\d+$/.test(raw)) return null;
   const parsed = Number(raw);
@@ -94,8 +98,7 @@ export function validateStartForm(options: RunOptions, state: StartFormState): S
   const params: Record<string, 'required' | 'invalid_enum' | 'invalid_int'> = {};
 
   const versionPairInvalid =
-    options.version_pairs.length > 0 &&
-    (state.versionIndex < 0 || state.versionIndex >= options.version_pairs.length);
+    options.requires_version_pair && !options.version_pairs[state.versionIndex];
 
   const byDeviceId = new Map<number, DeviceOption>(options.devices.map(d => [d.id, d]));
   const seen = new Set<number>();

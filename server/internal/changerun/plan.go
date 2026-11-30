@@ -83,10 +83,11 @@ type PlannedStep struct {
 	Action   string `json:"action,omitempty"`
 	// Params are the plan params with {{param}} references substituted and path keys resolved
 	// for the device; runtime params are bound later (BindRuntime).
-	Params   map[string]string `json:"params,omitempty"`
-	Probes   []ResolvedProbe   `json:"probes,omitempty"`
-	Approval string            `json:"approval"` // ApprovalPerStep / ApprovalGroupable / ApprovalNone
-	Classes  []string          `json:"classes,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
+	Probes     []ResolvedProbe   `json:"probes,omitempty"`
+	Approval   string            `json:"approval"` // ApprovalPerStep / ApprovalGroupable / ApprovalNone
+	Classes    []string          `json:"classes,omitempty"`
+	SkipReason string            `json:"skip_reason,omitempty"`
 	// DependsOn are seqs that must have succeeded first (the plan's depends_on on the same
 	// device, the previous step of the device, and for the first step of a role every verify and
 	// observe step of the roles before it).
@@ -128,7 +129,7 @@ type BuildInput struct {
 
 // BuildPlan resolves a start request into the frozen run plan. It refuses (error, no plan):
 // ErrNotExecutable (Published.Executable false, or a change step not executable), ErrBadVersionPair
-// (not in Plan.VersionPairs), ErrBadBinding (a role missing, fewer devices than MinNodes, a device
+// (incompatible with Plan.VersionPairs), ErrBadBinding (a role missing, fewer devices than MinNodes, a device
 // twice, an unknown device, a role not in the plan), ErrBadParams (a value outside PlanParam).
 // Device-level problems that a precheck would also find (offline, scope) are not refused here:
 // the precheck reports them per host so the page can show them.
@@ -138,8 +139,10 @@ func BuildPlan(in BuildInput) (RunPlan, error) {
 	if !published.Executable || len(p.Steps) == 0 {
 		return RunPlan{}, ErrNotExecutable
 	}
-	if request.FromVersion == request.ToVersion || !slices.Contains(p.VersionPairs, changeskill.VersionPair{From: request.FromVersion, To: request.ToVersion}) {
-		return RunPlan{}, ErrBadVersionPair
+	switchesVersion := p.SwitchesVersion()
+	versions, err := runVersions(p.VersionPairs, changeskill.VersionPair{From: request.FromVersion, To: request.ToVersion}, switchesVersion)
+	if err != nil {
+		return RunPlan{}, err
 	}
 	values := make(map[string]string, len(p.Params))
 	paramKinds := make(map[string]string, len(p.Params))
@@ -152,9 +155,9 @@ func BuildPlan(in BuildInput) (RunPlan, error) {
 			var fixed string
 			switch param.Name {
 			case "from_version":
-				fixed = request.FromVersion
+				fixed = versions.From
 			case "to_version":
-				fixed = request.ToVersion
+				fixed = versions.To
 			}
 			if fixed != "" {
 				if provided && value != fixed {
@@ -192,6 +195,17 @@ func BuildPlan(in BuildInput) (RunPlan, error) {
 		if step.Action == "" && len(step.Probes) == 0 {
 			return RunPlan{}, ErrNotExecutable
 		}
+		if !switchesVersion && versions.From == "" && step.Action == "" {
+			if step.Phase == changeskill.PhaseVersionCheck {
+				continue
+			}
+			step.Probes = slices.DeleteFunc(slices.Clone(step.Probes), func(id string) bool {
+				return slices.ContainsFunc(in.Entry.Versions, func(probe changeskill.Probe) bool { return probe.ID == id })
+			})
+			if len(step.Probes) == 0 {
+				continue
+			}
+		}
 		if step.Action == "config.apply" {
 			edit, ok := p.ConfigEdits[step.ID]
 			if !ok || edit.File != step.Params["file"] || edit.Format != step.Params["format"] || edit.Fields != step.Params["fields"] {
@@ -205,7 +219,7 @@ func BuildPlan(in BuildInput) (RunPlan, error) {
 		byDevice[d.ID] = d
 	}
 	result := RunPlan{SkillName: published.SkillName, Revision: published.Revision, Digest: published.Digest,
-		Component: published.Component, Kind: p.Kind, FromVersion: request.FromVersion, ToVersion: request.ToVersion}
+		Component: published.Component, Kind: p.Kind, FromVersion: versions.From, ToVersion: versions.To}
 	if i := slices.IndexFunc(in.Entry.Plans, func(plan changeskill.HandlingPlan) bool { return plan.Kind == p.Kind }); i >= 0 {
 		result.ObserveSeconds = in.Entry.Plans[i].ObserveSeconds
 	}
@@ -237,12 +251,22 @@ func BuildPlan(in BuildInput) (RunPlan, error) {
 			}
 			seen[id] = true
 			roots := configRoots(in.Entry, d.Facts.Scope)
+			hostSteps := steps
+			if !switchesVersion && versions.From != "" && len(hostSteps) != 0 {
+				hostSteps, err = ensureVersionCheck(hostSteps, in.Entry, role.Name, values, paramKinds, roots, versions.From)
+				if err != nil {
+					return RunPlan{}, err
+				}
+			}
 			start := len(result.Steps)
-			seqs := make(map[string]int, len(steps))
-			for k, step := range steps {
+			seqs := make(map[string]int, len(hostSteps))
+			for k, step := range hostSteps {
 				planned, err := resolvePlanStep(step, in.Entry, values, paramKinds, roots, result.FromVersion, result.ToVersion)
 				if err != nil {
 					return RunPlan{}, err
+				}
+				if planned.Action == "" && len(planned.Probes) == 0 {
+					planned.SkipReason = ReasonVersionUnchecked
 				}
 				planned.Seq, planned.DeviceID, planned.Device = len(result.Steps)+1, d.ID, d.Name
 				for _, dep := range step.DependsOn {
@@ -287,6 +311,105 @@ func BuildPlan(in BuildInput) (RunPlan, error) {
 		}
 	}
 	return result, nil
+}
+
+func runVersions(pairs []changeskill.VersionPair, requested changeskill.VersionPair, switchesVersion bool) (changeskill.VersionPair, error) {
+	if switchesVersion {
+		if requested.From != requested.To && slices.Contains(pairs, requested) {
+			return requested, nil
+		}
+	} else {
+		if len(pairs) == 0 && (requested.From == "" || requested.To == "" || requested.From == requested.To) {
+			return changeskill.VersionPair{}, nil
+		}
+		for _, pair := range pairs {
+			// Older config plans could carry different source and target labels. The installed
+			// version before the recorded change is the assertion for a run that stays on it.
+			current := cmp.Or(pair.From, pair.To)
+			if requested == pair || (requested.From == "" || requested.From == current) && (requested.To == "" || requested.To == current) {
+				return changeskill.VersionPair{From: current, To: current}, nil
+			}
+		}
+	}
+	return changeskill.VersionPair{}, ErrBadVersionPair
+}
+
+// Ensure each configuration host has a version assertion or a recorded skip.
+func ensureVersionCheck(steps []changeskill.PlanStep, entry changeskill.Entry, role string, values, kinds, roots map[string]string, version string) ([]changeskill.PlanStep, error) {
+	check := changeskill.PlanStep{ID: changeskill.PhaseVersionCheck, Role: role, Phase: changeskill.PhaseVersionCheck}
+	for _, probe := range entry.Versions {
+		check.Probes = append(check.Probes, probe.ID)
+	}
+	resolved, err := resolvePlanStep(check, entry, values, kinds, roots, version, version)
+	if err != nil {
+		return nil, err
+	}
+	usable := make(map[string]bool, len(resolved.Probes))
+	check.Probes = check.Probes[:0]
+	for _, probe := range resolved.Probes {
+		available := versionProbeAvailable(probe)
+		usable[probe.ID] = available
+		if available {
+			check.Probes = append(check.Probes, probe.ID)
+		}
+	}
+	for _, step := range steps {
+		if step.Phase == changeskill.PhaseVersionCheck {
+			for _, id := range step.Probes {
+				// A published version step can refer to a probe removed from the catalog.
+				if _, known := usable[id]; !known {
+					usable[id] = false
+				}
+			}
+		}
+	}
+	filtered := slices.Clone(steps)
+	hasAssertion := false
+	emptyVersionStep := -1
+	for i, step := range steps {
+		filtered[i].Probes = slices.DeleteFunc(slices.Clone(step.Probes), func(id string) bool {
+			available, versionProbe := usable[id]
+			return versionProbe && !available
+		})
+		if step.Phase == changeskill.PhasePrecheck || step.Phase == changeskill.PhaseVersionCheck {
+			hasAssertion = hasAssertion || slices.ContainsFunc(filtered[i].Probes, func(id string) bool { return usable[id] })
+			if emptyVersionStep == -1 && step.Phase == changeskill.PhaseVersionCheck && len(filtered[i].Probes) == 0 {
+				emptyVersionStep = i
+			}
+		}
+	}
+	if hasAssertion {
+		return filtered, nil
+	}
+	if emptyVersionStep >= 0 {
+		filtered[emptyVersionStep].Probes = check.Probes
+		return filtered, nil
+	}
+	return append([]changeskill.PlanStep{check}, filtered...), nil
+}
+
+func versionProbeAvailable(probe ResolvedProbe) bool {
+	switch probe.Probe.Kind {
+	case changeskill.ProbePackage:
+		return probe.Probe.Package != ""
+	case changeskill.ProbeBinary:
+		return probe.Probe.Path != "" && probe.Probe.Pattern != ""
+	case changeskill.ProbeReleaseDir:
+		return path.IsAbs(probe.Probe.Root) && probe.Probe.Glob != "" && probe.Probe.Pattern != ""
+	case changeskill.ProbeSkillOp:
+		for _, value := range probe.OpParams {
+			if value == "" {
+				return false
+			}
+		}
+		return probe.Op != "" && probe.Field != ""
+	default:
+		return false
+	}
+}
+
+func canCompareVersion(p changeskill.Probe) bool {
+	return p.Kind != changeskill.ProbeSkillOp || p.Field != "" || p.Pattern != ""
 }
 
 func validRunParam(param changeskill.PlanParam, value string) bool {
@@ -402,10 +525,14 @@ func resolvePlanStep(step changeskill.PlanStep, entry changeskill.Entry, values,
 			Root: root, Glob: glob, Pattern: p.Pattern}, Op: p.Op,
 			OpParams: resolveStepParams(p.OpParams, values, kinds, roots), Field: p.Field, ExpectExit: p.ExpectExit,
 			ExpectEmpty: p.ExpectEmpty, VersionProbe: version >= 0}
-		if version >= 0 && (p.Kind != changeskill.ProbeSkillOp || p.Field != "" || p.Pattern != "") {
+		if version >= 0 && canCompareVersion(p) {
 			switch step.Phase {
 			case changeskill.PhaseVersionCheck:
 				probe.ExpectVersion = from
+			case changeskill.PhasePrecheck:
+				if from == to {
+					probe.ExpectVersion = from
+				}
 			case changeskill.PhaseVerify:
 				probe.ExpectVersion = to
 			}

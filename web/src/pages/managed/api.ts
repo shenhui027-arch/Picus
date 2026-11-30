@@ -94,7 +94,15 @@ export function useManaged(kind: ManagedKind, enabled = true) {
 
 function useManagedMutation<T, R>(kind: ManagedKind, fn: (input: T) => Promise<R>) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: fn, onSettled: () => client.invalidateQueries({ queryKey: key(kind) }) });
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => client.invalidateQueries({ queryKey: key(kind) }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['actions'] });
+      void client.invalidateQueries({ queryKey: ['home', 'todo'] });
+      void client.invalidateQueries({ queryKey: ['home', 'changes'] });
+    },
+  });
 }
 
 export function useAddTarget(kind: ManagedKind) {

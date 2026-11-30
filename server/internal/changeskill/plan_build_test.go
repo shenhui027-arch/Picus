@@ -205,6 +205,23 @@ func TestBuildPlanMappedChanges(t *testing.T) {
 	}
 }
 
+func TestBuildConfigPlanVersions(t *testing.T) {
+	for _, version := range []string{"", "1.26.1"} {
+		in := recordedPlanInput(t, "nginx", "systemctl restart nginx")
+		in.FromVersion, in.ToVersion = "", version
+		plan := BuildPlan(in)
+		got := validateBuiltPlan(in, plan)
+		if !got.Executable || plan.SwitchesVersion() {
+			t.Fatalf("config plan for version %q did not validate: %+v", version, got.Findings)
+		}
+		hasVersionCheck := slices.ContainsFunc(plan.Steps, func(step PlanStep) bool { return step.Phase == PhaseVersionCheck })
+		if version == "" && (hasVersionCheck || len(plan.VersionPairs) != 0) ||
+			version != "" && (!hasVersionCheck || !slices.Equal(plan.VersionPairs, []VersionPair{{From: version, To: version}})) {
+			t.Fatalf("wrong version declaration for %q: %+v", version, plan)
+		}
+	}
+}
+
 func TestBuildPlanUnmappedWrite(t *testing.T) {
 	in := recordedPlanInput(t, "redis", "redis-cli CONFIG SET maxmemory 1gb")
 	p := BuildPlan(in)

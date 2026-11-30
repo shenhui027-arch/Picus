@@ -261,6 +261,70 @@ func TestBuildPlanKeepsServiceRestartPerStep(t *testing.T) {
 	}
 }
 
+func TestBuildConfigPlanVersionChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, probeKind, packageName string
+		wantSkip                              bool
+	}{
+		{name: "no version declared", probeKind: changeskill.ProbePackage, packageName: "example-pkg"},
+		{name: "usable probe", version: "1.0", probeKind: changeskill.ProbePackage, packageName: "example-pkg"},
+		{name: "missing probe parameter", version: "1.0", probeKind: changeskill.ProbePackage, wantSkip: true},
+		{name: "non-comparable probe", version: "1.0", probeKind: changeskill.ProbeSkillOp, wantSkip: true},
+		{name: "probe removed from catalog", version: "1.0", wantSkip: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			version := tc.version
+			in := buildInput()
+			if tc.probeKind == "" {
+				in.Entry.Versions = nil
+			} else {
+				in.Entry.Versions[0].Kind = tc.probeKind
+			}
+			plan := &in.Published.Plan
+			plan.Steps = slices.DeleteFunc(plan.Steps, func(step changeskill.PlanStep) bool {
+				return step.Action == "package.switch_version" || step.ID == "s1" && tc.probeKind != ""
+			})
+			plan.Rollback = nil
+			plan.Params = slices.DeleteFunc(plan.Params, func(param changeskill.PlanParam) bool { return param.Kind == changeskill.ParamVersion })
+			for i := range plan.Params {
+				if plan.Params[i].Name == "package" {
+					plan.Params[i].Default = tc.packageName
+				}
+			}
+			plan.VersionPairs = nil
+			if version != "" {
+				plan.VersionPairs = []changeskill.VersionPair{{From: version, To: version}}
+			}
+			in.Request.FromVersion, in.Request.ToVersion = "", ""
+			run, err := BuildPlan(in)
+			if err != nil || run.FromVersion != version || run.ToVersion != version {
+				t.Fatalf("config run for version %q: %+v, %v", version, run, err)
+			}
+			assertions := make(map[int64]bool)
+			skips := make(map[int64]bool)
+			for _, step := range run.Steps {
+				if step.Phase == changeskill.PhaseVersionCheck && step.SkipReason == ReasonVersionUnchecked {
+					skips[step.DeviceID] = true
+				}
+				for _, probe := range step.Probes {
+					if !probe.VersionProbe {
+						continue
+					}
+					if version == "" || tc.wantSkip || probe.ExpectVersion != version {
+						t.Fatalf("unexpected version probe for %q: %+v", version, probe)
+					}
+					if step.Phase == changeskill.PhaseVersionCheck {
+						assertions[step.DeviceID] = true
+					}
+				}
+			}
+			if tc.wantSkip && len(skips) != 2 || !tc.wantSkip && version != "" && len(assertions) != 2 {
+				t.Fatalf("version status per device: assertions=%v skips=%v", assertions, skips)
+			}
+		})
+	}
+}
+
 func TestBuildPlanRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -270,6 +334,10 @@ func TestBuildPlanRefuses(t *testing.T) {
 		{"revision", func(in *BuildInput) { in.Published.Executable = false }, ErrNotExecutable},
 		{"step", func(in *BuildInput) { in.Published.Plan.Steps[1].Executable = false }, ErrNotExecutable},
 		{"version", func(in *BuildInput) { in.Request.ToVersion = "3.0" }, ErrBadVersionPair},
+		{"same switch version", func(in *BuildInput) {
+			in.Request.ToVersion = in.Request.FromVersion
+			in.Published.Plan.VersionPairs[0].To = in.Request.FromVersion
+		}, ErrBadVersionPair},
 		{"missing role", func(in *BuildInput) { delete(in.Request.Bindings, "follower") }, ErrBadBinding},
 		{"extra role", func(in *BuildInput) { in.Request.Bindings["other"] = []int64{30} }, ErrBadBinding},
 		{"min nodes", func(in *BuildInput) { in.Published.Plan.Roles[0].MinNodes = 2 }, ErrBadBinding},

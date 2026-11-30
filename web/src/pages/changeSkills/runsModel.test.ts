@@ -24,6 +24,7 @@ const sampleOptions: RunOptions = {
   content_digest: 'sha256:abc',
   component: 'nginx',
   kind: 'upgrade',
+  requires_version_pair: true,
   version_pairs: [{ from: '1.26.2', to: '1.26.3' }],
   roles: [
     { name: 'follower', min_nodes: 1, order: 2 },
@@ -251,6 +252,17 @@ describe('start form helpers', () => {
       params: { unit: 'nginx.service', batch: '5' },
     });
     expect(ok.hasError).toBe(false);
+  });
+
+  it('requires a version pair only when the run can switch versions', () => {
+    const state = {
+      versionIndex: 0,
+      bindings: { canary: [1], follower: [2] },
+      params: { unit: 'nginx.service', batch: '5' },
+    };
+    const noPair = { ...sampleOptions, version_pairs: [] };
+    expect(validateStartForm(noPair, state).versionPair).toBe(true);
+    expect(validateStartForm({ ...noPair, requires_version_pair: false }, state).hasError).toBe(false);
   });
 });
 

@@ -85,8 +85,12 @@ func ValidatePlan(in ValidateInput) Validation {
 		fail(RuleSchema, "", "kind", "处置计划类型未登记")
 	}
 
-	hasPair := false
+	switchesVersion := p.SwitchesVersion()
+	hasPair := !switchesVersion && in.FromVersion == "" && in.ToVersion == ""
 	for _, pair := range p.VersionPairs {
+		if !switchesVersion {
+			pair.From, pair.To = cmp.Or(pair.From, pair.To), cmp.Or(pair.To, pair.From)
+		}
 		if !versionPattern.MatchString(pair.From) || !versionPattern.MatchString(pair.To) {
 			fail(RuleVersionPair, "", "version_pairs", "版本号格式无效")
 		}

@@ -48,6 +48,7 @@ import {
   buildProgressMatrix,
   canResolveUnknownStep,
   canShowGroupApproval,
+  formatRunVersions,
   hasPrecheckFailure,
   isRunFrozen,
   observeRemainingMs,
@@ -137,6 +138,7 @@ export function ChangeRunDetailPage() {
   }
 
   const precheckFailed = hasPrecheckFailure(run);
+  const version = formatRunVersions(run.from_version, run.to_version);
   const frozen = isRunFrozen(run.status);
   const showGroupBtn = canShowGroupApproval(run);
   const canRefresh =
@@ -203,9 +205,7 @@ export function ChangeRunDetailPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-              <code className="font-mono text-fg">
-                {run.from_version} → {run.to_version}
-              </code>
+              {version && <code className="font-mono text-fg">{version}</code>}
               {run.component && <code className="font-mono text-fg">{run.component}</code>}
               <span>
                 {t('changeRuns:list.columns.requester')}: <strong className="font-medium text-fg">{run.requested_by}</strong>
@@ -458,7 +458,9 @@ export function ChangeRunDetailPage() {
                               </div>
 
                               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-dim">
-                                {step?.request_id ? (
+                                {step?.reason === 'version_unchecked' ? (
+                                  <span>{t('changeRuns:reasons.version_unchecked')}</span>
+                                ) : step?.request_id ? (
                                   <Link
                                     to={`/approvals?id=${step.request_id}`}
                                     onClick={event => event.stopPropagation()}

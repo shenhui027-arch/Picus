@@ -42,7 +42,7 @@ type Request struct {
 	DecisionNote  string     `json:"decision_note"`
 	SelfApproval  bool       `json:"self_approval"`
 	CreatedAt     time.Time  `json:"created_at"`
-	ExpiresAt     time.Time  `json:"expires_at"`
+	ExpiresAt     time.Time  `json:"expires_at,omitzero"` // zero for managed deliveries
 	// ExecuteBy is set on approval: the run must start before it.
 	ExecuteBy       *time.Time `json:"execute_by"`
 	StartedAt       *time.Time `json:"started_at"`
@@ -118,12 +118,30 @@ func selectColumns(withOutput bool) string {
 }
 
 func scanRequest(row pgx.Row) (Request, error) {
+	return scanRequestRow(row, false)
+}
+
+func scanApproval(row pgx.CollectableRow) (Request, error) {
+	return scanRequestRow(row, true)
+}
+
+func approvalColumns(withOutput bool) string {
+	return selectColumns(withOutput) + ", managed_self_approval"
+}
+
+func scanRequestRow(row pgx.Row, fromApprovalView bool) (Request, error) {
 	var r Request
-	err := row.Scan(&r.ID, &r.Action, &r.Params, &r.Steps, &r.Risk, &r.DeviceID, &r.DeviceName, &r.Reason, &r.ReasonFull, &r.Source,
+	var expiresAt *time.Time
+	var managedSelfApproval *bool
+	dest := []any{&r.ID, &r.Action, &r.Params, &r.Steps, &r.Risk, &r.DeviceID, &r.DeviceName, &r.Reason, &r.ReasonFull, &r.Source,
 		&r.IncidentID, &r.RequestedBy, &r.RequestedByName, &r.RequestedByID, &r.OriginKind, &r.OriginID, &r.OriginAuthor, &r.OriginAuthorID, &r.Status,
-		&r.DecidedBy, &r.DecidedByID, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &r.ExpiresAt, &r.ExecuteBy,
+		&r.DecidedBy, &r.DecidedByID, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &expiresAt, &r.ExecuteBy,
 		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText, &r.Record, &r.MaxTransfers,
-		&r.GrantedRoot, &r.GrantedUpload, &r.GrantedDownload, &r.MCP, &r.Change)
+		&r.GrantedRoot, &r.GrantedUpload, &r.GrantedDownload, &r.MCP, &r.Change}
+	if fromApprovalView {
+		dest = append(dest, &managedSelfApproval)
+	}
+	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -133,9 +151,14 @@ func scanRequest(row pgx.Row) (Request, error) {
 	if r.Steps == nil {
 		r.Steps = []actioncatalog.Step{}
 	}
+	if expiresAt != nil {
+		r.ExpiresAt = *expiresAt
+	}
 	// A pending withdrawal may use the decision columns. A cancellation after approval keeps
 	// the original decision and its execution deadline.
-	if r.Status != StatusPending && (r.Status != StatusCancelled || r.ExecuteBy != nil) {
+	if managedSelfApproval != nil {
+		r.SelfApproval = *managedSelfApproval
+	} else if r.Status != StatusPending && (r.Status != StatusCancelled || r.ExecuteBy != nil) {
 		r.SelfApproval = sameActor(r.DecidedByID, r.DecidedBy, r.RequestedByID, r.RequestedBy) ||
 			sameActor(r.DecidedByID, r.DecidedBy, r.OriginAuthorID, r.OriginAuthor)
 	}
@@ -285,9 +308,11 @@ func finish(ctx context.Context, db querier, id int64, o outcome) (bool, map[str
 
 type listFilter struct {
 	scope         string // "todo", "waiting", "mine" or "all"
+	kind          string // "action", "managed" or both when empty
 	username      string
 	userID        int64
 	canDecide     bool // the user may decide at all; todo is empty otherwise
+	canManage     bool // only administrators may decide managed deliveries
 	selfApproval  bool // the user may decide their own requests too (AllowSelfApproval)
 	limit, offset int
 }
@@ -298,6 +323,8 @@ type listFilter struct {
 const own = `(requested_by = $1 OR coalesce(requested_by_id = $2, FALSE)
 	OR (origin_author <> '' AND origin_author = $1) OR coalesce(origin_author_id = $2 AND $2 <> 0, FALSE))`
 
+const pendingApproval = `status = 'pending' AND (expires_at IS NULL OR expires_at > now())`
+
 // where is the condition of a scope, with the username as $1 and the user id as $2. Both must
 // appear in every condition so their types are known.
 func (f listFilter) where(scope string) string {
@@ -306,14 +333,18 @@ func (f listFilter) where(scope string) string {
 		if !f.canDecide {
 			return `FALSE AND $1::text IS NOT NULL AND $2::bigint IS NOT NULL`
 		}
+		pending := pendingApproval
+		if !f.canManage {
+			pending += ` AND source <> 'managed'`
+		}
 		if f.selfApproval {
-			return `status = 'pending' AND expires_at > now() AND NOT (` + own +
+			return pending + ` AND NOT (` + own +
 				` AND (source = 'change_run' OR (action = 'terminal.open' AND coalesce(params->>'root' = 'true', FALSE))))`
 		}
-		return `status = 'pending' AND expires_at > now() AND NOT ` + own
+		return pending + ` AND NOT ` + own
 	case "waiting":
 		// What the user asked for that still waits for someone else to decide.
-		return `status = 'pending' AND expires_at > now() AND ` + own
+		return pendingApproval + ` AND ` + own
 	case "mine":
 		return own
 	}
@@ -330,19 +361,26 @@ type listCounts struct {
 // listRequests returns a page of the scope without output, and the counts.
 func listRequests(ctx context.Context, db querier, f listFilter) ([]Request, listCounts, error) {
 	var counts listCounts
-	rows, err := db.Query(ctx, `SELECT `+selectColumns(false)+` FROM action_requests WHERE `+f.where(f.scope)+
+	var kind string
+	switch f.kind {
+	case "action":
+		kind = ` AND source <> 'managed'`
+	case "managed":
+		kind = ` AND source = 'managed'`
+	}
+	rows, err := db.Query(ctx, `SELECT `+approvalColumns(false)+` FROM approval_requests WHERE `+f.where(f.scope)+kind+
 		` ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`, f.username, f.userID, f.limit, f.offset)
 	if err != nil {
 		return nil, counts, fmt.Errorf("list action requests: %w", err)
 	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Request, error) { return scanRequest(row) })
+	items, err := pgx.CollectRows(rows, scanApproval)
 	if err != nil {
 		return nil, counts, fmt.Errorf("list action requests: %w", err)
 	}
 	if err := db.QueryRow(ctx, `SELECT
-		    (SELECT count(*) FROM action_requests WHERE `+f.where(f.scope)+`),
-		    (SELECT count(*) FROM action_requests WHERE `+f.where("todo")+`),
-		    (SELECT count(*) FROM action_requests WHERE `+f.where("waiting")+`)`, f.username, f.userID).
+		    (SELECT count(*) FROM approval_requests WHERE `+f.where(f.scope)+kind+`),
+		    (SELECT count(*) FROM approval_requests WHERE `+f.where("todo")+kind+`),
+		    (SELECT count(*) FROM approval_requests WHERE `+f.where("waiting")+kind+`)`, f.username, f.userID).
 		Scan(&counts.total, &counts.todo, &counts.waiting); err != nil {
 		return nil, counts, fmt.Errorf("count action requests: %w", err)
 	}

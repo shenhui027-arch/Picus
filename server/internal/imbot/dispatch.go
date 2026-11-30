@@ -232,6 +232,9 @@ func (m *Module) action(ctx context.Context, in inAction) actionResult {
 			toast, c := m.decide(ctx, in.Platform, b, user, id, true, "")
 			return actionResult{Toast: toast, Card: c}
 		}
+		if toast := m.approvalRefusal(ctx, id, user, lang); toast != "" {
+			return actionResult{Toast: toast}
+		}
 		m.reply(ctx, in.Platform, target{User: in.UserID}, text(lang, "reject_how", id))
 		return actionResult{}
 	}
@@ -287,21 +290,31 @@ func (m *Module) action(ctx context.Context, in inAction) actionResult {
 	return actionResult{Toast: toast, Card: &c}
 }
 
-func (m *Module) decide(ctx context.Context, platform string, b binding, user auth.User, requestID int64, approve bool, note string) (string, *card) {
-	lang := m.language(platform)
-	ctx = auth.WithSource(ctx, "im:"+platform+":"+b.IMUserID)
+func (m *Module) approvalRefusal(ctx context.Context, requestID int64, user auth.User, lang string) string {
 	req, err := m.deps.Approvals.Request(ctx, requestID)
 	if errors.Is(err, actions.ErrNotFound) {
-		return text(lang, "refuse.not_found"), nil
+		return text(lang, "refuse.not_found")
 	}
 	if err != nil {
 		m.logUnexpected("read approval before IM decision", err)
-		return text(lang, "failed"), nil
+		return text(lang, "failed")
+	}
+	if !req.CanDecideRole(user) {
+		return text(lang, "refuse.forbidden")
 	}
 	if actions.ConsoleOnly(req) {
-		return text(lang, "refuse.console_only"), nil
+		return text(lang, "refuse.console_only")
 	}
-	req, err = m.deps.Approvals.Decide(ctx, requestID, user, approve, note)
+	return ""
+}
+
+func (m *Module) decide(ctx context.Context, platform string, b binding, user auth.User, requestID int64, approve bool, note string) (string, *card) {
+	lang := m.language(platform)
+	ctx = auth.WithSource(ctx, "im:"+platform+":"+b.IMUserID)
+	if toast := m.approvalRefusal(ctx, requestID, user, lang); toast != "" {
+		return toast, nil
+	}
+	req, err := m.deps.Approvals.Decide(ctx, requestID, user, approve, note)
 	if err != nil {
 		var refusal *actions.Error
 		if errors.As(err, &refusal) {

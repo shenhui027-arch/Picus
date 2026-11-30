@@ -153,9 +153,13 @@ func (m *Module) todo(w http.ResponseWriter, r *http.Request, user auth.User) {
 	groups := map[string][]TodoItem{}
 	if approvalsOK {
 		for _, a := range approvals {
+			var until *time.Time
+			if !a.ExpiresAt.IsZero() {
+				until = &a.ExpiresAt
+			}
 			groups[TodoApproval] = append(groups[TodoApproval], TodoItem{
 				Kind: TodoApproval, ID: a.ID, At: a.CreatedAt, Action: a.Action, Device: a.DeviceName,
-				Risk: a.Risk, Who: displayName(a.RequestedByName, a.RequestedBy), Until: &a.ExpiresAt,
+				Risk: a.Risk, Who: displayName(a.RequestedByName, a.RequestedBy), Until: until,
 			})
 		}
 	} else {

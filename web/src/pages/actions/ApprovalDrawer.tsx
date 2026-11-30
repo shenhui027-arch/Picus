@@ -32,7 +32,7 @@ const stopped = (status: ActionRequest['status']) => status === 'rejected' || st
 function useSteps(request: ActionRequest): Step[] {
   const { t } = useTranslation('actions', { keyPrefix: 'steps' });
   const timezone = useTimezone();
-  const at = (value: string | null) => (value ? formatClock(value, timezone) : '');
+  const at = (value: string | null | undefined) => (value ? formatClock(value, timezone) : '');
   const { status } = request;
   const ran = status === 'succeeded' || status === 'failed' || status === 'unknown';
   // Approved, but the run could not start before its deadline: the approval stands, the run never happened.
@@ -46,7 +46,7 @@ function useSteps(request: ActionRequest): Step[] {
   const mcp = isMcp(request);
   // Never sent: an external call stopped by the checks made just before it (tool gone or changed, service off or
   // unreachable), or an Edge action that failed before its request was written (offline, refused for the protocol).
-  const neverStarted = status === 'failed' && (!request.started_at || (mcp ? notCalled : notSent).has(request.error_code));
+  const neverStarted = request.source !== 'managed' && status === 'failed' && (!request.started_at || (mcp ? notCalled : notSent).has(request.error_code));
   const tm = (key: string) => (mcp ? t(`mcp.${key}`, { defaultValue: t(key) }) : t(key));
   // A window cut short keeps its approval; it is cancelled only to close the request, and says why.
   const early = endedEarly(request);
@@ -79,7 +79,7 @@ function useSteps(request: ActionRequest): Step[] {
         : status === 'unknown' ? t('unknownResult')
         : status === 'failed' ? (request.exit_code !== null && request.error_code === 'exit_nonzero' ? t('exitCode', { code: request.exit_code }) : t('failed'))
           : inFlight(status) ? t('pending') : '',
-      when: span,
+      when: request.source === 'managed' ? at(request.finished_at) : span,
     },
   ];
 }
@@ -399,9 +399,10 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
   const terminal = isTerminal(request);
   const changeRun = isChangeRun(request);
   const { t: tm } = useTranslation('actions', { keyPrefix: 'mcp' });
-  const canDecide = canApproveActionRequest(request, me?.username);
-  // The requester cannot approve their own request; viewers cannot decide at all.
-  const blocked = !canDecide && (changeRun && me?.username === request.requested_by ? tc('selfBlocked') : canOperate ? t('needsOther') : t('readOnly'));
+  const managedAdminRequired = request.source === 'managed' && me?.role !== 'admin';
+  const canDecide = !managedAdminRequired && canApproveActionRequest(request, me?.username);
+  const blocked = !canDecide && (managedAdminRequired ? t('managedAdminRequired')
+    : changeRun && me?.username === request.requested_by ? tc('selfBlocked') : canOperate ? t('needsOther') : t('readOnly'));
 
   // Once decided, the bar stays and says where the request went, so the drawer does not jump while it runs.
   if (request.status !== 'pending') {
@@ -520,6 +521,7 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
   const terminal = isTerminal(request);
   const call = request.mcp;
   const group = isChangeGroup(request);
+  const managed = request.source === 'managed';
   const deadline = request.execute_by ? Date.parse(request.execute_by) : null;
   const device = useDeviceOf(request);
   return (
@@ -538,7 +540,7 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
         <TerminalCard request={request} device={device} reason={false} />
       ) : call ? (
         <McpCallBlock call={call} />
-      ) : !group ? (
+      ) : !group && !managed ? (
         <section>
           <SectionTitle>{t('drawer.commands')}</SectionTitle>
           <StepsBlock steps={request.steps} />
@@ -557,7 +559,9 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
         <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
           {!call && !group && <Fact label={t('drawer.where')}>{t('drawer.whereText', { device: request.device_name })}</Fact>}
           <Fact label={t('drawer.impact')}>{t(`catalog.${request.action}.impact`, { defaultValue: '—' })}</Fact>
-          <Fact label={t('drawer.undo')}>{t(`catalog.${request.action}.undo`, { defaultValue: '—' })}</Fact>
+          {managed
+            ? <Fact label="SHA-256">{request.params.sha256}</Fact>
+            : <Fact label={t('drawer.undo')}>{t(`catalog.${request.action}.undo`, { defaultValue: '—' })}</Fact>}
         </dl>
       )}
 
@@ -582,7 +586,7 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
                 {request.origin_kind === 'workflow' && <span className="-my-1"><InfoTip>{t('drawer.workflowReason')}</InfoTip></span>}
               </span>
             </SectionTitle>
-            <Reason request={request} />
+            {managed ? <p className="m-0 text-[13px] leading-[22px] text-muted">{t(`managed.trigger.${request.params.trigger}`)}</p> : <Reason request={request} />}
             {request.origin_kind === 'workflow' && request.origin_id !== null && <WorkflowOrigin runID={request.origin_id} author={request.origin_author ?? ''} />}
           </>
         )}
@@ -616,7 +620,7 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
           {terminal && deadline !== null && <WindowCountdown deadline={deadline} />}
         </p>
       )}
-      {request.status === 'pending' && (
+      {request.status === 'pending' && request.expires_at && (
         <p className="m-0 text-xs text-dim">
           {t('drawer.expires')}{' '}
           <Tooltip content={formatDateTime(request.expires_at, timezone)}>

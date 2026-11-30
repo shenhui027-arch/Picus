@@ -68,7 +68,7 @@ func (m *Module) deliverNow(w http.ResponseWriter, r *http.Request, user auth.Us
 	if !ok {
 		return
 	}
-	delivery, err := m.propose(r.Context(), id, user.Username, true)
+	delivery, err := m.propose(r.Context(), id, user, true)
 	delivery.MayDecide = m.MayDecide(delivery, user)
 	m.answer(w, r, http.StatusCreated, delivery, err)
 }

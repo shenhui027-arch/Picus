@@ -55,6 +55,9 @@ const (
 	OriginWorkflow      = "workflow"
 )
 
+// SourceManaged identifies deliveries projected into the approval center by the store.
+const SourceManaged = "managed"
+
 // Devices is what this module needs of the devices module; *devices.Module satisfies it.
 type Devices interface {
 	Devices(ctx context.Context) ([]devices.Device, error)
@@ -78,6 +81,7 @@ type Module struct {
 	// onChange / onChangeEnded are package changerun's hooks (changestep.go).
 	onChange      ChangeApprovedHook
 	onChangeEnded func(ctx context.Context, req Request)
+	decideManaged func(context.Context, int64, auth.User, bool, string) error
 	mcp           MCPExecutor
 	onResult      func(ctx context.Context, req Request)
 	// selfApproval lets a person decide their own requests (AllowSelfApproval); off by default.
@@ -91,10 +95,16 @@ func (m *Module) AllowSelfApproval(on bool) { m.selfApproval = on }
 // SelfApprovalAllowed reports whether the module allows users to decide their own requests.
 func (m *Module) SelfApprovalAllowed() bool { return m.selfApproval }
 
-// barred reports whether user may not decide their own request. A request for root and a change
-// run's request always need another person to approve them.
+// UseManagedDecisions routes decisions for projected deliveries to their owning module.
+func (m *Module) UseManagedDecisions(decide func(context.Context, int64, auth.User, bool, string) error) {
+	m.decideManaged = decide
+}
+
+// barred applies the managed role and self-approval requirements. A request for root and a
+// change run's request always need another person to approve them.
 func (m *Module) barred(r Request, user auth.User) bool {
-	return isOwn(r, user) && (!m.selfApproval || TerminalRootAsked(r) || r.Source == SourceChangeRun)
+	return (r.Source == SourceManaged && !r.CanDecideRole(user)) ||
+		(isOwn(r, user) && (!m.selfApproval || TerminalRootAsked(r) || r.Source == SourceChangeRun))
 }
 
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {
@@ -150,6 +160,7 @@ func refuse(status int, code, message string) *Error {
 }
 
 var (
+	errForbidden           = refuse(http.StatusForbidden, "forbidden", "没有权限执行这个操作")
 	errNotFoundAPI         = refuse(http.StatusNotFound, "not_found", "审批单不存在")
 	errNotPending          = refuse(http.StatusConflict, "not_pending", "审批单已经处理过了")
 	errExpired             = refuse(http.StatusConflict, "expired", "审批单已过期")
@@ -242,17 +253,17 @@ var ErrNotFound = errNotFound
 
 // Request reads one action request, including its execution output.
 func (m *Module) Request(ctx context.Context, id int64) (Request, error) {
-	return getRequest(ctx, m.pool, id, false)
+	return scanRequestRow(m.pool.QueryRow(ctx, `SELECT `+approvalColumns(true)+` FROM approval_requests WHERE id = $1`, id), true)
 }
 
 // Pending lists the requests waiting for a decision, oldest first, without output.
 func (m *Module) Pending(ctx context.Context) ([]Request, error) {
-	rows, err := m.pool.Query(ctx, `SELECT `+selectColumns(false)+` FROM action_requests
-		WHERE status = 'pending' AND expires_at > now() ORDER BY id`)
+	rows, err := m.pool.Query(ctx, `SELECT `+approvalColumns(false)+` FROM approval_requests
+		WHERE `+pendingApproval+` ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list pending action requests: %w", err)
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Request, error) { return scanRequest(row) })
+	return pgx.CollectRows(rows, scanApproval)
 }
 
 // MayDecide reports whether the user's role and the self-approval setting allow them to decide r.
@@ -260,11 +271,24 @@ func (m *Module) MayDecide(r Request, user auth.User) bool {
 	return user.Can("operator") && !m.barred(r, user)
 }
 
+// CanDecideRole reports whether the user's role lets them decide this kind of request.
+func (r Request) CanDecideRole(user auth.User) bool {
+	if r.Source == SourceManaged {
+		return user.Can("admin")
+	}
+	return user.Can("operator")
+}
+
+// AwaitingDecision reports whether an approval is pending and its deadline, if any, has not passed.
+func (r Request) AwaitingDecision(now time.Time) bool {
+	return r.Status == StatusPending && (r.ExpiresAt.IsZero() || r.ExpiresAt.After(now))
+}
+
 // Decide approves or rejects a request for a person who is not at the console (the IM bot). It is
 // the console's own path, with every check it makes; a refusal is an *Error.
 func (m *Module) Decide(ctx context.Context, id int64, user auth.User, approve bool, note string) (Request, error) {
 	if !user.Can("operator") {
-		return Request{}, refuse(http.StatusForbidden, "forbidden", "没有权限执行这个操作")
+		return Request{}, errForbidden
 	}
 	// These requests need the full details available only at the console.
 	if req, err := getRequest(ctx, m.pool, id, false); err == nil && ConsoleOnly(req) {
@@ -420,7 +444,7 @@ func (m *Module) markNoApprover(ctx context.Context, reqs []Request, now time.Ti
 	loaded := false
 	for i := range reqs {
 		r := &reqs[i]
-		if r.Status != StatusPending || !r.ExpiresAt.After(now) {
+		if !r.AwaitingDecision(now) {
 			continue
 		}
 		if !loaded {
@@ -431,7 +455,7 @@ func (m *Module) markNoApprover(ctx context.Context, reqs []Request, now time.Ti
 			}
 			loaded = true
 		}
-		r.NoApprover = !slices.ContainsFunc(approvers, func(u auth.User) bool { return !m.barred(*r, u) })
+		r.NoApprover = !slices.ContainsFunc(approvers, func(u auth.User) bool { return m.MayDecide(*r, u) })
 	}
 }
 
@@ -584,6 +608,28 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 	})
 	if err != nil {
 		return Request{}, err
+	}
+	if refusal == errNotFoundAPI {
+		managed, err := m.Request(ctx, id)
+		if errors.Is(err, ErrNotFound) || (err == nil && managed.Source != SourceManaged) {
+			return Request{}, errNotFoundAPI
+		}
+		if err != nil {
+			return Request{}, err
+		}
+		if !managed.CanDecideRole(user) {
+			return Request{}, errForbidden
+		}
+		if m.decideManaged == nil {
+			return Request{}, errNotFoundAPI
+		}
+		if err := m.decideManaged(ctx, id, user, approve, note); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return Request{}, errNotFoundAPI
+			}
+			return Request{}, err
+		}
+		return m.Request(ctx, id)
 	}
 	if req.Status == StatusRejected && refusal == nil || req.Status == StatusExpired && refusal == errExpired {
 		m.notify(ctx, id)
@@ -746,10 +792,9 @@ func (m *Module) View(ctx context.Context, r Request, user auth.User) Request {
 // forUser fills in what user may do with the request, and hides the output from viewers: what a
 // command printed on a host can say more than the console otherwise shows them.
 func (m *Module) forUser(r Request, user auth.User, now time.Time) Request {
-	pending := r.Status == StatusPending && r.ExpiresAt.After(now)
-	r.CanDecide = pending && m.MayDecide(r, user)
+	r.CanDecide = r.AwaitingDecision(now) && m.MayDecide(r, user)
 	notStarted := r.Status == StatusPending || (r.Status == StatusApproved && r.Action != ActionTerminal)
-	r.CanCancel = notStarted && user.Can("operator") && mayCancel(r, user)
+	r.CanCancel = r.Source != SourceManaged && notStarted && user.Can("operator") && mayCancel(r, user)
 	r.CanOpen = r.Action == ActionTerminal && r.Status == StatusApproved && r.ExecuteBy != nil && r.ExecuteBy.After(now) &&
 		user.Can("operator") && r.RequestedByID != nil && *r.RequestedByID == user.ID
 	if r.MCP != nil {

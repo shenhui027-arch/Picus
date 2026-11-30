@@ -23,6 +23,29 @@ var testDatabase = testdb.NewTemplate("pages")
 
 func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
 
+func TestManagedApprovalSourceRequiresAdmin(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	var id int64
+	if err := pool.QueryRow(ctx, `WITH device AS (INSERT INTO devices (name) VALUES ('page-approval') RETURNING id),
+		target AS (INSERT INTO managed_targets (kind, device_id, created_by, updated_by)
+		SELECT 'prometheus_rules', id, 'alice', 'alice' FROM device RETURNING id)
+		INSERT INTO managed_deliveries (target_id, sha256, size, status, "trigger", requested_by)
+		SELECT id, 'digest', 20, 'pending', 'manual', 'alice' FROM target RETURNING approval_id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"viewer", "operator", "admin"} {
+		user := auth.User{Role: role, ID: 1}
+		var allowed bool
+		err := pool.QueryRow(ctx, `SELECT `+permittedSource+`
+			FROM (VALUES ('approval', $4::bigint, 'viewer', NULL::bigint)) s(source_type, source_id, min_role, owner_id)`,
+			rolesOf(user), user.ID, user.Can("admin"), id).Scan(&allowed)
+		if err != nil || allowed != user.Can("admin") {
+			t.Fatalf("managed approval source for %s: allowed = %v, %v", role, allowed, err)
+		}
+	}
+}
+
 func TestFilterSnapshotHidesDerivedData(t *testing.T) {
 	s := Snapshot{
 		Header: ResolvedHeader{Title: "private finding", Refs: []string{"E2"}, Badges: []ResolvedField{

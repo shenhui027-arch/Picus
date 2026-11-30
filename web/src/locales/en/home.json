@@ -199,6 +199,7 @@
       "onHost": "{{actor}} {{what}} on {{subject}}",
       "otherOnHost": "{{actor}} ran {{what}} on {{subject}}",
       "otherWithoutHost": "{{actor}} ran {{what}}",
+      "managedDecision": "{{actor}} reviewed {{what}} on {{subject}}",
       "mcpCall": "{{actor}} called an external tool",
       "mcpCallSubject": "{{actor}} called external tool {{subject}}"
     },

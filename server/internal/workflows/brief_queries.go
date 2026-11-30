@@ -27,12 +27,16 @@ func BriefReadTools(pool *pgxpool.Pool, zone string) []agent.Tool {
 		return agent.Tool{
 			Name: name, Brief: description, Description: description, MinRole: "viewer", ReadOnly: true, Source: "builtin",
 			Schema: json.RawMessage(`{"type":"object","additionalProperties":false}`),
-			Run: func(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+			Run: func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 				if decodeConfig(raw, &struct{}{}) != nil {
 					return agent.ToolResult{}, &agent.UserError{Message: "此简报查询不需要参数"}
 				}
 				var result string
-				err := pool.QueryRow(ctx, query, args...).Scan(&result)
+				queryArgs := args
+				if name == briefActivity {
+					queryArgs = append(slices.Clone(args), user.Can("admin"))
+				}
+				err := pool.QueryRow(ctx, query, queryArgs...).Scan(&result)
 				return agent.ToolResult{Content: result, Summary: description}, err
 			},
 		}
@@ -267,7 +271,8 @@ WITH days AS (
 SELECT jsonb_build_object(
 	'alerts', (SELECT count(*) FROM incident_alert_cycles WHERE status = 'firing'),
 	'active_incidents', (SELECT count(*) FROM incidents WHERE status IN ('firing', 'acknowledged')),
-	'approvals', (SELECT count(*) FROM action_requests WHERE status = 'pending' AND expires_at > now()),
+	'approvals', (SELECT count(*) FROM approval_requests WHERE status = 'pending'
+		AND (expires_at IS NULL OR expires_at > now()) AND (source <> 'managed' OR $2::boolean)),
 	'categories', (SELECT jsonb_agg(jsonb_build_object('label', to_char(day, 'MM-DD'), 'value', count, 'unit', 'count') ORDER BY day) FROM counts)
 )`
 
