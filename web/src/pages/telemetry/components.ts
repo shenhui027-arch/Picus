@@ -34,3 +34,21 @@ export function groupComponents(items: ServiceComponent[], { search = '', onlyAb
   }
   return groups;
 }
+
+export interface NamedInstances {
+  name: string;
+  /** The first instance of that name, which the chip links to. */
+  id: number;
+  count: number;
+}
+
+/** Instances that share a name (one per machine, say) collapsed into one entry, first-seen order kept. */
+export function instancesByName(list: readonly { id: number; name: string }[]): NamedInstances[] {
+  const out: NamedInstances[] = [];
+  for (const item of list) {
+    const seen = out.find(entry => entry.name === item.name);
+    if (seen) seen.count++;
+    else out.push({ name: item.name, id: item.id, count: 1 });
+  }
+  return out;
+}
