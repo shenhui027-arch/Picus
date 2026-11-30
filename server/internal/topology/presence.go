@@ -345,11 +345,11 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 		}
 		if n.kind() == string(discover.KindService) {
 			end := l.of(id)
-			if end.basis == basisContainer || end.basis == basisKube {
+			if end.observedPlacement() {
 				// A confirmed stop takes precedence over trace sightings.
 				switch end.state {
 				case lifeDown:
-					p.State, p.Reason = presenceDisconnected, ""
+					p.State, p.Reason = presenceDisconnected, "service_offline"
 				case lifeUnknown:
 					// Fresh traces still prove the service is present when instances cannot be checked.
 					if p.State != presenceOnline || !slices.Contains(p.Sources, string(discover.SourceTraces)) {

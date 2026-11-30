@@ -6,6 +6,14 @@ vi.mock('./common', () => ({ rangePresets: [] }));
 
 const all = '{service_name=~".+"}';
 
+it('filters the detected Loki service label in the stream selector', () => {
+  const query = '{app=~".+", env="prod"} | detected_level="info"';
+  const picked = toggleFacet(query, 'app', 'checkout', 'app');
+  expect(picked).toBe('{app="checkout", env="prod"} | detected_level="info"');
+  expect(facetValue(picked, 'app', 'app')).toBe('checkout');
+  expect(withoutFacet(picked, 'app', 'app')).toBe('{env="prod"} | detected_level="info"');
+});
+
 describe('toggleFacet', () => {
   it('puts a stream label into the selector and toggles it off again', () => {
     const picked = toggleFacet(all, 'service_name', 'sshd');

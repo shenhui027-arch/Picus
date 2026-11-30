@@ -98,7 +98,7 @@ func logSampleStreamMatches(head, line lokiLine) bool {
 	return true
 }
 
-func logSampleContinuations(ctx context.Context, m *Module, query string, heads []lokiLine) {
+func logSampleContinuations(ctx context.Context, m *Module, query string, heads []lokiLine, serviceLabel string) {
 	selector := logSampleSelector(query)
 	if selector == "" {
 		return
@@ -113,7 +113,7 @@ func logSampleContinuations(ctx context.Context, m *Module, query string, heads 
 			head := heads[i]
 			streamSelector := selector
 			if service := head.labels[serviceLabel]; service != "" {
-				streamSelector = overviewServiceSelector(selector, service)
+				streamSelector = overviewServiceSelector(selector, serviceLabel, service)
 			}
 			start := time.Unix(0, head.ns)
 			lines, err := readLokiLines(ctx, m, streamSelector, timeRange{start, start.Add(2 * time.Second)}, 80, true)
@@ -267,7 +267,8 @@ func (m *Module) logSamples(w http.ResponseWriter, r *http.Request, _ auth.User)
 		}
 		selected = append(selected, line)
 	}
-	logSampleContinuations(ctx, m, query, selected)
+	serviceLabel := m.lokiServiceLabel(ctx)
+	logSampleContinuations(ctx, m, query, selected, serviceLabel)
 	for _, line := range selected {
 		body.Items = append(body.Items, logSampleItem{
 			NS: strconv.FormatInt(line.ns, 10), Time: nsToMs(line.ns), Line: truncateLogLine(line.line, 4000),

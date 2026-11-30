@@ -1,10 +1,13 @@
 package topology
 
 import (
+	"context"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
+	"picus/internal/telemetry"
 	"picus/internal/topology/discover"
 )
 
@@ -29,7 +32,7 @@ const (
 // life is whether a node is up, as the endpoint of a traffic relation sees it.
 type life struct {
 	state  string    // lifeUp, lifeDown, lifeUnknown
-	since  time.Time // when it last came up; zero when unknown or it has no signal of its own
+	since  time.Time // when it last changed state; zero when unknown or there is no signal
 	basis  string    // what decided: basisContainer, basisKube, basisEdge, basisTraces, basisNone
 	reason string    // lifeUnknown: an unknown* code
 }
@@ -42,7 +45,7 @@ type lives struct {
 	snap       snapshot
 	health     *sourceHealth
 	byID       map[int64]*nodeRow
-	runsOn     map[int64][]int64
+	runsOn     map[int64][]edgeRow
 	containers map[int64]map[string]int64 // host id -> container key -> node id
 	memo       map[int64]life
 }
@@ -50,7 +53,7 @@ type lives struct {
 func newLives(snap snapshot, h *sourceHealth) *lives {
 	l := &lives{
 		snap: snap, health: h, byID: make(map[int64]*nodeRow, len(snap.nodes)),
-		runsOn: map[int64][]int64{}, containers: map[int64]map[string]int64{}, memo: map[int64]life{},
+		runsOn: map[int64][]edgeRow{}, containers: map[int64]map[string]int64{}, memo: map[int64]life{},
 	}
 	for i := range snap.nodes {
 		row := &snap.nodes[i]
@@ -64,7 +67,7 @@ func newLives(snap snapshot, h *sourceHealth) *lives {
 	}
 	for _, row := range snap.edges {
 		if row.Relation == relationRunsOn {
-			l.runsOn[row.From] = append(l.runsOn[row.From], row.To)
+			l.runsOn[row.From] = append(l.runsOn[row.From], row)
 		}
 	}
 	return l
@@ -81,6 +84,223 @@ func (l *lives) upSince(row *nodeRow) time.Time {
 	return l.snap.now
 }
 
+// serviceLivenessCache is for standalone service monitoring requests. Graph requests pass their
+// own snapshot so their status verdict and presence use the same observation.
+type serviceLivenessCache struct {
+	mu    sync.Mutex
+	until time.Time
+	down  map[string]telemetry.Liveness
+}
+
+type graphLivenessKey struct{}
+
+// ServiceLiveness reports confirmed outages for the requested service identities.
+func (m *Module) ServiceLiveness(ctx context.Context, keys []telemetry.ServiceID) map[telemetry.ServiceID]telemetry.Liveness {
+	down, present := ctx.Value(graphLivenessKey{}).(map[string]telemetry.Liveness)
+	if !present {
+		cache := &m.serviceLiveness
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		if !time.Now().Before(cache.until) {
+			snap, err := m.store.load(ctx)
+			if err != nil {
+				return nil
+			}
+			devs, err := m.deviceStatuses(ctx)
+			if err != nil {
+				return nil
+			}
+			cache.down = newLives(snap, m.health(snap, devs)).serviceLiveness()
+			cache.until = time.Now().Add(20 * time.Second)
+		}
+		down = cache.down
+	}
+	out := make(map[telemetry.ServiceID]telemetry.Liveness)
+	for _, id := range keys {
+		if end, ok := down[discover.ServiceKey(id.Namespace, id.Environment, id.Name)]; ok {
+			out[id] = end
+		}
+	}
+	return out
+}
+
+func (l *lives) serviceLiveness() map[string]telemetry.Liveness {
+	out := make(map[string]telemetry.Liveness)
+	for _, row := range l.snap.nodes {
+		if row.Kind != string(discover.KindService) {
+			continue
+		}
+		end := l.of(row.ID)
+		if end.state != lifeDown || !end.observedPlacement() {
+			continue
+		}
+		p := l.snap.states[nodeObject(row.ID)]
+		if p.Reason == "service_offline" && (p.State == presenceDisconnected || p.State == presenceKnownOffline) &&
+			!p.Since.IsZero() && (end.since.IsZero() || p.Since.Before(end.since)) {
+			end.since = p.Since
+		}
+		out[row.Key] = telemetry.Liveness{DownSince: end.since}
+	}
+	return out
+}
+
+func (end life) observedPlacement() bool {
+	return end.basis == basisContainer || end.basis == basisKube || end.basis == basisEdge
+}
+
+// servicePlacement combines all known instance locations. An unverified location prevents a
+// confirmed outage, and a single observed running instance is sufficient to keep the service up.
+func (l *lives) servicePlacement(service *nodeRow) life {
+	var best life
+	record := func(end life) {
+		switch {
+		case best.state == "",
+			end.state == lifeUp && (best.state != lifeUp || end.since.Before(best.since)),
+			end.state == lifeUnknown && best.state == lifeDown,
+			end.state == lifeDown && best.state == lifeDown && (end.since.IsZero() || (!best.since.IsZero() && end.since.After(best.since))):
+			best = end
+		}
+	}
+	containerHosts := map[int64]bool{}
+	workloadHosts := map[int64]bool{}
+	explicitHosts := map[int64]bool{}
+	var otherHosts []*nodeRow
+	for _, edge := range l.runsOn[service.ID] {
+		target := l.byID[edge.To]
+		if target == nil {
+			continue
+		}
+		switch target.Kind {
+		case string(discover.KindContainer):
+			containerHosts[target.OwnerID] = true
+			record(l.of(target.ID))
+		case string(discover.KindWorkload):
+			for _, placement := range l.runsOn[target.ID] {
+				if placement.Source == string(discover.SourceKube) {
+					workloadHosts[placement.To] = true
+				}
+			}
+			record(l.of(target.ID))
+		case string(discover.KindHost):
+			if edge.Source == string(discover.SourceEdge) &&
+				(edge.Detail["via"] == "otel" || edge.Detail[discover.AttrServiceListeners] != nil || edge.Detail[discover.AttrServiceProcesses] != nil) {
+				explicitHosts[target.ID] = true
+				record(l.hostProcessLife(service, target, edge))
+			}
+			otherHosts = append(otherHosts, target)
+		}
+	}
+	for _, edge := range l.runsOn[service.ID] {
+		if edge.Source != string(discover.SourceEdge) || edge.Detail["via"] != "container" || containerHosts[edge.To] {
+			continue
+		}
+		host := l.byID[edge.To]
+		if host == nil || host.Kind != string(discover.KindHost) {
+			continue
+		}
+		explicitHosts[host.ID] = true
+		observed := l.freshOnlineEdge(host)
+		containers, _ := host.Attrs[discover.AttrContainers].(map[string]any)
+		end := life{state: lifeUnknown, basis: basisContainer, reason: unknownSourcePartial}
+		if observed.After(edge.LastSeen) && containers["state"] == discover.ContainersCollected && attrInt(containers, "dropped") == 0 {
+			end = life{state: lifeDown, basis: basisContainer}
+		}
+		record(end)
+	}
+	// An additional managed host known only from traces cannot confirm the absence of a process.
+	if best.state == lifeDown {
+		for _, host := range otherHosts {
+			if attrInt(host.Attrs, discover.AttrDeviceID) > 0 && !explicitHosts[host.ID] && !containerHosts[host.ID] && !workloadHosts[host.ID] {
+				return life{state: lifeUnknown, basis: basisEdge, reason: unknownSourcePartial}
+			}
+		}
+	}
+	return best
+}
+
+func (l *lives) freshOnlineEdge(host *nodeRow) time.Time {
+	source := string(discover.SourceEdge)
+	deviceID := attrInt(host.Attrs, discover.AttrDeviceID)
+	if deviceID == 0 || l.health.devices[deviceID].Status != "online" ||
+		l.health.unavailable(source, strconv.FormatInt(deviceID, 10), "") != "" {
+		return time.Time{}
+	}
+	for _, s := range host.Sources {
+		if s.Source == source && !s.Weak && !s.LastSeen.IsZero() && l.snap.now.Sub(s.LastSeen) <= l.health.window(source) {
+			return s.LastSeen
+		}
+	}
+	return time.Time{}
+}
+
+func placementStrings(value any) []string {
+	items, _ := value.([]any)
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, ok := item.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (l *lives) hostProcessLife(service, host *nodeRow, edge edgeRow) life {
+	unknown := life{state: lifeUnknown, basis: basisEdge, reason: unknownSourcePartial}
+	observed := l.freshOnlineEdge(host)
+	if observed.IsZero() || host.Attrs[discover.AttrListenersMissing] != false ||
+		host.Attrs[discover.AttrListenersTruncated] == true || host.Attrs[discover.AttrListenersIncomplete] == true {
+		return unknown
+	}
+	listeners, ok := host.Attrs["listeners"].([]any)
+	if !ok {
+		return unknown
+	}
+	processes := placementStrings(edge.Detail[discover.AttrServiceProcesses])
+	if process, _ := edge.Detail["process"].(string); process != "" && !slices.Contains(processes, process) {
+		processes = append(processes, process)
+	}
+	ports := placementStrings(edge.Detail[discover.AttrServiceListeners])
+	if len(processes) == 0 && len(ports) == 0 {
+		return unknown
+	}
+	var ownerUnknown bool
+	for _, raw := range listeners {
+		listener, _ := raw.(map[string]any)
+		if container, _ := listener["container"].(string); container != "" {
+			continue
+		}
+		identity, _ := listener[discover.AttrListenerService].(string)
+		protocol, _ := listener["protocol"].(string)
+		process, _ := listener["process"].(string)
+		socket := protocol + "/" + strconv.Itoa(int(attrInt(listener, "port")))
+		if identity == service.Key || identity == "" && (slices.Contains(processes, process) || slices.Contains(ports, socket)) {
+			return life{state: lifeUp, basis: basisEdge, since: l.upSince(host)}
+		}
+		// With legacy process-only evidence, an unreadable listener owner leaves the instance unknown.
+		ownerUnknown = ownerUnknown || identity == "" && process == "" && len(ports) == 0
+	}
+	if ownerUnknown || observed.Before(edge.LastSeen) {
+		return unknown
+	}
+	return life{state: lifeDown, basis: basisEdge}
+}
+
+func (l *lives) downSince(row *nodeRow, source string) time.Time {
+	p := l.snap.states[nodeObject(row.ID)]
+	if (p.State == presenceDisconnected || p.State == presenceKnownOffline) && !p.Since.IsZero() {
+		return p.Since
+	}
+	for _, s := range row.Sources {
+		if s.Source == source && !s.LastSeen.IsZero() {
+			if expires := s.LastSeen.Add(l.health.window(source)); !expires.After(l.snap.now) {
+				return expires
+			}
+			return s.LastSeen
+		}
+	}
+	return time.Time{}
+}
+
 func (l *lives) of(id int64) life {
 	if value, ok := l.memo[id]; ok {
 		return value
@@ -93,27 +313,8 @@ func (l *lives) of(id int64) life {
 	value := life{state: lifeUp, basis: basisNone}
 	switch row.Kind {
 	case string(discover.KindService):
-		// Edge process evidence takes priority over kube once PR-4/PR-7 provide it.
-		for _, kind := range [...]discover.Kind{discover.KindContainer, discover.KindWorkload} {
-			var best life
-			for _, to := range l.runsOn[id] {
-				if target := l.byID[to]; target == nil || target.Kind != string(kind) {
-					continue
-				}
-				end := l.of(to)
-				switch {
-				case best.state == "",
-					end.state == lifeUp && (best.state != lifeUp || end.since.Before(best.since)),
-					end.state == lifeUnknown && best.state == lifeDown:
-					best = end
-				}
-			}
-			if best.state != "" {
-				value = best
-				break
-			}
-		}
-		if value.basis != basisNone {
+		if placement := l.servicePlacement(row); placement.state != "" {
+			value = placement
 			break
 		}
 		source := string(discover.SourceTraces)
@@ -156,7 +357,8 @@ func (l *lives) of(id int64) life {
 		switch row.Attrs[discover.AttrWorkloadStatus] {
 		case "healthy", "degraded":
 			value.state, value.since = lifeUp, l.upSince(row)
-		case "down", "idle":
+		case "down":
+			value.since = l.downSince(row, string(discover.SourceKube))
 		default:
 			value.state, value.reason = lifeUnknown, unknownSourcePartial
 		}
@@ -202,11 +404,16 @@ func (l *lives) of(id int64) life {
 					since = l.upSince(row)
 				}
 				value.state, value.since = lifeUp, since
+			} else if state, _ := row.Attrs[discover.AttrContainerState].(string); fresh && (state == "" || state == "unknown") {
+				value.state, value.reason = lifeUnknown, unknownSourcePartial
 			}
 		} else if fresh {
 			value.state, value.since = lifeUp, l.upSince(row)
 		} else if why := h.unavailable(source, scope, ""); why != "" {
 			value.state, value.reason = lifeUnknown, why
+		}
+		if value.state == lifeDown {
+			value.since = l.downSince(row, source)
 		}
 	case string(discover.KindProcess):
 		// Seen only through its connections, which a snapshot may miss: it is up while its machine is.
@@ -224,6 +431,8 @@ func (l *lives) of(id int64) life {
 		if value.state == lifeDown {
 			if deviceID := attrInt(row.Attrs, discover.AttrDeviceID); deviceID > 0 && h.devices != nil && h.devices[deviceID].Status != "online" {
 				value.state, value.reason = lifeUnknown, unknownEdgeOffline
+			} else {
+				value.since = l.downSince(row, string(discover.SourceEdge))
 			}
 		}
 	}

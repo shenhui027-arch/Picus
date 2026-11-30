@@ -1,0 +1,41 @@
+dialect: otel_spanmetrics
+display: OpenTelemetry spanmetrics connector
+object: span
+priority: 20
+trace:
+  requests: traces_span_metrics_calls_total
+  duration:
+    - metric: traces_span_metrics_duration_milliseconds_bucket
+      unit: ms
+    - metric: traces_span_metrics_duration_seconds_bucket
+      unit: s
+labels:
+  service:
+    from: traces_span_metrics_calls_total
+    candidates: [service_name, service]
+    default: service_name
+  status:
+    from: traces_span_metrics_calls_total
+    candidates: [status_code, otel_status_code]
+    default: status_code
+series:
+  - name: traces_span_metrics_calls_total
+    meaning: "调用次数"
+  - name: traces_span_metrics_duration_milliseconds_bucket
+    meaning: "调用延迟分布"
+  - name: traces_span_metrics_duration_seconds_bucket
+    meaning: "调用延迟分布"
+
+samples:
+  - present: [traces_span_metrics_calls_total, traces_span_metrics_duration_milliseconds_bucket]
+    labels:
+      traces_span_metrics_calls_total: [service_name, span_kind, status_code]
+    expect:
+      schema: otel_spanmetrics
+      labels: {service: service_name, status: status_code}
+  - present: [traces_span_metrics_calls_total]
+    labels:
+      traces_span_metrics_calls_total: [service, span_kind, otel_status_code]
+    expect:
+      schema: otel_spanmetrics
+      labels: {service: service, status: otel_status_code}

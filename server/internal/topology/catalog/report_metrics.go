@@ -8,7 +8,7 @@ import (
 )
 
 // ReportMetricTitle names a family of metrics selected together in a report chart.
-func ReportMetricTitle(metrics []*labels.Matcher, language string) string {
+func ReportMetricTitle(metrics []*labels.Matcher, language string, traceRole func(string) string) string {
 	text := func(cn, tw, en string) string {
 		switch language {
 		case "zh-TW":
@@ -34,6 +34,7 @@ func ReportMetricTitle(metrics []*labels.Matcher, language string) string {
 		}
 		var label string
 		group := ""
+		role := traceRole(name)
 		switch {
 		case strings.HasPrefix(name, "mysql_global_status_"):
 			group = "mysql_status"
@@ -62,9 +63,9 @@ func ReportMetricTitle(metrics []*labels.Matcher, language string) string {
 			label = text("文件系统", "檔案系統", "File system")
 		case strings.HasPrefix(name, "node_network_"):
 			label = text("网络流量", "網路流量", "Network traffic")
-		case strings.HasPrefix(name, "traces_spanmetrics_latency"):
+		case role == "latency":
 			label = text("链路延迟", "鏈路延遲", "Trace latency")
-		case strings.HasPrefix(name, "traces_spanmetrics_calls"):
+		case role == "requests":
 			label = text("调用量", "呼叫量", "Call volume")
 		case strings.HasPrefix(name, "http_"):
 			label = text("HTTP 请求", "HTTP 請求", "HTTP requests")

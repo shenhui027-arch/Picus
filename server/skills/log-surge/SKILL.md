@@ -12,13 +12,15 @@ metadata:
   title.zh-TW: "日誌量突增分析"
 ---
 ## 适用场景
+
+先用 `get_service_overview` 咨询 `trace_metrics`，将下面的指标名、服务标签和匹配器占位符替换为它返回的字段。直方图的 `duration_unit=ms` 时，把分位数除以 1000 再报秒数。
 日志存储增长异常、错误日志告警，或发现某段时间日志量明显高于平时。
 
 ## 步骤
-1. 用 `log_stats(selector={service_name=~".+"})` 和明确的 RFC3339 `start`、`end` 看各服务、各级别的行数和走势，找出突增的服务和起点。
+1. 用 `log_stats(all=true)` 和明确的 RFC3339 `start`、`end` 看各服务、各级别的行数和走势，找出突增的服务和起点。
 2. 以起点为界取前后等长的窗口（例如各 30 分钟，结束时间不超过现在），对目标服务分别传 `start`、`end` 给 `log_stats`，看增的是错误还是普通日志。同名服务有多个部署时，按已确认的流标签用 `selector` 缩小范围。
 3. 用 `log_overview` 传故障窗口的 `start`、`end` 和同样长的 `baseline_start`、`baseline_end`，比较模板。`service` 会扩展上下游；只比较同一流时沿用 `selector`。同时看突增前新出现的 warn 及以上模板，用 `log_samples(ref=<sample_ref>)` 核实原文。
-4. 用 `get_service_overview(service=<服务>)` 确认 `namespace`、`environment`，再用 `query_promql` 对照历史。总请求每秒 T 为 `sum(rate(traces_spanmetrics_calls_total{service="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`。分子 E 在同一查询加 `status_code="STATUS_CODE_ERROR"`，是错误每秒。未设置的命名空间或环境用空值。T 有正值时用 E/T，没有 E 序列按零错误处理。T 为 0 是无流量，T 无有效样本是无数据，均不判断错误率。
+4. 用 `get_service_overview(service=<服务>)` 确认 `namespace`、`environment`，再用 `query_promql` 对照历史。总请求每秒 T 为 `sum(rate(<span_requests>{<service_label>="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",<inbound_matcher>}[5m]))`。分子 E 在同一查询加 `<error_matcher>`，是错误每秒。未设置的命名空间或环境用空值。T 有正值时用 E/T，没有 E 序列按零错误处理。T 为 0 是无流量，T 无有效样本是无数据，均不判断错误率。
 5. 日志有 `trace_id` 优先用 `get_trace(trace_id=<ID>)`。否则用 `query_traces` 按 `service`、`start`、`end` 小量抽样，再用返回的 ID 查详情。
 6. 用 `query_incidents` 的近期列表核对同期告警，用 `search_knowledge` 查错误信息。变更时间由变更记录或人确认。
 

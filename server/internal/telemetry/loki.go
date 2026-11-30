@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -194,6 +195,7 @@ func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, l
 		return nil, "", &badResponseError{err}
 	}
 	var items []logItem
+	serviceLabel := m.lokiServiceLabel(ctx)
 	var order []int64 // nanosecond timestamps, parallel to items, for sorting
 	for _, stream := range streams {
 		for _, entry := range stream.Values {
@@ -201,7 +203,7 @@ func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, l
 				Time:    nsToMs(entry.ns),
 				Line:    entry.line,
 				Level:   logLevel(stream.Stream),
-				Service: stream.Stream["service_name"],
+				Service: stream.Stream[serviceLabel],
 				Labels:  stream.Stream,
 				TraceID: logTraceID(stream.Stream, entry.metadata, entry.line),
 				ns:      entry.ns,
@@ -371,11 +373,6 @@ type facet struct {
 	Values []facetValue `json:"values"`
 }
 
-var facetFields = []struct{ label, title string }{
-	{"service_name", "服务"},
-	{"detected_level", "级别"},
-}
-
 func (m *Module) logFacets(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	query, err := requireQuery(r)
 	var tr timeRange
@@ -388,6 +385,10 @@ func (m *Module) logFacets(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	facetFields := []struct{ label, title string }{
+		{m.lokiServiceLabel(ctx), "服务"},
+		{"detected_level", "级别"},
+	}
 	facets := make([]facet, len(facetFields))
 	group, groupCtx := errgroup.WithContext(ctx)
 	for i, field := range facetFields {
@@ -438,6 +439,37 @@ func (m *Module) logFacets(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	httpapi.WriteJSON(w, http.StatusOK, list(facets))
 }
 
+// lokiServiceLabel selects the first configured label found in Loki's stream label index.
+func (m *Module) lokiServiceLabel(ctx context.Context) string {
+	labels := m.lokiServiceLabels
+	if len(labels) == 0 {
+		labels = config.DefaultLokiServiceLabels()
+	}
+	fallback := labels[0]
+	base, err := m.baseURL(lokiSource)
+	if err != nil || m.lokiLabelProbe == nil {
+		return fallback
+	}
+	return m.lokiLabelProbe.get(ctx, base, nil, fallback, func(ctx context.Context) (string, time.Duration) {
+		var resp struct {
+			Data []string `json:"data"`
+		}
+		now := m.now()
+		err := m.getJSON(ctx, base, "/loki/api/v1/labels", url.Values{
+			"start": {nanos(now.Add(-knownLookback))},
+			"end":   {nanos(now)},
+		}, &resp)
+		if err == nil {
+			for _, label := range labels {
+				if slices.Contains(resp.Data, label) {
+					return label, capabilityInterval
+				}
+			}
+		}
+		return fallback, time.Minute
+	})
+}
+
 // lokiLabelValues lists the values of one stream label in the range.
 func (m *Module) lokiLabelValues(ctx context.Context, label string, tr timeRange) ([]string, error) {
 	base, err := m.baseURL(lokiSource)
@@ -467,7 +499,7 @@ func (m *Module) logLabels(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		m.fail(w, r, lokiSource, err)
 		return
 	}
-	label := "service_name"
+	label := ""
 	if q := r.URL.Query(); q.Has("label") {
 		label = q.Get("label")
 		if !labelName.MatchString(label) {
@@ -477,6 +509,9 @@ func (m *Module) logLabels(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	if label == "" {
+		label = m.lokiServiceLabel(ctx)
+	}
 	values, err := m.lokiLabelValues(ctx, label, tr)
 	if err != nil {
 		m.fail(w, r, lokiSource, err)

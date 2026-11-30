@@ -1,11 +1,123 @@
 package topology
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	"picus/internal/devices"
+	"picus/internal/telemetry"
 	"picus/internal/topology/discover"
 )
+
+func TestServiceLivenessUsesWorkloadEvidence(t *testing.T) {
+	f := stateFixture()
+	key := telemetry.ServiceID{Name: "a", Namespace: "store", Environment: "prod"}
+	traceOnly := telemetry.ServiceID{Name: "b"}
+	f.snap.nodes[0].Key = discover.ServiceKey(key.Namespace, key.Environment, key.Name)
+	f.snap.nodes[1].Key = discover.ServiceKey("", "", traceOnly.Name)
+	f.attr(2, discover.AttrLastSpanAt, testNow.Add(-time.Hour).Format(time.RFC3339))
+	at := testNow.Add(-time.Minute)
+	f.snap.runs = append(f.snap.runs, run{Source: "kube", Scope: "42", FinishedAt: &at, OK: true})
+	f.snap.nodes = append(f.snap.nodes, nodeRow{ID: 3, Kind: "workload",
+		Attrs:   map[string]any{discover.AttrKubeClusterID: float64(42), discover.AttrWorkloadStatus: "down"},
+		Sources: []sourceSeen{{Source: "kube", LastSeen: at}}})
+	f.snap.edges = append(f.snap.edges, edgeRow{From: 1, To: 3, Relation: relationRunsOn})
+
+	lookup := func() map[string]telemetry.Liveness {
+		return newLives(f.snap, newSourceHealth(f.snap, staleAfter, nil)).serviceLiveness()
+	}
+	if got := lookup(); len(got) != 1 || !got[f.snap.nodes[0].Key].DownSince.Equal(at) {
+		t.Fatalf("confirmed workload downtime: %v", got)
+	}
+	f.attr(3, discover.AttrWorkloadStatus, "idle")
+	if got := lookup(); len(got) != 0 {
+		t.Fatalf("scaled-to-zero workload: %v", got)
+	}
+	f.attr(3, discover.AttrWorkloadStatus, "down")
+	f.snap.runs[len(f.snap.runs)-1].OK = false
+	if got := lookup(); len(got) != 0 {
+		t.Fatalf("failed source cannot confirm downtime: %v", got)
+	}
+}
+
+func TestBareProcessServiceLiveness(t *testing.T) {
+	f := stateFixture()
+	key := discover.ServiceKey("shop", "prod", "a")
+	f.snap.nodes[0].Key = key
+	old := testNow.Add(-2 * time.Minute)
+	reported := testNow.Add(-time.Minute)
+	f.snap.nodes = append(f.snap.nodes, nodeRow{ID: 7, Kind: "host", Attrs: map[string]any{
+		discover.AttrDeviceID: float64(7), discover.AttrListenersMissing: false, "listeners": []any{},
+	}, Sources: []sourceSeen{{Source: "edge", LastSeen: reported}}})
+	f.snap.edges = append(f.snap.edges, edgeRow{From: 1, To: 7, Relation: relationRunsOn, Source: "edge", LastSeen: old,
+		Detail: map[string]any{"via": "otel", discover.AttrServiceListeners: []any{"tcp/8080"}}})
+	devicesByID := map[int64]devices.Device{7: {ID: 7, Status: "online"}}
+	lookup := func() map[string]telemetry.Liveness {
+		return newLives(f.snap, newSourceHealth(f.snap, staleAfter, devicesByID)).serviceLiveness()
+	}
+	if got, ok := lookup()[key]; !ok || !got.DownSince.IsZero() {
+		t.Fatalf("crashed process = %+v, confirmed = %v", got, ok)
+	}
+	detail := f.snap.edges[0].Detail
+	f.snap.edges[0].Detail = map[string]any{"via": "otel", "process": "checkout"}
+	if _, ok := lookup()[key]; !ok {
+		t.Fatal("the process recorded by an older Edge placement was not checked")
+	}
+	f.snap.edges[0].Detail = detail
+	f.snap.states = map[string]presenceRow{nodeObject(1): {State: presenceDisconnected, Reason: "service_offline", Since: reported}}
+	f.snap.now = testNow.Add(10 * time.Second)
+	if got := lookup()[key]; !got.DownSince.Equal(reported) {
+		t.Fatalf("the stored outage time changed: %+v", got)
+	}
+	f.attr(7, discover.AttrListenersIncomplete, true)
+	if _, ok := lookup()[key]; ok {
+		t.Fatal("an incomplete listener scan confirmed an outage")
+	}
+	f.attr(7, discover.AttrListenersIncomplete, false)
+	devicesByID[7] = devices.Device{ID: 7, Status: "offline"}
+	if _, ok := lookup()[key]; ok {
+		t.Fatal("an offline host confirmed a process outage")
+	}
+	devicesByID[7] = devices.Device{ID: 7, Status: "online"}
+
+	// The other host's runtime confirmed its container was removed. A listener on this host
+	// still proves the service is running, even if its identity could not be read this round.
+	f.attr(7, "listeners", []any{map[string]any{"protocol": "tcp", "port": float64(8080)}})
+	f.snap.nodes = append(f.snap.nodes, nodeRow{ID: 8, Kind: "host", Attrs: map[string]any{
+		discover.AttrDeviceID: float64(8), discover.AttrContainers: map[string]any{"state": discover.ContainersCollected},
+	}, Sources: []sourceSeen{{Source: "edge", LastSeen: reported}}})
+	f.snap.edges = append(f.snap.edges, edgeRow{From: 1, To: 8, Relation: relationRunsOn, Source: "edge", LastSeen: old,
+		Detail: map[string]any{"via": "container"}})
+	f.snap.runs = append(f.snap.runs, run{Source: "edge", Scope: "8", FinishedAt: &reported, OK: true})
+	devicesByID[8] = devices.Device{ID: 8, Status: "online"}
+	if got := newLives(f.snap, newSourceHealth(f.snap, staleAfter, devicesByID)).of(1); got.state != lifeUp {
+		t.Fatalf("remaining instance = %+v, want up", got)
+	}
+	f.attr(7, "listeners", []any{})
+	if _, ok := lookup()[key]; !ok {
+		t.Fatal("both instances are now down")
+	}
+}
+
+func TestServiceLivenessUsesCachedOrGraphEvidence(t *testing.T) {
+	service := telemetry.ServiceID{Name: "api"}
+	key := discover.ServiceKey("", "", "api")
+	m := &Module{serviceLiveness: serviceLivenessCache{
+		until: time.Now().Add(20 * time.Second), down: map[string]telemetry.Liveness{key: {}},
+	}}
+	if got := m.ServiceLiveness(t.Context(), []telemetry.ServiceID{service}); len(got) != 1 {
+		t.Fatalf("cached lookup = %v", got)
+	}
+	graph := context.WithValue(t.Context(), graphLivenessKey{}, map[string]telemetry.Liveness{})
+	if got := m.ServiceLiveness(graph, []telemetry.ServiceID{service}); len(got) != 0 {
+		t.Fatalf("graph did not take precedence over cached evidence: %v", got)
+	}
+	status, reason := serviceStatus(telemetry.ServiceState{Status: "down", ReasonCode: "service_offline"})
+	if status != statusBad || reason == nil || reason.Code != "service_offline" {
+		t.Fatalf("topology status and reason = %v, %+v", status, reason)
+	}
+}
 
 // stateFixture: two trace-only services a -> b, both with spans just now, active for two days,
 // and a traces source whose last run succeeded.

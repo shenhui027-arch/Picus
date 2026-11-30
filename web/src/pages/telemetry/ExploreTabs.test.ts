@@ -2,6 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { exploreTabParams } from './ExploreTabs';
 import { exploreLogQuery } from './links';
 
+it('builds and carries the detected Loki service label', () => {
+  const query = exploreLogQuery(new URLSearchParams({ service: 'checkout', host: 'node-a' }), 'app');
+  expect(query).toBe('{app="checkout"} | host_name="node-a"');
+  const explicit = new URLSearchParams({ q: query });
+  expect(exploreTabParams(explicit, 'logs', 'traces', 'app').get('service')).toBe('checkout');
+  expect(exploreLogQuery(explicit, 'job')).toBe(query);
+});
+
 vi.mock('../../ui', () => ({}));
 vi.mock('./common', () => ({ rangePresets: [] }));
 

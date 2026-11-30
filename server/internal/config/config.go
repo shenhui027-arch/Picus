@@ -128,7 +128,7 @@ type Security struct {
 // console takes their place.
 type Datasources struct {
 	Prometheus   Source        `yaml:"prometheus"`
-	Loki         Source        `yaml:"loki"`
+	Loki         LokiSource    `yaml:"loki"`
 	Tempo        Source        `yaml:"tempo"`
 	Alertmanager Source        `yaml:"alertmanager"`
 	Grafana      GrafanaSource `yaml:"grafana"`
@@ -137,6 +137,17 @@ type Datasources struct {
 type Source struct {
 	URL string `yaml:"url"`
 }
+
+type LokiSource struct {
+	URL           string   `yaml:"url"`
+	ServiceLabels []string `yaml:"service_labels"`
+}
+
+func DefaultLokiServiceLabels() []string {
+	return []string{"service_name", "app", "application", "container", "job"}
+}
+
+var lokiLabelName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 const DefaultApdexThreshold = 500 * time.Millisecond
 
@@ -499,9 +510,10 @@ func (c Config) Component(name string) Component {
 // Defaults is the configuration of an empty file.
 func Defaults() Config {
 	cfg := Config{
-		APM:      APM{ApdexThreshold: DefaultApdexThreshold, Profiles: Profiles{ServiceLabel: "service_name"}},
-		Server:   Server{Timezone: "Asia/Shanghai", DefaultLanguage: "zh-CN", ReportLanguage: "zh-CN"},
-		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
+		Datasources: Datasources{Loki: LokiSource{ServiceLabels: DefaultLokiServiceLabels()}},
+		APM:         APM{ApdexThreshold: DefaultApdexThreshold, Profiles: Profiles{ServiceLabel: "service_name"}},
+		Server:      Server{Timezone: "Asia/Shanghai", DefaultLanguage: "zh-CN", ReportLanguage: "zh-CN"},
+		Database:    Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3, TCPRTTMaxRows: DefaultTCPRTTMaxRows,
 			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute,
 			AgentMaxNodes: 30, AgentMaxEdges: 60},
@@ -757,6 +769,16 @@ func (c *Config) finish() error {
 		if !httpURL(*value) {
 			bad("%s 应为 http:// 或 https:// 开头的地址：%q", key, *value)
 		}
+	}
+	if len(c.Datasources.Loki.ServiceLabels) == 0 {
+		bad("datasources.loki.service_labels 至少需要一个标签名")
+	}
+	seenLokiLabels := make(map[string]bool)
+	for _, label := range c.Datasources.Loki.ServiceLabels {
+		if !lokiLabelName.MatchString(label) || strings.HasPrefix(label, "__") || seenLokiLabels[label] {
+			bad("datasources.loki.service_labels 包含无效或重复的标签名：%q", label)
+		}
+		seenLokiLabels[label] = true
 	}
 	if c.APM.ApdexThreshold < time.Millisecond || c.APM.ApdexThreshold > time.Hour {
 		bad("apm.apdex_threshold 应在 1ms–1h 之间：%s", c.APM.ApdexThreshold)

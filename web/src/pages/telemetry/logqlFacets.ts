@@ -7,9 +7,6 @@ import { quoted } from './links';
  * it, and everything else the user wrote is kept as written.
  */
 
-/** Labels Loki indexes as streams; filtering on them belongs in the selector. */
-const streamLabels = new Set(['service_name']);
-
 /** One `name op value` matcher inside the `{…}` selector, as written. */
 interface Matcher {
   name: string;
@@ -139,9 +136,9 @@ function stageValue(stage: string, label: string): string | undefined {
  * The value the query currently filters `label` on, or undefined. For a stream label: its `=` matcher in the selector,
  * else the last `| label="…"` stage. For any other label: the last `| label="…"` stage.
  */
-export function facetValue(query: string, label: string): string | undefined {
+export function facetValue(query: string, label: string, streamLabel = 'service_name'): string | undefined {
   const parts = splitQuery(query);
-  if (streamLabels.has(label) && parts.matchers) {
+  if (label === streamLabel && parts.matchers) {
     const matcher = parts.matchers.find(m => m.name === label && m.op === '=');
     if (matcher) return matcher.value;
   }
@@ -158,11 +155,11 @@ export function facetValue(query: string, label: string): string | undefined {
  * The query without any filter on `label`: every `| label="…"` stage goes, and for a stream label every matcher on it
  * goes from the selector; if that empties the selector, `label=~".+"` stands in (Loki needs one non-empty matcher).
  */
-export function withoutFacet(query: string, label: string): string {
+export function withoutFacet(query: string, label: string, streamLabel = 'service_name'): string {
   const parts = splitQuery(query);
   const stages = parts.stages.filter(s => stageValue(s, label) === undefined);
   let matchers = parts.matchers;
-  if (streamLabels.has(label) && matchers !== null) {
+  if (label === streamLabel && matchers !== null) {
     matchers = matchers.filter(m => m.name !== label);
     if (matchers.length === 0) {
       matchers = [{ name: label, op: '=~', value: '.+', text: `${label}=~".+"` }];
@@ -177,11 +174,11 @@ export function withoutFacet(query: string, label: string): string {
  * selector for a stream label (at the end of the selector when there was none), else as a stage at the end.
  * When the query has no well-formed selector, a stream label falls back to a stage too.
  */
-export function toggleFacet(query: string, label: string, value: string): string {
-  if (facetValue(query, label) === value) return withoutFacet(query, label);
+export function toggleFacet(query: string, label: string, value: string, streamLabel = 'service_name'): string {
+  if (facetValue(query, label, streamLabel) === value) return withoutFacet(query, label, streamLabel);
   const parts = splitQuery(query);
   const stages = parts.stages.filter(s => stageValue(s, label) === undefined);
-  if (streamLabels.has(label) && parts.matchers !== null) {
+  if (label === streamLabel && parts.matchers !== null) {
     const firstIdx = parts.matchers.findIndex(m => m.name === label);
     const matchers = parts.matchers.filter(m => m.name !== label);
     const added: Matcher = { name: label, op: '=', value, text: `${label}=${quoted(value)}` };

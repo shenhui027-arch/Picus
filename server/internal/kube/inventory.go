@@ -2,9 +2,12 @@ package kube
 
 import (
 	"context"
+	"net/netip"
+	"slices"
 	"sort"
 
 	"golang.org/x/sync/errgroup"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // Inventories returns, for every configured cluster, its nodes and its workloads (Deployments,
@@ -46,6 +49,7 @@ func (m *Module) inventory(ctx context.Context, r row) Inventory {
 	var g errgroup.Group
 	nodes := fetch(&g, func() (listing[nodeItem], error) { return m.listNodes(ctx, c) })
 	pods := fetch(&g, func() (listing[podItem], error) { return m.listPods(ctx, c, "") })
+	services := fetch(&g, func() (listing[Service], error) { return m.listServices(ctx, c, "") })
 	rs := fetch(&g, func() (listing[ownerItem], error) { return m.listReplicaSets(ctx, c, "") })
 	jobs := fetch(&g, func() (listing[workloadItem], error) { return m.listJobs(ctx, c, "") })
 	deployments := fetch(&g, func() (listing[workloadItem], error) { return m.listDeployments(ctx, c, "") })
@@ -119,5 +123,62 @@ func (m *Module) inventory(ctx context.Context, r row) Inventory {
 			add(cronJobs.l.items, nil)
 		}
 	}
+	if services.err == nil {
+		inv.Truncated = inv.Truncated || services.l.truncated
+		addServiceAddresses(inv.Workloads, services.l.items, pods.l.items, o)
+	}
 	return inv
+}
+
+func addServiceAddresses(workloads []InventoryWorkload, services []Service, pods []podItem, owners owners) {
+	byKey := make(map[string]*InventoryWorkload, len(workloads))
+	for i := range workloads {
+		w := &workloads[i]
+		byKey[workloadKey(w.Kind, w.Namespace, w.Name)] = w
+	}
+	podsByNamespace := make(map[string][]*podItem)
+	for i := range pods {
+		p := &pods[i]
+		podsByNamespace[p.view.Namespace] = append(podsByNamespace[p.view.Namespace], p)
+	}
+	for _, service := range services {
+		if len(service.Selector) == 0 || (service.Type != string(corev1.ServiceTypeClusterIP) && service.Type != string(corev1.ServiceTypeLoadBalancer)) {
+			continue
+		}
+		ips := service.clusterIPs
+		if len(ips) == 0 {
+			ips = []string{service.ClusterIP}
+		}
+		var endpoints []netip.AddrPort
+		for _, address := range ips {
+			ip, err := netip.ParseAddr(address)
+			if err != nil || ip.IsUnspecified() {
+				continue
+			}
+			for _, p := range service.Ports {
+				if p.Protocol == string(corev1.ProtocolTCP) && p.Port > 0 && p.Port <= 65535 {
+					endpoints = append(endpoints, netip.AddrPortFrom(ip.Unmap(), uint16(p.Port)))
+				}
+			}
+		}
+		if len(endpoints) == 0 {
+			continue
+		}
+		for _, pod := range podsByNamespace[service.Namespace] {
+			if pod.view.Phase != string(corev1.PodRunning) || !selects(service.Selector, pod.labels) {
+				continue
+			}
+			owner := owners.of(service.Namespace, pod.controller)
+			if owner == nil {
+				continue
+			}
+			if w := byKey[workloadKey(owner.Kind, service.Namespace, owner.Name)]; w != nil {
+				for _, endpoint := range endpoints {
+					if !slices.Contains(w.ServiceAddresses, endpoint) {
+						w.ServiceAddresses = append(w.ServiceAddresses, endpoint)
+					}
+				}
+			}
+		}
+	}
 }

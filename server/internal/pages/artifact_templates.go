@@ -8,6 +8,8 @@ import (
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
+
+	"picus/internal/telemetry"
 )
 
 func artifactTemplates() []PageTemplate {
@@ -441,8 +443,9 @@ func promNumber(expr parser.Expr, value float64) bool {
 }
 
 func failureMatcher(metric string, m *labels.Matcher) bool {
-	if metric == "traces_spanmetrics_calls_total" && m.Name == "status_code" {
-		return m.Type == labels.MatchEqual && m.Value == "STATUS_CODE_ERROR"
+	if (m.Type == labels.MatchEqual || m.Type == labels.MatchRegexp) &&
+		telemetry.APMErrorMatcher(metric, m.Name, m.Value, m.Type == labels.MatchRegexp) {
+		return true
 	}
 	if !httpStatusLabel(m.Name) || !requestCountMetric(metric) {
 		return false
@@ -461,7 +464,7 @@ func httpStatusLabel(name string) bool {
 }
 
 func requestCountMetric(metric string) bool {
-	return metric == "traces_spanmetrics_calls_total" ||
+	return telemetry.APMMetricRole(metric) == "requests" ||
 		(strings.Contains(metric, "request") || strings.Contains(metric, "response")) &&
 			(strings.HasSuffix(metric, "_total") || strings.HasSuffix(metric, "_count"))
 }

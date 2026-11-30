@@ -178,13 +178,15 @@
     },
     "reasons": {
       "no_requests": "最近 {{minutes}} 分钟没有请求",
+      "service_offline": "服务已下线",
+      "service_offline_since": "服务已下线（{{since}}）",
       "error_rate": "错误率 {{percent}}%",
       "slow_p99": "P99 延迟 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
       "metrics_stale": "调用链指标缺失或已停止更新"
     },
     "warnings": {
-      "no_trace_metrics": "还没有调用链指标：Tempo 的 metrics-generator 没有向 Prometheus 写入 traces_spanmetrics_* 序列，或还没有服务上报调用链",
+      "no_trace_metrics": "还没有调用链指标：Prometheus 中还没有可用的 span 指标，或还没有服务上报调用链",
       "trace_metrics_stale": "调用链指标已经 {{minutes}} 分钟没有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知",
       "trace_metrics_stale_over": "调用链指标已经超过 {{minutes}} 分钟没有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知",
       "ambiguous_callers": "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix",

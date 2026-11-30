@@ -27,7 +27,6 @@ import (
 const (
 	levelLabel     = "detected_level"
 	textLevelLabel = "severity_text" // where Loki keeps an OTLP log's severityText
-	serviceLabel   = "service_name"
 	// Level classes as Loki line pipelines. Severe is warn and above as the store labels it; known
 	// is every level the store can label; suspect is a line with no known level whose text reads
 	// like a problem, which is treated as severe so a rare error is not lost in a sample.
@@ -496,7 +495,7 @@ func overviewSelector(value string) (string, error) {
 		}
 	}
 	if !valid || quoted {
-		return "", badRequest("telemetry.selector_required", "这里需要一个流选择器，例如 {service_name=\"checkout\"}，不能带管道")
+		return "", badRequest("telemetry.selector_required", "这里需要一个流选择器，不能带管道")
 	}
 	return selector, nil
 }
@@ -569,12 +568,13 @@ func overviewClasses() []overviewClass {
 }
 
 type overviewJob struct {
-	span   timeRange
-	window int
-	class  overviewClass
-	query  string
-	count  int64
-	err    error
+	serviceLabel string
+	span         timeRange
+	window       int
+	class        overviewClass
+	query        string
+	count        int64
+	err          error
 }
 
 type overviewFetch struct {
@@ -585,12 +585,12 @@ type overviewFetch struct {
 	missing  []timeRange
 }
 
-func overviewEntries(lines []lokiLine, window int, weight float64) []logpattern.Entry {
+func overviewEntries(lines []lokiLine, job overviewJob, weight float64) []logpattern.Entry {
 	entries := make([]logpattern.Entry, 0, len(lines))
 	for _, line := range lines {
 		entries = append(entries, logpattern.Entry{
 			NS: line.ns, Raw: line.line, Level: logLevel(line.labels),
-			Service: line.labels[serviceLabel], Window: window, Weight: weight,
+			Service: line.labels[job.serviceLabel], Window: job.window, Weight: weight,
 		})
 	}
 	return entries
@@ -628,8 +628,8 @@ func overviewSampleSlices(ctx context.Context, m *Module, b *lokiBudget, job ove
 		if lines[i].ns != lines[j].ns {
 			return lines[i].ns < lines[j].ns
 		}
-		if lines[i].labels[serviceLabel] != lines[j].labels[serviceLabel] {
-			return lines[i].labels[serviceLabel] < lines[j].labels[serviceLabel]
+		if lines[i].labels[job.serviceLabel] != lines[j].labels[job.serviceLabel] {
+			return lines[i].labels[job.serviceLabel] < lines[j].labels[job.serviceLabel]
 		}
 		return lines[i].line < lines[j].line
 	})
@@ -649,7 +649,7 @@ func overviewEdges(ctx context.Context, m *Module, b *lokiBudget, query string, 
 			newest = append(newest, line)
 		}
 	}
-	return overviewEntries(newest, job.window, 1)
+	return overviewEntries(newest, job, 1)
 }
 
 func overviewFilters(selector, query string, anchors []string, include string) string {
@@ -740,6 +740,7 @@ func overviewPeelShape(owners []*logpattern.Template, indices []int, firstLines 
 }
 
 func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector string, job overviewJob) overviewFetch {
+	serviceLabel := job.serviceLabel
 	result := overviewFetch{complete: true}
 	if job.err != nil {
 		result.complete = false
@@ -755,7 +756,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 	}
 	if job.count <= int64(cap) {
 		lines, complete, err := b.all(ctx, m, job.query, job.span, cap)
-		result.entries = overviewEntries(lines, job.window, 1)
+		result.entries = overviewEntries(lines, job, 1)
 		result.complete = complete && err == nil
 		if !result.complete {
 			result.missing = append(result.missing, job.span)
@@ -773,7 +774,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 		result.sampled = true
 		result.complete, result.missing = complete, missing
 		if physical > 0 {
-			result.entries = overviewEntries(lines, job.window, float64(job.count)/float64(physical))
+			result.entries = overviewEntries(lines, job, float64(job.count)/float64(physical))
 		}
 		return result
 	}
@@ -782,7 +783,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 	result.complete, result.missing = complete, missing
 	miner := logpattern.NewMiner()
 	owners := make([]*logpattern.Template, len(sample))
-	for i, entry := range overviewEntries(sample, job.window, 1) {
+	for i, entry := range overviewEntries(sample, job, 1) {
 		owners[i] = miner.Add(entry)
 	}
 	templates := miner.Templates()
@@ -837,7 +838,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 	servicePatterns := make([]string, 0, len(services))
 	restQueries := make([]string, 0, len(services)+1)
 	for _, service := range services {
-		narrowed := overviewServiceSelector(selector, service)
+		narrowed := overviewServiceSelector(selector, serviceLabel, service)
 		classQuery := narrowed + job.class.pipeline
 		restQueries = append(restQueries, overviewFilters(narrowed, classQuery, anchors[service], ""))
 		servicePatterns = append(servicePatterns, regexp.QuoteMeta(service))
@@ -852,7 +853,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 			result.missing = append(result.missing, job.span)
 		} else if restCount > 0 && restCount <= fullFetchCap {
 			lines, all, err := b.all(ctx, m, restQuery, job.span, fullFetchCap)
-			result.entries = append(result.entries, overviewEntries(lines, job.window, 1)...)
+			result.entries = append(result.entries, overviewEntries(lines, job, 1)...)
 			if !all || err != nil {
 				result.complete = false
 				result.missing = append(result.missing, job.span)
@@ -869,7 +870,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 	}
 	assigned := make([]bool, len(sample))
 	for _, service := range services {
-		narrowed := overviewServiceSelector(selector, service)
+		narrowed := overviewServiceSelector(selector, serviceLabel, service)
 		for i, anchor := range anchors[service] {
 			matched := make([]lokiLine, 0)
 			var indices []int
@@ -887,7 +888,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 				result.complete = false
 				result.missing = append(result.missing, job.span)
 				weight := float64(job.count) / float64(len(sample))
-				result.entries = append(result.entries, overviewEntries(matched, job.window, weight)...)
+				result.entries = append(result.entries, overviewEntries(matched, job, weight)...)
 				continue
 			}
 			peeled := overviewPeeled{Window: window, Service: service, Anchor: anchor, Lines: count, Content: "complete"}
@@ -924,12 +925,12 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 						// One line of headroom: a read that stops at its cap cannot prove it reached the end.
 						lines, all, err := b.all(ctx, m, residualQuery, job.span, peelResidualCap+1)
 						residualLines = lines
-						result.entries = append(result.entries, overviewEntries(lines, job.window, 1)...)
+						result.entries = append(result.entries, overviewEntries(lines, job, 1)...)
 						if all && err == nil {
 							peeled.Content = "complete"
 						}
 					default:
-						residualJob := overviewJob{span: job.span, window: job.window, class: job.class, query: residualQuery}
+						residualJob := overviewJob{span: job.span, window: job.window, class: job.class, query: residualQuery, serviceLabel: serviceLabel}
 						lines, physical, _, _ := overviewSampleSlices(ctx, m, b, residualJob, peelResidualSlices, peelResidualSliceLines)
 						if len(lines) == 0 {
 							lines, physical = nonconforming, len(nonconforming)
@@ -937,7 +938,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 						residualLines = lines
 						if physical > 0 {
 							weight := float64(residual) / float64(physical)
-							result.entries = append(result.entries, overviewEntries(lines, job.window, weight)...)
+							result.entries = append(result.entries, overviewEntries(lines, job, weight)...)
 						}
 					}
 					if tails != nil {
@@ -974,7 +975,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 			}
 			if weightCount > 0 && len(weighted) > 0 {
 				weight := float64(weightCount) / float64(len(weighted))
-				result.entries = append(result.entries, overviewEntries(weighted, job.window, weight)...)
+				result.entries = append(result.entries, overviewEntries(weighted, job, weight)...)
 			}
 			result.peeled = append(result.peeled, peeled)
 		}
@@ -1012,7 +1013,7 @@ func overviewSelectorMatcher(selector, matcher string) string {
 }
 
 // overviewServiceSelector narrows the selector to one service, unless it already names exactly that service.
-func overviewServiceSelector(selector, service string) string {
+func overviewServiceSelector(selector, serviceLabel, service string) string {
 	matcher := serviceLabel + "=" + strconv.Quote(service)
 	if slices.Contains(overviewMatchers(selector), matcher) {
 		return selector
@@ -1050,10 +1051,10 @@ func overviewMatchers(selector string) []string {
 	return append(matchers, matcher.String())
 }
 
-func overviewTemplateQuery(selector, service, anchor string, levels map[string]bool) string {
+func overviewTemplateQuery(selector, serviceLabel, service, anchor string, levels map[string]bool) string {
 	query := selector
 	if service != "" {
-		query = overviewServiceSelector(selector, service)
+		query = overviewServiceSelector(selector, serviceLabel, service)
 	}
 	if anchor != "" {
 		query += " |= " + strconv.Quote(anchor)
@@ -1085,12 +1086,13 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), overviewTimeout)
 	defer cancel()
+	serviceLabel := m.lokiServiceLabel(ctx)
 	b := &lokiBudget{}
 	jobs := make([]overviewJob, 0, (1+len(baseline))*4)
 	for _, class := range overviewClasses() {
-		jobs = append(jobs, overviewJob{span: fault, window: logpattern.Fault, class: class, query: selector + class.pipeline})
+		jobs = append(jobs, overviewJob{span: fault, window: logpattern.Fault, class: class, query: selector + class.pipeline, serviceLabel: serviceLabel})
 		for _, span := range baseline {
-			jobs = append(jobs, overviewJob{span: span, window: logpattern.Baseline, class: class, query: selector + class.pipeline})
+			jobs = append(jobs, overviewJob{span: span, window: logpattern.Baseline, class: class, query: selector + class.pipeline, serviceLabel: serviceLabel})
 		}
 	}
 	// Count failures stay local until the round ends, so one bad class cannot cancel its siblings.
@@ -1328,7 +1330,7 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 			Estimated: template.Estimated[logpattern.Fault] || rankedTemplate.Change == logpattern.ChangeUnread, BaselineEstimated: template.Estimated[logpattern.Baseline],
 			RateRatio: math.Round(rankedTemplate.RateRatio*10) / 10,
 			FirstNS:   strconv.FormatInt(template.FirstNS, 10), LastNS: strconv.FormatInt(template.LastNS, 10),
-			Query:   overviewTemplateQuery(selector, template.Service, template.Anchor(), templateLevels[template]),
+			Query:   overviewTemplateQuery(selector, serviceLabel, template.Service, template.Anchor(), templateLevels[template]),
 			Samples: samples,
 		})
 	}
@@ -1340,7 +1342,7 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 		body.Unmerged = append(body.Unmerged, overviewUnmerged{
 			Service: unmerged.Service, Level: unmerged.Level,
 			Count: int64(math.Round(unmerged.Count[logpattern.Fault])), BaselineCount: int64(math.Round(unmerged.Count[logpattern.Baseline])),
-			Query: overviewTemplateQuery(selector, unmerged.Service, "", streamLevels[stream{unmerged.Service, unmerged.Level}]), Sample: overviewOutputSample(unmerged.Sample),
+			Query: overviewTemplateQuery(selector, serviceLabel, unmerged.Service, "", streamLevels[stream{unmerged.Service, unmerged.Level}]), Sample: overviewOutputSample(unmerged.Sample),
 			Singles: singles,
 		})
 	}

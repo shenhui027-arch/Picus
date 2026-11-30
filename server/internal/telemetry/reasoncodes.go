@@ -13,7 +13,7 @@ import (
 // ReasonCodes lists the reason codes of services, components and page warnings, for checking
 // that the console words each one.
 func ReasonCodes() (services, components, warnings []string) {
-	return []string{"metrics_stale", "error_rate", "no_requests", "slow_p99", "downstream_down"},
+	return []string{"metrics_stale", "error_rate", "no_requests", "service_offline", "slow_p99", "downstream_down"},
 		[]string{"liveness_up", "liveness_partial", "liveness_down", "logs_only", "liveness_process_seen"},
 		[]string{"no_trace_metrics", "trace_metrics_stale", "ambiguous_callers", "loki_failed"}
 }
@@ -46,6 +46,12 @@ func ReasonText(code string, params map[string]any) string {
 	switch code {
 	case "metrics_stale":
 		return "调用链指标缺失或已停止更新"
+	case "service_offline":
+		at, _ := params["since"].(string)
+		if at == "" {
+			return "服务已下线"
+		}
+		return "服务已下线（" + at + "）"
 	case "error_rate":
 		percent, _ := params["percent"].(string)
 		return "错误率 " + percent + "%"
@@ -80,7 +86,7 @@ func ReasonText(code string, params map[string]any) string {
 		}
 		return fmt.Sprintf("调用链指标已经 %d 分钟没有更新", minutes) + staleCause
 	case "no_trace_metrics":
-		return "还没有调用链指标：Tempo 的 metrics-generator 没有向 Prometheus 写入 traces_spanmetrics_* 序列，或还没有服务上报调用链"
+		return "还没有调用链指标：Prometheus 中还没有可用的 span 指标，或还没有服务上报调用链"
 	case "ambiguous_callers":
 		return "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix"
 	case "loki_failed":

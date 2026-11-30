@@ -11,7 +11,7 @@ import (
 )
 
 // Components are the names the stores know that have no trace metrics: a Prometheus scrape job,
-// the service_name of a log stream. Requests, errors and latency are unknown for them, so they are
+// the service label of a log stream. Requests, errors and latency are unknown for them, so they are
 // not listed with the services but apart, with what is known: the evidence that they exist, where
 // they were seen, whether they are alive, and the topology node they are when that is certain.
 
@@ -209,7 +209,7 @@ var (
 	hostLabels = []string{"host", "hostname", "host_name", "nodename", "node_name", "k8s_node_name"}
 )
 
-// logOrigin is what the streams of one service_name say about where it runs.
+// logOrigin is what the streams of one service say about where it runs.
 type logOrigin struct {
 	runtime string   // the most specific form of any stream: pod, container, host
 	journal bool     // every stream came from a machine's journal or syslog
@@ -283,11 +283,11 @@ func streamHost(labels map[string]string, runtime string) string {
 
 var runtimeRank = map[string]int{runtimePod: 3, runtimeContainer: 2, runtimeHost: 1}
 
-// logOrigins groups the streams by service_name.
-func logOrigins(streams []map[string]string) map[string]*logOrigin {
+// logOrigins groups the streams by service.
+func logOrigins(streams []map[string]string, serviceLabel string) map[string]*logOrigin {
 	out := map[string]*logOrigin{}
 	for _, labels := range streams {
-		name := labels["service_name"]
+		name := labels[serviceLabel]
 		if name == "" {
 			continue
 		}
@@ -317,9 +317,9 @@ func containsFold(list []string, s string) bool {
 	return false
 }
 
-// lokiStreams lists the label sets of the streams that have a service_name, to tell how and where
+// lokiStreams lists the label sets of the streams with a service label, to tell how and where
 // each was collected. It reads Loki's index only.
-func (m *Module) lokiStreams(ctx context.Context, tr timeRange) ([]map[string]string, error) {
+func (m *Module) lokiStreams(ctx context.Context, tr timeRange, serviceLabel string) ([]map[string]string, error) {
 	base, err := m.baseURL(lokiSource)
 	if err != nil {
 		return nil, err
@@ -328,7 +328,7 @@ func (m *Module) lokiStreams(ctx context.Context, tr timeRange) ([]map[string]st
 		Data []map[string]string `json:"data"`
 	}
 	err = m.getJSON(ctx, base, "/loki/api/v1/series", url.Values{
-		"match[]": {`{service_name=~".+"}`},
+		"match[]": {"{" + serviceLabel + `=~".+"}`},
 		"start":   {nanos(tr.start)},
 		"end":     {nanos(tr.end)},
 	}, &resp)
@@ -391,7 +391,7 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 		if data.streamsErr != nil {
 			m.log.Warn("telemetry could not read Loki streams", "error", data.streamsErr)
 		}
-		origins = logOrigins(data.streams)
+		origins = logOrigins(data.streams, data.logServiceLabel)
 		for _, name := range data.logNames {
 			if name == "unknown_service" || len(traced[name]) > 0 {
 				continue

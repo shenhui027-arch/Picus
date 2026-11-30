@@ -1,0 +1,40 @@
+dialect: traces_service_graph
+display: Tempo and OpenTelemetry service graph
+object: service_graph
+priority: 10
+trace:
+  requests: traces_service_graph_request_total
+  failed: traces_service_graph_request_failed_total
+  duration:
+    - metric: traces_service_graph_request_server_seconds_bucket
+      unit: s
+    - metric: traces_service_graph_request_server_bucket
+      unit: s
+  client_duration:
+    - metric: traces_service_graph_request_client_seconds_bucket
+      unit: s
+    - metric: traces_service_graph_request_client_bucket
+      unit: s
+series:
+  - name: traces_service_graph_request_total
+    meaning: "调用次数"
+  - name: traces_service_graph_request_failed_total
+    meaning: "失败调用次数"
+  - name: traces_service_graph_request_server_seconds_bucket
+    meaning: "调用延迟分布"
+  - name: traces_service_graph_request_server_bucket
+    meaning: "调用延迟分布"
+  - name: traces_service_graph_request_client_seconds_bucket
+    meaning: "调用方延迟分布"
+  - name: traces_service_graph_request_client_bucket
+    meaning: "调用方延迟分布"
+
+samples:
+  - present: [traces_service_graph_request_total, traces_service_graph_request_server_seconds_bucket]
+    labels:
+      traces_service_graph_request_total: [client, server, connection_type]
+    expect:
+      schema: traces_service_graph
+  - present: []
+    expect:
+      status: absent

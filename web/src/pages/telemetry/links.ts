@@ -1,4 +1,4 @@
-import { rangePresets } from './common';
+import { rangePresets, type TraceMetricNames } from './common';
 
 /**
  * Queries and links into the monitoring pages, built in one place so every page that points at
@@ -28,6 +28,13 @@ export const metricsHref = (query: string, seconds?: number) => `/explore?${with
 /** The logs tab in Explore running this LogQL; `seconds` is kept only when it is one of the picker's presets (the page ignores anything else). */
 export const logsHref = (query: string, seconds?: number) => `/explore?${withPresetRange(new URLSearchParams({ tab: 'logs', q: query }), seconds)}`;
 
+export function scopedLogsHref(scope: { service?: string; host?: string }, seconds?: number): string {
+  const params = new URLSearchParams({ tab: 'logs' });
+  if (scope.service) params.set('service', scope.service);
+  if (scope.host) params.set('host', scope.host);
+  return `/explore?${withPresetRange(params, seconds)}`;
+}
+
 export function tracesHref(
   service: string,
   seconds?: number,
@@ -47,40 +54,41 @@ export function tracesHref(
 }
 
 /** Every service's logs from one machine, on the logs page's own stream selector. */
-export const hostLogQuery = (host: string) => `{service_name=~".+"} | host_name=${quoted(host)}`;
+export const hostLogQuery = (host: string, serviceLabel = 'service_name') => `${defaultLogQuery(serviceLabel)} | ${exactly('host_name', host)}`;
 
-export const serviceLogQuery = (service: string) => `{service_name=${quoted(service)}}`;
+export const defaultLogQuery = (serviceLabel = 'service_name') => `{${serviceLabel}=~".+"}`;
 
-export const defaultLogQuery = '{service_name=~".+"}';
-
-export function exploreLogQuery(params: URLSearchParams): string {
+export function exploreLogQuery(params: URLSearchParams, serviceLabel = 'service_name'): string {
   const explicit = params.get('q');
   if (explicit !== null) return explicit;
   const service = params.get('service');
   const host = params.get('host');
-  if (!service) return host ? hostLogQuery(host) : defaultLogQuery;
-  const selector = serviceLogQuery(service);
-  return host ? `${selector} | ${exactly('host_name', host)}` : selector;
+  const trace = params.get('trace_id');
+  let query = service ? `{${exactly(serviceLabel, service)}}` : defaultLogQuery(serviceLabel);
+  if (host) query += ` | ${exactly('host_name', host)}`;
+  if (trace) query += ` | ${exactly('trace_id', trace)}`;
+  return query;
 }
 
 /** Calls a service handled, by outcome; the span kinds are the ones the services page counts as "handled". A namespace or environment narrows it to that identity. */
-export function serviceCallsQuery(service: string, namespace = '', environment = ''): string {
+export function serviceCallsQuery(metrics: TraceMetricNames, service: string, namespace = '', environment = '', byStatus = true): string {
   const identity = [namespace && `service_namespace=${quoted(namespace)}`, environment && `deployment_environment=${quoted(environment)}`].filter(Boolean).map(label => `,${label}`).join('');
-  return `sum by (status_code) (rate(traces_spanmetrics_calls_total{service=${quoted(service)}${identity},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`;
+  const grouping = byStatus ? ` by (${metrics.status_label})` : '';
+  return `sum${grouping} (rate(${metrics.span_requests}{${exactly(metrics.service_label, service)}${identity},${metrics.inbound_matcher}}[5m]))`;
 }
 
 /** Requests into something the service graph sees as a server (a database, a cache, an external system), by caller. */
-export const serverCallsQuery = (name: string) => `sum by (client) (rate(traces_service_graph_request_total{server=${quoted(name)}}[5m]))`;
+export const serverCallsQuery = (metrics: TraceMetricNames, name: string) => `sum by (client) (rate(${metrics.graph_requests}{server=${quoted(name)}}[5m]))`;
 
 /** One name the service graph knows an instance by, and the environment of its callers and its db.system when known. */
 interface ServerTarget { name: string; environment?: string; system?: string }
 
 /** Requests into one instance, by caller: every name it goes by, each in its callers' environment. */
-export function instanceCallsQuery(targets: ServerTarget[]): string {
+export function instanceCallsQuery(metrics: TraceMetricNames, targets: ServerTarget[]): string {
   const series = targets.map(target => {
     const environment = target.environment ? `,client_deployment_environment=${quoted(target.environment)}` : '';
     const system = target.system ? `,client_db_system=${quoted(target.system)}` : '';
-    return `rate(traces_service_graph_request_total{server=${quoted(target.name)}${environment}${system}}[5m])`;
+    return `rate(${metrics.graph_requests}{server=${quoted(target.name)}${environment}${system}}[5m])`;
   });
   return `sum by (client) (${series.join(' or ')})`;
 }

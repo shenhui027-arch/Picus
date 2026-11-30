@@ -5,8 +5,8 @@ import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { StatusPill, Tooltip, type Tone } from '../../ui';
 import { HomePanel, panelLink } from '../home/parts';
-import { errorMessage, formatTime, useSiteTimezone, type TimeRange } from '../telemetry/common';
-import { hostLogQuery, logsHref } from '../telemetry/links';
+import { errorMessage, formatTime, useSiteTimezone, useTelemetryConfig, type TimeRange } from '../telemetry/common';
+import { hostLogQuery, scopedLogsHref } from '../telemetry/links';
 import { fetchLogs, fetchVolume } from '../telemetry/logsApi';
 import { BlockError, Missing, Rows } from './blocks';
 
@@ -17,10 +17,11 @@ const levelTone = (level: string): Tone => (level === 'error' ? 'bad' : level ==
 export function HostLogs({ host, range, seconds }: { host: string; range: TimeRange; seconds: number }) {
   const { t } = useTranslation(['devices', 'telemetry']);
   const timeZone = useSiteTimezone();
-  const query = hostLogQuery(host);
+  const config = useTelemetryConfig();
+  const query = hostLogQuery(host, config.data?.loki_service_label);
   // The same keys as the logs page, so following the link there finds these answers already in hand.
-  const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
-  const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
+  const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), enabled: !config.isPending, staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
+  const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), enabled: !config.isPending, staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
   const lines = (logs.data?.items ?? []).slice(0, shown);
   const total = volume.data?.count;
 
@@ -29,7 +30,7 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
       title={t('logs.title')}
       count={total}
       warning={logs.data && logs.isError ? errorMessage(logs.error) : undefined}
-      action={<Link to={logsHref(query, seconds)} className={`${panelLink} inline-flex items-center gap-1.5`}><ScrollText size={14} aria-hidden />{t('logs.open')}</Link>}
+      action={<Link to={scopedLogsHref({ host }, seconds)} className={`${panelLink} inline-flex items-center gap-1.5`}><ScrollText size={14} aria-hidden />{t('logs.open')}</Link>}
     >
       {logs.isError && !logs.data ? (
         <BlockError message={errorMessage(logs.error)} onRetry={() => void logs.refetch()} />

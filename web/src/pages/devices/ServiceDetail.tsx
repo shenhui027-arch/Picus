@@ -21,7 +21,7 @@ import {
 } from '../telemetry/apmApi';
 import { defaultRangeSeconds, errorMessage, parseRangeSeconds, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
 import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
-import { logsHref, metricsHref, serviceCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
+import { metricsHref, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
 import { Crumbs, JumpLink, Missing, NodeStatus, Rows, sourceText, StaleStrip, TypeChip } from './blocks';
@@ -156,13 +156,14 @@ function Changes({ id }: { id: number }) {
 
 function Jumps({ service }: { service: Service }) {
   const { t } = useTranslation('devices');
+  const traceMetrics = useTelemetryConfig().data?.trace_metrics;
   const traced = (service.sources ?? []).includes('traces');
   return (
     <div className="flex flex-wrap gap-2">
-      <JumpLink to={traced ? metricsHref(serviceCallsQuery(service.name, service.namespace, service.environment)) : null} reason={t('service.jump.metricsNone')}>
+      <JumpLink to={traced && traceMetrics ? metricsHref(serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment)) : null} reason={t('service.jump.metricsNone')}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
-      <JumpLink to={logsHref(serviceLogQuery(service.name))}>
+      <JumpLink to={scopedLogsHref({ service: service.name })}>
         <ScrollText size={14} aria-hidden />{t('service.jump.logs')}
       </JumpLink>
       <JumpLink to={traced ? tracesHref(service.name) : null} reason={t('service.jump.tracesNone')}>

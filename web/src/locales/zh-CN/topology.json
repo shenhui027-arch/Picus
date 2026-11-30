@@ -267,6 +267,7 @@
     "error_rate": "错误率 {{value}}",
     "latency_p99": "P99 {{value}}",
     "downstream_down": "下游故障：{{names}}",
+    "service_offline": "服务已下线",
     "no_traffic": "最近没有请求",
     "metrics_stale": "调用链指标停止更新",
     "not_traced": "未接入调用链",

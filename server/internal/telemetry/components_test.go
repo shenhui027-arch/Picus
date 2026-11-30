@@ -131,7 +131,7 @@ func TestLogOrigins(t *testing.T) {
 		{"service_name": "mixed", "unit": "mixed.service", "host": "node-1"},
 		{"service_name": "mixed", "container": "mixed-1", "host": "node-1"},
 		{"level": "info"},
-	})
+	}, "service_name")
 	if o := origins["timerd"]; o == nil || o.runtime != "host" || !o.journal || fmt.Sprint(o.hosts) != "[node-1 node-2]" {
 		t.Errorf("timerd = %+v", o)
 	}

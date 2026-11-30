@@ -216,8 +216,12 @@ const (
 	AttrUnrecognizedListeners = "unrecognized_listeners" // up to 50 process, ports, container and optional image records
 	AttrUnrecognizedDropped   = "unrecognized_dropped"   // additional process groups omitted
 
-	AttrListenersMissing   = "listeners_missing"   // bool: this observation could not read the listening sockets
-	AttrListenersTruncated = "listeners_truncated" // bool: the listening sockets were capped
+	AttrListenersMissing    = "listeners_missing" // bool: this observation could not read the listening sockets
+	AttrListenersIncomplete = "listeners_incomplete"
+	AttrListenerService     = "listener_service"
+	AttrServiceListeners    = "service_listeners"
+	AttrServiceProcesses    = "service_processes"
+	AttrListenersTruncated  = "listeners_truncated" // bool: the listening sockets were capped
 
 	// On a host running an Edge: {"state": Containers*, then "count" and "dropped" when collected,
 	// "reason" and "detail" otherwise}.

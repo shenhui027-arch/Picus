@@ -275,9 +275,19 @@ interface ExploreRef {
   org_id: number;
 }
 
+export interface TraceMetricNames {
+  span_requests: string;
+  graph_requests: string;
+  service_label: string;
+  status_label: string;
+  inbound_matcher: string;
+}
+
 export interface TelemetryConfig {
+  trace_metrics?: TraceMetricNames | null;
   grafana_url: string;
   profiling?: '' | 'pyroscope' | 'parca';
+  loki_service_label?: string;
   /** null for a source the configured Grafana cannot show. */
   explore: Record<GrafanaSource, ExploreRef | null>;
 }

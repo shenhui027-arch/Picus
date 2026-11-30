@@ -238,6 +238,7 @@ type RCAAnomaliesResponse struct {
 
 type rcaMetricQuery struct {
 	id, query, family       string
+	spanServiceLabel        string
 	step, rateWindowSeconds int
 	matrix                  model.Matrix
 	err                     error
@@ -250,14 +251,14 @@ type rcaMetricQuery struct {
 
 var rcaHostResourceIDs = []string{"cpu_used", "cpu_total", "memory_used", "memory_total", "filesystem_used", "filesystem_total"}
 
-func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect) []rcaMetricQuery {
+func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect, trace traceMetrics) []rcaMetricQuery {
 	spanWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["span"]))
 	graphWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["service_graph"]))
 	hostWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["host"]))
 	scope := activeServiceScope()
 	scopeLabels := slices.Concat(scope.Namespace.Labels, scope.Environment.Labels)
 	grouped := func(id, family, by, expr string, args ...any) rcaMetricQuery {
-		q := rcaMetricQuery{id: id, family: family, scope: scope}
+		q := rcaMetricQuery{id: id, family: family, scope: scope, spanServiceLabel: trace.service}
 		labels := strings.Split(by, ", ")
 		base := len(labels)
 		for _, endpoint := range q.scopeEndpoints() {
@@ -272,21 +273,35 @@ func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect) []rca
 		q.query = fmt.Sprintf(expr, append([]any{strings.Join(labels, ", ")}, args...)...)
 		return q
 	}
-	const spanCalls = `sum by (%s) (rate(traces_spanmetrics_calls_total{%s}[%s]))`
+	const rate = "sum by (%s) (rate(%s[%s]))"
+	const spanRate = "sum by (%s) (rate(%s{%s}[%s]))"
+	const histogram = "histogram_quantile(0.99, sum by (%s) (rate(%s[%s])))"
+	seconds := func(expr string, milliseconds bool) string {
+		if milliseconds {
+			return "(" + expr + ") / 1000"
+		}
+		return expr
+	}
+	graphP99 := func(id, dims, metric string, milliseconds bool) rcaMetricQuery {
+		if metric == "" {
+			return rcaMetricQuery{id: id, family: "service_graph"}
+		}
+		return grouped(id, "service_graph", dims, seconds(histogram, milliseconds), metric, graphWin)
+	}
 	queries := []rcaMetricQuery{
-		grouped("requests", "span", "service", spanCalls, serverKinds, spanWin),
-		grouped("failures", "span", "service", spanCalls, serverKinds+`,status_code="STATUS_CODE_ERROR"`, spanWin),
-		grouped("p99", "span", "service, le", `histogram_quantile(0.99, sum by (%s) (rate(traces_spanmetrics_latency_bucket{%s}[%s])))`, serverKinds, spanWin),
-		grouped("edge_requests", "service_graph", "client, server, connection_type, virtual_node", `sum by (%s) (rate(traces_service_graph_request_total[%s]))`, graphWin),
-		grouped("edge_failures", "service_graph", "client, server, connection_type, virtual_node", `sum by (%s) (rate(traces_service_graph_request_failed_total[%s]))`, graphWin),
-		grouped("client_p99", "service_graph", "client, server, virtual_node, le", `histogram_quantile(0.99, sum by (%s) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, graphWin),
-		grouped("server_p99", "service_graph", "client, server, virtual_node, le", `histogram_quantile(0.99, sum by (%s) (rate(traces_service_graph_request_server_seconds_bucket[%s])))`, graphWin),
-		grouped("incoming_requests", "service_graph", "server", `sum by (%s) (rate(traces_service_graph_request_total[%s]))`, graphWin),
-		grouped("incoming_failures", "service_graph", "server", `sum by (%s) (rate(traces_service_graph_request_failed_total[%s]))`, graphWin),
-		grouped("incoming_p99", "service_graph", "server, le", `histogram_quantile(0.99, sum by (%s) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, graphWin),
-		grouped("instances", "span", "service, service_instance_id", `group by (%s) (traces_spanmetrics_calls_total{%s,service_instance_id!=""})`, serverKinds),
-		grouped("hosts", "span", "service, host_name", `group by (%s) (traces_spanmetrics_calls_total{%s,host_name!=""})`, serverKinds),
-		grouped("scopes", "span", "service", `group by (%s) (traces_spanmetrics_calls_total{%s})`, serverKinds),
+		grouped("requests", "span", trace.service, spanRate, trace.span.requests, traceInboundKinds, spanWin),
+		grouped("failures", "span", trace.service, spanRate, trace.span.requests, traceInboundKinds+","+trace.statusCode+traceErrors, spanWin),
+		grouped("p99", "span", trace.service+", le", seconds("histogram_quantile(0.99, "+spanRate+")", trace.span.durationMillis), trace.span.duration, traceInboundKinds, spanWin),
+		grouped("edge_requests", "service_graph", "client, server, connection_type, virtual_node", rate, trace.graph.requests, graphWin),
+		grouped("edge_failures", "service_graph", "client, server, connection_type, virtual_node", rate, trace.graph.failed, graphWin),
+		graphP99("client_p99", "client, server, virtual_node, le", trace.graph.clientDuration, trace.graph.clientDurationMillis),
+		graphP99("server_p99", "client, server, virtual_node, le", trace.graph.duration, trace.graph.durationMillis),
+		grouped("incoming_requests", "service_graph", "server", rate, trace.graph.requests, graphWin),
+		grouped("incoming_failures", "service_graph", "server", rate, trace.graph.failed, graphWin),
+		graphP99("incoming_p99", "server, le", trace.graph.clientDuration, trace.graph.clientDurationMillis),
+		grouped("instances", "span", trace.service+", service_instance_id", `group by (%s) (%s{%s,service_instance_id!=""})`, trace.span.requests, traceInboundKinds),
+		grouped("hosts", "span", trace.service+", host_name", `group by (%s) (%s{%s,host_name!=""})`, trace.span.requests, traceInboundKinds),
+		grouped("scopes", "span", trace.service, `group by (%s) (%s{%s})`, trace.span.requests, traceInboundKinds),
 	}
 	if host != nil && host.Scrape != nil {
 		for _, capability := range host.Capabilities {
@@ -352,7 +367,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	prom, _, err := m.promAPI()
+	prom, base, err := m.promAPI()
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -360,6 +375,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	ctx, cancel := context.WithTimeout(r.Context(), rcaMetricsTimeout)
 	defer cancel()
 	directory := activeDialects.Load()
+	trace := m.traceMetricProbe(ctx, prom, base)
 	var host *Dialect
 	families := []struct {
 		id, name, selector, labels string
@@ -367,8 +383,8 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		err                        error
 		warnings                   []string
 	}{
-		{id: "span", name: "Span 指标", selector: fmt.Sprintf(`traces_spanmetrics_calls_total{%s}`, serverKinds), labels: "service"},
-		{id: "service_graph", name: "服务图", selector: "traces_service_graph_request_total", labels: "client, server"},
+		{id: "span", name: "Span 指标", selector: fmt.Sprintf(`%s{%s}`, trace.span.requests, traceInboundKinds), labels: trace.service},
+		{id: "service_graph", name: "服务图", selector: trace.graph.requests, labels: "client, server"},
 		{id: "host", name: "主机资源"},
 		{id: "application", name: "应用资源", selector: `{__name__=~"db_client_connections_usage|process_memory_usage_bytes"}`, labels: "service_name"},
 	}
@@ -479,12 +495,12 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if baseline < rcaBaselineDuration {
 		body.Budget.Incomplete = append(body.Budget.Incomplete, fmt.Sprintf("保留完整故障窗，基线从 60 分钟缩短至 %.1f 分钟", fault.start.Sub(span.start).Minutes()))
 	}
-	queries := directory.rcaQueries(scrapes, host)
+	queries := directory.rcaQueries(scrapes, host, trace)
 	group = new(errgroup.Group)
 	group.SetLimit(rcaMetricConcurrency)
 	for i := range queries {
 		queries[i].step = max(step, scrapes[queries[i].family])
-		if scrapes[queries[i].family] == 0 {
+		if scrapes[queries[i].family] == 0 || queries[i].query == "" {
 			continue
 		}
 		if body.Budget.Queries >= rcaMaxMetricQueries {
@@ -495,6 +511,14 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		queries[i].queried = true
 		group.Go(func() error {
 			matrix, warnings, queryErr := m.rangeMatrix(ctx, prom, queries[i].query, span, queries[i].step)
+			if queries[i].family == "span" && trace.service != "service" {
+				// RCA's consumers use a canonical service dimension; keep the actual labels for scope.
+				for _, stream := range matrix {
+					if name := stream.Metric[model.LabelName(trace.service)]; name != "" {
+						stream.Metric["service"] = name
+					}
+				}
+			}
 			queries[i].matrix, queries[i].warnings, queries[i].err = matrix, []string(warnings), queryErr
 			return nil
 		})
@@ -567,7 +591,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 			body.Missing = append(body.Missing, q.id+"："+m.upstream(prometheusSource, q.err).Error())
 			continue
 		}
-		if q.id != "scopes" && scrapes[q.family] > 0 {
+		if q.id != "scopes" && q.queried {
 			successes++
 		}
 		q.incomplete = len(q.warnings) > 0
@@ -632,7 +656,7 @@ type rcaMetricEndpoint struct {
 func (q rcaMetricQuery) scopeEndpoints() []rcaMetricEndpoint {
 	switch q.family {
 	case "span":
-		return []rcaMetricEndpoint{{"service", ""}}
+		return []rcaMetricEndpoint{{model.LabelName(cmp.Or(q.spanServiceLabel, "service")), ""}}
 	case "application":
 		return []rcaMetricEndpoint{{"service_name", ""}}
 	case "service_graph":
@@ -1092,7 +1116,10 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			return rcaMissingMetric(title, kind, q.query, m.upstream(prometheusSource, q.err).Error())
 		}
 		if kind == rca.MetricLatency {
-			requestID, labels := "requests", "service"
+			if q.query == "" {
+				return rcaMissingMetric(title, kind, "", "数据源未提供该延迟直方图")
+			}
+			requestID, labels := "requests", cmp.Or(q.spanServiceLabel, "service")
 			switch id {
 			case "client_p99", "server_p99":
 				requestID, labels = "edge_requests", "client, server"

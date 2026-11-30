@@ -573,16 +573,16 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 	if got := opening(cases[0].inc, cases[0].inc.StartedAt, 0, nil, cases[0].now, loc); got != nil {
 		t.Errorf("prefetch without the tool: %+v", got)
 	}
-	var args map[string]string
+	var args map[string]any
 	_ = json.Unmarshal(opening(incidents.Incident{StartedAt: at(10, 0)}, at(10, 0), 0, tools, at(10, 3), loc)[0].Arguments, &args)
-	if args["selector"] != `{service_name=~".+"}` || args["service"] != "" {
+	if args["all"] != true || args["service"] != nil {
 		t.Errorf("no service: %v", args)
 	}
 	// A machine's alert names its scrape job, not a service that logs: every service is in scope.
 	host := incidents.Incident{Service: "node", ObjectKind: incidents.ObjectHost, Object: "hadoop101", StartedAt: at(10, 0)}
 	args = nil
 	_ = json.Unmarshal(opening(host, at(10, 0), 0, tools, at(10, 3), loc)[0].Arguments, &args)
-	if args["selector"] != `{service_name=~".+"}` || args["service"] != "" {
+	if args["all"] != true || args["service"] != nil {
 		t.Errorf("host: %v", args)
 	}
 }
@@ -613,7 +613,7 @@ func TestOpeningUsesServiceScope(t *testing.T) {
 	}
 	inc.ObjectKind = incidents.ObjectHost
 	host := opening(inc, began, 0, tools, began.Add(3*time.Minute), loc)
-	const hostLogs = `{"end":"2026-11-13T10:03:00+08:00","selector":"{service_name=~\".+\"}","start":"2026-11-13T09:55:00+08:00"}`
+	const hostLogs = `{"all":true,"end":"2026-11-13T10:03:00+08:00","start":"2026-11-13T09:55:00+08:00"}`
 	if len(host) == 0 || host[0].Name != "log_overview" || string(host[0].Arguments) != hostLogs {
 		t.Errorf("host logs = %+v, want original selector arguments %s", host, hostLogs)
 	}

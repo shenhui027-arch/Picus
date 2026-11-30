@@ -195,25 +195,26 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function deriveLogQuery(args: ArgsRecord): string | null {
+function deriveLogQuery(args: ArgsRecord, serviceLabel: string | null): string | null {
   const direct = readString(args, 'query', 'logql', 'q', 'selector');
   if (direct) return direct;
+  if (!serviceLabel) return null;
   const service = readString(args, 'service');
-  if (service) return `{service_name=${JSON.stringify(service)}}`;
+  if (service) return `{${serviceLabel}=${JSON.stringify(service)}}`;
   const rawServices = args.services;
   if (Array.isArray(rawServices)) {
     const list = rawServices
       .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
       .map(item => item.trim());
-    if (list.length === 1) return `{service_name=${JSON.stringify(list[0])}}`;
+    if (list.length === 1) return `{${serviceLabel}=${JSON.stringify(list[0])}}`;
     if (list.length > 1) {
       const joined = list.map(escapeRegex).join('|');
-      return `{service_name=~${JSON.stringify(joined)}}`;
+      return `{${serviceLabel}=~${JSON.stringify(joined)}}`;
     }
   }
   const host = readString(args, 'host');
-  if (host) return `{service_name=~".+"} | host_name=${JSON.stringify(host)}`;
-  return null;
+  if (host) return `{${serviceLabel}=~".+"} | host_name=${JSON.stringify(host)}`;
+  return args.all === true ? `{${serviceLabel}=~".+"}` : null;
 }
 
 function extractDeviceId(tool: string, args: ArgsRecord): number | null {
@@ -258,7 +259,7 @@ function extractDeviceId(tool: string, args: ArgsRecord): number | null {
  *   knowledge search / document reads    -> the knowledge page of that document
  * Unknown tools or missing arguments: null (the drawer then shows no link).
  */
-export function sourceLinkFor(call: CitedCall): SourceLink | null {
+export function sourceLinkFor(call: CitedCall, serviceLabel: string | null = 'service_name'): SourceLink | null {
   const args = asRecord(call.args);
   if (!args) return null;
 
@@ -285,7 +286,7 @@ export function sourceLinkFor(call: CitedCall): SourceLink | null {
     case 'log_samples':
     case 'log_overview':
     case 'log_stats': {
-      const query = deriveLogQuery(args);
+      const query = deriveLogQuery(args, serviceLabel);
       if (!query) return null;
       const params = new URLSearchParams({ tab: 'logs', q: query });
       const dropped: string[] = [];
@@ -440,7 +441,7 @@ export function supportingLines(result: string, citedText: string): Set<number> 
 }
 
 /** Extracts the main query or command from a tool call's arguments for preview cards and drawers. */
-export function extractPrimaryQuery(tool: string, args: unknown): { kind: 'query' | 'command'; text: string } | null {
+export function extractPrimaryQuery(tool: string, args: unknown, serviceLabel: string | null = 'service_name'): { kind: 'query' | 'command'; text: string } | null {
   const record = asRecord(args);
   if (!record) return null;
 
@@ -497,7 +498,7 @@ export function extractPrimaryQuery(tool: string, args: unknown): { kind: 'query
   if (query) return { kind: 'query', text: query };
 
   if (tool === 'log_overview' || tool === 'log_stats') {
-    const derived = deriveLogQuery(record);
+    const derived = deriveLogQuery(record, serviceLabel);
     if (derived) return { kind: 'query', text: derived };
   }
 

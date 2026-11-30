@@ -97,6 +97,7 @@ func init() {
 		Fields: []catalog.FieldRule{
 			{Path: "metric_prefix", Merge: "replace", Note: "填写非空值可覆盖指标名前缀。"},
 			{Path: "series", Merge: "append", Note: "只能追加新指标，指标名重复会报错。"},
+			{Path: "trace", Merge: "fixed", Note: "可新增 span 或 service_graph 口径。已有口径的指标角色不能修改。"},
 			{Path: "capabilities", Merge: "patch", Note: "按能力 ID 合并，只能修改已有能力的 query 和 requires。"},
 			{Path: "capabilities[*].query", Merge: "replace", Note: "只能覆盖已有能力的查询，空值不覆盖。"},
 			{Path: "capabilities[*].requires", Merge: "replace", Note: "只能覆盖已有能力的依赖指标列表。"},
@@ -156,6 +157,9 @@ func resolveDialects(root string) (*dialectCatalog, catalog.Errors, error) {
 	builtin := make(map[string]bool)
 	for _, file := range files {
 		documents = append(documents, dialectDocument{value: file.Value, origin: dialectLocation{file: file.Name}})
+		if file.Value.Trace != nil {
+			continue
+		}
 		for _, series := range file.Value.Series {
 			builtin[series.Name] = true
 		}
@@ -219,7 +223,7 @@ func mergeDialect(current, patch dialectDocument) (dialectDocument, error) {
 		{"labels", p.Labels != nil}, {"borrow", p.Borrow != nil}, {"available_when", p.AvailableWhen != nil},
 		{"inventory", p.Inventory != nil}, {"targets", p.Targets != nil}, {"scrape", p.Scrape != nil},
 		{"selector", p.Selector != nil}, {"panels_require", p.PanelsRequire != nil}, {"vars", p.Vars != nil},
-		{"samples", p.Samples != nil},
+		{"samples", p.Samples != nil}, {"trace", p.Trace != nil},
 	} {
 		if field.set {
 			issues.Add(patch.problem(field.name, "已有口径不允许覆盖此字段"))
@@ -281,7 +285,7 @@ func mergeDialect(current, patch dialectDocument) (dialectDocument, error) {
 	return current, issues.Err()
 }
 
-// MeaningKeys lists the canonical names of the built-in series, whose meaning the console words from its locales (telemetry:meaning.<name>).
+// MeaningKeys lists the built-in series displayed by object capabilities and translated by the console.
 func MeaningKeys() []string {
 	return slices.Sorted(maps.Keys(activeDialects.Load().builtin))
 }
@@ -397,7 +401,7 @@ func compileDialects(documents []dialectDocument) (*dialectCatalog, error) {
 	if err := issues.Err(); err != nil {
 		return nil, err
 	}
-	for _, object := range objectKinds {
+	for _, object := range slices.Concat(objectKinds, []string{objectSpan, objectServiceGraph}) {
 		group := out.byObject[object]
 		slices.SortFunc(group, func(a, b *Dialect) int {
 			return cmp.Or(cmp.Compare(a.Priority, b.Priority), strings.Compare(a.Dialect, b.Dialect))
@@ -406,7 +410,9 @@ func compileDialects(documents []dialectDocument) (*dialectCatalog, error) {
 			for _, series := range d.Series {
 				metric := out.metrics[series.Name]
 				out.ordered = append(out.ordered, metric)
-				out.names = append(out.names, metric.actual)
+				if object != objectSpan && object != objectServiceGraph {
+					out.names = append(out.names, metric.actual)
+				}
 			}
 		}
 	}

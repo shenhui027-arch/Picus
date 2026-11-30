@@ -15,6 +15,7 @@ type Dialect struct {
 	MetricPrefix string `yaml:"metric_prefix"`
 
 	Series []DialectSeries `yaml:"series"`
+	Trace  *TraceDialect   `yaml:"trace,omitempty"`
 
 	// Labels 是对象的标签角色 → 怎么从探测结果里取实际标签名。
 	Labels map[string]LabelRole `yaml:"labels"`
@@ -37,6 +38,19 @@ type Dialect struct {
 	Capabilities []Capability `yaml:"capabilities"`
 
 	Samples []DialectSample `yaml:"samples"`
+}
+
+// TraceDialect defines the metric roles for span and service graph queries.
+type TraceDialect struct {
+	Requests       string          `yaml:"requests"`
+	Failed         string          `yaml:"failed,omitempty"`
+	ClientDuration []TraceDuration `yaml:"client_duration,omitempty"`
+	Duration       []TraceDuration `yaml:"duration"`
+}
+
+type TraceDuration struct {
+	Metric string `yaml:"metric"`
+	Unit   string `yaml:"unit"`
 }
 
 type DialectSeries struct {

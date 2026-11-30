@@ -1,0 +1,40 @@
+dialect: service_graph
+display: OpenTelemetry service graph without traces prefix
+object: service_graph
+priority: 20
+trace:
+  requests: service_graph_request_total
+  failed: service_graph_request_failed_total
+  duration:
+    - metric: service_graph_request_server_seconds_bucket
+      unit: s
+    - metric: service_graph_request_server_bucket
+      unit: s
+  client_duration:
+    - metric: service_graph_request_client_seconds_bucket
+      unit: s
+    - metric: service_graph_request_client_bucket
+      unit: s
+series:
+  - name: service_graph_request_total
+    meaning: "调用次数"
+  - name: service_graph_request_failed_total
+    meaning: "失败调用次数"
+  - name: service_graph_request_server_seconds_bucket
+    meaning: "调用延迟分布"
+  - name: service_graph_request_server_bucket
+    meaning: "调用延迟分布"
+  - name: service_graph_request_client_seconds_bucket
+    meaning: "调用方延迟分布"
+  - name: service_graph_request_client_bucket
+    meaning: "调用方延迟分布"
+
+samples:
+  - present: [service_graph_request_total, service_graph_request_server_seconds_bucket]
+    labels:
+      service_graph_request_total: [client, server, connection_type]
+    expect:
+      schema: service_graph
+  - present: []
+    expect:
+      status: absent

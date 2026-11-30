@@ -81,9 +81,10 @@ func (m *Module) traceLogs(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		return
 	}
 	tr := timeRange{time.UnixMicro(int64(start * 1000)), time.UnixMicro(int64(end * 1000)).Add(time.Millisecond)}
-	selector := `{service_name=~".+"}`
+	serviceLabel := m.lokiServiceLabel(ctx)
+	selector := "{" + serviceLabel + `=~".+"}`
 	if service != "" {
-		selector = "{service_name=" + strconv.Quote(service) + "}"
+		selector = "{" + serviceLabel + "=" + strconv.Quote(service) + "}"
 	}
 	// Match the same ID across legacy shorter IDs and padded OTLP hex IDs.
 	id = strings.TrimLeft(strings.ToLower(id), "0")
@@ -107,7 +108,7 @@ func (m *Module) traceLogs(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	var errorCount *int64
 	if service != "" {
 		group.Go(func() error {
-			query := fmt.Sprintf("sum(count_over_time((%s%s | keep service_name)[%dms]))", selector, overviewLevelFilter(map[string]bool{"error": true, "fatal": true}), max(1, tr.end.Sub(tr.start).Milliseconds()))
+			query := fmt.Sprintf("sum(count_over_time((%s%s | keep %s)[%dms]))", selector, overviewLevelFilter(map[string]bool{"error": true, "fatal": true}), serviceLabel, max(1, tr.end.Sub(tr.start).Milliseconds()))
 			kind, raw, _, err := m.lokiGet(ctx, "/loki/api/v1/query", url.Values{"query": {query}, "time": {nanos(tr.end)}})
 			if err != nil {
 				return err

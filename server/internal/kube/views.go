@@ -1,6 +1,9 @@
 package kube
 
-import "time"
+import (
+	"net/netip"
+	"time"
+)
 
 // The shapes below are what the console, the agent tool and the topology read. They are built
 // from the API objects in convert.go and carry only what is shown: no environment variables, no
@@ -292,10 +295,11 @@ type ServicePort struct {
 }
 
 type Service struct {
-	Namespace   string            `json:"namespace"`
-	Name        string            `json:"name"`
-	Type        string            `json:"type"` // "ClusterIP", "NodePort", "LoadBalancer", "ExternalName"
-	ClusterIP   string            `json:"cluster_ip"`
+	Namespace   string `json:"namespace"`
+	Name        string `json:"name"`
+	Type        string `json:"type"` // "ClusterIP", "NodePort", "LoadBalancer", "ExternalName"
+	ClusterIP   string `json:"cluster_ip"`
+	clusterIPs  []string
 	ExternalIPs []string          `json:"external_ips"` // load balancer addresses and spec.externalIPs
 	Ports       []ServicePort     `json:"ports"`
 	Selector    map[string]string `json:"selector"`
@@ -431,4 +435,6 @@ type InventoryWorkload struct {
 	Pods []string
 	// Nodes counts its pods per node name.
 	Nodes map[string]int
+	// ServiceAddresses are the TCP ClusterIP endpoints selecting this workload's pods.
+	ServiceAddresses []netip.AddrPort
 }

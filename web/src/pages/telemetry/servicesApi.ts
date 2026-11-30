@@ -1,6 +1,6 @@
 import { api } from '../../lib/api';
 import type { Coded } from '../../lib/coded';
-import { queryString, type TimeRange } from './common';
+import { queryString, type TimeRange, type TraceMetricNames } from './common';
 
 /** `unknown` = this service's trace metrics stopped updating or its request rate is missing. */
 export type ServiceStatus = 'ok' | 'degraded' | 'down' | 'idle' | 'unknown';
@@ -38,7 +38,7 @@ export type Liveness = 'up' | 'partial' | 'down' | 'unknown';
 export type ComponentRole = 'application' | 'middleware' | 'observability' | 'system';
 export type ComponentRoleCounts = Record<ComponentRole, number>;
 
-/** A name without trace metrics: a Prometheus scrape job or a log stream's service_name. */
+/** A name without trace metrics: a Prometheus scrape job or a log stream's service label. */
 export interface ServiceComponent {
   name: string;
   /** "demo" for the bundled demo load's logs, else "". */
@@ -88,6 +88,8 @@ interface ServicesResult {
   component_counts: ComponentCounts;
   /** Length of the window rps, error rate and p99 are computed over. */
   window_seconds: number;
+  requests_query: string;
+  trace_metrics?: TraceMetricNames;
   /** What the page should warn about, as codes with their values. */
   warnings: Coded[];
 }

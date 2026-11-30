@@ -1,6 +1,8 @@
 package discover
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,21 +125,26 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 // Service nodes are weak, as hostContainers makes them; declared edges never replace observed
 // ones, they are edges of their own.
 func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation) {
-	hostServices := map[string]bool{}
 	for _, l := range seen.Listeners {
 		if l.Container != "" || l.Service == nil || l.Service.Name == "" || InfrastructureProcess(l.Process) {
 			continue
 		}
 		name, ns, env := l.Service.Name, l.Service.Namespace, l.Service.Environment
 		key := ServiceKey(ns, env, name)
-		if hostServices[key] {
-			continue
-		}
-		hostServices[key] = true
 		svc := "svc:" + key
 		b.node(Node{Ref: svc, Kind: KindService, Key: key, Name: name, Weak: true,
 			Attrs: map[string]any{AttrNamespace: ns, AttrEnvironment: env}})
-		b.edge(svc, self.Ref, RunsOn, map[string]any{"via": "otel", "process": l.Process})
+		if edge := b.edge(svc, self.Ref, RunsOn, map[string]any{"via": "otel", "process": l.Process}); edge != nil {
+			processes, _ := edge.Detail[AttrServiceProcesses].([]string)
+			if l.Process != "" && !slices.Contains(processes, l.Process) {
+				edge.Detail[AttrServiceProcesses] = append(processes, l.Process)
+			}
+			socket := l.Protocol + "/" + strconv.Itoa(int(l.Port))
+			listeners, _ := edge.Detail[AttrServiceListeners].([]string)
+			if l.Port > 0 && !slices.Contains(listeners, socket) {
+				edge.Detail[AttrServiceListeners] = append(listeners, socket)
+			}
+		}
 	}
 
 	if state, _, _ := ContainersState(seen); state != ContainersCollected {

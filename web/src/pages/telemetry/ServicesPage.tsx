@@ -9,7 +9,7 @@ import { formatNumber } from '../../lib/format';
 import { AskAssistant, Badge, Button, EmptyState, InfoTip, Input, PageHeader, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation, type ApmCoverage } from './apmApi';
 import { defaultRangeSeconds, formatDuration, formatPercent, formatTime, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useSiteTimezone, useTimeRange } from './common';
-import { tracesHref } from './links';
+import { serviceCallsQuery, tracesHref } from './links';
 import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
 import { componentsAnchor, ServiceComponents } from './ServiceComponents';
 import { useServiceEntries } from '../devices/api';
@@ -30,7 +30,6 @@ export function ServicesRoutes() {
 /** The identity a service row and a topology service node share. */
 const identityKey = (name: string, namespace: string, environment: string) => JSON.stringify([environment, namespace, name]);
 
-const grafanaQuery = 'sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))';
 const refreshIntervalSeconds = 30;
 
 const statusTones: Record<ServiceStatus, Tone> = {
@@ -180,9 +179,14 @@ function Metric({ value, service, children }: { value: number | null; service: S
 }
 
 /** The values of a status reason, ready for the sentence: a list of services becomes one phrase in the user's language. */
-function reasonValues(params: Record<string, unknown> | undefined) {
+function serviceReasonKey(code: string, params: Record<string, unknown> | undefined) {
+  return code === 'service_offline' && typeof params?.since === 'string' ? 'service_offline_since' : code;
+}
+
+function reasonValues(params: Record<string, unknown> | undefined, timeZone: string | undefined) {
   const names = Array.isArray(params?.names) ? new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(params.names.map(String)) : undefined;
-  return { ...params, names };
+  const since = typeof params?.since === 'string' ? formatTime(Date.parse(params.since), timeZone, 'date') : undefined;
+  return { ...params, names, since };
 }
 
 /** The values of a page warning; a data source's failure inside one is worded like any other error. */
@@ -198,6 +202,7 @@ const statusSeverity: Record<ServiceStatus, number> = { down: 4, degraded: 3, un
 
 function ServicesPage() {
   const { t } = useTranslation('telemetry');
+  const timeZone = useSiteTimezone();
   // "Abnormal only" and time range live in the URL (?status=abnormal&range=…) so links and reloads preserve them.
   const [params, setParams] = useSearchParams();
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')));
@@ -240,6 +245,7 @@ function ServicesPage() {
   // Keeping the previous rows while a refresh is in flight stops the table flashing every 30 seconds.
   const services = useQuery({ queryKey: ['telemetry', 'services', range.start, range.end, refreshSeq], queryFn: () => fetchServices(range), staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
   const data = services.data;
+  const traceMetrics = data?.trace_metrics;
   // A traced service has a page of its own once discovery has made its node.
   const entries = useServiceEntries();
   const pages = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry.name, entry.namespace, entry.environment), entry.id])), [entries.data]);
@@ -311,7 +317,7 @@ function ServicesPage() {
             <>
               <TimeRangePicker seconds={seconds} onChange={changeRange} />
               <ServiceScopeButton services={(data?.items ?? []).map(item => item.name)} />
-              <GrafanaLink source="prometheus" query={grafanaQuery} range={range} />
+              {data?.requests_query && <GrafanaLink source="prometheus" query={data.requests_query} range={range} />}
               <Button onClick={manualRefresh}>
                 <RefreshCw size={14} aria-hidden className={services.isFetching ? 'animate-spin' : ''} />
                 {t('common.refresh')}
@@ -481,7 +487,7 @@ function ServicesPage() {
 
                     {service.reason_code && (
                       <p className="line-clamp-2 [overflow-wrap:anywhere] text-xs text-muted">
-                        {t(`services.reasons.${service.reason_code}`, { ...reasonValues(service.reason_params), defaultValue: service.reason_code })}
+                        {t(`services.reasons.${serviceReasonKey(service.reason_code, service.reason_params)}`, { ...reasonValues(service.reason_params, timeZone), defaultValue: service.reason_code })}
                       </p>
                     )}
 
@@ -512,8 +518,8 @@ function ServicesPage() {
                         {service.instances !== null && (
                           <span>{t('services.cardInstances', { count: service.instances })}</span>
                         )}
-                        <GrafanaLink compact source="prometheus" range={range}
-                          query={`sum(rate(traces_spanmetrics_calls_total{service=${JSON.stringify(service.name)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`} />
+                        {traceMetrics && <GrafanaLink compact source="prometheus" range={range}
+                          query={serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment, false)} />}
                         <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
                       </span>
                     </div>
@@ -582,8 +588,8 @@ function ServicesPage() {
                         )}
                         {service.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
                         <CoverageBadges coverage={coverageMap.get(identityKey(service.name, service.namespace, service.environment))} />
-                        <GrafanaLink compact source="prometheus" range={range}
-                          query={`sum(rate(traces_spanmetrics_calls_total{service=${JSON.stringify(service.name)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`} />
+                        {traceMetrics && <GrafanaLink compact source="prometheus" range={range}
+                          query={serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment, false)} />}
                         {/* Beside the name, not at the row's end: the table scrolls sideways on narrow screens. */}
                         <span className="-my-1 [@media(hover:hover)]:opacity-0 motion-fast transition-opacity [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
                           <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
@@ -593,7 +599,7 @@ function ServicesPage() {
                     </Td>
                     <Td>
                       <StatusPill tone={statusTones[service.status]}>{t(`services.status.${service.status}`)}</StatusPill>
-                      {service.reason_code && <p className="mt-0.5 text-xs text-muted">{t(`services.reasons.${service.reason_code}`, { ...reasonValues(service.reason_params), defaultValue: service.reason_code })}</p>}
+                      {service.reason_code && <p className="mt-0.5 text-xs text-muted">{t(`services.reasons.${serviceReasonKey(service.reason_code, service.reason_params)}`, { ...reasonValues(service.reason_params, timeZone), defaultValue: service.reason_code })}</p>}
                     </Td>
                     <Metric value={service.rps} service={service}>{service.rps === null ? '' : rate(service.rps)}</Metric>
                     <Metric value={service.error_rate} service={service}>{service.error_rate === null ? '' : formatPercent(service.error_rate)}</Metric>

@@ -137,7 +137,7 @@ function TraceBody({ trace, onCompare }: { trace: TraceDetail; onCompare?: (trac
     [trace.start, trace.duration_ms],
   );
   const logsParams = new URLSearchParams({
-    q: `{service_name=~".+"} | trace_id="${trace.trace_id}"`,
+    trace_id: trace.trace_id,
     from: String(traceRange.start),
     to: String(traceRange.end),
   });

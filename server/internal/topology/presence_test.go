@@ -380,10 +380,10 @@ func TestServicePresenceFollowsContainerInstances(t *testing.T) {
 			t.Fatalf("presence = %+v, want %s (%s) with traces source", p, wantState, wantReason)
 		}
 	}
-	check("online", presenceDisconnected, "")
+	check("online", presenceDisconnected, "service_offline")
 	f.snap.acks = map[string]*time.Time{nodeObject(2): &testNow}
 	f.snap.states = map[string]presenceRow{nodeObject(2): {State: presenceKnownOffline, Since: testNow.Add(-time.Minute)}}
-	check("online", presenceKnownOffline, "")
+	check("online", presenceKnownOffline, "service_offline")
 	f.snap.acks = nil
 	f.node(9, "container", "product-catalog-replica", 7)
 	f.attr(9, discover.AttrContainerState, "running")

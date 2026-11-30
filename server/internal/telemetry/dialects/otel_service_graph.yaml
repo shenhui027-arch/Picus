@@ -1,0 +1,40 @@
+dialect: otel_service_graph
+display: OpenTelemetry service graph with exporter prefix
+object: service_graph
+priority: 30
+trace:
+  requests: otel_traces_service_graph_request_total
+  failed: otel_traces_service_graph_request_failed_total
+  duration:
+    - metric: otel_traces_service_graph_request_server_seconds_bucket
+      unit: s
+    - metric: otel_traces_service_graph_request_server_bucket
+      unit: s
+  client_duration:
+    - metric: otel_traces_service_graph_request_client_seconds_bucket
+      unit: s
+    - metric: otel_traces_service_graph_request_client_bucket
+      unit: s
+series:
+  - name: otel_traces_service_graph_request_total
+    meaning: "调用次数"
+  - name: otel_traces_service_graph_request_failed_total
+    meaning: "失败调用次数"
+  - name: otel_traces_service_graph_request_server_seconds_bucket
+    meaning: "调用延迟分布"
+  - name: otel_traces_service_graph_request_server_bucket
+    meaning: "调用延迟分布"
+  - name: otel_traces_service_graph_request_client_seconds_bucket
+    meaning: "调用方延迟分布"
+  - name: otel_traces_service_graph_request_client_bucket
+    meaning: "调用方延迟分布"
+
+samples:
+  - present: [otel_traces_service_graph_request_total, otel_traces_service_graph_request_server_seconds_bucket]
+    labels:
+      otel_traces_service_graph_request_total: [client, server, connection_type]
+    expect:
+      schema: otel_service_graph
+  - present: []
+    expect:
+      status: absent

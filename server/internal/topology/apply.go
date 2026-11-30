@@ -254,7 +254,16 @@ func (a *applier) run(ctx context.Context) error {
 			`INSERT INTO topology_edges (from_id, to_id, relation, source, detail, last_traffic_at)
 			 SELECT t.from_id, t.to_id, t.relation, $6, t.detail::jsonb, CASE WHEN t.traffic THEN now() END
 			   FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[], $5::bool[]) AS t(from_id, to_id, relation, detail, traffic)
-			 ON CONFLICT (from_id, to_id, relation, source) DO UPDATE SET detail = EXCLUDED.detail, last_seen_at = now(),
+			 ON CONFLICT (from_id, to_id, relation, source) DO UPDATE SET
+			     detail = CASE WHEN EXCLUDED.source = 'edge' AND EXCLUDED.relation = 'runs_on' AND EXCLUDED.detail->>'via' = 'container'
+			       THEN jsonb_strip_nulls(jsonb_build_object(
+			         'service_listeners', topology_edges.detail->'service_listeners',
+			         'service_processes', COALESCE(topology_edges.detail->'service_processes',
+			           CASE WHEN topology_edges.detail->>'via' = 'otel' AND topology_edges.detail->>'process' <> ''
+			             THEN jsonb_build_array(topology_edges.detail->'process') END)
+			       )) || EXCLUDED.detail
+			       ELSE EXCLUDED.detail END,
+			     last_seen_at = now(),
 			     last_traffic_at = CASE WHEN EXCLUDED.last_traffic_at IS NOT NULL THEN EXCLUDED.last_traffic_at ELSE topology_edges.last_traffic_at END`,
 			fromIDs, toIDs, relations, details, traffics, source); err != nil {
 			return fmt.Errorf("upsert edges: %w", err)
