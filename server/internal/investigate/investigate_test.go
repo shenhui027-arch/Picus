@@ -460,7 +460,7 @@ func TestInvestigationPersistsTraceResumeFromACutResult(t *testing.T) {
 func TestAutomaticInvestigationIsSkippedWhenNotWanted(t *testing.T) {
 	setup(t, nil)
 	noModel := settled(t, fire(t, "critical"))
-	if noModel.Status != StatusSkipped || noModel.ReasonCode != "no_model" || !strings.Contains(noModel.Reason, "默认模型") {
+	if noModel.Status != StatusInconclusive || noModel.Mode != "algorithm_only" || noModel.ReasonCode != "no_model" {
 		t.Fatalf("no model: %+v", noModel)
 	}
 
@@ -636,7 +636,7 @@ func TestConfirmAndReject(t *testing.T) {
 
 func TestManualRun(t *testing.T) {
 	setup(t, nil)
-	incidentID := fire(t, "critical") // skipped: no model yet
+	incidentID := fire(t, "P3") // skipped by severity so only manual requests run
 	runPath := fmt.Sprintf("/api/v1/investigations/incident/%d/run", incidentID)
 
 	if status, _ := api(t, "viewer", "POST", runPath, map[string]any{}); status != http.StatusForbidden {
@@ -646,8 +646,11 @@ func TestManualRun(t *testing.T) {
 		t.Fatalf("missing incident: %d", status)
 	}
 	status, body := api(t, "operator", "POST", runPath, map[string]any{})
-	if status != http.StatusConflict || decode[map[string]string](t, body)["code"] != "investigate.no_model" {
+	if status != http.StatusCreated {
 		t.Fatalf("no model: %d %s", status, body)
+	}
+	if report := settled(t, incidentID); report.Status != StatusInconclusive || report.Mode != "algorithm_only" || report.ReasonCode != "no_model" {
+		t.Fatalf("manual investigation without a model: %+v", report)
 	}
 
 	release := make(chan struct{})
@@ -775,7 +778,7 @@ func TestMarkInterrupted(t *testing.T) {
 		res.RunID).Scan(&interrupted); err != nil {
 		t.Fatal(err)
 	}
-	incidentID := fire(t, "critical") // skipped: no model; then queued by hand without a job
+	incidentID := fire(t, "P3") // skipped by severity; then queued by hand without a job
 	if err := testPool.QueryRow(ctx,
 		`INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'manual', 'queued') RETURNING id`, incidentID).Scan(&queued); err != nil {
 		t.Fatal(err)
@@ -953,7 +956,7 @@ func TestAutomaticInvestigationLimits(t *testing.T) {
 func TestStartRetriesADatabaseFailure(t *testing.T) {
 	setup(t, nil)
 	ctx := context.Background()
-	incidentID := fire(t, "critical") // skipped: no model
+	incidentID := fire(t, "P3") // skipped by severity
 	var queued int64
 	if err := testPool.QueryRow(ctx,
 		`INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'manual', 'queued') RETURNING id`, incidentID).Scan(&queued); err != nil {

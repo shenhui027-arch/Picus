@@ -70,6 +70,8 @@ type Module struct {
 	log             *slog.Logger
 	limits          agent.Limits
 	rules           AlertRules // see SetAlertRules
+	changeHistory   *agent.Tool
+	changeLookback  time.Duration
 	tcpTargets      tcpTargetLookup
 	tcpHistory      tcpHistoryLookup
 	transportScript transportScript
@@ -163,6 +165,11 @@ func (m *Module) Stop(ctx context.Context) {
 // SetLocation sets the time zone in which the incident's times are written for the model (the
 // site's time zone). Call it before the queue starts.
 func (m *Module) SetLocation(loc *time.Location) { m.loc = loc }
+
+// SetChangeHistory adds the read-only change metadata tool to investigations.
+func (m *Module) SetChangeHistory(tool agent.Tool, lookback time.Duration) {
+	m.changeHistory, m.changeLookback = &tool, lookback
+}
 
 // SetRetention sets how long the process of a finished investigation is kept. Call it before the queue starts.
 func (m *Module) SetRetention(d time.Duration) {
@@ -696,18 +703,28 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		return
 	}
 	client, model, err := m.models.Default(ctx, llm.PurposeInvestigation)
-	if errors.Is(err, llm.ErrNoModel) {
-		fail("no_model", "还没有配置事件调查用的默认模型（或它已停用）。配置后可以重新分析")
-		return
-	}
-	if err != nil {
+	noModel := errors.Is(err, llm.ErrNoModel)
+	if err != nil && !noModel {
 		m.log.Error("load investigation model", "error", err)
 		fail("internal", "服务器内部错误")
 		return
 	}
 	f.modelName = model.Name
 
-	tools, notes, skillRoute, problems := CollectTools(ctx, m.toolbox, detail.Incident)
+	var tools []agent.Tool
+	var notes string
+	var skillRoute SkillRoute
+	var problems []error
+	if noModel {
+		// The model-free path doesn't need to connect to external tool sources.
+		for _, source := range m.toolbox {
+			if builtin, ok := source.(agent.Static); ok {
+				tools = append(tools, builtin...)
+			}
+		}
+	} else {
+		tools, notes, skillRoute, problems = CollectTools(ctx, m.toolbox, detail.Incident)
+	}
 	settings, err := loadSettings(ctx, m.pool)
 	if err != nil {
 		m.log.Error("read investigation settings", "report", reportID, "error", err)
@@ -720,7 +737,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		})
 	}
 	tools = append(tools, agenttools.TCPInfo(m.api), agenttools.DiskUsage(m.api))
-	proposing := settings.AllowPropose && m.proposals != nil
+	if m.changeHistory != nil {
+		tools = append(tools, *m.changeHistory)
+	}
+	proposing := !noModel && settings.AllowPropose && m.proposals != nil
 	if proposing {
 		report, err := getReport(ctx, m.pool, reportID)
 		if err != nil {
@@ -737,6 +757,15 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	// The fault group, and for a follow-up the investigation it follows (group.go); the concurrent
 	// alerts, looked up before the model is first asked (related.go).
 	groupText, base := m.groupContext(ctx, reportID, detail)
+	var corrections []Correction
+	if !noModel {
+		corrections, err = m.corrections(ctx, incidentID, detail.Group, true)
+		if err != nil {
+			m.log.Error("read prior investigation corrections", "report", reportID, "error", err)
+			fail("internal", "服务器内部错误")
+			return
+		}
+	}
 	run := m.openRun(reportID)
 	defer m.closeRun(reportID)
 	if !m.noConcurrentPrefetch {
@@ -748,13 +777,16 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		late = m.closeSteering(reportID)
 	}()
 	language := m.language
-	var openingNotes []SteerNote
-	if report, err := getReport(ctx, m.pool, reportID); err == nil {
-		if agent.KnownLanguage(report.Language) {
-			language = report.Language
-		}
-		openingNotes = report.SteerNotes
+	current, err := getReport(ctx, m.pool, reportID)
+	if err != nil {
+		m.log.Error("read claimed investigation", "report", reportID, "error", err)
+		fail("internal", "服务器内部错误")
+		return
 	}
+	if agent.KnownLanguage(current.Language) {
+		language = current.Language
+	}
+	openingNotes := current.SteerNotes
 	for i := range openingNotes {
 		openingNotes[i].At = openingNotes[i].At.UTC()
 	}
@@ -786,11 +818,17 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		pageRule = reportPageRule{name: rule.Name, expr: rule.Query, labels: rule.Labels}
 	}
 	var tcpPrefetch []agent.Prefetch
-	if base == nil && m.tcpTargets != nil {
+	if (base == nil || noModel) && m.tcpTargets != nil {
 		tcpPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query, transportFaultStart(detail, time.Duration(rule.Duration*float64(time.Second))))
 	}
-	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes, SkillRoute: &skillRoute, ProposeActions: proposing,
-		Language: language, Started: started, RuleWait: time.Duration(rule.Duration * float64(time.Second)), TCPPrefetch: tcpPrefetch, Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
+	setup := Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, Corrections: corrections, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes, SkillRoute: &skillRoute, ProposeActions: proposing,
+		Language: language, Started: started, RuleWait: time.Duration(rule.Duration * float64(time.Second)), ChangeLookback: m.changeLookback, TCPPrefetch: tcpPrefetch, Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base}
+	var req agent.Request
+	if noModel {
+		req = algorithmRequest(setup)
+	} else {
+		req = NewRequest(setup)
+	}
 	f.promptHash = req.PromptHash
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
@@ -808,11 +846,31 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 	}
 	req.History[0].Text += earlierClues(openingNotes, m.loc)
-	res, err := m.runner.Run(agenttools.WithIncident(ctx, incidentID), req)
+	runCtx := agenttools.WithIncident(ctx, incidentID)
+	res, err := m.runner.Run(runCtx, req)
 	if err != nil {
 		m.log.Error("start investigation run", "report", reportID, "error", err)
 		fail("internal", "服务器内部错误")
 		return
+	}
+
+	algorithmReason := ""
+	if noModel {
+		algorithmReason = "no_model"
+	} else if ctx.Err() == nil && res.Status == agent.StatusFailed && transientModelFailure(res.ErrorReason.Code) && current.ModelRetries >= m.maxRetries {
+		if base != nil && m.tcpTargets != nil {
+			setup.TCPPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query, transportFaultStart(detail, setup.RuleWait))
+		}
+		fallback := algorithmRequest(setup)
+		if evidence, err := m.runner.Run(runCtx, fallback); err == nil && evidence.Status != agent.StatusCancelled && evidence.ErrorReason.Code != "store_failed" {
+			priorRunID := res.RunID
+			f.priorRunID = &priorRunID
+			res = evidence
+			f.modelName, f.promptHash = "", fallback.PromptHash
+			algorithmReason = "model_unavailable"
+		} else {
+			m.log.Warn("record algorithm-only evidence", "report", reportID, "error", err, "result", evidence.ErrorReason.Code)
+		}
 	}
 
 	stepsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
@@ -823,8 +881,13 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
 		var suggestOnly bool
-		f.outcome, res, steps, suggestOnly = settleRun(res, steps, run)
-		base.supplement(&f.outcome, res, detail.Group, m.loc)
+		if algorithmReason != "" && res.Status != agent.StatusCancelled && res.ErrorReason.Code != "store_failed" {
+			f.mode = "algorithm_only"
+			f.outcome = algorithmOutcome(res, steps, algorithmReason)
+		} else {
+			f.outcome, res, steps, suggestOnly = settleRun(res, steps, run)
+			base.supplement(&f.outcome, res, detail.Group, m.loc)
+		}
 		if m.pages != nil && reportPageStatus(f.status) {
 			pageCtx, done := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 			pageInputs.steps = m.completePageSteps(pageCtx, steps, f.outcome)

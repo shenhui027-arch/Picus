@@ -13,8 +13,8 @@ func TestAnomalyNoiseCombinesModesAndCountsLatestFinishedReports(t *testing.T) {
 	ctx := t.Context()
 	const activeKey, shadowKey, quietKey = "test_noise_active", "test_noise_shadow", "test_noise_quiet"
 	activeName, shadowName := anomaly.AlertName(activeKey), anomaly.AlertName(shadowKey)
-	var first, second int64
-	for i, id := range []*int64{&first, &second} {
+	var first, second, manualOnly int64
+	for i, id := range []*int64{&first, &second, &manualOnly} {
 		if err := testPool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, rule)
 			VALUES ($1 || $2::int::text, 'Noise test', 'P3', 'resolved', now() - interval '32 days', now(), $1) RETURNING id`, activeName, i).
 			Scan(id); err != nil {
@@ -33,6 +33,11 @@ func TestAnomalyNoiseCombinesModesAndCountsLatestFinishedReports(t *testing.T) {
 		($1, 'auto', 'investigating', NULL, ''),
 		($2, 'auto', 'rejected', now() - interval '35 days', 'noise'),
 		($2, 'auto', 'confirmed', now() - interval '1 day', '')`, first, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, finished_at, manual_review) VALUES
+		($1, 'auto', 'confirmed', now() - interval '1 day', '{"status":"inconclusive"}'),
+		($2, 'auto', 'confirmed', now() - interval '1 day', '{"status":"failed"}')`, first, manualOnly); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := testPool.Exec(ctx, `INSERT INTO anomaly_shadow_firings (fingerprint, starts_at, rule, ends_at) VALUES

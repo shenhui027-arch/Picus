@@ -189,7 +189,7 @@ func TestInterruptedAttemptIsCarried(t *testing.T) {
 	setup(t, nil)
 	testModule.SetModelRetries(1, time.Hour)
 	ctx := context.Background()
-	incidentID := fire(t, "critical") // skipped: no model yet
+	incidentID := fire(t, "P3") // skipped by severity
 	var runID int64
 	if err := testPool.QueryRow(ctx, `INSERT INTO agent_runs (kind, status, tool_calls, input_tokens, output_tokens, started_at)
 		VALUES ('investigation', 'running', 3, 1000, 200, now() - interval '1 hour') RETURNING id`).Scan(&runID); err != nil {
@@ -255,7 +255,7 @@ func TestInterruptedAttemptIsCarried(t *testing.T) {
 func TestCluesWhileQueuedAreBounded(t *testing.T) {
 	setup(t, nil)
 	ctx := context.Background()
-	incidentID := fire(t, "critical")
+	incidentID := fire(t, "P3")
 	var id int64
 	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, retry_at)
 		VALUES ($1, 'auto', 'queued', $2, now() + interval '1 hour') RETURNING id`, incidentID, reasonRetryScheduled).Scan(&id); err != nil {

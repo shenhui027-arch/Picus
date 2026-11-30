@@ -11,7 +11,6 @@ import (
 
 	"picus/internal/incidents"
 	"picus/internal/jobs"
-	"picus/internal/llm"
 )
 
 // Low-severity incidents that stay unresolved. A fault group skipped as severity_off is investigated
@@ -190,10 +189,6 @@ func (m *Module) persistOne(ctx context.Context, skip persistSkip) error {
 		if !covered {
 			if !settings.Enabled {
 				return nil
-			}
-			ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
-			if err != nil || !ok {
-				return err
 			}
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
 				return err

@@ -424,7 +424,7 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
               key={candidate.id ?? index}
               index={index}
               candidate={candidate}
-              selected={!leads && !!report.candidate && candidate.id === report.candidate}
+              selected={!report.manual_root_cause && !leads && !!report.candidate && candidate.id === report.candidate}
               tentative={leads}
               maxBar={maxBar}
               reason={candidate.id !== undefined ? ruledOut.get(candidate.id) : undefined}

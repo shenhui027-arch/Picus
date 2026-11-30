@@ -85,6 +85,7 @@ function DetailSkeleton() {
 
 export function ReportDetailPage() {
   const { t, i18n } = useTranslation('reports');
+  const { t: tInvestigate } = useTranslation('investigate');
   const { resolveLabel } = usePageLabels();
   const toolLabel = useEvidenceToolLabel();
   const timezone = useTimezone();
@@ -507,6 +508,14 @@ export function ReportDetailPage() {
                 </Link>
               ))}
               <ReportLanguageBadge language={page.language} variant="detail" />
+              {page.mode === 'algorithm_only' && (
+                <>
+                  <Badge tone="neutral">{tInvestigate('algorithmOnly')}</Badge>
+                  {me.data?.role === 'admin' && (
+                    <Link to="/settings/models" className="font-medium text-accent-fg hover:underline">{tInvestigate('modelsLink')}</Link>
+                  )}
+                </>
+              )}
               <span data-export-hide="" className="inline-flex items-center gap-1 text-dim print:hidden">
                 {page.visibility === 'platform' ? (
                   <Globe size={12} aria-hidden />

@@ -91,6 +91,36 @@ func TestScoreObjects(t *testing.T) {
 	}
 }
 
+func TestManualRootCauseIsExcludedFromEvaluation(t *testing.T) {
+	truth := Truth{Expect: ExpectRootCause, Objects: []string{"db"}}
+	report := investigate.Report{Status: investigate.StatusConfirmed, Object: "db", RootCause: "database stalled",
+		TopObject: "db", ManualRootCause: true}
+	check := func(sc Score) {
+		t.Helper()
+		if sc.Scored || sc.Verdict != VerdictUnscored || sc.Points != 0 || sc.Agreement != "" {
+			t.Fatalf("manually recorded cause affected the score: %+v", sc)
+		}
+	}
+	check(score(Scenario{Truth: truth}, report, nil, nil))
+	control := report
+	control.ManualRootCause = false
+	controlScore := score(Scenario{Truth: truth}, control, nil, nil)
+	if !controlScore.Scored || controlScore.Verdict != VerdictHit {
+		t.Fatalf("ordinary confirmed report was not counted: %+v", controlScore)
+	}
+	old := Outcome{Results: []Result{
+		{Report: &report, Truth: truth, Score: controlScore},
+		{Report: &control, Truth: truth, Score: controlScore},
+	}}
+	fresh := Rescore(old)
+	check(fresh.Results[0].Score)
+	for _, summary := range []Summary{Summarize(old.Results), fresh.Summary} {
+		if summary.ScoredQs != 1 || summary.Unscored != 1 || summary.RootCauseQs != 1 || summary.Hits != 1 || summary.WithTop != 1 {
+			t.Fatalf("manual cause affected the evaluation summary: %+v", summary)
+		}
+	}
+}
+
 // The alert's own service shows the symptom: it is no partial hit unless it is the root cause.
 func TestPartialLeavesOutTheAlertService(t *testing.T) {
 	for _, class := range []string{"c03", "c01", "c04"} {

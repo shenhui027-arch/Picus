@@ -49,6 +49,7 @@ import {
   isActive,
   useIncidentReports,
   useLatestStep,
+  useRecordRootCause,
   useReport,
   useReview,
   useRunInvestigation,
@@ -61,6 +62,7 @@ import {
   type AutoState,
   type Evidence,
   type HistoryEntry,
+  type ManualCauseInput,
   type Report,
   type ReportStatus,
 } from './api';
@@ -687,23 +689,33 @@ function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
   );
 }
 
-function ReviewForm({ title, confirmLabel, pending, error, onSubmit, onCancel }: { title: string; confirmLabel: string; pending: boolean; error: string | null; onSubmit: (note: string) => void; onCancel: () => void }) {
+function ReviewForm({ title, confirmLabel, pending, error, manual = false, onSubmit, onCancel }: { title: string; confirmLabel: string; pending: boolean; error: string | null; manual?: boolean; onSubmit: (input: ManualCauseInput) => void; onCancel: () => void }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'review' });
   const [note, setNote] = useState('');
+  const [rootCause, setRootCause] = useState('');
+  const [object, setObject] = useState('');
   return (
     <form
       className="ui-reveal flex flex-col gap-2 rounded-lg border border-line-strong bg-panel px-3 py-2.5 text-[13px]"
       onSubmit={event => {
         event.preventDefault();
-        onSubmit(note.trim());
+        if (!manual || rootCause.trim()) {
+          onSubmit({ root_cause: rootCause.trim(), object: object.trim(), note: note.trim() });
+        }
       }}
     >
       <p className="m-0">{title}</p>
+      {manual && (
+        <>
+          <Input autoFocus required value={rootCause} onChange={event => setRootCause(event.target.value)} maxLength={2000} aria-label={t('manualCause')} placeholder={t('manualCause')} />
+          <Input value={object} onChange={event => setObject(event.target.value)} maxLength={200} aria-label={t('manualObject')} placeholder={t('manualObject')} />
+        </>
+      )}
       <Input value={note} onChange={event => setNote(event.target.value)} maxLength={500} aria-label={t('note')} placeholder={t('note')} />
       {error && <p role="alert" className="m-0 text-bad">{error}</p>}
       <div className="flex gap-2">
-        <Button type="submit" variant="primary" size="sm" disabled={pending}>{confirmLabel}</Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>{t('cancel')}</Button>
+        <Button type="submit" variant="primary" size="sm" disabled={pending || (manual && !rootCause.trim())}>{confirmLabel}</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>{t('cancel')}</Button>
       </div>
     </form>
   );
@@ -763,19 +775,14 @@ function ModelHint({ admin }: { admin: boolean }) {
   return <Link to="/settings/models" className="text-[13px] font-semibold text-accent-fg hover:underline">{t('modelsLink')}</Link>;
 }
 
-function RunButton({ report, auto, incidentId, canOperate, label, onStarted }: { report: Report | null; auto: AutoState; incidentId: string | number; canOperate: boolean; label: string; onStarted: () => void }) {
-  const { t } = useTranslation('investigate');
+function RunButton({ report, incidentId, canOperate, label, onStarted }: { report: Report | null; incidentId: string | number; canOperate: boolean; label: string; onStarted: () => void }) {
   const run = useRunInvestigation(incidentId);
   if (!canOperate) return null;
-  const blocked = !auto.model_configured;
-  const button = (
-    <Button size="sm" variant={report ? 'secondary' : 'primary'} disabled={run.isPending || blocked} onClick={() => run.mutate(undefined, { onSuccess: onStarted })}>
-      {label}
-    </Button>
-  );
   return (
     <>
-      {blocked ? <Tooltip content={t('noModel')}><span tabIndex={0} className="inline-flex [&>button]:pointer-events-none">{button}</span></Tooltip> : button}
+      <Button size="sm" variant={report ? 'secondary' : 'primary'} disabled={run.isPending} onClick={() => run.mutate(undefined, { onSuccess: onStarted })}>
+        {label}
+      </Button>
       {run.isError && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{run.error.message}</p>}
     </>
   );
@@ -822,10 +829,12 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const steps = useStepsById(report.id, evidenceIds, wantSteps || ran);
   const purged = report.process_purged_at != null;
   const pages = useStepPages(report.id, report.run_id, (showProcess || status === 'investigating') && !purged, active);
-  const [reviewing, setReviewing] = useState<'confirm' | 'reject' | null>(null);
+  const [reviewing, setReviewing] = useState<'confirm' | 'reject' | 'manual' | null>(null);
   const confirm = useReview(report.id, 'confirm');
   const reject = useReview(report.id, 'reject');
+  const record = useRecordRootCause(report.id);
   const review = reviewing === 'reject' ? reject : confirm;
+  const canRecord = status === 'inconclusive' || status === 'failed';
 
   const gaps = report.gaps ?? [];
   const gapCount = gaps.length + (report.system_gaps?.length ?? 0);
@@ -1028,8 +1037,8 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
 
   const hasRightRail = ran && (Boolean(topologyData?.nodes?.length) || Boolean(impactKvData?.pairs?.length));
 
-  const startRun = <RunButton report={report} auto={auto} incidentId={incidentId} canOperate={canOperate} label={status === 'skipped' ? t('start') : t('rerun')} onStarted={() => onPick(null)} />;
-  const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy') => (
+  const startRun = <RunButton report={report} incidentId={incidentId} canOperate={canOperate} label={status === 'skipped' ? t('start') : t('rerun')} onStarted={() => onPick(null)} />;
+  const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy' | 'manualBy') => (
     <p className="m-0 text-[13px] text-muted">
       <Trans
         t={t} i18nKey={`review.${key}`} values={{ name: report.reviewed_by_name || t('review.someone'), when: absolute(report.reviewed_at as string) }}
@@ -1069,6 +1078,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           {active ? <Loader size={17} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={17} aria-hidden className={style.icon} />}
           <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
           {status !== 'skipped' && <Badge tone={statusTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
+          {report.mode === 'algorithm_only' && <><Badge tone="neutral">{t('algorithmOnly')}</Badge><ModelHint admin={admin} /></>}
           <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
           {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
@@ -1099,6 +1109,11 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                     </Button>
                   </>
                 )}
+                {canRecord && (
+                  <Button size="sm" disabled={reviewing === 'manual'} onClick={() => { record.reset(); setReviewing('manual'); }}>
+                    {t('review.manualButton')}
+                  </Button>
+                )}
                 {status !== 'skipped' && !active && startRun}
               </>
             )}
@@ -1112,12 +1127,19 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
               confirmLabel={reviewing === 'confirm' ? t('review.confirmSubmit') : t('review.rejectSubmit')}
               pending={review.isPending}
               error={review.isError ? review.error.message : null}
-              onSubmit={note => review.mutate(note, { onSuccess: () => setReviewing(null) })}
+              onSubmit={({ note }) => review.mutate(note, { onSuccess: () => setReviewing(null) })}
               onCancel={() => setReviewing(null)}
             />
           )}
 
-          {status === 'confirmed' && report.reviewed_at && reviewedBy('confirmedBy')}
+          {reviewing === 'manual' && canRecord && (
+            <ReviewForm manual title={t('review.manualButton')} confirmLabel={t('review.manualSubmit')}
+              pending={record.isPending} error={record.isError ? record.error.message : null}
+              onSubmit={input => record.mutate(input, { onSuccess: () => setReviewing(null) })}
+              onCancel={() => setReviewing(null)}
+            />
+          )}
+          {status === 'confirmed' && report.reviewed_at && reviewedBy(report.manual_root_cause ? 'manualBy' : 'confirmedBy')}
           {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
 
           {status === 'skipped' && (
@@ -1167,7 +1189,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <Badge tone={status === 'rejected' ? 'neutral' : hasRootCause ? 'ok' : 'info'}>
                         {hasRootCause
-                          ? t(status === 'rejected' ? 'rejectedRootCause' : 'rootCause')
+                          ? t(report.manual_root_cause ? 'review.manualRecorded' : status === 'rejected' ? 'rejectedRootCause' : 'rootCause')
                           : t(status === 'rejected' ? 'rejectedNoFault' : 'noFault')}
                       </Badge>
                       {report.object && (
@@ -1176,14 +1198,14 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                           <Truncated report={report} field="object" />
                         </span>
                       )}
-                      {hasRootCause && <Agreement report={report} />}
+                      {hasRootCause && !report.manual_root_cause && <Agreement report={report} />}
                       {noFault && report.rca_top_object && (
                         <span className="font-mono text-[11px] text-muted">
                           {t('noFaultRuledOut')} {report.rca_top_object}
                         </span>
                       )}
                       <span className="ml-auto flex flex-wrap items-center gap-2">
-                        {primaryEvidenceRefs.length > 0 && (
+                        {!report.manual_root_cause && primaryEvidenceRefs.length > 0 && (
                           <InvestigateRefChips
                             refs={primaryEvidenceRefs}
                             citedText={conclusionHeadline || conclusionFullText}
@@ -1496,7 +1518,7 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
               components={{ link: <Link to={`/incidents/${covered.incident_id}`} className="text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg" /> }} />
             <span className="text-dim"> · {t(`status.${covered.status}`, { defaultValue: covered.status })}</span>
           </p>
-          {canOperate && <RunButton report={report} auto={auto} incidentId={incidentId} canOperate label={t('startOwn')} onStarted={() => setViewId(null)} />}
+          {canOperate && <RunButton report={report} incidentId={incidentId} canOperate label={t('startOwn')} onStarted={() => setViewId(null)} />}
         </div>
       </NeutralBox>
     );
@@ -1510,7 +1532,7 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
           {canOperate && (
             <div className="flex flex-wrap items-center gap-3">
               {!auto.model_configured && <ModelHint admin={role === 'admin'} />}
-              <RunButton report={null} auto={auto} incidentId={incidentId} canOperate label={t('start')} onStarted={() => setViewId(null)} />
+              <RunButton report={null} incidentId={incidentId} canOperate label={t('start')} onStarted={() => setViewId(null)} />
             </div>
           )}
         </div>

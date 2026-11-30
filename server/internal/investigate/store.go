@@ -29,9 +29,8 @@ type Settings struct {
 	MaxPerHour    int      `json:"max_per_hour"` // automatic investigations started in any hour, at most
 	AllowPropose  bool     `json:"allow_propose"`
 	// UsedThisHour is read-only: automatic investigations of the last hour that count against
-	// MaxPerHour, each once however often it was queued again. Skipped ones do not, nor those that
-	// failed before the model was ever asked (budgetExempt), unless an earlier attempt had asked it
-	// (model_retries > 0): a report queued again, then skipped or failed so, has spent already.
+	// MaxPerHour, each once however often it was queued again. Skips and early failures are
+	// exempt before a retry, as are algorithm-only reports due to a missing model.
 	UsedThisHour int `json:"used_this_hour"`
 }
 
@@ -45,6 +44,7 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 		(SELECT count(*) FROM investigation_reports
 		  WHERE trigger = 'auto' AND (status <> 'skipped' OR model_retries > 0)
 		    AND NOT (status = 'failed' AND reason_code = ANY($1) AND model_retries = 0)
+		    AND NOT (mode = 'algorithm_only' AND reason_code = 'no_model')
 		    AND created_at > now() - interval '1 hour')
 		FROM investigation_settings WHERE id = 1`, budgetExempt).
 		Scan(&s.Enabled, &s.Severities, &s.MaxConcurrent, &s.UseMCP, &s.MaxPerHour, &s.AllowPropose, &s.UsedThisHour)
@@ -68,6 +68,7 @@ const reportColumns = `id, incident_id, trigger, requested_by, status, reason_co
 	                 FROM agent_runs ar WHERE ar.id = ANY(investigation_reports.earlier_runs)),
 	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language, truncated_fields, reason_params, process_purged_at,
 	model_retries, retry_at, earlier_runs, steer_notes, rca_agreement, rca_top_object, no_fault,
+	mode, manual_review IS NOT NULL,
 	(SELECT COALESCE(sum(ar.input_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id))),
 	(SELECT COALESCE(sum(ar.output_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id))),
 	(SELECT CASE WHEN count(*) FILTER (WHERE ar.input_tokens > 0 AND (ar.cache_read_tokens IS NULL OR
@@ -82,7 +83,7 @@ func scanReport(row pgx.Row) (Report, error) {
 		&r.RootCause, &r.Candidate, &r.Refutation, &r.Headline, &r.RefutationChecks, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &systemGaps, &actions, &r.ToolCalls, &r.DurationMS,
 		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams, &r.ProcessPurgedAt,
 		&r.ModelRetries, &r.RetryAt, &r.EarlierRuns, &steerNotes, &r.Agreement, &r.TopObject, &r.NoFault,
-		&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens)
+		&r.Mode, &r.ManualRootCause, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -144,6 +145,8 @@ type finished struct {
 	modelName  string
 	promptHash string
 	runID      *int64
+	priorRunID *int64
+	mode       string
 	toolCalls  int
 	durationMS int64
 }
@@ -171,13 +174,14 @@ func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) err
 		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20,
 		        reason_params = (SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(investigation_reports.reason_params) WHERE key = ANY($26)) || $21::jsonb,
 		        rca_agreement = $22, rca_top_object = $23, no_fault = $24,
-		        system_gaps = $25, headline = $27, refutation_checks = $28, prompt_hash = $29, finished_at = now()
+		        system_gaps = $25, headline = $27, refutation_checks = $28, prompt_hash = $29, finished_at = now(),
+		        mode = $30, earlier_runs = CASE WHEN $31::bigint IS NULL THEN earlier_runs ELSE array_append(earlier_runs, $31) END
 		  WHERE id = $1`,
 		id, f.status, f.reasonCode, f.reason, f.modelName, f.runID,
 		f.rootCause, f.object, f.windowStart, f.windowEnd,
 		string(evidence), string(gaps), string(actions), f.toolCalls, f.durationMS,
 		f.candidate, f.refutation, string(ruledOut), string(traceResume), string(truncatedFields), string(reasonParams), f.agreement, f.topObject, f.noFault, string(systemGaps), triggerParams,
-		f.headline, orEmpty(f.refutationChecks), f.promptHash)
+		f.headline, orEmpty(f.refutationChecks), f.promptHash, f.mode, f.priorRunID)
 	if err != nil {
 		return fmt.Errorf("save investigation report %d: %w", id, err)
 	}

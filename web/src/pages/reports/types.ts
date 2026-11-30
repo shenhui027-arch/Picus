@@ -197,6 +197,7 @@ export interface PageSummary {
   object: string;
   status: string;
   current_version: number;
+  mode?: 'algorithm_only';
   updated_at: string;
   path: string;
   open_path: string;

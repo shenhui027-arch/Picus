@@ -19,6 +19,11 @@ func Rescore(o Outcome) Outcome {
 		}
 		old := r.Score
 		sc := judgeConclusion(r.Truth, *r.Report)
+		if r.Report.ManualRootCause {
+			r.Score = sc
+			out.Results[i] = r
+			continue
+		}
 		// The submitted judgments are not stored, and rescoring does not call the judge.
 		sc.RelatedCovered, sc.RelatedTotal = old.RelatedCovered, old.RelatedTotal
 		sc.Stop, sc.Timeline = old.Stop, old.Timeline

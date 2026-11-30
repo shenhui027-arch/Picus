@@ -103,6 +103,8 @@ export interface Report {
   started_at: string | null;
   finished_at: string | null;
   reviewed_by_name: string;
+  mode?: 'algorithm_only';
+  manual_root_cause?: boolean;
   reviewed_at: string | null;
   review_note: string;
   /** When the steps of the run were deleted after the retention period; the calls evidence and candidates point at stay. */
@@ -358,6 +360,14 @@ export function useReview(reportId: number, decision: 'confirm' | 'reject') {
   return useInvestigateMutation((note: string) => api<Report>(`/investigations/${reportId}/${decision}`, { method: 'POST', body: { note } }), [['postmortems'], ['knowledge']]);
 }
 
+export type ManualCauseInput = { root_cause: string; object: string; note: string };
+
+export function useRecordRootCause(reportId: number) {
+  return useInvestigateMutation((input: ManualCauseInput) => api<Report>(`/investigations/${reportId}/record-root-cause`, {
+    method: 'POST', body: input,
+  }), [['postmortems'], ['knowledge'], ['pages']]);
+}
+
 export function useInvestigationSettings() {
   return useQuery({ queryKey: ['investigate', 'settings'], queryFn: () => api<InvestigationSettings>('/investigations/settings'), retry: false });
 }
@@ -368,7 +378,7 @@ export function useSaveInvestigationSettings() {
 
 /** Takes back the review of a report: it is pending again, and what it left in the knowledge base is withdrawn. */
 export function useUnreview(reportId: number) {
-  return useInvestigateMutation(() => api<Report>(`/investigations/${reportId}/unreview`, { method: 'POST', body: {} }), [['postmortems'], ['knowledge']]);
+  return useInvestigateMutation(() => api<Report>(`/investigations/${reportId}/unreview`, { method: 'POST', body: {} }), [['postmortems'], ['knowledge'], ['pages']]);
 }
 
 export type Relation = 'symptom' | 'cause' | 'unrelated' | 'unknown';

@@ -192,6 +192,10 @@ func Summarize(results []Result) Summary {
 			s.Errors++
 			continue
 		}
+		if r.Report != nil && r.Report.ManualRootCause {
+			s.Unscored++
+			continue
+		}
 		sc, m := r.Score, r.Usage
 		if sc.Conclusion == "failed" {
 			s.Failed++

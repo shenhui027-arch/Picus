@@ -183,6 +183,10 @@
       "name": "相似歷史事件",
       "desc": "人確認過的根因、被否定的結論和復盤案例"
     },
+    "recent_changes": {
+      "name": "近期平台變更",
+      "desc": "Picus 的變更執行、變更記錄、終端會話、託管下發和動作"
+    },
     "search_knowledge": {
       "name": "搜尋知識庫",
       "desc": "SOP、Runbook、歷史案例和產品手冊"

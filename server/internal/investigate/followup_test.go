@@ -60,6 +60,16 @@ func TestLightFollowupStartsFromTheBaselineReport(t *testing.T) {
 		}
 		reports[second.ID] = second
 	})
+	t.Run("rejected previous report", func(t *testing.T) {
+		rejected := second
+		rejected.Status, rejected.RootCause = StatusRejected, "被驳回的根因"
+		reports[second.ID] = rejected
+		t.Cleanup(func() { reports[second.ID] = second })
+		message, base := followupContext(third, detail, time.UTC, load)
+		if base != nil || strings.Contains(message, rejected.RootCause) || strings.Contains(message, "上一份调查报告 #8") {
+			t.Fatalf("rejected report remained the basis: %+v, %s", base, message)
+		}
+	})
 	t.Run("changed primary after queueing", func(t *testing.T) {
 		detail.Group.PrimaryID = 10
 		reanchored := second

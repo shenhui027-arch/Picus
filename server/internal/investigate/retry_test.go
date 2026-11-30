@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func TestRetryCause(t *testing.T) {
 }
 
 // A run the model could not finish for a passing reason is queued again with a backoff, shows as
-// queued to retry, and counts once against the hourly budget; once its retries are used up it fails.
+// queued to retry, and counts once against the hourly budget; exhausted retries fall back to evidence.
 func TestPassingModelFailureIsQueuedAgain(t *testing.T) {
 	setup(t, llmtest.NewScripted(call("query_promql", nil), throttled()))
 	testModule.SetModelRetries(1, time.Hour) // the job is not due within the test
@@ -82,7 +83,7 @@ func TestPassingModelFailureIsQueuedAgain(t *testing.T) {
 		t.Fatalf("started before its retry was due: %+v", got)
 	}
 
-	// Due now, and failing again: the retries are used up and the failure stands, saying so.
+	// Due now, and failing again: record a model-free run after both model runs.
 	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET retry_at = now() WHERE id = $1`, r.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -90,10 +91,11 @@ func TestPassingModelFailureIsQueuedAgain(t *testing.T) {
 	if err := testModule.start(ctx, r.ID); err != nil {
 		t.Fatal(err)
 	}
-	failed := settled(t, incidentID)
-	if failed.ID != r.ID || failed.Status != StatusFailed || failed.ReasonCode != "llm.rate_limited" ||
-		!strings.Contains(failed.Reason, "（已自动重试 1 次）") || failed.ReasonParams["requeued"] != float64(1) || failed.ModelRetries != 1 {
-		t.Fatalf("after the last retry: %+v", failed)
+	fallback := settled(t, incidentID)
+	if fallback.ID != r.ID || fallback.Status != StatusInconclusive || fallback.Mode != "algorithm_only" ||
+		fallback.ReasonCode != "model_unavailable" || fallback.ModelRetries != 1 || len(fallback.EarlierRuns) != 2 ||
+		fallback.RunID == nil || slices.Contains(fallback.EarlierRuns, *fallback.RunID) {
+		t.Fatalf("after the last retry: %+v", fallback)
 	}
 	_, body = api(t, "viewer", "GET", "/api/v1/investigations/settings", nil)
 	if s := decode[Settings](t, body); s.UsedThisHour != 1 {
@@ -203,18 +205,22 @@ func TestReportCacheReadCoverageAcrossAttemptsAndRecovery(t *testing.T) {
 // those skipped and those that failed before the model was asked: a storm of retries cannot lift it.
 func TestHourlyBudgetCountsRetriedAndFailedOnce(t *testing.T) {
 	setup(t, nil)
-	if _, err := testPool.Exec(context.Background(), `INSERT INTO investigation_reports (incident_id, trigger, status, model_retries, reason_code) VALUES
-		(1, 'auto', 'inconclusive', 0, ''), (2, 'auto', 'awaiting_review', 0, ''), (3, 'auto', 'skipped', 0, 'storm'),
-		(4, 'auto', 'failed', 0, 'llm.key_rejected'), (5, 'auto', 'queued', 1, 'retry_scheduled'), (6, 'auto', 'awaiting_review', 2, ''),
-		(7, 'manual', 'awaiting_review', 0, ''), (8, 'auto', 'investigating', 0, ''), (9, 'auto', 'failed', 2, 'llm.rate_limited'),
-		(10, 'auto', 'failed', 0, 'no_model'), (11, 'auto', 'failed', 0, 'incident_unreadable'),
-		(12, 'auto', 'skipped', 1, 'incident_over'), (13, 'auto', 'failed', 1, 'incident_unreadable')`); err != nil {
+	if _, err := testPool.Exec(context.Background(), `INSERT INTO investigation_reports (incident_id, trigger, status, model_retries, reason_code, mode) VALUES
+		(1, 'auto', 'inconclusive', 0, '', ''), (2, 'auto', 'awaiting_review', 0, '', ''), (3, 'auto', 'skipped', 0, 'storm', ''),
+		(4, 'auto', 'failed', 0, 'llm.key_rejected', ''), (5, 'auto', 'queued', 1, 'retry_scheduled', ''), (6, 'auto', 'awaiting_review', 2, '', ''),
+		(7, 'manual', 'awaiting_review', 0, '', ''), (8, 'auto', 'investigating', 0, '', ''), (9, 'auto', 'failed', 2, 'llm.rate_limited', ''),
+		(10, 'auto', 'failed', 0, 'no_model', ''), (11, 'auto', 'failed', 0, 'incident_unreadable', ''),
+		(12, 'auto', 'skipped', 1, 'incident_over', ''), (13, 'auto', 'failed', 1, 'incident_unreadable', ''),
+		(14, 'auto', 'inconclusive', 0, 'no_model', 'algorithm_only'),
+		(15, 'auto', 'confirmed', 0, 'no_model', 'algorithm_only'),
+		(16, 'auto', 'inconclusive', 0, 'model_unavailable', 'algorithm_only'),
+		(17, 'auto', 'inconclusive', 1, 'no_model', 'algorithm_only')`); err != nil {
 		t.Fatal(err)
 	}
 	// 12 and 13 asked the model on an earlier attempt: skipped or failed early later, they still count.
 	s, err := loadSettings(context.Background(), testPool)
-	if err != nil || s.UsedThisHour != 9 {
-		t.Fatalf("used %d, want 9 (1, 2, 4, 5, 6, 8, 9, 12, 13): %v", s.UsedThisHour, err)
+	if err != nil || s.UsedThisHour != 10 {
+		t.Fatalf("used %d, want 10 (1, 2, 4, 5, 6, 8, 9, 12, 13, 16): %v", s.UsedThisHour, err)
 	}
 }
 
@@ -224,7 +230,7 @@ func TestMarkInterruptedQueuesAgainWithinRetries(t *testing.T) {
 	setup(t, nil)
 	testModule.SetModelRetries(1, time.Hour)
 	ctx := context.Background()
-	again, spent := fire(t, "critical"), fire(t, "critical") // skipped: no model yet
+	again, spent := fire(t, "P3"), fire(t, "P3") // skipped by severity
 	var againID, spentID int64
 	for _, row := range []struct {
 		incident int64
