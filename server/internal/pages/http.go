@@ -66,6 +66,7 @@ type pageSummary struct {
 	SummaryKey          string       `json:"summary_key,omitempty"`
 	Object              string       `json:"object"`
 	Status              string       `json:"status"`
+	Mode                string       `json:"mode,omitempty"`
 	CurrentVersion      int          `json:"current_version"`
 	UpdatedAt           time.Time    `json:"updated_at"`
 	Path                string       `json:"path"`
@@ -147,7 +148,7 @@ func readFilter(r *http.Request) (galleryFilter, bool) {
 }
 
 const summaryColumns = `p.id, p.kind, p.source_type, p.source_id, p.owner_id, p.visibility, p.language,
-	p.title, p.summary, p.object, p.status, p.current_version, p.updated_at, i.id`
+	p.title, p.summary, p.object, p.status, p.current_version, p.updated_at, i.id, COALESCE(r.mode, '')`
 
 const sourceJoins = ` LEFT JOIN investigation_reports r ON r.id = p.report_id
 	LEFT JOIN postmortems pm ON pm.id = p.postmortem_id
@@ -162,7 +163,7 @@ func allowedSourceRefs(sources string) string {
 
 func scanSummary(row pgx.Row, p *pageSummary, incidentID **int64, extra ...any) error {
 	fields := []any{&p.ID, &p.Kind, &p.SourceType, &p.SourceID, &p.OwnerID, &p.Visibility, &p.Language,
-		&p.Title, &p.Summary, &p.Object, &p.Status, &p.CurrentVersion, &p.UpdatedAt, incidentID}
+		&p.Title, &p.Summary, &p.Object, &p.Status, &p.CurrentVersion, &p.UpdatedAt, incidentID, &p.Mode}
 	return row.Scan(append(fields, extra...)...)
 }
 

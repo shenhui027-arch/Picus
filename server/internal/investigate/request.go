@@ -13,6 +13,7 @@ import (
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/investigate/toolsets"
@@ -24,10 +25,11 @@ import (
 // process running it. A live investigation and an evaluation build their runs from it alike, so an
 // evaluation runs the prompt, prefetch and submit_report check the product runs.
 type Setup struct {
-	Incident incidents.Incident
-	Timeline []incidents.TimelineEntry // newest first, as the incidents API lists it
-	Alerts   []incidents.Alert         // as the incidents API lists them; their notes go into the user message
-	Context  string                    // what follows the incident in the user message: its fault group, the report followed up (group.go)
+	Incident    incidents.Incident
+	Timeline    []incidents.TimelineEntry // newest first, as the incidents API lists it
+	Alerts      []incidents.Alert         // as the incidents API lists them; their notes go into the user message
+	Context     string                    // what follows the incident in the user message: its fault group, the report followed up (group.go)
+	Corrections []Correction
 	// DelegateBrief is told to every specialist the run delegates to: the fault group in brief (related.go).
 	DelegateBrief  string
 	Concurrent     *concurrentRun
@@ -41,10 +43,11 @@ type Setup struct {
 	Started   time.Time
 	// RuleWait is how long the incident's alert rule waits for its condition to hold (its `for`)
 	// before it fires; 0 when unknown. The opening window starts that much earlier.
-	RuleWait    time.Duration
-	TCPPrefetch []agent.Prefetch // live topology targets or the calls recorded for replay
-	Location    *time.Location   // the site's time zone, in which times are written for the model
-	Limits      agent.Limits
+	RuleWait       time.Duration
+	ChangeLookback time.Duration
+	TCPPrefetch    []agent.Prefetch // live topology targets or the calls recorded for replay
+	Location       *time.Location   // the site's time zone, in which times are written for the model
+	Limits         agent.Limits
 	// Followup, for a light follow-up, is the report it starts from. The run prefetches only
 	// the concurrent alerts.
 	Followup *followupBase
@@ -58,11 +61,12 @@ func NewRequest(b Setup) agent.Request {
 		loc = time.Local
 	}
 	var prefetch []agent.Prefetch
+	began := anchor(b.Incident, b.Timeline)
 	instructions := promptInvestigation
 	fusion := promptFusion
 	if b.Followup == nil {
 		prefetch = append(prefetch, b.TCPPrefetch...)
-		prefetch = append(prefetch, opening(b.Incident, anchor(b.Incident, b.Timeline), b.RuleWait, b.Tools, b.Started, loc)...)
+		prefetch = append(prefetch, opening(b.Incident, began, b.RuleWait, b.Tools, b.Started, loc)...)
 	} else {
 		instructions = "为故障组的新增成员补记。" + promptLightFollowup
 		fusion = ""
@@ -73,6 +77,7 @@ func NewRequest(b Setup) agent.Request {
 		b.Limits.MaxDuration = min(cmp.Or(b.Limits.MaxDuration, 90*time.Second), 90*time.Second)
 		b.Limits.MaxFinalRejections = min(cmp.Or(b.Limits.MaxFinalRejections, 2), 2)
 	}
+	prefetch = append(prefetch, openingChanges(b.Incident, began, b.Started, b.ChangeLookback, b.Tools, loc)...)
 	// The concurrent alerts, when the run has the tool: the model starts from the whole fault (related.go).
 	if slices.ContainsFunc(b.Tools, func(t agent.Tool) bool { return t.Name == concurrentTool }) {
 		prefetch = append(prefetch, agent.Prefetch{Name: concurrentTool, Arguments: json.RawMessage(`{}`)})
@@ -86,12 +91,13 @@ func NewRequest(b Setup) agent.Request {
 		proposing = promptProposals
 	}
 	language := agent.AnswerLanguage(b.Language)
-	message := joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline, Alerts: b.Alerts}, loc), b.Context, language)
+	message := joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline, Alerts: b.Alerts}, loc), b.Context,
+		correctionMessage(b.Corrections), language)
 	req := agent.Request{
 		Kind:           agent.KindInvestigation,
 		Role:           agent.RoleInvestigation,
 		User:           investigator,
-		Instructions:   joinNonEmpty(instructions, b.SiteNotes, proposing, b.Notes, fusion),
+		Instructions:   joinNonEmpty(instructions, b.SiteNotes, proposing, b.Notes, fusion, promptCorrections),
 		Prefetch:       prefetch,
 		Tools:          b.Tools,
 		Final:          withRelated(final, b.Concurrent),
@@ -125,7 +131,7 @@ func NewRequest(b Setup) agent.Request {
 			cmp.Or(route.Family, "无"), cmp.Or(strings.Join(req.RoutedSkills, "、"), "无"), cmp.Or(route.Reason, "未匹配或有歧义"))
 	}
 	req.History = []llm.Message{{Role: llm.RoleUser, Text: message}}
-	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(instructions, proposing, fusion))
+	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(instructions, proposing, fusion, promptCorrections))
 	return req
 }
 
@@ -136,7 +142,7 @@ func followupTools(tools []agent.Tool) []agent.Tool {
 	var out []agent.Tool
 	for _, t := range tools {
 		switch t.Name {
-		case concurrentTool:
+		case concurrentTool, agenttools.RecentChangesName:
 			out = append(out, t)
 		case "query_promql", "query_logql", "log_overview", "log_samples", "get_trace", "query_traces", "get_tcp_info", "get_restarts", "get_disk_usage":
 			if t.Run != nil {

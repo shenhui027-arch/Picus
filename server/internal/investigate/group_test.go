@@ -630,7 +630,7 @@ func TestStaleAttachProposalIsRefused(t *testing.T) {
 	ctx := context.Background()
 	host, other := unique("node"), unique("billing")
 	now := time.Now().Add(-time.Minute)
-	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "warning")
 	x := alert(t, "ErrorRate", now, false, "service", other, "severity", "warning")
 	y := alert(t, "Latency", now, false, "service", unique("search"), "severity", "warning")
 	groupOf := func(id int64) (g int64) {

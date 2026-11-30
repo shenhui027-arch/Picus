@@ -150,6 +150,8 @@ type ToolResult struct {
 	// detail: kept with the step for people and for read_result, never sent to the model unasked.
 	// A tool leaves it empty whenever it found something worth reading, or cannot tell.
 	Conclusion string
+	// ArchiveOnly keeps the detail of a conclusion out of read_result as well.
+	ArchiveOnly bool
 	// Observation is what the call observed of its target, for the checks of a report:
 	// "" when it observed it (or the tool does not say); a code otherwise. A complete negative
 	// result with data from the right scope leaves this empty. A query that returns no data is
@@ -271,6 +273,8 @@ type Request struct {
 	Limits Limits
 	// Prefetch is carried out in order before the first model turn. Empty leaves the run as it was.
 	Prefetch []Prefetch
+	// PrefetchOnly records the opening evidence without asking a model.
+	PrefetchOnly bool
 	// RoutedSkills is the list of skill names shared with specialists. SkillRouteNote records
 	// the selection in the run's steps before prefetch starts.
 	RoutedSkills   []string

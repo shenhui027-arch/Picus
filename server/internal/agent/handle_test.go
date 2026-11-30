@@ -8,6 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"picus/internal/auth"
 	"picus/internal/llm"
 )
 
@@ -132,6 +133,36 @@ func TestPrefetchPutsEvidenceInTheFirstMessage(t *testing.T) {
 	if u := got[1].Usage; got[1].Kind != StepModel || u == nil || u.ContextParts == nil || u.ContextParts.Prefetch == 0 ||
 		u.ContextParts.Prefetch+u.ContextParts.History != len(first[0].Text) {
 		t.Fatalf("model step usage %+v", got[1].Usage)
+	}
+}
+
+func TestPrefetchOnlyAndArchivedConclusion(t *testing.T) {
+	e := NewMemory(nil)
+	const detail = `{"platform_details":[]}`
+	changes := tool("recent_changes", "viewer", nil, "")
+	changes.Run = func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
+		return ToolResult{Content: detail, Summary: "没有变更", Conclusion: "没有变更", ArchiveOnly: true}, nil
+	}
+	req := Request{
+		Kind: KindInvestigation, Tools: []Tool{changes},
+		Prefetch:     []Prefetch{{Name: changes.Name, Arguments: json.RawMessage(`{}`)}},
+		PrefetchOnly: true,
+	}
+	res := mustRun(t, e, t.Context(), req)
+	got := steps(t, e, res.RunID)
+	if res.Status != StatusCompleted || res.ToolCalls != 1 || len(got) != 1 || got[0].FullResult != detail {
+		t.Fatalf("prefetch-only result = %+v, steps = %+v", res, got)
+	}
+	req.PrefetchOnly = false
+	model := script(use("", call("read_result", `{"ref":"E1"}`)), say("知道了"))
+	req.Model = model
+	res = mustRun(t, e, t.Context(), req)
+	got = steps(t, e, res.RunID)
+	if len(got) < 3 || got[0].FullResult != detail || got[2].Name != "read_result" || got[2].Status != StepError {
+		t.Fatalf("archive-only steps = %+v", got)
+	}
+	if first := model.request(t, 0).Messages[0].Text; strings.Contains(first, detail) || strings.Contains(first, "read_result") {
+		t.Fatalf("archive details were offered to the model: %s", first)
 	}
 }
 

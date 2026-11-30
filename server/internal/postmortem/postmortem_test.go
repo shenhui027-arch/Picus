@@ -28,11 +28,12 @@ var testDatabase = testdb.NewTemplate("postmortem")
 func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
 
 type fakes struct {
-	incident incidents.Incident
-	timeline []incidents.TimelineEntry
-	saved    []knowledge.CaseInput
-	model    *llmtest.Scripted
-	during   func() // runs while the model is writing a draft
+	incident    incidents.Incident
+	timeline    []incidents.TimelineEntry
+	saved       []knowledge.CaseInput
+	model       *llmtest.Scripted
+	corrections []investigate.Correction
+	during      func() // runs while the model is writing a draft
 }
 
 func (f *fakes) Incident(context.Context, int64) (incidents.Incident, error) { return f.incident, nil }
@@ -41,6 +42,45 @@ func (f *fakes) Timeline(context.Context, int64) ([]incidents.TimelineEntry, err
 }
 func (f *fakes) Conclusion(context.Context, int64) (investigate.Report, bool, error) {
 	return investigate.Report{}, false, nil
+}
+func (f *fakes) Corrections(context.Context, int64) ([]investigate.Correction, error) {
+	return f.corrections, nil
+}
+
+func TestDraftUsesHumanCorrections(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now()
+	f := &fakes{
+		incident: incidents.Incident{ID: 9, Status: incidents.StatusResolved, StartedAt: now.Add(-time.Hour), ResolvedAt: &now},
+		corrections: []investigate.Correction{
+			{ReportID: 2, Title: "网络中断", Note: "链路正常，检查连接池"},
+			{ReportID: 1, RootCause: "连接池上限设为 1", Object: "checkout"},
+		},
+	}
+	msg := draftMessage(f.incident, Postmortem{}, nil, f.corrections, Disposal{}, time.UTC)
+	for _, want := range []string{"人工更正", "链路正常，检查连接池", "连接池上限设为 1"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("draft material lacks %q: %s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "没有调查结论") {
+		t.Fatalf("manual cause was not treated as a conclusion: %s", msg)
+	}
+	pool := testDatabase.Pool(t)
+	f.model = llmtest.NewScripted(llmtest.Tools(llmtest.Call("1", draftTool, map[string]string{
+		"summary": "连接失败", "root_cause": "网络中断", "lessons": "核对配置",
+	})))
+	m := New(pool, Deps{Incidents: f, Investigations: f, Actions: f, Workflows: f, Topology: f, Knowledge: f, Models: f, Location: time.UTC},
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	user := auth.User{ID: 1, Username: "ops", DisplayName: "运维", Role: "operator"}
+	p, err := m.create(ctx, user, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = m.draft(ctx, user, p.ID, p.Version)
+	if err != nil || p.RootCause != f.corrections[1].RootCause || slices.Contains(p.AIFields, fieldRootCause) {
+		t.Fatalf("draft = %+v, err = %v", p, err)
+	}
 }
 func (f *fakes) ForIncident(context.Context, int64) ([]actions.Request, error)   { return nil, nil }
 func (f *fakes) RunsForIncident(context.Context, int64) ([]workflows.Run, error) { return nil, nil }

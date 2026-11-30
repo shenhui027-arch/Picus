@@ -345,6 +345,11 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetLanguage(cfg.Server.ReportLanguage)
 	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
 	investigateModule.SetModelRetries(cfg.Investigation.ModelRetries, cfg.Investigation.ModelRetryBackoff)
+	investigateModule.SetChangeHistory(agenttools.RecentChanges(topologyModule, cfg.Fusion.Hops, agenttools.ChangeReaders{
+		Runs: changeRunModule.InvestigationChanges, Records: changesModule.InvestigationChanges,
+		Sessions: terminalModule.InvestigationChanges, Deliveries: managedModule.InvestigationChanges,
+		Actions: actionsModule.InvestigationChanges,
+	}), cfg.Investigation.ChangeLookback)
 	investigateModule.SetReportRejections(cfg.Investigation.MaxReportRejections)
 	investigateModule.SetTokenBudget(cfg.Investigation.TokenBudget)
 	investigateModule.SetSiteNotes(siteNotesModule.Section)

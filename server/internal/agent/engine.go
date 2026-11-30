@@ -82,7 +82,7 @@ const (
 // Run carries out one run. The error is only for a run that could not even be started (a bad
 // request, the database unreachable); how the run itself went is in the Result.
 func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
-	if req.Model == nil {
+	if req.Model == nil && !req.PrefetchOnly {
 		return Result{}, errors.New("agent: no model")
 	}
 	if req.Kind != KindChat && req.Kind != KindInvestigation && req.Kind != KindWorkflow {
@@ -157,6 +157,8 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	var out outcome
 	if stopped != nil {
 		out = *stopped
+	} else if req.PrefetchOnly {
+		out = outcome{status: StatusCompleted}
 	} else {
 		out = r.loop(coordinator)
 	}
@@ -1058,15 +1060,18 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		step.Targets = res.Targets
 		if detail := clean(res.Content); detail != "" {
 			full, cut := truncate(detail, maxFullResult)
-			if r.full == nil {
-				r.full = map[string]string{}
+			if !res.ArchiveOnly {
+				if r.full == nil {
+					r.full = map[string]string{}
+				}
+				r.full[step.Ref] = full
 			}
-			r.full[step.Ref], step.FullResult = full, full
+			step.FullResult = full
 			step.Truncated = cut
 		}
 		conclusion, _ := truncate(clean(strings.TrimSpace(res.Conclusion)), r.limits.MaxResultBytes)
 		reply.Text = fmt.Sprintf(msgToolConclusion, step.Ref, call.Name, step.Ref, conclusion)
-		if step.FullResult != "" {
+		if step.FullResult != "" && !res.ArchiveOnly {
 			reply.Text += fmt.Sprintf(msgConclusionDetail, step.Ref)
 		}
 		if step.Truncated {

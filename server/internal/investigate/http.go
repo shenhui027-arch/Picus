@@ -39,6 +39,7 @@ func (m *Module) Register(r *httpapi.Router) {
 		m.review(w, req, user, StatusRejected, "investigation.reject")
 	})
 	r.Handle("POST "+base+"/{id}/unreview", "operator", m.undoReview)
+	r.Handle("POST "+base+"/{id}/record-root-cause", "operator", m.recordRootCause)
 	r.Handle("POST "+base+"/{id}/republish", "admin", m.republish)
 	r.Handle("POST "+base+"/{id}/steer", "operator", m.steer)
 	r.Handle("GET "+base+"/judgments", "viewer", m.judgments)
@@ -53,6 +54,9 @@ func (m *Module) listTools(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	tools, _, _ := m.toolbox.Collect(ctx)
+	if m.changeHistory != nil {
+		tools = append(tools, *m.changeHistory)
+	}
 	type item struct {
 		Name   string `json:"name"`
 		Source string `json:"source"`
@@ -321,16 +325,6 @@ func (m *Module) run(w http.ResponseWriter, r *http.Request, user auth.User) {
 		httpapi.Fail(m.log, w, r, fmt.Errorf("read incident %d: status %d", incidentID, status))
 		return
 	}
-	configured, err := m.models.HasDefault(ctx, m.pool, llm.PurposeInvestigation)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	if !configured {
-		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.no_model", "还没有配置事件调查用的默认模型，请先在「设置 → 模型」里指定")
-		return
-	}
-
 	// The language of the person who asked; a request that names none (an older console, an API call) gets the deployment's.
 	var body struct {
 		Language string `json:"language"`

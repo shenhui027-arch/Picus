@@ -8,7 +8,7 @@ import { useInvestigationSettings, useSaveInvestigationSettings, type Investigat
 
 const levels = ['P1', 'P2', 'P3', 'P4'];
 
-/** Whether an investigation model is set: without one, automatic investigations are skipped and say so on the incident. */
+/** Whether investigations can use a model or will run with algorithmic evidence only. */
 function ModelStatus({ admin }: { admin: boolean }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'auto' });
   const models = useChatModels(); // only usable models: a default that is disabled is not found

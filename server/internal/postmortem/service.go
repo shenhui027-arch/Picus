@@ -36,6 +36,7 @@ type Incidents interface {
 
 type Investigations interface {
 	Conclusion(ctx context.Context, incidentID int64) (investigate.Report, bool, error)
+	Corrections(ctx context.Context, incidentID int64) ([]investigate.Correction, error)
 }
 
 type Actions interface {

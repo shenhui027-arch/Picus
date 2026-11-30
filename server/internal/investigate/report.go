@@ -46,11 +46,13 @@ type Report struct {
 	Language string `json:"-"`
 	// Reason is the server's Chinese wording for logs and evaluation. The console renders
 	// reason_code and reason_params.
-	Reason     string `json:"-"`
-	ModelName  string `json:"model_name"`
-	PromptHash string `json:"prompt_hash,omitempty"`
-	RunID      *int64 `json:"run_id"`
-	RootCause  string `json:"root_cause"`
+	Reason          string `json:"-"`
+	ModelName       string `json:"model_name"`
+	PromptHash      string `json:"prompt_hash,omitempty"`
+	RunID           *int64 `json:"run_id"`
+	Mode            string `json:"mode,omitempty"`
+	ManualRootCause bool   `json:"manual_root_cause,omitempty"`
+	RootCause       string `json:"root_cause"`
 	// NoFault is why the investigation found that the alert reflects no fault, in one sentence; set only
 	// for a report concluding no_fault, whose RootCause, Candidate, Object and Agreement are then empty.
 	NoFault   string `json:"no_fault"`

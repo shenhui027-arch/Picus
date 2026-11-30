@@ -63,8 +63,9 @@ const permittedSource = `s.min_role = ANY($1::text[])
 		ELSE false
 	END`
 
+// A failed investigation can have a stored page from a manual root cause that was undone.
 const livePageSource = `CASE p.source_type
-	WHEN 'report' THEN i.id IS NOT NULL
+	WHEN 'report' THEN i.id IS NOT NULL AND r.status <> 'failed'
 	WHEN 'inspection_run' THEN p.inspection_run_id IS NOT NULL
 	WHEN 'postmortem' THEN p.postmortem_id IS NOT NULL
 	WHEN 'conversation' THEN EXISTS (SELECT FROM assistant_conversations WHERE id = p.source_id)

@@ -16,7 +16,8 @@ import (
 // Queuing an investigation again when it failed for a reason that waiting may cure: the model could
 // not be reached, answered with a server error, throttled, broke off its answer or timed out, or the
 // server stopped under the run. It goes back to queued with a time it may start again, backing off,
-// a few times at most; only when those are used up is it failed. A model that answers but cannot
+// a few times at most. When model retries are exhausted the investigation records algorithmic
+// evidence. An interrupted investigation still fails once out of retries. A model that answers but cannot
 // conclude (inconclusive) is not tried again, nor is any other failure. A report queued again is the
 // same report and counts once against the hourly budget of automatic investigations (loadSettings).
 

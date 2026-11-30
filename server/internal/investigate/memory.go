@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
@@ -153,13 +155,13 @@ func caseMarkdown(r Report, d incidentDetail, loc *time.Location) (title, markdo
 		if note := line(r.ReviewNote); note != "" {
 			fmt.Fprintf(&b, "- 确认时的备注：%s\n", note)
 		}
-		if len(r.Evidence) > 0 {
+		if !r.ManualRootCause && len(r.Evidence) > 0 {
 			b.WriteString("- 关键证据：\n")
 			for _, e := range r.Evidence[:min(len(r.Evidence), caseEvidence)] {
 				fmt.Fprintf(&b, "  - %s（%s）\n", line(e.Finding), e.Tool)
 			}
 		}
-		if len(r.Actions) > 0 {
+		if !r.ManualRootCause && len(r.Actions) > 0 {
 			b.WriteString("- 处置建议：\n")
 			for _, a := range r.Actions[:min(len(r.Actions), caseActions)] {
 				fmt.Fprintf(&b, "  - %s\n", line(a.Title))
@@ -195,17 +197,30 @@ func (m *Module) undoReview(w http.ResponseWriter, r *http.Request, user auth.Us
 }
 
 func (m *Module) reopen(ctx context.Context, user auth.User, id int64) (Report, error) {
-	inputs := m.reviewPageInputs(ctx, id)
+	var inputs reportPageInputs
+	if m.pages != nil {
+		current, err := getReport(ctx, m.pool, id)
+		if err != nil {
+			return Report{}, err
+		}
+		if current.ManualRootCause {
+			inputs, err = m.storedPageInputs(ctx, current)
+			if err != nil {
+				return Report{}, err
+			}
+		} else {
+			inputs = m.reviewPageInputs(ctx, id)
+		}
+	}
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return Report{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
-	report, err := scanReport(tx.QueryRow(ctx,
-		`UPDATE investigation_reports
-		    SET status = 'awaiting_review', reviewed_by_name = '', reviewed_at = NULL, review_note = ''
-		  WHERE id = $1 AND status IN ('confirmed', 'rejected') RETURNING `+reportColumns, id))
-	if errors.Is(err, errNotFound) {
+	var manual bool
+	err = tx.QueryRow(ctx, `SELECT manual_review IS NOT NULL FROM investigation_reports
+		WHERE id = $1 AND status IN ('confirmed', 'rejected') FOR UPDATE`, id).Scan(&manual)
+	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := getReport(ctx, tx, id); err != nil {
 			return Report{}, err
 		}
@@ -214,10 +229,25 @@ func (m *Module) reopen(ctx context.Context, user auth.User, id int64) (Report, 
 	if err != nil {
 		return Report{}, err
 	}
+	report, err := scanReport(tx.QueryRow(ctx,
+		`UPDATE investigation_reports
+		    SET status = COALESCE(manual_review->>'status', 'awaiting_review'),
+		        root_cause = COALESCE(manual_review->>'root_cause', root_cause),
+		        object = COALESCE(manual_review->>'object', object), headline = COALESCE(manual_review->>'headline', headline),
+		        manual_review = NULL, reviewed_by_name = '', reviewed_at = NULL, review_note = ''
+		  WHERE id = $1 RETURNING `+reportColumns, id))
+	if err != nil {
+		return Report{}, err
+	}
 	if err := auth.AuditIn(ctx, tx, user.Username, "investigation.unreview", target(report)); err != nil {
 		return Report{}, err
 	}
-	if err := m.reviewPage(ctx, tx, report, user, inputs); err != nil {
+	if manual {
+		err = m.publishReportPage(ctx, tx, report, inputs, fmt.Sprintf("unrecord:%d", time.Now().UnixNano()), user.Username, &user.ID, reportPageRule{})
+	} else {
+		err = m.reviewPage(ctx, tx, report, user, inputs)
+	}
+	if err != nil {
 		return Report{}, err
 	}
 	return report, tx.Commit(ctx)

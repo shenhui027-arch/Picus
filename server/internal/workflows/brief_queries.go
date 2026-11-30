@@ -117,7 +117,7 @@ const monthSQL = monthEpisodeReportsSQL + `, episode_metrics AS (
 	SELECT r.status, r.finished_at >= p.period_start AS current_period
 	FROM investigation_reports r CROSS JOIN period p
 	WHERE r.finished_at >= p.previous_start AND r.finished_at < p.period_end
-	  AND r.status IN ('confirmed', 'rejected')
+	  AND r.status IN ('confirmed', 'rejected') AND r.manual_review IS NULL
 ), adoption AS (
 	SELECT
 		round(100.0 * count(*) FILTER (WHERE current_period AND status = 'confirmed') /

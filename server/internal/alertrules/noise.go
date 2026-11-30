@@ -22,7 +22,7 @@ type AnomalyNoise struct {
 	AvgMinutes30d *float64 `json:"avg_minutes_30d"`
 	// The investigations of the rule's incidents in the last 30 days that finished, and of those how
 	// many concluded there was no fault (investigation_reports.no_fault set: noise, a routine swing,
-	// a planned change, already healed) and how many a person confirmed. Only active firings can
+	// a planned change, already healed) and how many AI conclusions a person confirmed. Only active firings can
 	// open incidents and produce reports, including those from before a rule switched to shadow.
 	Investigated30d int `json:"investigated_30d"`
 	NoFault30d      int `json:"no_fault_30d"`
@@ -60,7 +60,7 @@ func anomalyNoise(ctx context.Context, pool *pgxpool.Pool, alertNames map[string
 	), firing_counts AS (` + firingCounts + `), latest_reports AS (
 		SELECT DISTINCT ON (r.incident_id) i.rule, r.status, r.no_fault
 		FROM rules i JOIN investigation_reports r ON r.incident_id = i.id
-		WHERE r.finished_at BETWEEN now() - interval '30 days' AND now()
+		WHERE r.finished_at BETWEEN now() - interval '30 days' AND now() AND r.manual_review IS NULL
 		ORDER BY r.incident_id, r.finished_at DESC, r.id DESC
 	), investigations AS (
 		SELECT rule, count(*) AS investigated,

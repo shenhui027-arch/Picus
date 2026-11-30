@@ -594,7 +594,7 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		for _, id := range candidates {
 			topologyObjects = append(topologyObjects, objects[id])
 		}
-		if r.Status != StatusInconclusive && r.RootCause != "" && slices.Contains(candidates, r.Candidate) {
+		if !r.ManualRootCause && r.Status != StatusInconclusive && r.RootCause != "" && slices.Contains(candidates, r.Candidate) {
 			p.Verdicts = append(p.Verdicts, pages.Verdict{ID: r.Candidate, Status: "adopted"})
 		}
 		conclusion := conclusionRootCause

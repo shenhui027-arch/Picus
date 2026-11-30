@@ -39,7 +39,7 @@ const (
 type Score struct {
 	Verdict string  `json:"verdict"`
 	Points  float64 `json:"points"` // 1 for a hit or a correct none, 0.5 for a partial hit, 0 otherwise
-	// Scored is false when the truth does not decide (VerdictUnscored): left out of the rates.
+	// Scored is false when the truth does not decide or the root cause was recorded by a person.
 	Scored     bool   `json:"scored"`
 	Conclusion string `json:"conclusion"` // root_cause, no_fault, inconclusive or failed
 	Object     string `json:"object"`     // what the report named as the root cause
@@ -78,6 +78,9 @@ var unsupportive = []string{"get_rca_candidates", "search_knowledge", "read_know
 // with the algorithm's first candidate.
 func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *investigate.ConcurrentRecord, final ...json.RawMessage) Score {
 	sc := judgeConclusion(s.Truth, r)
+	if r.ManualRootCause {
+		return sc
+	}
 	sc.ReportAgreement = r.Agreement
 	if s.Truth.Diagnostic != nil {
 		sc.CausalEvidenceVerified = new(bool)
@@ -178,6 +181,9 @@ func checkEvidenceRequirement(t Truth, r investigate.Report, byRef map[string]ag
 // judgeConclusion scores what a report concludes against the truth: its verdict, points and
 // reasons. The evidence and the algorithm are left to the caller.
 func judgeConclusion(t Truth, r investigate.Report) Score {
+	if r.ManualRootCause {
+		return Score{Verdict: VerdictUnscored, Reasons: []string{"根因由人工补记"}}
+	}
 	sc := Score{Scored: true}
 	switch r.Status {
 	case investigate.StatusAwaitingReview, investigate.StatusConfirmed, investigate.StatusRejected:

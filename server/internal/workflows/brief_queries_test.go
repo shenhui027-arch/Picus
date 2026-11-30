@@ -155,6 +155,35 @@ func TestMonthDetectionIgnoresInvestigationWindow(t *testing.T) {
 	assertMissing()
 }
 
+func TestMonthAdoptionExcludesRecordedRootCauses(t *testing.T) {
+	tx, start := beginMonthQueryTest(t)
+	current, previous := start.Add(time.Hour), start.Add(-time.Hour)
+	incidentID := insertMonthIncident(t, tx, previous)
+	if _, err := tx.Exec(t.Context(), `INSERT INTO investigation_reports
+		(incident_id, trigger, status, finished_at, manual_review) VALUES
+		($1, 'manual', 'confirmed', $2, NULL),
+		($1, 'manual', 'rejected', $2, NULL),
+		($1, 'manual', 'confirmed', $2, '{"status":"inconclusive"}'),
+		($1, 'manual', 'rejected', $3, NULL),
+		($1, 'manual', 'confirmed', $3, '{"status":"failed"}')`, incidentID, current, previous); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := tx.QueryRow(t.Context(), monthSQL, "UTC").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Current  *float64 `json:"adoption_pct"`
+		Previous *float64 `json:"previous_adoption_pct"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Current == nil || *got.Current != 50 || got.Previous == nil || *got.Previous != 0 {
+		t.Fatalf("want adoption 50%% current and 0%% prior, got %s", raw)
+	}
+}
+
 func TestMonthCompressionCountsGroupsOfPeriodFirings(t *testing.T) {
 	const day = 24 * time.Hour
 	addGroup := func(t *testing.T, tx pgx.Tx, startedAt time.Time, incidentIDs ...int64) {

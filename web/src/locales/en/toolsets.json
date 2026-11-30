@@ -183,6 +183,10 @@
       "name": "Similar incidents",
       "desc": "Confirmed causes, rejected conclusions and postmortems of similar ones"
     },
+    "recent_changes": {
+      "name": "Recent platform changes",
+      "desc": "Picus change runs, records, terminal sessions, deployments and actions"
+    },
     "search_knowledge": {
       "name": "Search knowledge",
       "desc": "SOPs, runbooks, past cases and manuals"

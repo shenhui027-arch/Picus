@@ -318,14 +318,6 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 			skipParams = string(encoded)
 		}
 	default:
-		ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			code, reason = "no_model", "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」"
-			break
-		}
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
 			return err
 		}
@@ -471,9 +463,6 @@ func (m *Module) followupRound(ctx context.Context, tx pgx.Tx, group *incidents.
 func (m *Module) followupBudget(ctx context.Context, tx pgx.Tx, settings Settings) (bool, error) {
 	if !settings.Enabled {
 		return false, nil
-	}
-	if ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation); err != nil || !ok {
-		return false, err
 	}
 	settings, err := loadSettings(ctx, tx)
 	return err == nil && settings.UsedThisHour < settings.MaxPerHour, err
@@ -806,7 +795,7 @@ func followupContext(current Report, d incidentDetail, loc *time.Location, load 
 		return groupMessage(d, nil, "", loc, nil), nil
 	}
 	previous, err := load(int64(id))
-	if err != nil {
+	if err != nil || previous.Status == StatusRejected {
 		return groupMessage(d, nil, "", loc, nil), nil
 	}
 	if why == whyUnexplained {
@@ -827,7 +816,7 @@ func followupContext(current Report, d incidentDetail, loc *time.Location, load 
 			break
 		}
 		prior, err := load(int64(id))
-		if err != nil || !sameFollowupPrimary(prior, d.Group.PrimaryID) {
+		if err != nil || prior.Status == StatusRejected || !sameFollowupPrimary(prior, d.Group.PrimaryID) {
 			break
 		}
 		baseline = prior

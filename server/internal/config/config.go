@@ -262,6 +262,8 @@ type Investigation struct {
 	// most, ModelRetryBackoff later, doubling each time. 0 retries fails it at once.
 	ModelRetries      int           `yaml:"model_retries"`
 	ModelRetryBackoff time.Duration `yaml:"model_retry_backoff"`
+	// ChangeLookback is how far before an incident episode its platform changes are read.
+	ChangeLookback time.Duration `yaml:"change_lookback"`
 	// MaxReportRejections is how many submitted reports may be sent back by validation before the
 	// investigation stops with what it has; the same report sent back twice in a row stops it at once.
 	MaxReportRejections int `yaml:"max_report_rejections"`
@@ -506,7 +508,7 @@ func Defaults() Config {
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 		Pages:    Pages{RetentionDays: 180, MaxVersions: 20},
 
-		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
+		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, ChangeLookback: 6 * time.Hour, MaxReportRejections: 5,
 			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2", PersistAfter: 15 * time.Minute},
 		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute, Mode: NotifyFull, Email: defaultEmailNotifications()},
 		Alerting:      defaultAlerting(),
@@ -845,6 +847,9 @@ func (c *Config) finish() error {
 	}
 	if c.Investigation.ModelRetryBackoff < 0 {
 		bad("investigation.model_retry_backoff 不能为负：%s", c.Investigation.ModelRetryBackoff)
+	}
+	if c.Investigation.ChangeLookback <= 0 {
+		bad("investigation.change_lookback 必须大于 0：%s", c.Investigation.ChangeLookback)
 	}
 	switch c.Investigation.ImpactSeverity {
 	case "", "P1", "P2", "P3", "P4":
