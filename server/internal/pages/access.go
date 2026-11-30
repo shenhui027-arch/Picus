@@ -46,9 +46,8 @@ func accessOf(s Snapshot) snapshotAccess {
 	return a
 }
 
-// The native sources have the same viewer-wide read scope as their detail routes. Conversation
-// dependencies retain the original conversation ownership. Only the published conversation
-// page itself can be shared with the platform.
+// Most native sources follow their viewer-wide detail routes. Managed approval sources require an
+// administrator. Conversation dependencies retain the original ownership even on shared pages.
 const permittedSource = `s.min_role = ANY($1::text[])
 	AND (s.owner_id IS NULL OR s.owner_id = $2 OR $3)
 	AND CASE s.source_type
@@ -58,7 +57,7 @@ const permittedSource = `s.min_role = ANY($1::text[])
 		WHEN 'conversation' THEN EXISTS (SELECT FROM assistant_conversations WHERE id = s.source_id AND user_id = $2)
 		WHEN 'workflow_run' THEN EXISTS (SELECT FROM workflow_runs WHERE id = s.source_id)
 		WHEN 'workflow' THEN EXISTS (SELECT FROM workflows WHERE id = s.source_id)
-		WHEN 'approval' THEN EXISTS (SELECT FROM action_requests WHERE id = s.source_id)
+		WHEN 'approval' THEN EXISTS (SELECT FROM approval_requests WHERE id = s.source_id AND (source <> 'managed' OR $3))
 		WHEN 'postmortem' THEN EXISTS (SELECT FROM postmortems WHERE id = s.source_id)
 		ELSE false
 	END`

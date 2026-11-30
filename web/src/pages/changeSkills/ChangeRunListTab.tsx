@@ -18,6 +18,7 @@ import {
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
 import { useChangeRuns, type RunStatus } from './runsApi';
+import { formatRunVersions } from './runsModel';
 import { RunStatusBadge } from './runsParts';
 
 type RunFilter = 'all' | RunStatus;
@@ -114,7 +115,7 @@ export function ChangeRunListTab({ revisionId = 0 }: { revisionId?: number }) {
                     </div>
                   </Td>
                   <Td className="whitespace-nowrap font-mono text-xs text-muted">
-                    {item.from_version} → {item.to_version}
+                    {formatRunVersions(item.from_version, item.to_version) || '—'}
                   </Td>
                   <Td className="whitespace-nowrap tabular-nums text-fg">{item.hosts}</Td>
                   <Td className="whitespace-nowrap">

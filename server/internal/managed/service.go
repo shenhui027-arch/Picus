@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"picus/internal/actions"
 	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -105,14 +106,15 @@ func (m *Module) Changed(kind, actor string) {
 			return
 		}
 		for _, id := range ids {
-			if _, err := m.propose(ctx, id, actor, false); err != nil {
+			if _, err := m.propose(ctx, id, auth.User{Username: actor}, false); err != nil {
 				m.log.Warn("propose managed delivery", "kind", kind, "target_id", id, "error", err)
 			}
 		}
 	}()
 }
 
-func (m *Module) propose(ctx context.Context, targetID int64, actor string, manual bool) (Delivery, error) {
+func (m *Module) propose(ctx context.Context, targetID int64, requester auth.User, manual bool) (Delivery, error) {
+	actor := requester.Username
 	var kind string
 	err := m.pool.QueryRow(ctx, `SELECT kind FROM managed_targets WHERE id = $1`, targetID).Scan(&kind)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -205,9 +207,11 @@ func (m *Module) propose(ctx context.Context, targetID int64, actor string, manu
 				}
 			}
 			if err := tx.QueryRow(ctx, `INSERT INTO managed_deliveries
-				(target_id, sha256, size, sealed, status, "trigger", requested_by)
-				VALUES ($1, $2, $3, $4, 'pending', $5, $6) RETURNING id`,
-				targetID, sha, len(content), sealed, trigger, actor).Scan(&id); err != nil {
+				(target_id, sha256, size, sealed, status, "trigger", requested_by, requested_by_id)
+				VALUES ($1, $2, $3, $4, 'pending', $5, $6,
+					COALESCE(NULLIF($7::bigint, 0), CASE WHEN $6 <> 'system' THEN (SELECT id FROM users WHERE username = $6) END))
+				RETURNING id`,
+				targetID, sha, len(content), sealed, trigger, actor, requester.ID).Scan(&id); err != nil {
 				return err
 			}
 			auditTarget := fmt.Sprintf("managed_delivery:%d", id)
@@ -239,6 +243,31 @@ func (m *Module) propose(ctx context.Context, targetID int64, actor string, manu
 		return err
 	})
 	return delivery, err
+}
+
+// DecideApproval translates the approval center's ID and refusals. Both entry points use decide.
+func (m *Module) DecideApproval(ctx context.Context, approvalID int64, user auth.User, approve bool, note string) error {
+	if !user.Can("admin") {
+		return &actions.Error{Status: http.StatusForbidden, Code: "forbidden", Message: "没有权限执行这个操作"}
+	}
+	var id int64
+	err := m.pool.QueryRow(ctx, `SELECT id FROM managed_deliveries WHERE approval_id = $1`, approvalID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return actions.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	_, err = m.decide(ctx, id, user, approve, note)
+	var failure *Error
+	if !errors.As(err, &failure) {
+		return err
+	}
+	code := strings.TrimPrefix(failure.Code, "managed.")
+	if code == "target_disabled" {
+		code = "not_pending"
+	}
+	return &actions.Error{Status: failure.Status, Code: code, Message: failure.Message}
 }
 
 func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve bool, note string) (Delivery, error) {
@@ -284,7 +313,7 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		if delivery.Status != StatusPending {
 			return refusal(http.StatusConflict, "managed.not_pending", "这条下发已不在待审批状态")
 		}
-		selfApproval := delivery.RequestedBy == user.Username
+		selfApproval := delivery.requestedBy(user)
 		if selfApproval && !m.selfApproval() {
 			return refusal(http.StatusForbidden, "managed.self_approval", "不能审批自己提出的下发")
 		}
@@ -317,7 +346,11 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 }
 
 func (m *Module) MayDecide(d Delivery, user auth.User) bool {
-	return d.Status == StatusPending && user.Role == "admin" && (d.RequestedBy != user.Username || m.selfApproval())
+	return d.Status == StatusPending && user.Can("admin") && (!d.requestedBy(user) || m.selfApproval())
+}
+
+func (d Delivery) requestedBy(user auth.User) bool {
+	return d.RequestedBy == user.Username || (d.RequestedByID != nil && *d.RequestedByID == user.ID)
 }
 
 func (m *Module) createTarget(ctx context.Context, kind string, deviceID int64, autoApprove bool, user auth.User) (Target, error) {
@@ -447,7 +480,7 @@ func (m *Module) updateTarget(ctx context.Context, id int64, autoApprove, enable
 		return Target{}, err
 	}
 	if reenabled {
-		if _, err := m.propose(ctx, id, user.Username, false); err != nil {
+		if _, err := m.propose(ctx, id, user, false); err != nil {
 			m.log.Warn("propose managed delivery after enabling target", "kind", target.Kind, "target_id", id, "error", err)
 		}
 	}

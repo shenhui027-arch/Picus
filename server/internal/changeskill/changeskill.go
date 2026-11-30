@@ -15,6 +15,7 @@ package changeskill
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -118,6 +119,12 @@ type Plan struct {
 	Rollback []RollbackStep `json:"rollback"`
 	// OpenQuestions are what the model could not settle from the evidence; shown to the reviewer.
 	OpenQuestions []string `json:"open_questions"`
+}
+
+// SwitchesVersion reports whether the plan can change the installed package version.
+func (p Plan) SwitchesVersion() bool {
+	return slices.ContainsFunc(p.Steps, func(s PlanStep) bool { return s.Action == "package.switch_version" }) ||
+		slices.ContainsFunc(p.Rollback, func(s RollbackStep) bool { return s.Action == "package.switch_version" })
 }
 
 type ConfigEdit struct {

@@ -132,6 +132,73 @@ func (e *testEnv) signIn(username, password string) map[string]string {
 	return map[string]string{"Cookie": rec.Header().Get("Set-Cookie"), "Content-Type": "application/json"}
 }
 
+func TestManagedApprovalRoleAndRequester(t *testing.T) {
+	m := &Module{}
+	requesterID := int64(1)
+	request := Request{Source: SourceManaged, RequestedBy: "alice", RequestedByID: &requesterID}
+	operator := auth.User{ID: 2, Username: "bob", Role: "operator"}
+	admin := auth.User{ID: 3, Username: "carol", Role: "admin"}
+	renamed := auth.User{ID: requesterID, Username: "new-alice", Role: "admin"}
+	if m.MayDecide(request, operator) || !m.MayDecide(request, admin) || m.MayDecide(request, renamed) {
+		t.Fatal("managed approvals require a different administrator")
+	}
+	m.AllowSelfApproval(true)
+	if m.MayDecide(request, operator) || !m.MayDecide(request, renamed) {
+		t.Fatal("allowing self-approval must not grant operators the managed approval role")
+	}
+}
+
+func TestApprovalListFiltersManagedDeliveries(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	alice := e.login("approval-alice", "operator")
+	bob := e.login("approval-bob", "operator")
+	admin := e.login("approval-admin", "admin")
+	action := e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", `{"action":"diag.collect","device_id":3,"reason":"check"}`, alice)
+	var deviceID, managedID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO devices (name) VALUES ('managed-approval-list') RETURNING id`).Scan(&deviceID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(context.Background(), `DELETE FROM devices WHERE id = $1`, deviceID); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := testPool.QueryRow(ctx, `WITH target AS (
+		INSERT INTO managed_targets (kind, device_id, created_by, updated_by)
+		VALUES ('prometheus_rules', $1, 'approval-alice', 'approval-alice') RETURNING id)
+		INSERT INTO managed_deliveries (target_id, sha256, size, status, "trigger", requested_by)
+		SELECT id, 'digest', 10, 'pending', 'change', 'approval-alice' FROM target RETURNING approval_id`, deviceID).Scan(&managedID); err != nil {
+		t.Fatal(err)
+	}
+	if action["id"] == float64(managedID) {
+		t.Fatalf("action and managed delivery share approval ID %d", managedID)
+	}
+	for kind, id := range map[string]any{"action": action["id"], "managed": float64(managedID)} {
+		list := e.expect(http.StatusOK, "GET", "/api/v1/approvals?scope=todo&type="+kind, "", admin)
+		items := list["items"].([]any)
+		if list["total"] != 1.0 || list["todo_count"] != 1.0 || len(items) != 1 || items[0].(map[string]any)["id"] != id {
+			t.Fatalf("filter %s: %+v", kind, list)
+		}
+	}
+	if list := e.expect(http.StatusOK, "GET", "/api/v1/approvals?scope=todo", "", bob); list["total"] != 1.0 || list["todo_count"] != 1.0 {
+		t.Fatalf("operator's pending approvals include managed work: %+v", list)
+	}
+	path := fmt.Sprintf("/api/v1/approvals/%d", managedID)
+	for canDecide, headers := range map[bool]map[string]string{true: admin, false: bob} {
+		detail := e.expect(http.StatusOK, "GET", path, "", headers)
+		if detail["source"] != SourceManaged || detail["can_decide"] != canDecide || detail["can_cancel"] != false || detail["expires_at"] != nil {
+			t.Fatalf("managed approval detail: %+v", detail)
+		}
+	}
+	for _, suffix := range []string{"approve", "reject"} {
+		got := e.expect(http.StatusForbidden, "POST", path+"/"+suffix, `{"note":"test"}`, bob)
+		if got["code"] != "actions.forbidden" {
+			t.Fatalf("operator managed decision %s: %+v", suffix, got)
+		}
+	}
+}
+
 func (e *testEnv) do(method, path, body string, header map[string]string) *httptest.ResponseRecorder {
 	e.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))

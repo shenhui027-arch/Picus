@@ -15,12 +15,14 @@ import (
 	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
+	"picus/internal/managed"
 )
 
 // fixedPlatform is a platform that takes every card and, when fixed is set, can update none.
 type fixedPlatform struct {
 	fixed bool
 	keys  []string // the key of every card sent, in order
+	cards []card
 }
 
 func (*fixedPlatform) check(context.Context) error                          { return nil }
@@ -28,9 +30,91 @@ func (*fixedPlatform) run(context.Context, handler, func()) error           { re
 func (*fixedPlatform) callback(http.ResponseWriter, *http.Request, handler) {}
 func (*fixedPlatform) sendText(context.Context, target, string) error       { return nil }
 func (*fixedPlatform) displayName(context.Context, string) (string, error)  { return "", nil }
-func (r *fixedPlatform) sendCard(_ context.Context, _ target, _ card, key string) (string, string, error) {
+func (r *fixedPlatform) sendCard(_ context.Context, _ target, c card, key string) (string, string, error) {
 	r.keys = append(r.keys, key)
+	r.cards = append(r.cards, c)
 	return fmt.Sprintf("message-%d", len(r.keys)), "", nil
+}
+
+func TestManagedDeliveryApprovalCards(t *testing.T) {
+	conn := &fixedPlatform{}
+	bot := botWith(t, Feishu, conn, Deps{PublicURL: "https://picus.example.com"})
+	ctx := t.Context()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	queue := jobs.New(testPool, log)
+	approvals := actions.New(testPool, queue, oneDevice{}, noIncidents{}, log)
+	deliveries := managed.New(testPool, queue, nil, nil, approvals.SelfApprovalAllowed, nil, log)
+	approvals.UseManagedDecisions(deliveries.DecideApproval)
+	bot.deps.Users, bot.deps.Approvals = auth.NewService(testPool), approvals
+	for username, role := range map[string]string{"managed-requester": "admin", "managed-approver": "admin", "managed-operator": "operator"} {
+		var userID int64
+		if err := testPool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role) VALUES ($1, 'x', $2) RETURNING id`, username, role).Scan(&userID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := testPool.Exec(ctx, `INSERT INTO imbot_bindings (platform, im_user_id, user_id) VALUES ('feishu', $1, $2)`, "ou_"+username, userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var targetID int64
+	if err := testPool.QueryRow(ctx, `WITH host AS (INSERT INTO devices (name) VALUES ('managed-card-host') RETURNING id)
+		INSERT INTO managed_targets (kind, device_id, created_by, updated_by)
+		SELECT 'prometheus_rules', id, 'managed-requester', 'managed-requester' FROM host RETURNING id`).Scan(&targetID); err != nil {
+		t.Fatal(err)
+	}
+	var approveID, rejectID int64
+	for _, id := range []*int64{&approveID, &rejectID} {
+		if err := testPool.QueryRow(ctx, `INSERT INTO managed_deliveries (target_id, sha256, size, status, "trigger", requested_by)
+			VALUES ($1, 'digest', 20, 'pending', 'manual', 'managed-requester') RETURNING approval_id`, targetID).Scan(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bot.pushApprovals(ctx); err != nil {
+		t.Fatal(err)
+	}
+	token := fmt.Sprintf("approval:%d:approve", approveID)
+	var found bool
+	for _, c := range conn.cards {
+		if len(c.Buttons) == 2 && c.Buttons[0].Token == token && c.Link == fmt.Sprintf("https://picus.example.com/approvals?id=%d", approveID) {
+			found = true
+		}
+	}
+	var recipients string
+	if err := testPool.QueryRow(ctx, `SELECT COALESCE(string_agg(im_user_id, ',' ORDER BY im_user_id), '')
+		FROM imbot_cards WHERE kind = 'approval' AND ref_id = $1`, approveID).Scan(&recipients); err != nil || recipients != "ou_managed-approver" || !found {
+		t.Fatalf("approval card found %v, recipients %q: %v", found, recipients, err)
+	}
+	for _, op := range []string{"approve", "reject"} {
+		value := fmt.Sprintf("approval:%d:%s", approveID, op)
+		if result := bot.action(ctx, inAction{Platform: Feishu, UserID: "ou_managed-operator", Token: value}); result.Toast != text("zh-CN", "refuse.forbidden") {
+			t.Fatalf("operator pressed %s on a managed card: %+v", op, result)
+		}
+	}
+	bot.handleMessage(ctx, inMessage{Platform: Feishu, UserID: "ou_managed-operator", Text: fmt.Sprintf("reject #%d denied", rejectID)})
+	if req, err := approvals.Request(ctx, rejectID); err != nil || req.Status != actions.StatusPending {
+		t.Fatalf("operator rejected a managed request: %+v: %v", req, err)
+	}
+	if result := bot.action(ctx, inAction{Platform: Feishu, UserID: "ou_managed-requester", Token: token}); result.Toast != text("zh-CN", "refuse.self_approval") {
+		t.Fatalf("self-approval from IM: %+v", result)
+	}
+	if result := bot.action(ctx, inAction{Platform: Feishu, UserID: "ou_managed-approver", Token: token}); result.Toast != text("zh-CN", "done_approved") {
+		t.Fatalf("approval from IM: %+v", result)
+	}
+	var cardID int64
+	if err := testPool.QueryRow(ctx, `UPDATE imbot_cards SET created_at = now() - interval '8 days'
+		WHERE kind = 'approval' AND ref_id = $1 RETURNING id`, rejectID).Scan(&cardID); err != nil {
+		t.Fatal(err)
+	}
+	if err := bot.syncCard(ctx, cardID); err != nil {
+		t.Fatal(err)
+	}
+	var final bool
+	if err := testPool.QueryRow(ctx, `SELECT final FROM imbot_cards WHERE id = $1`, cardID).Scan(&final); err != nil || !final {
+		t.Fatalf("managed card still tracked after seven days: %v: %v", final, err)
+	}
+	bot.handleMessage(ctx, inMessage{Platform: Feishu, UserID: "ou_managed-approver", Text: fmt.Sprintf("reject #%d incorrect target", rejectID)})
+	if req, err := approvals.Request(ctx, rejectID); err != nil || req.Status != actions.StatusRejected || !strings.Contains(req.DecisionNote, "incorrect target") {
+		t.Fatalf("rejection from IM: %+v: %v", req, err)
+	}
 }
 func (r *fixedPlatform) updateCard(context.Context, string, string, card) error {
 	if r.fixed {

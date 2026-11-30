@@ -9,6 +9,18 @@
     "mine": "Requested by me",
     "all": "All"
   },
+  "type": {
+    "label": "Request type",
+    "all": "All types",
+    "action": "Action requests",
+    "managed": "Managed deliveries"
+  },
+  "managed": {
+    "trigger": {
+      "change": "Configuration change",
+      "manual": "Requested manually"
+    }
+  },
   "empty": {
     "todo": "Nothing is waiting for your approval",
     "waiting": "None of your requests is waiting on someone else",
@@ -51,9 +63,20 @@
     "onBehalf": "for {{name}}",
     "assistant": "AI assistant",
     "workflow": "Workflow",
-    "change_run": "Skill run"
+    "change_run": "Skill run",
+    "managed": "Managed deliveries"
   },
   "catalog": {
+    "managed": {
+      "alertmanager": {
+        "name": "Deploy Alertmanager configuration",
+        "impact": "Replaces and reloads the target's Alertmanager configuration. Alert routing and receivers may change."
+      },
+      "prometheus_rules": {
+        "name": "Deploy Prometheus rules",
+        "impact": "Replaces and reloads the target's Prometheus rules. Alert evaluation may change."
+      }
+    },
     "service": {
       "restart": {
         "name": "Restart service",
@@ -306,6 +329,7 @@
     "done": "Rejected “{{name}}”"
   },
   "decide": {
+    "managedAdminRequired": "Only administrators can decide managed delivery requests",
     "approve": "Approve and run",
     "reject": "Reject",
     "cancel": "Withdraw",
@@ -375,6 +399,7 @@
     "detailFailed": "Could not load full details: {{message}}"
   },
   "errors": {
+    "type_invalid": "Invalid request type",
     "unknown_action": "There is no such action",
     "invalid_params": "The value of {{param}} is not valid",
     "device_not_found": "The device does not exist or was removed",

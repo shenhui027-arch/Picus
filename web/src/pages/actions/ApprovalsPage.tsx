@@ -2,22 +2,24 @@ import { CheckCircle2, ClipboardList } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { Ago, Button, EmptyState, PageHeader, Pagination, PinnedPage, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, useKept } from '../../ui';
+import { Ago, Button, EmptyState, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, useKept } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
-import { pageSize, useApproval, useApprovals, type ActionRequest, type Scope } from './api';
+import { pageSize, useApproval, useApprovals, type ActionRequest, type ApprovalType, type Scope } from './api';
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
 import { TerminalSummary } from '../terminal/parts';
 import { isChangeGroup, isMcp, isTerminal, NoApproverTag, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
 
 const scopes: Scope[] = ['todo', 'waiting', 'mine', 'all'];
+const types: ApprovalType[] = ['all', 'action', 'managed'];
 
 function Row({ request, selected, onOpen }: { request: ActionRequest; selected: boolean; onOpen: () => void }) {
   const { t } = useTranslation('actions');
   const name = useActionName();
   const timezone = useTimezone();
-  const summary = useParamSummary()(request.params);
+  const formatParams = useParamSummary();
+  const summary = request.source === 'managed' ? t(`managed.trigger.${request.params.trigger}`) : formatParams(request.params);
   const requester = useRequester();
   const group = isChangeGroup(request);
   const groupCount = request.change?.group?.length ?? Number(request.params.steps || 0);
@@ -56,9 +58,10 @@ export function ApprovalsPage() {
   const canOperate = useCanOperate();
   const [params, setParams] = useSearchParams();
   const scope = scopes.find(value => value === params.get('scope')) ?? 'todo';
+  const type = types.find(value => value === params.get('type')) ?? 'all';
   const page = Math.max(1, Number(params.get('page')) || 1);
   const openID = Number(params.get('id')) || null;
-  const list = useApprovals(scope, page);
+  const list = useApprovals(scope, page, type);
   const items = list.data?.items ?? [];
   const listMatch = openID !== null ? items.find(item => item.id === openID) ?? null : null;
   const detail = useApproval(openID, listMatch);
@@ -76,7 +79,7 @@ export function ApprovalsPage() {
   function update(changes: Record<string, string | null>) {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(changes)) {
-      if (value === null || (key === 'scope' && value === 'todo') || (key === 'page' && value === '1')) next.delete(key);
+      if (value === null || (key === 'scope' && value === 'todo') || (key === 'page' && value === '1') || (key === 'type' && value === 'all')) next.delete(key);
       else next.set(key, value);
     }
     // Opening and closing a request does not add a history entry; switching scope or page does.
@@ -98,7 +101,7 @@ export function ApprovalsPage() {
 
   const propose = () => setProposing({ key: Date.now(), open: true });
   const proposeButton = <Button variant="primary" disabled={!canOperate} onClick={propose}>{t('propose.open')}</Button>;
-  const emptyShowsPropose = Boolean(list.data) && items.length === 0 && (scope === 'mine' || scope === 'all') && canOperate;
+  const emptyShowsPropose = Boolean(list.data) && items.length === 0 && (scope === 'mine' || scope === 'all') && canOperate && type !== 'managed';
   const todo = list.data?.todo_count ?? 0;
   const waiting = list.data?.waiting_count ?? 0;
   const counts: Partial<Record<Scope, number>> = { todo, waiting };
@@ -109,8 +112,8 @@ export function ApprovalsPage() {
       ? { icon: <CheckCircle2 size={18} strokeWidth={1.8} />, title: t('empty.todo'), text: t('empty.todoWaiting', { count: waiting }), action: <Button size="sm" onClick={() => update({ scope: 'waiting', page: null })}>{t('empty.showWaiting')}</Button> }
       : { icon: <CheckCircle2 size={18} strokeWidth={1.8} />, title: t('empty.todo'), action: <Button size="sm" onClick={() => update({ scope: 'all', page: null })}>{t('empty.showAll')}</Button> },
     waiting: { icon: <ClipboardList size={18} strokeWidth={1.8} />, title: t('empty.waiting'), action: <Button size="sm" onClick={() => update({ scope: 'mine', page: null })}>{t('scope.mine')}</Button> },
-    mine: { icon: <ClipboardList size={18} strokeWidth={1.8} />, title: t('empty.mine'), action: canOperate ? <Button variant="primary" onClick={propose}>{t('propose.open')}</Button> : undefined },
-    all: { icon: <ClipboardList size={18} strokeWidth={1.8} />, title: t('empty.all'), action: canOperate ? <Button variant="primary" onClick={propose}>{t('propose.open')}</Button> : undefined },
+    mine: { icon: <ClipboardList size={18} strokeWidth={1.8} />, title: t('empty.mine'), action: emptyShowsPropose ? <Button variant="primary" onClick={propose}>{t('propose.open')}</Button> : undefined },
+    all: { icon: <ClipboardList size={18} strokeWidth={1.8} />, title: t('empty.all'), action: emptyShowsPropose ? <Button variant="primary" onClick={propose}>{t('propose.open')}</Button> : undefined },
   }[scope];
 
   return (
@@ -118,26 +121,32 @@ export function ApprovalsPage() {
       <PinnedPage
         scroll="card"
         fill={items.length > 0}
-        scrollKey={`${scope}:${page}`}
+        scrollKey={`${scope}:${type}:${page}`}
         footer={total > pageSize && <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />}
         header={(
           <>
             <PageHeader
               title={t('title')}
-              actions={!emptyShowsPropose ? (canOperate ? proposeButton : (
+              actions={type !== 'managed' && !emptyShowsPropose ? (canOperate ? proposeButton : (
                 <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{proposeButton}</span></Tooltip>
               )) : undefined}
             />
-            <TabsList aria-label={t('scope.label')}>
-              {scopes.map(value => (
-                <TabsTrigger key={value} value={value}>
-                  {t(`scope.${value}`)}
-                  {(counts[value] ?? 0) > 0 && (
-                    <Swap token={String(counts[value])}><span className={`rounded-full px-1.5 text-xs font-semibold leading-[18px] tabular-nums ${value === 'todo' ? 'bg-accent-soft text-accent-text' : 'bg-panel-2 text-muted'}`}>{counts[value]}</span></Swap>
-                  )}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+            <div className="flex flex-wrap items-center gap-2">
+              <TabsList aria-label={t('scope.label')}>
+                {scopes.map(value => (
+                  <TabsTrigger key={value} value={value}>
+                    {t(`scope.${value}`)}
+                    {(counts[value] ?? 0) > 0 && (
+                      <Swap token={String(counts[value])}><span className={`rounded-full px-1.5 text-xs font-semibold leading-[18px] tabular-nums ${value === 'todo' ? 'bg-accent-soft text-accent-text' : 'bg-panel-2 text-muted'}`}>{counts[value]}</span></Swap>
+                    )}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <Select value={type} onValueChange={value => update({ type: value, page: null })}>
+                <SelectTrigger aria-label={t('type.label')} className="ml-auto w-auto"><SelectValue /></SelectTrigger>
+                <SelectContent>{types.map(value => <SelectItem key={value} value={value}>{t(`type.${value}`)}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
           </>
         )}
       >

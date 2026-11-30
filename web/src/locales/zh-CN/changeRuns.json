@@ -41,6 +41,7 @@
     "actions_disabled": "主机没有开放动作（--allow-actions）",
     "not_allowed": "主机的本机白名单不允许这个动作",
     "source_version": "当前版本不是源版本",
+    "version_unchecked": "未校验版本",
     "config_baseline": "配置与检查时不一致",
     "artifact": "没有找到核对一致的预置安装包",
     "transaction_scope": "包事务会改动其他软件包",

@@ -18,6 +18,47 @@ import (
 	"picus/internal/pages"
 )
 
+func TestBriefActivityIncludesManagedApprovalsOnlyForAdmin(t *testing.T) {
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx := t.Context()
+	var deviceID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO devices (name) VALUES ('brief-managed-approval') RETURNING id`).Scan(&deviceID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(context.Background(), `DELETE FROM devices WHERE id = $1`, deviceID); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := testPool.Exec(ctx, `WITH target AS (
+		INSERT INTO managed_targets (kind, device_id, created_by, updated_by) VALUES ('alertmanager', $1, 'alice', 'alice') RETURNING id)
+		INSERT INTO managed_deliveries (target_id, sha256, size, status, "trigger", requested_by)
+		SELECT id, 'digest', 20, 'pending', 'manual', 'alice' FROM target`, deviceID); err != nil {
+		t.Fatal(err)
+	}
+	tools := BriefReadTools(testPool, "UTC")
+	activity := tools[slices.IndexFunc(tools, func(tool agent.Tool) bool { return tool.Name == briefActivity })]
+	count := func(role string) int {
+		t.Helper()
+		result, err := activity.Run(ctx, auth.User{Role: role}, json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data struct {
+			Approvals int `json:"approvals"`
+		}
+		if err := json.Unmarshal([]byte(result.Content), &data); err != nil {
+			t.Fatal(err)
+		}
+		return data.Approvals
+	}
+	if viewer, operator, admin := count("viewer"), count("operator"), count("admin"); viewer != operator || admin != operator+1 {
+		t.Fatalf("pending approval counts: viewer %d, operator %d, admin %d", viewer, operator, admin)
+	}
+}
+
 func briefTestTools(t *testing.T, alerts *int) []agent.Tool {
 	t.Helper()
 	const window = `"window":{"start":"2026-10-26T16:00:00Z","end":"2026-11-25T16:00:00Z"}`

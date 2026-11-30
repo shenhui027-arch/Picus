@@ -84,16 +84,23 @@ var messages = map[string][3]string{
 	"card.approval.action.service.restart": {"重启服务", "重新啟動服務", "Restart service"},
 	"card.approval.action.files.cleanup":   {"清理文件", "清理檔案", "Clean up files"},
 	"card.approval.action.diag.collect":    {"采集诊断信息", "收集診斷資訊", "Collect diagnostics"},
-	"card.approval.source.manual":          {"手动", "手動", "Manual"},
-	"card.approval.source.incident":        {"事件", "事件", "Incident"},
-	"card.approval.source.ai":              {"AI", "AI", "AI"},
-	"card.approval.source.workflow":        {"工作流", "工作流程", "Workflow"},
-	"card.approval.risk.low":               {"低", "低", "Low"},
-	"card.approval.risk.medium":            {"中", "中", "Medium"},
-	"card.approval.risk.high":              {"高", "高", "High"},
-	"card.approval.origin.conversation":    {"对话", "對話", "Conversation"},
-	"card.approval.origin.investigation":   {"调查", "調查", "Investigation"},
-	"card.approval.origin.workflow":        {"工作流", "工作流程", "Workflow"},
+
+	"card.approval.action.managed.alertmanager":     {"下发 Alertmanager 配置", "下發 Alertmanager 設定", "Deploy Alertmanager configuration"},
+	"card.approval.action.managed.prometheus_rules": {"下发 Prometheus 规则", "下發 Prometheus 規則", "Deploy Prometheus rules"},
+	"card.approval.managed.trigger.change":          {"配置变更", "設定變更", "Configuration change"},
+	"card.approval.managed.trigger.manual":          {"手动发起", "手動發起", "Requested manually"},
+
+	"card.approval.source.manual":        {"手动", "手動", "Manual"},
+	"card.approval.source.incident":      {"事件", "事件", "Incident"},
+	"card.approval.source.ai":            {"AI", "AI", "AI"},
+	"card.approval.source.workflow":      {"工作流", "工作流程", "Workflow"},
+	"card.approval.source.managed":       {"托管下发", "託管下發", "Managed delivery"},
+	"card.approval.risk.low":             {"低", "低", "Low"},
+	"card.approval.risk.medium":          {"中", "中", "Medium"},
+	"card.approval.risk.high":            {"高", "高", "High"},
+	"card.approval.origin.conversation":  {"对话", "對話", "Conversation"},
+	"card.approval.origin.investigation": {"调查", "調查", "Investigation"},
+	"card.approval.origin.workflow":      {"工作流", "工作流程", "Workflow"},
 }
 
 func text(lang, key string, args ...any) string {

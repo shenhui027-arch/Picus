@@ -9,6 +9,18 @@
     "mine": "我发起的",
     "all": "全部"
   },
+  "type": {
+    "label": "请求类型",
+    "all": "所有类型",
+    "action": "动作审批",
+    "managed": "托管下发"
+  },
+  "managed": {
+    "trigger": {
+      "change": "配置变更",
+      "manual": "手动发起"
+    }
+  },
   "empty": {
     "todo": "没有等你审批的动作",
     "waiting": "没有等待他人审批的申请",
@@ -50,9 +62,20 @@
     "onBehalf": "代 {{name}}",
     "assistant": "AI 助手",
     "workflow": "工作流",
-    "change_run": "技能运行"
+    "change_run": "技能运行",
+    "managed": "托管下发"
   },
   "catalog": {
+    "managed": {
+      "alertmanager": {
+        "name": "下发 Alertmanager 配置",
+        "impact": "替换目标上的 Alertmanager 配置并重新加载，告警路由和接收方可能改变。"
+      },
+      "prometheus_rules": {
+        "name": "下发 Prometheus 规则",
+        "impact": "替换目标上的 Prometheus 规则并重新加载，告警判定可能改变。"
+      }
+    },
     "service": {
       "restart": {
         "name": "重启服务",
@@ -304,6 +327,7 @@
     "done": "已拒绝「{{name}}」"
   },
   "decide": {
+    "managedAdminRequired": "仅管理员可审批托管下发",
     "approve": "批准并执行",
     "reject": "拒绝",
     "cancel": "撤回",
@@ -373,6 +397,7 @@
     "detailFailed": "详情读取失败：{{message}}"
   },
   "errors": {
+    "type_invalid": "请求类型不正确",
     "unknown_action": "没有这个动作",
     "invalid_params": "参数 {{param}} 的值不合法",
     "device_not_found": "设备不存在或已被移除",

@@ -23,12 +23,15 @@ import (
 	"picus/internal/actioncatalog"
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/changes"
 	"picus/internal/changeskill"
 	"picus/internal/config"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 	"picus/internal/httpapi"
 	"picus/internal/jobs"
+	"picus/internal/llm"
+	"picus/internal/skills"
 	"picus/internal/testdb"
 )
 
@@ -560,6 +563,122 @@ func TestFollowerWaitsForObserveWindow(t *testing.T) {
 	e.advance(run.ID)
 	e.advance(run.ID)
 	e.writeStep(run.ID, followerID, s.Action, StepAwaitingApproval)
+}
+
+func TestExtractPublishAndRunConfigOnlySkill(t *testing.T) {
+	for _, tc := range []struct {
+		name, from, to, want string
+	}{
+		{name: "no versions"},
+		{name: "same version", from: beforeVersion, to: beforeVersion, want: beforeVersion},
+		{name: "one version", to: beforeVersion, want: beforeVersion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newChangeRunEnv(t, false)
+			ctx := t.Context()
+			records := changes.New(testPool, changes.Options{})
+			record, err := records.Create(ctx, e.requester.ID, e.requester.Username, changes.NewRecord{
+				Title: "NGINX configuration change", Component: "nginx", FromVersion: tc.from, ToVersion: tc.to,
+			})
+			e.check(err)
+			e.exec(`INSERT INTO terminal_windows (request_id, device_id, device_name, username, user_id, starts_at, expires_at, change_id)
+				VALUES (1, $1, 'canary', $2, $3, $4, $5, $6)`, canaryID, e.requester.Username, e.requester.ID, e.now, e.now.Add(time.Hour), record.ID)
+			zero := 0
+			e.check(records.Append(ctx, record.ID, 1, 101, canaryID, []changes.Event{{
+				Seq: 1, StartedAt: e.now, Kind: changes.KindCommand, ExitCode: &zero,
+				Command: "sed -i 's/worker_processes 1/worker_processes 2/' /etc/nginx/nginx.conf",
+			}}))
+			_, err = records.CloseRecord(ctx, record.ID, e.requester.ID, e.requester.Username, false, changes.Close{Outcome: changes.OutcomeSuccess})
+			e.check(err)
+
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			library := skills.New(testPool, log, skills.Options{Dirs: []skills.Dir{{Path: t.TempDir(), Source: skills.SourceUser}}})
+			sk := changeskill.New(testPool, records, llm.New(testPool, nil, nil, log), library, changeskill.Options{})
+			draft, err := sk.Extract(ctx, e.requester, record.ID, changeskill.ExtractRequest{})
+			e.check(err)
+			if draft.Plan.Kind != "config_change" || draft.Executable || draft.Plan.SwitchesVersion() {
+				t.Fatalf("unreviewed config-only draft: %+v", draft)
+			}
+			candidate := draft.Plan
+			candidate.ConfigEdits = make(map[string]changeskill.ConfigEdit)
+			for _, s := range candidate.Steps {
+				if s.Action == "config.apply" {
+					candidate.ConfigEdits[s.ID] = changeskill.ConfigEdit{File: testFile, Format: actioncatalog.FormatNginx, Fields: `{"worker_processes":"2"}`}
+				}
+			}
+			reviewed, err := sk.Update(ctx, e.admin, draft.ID, candidate, nil)
+			e.check(err)
+			published, err := sk.Publish(ctx, e.admin, reviewed.ID, changeskill.PublishRequest{Digest: reviewed.ContentDigest})
+			e.check(err)
+			if published.Status != changeskill.StatusPublished || !published.Executable {
+				t.Fatalf("reviewed config-only revision: %s %+v", published.Status, published.Findings)
+			}
+			options, err := e.m.Options(ctx, e.requester, published.ID)
+			e.check(err)
+			if options.RequiresVersionPair || (len(options.VersionPairs) == 0) != (tc.want == "") {
+				t.Fatalf("unexpected config-only run options: %+v", options)
+			}
+			e.revision = published.ID
+			e.request = StartRequest{Digest: published.ContentDigest, Bindings: map[string][]int64{"canary": {canaryID}, "follower": {}}}
+			if tc.want != "" {
+				e.edge.versions[canaryID] = afterVersion
+				mismatch := e.start()
+				if mismatch.Status != RunPrecheckFailed || !slices.ContainsFunc(mismatch.Precheck[0].Reasons, func(r HostReason) bool { return r.Reason == ReasonSourceVersion }) {
+					t.Fatalf("declared installed version did not block the run: %+v", mismatch.Precheck)
+				}
+				e.edge.versions[canaryID] = beforeVersion
+				e.request.FromVersion, e.request.ToVersion = tc.from, tc.to
+			} else {
+				e.edge.versions[canaryID] = ""
+			}
+			run := e.start()
+			if run.Status != RunReady || run.FromVersion != tc.want || run.ToVersion != tc.want {
+				t.Fatalf("config-only precheck: status=%s versions=(%q, %q) precheck=%+v", run.Status, run.FromVersion, run.ToVersion, run.Precheck)
+			}
+			if tc.want == "" && slices.ContainsFunc(run.Plan.Steps, func(s PlannedStep) bool { return s.Phase == changeskill.PhaseVersionCheck }) {
+				t.Fatal("version check was scheduled without a declared version")
+			}
+			e.resume(run.ID)
+			finished := e.drive(run.ID)
+			if finished.Status != RunSucceeded || e.edge.digests[canaryID] != afterDigest || !slices.Equal(e.edge.targets, []int64{canaryID, canaryID}) {
+				t.Fatalf("config-only run: status=%s reason=%s writes=%+v", finished.Status, finished.Reason, e.edge.sent)
+			}
+		})
+	}
+}
+
+func TestConfigRunRecordsUncheckedVersion(t *testing.T) {
+	e := newChangeRunEnv(t, false, func(plan *changeskill.Plan) {
+		plan.Component, plan.Kind = "kafka", "config_change"
+		plan.Rollback = nil
+		plan.Params = slices.DeleteFunc(plan.Params, func(param changeskill.PlanParam) bool { return param.Name == "package" })
+		for i := range plan.Steps {
+			step := &plan.Steps[i]
+			switch step.Phase {
+			case changeskill.PhaseVersionCheck:
+				step.Probes = []string{"kafka.package"}
+			case changeskill.PhaseChange:
+				step.Action, step.Params = "service.restart", map[string]string{"unit": "{{unit}}"}
+			case changeskill.PhaseVerify:
+				step.Probes = []string{"kafka.unit_active"}
+			}
+		}
+	})
+	run := e.start()
+	if run.Status != RunReady {
+		t.Fatalf("config run is not ready: %+v", run.Precheck)
+	}
+	for _, host := range []int64{canaryID, followerID} {
+		if !slices.ContainsFunc(run.Steps, func(s StepRecord) bool {
+			return s.DeviceID == host && s.Phase == changeskill.PhaseVersionCheck && s.Status == StepSkipped && s.Reason == ReasonVersionUnchecked
+		}) {
+			t.Fatalf("host %d has no persisted version skip: %+v", host, run.Steps)
+		}
+	}
+	e.resume(run.ID)
+	if finished := e.drive(run.ID); finished.Status != RunSucceeded || !slices.Equal(e.edge.targets, []int64{canaryID, followerID}) {
+		t.Fatalf("config run with unavailable version probes: status=%s writes=%v", finished.Status, e.edge.targets)
+	}
 }
 
 func TestPublishedServiceRestartApprovesAndDispatchesPerHost(t *testing.T) {

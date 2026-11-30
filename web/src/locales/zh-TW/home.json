@@ -197,6 +197,7 @@
       "onHost": "{{actor}} 在 {{subject}} {{what}}",
       "otherOnHost": "{{actor}} 在 {{subject}} 執行了 {{what}}",
       "otherWithoutHost": "{{actor}} 執行了 {{what}}",
+      "managedDecision": "{{actor}} 審批了 {{what}}（{{subject}}）",
       "mcpCall": "{{actor}} 呼叫了外部工具",
       "mcpCallSubject": "{{actor}} 呼叫了外部工具 {{subject}}"
     },

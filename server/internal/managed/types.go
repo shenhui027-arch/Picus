@@ -96,6 +96,7 @@ type Delivery struct {
 	Status         string     `json:"status"`
 	Trigger        string     `json:"trigger"` // change (a saved rule or policy), manual (deliver now)
 	RequestedBy    string     `json:"requested_by"`
+	RequestedByID  *int64     `json:"-"`
 	RequestedAt    time.Time  `json:"requested_at"`
 	DecidedBy      string     `json:"decided_by,omitempty"`
 	DecidedAt      *time.Time `json:"decided_at,omitempty"`

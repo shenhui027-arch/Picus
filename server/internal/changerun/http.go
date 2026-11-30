@@ -64,15 +64,16 @@ func (m *Module) Register(r *httpapi.Router) {
 
 // RunOptions is what the start form needs for one published revision.
 type RunOptions struct {
-	RevisionID   int64                     `json:"revision_id"`
-	SkillName    string                    `json:"skill_name"`
-	Revision     int                       `json:"revision"`
-	Digest       string                    `json:"content_digest"`
-	Component    string                    `json:"component"`
-	Kind         string                    `json:"kind"`
-	VersionPairs []changeskill.VersionPair `json:"version_pairs"`
-	Roles        []changeskill.PlanRole    `json:"roles"`
-	Params       []changeskill.PlanParam   `json:"params"`
+	RevisionID          int64                     `json:"revision_id"`
+	SkillName           string                    `json:"skill_name"`
+	Revision            int                       `json:"revision"`
+	Digest              string                    `json:"content_digest"`
+	Component           string                    `json:"component"`
+	Kind                string                    `json:"kind"`
+	RequiresVersionPair bool                      `json:"requires_version_pair"`
+	VersionPairs        []changeskill.VersionPair `json:"version_pairs"`
+	Roles               []changeskill.PlanRole    `json:"roles"`
+	Params              []changeskill.PlanParam   `json:"params"`
 	// Devices are every device with whether it could be bound: FeatureChange declared, actions on,
 	// and the plan's actions allowed by its reported scope (Reasons otherwise).
 	Devices []DeviceOption `json:"devices"`
@@ -139,7 +140,8 @@ func (m *Module) Options(ctx context.Context, user auth.User, revisionID int64) 
 		values[param.Name], kinds[param.Name] = param.Default, param.Kind
 	}
 	options := RunOptions{RevisionID: p.ID, SkillName: p.SkillName, Revision: p.Revision, Digest: p.Digest,
-		Component: p.Component, Kind: p.Plan.Kind, VersionPairs: p.Plan.VersionPairs, Roles: p.Plan.Roles,
+		Component: p.Component, Kind: p.Plan.Kind, RequiresVersionPair: p.Plan.SwitchesVersion(),
+		VersionPairs: append([]changeskill.VersionPair{}, p.Plan.VersionPairs...), Roles: p.Plan.Roles,
 		Params: p.Plan.Params, Devices: make([]DeviceOption, 0, len(devices)), Eligibility: eligibility}
 	for _, device := range devices {
 		d := DeviceOption{ID: device.ID, Name: device.Name, Online: device.Status == "online"}

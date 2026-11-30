@@ -41,6 +41,7 @@
     "actions_disabled": "Actions are off on this host (--allow-actions)",
     "not_allowed": "The host's allowlist does not permit this action",
     "source_version": "The installed version is not the source version",
+    "version_unchecked": "Version not checked",
     "config_baseline": "The configuration changed since the check",
     "artifact": "No matching pre-placed package was found",
     "transaction_scope": "The package transaction would change other packages",

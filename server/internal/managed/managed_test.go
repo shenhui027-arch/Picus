@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"picus/internal/actions"
 	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -86,9 +87,16 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var selfApproval atomic.Bool
-	m := New(pool, jobs.New(pool, log), box, devs, selfApproval.Load, map[string]Source{KindAlertmanager: source}, log)
-	alice := auth.User{ID: 1, Username: "alice", Role: "admin"}
-	bob := auth.User{ID: 2, Username: "bob", Role: "admin"}
+	queue := jobs.New(pool, log)
+	m := New(pool, queue, box, devs, selfApproval.Load, map[string]Source{KindAlertmanager: source}, log)
+	approvals := actions.New(pool, queue, devs, nil, log)
+	approvals.UseManagedDecisions(m.DecideApproval)
+	alice := auth.User{Username: "alice", Role: "admin"}
+	if err := pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role) VALUES ('alice', 'x', 'admin') RETURNING id`).Scan(&alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	bob := auth.User{Username: "bob", Role: "admin"}
+	operator := auth.User{Username: "operator", Role: "operator"}
 
 	var refusal *Error
 	if _, err := m.createTarget(ctx, KindAlertmanager, withoutCapability, false, alice); !errors.As(err, &refusal) || refusal.Code != "managed.capability_missing" {
@@ -137,8 +145,37 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 	if _, err := m.decide(ctx, firstID, alice, true, ""); !errors.As(err, &refusal) || refusal.Code != "managed.self_approval" {
 		t.Fatalf("proposer approved own delivery: %v", err)
 	}
-	if _, err := m.decide(ctx, firstID, bob, true, ""); err != nil {
-		t.Fatal(err)
+	items, total, err := approvals.Awaiting(ctx, bob, 10)
+	if err != nil || total != 1 || len(items) != 1 || items[0].Source != actions.SourceManaged || items[0].Action != "managed.alertmanager" || !items[0].ExpiresAt.IsZero() ||
+		items[0].RequestedByID == nil || *items[0].RequestedByID != alice.ID {
+		t.Fatalf("managed approval in administrator's to-do list: %+v, total %d: %v", items, total, err)
+	}
+	approvalID := items[0].ID
+	var actionRefusal *actions.Error
+	if _, total, err := approvals.Awaiting(ctx, operator, 0); err != nil || total != 0 {
+		t.Fatalf("operator's to-do count %d: %v", total, err)
+	}
+	if err := m.DecideApproval(ctx, approvalID, operator, true, ""); !errors.As(err, &actionRefusal) || actionRefusal.Code != "forbidden" {
+		t.Fatalf("operator approved managed delivery: %v", err)
+	}
+	if _, err := approvals.Decide(ctx, approvalID, alice, true, ""); !errors.As(err, &actionRefusal) || actionRefusal.Code != "self_approval" {
+		t.Fatalf("proposer approved from the approval center: %v", err)
+	}
+	// Even if the name changes, both the list and the write path recognize the requester by ID.
+	renamed := alice
+	renamed.Username = "renamed-alice"
+	if _, total, err := approvals.Awaiting(ctx, renamed, 0); err != nil || total != 0 {
+		t.Fatalf("managed approval in renamed requester's to-do list: %d: %v", total, err)
+	}
+	if _, err := approvals.Decide(ctx, approvalID, renamed, true, ""); !errors.As(err, &actionRefusal) || actionRefusal.Code != "self_approval" {
+		t.Fatalf("proposer approved with a changed username: %v", err)
+	}
+	result, err := approvals.Decide(ctx, approvalID, bob, true, "")
+	if err != nil || result.Status != actions.StatusApproved || result.DecidedBy != bob.Username {
+		t.Fatalf("managed approval decision %+v: %v", result, err)
+	}
+	if strings.Contains(string(mustJSON(t, result)), "s3cret") {
+		t.Fatal("managed content exposed by the approval center")
 	}
 	if err := m.execute(ctx, firstID); err != nil {
 		t.Fatal(err)
@@ -152,7 +189,11 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 		Scan(&status, &previous, &cleared); err != nil || status != StatusApplied || previous != "prev" || !cleared {
 		t.Fatalf("delivery %s %s, sealed cleared = %v (%v)", status, previous, cleared, err)
 	}
-	if again, err := m.propose(ctx, target.ID, "alice", false); err != nil || again.ID != 0 {
+	recent, err := approvals.Executed(ctx, time.Now().Add(-time.Hour), 10)
+	if err != nil || len(recent) != 1 || recent[0].ID != approvalID || recent[0].Status != actions.StatusSucceeded || recent[0].DecidedAt == nil {
+		t.Fatalf("managed approval missing after execution: %+v: %v", recent, err)
+	}
+	if again, err := m.propose(ctx, target.ID, alice, false); err != nil || again.ID != 0 {
 		t.Fatalf("unchanged content proposed again: %+v (%v)", again, err)
 	}
 
@@ -167,7 +208,7 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 	}
 	content = "route: {receiver: picus, group_wait: 30s}\n# credentials: s3cret-token\n"
 	sourceContent.Store(content)
-	second, err := m.propose(ctx, target.ID, "alice", false)
+	second, err := m.propose(ctx, target.ID, alice, false)
 	if err != nil || second.Status != StatusApproved || !second.AutoApproved {
 		t.Fatalf("auto-approved proposal %+v (%v)", second, err)
 	}
@@ -176,12 +217,12 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action LIKE 'managed.%' AND detail::text LIKE '%s3cret%'`).Scan(&leaked); err != nil || leaked != 0 {
 		t.Fatalf("content in the audit log: %d (%v)", leaked, err)
 	}
-	var actions string
-	if err := pool.QueryRow(ctx, `SELECT string_agg(action, ',' ORDER BY id) FROM audit_log WHERE action LIKE 'managed.delivery.%'`).Scan(&actions); err != nil {
+	var auditActions string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(action, ',' ORDER BY id) FROM audit_log WHERE action LIKE 'managed.delivery.%'`).Scan(&auditActions); err != nil {
 		t.Fatal(err)
 	}
-	if want := "managed.delivery.propose,managed.delivery.approve,managed.delivery.apply,managed.delivery.propose,managed.delivery.approve"; actions != want {
-		t.Fatalf("audit %s", actions)
+	if want := "managed.delivery.propose,managed.delivery.approve,managed.delivery.apply,managed.delivery.propose,managed.delivery.approve"; auditActions != want {
+		t.Fatalf("audit %s", auditActions)
 	}
 	if strings.Contains(string(mustJSON(t, second)), "s3cret") {
 		t.Fatal("content in the API answer")
@@ -249,7 +290,7 @@ func TestOutOfOrderSupersededAndTimeout(t *testing.T) {
 	approved := func(text string) int64 {
 		t.Helper()
 		content.Store(text)
-		d, err := m.propose(ctx, target.ID, "alice", true)
+		d, err := m.propose(ctx, target.ID, alice, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +365,7 @@ func TestDisableCancelsQueuedDeliveries(t *testing.T) {
 	propose := func(text string) int64 {
 		t.Helper()
 		content = text
-		d, err := m.propose(ctx, target.ID, alice.Username, true)
+		d, err := m.propose(ctx, target.ID, alice, true)
 		if err != nil || d.Status != StatusPending {
 			t.Fatalf("proposal %+v (%v)", d, err)
 		}

@@ -41,6 +41,7 @@
     "actions_disabled": "主機沒有開放動作（--allow-actions）",
     "not_allowed": "主機的本機白名單不允許這個動作",
     "source_version": "當前版本不是源版本",
+    "version_unchecked": "未校驗版本",
     "config_baseline": "配置與檢查時不一致",
     "artifact": "沒有找到核對一致的預置安裝包",
     "transaction_scope": "包事務會改動其他軟體包",

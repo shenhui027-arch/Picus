@@ -145,9 +145,13 @@ func (m *Module) Start(ctx context.Context, user auth.User, revisionID int64, re
 			if p.Kind == changeskill.ParamVersion {
 				switch p.Name {
 				case "from_version":
-					value = req.FromVersion
+					if plan.FromVersion != "" {
+						value = plan.FromVersion
+					}
 				case "to_version":
-					value = req.ToVersion
+					if plan.ToVersion != "" {
+						value = plan.ToVersion
+					}
 				}
 			}
 			if value != "" || supplied {
@@ -808,6 +812,9 @@ func invalidatePrechecks(checks []HostPrecheck, deviceID int64) []HostPrecheck {
 func configPath(step StepRecord) string { return path.Join(step.Params["root"], step.Params["file"]) }
 
 func insertPlannedStep(ctx context.Context, tx pgx.Tx, id int64, direction string, step PlannedStep, status string) error {
+	if step.SkipReason != "" {
+		status = StepSkipped
+	}
 	if step.Params == nil {
 		step.Params = map[string]string{}
 	}
@@ -816,12 +823,12 @@ func insertPlannedStep(ctx context.Context, tx pgx.Tx, id int64, direction strin
 	}
 	var stepID int64
 	if err := tx.QueryRow(ctx, `INSERT INTO change_run_steps (run_id, seq, direction, plan_step, role, device_id, device_name,
-		phase, action, params, probes, approval, status, finished_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,
+		phase, action, params, probes, approval, status, reason, finished_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
 		CASE WHEN $13='skipped' THEN now() END) RETURNING id`, id, step.Seq, direction, step.PlanStep, step.Role, step.DeviceID,
-		step.Device, step.Phase, step.Action, step.Params, step.Probes, step.Approval, status).Scan(&stepID); err != nil {
+		step.Device, step.Phase, step.Action, step.Params, step.Probes, step.Approval, status, step.SkipReason).Scan(&stepID); err != nil {
 		return err
 	}
-	return auditStep(ctx, tx, StepRecord{ID: stepID, RunID: id, Seq: step.Seq, DeviceID: step.DeviceID, Direction: direction, Attempt: 1}, status, "", "system", "")
+	return auditStep(ctx, tx, StepRecord{ID: stepID, RunID: id, Seq: step.Seq, DeviceID: step.DeviceID, Direction: direction, Attempt: 1}, status, step.SkipReason, "system", "")
 }
 
 func (m *Module) newAttempt(ctx context.Context, tx pgx.Tx, run Run, old StepRecord, actor string) error {

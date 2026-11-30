@@ -9,6 +9,18 @@
     "mine": "我發起的",
     "all": "全部"
   },
+  "type": {
+    "label": "請求類型",
+    "all": "所有類型",
+    "action": "動作審批",
+    "managed": "託管下發"
+  },
+  "managed": {
+    "trigger": {
+      "change": "配置變更",
+      "manual": "手動發起"
+    }
+  },
   "empty": {
     "todo": "沒有等你審批的動作",
     "waiting": "沒有等待他人審批的申請",
@@ -50,9 +62,20 @@
     "onBehalf": "代 {{name}}",
     "assistant": "AI 助手",
     "workflow": "工作流",
-    "change_run": "技能執行"
+    "change_run": "技能執行",
+    "managed": "託管下發"
   },
   "catalog": {
+    "managed": {
+      "alertmanager": {
+        "name": "下發 Alertmanager 配置",
+        "impact": "替換目標上的 Alertmanager 配置並重新載入，告警路由和接收方可能改變。"
+      },
+      "prometheus_rules": {
+        "name": "下發 Prometheus 規則",
+        "impact": "替換目標上的 Prometheus 規則並重新載入，告警判定可能改變。"
+      }
+    },
     "service": {
       "restart": {
         "name": "重啟服務",
@@ -304,6 +327,7 @@
     "done": "已拒絕「{{name}}」"
   },
   "decide": {
+    "managedAdminRequired": "僅管理員可審批託管下發",
     "approve": "批准並執行",
     "reject": "拒絕",
     "cancel": "撤回",
@@ -373,6 +397,7 @@
     "detailFailed": "詳情讀取失敗：{{message}}"
   },
   "errors": {
+    "type_invalid": "請求類型不正確",
     "unknown_action": "沒有這個動作",
     "invalid_params": "參數 {{param}} 的值不合法",
     "device_not_found": "裝置不存在或已被移除",

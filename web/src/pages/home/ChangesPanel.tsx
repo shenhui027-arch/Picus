@@ -10,7 +10,7 @@ import { cx } from '../../ui/cx';
 import { canVisitPath } from '../../app/nav';
 import { settingsSections } from '../../app/settings';
 import { useMe, type User } from '../../lib/session';
-import { useActionName } from '../actions/parts';
+import { isManagedAction, useActionName } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
 import type { Change, HomeChanges } from './api';
 import { Dot, HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useAuditActionName, useDepartures } from './parts';
@@ -132,6 +132,7 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
   // Most audit entries name their object by id only.
   const grants = (change.changed ?? []).map(grant => t(`changes.edge.grants.${grant}`, { defaultValue: grant })).join(t('todo.listSeparator'));
   const subject = change.subject || (change.kind === 'config' && change.id > 0 ? `#${change.id}` : '');
+  const managed = change.kind === 'action' && isManagedAction(change.action);
 
   let what = '';
   let template = '{{what}}';
@@ -157,7 +158,10 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
       template = subject ? t('changes.terminal.onHost') : t('changes.terminal.withoutHost');
       break;
     case 'action': {
-      if (change.action === 'mcp.call') {
+      if (managed) {
+        what = actionName(change.action);
+        template = t('changes.action.managedDecision');
+      } else if (change.action === 'mcp.call') {
         template = subject ? t('changes.action.mcpCallSubject') : t('changes.action.mcpCall');
       } else {
         const verb = t(`changes.action.verbs.${change.action.replaceAll('.', '_')}`, { defaultValue: '' });
@@ -182,7 +186,7 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
     }
   }
 
-  const tone = change.kind === 'edge' ? edgeTone[change.action] : statusTone[change.status];
+  const tone = managed ? (change.status === 'approved' ? 'ok' : 'bad') : change.kind === 'edge' ? edgeTone[change.action] : statusTone[change.status];
   const status = tone && change.kind !== 'edge' && (change.kind === 'workflow'
     ? t(`workflows:runStatus.${change.status}`, { defaultValue: change.status })
     : change.kind === 'terminal'

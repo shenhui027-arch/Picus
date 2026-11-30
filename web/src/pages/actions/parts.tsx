@@ -1,4 +1,4 @@
-import { Bot, Layers, Siren, User, UserX, Workflow } from 'lucide-react';
+import { Bot, FileUp, Layers, Siren, User, UserX, Workflow } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
@@ -32,6 +32,7 @@ export const isMcp = (request: Pick<ActionRequest, 'action'>): boolean => reques
 
 export const isChangeRun = (request: Pick<ActionRequest, 'source'>): boolean => request.source === 'change_run';
 export const isChangeGroup = (request: Pick<ActionRequest, 'action'>): boolean => request.action === 'change.group';
+export const isManagedAction = (action: string): boolean => action.startsWith('managed.');
 
 const windowEndCodes = ['user_revoked', 'terminated', 'ended_by_user', 'device_removed', 'scope_changed'];
 
@@ -62,6 +63,7 @@ const sourceIcons: Record<Source, typeof User> = {
   ai: Bot,
   workflow: Workflow,
   change_run: Layers,
+  managed: FileUp,
 };
 
 /** Who asked: a person by hand, an incident, a workflow run, a change run, or the AI (a candidate a person still has to confirm). */

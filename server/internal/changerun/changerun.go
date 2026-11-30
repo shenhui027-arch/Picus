@@ -75,7 +75,7 @@ const (
 	StepFailed           = "failed"
 	StepUnknown          = "unknown"
 	StepRefused          = "refused" // the Edge or the dispatch re-check refused before writing
-	StepSkipped          = "skipped" // not run: the run ended before it
+	StepSkipped          = "skipped" // omitted by the plan or the run ended before it
 	StepCancelled        = "cancelled"
 	StepExpired          = "expired"
 	StepSuperseded       = "superseded" // replaced by a new attempt
@@ -113,6 +113,7 @@ const (
 	ReasonActionsDisabled   = "actions_disabled"   // --allow-actions is off there
 	ReasonNotAllowed        = "not_allowed"        // the host's scope refuses an action of the plan (Detail: scope reason)
 	ReasonSourceVersion     = "source_version"     // installed version is not from_version
+	ReasonVersionUnchecked  = "version_unchecked"  // the host has no usable probe for the declared version
 	ReasonConfigBaseline    = "config_baseline"    // a config digest changed since the precheck
 	ReasonArtifact          = "artifact"           // no / wrong pre-placed package
 	ReasonTransactionScope  = "transaction_scope"  // the package transaction touches more than the package
@@ -144,7 +145,7 @@ const (
 func ReasonCodes() []string {
 	return []string{
 		ReasonDeviceMissing, ReasonDeviceOffline, ReasonEdgeOutdated, ReasonActionsDisabled, ReasonNotAllowed,
-		ReasonSourceVersion, ReasonConfigBaseline, ReasonArtifact, ReasonTransactionScope, ReasonBackupSpace,
+		ReasonSourceVersion, ReasonVersionUnchecked, ReasonConfigBaseline, ReasonArtifact, ReasonTransactionScope, ReasonBackupSpace,
 		ReasonProbeFailed, ReasonTerminalOpen, ReasonPrecheckStale, ReasonRejected, ReasonApprovalExpired,
 		ReasonApprovalCancelled, ReasonBindingMismatch, ReasonDigestChanged, ReasonEdgeRefused, ReasonStepFailed,
 		ReasonVerifyFailed, ReasonNoAnswer, ReasonRunExpired, ReasonRollbackManual,
