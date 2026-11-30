@@ -20,13 +20,14 @@ const (
 
 // AlertCycle is one alert's card: from its first trigger until it stays recovered for the stability window.
 type AlertCycle struct {
-	ID              int64      `json:"id"`
-	Status          string     `json:"status"` // firing, resolving, resolved
-	TriggerCount    int        `json:"trigger_count"`
-	OpenedAt        time.Time  `json:"opened_at"`
-	LastTriggeredAt time.Time  `json:"last_triggered_at"`
-	ResolveAfter    *time.Time `json:"resolve_after"`
-	ResolvedAt      *time.Time `json:"resolved_at"`
+	ID                       int64      `json:"id"`
+	Status                   string     `json:"status"` // firing, resolving, resolved
+	TriggerCount             int        `json:"trigger_count"`
+	OpenedAt                 time.Time  `json:"opened_at"`
+	LastTriggeredAt          time.Time  `json:"last_triggered_at"`
+	ResolveAfter             *time.Time `json:"resolve_after"`
+	ResolvedAt               *time.Time `json:"resolved_at"`
+	ManualResolveWhileFiring bool       `json:"manual_resolve_while_firing,omitempty"`
 }
 
 // RelatedFault is the fault group an alert belongs to, when that group has an analysis.
@@ -56,6 +57,8 @@ type Incident struct {
 	GroupID      int64             `json:"group_id"`     // its fault group; 0 only while it is being created
 	AlertCount   int               `json:"alert_count"`  // how many times an alert fired into this incident
 	FiringCount  int               `json:"firing_count"` // alerts firing right now
+	Suppressed   bool              `json:"suppressed"`
+	SilencedBy   []string          `json:"silenced_by,omitempty"`
 	StartedAt    time.Time         `json:"started_at"`
 	LastSeenAt   time.Time         `json:"last_seen_at"` // last time Alertmanager reported it firing
 	ResolvedAt   *time.Time        `json:"resolved_at"`

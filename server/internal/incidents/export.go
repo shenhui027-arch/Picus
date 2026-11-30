@@ -128,7 +128,7 @@ func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, code s
 	if err := s.endLocalAlerts(ctx, tx, id, false); err != nil {
 		return err
 	}
-	if err := s.startCycleResolution(ctx, tx, id, quiet); err != nil {
+	if err := s.startCycleResolution(ctx, tx, id, quiet, false); err != nil {
 		return err
 	}
 	if err := addTimeline(ctx, tx, id, "system", "", code, params, ""); err != nil {
@@ -156,7 +156,7 @@ func (s *Service) Act(ctx context.Context, id int64, action string, user auth.Us
 	if action != "acknowledge" && action != "resolve" {
 		return fmt.Errorf("unknown action %q", action)
 	}
-	return s.act(ctx, id, action, user, "", false)
+	return s.act(ctx, id, action, user, "", false, false)
 }
 
 // ConflictCode returns the code of a refusal from Act (without the "incidents." prefix), such as

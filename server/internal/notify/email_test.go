@@ -289,3 +289,67 @@ func TestEmailSendIsRetried(t *testing.T) {
 		return sent == 2 && attempts == 3
 	})
 }
+
+func TestSuppressedRemindersAreNotReplayed(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	channel := emailSetup(t, smtp, 1)
+	usePolicies(t, windowPolicies(channel.Name, muteInPast))
+	opened := cycleIncident(t, "静默中的磁盘告警")
+	commitChange(t, opened)
+	waitMails(t, smtp, 2)
+
+	ctx := t.Context()
+	if _, err := testPool.Exec(ctx, `INSERT INTO incident_alerts
+		(incident_id, fingerprint, status, starts_at, suppressed_at)
+		VALUES ($1, 'disk', 'firing', now(), now())`, opened.Incident.ID); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]int64{}
+	for _, state := range []string{"pending", "muted", "held"} {
+		var id int64
+		if err := testPool.QueryRow(ctx, `INSERT INTO notify_deliveries
+			(channel_id, event, incident_id, cycle_id, title, message, status, recipient)
+			VALUES ($1, 'updated', $2, $3, 'old reminder', '{}', $4, 'ops@example.com') RETURNING id`,
+			channel.ID, opened.Incident.ID, opened.Cycle.ID, state).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids[state] = id
+	}
+	worker := &sendWorker{service: testService}
+	job := &jobs.Job[sendArgs]{Args: sendArgs{DeliveryID: ids["pending"]}}
+	if err := worker.Work(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	tick(t)
+	if _, err := testPool.Exec(ctx, `UPDATE notify_email_threads
+		SET pending_since = now(), last_sent_at = now() - interval '11 minutes'
+		WHERE cycle_id = $1`, opened.Cycle.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The recipient is still at the hourly cap when the held reminder is skipped.
+	flushEmail(t)
+	var pending int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM notify_email_threads
+		WHERE cycle_id = $1 AND pending_since IS NOT NULL`, opened.Cycle.ID).Scan(&pending); err != nil || pending != 0 {
+		t.Fatalf("pending email updates = %d, err = %v", pending, err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE incident_alerts SET suppressed_at = NULL WHERE incident_id = $1`, opened.Incident.ID); err != nil {
+		t.Fatal(err)
+	}
+	tick(t)
+	if _, err := testPool.Exec(ctx, `UPDATE notify_deliveries SET sent_at = now() - interval '2 hours'
+		WHERE channel_id = $1 AND status = 'sent'`, channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	flushEmail(t)
+	if err := worker.Work(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	for initial, id := range ids {
+		var status string
+		if err := testPool.QueryRow(ctx, `SELECT status FROM notify_deliveries WHERE id = $1`, id).Scan(&status); err != nil || status != "skipped" {
+			t.Fatalf("delivery initially %s: status = %q, err = %v", initial, status, err)
+		}
+	}
+	waitMails(t, smtp, 2)
+}

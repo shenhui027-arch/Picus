@@ -36,7 +36,11 @@ func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, stat
 	case "closed":
 		c.Tone = "grey"
 	}
-	c.Fields = []field{{text(lang, "card.incident.status"), cardValue(lang, "card.incident.status.", status)}}
+	statusText := cardValue(lang, "card.incident.status.", status)
+	if status == "resolved" && cycle.ManualResolveWhileFiring {
+		statusText += " · " + text(lang, "card.incident.manual_resolved_firing")
+	}
+	c.Fields = []field{{text(lang, "card.incident.status"), statusText}}
 	if inc.Service != "" {
 		c.Fields = append(c.Fields, field{text(lang, "card.incident.service"), plain(inc.Service)})
 	}
@@ -70,17 +74,22 @@ func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, stat
 	final = cycle.Status == "resolved"
 	if !final {
 		token := fmt.Sprintf("incident:%d:", inc.ID)
+		resolve := button{Label: text(lang, "card.incident.btn_resolve"), Token: token + "resolve"}
 		switch inc.Status {
 		case incidents.StatusFiring:
-			c.Buttons = []button{
-				{Label: text(lang, "card.incident.btn_acknowledge"), Token: token + "acknowledge", Style: "primary"},
-				{Label: text(lang, "card.incident.btn_resolve"), Token: token + "resolve"},
-			}
+			c.Buttons = []button{{Label: text(lang, "card.incident.btn_acknowledge"), Token: token + "acknowledge", Style: "primary"}}
 		case incidents.StatusAcknowledged:
-			c.Buttons = []button{{Label: text(lang, "card.incident.btn_resolve"), Token: token + "resolve", Style: "primary"}}
+			resolve.Style = "primary"
+		}
+		if inc.Status == incidents.StatusFiring || inc.Status == incidents.StatusAcknowledged {
+			if inc.FiringCount == 0 {
+				c.Buttons = append(c.Buttons, resolve)
+			} else {
+				c.Text = strings.TrimSpace(text(lang, "conflict.alerts_still_firing") + "\n\n" + c.Text)
+			}
 		}
 	}
-	state = fmt.Sprintf("%s|%s|%s|%d|%d", inc.Status, inc.Assignee, status, cycle.TriggerCount, reportID)
+	state = fmt.Sprintf("%s|%s|%s|%d|%d|%t", inc.Status, inc.Assignee, status, cycle.TriggerCount, reportID, inc.FiringCount > 0)
 	return c, state, final
 }
 

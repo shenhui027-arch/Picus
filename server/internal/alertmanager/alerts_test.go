@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
@@ -35,18 +35,21 @@ func TestActiveFingerprints(t *testing.T) {
 	ctx := context.Background()
 	primary := sources{url: alertMember(t, http.StatusOK, `[
 		{"fingerprint":"fp1","status":{"state":"active"}},
-		{"fingerprint":"fp2","status":{"state":"suppressed"}}
+		{"fingerprint":"fp2","status":{"state":"active"}},
+		{"fingerprint":"fp4","status":{"state":"suppressed","silencedBy":["s1"],"inhibitedBy":["i1"]}}
 	]`)}
 	t.Run("unions all members", func(t *testing.T) {
 		peer := alertMember(t, http.StatusOK, `[
 			{"fingerprint":"fp2","status":{"state":"suppressed"}},
-			{"fingerprint":"fp3","status":{"state":"unprocessed"}}
+			{"fingerprint":"fp3","status":{"state":"unprocessed"}},
+			{"fingerprint":"fp4","status":{"state":"suppressed","silencedBy":["s1","s2"],"inhibitedBy":["i1","i2"]}}
 		]`)
 		client := New(primary, []string{peer})
 		got, err := client.ActiveFingerprints(ctx)
-		want := map[string]struct{}{"fp1": {}, "fp2": {}, "fp3": {}}
-		if err != nil || !maps.Equal(got, want) {
-			t.Fatalf("fingerprints = %v, err = %v, want %v", got, err, want)
+		if err != nil || len(got) != 4 || got["fp1"].State != "active" ||
+			got["fp2"].State != "suppressed" || got["fp3"].State != "unprocessed" || got["fp4"].State != "suppressed" ||
+			!slices.Equal(got["fp4"].SilencedBy, []string{"s1", "s2"}) || !slices.Equal(got["fp4"].InhibitedBy, []string{"i1", "i2"}) {
+			t.Fatalf("unexpected merged alerts: %v, err = %v", got, err)
 		}
 	})
 	t.Run("one failed member fails the lookup", func(t *testing.T) {
@@ -55,8 +58,8 @@ func TestActiveFingerprints(t *testing.T) {
 		if got, err := client.ActiveFingerprints(ctx); err == nil || got != nil {
 			t.Fatalf("fingerprints = %v, err = %v, want error and no fingerprints", got, err)
 		}
-		if got, err := client.Alerts(ctx, nil); err != nil || len(got) != 2 {
-			t.Fatalf("Alerts = %v, err = %v, want two alerts from the responding member", got, err)
+		if got, err := client.Alerts(ctx, nil); err != nil || len(got) != 3 {
+			t.Fatalf("Alerts = %v, err = %v, want three alerts from the responding member", got, err)
 		}
 	})
 	t.Run("no configured member", func(t *testing.T) {

@@ -1,4 +1,8 @@
 {
+  "suppression": {
+    "label": "已静默",
+    "until": "已静默至 {{time}}"
+  },
   "hostSecurity": {
     "title": "{{check}}（{{host}}）"
   },
@@ -218,6 +222,7 @@
         "acknowledged": "认领了事件",
         "taken_over": "从 {{previous}} 接手了事件",
         "marked_resolved": "标记为已恢复",
+        "marked_resolved_while_firing": "人工标记恢复，仍有 {{count}} 条告警在触发",
         "closed": "关闭了事件",
         "group_removed": "把事件移出故障组 #{{group}}",
         "group_moved": "把事件并入故障组 #{{group}}",
@@ -286,6 +291,7 @@
     "cancel": "取消",
     "confirmTakeover": "确认接手",
     "confirmClose": "确认关闭",
+    "confirmResolve": "确认恢复",
     "takeoverPrompt": "当前负责人是 {{name}}，确认接手？",
     "closePrompt": "关闭后不能再改动，确认？",
     "reason": {
@@ -309,6 +315,7 @@
     "closed_cannot_acknowledge": "事件已关闭，不能认领",
     "already_assignee": "你已经是这个事件的负责人",
     "already_resolved": "事件已经是已恢复状态",
+    "alerts_still_firing": "仍有 {{count}} 条告警在触发。确认标记恢复？",
     "closed_cannot_resolve": "事件已关闭，不能标记为已恢复",
     "already_closed": "事件已经关闭",
     "group_not_found": "故障组不存在",

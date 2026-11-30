@@ -101,7 +101,7 @@ func queryItems(ctx context.Context, q db, rest string, args ...any) ([]*fusionI
 	rows, err := q.Query(ctx, `SELECT `+itemColumns+` FROM incidents i
 		LEFT JOIN fault_group_members m ON m.incident_id = i.id
 		LEFT JOIN LATERAL (
-			SELECT started_at, ended_at, ended_by FROM incident_episodes
+			SELECT id, started_at, ended_at, ended_by FROM incident_episodes
 			WHERE incident_id = i.id ORDER BY started_at DESC, id DESC LIMIT 1
 		) e ON true
 		LEFT JOIN LATERAL (
@@ -241,11 +241,17 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopen
 	// A group holding any incident a person took apart from this one is never where the rules put it.
 	candidates, err := queryItems(ctx, tx, `WHERE i.id <> $1 AND m.group_id <> $2
 		AND (i.status IN ('firing', 'acknowledged') OR (i.status = 'resolved' AND i.resolved_at > now() - make_interval(secs => $3)))
-		AND (e.ended_by = $5 OR EXISTS (SELECT 1 FROM fault_group_members gm JOIN incidents active ON active.id = gm.incident_id
-		            WHERE gm.group_id = m.group_id AND active.id <> $1 AND active.status IN ('firing', 'acknowledged')))
+		AND NOT `+fullySuppressed+`
+		AND ($6::double precision = 0 OR COALESCE(e.started_at, i.started_at) >= $7::timestamptz - make_interval(secs => $6)
+		     OR EXISTS (SELECT 1 FROM incident_alert_generations g WHERE g.episode_id = e.id
+		                AND g.starts_at BETWEEN $7::timestamptz - make_interval(secs => $3) AND $7::timestamptz))
+		AND (e.ended_by = $5 OR EXISTS (SELECT 1 FROM fault_group_members gm JOIN incidents i ON i.id = gm.incident_id
+		            WHERE gm.group_id = m.group_id AND i.id <> $1 AND i.status IN ('firing', 'acknowledged')
+		              AND NOT `+fullySuppressed+`))
 		AND NOT EXISTS (SELECT 1 FROM fault_group_members gm JOIN fault_group_exclusions x ON `+excludedBy+`
 		                 WHERE gm.group_id = m.group_id)
-		ORDER BY began DESC, i.id DESC LIMIT $4`, id, self.GroupID, seconds(s.fusion.Window), maxCandidates, endedByAlert)
+		ORDER BY began DESC, i.id DESC LIMIT $4`, id, self.GroupID, seconds(s.fusion.Window), maxCandidates, endedByAlert,
+		seconds(s.fusion.MaxAge), self.StartedAt)
 	if err != nil {
 		return err
 	}
@@ -255,7 +261,7 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopen
 	if len(candidates) > 0 {
 		rows, err := tx.Query(ctx, `SELECT g.id, g.started_at, NOT EXISTS (
 			SELECT 1 FROM fault_group_members gm JOIN incidents i ON i.id = gm.incident_id
-			WHERE gm.group_id = g.id AND i.status IN ('firing', 'acknowledged')
+			WHERE gm.group_id = g.id AND i.status IN ('firing', 'acknowledged') AND NOT `+fullySuppressed+`
 		) FROM fault_groups g WHERE g.id IN (SELECT group_id FROM fault_group_members WHERE incident_id = ANY($1))`, ids(candidates))
 		if err != nil {
 			return fmt.Errorf("load fault groups: %w", err)
@@ -607,7 +613,7 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 	}
 	self := selfs[0]
 	if expected != 0 && self.GroupID != expected {
-		return conflictError{"group_changed", "事件已不在故障组里，这条建议已过时"}
+		return conflictError{code: "group_changed", text: "事件已不在故障组里，这条建议已过时"}
 	}
 	if self.GroupID == 0 {
 		return errGroupNotFound
@@ -622,7 +628,7 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 	switch action {
 	case "remove":
 		if others == 0 {
-			return conflictError{"group_alone", "事件已经单独成组"}
+			return conflictError{code: "group_alone", text: "事件已经单独成组"}
 		}
 		if err := exclude(ctx, tx, id, self.GroupID); err != nil {
 			return err
@@ -638,7 +644,7 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 		code, params = TimelineGroupRemoved, map[string]any{"group": self.GroupID}
 	case "move":
 		if target == self.GroupID {
-			return conflictError{"group_same", "事件已经在这个故障组里"}
+			return conflictError{code: "group_same", text: "事件已经在这个故障组里"}
 		}
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fault_groups WHERE id = $1)`, target).Scan(&exists); err != nil {

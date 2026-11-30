@@ -39,7 +39,7 @@ func (s *Service) recordCycleTriggers(ctx context.Context, tx pgx.Tx, incidentID
 	if id != 0 {
 		_, err := tx.Exec(ctx, `UPDATE incident_alert_cycles
 			SET status = 'firing', trigger_count = trigger_count + $2, last_triggered_at = statement_timestamp(),
-			    resolve_after = NULL, quiet = false WHERE id = $1`, id, count)
+			    resolve_after = NULL, quiet = false, manual_resolve_while_firing = false WHERE id = $1`, id, count)
 		if err != nil {
 			return nil, fmt.Errorf("count alert cycle triggers: %w", err)
 		}
@@ -64,10 +64,11 @@ func (s *Service) recordCycleTriggers(ctx context.Context, tx pgx.Tx, incidentID
 	return append(changes, Change{Kind: ChangeCycleOpened, Incident: inc, Cycle: inc.Activity, Quiet: quiet}), nil
 }
 
-func (s *Service) startCycleResolution(ctx context.Context, tx pgx.Tx, incidentID int64, quiet bool) error {
+func (s *Service) startCycleResolution(ctx context.Context, tx pgx.Tx, incidentID int64, quiet, manualResolveWhileFiring bool) error {
 	_, err := tx.Exec(ctx, `UPDATE incident_alert_cycles
-		SET status = 'resolving', resolve_after = statement_timestamp() + make_interval(secs => $2), quiet = $3
-		WHERE incident_id = $1 AND status <> 'resolved'`, incidentID, s.cfg.Notifications.ResolveStabilityWindow.Seconds(), quiet)
+		SET status = 'resolving', resolve_after = statement_timestamp() + make_interval(secs => $2), quiet = $3,
+		    manual_resolve_while_firing = $4
+		WHERE incident_id = $1 AND status <> 'resolved'`, incidentID, s.cfg.Notifications.ResolveStabilityWindow.Seconds(), quiet, manualResolveWhileFiring)
 	if err != nil {
 		return fmt.Errorf("start alert cycle resolution: %w", err)
 	}
@@ -86,11 +87,14 @@ func closeCycle(ctx context.Context, tx pgx.Tx, incidentID int64) error {
 func settleCycle(ctx context.Context, tx pgx.Tx, id int64, inc Incident) (Change, error) {
 	var cycle AlertCycle
 	var quiet bool
+	// When a new trigger settles the old cycle, inc is the snapshot from before that trigger.
 	err := tx.QueryRow(ctx, `UPDATE incident_alert_cycles
-		SET status = 'resolved', resolved_at = resolve_after WHERE id = $1
-		RETURNING id, status, trigger_count, opened_at, last_triggered_at, resolve_after, resolved_at, quiet`, id).
+		SET status = 'resolved', resolved_at = resolve_after,
+		    manual_resolve_while_firing = manual_resolve_while_firing AND $2
+		WHERE id = $1
+		RETURNING id, status, trigger_count, opened_at, last_triggered_at, resolve_after, resolved_at, quiet, manual_resolve_while_firing`, id, inc.FiringCount > 0).
 		Scan(&cycle.ID, &cycle.Status, &cycle.TriggerCount, &cycle.OpenedAt, &cycle.LastTriggeredAt,
-			&cycle.ResolveAfter, &cycle.ResolvedAt, &quiet)
+			&cycle.ResolveAfter, &cycle.ResolvedAt, &quiet, &cycle.ManualResolveWhileFiring)
 	if err != nil {
 		return Change{}, fmt.Errorf("settle alert cycle: %w", err)
 	}
@@ -130,6 +134,7 @@ func (s *Service) SettleCycles(ctx context.Context) error {
 
 const cycleIncidentJSON = `to_jsonb(i) || jsonb_build_object(
 	'firing_count', (SELECT count(*) FROM incident_alerts a WHERE a.incident_id = i.id AND a.status = 'firing'),
+	'suppressed', ` + fullySuppressed + `, 'silenced_by', ` + silenceIDs + `,
 	'group_id', COALESCE(m.group_id, 0), 'activity', to_jsonb(c), 'related_fault', to_jsonb(fault))`
 
 const cycleIncidentJoins = ` JOIN incidents i ON i.id = c.incident_id

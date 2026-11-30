@@ -19,13 +19,14 @@ const (
 	TimelineReopened       = "reopened"            // system: a resolved incident fired again
 	TimelineAutoResolved   = "auto_resolved"       // system: every alert recovered
 	// A person's actions; Text is the note they wrote, if any.
-	TimelineAcknowledged   = "acknowledged"
-	TimelineTakenOver      = "taken_over" // {previous}: whom it was taken from; absent where names are hidden
-	TimelineMarkedResolved = "marked_resolved"
-	TimelineClosed         = "closed"
-	TimelineGroupRemoved   = "group_removed" // {group}: the group it was taken out of
-	TimelineGroupMoved     = "group_moved"   // {group}: the group it was put into
-	TimelineGroupPrimary   = "group_primary" // {group}: made the group's primary incident
+	TimelineAcknowledged              = "acknowledged"
+	TimelineTakenOver                 = "taken_over" // {previous}: whom it was taken from; absent where names are hidden
+	TimelineMarkedResolved            = "marked_resolved"
+	TimelineMarkedResolvedWhileFiring = "marked_resolved_while_firing" // {count}: alerts still firing
+	TimelineClosed                    = "closed"
+	TimelineGroupRemoved              = "group_removed" // {group}: the group it was taken out of
+	TimelineGroupMoved                = "group_moved"   // {group}: the group it was put into
+	TimelineGroupPrimary              = "group_primary" // {group}: made the group's primary incident
 	// ai {report, group}: an investigation judged it related to a group and put it there.
 	TimelineGroupAttached = "group_attached"
 )
@@ -60,7 +61,7 @@ func EpisodeAlertCount(total int, timeline []TimelineEntry) int {
 
 var builtinTimelineCodes = [...]string{
 	TimelineCreated, TimelineAlertFired, TimelineAlertCreated, TimelineAlertRecovered, TimelineReopened,
-	TimelineAutoResolved, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineClosed,
+	TimelineAutoResolved, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineMarkedResolvedWhileFiring, TimelineClosed,
 	TimelineGroupRemoved, TimelineGroupMoved, TimelineGroupPrimary, TimelineGroupAttached,
 	TimelineAlertRouted, TimelineAlertDirect, TimelineAlertSuppressed, TimelineAlertMuted,
 }
@@ -150,6 +151,8 @@ func (e TimelineEntry) Line() string {
 		return note("接手了事件")
 	case TimelineMarkedResolved:
 		return note("标记为已恢复")
+	case TimelineMarkedResolvedWhileFiring:
+		return note("人工标记恢复，仍有 " + ParamText(e.Params["count"]) + " 条告警在触发")
 	case TimelineClosed:
 		return note("关闭了事件")
 	case TimelineGroupRemoved:

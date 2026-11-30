@@ -16,15 +16,16 @@ import (
 
 // Service receives alerts, merges them into incidents and runs the people-facing actions.
 type Service struct {
-	pool         *pgxpool.Pool
-	cfg          config.Config
-	fusion       config.Fusion
-	topology     Topology // nil: relations in the topology are unknown
-	log          *slog.Logger
-	hooks        []Hook
-	regroupHooks []Hook
-	amConfigured func() bool
-	amKick       func()
+	pool               *pgxpool.Pool
+	cfg                config.Config
+	fusion             config.Fusion
+	topology           Topology // nil: relations in the topology are unknown
+	log                *slog.Logger
+	hooks              []Hook
+	regroupHooks       []Hook
+	amConfigured       func() bool
+	amKick             func()
+	suppressionRefresh chan struct{}
 }
 
 func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *slog.Logger) *Service {
@@ -36,7 +37,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *
 		cfg.Notifications = config.Defaults().Notifications
 	}
 	tryEnv.Store(&tryEnvironment{cfg: fusion})
-	return &Service{pool: pool, cfg: cfg, fusion: fusion, log: log}
+	return &Service{pool: pool, cfg: cfg, fusion: fusion, log: log, suppressionRefresh: make(chan struct{}, 1)}
 }
 
 // UseTopology lets fault groups see how the objects of incidents relate. Call it at startup.
@@ -54,7 +55,10 @@ func (s *Service) OnRegroup(hook Hook) { s.regroupHooks = append(s.regroupHooks,
 
 // conflictError is an action the incident's state does not allow; its text is shown to the user
 // and its code lets the console translate it.
-type conflictError struct{ code, text string }
+type conflictError struct {
+	code, text string
+	params     map[string]any
+}
 
 func (e conflictError) Error() string { return e.text }
 
@@ -373,7 +377,7 @@ func (r *ingestRun) endRound(ctx context.Context) error {
 	if err := setStatus(ctx, tx, r.inc.ID, StatusResolved); err != nil {
 		return err
 	}
-	if err := r.s.startCycleResolution(ctx, tx, r.inc.ID, false); err != nil {
+	if err := r.s.startCycleResolution(ctx, tx, r.inc.ID, false, false); err != nil {
 		return err
 	}
 	if err := addTimeline(ctx, tx, r.inc.ID, "system", "", TimelineAutoResolved, nil, ""); err != nil {
@@ -400,8 +404,9 @@ func (s *Service) emit(ctx context.Context, tx pgx.Tx, changes []Change) error {
 }
 
 // act runs a person's action ("acknowledge", "resolve" or "close") on an incident. takeover
-// lets an acknowledge replace someone else as the assignee.
-func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, note string, takeover bool) error {
+// lets an acknowledge replace someone else as the assignee; confirmFiring lets a resolve leave
+// external alerts firing.
+func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, note string, takeover, confirmFiring bool) error {
 	actor := cmp.Or(user.DisplayName, user.Username)
 	audit := "incident." + action
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -424,7 +429,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		switch action {
 		case "acknowledge":
 			if inc.Status == StatusClosed {
-				return conflictError{"closed_cannot_acknowledge", "事件已关闭，不能认领"}
+				return conflictError{code: "closed_cannot_acknowledge", text: "事件已关闭，不能认领"}
 			}
 			code = TimelineAcknowledged
 			switch inc.Assignee {
@@ -433,13 +438,13 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				// A reopened incident keeps its assignee and fires again; acknowledging it is
 				// the only re-acknowledge that changes anything.
 				if inc.Status != StatusFiring {
-					return conflictError{"already_assignee", "你已经是这个事件的负责人"}
+					return conflictError{code: "already_assignee", text: "你已经是这个事件的负责人"}
 				}
 			default:
 				// Explicit, so two people acknowledging at once cannot silently take it from each other.
 				previous := cmp.Or(inc.AssigneeName, inc.Assignee)
 				if !takeover {
-					return conflictError{"assigned_to_other", "事件已由 " + previous + " 认领，要接手请确认"}
+					return conflictError{code: "assigned_to_other", text: "事件已由 " + previous + " 认领，要接手请确认"}
 				}
 				code, params = TimelineTakenOver, map[string]any{"previous": previous}
 				audit = "incident.takeover"
@@ -454,9 +459,22 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		case "resolve":
 			switch inc.Status {
 			case StatusResolved:
-				return conflictError{"already_resolved", "事件已经是已恢复状态"}
+				return conflictError{code: "already_resolved", text: "事件已经是已恢复状态"}
 			case StatusClosed:
-				return conflictError{"closed_cannot_resolve", "事件已关闭，不能标记为已恢复"}
+				return conflictError{code: "closed_cannot_resolve", text: "事件已关闭，不能标记为已恢复"}
+			}
+			// Count after locking the incident, so a webhook that committed while we waited is visible.
+			var firing int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM incident_alerts WHERE incident_id = $1 AND status = 'firing'`, id).Scan(&firing); err != nil {
+				return fmt.Errorf("count firing alerts: %w", err)
+			}
+			code = TimelineMarkedResolved
+			if firing > 0 {
+				params = map[string]any{"count": firing}
+				if !confirmFiring {
+					return conflictError{code: "alerts_still_firing", text: fmt.Sprintf("仍有 %d 条告警在触发，请确认是否标记恢复", firing), params: params}
+				}
+				code = TimelineMarkedResolvedWhileFiring
 			}
 			if err := endEpisode(ctx, tx, id, time.Time{}, endedByManual); err != nil {
 				return err
@@ -467,13 +485,12 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if err := s.endLocalAlerts(ctx, tx, id, true); err != nil {
 				return err
 			}
-			if err := s.startCycleResolution(ctx, tx, id, false); err != nil {
+			if err := s.startCycleResolution(ctx, tx, id, false, firing > 0); err != nil {
 				return err
 			}
-			code = TimelineMarkedResolved
 		case "close":
 			if inc.Status == StatusClosed {
-				return conflictError{"already_closed", "事件已经关闭"}
+				return conflictError{code: "already_closed", text: "事件已经关闭"}
 			}
 			if err := endEpisode(ctx, tx, id, time.Time{}, endedByManual); err != nil {
 				return err

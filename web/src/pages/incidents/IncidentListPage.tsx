@@ -10,9 +10,9 @@ import type { IncidentReports, ReportStatus } from '../investigate/api';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
-import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type ActiveAlert, type AlertCycle, type IncidentGroup, type IncidentStatus } from './api';
+import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type ActiveAlert, type Incident, type IncidentGroup, type IncidentStatus } from './api';
 import { FlappingBadge, groupDuration, GroupMembers } from './group';
-import { assigneeName, IncidentStatusPill, incidentTitle, SeverityBadge } from './parts';
+import { assigneeName, IncidentStatusPill, IncidentSuppressionPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
 import { AlertRulesSection } from '../alertrules/AlertRulesPage';
 import { SilencesView } from '../silences/SilencesView';
@@ -135,11 +135,12 @@ export function IncidentListPage() {
   const loadedMemberCount = groups.data?.items.reduce((sum, group) => sum + (group.member_count || group.members.length), 0) ?? 0;
   const allGroupsLoaded = Boolean(groups.data && groups.data.total > 0 && groups.data.total <= groups.data.items.length);
   const filtered = status !== 'all' || severity !== '';
-  const statusCell = (id: number, value: IncidentStatus) => {
+  const statusCell = (incident: Incident, value: IncidentStatus) => {
+    const id = incident.id;
     const invStatus = invStatusById.get(id);
     return (
       <span className="inline-flex flex-wrap items-center gap-1.5">
-        <IncidentStatusPill status={value} />
+        <IncidentStatusPill status={value} incident={incident} />
         {invStatus && (
           <Tooltip content={t('list.investigationStatusTip', { status: tInv(`status.${invStatus}`) })}>
             <span tabIndex={0} className="ui-swap inline-flex rounded outline-offset-2">
@@ -151,9 +152,15 @@ export function IncidentListPage() {
       </span>
     );
   };
-  const alertStatusCell = (value: AlertCycle['status']) => (
-    <StatusPill tone={value === 'firing' ? 'bad' : 'neutral'}>{value === 'firing' ? t('alerts.status.firing') : t('alerts.status.resolving')}</StatusPill>
-  );
+  const alertStatusCell = (alert: ActiveAlert) => {
+    const firing = alert.activity.status === 'firing';
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <StatusPill tone={firing ? 'bad' : 'neutral'}>{t(firing ? 'alerts.status.firing' : 'alerts.status.resolving')}</StatusPill>
+        {alert.suppressed && <IncidentSuppressionPill incident={alert} />}
+      </span>
+    );
+  };
 
   const rows = (group: IncidentGroup) => {
     const primary = group.members.find(member => member.id === group.primary_id) ?? group.members[0];
@@ -188,12 +195,12 @@ export function IncidentListPage() {
           </span>
           {/* Narrow: the status, duration and assignee columns fold into a line under the title. */}
           <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 md:hidden">
-            {statusCell(primary.id, group.status)}
+            {statusCell(primary, group.status)}
             <span className="text-xs tabular-nums text-muted">{duration}</span>
             <span className={cx('text-xs', assigneeName(primary) ? 'text-fg' : 'text-muted')}>· {assigneeName(primary) || t('unassigned')}</span>
           </span>
         </Td>
-        <Td className={wide}>{statusCell(primary.id, group.status)}</Td>
+        <Td className={wide}>{statusCell(primary, group.status)}</Td>
         <Td className={wide}>{duration}</Td>
         <Td className={cx(wide, !assigneeName(primary) && 'text-muted')}>{assigneeName(primary) || t('unassigned')}</Td>
       </Tr>,
@@ -226,7 +233,7 @@ export function IncidentListPage() {
             {[`#${alert.id}`, alert.object || alert.service].filter(Boolean).join(' · ')}
           </span>
           <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs md:hidden">
-            {alertStatusCell(alert.activity.status)}
+            {alertStatusCell(alert)}
             <span className="tabular-nums text-muted">{t('alerts.triggered', { count: alert.activity.trigger_count })}</span>
             <Tooltip content={fullLastTime}>
               <time dateTime={alert.activity.last_triggered_at} tabIndex={0} className="relative z-10 rounded-sm tabular-nums text-muted outline-offset-2">
@@ -253,7 +260,7 @@ export function IncidentListPage() {
             </time>
           </Tooltip>
         </Td>
-        <Td className={cx(wide, 'whitespace-nowrap')}>{alertStatusCell(alert.activity.status)}</Td>
+        <Td className={wide}>{alertStatusCell(alert)}</Td>
         <Td className={wide}>
           {fault ? (
             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">

@@ -254,8 +254,9 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User,
 		return
 	}
 	var body struct {
-		Note     string `json:"note"`
-		Takeover bool   `json:"takeover"` // acknowledge only
+		Note          string `json:"note"`
+		Takeover      bool   `json:"takeover"`       // acknowledge only
+		ConfirmFiring bool   `json:"confirm_firing"` // resolve only
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
@@ -266,11 +267,15 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User,
 		return
 	}
 	var conflict conflictError
-	switch err := s.act(r.Context(), id, action, user, note, body.Takeover); {
+	switch err := s.act(r.Context(), id, action, user, note, body.Takeover, body.ConfirmFiring); {
 	case errors.Is(err, errNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
 	case errors.As(err, &conflict):
-		httpapi.WriteErrorCode(w, http.StatusConflict, "incidents."+conflict.code, conflict.text)
+		if conflict.params != nil {
+			httpapi.WriteErrorParams(w, http.StatusConflict, "incidents."+conflict.code, conflict.text, conflict.params)
+		} else {
+			httpapi.WriteErrorCode(w, http.StatusConflict, "incidents."+conflict.code, conflict.text)
+		}
 	case err != nil:
 		httpapi.Fail(s.log, w, r, err)
 	default:

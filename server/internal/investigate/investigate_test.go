@@ -917,7 +917,7 @@ func TestAutomaticInvestigationLimits(t *testing.T) {
 
 	// An incident that is over by the time its queued report would start is not investigated.
 	over := fire(t, "critical") // skipped by the cap
-	if status, raw := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", over), map[string]string{}); status != http.StatusOK {
+	if status, raw := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", over), map[string]bool{"confirm_firing": true}); status != http.StatusOK {
 		t.Fatalf("resolve: %d %s", status, raw)
 	}
 	var queued int64

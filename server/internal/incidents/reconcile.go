@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"picus/internal/alertmanager"
 )
 
 // Reconciling with Alertmanager.
@@ -35,6 +37,8 @@ import (
 // reconcileInterval is how often the reconciler compares with Alertmanager.
 const reconcileInterval = 5 * time.Minute
 
+const suppressionRefreshTimeout = 30 * time.Second
+
 // reconcileGrace is how long an alert must have been firing in Picus before the reconciler may
 // recover it.
 const reconcileGrace = 10 * time.Minute
@@ -42,7 +46,7 @@ const reconcileGrace = 10 * time.Minute
 // ActiveFingerprints lists the fingerprints of every alert Alertmanager holds (active, silenced,
 // inhibited, unprocessed). It must fail unless every configured member answered, and return
 // alertmanager.ErrNotConfigured (or any error) when none is configured.
-type ActiveFingerprints func(ctx context.Context) (map[string]struct{}, error)
+type ActiveFingerprints func(ctx context.Context) (map[string]alertmanager.AlertState, error)
 
 // heldAlert is one alert Picus holds as firing, as the reconciler needs it.
 type heldAlert struct {
@@ -52,6 +56,14 @@ type heldAlert struct {
 	startsAt    time.Time
 	labels      map[string]string
 	annotations map[string]string
+}
+
+// RequestSuppressionRefresh wakes the reconciler without waiting for Alertmanager.
+func (s *Service) RequestSuppressionRefresh() {
+	select {
+	case s.suppressionRefresh <- struct{}{}:
+	default:
+	}
 }
 
 // Reconcile runs the reconciler until ctx ends. Call it once, in its own goroutine, after
@@ -64,6 +76,13 @@ func (s *Service) Reconcile(ctx context.Context, active ActiveFingerprints) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.suppressionRefresh:
+			refreshCtx, cancel := context.WithTimeout(ctx, suppressionRefreshTimeout)
+			err := s.refreshSuppression(refreshCtx, active)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				s.log.Warn("refresh incident suppression", "error", err)
+			}
 		case now := <-ticker.C:
 			var err error
 			missing, err = s.reconcileOnce(ctx, active, now, missing)
@@ -77,19 +96,15 @@ func (s *Service) Reconcile(ctx context.Context, active ActiveFingerprints) {
 // reconcileOnce compares once. previouslyMissing is the set returned by the previous call (nil on
 // the first). It returns the alerts missing now, and recovers those that were also missing before.
 func (s *Service) reconcileOnce(ctx context.Context, active ActiveFingerprints, now time.Time, previouslyMissing map[string]struct{}) (map[string]struct{}, error) {
-	fingerprints, err := active(ctx)
+	held, fingerprints, err := s.syncSuppression(ctx, active)
 	if err != nil {
 		return previouslyMissing, err
-	}
-	held, err := s.firingAlerts(ctx, now.Add(-reconcileGrace))
-	if err != nil {
-		return previouslyMissing, fmt.Errorf("list firing alerts: %w", err)
 	}
 
 	missing := make(map[string]struct{})
 	groups := make(map[string][]heldAlert)
 	for _, alert := range held {
-		if _, ok := fingerprints[alert.fingerprint]; ok {
+		if _, ok := fingerprints[alert.fingerprint]; ok || alert.startsAt.After(now.Add(-reconcileGrace)) {
 			continue
 		}
 		key := heldKey(alert)
@@ -135,20 +150,70 @@ func (s *Service) reconcileOnce(ctx context.Context, active ActiveFingerprints, 
 	return missing, errors.Join(errs...)
 }
 
+// refreshSuppression updates Alertmanager's routing state without counting any missed alerts.
+func (s *Service) refreshSuppression(ctx context.Context, active ActiveFingerprints) error {
+	_, _, err := s.syncSuppression(ctx, active)
+	return err
+}
+
+func (s *Service) syncSuppression(ctx context.Context, active ActiveFingerprints) ([]heldAlert, map[string]alertmanager.AlertState, error) {
+	held, err := s.firingAlerts(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list firing alerts: %w", err)
+	}
+	fingerprints, err := active(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	type update struct {
+		IncidentID  int64     `json:"incident_id"`
+		Fingerprint string    `json:"fingerprint"`
+		StartsAt    time.Time `json:"starts_at"`
+		Suppressed  bool      `json:"suppressed"`
+		SilencedBy  []string  `json:"silenced_by"`
+		InhibitedBy []string  `json:"inhibited_by"`
+	}
+	var updates []update
+	for _, alert := range held {
+		// Absence is inconclusive during an Alertmanager restart. Only a listed alert
+		// can tell us its suppression ended; resolving it also clears suppression.
+		if state, ok := fingerprints[alert.fingerprint]; ok {
+			updates = append(updates, update{alert.incidentID, alert.fingerprint, alert.startsAt,
+				state.State == "suppressed", state.SilencedBy, state.InhibitedBy})
+		}
+	}
+	if len(updates) > 0 {
+		// Protect a new generation that arrived while the snapshot was being fetched.
+		if _, err := s.pool.Exec(ctx, `UPDATE incident_alerts a
+			SET suppressed_at = CASE WHEN u.suppressed THEN COALESCE(a.suppressed_at, statement_timestamp()) END,
+			    silenced_by = COALESCE(u.silenced_by, '{}'), inhibited_by = COALESCE(u.inhibited_by, '{}')
+			FROM jsonb_to_recordset($1::jsonb) AS u(incident_id bigint, fingerprint text, starts_at timestamptz,
+			    suppressed boolean, silenced_by text[], inhibited_by text[])
+			WHERE a.incident_id = u.incident_id AND a.fingerprint = u.fingerprint AND a.starts_at = u.starts_at
+			  AND a.status = 'firing'
+			  AND ((a.suppressed_at IS NOT NULL) <> u.suppressed
+			    OR a.silenced_by <> COALESCE(u.silenced_by, '{}')
+			    OR a.inhibited_by <> COALESCE(u.inhibited_by, '{}'))`, updates); err != nil {
+			return nil, nil, fmt.Errorf("update Alertmanager suppression: %w", err)
+		}
+	}
+	return held, fingerprints, nil
+}
+
 // heldKey identifies one generation of one alert in an incident.
 func heldKey(a heldAlert) string {
 	return strconv.FormatInt(a.incidentID, 10) + "/" + a.fingerprint + "/" + a.startsAt.UTC().Format(time.RFC3339Nano)
 }
 
 // firingAlerts lists the alerts Picus holds as firing (incident_alerts.status = 'firing') in
-// incidents that are not closed, that started at or before startedBefore, excluding Picus local
+// incidents that are not closed, excluding Picus local
 // alerts (labels carry LabelPicusKey) and shadow alerts (labels carry labelShadow = "true").
-func (s *Service) firingAlerts(ctx context.Context, startedBefore time.Time) ([]heldAlert, error) {
+func (s *Service) firingAlerts(ctx context.Context) ([]heldAlert, error) {
 	rows, err := s.pool.Query(ctx, `SELECT a.incident_id, i.group_key, a.fingerprint, a.starts_at, a.labels, a.annotations
 		FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
-		WHERE a.status = 'firing' AND i.status <> 'closed' AND a.starts_at <= $1
-		  AND NOT (a.labels ? $2) AND a.labels->>$3::text IS DISTINCT FROM 'true'`,
-		startedBefore, LabelPicusKey, labelShadow)
+		WHERE a.status = 'firing' AND i.status <> 'closed'
+		  AND NOT (a.labels ? $1) AND a.labels->>$2::text IS DISTINCT FROM 'true'`,
+		LabelPicusKey, labelShadow)
 	if err != nil {
 		return nil, err
 	}

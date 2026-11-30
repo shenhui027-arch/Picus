@@ -42,10 +42,23 @@ const (
 )
 
 type Module struct {
-	pool *pgxpool.Pool // audit rows
-	am   Alertmanager
-	log  *slog.Logger
-	now  func() time.Time
+	pool               *pgxpool.Pool // audit rows
+	am                 Alertmanager
+	log                *slog.Logger
+	now                func() time.Time
+	refreshSuppression func()
+}
+
+// OnChange registers a non-blocking wake-up for the incident reconciler. After expiration,
+// another Alertmanager member can still report the silence until the next reconciliation.
+func (m *Module) OnChange(refreshSuppression func()) {
+	m.refreshSuppression = refreshSuppression
+}
+
+func (m *Module) requestRefresh() {
+	if m.refreshSuppression != nil {
+		m.refreshSuppression()
+	}
 }
 
 func New(pool *pgxpool.Pool, am Alertmanager, log *slog.Logger) *Module {
@@ -309,6 +322,7 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) 
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	m.requestRefresh()
 	httpapi.WriteJSON(w, http.StatusCreated, map[string]string{"id": id})
 }
 
@@ -338,6 +352,7 @@ func (m *Module) expire(w http.ResponseWriter, r *http.Request, user auth.User) 
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	m.requestRefresh()
 	w.WriteHeader(http.StatusNoContent)
 }
 

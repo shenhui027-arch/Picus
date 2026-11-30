@@ -154,6 +154,19 @@ func TestPoliciesChooseChannelsTimeWindowsAndRepeats(t *testing.T) {
 		WHERE cycle_id = $1`, critical.Cycle.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := testPool.Exec(t.Context(), `INSERT INTO incident_alerts
+		(incident_id, fingerprint, status, starts_at, suppressed_at, silenced_by)
+		VALUES ($1, 'critical', 'firing', now(), now(), ARRAY['s1'])`, critical.Incident.ID); err != nil {
+		t.Fatal(err)
+	}
+	tick(t)
+	if got := deliveriesOf(t, critical.Cycle.ID)[oncall.ID]; len(got) != 1 {
+		t.Fatalf("suppressed alert received a reminder: %+v", got)
+	}
+	if _, err := testPool.Exec(t.Context(), `UPDATE incident_alerts SET suppressed_at = NULL, silenced_by = '{}'
+		WHERE incident_id = $1`, critical.Incident.ID); err != nil {
+		t.Fatal(err)
+	}
 	tick(t)
 	tick(t)
 	got := deliveriesOf(t, critical.Cycle.ID)[oncall.ID]

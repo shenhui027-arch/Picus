@@ -267,6 +267,44 @@ func TestPrimaryReasonRefreshesWhenTheWinnerStays(t *testing.T) {
 	}
 }
 
+func TestFusionCandidateAge(t *testing.T) {
+	window := config.Defaults().Fusion.Window
+	maxAge := config.Defaults().Fusion.MaxAge
+	for _, tc := range []struct {
+		name      string
+		maxAge    time.Duration
+		gap       time.Duration
+		retrigger bool
+		wantJoin  bool
+	}{
+		{name: "old candidate", maxAge: maxAge, gap: 7 * time.Hour},
+		{name: "within max age", maxAge: maxAge, gap: 5 * time.Hour, wantJoin: true},
+		{name: "old candidate fired again", maxAge: maxAge, gap: 7 * time.Hour, retrigger: true, wantJoin: true},
+		{name: "no age limit", gap: 7 * time.Hour, wantJoin: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			e.service.fusion.MaxAge = tc.maxAge
+			original := firing("HighCPU", "cpu", t0, "host", "node-1")
+			e.mustSend(original)
+			at := t0.Add(tc.gap)
+			if tc.retrigger {
+				e.mustSend(firing("HighCPU", "cpu-other-core", at.Add(-window/2), "host", "node-1"))
+			} else {
+				e.mustSend(original)
+			}
+			e.mustSend(firing("DiskFull", "disk", at, "host", "node-1"))
+			cpu, disk := e.incidentOf("HighCPU", "node-1"), e.incidentOf("DiskFull", "node-1")
+			if joined := cpu.GroupID == disk.GroupID; joined != tc.wantJoin {
+				t.Fatalf("joined = %v, want %v (groups %d and %d)", joined, tc.wantJoin, cpu.GroupID, disk.GroupID)
+			}
+			if old := e.group(cpu.ID); old.EndedAt != nil {
+				t.Fatalf("the old group ended while its alert is still firing: %+v", old)
+			}
+		})
+	}
+}
+
 // Different objects firing the same rule are different incidents, and one recovering does not get
 // reopened by the other, even when the sender groups by alert name only.
 func TestSameRuleOnOtherObjectsDoesNotReopen(t *testing.T) {
@@ -956,7 +994,7 @@ func TestObjectIncidentResolvedByHandKeepsItsAlert(t *testing.T) {
 	alert := firing("CPU", "fp1", t0, "host", "node-1")
 	e.mustSend(alert)
 	id := e.only().ID
-	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", id), `{}`, operator); rec.Code != http.StatusOK {
+	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", id), `{"confirm_firing":true}`, operator); rec.Code != http.StatusOK {
 		t.Fatalf("resolve: %d %s", rec.Code, rec.Body)
 	}
 	e.mustSend(alert)
@@ -1080,7 +1118,7 @@ func TestManualEndsDoNotMakeFlapping(t *testing.T) {
 	for i := range 3 {
 		a := firing("ConnTrack", "fp1", base.Add(time.Duration(i)*time.Hour), "host", "node-9")
 		e.mustSend(a)
-		if err := e.service.act(ctx, e.incidentOf("ConnTrack", "node-9").ID, "resolve", auth.User{Username: "ops"}, "", false); err != nil {
+		if err := e.service.act(ctx, e.incidentOf("ConnTrack", "node-9").ID, "resolve", auth.User{Username: "ops"}, "", false, true); err != nil {
 			t.Fatal(err)
 		}
 		e.mustSend(resolved(a))

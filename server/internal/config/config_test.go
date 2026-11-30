@@ -47,6 +47,25 @@ func TestReportLanguageFollowsSiteDefault(t *testing.T) {
 	}
 }
 
+func TestFusionMaxAge(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		want time.Duration
+	}{
+		{"", 6 * time.Hour},
+		{"fusion:\n  max_age: 2h\n", 2 * time.Hour},
+		{"fusion:\n  max_age: 0\n", 0},
+	} {
+		cfg, err := Parse([]byte(tc.yaml))
+		if err != nil || cfg.Fusion.MaxAge != tc.want {
+			t.Errorf("%q: max_age = %s, err = %v; want %s", tc.yaml, cfg.Fusion.MaxAge, err, tc.want)
+		}
+	}
+	if _, err := Parse([]byte("fusion:\n  max_age: -1h\n")); err == nil || !strings.Contains(err.Error(), "fusion.max_age") {
+		t.Fatalf("negative max_age: %v", err)
+	}
+}
+
 func TestSetKeysOverrideDefaultsAndOthersStay(t *testing.T) {
 	cfg, err := Parse([]byte(`
 server:
