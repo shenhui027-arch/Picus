@@ -107,6 +107,7 @@ func TestStreamForm(t *testing.T) {
 		{"container", map[string]string{"service_name": "web", "container": "web-1", "host": "node-1", "instance": "web-1"}, "container", false, "node-1"},
 		{"pod", map[string]string{"service_name": "api", "pod": "api-7f9c", "container": "api", "k8s_node_name": "worker-3", "instance": "shop/api-7f9c:api"}, "pod", false, "worker-3"},
 		{"pod instance is not a machine", map[string]string{"service_name": "api", "k8s_pod_name": "api-7f9c", "instance": "shop/api-7f9c:api"}, "pod", false, ""},
+		{"journal named by the job", map[string]string{"service_name": "kernel", "job": "systemd-journal", "host": "node-3"}, "host", true, "node-3"},
 		{"nothing to tell", map[string]string{"service_name": "x", "level": "info"}, "", false, ""},
 		{"empty label values say nothing", map[string]string{"service_name": "x", "container": "", "unit": ""}, "", false, ""},
 	}

@@ -246,6 +246,14 @@ func streamForm(labels map[string]string) (runtime string, journal bool) {
 	if hasAny(journalLabels) {
 		return runtimeHost, true
 	}
+	// Collectors also name the source in the job label, e.g. job="systemd-journal" or "syslog".
+	for key, value := range labels {
+		if strings.EqualFold(key, "job") {
+			if v := strings.ToLower(value); strings.Contains(v, "journal") || strings.Contains(v, "syslog") {
+				return runtimeHost, true
+			}
+		}
+	}
 	if hasAny(fileLabels) {
 		return runtimeHost, false
 	}
