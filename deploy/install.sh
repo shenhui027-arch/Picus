@@ -398,6 +398,7 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
     for f in "$PKG"/compose*.yaml; do put_file "$f" "$DIR/${f##*/}"; done
     copy_catalog
     if [ "$1" = keep ] && [ -d "$DIR/config" ]; then
+      [ -e "$DIR/config/loki.yaml" ] || put_file "$PKG/config/loki.yaml" "$DIR/config/loki.yaml"
       diff -r "$PKG/config" "$DIR/config" > /dev/null 2>&1 || say "沿用现有 config（与发布包不同）：$DIR/config"
     else
       replace_config "$PKG/config"
@@ -515,10 +516,13 @@ prepare_data_root() {
   for v in $VOLUMES; do mkdir -p "$DATA_ROOT/$v"; done
 }
 
-do_backup() {  # do_backup <parent directory>; sets BACKUP_PATH
+do_backup() {  # do_backup <parent directory> [upgrade]; sets BACKUP_PATH
   mkdir -p "$1" || return 1
   BACKUP_PATH=$(cd "$1" && pwd -P)/picus-backup-$(date +%Y%m%d-%H%M%S)
   (umask 077 && mkdir "$BACKUP_PATH") || return 1
+  if [ "${2:-}" = upgrade ]; then
+    (umask 077 && printf '%s\n' "$$" > "$BACKUP_PATH/UPGRADE") || return 1
+  fi
   say "备份数据库到 $BACKUP_PATH ……"
   # A plain redirect, not a pipe, so the exit status is pg_dump's.
   # shellcheck disable=SC2016 # expanded in the container
@@ -540,26 +544,50 @@ do_backup() {  # do_backup <parent directory>; sets BACKUP_PATH
   # Without the master key the credentials encrypted in the database cannot be read back.
   (umask 077 && cp "$DIR/application.yaml" "$BACKUP_PATH/application.yaml") || return 1
   [ ! -d "$DIR/catalog.d" ] || cp -R "$DIR/catalog.d" "$BACKUP_PATH/catalog.d" || return 1
-  installed_version > "$BACKUP_PATH/VERSION"
+  # VERSION is the completion marker, written only after all backup data is in place.
+  installed_version > "$BACKUP_PATH/VERSION.tmp" &&
+    [ -s "$BACKUP_PATH/VERSION.tmp" ] &&
+    mv "$BACKUP_PATH/VERSION.tmp" "$BACKUP_PATH/VERSION"
 }
 
-prune_backups() {  # prune_backups <dir> <keep>: only directories named the way do_backup names them
+prune_backups() {  # prune_backups <dir> <keep> [upgrade]
   # The backup an upgrade can still be rolled back to is never pruned.
   keep_for_rollback=$(head -n 1 "$DIR/previous/BACKUP" 2> /dev/null || true)
-  total=0
-  for d in "$1"/picus-backup-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]; do
-    if [ -d "$d" ] && [ "$d" != "$keep_for_rollback" ]; then total=$((total + 1)); fi
+  backup_dir=$1 backup_keep=$2 backup_kind=${3:-}
+  set --
+  for d in "$backup_dir"/picus-backup-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    if [ "$backup_kind" = upgrade ]; then
+      [ -f "$d/UPGRADE" ] || continue
+    else
+      [ "$d" != "$keep_for_rollback" ] || continue
+    fi
+    if [ ! -f "$d/db.dump" ] || [ ! -f "$d/picus-data.tar" ] || [ ! -f "$d/application.yaml" ] || [ ! -s "$d/VERSION" ]; then
+      if [ "$backup_kind" = upgrade ] && [ "$d" != "$keep_for_rollback" ]; then
+        backup_pid=$(head -n 1 "$d/UPGRADE") || continue
+        case $backup_pid in
+          '' | 0* | *[!0-9]*) ;;
+          *) if kill -0 "$backup_pid" 2> /dev/null; then continue; fi ;;
+        esac
+        rm -rf -- "$d" || warn "无法删除未完成的升级备份 $d。"
+      fi
+      continue
+    fi
+    set -- "$@" "$d"
   done
+  total=$#
   removed=0
   # Globs expand sorted, and the names sort by time, so the oldest come first.
-  for d in "$1"/picus-backup-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]; do
-    [ $((total - removed)) -gt "$2" ] || break
-    if [ -d "$d" ] && [ "$d" != "$keep_for_rollback" ]; then
-      rm -rf "$d"
-      removed=$((removed + 1))
+  for d do
+    [ $((total - removed)) -gt "$backup_keep" ] || break
+    [ "$d" != "$keep_for_rollback" ] || continue
+    if ! rm -rf -- "$d"; then
+      warn "无法删除旧备份 $d。"
+      break
     fi
+    removed=$((removed + 1))
   done
-  say "按 --keep $2 删除了 $removed 个旧备份。"
+  say "按保留上限 $backup_keep 删除了 $removed 个旧备份。"
 }
 
 pg_up() {  # restoring needs postgres even when the platform is down
@@ -1062,7 +1090,7 @@ cmd_upgrade() {
   if [ "$from" = "$VERSION" ]; then
     installed_image=${before_image:-$(installed_build)}
   fi
-  say "开始前会先把数据库备份到 $DIR/backups。"
+  say "开始前会先把数据库备份到 $DIR/backups/upgrade。"
   [ -n "$YES" ] || confirm "继续吗？" y
 
   if [ -n "$BUNDLE" ]; then
@@ -1079,7 +1107,7 @@ cmd_upgrade() {
   ENVF=$DIR/.compose.env.next
   prepare_images
   ENVF=$DIR/.compose.env
-  do_backup "$DIR/backups" || die "备份失败，升级已中止，什么都没有改动。"
+  do_backup "$DIR/backups/upgrade" upgrade || die "备份失败，升级已中止，什么都没有改动。"
 
   # previous/ is what rollback needs: the old files, the old version and the backup taken just now.
   rm -rf "$DIR/previous.tmp"
@@ -1101,6 +1129,7 @@ cmd_upgrade() {
   FAIL_HINT="升级没有完成。回到 $from：
   sh $DIR/install.sh rollback
 它会用 $BACKUP_PATH 恢复数据库，并换回旧版本的文件。"
+  prune_backups "$(dirname "$BACKUP_PATH")" 5 upgrade
   copy_release replace
   mv "$DIR/.compose.env.next" "$ENVF"
   up
@@ -1175,7 +1204,7 @@ cmd_rollback() {
   [ "$now_image" = "$prev_image" ] ||
     die "回退失败：数据和文件已换回 $to，但 picus 容器运行的镜像是 ${now_image:-未知}，不是升级前的 $prev_image。"
   FAIL_HINT=""
-  # One upgrade, one rollback: the backup stays in backups/, previous/ goes.
+  # One upgrade, one rollback: keep the upgrade backup for rotation and remove previous/.
   rm -rf "$prev"
   say ""
   say "已回退到 Picus $to。访问地址：$(access_url)"

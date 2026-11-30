@@ -1188,7 +1188,11 @@ func TestRetention(t *testing.T) {
 	unfinished := e.start()
 	e.exec(`UPDATE change_runs SET finished_at=$2,status='failed' WHERE id=$1`, old.ID, e.now.AddDate(0, 0, -366))
 	e.exec(`UPDATE change_runs SET finished_at=$2,status='failed' WHERE id=$1`, young.ID, e.now.AddDate(0, 0, -364))
-	e.check(e.m.Purge(t.Context(), e.now))
+	deleted, err := e.m.Purge(t.Context(), e.now, true)
+	e.check(err)
+	if deleted == 0 {
+		t.Fatal("no old audit rows purged")
+	}
 	if _, err := e.m.Get(t.Context(), e.requester, old.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("old run not purged: %v", err)
 	}
@@ -1204,6 +1208,19 @@ func TestRetention(t *testing.T) {
 	}
 	e.get(young.ID)
 	e.get(unfinished.ID)
+
+	deleted, err = e.m.Purge(t.Context(), e.now.AddDate(0, 0, 2), false)
+	e.check(err)
+	if deleted != 0 {
+		t.Fatalf("disabled audit retention deleted %d rows", deleted)
+	}
+	if _, err := e.m.Get(t.Context(), e.requester, young.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("change run retention stopped with audit retention disabled: %v", err)
+	}
+	e.check(testPool.QueryRow(t.Context(), `SELECT count(*) FROM audit_log WHERE target=$1`, changeRunTarget(young.ID)).Scan(&remaining))
+	if remaining == 0 {
+		t.Fatal("disabled audit retention lost the run's audit rows")
+	}
 }
 
 func TestAuditChain(t *testing.T) {

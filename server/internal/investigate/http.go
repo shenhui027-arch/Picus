@@ -340,6 +340,10 @@ func (m *Module) run(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	report, err := m.startManual(ctx, user, incidentID, body.Language)
+	if errors.Is(err, errNotFound) {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.incident_not_found", "事件不存在")
+		return
+	}
 	if errors.Is(err, errBusy) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.busy", "这个事件已有一次调查在排队或进行中")
 		return

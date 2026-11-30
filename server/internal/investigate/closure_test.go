@@ -176,7 +176,8 @@ func TestRecordManualCauseCreatesSearchableCaseAndCanBeUndone(t *testing.T) {
 		}
 		return result
 	}
-	if result := similar(); !strings.Contains(result.Content, input.RootCause) || !strings.Contains(result.Content, `"kind":"confirmed"`) {
+	if result := similar(); !strings.Contains(result.Content, input.RootCause) || !strings.Contains(result.Content, `"kind":"confirmed"`) ||
+		!strings.Contains(result.Content, fmt.Sprintf(`"report_id":%d,`, reportID)) {
 		t.Fatalf("confirmed manual case is missing: %s", result.Content)
 	}
 	status, raw = api(t, "operator", "POST", path+"/unreview", map[string]string{})

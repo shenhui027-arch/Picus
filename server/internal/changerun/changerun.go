@@ -156,7 +156,7 @@ func ReasonCodes() []string {
 
 // Options configure the module (application.yaml changes.*).
 type Options struct {
-	// AuditRetentionDays: finished runs, steps and their audit rows are kept this long (>= 365).
+	// AuditRetentionDays: finished runs and steps are kept this long (>= 365).
 	AuditRetentionDays int
 	// BackupRetentionDays: sent to the Edge with every step that makes a restore point (default 7).
 	BackupRetentionDays int

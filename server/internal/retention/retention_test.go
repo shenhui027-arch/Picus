@@ -1,0 +1,240 @@
+package retention
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"testing"
+	"time"
+
+	"picus/internal/actions"
+	"picus/internal/agent"
+	"picus/internal/changerun"
+	"picus/internal/config"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
+	"picus/internal/testdb"
+)
+
+var database = testdb.New("retention")
+
+func TestMain(m *testing.M) { os.Exit(database.Run(m)) }
+
+func TestRetention(t *testing.T) {
+	pool := database.Pool(t)
+	ctx := t.Context()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	queue := jobs.New(pool, log)
+	cfg := config.Defaults()
+	w := worker{
+		pool: pool, log: log, incidents: incidents.New(pool, nil, cfg, log),
+		changes: changerun.New(pool, queue, nil, actions.New(pool, queue, nil, nil, log), log, changerun.Options{}),
+		agent:   agent.New(pool, log),
+	}
+	now := time.Date(2026, 11, 30, 5, 0, 0, 0, time.UTC)
+	old, recent := now.AddDate(0, 0, -366), now.AddDate(0, 0, -7)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := func(query string, args ...any) int64 {
+		t.Helper()
+		var got int64
+		if err := pool.QueryRow(ctx, query, args...).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	check := func(want int64, query string, args ...any) {
+		t.Helper()
+		if got := id(query, args...); got != want {
+			t.Errorf("%s (%v) = %d, want %d", query, args, got, want)
+		}
+	}
+
+	incident := func(key, status string, seen time.Time, ended *time.Time) int64 {
+		t.Helper()
+		return id(`INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, resolved_at, closed_at)
+			VALUES ($1, $1, 'P2', $2, $3, $3, CASE WHEN $2 = 'resolved' THEN $4::timestamptz END,
+			CASE WHEN $2 = 'closed' THEN $4::timestamptz END) RETURNING id`, key, status, seen, ended)
+	}
+	expired := incident("expired", "closed", old, &old)
+	young := incident("recent", "resolved", recent, &recent)
+	firing := incident("firing", "firing", old, nil)
+	acknowledged := incident("acknowledged", "acknowledged", old, nil)
+	member := incident("active-group-member", "closed", old, &old)
+	history := incident("active-group-history", "closed", old, &old)
+	recentlyClosed := incident("recently-closed", "closed", old, &recent)
+	recentComment := incident("recent-comment", "closed", old, &old)
+	investigating := incident("investigating", "resolved", old, &old)
+	sharedPrimary := incident("old-primary", "resolved", old, &old)
+	withPostmortem := incident("with-postmortem", "closed", old, &old)
+	withDraftPage := incident("with-draft-page", "closed", old, &old)
+	withPublishedPage := incident("with-published-page", "resolved", old, &old)
+	boundaryTime := now.AddDate(0, 0, -365)
+	boundary := incident("boundary", "resolved", boundaryTime, &boundaryTime)
+	exec(`INSERT INTO incident_timeline (incident_id, at, kind, text) VALUES ($1, $2, 'human', 'recent comment')`, recentComment, recent)
+	exec(`INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'manual', 'investigating')`, investigating)
+
+	group := func(primary int64, members ...int64) int64 {
+		t.Helper()
+		g := id(`INSERT INTO fault_groups (primary_incident_id, started_at) VALUES ($1, $2) RETURNING id`, primary, old)
+		for _, member := range members {
+			exec(`INSERT INTO fault_group_members (incident_id, group_id, source) VALUES ($1, $2, 'auto')`, member, g)
+			exec(`INSERT INTO fault_group_log (group_id, incident_id, kind, at) VALUES ($1, $2, 'joined', $3)`, g, member, old)
+		}
+		return g
+	}
+	expiredGroup := group(expired, expired)
+	activeGroup := group(firing, firing, member)
+	sharedGroup := group(sharedPrimary, sharedPrimary, young)
+	exec(`INSERT INTO fault_group_log (group_id, incident_id, kind, at) VALUES ($1, $2, 'left', $3)`, activeGroup, history, old)
+	exec(`INSERT INTO fault_group_log (group_id, kind, at) VALUES ($1, 'primary', $2)`, expiredGroup, old)
+
+	channel := id(`INSERT INTO notify_channels (name, kind, target_hint, credentials) VALUES ('test', 'webhook', '', ''::bytea) RETURNING id`)
+	var expiredReport, expiredRun, earlierRun, youngReport int64
+	for _, iid := range []int64{expired, young} {
+		episode := id(`INSERT INTO incident_episodes (incident_id, group_key, started_at, ended_at) VALUES ($1, 'test', $2, $2) RETURNING id`, iid, old)
+		cycle := id(`INSERT INTO incident_alert_cycles (incident_id, status, opened_at, last_triggered_at, resolved_at)
+			VALUES ($1, 'resolved', $2, $2, $2) RETURNING id`, iid, old)
+		exec(`INSERT INTO incident_alerts (incident_id, fingerprint, status, starts_at) VALUES ($1, 'test', 'resolved', $2)`, iid, old)
+		exec(`INSERT INTO incident_alert_generations (incident_id, fingerprint, starts_at, ends_at, episode_id)
+			VALUES ($1, 'test', $2, $2, $3)`, iid, old, episode)
+		exec(`INSERT INTO incident_timeline (incident_id, at, kind, text) VALUES ($1, $2, 'system', 'old activity')`, iid, old)
+		exec(`INSERT INTO notify_deliveries (channel_id, event, title, message, incident_id, cycle_id, created_at)
+			VALUES ($1, 'resolved', 'incident', '{}', $2, $3, $4),
+			       ($1, 'resolved', 'cycle only', '{}', NULL, $3, $4)`, channel, iid, cycle, recent)
+		run := id(`INSERT INTO agent_runs (kind, status) VALUES ('investigation', 'completed') RETURNING id`)
+		step := id(`INSERT INTO agent_steps (run_id, seq, kind, status, started_at) VALUES ($1, 1, 'tool', 'ok', $2) RETURNING id`, run, old)
+		retry := id(`INSERT INTO agent_runs (kind, status) VALUES ('investigation', 'failed') RETURNING id`)
+		exec(`INSERT INTO agent_steps (run_id, seq, kind, status, started_at) VALUES ($1, 1, 'tool', 'error', $2)`, retry, old)
+		report := id(`INSERT INTO investigation_reports (incident_id, trigger, status, run_id, earlier_runs, evidence)
+			VALUES ($1, 'manual', 'confirmed', $2, ARRAY[$3::bigint], jsonb_build_array(jsonb_build_object('step_id', $4::bigint))) RETURNING id`, iid, run, retry, step)
+		exec(`INSERT INTO investigation_related (report_id, incident_id, in_group, relation) VALUES ($1, $2, false, 'unknown')`, report, firing)
+		if iid == expired {
+			expiredReport, expiredRun, earlierRun = report, run, retry
+		} else {
+			youngReport = report
+		}
+	}
+	groupReport := id(`INSERT INTO investigation_reports (incident_id, group_id, trigger, status)
+		VALUES ($1, $2, 'auto', 'skipped') RETURNING id`, young, expiredGroup)
+	postmortem := id(`INSERT INTO postmortems (incident_id) VALUES ($1) RETURNING id`, withPostmortem)
+	reportPage := func(iid int64, version int) (int64, int64) {
+		t.Helper()
+		report := id(`INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'manual', 'confirmed') RETURNING id`, iid)
+		page := id(`INSERT INTO pages (kind, source_type, source_id, visibility, language, current_version)
+			VALUES ('investigation', 'report', $1, 'platform', 'en', $2) RETURNING id`, report, version)
+		return report, page
+	}
+	draftReport, draftPage := reportPage(withDraftPage, 0)
+	publishedReport, publishedPage := reportPage(withPublishedPage, 1)
+	exec(`INSERT INTO page_versions (page_id, version, doc, resolved, publish_key, status, object, language, min_role, cover)
+		VALUES ($1, 1, '{}', '{}', 'reviewed', 'confirmed', '', 'en', 'viewer', '[]')`, publishedPage)
+	exec(`INSERT INTO page_publications (source_type, source_id, publish_key, page_id) VALUES ('report', $1, 'reviewed', $2)`, publishedReport, publishedPage)
+	subscriber := id(`INSERT INTO users (username, password_hash, role) VALUES ('subscriber', 'test', 'viewer') RETURNING id`)
+	exec(`INSERT INTO page_subscriptions (page_id, user_id, start_version) VALUES ($1, $2, 1)`, publishedPage, subscriber)
+
+	oldNotify := id(`INSERT INTO notify_deliveries (channel_id, event, title, message, status, created_at)
+		VALUES ($1, 'test', 'old sent', '{}', 'sent', $2) RETURNING id`, channel, old)
+	exec(`INSERT INTO notify_deliveries (channel_id, event, title, message, status, created_at)
+		VALUES ($1, 'test', 'recent sent', '{}', 'sent', $2), ($1, 'test', 'held', '{}', 'held', $3),
+		       ($1, 'test', 'retrying', '{}', 'retrying', $3)`, channel, recent, old)
+	activeCycle := id(`INSERT INTO incident_alert_cycles (incident_id, status, opened_at, last_triggered_at)
+		VALUES ($1, 'firing', $2, $2) RETURNING id`, firing, old)
+	resolvingCycle := id(`INSERT INTO incident_alert_cycles (incident_id, status, opened_at, last_triggered_at, resolve_after)
+		VALUES ($1, 'resolving', $2, $2, $3) RETURNING id`, acknowledged, old, now)
+	endedCycle := id(`INSERT INTO incident_alert_cycles (incident_id, status, opened_at, last_triggered_at, resolved_at)
+		VALUES ($1, 'resolved', $2, $2, $2) RETURNING id`, firing, old)
+	deliveryCases := []struct {
+		name, status    string
+		incident, cycle any
+		want            int64
+	}{
+		{"active cycle", "sent", firing, activeCycle, 1},
+		{"resolving cycle", "sent", acknowledged, resolvingCycle, 1},
+		{"ended cycle", "sent", firing, endedCycle, 0},
+		{"muted ended cycle", "muted", firing, endedCycle, 1},
+		{"active incident no cycle", "sent", firing, nil, 1},
+		{"acknowledged incident no cycle", "sent", acknowledged, nil, 1},
+		{"ended incident no cycle", "sent", young, nil, 0},
+		{"missing cycle", "sent", young, int64(99999999), 1},
+	}
+	deliveryIDs := make([]int64, len(deliveryCases))
+	for i, tc := range deliveryCases {
+		deliveryIDs[i] = id(`INSERT INTO notify_deliveries (channel_id, event, title, message, status, incident_id, cycle_id, created_at)
+			VALUES ($1, 'created', $2, '{}', $3, $4, $5, $6) RETURNING id`, channel, tc.name, tc.status, tc.incident, tc.cycle, old)
+	}
+	exec(`INSERT INTO audit_log (at, actor, action, target) SELECT $1, 'test', 'test.old', '' FROM generate_series(1, 501)`, old)
+	exec(`INSERT INTO audit_log (at, actor, action, target) VALUES ($1, 'test', 'test.recent', 'change_run:123'), ($2, 'test', 'test.expired', 'change_run:456')`, recent, old)
+	exec(`INSERT INTO topology_presence_changes (object, name, to_state, at) VALUES ('node', 'old', 'online', $1), ('node', 'new', 'online', $2)`, old, recent)
+	exec(`INSERT INTO local_alerts (incident_id, fingerprint, labels, annotations, starts_at, ends_at, done)
+		VALUES ($1, 'cascade', '{}', '{}', $2, $2, true), ($3, 'old', '{}', '{}', $2, $2, true),
+		       ($3, 'new', '{}', '{}', $2, $4, true), ($3, 'firing', '{}', '{}', $2, NULL, false),
+		       ($3, 'unpublished', '{}', '{}', $2, $2, false)`, expired, old, young, recent)
+	device := id(`INSERT INTO devices (name) VALUES ('retention') RETURNING id`)
+	target := id(`INSERT INTO managed_targets (kind, device_id, created_by, updated_by)
+		VALUES ('prometheus_rules', $1, 'test', 'test') RETURNING id`, device)
+	exec(`INSERT INTO managed_deliveries (target_id, sha256, size, status, trigger, requested_by, requested_at, finished_at)
+		VALUES ($1, 'old-applied', 0, 'applied', 'manual', 'test', $2, $2),
+		       ($1, 'current-applied', 0, 'applied', 'manual', 'test', $2, $2),
+		       ($1, 'old-failed', 0, 'failed', 'manual', 'test', $2, $2),
+		       ($1, 'recent-failed', 0, 'failed', 'manual', 'test', $2, $3),
+		       ($1, 'running', 0, 'running', 'manual', 'test', $2, NULL)`, target, old, recent)
+
+	if err := w.purge(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	for table, want := range map[string]int64{"incidents": 14, "notify_deliveries": 16, "audit_log": 503, "topology_presence_changes": 2, "local_alerts": 5, "managed_deliveries": 5} {
+		check(want, fmt.Sprintf("SELECT count(*) FROM %s", table))
+	}
+
+	w.cfg = cfg.Retention
+	// The second run must safely find nothing more to delete.
+	for range 2 {
+		if err := w.purge(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(0, `SELECT count(*) FROM incidents WHERE id = ANY($1)`, []int64{expired, sharedPrimary})
+	check(12, `SELECT count(*) FROM incidents WHERE id = ANY($1)`,
+		[]int64{young, firing, acknowledged, member, history, recentlyClosed, recentComment, investigating, boundary,
+			withPostmortem, withDraftPage, withPublishedPage})
+	for _, table := range []string{"incident_alerts", "incident_timeline", "incident_alert_cycles", "incident_alert_generations", "incident_episodes"} {
+		check(0, fmt.Sprintf("SELECT count(*) FROM %s WHERE incident_id = $1", table), expired)
+		check(1, fmt.Sprintf("SELECT count(*) FROM %s WHERE incident_id = $1", table), young)
+	}
+	check(0, `SELECT count(*) FROM fault_groups WHERE id = $1`, expiredGroup)
+	check(0, `SELECT count(*) FROM fault_group_log WHERE group_id = $1 OR incident_id = $2`, expiredGroup, sharedPrimary)
+	check(3, `SELECT count(*) FROM fault_group_log WHERE group_id = $1`, activeGroup)
+	check(young, `SELECT primary_incident_id FROM fault_groups WHERE id = $1`, sharedGroup)
+	check(0, `SELECT count(*) FROM investigation_reports WHERE id = $1`, expiredReport)
+	check(1, `SELECT count(*) FROM investigation_reports WHERE id = $1 AND incident_id = $2 AND group_id = $3`, groupReport, young, expiredGroup)
+	check(1, `SELECT count(*) FROM investigation_reports WHERE id = $1 AND jsonb_array_length(evidence) = 1`, youngReport)
+	check(0, `SELECT count(*) FROM investigation_related WHERE report_id = $1`, expiredReport)
+	check(0, `SELECT count(*) FROM agent_runs WHERE id = ANY($1)`, []int64{expiredRun, earlierRun})
+	check(0, `SELECT count(*) FROM agent_steps WHERE run_id = ANY($1)`, []int64{expiredRun, earlierRun})
+	check(1, `SELECT count(*) FROM postmortems WHERE id = $1 AND incident_id = $2`, postmortem, withPostmortem)
+	check(2, `SELECT count(*) FROM investigation_reports WHERE id = ANY($1)`, []int64{draftReport, publishedReport})
+	check(2, `SELECT count(*) FROM pages WHERE id = ANY($1)`, []int64{draftPage, publishedPage})
+	check(1, `SELECT count(*) FROM page_publications WHERE page_id = $1`, publishedPage)
+	check(1, `SELECT count(*) FROM page_subscriptions WHERE page_id = $1 AND user_id = $2`, publishedPage, subscriber)
+	check(0, `SELECT count(*) FROM notify_deliveries WHERE incident_id = $1 OR id = $2`, expired, oldNotify)
+	check(5, `SELECT count(*) FROM notify_deliveries WHERE channel_id = $1 AND id <> ALL($2)`, channel, deliveryIDs)
+	for i, tc := range deliveryCases {
+		if got := id(`SELECT count(*) FROM notify_deliveries WHERE id = $1`, deliveryIDs[i]); got != tc.want {
+			t.Errorf("%s: deliveries remaining = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	check(1, `SELECT count(*) FROM audit_log WHERE actor = 'test' AND action = 'test.recent'`)
+	check(0, `SELECT count(*) FROM audit_log WHERE actor = 'test' AND action <> 'test.recent'`)
+	check(1, `SELECT count(*) FROM topology_presence_changes WHERE name = 'new'`)
+	check(0, `SELECT count(*) FROM topology_presence_changes WHERE name = 'old'`)
+	check(3, `SELECT count(*) FROM local_alerts WHERE fingerprint IN ('new', 'firing', 'unpublished')`)
+	check(0, `SELECT count(*) FROM local_alerts WHERE fingerprint IN ('old', 'cascade')`)
+	check(3, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1 AND sha256 IN ('current-applied', 'recent-failed', 'running')`, target)
+	check(0, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1 AND sha256 IN ('old-applied', 'old-failed')`, target)
+}

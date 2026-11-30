@@ -29,6 +29,7 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
+	"picus/internal/knowledge"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 	"picus/internal/testdb"
@@ -92,7 +93,13 @@ var fakeTools = agent.Static{
 		}},
 }
 
-func TestMain(m *testing.M) { os.Exit(run(m)) }
+func TestMain(m *testing.M) {
+	// The knowledge module parses saved cases in a child process running this binary.
+	if len(os.Args) > 1 && os.Args[1] == knowledge.ParseWorkerCommand {
+		os.Exit(knowledge.RunParseWorker(os.Stdin, os.Stdout))
+	}
+	os.Exit(run(m))
+}
 
 func run(m *testing.M) int {
 	db := testdb.New("investigate")
@@ -234,10 +241,11 @@ func withStoredReason(t *testing.T, raw []byte, r *Report) {
 func fire(t *testing.T, severity string) int64 {
 	t.Helper()
 	name := fmt.Sprintf("HighCPU%d", alertSeq.Add(1))
-	payload := map[string]any{"alerts": []map[string]any{{
+	labels := map[string]string{"alertname": name, "severity": severity, "service": "api-" + name, "incident_key": name}
+	payload := map[string]any{"commonLabels": labels, "alerts": []map[string]any{{
 		"status": "firing",
 		// Each its own incident and fault group: one service would make them one fault.
-		"labels":      map[string]string{"alertname": name, "severity": severity, "service": "api-" + name, "incident_key": name},
+		"labels":      labels,
 		"annotations": map[string]string{"summary": name + " 告警"},
 		"startsAt":    time.Now().Add(-5 * time.Minute).Format(time.RFC3339),
 		"fingerprint": name,
@@ -637,6 +645,10 @@ func TestConfirmAndReject(t *testing.T) {
 func TestManualRun(t *testing.T) {
 	setup(t, nil)
 	incidentID := fire(t, "P3") // skipped by severity so only manual requests run
+	skipped := settled(t, incidentID)
+	if skipped.Status != StatusSkipped || skipped.Trigger != "auto" {
+		t.Fatalf("automatic investigation: %+v", skipped)
+	}
 	runPath := fmt.Sprintf("/api/v1/investigations/incident/%d/run", incidentID)
 
 	if status, _ := api(t, "viewer", "POST", runPath, map[string]any{}); status != http.StatusForbidden {
@@ -649,8 +661,9 @@ func TestManualRun(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("no model: %d %s", status, body)
 	}
-	if report := settled(t, incidentID); report.Status != StatusInconclusive || report.Mode != "algorithm_only" || report.ReasonCode != "no_model" {
-		t.Fatalf("manual investigation without a model: %+v", report)
+	withoutModel := settled(t, incidentID)
+	if withoutModel.Status != StatusInconclusive || withoutModel.Mode != "algorithm_only" || withoutModel.ReasonCode != "no_model" {
+		t.Fatalf("manual investigation without a model: %+v", withoutModel)
 	}
 
 	release := make(chan struct{})
@@ -671,10 +684,16 @@ func TestManualRun(t *testing.T) {
 		t.Fatalf("busy: %d %s", status, body)
 	}
 	close(release)
-	if r := settled(t, incidentID); r.Status != StatusInconclusive {
-		t.Fatalf("manual run = %+v", r)
+	withModel := settled(t, incidentID)
+	if withModel.Status != StatusInconclusive || withModel.ReasonCode != "model_inconclusive" {
+		t.Fatalf("manual run = %+v", withModel)
 	}
-	if v := latest(t, incidentID); len(v.History) != 2 || !v.Auto.ModelConfigured || !v.Auto.Enabled {
+	wantHistory := []historyItem{
+		{ID: withModel.ID, Status: StatusInconclusive, Trigger: "manual", CreatedAt: withModel.CreatedAt},
+		{ID: withoutModel.ID, Status: StatusInconclusive, Trigger: "manual", CreatedAt: withoutModel.CreatedAt},
+		{ID: skipped.ID, Status: StatusSkipped, Trigger: "auto", CreatedAt: skipped.CreatedAt},
+	}
+	if v := latest(t, incidentID); !slices.Equal(v.History, wantHistory) || !v.Auto.ModelConfigured || !v.Auto.Enabled {
 		t.Fatalf("incident view = %+v", v)
 	}
 }
@@ -1124,19 +1143,29 @@ func TestLongFieldsAreCutAndMarkedAsStored(t *testing.T) {
 	}
 }
 
-// A run that failed on the model leaves its code and params on the report, through the API, so the
-// console words the reason in the reader's language; the sentence stays on the server, also for a
-// report from before.
+// A temporary model failure with retries left queues the same report and exposes the cause and
+// its params through the API. The stored sentence stays on the server, including for old reports.
 func TestModelFailureReasonKeepsItsParams(t *testing.T) {
-	setup(t, llmtest.NewScripted(call("query_promql", nil), llmtest.Fail(&llm.Error{Status: 429, Detail: "slow down", RetryAfter: 2 * time.Minute})))
-	r := settled(t, fire(t, "critical"))
-	if r.Status != StatusFailed || r.ReasonCode != "llm.rate_limited" || !strings.Contains(r.Reason, "（服务端要求等待 2 分钟后再试，超过了最多等待的 30 秒，没有再试）") ||
-		r.ReasonParams["status"] != float64(429) || r.ReasonParams["detail"] != "slow down" ||
-		r.ReasonParams["retry_after_s"] != float64(120) || r.ReasonParams["retry_cap_s"] != float64(30) {
-		t.Fatalf("report = %+v", r)
+	setup(t, llmtest.NewScripted(call("query_promql", nil), throttled()))
+	testModule.SetModelRetries(1, time.Hour)
+	incidentID := fire(t, "critical")
+	var r *Report
+	waitUntil(t, "model retry to be scheduled", func() bool {
+		r = latest(t, incidentID).Report
+		return r != nil && r.Status == StatusQueued && r.ReasonCode == reasonRetryScheduled
+	})
+	params, _ := r.ReasonParams["cause_params"].(map[string]any)
+	if r.Mode == "algorithm_only" || r.ModelRetries != 1 || r.ReasonParams["cause"] != "llm.rate_limited" ||
+		!strings.Contains(r.Reason, "（服务端要求等待 2 分钟后再试，超过了最多等待的 30 秒，没有再试）") ||
+		params["status"] != float64(429) || params["detail"] != "slow down" ||
+		params["retry_after_s"] != float64(120) || params["retry_cap_s"] != float64(30) {
+		t.Fatalf("report = %+v", *r)
 	}
 	status, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", r.ID), nil)
-	if one := decode[Report](t, body); status != http.StatusOK || one.ReasonCode != "llm.rate_limited" || one.ReasonParams["retry_after_s"] != float64(120) {
+	one := decode[Report](t, body)
+	oneParams, _ := one.ReasonParams["cause_params"].(map[string]any)
+	if status != http.StatusOK || one.ReasonCode != reasonRetryScheduled || one.ReasonParams["cause"] != "llm.rate_limited" ||
+		oneParams["retry_after_s"] != float64(120) {
 		t.Fatalf("report by id: %d %s", status, body)
 	}
 

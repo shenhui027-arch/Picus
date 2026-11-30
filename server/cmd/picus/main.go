@@ -55,6 +55,7 @@ import (
 	"picus/internal/postmortem"
 	"picus/internal/redact"
 	"picus/internal/restarts"
+	"picus/internal/retention"
 	"picus/internal/secrets"
 	"picus/internal/silences"
 	"picus/internal/sitenotes"
@@ -315,6 +316,7 @@ func run(log *slog.Logger, path string) error {
 	knowledgeModule.DetectVector(ctx)
 	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
 	agentEngine := agent.New(pool, log)
+	retention.Register(queue, pool, log, cfg.Retention, incidentService, changeRunModule, agentEngine)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	// Credentials in tool results, action output and page context are masked by the process default,
 	// which catalog.Activate built from catalog.d/redaction/ above.

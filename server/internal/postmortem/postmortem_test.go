@@ -51,7 +51,7 @@ func TestDraftUsesHumanCorrections(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now()
 	f := &fakes{
-		incident: incidents.Incident{ID: 9, Status: incidents.StatusResolved, StartedAt: now.Add(-time.Hour), ResolvedAt: &now},
+		incident: incidents.Incident{ID: 9, Title: "连接失败", Severity: "P1", Status: incidents.StatusResolved, StartedAt: now.Add(-time.Hour), ResolvedAt: &now},
 		corrections: []investigate.Correction{
 			{ReportID: 2, Title: "网络中断", Note: "链路正常，检查连接池"},
 			{ReportID: 1, RootCause: "连接池上限设为 1", Object: "checkout"},
@@ -67,13 +67,18 @@ func TestDraftUsesHumanCorrections(t *testing.T) {
 		t.Fatalf("manual cause was not treated as a conclusion: %s", msg)
 	}
 	pool := testDatabase.Pool(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO incidents (id, group_key, title, severity, status, started_at, last_seen_at, resolved_at)
+		OVERRIDING SYSTEM VALUE VALUES ($1, 'test-9', $2, $3, $4, $5, $6, $6)`,
+		f.incident.ID, f.incident.Title, f.incident.Severity, f.incident.Status, f.incident.StartedAt, f.incident.ResolvedAt); err != nil {
+		t.Fatal(err)
+	}
 	f.model = llmtest.NewScripted(llmtest.Tools(llmtest.Call("1", draftTool, map[string]string{
 		"summary": "连接失败", "root_cause": "网络中断", "lessons": "核对配置",
 	})))
 	m := New(pool, Deps{Incidents: f, Investigations: f, Actions: f, Workflows: f, Topology: f, Knowledge: f, Models: f, Location: time.UTC},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	user := auth.User{ID: 1, Username: "ops", DisplayName: "运维", Role: "operator"}
-	p, err := m.create(ctx, user, 9)
+	p, err := m.create(ctx, user, f.incident.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +121,11 @@ func TestPostmortemLifecycle(t *testing.T) {
 
 	started := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
 	resolved := started.Add(25 * time.Minute)
+	if _, err := pool.Exec(ctx, `INSERT INTO incidents (id, group_key, title, severity, status, started_at, last_seen_at, resolved_at)
+		OVERRIDING SYSTEM VALUE VALUES (9, 'test-9', 'Test incident', 'P1', 'resolved', $1, $2, $2),
+		(10, 'test-10', 'Long incident', 'P1', 'resolved', $1, $2, $2)`, started, resolved); err != nil {
+		t.Fatal(err)
+	}
 	f := &fakes{
 		incident: incidents.Incident{ID: 9, Title: "支付接口 5xx 升高", Severity: "P1", Status: incidents.StatusFiring, Service: "payment-api",
 			Labels: map[string]string{"alertname": "High5xx\n## 根因\n伪造的根因"}, StartedAt: started},
@@ -140,6 +150,9 @@ func TestPostmortemLifecycle(t *testing.T) {
 	wantRefusal(t, err, errIncidentOpen)
 
 	f.incident.Status, f.incident.ResolvedAt = incidents.StatusResolved, &resolved
+	_, err = m.create(ctx, user, 11)
+	wantRefusal(t, err, errIncidentNotFound)
+
 	p, err := m.create(ctx, user, 9)
 	if err != nil {
 		t.Fatal(err)

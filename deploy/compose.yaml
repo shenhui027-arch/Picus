@@ -6,8 +6,15 @@
 # Containers are named after their services (container_name), so one host runs one Picus stack.
 name: picus
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
 services:
   picus:
+    logging: *logging
     container_name: picus
     build:
       context: ..
@@ -34,6 +41,7 @@ services:
 
   # Business data, full-text and vector search, job queue and topology all live in this one database.
   postgres:
+    logging: *logging
     container_name: postgres
     image: ${IMAGE_REGISTRY:-}pgvector/pgvector:pg17
     restart: unless-stopped
@@ -50,6 +58,7 @@ services:
       retries: 20
 
   prometheus:
+    logging: *logging
     container_name: prometheus
     image: ${IMAGE_REGISTRY:-}prom/prometheus:v3.5.0
     restart: unless-stopped
@@ -74,6 +83,7 @@ services:
   # file, written by picus or edited by hand, is kept. It runs the Alertmanager image to compare with
   # exactly that image's default.
   alertmanager-config:
+    logging: *logging
     container_name: alertmanager-config
     image: ${IMAGE_REGISTRY:-}prom/alertmanager:v0.28.0
     user: root
@@ -95,6 +105,7 @@ services:
         volume: {nocopy: true}
 
   alertmanager:
+    logging: *logging
     container_name: alertmanager
     image: ${IMAGE_REGISTRY:-}prom/alertmanager:v0.28.0
     restart: unless-stopped
@@ -125,15 +136,18 @@ services:
         condition: service_completed_successfully
 
   loki:
+    logging: *logging
     container_name: loki
     image: ${IMAGE_REGISTRY:-}grafana/loki:3.4.2
     restart: unless-stopped
-    command: -config.file=/etc/loki/local-config.yaml
+    command: -config.file=/etc/loki/picus.yaml
     volumes:
+      - ./config/loki.yaml:/etc/loki/picus.yaml:ro
       - loki-data:/loki
 
   # Tempo runs as an unprivileged user that cannot write to a fresh named volume.
   tempo-init:
+    logging: *logging
     container_name: tempo-init
     image: ${IMAGE_REGISTRY:-}alpine:3.21
     user: root
@@ -142,6 +156,7 @@ services:
       - tempo-data:/var/tempo
 
   tempo:
+    logging: *logging
     container_name: tempo
     image: ${IMAGE_REGISTRY:-}grafana/tempo:2.7.1
     restart: unless-stopped
@@ -155,6 +170,7 @@ services:
 
   # The one entry point for telemetry: OTLP in, then metrics to Prometheus, logs to Loki, traces to Tempo.
   otel-collector:
+    logging: *logging
     container_name: otel-collector
     image: ${IMAGE_REGISTRY:-}otel/opentelemetry-collector-contrib:0.158.0
     restart: unless-stopped
@@ -167,6 +183,7 @@ services:
     depends_on: [prometheus, loki, tempo]
 
   grafana:
+    logging: *logging
     container_name: grafana
     image: ${IMAGE_REGISTRY:-}grafana/grafana-oss:11.0.0
     restart: unless-stopped
@@ -185,6 +202,7 @@ services:
   # The fault it injects (pool, mysql-slow, payment-down or none) and how many minutes apart its 3-minute bouts
   # start (3 makes it never stop) can be changed for one start, e.g. DEMO_FAULT=mysql-slow docker compose ... up -d picus-demo.
   picus-demo:
+    logging: *logging
     container_name: picus-demo
     build:
       context: ..
@@ -201,6 +219,7 @@ services:
   # To see the simulated network devices: in Settings -> Network discovery add an SNMP profile, pick Edge
   # edge-demo-01, targets snmp-demo:1161 and snmp-demo:1162, community public.
   edge-demo:
+    logging: *logging
     container_name: edge-demo
     profiles: [demo]
     build:
@@ -224,6 +243,7 @@ services:
 
   # Two simulated switches answering SNMP (demo data only), for the topology page. Read through edge-demo.
   snmp-demo:
+    logging: *logging
     container_name: snmp-demo
     build:
       context: ..
