@@ -707,7 +707,8 @@
       "runModeLabel": "Run mode",
       "systemd": "systemd",
       "docker": "Docker",
-      "offlineHint": "Offline install: download {{file}} from OBI GitHub releases to /usr/local/bin/obi"
+      "offlineHint": "Offline install: download {{file}} from OBI GitHub releases to /usr/local/bin/obi",
+      "useSdk": "OBI cannot run on this host; use an agent or SDK instead."
     },
     "status": {
       "running": "{{agent}} running",

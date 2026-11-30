@@ -3,7 +3,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { copyToClipboard } from '../../lib/clipboard';
-import { formatNumber } from '../../lib/format';
 import { Badge, Button, Drawer, EmptyState, IconButton, Segmented, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { Expand } from '../mcp/parts';
@@ -251,7 +250,7 @@ function HostRow({
                       className="rounded border border-line bg-panel px-1.5 py-px font-mono text-[11px] text-muted"
                     >
                       {app.process}
-                      {app.ports.length > 0 ? ` :${app.ports.map(p => formatNumber(p)).join(', :')}` : ''}
+                      {app.ports.length > 0 ? ` :${app.ports.join(', :')}` : ''}
                     </span>
                   ))}
                 </div>
@@ -260,9 +259,7 @@ function HostRow({
           )}
 
           {!meta.deployable ? (
-            <p className="text-xs leading-5 text-muted">
-              {meta.reasonKey ? t(meta.reasonKey) : t(meta.labelKey)}
-            </p>
+            <p className="text-xs leading-5 text-muted">{t('instrumentation.obi.useSdk')}</p>
           ) : !host.obi_config ? (
             <p className="text-xs leading-5 text-muted">{t('instrumentation.obi.noHostApps')}</p>
           ) : (
