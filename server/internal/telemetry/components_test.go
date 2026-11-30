@@ -41,6 +41,8 @@ func TestComponentRole(t *testing.T) {
 		{componentItem{Name: "starrocks-be"}, false, roleMiddleware},
 		{componentItem{Name: "keepalived"}, false, roleMiddleware},
 		{componentItem{Name: "kafka-exporter"}, false, roleObservability},
+		{componentItem{Name: "mysql", MonitorsKind: []string{"mysql"}}, false, roleMiddleware},
+		{componentItem{Name: "redis", Monitors: []componentMiddleware{{ID: 3}}}, false, roleMiddleware},
 		{componentItem{Name: "ruoyi"}, false, roleApplication},
 		{componentItem{Name: "webhook-echo"}, false, roleApplication},
 		{componentItem{Name: "hungry_hodgkin"}, false, roleApplication},
@@ -297,8 +299,13 @@ func TestComponentsClassifiedByGenericSignals(t *testing.T) {
 func TestServicesExportKeepsComponents(t *testing.T) {
 	prom := httptest.NewServer(promFixture(fresh))
 	defer prom.Close()
-	loki := lokiStreamsFixture(t, []string{"cron-runner", "demo-worker", "timerd"},
-		[]map[string]string{{"service_name": "timerd", "unit": "timerd.service"}})
+	// stale-name is in the label index but has no stream in the range, so it is not listed.
+	loki := lokiStreamsFixture(t, []string{"cron-runner", "demo-worker", "stale-name", "timerd"},
+		[]map[string]string{
+			{"service_name": "timerd", "unit": "timerd.service"},
+			{"service_name": "cron-runner", "container": "cron-runner"},
+			{"service_name": "demo-worker", "container": "demo-worker"},
+		})
 	defer loki.Close()
 	states, err := newModule(prom.URL, loki.URL, "").Services(t.Context())
 	if err != nil {
