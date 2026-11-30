@@ -279,9 +279,11 @@ export function EvidenceDrawer({ item, onClose }: { item: EvidenceItem | null; o
     scrollToLine(idx);
   };
 
+  const config = useTelemetryConfig();
+  const serviceLabel = config.data?.loki_service_label ?? (config.isPending ? null : undefined);
   const primaryQuery = useMemo(
-    () => (shown ? extractPrimaryQuery(shown.tool, shown.args) : null),
-    [shown],
+    () => (shown ? extractPrimaryQuery(shown.tool, shown.args, serviceLabel) : null),
+    [shown, serviceLabel],
   );
 
   const argsObj = useMemo(() => (shown ? asPlainObject(shown.args) : null), [shown]);
@@ -320,8 +322,6 @@ export function EvidenceDrawer({ item, onClose }: { item: EvidenceItem | null; o
     return list;
   }, [shown, effectiveRaw, t]);
 
-  const config = useTelemetryConfig();
-  const serviceLabel = config.data?.loki_service_label ?? (config.isPending ? null : undefined);
   const sourceLink = useMemo(
     () => (shown ? sourceLinkFor({ tool: shown.tool, args: shown.args, at: shown.at }, serviceLabel) : null),
     [shown, serviceLabel],

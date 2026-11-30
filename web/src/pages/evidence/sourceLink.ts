@@ -441,7 +441,7 @@ export function supportingLines(result: string, citedText: string): Set<number> 
 }
 
 /** Extracts the main query or command from a tool call's arguments for preview cards and drawers. */
-export function extractPrimaryQuery(tool: string, args: unknown): { kind: 'query' | 'command'; text: string } | null {
+export function extractPrimaryQuery(tool: string, args: unknown, serviceLabel: string | null = 'service_name'): { kind: 'query' | 'command'; text: string } | null {
   const record = asRecord(args);
   if (!record) return null;
 
@@ -498,7 +498,7 @@ export function extractPrimaryQuery(tool: string, args: unknown): { kind: 'query
   if (query) return { kind: 'query', text: query };
 
   if (tool === 'log_overview' || tool === 'log_stats') {
-    const derived = deriveLogQuery(record);
+    const derived = deriveLogQuery(record, serviceLabel);
     if (derived) return { kind: 'query', text: derived };
   }
 
