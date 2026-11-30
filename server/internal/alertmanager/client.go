@@ -179,40 +179,24 @@ type Matcher struct {
 	IsEqual bool   `json:"isEqual"`
 }
 
+type alertResponse struct {
+	AlertState
+	Status struct {
+		State       string   `json:"state"`
+		SilencedBy  []string `json:"silencedBy"`
+		InhibitedBy []string `json:"inhibitedBy"`
+	} `json:"status"`
+}
+
 // Alerts lists the alerts Alertmanager holds (active, silenced and inhibited) that match every
 // matcher. It queries all members concurrently and merges by fingerprint in address order. An
 // alert is suppressed if any member reports it suppressed, and its suppressing IDs are combined.
 // It returns a joined error only when every member fails.
 func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, error) {
-	addresses := c.Addresses()
-	if len(addresses) == 0 {
+	responses, errs := c.fetchAlerts(ctx, matchers)
+	if len(responses) == 0 {
 		return nil, ErrNotConfigured
 	}
-	query := url.Values{
-		"active": {"true"}, "silenced": {"true"}, "inhibited": {"true"}, "unprocessed": {"true"},
-	}
-	addMatcherFilters(query, matchers)
-	endpoint := "/api/v2/alerts?" + query.Encode()
-
-	responses := make([][]struct {
-		AlertState
-		Status struct {
-			State       string   `json:"state"`
-			SilencedBy  []string `json:"silencedBy"`
-			InhibitedBy []string `json:"inhibitedBy"`
-		} `json:"status"`
-	}, len(addresses))
-	errs := make([]error, len(addresses))
-	var wg sync.WaitGroup
-	for i, address := range addresses {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, errs[i] = c.request(ctx, address, http.MethodGet, endpoint, nil, &responses[i])
-		}()
-	}
-	wg.Wait()
-
 	if !slices.Contains(errs, nil) {
 		return nil, errors.Join(errs...)
 	}
@@ -249,6 +233,47 @@ func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, 
 		}
 	}
 	return alerts, nil
+}
+
+// ActiveFingerprints lists the fingerprints of all alerts held by any Alertmanager member.
+// Unlike Alerts, it fails if any member fails: a partial list could make a firing alert look resolved.
+func (c *Client) ActiveFingerprints(ctx context.Context) (map[string]struct{}, error) {
+	responses, errs := c.fetchAlerts(ctx, nil)
+	if len(responses) == 0 {
+		return nil, ErrNotConfigured
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	fingerprints := make(map[string]struct{})
+	for _, response := range responses {
+		for _, alert := range response {
+			fingerprints[alert.Fingerprint] = struct{}{}
+		}
+	}
+	return fingerprints, nil
+}
+
+func (c *Client) fetchAlerts(ctx context.Context, matchers []Matcher) ([][]alertResponse, []error) {
+	addresses := c.Addresses()
+	query := url.Values{
+		"active": {"true"}, "silenced": {"true"}, "inhibited": {"true"}, "unprocessed": {"true"},
+	}
+	addMatcherFilters(query, matchers)
+	endpoint := "/api/v2/alerts?" + query.Encode()
+
+	responses := make([][]alertResponse, len(addresses))
+	errs := make([]error, len(addresses))
+	var wg sync.WaitGroup
+	for i, address := range addresses {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = c.request(ctx, address, http.MethodGet, endpoint, nil, &responses[i])
+		}()
+	}
+	wg.Wait()
+	return responses, errs
 }
 
 func addMatcherFilters(query url.Values, matchers []Matcher) {
