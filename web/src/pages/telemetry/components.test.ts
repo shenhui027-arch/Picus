@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupComponents } from './components';
+import { groupComponents, instancesByName } from './components';
 import type { ServiceComponent } from './servicesApi';
 
 const component = (name: string, more: Partial<ServiceComponent> = {}): ServiceComponent => ({
@@ -58,5 +58,19 @@ describe('groupComponents', () => {
     expect(groups.middleware).toEqual([]);
     expect(groups.observability).toEqual([]);
     expect(groups.system).toEqual([]);
+  });
+});
+
+describe('instancesByName', () => {
+  it('collapses same-name instances into one entry linking the first', () => {
+    expect(instancesByName([
+      { id: 7, name: 'redis@redis:6379' },
+      { id: 3, name: 'mysql' },
+      { id: 9, name: 'redis@redis:6379' },
+      { id: 12, name: 'redis@redis:6379' },
+    ])).toEqual([
+      { name: 'redis@redis:6379', id: 7, count: 3 },
+      { name: 'mysql', id: 3, count: 1 },
+    ]);
   });
 });

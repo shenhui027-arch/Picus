@@ -3,7 +3,7 @@ import { Activity, ChevronRight, Database, FileText, Gauge } from 'lucide-react'
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Count, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
-import { componentAbnormal, componentRoleOrder, groupComponents } from './components';
+import { componentAbnormal, componentRoleOrder, groupComponents, instancesByName } from './components';
 import { InstrumentationButton } from './InstrumentationDrawer';
 import { logsHref, metricsHref, quoted, serviceLogQuery } from './links';
 import type { ComponentCounts, ComponentRole, LivenessCheck, ServiceComponent } from './servicesApi';
@@ -107,20 +107,22 @@ function Row({ component, seconds, quiet = false }: { component: ServiceComponen
       <div role="cell" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span className={`truncate font-mono text-[13px] ${abnormal ? 'font-semibold text-fg' : quiet ? 'text-muted' : 'text-fg/90'}`}>{component.name}</span>
         {component.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
-        {component.middleware.map(mw => (
+        {instancesByName(component.middleware).map(mw => (
           <Tooltip key={mw.id} content={t('services.components.middleware')}>
             <Link to={`/devices/middleware/${mw.id}`} className="motion-fast inline-flex items-center gap-1 rounded bg-accent-soft px-1.5 font-mono text-[11px] leading-[18px] text-accent-text transition-[filter] hover:brightness-125">
               <Database size={11} aria-hidden />
               {mw.name}
+              {mw.count > 1 && <span className="tabular-nums opacity-70">×{mw.count}</span>}
             </Link>
           </Tooltip>
         ))}
         {component.monitors?.length
-          ? component.monitors.map(mw => (
+          ? instancesByName(component.monitors).map(mw => (
             <Tooltip key={`m${mw.id}`} content={t('services.components.monitorsHint')}>
               <Link to={`/devices/middleware/${mw.id}`} className="motion-fast inline-flex items-center gap-1 rounded border border-line px-1.5 font-mono text-[11px] leading-[16px] text-muted transition-colors hover:border-line-strong hover:text-fg">
                 <Gauge size={11} aria-hidden />
                 {t('services.components.monitors', { name: mw.name })}
+                {mw.count > 1 && <span className="tabular-nums opacity-70">×{mw.count}</span>}
               </Link>
             </Tooltip>
           ))
