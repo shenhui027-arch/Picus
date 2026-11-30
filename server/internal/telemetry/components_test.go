@@ -41,6 +41,8 @@ func TestComponentRole(t *testing.T) {
 		{componentItem{Name: "starrocks-be"}, false, roleMiddleware},
 		{componentItem{Name: "keepalived"}, false, roleMiddleware},
 		{componentItem{Name: "kafka-exporter"}, false, roleObservability},
+		{componentItem{Name: "mysql", MonitorsKind: []string{"mysql"}}, false, roleMiddleware},
+		{componentItem{Name: "redis", Monitors: []componentMiddleware{{ID: 3}}}, false, roleMiddleware},
 		{componentItem{Name: "ruoyi"}, false, roleApplication},
 		{componentItem{Name: "webhook-echo"}, false, roleApplication},
 		{componentItem{Name: "hungry_hodgkin"}, false, roleApplication},
@@ -105,6 +107,7 @@ func TestStreamForm(t *testing.T) {
 		{"container", map[string]string{"service_name": "web", "container": "web-1", "host": "node-1", "instance": "web-1"}, "container", false, "node-1"},
 		{"pod", map[string]string{"service_name": "api", "pod": "api-7f9c", "container": "api", "k8s_node_name": "worker-3", "instance": "shop/api-7f9c:api"}, "pod", false, "worker-3"},
 		{"pod instance is not a machine", map[string]string{"service_name": "api", "k8s_pod_name": "api-7f9c", "instance": "shop/api-7f9c:api"}, "pod", false, ""},
+		{"journal named by the job", map[string]string{"service_name": "kernel", "job": "systemd-journal", "host": "node-3"}, "host", true, "node-3"},
 		{"nothing to tell", map[string]string{"service_name": "x", "level": "info"}, "", false, ""},
 		{"empty label values say nothing", map[string]string{"service_name": "x", "container": "", "unit": ""}, "", false, ""},
 	}
@@ -297,8 +300,13 @@ func TestComponentsClassifiedByGenericSignals(t *testing.T) {
 func TestServicesExportKeepsComponents(t *testing.T) {
 	prom := httptest.NewServer(promFixture(fresh))
 	defer prom.Close()
-	loki := lokiStreamsFixture(t, []string{"cron-runner", "demo-worker", "timerd"},
-		[]map[string]string{{"service_name": "timerd", "unit": "timerd.service"}})
+	// stale-name is in the label index but has no stream in the range, so it is not listed.
+	loki := lokiStreamsFixture(t, []string{"cron-runner", "demo-worker", "stale-name", "timerd"},
+		[]map[string]string{
+			{"service_name": "timerd", "unit": "timerd.service"},
+			{"service_name": "cron-runner", "container": "cron-runner"},
+			{"service_name": "demo-worker", "container": "demo-worker"},
+		})
 	defer loki.Close()
 	states, err := newModule(prom.URL, loki.URL, "").Services(t.Context())
 	if err != nil {

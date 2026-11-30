@@ -246,6 +246,14 @@ func streamForm(labels map[string]string) (runtime string, journal bool) {
 	if hasAny(journalLabels) {
 		return runtimeHost, true
 	}
+	// Collectors also name the source in the job label, e.g. job="systemd-journal" or "syslog".
+	for key, value := range labels {
+		if strings.EqualFold(key, "job") {
+			if v := strings.ToLower(value); strings.Contains(v, "journal") || strings.Contains(v, "syslog") {
+				return runtimeHost, true
+			}
+		}
+	}
 	if hasAny(fileLabels) {
 		return runtimeHost, false
 	}
@@ -389,6 +397,11 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 				continue
 			}
 			c := byName[name]
+			// Label values come from Loki's index, which can name streams with no entry in the range;
+			// when the streams were read, a log-only name without one is not listed.
+			if c == nil && data.streamsErr == nil && origins[name] == nil {
+				continue
+			}
 			if c == nil {
 				c = add(componentItem{Name: name})
 				liveness, checks, seen := sockets.judgeProcess(name)
@@ -468,6 +481,11 @@ func componentRole(cat *catalog.Catalog, c *componentItem, journal bool) string 
 	if cat.Kind(processFamily) == catalog.InfraDaemon {
 		return roleSystem
 	}
+	// A name that is a middleware family is that middleware, even when its scrape job reads it
+	// through an exporter (a job called mysql or redis monitors the instance it is named after).
+	if cat.Kind(middlewareFamily(cat, name)) == catalog.Middleware {
+		return roleMiddleware
+	}
 	family := cat.ComponentFamily(name)
 	if len(c.Monitors) > 0 || len(c.MonitorsKind) > 0 || cat.CollectorProduct(name, "") ||
 		cat.ObservabilityProduct(name) || cat.Kind(family) == catalog.Collector || cat.Kind(processFamily) == catalog.Collector {
@@ -481,19 +499,25 @@ func componentRole(cat *catalog.Catalog, c *componentItem, journal bool) string 
 	if len(c.Middleware) > 0 {
 		return roleMiddleware
 	}
-	if family == "" {
-		family, _ = cat.ProcessFamily(name, cat.OwnTail)
+	return roleApplication
+}
+
+// middlewareFamily resolves a component name to a catalog family: the family or alias itself, a
+// family executable with its own tail (OwnTail), or a family followed by one of its declared roles
+// (starrocks-fe). It returns "" when none applies.
+func middlewareFamily(cat *catalog.Catalog, name string) string {
+	if family := cat.ComponentFamily(name); family != "" {
+		return family
 	}
-	// A family name followed by one of its declared roles, such as starrocks-fe.
-	if words := catalog.SplitWords(name); family == "" && len(words) == 2 {
-		if f := cat.ComponentFamily(words[0]); f != "" {
-			if _, ok := cat.ComponentRole(f, words[1]); ok {
-				family = f
+	if family, _ := cat.ProcessFamily(name, cat.OwnTail); family != "" {
+		return family
+	}
+	if words := catalog.SplitWords(name); len(words) == 2 {
+		if family := cat.ComponentFamily(words[0]); family != "" {
+			if _, ok := cat.ComponentRole(family, words[1]); ok {
+				return family
 			}
 		}
 	}
-	if cat.Kind(family) == catalog.Middleware {
-		return roleMiddleware
-	}
-	return roleApplication
+	return ""
 }

@@ -27,7 +27,7 @@ const (
 	rateWindow        = 5 * time.Minute
 	// knownLookback is the least span-metrics history a service is remembered over: a traced service
 	// without requests in the selected range is listed as idle instead of falling back to a component.
-	knownLookback = 24 * time.Hour
+	knownLookback = 7 * 24 * time.Hour
 	// traceStaleAfter: the generator writes every few seconds, so a newest sample older than this
 	// means it stopped writing rather than lagging behind.
 	traceStaleAfter = 120 * time.Second

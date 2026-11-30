@@ -480,7 +480,7 @@ func TestServicesKeepHistoricalTracesAsIdle(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		// This service has samples two hours before the requested end, outside the one-hour range.
-		if !strings.Contains(q, "[3600s])) or 0 * ") || !strings.HasSuffix(q, "[86400s]))") {
+		if !strings.Contains(q, "[3600s])) or 0 * ") || !strings.HasSuffix(q, "[604800s]))") {
 			t.Errorf("discovery query = %s", q)
 			_, _ = w.Write([]byte(promVector()))
 			return

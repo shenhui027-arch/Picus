@@ -707,7 +707,8 @@
       "runModeLabel": "启动方式",
       "systemd": "systemd",
       "docker": "Docker",
-      "offlineHint": "离线安装：从 OBI GitHub Releases 下载 {{file}} 放到 /usr/local/bin/obi"
+      "offlineHint": "离线安装：从 OBI GitHub Releases 下载 {{file}} 放到 /usr/local/bin/obi",
+      "useSdk": "这台主机跑不了 OBI，请改用探针 / SDK 接入。"
     },
     "status": {
       "running": "{{agent}} 运行中",
