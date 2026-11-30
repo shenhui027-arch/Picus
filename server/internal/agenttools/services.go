@@ -26,7 +26,7 @@ func (t *toolset) getServiceOverview() agent.Tool {
 	return tool("get_service_overview", "应用性能", []string{"服务健康", "故障总览", "service health", "RED"},
 		brief("要看各服务现在是否健康时用：返回健康状态、请求量、错误率、P99 和下游依赖的状态。", agent.RoleAssistant, agent.RoleInvestigation),
 		"调查起步时查服务当前健康和异常下游。services 是有调用链的服务，含状态和原因、rps（次/秒）、error_rate（0–1）、p99_seconds（秒）、实例数和下游状态。"+
-			"状态 ok 正常，degraded 降级，down 故障，idle 无近期请求，unknown 指标停更或缺失。无请求时错误率和延迟为 null。warnings 说明指标缺失。"+
+			"状态 ok 正常，degraded 降级，down 故障，idle 无近期请求，unknown 指标停更或缺失。无请求时错误率和延迟为 null。warnings 说明指标缺失。trace_metrics 给出当前指标名、延迟单位和查询匹配器。"+
 			"components 是从日志或 Prometheus 抓取发现的组件，含总数、角色计数 role_counts 和存活计数 liveness_counts（up 存活、partial 部分异常、down 无响应、unknown 未知）。"+
 			"角色有 application（业务应用，待接入调用链）、middleware（中间件）、observability（观测或平台组件）、system（系统组件）。listed 默认只列 down 和 partial，详情含 role、checks、主机和中间件实例。",
 		serviceOverviewSchema, t.runServiceOverview)
@@ -145,6 +145,7 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		} `json:"items"`
 		Components    []overviewComponent `json:"components"`
 		WindowSeconds int                 `json:"window_seconds"`
+		TraceMetrics  map[string]string   `json:"trace_metrics"`
 		Warnings      []struct {
 			Code   string         `json:"code"`
 			Params map[string]any `json:"params"`
@@ -171,16 +172,17 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		Dependencies []dependency `json:"dependencies,omitempty"`
 	}
 	out := struct {
-		Window        windowOut      `json:"window"`
-		RateWindowSec int            `json:"rate_window_seconds"`
-		Total         int            `json:"total"`
-		StatusCounts  map[string]int `json:"status_counts"`
-		Services      []service      `json:"services"`
-		Components    componentsOut  `json:"components"`
-		Warnings      []string       `json:"warnings,omitempty"`
-		Note          string         `json:"note,omitempty"`
+		Window        windowOut         `json:"window"`
+		RateWindowSec int               `json:"rate_window_seconds"`
+		TraceMetrics  map[string]string `json:"trace_metrics,omitempty"`
+		Total         int               `json:"total"`
+		StatusCounts  map[string]int    `json:"status_counts"`
+		Services      []service         `json:"services"`
+		Components    componentsOut     `json:"components"`
+		Warnings      []string          `json:"warnings,omitempty"`
+		Note          string            `json:"note,omitempty"`
 	}{
-		Window: win.out(), RateWindowSec: resp.WindowSeconds, StatusCounts: map[string]int{}, Services: []service{},
+		Window: win.out(), RateWindowSec: resp.WindowSeconds, TraceMetrics: resp.TraceMetrics, StatusCounts: map[string]int{}, Services: []service{},
 		Components: componentsOut{
 			LivenessCounts: map[string]int{}, Listed: []componentOut{},
 			RoleCounts: map[string]int{"application": 0, "middleware": 0, "observability": 0, "system": 0},

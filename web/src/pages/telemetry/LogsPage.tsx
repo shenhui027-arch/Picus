@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
 import { Button, Drawer, EmptyState, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
-import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
 import { defaultLogQuery, exploreLogQuery } from './links';
@@ -131,7 +131,7 @@ function VolumeSection({ query, range, runSeq }: { query: string; range: TimeRan
   );
 }
 
-function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: TimeRange; runSeq: number; onPick: (label: string, value: string) => void }) {
+function FacetsAside({ query, serviceLabel, range, runSeq, onPick }: { query: string; serviceLabel: string; range: TimeRange; runSeq: number; onPick: (label: string, value: string) => void }) {
   const { t } = useTranslation('telemetry');
   const facets = useQuery({
     queryKey: ['telemetry', 'logs', 'facets', query, range.start, range.end, runSeq],
@@ -142,10 +142,10 @@ function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: T
   const groups = (facets.data?.items ?? []).filter(group => group.values.length > 0);
   // A label with a picked value lists its values as if it were not picked (the other filters still apply), so another
   // value can replace it in one click. Same query key shape as above, so going back to that query reuses the result.
-  const pickedGroups = groups.filter(g => facetValue(query, g.label) !== undefined);
+  const pickedGroups = groups.filter(g => facetValue(query, g.label, serviceLabel) !== undefined);
   const unpicked = useQueries({
     queries: pickedGroups.map(group => {
-      const other = withoutFacet(query, group.label);
+      const other = withoutFacet(query, group.label, serviceLabel);
       return {
         queryKey: ['telemetry', 'logs', 'facets', other, range.start, range.end, runSeq],
         queryFn: () => fetchFacets(other, range),
@@ -168,18 +168,19 @@ function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: T
         <p role="status" className="text-xs leading-5 text-dim">{t('logs.facets.empty')}</p>
       ) : (
         groups.map(group => {
-          const picked = facetValue(query, group.label);
+          const picked = facetValue(query, group.label, serviceLabel);
+          const title = t(`logs.facets.fields.${group.label === serviceLabel ? 'service_name' : group.label}`, { defaultValue: group.title });
           const i = pickedGroups.indexOf(group);
           const values = unpicked[i]?.data?.items.find(g => g.label === group.label)?.values ?? group.values;
           return (
             <div key={group.label} className="flex flex-col gap-1">
-              <h2 className="text-xs font-semibold leading-[18px] text-dim">{t(`logs.facets.fields.${group.label}`, { defaultValue: group.title })}</h2>
+              <h2 className="text-xs font-semibold leading-[18px] text-dim">{title}</h2>
               {values.map(item => {
                 const active = item.value === picked;
                 return (
                   <Tooltip
                     key={item.value}
-                    content={active ? t('logs.facets.unpick') : t('logs.facets.pick', { field: t(`logs.facets.fields.${group.label}`, { defaultValue: group.title }), value: item.value })}
+                    content={active ? t('logs.facets.unpick') : t('logs.facets.pick', { field: title, value: item.value })}
                   >
                     <button
                       type="button"
@@ -395,7 +396,11 @@ export function LogsPage() {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const depth = historyDepth(location.state);
-  const applied = exploreLogQuery(params);
+  const config = useTelemetryConfig();
+  const serviceLabel = config.data?.loki_service_label ?? 'service_name';
+  const defaultQuery = defaultLogQuery(serviceLabel);
+  const queryReady = params.has('q') || !config.isPending;
+  const applied = exploreLogQuery(params, serviceLabel);
   const fromParam = params.get('from');
   const toParam = params.get('to');
   const fixed = useMemo(() => fixedRange(fromParam, toParam), [fromParam, toParam]);
@@ -459,11 +464,12 @@ export function LogsPage() {
   };
 
   // A facet click picks a value, swaps it for another of the same label, or clears it when picked again.
-  const pick = (label: string, value: string) => run(toggleFacet(applied, label, value));
+  const pick = (label: string, value: string) => run(toggleFacet(applied, label, value, serviceLabel));
 
   const logs = useQuery({
     queryKey: ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq],
     queryFn: () => fetchLogs(applied, range),
+    enabled: queryReady,
     staleTime: 30_000,
     retry: false,
   });
@@ -479,7 +485,7 @@ export function LogsPage() {
             actions={
               <>
                 <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
-                <GrafanaLink source="loki" query={applied} range={range} />
+                {queryReady && <GrafanaLink source="loki" query={applied} range={range} />}
               </>
             }
           />
@@ -496,12 +502,14 @@ export function LogsPage() {
               <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
               <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />
             </div>
-            <Button type="submit" variant="primary">{t('logs.run')}</Button>
+            <Button type="submit" variant="primary" disabled={!queryReady}>{t('logs.run')}</Button>
           </form>
         </div>
       }
     >
-      {logs.isError ? (
+      {!queryReady ? (
+        <div className="px-4 py-5 md:px-7"><Skeleton height={24} /></div>
+      ) : logs.isError ? (
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-7">
           <Panel>
             <SourceErrorState error={logs.error} onRetry={() => run(applied)} />
@@ -509,10 +517,10 @@ export function LogsPage() {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <FacetsAside query={applied} range={range} runSeq={runSeq} onPick={pick} />
+          <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
             <VolumeSection query={applied} range={range} runSeq={runSeq} />
-            <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultLogQuery ? undefined : () => run(defaultLogQuery)} />
+            <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
           </div>
         </div>
       )}

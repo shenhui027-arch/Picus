@@ -1462,21 +1462,19 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 			}
 		}
 	}
-	if len(scope.Services) > 0 {
-		scope.Selector = logSelector(scope.Services)
-	} else {
-		scope.Selector = `{service_name=~".+"}`
-	}
 	var logs logRouteOverview
 	var logErr error
 	logNotePrefix := "日志不可用："
-	if logLabel != "" {
-		scope.setEnvironment(logLabel, logEnv)
-	} else if a.Environment != "" && len(metrics.Resolved) > 0 {
+	if logLabel == "" && a.Environment != "" && len(metrics.Resolved) > 0 {
 		logErr = fmt.Errorf("%s；同名服务的日志会混在一起，未计入", logScopeNote)
 		logNotePrefix = "日志："
 	}
 	if logErr == nil {
+		scope.serviceLabel = t.logServiceLabel(ctx, user)
+		scope.Selector = logSelector(scope.Services, scope.serviceLabel, "", "")
+		if logLabel != "" {
+			scope.setEnvironment(logLabel, logEnv)
+		}
 		baseline, _, blind, baselineErr := t.overviewBaseline(ctx, user, fault, scope, "", "")
 		for _, note := range blind {
 			in.Unchecked = append(in.Unchecked, "日志基线："+note)

@@ -20,24 +20,74 @@ import (
 )
 
 const (
-	apmCalls       = "traces_spanmetrics_calls_total"
-	apmLatency     = "traces_spanmetrics_latency_bucket"
-	apmEdges       = "traces_service_graph_request_total"
-	apmFailed      = "traces_service_graph_request_failed_total"
-	apmEdgeLatency = "traces_service_graph_request_server_seconds_bucket"
-	apmEdgeLabels  = "client,server,client_service_namespace,server_service_namespace,client_deployment_environment,server_deployment_environment,connection_type,virtual_node,client_db_system,client_server_address,client_server_port"
-	apmServerKind  = `span_kind=~"SPAN_KIND_SERVER|SERVER|server"`
+	apmEdgeLabels = "client,server,client_service_namespace,server_service_namespace,client_deployment_environment,server_deployment_environment,connection_type,virtual_node,client_db_system,client_server_address,client_server_port"
+	apmServerKind = `span_kind=~"SPAN_KIND_SERVER|SERVER|Server|server"`
 )
 
-// IsAPMLatencyMetric identifies the latency histograms used by the service and edge catalog.
-func IsAPMLatencyMetric(name string) bool {
-	return name == apmLatency || name == apmEdgeLatency
+// APMMetricRole classifies metric names declared by the service and edge dialects.
+func APMMetricRole(name string) string {
+	directory := activeDialects.Load()
+	for _, d := range slices.Concat(directory.byObject[objectSpan], directory.byObject[objectServiceGraph]) {
+		if name == directory.metrics[d.Trace.Requests].actual {
+			return "requests"
+		}
+		for _, h := range slices.Concat(d.Trace.Duration, d.Trace.ClientDuration) {
+			actual := directory.metrics[h.Metric].actual
+			if name == actual || name == strings.TrimSuffix(actual, "_bucket") {
+				return "latency"
+			}
+		}
+	}
+	return ""
+}
+
+func IsAPMLatencyMetric(name string) bool { return APMMetricRole(name) == "latency" }
+
+// APMErrorMatcher recognizes the declared span status labels and exact error values.
+func APMErrorMatcher(metric, label, value string, alternatives bool) bool {
+	directory := activeDialects.Load()
+	for _, d := range directory.byObject[objectSpan] {
+		role := d.Labels["status"]
+		if directory.metrics[d.Trace.Requests].actual != metric || (label != role.Default && !slices.Contains(role.Candidates, label)) {
+			continue
+		}
+		values := []string{value}
+		if alternatives {
+			values = strings.Split(value, "|")
+		}
+		for _, v := range values {
+			if !slices.Contains([]string{"STATUS_CODE_ERROR", "Error", "ERROR", "error"}, v) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 type apmSelector struct {
 	match []string
 	group string
 	edges bool
+	trace traceMetrics
+}
+
+func (s *apmSelector) bindTrace(trace traceMetrics) {
+	s.trace = trace
+	if !s.edges {
+		for i, matcher := range s.match {
+			if value, ok := strings.CutPrefix(matcher, "service="); ok {
+				s.match[i] = trace.service + "=" + value
+			}
+		}
+	}
+}
+
+func (s apmSelector) metricGroup() traceMetricGroup {
+	if s.edges {
+		return s.trace.graph
+	}
+	return s.trace.span
 }
 
 func apmSelect(q url.Values, mode string) (apmSelector, error) {
@@ -105,32 +155,29 @@ func (s apmSelector) aggregate(metric, extra, fn string, seconds, days int, buck
 }
 
 func (s apmSelector) histogram(fn string, seconds, days int) string {
-	metric := apmLatency
-	if s.edges {
-		metric = apmEdgeLatency
-	}
-	return s.aggregate(metric, "", fn, seconds, days, true)
+	return s.aggregate(s.metricGroup().duration, "", fn, seconds, days, true)
 }
 
 func (s apmSelector) red(fn string, seconds, days int) (calls, errorRate, histogram string) {
-	metric := apmCalls
-	if s.edges {
-		metric = apmEdges
-	}
+	metric := s.metricGroup().requests
 	calls = s.aggregate(metric, "", fn, seconds, days, false)
 	if s.edges {
-		failed := s.aggregate(apmFailed, "", fn, seconds, days, false)
+		failed := s.aggregate(s.trace.graph.failed, "", fn, seconds, days, false)
 		errorRate = "(" + failed + " / (" + calls + " > 0))"
 	} else {
-		failed := s.aggregate(metric, `status_code=~"STATUS_CODE_ERROR|ERROR|error"`, fn, seconds, days, false)
-		unlabelled := s.aggregate(metric, `status_code=""`, fn, seconds, days, false)
+		failed := s.aggregate(metric, s.trace.statusCode+traceErrors, fn, seconds, days, false)
+		unlabelled := s.aggregate(metric, s.trace.statusCode+`=""`, fn, seconds, days, false)
 		errorRate = "((" + failed + " or (" + calls + " * 0)) / (" + calls + " > 0) unless " + unlabelled + ")"
 	}
 	return calls, errorRate, s.histogram(fn, seconds, days)
 }
 
-func apmQuantile(q, histogram string) string {
-	return "histogram_quantile(" + q + ", " + histogram + ") * 1000"
+func (s apmSelector) quantile(q, histogram string) string {
+	expr := "histogram_quantile(" + q + ", " + histogram + ")"
+	if !s.metricGroup().durationMillis {
+		expr += " * 1000"
+	}
+	return expr
 }
 
 type apmRow struct {
@@ -198,8 +245,9 @@ func (m *Module) apmBreakdown(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	selector.bindTrace(m.traceMetricProbe(ctx, prom, base))
 	calls, errorRate, histogram := selector.red("increase", tr.seconds(), 0)
-	queries := []string{calls, errorRate, apmQuantile("0.50", histogram), apmQuantile("0.95", histogram), apmQuantile("0.99", histogram)}
+	queries := []string{calls, errorRate, selector.quantile("0.50", histogram), selector.quantile("0.95", histogram), selector.quantile("0.99", histogram)}
 	vectors := make([]model.Vector, len(queries))
 	warnings := make([]v1.Warnings, len(queries))
 	g, ctx := errgroup.WithContext(ctx)
@@ -306,13 +354,14 @@ func (m *Module) apmCapabilities(w http.ResponseWriter, r *http.Request, _ auth.
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	metrics := map[string]string{"requests": apmCalls + "{" + apmServerKind + "}", "errors": apmCalls + "{" + apmServerKind + `,status_code!=""}`,
-		"endpoints": apmCalls + "{" + apmServerKind + `,span_name!=""}`, "instances": apmCalls + "{" + apmServerKind + `,service_instance_id!=""}`,
-		"latency": apmLatency + "{" + apmServerKind + "}", "edges": apmEdges, "edge_errors": apmFailed, "edge_latency": apmEdgeLatency}
+	trace := m.traceMetricProbe(ctx, prom, base)
+	metrics := map[string]string{"requests": trace.span.requests + "{" + apmServerKind + "}", "errors": trace.span.requests + "{" + apmServerKind + "," + trace.statusCode + `!=""}`,
+		"endpoints": trace.span.requests + "{" + apmServerKind + `,span_name!=""}`, "instances": trace.span.requests + "{" + apmServerKind + `,service_instance_id!=""}`,
+		"latency": trace.span.duration + "{" + apmServerKind + "}", "edges": trace.graph.requests, "edge_errors": trace.graph.failed, "edge_latency": trace.graph.duration}
 	if service := r.URL.Query().Get("service"); service != "" {
 		for name, metric := range metrics {
-			if strings.HasPrefix(metric, apmCalls) || strings.HasPrefix(metric, apmLatency) {
-				metrics[name] = strings.TrimSuffix(metric, "}") + ",service=" + strconv.Quote(service) + "}"
+			if strings.HasPrefix(metric, trace.span.requests+"{") || strings.HasPrefix(metric, trace.span.duration+"{") {
+				metrics[name] = strings.TrimSuffix(metric, "}") + "," + trace.service + "=" + strconv.Quote(service) + "}"
 			}
 		}
 	}

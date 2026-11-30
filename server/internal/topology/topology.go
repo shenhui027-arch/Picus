@@ -100,7 +100,8 @@ type Module struct {
 	assets assetsCache // the resource pages' reading of the graph
 	fusion fusionCache // the view fault groups read (fusion.go)
 
-	handoffs handoffCache
+	handoffs        handoffCache
+	serviceLiveness serviceLivenessCache
 
 	traceJoinsMu sync.Mutex
 	prevJoins    map[int64]traceJoin // immutable after publication by recordPresence

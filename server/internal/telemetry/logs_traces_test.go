@@ -185,7 +185,9 @@ func TestLogFacetsRunBothFieldsAndSortByCount(t *testing.T) {
 func TestLogLabels(t *testing.T) {
 	const servicePath = "/loki/api/v1/label/service_name/values"
 	const envPath = "/loki/api/v1/label/deployment_environment/values"
+	const labelsPath = "/loki/api/v1/labels"
 	loki := newFakeStore(map[string]canned{
+		labelsPath:  {200, `{"status":"success","data":["service_name","deployment_environment"]}`},
 		servicePath: {200, `{"status":"success","data":["order-api","cart-api"]}`},
 		envPath:     {200, `{"status":"success","data":["staging","prod"]}`},
 	})
@@ -213,9 +215,12 @@ func TestLogLabels(t *testing.T) {
 			t.Errorf("invalid label code = %v", code)
 		}
 	}
+	if got := len(loki.queries(labelsPath)); got != 1 {
+		t.Errorf("Loki label probes = %d, want 1", got)
+	}
 	loki.mu.Lock()
-	if got := len(loki.requests); got != 2 {
-		t.Errorf("Loki received %d requests, want only the two valid label lookups", got)
+	if got := len(loki.requests); got != 3 {
+		t.Errorf("Loki received %d requests, want one probe and two valid label lookups", got)
 	}
 	loki.mu.Unlock()
 	empty := newFakeStore(map[string]canned{"/loki/api/v1/label/service_name/values": {200, `{"status":"success"}`}})

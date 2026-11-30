@@ -4,6 +4,7 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"log/slog"
@@ -11,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -26,14 +29,18 @@ const (
 
 // Module serves /api/v1/telemetry/….
 type Module struct {
-	source  func(name string) config.Component // where each store is; replaced by UseSources
-	log     *slog.Logger
-	timeout time.Duration
-	maxBody int64 // largest upstream response accepted, in bytes
-	now     func() time.Time
-	loc     *time.Location
-	sockets Sockets // what the Edges see listening; nil when not connected
-	apm     config.APM
+	source            func(name string) config.Component // where each store is; replaced by UseSources
+	log               *slog.Logger
+	timeout           time.Duration
+	maxBody           int64 // largest upstream response accepted, in bytes
+	now               func() time.Time
+	loc               *time.Location
+	sockets           Sockets // what the Edges see listening; nil when not connected
+	liveness          func(context.Context, []ServiceID) map[ServiceID]Liveness
+	apm               config.APM
+	lokiServiceLabels []string
+	lokiLabelProbe    *sourceProbe[string]
+	traceProbe        *sourceProbe[traceMetrics]
 
 	devices DeviceLister
 	// capabilities is shared by the copies some routes make of the module.
@@ -52,8 +59,13 @@ func New(cfg config.Config, log *slog.Logger) *Module {
 	if cfg.APM.ApdexThreshold == 0 {
 		cfg.APM.ApdexThreshold = config.DefaultApdexThreshold
 	}
+	if len(cfg.Datasources.Loki.ServiceLabels) == 0 {
+		cfg.Datasources.Loki.ServiceLabels = config.DefaultLokiServiceLabels()
+	}
 	return &Module{source: cfg.Component, log: log, timeout: upstreamTimeout, maxBody: defaultMaxBody,
-		now: time.Now, apm: cfg.APM, capabilities: &capabilityState{kick: make(chan struct{}, 1)}}
+		now: time.Now, apm: cfg.APM, capabilities: &capabilityState{kick: make(chan struct{}, 1)},
+		lokiServiceLabels: cfg.Datasources.Loki.ServiceLabels, lokiLabelProbe: &sourceProbe[string]{},
+		traceProbe: &sourceProbe[traceMetrics]{}}
 }
 
 // sourceTransport is the one way requests reach a data source: scoped credentials and scrubbed errors.
@@ -134,6 +146,9 @@ func (m *Module) Register(r *httpapi.Router) {
 		{"/logs/volume", m.logVolume},
 		{"/logs/facets", m.logFacets},
 		{"/logs/labels", m.logLabels},
+		{"/logs/service-label", func(w http.ResponseWriter, r *http.Request, _ auth.User) {
+			httpapi.WriteJSON(w, http.StatusOK, map[string]string{"loki_service_label": m.lokiServiceLabel(r.Context())})
+		}},
 		{"/rca/anomalies", m.rcaAnomalies},
 		{"/rca/traces", m.rcaTraces},
 		{"/traces/services", m.traceServices},
@@ -161,10 +176,28 @@ func (m *Module) Register(r *httpapi.Router) {
 	})
 }
 
-func (m *Module) config(w http.ResponseWriter, _ *http.Request, _ auth.User) {
+func (m *Module) config(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	ctx := r.Context()
+	var labels string
+	var metrics map[string]string
+	var sources errgroup.Group
+	sources.Go(func() error {
+		labels = m.lokiServiceLabel(ctx)
+		return nil
+	})
+	sources.Go(func() error {
+		if prom, base, err := m.promAPI(); err == nil {
+			trace := m.traceMetricProbe(ctx, prom, base)
+			metrics = trace.labelsAndMetrics()
+		}
+		return nil
+	})
+	_ = sources.Wait()
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"grafana_url": m.source("Grafana").PublicURL,
-		"profiling":   m.apm.Profiles.Provider,
+		"grafana_url":        m.source("Grafana").PublicURL,
+		"profiling":          m.apm.Profiles.Provider,
+		"loki_service_label": labels,
+		"trace_metrics":      metrics,
 		"explore": map[string]*config.ExploreRef{
 			"prometheus": m.source(prometheusSource.name).Explore,
 			"loki":       m.source(lokiSource.name).Explore,

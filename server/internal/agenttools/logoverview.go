@@ -19,17 +19,20 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/logpattern"
 	"picus/internal/redact"
 )
 
 type scopeArgs struct {
+	All      bool     `json:"all"`
 	Service  string   `json:"service"`
 	Services []string `json:"services"`
 	Selector string   `json:"selector"`
 }
 
 const logScopeProperties = `
+    "all": {"type":"boolean","description":"为 true 时查看所有有服务标签的日志。与 service、services、selector 互斥。"},
     "service": {"type":"string","description":"一个服务名；log_overview 会包含它的上下游依赖。"},
     "services": {"type":"array","minItems":1,"maxItems":30,"items":{"type":"string"},"description":"只看这些服务，不扩展依赖。"},
     "selector": {"type":"string","description":"Loki 流选择器，不能带管道。"},
@@ -58,6 +61,9 @@ var logServiceName = regexp.MustCompile(`^[A-Za-z0-9_.:/-]+$`)
 
 func (a scopeArgs) validate() error {
 	n := 0
+	if a.All {
+		n++
+	}
 	if a.Service != "" {
 		n++
 	}
@@ -68,11 +74,11 @@ func (a scopeArgs) validate() error {
 		n++
 	}
 	if n != 1 {
-		return userError("service、services、selector 三选一：给一个服务名、一组服务名，或一个流选择器")
+		return userError("service、services、selector 或 all:true 只能选一项")
 	}
 	if a.Selector != "" {
 		if !strings.HasPrefix(a.Selector, "{") || !strings.HasSuffix(a.Selector, "}") || strings.Contains(a.Selector, "|") {
-			return userError("selector 只能是流选择器，例如 {service_name=\"checkout\"}，不能带管道；要过滤内容请用 query_logql")
+			return userError("selector 只能是流选择器，不能带管道；要过滤内容请用 query_logql")
 		}
 		return nil
 	}
@@ -91,32 +97,41 @@ func (a scopeArgs) validate() error {
 	return nil
 }
 
-func logSelector(names []string) string {
-	return logSelectorWith(names, "", "")
+func (t *toolset) logServiceLabel(ctx context.Context, user auth.User) string {
+	var body struct {
+		Label string `json:"loki_service_label"`
+	}
+	if err := t.get(ctx, user, "/api/v1/telemetry/logs/service-label", nil, &body); err == nil && body.Label != "" {
+		return body.Label
+	}
+	return config.DefaultLokiServiceLabels()[0]
 }
 
-func logSelectorWith(names []string, label, value string) string {
+func logSelector(names []string, serviceLabel, label, value string) string {
+	if serviceLabel == "" {
+		serviceLabel = config.DefaultLokiServiceLabels()[0]
+	}
 	suffix := "}"
 	if label != "" {
 		suffix = ", " + label + "=" + strconv.Quote(value) + suffix
-		if len(names) == 0 {
-			return `{service_name=~".+"` + suffix
-		}
+	}
+	if len(names) == 0 {
+		return "{" + serviceLabel + `=~".+"` + suffix
 	}
 	quote := func(s string) string {
 		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 	}
 	if len(names) == 1 {
-		return "{service_name=" + quote(names[0]) + suffix
+		return "{" + serviceLabel + "=" + quote(names[0]) + suffix
 	}
 	escaped := make([]string, len(names))
 	for i, name := range names {
 		escaped[i] = regexp.QuoteMeta(name)
 	}
-	return "{service_name=~" + quote(strings.Join(escaped, "|")) + suffix
+	return "{" + serviceLabel + "=~" + quote(strings.Join(escaped, "|")) + suffix
 }
 
-func (a scopeArgs) exactScope() logScope {
+func (t *toolset) exactLogScope(ctx context.Context, user auth.User, a scopeArgs) logScope {
 	if a.Selector != "" {
 		return logScope{How: "selector", Selector: a.Selector}
 	}
@@ -124,7 +139,12 @@ func (a scopeArgs) exactScope() logScope {
 	if a.Service != "" {
 		names = []string{a.Service}
 	}
-	return logScope{How: "services", Services: names, Selector: logSelector(names)}
+	label := t.logServiceLabel(ctx, user)
+	how := "services"
+	if a.All {
+		how = "all"
+	}
+	return logScope{How: how, Services: names, Selector: logSelector(names, label, "", ""), serviceLabel: label}
 }
 
 func (t *toolset) logWindow(a timeArgs, def, maxMinutes int) (window, error) {
@@ -144,7 +164,7 @@ func (t *toolset) logWindow(a timeArgs, def, maxMinutes int) (window, error) {
 func (t *toolset) logStats() agent.Tool {
 	return tool("log_stats", "日志", []string{"日志聚合", "频次", "Loki", "statistics"},
 		brief("要看日志量按级别、服务和时间怎么分布时用：返回精确的行数统计，不含日志原文。"),
-		"日志行数的真实分布，不取原文：时间窗内按级别、按服务（每个服务再分级别）的行数，以及按级别的时间走势（12 个时间桶）。何时用：先看哪个服务、哪个级别的日志在什么时候变多，再决定看谁的概览。参数：service、services、selector 三选一。数字由 Loki 直接统计，是精确的。", logStatsSchema, t.runLogStats)
+		"日志行数的真实分布，不取原文：时间窗内按级别、按服务（每个服务再分级别）的行数，以及按级别的时间走势（12 个时间桶）。何时用：先看哪个服务、哪个级别的日志在什么时候变多，再决定看谁的概览。参数：service、services、selector 或 all:true 选一项。数字由 Loki 直接统计，是精确的。", logStatsSchema, t.runLogStats)
 }
 
 type logStatsLevel struct {
@@ -178,10 +198,11 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	selector := a.exactScope().Selector
+	selector := t.exactLogScope(ctx, user, a.scopeArgs).Selector
 	q := url.Values{"query": {selector}}
 	w.values(q)
 	var resp struct {
+		ServiceLabel  string            `json:"service_label"`
 		Total         int64             `json:"total"`
 		Levels        []logStatsLevel   `json:"levels"`
 		Services      []logStatsService `json:"services"`
@@ -250,7 +271,7 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	} else {
 		for _, item := range resp.Services {
 			// The stats route uses this bucket for lines that carry no service label.
-			if item.Service == "(无 service_name)" {
+			if item.Service == "(无 "+cmp.Or(resp.ServiceLabel, config.DefaultLokiServiceLabels()[0])+")" {
 				continue
 			}
 			targets = appendTarget(targets, map[string]string{"service_name": item.Service})
@@ -315,17 +336,18 @@ type logScope struct {
 	Selector    string   `json:"selector"`
 	Environment string   `json:"environment,omitempty"`
 
+	serviceLabel     string
 	environmentLabel string
 }
 
 func (s *logScope) setEnvironment(label, value string) {
-	s.Selector = logSelectorWith(s.Services, label, value)
+	s.Selector = logSelector(s.Services, s.serviceLabel, label, value)
 	s.Environment, s.environmentLabel = value, label
 }
 
 // Breadth-first discovery keeps nearby services when the scope has to be capped.
 func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs, environment string) (logScope, []string) {
-	scope := a.exactScope()
+	scope := t.exactLogScope(ctx, user, a)
 	if a.Service == "" {
 		return scope, nil
 	}
@@ -417,7 +439,7 @@ func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs
 		blind = append(blind, fmt.Sprintf("依赖范围共有 %d 个服务，只保留最近的 30 个服务；更远的服务没有包含在概览里。", len(scope.Services)))
 		scope.Services = scope.Services[:30]
 	}
-	scope.Selector = logSelector(scope.Services)
+	scope.Selector = logSelector(scope.Services, scope.serviceLabel, "", "")
 	return scope, blind
 }
 
@@ -487,7 +509,7 @@ func (t *toolset) overviewBaseline(ctx context.Context, user auth.User, fault wi
 func (t *toolset) logOverview() agent.Tool {
 	out := tool("log_overview", "日志", []string{"日志模板", "聚类", "错误趋势", "Loki"},
 		brief("要知道服务及其上下游在故障前后日志变了什么时用：返回归并后的模板、前后行数和变化类型。", agent.RoleInvestigation),
-		"先对比故障窗和基线的日志模板，再读原文。service、services、selector 三选一，上游只包含直接调用者。"+
+		"先对比故障窗和基线的日志模板，再读原文。service、services、selector 或 all:true 选一项，上游只包含直接调用者。"+
 			"模板变量用 <*>，含两窗行数、级别、服务、首次出现时间和样例。new 新出现，surge 突增，gone 消失，steady 无明显变化。unseen 基线未读全，是否新增未知。unread 故障窗未读全，是否消失未知，count=0 也未确认。"+
 			"estimated、baseline_estimated 分别标记故障窗、基线的估算行数，其余为精确计数。优先展示新增或突增的 warn 及以上模板。排序按行数对数加权，低频模板也可能是根因线索。blind_spots 和 scan 说明覆盖范围及盲区。unmerged.singles 是故障窗只出现一次、未能归并的原文，值得逐条看。"+
 			"用 id 归并对比，拿 sample_ref 调 log_samples 取原文。按关键字或 trace_id 查原文用 query_logql。",
@@ -807,7 +829,7 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 	if len(scope.Services) > 0 {
 		names := slices.Clone(scope.Services)
 		slices.Sort(names)
-		selector = logSelectorWith(slices.Compact(names), scope.environmentLabel, scope.Environment)
+		selector = logSelector(slices.Compact(names), scope.serviceLabel, scope.environmentLabel, scope.Environment)
 	}
 	if matchers, err := parser.ParseMetricSelector(selector); err == nil {
 		parts := make([]string, 0, len(matchers))

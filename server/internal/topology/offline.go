@@ -70,7 +70,7 @@ func rawObjects(g *graph) []presenceObject {
 // recordPresence writes what changed since the last round to the presence timeline: objects whose
 // state changed, objects new to it, and objects that went (pruned, or gone from a snapshot).
 func (m *Module) recordPresence(ctx context.Context) error {
-	data, _ := m.statusFor(ctx)
+	data, _ := m.statusFor(ctx, nil)
 	var joins map[int64]traceJoin
 	err := m.store.inTx(ctx, func(tx pgx.Tx) error {
 		g, snap, err := m.graphIn(ctx, tx, data, false, true)
@@ -335,7 +335,7 @@ func (m *Module) confirmHandler(w http.ResponseWriter, r *http.Request, user aut
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_objects", fmt.Sprintf("一次确认 1 到 %d 个对象", maxConfirm))
 		return
 	}
-	data, _ := m.statusFor(r.Context())
+	data, _ := m.statusFor(r.Context(), nil)
 	done := []string{}
 	refused := []confirmRefusal{}
 	err := m.store.inTx(r.Context(), func(tx pgx.Tx) error {

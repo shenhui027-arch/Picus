@@ -1,11 +1,12 @@
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Tabs, TabsList, TabsTrigger } from '../../ui';
+import { useTelemetryConfig } from './common';
 import { facetValue } from './logqlFacets';
 
 export type ExploreTab = 'metrics' | 'logs' | 'traces';
 
-export function exploreTabParams(params: URLSearchParams, activeTab: ExploreTab, nextTab: ExploreTab): URLSearchParams {
+export function exploreTabParams(params: URLSearchParams, activeTab: ExploreTab, nextTab: ExploreTab, serviceLabel = 'service_name'): URLSearchParams {
   const next = new URLSearchParams({ tab: nextTab });
 
   // Carry the shared time window across all three tabs.
@@ -22,7 +23,7 @@ export function exploreTabParams(params: URLSearchParams, activeTab: ExploreTab,
   // The applied LogQL supplies the current facets when one is present.
   const rawQ = params.get('q');
   const host = activeTab === 'logs' && rawQ !== null ? facetValue(rawQ, 'host_name') : params.get('host');
-  const service = activeTab === 'logs' && rawQ !== null ? facetValue(rawQ, 'service_name') : params.get('service');
+  const service = activeTab === 'logs' && rawQ !== null ? facetValue(rawQ, serviceLabel, serviceLabel) : params.get('service');
   if (host) next.set('host', host);
   if (service) next.set('service', service);
 
@@ -45,10 +46,11 @@ export function ExploreTabs({ activeTab }: { activeTab: ExploreTab }) {
   const { t } = useTranslation('telemetry');
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const serviceLabel = useTelemetryConfig().data?.loki_service_label;
 
   function switchTab(nextValue: string) {
     const nextTab = nextValue === 'logs' || nextValue === 'traces' ? nextValue : 'metrics';
-    const next = exploreTabParams(params, activeTab, nextTab);
+    const next = exploreTabParams(params, activeTab, nextTab, serviceLabel);
     void navigate({ pathname: '/explore', search: `?${next.toString()}` });
   }
 

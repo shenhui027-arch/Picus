@@ -641,7 +641,7 @@ func serviceView(s *corev1.Service) Service {
 		ports = append(ports, ServicePort{Name: p.Name, Port: p.Port, TargetPort: target, NodePort: p.NodePort, Protocol: protocol})
 	}
 	return Service{Namespace: s.Namespace, Name: s.Name, Type: string(s.Spec.Type), ClusterIP: s.Spec.ClusterIP,
-		ExternalIPs: external, Ports: ports, Selector: copyLabels(s.Spec.Selector), CreatedAt: s.CreationTimestamp.Time}
+		clusterIPs: s.Spec.ClusterIPs, ExternalIPs: external, Ports: ports, Selector: copyLabels(s.Spec.Selector), CreatedAt: s.CreationTimestamp.Time}
 }
 
 // selects reports whether the selector (non-empty) matches the labels.

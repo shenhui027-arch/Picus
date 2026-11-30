@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -143,29 +142,28 @@ func presentEdge(e *gedge) edgeView {
 		LastSeenAt: e.LastSeen, LastTrafficAt: e.LastTraffic, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources, Presence: e.presence, Objects: e.objects, APMSelectors: selectors}
 }
 
-// statusFor reads what node statuses are judged from, side by side. A source that cannot be read
-// leaves its nodes unknown and adds a warning.
-func (m *Module) statusFor(ctx context.Context) (statusData, []*reason) {
-	var data statusData
-	var devErr, telErr error
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		list, err := m.devices.Devices(ctx)
-		if devErr = err; err == nil {
-			data.devices = make(map[int64]devices.Device, len(list))
-			for _, d := range list {
-				data.devices[d.ID] = d
-			}
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		data.services, telErr = m.telemetry.Services(ctx)
-		data.tracesOK = telErr == nil
-	}()
-	wg.Wait()
+func (m *Module) deviceStatuses(ctx context.Context) (map[int64]devices.Device, error) {
+	list, err := m.devices.Devices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]devices.Device, len(list))
+	for _, d := range list {
+		out[d.ID] = d
+	}
+	return out, nil
+}
+
+// statusFor reads the inputs for topology verdicts. When the caller already has a graph snapshot,
+// telemetry uses its liveness evidence directly.
+func (m *Module) statusFor(ctx context.Context, snap *snapshot) (statusData, []*reason) {
+	devs, devErr := m.deviceStatuses(ctx)
+	if snap != nil {
+		down := newLives(*snap, m.health(*snap, devs)).serviceLiveness()
+		ctx = context.WithValue(ctx, graphLivenessKey{}, down)
+	}
+	services, telErr := m.telemetry.Services(ctx)
+	data := statusData{devices: devs, services: services, tracesOK: telErr == nil}
 	warnings := []*reason{}
 	if devErr != nil {
 		m.log.Warn("list devices for topology status", "error", devErr)
@@ -179,19 +177,11 @@ func (m *Module) statusFor(ctx context.Context) (statusData, []*reason) {
 
 // loadGraph reads the graph and judges its statuses.
 func (m *Module) loadGraph(ctx context.Context, fold, containers bool) (*graph, snapshot, []*reason, statusData, error) {
-	var data statusData
-	var warnings []*reason
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		data, warnings = m.statusFor(ctx)
-	}()
 	snap, err := m.store.load(ctx)
-	wg.Wait()
 	if err != nil {
-		return nil, snap, nil, data, err
+		return nil, snap, nil, statusData{}, err
 	}
+	data, warnings := m.statusFor(ctx, &snap)
 	return m.presentGraph(snap, data, fold, containers), snap, warnings, data, nil
 }
 

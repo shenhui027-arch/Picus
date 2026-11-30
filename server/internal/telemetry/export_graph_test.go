@@ -56,6 +56,10 @@ func TestActiveServices(t *testing.T) {
 	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.Form.Get("query"), traceProbePrefix) {
+			_, _ = w.Write([]byte(promVector()))
+			return
+		}
 		if q := r.Form.Get("query"); !strings.Contains(q, "increase(traces_spanmetrics_calls_total[120s]) > 0") {
 			t.Errorf("query = %q", q)
 		}

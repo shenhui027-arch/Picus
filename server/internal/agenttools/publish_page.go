@@ -36,7 +36,7 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 			"新问题或用户要求另建报告时省略 page_id。只可修订本会话发布且你有权编辑的页面；目标不明确时先向用户确认。" +
 			"bindings 填槽位到引用号的映射，或给 refs 自动配位。用户选定模板时提交该 template_key，否则省略时用通用分析。" +
 			"服务错误率与延迟报告先用 query_promql 的范围模式查两路聚合时序，start/end 都按用户要求且两路一致，不能用逐条链路、span 或即时值拼时序。" +
-			"已确认有 spanmetrics 时，用 traces_spanmetrics_calls_total 聚合入口请求速率 T，错误速率 E 只多加 status_code=\"STATUS_CODE_ERROR\"。将 T、E 换成实际表达式，用 ((E or (0 * T)) / T) and (T > 0) 算错误率。用同一服务和入口范围的 traces_spanmetrics_latency_bucket 算 P99。" +
+			"先从 get_service_overview 的 trace_metrics 确认当前数据源的请求计数器、入口范围、服务标签和错误状态取值。用同口径求入口请求速率 T 和错误速率 E。将 T、E 换成实际表达式，用 ((E or (0 * T)) / T) and (T > 0) 算错误率。用同一服务和入口范围的延迟直方图算 P99，并换算到图表所标的单位。" +
 			"用户未选定模板时用 service-health，提交错误率与延迟，有请求量时也提交。零错误率也要提交；无流量或缺数据的时段留空。按各路样本首尾写实际覆盖，缺一路或只覆盖部分时段须在标题和结论写清。" +
 			"报告使用用户提问的语言。title 写结论式标题（最多 80 字），conclusion 写一句核心结论（最多 240 字），points 可列最多三条要点。" +
 			"points 每条最多 160 字。可用 impact 写影响，recommendations 写建议（text、可选 kind/owner/due），takeaways 按块键写一句有依据的图题。" +

@@ -16,6 +16,7 @@ import (
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/rca"
 )
@@ -45,8 +46,8 @@ const (
 	statusUntraced = "untraced"
 )
 
-// serverKinds restricts span metrics to inbound spans, which is what a service "handles".
-const serverKinds = `span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"`
+// traceInboundKinds restricts span metrics to spans a service handles.
+const traceInboundKinds = `span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER|SERVER|CONSUMER|Server|Consumer|server|consumer"`
 
 // traceStaleness returns the warning when span metrics stop arriving, or an empty cause when they
 // are fresh. It looks at the newest sample's timestamp, not at whether rates are 0: Tempo's
@@ -179,41 +180,49 @@ func markUnknown(item *serviceItem) {
 
 type serviceIdentity struct{ namespace, environment, name string }
 
-func identity(metric model.Metric) serviceIdentity {
-	return serviceIdentity{string(metric["service_namespace"]), string(metric["deployment_environment"]), string(metric["service"])}
-}
-
 type edge struct{ client, server serviceIdentity }
+
+// Liveness records confirmed downtime from topology. An absent entry means there is no such evidence.
+type Liveness struct{ DownSince time.Time }
+
+// UseLiveness wires the topology's read-only liveness lookup before serving requests.
+func (m *Module) UseLiveness(lookup func(context.Context, []ServiceID) map[ServiceID]Liveness) {
+	m.liveness = lookup
+}
 
 // fetched holds everything one /services request reads from the stores.
 type fetched struct {
-	end        time.Time
-	all        model.Vector                // by service identity: 1 in range, 0 only in the extended lookback
-	lastSample map[serviceIdentity]float64 // newest sample per identity, within the lookback
-	rps        map[serviceIdentity]float64
-	errors     map[serviceIdentity]float64
-	p99        map[serviceIdentity]float64
-	instances  map[serviceIdentity]float64
-	trendErr   model.Matrix
-	trendTotal model.Matrix
-	edgeTotal  map[edge]float64
-	edgeFailed map[edge]float64
-	up         map[string][]instanceUp // scrape targets per job
-	sockets    []HostSockets
-	socketsErr error // non-nil: the port and process checks are unknown
-	logNames   []string
-	lokiErr    error
-	demoNames  map[string]bool
-	demoErr    error
-	streams    []map[string]string // label sets of the log streams with a service_name
-	streamsErr error
+	end             time.Time
+	trace           traceMetrics
+	all             model.Vector                // by service identity: 1 in range, 0 only in the extended lookback
+	lastSample      map[serviceIdentity]float64 // newest sample per identity, within the lookback
+	rps             map[serviceIdentity]float64
+	errors          map[serviceIdentity]float64
+	p99             map[serviceIdentity]float64
+	instances       map[serviceIdentity]float64
+	trendErr        model.Matrix
+	trendTotal      model.Matrix
+	edgeTotal       map[edge]float64
+	edgeFailed      map[edge]float64
+	up              map[string][]instanceUp // scrape targets per job
+	sockets         []HostSockets
+	socketsErr      error // non-nil: the port and process checks are unknown
+	logNames        []string
+	lokiErr         error
+	demoNames       map[string]bool
+	demoErr         error
+	logServiceLabel string
+	streams         []map[string]string // label sets of the log streams with a service label
+	streamsErr      error
+	liveness        map[ServiceID]Liveness
 }
 
 func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	tr, err := m.parseRange(r)
 	var prom v1.API
+	var base config.Component
 	if err == nil {
-		prom, _, err = m.promAPI()
+		prom, base, err = m.promAPI()
 	}
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
@@ -221,7 +230,7 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	data, err := m.fetchServices(ctx, prom, tr)
+	data, err := m.fetchServices(ctx, prom, base, tr)
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -232,20 +241,23 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	body["components"] = components
 	body["component_counts"] = countComponents(components)
 	body["window_seconds"] = int(rateWindow.Seconds())
+	body["trace_metrics"] = data.trace.labelsAndMetrics()
+	body["requests_query"] = data.trace.serviceRate(traceInboundKinds, promDuration(int(rateWindow.Seconds())))
 	body["warnings"] = warnings
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
 // fetchServices reads the stores and the evidence used to classify components.
-func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (*fetched, error) {
-	k := serverKinds
+func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base config.Component, tr timeRange) (*fetched, error) {
+	trace := m.traceMetricProbe(requestCtx, prom, base)
+	k := traceInboundKinds
 	win := promDuration(int(rateWindow.Seconds()))
 	trendStep := max(60, (tr.seconds()+29)/30)
 	trendWindow := promDuration(max(trendStep, 120))
-	errSel := k + `,status_code="STATUS_CODE_ERROR"`
+	errSel := k + "," + trace.statusCode + traceErrors
 
-	data := &fetched{end: tr.end, socketsErr: errNoSockets}
-	group, ctx := errgroup.WithContext(ctx)
+	data := &fetched{end: tr.end, socketsErr: errNoSockets, trace: trace}
+	group, ctx := errgroup.WithContext(requestCtx)
 
 	instant := func(query string, handle func(model.Vector)) {
 		group.Go(func() error {
@@ -260,7 +272,7 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 		return func(v model.Vector) {
 			*into = map[serviceIdentity]float64{}
 			for _, s := range v {
-				if id := identity(s.Metric); id.name != "" && !math.IsNaN(float64(s.Value)) {
+				if id := trace.identity(s.Metric); id.name != "" && !math.IsNaN(float64(s.Value)) {
 					(*into)[id] = float64(s.Value)
 				}
 			}
@@ -286,23 +298,44 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 		})
 	}
 
-	const discoverServices = `group by (service, service_namespace, deployment_environment) (last_over_time(traces_spanmetrics_calls_total{%s}[%ds]))`
+	discoverServices := func(seconds int) string {
+		return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, k, seconds)
+	}
 	seconds := tr.seconds()
 	lookback := max(seconds, int(knownLookback.Seconds()))
-	discovery := fmt.Sprintf(discoverServices, k, seconds)
+	discovery := discoverServices(seconds)
 	if lookback > seconds {
 		// PromQL's or keeps the left-hand value for matching identities. The zero on the right
 		// identifies services found only in the extended lookback, separate from stale in-range data.
-		discovery += " or 0 * " + fmt.Sprintf(discoverServices, k, lookback)
+		discovery += " or 0 * " + discoverServices(lookback)
 	}
-	instant(discovery, func(v model.Vector) { data.all = v })
-	instant(fmt.Sprintf(`max by (service, service_namespace, deployment_environment) (timestamp(traces_spanmetrics_calls_total{%s}))`, k), byService(&data.lastSample))
-	instant(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, win), byService(&data.rps))
-	instant(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, win), byService(&data.errors))
-	instant(fmt.Sprintf(`histogram_quantile(0.99, sum by (service, service_namespace, deployment_environment, le) (rate(traces_spanmetrics_latency_bucket{%s}[%s])))`, k, win), byService(&data.p99))
-	instant(fmt.Sprintf(`count by (service, service_namespace, deployment_environment) (group by (service, service_namespace, deployment_environment, service_instance_id) (last_over_time(traces_spanmetrics_calls_total{%s,service_instance_id!=""}[%s])))`, k, win), byService(&data.instances))
-	instant(fmt.Sprintf(`sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment) (rate(traces_service_graph_request_total[%s]))`, win), byEdge(&data.edgeTotal))
-	instant(fmt.Sprintf(`sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment) (rate(traces_service_graph_request_failed_total[%s]))`, win), byEdge(&data.edgeFailed))
+	instant(discovery, func(v model.Vector) {
+		data.all = v
+		if m.liveness == nil || len(v) == 0 {
+			return
+		}
+		keys := make([]ServiceID, 0, len(v))
+		for _, sample := range v {
+			id := trace.identity(sample.Metric)
+			if id.name != "" {
+				keys = append(keys, ServiceID{id.name, id.namespace, id.environment})
+			}
+		}
+		if len(keys) > 0 {
+			data.liveness = m.liveness(ctx, keys)
+		}
+	})
+	instant(fmt.Sprintf(`max by (%s) (timestamp(%s{%s}))`, trace.serviceDims(), trace.span.requests, k), byService(&data.lastSample))
+	instant(trace.serviceRate(k, win), byService(&data.rps))
+	instant(trace.serviceRate(errSel, win), byService(&data.errors))
+	latency := fmt.Sprintf(`histogram_quantile(0.99, sum by (%s, le) (rate(%s{%s}[%s])))`, trace.serviceDims(), trace.span.duration, k, win)
+	if trace.span.durationMillis {
+		latency += " / 1000"
+	}
+	instant(latency, byService(&data.p99))
+	instant(fmt.Sprintf(`count by (%[1]s) (group by (%[1]s, service_instance_id) (last_over_time(%[2]s{%[3]s,service_instance_id!=""}[%[4]s])))`, trace.serviceDims(), trace.span.requests, k, win), byService(&data.instances))
+	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.requests, win), byEdge(&data.edgeTotal))
+	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.failed, win), byEdge(&data.edgeFailed))
 	instant(`max by (job, instance) (up)`, func(v model.Vector) {
 		data.up = map[string][]instanceUp{}
 		for _, s := range v {
@@ -313,8 +346,8 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 	})
 	// A service without errors has no numerator series, so dividing in PromQL would drop it
 	// from the trend; both sides are fetched and divided here.
-	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, trendWindow), &data.trendErr)
-	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, trendWindow), &data.trendTotal)
+	trend(trace.serviceRate(errSel, trendWindow), &data.trendErr)
+	trend(trace.serviceRate(k, trendWindow), &data.trendTotal)
 
 	// Sockets and stream labels are optional evidence for component roles and liveness.
 	group.Go(func() error {
@@ -322,17 +355,21 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 		return nil
 	})
 	group.Go(func() error {
-		data.streams, data.streamsErr = m.lokiStreams(ctx, tr)
-		return nil
-	})
-	// Loki only adds log-only components, so its failures must not fail the request.
-	group.Go(func() error {
-		names, err := m.lokiLabelValues(ctx, "service_name", tr)
-		data.logNames, data.lokiErr = names, err
-		return nil
-	})
-	group.Go(func() error {
-		data.demoNames, data.demoErr = m.lokiDemoServices(ctx, tr)
+		data.logServiceLabel = m.lokiServiceLabel(ctx)
+		var logs errgroup.Group
+		logs.Go(func() error {
+			data.streams, data.streamsErr = m.lokiStreams(ctx, tr, data.logServiceLabel)
+			return nil
+		})
+		logs.Go(func() error {
+			data.logNames, data.lokiErr = m.lokiLabelValues(ctx, data.logServiceLabel, tr)
+			return nil
+		})
+		logs.Go(func() error {
+			data.demoNames, data.demoErr = m.lokiDemoServices(ctx, tr, data.logServiceLabel)
+			return nil
+		})
+		_ = logs.Wait()
 		return nil
 	})
 	if err := group.Wait(); err != nil {
@@ -341,8 +378,8 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 	return data, nil
 }
 
-// lokiDemoServices lists the service_name values of the demo environment's log streams.
-func (m *Module) lokiDemoServices(ctx context.Context, tr timeRange) (map[string]bool, error) {
+// lokiDemoServices lists the services of the demo environment's log streams.
+func (m *Module) lokiDemoServices(ctx context.Context, tr timeRange, serviceLabel string) (map[string]bool, error) {
 	base, err := m.baseURL(lokiSource)
 	if err != nil {
 		return nil, err
@@ -350,7 +387,7 @@ func (m *Module) lokiDemoServices(ctx context.Context, tr timeRange) (map[string
 	var resp struct {
 		Data []string `json:"data"`
 	}
-	err = m.getJSON(ctx, base, "/loki/api/v1/label/service_name/values", url.Values{
+	err = m.getJSON(ctx, base, "/loki/api/v1/label/"+url.PathEscape(serviceLabel)+"/values", url.Values{
 		"start": {nanos(tr.start)},
 		"end":   {nanos(tr.end)},
 		"query": {demoSelector},
@@ -367,18 +404,18 @@ func (m *Module) lokiDemoServices(ctx context.Context, tr timeRange) (map[string
 
 // trendPoints divides the error series by the request series per timestamp. A missing numerator
 // means no errors; points without traffic are skipped.
-func trendPoints(errors, total model.Matrix) map[serviceIdentity][]point {
+func trendPoints(trace traceMetrics, errors, total model.Matrix) map[serviceIdentity][]point {
 	numerators := map[serviceIdentity]map[model.Time]float64{}
 	for _, series := range errors {
 		values := map[model.Time]float64{}
 		for _, s := range series.Values {
 			values[s.Timestamp] = float64(s.Value)
 		}
-		numerators[identity(series.Metric)] = values
+		numerators[trace.identity(series.Metric)] = values
 	}
 	out := map[serviceIdentity][]point{}
 	for _, series := range total {
-		name := identity(series.Metric)
+		name := trace.identity(series.Metric)
 		for _, s := range series.Values {
 			denominator := float64(s.Value)
 			numerator := numerators[name][s.Timestamp]
@@ -396,7 +433,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 	warnings := []cause{}
 	traced := map[serviceIdentity]bool{} // value: seen in the selected range or the rate window
 	for _, s := range data.all {
-		if id := identity(s.Metric); id.name != "" {
+		if id := data.trace.identity(s.Metric); id.name != "" {
 			traced[id] = s.Value != 0
 		}
 	}
@@ -428,10 +465,6 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			byName[id.name] = append(byName[id.name], id)
 		}
 		rate, hasRate := data.rps[id]
-		if recent && pipelineStale.Code != "" {
-			own[id] = verdict{status: statusUnknown, reason: stale}
-			continue
-		}
 		var last *time.Time
 		if seconds, ok := data.lastSample[id]; ok {
 			at := time.UnixMilli(int64(math.Round(seconds * 1000)))
@@ -442,6 +475,23 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			rate, errs, p99In = 0, 0, nil
 		}
 		rps, errorRate, p99 := serviceMetrics(rate, errs, p99In)
+		offline, confirmed := data.liveness[ServiceID{id.name, id.namespace, id.environment}]
+		recentSample := last != nil && !last.After(data.end) && data.end.Sub(*last) <= rateWindow
+		if rate <= 0 && recentSample && confirmed && !offline.DownSince.After(data.end) {
+			if pipelineStale.Code != "" {
+				rps = nil
+			}
+			reason := cause{Code: "service_offline"}
+			if !offline.DownSince.IsZero() {
+				reason.Params = map[string]any{"since": offline.DownSince.UTC().Format(time.RFC3339)}
+			}
+			own[id] = verdict{rps: rps, status: statusDown, reason: reason}
+			continue
+		}
+		if recent && pipelineStale.Code != "" {
+			own[id] = verdict{status: statusUnknown, reason: stale}
+			continue
+		}
 		status, reason := ownStatus(*rps, errorRate, p99)
 		own[id] = verdict{rps, errorRate, p99, status, reason}
 	}
@@ -486,7 +536,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		warnings = append(warnings, cause{Code: "ambiguous_callers"})
 	}
 
-	trends := trendPoints(data.trendErr, data.trendTotal)
+	trends := trendPoints(data.trace, data.trendErr, data.trendTotal)
 	items := make([]serviceItem, 0, len(traced))
 	for id, recent := range traced {
 		// Historical services also suppress components with the same name.

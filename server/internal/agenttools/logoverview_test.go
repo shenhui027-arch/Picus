@@ -13,11 +13,39 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/logeval"
 	"picus/internal/telemetry"
 )
+
+func TestGeneratedLogScopesUseDetectedLabel(t *testing.T) {
+	calls := 0
+	tools := &toolset{api: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/api/v1/telemetry/logs/service-label" {
+			t.Fatalf("unexpected source metadata route: %s", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"loki_service_label":"app"}`)
+	})}
+	ctx, user := t.Context(), auth.User{}
+	scope := tools.exactLogScope(ctx, user, scopeArgs{Service: "orders"})
+	if scope.Selector != `{app="orders"}` {
+		t.Fatalf("service scope: %s", scope.Selector)
+	}
+	scope.setEnvironment("env", "prod")
+	if scope.Selector != `{app="orders", env="prod"}` {
+		t.Fatalf("scoped service: %s", scope.Selector)
+	}
+	if got := tools.exactLogScope(ctx, user, scopeArgs{All: true}).Selector; got != `{app=~".+"}` {
+		t.Fatalf("all services: %s", got)
+	}
+	explicit := `{job="original"}`
+	if got := tools.exactLogScope(ctx, user, scopeArgs{Selector: explicit}).Selector; got != explicit || calls != 2 {
+		t.Fatalf("explicit selector = %s; metadata calls = %d", got, calls)
+	}
+}
 
 func TestLogOverviewEnvironment(t *testing.T) {
 	const plainArgs = `{"services":["payments"],"lookback_minutes":10}`

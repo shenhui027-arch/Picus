@@ -138,9 +138,10 @@ func (m *Module) apmLatency(w http.ResponseWriter, r *http.Request, _ auth.User)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	selector.bindTrace(m.traceMetricProbe(ctx, prom, base))
 	calls, errors, hist := selector.red("increase", step, 0)
 	names := []string{"requests", "error_rate", "p50_ms", "p95_ms", "p99_ms", "buckets"}
-	queries := []string{calls, errors, apmQuantile("0.50", hist), apmQuantile("0.95", hist), apmQuantile("0.99", hist), hist}
+	queries := []string{calls, errors, selector.quantile("0.50", hist), selector.quantile("0.95", hist), selector.quantile("0.99", hist), hist}
 	matrices := make([]model.Matrix, len(queries))
 	warnings := make([]v1.Warnings, len(queries))
 	g, ctx := errgroup.WithContext(ctx)
@@ -168,7 +169,15 @@ func (m *Module) apmLatency(w http.ResponseWriter, r *http.Request, _ auth.User)
 		}
 	}
 	threshold := m.apm.ApdexThreshold.Seconds()
-	heat, apdex := apmDistribution(matrices[len(names)-1], threshold)
+	buckets := matrices[len(names)-1]
+	if selector.metricGroup().durationMillis {
+		for _, series := range buckets {
+			if bound, err := strconv.ParseFloat(string(series.Metric["le"]), 64); err == nil {
+				series.Metric["le"] = model.LabelValue(strconv.FormatFloat(bound/1000, 'g', -1, 64))
+			}
+		}
+	}
+	heat, apdex := apmDistribution(buckets, threshold)
 	series["apdex"] = apdex
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"source": base.Label, "window": apmWindow(tr), "step": step, "apdex_threshold_ms": threshold * 1000,
@@ -192,11 +201,15 @@ func (m *Module) apmAlertTemplates(w http.ResponseWriter, r *http.Request, _ aut
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	prom, base, _ := m.promAPI()
+	s.bindTrace(m.traceMetricProbe(ctx, prom, base))
 	rate, errors, hist := s.red("rate", 300, 0)
-	previous := s.aggregate(apmCalls, "", "rate", 300, 7, false)
+	previous := s.aggregate(s.trace.span.requests, "", "rate", 300, 7, false)
 	items := []apmAlertTemplate{
 		{"error_rate", "APMErrorRateHigh", errors + " > 0.05", "5m", "ratio", 0.05},
-		{"p95", "APMP95High", apmQuantile("0.95", hist) + " > 1000", "5m", "ms", 1000},
+		{"p95", "APMP95High", s.quantile("0.95", hist) + " > 1000", "5m", "ms", 1000},
 		{"traffic_drop", "APMTrafficDrop", rate + " / (" + previous + " > 0) < 0.5", "10m", "ratio", 0.5},
 	}
 	body := list(items)
@@ -236,6 +249,7 @@ func (m *Module) apmBaseline(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	s.bindTrace(m.traceMetricProbe(ctx, prom, base))
 	type row struct {
 		Metric  string      `json:"metric"`
 		Current *float64    `json:"current"`
@@ -248,7 +262,7 @@ func (m *Module) apmBaseline(w http.ResponseWriter, r *http.Request, _ auth.User
 	terms := make([][]string, len(items))
 	for day := 0; day <= 7; day++ {
 		rate, errors, hist := s.red("rate", tr.seconds(), day)
-		for i, expr := range []string{rate, errors, apmQuantile("0.95", hist)} {
+		for i, expr := range []string{rate, errors, s.quantile("0.95", hist)} {
 			terms[i] = append(terms[i], fmt.Sprintf(`label_replace(%s, "day", "%d", "", "")`, expr, day))
 		}
 	}

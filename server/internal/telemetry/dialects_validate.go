@@ -38,7 +38,31 @@ func (dir *dialectCatalog) validate(doc dialectDocument, testPrefixes map[string
 	check(d.Dialect != "", "dialect", "口径名必填")
 	check(!strings.Contains(d.Dialect, "+"), "dialect", "口径名不能包含 +")
 	check(d.Display != "", "display", "显示名必填")
-	check(slices.Contains(objectKinds, d.Object), "object", "对象须为 host、container、pod 或 process")
+	traceObject := d.Object == objectSpan || d.Object == objectServiceGraph
+	check(traceObject || slices.Contains(objectKinds, d.Object), "object", "对象须为 host、container、pod、process、span 或 service_graph")
+	check(traceObject == (d.Trace != nil), "trace", "span 和 service_graph 口径必须配置 trace，其它口径不能配置")
+	if d.Trace != nil {
+		ownedRef(d.Trace.Requests, d.Dialect, "trace.requests")
+		if d.Trace.Failed != "" || d.Object == objectServiceGraph {
+			ownedRef(d.Trace.Failed, d.Dialect, "trace.failed")
+		}
+		check(len(d.Trace.Duration) > 0, "trace.duration", "至少需要一个延迟指标")
+		for _, field := range []struct {
+			name    string
+			metrics []TraceDuration
+		}{{"duration", d.Trace.Duration}, {"client_duration", d.Trace.ClientDuration}} {
+			for i, h := range field.metrics {
+				path := fmt.Sprintf("trace.%s[%d]", field.name, i)
+				ownedRef(h.Metric, d.Dialect, path+".metric")
+				check(h.Unit == "s" || h.Unit == "ms", path+".unit", "延迟单位须为 s 或 ms")
+			}
+		}
+		for _, role := range []string{"service", "status"} {
+			if d.Object == objectSpan {
+				check(d.Labels[role].Default != "", "labels."+role+".default", "Span 口径的默认标签不能为空")
+			}
+		}
+	}
 	check(len(d.Series) > 0, "series", "指标列表不能为空")
 	check(metricName.MatchString(d.MetricPrefix+"m"), "metric_prefix", "指标前缀无效")
 	for i, s := range d.Series {

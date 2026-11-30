@@ -7,7 +7,8 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
 import { AskAssistant, Badge, Button, buttonClass, EmptyState, Page, Panel, Tooltip } from '../../ui';
 import { HomePanel } from '../home/parts';
-import { hostLogQuery, instanceCallsQuery, logsHref, metricsHref, serviceLogQuery, tracesHref } from '../telemetry/links';
+import { useTelemetryConfig } from '../telemetry/common';
+import { instanceCallsQuery, metricsHref, scopedLogsHref, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { useTimezone } from '../incidents/time';
 import { endpointText, useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
@@ -165,7 +166,7 @@ function Dependents({ instance }: { instance: MiddlewareInstance }) {
               {service.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
               <NodeStatus status={service.status} />
               <span className="flex shrink-0 items-center">
-                <IconLink to={logsHref(serviceLogQuery(service.name))} label={t('middleware.serviceLogs', { name: service.name })}><ScrollText size={14} aria-hidden /></IconLink>
+                <IconLink to={scopedLogsHref({ service: service.name })} label={t('middleware.serviceLogs', { name: service.name })}><ScrollText size={14} aria-hidden /></IconLink>
                 <IconLink to={tracesHref(service.name)} label={t('middleware.serviceTraces', { name: service.name })}><GitBranch size={14} aria-hidden /></IconLink>
               </span>
             </li>
@@ -179,6 +180,7 @@ function Dependents({ instance }: { instance: MiddlewareInstance }) {
 /** Metrics (traced instances only), the host's logs, the topology: each disabled with its reason when there is nothing behind it. */
 function Jumps({ instance }: { instance: MiddlewareInstance }) {
   const { t } = useTranslation('devices');
+  const traceMetrics = useTelemetryConfig().data?.trace_metrics;
   const devices = useDevices();
   const traced = (instance.sources ?? []).includes('traces');
   // Logs carry the hostname the machine reports, which only its device record knows; a host without an Edge goes by its node name.
@@ -192,10 +194,10 @@ function Jumps({ instance }: { instance: MiddlewareInstance }) {
   }));
   return (
     <div className="flex flex-wrap gap-2">
-      <JumpLink to={traced ? metricsHref(instanceCallsQuery(targets)) : null} reason={t('middleware.jump.metricsNone')}>
+      <JumpLink to={traced && traceMetrics ? metricsHref(instanceCallsQuery(traceMetrics, targets)) : null} reason={t('middleware.jump.metricsNone')}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
-      <JumpLink to={hostName ? logsHref(hostLogQuery(hostName)) : null} reason={t('middleware.jump.logsNone')}>
+      <JumpLink to={hostName ? scopedLogsHref({ host: hostName }) : null} reason={t('middleware.jump.logsNone')}>
         <ScrollText size={14} aria-hidden />{t('middleware.jump.logs')}
       </JumpLink>
       <JumpLink to={`/topology?node=${instance.id}`}>

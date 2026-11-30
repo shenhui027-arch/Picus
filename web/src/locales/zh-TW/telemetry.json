@@ -178,13 +178,15 @@
     },
     "reasons": {
       "no_requests": "最近 {{minutes}} 分鐘沒有請求",
+      "service_offline": "服務已下線",
+      "service_offline_since": "服務已下線（{{since}}）",
       "error_rate": "錯誤率 {{percent}}%",
       "slow_p99": "P99 延遲 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
       "metrics_stale": "呼叫鏈指標缺失或已停止更新"
     },
     "warnings": {
-      "no_trace_metrics": "還沒有呼叫鏈指標：Tempo 的 metrics-generator 沒有向 Prometheus 寫入 traces_spanmetrics_* 序列，或還沒有服務上報呼叫鏈",
+      "no_trace_metrics": "還沒有呼叫鏈指標：Prometheus 中還沒有可用的 span 指標，或還沒有服務上報呼叫鏈",
       "trace_metrics_stale": "呼叫鏈指標已經 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
       "trace_metrics_stale_over": "呼叫鏈指標已經超過 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
       "ambiguous_callers": "存在同名服務，而呼叫關係指標缺少名稱空間 / 環境標籤，無法區分呼叫方，這些呼叫沒有列入依賴；請在 Tempo 的 service_graphs 裡配置 dimensions 並開啟 enable_client_server_prefix",

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"picus/internal/config"
 	"slices"
 	"strings"
 	"testing"
@@ -325,7 +326,7 @@ func TestSiteDialects(t *testing.T) {
 		t.Errorf("scrape query = %s", probe)
 	}
 	var ids []string
-	for _, q := range dir.rcaQueries(map[string]int{"host": 15}, dir.byName["node_exporter"]) {
+	for _, q := range dir.rcaQueries(map[string]int{"host": 15}, dir.byName["node_exporter"], newModule("", "", "").traceMetricProbe(t.Context(), nil, config.Component{})) {
 		if q.family != "host" {
 			continue
 		}

@@ -16,6 +16,7 @@ import {
   stripStepHeader,
   supportingLines,
 } from './sourceLink';
+import { useTelemetryConfig } from '../telemetry/common';
 
 /** What the drawer shows for one citation; the caller resolves the step (assistant or investigation). */
 export interface EvidenceItem {
@@ -319,9 +320,11 @@ export function EvidenceDrawer({ item, onClose }: { item: EvidenceItem | null; o
     return list;
   }, [shown, effectiveRaw, t]);
 
+  const config = useTelemetryConfig();
+  const serviceLabel = config.data?.loki_service_label ?? (config.isPending ? null : undefined);
   const sourceLink = useMemo(
-    () => (shown ? sourceLinkFor({ tool: shown.tool, args: shown.args, at: shown.at }) : null),
-    [shown],
+    () => (shown ? sourceLinkFor({ tool: shown.tool, args: shown.args, at: shown.at }, serviceLabel) : null),
+    [shown, serviceLabel],
   );
   const sourceNoteId = useId();
 

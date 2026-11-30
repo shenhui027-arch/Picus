@@ -57,11 +57,12 @@ func ConnsOf(seen edgeproto.HostObservation) []Conn {
 //   - a pod address (NetworkMode "pod") from a pod: the one scope that address belongs to among
 //     all machines of the round; an address two pods report is ambiguous;
 //   - otherwise a machine's address, as above (a container reaching another machine or a VIP).
+//   - a ClusterIP and Service port in the source machine's cluster: each selected workload.
 //
 // Bridge addresses repeat across machines (172.17.0.2 is on every Docker host), so a container
 // address is never looked up on another machine. The source is the middleware instance holding
 // the connection, else its container, else a process node.
-func FromConnections(hosts []HostLinks) Observation {
+func FromConnections(hosts []HostLinks, clusters ...Cluster) Observation {
 	b := newBuilder(SourceEdge, "links")
 	processNode := func(host Node, process string, collector bool) Node {
 		attrs := map[string]any{AttrProcess: process}
@@ -97,6 +98,31 @@ func FromConnections(hosts []HostLinks) Observation {
 		host  int
 		scope string
 	}{}
+	clusterByIP := make(map[netip.Addr]int64)
+	workloadsByEndpoint := make(map[int64]map[netip.AddrPort][]Node)
+	for _, cluster := range clusters {
+		endpoints := make(map[netip.AddrPort][]Node)
+		workloadsByEndpoint[cluster.ID] = endpoints
+		for _, machine := range cluster.Nodes {
+			for _, address := range machine.InternalIPs {
+				if ip, ok := parseIP(address); ok {
+					if prior, seen := clusterByIP[ip]; seen && prior != cluster.ID {
+						clusterByIP[ip] = 0
+					} else {
+						clusterByIP[ip] = cluster.ID
+					}
+				}
+			}
+		}
+		for _, w := range cluster.Workloads {
+			key := WorkloadKey(cluster.ID, w.Namespace, w.Kind, w.Name)
+			target := Node{Ref: "wl:" + key, Kind: KindWorkload, Key: key, Name: w.Name, Weak: true}
+			for _, endpoint := range w.ServiceAddresses {
+				endpoints[endpoint] = append(endpoints[endpoint], target)
+			}
+		}
+	}
+	hostClusters := make([]int64, len(hosts))
 	for i, h := range hosts {
 		id := strconv.FormatInt(h.Host.DeviceID, 10)
 		table := &tables[i]
@@ -121,6 +147,8 @@ func FromConnections(hosts []HostLinks) Observation {
 			}
 		}
 
+		hostCluster := int64(0)
+		clusterAmbiguous := false
 		for _, iface := range h.Host.Interfaces {
 			if virtualIface(iface.Name) {
 				continue
@@ -132,8 +160,17 @@ func FromConnections(hosts []HostLinks) Observation {
 					} else {
 						byIP[ip] = i
 					}
+					if clusterID, found := clusterByIP[ip]; found {
+						if clusterID == 0 || (hostCluster != 0 && hostCluster != clusterID) {
+							clusterAmbiguous = true
+						}
+						hostCluster = clusterID
+					}
 				}
 			}
+		}
+		if !clusterAmbiguous {
+			hostClusters[i] = hostCluster
 		}
 
 		type middlewareSocket struct {
@@ -316,39 +353,40 @@ func FromConnections(hosts []HostLinks) Observation {
 					}
 				}
 			}
+			endpoint := netip.AddrPortFrom(remote, c.RemotePort)
+			var targets []Node
 			if scope == "" && !c.Local {
 				peer, ok = byIP[remote]
 				if !ok {
-					continue
-				}
-				if peer < 0 {
+					targets = workloadsByEndpoint[hostClusters[i]][endpoint]
+					if len(targets) == 0 {
+						continue
+					}
+					peer = -1
+				} else if peer < 0 {
 					ambiguous++
 					continue
 				}
 			}
-			listeners := tables[peer].listeners
-			if scope != "" {
-				listeners = tables[peer].scoped[scope]
-			}
-
-			var to Node
-			multiple := false
-		matchListeners:
-			for _, addr := range [...]netip.Addr{remote, {}} {
-				for _, n := range listeners[netip.AddrPortFrom(addr, c.RemotePort)] {
-					if to.Ref != "" && to.Ref != n.Ref {
-						multiple = true
-						break matchListeners
-					}
-					to = n
+			if peer >= 0 {
+				listeners := tables[peer].listeners
+				if scope != "" {
+					listeners = tables[peer].scoped[scope]
 				}
-			}
-			if multiple {
-				ambiguous++
-				continue
-			}
-			if to.Ref == "" {
-				continue
+				var to Node
+				for _, addr := range [...]netip.Addr{remote, {}} {
+					for _, n := range listeners[netip.AddrPortFrom(addr, c.RemotePort)] {
+						if to.Ref != "" && to.Ref != n.Ref {
+							ambiguous++
+							continue nextConnection
+						}
+						to = n
+					}
+				}
+				if to.Ref == "" {
+					continue
+				}
+				targets = []Node{to}
 			}
 
 			pid := "/" + strconv.FormatInt(int64(c.PID), 10)
@@ -363,43 +401,46 @@ func FromConnections(hosts []HostLinks) Observation {
 			if from.Ref == "" {
 				from = processNode(local.host, c.Process, collector)
 			}
-			if from.Ref == to.Ref {
-				continue
-			}
 			relation := TalksTo
 			if collector {
 				relation = Monitors
 			}
 			port := int(c.RemotePort)
-			endpoint := netip.AddrPortFrom(remote, c.RemotePort)
-			e := b.edges[edgeID{from.Ref, to.Ref, relation}]
-			if e != nil {
-				e.Detail["count"] = e.Detail["count"].(int) + c.Count
-				ports := e.Detail["ports"].([]int)
-				if !slices.Contains(ports, port) {
-					e.Detail["ports"] = append(ports, port)
+			for _, to := range targets {
+				if from.Ref == to.Ref {
+					continue
 				}
-				remotes := e.Detail[EdgeTCPRemotes].([]string)
-				if !slices.Contains(remotes, endpoint.String()) {
-					e.Detail[EdgeTCPRemotes] = append(remotes, endpoint.String())
+				e := b.edges[edgeID{from.Ref, to.Ref, relation}]
+				if e != nil {
+					e.Detail["count"] = e.Detail["count"].(int) + c.Count
+					ports := e.Detail["ports"].([]int)
+					if !slices.Contains(ports, port) {
+						e.Detail["ports"] = append(ports, port)
+					}
+					remotes := e.Detail[EdgeTCPRemotes].([]string)
+					if !slices.Contains(remotes, endpoint.String()) {
+						e.Detail[EdgeTCPRemotes] = append(remotes, endpoint.String())
+					}
+				} else {
+					b.node(local.host)
+					if peer >= 0 {
+						b.node(tables[peer].host)
+					}
+					b.node(from)
+					b.node(to)
+					e = b.edge(from.Ref, to.Ref, relation, map[string]any{
+						"via": "tcp", "port": port, "ports": []int{port}, "process": c.Process, "count": c.Count,
+						EdgeTCPRemotes: []string{endpoint.String()},
+					})
+					e.Traffic = true
 				}
-			} else {
-				b.node(local.host)
-				b.node(tables[peer].host)
-				b.node(from)
-				b.node(to)
-				e = b.edge(from.Ref, to.Ref, relation, map[string]any{
-					"via": "tcp", "port": port, "ports": []int{port}, "process": c.Process, "count": c.Count,
-					EdgeTCPRemotes: []string{endpoint.String()},
-				})
-				e.Traffic = true
-			}
-			// The source socket alone cannot tell us the IP the listener sees after NAT.
-			if ip, ok := parseIP(c.LocalAddr); scope == edgeproto.NetScopeHost && ok && tables[peer].accepted[acceptedSocket{endpoint, ip}] {
-				key := netip.AddrPortFrom(ip, c.RemotePort).String()
-				peers, _ := e.Detail[EdgeTCPServerPeers].([]string)
-				if !slices.Contains(peers, key) {
-					e.Detail[EdgeTCPServerPeers] = append(peers, key)
+				// The source socket alone cannot tell us the IP the listener sees after NAT.
+				if ip, ok := parseIP(c.LocalAddr); peer >= 0 && scope == edgeproto.NetScopeHost && ok && tables[peer].accepted[acceptedSocket{endpoint, ip}] {
+					key := netip.AddrPortFrom(ip, c.RemotePort).String()
+					peers, _ := e.Detail[EdgeTCPServerPeers].([]string)
+					if !slices.Contains(peers, key) {
+						e.Detail[EdgeTCPServerPeers] = append(peers, key)
+					}
 				}
 			}
 		}

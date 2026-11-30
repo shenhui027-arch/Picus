@@ -33,7 +33,7 @@ const logqlSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "query": {"type": "string", "description": "只支持返回日志行的 LogQL，如 {service_name=\"checkout\"} |= \"timeout\"。"},
+    "query": {"type": "string", "description": "只支持返回日志行的 LogQL，如按当前 Loki 流标签选择服务后追加 |= \"timeout\"。"},
     "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "回看分钟数，默认 60。与 start 二选一。"},
     "start": {"type": "string", "description": "开始时间，RFC3339。"},
     "end": {"type": "string", "description": "结束时间，RFC3339，默认现在。"},

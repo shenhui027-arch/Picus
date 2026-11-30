@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"picus/internal/telemetry"
 	"slices"
 	"strconv"
 	"strings"
@@ -564,7 +565,7 @@ func reportChartTitle(identity chartIdentity, scope, object, suffix, lang string
 		}
 	}
 	if name == "" {
-		name = catalog.ReportMetricTitle(identity.metrics, lang)
+		name = catalog.ReportMetricTitle(identity.metrics, lang, telemetry.APMMetricRole)
 	}
 	if name == "" {
 		name = reportText(lang, "监控指标", "監控指標", "Monitoring metrics")

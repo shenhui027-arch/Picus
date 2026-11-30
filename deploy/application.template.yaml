@@ -45,6 +45,8 @@ datasources:
     url: ""
   loki:
     url: ""
+    # 按顺序选取 Loki 中已存在的第一个标签作为日志服务名。
+    service_labels: [service_name, app, application, container, job]
   tempo:
     url: ""
   alertmanager:

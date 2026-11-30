@@ -9,6 +9,22 @@ import (
 	"time"
 )
 
+func TestLokiServiceLabelConfiguration(t *testing.T) {
+	cfg, err := Parse([]byte("datasources:\n  loki:\n    service_labels: [job, app]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := cfg.Datasources.Loki.ServiceLabels
+	if len(labels) != 2 || labels[0] != "job" || labels[1] != "app" {
+		t.Fatalf("label priority = %v", labels)
+	}
+	for _, invalid := range []string{"[]", "[not-valid]", "[app, app]", "[__name__]"} {
+		if _, err := Parse([]byte("datasources:\n  loki:\n    service_labels: " + invalid)); err == nil {
+			t.Errorf("invalid service labels accepted: %s", invalid)
+		}
+	}
+}
+
 func TestEmptyFileGivesDefaults(t *testing.T) {
 	cfg, err := Parse(nil)
 	if err != nil {

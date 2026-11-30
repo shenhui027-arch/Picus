@@ -439,6 +439,9 @@ func serviceStatus(s telemetry.ServiceState) (string, *reason) {
 	status := statusWarn
 	if s.Status == "down" {
 		status = statusBad
+		if s.ReasonCode == "service_offline" {
+			return status, because(s.ReasonCode, s.ReasonParams)
+		}
 	}
 	switch {
 	case s.ErrorRate != nil && *s.ErrorRate >= telemetry.ErrorRateDegraded:

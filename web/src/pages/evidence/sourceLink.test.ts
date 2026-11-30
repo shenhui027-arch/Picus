@@ -88,6 +88,18 @@ describe('sourceLinkFor', () => {
     expect(samples?.dropped).toEqual(['ref', 'window']);
   });
 
+  it('uses the detected Loki label only for generated queries', () => {
+    const query = (args: object) => {
+      const link = sourceLinkFor({ tool: 'log_overview', args, at: AT }, 'app');
+      return new URL(link!.href, 'http://localhost').searchParams.get('q');
+    };
+    expect(query({ service: 'orders' })).toBe('{app="orders"}');
+    expect(query({ all: true })).toBe('{app=~".+"}');
+    expect(query({ host: 'node-a' })).toBe('{app=~".+"} | host_name="node-a"');
+    expect(query({ services: ['orders', 'billing'] })).toBe('{app=~"orders|billing"}');
+    expect(query({ selector: '{job="original"}' })).toBe('{job="original"}');
+  });
+
   it('maps trace tools to Explore traces tab', () => {
     const single = sourceLinkFor({
       tool: 'get_trace',

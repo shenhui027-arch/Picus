@@ -315,6 +315,7 @@
       "error_rate",
       "metrics_stale",
       "no_requests",
+      "service_offline",
       "slow_p99"
     ],
     "services.warnings": [

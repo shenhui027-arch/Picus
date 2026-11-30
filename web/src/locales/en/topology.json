@@ -278,6 +278,7 @@
     "error_rate": "{{value}} errors",
     "latency_p99": "P99 {{value}}",
     "downstream_down": "Downstream down: {{names}}",
+    "service_offline": "Service offline",
     "no_traffic": "No recent requests",
     "metrics_stale": "Trace metrics stopped",
     "not_traced": "Not traced",

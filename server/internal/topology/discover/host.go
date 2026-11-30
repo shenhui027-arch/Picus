@@ -160,6 +160,7 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.HostObservation, own map[netip.Addr]bool) {
 	self.Attrs[AttrListenersMissing] = seen.Listeners == nil
 	self.Attrs[AttrListenersTruncated] = seen.Truncated["listeners"] > 0
+	self.Attrs[AttrListenersIncomplete] = seen.Incomplete["listeners"] != ""
 	if seen.Listeners == nil {
 		return // retain the previous facts when the sockets could not be read
 	}
@@ -258,11 +259,14 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			strings.Compare(x.Address, y.Address), strings.Compare(x.Process, y.Process), strings.Compare(x.Container, y.Container))
 	})
 	ls = slices.CompactFunc(ls, func(x, y recognized) bool {
-		return x.Protocol == y.Protocol && x.Port == y.Port && x.Address == y.Address && x.Process == y.Process && x.Container == y.Container
+		return x.Protocol == y.Protocol && x.Port == y.Port && x.Address == y.Address && x.Process == y.Process && x.Container == y.Container && sameListenerService(x.Service, y.Service)
 	})
 	attr := make([]map[string]any, 0, len(ls))
 	for _, l := range ls {
 		entry := map[string]any{"protocol": l.Protocol, "address": l.Address, "port": int(l.Port), "process": l.Process}
+		if identity := l.Service; identity != nil && identity.Name != "" {
+			entry[AttrListenerService] = ServiceKey(identity.Namespace, identity.Environment, identity.Name)
+		}
 		if l.Container != "" {
 			entry["container"] = l.Container
 		}
@@ -286,6 +290,13 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 			listenerMiddleware(b, self, host.Name, key, counts[key] > 1, g, containers[g.sockets[0].Container])
 		}
 	}
+}
+
+func sameListenerService(a, b *edgeproto.ServiceIdentity) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 type recognized struct {

@@ -36,7 +36,7 @@ Oracle 响应变慢、拒绝连接、写入失败，或触发空间、归档、�
    - 行锁等待归在 Application 类。核对 `oracledb_sessions_value{status="ACTIVE"}` 是否同步上升，日志查 `ORA-00060`（死锁）、`ORA-30006`、`ORA-00054`。持锁会话由授权人员只读补查。
 5. 表空间与 ASM。按 `tablespace`、`type` 对齐。Oracle 维护版和 iamseth 的新口径用 `oracledb_tablespace_used_percent`，以 `oracledb_tablespace_bytes`（已用字节）对照 `oracledb_tablespace_max_bytes`（有效容量）。按发现结果查 `oracledb_tablespace_free` 或 `oracledb_tablespace_free_bytes` 看余量，比较前后已用字节看增速。TEMP 的 `used_percent` 在 Oracle 维护版为 0～1，在 iamseth 0.6.x 为 0～100。
    - iamseth 的 legacy 配置没有 `oracledb_tablespace_used_percent`。`oracledb_tablespace_bytes` 是已分配字节，`oracledb_tablespace_free_bytes` 是已分配空间内的空闲字节。两者相减得到已用字节，再比较增长；单看已分配字节只能看数据文件扩展。
-   - 对照同名磁盘组的 `oracledb_asm_diskgroup_free` 与 `oracledb_asm_diskgroup_total`。日志查 `ORA-01653`（表）、`ORA-01654`（索引）、`ORA-01652`（常见于临时段）、`ORA-30036`（UNDO）、`ORA-15041`（ASM）。例如 `{service_name="<Oracle 日志服务>"} |~ "ORA-0?165[234]|ORA-30036|ORA-15041|unable to extend"`，可同时命中 alert 日志的 `ORA-1653`。
+   - 对照同名磁盘组的 `oracledb_asm_diskgroup_free` 与 `oracledb_asm_diskgroup_total`。日志查 `ORA-01653`（表）、`ORA-01654`（索引）、`ORA-01652`（常见于临时段）、`ORA-30036`（UNDO）、`ORA-15041`（ASM）。例如 `{<Loki 服务标签>="<Oracle 日志服务>"} |~ "ORA-0?165[234]|ORA-30036|ORA-15041|unable to extend"`，可同时命中 alert 日志的 `ORA-1653`。
 6. 归档与 Data Guard。查 `ORA-00257`、`ORA-19809`、`ORA-19815`，对齐归档失败、恢复区告警和写入挂起的时间。备库日志查 `ORA-16853`（应用滞后）、`ORA-16855`（传输滞后）。
    - Data Guard 延迟、归档目的地状态和恢复区用量需现场配置自定义指标。先用第 1 步的发现查询确认实际序列和标签，仅在确认已配置且查得到时查询，缺项列为需人工确认。
 7. 慢 SQL 与等待事件。按第 4 步判定等待口径。Oracle 维护版查 `rate(oracledb_wait_time_user_io[5m])`、`rate(oracledb_wait_time_system_io[5m])`、`rate(oracledb_wait_time_commit[5m])`、`rate(oracledb_wait_time_configuration[5m])`、`rate(oracledb_wait_time_network[5m])`、`rate(oracledb_wait_time_other[5m])`。iamseth 0.6.x 直接查这些指标的原值。

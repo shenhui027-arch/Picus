@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"picus/internal/config"
 	"reflect"
 	"slices"
 	"strconv"
@@ -208,7 +209,7 @@ func TestRCASelectAndMergeMetricScopes(t *testing.T) {
 		stream(model.Metric{"client": "payments", "server": "ledger", "client_service_namespace": "shop", "server_service_namespace": "accounting", "client_deployment_environment": "prod"}, 13),
 	}
 	queries := map[string]rcaMetricQuery{}
-	for _, q := range activeDialects.Load().rcaQueries(nil, nil) {
+	for _, q := range activeDialects.Load().rcaQueries(nil, nil, newModule("", "", "").traceMetricProbe(t.Context(), nil, config.Component{})) {
 		queries[q.id] = q
 	}
 	for _, tc := range []struct {

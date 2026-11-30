@@ -15,6 +15,77 @@ import (
 
 func ptr(v float64) *float64 { return &v }
 
+func TestServiceOverviewShowsConfirmedOfflineService(t *testing.T) {
+	prom := httptest.NewServer(promFixture(fresh))
+	t.Cleanup(prom.Close)
+	m := newModule(prom.URL, "", "")
+	at := time.Unix(1790003500, 0).UTC()
+	m.UseLiveness(func(ctx context.Context, ids []ServiceID) map[ServiceID]Liveness {
+		if ctx.Err() != nil {
+			t.Errorf("liveness received a canceled context: %v", ctx.Err())
+		}
+		found := false
+		for _, id := range ids {
+			found = found || id == (ServiceID{Name: "idle-svc"})
+		}
+		if !found {
+			t.Errorf("idle-svc missing from liveness lookup: %v", ids)
+		}
+		return map[ServiceID]Liveness{
+			{Name: "idle-svc"}: {DownSince: at},
+			{Name: "shop-web", Namespace: "电商", Environment: "demo"}: {DownSince: at},
+		}
+	})
+	out := getServices(t, m)
+	for _, item := range out.Items {
+		switch item.Name {
+		case "idle-svc":
+			if item.Status != statusDown || item.ReasonCode != "service_offline" || item.ReasonParams["since"] != at.Format(time.RFC3339) {
+				t.Fatalf("offline service: %+v", item)
+			}
+		case "shop-web":
+			if item.ReasonCode == "service_offline" {
+				t.Fatalf("service with traffic: %+v", item)
+			}
+		}
+	}
+	if len(out.Items) == 0 || out.Items[0].Name != "idle-svc" {
+		t.Fatalf("offline service did not sort first: %+v", out.Items)
+	}
+}
+
+func TestOfflineStatusRequiresSampleInRateWindow(t *testing.T) {
+	id := serviceIdentity{name: "api"}
+	alive := serviceIdentity{name: "web"}
+	end := fixedNow
+	m := newModule("", "", "")
+	for _, tc := range []struct {
+		name       string
+		lastSample float64
+		want       string
+	}{
+		{"recent", float64(end.Add(-rateWindow + time.Second).Unix()), statusDown},
+		{"expired", float64(end.Add(-rateWindow - time.Second).Unix()), statusIdle},
+		{"missing", 0, statusIdle},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			samples := map[serviceIdentity]float64{alive: float64(end.Unix())}
+			if tc.lastSample != 0 {
+				samples[id] = tc.lastSample
+			}
+			items, _, _ := m.assembleServices(&fetched{
+				end: end, rps: map[serviceIdentity]float64{id: 0, alive: 10}, lastSample: samples,
+				liveness: map[ServiceID]Liveness{{Name: id.name}: {}},
+			})
+			for _, item := range items {
+				if item.Name == id.name && (item.Status != tc.want || (tc.want == statusDown && len(item.ReasonParams) != 0)) {
+					t.Fatalf("status and reason = %+v, want %s without an invented time", item, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestOwnStatus(t *testing.T) {
 	cases := []struct {
 		name    string

@@ -8,7 +8,8 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { Plus, ScanSearch, X } from 'lucide-react';
 import { Ago, AskAssistant, Badge, Button, ConfirmDialog, EmptyState, InfoTip, ScrollFade, toast } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref, withSelector } from '../telemetry/links';
+import { useTelemetryConfig } from '../telemetry/common';
+import { metricsHref, scopedLogsHref, serverCallsQuery, serviceCallsQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
 import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type NodeKind, type Presence, type PresenceChange, type TopoNode } from './api';
 import { catalogEntry, useCatalog } from './catalog';
@@ -286,6 +287,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
   const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
   usePageSubject(subject);
   const hostCpu = useHostCpuQuery(detail.links.device_id);
+  const traceMetrics = useTelemetryConfig().data?.trace_metrics;
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
   // An instance a container publishes on the host says which container it runs in.
   const containerId = typeof node.attrs?.container_id === 'string' ? node.attrs.container_id : '';
@@ -306,11 +308,11 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
       : node.kind === 'cluster' ? `/kube/${cluster}/overview` : '';
   // The metrics behind the node, where there are any: a service's calls, a machine's CPU, the requests into a server.
   const metrics = detail.links.service
-    ? serviceCallsQuery(detail.links.service, attr('namespace'), attr('environment'))
+    ? (traceMetrics ? serviceCallsQuery(traceMetrics, detail.links.service, attr('namespace'), attr('environment')) : '')
     : detail.links.device_id !== undefined
       ? hostCpu
       : (node.kind === 'middleware' || node.kind === 'external') && (node.sources ?? []).includes('traces')
-        ? serverCallsQuery(node.name)
+        ? (traceMetrics ? serverCallsQuery(traceMetrics, node.name) : '')
         : '';
   const middlewarePage = node.kind === 'middleware' ? `/devices/middleware/${node.id}` : '';
   return (
@@ -411,7 +413,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
           {middlewarePage && <Link to={middlewarePage} className={linkButton}>{t('panel.middlewareDetail')}</Link>}
           {node.kind === 'service' && <Link to={`/services/${node.id}`} className={linkButton}>{t('panel.serviceDetail')}</Link>}
           {metrics && <Link to={metricsHref(metrics)} className={linkButton}>{t('panel.metrics')}</Link>}
-          {detail.links.service && <Link to={logsHref(serviceLogQuery(detail.links.service))} className={linkButton}>{t('panel.serviceLogs')}</Link>}
+          {detail.links.service && <Link to={scopedLogsHref({ service: detail.links.service })} className={linkButton}>{t('panel.serviceLogs')}</Link>}
           {detail.links.service && <Link to={tracesHref(detail.links.service)} className={linkButton}>{t('panel.serviceTraces')}</Link>}
           {kubeLink && <Link to={kubeLink} className={linkButton}>{t('panel.kubeWorkload')}</Link>}
           {deletable && <DeleteNode key={node.id} id={node.id} name={node.name} onDeleted={() => onSelect(null)} />}

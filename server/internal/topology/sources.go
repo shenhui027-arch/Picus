@@ -134,10 +134,15 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 	if regular {
 		var containers sync.WaitGroup
 		start(&wg, m.runDevices)
-		start(&containers, m.runEdges)
+		kubeLinks := make(chan []discover.Cluster, 1)
 		if k := m.kubeSource(); k != nil {
-			start(&containers, func(ctx context.Context) { m.runKube(ctx, k) })
+			start(&containers, func(ctx context.Context) {
+				kubeLinks <- m.runKube(ctx, k)
+			})
+		} else {
+			close(kubeLinks)
 		}
+		start(&containers, func(ctx context.Context) { m.runEdges(ctx, kubeLinks) })
 		start(&wg, func(ctx context.Context) {
 			containers.Wait()
 			m.runTraces(ctx)
@@ -498,7 +503,7 @@ func (m *Module) inventories(ctx context.Context, k Kube) (list []kube.Inventory
 // runKube reads every configured cluster, one run each. The runs of clusters no longer configured
 // are forgotten, as the discovery page lists only what exists. A cluster whose Edge is busy is
 // tried again next round: its last result stands and it is not marked failed.
-func (m *Module) runKube(ctx context.Context, k Kube) {
+func (m *Module) runKube(ctx context.Context, k Kube) []discover.Cluster {
 	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
 	defer cancel()
 	inventories, err := m.inventories(ctx, k)
@@ -506,7 +511,7 @@ func (m *Module) runKube(ctx context.Context, k Kube) {
 		if ctx.Err() == nil {
 			m.log.Error("list kubernetes clusters for topology", "error", err)
 		}
-		return
+		return nil
 	}
 	m.rememberPods(inventories)
 	scopes := make([]string, 0, len(inventories))
@@ -530,6 +535,7 @@ func (m *Module) runKube(ctx context.Context, k Kube) {
 			hints.Hosts = append(hints.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
 		}
 	}
+	var linkClusters []discover.Cluster
 	for _, inv := range inventories {
 		scope := strconv.FormatInt(inv.ClusterID, 10)
 		if inv.Err != nil && inv.Err.Code == "edge_busy" {
@@ -548,10 +554,15 @@ func (m *Module) runKube(ctx context.Context, k Kube) {
 				}
 				return outcome{}, &failure{Code: "cluster_unreachable", Params: params}
 			}
-			result, _, err := m.applyObservation(ctx, discover.FromCluster(clusterOf(inv), hints))
+			cluster := clusterOf(inv)
+			result, _, err := m.applyObservation(ctx, discover.FromCluster(cluster, hints))
+			if err == nil {
+				linkClusters = append(linkClusters, cluster)
+			}
 			return result, err
 		})
 	}
+	return linkClusters
 }
 
 func clusterOf(inv kube.Inventory) discover.Cluster {
@@ -561,7 +572,7 @@ func clusterOf(inv kube.Inventory) discover.Cluster {
 	}
 	for _, w := range inv.Workloads {
 		c.Workloads = append(c.Workloads, discover.Workload{Kind: w.Kind, Namespace: w.Namespace, Name: w.Name, Status: w.Status,
-			Desired: w.Desired, Ready: w.Ready, Restarts: w.Restarts, Pods: w.Pods, Nodes: w.Nodes})
+			Desired: w.Desired, Ready: w.Ready, Restarts: w.Restarts, Pods: w.Pods, Nodes: w.Nodes, ServiceAddresses: w.ServiceAddresses})
 	}
 	return c
 }
@@ -591,7 +602,7 @@ func (m *Module) runDevices(ctx context.Context) {
 }
 
 // runEdges asks every online Edge what it sees; an offline one is not asked and keeps its last run.
-func (m *Module) runEdges(ctx context.Context) {
+func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cluster) {
 	list, err := m.devices.Devices(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -662,7 +673,17 @@ func (m *Module) runEdges(ctx context.Context) {
 	}
 	wg.Wait()
 	if len(links) > 0 {
-		m.applyLinks(ctx, links)
+		var clusters []discover.Cluster
+		if len(kubeLinks) > 0 {
+			select {
+			case clusters = <-kubeLinks[0]:
+			case <-ctx.Done():
+				return
+			}
+		}
+		if _, err := m.store.apply(ctx, discover.FromConnections(links, clusters...)); err != nil {
+			m.log.Error("apply topology instance links", "error", err)
+		}
 		services, err := m.store.unplacedServices(ctx)
 		if err != nil {
 			m.log.Warn("load topology services for container name placement", "error", err)
@@ -685,12 +706,6 @@ func (m *Module) runEdges(ctx context.Context) {
 	}
 	if err := m.store.removeInfrastructureServices(ctx); err != nil && ctx.Err() == nil {
 		m.log.Warn("remove topology infrastructure services", "error", err)
-	}
-}
-
-func (m *Module) applyLinks(ctx context.Context, links []discover.HostLinks) {
-	if _, err := m.store.apply(ctx, discover.FromConnections(links)); err != nil {
-		m.log.Error("apply topology instance links", "error", err)
 	}
 }
 

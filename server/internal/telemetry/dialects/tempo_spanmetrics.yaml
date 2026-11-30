@@ -1,0 +1,37 @@
+dialect: tempo_spanmetrics
+display: Tempo metrics-generator
+object: span
+priority: 10
+trace:
+  requests: traces_spanmetrics_calls_total
+  duration:
+    - metric: traces_spanmetrics_latency_bucket
+      unit: s
+labels:
+  service:
+    from: traces_spanmetrics_calls_total
+    candidates: [service_name, service]
+    default: service
+  status:
+    from: traces_spanmetrics_calls_total
+    candidates: [status_code, otel_status_code]
+    default: status_code
+series:
+  - name: traces_spanmetrics_calls_total
+    meaning: "调用次数"
+  - name: traces_spanmetrics_latency_bucket
+    meaning: "调用延迟分布"
+
+samples:
+  - present: [traces_spanmetrics_calls_total, traces_spanmetrics_latency_bucket]
+    labels:
+      traces_spanmetrics_calls_total: [service_name, span_kind, status_code]
+    expect:
+      schema: tempo_spanmetrics
+      labels: {service: service_name, status: status_code}
+  - present: [traces_spanmetrics_calls_total]
+    labels:
+      traces_spanmetrics_calls_total: [service, span_kind, otel_status_code]
+    expect:
+      schema: tempo_spanmetrics
+      labels: {service: service, status: otel_status_code}

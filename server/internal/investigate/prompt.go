@@ -220,7 +220,7 @@ func opening(inc incidents.Incident, began time.Time, ruleWait time.Duration, to
 				args["environment"] = scope.Environment
 			}
 		} else {
-			args["selector"] = `{service_name=~".+"}`
+			args["all"] = true
 		}
 		raw, _ := json.Marshal(args)
 		out = append(out, agent.Prefetch{Name: overviewTool, Arguments: raw})

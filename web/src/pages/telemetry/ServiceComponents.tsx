@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { Count, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
 import { componentAbnormal, componentRoleOrder, groupComponents, instancesByName } from './components';
 import { InstrumentationButton } from './InstrumentationDrawer';
-import { logsHref, metricsHref, quoted, serviceLogQuery } from './links';
+import { metricsHref, quoted, scopedLogsHref } from './links';
 import type { ComponentCounts, ComponentRole, LivenessCheck, ServiceComponent } from './servicesApi';
 
 export const componentsAnchor = 'service-components';
@@ -154,7 +154,7 @@ function Row({ component, seconds, quiet = false }: { component: ServiceComponen
         )}
         {component.evidence.includes('logs') && (
           <Tooltip content={t('services.components.logs')}>
-            <Link to={logsHref(serviceLogQuery(component.name), seconds)} aria-label={t('services.components.logs')} className={iconLink}><FileText size={14} aria-hidden /></Link>
+            <Link to={scopedLogsHref({ service: component.name }, seconds)} aria-label={t('services.components.logs')} className={iconLink}><FileText size={14} aria-hidden /></Link>
           </Tooltip>
         )}
       </div>

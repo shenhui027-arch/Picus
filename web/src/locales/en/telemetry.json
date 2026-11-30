@@ -178,13 +178,15 @@
     },
     "reasons": {
       "no_requests": "No requests in the last {{minutes}} min",
+      "service_offline": "Service offline",
+      "service_offline_since": "Service offline since {{since}}",
       "error_rate": "Error rate {{percent}}%",
       "slow_p99": "P99 latency {{seconds}} s",
       "downstream_down": "Downstream {{names}} down",
       "metrics_stale": "Trace metrics missing or no longer updating"
     },
     "warnings": {
-      "no_trace_metrics": "No trace metrics yet: Tempo's metrics-generator isn't writing traces_spanmetrics_* series to Prometheus, or no service has sent traces.",
+      "no_trace_metrics": "No trace metrics yet: Prometheus has no usable span metrics, or no service has sent traces.",
       "trace_metrics_stale": "Trace metrics haven't updated for {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
       "trace_metrics_stale_over": "Trace metrics haven't updated for more than {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
       "ambiguous_callers": "Some services share a name and the service-graph metrics carry no namespace or environment labels, so their callers can't be told apart and those calls are left out of the dependencies. Set dimensions and enable_client_server_prefix under service_graphs in Tempo.",

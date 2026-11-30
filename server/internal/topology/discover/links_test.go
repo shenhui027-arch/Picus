@@ -2,12 +2,43 @@ package discover
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 
 	"picus/internal/edgeproto"
 )
+
+func TestFromConnectionsResolvesClusterIPInCallerCluster(t *testing.T) {
+	const ip = "10.96.0.10"
+	endpoint := netip.MustParseAddrPort(ip + ":80")
+	client := podContainer(ctID('k'), "checkout", "netns:123", "10.244.0.5")
+	source := HostLinks{
+		Host: linkHost(1, "worker", "10.1.0.1/24"),
+		Seen: edgeproto.HostObservation{Containers: []edgeproto.Container{client}},
+		Conns: []Conn{
+			{PID: 20, Process: "checkout", Scope: client.NetScope, Container: client.ID, RemoteAddr: ip, RemotePort: 80, Count: 1},
+			{PID: 20, Process: "checkout", Scope: client.NetScope, Container: client.ID, RemoteAddr: ip, RemotePort: 81, Count: 1},
+			{PID: 20, Process: "checkout", Scope: client.NetScope, Container: client.ID, RemoteAddr: "203.0.113.60", RemotePort: 80, Count: 1},
+		},
+	}
+	workload := func(name string) Workload {
+		return Workload{Kind: "Deployment", Namespace: "shop", Name: name, ServiceAddresses: []netip.AddrPort{endpoint}}
+	}
+	a := Cluster{ID: 1, Nodes: []ClusterNode{{InternalIPs: []string{"10.1.0.1"}}}, Workloads: []Workload{workload("blue"), workload("green")}}
+	b := Cluster{ID: 2, Nodes: []ClusterNode{{InternalIPs: []string{"10.1.0.2"}}}, Workloads: []Workload{workload("other-cluster")}}
+	got := linkSet(FromConnections([]HostLinks{source}, a, b))
+	if len(got) != 2 {
+		t.Fatalf("links = %v", got)
+	}
+	for _, name := range []string{"blue", "green"} {
+		link := got["checkout -talks_to-> "+name]
+		if !link.Traffic || link.Detail["count"] != 1 || link.Detail["port"] != 80 {
+			t.Errorf("%s link = %+v", name, link)
+		}
+	}
+}
 
 func linkHost(id int64, name string, addrs ...string) ManagedHost {
 	return ManagedHost{DeviceID: id, Name: name, Interfaces: []edgeproto.Interface{

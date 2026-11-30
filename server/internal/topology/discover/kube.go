@@ -1,6 +1,7 @@
 package discover
 
 import (
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,15 +30,16 @@ type ClusterNode struct {
 
 // Workload is a Deployment, StatefulSet, DaemonSet, Job or CronJob with its pods folded in.
 type Workload struct {
-	Kind      string // as Kubernetes spells it: "Deployment", "StatefulSet", ...
-	Namespace string
-	Name      string
-	Status    string // package kube's verdict, stored as is
-	Desired   int32
-	Ready     int32
-	Restarts  int32
-	Pods      []string       // pod names
-	Nodes     map[string]int // pods per node name
+	Kind             string // as Kubernetes spells it: "Deployment", "StatefulSet", ...
+	Namespace        string
+	Name             string
+	Status           string // package kube's verdict, stored as is
+	Desired          int32
+	Ready            int32
+	Restarts         int32
+	Pods             []string       // pod names
+	Nodes            map[string]int // pods per node name
+	ServiceAddresses []netip.AddrPort
 }
 
 // ServiceWorkload says a service's spans carry the k8s.* resource attributes of a workload.

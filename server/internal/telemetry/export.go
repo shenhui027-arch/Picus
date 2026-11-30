@@ -33,7 +33,9 @@ type ServiceState struct {
 	Name           string
 	Namespace      string
 	Environment    string
-	Source         string   // "traces", "scrape" or "logs"
+	Source         string // "traces", "scrape" or "logs"
+	ReasonCode     string
+	ReasonParams   map[string]any
 	Status         string   // "ok", "degraded", "down", "idle", "unknown", "untraced"
 	Role           string   // a component's role (roleApplication, ...) when Status is "untraced", else ""
 	HistoricalOnly bool     // traced only in the extended lookback, outside the overview's default range and rate window
@@ -208,14 +210,14 @@ func (m *Module) AlertRuleFields(ctx context.Context) ([]RuleGroupFields, error)
 
 // Services judges every known service now, over the default one-hour range of the overview.
 func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
-	prom, _, err := m.promAPI()
+	prom, base, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
 	end := m.now()
-	data, err := m.fetchServices(ctx, prom, timeRange{start: end.Add(-defaultRangeSpan), end: end})
+	data, err := m.fetchServices(ctx, prom, base, timeRange{start: end.Add(-defaultRangeSpan), end: end})
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
@@ -230,6 +232,7 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 		}
 		out = append(out, ServiceState{
 			Name: item.Name, Namespace: item.Namespace, Environment: item.Environment, Source: item.Source,
+			ReasonCode: item.ReasonCode, ReasonParams: item.ReasonParams,
 			Status: item.Status, HistoricalOnly: item.historicalOnly, RPS: item.RPS, ErrorRate: item.ErrorRate, P99Seconds: item.P99Seconds,
 			Instances: item.Instances, DownDependencies: down,
 		})
@@ -242,12 +245,13 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 
 // ServiceGraph returns only the edges whose request counters increased within window.
 func (m *Module) ServiceGraph(ctx context.Context, window time.Duration) ([]GraphEdge, error) {
-	prom, _, err := m.promAPI()
+	prom, base, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
+	graph := m.traceMetricProbe(ctx, prom, base).graph
 	type key struct {
 		client, clientNamespace, clientEnvironment, server, serverNamespace, serverEnvironment, connectionType, virtualNode, dbSystem,
 		serverAddress, serverPort string
@@ -265,13 +269,13 @@ func (m *Module) ServiceGraph(ctx context.Context, window time.Duration) ([]Grap
 	if window%time.Second > 0 {
 		seconds++
 	}
-	increase := fmt.Sprintf("increase(traces_service_graph_request_total[%ds])", max(1, seconds))
+	increase := fmt.Sprintf("increase(%s[%ds])", graph.requests, max(1, seconds))
 	var traffic, total, failed model.Vector
 	group, gctx := errgroup.WithContext(ctx)
 	for query, into := range map[string]*model.Vector{
-		fmt.Sprintf(by, increase) + " > 0":                                     &traffic,
-		fmt.Sprintf(by, "rate(traces_service_graph_request_total[5m])"):        &total,
-		fmt.Sprintf(by, "rate(traces_service_graph_request_failed_total[5m])"): &failed,
+		fmt.Sprintf(by, increase) + " > 0":              &traffic,
+		fmt.Sprintf(by, "rate("+graph.requests+"[5m])"): &total,
+		fmt.Sprintf(by, "rate("+graph.failed+"[5m])"):   &failed,
 	} {
 		group.Go(func() error {
 			v, _, err := m.instantVector(gctx, prom, query, at)
@@ -311,24 +315,25 @@ type ServiceID struct{ Name, Namespace, Environment string }
 
 // ActiveServices returns the services whose span counters increased within window.
 func (m *Module) ActiveServices(ctx context.Context, window time.Duration) ([]ServiceID, error) {
-	prom, _, err := m.promAPI()
+	prom, base, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
+	trace := m.traceMetricProbe(ctx, prom, base)
 	seconds := window / time.Second
 	if window%time.Second > 0 {
 		seconds++
 	}
-	query := fmt.Sprintf(`group by (service, service_namespace, deployment_environment) (increase(traces_spanmetrics_calls_total[%ds]) > 0)`, max(1, seconds))
+	query := fmt.Sprintf(`group by (%s) (increase(%s[%ds]) > 0)`, trace.serviceDims(), trace.span.requests, max(1, seconds))
 	vector, _, err := m.instantVector(ctx, prom, query, m.now())
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	out := make([]ServiceID, 0, len(vector))
 	for _, s := range vector {
-		id := identity(s.Metric)
+		id := trace.identity(s.Metric)
 		if id.name != "" {
 			out = append(out, ServiceID{Name: id.name, Namespace: id.namespace, Environment: id.environment})
 		}
@@ -415,19 +420,21 @@ func Overloaded(err error) bool {
 
 // ServiceHosts returns which hosts each service had spans from in the last 5 minutes.
 func (m *Module) ServiceHosts(ctx context.Context) ([]ServiceHost, error) {
-	prom, _, err := m.promAPI()
+	prom, base, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	vector, _, err := m.instantVector(ctx, prom, `group by (service, service_namespace, deployment_environment, host_name) (last_over_time(traces_spanmetrics_calls_total{host_name!=""}[5m]))`, m.now())
+	trace := m.traceMetricProbe(ctx, prom, base)
+	query := fmt.Sprintf(`group by (%s, host_name) (last_over_time(%s{host_name!=""}[5m]))`, trace.serviceDims(), trace.span.requests)
+	vector, _, err := m.instantVector(ctx, prom, query, m.now())
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	out := []ServiceHost{}
 	for _, s := range vector {
-		id, host := identity(s.Metric), string(s.Metric["host_name"])
+		id, host := trace.identity(s.Metric), string(s.Metric["host_name"])
 		if id.name != "" && host != "" {
 			out = append(out, ServiceHost{Service: id.name, Namespace: id.namespace, Environment: id.environment, Host: host})
 		}
@@ -438,19 +445,21 @@ func (m *Module) ServiceHosts(ctx context.Context) ([]ServiceHost, error) {
 // ServiceWorkloads returns which Kubernetes workload each service had spans from in the last 5
 // minutes. A Tempo that does not record the k8s dimensions has no such series: the answer is empty.
 func (m *Module) ServiceWorkloads(ctx context.Context) ([]ServiceWorkload, error) {
-	prom, _, err := m.promAPI()
+	prom, base, err := m.promAPI()
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	vector, _, err := m.instantVector(ctx, prom, `group by (service, service_namespace, deployment_environment, k8s_cluster_name, k8s_namespace_name, k8s_deployment_name, k8s_statefulset_name, k8s_daemonset_name) (last_over_time(traces_spanmetrics_calls_total{k8s_namespace_name!=""}[5m]))`, m.now())
+	trace := m.traceMetricProbe(ctx, prom, base)
+	query := fmt.Sprintf(`group by (%s, k8s_cluster_name, k8s_namespace_name, k8s_deployment_name, k8s_statefulset_name, k8s_daemonset_name) (last_over_time(%s{k8s_namespace_name!=""}[5m]))`, trace.serviceDims(), trace.span.requests)
+	vector, _, err := m.instantVector(ctx, prom, query, m.now())
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	out := []ServiceWorkload{}
 	for _, s := range vector {
-		id := identity(s.Metric)
+		id := trace.identity(s.Metric)
 		l := func(name model.LabelName) string { return string(s.Metric[name]) }
 		if id.name == "" {
 			continue

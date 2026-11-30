@@ -1,0 +1,45 @@
+dialect: legacy_spanmetrics
+display: Legacy OpenTelemetry spanmetrics
+object: span
+priority: 30
+trace:
+  requests: calls_total
+  duration:
+    - metric: duration_milliseconds_bucket
+      unit: ms
+    - metric: duration_seconds_bucket
+      unit: s
+    - metric: latency_bucket
+      unit: ms
+labels:
+  service:
+    from: calls_total
+    candidates: [service_name, service]
+    default: service_name
+  status:
+    from: calls_total
+    candidates: [status_code, otel_status_code]
+    default: status_code
+series:
+  - name: calls_total
+    meaning: "调用次数"
+  - name: duration_milliseconds_bucket
+    meaning: "调用延迟分布"
+  - name: duration_seconds_bucket
+    meaning: "调用延迟分布"
+  - name: latency_bucket
+    meaning: "调用延迟分布"
+
+samples:
+  - present: [calls_total, duration_milliseconds_bucket]
+    labels:
+      calls_total: [service_name, span_kind, status_code]
+    expect:
+      schema: legacy_spanmetrics
+      labels: {service: service_name, status: status_code}
+  - present: [calls_total]
+    labels:
+      calls_total: [service, span_kind, otel_status_code]
+    expect:
+      schema: legacy_spanmetrics
+      labels: {service: service, status: otel_status_code}

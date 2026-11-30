@@ -19,6 +19,7 @@ import (
 )
 
 type logStatsBody struct {
+	ServiceLabel  string         `json:"service_label"`
 	Total         int64          `json:"total"`
 	Levels        []statsLevel   `json:"levels"`
 	Services      []statsService `json:"services"`
@@ -91,6 +92,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	step := max(1, (tr.seconds()+statsBuckets-1)/statsBuckets)
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	serviceLabel := m.lokiServiceLabel(ctx)
 	var vector []lokiVectorSample
 	var matrix []lokiMatrixSeries
 	group, groupCtx := errgroup.WithContext(ctx)
@@ -137,7 +139,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	body := logStatsBody{
-		Levels: []statsLevel{}, Services: []statsService{}, Points: []statsPoint{}, Step: step,
+		ServiceLabel: serviceLabel, Levels: []statsLevel{}, Services: []statsService{}, Points: []statsPoint{}, Step: step,
 	}
 	levels := make(map[string]int64)
 	services := make(map[string]*statsService)
@@ -151,7 +153,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		level := statsLevelName(logLevel(s.Metric))
 		service := s.Metric[serviceLabel]
 		if service == "" {
-			service = "(无 service_name)"
+			service = "(无 " + serviceLabel + ")"
 		}
 		if services[service] == nil {
 			services[service] = &statsService{Service: service, Levels: make(map[string]int64)}

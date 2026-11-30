@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"net"
+	"picus/internal/telemetry"
 	"slices"
 	"strconv"
 	"strings"
@@ -620,7 +621,7 @@ func promChartIdentity(query string) chartIdentity {
 }
 
 func latencyMetric(metric, unit string) bool {
-	return strings.TrimSuffix(metric, "_bucket") == "traces_spanmetrics_latency" || unitScales[unit].dimension == "time" &&
+	return telemetry.IsAPMLatencyMetric(metric) || unitScales[unit].dimension == "time" &&
 		(strings.Contains(metric, "latency") || strings.Contains(metric, "duration") || strings.Contains(metric, "request_time") || strings.Contains(metric, "response_time"))
 }
 

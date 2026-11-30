@@ -290,10 +290,12 @@ func tryServiceScope(root string, input json.RawMessage) (any, error) {
 		out.Error = &tryProblem{Code: code, Message: message}
 		return out, nil
 	}
-	const spanMetric = "traces_spanmetrics_calls_total"
-	serviceMatcher := "service=" + strconv.Quote(out.Service)
+	trace := m.traceMetricProbe(ctx, prom, base)
+	spanMetric := trace.span.requests
+	scopeLabels[0] = trace.service
+	serviceMatcher := trace.service + "=" + strconv.Quote(out.Service)
 	query := fmt.Sprintf(`group by (%s) (last_over_time(%s{%s,%s}[%s]))`,
-		strings.Join(scopeLabels, ", "), spanMetric, serviceMatcher, serverKinds, scopeTryWindow)
+		strings.Join(scopeLabels, ", "), spanMetric, serviceMatcher, traceInboundKinds, scopeTryWindow)
 	now := m.now()
 	vector, _, err := m.instantVector(ctx, prom, query, now)
 	if err != nil {
