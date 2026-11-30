@@ -1484,9 +1484,9 @@ func cleanChangeOutput(s string, maxBytes int, truncated bool) (string, bool) {
 	return strings.ToValidUTF8(s, ""), truncated
 }
 
-// sweep expires runs past their deadline and purges what is past retention (retention.go).
+// sweep expires runs past their deadline.
 func (m *Module) sweep(ctx context.Context, now time.Time) error {
-	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT r.id FROM change_runs r
 			WHERE COALESCE(r.rollback_expires_at, r.expires_at) <= $1 AND r.finished_at IS NULL
 			AND NOT EXISTS (SELECT 1 FROM change_run_steps s WHERE s.run_id=r.id AND s.action<>'' AND s.status IN ('dispatched','unknown'))
@@ -1509,10 +1509,6 @@ func (m *Module) sweep(ctx context.Context, now time.Time) error {
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	return m.Purge(ctx, now)
 }
 
 func expireRun(ctx context.Context, tx pgx.Tx, run Run) error {

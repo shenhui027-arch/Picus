@@ -6,6 +6,11 @@ services:
   # stays private to whoever installed Picus. It also prepares the installation's catalog.d so
   # the platform can write UI entries back to the host.
   picus-config:
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     container_name: picus-config
     image: ${IMAGE_REGISTRY:-}picus/picus:${IMAGE_TAG:?由 install.sh 生成}
     user: root

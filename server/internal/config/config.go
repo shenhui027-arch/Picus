@@ -39,11 +39,12 @@ type Config struct {
 	APM         APM         `yaml:"apm"`
 	Topology    Topology    `yaml:"topology"`
 	Terminal    Terminal    `yaml:"terminal"`
+	Retention   Retention   `yaml:"retention"`
 	Changes     struct {
 		RetentionDays int `yaml:"retention_days"`
 		// DraftRetentionDays: change skill drafts not updated for this long are deleted.
 		DraftRetentionDays int `yaml:"draft_retention_days"`
-		// AuditRetentionDays: finished change runs, their steps and their audit rows are kept this
+		// AuditRetentionDays: finished change runs and their steps are kept this
 		// long; at least 365 (design §8 decision 5).
 		AuditRetentionDays int `yaml:"audit_retention_days"`
 		// BackupRetentionDays: how long a configuration restore point stays on the host; sent to the
@@ -302,6 +303,15 @@ type Investigation struct {
 	PersistAfter time.Duration `yaml:"persist_after"`
 }
 
+type Retention struct {
+	IncidentsDays         int `yaml:"incidents_days"`
+	NotifyDeliveriesDays  int `yaml:"notify_deliveries_days"`
+	AuditDays             int `yaml:"audit_days"`
+	TopologyChangesDays   int `yaml:"topology_changes_days"`
+	LocalAlertsDays       int `yaml:"local_alerts_days"`
+	ManagedDeliveriesDays int `yaml:"managed_deliveries_days"`
+}
+
 // Notifications controls when recovered alerts are settled and which notifications Picus sends.
 type Notifications struct {
 	ResolveStabilityWindow time.Duration `yaml:"resolve_stability_window"`
@@ -519,6 +529,8 @@ func Defaults() Config {
 			AgentMaxNodes: 30, AgentMaxEdges: 60},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 		Pages:    Pages{RetentionDays: 180, MaxVersions: 20},
+		Retention: Retention{IncidentsDays: 365, NotifyDeliveriesDays: 90, AuditDays: 365,
+			TopologyChangesDays: 90, LocalAlertsDays: 90, ManagedDeliveriesDays: 180},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, ChangeLookback: 6 * time.Hour, MaxReportRejections: 5,
 			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2", PersistAfter: 15 * time.Minute},
@@ -908,6 +920,12 @@ func (c *Config) finish() error {
 		{"host_security.retention_days", c.HostSecurity.RetentionDays, 1, 3650},
 		{"changes.audit_retention_days", c.Changes.AuditRetentionDays, 365, 3650},
 		{"changes.backup_retention_days", c.Changes.BackupRetentionDays, 1, 365},
+		{"retention.incidents_days", c.Retention.IncidentsDays, 0, 36500},
+		{"retention.notify_deliveries_days", c.Retention.NotifyDeliveriesDays, 0, 36500},
+		{"retention.audit_days", c.Retention.AuditDays, 0, 36500},
+		{"retention.topology_changes_days", c.Retention.TopologyChangesDays, 0, 36500},
+		{"retention.local_alerts_days", c.Retention.LocalAlertsDays, 0, 36500},
+		{"retention.managed_deliveries_days", c.Retention.ManagedDeliveriesDays, 0, 36500},
 	} {
 		if n.value < n.lo || n.value > n.hi {
 			bad("%s 应在 %d–%d 之间：%d", n.key, n.lo, n.hi, n.value)

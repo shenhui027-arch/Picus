@@ -119,7 +119,8 @@ type newReport struct {
 func insertReport(ctx context.Context, tx pgx.Tx, n newReport) (Report, error) {
 	r, err := scanReport(tx.QueryRow(ctx,
 		`INSERT INTO investigation_reports (incident_id, trigger, requested_by, status, reason_code, reason, language)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+reportColumns,
+		 SELECT i.id, $2, $3, $4, $5, $6, $7 FROM (SELECT id FROM incidents WHERE id = $1 FOR KEY SHARE) i
+		 RETURNING `+reportColumns,
 		n.incidentID, n.trigger, n.requestedBy, n.status, n.reasonCode, n.reason, n.language))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {

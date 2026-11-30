@@ -43,6 +43,22 @@ func TestEmptyFileGivesDefaults(t *testing.T) {
 	}
 }
 
+func TestRetentionConfig(t *testing.T) {
+	cfg, err := Parse([]byte("retention:\n  incidents_days: 0\n  audit_days: 45\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Retention{IncidentsDays: 0, NotifyDeliveriesDays: 90, AuditDays: 45,
+		TopologyChangesDays: 90, LocalAlertsDays: 90, ManagedDeliveriesDays: 180}
+	if cfg.Retention != want || Defaults().Retention.IncidentsDays != 365 || Defaults().Retention.AuditDays != 365 {
+		t.Fatalf("retention = %+v, defaults = %+v", cfg.Retention, Defaults().Retention)
+	}
+	_, err = Parse([]byte("retention:\n  managed_deliveries_days: -1\n"))
+	if err == nil || !strings.Contains(err.Error(), "retention.managed_deliveries_days") {
+		t.Fatalf("negative retention error = %v", err)
+	}
+}
+
 func TestReportLanguageFollowsSiteDefault(t *testing.T) {
 	for _, tc := range []struct{ site, override, want string }{
 		{"en", "", "en"},

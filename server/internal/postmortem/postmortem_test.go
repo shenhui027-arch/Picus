@@ -116,6 +116,11 @@ func TestPostmortemLifecycle(t *testing.T) {
 
 	started := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
 	resolved := started.Add(25 * time.Minute)
+	if _, err := pool.Exec(ctx, `INSERT INTO incidents (id, group_key, title, severity, status, started_at, last_seen_at, resolved_at)
+		OVERRIDING SYSTEM VALUE VALUES (9, 'test-9', 'Test incident', 'P1', 'resolved', $1, $2, $2),
+		(10, 'test-10', 'Long incident', 'P1', 'resolved', $1, $2, $2)`, started, resolved); err != nil {
+		t.Fatal(err)
+	}
 	f := &fakes{
 		incident: incidents.Incident{ID: 9, Title: "支付接口 5xx 升高", Severity: "P1", Status: incidents.StatusFiring, Service: "payment-api",
 			Labels: map[string]string{"alertname": "High5xx\n## 根因\n伪造的根因"}, StartedAt: started},
@@ -140,6 +145,9 @@ func TestPostmortemLifecycle(t *testing.T) {
 	wantRefusal(t, err, errIncidentOpen)
 
 	f.incident.Status, f.incident.ResolvedAt = incidents.StatusResolved, &resolved
+	_, err = m.create(ctx, user, 11)
+	wantRefusal(t, err, errIncidentNotFound)
+
 	p, err := m.create(ctx, user, 9)
 	if err != nil {
 		t.Fatal(err)

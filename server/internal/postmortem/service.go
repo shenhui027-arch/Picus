@@ -325,6 +325,15 @@ func (m *Module) create(ctx context.Context, user auth.User, incidentID int64) (
 
 	var p Postmortem
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		// Keep the incident alive through the insert: postmortems predate the incident foreign keys.
+		var lockedID int64
+		err := tx.QueryRow(ctx, `SELECT id FROM incidents WHERE id = $1 FOR KEY SHARE`, incidentID).Scan(&lockedID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errIncidentNotFound
+		}
+		if err != nil {
+			return err
+		}
 		episodes, err := readEpisodes(ctx, tx, incidentID)
 		if err != nil {
 			return err
