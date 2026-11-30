@@ -503,6 +503,7 @@ func run(log *slog.Logger, path string) error {
 		}
 	}()
 	go alertPusher.Run(ctx)
+	go incidentService.Reconcile(ctx, amClient.ActiveFingerprints)
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)
