@@ -99,9 +99,9 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
               </span>
               {(member.reasons.length > 0 || member.source !== 'auto') && <span className="block text-xs"><Why group={group} member={member} /></span>}
             </span>
-            <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-dim">
+            <span className="flex max-w-[55%] shrink-0 flex-wrap items-center justify-end gap-2 text-xs tabular-nums text-dim">
               {offset(group, member)}
-              <IncidentStatusPill status={member.status} />
+              <IncidentStatusPill status={member.status} incident={member} />
             </span>
           </li>
         );

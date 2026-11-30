@@ -52,7 +52,7 @@ func TestOpenCreatesOnceAndMergesIntoOpenIncident(t *testing.T) {
 	}
 
 	// A closed incident is over: the same key opens a new one.
-	if err := e.service.act(ctx, first.ID, "close", auth.User{Username: "admin", Role: "admin"}, "", false); err != nil {
+	if err := e.service.act(ctx, first.ID, "close", auth.User{Username: "admin", Role: "admin"}, "", false, false); err != nil {
 		t.Fatal(err)
 	}
 	if third := open("第三次"); third.ID == first.ID {

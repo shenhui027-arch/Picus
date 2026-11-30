@@ -190,7 +190,7 @@ func (s *Service) release(ctx context.Context, tx pgx.Tx, incidentID, alertID in
 		return err
 	}
 	if inc.Status == StatusResolved {
-		if err := s.startCycleResolution(ctx, tx, incidentID, quiet); err != nil {
+		if err := s.startCycleResolution(ctx, tx, incidentID, quiet, false); err != nil {
 			return err
 		}
 	}

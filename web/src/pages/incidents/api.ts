@@ -24,6 +24,8 @@ export interface Incident extends IncidentTitle {
   labels: Record<string, string> | null;
   alert_count: number;
   firing_count: number;
+  suppressed?: boolean;
+  silenced_by?: string[];
   started_at: string;
   last_seen_at: string;
   resolved_at: string | null;
@@ -151,6 +153,7 @@ export interface IncidentActionInput {
   action: IncidentAction;
   /** Only for acknowledge: take the incident over from another assignee. */
   takeover?: boolean;
+  confirm_firing?: boolean;
 }
 
 export const pageSize = 20;
@@ -229,8 +232,8 @@ export function useIncident(id: string) {
 export function useIncidentAction(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ action, takeover }: IncidentActionInput) =>
-      api<IncidentDetail>(`/incidents/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: takeover ? { takeover: true } : {} }),
+    mutationFn: ({ action, ...body }: IncidentActionInput) =>
+      api<IncidentDetail>(`/incidents/${encodeURIComponent(id)}/${action}`, { method: 'POST', body }),
     onSuccess: detail => {
       client.setQueryData(['incidents', 'detail', id], detail);
       void client.invalidateQueries({ queryKey: ['incidents', 'groups'] });

@@ -3,7 +3,7 @@ import { api } from '../../lib/api';
 
 export type ChannelKind = 'dingtalk' | 'feishu' | 'wecom' | 'webhook' | 'imbot' | 'email';
 /** `held`: an email the recipient's hourly cap held back; `digested`: it went out in a summary email; `muted`: waiting out a policy's mute or outside its active time window. */
-export type DeliveryStatus = 'pending' | 'retrying' | 'sent' | 'failed' | 'held' | 'digested' | 'muted';
+export type DeliveryStatus = 'pending' | 'retrying' | 'sent' | 'failed' | 'held' | 'digested' | 'muted' | 'skipped';
 export type DeliveryEvent = 'created' | 'reopened' | 'resolved' | 'test' | 'workflow' | 'conclusion' | 'updated' | 'digest';
 
 export type EmailSecurity = 'none' | 'starttls' | 'tls';

@@ -20,10 +20,30 @@ type db interface {
 
 var errNotFound = errors.New("incident not found")
 
+const fullySuppressed = `(EXISTS (SELECT 1 FROM incident_alerts a
+	WHERE a.incident_id = i.id AND a.status = 'firing' AND a.suppressed_at IS NOT NULL)
+	AND NOT EXISTS (SELECT 1 FROM incident_alerts a
+	WHERE a.incident_id = i.id AND a.status = 'firing' AND a.suppressed_at IS NULL))`
+
+// SuppressedIncidentIDsSQL selects the incident IDs whose firing alerts are all suppressed.
+const SuppressedIncidentIDsSQL = `SELECT i.id FROM incidents i WHERE ` + fullySuppressed
+
+const silenceIDs = `ARRAY(SELECT DISTINCT silence.id FROM incident_alerts a
+	CROSS JOIN LATERAL unnest(a.silenced_by) AS silence(id)
+	WHERE a.incident_id = i.id AND a.status = 'firing' ORDER BY silence.id)`
+
+// AlertsSuppressed reports whether an incident has firing alerts and all of them are suppressed.
+func AlertsSuppressed(ctx context.Context, q db, incidentID int64) (bool, error) {
+	var suppressed bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (`+SuppressedIncidentIDsSQL+` AND i.id = $1)`, incidentID).Scan(&suppressed)
+	return suppressed, err
+}
+
 const incidentColumnsBeforeFiringCount = `i.id, i.group_key, i.title, i.description, i.severity, i.status, i.service,
 	i.assignee, i.assignee_name, i.labels, i.alert_count, `
 const incidentColumnsAfterFiringCount = `, i.started_at, i.last_seen_at, i.resolved_at, i.closed_at, i.rule, i.object_kind, i.object,
-	COALESCE((SELECT m.group_id FROM fault_group_members m WHERE m.incident_id = i.id), 0), i.title_key, i.title_params`
+	COALESCE((SELECT m.group_id FROM fault_group_members m WHERE m.incident_id = i.id), 0), i.title_key, i.title_params,
+	` + fullySuppressed + `, ` + silenceIDs
 const incidentColumns = incidentColumnsBeforeFiringCount +
 	`(SELECT count(*) FROM incident_alerts a WHERE a.incident_id = i.id AND a.status = 'firing')` + incidentColumnsAfterFiringCount
 
@@ -32,7 +52,7 @@ func scanIncident(row pgx.Row) (Incident, error) {
 	err := row.Scan(&inc.ID, &inc.GroupKey, &inc.Title, &inc.Description, &inc.Severity, &inc.Status, &inc.Service,
 		&inc.Assignee, &inc.AssigneeName, &inc.Labels, &inc.AlertCount, &inc.FiringCount,
 		&inc.StartedAt, &inc.LastSeenAt, &inc.ResolvedAt, &inc.ClosedAt, &inc.Rule, &inc.ObjectKind, &inc.Object, &inc.GroupID,
-		&inc.TitleKey, &inc.TitleParams)
+		&inc.TitleKey, &inc.TitleParams, &inc.Suppressed, &inc.SilencedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Incident{}, errNotFound
 	}
@@ -246,7 +266,7 @@ func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert w
 		 VALUES ($1, $2, 'firing', $3, $4, $5)
 		 ON CONFLICT (incident_id, fingerprint) DO UPDATE
 		    SET status = 'firing', labels = EXCLUDED.labels, annotations = EXCLUDED.annotations,
-		        starts_at = EXCLUDED.starts_at`,
+		        starts_at = EXCLUDED.starts_at, suppressed_at = NULL, silenced_by = '{}', inhibited_by = '{}'`,
 		incidentID, alert.Fingerprint, alert.Labels, alert.Annotations, alert.StartsAt)
 	if err != nil {
 		return fmt.Errorf("save alert: %w", err)
@@ -258,7 +278,7 @@ func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert w
 // earlier firing, delivered after the alert fired again, says nothing about the newer firing and is ignored.
 func resolveAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) (bool, error) {
 	tag, err := tx.Exec(ctx,
-		`UPDATE incident_alerts SET status = 'resolved'
+		`UPDATE incident_alerts SET status = 'resolved', suppressed_at = NULL, silenced_by = '{}', inhibited_by = '{}'
 		  WHERE incident_id = $1 AND fingerprint = $2 AND status = 'firing' AND starts_at <= $3`,
 		incidentID, alert.Fingerprint, alert.StartsAt)
 	if err != nil {

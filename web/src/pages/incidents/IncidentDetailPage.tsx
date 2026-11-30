@@ -350,15 +350,25 @@ function HeaderActions({
 
   const [confirmingClose, setConfirmingClose] = useState(false);
   const [confirmingTakeover, setConfirmingTakeover] = useState(false);
+  const [confirmingFiring, setConfirmingFiring] = useState<number | null>(null);
   const [silenceOpen, setSilenceOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
 
   const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
+  const firingConflict = action.error instanceof ApiError && action.error.status === 409 && action.error.code === 'incidents.alerts_still_firing';
+  const actionError = action.isError && !firingConflict ? action.error.message : undefined;
   const run = (input: IncidentActionInput) =>
     action.mutate(input, {
       onSuccess: () => {
         setConfirmingClose(false);
         setConfirmingTakeover(false);
+        setConfirmingFiring(null);
+      },
+      onError: error => {
+        if (input.action === 'resolve' && error instanceof ApiError && error.status === 409 && error.code === 'incidents.alerts_still_firing'
+            && typeof error.details?.count === 'number') {
+          setConfirmingFiring(error.details.count);
+        }
       },
     });
 
@@ -456,7 +466,25 @@ function HeaderActions({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {action.isError && <p role="alert" className="basis-full text-[13px] text-bad">{action.error.message}</p>}
+      {actionError && confirmingFiring === null && <p role="alert" className="basis-full text-[13px] text-bad">{actionError}</p>}
+
+      <ConfirmDialog
+        open={confirmingFiring !== null}
+        onOpenChange={open => {
+          if (!open) {
+            setConfirmingFiring(null);
+            action.reset();
+          }
+        }}
+        title={t('actions.resolve')}
+        confirm={t('actions.confirmResolve')}
+        tone="primary"
+        pending={action.isPending}
+        error={actionError}
+        onConfirm={() => run({ action: 'resolve', confirm_firing: true })}
+      >
+        {t('errors.alerts_still_firing', { count: confirmingFiring ?? 0 })}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmingTakeover}
@@ -568,7 +596,7 @@ export function IncidentDetailPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs leading-5">
           <SeverityBadge severity={incident.severity} />
-          <IncidentStatusPill status={incident.status} />
+          <IncidentStatusPill status={incident.status} incident={incident} />
           <span className="font-mono text-muted">#{incident.id}</span>
           {self && <FlappingBadge member={self} />}
           {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}

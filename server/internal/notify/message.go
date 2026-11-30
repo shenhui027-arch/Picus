@@ -69,6 +69,9 @@ func buildMessage(change incidents.Change, loc *time.Location, publicURL string)
 	if change.Kind == incidents.ChangeCycleSettled {
 		msg.Event, msg.Title, msg.Color = "resolved", "已修复："+inc.Title, "green"
 		lines := []string{"首次触发时间：" + openedAt, fmt.Sprintf("共触发 %d 次", cycle.TriggerCount)}
+		if cycle.ManualResolveWhileFiring {
+			lines = append(lines, manualResolveWarning("zh-CN"))
+		}
 		if msg.Link != "" {
 			lines = append(lines, "查看事件："+msg.Link)
 		}
@@ -105,6 +108,17 @@ func buildMessage(change incidents.Change, loc *time.Location, publicURL string)
 	// A blank line between lines: DingTalk and WeCom markdown only break paragraphs that way.
 	msg.Text = strings.Join(lines, "\n\n")
 	return msg
+}
+
+func manualResolveWarning(language string) string {
+	switch language {
+	case "en":
+		return "Manually marked resolved while alerts were still firing."
+	case "zh-TW":
+		return "人工標記恢復，告警仍在觸發"
+	default:
+		return "人工标记恢复，告警仍在触发"
+	}
 }
 
 func testMessage() Message {

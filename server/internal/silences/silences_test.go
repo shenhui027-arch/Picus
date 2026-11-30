@@ -117,11 +117,16 @@ func TestNotConfigured(t *testing.T) {
 func TestCreateSendsConditionsAndAudits(t *testing.T) {
 	am := newFakeAM(t)
 	m, _ := newModule(t, am, nil)
+	var refreshes int
+	m.OnChange(func() { refreshes++ })
 	ends := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
 	code, out := call(t, m.create, "POST", "/api/v1/silences", `{"matchers":[{"name":"alertname","value":"DiskFull","is_equal":true},
 		{"name":"host","value":"web-01","is_equal":true},{"name":"severity","value":"info","is_equal":false}],"ends_at":"`+ends+`","comment":"  计划维护  "}`, "")
 	if code != 201 || out["id"] != "new-1" {
 		t.Fatalf("create: %d %v", code, out)
+	}
+	if refreshes != 1 {
+		t.Fatalf("created silence triggered %d suppression refreshes, want 1", refreshes)
 	}
 	got := am.created[0]
 	if got["createdBy"] != "值班甲" || got["comment"] != "计划维护" {
@@ -204,6 +209,8 @@ func TestMembersAreMerged(t *testing.T) {
 func TestExpire(t *testing.T) {
 	am := newFakeAM(t)
 	m, _ := newModule(t, am, nil)
+	var refreshes int
+	m.OnChange(func() { refreshes++ })
 	if code, _ := call(t, m.expire, "DELETE", "/api/v1/silences/s1", "", "s1"); code != 204 || len(am.expired) != 1 || am.expired[0] != "s1" {
 		t.Fatalf("expire: %d %v", code, am.expired)
 	}
@@ -213,5 +220,8 @@ func TestExpire(t *testing.T) {
 	am.Close()
 	if code, out := call(t, m.expire, "DELETE", "/api/v1/silences/s1", "", "s1"); code != 502 || out["code"] != "silences.unreachable" {
 		t.Fatalf("expire unreachable: %d %v", code, out)
+	}
+	if refreshes != 1 {
+		t.Fatalf("expire triggered %d suppression refreshes, want 1 for the successful expiry", refreshes)
 	}
 }

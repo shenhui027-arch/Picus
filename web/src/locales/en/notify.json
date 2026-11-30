@@ -25,6 +25,7 @@
     "failed": "Failed",
     "held": "Rate limited",
     "digested": "In a summary",
+    "skipped": "Skipped",
     "muted": "Muted by time window"
   },
   "channels": {

@@ -312,6 +312,7 @@ type Fusion struct {
 	// Window is how long a recovered incident can reopen or draw related ones, and what "close in
 	// time" is: a topology or peer relation between incidents that started further apart counts half.
 	Window    time.Duration `yaml:"window"`
+	MaxAge    time.Duration `yaml:"max_age"`   // zero lets old episodes attract new incidents
 	Hops      int           `yaml:"hops"`      // topology hops within which two objects count as related
 	Threshold int           `yaml:"threshold"` // the score at which two incidents are one fault
 	// MergeThreshold is the score at which an incident related to more than one group merges the others
@@ -509,7 +510,7 @@ func Defaults() Config {
 			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2", PersistAfter: 15 * time.Minute},
 		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute, Mode: NotifyFull, Email: defaultEmailNotifications()},
 		Alerting:      defaultAlerting(),
-		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
+		Fusion: Fusion{Window: 10 * time.Minute, MaxAge: 6 * time.Hour, Hops: 2, Threshold: 50, MergeThreshold: 70,
 			Weights: FusionWeights{SameObject: 100, SameNode: 100, RunsOn: 80, Calls: 70, CoLocated: 60, Network: 60, SameService: 60,
 				PeerLabel: 40, SharedLabel: 10, SharedMax: 20, CloseInTime: 10, PerHop: 15},
 			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 2 * time.Minute},
@@ -832,6 +833,9 @@ func (c *Config) finish() error {
 		if value <= 0 {
 			bad("%s 应大于 0：%s", key, value)
 		}
+	}
+	if c.Fusion.MaxAge < 0 {
+		bad("fusion.max_age 不能为负：%s", c.Fusion.MaxAge)
 	}
 	if c.Investigation.ConvergenceWait < 0 || c.Investigation.ConvergenceWaitP1 < 0 {
 		bad("investigation.convergence_wait 与 convergence_wait_p1 不能为负")

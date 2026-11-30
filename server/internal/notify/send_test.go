@@ -318,4 +318,20 @@ func TestBuildMessage(t *testing.T) {
 		strings.Contains(done.Text, "查看事件") || done.Incident.RunbookURL != "" {
 		t.Fatalf("settled = %+v", done)
 	}
+
+	settledCycle.ManualResolveWhileFiring = true
+	done = buildMessage(incidents.Change{Kind: incidents.ChangeCycleSettled, Incident: incident, Cycle: &settledCycle}, shanghai, "")
+	if !strings.Contains(done.Text, "人工标记恢复，告警仍在触发") {
+		t.Fatalf("manual resolve warning missing from webhook notification: %+v", done)
+	}
+	for lang, warning := range map[string]string{
+		"zh-CN": "人工标记恢复，告警仍在触发",
+		"zh-TW": "人工標記恢復，告警仍在觸發",
+		"en":    "Manually marked resolved while alerts were still firing.",
+	} {
+		_, emailText, emailHTML := renderEmail(done, lang, shanghai)
+		if !strings.Contains(emailText, warning) || !strings.Contains(emailHTML, warning) {
+			t.Fatalf("%s: manual resolve warning missing from notification or email: %+v", lang, done)
+		}
+	}
 }

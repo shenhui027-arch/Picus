@@ -29,6 +29,9 @@ const markEmailPending = `UPDATE notify_email_threads SET pending_since = COALES
 	WHERE channel_id = $1 AND thread_key = $2 AND recipient = ANY($3::text[])`
 
 func (s *Service) markTriggered(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
+	if change.Incident.Suppressed {
+		return nil
+	}
 	channels, err := s.destinations(ctx, tx, change.Incident.Labels, 0, "updated")
 	if err != nil {
 		return err
@@ -107,21 +110,23 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 						if err != nil {
 							return err
 						}
-						targets, err := s.destinations(ctx, tx, inc.Labels, 0, "updated")
-						if err != nil {
-							return err
-						}
-						index := slices.IndexFunc(targets, func(ch destination) bool { return ch.ID == thread.ChannelID })
-						if index >= 0 {
-							hit := targets[index].Hit
-							if queued {
-								continue
+						if !inc.Suppressed {
+							targets, err := s.destinations(ctx, tx, inc.Labels, 0, "updated")
+							if err != nil {
+								return err
 							}
-							if muted, _ := intervals.Mutes(hit, now); muted {
-								continue
+							index := slices.IndexFunc(targets, func(ch destination) bool { return ch.ID == thread.ChannelID })
+							if index >= 0 {
+								hit := targets[index].Hit
+								if queued {
+									continue
+								}
+								if muted, _ := intervals.Mutes(hit, now); muted {
+									continue
+								}
+								msg = buildMessage(incidents.Change{Kind: incidents.ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity}, s.loc, s.cfg.Server.PublicURL)
+								msg.Event, msg.Title, policy = "updated", thread.Subject, hit.Name
 							}
-							msg = buildMessage(incidents.Change{Kind: incidents.ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity}, s.loc, s.cfg.Server.PublicURL)
-							msg.Event, msg.Title, policy = "updated", thread.Subject, hit.Name
 						}
 					}
 				}
@@ -175,16 +180,23 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 			if err := tx.QueryRow(ctx, emailRecipientUsage, recipient).Scan(&used); err != nil {
 				return fmt.Errorf("count emails to digest recipient: %w", err)
 			}
-			slots := s.cfg.Notifications.Email.PerRecipientHourly - used
-			if slots <= 0 {
-				return nil
-			}
-			rows, err := tx.Query(ctx, `SELECT d.channel_id, (array_agg(d.recipient ORDER BY d.id))[1], array_agg(d.id ORDER BY d.id),
+			slots := max(0, s.cfg.Notifications.Email.PerRecipientHourly-used)
+			// Skip suppressed reminders even if the recipient still has no digest slots.
+			rows, err := tx.Query(ctx, `WITH skipped AS (
+				UPDATE notify_deliveries SET status = 'skipped', error = '', error_info = NULL
+				WHERE lower(recipient) = $1 AND status = 'held' AND event = 'updated'
+				  AND incident_id IN (`+incidents.SuppressedIncidentIDsSQL+`)
+				RETURNING id
+			)
+			SELECT d.channel_id, (array_agg(d.recipient ORDER BY d.id))[1], array_agg(d.id ORDER BY d.id),
 					jsonb_agg(jsonb_build_object('event', d.event, 'title', d.title, 'link', d.message->>'link',
 						'incident', jsonb_build_object('status', COALESCE(d.message #>> '{incident,activity,status}',
-							d.message #>> '{incident,status}', ''))) ORDER BY d.id)
+							d.message #>> '{incident,status}', ''),
+							'activity', CASE WHEN d.event = 'resolved' AND d.message #>> '{incident,activity,manual_resolve_while_firing}' = 'true'
+								THEN jsonb_build_object('status', 'resolved', 'manual_resolve_while_firing', true) END)) ORDER BY d.id)
 				FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id AND c.enabled
 				WHERE lower(d.recipient) = $1 AND d.status = 'held'
+				  AND d.id NOT IN (SELECT id FROM skipped)
 				GROUP BY d.channel_id ORDER BY min(d.id) LIMIT $2`, recipient, slots)
 			if err != nil {
 				return fmt.Errorf("read held email deliveries: %w", err)

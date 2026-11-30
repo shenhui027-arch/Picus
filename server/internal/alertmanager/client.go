@@ -200,6 +200,10 @@ func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, 
 	if !slices.Contains(errs, nil) {
 		return nil, errors.Join(errs...)
 	}
+	return mergeAlerts(responses, errs), nil
+}
+
+func mergeAlerts(responses [][]alertResponse, errs []error) []AlertState {
 	alerts := make([]AlertState, 0)
 	positions := make(map[string]int)
 	for i, response := range responses {
@@ -217,7 +221,7 @@ func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, 
 				alerts = append(alerts, alert)
 			}
 			alert := &alerts[position]
-			if item.Status.State == "suppressed" {
+			if item.Status.State == "suppressed" || len(item.Status.SilencedBy)+len(item.Status.InhibitedBy) > 0 {
 				alert.State = "suppressed"
 			}
 			for _, id := range item.Status.SilencedBy {
@@ -232,12 +236,12 @@ func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, 
 			}
 		}
 	}
-	return alerts, nil
+	return alerts
 }
 
-// ActiveFingerprints lists the fingerprints of all alerts held by any Alertmanager member.
+// ActiveFingerprints lists all alerts held by any Alertmanager member, keyed by fingerprint.
 // Unlike Alerts, it fails if any member fails: a partial list could make a firing alert look resolved.
-func (c *Client) ActiveFingerprints(ctx context.Context) (map[string]struct{}, error) {
+func (c *Client) ActiveFingerprints(ctx context.Context) (map[string]AlertState, error) {
 	responses, errs := c.fetchAlerts(ctx, nil)
 	if len(responses) == 0 {
 		return nil, ErrNotConfigured
@@ -245,11 +249,9 @@ func (c *Client) ActiveFingerprints(ctx context.Context) (map[string]struct{}, e
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	fingerprints := make(map[string]struct{})
-	for _, response := range responses {
-		for _, alert := range response {
-			fingerprints[alert.Fingerprint] = struct{}{}
-		}
+	fingerprints := make(map[string]AlertState)
+	for _, alert := range mergeAlerts(responses, errs) {
+		fingerprints[alert.Fingerprint] = alert
 	}
 	return fingerprints, nil
 }

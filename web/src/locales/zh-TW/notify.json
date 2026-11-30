@@ -25,6 +25,7 @@
     "failed": "失敗",
     "held": "已限流",
     "digested": "已併入彙總",
+    "skipped": "已跳過",
     "muted": "時段靜音中"
   },
   "channels": {

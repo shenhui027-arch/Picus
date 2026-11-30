@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/incidents"
 	"picus/internal/jobs"
 )
 
@@ -89,6 +91,33 @@ func TestIncidentCardRunbookRendering(t *testing.T) {
 			}
 			if got := connWecomCard(c, "task")["jump_list"]; !reflect.DeepEqual(got, wantJumps) {
 				t.Errorf("WeCom jumps = %v", got)
+			}
+		})
+	}
+}
+
+func TestIncidentCardResolveRequiresConsoleWhileAlertsFire(t *testing.T) {
+	bot := &Module{}
+	for _, status := range []string{incidents.StatusFiring, incidents.StatusAcknowledged} {
+		t.Run(status, func(t *testing.T) {
+			inc := incidents.Incident{ID: 42, Status: status, Activity: &incidents.AlertCycle{Status: "firing"}}
+			ordinary, oldState, _ := bot.incidentCard(inc, "en")
+			wantStyle := "primary"
+			wantButtons := 1
+			if status == incidents.StatusFiring {
+				wantStyle = ""
+				wantButtons = 2
+			}
+			wantResolve := button{Label: "Resolve", Token: "incident:42:resolve", Style: wantStyle}
+			if len(ordinary.Buttons) != wantButtons || ordinary.Buttons[wantButtons-1] != wantResolve || ordinary.Text != "" {
+				t.Fatalf("normal card: %+v", ordinary)
+			}
+			inc.FiringCount = 1
+			restricted, newState, _ := bot.incidentCard(inc, "en")
+			if len(restricted.Buttons) != wantButtons-1 ||
+				(status == incidents.StatusFiring && restricted.Buttons[0] != ordinary.Buttons[0]) ||
+				!strings.Contains(restricted.Text, "Confirm resolution in the console.") || oldState == newState {
+				t.Fatalf("restricted card: %+v, old state = %q, new state = %q", restricted, oldState, newState)
 			}
 		})
 	}

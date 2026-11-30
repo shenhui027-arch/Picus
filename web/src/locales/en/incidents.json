@@ -1,4 +1,8 @@
 {
+  "suppression": {
+    "label": "Silenced",
+    "until": "Silenced until {{time}}"
+  },
   "hostSecurity": {
     "title": "{{check}} ({{host}})"
   },
@@ -220,6 +224,7 @@
         "acknowledged": "acknowledged the incident",
         "taken_over": "took over the incident from {{previous}}",
         "marked_resolved": "marked it resolved",
+        "marked_resolved_while_firing": "manually marked it resolved with alerts still firing ({{count}})",
         "closed": "closed the incident",
         "group_removed": "took the incident out of fault group #{{group}}",
         "group_moved": "moved the incident into fault group #{{group}}",
@@ -289,6 +294,7 @@
     "cancel": "Cancel",
     "confirmTakeover": "Take over",
     "confirmClose": "Close incident",
+    "confirmResolve": "Mark resolved",
     "takeoverPrompt": "{{name}} owns this incident. Take it over?",
     "closePrompt": "A closed incident can't be changed. Close it?",
     "reason": {
@@ -312,6 +318,7 @@
     "closed_cannot_acknowledge": "The incident is closed and can't be acknowledged",
     "already_assignee": "You already own this incident",
     "already_resolved": "The incident is already resolved",
+    "alerts_still_firing": "Alerts still firing: {{count}}. Mark this incident resolved?",
     "closed_cannot_resolve": "The incident is closed and can't be resolved",
     "already_closed": "The incident is already closed",
     "group_not_found": "The fault group doesn't exist",

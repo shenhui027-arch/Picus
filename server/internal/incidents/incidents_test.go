@@ -335,12 +335,35 @@ func TestManualResolveIsNotUndoneByRepeats(t *testing.T) {
 	a := firing("Mem", "fp1", t0)
 	e.mustSend(a)
 	id := e.only().ID
-	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", id), `{}`, operator); rec.Code != http.StatusOK {
+	path := fmt.Sprintf("/api/v1/incidents/%d/resolve", id)
+	rec := e.do("POST", path, `{}`, operator)
+	var conflict struct {
+		Code   string `json:"code"`
+		Params struct {
+			Count int `json:"count"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &conflict); err != nil || rec.Code != http.StatusConflict ||
+		conflict.Code != "incidents.alerts_still_firing" || conflict.Params.Count != 1 {
+		t.Fatalf("unconfirmed resolve: %d %s", rec.Code, rec.Body)
+	}
+	if inc := e.only(); inc.Status != StatusFiring {
+		t.Fatalf("unconfirmed resolve changed status: %+v", inc)
+	}
+	if rec := e.do("POST", path, `{"confirm_firing":true,"note":"观察中"}`, operator); rec.Code != http.StatusOK {
 		t.Fatalf("resolve: %d %s", rec.Code, rec.Body)
+	}
+	if entry := e.timeline(id)[0]; entry.Code != TimelineMarkedResolvedWhileFiring ||
+		entry.Line() != "人工标记恢复，仍有 1 条告警在触发：观察中" {
+		t.Fatalf("manual resolve timeline: %+v", entry)
 	}
 	e.mustSend(a)
 	if inc := e.only(); inc.Status != StatusResolved {
 		t.Fatalf("repeat reopened: %+v", inc)
+	}
+	e.passStabilityWindow()
+	if settled := e.changes.of(ChangeCycleSettled); len(settled) != 1 || !settled[0].Cycle.ManualResolveWhileFiring {
+		t.Fatalf("settled cycles: %+v", settled)
 	}
 	e.mustSend(firing("Mem", "fp1", t0.Add(time.Hour)))
 	if inc := e.only(); inc.Status != StatusFiring {
@@ -365,6 +388,28 @@ func TestClosedIncidentIgnoresRepeats(t *testing.T) {
 	items := e.all()
 	if len(items) != 2 || items[0].Status != StatusFiring || items[0].ID == id {
 		t.Fatalf("new firing after close: %+v", items)
+	}
+}
+
+func TestManualResolveClearsWarningWhenAlertRecoversBeforeSettle(t *testing.T) {
+	e := newEnv(t, testToken)
+	operator := e.login("ops", "operator")
+	alert := firing("Mem", "fp1", t0)
+	e.mustSend(alert)
+	id := e.only().ID
+	path := fmt.Sprintf("/api/v1/incidents/%d/resolve", id)
+	if rec := e.do("POST", path, `{"confirm_firing":true}`, operator); rec.Code != http.StatusOK {
+		t.Fatalf("resolve: %d %s", rec.Code, rec.Body)
+	}
+	e.mustSend(resolved(alert))
+	e.passStabilityWindow()
+	settled := e.changes.of(ChangeCycleSettled)
+	if len(settled) != 1 || settled[0].Cycle.ManualResolveWhileFiring {
+		t.Fatalf("settled cycles: %+v", settled)
+	}
+	card, err := CardIncident(t.Context(), e.pool, id, settled[0].Cycle.ID)
+	if err != nil || card.Activity.ManualResolveWhileFiring {
+		t.Fatalf("settled card = %+v, err = %v", card.Activity, err)
 	}
 }
 
@@ -468,7 +513,11 @@ func TestActions(t *testing.T) {
 		{"resolve", 409, StatusClosed},
 	}
 	for _, step := range steps {
-		rec := act(step.action, `{}`, operator)
+		body := `{}`
+		if step.action == "resolve" && step.code == http.StatusOK {
+			body = `{"confirm_firing":true}`
+		}
+		rec := act(step.action, body, operator)
 		if rec.Code != step.code {
 			t.Fatalf("%s: %d %s", step.action, rec.Code, rec.Body)
 		}
@@ -540,7 +589,7 @@ func TestAcknowledgeTakeover(t *testing.T) {
 	}
 
 	// Reopened, the incident keeps bob as its assignee and fires again; bob acknowledges it anew.
-	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", id), `{}`, bob); rec.Code != 200 {
+	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", id), `{"confirm_firing":true}`, bob); rec.Code != 200 {
 		t.Fatalf("resolve: %d %s", rec.Code, rec.Body)
 	}
 	e.mustSend(firing("Svc", "fp1", t0.Add(time.Hour)))

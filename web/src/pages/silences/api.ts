@@ -40,10 +40,11 @@ export interface NewSilence {
   comment: string;
 }
 
-export function useSilences() {
+export function useSilences(enabled = true) {
   return useQuery({
     queryKey: ['silences'],
     queryFn: () => api<SilenceList>('/silences'),
+    enabled,
     refetchInterval: 30_000,
     retry: false,
   });
@@ -75,7 +76,10 @@ export function useCreateSilence() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (body: NewSilence) => api<{ id: string }>('/silences', { method: 'POST', body }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['silences'] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['silences'] });
+      void client.invalidateQueries({ queryKey: ['incidents'] });
+    },
   });
 }
 
@@ -83,7 +87,10 @@ export function useExpireSilence() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<void>(`/silences/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['silences'] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['silences'] });
+      void client.invalidateQueries({ queryKey: ['incidents'] });
+    },
   });
 }
 

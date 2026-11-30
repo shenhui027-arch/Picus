@@ -200,6 +200,7 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 			var conclusionTargets, recoveryTargets []destination
 			var notified []int64
 			conclusionsLoaded, recoveryLoaded := false, false
+			var suppressed *bool
 			for _, d := range muted {
 				selected := targets
 				switch d.Event {
@@ -224,6 +225,22 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 				default:
 					if cycle.Quiet && cycle.Status != "resolved" {
 						continue
+					}
+					if d.Event == "updated" && cycle.Status != "resolved" {
+						if suppressed == nil {
+							value, err := incidents.AlertsSuppressed(ctx, tx, cycle.IncidentID)
+							if err != nil {
+								return err
+							}
+							suppressed = &value
+						}
+						if *suppressed {
+							if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'skipped', error = '', error_info = NULL
+								WHERE id = $1 AND status = 'muted'`, d.ID); err != nil {
+								return fmt.Errorf("skip suppressed reminder: %w", err)
+							}
+							continue
+						}
 					}
 				}
 				index := slices.IndexFunc(selected, func(ch destination) bool { return ch.ID == d.ChannelID })
@@ -263,7 +280,7 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 				continue
 			}
 			rows, err = tx.Query(ctx, `SELECT channel_id, max(CASE WHEN status = 'failed' THEN created_at ELSE COALESCE(sent_at, created_at) END)
-				FROM notify_deliveries WHERE cycle_id = $1 GROUP BY channel_id
+				FROM notify_deliveries WHERE cycle_id = $1 AND status <> 'skipped' GROUP BY channel_id
 				HAVING bool_or(status = 'sent' AND event IN `+firingEvents+`)
 				AND NOT bool_or(status IN ('pending', 'retrying', 'muted'))`, cycle.CycleID)
 			if err != nil {
@@ -288,6 +305,17 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 				if blocked, _ := intervals.Mutes(ch.Hit, now); blocked {
 					continue
 				}
+				if msg.Incident == nil {
+					inc, err := incidents.CardIncident(ctx, tx, cycle.IncidentID, *cycle.CycleID)
+					if err != nil {
+						return err
+					}
+					if inc.Suppressed {
+						break
+					}
+					msg = buildMessage(incidents.Change{Kind: incidents.ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity}, s.loc, s.cfg.Server.PublicURL)
+					msg.Event = "updated"
+				}
 				if ch.Kind == kindEmail {
 					c, err := s.openCredentials(ch.Sealed)
 					if err != nil || c.Email == nil {
@@ -299,12 +327,6 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 					continue
 				}
 				if snapshot == nil {
-					inc, err := incidents.CardIncident(ctx, tx, cycle.IncidentID, *cycle.CycleID)
-					if err != nil {
-						return err
-					}
-					msg = buildMessage(incidents.Change{Kind: incidents.ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity}, s.loc, s.cfg.Server.PublicURL)
-					msg.Event = "updated"
 					snapshot, err = json.Marshal(msg)
 					if err != nil {
 						return err

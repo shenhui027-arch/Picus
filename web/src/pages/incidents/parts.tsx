@@ -1,14 +1,38 @@
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { StatusPill, type Tone } from '../../ui';
+import { useSilences } from '../silences/api';
 import type { Incident, IncidentStatus, IncidentTitle, Severity } from './api';
+import { formatTime, useTimezone } from './time';
 
 const statusTone: Record<IncidentStatus, Tone> = { firing: 'bad', acknowledged: 'info', resolved: 'ok', closed: 'neutral' };
 const severityTone: Record<Severity, Tone> = { P1: 'bad', P2: 'bad', P3: 'warn', P4: 'neutral' };
 
-export function IncidentStatusPill({ status }: { status: IncidentStatus }) {
+export function IncidentStatusPill({ status, incident }: { status: IncidentStatus; incident?: Incident }) {
   const { t } = useTranslation('incidents');
-  return <StatusPill tone={statusTone[status]}>{t(`status.${status}`)}</StatusPill>;
+  return (
+    <>
+      <StatusPill tone={statusTone[status]}>{t(`status.${status}`)}</StatusPill>
+      {incident?.suppressed && <IncidentSuppressionPill incident={incident} />}
+    </>
+  );
+}
+
+export function IncidentSuppressionPill({ incident }: { incident: Incident }) {
+  const { t } = useTranslation('incidents');
+  const timezone = useTimezone();
+  const ids = incident.silenced_by ?? [];
+  const silences = useSilences(ids.length > 0);
+  const now = Date.now();
+  const end = Math.min(...(silences.data?.silences ?? [])
+    .filter(silence => silence.status === 'active' && ids.includes(silence.id))
+    .map(silence => Date.parse(silence.ends_at))
+    .filter(at => at > now));
+  return (
+    <StatusPill tone="neutral">
+      {Number.isFinite(end) ? t('suppression.until', { time: formatTime(new Date(end).toISOString(), timezone) }) : t('suppression.label')}
+    </StatusPill>
+  );
 }
 
 /** P1 is a solid block so it stands out in a list; the other levels are tinted labels. */

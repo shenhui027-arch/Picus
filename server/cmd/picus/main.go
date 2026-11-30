@@ -196,6 +196,7 @@ func run(log *slog.Logger, path string) error {
 	}
 	resume()
 	silencesModule := silences.New(pool, amClient, log)
+	silencesModule.OnChange(incidentService.RequestSuppressionRefresh)
 	alertPusher := alertpush.New(pool, amClient, incidentService, cfg.Alerting, cfg.Server.PublicURL, log)
 	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)
 	telemetryModule.UseSources(sources)

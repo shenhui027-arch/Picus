@@ -140,16 +140,20 @@ func renderEmail(msg Message, lang string, loc *time.Location) (subject, text, h
 		subject = "[Picus] " + word("digest_subject")
 		for _, item := range msg.Digest {
 			label := word(item.Event)
+			value := clean(item.Title)
 			if item.Incident != nil {
 				status := item.Incident.Status
 				if cycle := item.Incident.Activity; cycle != nil {
 					status = cycle.Status
+					if item.Event == "resolved" && cycle.ManualResolveWhileFiring {
+						value += " · " + manualResolveWarning(lang)
+					}
 				}
 				if s := statusLabel(status); s != "" {
 					label += " · " + s
 				}
 			}
-			body.Items = append(body.Items, emailRow{Label: label, Value: clean(item.Title), Link: safeLink(item.Link)})
+			body.Items = append(body.Items, emailRow{Label: label, Value: value, Link: safeLink(item.Link)})
 		}
 	default:
 		body.Title = clean(msg.Title)
@@ -190,6 +194,9 @@ func renderEmail(msg Message, lang string, loc *time.Location) (subject, text, h
 				fact(word("last_at"), cycle.LastTriggeredAt.In(loc).Format(timeLayout), "")
 			}
 			body.Note = clean(inc.Description)
+			if msg.Event == "resolved" && inc.Activity != nil && inc.Activity.ManualResolveWhileFiring {
+				body.Note = strings.TrimSpace(manualResolveWarning(lang) + "\n\n" + body.Note)
+			}
 
 			consoleLink, _, _ := strings.Cut(msg.Link, "?report=")
 			if fault := inc.RelatedFault; fault != nil {

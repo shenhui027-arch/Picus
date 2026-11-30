@@ -355,12 +355,13 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 	s, id := w.service, job.Args.DeliveryID
 	var kind, status, event, recipient, threadKey string
 	var channelID int64
+	var incidentID *int64
 	var createdAt time.Time
 	var sealed, message []byte
 	err := s.pool.QueryRow(ctx, `SELECT c.kind, c.credentials, d.message, d.status, d.channel_id,
-			d.event, d.recipient, d.thread_key, d.created_at
+			d.event, d.recipient, d.thread_key, d.created_at, d.incident_id
 		FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id WHERE d.id = $1`, id).
-		Scan(&kind, &sealed, &message, &status, &channelID, &event, &recipient, &threadKey, &createdAt)
+		Scan(&kind, &sealed, &message, &status, &channelID, &event, &recipient, &threadKey, &createdAt, &incidentID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // the channel was deleted, and its deliveries with it
 	}
@@ -372,6 +373,17 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 	}
 	if event == pagePublished {
 		return s.sendPageDelivery(ctx, id, job.Attempt >= job.MaxAttempts)
+	}
+	if event == "updated" && incidentID != nil {
+		suppressed, err := incidents.AlertsSuppressed(ctx, s.pool, *incidentID)
+		if err != nil {
+			return fmt.Errorf("read reminder suppression: %w", err)
+		}
+		if suppressed {
+			_, err := s.pool.Exec(ctx, `UPDATE notify_deliveries SET status = 'skipped', error = '', error_info = NULL
+				WHERE id = $1 AND status IN ('pending', 'retrying')`, id)
+			return err
+		}
 	}
 
 	var tx pgx.Tx
