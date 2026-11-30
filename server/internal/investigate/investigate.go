@@ -583,6 +583,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	var late []SteerNote
 	var pageInputs reportPageInputs
 	var pageRule reportPageRule
+	var modelFailureParams map[string]any
 	defer func() {
 		if f.runID == nil {
 			f.durationMS = time.Since(started).Milliseconds()
@@ -590,7 +591,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		saveBase := context.WithoutCancel(ctx)
 		if cause := retryCause(f.outcome, ctx.Err() != nil); cause != "" {
 			saveCtx, cancel := context.WithTimeout(saveBase, saveTimeout)
-			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason, f.runID)
+			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason, modelFailureParams, f.runID)
 			cancel()
 			if err != nil {
 				m.log.Error("queue investigation again", "report", reportID, "error", err)
@@ -873,6 +874,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 	}
 
+	modelFailureParams = res.ErrorReason.Params
 	stepsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	steps, err := m.runner.Steps(stepsCtx, res.RunID)
 	cancel()

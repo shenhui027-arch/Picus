@@ -173,6 +173,7 @@
     "action_approve": "批准动作",
     "assistant_notice": "对话提示",
     "device_enroll_failed": "主机接入失败",
+    "investigation_record_root_cause": "补记调查根因",
     "investigation_unreview": "撤销调查复核",
     "password_change_failed": "修改密码失败",
     "terminal_end": "远程终端会话结束",

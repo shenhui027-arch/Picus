@@ -15,8 +15,10 @@ import (
 	"picus/internal/changerun"
 	"picus/internal/changes"
 	"picus/internal/config"
+	"picus/internal/devices"
 	"picus/internal/jobs"
 	"picus/internal/managed"
+	"picus/internal/telemetry"
 	"picus/internal/terminal"
 	"picus/internal/testdb"
 	"picus/internal/topology"
@@ -81,7 +83,9 @@ func TestRecentChangesReadsHostingNodeOfService(t *testing.T) {
 	records := changes.New(pool, changes.Options{})
 	runs := changerun.New(pool, queue, nil, acts, log, changerun.Options{})
 	deliveries := managed.New(pool, queue, nil, nil, nil, nil, log)
-	graph := topology.New(pool, nil, nil, nil, nil, nil, config.Config{}, log)
+	cfg := config.Config{}
+	devs := devices.New(pool, queue, nil, "", "", "", log, "")
+	graph := topology.New(pool, nil, nil, devs, telemetry.New(cfg, log), nil, cfg, log)
 	defer graph.Stop(context.Background())
 	tool := RecentChanges(graph, 2, ChangeReaders{Runs: runs.InvestigationChanges, Records: records.InvestigationChanges,
 		Sessions: terms.InvestigationChanges, Deliveries: deliveries.InvestigationChanges, Actions: acts.InvestigationChanges})

@@ -124,6 +124,7 @@
       "inspection_result",
       "investigation_persisted",
       "marked_resolved",
+      "marked_resolved_while_firing",
       "reopened",
       "restart_deleted",
       "restart_recorded",
@@ -204,7 +205,9 @@
       "max_duration",
       "max_tokens",
       "model_inconclusive",
+      "model_unavailable",
       "no_final_answer",
+      "no_model",
       "token_budget"
     ],
     "reason.skipped": [

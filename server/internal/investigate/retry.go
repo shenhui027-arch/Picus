@@ -30,6 +30,7 @@ const (
 
 	// reasonRetryScheduled is the reason code of a report queued again; its params say which attempt
 	// (attempt, max) and why (cause: the code of the model failure, or causeInterrupted).
+	// When the model failure has structured details, they are kept in cause_params.
 	reasonRetryScheduled = "retry_scheduled"
 	causeInterrupted     = "interrupted"
 
@@ -111,7 +112,7 @@ const stepClues = `COALESCE((SELECT (
 // running), and nothing is changed then. A run the server stopped is due at once, a model failure
 // after the backoff. The run that ended (runID, when the report does not point at it yet) is kept
 // as an earlier attempt, and the report keeps its stored clues.
-func (m *Module) requeue(ctx context.Context, id int64, cause, why string, runID *int64) (used int, ok bool, err error) {
+func (m *Module) requeue(ctx context.Context, id int64, cause, why string, causeParams map[string]any, runID *int64) (used int, ok bool, err error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return 0, false, err
@@ -131,13 +132,18 @@ func (m *Module) requeue(ctx context.Context, id int64, cause, why string, runID
 		at = at.Add(delay)
 		reason = fmt.Sprintf("模型暂时不可用（%s），%s后第 %d 次自动重试（最多 %d 次）", why, humanMinutes(delay), attempt, m.maxRetries)
 	}
-	params, _ := json.Marshal(map[string]any{"attempt": attempt, "max": m.maxRetries, "cause": cause})
+	params := map[string]any{"attempt": attempt, "max": m.maxRetries, "cause": cause}
+	if cause != causeInterrupted && len(causeParams) > 0 {
+		params["cause_params"] = causeParams
+	}
+	raw, _ := json.Marshal(params)
 	tag, err := tx.Exec(ctx,
 		`UPDATE investigation_reports
-		    SET status = 'queued', reason_code = $2, reason = $3, reason_params = reason_params || $4::jsonb, model_retries = $5, retry_at = $6,
+		    SET status = 'queued', reason_code = $2, reason = $3,
+		        reason_params = (reason_params - 'cause_params') || $4::jsonb, model_retries = $5, retry_at = $6,
 		        started_at = NULL, finished_at = NULL, `+carry("$8::bigint", "")+`
 		  WHERE id = $1 AND status = 'investigating' AND model_retries = $7`,
-		id, reasonRetryScheduled, reason, string(params), attempt, at, used, runID)
+		id, reasonRetryScheduled, reason, string(raw), attempt, at, used, runID)
 	if err != nil {
 		return used, false, fmt.Errorf("queue investigation %d again: %w", id, err)
 	}
@@ -159,7 +165,7 @@ func (m *Module) requeueInterrupted(ctx context.Context, tx pgx.Tx, ids []int64)
 		`UPDATE investigation_reports
 		    SET status = 'queued', reason_code = $3,
 		        reason = format('服务重启时调查中断，已重新排队（第 %s 次自动重试，最多 %s 次）', model_retries + 1, $2::int),
-		        reason_params = reason_params || jsonb_build_object('attempt', model_retries + 1, 'max', $2::int, 'cause', $4::text),
+		        reason_params = (reason_params - 'cause_params') || jsonb_build_object('attempt', model_retries + 1, 'max', $2::int, 'cause', $4::text),
 		        model_retries = model_retries + 1, retry_at = now(), started_at = NULL,
 		        `+carry("NULL::bigint", " || "+stepClues)+`
 		  WHERE status = 'investigating' AND id = ANY($1) AND model_retries < $2
