@@ -307,13 +307,65 @@ export function useArchiveChangeSkill(id: number) {
   });
 }
 
-export function useChanges(status: '' | 'open' | 'closed' = '', enabled = true) {
-  const query = status ? `?status=${status}` : '';
+export const changePageSize = 50;
+/** The server's page_size ceiling; whole-list reads use it to keep the number of requests small. */
+export const changePageSizeMax = 200;
+
+type ChangePage = { items: ChangeRecord[]; total: number };
+
+/** The list request for one page; status is left out when it is empty (all changes). */
+export function changeListPath(status: '' | 'open' | 'closed', page: number, pageSize = changePageSize) {
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  if (status) query.set('status', status);
+  return `/changes?${query}`;
+}
+
+/** Reads the list page from the URL: anything missing or not a positive integer is page 1. */
+export function changePageParam(raw: string | null) {
+  const page = Number(raw);
+  return Number.isInteger(page) && page > 0 ? page : 1;
+}
+
+/** The last page for a total (page 1 when the list is empty). */
+export function lastChangePage(total: number, pageSize = changePageSize) {
+  return Math.max(1, Math.ceil(total / pageSize));
+}
+
+export function useChanges(status: '' | 'open' | 'closed' = '', enabled = true, page = 1) {
   return useQuery({
-    queryKey: ['changes', 'list', status],
-    queryFn: () => api<{ items: ChangeRecord[] }>(`/changes${query}`),
+    queryKey: ['changes', 'list', status, page],
+    queryFn: () => api<ChangePage>(changeListPath(status, page)),
     enabled,
     placeholderData: keepPreviousData,
+    retry: (count, error) => !(error instanceof ApiError && (error.status === 403 || error.status === 404)) && count < 2,
+  });
+}
+
+/**
+ * Reads every change with the status, page by page at the server's maximum page size, until the
+ * reported total is reached or a page comes back short (rows closed while paging), so no row is missed.
+ */
+export async function fetchAllChanges(status: '' | 'open' | 'closed', fetchPage: (path: string) => Promise<ChangePage> = api) {
+  const items: ChangeRecord[] = [];
+  const seen = new Set<number>();
+  for (let page = 1; ; page++) {
+    const result = await fetchPage(changeListPath(status, page, changePageSizeMax));
+    for (const item of result.items) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+    if (result.items.length < changePageSizeMax || page * changePageSizeMax >= result.total) return items;
+  }
+}
+
+/** Every open change, for picking one to join; not paged, since a missing row could not be picked. */
+export function useOpenChanges(enabled = true) {
+  return useQuery({
+    queryKey: ['changes', 'list', 'open', 'all'],
+    queryFn: () => fetchAllChanges('open'),
+    enabled,
     retry: (count, error) => !(error instanceof ApiError && (error.status === 403 || error.status === 404)) && count < 2,
   });
 }

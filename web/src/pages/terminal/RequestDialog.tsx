@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { formatDuration } from '../../lib/format';
 import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
-import { useChanges } from '../changeSkills/api';
+import { useOpenChanges } from '../changeSkills/api';
 import type { Device } from '../devices/api';
 import { defaultMinutes, durations, useRequestTerminal, type NewChange } from './api';
 import { RootRisk, useRootBlock } from './ApprovalCard';
@@ -24,7 +24,7 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
   const [joinId, setJoinId] = useState('');
   const [mode, setMode] = useState<'new' | 'join'>('new');
   const [draft, setDraft] = useState<NewChange>({ title: '', component: '', from_version: '', to_version: '' });
-  const openChanges = useChanges('open', record).data?.items ?? [];
+  const openChanges = useOpenChanges(record).data ?? [];
   const joining = mode === 'join' && openChanges.length > 0;
   const scope = device.facts.terminal;
   const rootBlock = useRootBlock()(device);

@@ -11,10 +11,7 @@ import (
 )
 
 func TestServiceErrorRatePromtool(t *testing.T) {
-	promtool, err := exec.LookPath("promtool")
-	if err != nil {
-		t.Skip("promtool is required for the anomaly time-series tests")
-	}
+	promtool := requirePromtool(t)
 	group, err := Generate(&Pack{Rules: []Resolved{builtinRule(t, "service_entry_error_ratio")}})
 	if err != nil {
 		t.Fatal(err)

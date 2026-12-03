@@ -23,6 +23,45 @@ var testDatabase = testdb.NewTemplate("changes")
 
 func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
 
+func TestChangeListPageBoundaryWithEqualTimestamps(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	m := New(pool, Options{})
+	_, err := pool.Exec(ctx, `WITH owner AS (
+		INSERT INTO users (username, display_name, role, password_hash)
+		VALUES ('owner', 'Owner', 'operator', 'unused') RETURNING id
+	)
+	INSERT INTO change_records (title, created_by, created_at)
+	SELECT n::text, owner.id, '2026-12-01T00:00:00Z'::timestamptz + make_interval(secs => greatest(n, 2))
+	FROM owner CROSS JOIN generate_series(1, 51) n ORDER BY n`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for page, size := range []int{50, 1, 0} {
+		var response struct {
+			Items []Record `json:"items"`
+			Total int      `json:"total"`
+		}
+		r := httptest.NewRequest("GET", fmt.Sprintf("/api/v1/changes?status=open&page=%d", page+1), nil)
+		w := httptest.NewRecorder()
+		m.listHTTP(w, r, auth.User{})
+		if w.Code != http.StatusOK {
+			t.Fatalf("page %d: %d %s", page+1, w.Code, w.Body)
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if response.Total != 51 || response.Items == nil || len(response.Items) != size {
+			t.Fatalf("page %d: total %d, items %v", page+1, response.Total, response.Items)
+		}
+		for i, record := range response.Items {
+			if want := strconv.Itoa(51 - page*50 - i); record.Title != want {
+				t.Fatalf("page %d row %d = %q, want %q", page+1, i, record.Title, want)
+			}
+		}
+	}
+}
+
 func TestChangeLifecycle(t *testing.T) {
 	ctx := context.Background()
 	pool := testDatabase.Pool(t)

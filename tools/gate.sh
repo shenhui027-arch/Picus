@@ -22,8 +22,14 @@ step() {  # step <name> <command...>
 # Tests that need a database get a throwaway PostgreSQL on a private network; without the URL they skip.
 GATE_NET=picus-gate-$$
 GATE_PG=picus-gate-pg-$$
+PROM_IMAGE=prom/prometheus:v3.5.0
+PROM_BOX=""
 TEST_DB_URL="postgres://picus:gate-only@$GATE_PG:5432/picus?sslmode=disable"
-cleanup() { docker rm -fv "$GATE_PG" >/dev/null 2>&1; docker network rm "$GATE_NET" >/dev/null 2>&1; }
+cleanup() {
+  [ -z "$PROM_BOX" ] || docker rm -v "$PROM_BOX" >/dev/null 2>&1
+  docker rm -fv "$GATE_PG" >/dev/null 2>&1
+  docker network rm "$GATE_NET" >/dev/null 2>&1
+}
 trap cleanup EXIT
 start_test_db() {
   docker network create "$GATE_NET" >/dev/null && docker run -d --name "$GATE_PG" --network "$GATE_NET" -e POSTGRES_USER=picus -e POSTGRES_PASSWORD=gate-only -e POSTGRES_DB=picus pgvector/pgvector:pg17 >/dev/null || return 1
@@ -31,9 +37,21 @@ start_test_db() {
 }
 
 go_in_docker() {
+  local script=$1
+  shift
   # The whole repository is mounted: the config tests read the shipped application.yaml files under deploy/.
   MSYS_NO_PATHCONV=1 docker run --rm --network "$GATE_NET" -e PICUS_TEST_DATABASE_URL="$TEST_DB_URL" -v "$ROOT:/repo" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
-    -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" golang:1.24-alpine sh -c "$1"
+    -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" "$@" golang:1.24-alpine sh -c "$script"
+}
+
+test_server() {
+  local mount_dir=$LOGS
+  PROM_BOX=$(docker create "$PROM_IMAGE") || return 1
+  (set -o pipefail; MSYS_NO_PATHCONV=1 docker cp "$PROM_BOX:/bin/promtool" - | tar -xO > "$LOGS/promtool") || return 1
+  chmod +x "$LOGS/promtool" || return 1
+  if [[ $OSTYPE == msys ]]; then mount_dir=$(cd "$LOGS" && pwd -W) || return 1; fi
+  go_in_docker 'promtool --version && apk add --no-cache acl >/dev/null && go test -p 1 ./...' \
+    -v "$mount_dir/promtool:/usr/local/bin/promtool:ro" -e PICUS_REQUIRE_PROMTOOL=1
 }
 
 # Scans every commit reachable from HEAD, so run the gate after committing. The scan reads history,
@@ -59,7 +77,7 @@ step server/fmt go_in_docker 'test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 step server/vet go_in_docker 'go vet ./...'
 # One package at a time: they share the test database.
 # acl: the Edge uninstall tests restore real ACLs with setfacl and getfacl.
-step server/test go_in_docker 'apk add --no-cache acl >/dev/null && go test -p 1 ./...'
+step server/test test_server
 step web/install bash -c 'cd web && pnpm install --frozen-lockfile --reporter=silent'
 step web/test bash -c 'cd web && pnpm test'
 step web/build bash -c 'cd web && pnpm build'
@@ -111,7 +129,7 @@ step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAG
 # During a --data-dir upgrade, the data directories exist before Compose starts the containers.
 step deploy/upgrade-offline env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh tools/verify-upgrade-offline.sh
 
-step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool prom/prometheus:v3.5.0 test rules platform_test.yml host_test.yml service_test.yml middleware_test.yml datastores_test.yml trend_test.yml
+step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool "$PROM_IMAGE" test rules platform_test.yml host_test.yml service_test.yml middleware_test.yml datastores_test.yml trend_test.yml
 
 # The image is what actually ships: build it, so a break that only shows inside the container is caught here.
 # shellcheck source=tools/build-cache.sh

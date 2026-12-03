@@ -1,31 +1,35 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Builds the platform release and its recommended Edge release under ${PICUS_EDGE_DIST:-dist}/.
 # --bundle saves platform images and the Edge OCI index as separate offline files.
-# Usage: tools/release.sh <version> [--bundle] [--allow-dirty]
-set -euo pipefail
+# Usage: tools/release.sh <version> [--bundle] [--allow-dirty] [--force-rebuild]
+set -eu
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 
-usage() { echo "用法：tools/release.sh <版本号，如 0.1.0 或 0.1.0-rc.1> [--bundle] [--allow-dirty]" >&2; exit 2; }
+usage() { echo "用法：tools/release.sh <版本号，如 0.1.0 或 0.1.0-rc.1> [--bundle] [--allow-dirty] [--force-rebuild]" >&2; exit 2; }
 V=${1:-}
 [ -n "$V" ] || usage
 shift
 BUNDLE=""
 ALLOW_DIRTY=""
+FORCE_REBUILD=""
 for arg in "$@"; do
   case $arg in
     --bundle) BUNDLE=1 ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
+    --force-rebuild) FORCE_REBUILD=1 ;;
     *) echo "未知参数：$arg" >&2; usage ;;
   esac
 done
 # A fixed version only: install.sh pins exactly this tag and upgrade compares it.
-if ! [[ $V =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+case $V in *[!0-9a-zA-Z.-]*) usage ;; esac
+if ! printf '%s\n' "$V" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
   echo "版本号 $V 无效。请使用 0.1.0 或 0.1.0-rc.1 这样的 SemVer 版本号。Docker 标签不支持 +build 元数据。" >&2
   exit 2
 fi
 
 BUILD_COMMIT=$(git rev-parse HEAD)
+COMMIT_TIME=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$BUILD_COMMIT")
 if [ -n "$ALLOW_DIRTY" ]; then
   # About shows the first 12 characters, so keep the local-build marker at the front.
   BUILD_COMMIT="dirty-$BUILD_COMMIT"
@@ -51,26 +55,121 @@ case $RECORD in /* | [A-Za-z]:*) ;; *) RECORD="$ROOT/$RECORD" ;; esac
 case $DIST in /* | [A-Za-z]:*) ;; *) DIST="$ROOT/$DIST" ;; esac
 command -v jq > /dev/null || { echo "发布需要 jq 读取和写入 $RECORD。" >&2; exit 1; }
 mkdir -p "$ROOT/dist" "$DIST"
+# Different output directories in this checkout share the Edge release record.
 LOCK=$ROOT/dist/.release.lock
 mkdir "$LOCK" || { echo "无法取得发布锁 $LOCK。" >&2; exit 1; }
 WORK=""
 image_box=""
-trap 'cd "$ROOT"; [ -z "$image_box" ] || docker rm -v "$image_box" > /dev/null 2>&1 || true; [ -z "$WORK" ] || rm -rf "$WORK"; rmdir "$LOCK"' EXIT
+trap 'cd "$ROOT"; [ -z "$image_box" ] || docker rm -v "$image_box" > /dev/null 2>&1 || true; [ -z "$WORK" ] || rm -rf "$WORK"; rmdir "$LOCK"' 0
 trap 'exit 130' INT
 trap 'exit 143' TERM
 WORK=$(mktemp -d "$DIST/.picus-release.XXXXXX")
 # Docker's bind mount in edge_inputs needs a native absolute path on Git Bash.
-if [[ $OSTYPE == msys ]]; then
-  WORK=$(cd "$WORK" && pwd -W)
+WORK=$(cd "$WORK" && { pwd -W 2>/dev/null || pwd -P; })
+
+NAME=picus-$V-linux-$ARCH
+PLATFORM_RECORD=$DIST/$NAME.release.json
+PLATFORM_ARCHIVE=$DIST/$NAME.tar.gz
+PLATFORM_DIR=$DIST/$NAME
+EDGE_NAME=picus-edge-$V
+EDGE_OUT=$DIST/$EDGE_NAME
+bundle=picus-$V-images-$ARCH.tar.gz
+
+file_digest() {
+  checksum=$(sha256sum < "$1") || return 1
+  printf 'sha256:%s\n' "${checksum%% *}"
+}
+
+platform_conflict() {
+  printf '%s\n' "$NAME：$1。现有发布产物未替换，请换版本号；开发试构建可用 --force-rebuild。" >&2
+  exit 1
+}
+
+assert_digest() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(file_digest "$1")" = "$2" ]
+}
+
+verify_platform() {
+  jq -e --arg version "$V" --arg arch "$ARCH" --arg commit "$BUILD_COMMIT" '
+    .version == $version and .arch == $arch and .commit == $commit and
+    (.image_id | test("^sha256:[0-9a-f]{64}$"))
+  ' "$PLATFORM_RECORD" > /dev/null ||
+    platform_conflict "发布记录中的版本、架构、源码提交或镜像 ID 不匹配"
+  archive_digest=$(jq -er '.archive_digest | strings' "$PLATFORM_RECORD") ||
+    platform_conflict "发布记录缺少平台包摘要"
+  manifest_digest=$(jq -er '.manifest_digest | strings' "$PLATFORM_RECORD") ||
+    platform_conflict "发布记录缺少平台目录摘要"
+  assert_digest "$PLATFORM_ARCHIVE" "$archive_digest" ||
+    platform_conflict "平台包缺失或摘要与发布记录不符"
+  [ -d "$PLATFORM_DIR" ] && [ ! -L "$PLATFORM_DIR" ] &&
+    [ -z "$(find "$PLATFORM_DIR" -type l -print -quit)" ] &&
+    assert_digest "$PLATFORM_DIR/SHA256SUMS" "$manifest_digest" &&
+    (cd "$PLATFORM_DIR" && sha256sum -c SHA256SUMS > /dev/null &&
+      [ "$(find . -type f ! -path './SHA256SUMS' | wc -l)" -eq "$(wc -l < SHA256SUMS)" ]) ||
+    platform_conflict "平台发布目录缺失或内容与发布记录不符"
+}
+
+publish_bundle() {
+  # The Edge OCI export is shared by both platform architectures.
+  edge_tar=$EDGE_NAME-oci.tar
+  if [ -e "$DIST/$edge_tar" ] || [ -L "$DIST/$edge_tar" ]; then
+    assert_digest "$DIST/$edge_tar" "$(file_digest "$WORK/$edge_tar")" ||
+      platform_conflict "已有 Edge OCI 归档的摘要不同"
+  else
+    mv "$WORK/$edge_tar" "$DIST/$edge_tar"
+  fi
+  mv -f "$WORK/$bundle" "$WORK/$bundle.sha256" "$WORK/$edge_tar.sha256" "$DIST/"
+  echo "离线镜像包：$DIST/$bundle、$DIST/$EDGE_NAME-oci.tar"
+}
+
+if [ -z "$FORCE_REBUILD" ]; then
+  if [ -f "$PLATFORM_RECORD" ] && [ ! -L "$PLATFORM_RECORD" ]; then
+    [ -z "$ALLOW_DIRTY" ] || platform_conflict "工作树构建不能按提交确认内容相同"
+    verify_platform
+    if [ -n "$BUNDLE" ]; then
+      bundle_digest=$(jq -r '.bundle_digest // empty' "$PLATFORM_RECORD")
+      if [ -n "$bundle_digest" ]; then
+        assert_digest "$DIST/$bundle" "$bundle_digest" &&
+          assert_digest "$DIST/$EDGE_NAME-oci.tar" "$(file_digest "$PLATFORM_DIR/edge/$EDGE_NAME-oci.tar")" &&
+          (cd "$DIST" && sha256sum -c "$bundle.sha256" "$EDGE_NAME-oci.tar.sha256" > /dev/null) ||
+          platform_conflict "离线镜像包缺失或摘要与发布记录不符"
+        echo "复用离线镜像包：$DIST/$bundle、$DIST/$EDGE_NAME-oci.tar"
+      else
+        [ ! -e "$DIST/$bundle" ] && [ ! -L "$DIST/$bundle" ] ||
+          platform_conflict "已有离线镜像包缺少发布记录"
+        # Bundle from the original tarball after verifying its digest.
+        tar -xzf "$PLATFORM_ARCHIVE" -C "$WORK"
+        sh "$WORK/$NAME/install.sh" bundle --output "$WORK/$bundle"
+        jq --arg digest "$(file_digest "$WORK/$bundle")" '.bundle_digest = $digest' "$PLATFORM_RECORD" > "$WORK/platform.json"
+        publish_bundle
+        mv -f "$WORK/platform.json" "$PLATFORM_RECORD"
+      fi
+    fi
+    echo "复用已验证的平台发布包：$PLATFORM_ARCHIVE"
+    exit 0
+  fi
+  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$PLATFORM_DIR" "$DIST/$bundle"; do
+    [ ! -e "$path" ] && [ ! -L "$path" ] || platform_conflict "旧产物缺少平台发布记录"
+  done
 else
-  WORK=$(cd "$WORK" && pwd -P)
+  if [ -L "$PLATFORM_DIR" ] || { [ -e "$PLATFORM_DIR" ] && [ ! -d "$PLATFORM_DIR" ]; }; then
+    platform_conflict "平台发布目录类型不正确"
+  fi
+  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$DIST/$bundle"; do
+    if [ -L "$path" ] || { [ -e "$path" ] && [ ! -f "$path" ]; }; then
+      platform_conflict "平台产物类型不正确：$path"
+    fi
+  done
+  [ ! -f "$DIST/$bundle" ] || BUNDLE=1
 fi
 
 # Use the pinned commit for all formal build inputs, including files copied into the package.
 RECORD_INPUT=$RECORD
 if [ -z "$ALLOW_DIRTY" ]; then
   mkdir "$WORK/source"
-  git archive --format=tar "$BUILD_COMMIT" | tar -xf - -C "$WORK/source"
+  git archive --format=tar -o "$WORK/source.tar" "$BUILD_COMMIT"
+  tar -xf "$WORK/source.tar" -C "$WORK/source"
+  rm "$WORK/source.tar"
   cd "$WORK/source"
   if [ -z "${PICUS_EDGE_RECORD:-}" ]; then RECORD_INPUT=deploy/edge/release.json; fi
 fi
@@ -82,10 +181,32 @@ mkdir -p "$EDGE_CONTEXT"
 cp -R server "$EDGE_CONTEXT/"
 cp deploy/Dockerfile "$EDGE_DOCKERFILE"
 
-# shellcheck source=tools/edge-inputs.sh
-. tools/edge-inputs.sh
-edge_base_images
-INPUTS=$(edge_inputs)
+# The Edge input scanner is shared with the standalone Edge release tooling.
+EDGE_CONTEXT="$EDGE_CONTEXT" EDGE_DOCKERFILE="$EDGE_DOCKERFILE" bash -eu -o pipefail -c '
+  . tools/edge-inputs.sh
+  edge_base_images
+  inputs=$(edge_inputs)
+  printf "%s\n" "$inputs" "$EDGE_GO_IMAGE" "$EDGE_BASE_IMAGE" "${edge_build_flags[*]}" \
+    "$edge_oci_platforms" "$edge_oci_output" "$edge_docker_output" "${edge_gzip_flags[*]}" "$edge_image_name"
+' > "$WORK/edge-inputs"
+{
+  IFS= read -r INPUTS
+  IFS= read -r EDGE_GO_IMAGE
+  IFS= read -r EDGE_BASE_IMAGE
+  IFS= read -r edge_build_flags
+  IFS= read -r edge_oci_platforms
+  IFS= read -r edge_oci_output
+  IFS= read -r edge_docker_output
+  IFS= read -r edge_gzip_flags
+  IFS= read -r edge_image_name
+} < "$WORK/edge-inputs"
+
+edge_build() {
+  # The shared flags above contain only fixed arguments without spaces.
+  # shellcheck disable=SC2086
+  docker buildx build --builder "$BUILDER" -f "$EDGE_DOCKERFILE" $edge_build_flags "$@"
+}
+
 EV=$V
 # The record ties the published Edge inputs and digests to the platform version.
 PREVIOUS_VERSION=$(jq -er '.version | strings' "$RECORD_INPUT")
@@ -100,8 +221,6 @@ else
   fi
 fi
 
-EDGE_NAME=picus-edge-$EV
-EDGE_OUT=$DIST/$EDGE_NAME
 EDGE_SOURCE=$WORK/$EDGE_NAME
 EDGE_FILES=$WORK/edge-binaries
 EDGE_BINARIES=$EDGE_FILES/binaries
@@ -112,12 +231,12 @@ PUBLISH_EDGE=""
 if [ -z "$NEW_EDGE" ] && [ -d "$EDGE_OUT" ]; then
   # Verify and package the same private copy of the cached release.
   mkdir -p "$EDGE_SOURCE"
-  cp -P "$EDGE_OUT"/picus-edge-linux-{amd64,arm64} "$EDGE_OUT/$EDGE_NAME-oci.tar" \
-    "$EDGE_OUT/$EDGE_NAME"-linux-{amd64,arm64}.tar.gz "$EDGE_OUT/SHA256SUMS" "$EDGE_SOURCE/"
+  cp -P "$EDGE_OUT/picus-edge-linux-amd64" "$EDGE_OUT/picus-edge-linux-arm64" "$EDGE_OUT/$EDGE_NAME-oci.tar" \
+    "$EDGE_OUT/$EDGE_NAME-linux-amd64.tar.gz" "$EDGE_OUT/$EDGE_NAME-linux-arm64.tar.gz" "$EDGE_OUT/SHA256SUMS" "$EDGE_SOURCE/"
   cache_link=$(find "$EDGE_OUT" "$EDGE_SOURCE" -type l -print -quit)
   [ -z "$cache_link" ] || { echo "Edge 缓存不能包含符号链接：$cache_link" >&2; exit 1; }
   (cd "$EDGE_SOURCE" && sha256sum -c SHA256SUMS > /dev/null)
-  cp "$EDGE_SOURCE"/picus-edge-linux-{amd64,arm64} "$EDGE_BINARIES/"
+  cp "$EDGE_SOURCE/picus-edge-linux-amd64" "$EDGE_SOURCE/picus-edge-linux-arm64" "$EDGE_BINARIES/"
 else
   PUBLISH_EDGE=1
   mkdir -p "$EDGE_SOURCE"
@@ -125,10 +244,9 @@ else
   if ! docker buildx inspect "$BUILDER" > /dev/null 2>&1; then
     docker buildx create --name "$BUILDER" --driver docker-container > /dev/null
   fi
-  edge_build=(docker buildx build --builder "$BUILDER" -f "$EDGE_DOCKERFILE" "${edge_build_flags[@]}")
-  compile_args=(--build-arg EDGE_GO_IMAGE="$EDGE_GO_IMAGE" --build-arg EDGE_VERSION="$EV")
-  [ -z "${GOPROXY:-}" ] || compile_args+=(--build-arg GOPROXY="$GOPROXY")
-  "${edge_build[@]}" "${compile_args[@]}" --target edge-binaries --platform "linux/$ARCH" \
+  set -- --build-arg EDGE_GO_IMAGE="$EDGE_GO_IMAGE" --build-arg EDGE_VERSION="$EV"
+  [ -z "${GOPROXY:-}" ] || set -- "$@" --build-arg GOPROXY="$GOPROXY"
+  edge_build "$@" --target edge-binaries --platform "linux/$ARCH" \
     -o "type=local,dest=$EDGE_FILES" "$EDGE_CONTEXT"
   # The export pins every mtime to SOURCE_DATE_EPOCH, and BuildKit resends a build-context file only
   # when its metadata (size, mtime, mode, owner) changed. A new binary of the same size (0.1.0 -> 0.1.1)
@@ -136,12 +254,6 @@ else
   # archives stay reproducible through rewrite-timestamp. The cached branch above copies with fresh mtimes.
   find "$EDGE_FILES" -type f -exec touch {} +
 fi
-
-file_digest() {
-  local checksum
-  checksum=$(sha256sum < "$1") || return 1
-  printf 'sha256:%s\n' "${checksum%% *}"
-}
 
 amd64=$(file_digest "$EDGE_BINARIES/picus-edge-linux-amd64")
 arm64=$(file_digest "$EDGE_BINARIES/picus-edge-linux-arm64")
@@ -154,13 +266,17 @@ fi
 # Git Bash marks binary mode with " *", which busybox sha256sum -c may not read.
 checksums() (
   cd "$1"
-  # shellcheck disable=SC2094  # exclude only the manifest being written, so nested manifests are covered
-  find . -type f ! -path './SHA256SUMS' | sed 's#^\./##' | LC_ALL=C sort | xargs sha256sum | sed 's/ \*/  /' > SHA256SUMS
+  find . -type f ! -path './SHA256SUMS' > "$WORK/checksum-paths"
+  LC_ALL=C sort "$WORK/checksum-paths" > "$WORK/checksum-paths.sorted"
+  while IFS= read -r path; do
+    sha256sum "${path#./}" || exit 1
+  done < "$WORK/checksum-paths.sorted" > "$WORK/checksums"
+  sed 's/ \*/  /' "$WORK/checksums" > SHA256SUMS
 )
 
 # The release package, embedded Edge and standalone Edge must all report the same version.
 assert_release_versions() {
-  local actual file name="picus-edge-$V"
+  name="picus-edge-$V"
   for file in VERSION EDGE_VERSION; do
     if ! actual=$(cat "$OUT/$file") || [ "$actual" != "$V" ]; then
       echo "发布包的 $file 应为 $V，读取结果为 '$actual'。" >&2
@@ -194,16 +310,17 @@ assert_release_versions() {
 }
 
 if [ -n "$PUBLISH_EDGE" ]; then
-  cp "$EDGE_BINARIES"/picus-edge-linux-{amd64,arm64} "$EDGE_SOURCE/"
-  edge_export=("${edge_build[@]}" --target edge --build-arg EDGE_BASE_IMAGE="$EDGE_BASE_IMAGE"
-    --build-context "edge-binaries=$EDGE_FILES" -t "$edge_image_name:$EV")
-  "${edge_export[@]}" --platform "$edge_oci_platforms" \
+  cp "$EDGE_BINARIES/picus-edge-linux-amd64" "$EDGE_BINARIES/picus-edge-linux-arm64" "$EDGE_SOURCE/"
+  set -- --target edge --build-arg EDGE_BASE_IMAGE="$EDGE_BASE_IMAGE" \
+    --build-context "edge-binaries=$EDGE_FILES" -t "$edge_image_name:$EV"
+  edge_build "$@" --platform "$edge_oci_platforms" \
     -o "$edge_oci_output,dest=$EDGE_SOURCE/$EDGE_NAME-oci.tar" "$EDGE_CONTEXT"
   for edge_arch in amd64 arm64; do
     # Export a docker-loadable archive without replacing any tags in the build host's image store.
-    "${edge_export[@]}" --platform "linux/$edge_arch" \
+    edge_build "$@" --platform "linux/$edge_arch" \
       -o "$edge_docker_output,dest=$WORK/edge-image.tar" "$EDGE_CONTEXT"
-    GZIP= gzip "${edge_gzip_flags[@]}" "$WORK/edge-image.tar" > "$EDGE_SOURCE/$EDGE_NAME-linux-$edge_arch.tar.gz"
+    # shellcheck disable=SC2086
+    GZIP= gzip $edge_gzip_flags "$WORK/edge-image.tar" > "$EDGE_SOURCE/$EDGE_NAME-linux-$edge_arch.tar.gz"
     rm "$WORK/edge-image.tar"
   done
 fi
@@ -235,16 +352,15 @@ if [ -n "$PUBLISH_EDGE" ]; then
   fi
 fi
 
-# shellcheck source=tools/build-cache.sh
-. tools/build-cache.sh
 export DOCKER_BUILDKIT=1
-pull_base_images "$EDGE_DOCKERFILE"
+bash -eu -c '. tools/build-cache.sh; pull_base_images "$1"' sh "$EDGE_DOCKERFILE"
 printf '%s\n' "$EV" > "$EDGE_BINARIES/EDGE_VERSION"
-BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-build_args=(--build-arg VERSION="$V" --build-arg BUILD_COMMIT="$BUILD_COMMIT" --build-arg BUILD_TIME="$BUILD_TIME"
-  --build-context "edge-binaries=$EDGE_FILES")
-[ -z "${GOPROXY:-}" ] || build_args+=(--build-arg GOPROXY="$GOPROXY")
-docker build -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "${build_args[@]}" -t "picus/picus:$V" .
+set -- --build-arg VERSION="$V" --build-arg BUILD_COMMIT="$BUILD_COMMIT" --build-arg COMMIT_TIME="$COMMIT_TIME" \
+  --build-context "edge-binaries=$EDGE_FILES"
+[ -z "${GOPROXY:-}" ] || set -- "$@" --build-arg GOPROXY="$GOPROXY"
+docker build -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "$@" -t "picus/picus:$V" .
+image_id=$(docker image inspect --format '{{.Id}}' "picus/picus:$V")
+printf '%s\n' "$image_id" | grep -Eq '^sha256:[0-9a-f]{64}$'
 # The platform hands these binaries to hosts; refuse a package whose image carries other ones.
 image_box=$(docker create "picus/picus:$V")
 for edge_arch in amd64 arm64; do
@@ -253,7 +369,6 @@ for edge_arch in amd64 arm64; do
   [ "${shipped%% *}" = "${built%% *}" ] || { echo "平台镜像里的 Edge $edge_arch 二进制与本次构建不符。" >&2; exit 1; }
 done
 
-NAME=picus-$V-linux-$ARCH
 OUT=$WORK/$NAME
 mkdir -p "$OUT/images"
 cp deploy/install.sh deploy/application.template.yaml deploy/compose.yaml deploy/compose.release.yaml deploy/compose.external-observability.yaml \
@@ -269,29 +384,35 @@ echo "$V" > "$OUT/VERSION"
 printf '%s\n' "$BUILD_COMMIT" > "$OUT/BUILD_COMMIT"
 cp "$EDGE_BINARIES/EDGE_VERSION" "$OUT/EDGE_VERSION"
 cp -R "$EDGE_SOURCE" "$OUT/edge"
-docker save "picus/picus:$V" | gzip > "$OUT/images/picus-$V.tar.gz"
+{ docker save "picus/picus:$V" || : > "$WORK/save.failed"; } | gzip -n > "$OUT/images/picus-$V.tar.gz"
+[ ! -e "$WORK/save.failed" ] || { echo '保存平台镜像失败。' >&2; exit 1; }
 checksums "$OUT"
 tar -C "$WORK" -czf - "$NAME" > "$WORK/$NAME.tar.gz"
 
+bundle_digest=""
 if [ -n "$BUNDLE" ]; then
-  bundle=picus-$V-images-$ARCH.tar.gz
   sh "$OUT/install.sh" bundle --output "$WORK/$bundle"
+  bundle_digest=$(file_digest "$WORK/$bundle")
 fi
 
 assert_release_versions
 docker rm -v "$image_box" > /dev/null
 image_box=""
 
+jq -n --arg version "$V" --arg arch "$ARCH" --arg commit "$BUILD_COMMIT" --arg image_id "$image_id" \
+  --arg archive_digest "$(file_digest "$WORK/$NAME.tar.gz")" --arg manifest_digest "$(file_digest "$OUT/SHA256SUMS")" \
+  --arg bundle_digest "$bundle_digest" \
+  '{version: $version, arch: $arch, commit: $commit, image_id: $image_id, archive_digest: $archive_digest,
+    manifest_digest: $manifest_digest, bundle_digest: $bundle_digest}' > "$WORK/platform.json"
+
+if [ -n "$BUNDLE" ]; then publish_bundle; fi
 if [ -n "$PUBLISH_EDGE" ]; then mv "$EDGE_SOURCE" "$EDGE_OUT"; fi
-rm -rf "$DIST/$NAME"
-mv "$OUT" "$DIST/$NAME"
-mv -f "$WORK/$NAME.tar.gz" "$DIST/$NAME.tar.gz"
-echo "发布包：$DIST/$NAME.tar.gz"
+if [ -n "$FORCE_REBUILD" ]; then rm -rf "$PLATFORM_DIR"; fi
+mv "$OUT" "$PLATFORM_DIR"
+mv -f "$WORK/$NAME.tar.gz" "$PLATFORM_ARCHIVE"
+mv -f "$WORK/platform.json" "$PLATFORM_RECORD"
+echo "发布包：$PLATFORM_ARCHIVE"
 echo "Edge 发布目录：$EDGE_OUT"
-if [ -n "$BUNDLE" ]; then
-  mv -f "$WORK/$bundle" "$WORK/$bundle.sha256" "$WORK/$EDGE_NAME-oci.tar" "$WORK/$EDGE_NAME-oci.tar.sha256" "$DIST/"
-  echo "离线镜像包：$DIST/$bundle、$DIST/$EDGE_NAME-oci.tar"
-fi
 if [ -n "$NEW_EDGE" ]; then
   if [ -z "$ALLOW_DIRTY" ] || [ -n "${PICUS_EDGE_RECORD:-}" ]; then
     mv -f "$WORK/release.json" "$RECORD"
@@ -300,4 +421,4 @@ if [ -n "$NEW_EDGE" ]; then
 fi
 
 docker image rm -f "picus/picus:$V" >/dev/null 2>&1 || true
-trim_build_cache
+bash -c '. tools/build-cache.sh; trim_build_cache'

@@ -12,13 +12,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
+	"picus/internal/jobs"
 	"picus/internal/knowledge"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
+	"picus/internal/pages"
 	"picus/internal/testdb"
 	"picus/internal/workflows"
 )
@@ -37,11 +43,17 @@ type fakes struct {
 }
 
 func (f *fakes) Incident(context.Context, int64) (incidents.Incident, error) { return f.incident, nil }
+func (f *fakes) IncidentIn(ctx context.Context, _ pgx.Tx, id int64) (incidents.Incident, error) {
+	return f.Incident(ctx, id)
+}
 func (f *fakes) Timeline(context.Context, int64) ([]incidents.TimelineEntry, error) {
 	return f.timeline, nil
 }
 func (f *fakes) Conclusion(context.Context, int64) (investigate.Report, bool, error) {
 	return investigate.Report{}, false, nil
+}
+func (f *fakes) ConclusionIn(ctx context.Context, _ pgx.Tx, id int64) (investigate.Report, bool, error) {
+	return f.Conclusion(ctx, id)
 }
 func (f *fakes) Corrections(context.Context, int64) ([]investigate.Correction, error) {
 	return f.corrections, nil
@@ -89,6 +101,76 @@ func TestDraftUsesHumanCorrections(t *testing.T) {
 }
 func (f *fakes) ForIncident(context.Context, int64) ([]actions.Request, error)   { return nil, nil }
 func (f *fakes) RunsForIncident(context.Context, int64) ([]workflows.Run, error) { return nil, nil }
+func (f *fakes) ForIncidentIn(ctx context.Context, _ pgx.Tx, id int64) ([]actions.Request, error) {
+	return f.ForIncident(ctx, id)
+}
+func (f *fakes) RunsForIncidentIn(ctx context.Context, _ pgx.Tx, id int64) ([]workflows.Run, error) {
+	return f.RunsForIncident(ctx, id)
+}
+
+func TestConfirmPublishesWhileBothConnectionsAreInUse(t *testing.T) {
+	cfg := testDatabase.Pool(t).Config()
+	cfg.MaxConns = 2
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	incidentService := incidents.New(pool, nil, config.Config{}, log)
+	queue := jobs.New(pool, log)
+	m := New(pool, Deps{
+		Incidents: incidentService, Investigations: investigate.New(pool, nil, nil, nil, nil, queue, log),
+		Actions: actions.New(pool, queue, nil, nil, log), Workflows: workflows.New(pool, queue, workflows.Deps{}, log),
+		Location: time.UTC,
+	}, log)
+	m.SetPages(pages.New(pool, log, 30, 10), "en")
+	var userID, incidentID, writerIncidentID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO users (username, display_name, role, password_hash)
+		VALUES ('publisher', 'Publisher', 'operator', 'unused') RETURNING id`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	for key, id := range map[string]*int64{"reviewed": &incidentID, "writing": &writerIncidentID} {
+		if err := pool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, resolved_at)
+			VALUES ($1, $1, 'P1', 'resolved', now() - interval '1 hour', now(), now()) RETURNING id`, key).Scan(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user := auth.User{ID: userID, Username: "publisher", Role: "operator"}
+	p, err := m.create(ctx, user, incidentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = m.save(ctx, user, p.ID, Editable{Version: p.Version, RootCause: "Pool exhaustion"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if err := incidentService.NoteIn(ctx, tx, writerIncidentID, "test.write", nil); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the event writer's connection until confirmation returns. Confirmation owns the only
+	// other connection, so any publication read through the pool would block.
+	p, err = m.confirm(ctx, user, p.ID, p.Version)
+	if err != nil || p.Status != StatusConfirmed {
+		t.Fatalf("confirm = %+v, %v", p, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := m.pageRef(ctx, p.ID)
+	if err != nil || ref == nil || ref.Version != 2 {
+		t.Fatalf("published page = %+v, %v", ref, err)
+	}
+}
 func (f *fakes) CaseOf(context.Context, int64) (knowledge.Document, bool, error) {
 	if len(f.saved) == 0 {
 		return knowledge.Document{}, false, nil

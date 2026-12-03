@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"picus/internal/httpapi"
+)
+
+type shutdownModule struct {
+	httpapi.Module
+	stop func(context.Context)
+}
+
+func (m shutdownModule) Stop(ctx context.Context) { m.stop(ctx) }
+
+func TestShutdownStopsQueueWhileHTTPDrains(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+	httpStarted, finishHTTP := make(chan struct{}), make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(httpStarted)
+		select {
+		case <-finishHTTP:
+			w.WriteHeader(http.StatusNoContent)
+		case <-ctx.Done():
+		}
+	}))
+	defer s.Close()
+
+	requestDone := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
+		if err == nil {
+			resp, requestErr := s.Client().Do(req)
+			err = requestErr
+			if err == nil {
+				err = resp.Body.Close()
+			}
+		}
+		requestDone <- err
+	}()
+	select {
+	case <-httpStarted:
+	case <-ctx.Done():
+		t.Fatal("HTTP handler did not start")
+	}
+
+	queueStarted, finishQueue := make(chan context.Context, 1), make(chan struct{})
+	moduleStopped := make(chan context.Context, 1)
+	poolClosed := make(chan struct{})
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- shutdownServer(ctx, httpDrainTimeout, s.Config, cancelServe, func(ctx context.Context) error {
+			queueStarted <- ctx
+			select {
+			case <-finishQueue:
+				return serveCtx.Err()
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}, []httpapi.Module{shutdownModule{stop: func(ctx context.Context) { moduleStopped <- ctx }}},
+			func() { close(poolClosed) })
+	}()
+	select {
+	case queueCtx := <-queueStarted:
+		if queueCtx != ctx {
+			t.Fatal("queue did not receive the shared shutdown context")
+		}
+	case <-ctx.Done():
+		t.Fatal("queue was still admitting work while HTTP drained")
+	}
+	close(finishHTTP)
+	if err := <-requestDone; err != nil {
+		t.Fatal(err)
+	}
+	close(finishQueue)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	if moduleCtx := <-moduleStopped; moduleCtx != ctx || serveCtx.Err() != context.Canceled {
+		t.Fatal("module shutdown did not share the deadline or cancel the serving context")
+	}
+	select {
+	case <-poolClosed:
+	default:
+		t.Fatal("database pool cleanup did not finish")
+	}
+}
+
+func TestShutdownLeavesModulesTimeAfterStreamingDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+	handlerStopped := make(chan struct{})
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerStopped)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: ready\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	s.Config.BaseContext = func(net.Listener) context.Context { return serveCtx }
+	s.Start()
+	defer s.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	moduleStopped := make(chan error, 1)
+	queueRelease := make(chan struct{})
+	err = shutdownServer(ctx, 50*time.Millisecond, s.Config, cancelServe, func(ctx context.Context) error {
+		select {
+		case <-queueRelease:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}, []httpapi.Module{shutdownModule{stop: func(ctx context.Context) {
+		moduleStopped <- ctx.Err()
+		close(queueRelease)
+	}}}, func() {})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown error = %v, want HTTP drain deadline exceeded", err)
+	}
+	select {
+	case err := <-moduleStopped:
+		if err != nil {
+			t.Fatalf("module received expired shutdown context: %v", err)
+		}
+	default:
+		t.Fatal("module did not stop before the shared deadline")
+	}
+	select {
+	case <-handlerStopped:
+	case <-ctx.Done():
+		t.Fatal("streaming handler did not receive cancellation")
+	}
+}

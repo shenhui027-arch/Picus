@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/incidents"
+	"picus/internal/llm"
 )
 
 // Correction is a rejected conclusion or an operator's recorded root cause.
@@ -55,7 +56,16 @@ func (m *Module) corrections(ctx context.Context, incidentID int64, group *incid
 
 // Conclusion returns the incident's latest report with a root cause or no-fault conclusion that was not rejected.
 func (m *Module) Conclusion(ctx context.Context, incidentID int64) (Report, bool, error) {
-	history, err := incidentHistory(ctx, m.pool, incidentID)
+	return conclusion(ctx, m.pool, incidentID)
+}
+
+// ConclusionIn reads the same conclusion inside the caller's transaction.
+func (m *Module) ConclusionIn(ctx context.Context, tx pgx.Tx, incidentID int64) (Report, bool, error) {
+	return conclusion(ctx, tx, incidentID)
+}
+
+func conclusion(ctx context.Context, db llm.Querier, incidentID int64) (Report, bool, error) {
+	history, err := incidentHistory(ctx, db, incidentID)
 	if err != nil {
 		return Report{}, false, err
 	}
@@ -63,7 +73,7 @@ func (m *Module) Conclusion(ctx context.Context, incidentID int64) (Report, bool
 		if item.Status == StatusRejected {
 			continue
 		}
-		report, err := getReport(ctx, m.pool, item.ID)
+		report, err := getReport(ctx, db, item.ID)
 		if err != nil {
 			return Report{}, false, err
 		}

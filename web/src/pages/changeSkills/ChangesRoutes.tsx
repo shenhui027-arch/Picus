@@ -1,6 +1,6 @@
 import { AlertTriangle, History, TerminalSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
+import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock, formatDateTime } from '../../lib/format';
 import { useMe } from '../../lib/session';
@@ -11,6 +11,7 @@ import {
   EmptyState,
   Page,
   PageHeader,
+  Pagination,
   Panel,
   PinnedPage,
   Table,
@@ -23,7 +24,7 @@ import {
 import { Crumbs } from '../devices/blocks';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
-import { useChangeRecord, useChanges, useChangeSkills } from './api';
+import { changePageParam, changePageSize, lastChangePage, useChangeRecord, useChanges, useChangeSkills } from './api';
 import { CloseChangeTrigger } from './CloseChangeDialog';
 import { ExtractSkillTrigger } from './ExtractDialog';
 import { ExecutableBadge, OutcomeBadge, RevisionStatusBadge } from './parts';
@@ -35,7 +36,18 @@ function ChangeListPage() {
   const timezone = useTimezone();
   const role = useMe().data?.role;
   const allowed = role === 'admin' || role === 'operator';
-  const list = useChanges('', allowed);
+  const [params, setParams] = useSearchParams();
+  const page = changePageParam(params.get('page'));
+  const list = useChanges('', allowed, page);
+  const total = list.data?.total;
+
+  // The page lives in the URL, so a refresh or coming back from a change keeps it; page 1 stays implicit.
+  function update(changes: { page: number }) {
+    const next = new URLSearchParams(params);
+    if (changes.page <= 1) next.delete('page');
+    else next.set('page', String(changes.page));
+    setParams(next);
+  }
 
   if (!allowed) {
     return (
@@ -48,11 +60,18 @@ function ChangeListPage() {
   }
 
   const items = list.data?.items ?? [];
+  const last = lastChangePage(total ?? 0);
+  // A stale link past the end shows an empty page with a way back instead of the "no changes yet" text.
+  const pastEnd = !!list.data && !list.isPlaceholderData && items.length === 0 && page > 1;
 
   return (
     <PinnedPage
       scroll="card"
+      scrollKey={page}
       fill={items.length > 0}
+      footer={total !== undefined && total > changePageSize && !pastEnd && (
+        <Pagination page={page} pageSize={changePageSize} total={total} onPage={next => update({ page: next })} />
+      )}
       header={
         <PageHeader
           title={t('change.title')}
@@ -81,7 +100,24 @@ function ChangeListPage() {
           {list.error.message}
         </EmptyState>
       )}
-      {list.data && items.length === 0 && <EmptyState title={t('change.empty')} />}
+      {pastEnd && (
+        <EmptyState
+          title={t('change.pastEnd')}
+          action={
+            <div className="flex items-center gap-2">
+              {last > 1 && (
+                <Button size="sm" variant="primary" onClick={() => update({ page: last })}>
+                  {t('change.lastPage', { page: last })}
+                </Button>
+              )}
+              <Button size="sm" onClick={() => update({ page: 1 })}>
+                {t('change.firstPage')}
+              </Button>
+            </div>
+          }
+        />
+      )}
+      {list.data && items.length === 0 && !pastEnd && <EmptyState title={t('change.empty')} />}
       {items.length > 0 && (
         <Table className="min-w-[780px]">
           <THead>

@@ -1,6 +1,7 @@
 package anomaly
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,11 +11,31 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestGenerateGrowthPromtool(t *testing.T) {
+func requirePromtool(t *testing.T) string {
+	t.Helper()
 	promtool, err := exec.LookPath("promtool")
 	if err != nil {
+		if os.Getenv("PICUS_REQUIRE_PROMTOOL") == "1" {
+			t.Fatalf("promtool is required by PICUS_REQUIRE_PROMTOOL=1: %v", err)
+		}
 		t.Skip("promtool is required for the anomaly time-series tests")
 	}
+	return promtool
+}
+
+func TestMissingPromtoolFailsWhenRequired(t *testing.T) {
+	for _, name := range []string{"TestGenerateGrowthPromtool", "TestGenerateNewNormalPromtool", "TestServiceErrorRatePromtool"} {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+name+"$")
+		cmd.Env = append(os.Environ(), "PATH=", "PICUS_REQUIRE_PROMTOOL=1")
+		out, err := cmd.CombinedOutput()
+		if _, exited := err.(*exec.ExitError); !exited || !bytes.Contains(out, []byte("promtool is required by PICUS_REQUIRE_PROMTOOL=1")) {
+			t.Fatalf("%s: expected failure for missing promtool, got %v\n%s", name, err, out)
+		}
+	}
+}
+
+func TestGenerateGrowthPromtool(t *testing.T) {
+	promtool := requirePromtool(t)
 	r := builtinRule(t, "process_resident_memory_growth")
 	r.Rule.Signal.Expr = "test_memory_bytes"
 	group, err := Generate(&Pack{Rules: []Resolved{r}})

@@ -313,6 +313,10 @@
     "forbidden": "You do not have permission to view or modify this report",
     "not_found": "This report does not exist or can no longer be restored"
   },
+  "change": {
+    "page_invalid": "Page number must be a positive integer",
+    "page_size_invalid": "Page size must be a positive integer"
+  },
   "change_skill": {
     "invalid_id": "Invalid skill ID",
     "invalid_status": "Status must be draft, published or archived",
