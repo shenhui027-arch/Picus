@@ -230,6 +230,71 @@ func TestSameObjectRulesShareAGroup(t *testing.T) {
 	}
 }
 
+func TestFusionKeepsRelatedCandidatesDuringAlertStorm(t *testing.T) {
+	for _, tt := range []struct {
+		name, service, reason string
+		topology              Topology
+		otherCluster          bool
+	}{
+		{"same object", "database", "same_object", nil, false},
+		{"direct dependency", "api", LinkCalls, topoOf(link(LinkCalls, "api", "database")), false},
+		{"same name in another cluster", "database", "same_object", nil, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			e.service.UseTopology(tt.topology)
+			e.mustSend(firing("DatabaseDown", "origin", t0, "service", "database", "cluster", "prod"))
+			origin := e.incidentOf("DatabaseDown", "database")
+			wantGroup := e.group(origin.ID).ID
+
+			// Seed unrelated active groups outside the webhook timings.
+			seedNoise := func(at time.Time, count int, cluster, service string) {
+				t.Helper()
+				if _, err := e.pool.Exec(t.Context(), `WITH noise AS (
+					SELECT 'noise:' || $3::text || ':' || n AS key, COALESCE(NULLIF($4::text, ''), 'noise-' || n) AS object
+					FROM generate_series(1, $2::int) n
+				), subjects AS (
+					INSERT INTO incidents (group_key, title, severity, status, service, labels, object_kind, object, started_at, last_seen_at)
+					SELECT key, 'Unrelated alert', 'P1', 'firing', object,
+						jsonb_build_object('service', object, 'cluster', $3::text), 'service', object, $1, $1
+					FROM noise RETURNING id
+				), groups AS (
+					INSERT INTO fault_groups (primary_incident_id, started_at)
+					SELECT id, $1 FROM subjects RETURNING id, primary_incident_id
+				)
+				INSERT INTO fault_group_members (incident_id, group_id, source)
+				SELECT primary_incident_id, id, 'auto' FROM groups`, at, count, cluster, service); err != nil {
+					t.Fatal(err)
+				}
+			}
+			seedNoise(t0.Add(time.Minute), maxCandidates-2, "prod", "")
+			started := time.Now()
+			e.mustSend(firing("UnrelatedProbe", "probe", t0.Add(time.Minute), "service", "unrelated", "cluster", "prod"))
+			baseline := time.Since(started)
+			e.mustSend(firing("UnrelatedProbe", "extra", t0.Add(time.Minute), "service", "unrelated-extra", "cluster", "prod"))
+			noiseCount := maxCandidates
+			if tt.otherCluster {
+				// These precede the original in the reserve query and would exhaust the unscoped limit.
+				seedNoise(t0.Add(30*time.Second), reservedCandidates, "staging", "database")
+				noiseCount += reservedCandidates
+			}
+			started = time.Now()
+			e.mustSend(firing("NewSymptom", "symptom", t0.Add(2*time.Minute), "service", tt.service, "cluster", "prod"))
+			t.Logf("webhook latency with %d unrelated incidents: %s; with %d and reserved candidates: %s",
+				maxCandidates-2, baseline, noiseCount, time.Since(started))
+
+			var symptomID int64
+			if err := e.pool.QueryRow(t.Context(), `SELECT id FROM incidents WHERE rule = 'NewSymptom' AND object = $1`, tt.service).Scan(&symptomID); err != nil {
+				t.Fatal(err)
+			}
+			got := e.group(symptomID)
+			if got.ID != wantGroup || !slices.Contains(reasonCodes(memberOf(got, symptomID)), tt.reason) {
+				t.Fatalf("symptom joined group %d, want %d via %q: %+v", got.ID, wantGroup, tt.reason, got.Members)
+			}
+		})
+	}
+}
+
 func TestPrimaryReasonRefreshesWhenTheWinnerStays(t *testing.T) {
 	e := newEnv(t, testToken)
 	e.mustSend(firing("HighCPU", "fp1", t0, "host", "node-1"))

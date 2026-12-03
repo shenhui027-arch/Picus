@@ -100,10 +100,14 @@ func (m *Module) approvalCard(req actions.Request, lang string) (c card, state s
 	switch req.Status {
 	case actions.StatusPending:
 		c.Tone = "orange"
-	case actions.StatusApproved, actions.StatusRunning, actions.StatusSucceeded:
+	case actions.StatusApproved, actions.StatusRunning:
+		c.Tone = "blue"
+	case actions.StatusSucceeded:
 		c.Tone = "green"
-	case actions.StatusRejected, actions.StatusFailed, actions.StatusUnknown:
+	case actions.StatusRejected, actions.StatusFailed:
 		c.Tone = "red"
+	case actions.StatusUnknown:
+		c.Tone = "yellow"
 	}
 	keys := make([]string, 0, len(req.Params))
 	for key := range req.Params {
@@ -170,7 +174,12 @@ func (m *Module) approvalCard(req actions.Request, lang string) (c card, state s
 		c.Link = fmt.Sprintf("%s/approvals?id=%d", m.deps.PublicURL, req.ID)
 	}
 	c.LinkTo = text(lang, "card.approval.view")
-	return c, req.Status, req.Status != actions.StatusPending
+	switch req.Status {
+	case actions.StatusSucceeded, actions.StatusFailed, actions.StatusUnknown,
+		actions.StatusRejected, actions.StatusExpired, actions.StatusCancelled:
+		final = true
+	}
+	return c, req.Status, final
 }
 
 type trackedCard struct {
@@ -374,12 +383,20 @@ func (m *Module) syncLoop() {
 	defer ticker.Stop()
 	cleanup := time.NewTicker(10 * time.Minute)
 	defer cleanup.Stop()
+	restored := false
 	for {
 		select {
 		case <-m.ctx.Done():
 			return
 		case <-ticker.C:
 			ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
+			if !restored {
+				err := m.resumeApprovalCards(ctx)
+				restored = err == nil
+				if err != nil && m.ctx.Err() == nil {
+					m.logUnexpected("resume approval cards", err)
+				}
+			}
 			err := m.syncOnce(ctx)
 			cancel()
 			if err != nil && m.ctx.Err() == nil {
@@ -391,6 +408,18 @@ func (m *Module) syncLoop() {
 			cancel()
 		}
 	}
+}
+
+// Earlier versions finalized approval cards before execution ended. Clear the stored state so
+// the next sync refreshes the card even if the request is still in the same state.
+func (m *Module) resumeApprovalCards(ctx context.Context) error {
+	_, err := m.pool.Exec(ctx, `UPDATE imbot_cards SET final = false, state = ''
+		WHERE kind = 'approval' AND final AND state IN ($1, $2)
+		AND created_at > now() - interval '7 days'
+		AND EXISTS (SELECT 1 FROM imbot_bindings b WHERE b.platform = imbot_cards.platform
+			AND b.im_user_id = imbot_cards.im_user_id AND b.created_at <= imbot_cards.created_at)`,
+		actions.StatusApproved, actions.StatusRunning)
+	return err
 }
 
 func (m *Module) cleanup(ctx context.Context) {
@@ -594,7 +623,7 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 		}
 		c, state, final = m.incidentCard(inc, cfg.Language)
 	case "approval":
-		if item.CreatedAt.Before(time.Now().Add(-7 * 24 * time.Hour)) {
+		if !item.CreatedAt.After(time.Now().Add(-7 * 24 * time.Hour)) {
 			return m.recordCardState(ctx, item.ID, item.State, true)
 		}
 		req, err := m.deps.Approvals.Request(ctx, item.RefID)
@@ -616,6 +645,9 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 			if errors.Is(err, errNotUpdatable) {
 				if item.Kind == "incident" {
 					return m.recordCardState(ctx, item.ID, item.State, true)
+				}
+				if !final {
+					return m.recordCardState(ctx, item.ID, state, false)
 				}
 				ref, aux, err := m.sendCard(ctx, conn, target{Chat: item.ChatID, User: item.IMUserID}, c, "")
 				if err != nil {

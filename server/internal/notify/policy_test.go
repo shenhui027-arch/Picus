@@ -3,14 +3,18 @@ package notify
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"picus/internal/catalog"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
+	"picus/internal/testdb"
 )
 
 // usePolicies makes the three alert catalogs the built-in ones plus these site files, and puts the
@@ -65,6 +69,76 @@ func tick(t *testing.T) {
 	t.Helper()
 	if err := (&policyTickWorker{service: testService}).Work(context.Background(), &jobs.Job[policyTickArgs]{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPolicyTickCommitsBatchesAndRetriesWithoutDuplicates(t *testing.T) {
+	db := testdb.New("notify_policy")
+	defer db.Close()
+	pool := db.Pool(t)
+	ctx := t.Context()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	worker := &policyTickWorker{service: &Service{pool: pool, queue: jobs.New(pool, log), loc: time.UTC, log: log}}
+	usePolicies(t, map[string]string{
+		"notification-policies/default.yaml": "name: default\nchannels: [batch-channel]\nrepeat_interval: 1m\n",
+	})
+	const total = 2*policyTickBatchSize + 2
+	if _, err := pool.Exec(ctx, `WITH channel AS (
+		INSERT INTO notify_channels (name, kind, target_hint, credentials)
+		VALUES ('batch-channel', 'wecom', '', '') RETURNING id
+	), subjects AS (
+		INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+		SELECT 'batch:' || n, 'Alert', 'P1', 'firing', now(), now() FROM generate_series(1, $1::int) n ORDER BY n
+		RETURNING id
+	), cycles AS (
+		INSERT INTO incident_alert_cycles (incident_id, status, opened_at, last_triggered_at)
+		SELECT id, 'firing', now(), now() FROM subjects ORDER BY id RETURNING id, incident_id
+	)
+	INSERT INTO notify_deliveries (channel_id, event, incident_id, cycle_id, title, message, status, sent_at)
+	SELECT channel.id, 'created', cycles.incident_id, cycles.id, 'Alert', '{}', 'sent', now() - interval '2 minutes'
+	FROM cycles CROSS JOIN channel`, total); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`INSERT INTO notify_deliveries (channel_id, event, title, message, status)
+		SELECT id, 'created', 'orphan', '{}', 'muted' FROM notify_channels WHERE name = 'batch-channel';
+		CREATE FUNCTION reject_reminder() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF (SELECT group_key FROM incidents WHERE id = NEW.incident_id) = TG_ARGV[0] THEN
+				RAISE EXCEPTION 'injected reminder failure';
+			END IF;
+			RETURN NEW;
+		END;
+		$$;
+		CREATE TRIGGER reject_reminder BEFORE INSERT ON notify_deliveries
+		FOR EACH ROW WHEN (NEW.event = 'updated') EXECUTE FUNCTION reject_reminder('batch:%d')`, policyTickBatchSize+2)); err != nil {
+		t.Fatal(err)
+	}
+	assertReminders := func(want int) {
+		t.Helper()
+		var count, cycles, queued int
+		err := pool.QueryRow(ctx, `SELECT count(*), count(DISTINCT cycle_id), (SELECT count(*) FROM jobs WHERE kind = 'notify_send')
+			FROM notify_deliveries WHERE event = 'updated'`).Scan(&count, &cycles, &queued)
+		if err != nil || count != want || cycles != want || queued != want {
+			t.Fatalf("reminders = %d, distinct cycles = %d, jobs = %d, want %d of each: %v", count, cycles, queued, want, err)
+		}
+	}
+	if err := worker.Work(ctx, nil); err == nil || !strings.Contains(err.Error(), "injected reminder failure") {
+		t.Fatalf("second batch should fail: %v", err)
+	}
+	// The first and third batches commit, while every reminder in the second batch rolls back.
+	assertReminders(total - policyTickBatchSize)
+	var orphanStatus string
+	if err := pool.QueryRow(ctx, `SELECT status FROM notify_deliveries WHERE title = 'orphan'`).Scan(&orphanStatus); err != nil || orphanStatus != "failed" {
+		t.Fatalf("orphan status = %q, want failed: %v", orphanStatus, err)
+	}
+	if _, err := pool.Exec(ctx, `DROP TRIGGER reject_reminder ON notify_deliveries`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := worker.Work(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		assertReminders(total)
 	}
 }
 

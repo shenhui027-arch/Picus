@@ -72,7 +72,7 @@ var messages = map[string][3]string{
 	"card.approval.btn_approve":            {"批准", "核准", "Approve"},
 	"card.approval.btn_reject":             {"拒绝", "拒絕", "Reject"},
 	"card.approval.status.pending":         {"待审批", "待審批", "Pending"},
-	"card.approval.status.approved":        {"已批准", "已核准", "Approved"},
+	"card.approval.status.approved":        {"已批准，等待执行", "已核准，等待執行", "Approved, waiting to run"},
 	"card.approval.status.running":         {"执行中", "執行中", "Running"},
 	"card.approval.status.succeeded":       {"执行成功", "執行成功", "Succeeded"},
 	"card.approval.status.failed":          {"执行失败", "執行失敗", "Failed"},
