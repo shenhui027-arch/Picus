@@ -120,13 +120,14 @@ func listIncidents(ctx context.Context, q db, f listFilter) ([]Incident, int, er
 
 func listTimeline(ctx context.Context, q db, incidentID int64) ([]TimelineEntry, error) {
 	rows, err := q.Query(ctx,
-		`SELECT id, at, kind, actor, code, params, text FROM incident_timeline WHERE incident_id = $1 ORDER BY id DESC`, incidentID)
+		`SELECT id, at, kind, actor, code, params, text, observed_at, previous_versions
+		 FROM incident_timeline WHERE incident_id = $1 ORDER BY id DESC`, incidentID)
 	if err != nil {
 		return nil, fmt.Errorf("list timeline: %w", err)
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (TimelineEntry, error) {
 		var e TimelineEntry
-		err := row.Scan(&e.ID, &e.At, &e.Kind, &e.Actor, &e.Code, &e.Params, &e.Text)
+		err := row.Scan(&e.ID, &e.At, &e.Kind, &e.Actor, &e.Code, &e.Params, &e.Text, &e.ObservedAt, &e.PreviousVersions)
 		if len(e.Params) == 0 {
 			e.Params = nil
 		}
@@ -144,15 +145,16 @@ func listTimeline(ctx context.Context, q db, incidentID int64) ([]TimelineEntry,
 // addTimeline writes a line the platform words: code is one of the Timeline* constants, params its
 // parameters (nil for none), text what a person or monitoring wrote with it ("" for nothing).
 func addTimeline(ctx context.Context, tx pgx.Tx, incidentID int64, kind, actor, code string, params map[string]any, text string) error {
-	return addTimelineAt(ctx, tx, incidentID, kind, actor, code, params, text, nil)
+	return addTimelineAt(ctx, tx, incidentID, kind, actor, code, params, text, nil, nil)
 }
 
-func addTimelineAt(ctx context.Context, tx pgx.Tx, incidentID int64, kind, actor, code string, params map[string]any, text string, at *time.Time) error {
+func addTimelineAt(ctx context.Context, tx pgx.Tx, incidentID int64, kind, actor, code string, params map[string]any, text string, at, observedAt *time.Time) error {
 	if params == nil {
 		params = map[string]any{}
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO incident_timeline (incident_id, kind, actor, code, params, text, at)
-		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, clock_timestamp()))`, incidentID, kind, actor, code, params, text, at)
+	_, err := tx.Exec(ctx, `INSERT INTO incident_timeline (incident_id, kind, actor, code, params, text, at, observed_at)
+		SELECT $1, $2, $3, $4, $5, $6, COALESCE($7, written.at), COALESCE($8, written.at)
+		FROM (SELECT clock_timestamp() AS at) written`, incidentID, kind, actor, code, params, text, at, observedAt)
 	if err != nil {
 		return fmt.Errorf("add timeline entry: %w", err)
 	}
@@ -488,10 +490,13 @@ func endEpisodeByAlerts(ctx context.Context, tx pgx.Tx, incidentID int64, fallba
 	return id, reconciledEnd, inferred, nil
 }
 
+const saveTimelineVersion = `t.previous_versions || jsonb_build_array(jsonb_build_object(
+	'at', t.at, 'observed_at', t.observed_at, 'code', t.code))`
+
 // refreshEpisodeEnd moves the end of a round its alerts ended to the latest end of its generations,
 // once a recovery that arrived late made one of them known. A round a person ended is left alone.
 // Only a round with a reconciled generation also updates the incident and its timeline.
-func refreshEpisodeEnd(ctx context.Context, tx pgx.Tx, episodeID int64) error {
+func refreshEpisodeEnd(ctx context.Context, tx pgx.Tx, episodeID int64, received time.Time) error {
 	_, err := tx.Exec(ctx, `WITH alerts AS (
 			SELECT max(COALESCE(ends_at, superseded_at)) AS ended_at
 			FROM incident_alert_generations WHERE episode_id = $1
@@ -501,26 +506,28 @@ func refreshEpisodeEnd(ctx context.Context, tx pgx.Tx, episodeID int64) error {
 			RETURNING e.incident_id, e.ended_at, `+EpisodeRecoveryInferredSQL+` AS inferred
 		), reconciled AS (
 			UPDATE incident_timeline t
-			SET code = CASE WHEN r.inferred THEN $3 ELSE $4 END, at = r.ended_at
+			SET code = CASE WHEN r.inferred THEN $3 ELSE $4 END, at = r.ended_at,
+			    observed_at = $5, previous_versions = `+saveTimelineVersion+`
 			FROM refreshed r WHERE t.incident_id = r.incident_id AND t.code IN ($3, $4) AND t.params->>'episode_id' = $1::bigint::text
+			  AND (t.at, t.code) IS DISTINCT FROM (r.ended_at, CASE WHEN r.inferred THEN $3 ELSE $4 END)
 			RETURNING t.incident_id
 		)
 		UPDATE incidents i SET resolved_at = r.ended_at FROM refreshed r JOIN reconciled USING (incident_id)
 		WHERE i.id = r.incident_id AND i.resolved_at IS NOT NULL AND NOT EXISTS (
 			SELECT 1 FROM incident_episodes e WHERE e.incident_id = i.id AND e.id > $1
-		)`, episodeID, endedByAlert, TimelineAutoReconciled, TimelineAutoResolved)
+		)`, episodeID, endedByAlert, TimelineAutoReconciled, TimelineAutoResolved, received)
 	if err != nil {
 		return fmt.Errorf("refresh episode end: %w", err)
 	}
 	return nil
 }
 
-func correctReconciledTimeline(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) error {
-	_, err := tx.Exec(ctx, `UPDATE incident_timeline
-		SET code = $2, at = $3
+func correctReconciledTimeline(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert, received time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE incident_timeline t
+		SET code = $2, at = $3, observed_at = $7, previous_versions = `+saveTimelineVersion+`
 		WHERE incident_id = $1 AND code = $4 AND params->>'fingerprint' = $5 AND params->>'starts_at' = $6`,
 		incidentID, TimelineAlertRecovered, alert.EndsAt, TimelineAlertReconciled, alert.Fingerprint,
-		alert.StartsAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano))
+		alert.StartsAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano), received)
 	if err != nil {
 		return fmt.Errorf("correct reconciled alert timeline: %w", err)
 	}

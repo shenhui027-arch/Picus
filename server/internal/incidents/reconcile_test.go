@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/alertmanager"
 )
 
@@ -70,9 +72,9 @@ func TestReconcile(t *testing.T) {
 		missing := check(e, empty, start.Add(10*time.Minute), nil)
 		check(e, empty, confirmed, missing)
 		inc := e.only()
-		timelineSize := len(e.timeline(inc.ID))
+		before := e.timeline(inc.ID)
 		headers := e.login("viewer", "viewer")
-		checkDetail := func(end time.Time) {
+		checkDetail := func(end time.Time) *time.Time {
 			t.Helper()
 			resp := e.do("GET", fmt.Sprintf("/api/v1/incidents/%d", inc.ID), "", headers)
 			var detail struct{ Alerts []Alert }
@@ -83,8 +85,11 @@ func TestReconcile(t *testing.T) {
 				detail.Alerts[0].ReconciledAt == nil || !detail.Alerts[0].ReconciledAt.Equal(confirmed) {
 				t.Fatalf("detail alerts = %s, want end %v and reconciliation %v", resp.Body, end, confirmed)
 			}
+			return detail.Alerts[0].ResolvedReceivedAt
 		}
-		checkDetail(confirmed)
+		if observed := checkDetail(confirmed); observed != nil {
+			t.Fatalf("reconciled alert has a reported recovery at %v", observed)
+		}
 		if g := e.group(inc.ID); g.Status != StatusResolved || g.EndedAt == nil || !g.EndedAt.Equal(confirmed) {
 			t.Fatalf("reconciled fault group = %+v, want end %v", g, confirmed)
 		}
@@ -93,7 +98,10 @@ func TestReconcile(t *testing.T) {
 		e.mustSend(recoveredAt(alert, recovered))
 		e.mustSend(recoveredAt(alert, recovered))
 		e.mustSend(recoveredAt(alert, recovered.Add(time.Minute)))
-		checkDetail(recovered)
+		received := checkDetail(recovered)
+		if received == nil {
+			t.Fatal("corrected alert is missing the recovery notification's receipt time")
+		}
 		if got := e.only(); got.ID != inc.ID || got.Status != StatusResolved || got.AlertCount != 1 ||
 			got.FiringCount != 0 || got.ResolvedAt == nil || !got.ResolvedAt.Equal(recovered) {
 			t.Fatalf("corrected incident = %+v, want one trigger and recovery at %v", got, recovered)
@@ -105,24 +113,51 @@ func TestReconcile(t *testing.T) {
 			t.Fatalf("alert cycles after correction = %+v", cycles)
 		}
 		var generations, episodes int
+		var episodeID int64
 		var end, reconciliation, episodeEnd *time.Time
 		if err := e.pool.QueryRow(ctx, `SELECT
 			(SELECT count(*) FROM incident_alert_generations WHERE incident_id = $1),
-			(SELECT count(*) FROM incident_episodes WHERE incident_id = $1), g.ends_at, g.reconciled_at, e.ended_at
+			(SELECT count(*) FROM incident_episodes WHERE incident_id = $1), g.ends_at, g.reconciled_at, e.ended_at, e.id
 			FROM incident_alert_generations g JOIN incident_episodes e ON e.id = g.episode_id
 			WHERE g.incident_id = $1 AND g.fingerprint = $2 AND g.starts_at = $3`, inc.ID, alert.Fingerprint, start).
-			Scan(&generations, &episodes, &end, &reconciliation, &episodeEnd); err != nil {
+			Scan(&generations, &episodes, &end, &reconciliation, &episodeEnd, &episodeID); err != nil {
 			t.Fatal(err)
 		}
 		if generations != 1 || episodes != 1 || end == nil || !end.Equal(recovered) ||
 			reconciliation == nil || !reconciliation.Equal(confirmed) || episodeEnd == nil || !episodeEnd.Equal(recovered) {
 			t.Fatalf("generations=%d episodes=%d end=%v reconciliation=%v episodeEnd=%v", generations, episodes, end, reconciliation, episodeEnd)
 		}
-		if tl := e.timeline(inc.ID); len(tl) != timelineSize || len(tl) < 2 ||
-			tl[0].Code != TimelineAutoResolved || !tl[0].At.Equal(recovered) ||
-			tl[1].Code != TimelineAlertRecovered || !tl[1].At.Equal(recovered) {
-			t.Fatalf("timeline after correction = %+v", tl)
+		timeline := e.timeline(inc.ID)
+		if len(timeline) != len(before) || len(timeline) < 2 ||
+			timeline[0].Code != TimelineAutoResolved || !timeline[0].At.Equal(recovered) ||
+			timeline[1].Code != TimelineAlertRecovered || !timeline[1].At.Equal(recovered) {
+			t.Fatalf("timeline after correction = %+v", timeline)
 		}
+		for i, line := range timeline[:2] {
+			old := before[i]
+			if line.ID != old.ID || line.ObservedAt == nil || !line.ObservedAt.Equal(*received) ||
+				old.ObservedAt == nil || !old.ObservedAt.Before(*received) || len(line.PreviousVersions) != 1 {
+				t.Fatalf("line %d after correction: %+v, before: %+v, received: %v", i, line, old, received)
+			}
+			v := line.PreviousVersions[0]
+			if v.Code != old.Code || !v.At.Equal(confirmed) || !v.ObservedAt.Equal(*old.ObservedAt) {
+				t.Fatalf("line %d previous version: %+v, want %+v", i, v, old)
+			}
+		}
+
+		t.Run("refresh with the same end does not version the episode timeline", func(t *testing.T) {
+			if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+				return refreshEpisodeEnd(ctx, tx, episodeID, received.Add(time.Minute))
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got := e.timeline(inc.ID)
+			if len(got) != len(timeline) || got[0].ID != timeline[0].ID || got[0].Code != TimelineAutoResolved ||
+				!got[0].At.Equal(recovered) || got[0].ObservedAt == nil || !got[0].ObservedAt.Equal(*received) ||
+				len(got[0].PreviousVersions) != 1 {
+				t.Fatalf("unchanged episode end rewrote the timeline: %+v", got)
+			}
+		})
 	})
 
 	for _, tc := range []struct {

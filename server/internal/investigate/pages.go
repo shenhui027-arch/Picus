@@ -45,6 +45,8 @@ type reportEvent struct {
 	LabelParams map[string]any `json:"label_params,omitempty"`
 }
 
+const incidentTimelineLabelPrefix = "incidents.detail.timeline.code."
+
 func reportPageStatus(status string) bool {
 	switch status {
 	case StatusAwaitingReview, StatusConfirmed, StatusRejected, StatusInconclusive:
@@ -70,17 +72,19 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inp
 		return nil
 	}
 	inc := incidents.Incident{ID: r.IncidentID}
-	var episodeStart, alertRecovery *time.Time
+	var episodeStart, alertRecovery, recoveryObservedAt *time.Time
 	var recoveryInferred bool
 	err := tx.QueryRow(ctx, `SELECT i.title, i.service, i.object, i.object_kind, i.labels, i.group_key,
 		i.started_at, i.resolved_at, e.started_at, CASE WHEN e.ended_by = 'alert' THEN e.ended_at END,
-		COALESCE(e.ended_by = 'alert' AND `+incidents.EpisodeRecoveryInferredSQL+`, false)
+		COALESCE(e.ended_by = 'alert' AND `+incidents.EpisodeRecoveryInferredSQL+`, false),
+		(SELECT t.observed_at FROM incident_timeline t WHERE t.incident_id = i.id
+		 AND t.params->>'episode_id' = e.id::text AND t.code IN ($3, $4) ORDER BY t.id DESC LIMIT 1)
 		FROM incidents i LEFT JOIN LATERAL (
 			SELECT id, started_at, ended_at, ended_by FROM incident_episodes
 			WHERE incident_id = i.id AND started_at <= COALESCE($2::timestamptz, now()) ORDER BY id DESC LIMIT 1
-		) e ON true WHERE i.id = $1`, r.IncidentID, r.FinishedAt).
+		) e ON true WHERE i.id = $1`, r.IncidentID, r.FinishedAt, incidents.TimelineAutoResolved, incidents.TimelineAutoReconciled).
 		Scan(&inc.Title, &inc.Service, &inc.Object, &inc.ObjectKind, &inc.Labels, &inc.GroupKey,
-			&inc.StartedAt, &inc.ResolvedAt, &episodeStart, &alertRecovery, &recoveryInferred)
+			&inc.StartedAt, &inc.ResolvedAt, &episodeStart, &alertRecovery, &recoveryInferred, &recoveryObservedAt)
 	if err != nil {
 		return fmt.Errorf("load page incident for report %d: %w", r.ID, err)
 	}
@@ -110,9 +114,15 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inp
 		start = *episodeStart
 		events[0].At = start
 	}
+	if recoveryObservedAt != nil && r.FinishedAt != nil && recoveryObservedAt.After(*r.FinishedAt) {
+		// Use the visible timeline version when the episode's current end was learned later.
+		alertRecovery, recoveryInferred = nil, false
+	}
 	var end time.Time
 	for _, event := range events {
-		if event.Kind == "recovery" && !event.At.Before(start) && event.At.After(end) {
+		if event.LabelKey == incidentTimelineLabelPrefix+incidents.TimelineAutoReconciled {
+			recoveryInferred = true
+		} else if event.Kind == "recovery" && !event.At.Before(start) && event.At.After(end) {
 			end = event.At
 		}
 	}
@@ -863,8 +873,10 @@ func readReportTopology(raw json.RawMessage) (reportTopologyGraph, string) {
 }
 
 func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incidents.Incident) ([]reportEvent, error) {
-	rows, err := tx.Query(ctx, `SELECT id, at, kind, actor, code, params, text FROM incident_timeline
-		WHERE incident_id = $1 AND ($2::timestamptz IS NULL OR at <= $2)
+	// Include lines whose first version was observable before applying the page's row limit.
+	rows, err := tx.Query(ctx, `SELECT id, at, kind, actor, code, params, text, observed_at, previous_versions FROM incident_timeline
+		WHERE incident_id = $1 AND ($2::timestamptz IS NULL OR observed_at <= $2
+			OR (previous_versions->0->>'observed_at')::timestamptz <= $2)
 		ORDER BY id DESC LIMIT 120`, r.IncidentID, r.FinishedAt)
 	if err != nil {
 		return nil, err
@@ -872,6 +884,9 @@ func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incident
 	timeline, err := pgx.CollectRows(rows, pgx.RowToStructByName[incidents.TimelineEntry])
 	if err != nil {
 		return nil, err
+	}
+	if r.FinishedAt != nil {
+		timeline = timelineAsOf(timeline, *r.FinishedAt)
 	}
 	episode := incidents.CurrentEpisodeTimeline(timeline)
 	events := []reportEvent{{At: anchor(inc, episode), Kind: "alert"}}
@@ -884,7 +899,7 @@ func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incident
 		}
 		event := reportEvent{At: t.At, Kind: kind, Label: t.Text}
 		if slices.Contains(codes, t.Code) {
-			event.LabelKey = "incidents.detail.timeline.code." + t.Code
+			event.LabelKey = incidentTimelineLabelPrefix + t.Code
 			event.LabelParams = t.Params
 		}
 		events = append(events, event)

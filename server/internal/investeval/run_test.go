@@ -342,6 +342,66 @@ func TestExportRedactsAndRewinds(t *testing.T) {
 	}
 }
 
+func TestExportLateRecoveryUsesEvidenceKnownAtInvestigationStart(t *testing.T) {
+	start := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	actual, confirmed, received := start.Add(time.Minute), start.Add(10*time.Minute), start.Add(20*time.Minute)
+	rec := investigate.Record{
+		Incident: incidents.Incident{StartedAt: start, Status: incidents.StatusResolved, ResolvedAt: &actual, AlertCount: 1},
+		Timeline: []incidents.TimelineEntry{
+			{ID: 3, At: actual, ObservedAt: &received, Kind: "system", Code: incidents.TimelineAutoResolved,
+				PreviousVersions: []incidents.TimelineVersion{{At: confirmed, ObservedAt: confirmed, Code: incidents.TimelineAutoReconciled}}},
+			{ID: 2, At: actual, ObservedAt: &received, Kind: "alert", Code: incidents.TimelineAlertRecovered,
+				PreviousVersions: []incidents.TimelineVersion{{At: confirmed, ObservedAt: confirmed, Code: incidents.TimelineAlertReconciled}}},
+			{ID: 1, At: start, ObservedAt: &start, Kind: "alert", Code: incidents.TimelineAlertCreated},
+		},
+		Alerts: []incidents.Alert{{Fingerprint: "fp1", Status: incidents.StatusResolved, StartsAt: start,
+			EndsAt: &actual, ReconciledAt: &confirmed, ResolvedReceivedAt: &received}},
+	}
+	for _, tc := range []struct {
+		name   string
+		minute int
+		status string
+		firing int
+		end    *time.Time
+		codes  []string
+	}{
+		{"before reconciliation", 5, incidents.StatusFiring, 1, nil, nil},
+		{"reconciled with unknown recovery time", 15, incidents.StatusResolved, 0, &confirmed,
+			[]string{incidents.TimelineAutoReconciled, incidents.TimelineAlertReconciled}},
+		{"reported recovery", 21, incidents.StatusResolved, 0, &actual,
+			[]string{incidents.TimelineAutoResolved, incidents.TimelineAlertRecovered}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cutoff := start.Add(time.Duration(tc.minute) * time.Minute)
+			rec.Report.StartedAt = &cutoff
+			out := Export(rec, nil)
+			inc := out.Incident
+			if inc.Status != tc.status || inc.AlertCount != 1 || inc.FiringCount != tc.firing || !reflect.DeepEqual(inc.ResolvedAt, tc.end) {
+				t.Fatalf("incident at %v: %+v", cutoff, inc)
+			}
+			if len(out.Alerts) != 1 || out.Alerts[0].Status != tc.status || !reflect.DeepEqual(out.Alerts[0].EndsAt, tc.end) {
+				t.Fatalf("alerts at %v: %+v", cutoff, out.Alerts)
+			}
+			a := out.Alerts[0]
+			if (a.ReconciledAt != nil) != !cutoff.Before(confirmed) || (a.ResolvedReceivedAt != nil) != !cutoff.Before(received) {
+				t.Fatalf("alert evidence at %v: %+v", cutoff, a)
+			}
+			wantCodes := append(slices.Clone(tc.codes), incidents.TimelineAlertCreated)
+			var codes []string
+			for _, line := range out.Timeline {
+				codes = append(codes, line.Code)
+				if len(line.PreviousVersions) != 0 || line.ObservedAt == nil || line.ObservedAt.After(cutoff) ||
+					line.ID != 1 && (tc.end == nil || !line.At.Equal(*tc.end)) {
+					t.Fatalf("timeline evidence at %v: %+v", cutoff, line)
+				}
+			}
+			if !slices.Equal(codes, wantCodes) {
+				t.Fatalf("timeline codes at %v: got %v, want %v", cutoff, codes, wantCodes)
+			}
+		})
+	}
+}
+
 var promqlRef = regexp.MustCompile(`\[(E[0-9]+)\] 工具 query_promql 的结果`)
 
 // A run that loaded a skill exports and replays the call like any other.

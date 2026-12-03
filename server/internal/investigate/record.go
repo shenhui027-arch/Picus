@@ -100,44 +100,71 @@ func ReadRecord(ctx context.Context, db llm.Querier, api http.Handler, steps Ste
 	return rec, nil
 }
 
-// AlertsAsOf returns a copy of the alerts that had started, with only times up to at.
+// AlertsAsOf returns a copy of the alerts that had started, with the recovery known at the cutoff.
 func AlertsAsOf(alerts []incidents.Alert, at time.Time) []incidents.Alert {
 	var kept []incidents.Alert
 	for _, a := range alerts {
-		if !a.StartsAt.After(at) {
-			if a.EndsAt != nil && a.EndsAt.After(at) {
-				a.EndsAt = nil
-			}
-			if a.ReconciledAt != nil && a.ReconciledAt.After(at) {
-				a.ReconciledAt = nil
-			}
-			kept = append(kept, a)
+		if a.StartsAt.After(at) {
+			continue
 		}
+		hadRecovery := a.EndsAt != nil || a.ReconciledAt != nil
+		if a.ReconciledAt != nil && a.ReconciledAt.After(at) {
+			a.ReconciledAt = nil
+		}
+		if a.ResolvedReceivedAt != nil {
+			if a.ResolvedReceivedAt.After(at) {
+				a.EndsAt = a.ReconciledAt
+				a.ResolvedReceivedAt = nil
+			}
+		} else if a.EndsAt != nil && a.EndsAt.After(at) {
+			a.EndsAt = nil
+		}
+		if hadRecovery && a.EndsAt == nil && a.ReconciledAt == nil {
+			a.Status = incidents.StatusFiring
+		}
+		kept = append(kept, a)
+	}
+	return kept
+}
+
+// timelineAsOf picks the latest version of each line visible at the cutoff, preserving insertion order.
+func timelineAsOf(timeline []incidents.TimelineEntry, at time.Time) []incidents.TimelineEntry {
+	var kept []incidents.TimelineEntry
+	for _, e := range timeline {
+		observed := e.At // Older recordings stored only the event time.
+		if e.ObservedAt != nil {
+			observed = *e.ObservedAt
+		}
+		if observed.After(at) {
+			for i := len(e.PreviousVersions) - 1; i >= 0; i-- {
+				v := e.PreviousVersions[i]
+				if !v.ObservedAt.After(at) {
+					observed = v.ObservedAt
+					e.At, e.ObservedAt, e.Code = v.At, &observed, v.Code
+					break
+				}
+			}
+			if observed.After(at) {
+				continue
+			}
+		}
+		e.PreviousVersions = nil
+		kept = append(kept, e)
 	}
 	return kept
 }
 
 // AsOf is an incident and its timeline (newest first, as the incidents API lists it) as they stood
-// at at: the lines written after it are dropped, and the status, the times and the counts are taken
-// back from the lines before it. What cannot be taken back is cleared rather than left at a later
-// value: a resolution or closing after at had not happened, and an alert was last seen at at the
-// latest. Applying it again changes nothing.
+// at at. It rebuilds the status, times, and counts from the evidence visible by then.
+// Applying it again at the same cutoff changes nothing.
 func AsOf(inc incidents.Incident, timeline []incidents.TimelineEntry, at time.Time) (incidents.Incident, []incidents.TimelineEntry) {
-	var kept []incidents.TimelineEntry
-	for _, e := range timeline {
-		if !e.At.After(at) {
-			kept = append(kept, e)
-		}
-	}
-	// The kept lines from the oldest, replayed as the incidents module wrote them; lines of the same
-	// moment keep the order they were written in.
-	ordered := slices.Clone(kept)
-	slices.Reverse(ordered)
-	slices.SortStableFunc(ordered, func(a, b incidents.TimelineEntry) int { return a.At.Compare(b.At) })
+	kept := timelineAsOf(timeline, at)
+	// Apply transitions in insertion order. A correction changes the occurrence time, not the
+	// place of the transition in the incident's history.
 	status := incidents.StatusFiring
 	fired, firing := 0, 0
 	var resolved, closed *time.Time
-	for _, e := range ordered {
+	for _, e := range slices.Backward(kept) {
 		when := e.At
 		switch e.Kind {
 		case "alert":
@@ -171,20 +198,22 @@ func AsOf(inc incidents.Incident, timeline []incidents.TimelineEntry, at time.Ti
 		}
 	}
 
-	if len(ordered) > 0 {
+	if len(kept) > 0 {
 		inc.Status = status
 	} else if inc.ClosedAt != nil && inc.ClosedAt.After(at) || inc.ResolvedAt != nil && inc.ResolvedAt.After(at) {
 		inc.Status = incidents.StatusFiring // no line to go by: it was not over yet
 	}
-	// A time that holds at at: the incident's own when it was by then, else the one the lines give.
+	// The selected line can carry an older version of the time on the current incident.
 	asOf := func(current, replayed *time.Time, holds bool) *time.Time {
 		switch {
 		case !holds:
 			return nil
+		case replayed != nil:
+			return replayed
 		case current != nil && !current.After(at):
 			return current
 		}
-		return replayed
+		return nil
 	}
 	over := inc.Status == incidents.StatusResolved || inc.Status == incidents.StatusClosed
 	inc.ResolvedAt = asOf(inc.ResolvedAt, resolved, over)
