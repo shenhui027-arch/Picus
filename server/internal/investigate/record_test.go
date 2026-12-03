@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -110,5 +111,100 @@ func TestAlertsAsOf(t *testing.T) {
 	kept[0].Name = "changed"
 	if alerts[0].Name != "before" || alerts[0].EndsAt != &future || alerts[2].ReconciledAt != &future {
 		t.Fatalf("alerts changed: %+v", alerts)
+	}
+
+	t.Run("ordinary recovery received after the cutoff", func(t *testing.T) {
+		alerts := []incidents.Alert{{Status: incidents.StatusResolved, StartsAt: past.Add(-time.Minute),
+			EndsAt: &past, ResolvedReceivedAt: &future}}
+		kept := AlertsAsOf(alerts, at)
+		if len(kept) != 1 || kept[0].Status != incidents.StatusFiring || kept[0].EndsAt != nil ||
+			kept[0].ResolvedReceivedAt != nil || kept[0].ReconciledAt != nil {
+			t.Fatalf("ordinary recovery leaked into the cutoff: %+v", kept)
+		}
+	})
+}
+
+type recordedRecovery struct {
+	incidentID                          int64
+	start, actual, reconciled, received time.Time
+}
+
+// seedRecordedRecovery stores the incident and both versions of its recovery for the real readers.
+func seedRecordedRecovery(t *testing.T) recordedRecovery {
+	t.Helper()
+	ctx := t.Context()
+	start := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	r := recordedRecovery{start: start, actual: start.Add(time.Minute), reconciled: start.Add(10 * time.Minute), received: start.Add(20 * time.Minute)}
+	var episodeID int64
+	if err := testPool.QueryRow(ctx, `WITH inserted AS (
+		INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, resolved_at, alert_count)
+		VALUES ($1, 'CPU', 'P2', 'resolved', $2, $2, $3, 1) RETURNING id, group_key
+	) INSERT INTO incident_episodes (incident_id, group_key, started_at, ended_at, ended_by)
+	  SELECT id, group_key, $2, $3, 'alert' FROM inserted RETURNING incident_id, id`, t.Name(), start, r.actual).
+		Scan(&r.incidentID, &episodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, starts_at, reconciled_at)
+		VALUES ($1, 'fp1', 'resolved', $2, $3)`, r.incidentID, start, r.reconciled); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO incident_alert_generations
+		(incident_id, fingerprint, starts_at, ends_at, episode_id, received_at, reconciled_at, resolved_received_at)
+		VALUES ($1, 'fp1', $2, $3, $4, $2, $5, $6)`, r.incidentID, start, r.actual, episodeID, r.reconciled, r.received); err != nil {
+		t.Fatal(err)
+	}
+	previous := func(code string) []incidents.TimelineVersion {
+		return []incidents.TimelineVersion{{At: r.reconciled, ObservedAt: r.reconciled, Code: code}}
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO incident_timeline
+		(incident_id, at, observed_at, kind, code, text, params, previous_versions) VALUES
+		($1, $2, $2, 'alert', $5, '', '{}'::jsonb, '[]'::jsonb),
+		($1, $3, $4, 'alert', $6, '', '{}'::jsonb, $8),
+		($1, $3, $4, 'system', $7, '', jsonb_build_object('episode_id', $10::bigint), $9)`,
+		r.incidentID, start, r.actual, r.received, incidents.TimelineAlertCreated, incidents.TimelineAlertRecovered,
+		incidents.TimelineAutoResolved, previous(incidents.TimelineAlertReconciled), previous(incidents.TimelineAutoReconciled), episodeID); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestReadRecordUsesRecoveryKnownAtStart(t *testing.T) {
+	setup(t, nil)
+	ctx := t.Context()
+	r := seedRecordedRecovery(t)
+	cutoff := r.start.Add(15 * time.Minute)
+	var reportID int64
+	if err := testPool.QueryRow(ctx, `WITH run AS (
+		INSERT INTO agent_runs (kind, status) VALUES ('investigation', 'completed') RETURNING id
+	) INSERT INTO investigation_reports (incident_id, run_id, trigger, status, started_at, finished_at)
+	  SELECT $1, id, 'manual', 'awaiting_review', $2, $2 FROM run RETURNING id`, r.incidentID, cutoff).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := ReadRecord(ctx, testPool, testModule.api, testRunner, reportID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inc := rec.Incident
+	if inc.Status != incidents.StatusResolved || inc.AlertCount != 1 || inc.FiringCount != 0 ||
+		inc.ResolvedAt == nil || !inc.ResolvedAt.Equal(r.reconciled) {
+		t.Fatalf("incident at report start: %+v", inc)
+	}
+	var codes []string
+	for _, line := range rec.Timeline {
+		codes = append(codes, line.Code)
+		if line.Code != incidents.TimelineAlertCreated && (!line.At.Equal(r.reconciled) || len(line.PreviousVersions) != 0) {
+			t.Fatalf("timeline version at report start: %+v", line)
+		}
+	}
+	if !slices.Equal(codes, []string{incidents.TimelineAutoReconciled, incidents.TimelineAlertReconciled, incidents.TimelineAlertCreated}) {
+		t.Fatalf("timeline at report start: %v", codes)
+	}
+	if len(rec.Alerts) != 1 {
+		t.Fatalf("alerts at report start: %+v", rec.Alerts)
+	}
+	a := rec.Alerts[0]
+	if a.Status != incidents.StatusResolved || a.EndsAt == nil || !a.EndsAt.Equal(r.reconciled) ||
+		a.ReconciledAt == nil || !a.ReconciledAt.Equal(r.reconciled) || a.ResolvedReceivedAt != nil {
+		t.Fatalf("alert recovery at report start: %+v", a)
 	}
 }

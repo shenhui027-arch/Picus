@@ -23,6 +23,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/datasources"
 	"picus/internal/httpapi"
+	"picus/internal/incidents"
 	"picus/internal/llm/llmtest"
 	"picus/internal/pages"
 	"picus/internal/telemetry"
@@ -89,6 +90,89 @@ func TestReportPagePublicationAndBackfill(t *testing.T) {
 	doc := decode[pages.Document](t, raw)
 	if !slices.ContainsFunc(doc.Blocks, func(b pages.Block) bool { return b.Key == "context" && strings.Contains(b.Body, "旧核验原文") }) {
 		t.Fatalf("missing legacy details: %+v", doc.Blocks)
+	}
+}
+
+func TestBackfilledReportPageUsesRecoveryKnownAtFinish(t *testing.T) {
+	setup(t, nil)
+	ctx := t.Context()
+	testModule.SetPages(pages.New(testPool, testModule.log, 180, 20))
+	t.Cleanup(func() { testModule.SetPages(nil) })
+	r := seedRecordedRecovery(t)
+	// Later lines with old occurrence times must not use up the limit of visible lines.
+	if _, err := testPool.Exec(ctx, `INSERT INTO incident_timeline (incident_id, at, observed_at, kind, text)
+		SELECT $1, $2, $3, 'human', 'later evidence' FROM generate_series(1, 120)`,
+		r.incidentID, r.actual, r.received.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		minute   int
+		at       time.Time
+		codes    []string
+		knownEnd bool
+	}{
+		{name: "before reconciliation", minute: 5},
+		{"after reconciliation", 15, r.reconciled, []string{incidents.TimelineAutoReconciled, incidents.TimelineAlertReconciled}, false},
+		{"after notification", 21, r.actual, []string{incidents.TimelineAutoResolved, incidents.TimelineAlertRecovered}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			finish := r.start.Add(time.Duration(tc.minute) * time.Minute)
+			var reportID int64
+			if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, root_cause, finished_at)
+				VALUES ($1, 'manual', 'awaiting_review', 'CPU saturation', $2) RETURNING id`, r.incidentID, finish).Scan(&reportID); err != nil {
+				t.Fatal(err)
+			}
+			if err := testModule.BackfillPages(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var raw []byte
+			if err := testPool.QueryRow(ctx, `SELECT v.resolved FROM pages p JOIN page_versions v
+				ON v.page_id = p.id AND v.version = p.current_version WHERE p.source_type = 'report' AND p.source_id = $1`, reportID).Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			snapshot := decode[pages.Snapshot](t, raw)
+			period := snapshot.Header.Period
+			if (period != nil) != tc.knownEnd || period != nil && period.End != r.actual.Format(time.RFC3339Nano) {
+				t.Fatalf("period at %v: %+v", finish, period)
+			}
+			i := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "timeline" })
+			if i < 0 {
+				t.Fatal("missing report timeline")
+			}
+			wire, err := json.Marshal(snapshot.Blocks[i].Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := decode[struct {
+				Events []struct {
+					At       int64  `json:"at"`
+					Label    string `json:"label"`
+					LabelKey string `json:"label_key"`
+				} `json:"events"`
+			}](t, wire)
+			var codes []string
+			var opened bool
+			for _, event := range data.Events {
+				if event.Label == "later evidence" {
+					t.Fatalf("timeline contains evidence after %v: %+v", finish, event)
+				}
+				code := strings.TrimPrefix(event.LabelKey, incidentTimelineLabelPrefix)
+				switch code {
+				case incidents.TimelineAlertCreated:
+					opened = true
+				case incidents.TimelineAutoReconciled, incidents.TimelineAlertReconciled, incidents.TimelineAutoResolved, incidents.TimelineAlertRecovered:
+					if event.At != tc.at.UnixMilli() {
+						t.Fatalf("recovery %s in the report occurred at %d, want %v", code, event.At, tc.at)
+					}
+					codes = append(codes, code)
+				}
+			}
+			if !opened || !slices.Equal(codes, tc.codes) {
+				t.Fatalf("timeline at %v: opened=%t, recovery codes=%v, want %v", finish, opened, codes, tc.codes)
+			}
+		})
 	}
 }
 

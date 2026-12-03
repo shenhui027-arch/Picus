@@ -133,7 +133,11 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 	if err != nil {
 		return err
 	}
-	r := &ingestRun{s: s, tx: tx, payload: payload, group: group, f: f, inc: inc, before: inc, found: found, received: time.Now()}
+	var received time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&received); err != nil {
+		return fmt.Errorf("read notification receipt time: %w", err)
+	}
+	r := &ingestRun{s: s, tx: tx, payload: payload, group: group, f: f, inc: inc, before: inc, found: found, received: received}
 	for _, alert := range group.alerts {
 		// A historical incident may already have handled this firing.
 		historical, err := historicalHasAlert(ctx, tx, r.inc.ID, group.key, alert.Fingerprint, alert.StartsAt)
@@ -233,7 +237,7 @@ func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) 
 		if _, err := resolveAlert(ctx, tx, id, alert); err != nil {
 			return false, err
 		}
-		if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertRecovered, params, ""); err != nil {
+		if err := addTimelineAt(ctx, tx, id, "alert", "", TimelineAlertRecovered, params, "", nil, &r.received); err != nil {
 			return false, err
 		}
 		if err := r.endRoundIfRecovered(ctx); err != nil {
@@ -248,11 +252,11 @@ func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) 
 	if err := countFiring(ctx, tx, id, alert.severity(), title, payload.description(group, alert), translation); err != nil {
 		return false, err
 	}
-	if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertFired, params, alert.Annotations["summary"]); err != nil {
+	if err := addTimelineAt(ctx, tx, id, "alert", "", TimelineAlertFired, params, alert.Annotations["summary"], nil, &r.received); err != nil {
 		return false, err
 	}
 	if r.inc.Status == StatusResolved {
-		if err := addTimeline(ctx, tx, id, "system", "", TimelineReopened, nil, ""); err != nil {
+		if err := addTimelineAt(ctx, tx, id, "system", "", TimelineReopened, nil, "", nil, &r.received); err != nil {
 			return false, err
 		}
 		if err := startEpisode(ctx, tx, id, startedAt); err != nil {
@@ -285,7 +289,7 @@ func (r *ingestRun) open(ctx context.Context, alert webhookAlert, startedAt time
 	if err := addGeneration(ctx, tx, id, alert); err != nil {
 		return false, err
 	}
-	if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertCreated, map[string]any{"alert": alert.name()}, alert.Annotations["summary"]); err != nil {
+	if err := addTimelineAt(ctx, tx, id, "alert", "", TimelineAlertCreated, map[string]any{"alert": alert.name()}, alert.Annotations["summary"], nil, &r.received); err != nil {
 		return false, err
 	}
 	r.inc = Incident{ID: id, Status: StatusFiring}
@@ -363,7 +367,7 @@ func (r *ingestRun) recover(ctx context.Context, alert webhookAlert) error {
 			params["starts_at"] = alert.StartsAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 			params["reconciled_at"] = alert.reconciledAt.UTC().Truncate(time.Microsecond)
 		}
-		if err := addTimelineAt(ctx, r.tx, r.inc.ID, "alert", "", code, params, "", alert.reconciledAt); err != nil {
+		if err := addTimelineAt(ctx, r.tx, r.inc.ID, "alert", "", code, params, "", alert.reconciledAt, &r.received); err != nil {
 			return err
 		}
 		r.recovered = true
@@ -391,12 +395,12 @@ func (r *ingestRun) recoverHistorical(ctx context.Context, alert webhookAlert) e
 
 func (r *ingestRun) refreshRecovery(ctx context.Context, id int64, alert webhookAlert, corrected bool, episodeID *int64) error {
 	if corrected {
-		if err := correctReconciledTimeline(ctx, r.tx, id, alert); err != nil {
+		if err := correctReconciledTimeline(ctx, r.tx, id, alert, r.received); err != nil {
 			return err
 		}
 	}
 	if episodeID != nil {
-		return refreshEpisodeEnd(ctx, r.tx, *episodeID)
+		return refreshEpisodeEnd(ctx, r.tx, *episodeID, r.received)
 	}
 	return nil
 }
@@ -437,7 +441,7 @@ func (r *ingestRun) endRound(ctx context.Context) error {
 	if reconciledEnd != nil {
 		params = map[string]any{"episode_id": episodeID}
 	}
-	if err := addTimelineAt(ctx, tx, r.inc.ID, "system", "", code, params, "", reconciledEnd); err != nil {
+	if err := addTimelineAt(ctx, tx, r.inc.ID, "system", "", code, params, "", reconciledEnd, &r.received); err != nil {
 		return err
 	}
 	inc, err := getIncident(ctx, tx, r.inc.ID)

@@ -87,6 +87,16 @@ type TimelineEntry struct {
 	Code   string         `json:"code,omitempty"`
 	Params map[string]any `json:"params,omitempty"`
 	Text   string         `json:"text"`
+
+	ObservedAt       *time.Time        `json:"observed_at,omitempty"`
+	PreviousVersions []TimelineVersion `json:"previous_versions,omitempty"` // oldest first
+}
+
+// TimelineVersion holds the fields a late recovery can correct on a timeline entry.
+type TimelineVersion struct {
+	At         time.Time `json:"at"`
+	ObservedAt time.Time `json:"observed_at"`
+	Code       string    `json:"code"`
 }
 
 // ChangeKind names the moments of an incident's life other modules may react to.
