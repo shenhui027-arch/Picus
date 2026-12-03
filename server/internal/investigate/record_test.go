@@ -67,20 +67,48 @@ func TestAsOf(t *testing.T) {
 	}
 }
 
+func TestAsOfReconciled(t *testing.T) {
+	start := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
+	lastAlert := start.Add(15 * time.Minute)
+	end := start.Add(20 * time.Minute)
+	timeline := []incidents.TimelineEntry{
+		{At: end.Add(time.Minute), Kind: "alert", Code: incidents.TimelineAlertFired},
+		{At: end, Kind: "system", Code: incidents.TimelineAutoReconciled},
+		{At: lastAlert, Kind: "alert", Code: incidents.TimelineAlertReconciled},
+		{At: start.Add(time.Minute), Kind: "alert", Code: incidents.TimelineAlertFired},
+		{At: start, Kind: "alert", Code: incidents.TimelineAlertCreated},
+	}
+	current := incidents.Incident{Status: incidents.StatusFiring, AlertCount: 3, FiringCount: 1}
+	inc, _ := AsOf(current, timeline, lastAlert)
+	if inc.Status != incidents.StatusFiring || inc.AlertCount != 2 || inc.FiringCount != 1 || inc.ResolvedAt != nil {
+		t.Fatalf("after alert reconciliation: %+v", inc)
+	}
+	inc, _ = AsOf(current, timeline, end)
+	if inc.Status != incidents.StatusResolved || inc.AlertCount != 2 || inc.FiringCount != 0 ||
+		inc.ResolvedAt == nil || !inc.ResolvedAt.Equal(end) {
+		t.Fatalf("after episode reconciliation: %+v", inc)
+	}
+}
+
 func TestAlertsAsOf(t *testing.T) {
 	at := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
+	past, future := at.Add(-time.Second), at.Add(time.Second)
 	alerts := []incidents.Alert{
-		{Name: "before", StartsAt: at.Add(-time.Second)},
-		{Name: "after", StartsAt: at.Add(time.Second)},
-		{Name: "at", StartsAt: at},
+		{Name: "before", StartsAt: past, EndsAt: &future, ReconciledAt: &past},
+		{Name: "after", StartsAt: future},
+		{Name: "at", StartsAt: at, EndsAt: &at, ReconciledAt: &future},
 	}
 
 	kept := AlertsAsOf(alerts, at)
 	if len(kept) != 2 || kept[0].Name != "before" || kept[1].Name != "at" {
 		t.Fatalf("kept alerts: %+v", kept)
 	}
+	if kept[0].EndsAt != nil || kept[0].ReconciledAt == nil || !kept[0].ReconciledAt.Equal(past) ||
+		kept[1].EndsAt == nil || !kept[1].EndsAt.Equal(at) || kept[1].ReconciledAt != nil {
+		t.Fatalf("alert times at replay cutoff: %+v", kept)
+	}
 	kept[0].Name = "changed"
-	if alerts[0].Name != "before" || alerts[1].Name != "after" || alerts[2].Name != "at" {
+	if alerts[0].Name != "before" || alerts[0].EndsAt != &future || alerts[2].ReconciledAt != &future {
 		t.Fatalf("alerts changed: %+v", alerts)
 	}
 }

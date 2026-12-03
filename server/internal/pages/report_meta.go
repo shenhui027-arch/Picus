@@ -200,7 +200,7 @@ func (r *resolver) chartAnnotations(b *ResolvedBlock, start, end float64) []Char
 				kind = "alert"
 			case "release", "deployment":
 				kind = "deploy"
-			case "recovery", "recovered", "auto_resolved", "marked_resolved":
+			case "recovery", "recovered", "auto_resolved", "auto_reconciled", "marked_resolved":
 				kind = "recovered"
 			}
 			if oneOf(kind, "alert", "deploy", "restart", "recovered") {

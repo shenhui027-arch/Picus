@@ -12,12 +12,14 @@ import (
 // console words them (web/src/locales/*/incidents.json, detail.timeline.code); Line words them in
 // Chinese for the model and a postmortem. Text holds what was written with the line, if anything.
 const (
-	TimelineCreated        = "created"             // system: opened by a module that gave no line of its own
-	TimelineAlertFired     = "alert_fired"         // alert {alert}; Text the alert's summary
-	TimelineAlertCreated   = "alert_fired_created" // alert {alert}: the alert that opened the incident; Text its summary
-	TimelineAlertRecovered = "alert_recovered"     // alert {alert}
-	TimelineReopened       = "reopened"            // system: a resolved incident fired again
-	TimelineAutoResolved   = "auto_resolved"       // system: every alert recovered
+	TimelineCreated         = "created"             // system: opened by a module that gave no line of its own
+	TimelineAlertFired      = "alert_fired"         // alert {alert}; Text the alert's summary
+	TimelineAlertCreated    = "alert_fired_created" // alert {alert}: the alert that opened the incident; Text its summary
+	TimelineAlertRecovered  = "alert_recovered"     // alert {alert}
+	TimelineAlertReconciled = "alert_reconciled"    // alert {alert}: reconciliation confirmed recovery
+	TimelineReopened        = "reopened"            // system: a resolved incident fired again
+	TimelineAutoResolved    = "auto_resolved"       // system: every alert recovered
+	TimelineAutoReconciled  = "auto_reconciled"     // system: reconciliation determined the episode's end
 	// A person's actions; Text is the note they wrote, if any.
 	TimelineAcknowledged              = "acknowledged"
 	TimelineTakenOver                 = "taken_over" // {previous}: whom it was taken from; absent where names are hidden
@@ -61,7 +63,7 @@ func EpisodeAlertCount(total int, timeline []TimelineEntry) int {
 
 var builtinTimelineCodes = [...]string{
 	TimelineCreated, TimelineAlertFired, TimelineAlertCreated, TimelineAlertRecovered, TimelineReopened,
-	TimelineAutoResolved, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineMarkedResolvedWhileFiring, TimelineClosed,
+	TimelineAlertReconciled, TimelineAutoResolved, TimelineAutoReconciled, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineMarkedResolvedWhileFiring, TimelineClosed,
 	TimelineGroupRemoved, TimelineGroupMoved, TimelineGroupPrimary, TimelineGroupAttached,
 	TimelineAlertRouted, TimelineAlertDirect, TimelineAlertSuppressed, TimelineAlertMuted,
 }
@@ -117,6 +119,8 @@ func (e TimelineEntry) Line() string {
 		return note(alert+" 触发") + "，事件创建"
 	case TimelineAlertRecovered:
 		return alert + " 恢复"
+	case TimelineAlertReconciled:
+		return alert + " 对账确认恢复，实际时间未知"
 	case TimelineAlertRouted:
 		return "经 Alertmanager 路由送达"
 	case TimelineAlertDirect:
@@ -142,6 +146,8 @@ func (e TimelineEntry) Line() string {
 		return "告警再次触发，事件重开"
 	case TimelineAutoResolved:
 		return "全部告警已恢复，事件自动恢复"
+	case TimelineAutoReconciled:
+		return "对账确认恢复，实际时间未知"
 	case TimelineAcknowledged:
 		return note("认领了事件")
 	case TimelineTakenOver:

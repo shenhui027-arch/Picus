@@ -41,6 +41,7 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
       <ul className="text-[13px] leading-5">
         {alerts.map(alert => {
           const note = alertNote(alert, incident);
+          const recoveryUnknown = !!alert.reconciled_at && alert.ends_at === alert.reconciled_at;
           return (
             <li key={alert.fingerprint} className="flex flex-col gap-0.5 border-t border-panel-2 px-4 py-2.5 first:border-t-0">
               <div className="flex min-w-0 items-center gap-2">
@@ -48,6 +49,9 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
                 <span className="min-w-0 flex-1 truncate font-medium" title={alert.name}>{alert.name || t('detail.alertList.unnamed')}</span>
                 <time dateTime={alert.starts_at} className="shrink-0 tabular-nums text-xs text-dim">{formatTime(alert.starts_at, timezone)}</time>
               </div>
+              {recoveryUnknown && (
+                <span className="text-xs text-muted">{t('detail.reconciledRecovery')}</span>
+              )}
               {note.summary && <p className="break-words">{note.summary}</p>}
               {note.description && <p className="line-clamp-3 whitespace-pre-line break-words text-muted" title={note.description}>{note.description}</p>}
             </li>

@@ -71,14 +71,16 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inp
 	}
 	inc := incidents.Incident{ID: r.IncidentID}
 	var episodeStart, alertRecovery *time.Time
+	var recoveryInferred bool
 	err := tx.QueryRow(ctx, `SELECT i.title, i.service, i.object, i.object_kind, i.labels, i.group_key,
-		i.started_at, i.resolved_at, e.started_at, CASE WHEN e.ended_by = 'alert' THEN e.ended_at END
+		i.started_at, i.resolved_at, e.started_at, CASE WHEN e.ended_by = 'alert' THEN e.ended_at END,
+		COALESCE(e.ended_by = 'alert' AND `+incidents.EpisodeRecoveryInferredSQL+`, false)
 		FROM incidents i LEFT JOIN LATERAL (
-			SELECT started_at, ended_at, ended_by FROM incident_episodes
+			SELECT id, started_at, ended_at, ended_by FROM incident_episodes
 			WHERE incident_id = i.id AND started_at <= COALESCE($2::timestamptz, now()) ORDER BY id DESC LIMIT 1
 		) e ON true WHERE i.id = $1`, r.IncidentID, r.FinishedAt).
 		Scan(&inc.Title, &inc.Service, &inc.Object, &inc.ObjectKind, &inc.Labels, &inc.GroupKey,
-			&inc.StartedAt, &inc.ResolvedAt, &episodeStart, &alertRecovery)
+			&inc.StartedAt, &inc.ResolvedAt, &episodeStart, &alertRecovery, &recoveryInferred)
 	if err != nil {
 		return fmt.Errorf("load page incident for report %d: %w", r.ID, err)
 	}
@@ -115,6 +117,8 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inp
 		}
 	}
 	switch {
+	case recoveryInferred:
+		end = time.Time{}
 	case alertRecovery != nil && !alertRecovery.Before(start) && (r.FinishedAt == nil || !alertRecovery.After(*r.FinishedAt)):
 		end = *alertRecovery
 	case end.IsZero() && episodeStart == nil && inc.ResolvedAt != nil && !inc.ResolvedAt.Before(start) &&
@@ -875,7 +879,7 @@ func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incident
 	for _, t := range episode {
 		kind := cmp.Or(t.Code, t.Kind)
 		switch kind {
-		case incidents.TimelineAutoResolved, incidents.TimelineMarkedResolved:
+		case incidents.TimelineAutoResolved, incidents.TimelineAutoReconciled, incidents.TimelineMarkedResolved:
 			kind = "recovery"
 		}
 		event := reportEvent{At: t.At, Kind: kind, Label: t.Text}

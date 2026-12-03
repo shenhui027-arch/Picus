@@ -578,6 +578,7 @@ export function IncidentDetailPage() {
   const labels = Object.entries(incident.labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const times = timeline.map(entry => formatTime(entry.at, timezone));
   const timeWidth = times.some(time => time.length > 5) ? 'w-[84px]' : 'w-11';
+  const recoveryUnknown = timeline.find(entry => entry.code === 'auto_reconciled' || entry.code === 'auto_resolved' || entry.code === 'reopened')?.code === 'auto_reconciled';
   const duration = formatDuration(incidentDuration(incident));
 
   return (
@@ -616,7 +617,7 @@ export function IncidentDetailPage() {
             )}
             <Tooltip content={`${t('detail.started')} ${formatTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
               <span tabIndex={0} className="rounded tabular-nums text-muted">
-                {t('detail.durationChip', { duration })}
+                {recoveryUnknown ? t('detail.reconciledRecovery') : t('detail.durationChip', { duration })}
               </span>
             </Tooltip>
             <span aria-hidden className="text-dim">·</span>

@@ -188,6 +188,7 @@
     "newWindow": "(opens in a new window)",
     "moreActions": "More actions",
     "durationChip": "Duration {{duration}}",
+    "reconciledRecovery": "Reconciliation confirmed recovery. Actual time unknown.",
     "expandBrief": "Show full brief",
     "collapseBrief": "Collapse",
     "alertList": {
@@ -219,8 +220,10 @@
         "alert_fired": "{{alert}} fired",
         "alert_fired_created": "{{alert}} fired, incident created",
         "alert_recovered": "{{alert}} recovered",
+        "alert_reconciled": "Reconciliation confirmed recovery of {{alert}}. Actual time unknown.",
         "reopened": "Alert fired again, incident reopened",
         "auto_resolved": "All alerts recovered, incident resolved automatically",
+        "auto_reconciled": "Reconciliation confirmed recovery. Actual time unknown.",
         "acknowledged": "acknowledged the incident",
         "taken_over": "took over the incident from {{previous}}",
         "marked_resolved": "marked it resolved",

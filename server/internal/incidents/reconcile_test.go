@@ -2,8 +2,11 @@ package incidents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -37,22 +40,126 @@ func TestReconcile(t *testing.T) {
 		if inc := e.only(); inc.Status != StatusFiring || inc.FiringCount != 2 {
 			t.Fatalf("suppression refresh counted as a second miss: %+v", inc)
 		}
-		check(e, empty, now.Add(reconcileInterval), missing)
+		confirmed := now.Add(reconcileInterval).Truncate(time.Microsecond)
+		check(e, empty, confirmed, missing)
 		inc := e.only()
 		if inc.Status != StatusResolved || inc.FiringCount != 0 {
 			t.Fatalf("after second miss: incident=%+v", inc)
 		}
 		var count int
-		if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM incident_alerts WHERE incident_id = $1 AND status = 'resolved'`, inc.ID).Scan(&count); err != nil {
+		if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM incident_alerts a JOIN incident_alert_generations g
+			USING (incident_id, fingerprint, starts_at) WHERE a.incident_id = $1 AND a.status = 'resolved'
+			AND a.reconciled_at = $2 AND g.reconciled_at = $2 AND g.ends_at = $2`, inc.ID, confirmed).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
 		if count != 2 {
-			t.Fatalf("resolved alerts = %d, want 2", count)
+			t.Fatalf("alerts with only a reconciled end = %d, want 2", count)
 		}
 		if g := e.group(inc.ID); g.Status != StatusResolved || g.EndedAt == nil {
 			t.Fatalf("after second miss: fault group=%+v", g)
 		}
 	})
+
+	t.Run("a delayed notification corrects the reconciled recovery", func(t *testing.T) {
+		e := newEnv(t, testToken)
+		start := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+		recovered := start.Add(time.Minute)
+		confirmed := start.Add(15 * time.Minute)
+		alert := firing("CPU", "fp1", start)
+		e.mustSend(alert)
+		missing := check(e, empty, start.Add(10*time.Minute), nil)
+		check(e, empty, confirmed, missing)
+		inc := e.only()
+		timelineSize := len(e.timeline(inc.ID))
+		headers := e.login("viewer", "viewer")
+		checkDetail := func(end time.Time) {
+			t.Helper()
+			resp := e.do("GET", fmt.Sprintf("/api/v1/incidents/%d", inc.ID), "", headers)
+			var detail struct{ Alerts []Alert }
+			if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &detail) != nil {
+				t.Fatalf("incident detail: %d %s", resp.Code, resp.Body)
+			}
+			if len(detail.Alerts) != 1 || detail.Alerts[0].EndsAt == nil || !detail.Alerts[0].EndsAt.Equal(end) ||
+				detail.Alerts[0].ReconciledAt == nil || !detail.Alerts[0].ReconciledAt.Equal(confirmed) {
+				t.Fatalf("detail alerts = %s, want end %v and reconciliation %v", resp.Body, end, confirmed)
+			}
+		}
+		checkDetail(confirmed)
+		if g := e.group(inc.ID); g.Status != StatusResolved || g.EndedAt == nil || !g.EndedAt.Equal(confirmed) {
+			t.Fatalf("reconciled fault group = %+v, want end %v", g, confirmed)
+		}
+
+		// Replay the delivery, then send a conflicting end for the same generation.
+		e.mustSend(recoveredAt(alert, recovered))
+		e.mustSend(recoveredAt(alert, recovered))
+		e.mustSend(recoveredAt(alert, recovered.Add(time.Minute)))
+		checkDetail(recovered)
+		if got := e.only(); got.ID != inc.ID || got.Status != StatusResolved || got.AlertCount != 1 ||
+			got.FiringCount != 0 || got.ResolvedAt == nil || !got.ResolvedAt.Equal(recovered) {
+			t.Fatalf("corrected incident = %+v, want one trigger and recovery at %v", got, recovered)
+		}
+		if g := e.group(inc.ID); g.Status != StatusResolved || g.EndedAt == nil || !g.EndedAt.Equal(recovered) {
+			t.Fatalf("corrected fault group = %+v, want end %v", g, recovered)
+		}
+		if cycles := e.cycles(inc.ID); len(cycles) != 1 || cycles[0].TriggerCount != 1 {
+			t.Fatalf("alert cycles after correction = %+v", cycles)
+		}
+		var generations, episodes int
+		var end, reconciliation, episodeEnd *time.Time
+		if err := e.pool.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM incident_alert_generations WHERE incident_id = $1),
+			(SELECT count(*) FROM incident_episodes WHERE incident_id = $1), g.ends_at, g.reconciled_at, e.ended_at
+			FROM incident_alert_generations g JOIN incident_episodes e ON e.id = g.episode_id
+			WHERE g.incident_id = $1 AND g.fingerprint = $2 AND g.starts_at = $3`, inc.ID, alert.Fingerprint, start).
+			Scan(&generations, &episodes, &end, &reconciliation, &episodeEnd); err != nil {
+			t.Fatal(err)
+		}
+		if generations != 1 || episodes != 1 || end == nil || !end.Equal(recovered) ||
+			reconciliation == nil || !reconciliation.Equal(confirmed) || episodeEnd == nil || !episodeEnd.Equal(recovered) {
+			t.Fatalf("generations=%d episodes=%d end=%v reconciliation=%v episodeEnd=%v", generations, episodes, end, reconciliation, episodeEnd)
+		}
+		if tl := e.timeline(inc.ID); len(tl) != timelineSize || len(tl) < 2 ||
+			tl[0].Code != TimelineAutoResolved || !tl[0].At.Equal(recovered) ||
+			tl[1].Code != TimelineAlertRecovered || !tl[1].At.Equal(recovered) {
+			t.Fatalf("timeline after correction = %+v", tl)
+		}
+	})
+
+	for _, tc := range []struct {
+		name         string
+		secondListed bool
+	}{
+		{"a later reported end closes the episode", true},
+		{"a later reported end corrects the closed episode", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			start := t0.Truncate(time.Microsecond)
+			confirmed := start.Add(15 * time.Minute)
+			recovered := start.Add(17 * time.Minute)
+			first, second := firing("CPU", "fp1", start), firing("CPU", "fp2", start)
+			e.mustSend(first, second)
+			active := empty
+			if tc.secondListed {
+				active = func(context.Context) (map[string]alertmanager.AlertState, error) {
+					return map[string]alertmanager.AlertState{second.Fingerprint: {}}, nil
+				}
+			}
+			missing := check(e, active, start.Add(10*time.Minute), nil)
+			check(e, active, confirmed, missing)
+			if !tc.secondListed {
+				tl := e.timeline(e.only().ID)
+				if len(tl) == 0 || tl[0].Code != TimelineAutoReconciled {
+					t.Fatalf("episode initially reconciled: %+v", tl)
+				}
+			}
+			e.mustSend(recoveredAt(second, recovered))
+			inc := e.only()
+			if tl := e.timeline(inc.ID); len(tl) == 0 || tl[0].Code != TimelineAutoResolved || !tl[0].At.Equal(recovered) {
+				t.Fatalf("episode ended at the later reported time %v: %+v", recovered, tl)
+			}
+		})
+	}
 
 	t.Run("a listed fingerprint clears its miss", func(t *testing.T) {
 		e := newEnv(t, testToken)

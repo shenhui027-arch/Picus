@@ -14,7 +14,7 @@ import (
 // map by entry code (e.Code, falling back to nothing for an entry without a code):
 //   - incidents.TimelineAlertCreated, incidents.TimelineCreated, incidents.TimelineReopened → PhaseDetect
 //   - incidents.TimelineAcknowledged, incidents.TimelineTakenOver → PhaseDiagnose
-//   - incidents.TimelineAutoResolved, incidents.TimelineMarkedResolved → PhaseRecover
+//   - incidents.TimelineAutoResolved, incidents.TimelineAutoReconciled, incidents.TimelineMarkedResolved → PhaseRecover
 //   - everything else, including later alert_fired / alert_recovered lines, group moves, restarts,
 //     notes and every code another module registered → "" (context).
 //
@@ -26,7 +26,7 @@ func autoPhase(e incidents.TimelineEntry) string {
 		return PhaseDetect
 	case incidents.TimelineAcknowledged, incidents.TimelineTakenOver:
 		return PhaseDiagnose
-	case incidents.TimelineAutoResolved, incidents.TimelineMarkedResolved:
+	case incidents.TimelineAutoResolved, incidents.TimelineAutoReconciled, incidents.TimelineMarkedResolved:
 		return PhaseRecover
 	default:
 		return ""

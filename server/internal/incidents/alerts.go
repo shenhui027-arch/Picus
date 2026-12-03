@@ -42,18 +42,22 @@ func SafeLink(address string) string {
 // Alert is one alert of an incident as the console and the investigation read it.
 // Summary is the alert's own title; Description is clipped; RunbookURL has passed SafeLink.
 type Alert struct {
-	Fingerprint string    `json:"fingerprint"`
-	Name        string    `json:"name"`   // labels.alertname, "" when missing
-	Status      string    `json:"status"` // firing or resolved
-	StartsAt    time.Time `json:"starts_at"`
-	Summary     string    `json:"summary,omitempty"`
-	Description string    `json:"description,omitempty"`
-	RunbookURL  string    `json:"runbook_url,omitempty"`
+	Fingerprint  string     `json:"fingerprint"`
+	Name         string     `json:"name"`   // labels.alertname, "" when missing
+	Status       string     `json:"status"` // firing or resolved
+	StartsAt     time.Time  `json:"starts_at"`
+	EndsAt       *time.Time `json:"ends_at"`
+	ReconciledAt *time.Time `json:"reconciled_at"`
+	Summary      string     `json:"summary,omitempty"`
+	Description  string     `json:"description,omitempty"`
+	RunbookURL   string     `json:"runbook_url,omitempty"`
 }
 
 func listAlerts(ctx context.Context, q db, incidentID int64) ([]Alert, error) {
 	rows, err := q.Query(ctx, `SELECT fingerprint, COALESCE(labels->>'alertname', ''), status, starts_at,
-		COALESCE(annotations, '{}'::jsonb) FROM incident_alerts WHERE incident_id = $1`+alertOrder+` LIMIT $2`,
+		(SELECT g.ends_at FROM incident_alert_generations g
+		 WHERE g.incident_id = a.incident_id AND g.fingerprint = a.fingerprint AND g.starts_at = a.starts_at),
+		reconciled_at, COALESCE(annotations, '{}'::jsonb) FROM incident_alerts a WHERE incident_id = $1`+alertOrder+` LIMIT $2`,
 		incidentID, maxAlerts)
 	if err != nil {
 		return nil, fmt.Errorf("list alerts: %w", err)
@@ -61,7 +65,7 @@ func listAlerts(ctx context.Context, q db, incidentID int64) ([]Alert, error) {
 	alerts, err := pgx.AppendRows([]Alert{}, rows, func(row pgx.CollectableRow) (Alert, error) {
 		var a Alert
 		var annotations map[string]string
-		if err := row.Scan(&a.Fingerprint, &a.Name, &a.Status, &a.StartsAt, &annotations); err != nil {
+		if err := row.Scan(&a.Fingerprint, &a.Name, &a.Status, &a.StartsAt, &a.EndsAt, &a.ReconciledAt, &annotations); err != nil {
 			return Alert{}, err
 		}
 		a.Summary = textutil.ClipRunes(strings.TrimSpace(annotations["summary"]), maxAlertSummary)
