@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ClipboardPaste, Columns2, Copy, Eraser, FolderTree, Maximize2, Minimize2, Plus, Rows2, Search, ShieldAlert } from 'lucide-react';
+import { AArrowDown, AArrowUp, ALargeSmall, ArrowRightToLine, Bookmark, BookmarkPlus, ClipboardPaste, Columns2, Copy, Eraser, FolderTree, Maximize2, Minimize2, Palette, Plus, Rows2, Search, ShieldAlert, Unplug, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Switch, toast } from '../../../ui';
@@ -9,12 +9,16 @@ import { maxShells, useEndWindow, windowKey, type TerminalWindow, type WindowDet
 import { conflictHandler, FilesPanel } from './FilesPanel';
 import { FindBar } from './FindBar';
 import { paneIds, setRatio } from './layout';
+import type { PaletteItem } from './palette';
+import { PaletteDialog } from './PaletteDialog';
 import { TerminalPane, type PaneHooks } from './pane';
 import { hasTrailingLineBreak, matchDangerousPatterns, pasteLineCount, sanitizeNoExecute, stripTrailingLineBreaks } from './paste';
 import { defaults, fontSizes, useTerminalSettings } from './settings';
 import { SettingsPanel } from './SettingsPanel';
-import { commandOf, type Command } from './shortcuts';
+import { bindings, commandOf, type Command } from './shortcuts';
 import { ShortcutsPanel } from './ShortcutsPanel';
+import { snippetTitle, useSnippets } from './snippets';
+import { SnippetsDialog } from './SnippetsDialog';
 import { TabStrip } from './TabStrip';
 import { createTab, removePane, splitTab, type Tab } from './tabs';
 import { TabView } from './TabView';
@@ -22,6 +26,12 @@ import { TopBar } from './TopBar';
 import { schemeById } from './themes';
 import { TransferQueue } from './transfers';
 import { WorkspaceLeaveDialog } from './WorkspaceLeaveDialog';
+
+/** The palette's icon of a command that has one elsewhere in the workspace. */
+const commandIcons: Partial<Record<Command, LucideIcon>> = {
+  newTab: Plus, splitRight: Columns2, splitDown: Rows2, close: X, search: Search, focusNext: ArrowRightToLine, maximize: Maximize2, files: FolderTree,
+  fontUp: AArrowUp, fontDown: AArrowDown, fontReset: ALargeSmall,
+};
 
 /** End reasons that mean the whole window is over, not just one shell. */
 /** How long an exited shell's pane stays up before it closes. */
@@ -138,6 +148,10 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const [pasteAsk, setPasteAsk] = useState<{ text: string; resolve: (text: string | null) => void } | null>(null);
   const [paneMenu, setPaneMenu] = useState<{ tabId: string; paneId: string; x: number; y: number; selection: string } | null>(null);
   const [zoomSize, setZoomSize] = useState<number | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  // The snippets dialog: on its list, or straight on the form with this command in it.
+  const [snippetsAsk, setSnippetsAsk] = useState<{ start: { command: string } | null } | null>(null);
+  const { snippets } = useSnippets();
   const [filesPhase, setFilesPhase] = useState<FilesPhase>('closed');
   const [filesWidth, setFilesWidth] = useState(settings.filesWidth);
   const registry = useRef(new Map<string, TerminalPane>());
@@ -465,6 +479,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       case 'maximize': if (activeTab) toggleMaximize(activeTab.id, activeTab.focused); break;
       case 'search': if (activeTab) { setFinding(true); askFind(); } break;
       case 'files': toggleFiles(); break;
+      case 'palette': setPaletteOpen(true); break;
       case 'fontUp': stepFontSize(1); break;
       case 'fontDown': stepFontSize(-1); break;
       case 'fontReset': update({ fontSize: defaults.fontSize }); showZoom(defaults.fontSize); break;
@@ -529,6 +544,53 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const menuTab = paneMenu ? state.tabs.find(tab => tab.id === paneMenu.tabId) : undefined;
   const menuTabMultiple = menuTab ? paneIds(menuTab.layout).length > 1 : false;
 
+  const snippetDanger = useMemo(() => new Set(snippets.filter(snippet => matchDangerousPatterns(snippet.command).length > 0).map(snippet => snippet.id)), [snippets]);
+  const focusedLive = focusedPane?.getState().phase === 'live';
+
+  /** Types a snippet at the focused pane's prompt; nothing runs until the person presses Enter. */
+  function fill(command: string) {
+    if (!focusedPane?.insert(command)) focusActive();
+  }
+
+  function paletteItems(): PaletteItem[] {
+    const noShell = focusedLive ? undefined : t('palette.noShell');
+    const full = canOpen ? undefined : over ? t('bar.over') : t('bar.full', { max: maxShells });
+    const selection = focusedPane?.getSelection() ?? '';
+    const paneCount = activeTab ? paneIds(activeTab.layout).length : 0;
+    // A command that leaves the keyboard nowhere gives it back to the terminal.
+    const back = (action: () => void) => () => { action(); focusActive(); };
+    const command = (name: Command, extra: Partial<PaletteItem> = {}): PaletteItem => ({
+      id: `command:${name}`, group: 'command', title: t(`cmd.${name}`), icon: commandIcons[name], shortcut: bindings.find(binding => binding.command === name)?.label, run: back(() => run(name)), ...extra,
+    });
+    const other = (id: string, label: string, icon: LucideIcon, action: () => void, extra: Partial<PaletteItem> = {}): PaletteItem => ({ id: `command:${id}`, group: 'command', title: label, icon, run: action, ...extra });
+    const items: PaletteItem[] = snippets.map(snippet => ({
+      id: `snippet:${snippet.id}`, group: 'snippet', title: snippetTitle(snippet), detail: snippet.command, blocked: noShell, danger: snippetDanger.has(snippet.id), run: () => fill(snippet.command),
+    }));
+    if (state.tabs.length > 1) {
+      state.tabs.forEach((tab, index) => {
+        if (tab.id !== state.active) items.push({ id: `tab:${tab.id}`, group: 'tab', title: t('palette.goTab', { name: title(tab) }), shortcut: index < 8 ? String(index + 1) : undefined, run: () => activate(tab.id) });
+      });
+    }
+    items.push(command('newTab', { blocked: full }), command('splitRight', { blocked: full }), command('splitDown', { blocked: full }));
+    if (activeTab) items.push(command('close'), command('search'));
+    if (paneCount > 1) items.push(command('focusNext'), command('maximize', activeTab?.maximized ? { title: t('cmd.restore'), icon: Minimize2 } : {}));
+    if (filesAllowed) items.push(command('files', { blocked: over ? t('bar.over') : undefined }));
+    if (focusedPane) {
+      items.push(other('paste', t('cmd.paste'), ClipboardPaste, () => void focusedPane.pasteFromClipboard(), { blocked: noShell }));
+      if (selection) items.push(other('copy', t('cmd.copy'), Copy, () => { void focusedPane.copySelection(); focusActive(); }));
+      items.push(other('clear', t('cmd.clear'), Eraser, () => focusedPane.clear()));
+    }
+    if (selection.trim()) items.push(other('saveSelection', t('cmd.saveSelection'), BookmarkPlus, () => setSnippetsAsk({ start: { command: selection } })));
+    items.push(
+      other('newSnippet', t('cmd.newSnippet'), BookmarkPlus, () => setSnippetsAsk({ start: { command: '' } })),
+      other('snippets', t('cmd.snippets'), Bookmark, () => setSnippetsAsk({ start: null })),
+      command('fontUp'), command('fontDown'), command('fontReset'),
+      other('appearance', t('cmd.appearance'), Palette, () => setSettingsOpen(true)),
+    );
+    if (win.can_end && !over) items.push(other('endWindow', t('bar.end'), Unplug, () => setEndAsk(true)));
+    return items;
+  }
+
   const closeTitle = closeAsk?.kind === 'pane' ? t('close.paneTitle') : closeAsk?.kind === 'tab' ? t('close.tabTitle') : t('close.othersTitle');
 
   return (
@@ -546,6 +608,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
         onNewTab={openTab}
         onSplit={splitActive}
         onSearch={() => run('search')}
+        onPalette={() => run('palette')}
         onFiles={toggleFiles}
         onEnd={() => setEndAsk(true)}
         onPopoverClosed={focusActive}
@@ -689,6 +752,21 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
         }}
       />
 
+      <PaletteDialog open={paletteOpen} onOpenChange={setPaletteOpen} items={paletteItems()} onClosed={focusActive} />
+
+      <SnippetsDialog
+        open={!!snippetsAsk}
+        start={snippetsAsk?.start ?? null}
+        canFill={focusedLive}
+        onFill={snippet => {
+          setSnippetsAsk(null);
+          // Once the dialog has let go of the keyboard.
+          window.setTimeout(() => fill(snippet.command), 0);
+        }}
+        onOpenChange={open => { if (!open) setSnippetsAsk(null); }}
+        onClosed={focusAfterDialog}
+      />
+
       <DropdownMenu open={!!paneMenu} onOpenChange={open => { if (!open) setPaneMenu(null); }}>
         <DropdownMenuTrigger asChild>
           <span aria-hidden style={{ position: 'fixed', left: paneMenu?.x ?? 0, top: paneMenu?.y ?? 0, width: 0, height: 0 }} />
@@ -723,6 +801,15 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
                 }}
               >
                 <Search size={14} aria-hidden className="text-muted" />{tTerm('menu.findSelection')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!paneMenu.selection.trim()}
+                onSelect={() => {
+                  skipFocusAfterMenu.current = true;
+                  setSnippetsAsk({ start: { command: paneMenu.selection } });
+                }}
+              >
+                <BookmarkPlus size={14} aria-hidden className="text-muted" />{t('cmd.saveSelection')}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => menuPane?.clear()}>
                 <Eraser size={14} aria-hidden className="text-muted" />{tTerm('menu.clear')}

@@ -5,7 +5,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { connectUrl, parseFrame, type TerminalWindow } from './api';
-import { shouldConfirmPaste } from './paste';
+import { sanitizeNoExecute, shouldConfirmPaste } from './paste';
 import type { TerminalSettings } from './settings';
 import { commandOf, type Command } from './shortcuts';
 import { fontStacks, schemeById } from './themes';
@@ -374,6 +374,15 @@ export class TerminalPane {
     if (this.disposed || this.state.phase !== 'live') return;
     if (toPaste) this.term.paste(toPaste);
     this.focus();
+  }
+
+  /** Types text at the prompt without running it: line breaks never reach the shell. False when no shell is there to take it. */
+  insert(text: string): boolean {
+    const clean = sanitizeNoExecute(text);
+    if (this.disposed || this.state.phase !== 'live' || !clean) return false;
+    this.term.paste(clean);
+    this.focus();
+    return true;
   }
 
   async pasteFromClipboard() {

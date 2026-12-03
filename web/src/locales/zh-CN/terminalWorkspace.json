@@ -49,7 +49,51 @@
     "copy": "复制选中内容",
     "paste": "粘贴",
     "appearance": "外观与行为",
-    "shortcuts": "快捷键"
+    "shortcuts": "快捷键",
+    "palette": "命令面板",
+    "clear": "清屏",
+    "saveSelection": "存为命令片段",
+    "newSnippet": "新建命令片段",
+    "snippets": "管理命令片段"
+  },
+  "palette": {
+    "title": "命令面板",
+    "placeholder": "输入命令、片段或标签页",
+    "empty": "没有匹配「{{query}}」的项",
+    "groups": {
+      "snippet": "命令片段",
+      "tab": "标签页",
+      "command": "命令"
+    },
+    "goTab": "切换到 {{name}}",
+    "noShell": "当前窗格没有运行中的 shell",
+    "danger": "含高危命令",
+    "hints": {
+      "navigate": "↑↓ 选择",
+      "run": "Enter 执行",
+      "fill": "Enter 填入，不执行",
+      "close": "Esc 关闭"
+    }
+  },
+  "snippets": {
+    "title": "命令片段",
+    "newTitle": "新建命令片段",
+    "editTitle": "编辑命令片段",
+    "note": "选中后只填入命令行，不会自动执行。保存在当前浏览器。",
+    "command": "命令",
+    "name": "名称",
+    "namePlaceholder": "可不填",
+    "danger": "含高危命令：{{patterns}}",
+    "save": "保存",
+    "cancel": "取消",
+    "new": "新建片段",
+    "empty": "还没有命令片段",
+    "fill": "填入 {{name}}",
+    "edit": "编辑 {{name}}",
+    "remove": "删除 {{name}}",
+    "removed": "已删除「{{name}}」",
+    "undo": "撤销",
+    "full": "最多保存 {{max}} 条"
   },
   "tabs": {
     "label": "标签页",

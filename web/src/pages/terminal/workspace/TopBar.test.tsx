@@ -39,7 +39,7 @@ it('keeps the target and end button in the compact toolbar and moves split and a
           <TooltipProvider>
             <TopBar window={win} over={false} shells={1} canOpen filesOpen={false} settingsOpen={false}
               settings={null} shortcuts={null} onSettingsOpen={onSettingsOpen} onNewTab={vi.fn()}
-              onSplit={onSplit} onSearch={vi.fn()} onFiles={vi.fn()} onEnd={onEnd} onPopoverClosed={vi.fn()} />
+              onSplit={onSplit} onSearch={vi.fn()} onPalette={vi.fn()} onFiles={vi.fn()} onEnd={onEnd} onPopoverClosed={vi.fn()} />
           </TooltipProvider>
         </MemoryRouter>
       </QueryClientProvider>
@@ -86,7 +86,7 @@ it('gives disabled More items their reason and enabled ones their shortcut', asy
           <TooltipProvider>
             <TopBar window={win} over={false} shells={maxShells} canOpen={false} filesOpen={false} settingsOpen={false}
               settings={null} shortcuts={null} onSettingsOpen={vi.fn()} onNewTab={vi.fn()}
-              onSplit={vi.fn()} onSearch={vi.fn()} onFiles={vi.fn()} onEnd={vi.fn()} onPopoverClosed={vi.fn()} />
+              onSplit={vi.fn()} onSearch={vi.fn()} onPalette={vi.fn()} onFiles={vi.fn()} onEnd={vi.fn()} onPopoverClosed={vi.fn()} />
           </TooltipProvider>
         </MemoryRouter>
       </QueryClientProvider>
