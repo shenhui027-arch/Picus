@@ -318,6 +318,7 @@
       "downstream_down",
       "error_rate",
       "metrics_stale",
+      "no_recent_samples",
       "no_requests",
       "service_offline",
       "slow_p99"

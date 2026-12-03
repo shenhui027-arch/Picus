@@ -38,6 +38,7 @@
       "degraded": "受影響",
       "down": "故障",
       "idle": "無流量",
+      "trafficUnknown": "流量未知",
       "unknown": "資料缺失"
     },
     "stats": {
@@ -178,6 +179,8 @@
     },
     "reasons": {
       "no_requests": "最近 {{minutes}} 分鐘沒有請求",
+      "no_recent_samples": "近期沒有樣本，流量未知",
+      "no_recent_samples_ago": "近期沒有樣本，流量未知（上次樣本在 {{minutes}} 分鐘前）",
       "service_offline": "服務已下線",
       "service_offline_since": "服務已下線（{{since}}）",
       "error_rate": "錯誤率 {{percent}}%",

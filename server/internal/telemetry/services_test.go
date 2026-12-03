@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,7 +214,10 @@ type promOptions struct {
 	// lastSample is the value of the newest-sample timestamp query (Unix seconds); 0 means no result.
 	lastSample float64
 	// staleService, when set, is the one service whose newest sample is ten minutes old.
-	staleService string
+	staleService         string
+	missingSampleService string
+	missingRateService   string
+	scrapes              []string
 }
 
 // fresh is a newest sample 20 seconds before the requested end.
@@ -266,9 +270,13 @@ func promFixture(opts promOptions) http.Handler {
 			default:
 				body = matrix("shop-web", `[1790003540,"4"]`, `[1790003600,"0"]`, `[1790003660,"8"]`)
 			}
-		case q == "max by (job, instance) (up)":
-			body = vector(sample(1, "job", "node", "instance", "host-a:9100"), sample(0, "job", "legacy", "instance", "HOST-B:9200"),
-				sample(1, "job", "shop-web", "instance", "host-a:8080"))
+		case q == "max by (job, instance, deployment_environment) (up)":
+			if opts.scrapes != nil {
+				body = vector(opts.scrapes...)
+			} else {
+				body = vector(sample(1, "job", "node", "instance", "host-a:9100"), sample(0, "job", "legacy", "instance", "HOST-B:9200"),
+					sample(1, "job", "shop-web", "instance", "host-a:8080"))
+			}
 		case !opts.traceMetrics:
 			body = vector()
 		case strings.HasPrefix(q, "max by (service, service_namespace, deployment_environment) (timestamp("):
@@ -277,6 +285,9 @@ func promFixture(opts promOptions) http.Handler {
 			} else {
 				var samples []string
 				for _, name := range []string{"shop-web", "order-api", "pay-api", "idle-svc"} {
+					if name == opts.missingSampleService {
+						continue
+					}
 					at := opts.lastSample
 					if name == opts.staleService {
 						at = 1790003000
@@ -303,8 +314,16 @@ func promFixture(opts promOptions) http.Handler {
 		case strings.Contains(q, "STATUS_CODE_ERROR"):
 			body = vector(sample(2.5, "service", "order-api"), sample(0.1, "service", "pay-api"))
 		default:
-			body = vector(sample(10, "service", "shop-web"), sample(20, "service", "order-api"), sample(5, "service", "pay-api"),
-				sample(0, "service", "idle-svc"))
+			var rates []string
+			for _, service := range []struct {
+				name string
+				rate float64
+			}{{"shop-web", 10}, {"order-api", 20}, {"pay-api", 5}, {"idle-svc", 0}} {
+				if service.name != opts.missingRateService {
+					rates = append(rates, sample(service.rate, "service", service.name))
+				}
+			}
+			body = vector(rates...)
 		}
 		_, _ = w.Write([]byte(body))
 	})
@@ -515,7 +534,7 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	if fmt.Sprint(logs.Evidence) != "[logs]" || reasonOf(logs) != "只有日志，未接入调用链" || logs.Liveness != "unknown" {
 		t.Errorf("cron-runner = %+v", logs)
 	}
-	// A traced service is never also a component, whatever else knows its name.
+	// A service with current traffic and healthy scrapes does not need a separate component.
 	for _, name := range []string{"unknown_service", "shop-web"} {
 		if _, listed := components[name]; listed {
 			t.Errorf("%s must not be a component", name)
@@ -539,10 +558,9 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	}
 }
 
-func TestServicesKeepHistoricalTracesAsIdle(t *testing.T) {
-	const name = "quiet-api"
-	fallback := upOnly(promSample(1, "job", name, "instance", "host-a:8080"))
-	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func historicalTraceFixture(t *testing.T, name string, scrapes ...string) http.Handler {
+	fallback := upOnly(scrapes...)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		q := r.Form.Get("query")
 		if !strings.HasPrefix(q, "group by (service, service_namespace, deployment_environment)") {
@@ -557,7 +575,13 @@ func TestServicesKeepHistoricalTracesAsIdle(t *testing.T) {
 			return
 		}
 		_, _ = w.Write([]byte(promVector(promSample(0, "service", name, "service_namespace", "shop", "deployment_environment", "prod"))))
-	}))
+	})
+}
+
+func TestServicesKeepHistoricalTracesAsIdle(t *testing.T) {
+	const name = "checkout"
+	const target = "host-b:8080"
+	prom := httptest.NewServer(historicalTraceFixture(t, name, promSample(0, "job", name, "instance", target)))
 	defer prom.Close()
 	loki := lokiStreamsFixture(t, []string{name}, []map[string]string{{"service_name": name, "container": name}})
 	defer loki.Close()
@@ -566,16 +590,197 @@ func TestServicesKeepHistoricalTracesAsIdle(t *testing.T) {
 
 	out := getServices(t, m)
 	item := out.byName()[name]
-	if out.Total != 1 || item.Source != "traces" || item.Status != statusIdle || item.ReasonCode != "no_requests" ||
-		item.RPS == nil || *item.RPS != 0 || item.ErrorRate != nil || item.P99 != nil || item.Namespace != "shop" || env(item) != "prod" {
+	if out.Total != 1 || item.Source != "traces" || item.Status != statusIdle || item.ReasonCode != "no_recent_samples" ||
+		item.RPS != nil || item.ErrorRate != nil || item.P99 != nil || item.Namespace != "shop" || env(item) != "prod" {
 		t.Errorf("total = %d, service = %+v", out.Total, item)
 	}
-	if len(out.Components) != 0 {
-		t.Errorf("components = %s", out.componentOrder())
+	component := out.components()[name]
+	if len(out.Components) != 1 || component.Liveness != "down" || component.ReasonCode != "liveness_down" ||
+		fmt.Sprint(component.Evidence) != "[scrape logs]" || len(component.Checks) == 0 ||
+		component.Checks[0].Kind != checkScrape || component.Checks[0].State != checkFail || component.Checks[0].Instance != target {
+		t.Errorf("components = %+v", out.Components)
 	}
 	states, err := m.Services(t.Context())
-	if err != nil || len(states) != 1 || states[0].Name != name || states[0].Status != statusIdle || !states[0].HistoricalOnly {
+	if err != nil || len(states) != 2 || states[0].Name != name || states[0].Status != statusIdle || !states[0].HistoricalOnly ||
+		states[1].Name != name || states[1].Source != evidenceScrape || states[1].Status != statusUntraced {
 		t.Errorf("exported services = %+v, err = %v", states, err)
+	}
+}
+
+func TestHistoricalTraceDeduplicatesHealthyScrape(t *testing.T) {
+	const name = "checkout"
+	prom := httptest.NewServer(historicalTraceFixture(t, name, promSample(1, "job", name, "instance", "host-b:8080", "deployment_environment", "prod")))
+	t.Cleanup(prom.Close)
+	loki := lokiStreamsFixture(t, []string{name}, []map[string]string{{"service_name": name, "deployment_environment": "prod"}})
+	t.Cleanup(loki.Close)
+	out := getServices(t, newModule(prom.URL, loki.URL, ""))
+	if item := out.byName()[name]; out.Total != 1 || item.Status != statusIdle || item.ReasonCode != "no_recent_samples" || len(out.Components) != 0 {
+		t.Fatalf("service = %+v, components = %+v", item, out.Components)
+	}
+}
+
+func TestTracedServiceLogsDeduplicateWithoutScrape(t *testing.T) {
+	opts := fresh
+	opts.scrapes = []string{}
+	prom := httptest.NewServer(promFixture(opts))
+	t.Cleanup(prom.Close)
+	loki := lokiStreamsFixture(t, []string{"shop-web", "order-api", "pay-api"}, []map[string]string{
+		{"service_name": "shop-web", "deployment_environment": "demo"},
+		{"service_name": "order-api"},
+		{"service_name": "pay-api", "deployment_environment": "prod", "host": "prod-host"},
+		{"service_name": "pay-api", "deployment_environment_name": "staging", "host": "staging-host"},
+	})
+	t.Cleanup(loki.Close)
+	out := getServices(t, newModule(prom.URL, loki.URL, ""))
+	if len(out.Components) != 1 {
+		t.Fatalf("components = %+v", out.Components)
+	}
+	c := out.Components[0]
+	if c.Name != "pay-api" || c.Environment != "staging" || !slices.Equal(c.Evidence, []string{evidenceLogs}) ||
+		!slices.Equal(c.Places, []componentPlace{{Name: "staging-host"}}) {
+		t.Errorf("component = %+v", c)
+	}
+}
+
+func TestTracedServiceDeduplicatesHealthyScrapeWithoutTraffic(t *testing.T) {
+	const name = "idle-svc"
+	for _, tc := range []struct {
+		name       string
+		lastSample float64
+		missing    string
+		reason     string
+	}{
+		{"confirmed idle", fresh.lastSample, "", "no_requests"},
+		{"unknown traffic", fresh.lastSample, name, "no_recent_samples"},
+		{"pipeline stale", 0, "", "metrics_stale"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := fresh
+			opts.lastSample = tc.lastSample
+			opts.missingRateService = tc.missing
+			opts.scrapes = []string{promSample(1, "job", name, "instance", "host-b:8080")}
+			prom := httptest.NewServer(promFixture(opts))
+			t.Cleanup(prom.Close)
+			loki := lokiStreamsFixture(t, nil, []map[string]string{})
+			t.Cleanup(loki.Close)
+			out := getServices(t, newModule(prom.URL, loki.URL, ""))
+			if item := out.byName()[name]; item.ReasonCode != tc.reason || len(out.Components) != 0 {
+				t.Fatalf("service = %+v, components = %+v", item, out.Components)
+			}
+		})
+	}
+}
+
+func TestServicesExportPrefersTracesOnIdentityCollision(t *testing.T) {
+	const name = "idle-svc"
+	opts := fresh
+	opts.scrapes = []string{
+		promSample(0, "job", name, "instance", "host-b:8080"),
+		promSample(0, "job", "pay-api", "instance", "host-c:8080", "deployment_environment", "prod"),
+	}
+	prom := httptest.NewServer(promFixture(opts))
+	t.Cleanup(prom.Close)
+	loki := lokiStreamsFixture(t, nil, []map[string]string{})
+	t.Cleanup(loki.Close)
+	m := newModule(prom.URL, loki.URL, "")
+	m.now = func() time.Time { return time.Unix(1790003600, 0) }
+	if c := getServices(t, m).components()[name]; c.Liveness != "down" {
+		t.Fatalf("component = %+v", c)
+	}
+	states, err := m.Services(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matches []ServiceState
+	for _, state := range states {
+		if state.Name == name && state.Namespace == "" && state.Environment == "" {
+			matches = append(matches, state)
+		}
+	}
+	if len(matches) != 1 || matches[0].Status != statusIdle || matches[0].Source != "traces" {
+		t.Errorf("exported collision = %+v", matches)
+	}
+	if !slices.ContainsFunc(states, func(state ServiceState) bool {
+		return state.Name == "pay-api" && state.Namespace == "" && state.Environment == "prod" && state.Status == statusUntraced
+	}) {
+		t.Errorf("exported states lack the component with a distinct namespace: %+v", states)
+	}
+}
+
+func TestScrapeTargetHealthyWhenOneReplicaSucceeds(t *testing.T) {
+	const name, target = "replicated", "host-b:8080"
+	replicas := []float64{0, 1}
+	fallback := upOnly()
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		var up float64
+		switch r.Form.Get("query") {
+		case "max by (job, instance, deployment_environment) (up)":
+			up = slices.Max(replicas)
+		case "min by (job, instance, deployment_environment) (up)":
+			up = slices.Min(replicas)
+		default:
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(promVector(promSample(up, "job", name, "instance", target, "deployment_environment", "prod"))))
+	}))
+	t.Cleanup(prom.Close)
+	loki := lokiStreamsFixture(t, nil, []map[string]string{})
+	t.Cleanup(loki.Close)
+	c := getServices(t, newModule(prom.URL, loki.URL, "")).components()[name]
+	if c.Liveness != "up" || c.Environment != "prod" || !slices.ContainsFunc(c.Checks, func(check livenessCheck) bool {
+		return check.Kind == checkScrape && check.State == checkOK && check.Instance == target
+	}) {
+		t.Errorf("component = %+v", c)
+	}
+}
+
+func TestSameNameScrapeTargetsRemainVisible(t *testing.T) {
+	const name = "shop-web"
+	const target = "host-b:8080"
+	for _, tc := range []struct {
+		name, environment string
+		up                float64
+		liveness, state   string
+	}{
+		{"failed scrape alongside current traffic", "demo", 0, "down", checkFail},
+		{"healthy scrape in another environment", "prod", 1, "up", checkOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := fresh
+			opts.scrapes = []string{promSample(tc.up, "job", name, "instance", target, "deployment_environment", tc.environment)}
+			prom := httptest.NewServer(promFixture(opts))
+			t.Cleanup(prom.Close)
+			loki := lokiStreamsFixture(t, nil, []map[string]string{})
+			t.Cleanup(loki.Close)
+			out := getServices(t, newModule(prom.URL, loki.URL, ""))
+			if item := out.byName()[name]; item.Environment == nil || env(item) != "demo" || item.RPS == nil || *item.RPS != 10 {
+				t.Fatalf("traced service = %+v", item)
+			}
+			c := out.components()[name]
+			if c.Environment != tc.environment || c.Liveness != tc.liveness || !c.has(evidenceScrape) ||
+				!slices.ContainsFunc(c.Checks, func(check livenessCheck) bool {
+					return check.Kind == checkScrape && check.State == tc.state && check.Instance == target
+				}) {
+				t.Errorf("component = %+v", c)
+			}
+		})
+	}
+}
+
+func TestScrapeFailureSurvivesCheckLimit(t *testing.T) {
+	instances := make([]instanceUp, 0, maxChecks+1)
+	for i := range maxChecks {
+		instances = append(instances, instanceUp{Instance: fmt.Sprintf("host-a:%d", 8000+i), Up: 1})
+	}
+	const target = "host-b:8080"
+	instances = append(instances, instanceUp{Instance: target, Up: 0})
+	sockets := newSocketView([]HostSockets{{Host: "host-a", Names: []string{"host-a"}, Fresh: true, Listeners: []Socket{}}}, nil)
+	liveness, checks := sockets.judgeScrape(instances)
+	if liveness != "partial" || len(checks) != maxChecks || checks[0] != (livenessCheck{Kind: checkScrape, State: checkFail, Instance: target}) {
+		t.Fatalf("liveness = %s, checks = %+v", liveness, checks)
 	}
 }
 
@@ -706,25 +911,42 @@ func TestServicesWithStaleTraceMetricsAreUnknown(t *testing.T) {
 	}
 }
 
-// One service that stopped reporting is unknown, not idle with 0 requests, and the others keep
-// their numbers.
-// While other services keep getting new samples, the pipeline works: a service whose series stopped
-// has had no requests, so it is idle rather than unknown.
 func TestOneQuietServiceIsIdle(t *testing.T) {
-	prom := httptest.NewServer(promFixture(promOptions{traceMetrics: true, lastSample: fresh.lastSample, staleService: "order-api"}))
-	defer prom.Close()
 	loki := lokiFixture(200, demoLabelValues)
 	defer loki.Close()
-	out := getServices(t, newModule(prom.URL, loki.URL, ""))
-	if len(out.Warnings) != 0 {
-		t.Errorf("one quiet service is not an outage of all trace metrics: %v", out.Warnings)
-	}
-	byName := out.byName()
-	if quiet := byName["order-api"]; quiet.Status != "idle" || quiet.ErrorRate != nil || quiet.P99 != nil {
-		t.Errorf("quiet service = %+v", quiet)
-	}
-	if pay := byName["pay-api"]; pay.Status != "degraded" || pay.RPS == nil || *pay.RPS != 5 {
-		t.Errorf("fresh service = %+v", pay)
+	for _, tc := range []struct {
+		name, stale, missingSample, missingRate string
+		minutes                                 any
+	}{
+		{"stale sample with a positive rate", "order-api", "", "", float64(10)},
+		{"fresh sample without a rate", "", "", "order-api", float64(0)},
+		{"discovered service without samples or rate", "", "order-api", "order-api", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prom := httptest.NewServer(promFixture(promOptions{traceMetrics: true, lastSample: fresh.lastSample,
+				staleService: tc.stale, missingSampleService: tc.missingSample, missingRateService: tc.missingRate}))
+			t.Cleanup(prom.Close)
+			out := getServices(t, newModule(prom.URL, loki.URL, ""))
+			if len(out.Warnings) != 0 {
+				t.Errorf("warnings = %v", out.Warnings)
+			}
+			byName := out.byName()
+			if quiet := byName["order-api"]; quiet.Status != statusIdle || quiet.ReasonCode != "no_recent_samples" ||
+				quiet.ReasonParams["minutes"] != tc.minutes || quiet.RPS != nil || quiet.ErrorRate != nil || quiet.P99 != nil || env(quiet) != "demo" {
+				t.Errorf("quiet service = %+v", quiet)
+			}
+			if pay := byName["pay-api"]; pay.Status != statusDegraded || pay.RPS == nil || *pay.RPS != 5 || env(pay) != "prod" {
+				t.Errorf("fresh service = %+v", pay)
+			}
+			if idle := byName["idle-svc"]; idle.Status != statusIdle || idle.ReasonCode != "no_requests" || idle.RPS == nil || *idle.RPS != 0 {
+				t.Errorf("confirmed idle service = %+v", idle)
+			}
+			for _, dep := range byName["shop-web"].Dependencies {
+				if dep.Name == "order-api" && dep.Status != statusUnknown {
+					t.Errorf("unknown traffic dependency = %+v", dep)
+				}
+			}
+		})
 	}
 }
 
@@ -755,7 +977,7 @@ func sameNameFixture() http.Handler {
 			body = promVector(sample(2, prod), sample(7, staging))
 		case strings.Contains(q, "traces_service_graph_request_total"):
 			body = promVector(call(1, prod), call(999, staging))
-		case strings.Contains(q, "traces_service_graph_request_failed_total"), strings.HasPrefix(q, "histogram_quantile"), q == "max by (job) (up)":
+		case strings.Contains(q, "traces_service_graph_request_failed_total"), strings.HasPrefix(q, "histogram_quantile"), q == "max by (job, instance, deployment_environment) (up)":
 		case strings.Contains(q, "STATUS_CODE_ERROR"):
 			body = promVector(sample(1, prod))
 		default:

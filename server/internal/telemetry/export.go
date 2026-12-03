@@ -223,7 +223,9 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 	}
 	items, components, _ := m.assembleServices(data)
 	out := make([]ServiceState, 0, len(items)+len(components))
+	traced := make(map[ServiceID]struct{}, len(items))
 	for _, item := range items {
+		traced[ServiceID{Name: item.Name, Namespace: item.Namespace, Environment: item.Environment}] = struct{}{}
 		var down []string
 		for _, dep := range item.Dependencies {
 			if dep.Status == statusDown {
@@ -238,6 +240,9 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 		})
 	}
 	for _, c := range components {
+		if _, exists := traced[ServiceID{Name: c.Name, Environment: c.Environment}]; exists {
+			continue
+		}
 		out = append(out, ServiceState{Name: c.Name, Environment: c.Environment, Source: c.source(), Status: statusUntraced, Role: c.Role})
 	}
 	return out, nil

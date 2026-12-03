@@ -13,7 +13,7 @@ import (
 // ReasonCodes lists the reason codes of services, components and page warnings, for checking
 // that the console words each one.
 func ReasonCodes() (services, components, warnings []string) {
-	return []string{"metrics_stale", "error_rate", "no_requests", "service_offline", "slow_p99", "downstream_down"},
+	return []string{"metrics_stale", "error_rate", "no_requests", "no_recent_samples", "service_offline", "slow_p99", "downstream_down"},
 		[]string{"liveness_up", "liveness_partial", "liveness_down", "logs_only", "liveness_process_seen"},
 		[]string{"no_trace_metrics", "trace_metrics_stale", "ambiguous_callers", "loki_failed"}
 }
@@ -70,16 +70,25 @@ func ReasonText(code string, params map[string]any) string {
 			}
 		}
 		return "下游 " + strings.Join(names, "、") + " 故障"
-	case "no_requests", "trace_metrics_stale":
-		var minutes int
+	case "no_requests", "no_recent_samples", "trace_metrics_stale":
+		minutes, hasMinutes := 0, true
 		switch value := params["minutes"].(type) {
 		case int:
 			minutes = value
 		case float64:
 			minutes = int(value)
+		default:
+			hasMinutes = false
 		}
 		if code == "no_requests" {
 			return fmt.Sprintf("最近 %d 分钟没有请求", minutes)
+		}
+		if code == "no_recent_samples" {
+			const reason = "近期没有样本，流量未知"
+			if hasMinutes {
+				return fmt.Sprintf("%s（上次样本在 %d 分钟前）", reason, minutes)
+			}
+			return reason
 		}
 		if over, _ := params["over"].(bool); over {
 			return fmt.Sprintf("调用链指标已经超过 %d 分钟没有更新", minutes) + staleCause

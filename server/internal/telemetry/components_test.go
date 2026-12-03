@@ -108,6 +108,10 @@ func TestStreamForm(t *testing.T) {
 		{"pod", map[string]string{"service_name": "api", "pod": "api-7f9c", "container": "api", "k8s_node_name": "worker-3", "instance": "shop/api-7f9c:api"}, "pod", false, "worker-3"},
 		{"pod instance is not a machine", map[string]string{"service_name": "api", "k8s_pod_name": "api-7f9c", "instance": "shop/api-7f9c:api"}, "pod", false, ""},
 		{"journal named by the job", map[string]string{"service_name": "kernel", "job": "systemd-journal", "host": "node-3"}, "host", true, "node-3"},
+		{"journal substring alone", map[string]string{"job": "ledger-journal-files"}, "", false, ""},
+		{"file takes precedence over an exact job", map[string]string{"job": "JOURNALD", "filename": "/var/log/app.log"}, "host", false, ""},
+		{"journal metadata takes precedence over a file", map[string]string{"unit": "kernel.service", "filename": "/var/log/app.log"}, "host", true, ""},
+		{"exact job ignores case", map[string]string{"JOB": "JOURNALD"}, "host", true, ""},
 		{"nothing to tell", map[string]string{"service_name": "x", "level": "info"}, "", false, ""},
 		{"empty label values say nothing", map[string]string{"service_name": "x", "container": "", "unit": ""}, "", false, ""},
 	}
@@ -131,7 +135,7 @@ func TestLogOrigins(t *testing.T) {
 		{"service_name": "mixed", "unit": "mixed.service", "host": "node-1"},
 		{"service_name": "mixed", "container": "mixed-1", "host": "node-1"},
 		{"level": "info"},
-	}, "service_name")
+	}, "service_name", nil, func(_, _ string) bool { return true })
 	if o := origins["timerd"]; o == nil || o.runtime != "host" || !o.journal || fmt.Sprint(o.hosts) != "[node-1 node-2]" {
 		t.Errorf("timerd = %+v", o)
 	}
@@ -176,7 +180,7 @@ func upOnly(samples ...string) http.Handler {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/query_range"):
 			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[]}}`))
-		case r.Form.Get("query") == "max by (job, instance) (up)":
+		case r.Form.Get("query") == "max by (job, instance, deployment_environment) (up)":
 			_, _ = w.Write([]byte(promVector(samples...)))
 		default:
 			_, _ = w.Write([]byte(promVector()))
@@ -293,6 +297,30 @@ func TestComponentsClassifiedByGenericSignals(t *testing.T) {
 	out = getServices(t, m)
 	if len(out.Components) != 10 || out.ComponentCounts.Roles[roleSystem] != 0 || len(out.Warnings) != 1 {
 		t.Errorf("components = %s, counts = %+v, warnings = %v", out.componentOrder(), out.ComponentCounts, out.Warnings)
+	}
+}
+
+func TestLogOnlyComponentsUseCollectionSource(t *testing.T) {
+	prom := httptest.NewServer(upOnly())
+	t.Cleanup(prom.Close)
+	loki := lokiStreamsFixture(t, []string{"ledger-api", "kernel", "billing-api"}, []map[string]string{
+		{"service_name": "ledger-api", "job": "ledger-journal-files", "filename": "/var/log/ledger-api/app.log", "host": "node-1"},
+		{"service_name": "kernel", "job": "systemd-journal", "host": "node-2"},
+		{"service_name": "billing-api", "job": "journal", "container": "billing-api", "unit": "billing.service", "host": "node-3"},
+	})
+	t.Cleanup(loki.Close)
+	out := getServices(t, newModule(prom.URL, loki.URL, ""))
+	components := out.components()
+	for name, want := range map[string]struct{ role, runtime, host string }{
+		"ledger-api":  {roleApplication, runtimeHost, "node-1"},
+		"kernel":      {roleSystem, runtimeHost, "node-2"},
+		"billing-api": {roleApplication, runtimeContainer, "node-3"},
+	} {
+		c := components[name]
+		if c.Role != want.role || c.Runtime != want.runtime || !slices.Equal(c.Evidence, []string{evidenceLogs}) ||
+			!slices.Equal(c.Places, []componentPlace{{Name: want.host}}) {
+			t.Errorf("%s = %+v", name, c)
+		}
 	}
 }
 

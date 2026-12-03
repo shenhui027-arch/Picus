@@ -38,6 +38,7 @@
       "degraded": "Degraded",
       "down": "Down",
       "idle": "Idle",
+      "trafficUnknown": "Traffic unknown",
       "unknown": "No data"
     },
     "stats": {
@@ -178,6 +179,8 @@
     },
     "reasons": {
       "no_requests": "No requests in the last {{minutes}} min",
+      "no_recent_samples": "No recent samples; traffic unknown",
+      "no_recent_samples_ago": "No recent samples; traffic unknown (last sample {{minutes}} min ago)",
       "service_offline": "Service offline",
       "service_offline_since": "Service offline since {{since}}",
       "error_rate": "Error rate {{percent}}%",
