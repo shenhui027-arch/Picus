@@ -19,7 +19,9 @@
       "openPanel": "在 Grafana 開啟這個面板",
       "notConfigured": "沒有配置 Grafana 的對外地址（datasources.grafana.public_url）",
       "notInGrafana": "這個資料來源不經 Grafana 存取"
-    }
+    },
+    "copied": "已複製",
+    "copyFailed": "複製失敗"
   },
   "explore": {
     "title": "資料探索",
@@ -321,7 +323,6 @@
       "label": "呼叫鏈列表",
       "show": "展開列表",
       "hide": "收起列表",
-      "selectHint": "在左側選擇一條呼叫鏈檢視詳情",
       "table": "呼叫鏈",
       "startTime": "開始時間",
       "entry": "入口",
@@ -332,7 +333,18 @@
       "rootPending": "根跨度尚未上報",
       "noServices": "還沒有服務上報呼叫鏈",
       "noServicesHint": "把應用的 OTLP 匯出地址指向本平台的 OTel Collector 後，呼叫鏈會出現在這裡。",
-      "noMatch": "這段時間沒有符合條件的呼叫鏈"
+      "noMatch": "沒有符合條件的呼叫鏈",
+      "noData": "這段時間沒有呼叫鏈",
+      "clearFilters": "清除篩選",
+      "failures_one": "{{count}} 處失敗",
+      "failures_other": "{{count}} 處失敗"
+    },
+    "overview": {
+      "chart": "呼叫鏈耗時分佈",
+      "traces": "條呼叫鏈",
+      "failed_one": "{{count}} 條有失敗",
+      "failed_other": "{{count}} 條有失敗",
+      "slowest": "最慢"
     },
     "sort": {
       "label": "列表排序",
@@ -355,7 +367,6 @@
     },
     "detail": {
       "label": "呼叫鏈詳情",
-      "summary": "總耗時 {{duration}} · {{spans}} · {{services}}",
       "spans_one": "{{count}} 個跨度",
       "spans_other": "{{count}} 個跨度",
       "services_one": "{{count}} 個服務",
@@ -373,7 +384,12 @@
       "spanLogs": "該跨度關聯日誌",
       "noLogs": "未匹配到關聯日誌",
       "serviceErrorLogs_one": "同服務這段時間有 {{count}} 條錯誤日誌",
-      "serviceErrorLogs_other": "同服務這段時間有 {{count}} 條錯誤日誌"
+      "serviceErrorLogs_other": "同服務這段時間有 {{count}} 條錯誤日誌",
+      "close": "關閉這條呼叫鏈",
+      "copyId": "複製 Trace ID",
+      "copyValue": "複製值",
+      "filterAttributes": "篩選屬性",
+      "noAttributeMatch": "沒有匹配的屬性"
     },
     "compare": {
       "title": "慢/快呼叫鏈對比",
