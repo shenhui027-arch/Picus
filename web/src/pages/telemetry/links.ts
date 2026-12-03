@@ -38,11 +38,19 @@ export function scopedLogsHref(scope: { service?: string; host?: string }, secon
 export function tracesHref(
   service: string,
   seconds?: number,
-  extra?: { endpoint?: string; minDurationMs?: number; from?: number; to?: number; trace?: string },
+  extra?: {
+    endpoint?: string; minDurationMs?: number; maxDurationMs?: number | null;
+    scope?: 'span' | 'trace'; from?: number; to?: number; trace?: string;
+    namespace?: string; environment?: string;
+  },
 ) {
   const params = new URLSearchParams({ tab: 'traces', service });
   if (extra?.endpoint) params.set('endpoint', extra.endpoint);
-  if (extra?.minDurationMs) params.set('min', String(extra.minDurationMs));
+  if (extra?.minDurationMs !== undefined) params.set('min', String(extra.minDurationMs));
+  if (extra?.maxDurationMs != null) params.set('max', String(extra.maxDurationMs));
+  if (extra?.scope) params.set('scope', extra.scope);
+  if (extra?.namespace) params.set('namespace', extra.namespace);
+  if (extra?.environment) params.set('environment', extra.environment);
   if (extra?.from !== undefined && extra?.to !== undefined) {
     params.set('from', String(extra.from));
     params.set('to', String(extra.to));

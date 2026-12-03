@@ -108,7 +108,7 @@ function NodeView({ cluster, name }: { cluster: number; name: string }) {
           [t('columns.created'), formatDateTime(data.created_at, timezone ?? undefined)],
         ]} />
       </Section>
-      <Section title={t('detail.conditions')}><Conditions conditions={data.conditions} /></Section>
+      <Section title={t('detail.conditions')}><Conditions conditions={data.conditions} node /></Section>
       <Section title={t('detail.taints')} count={taints.length}>
         {taints.length === 0 ? <p className="text-[13px] text-dim">{t('detail.none')}</p> : (
           <ul className="flex flex-col gap-1">

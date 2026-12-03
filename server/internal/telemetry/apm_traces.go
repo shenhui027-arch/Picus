@@ -3,6 +3,7 @@ package telemetry
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -22,7 +24,22 @@ var traceTagName = regexp.MustCompile(`^(?:resource|span)\.[A-Za-z0-9_][A-Za-z0-
 
 func traceString(value string) string { return `"` + traceQLEscaper.Replace(value) + `"` }
 
-func traceSearchQuery(q url.Values, status string, minDuration int) (string, error) {
+func parseTraceDuration(raw string) (time.Duration, error) {
+	ms, err := strconv.ParseFloat(raw, 64)
+	if err != nil || ms < 0 {
+		return 0, errors.New("invalid duration")
+	}
+	return time.ParseDuration(strconv.FormatFloat(ms, 'f', -1, 64) + "ms")
+}
+
+func traceDurationLiteral(d time.Duration) string {
+	if d%time.Millisecond == 0 {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	return fmt.Sprintf("%dns", d.Nanoseconds())
+}
+
+func traceSearchQuery(q url.Values, status string, minDuration time.Duration) (string, error) {
 	raw := strings.TrimSpace(q.Get("q"))
 	advanced := false
 	for _, name := range []string{"endpoint", "root_name", "instance", "namespace", "environment", "max_duration_ms", "duration_scope", "tag"} {
@@ -44,14 +61,14 @@ func traceSearchQuery(q url.Values, status string, minDuration int) (string, err
 	}
 	var conditions []string
 	if minDuration > 0 {
-		conditions = append(conditions, fmt.Sprintf("%s > %dms", duration, minDuration))
+		conditions = append(conditions, fmt.Sprintf("%s > %s", duration, traceDurationLiteral(minDuration)))
 	}
 	if q.Has("max_duration_ms") {
-		maxDuration, err := strconv.Atoi(q.Get("max_duration_ms"))
-		if err != nil || maxDuration < 0 || (minDuration > 0 && maxDuration <= minDuration) {
-			return "", badRequest("telemetry.trace_duration_range", "max_duration_ms 需要是非负整数，且大于已指定的正数下限")
+		maxDuration, err := parseTraceDuration(q.Get("max_duration_ms"))
+		if err != nil || (minDuration > 0 && maxDuration <= minDuration) {
+			return "", badRequest("telemetry.trace_duration_range", "max_duration_ms 需要是非负数，且大于已指定的正数下限")
 		}
-		conditions = append(conditions, fmt.Sprintf("%s <= %dms", duration, maxDuration))
+		conditions = append(conditions, fmt.Sprintf("%s <= %s", duration, traceDurationLiteral(maxDuration)))
 	}
 	for _, field := range [][2]string{
 		{"endpoint", "name"}, {"root_name", "trace:rootName"}, {"instance", "resource.service.instance.id"},

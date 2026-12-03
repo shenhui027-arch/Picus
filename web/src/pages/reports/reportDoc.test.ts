@@ -253,6 +253,31 @@ function makeRcaSnapshot(): PageSnapshot {
   };
 }
 
+it('keeps server info comparisons neutral and lists legacy threshold numbers independently', () => {
+  const peak = { label: 'Peak', ref: 'series', pick: 'metric_peak', value: 7.8, unit: 's', state: 'ok' };
+  const threshold = { label: 'Threshold', ref: 'alert', pick: 'metric_threshold', value: 2, unit: 's', state: 'ok' };
+  const snapshot: PageSnapshot = {
+    header: { title: 'Checkout latency' },
+    sources: [],
+    blocks: [{ key: 'metrics', type: 'stats', width: 'full', state: 'ok', data: { items: [peak, threshold] } }],
+  };
+  const legacy = buildReportDoc(snapshot, 'rca-investigation', 'en', 'UTC').summary.kpis;
+  expect(legacy.map(({ label, value, tone }) => ({ label, value, tone }))).toEqual([
+    { label: 'Peak', value: '7.8 s', tone: 'neutral' },
+    { label: 'Threshold', value: '2 s', tone: 'neutral' },
+  ]);
+  expect(legacy[0].compare).not.toContain('2 s');
+
+  const compare = { kind: 'threshold', ref: 'alert', value: 2, unit: 's', delta: 5.8, direction: 'up', tone: 'info' };
+  const resolved = buildReportDoc({
+    ...snapshot,
+    blocks: [{ ...snapshot.blocks[0], data: { items: [{ ...peak, compare }, threshold] } }],
+  }, 'rca-investigation', 'en', 'UTC').summary.kpis;
+  expect(resolved).toHaveLength(1);
+  expect(resolved[0]).toMatchObject({ label: 'Peak', value: '7.8 s', tone: 'neutral' });
+  expect(resolved[0].compare).toContain('2 s');
+});
+
 describe('reportDoc', () => {
   it('defines TEMPLATE_SECTIONS for all preset templates with reader-question ordering', () => {
     const expectedKeys = [

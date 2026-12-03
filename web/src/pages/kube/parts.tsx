@@ -30,6 +30,16 @@ const workloadTone = (status: string): Tone => workloadTones[status] ?? 'neutral
 
 const nodeTone = (status: string): Tone => (status === 'ready' ? 'ok' : status === 'not_ready' ? 'bad' : 'warn');
 
+export function conditionTone({ type, status }: Pick<Condition, 'type' | 'status'>): Tone {
+  if (type === 'Ready') return nodeTone(status === 'True' ? 'ready' : status === 'False' ? 'not_ready' : 'unknown');
+  if (type === 'DiskPressure' || type === 'MemoryPressure' || type === 'PIDPressure' || type === 'NetworkUnavailable') {
+    if (status === 'False') return 'ok';
+    if (status === 'True') return type === 'NetworkUnavailable' ? 'bad' : 'warn';
+    return 'warn';
+  }
+  return 'neutral';
+}
+
 /** A pod's status as kubectl prints it (never translated), coloured by its health. */
 export function PodStatus({ pod }: { pod: Pick<Pod, 'status' | 'health'> }) {
   return <Badge tone={podTone[pod.health] ?? 'neutral'}>{pod.status || '—'}</Badge>;
@@ -376,14 +386,14 @@ export function Facts({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
-export function Conditions({ conditions }: { conditions: Condition[] | null | undefined }) {
+export function Conditions({ conditions, node = false }: { conditions: Condition[] | null | undefined; node?: boolean }) {
   const { t } = useTranslation('kube');
   const list = conditions ?? [];
   if (list.length === 0) return <p className="text-[13px] text-dim">{t('detail.none')}</p>;
   return (
     <ul className="flex flex-col divide-y divide-panel-2 rounded-lg border border-panel-2">
       {list.map(condition => {
-        const tone: Tone = condition.status === 'True' ? 'ok' : condition.status === 'False' ? 'neutral' : 'warn';
+        const tone = node ? conditionTone(condition) : condition.status === 'True' ? 'ok' : condition.status === 'False' ? 'neutral' : 'warn';
         return (
           <li key={condition.type} className="flex items-start gap-2.5 px-3 py-2 text-[13px] leading-5">
             <Dot tone={tone} className="mt-1.5" />

@@ -400,22 +400,26 @@
     },
     "heatmap": {
       "bucket": "Bucket",
-      "count": "Count"
+      "count": "Count",
+      "noData": "No data"
+    },
+    "warnings": {
+      "baseline_unavailable": "Historical baseline is unavailable.",
+      "profile_labels_unavailable": "Profiling labels are unavailable. Aggregated by service name only."
     },
     "profiling": {
+      "scope": {
+        "service": "Aggregated by service name only",
+        "namespace": "Aggregated by service name and namespace",
+        "environment": "Aggregated by service name and environment"
+      },
       "title": "Continuous profiling flamegraph",
       "noData": "No profiling samples in this window",
       "searchPlaceholder": "Search frame or symbol",
       "foldRuntime": "Fold runtime frames",
       "resetZoom": "Reset zoom",
       "fullscreen": "Fullscreen",
-      "hotspots": "Top self-time hotspots",
-      "types": {
-        "cpu": "CPU",
-        "alloc": "Allocations",
-        "inuse": "In-use memory",
-        "goroutines": "Goroutines"
-      }
+      "hotspots": "Top self-time hotspots"
     }
   },
   "errors": {
@@ -441,7 +445,8 @@
     "label_required": "Specify a label",
     "invalid_label": "label isn't a valid label name",
     "invalid_status": "status must be error or ok",
-    "invalid_min_duration": "min_duration_ms must be a non-negative integer",
+    "invalid_min_duration": "min_duration_ms must be a non-negative number",
+    "trace_duration_range": "The maximum duration must be non-negative and greater than any positive minimum",
     "invalid_trace_id": "The trace ID isn't valid",
     "trace_not_found": "Trace not found. It may be past its retention period.",
     "query_invalid": "Invalid query: {{detail}}",

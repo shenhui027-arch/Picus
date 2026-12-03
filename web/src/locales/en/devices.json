@@ -565,6 +565,7 @@
     },
     "callerOnly": "Traces only show the calls it makes, not requests it serves, so no verdict",
     "apm": {
+      "currentStatus": "Current status",
       "baselineHint": "Delta vs 7-day baseline",
       "latencyP95": "P95 latency",
       "apdex": "Apdex",

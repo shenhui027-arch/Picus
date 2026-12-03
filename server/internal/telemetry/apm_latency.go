@@ -144,7 +144,20 @@ func (m *Module) apmLatency(w http.ResponseWriter, r *http.Request, _ auth.User)
 	queries := []string{calls, errors, selector.quantile("0.50", hist), selector.quantile("0.95", hist), selector.quantile("0.99", hist), hist}
 	matrices := make([]model.Matrix, len(queries))
 	warnings := make([]v1.Warnings, len(queries))
+	var baseline []apmBaselineRow
+	var baselineWarnings []v1.Warnings
 	g, ctx := errgroup.WithContext(ctx)
+	if r.URL.Query().Get("baseline") == "1" && tr.end.Sub(tr.start) <= 24*time.Hour {
+		g.Go(func() error {
+			var err error
+			baseline, baselineWarnings, err = m.queryApmBaseline(ctx, prom, selector, tr)
+			if err != nil {
+				baseline = nil
+				baselineWarnings = append(baselineWarnings, v1.Warnings{apmBaselineUnavailable})
+			}
+			return nil
+		})
+	}
 	for i, query := range queries {
 		g.Go(func() error {
 			var err error
@@ -179,10 +192,14 @@ func (m *Module) apmLatency(w http.ResponseWriter, r *http.Request, _ auth.User)
 	}
 	heat, apdex := apmDistribution(buckets, threshold)
 	series["apdex"] = apdex
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"source": base.Label, "window": apmWindow(tr), "step": step, "apdex_threshold_ms": threshold * 1000,
-		"series": series, "heatmap": heat, "warnings": apmWarnings(warnings),
-	})
+		"series": series, "heatmap": heat, "warnings": apmWarnings(append(warnings, baselineWarnings...)),
+	}
+	if baseline != nil {
+		body["baseline"] = baseline
+	}
+	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
 type apmAlertTemplate struct {
@@ -250,15 +267,27 @@ func (m *Module) apmBaseline(w http.ResponseWriter, r *http.Request, _ auth.User
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	s.bindTrace(m.traceMetricProbe(ctx, prom, base))
-	type row struct {
-		Metric  string      `json:"metric"`
-		Current *float64    `json:"current"`
-		Mean    *float64    `json:"baseline"`
-		Change  *float64    `json:"change_ratio"`
-		History [7]*float64 `json:"history"`
-		Samples int         `json:"samples"`
+	items, warnings, err := m.queryApmBaseline(ctx, prom, s, tr)
+	if err != nil {
+		m.fail(w, r, prometheusSource, err)
+		return
 	}
-	items := []row{{Metric: "rps"}, {Metric: "error_rate"}, {Metric: "p95_ms"}}
+	body := list(items)
+	body["source"], body["warnings"], body["window"] = base.Label, apmWarnings(warnings), apmWindow(tr)
+	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+type apmBaselineRow struct {
+	Metric  string      `json:"metric"`
+	Current *float64    `json:"current"`
+	Mean    *float64    `json:"baseline"`
+	Change  *float64    `json:"change_ratio"`
+	History [7]*float64 `json:"history"`
+	Samples int         `json:"samples"`
+}
+
+func (m *Module) queryApmBaseline(ctx context.Context, prom v1.API, s apmSelector, tr timeRange) ([]apmBaselineRow, []v1.Warnings, error) {
+	items := []apmBaselineRow{{Metric: "rps"}, {Metric: "error_rate"}, {Metric: "p95_ms"}}
 	terms := make([][]string, len(items))
 	for day := 0; day <= 7; day++ {
 		rate, errors, hist := s.red("rate", tr.seconds(), day)
@@ -305,11 +334,6 @@ func (m *Module) apmBaseline(w http.ResponseWriter, r *http.Request, _ auth.User
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
-		m.fail(w, r, prometheusSource, err)
-		return
-	}
-	body := list(items)
-	body["source"], body["warnings"], body["window"] = base.Label, apmWarnings(warnings), apmWindow(tr)
-	httpapi.WriteJSON(w, http.StatusOK, body)
+	err := g.Wait()
+	return items, warnings, err
 }

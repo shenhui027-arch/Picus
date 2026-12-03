@@ -2,7 +2,7 @@ import { Maximize2, RotateCcw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Dialog, DialogContent, EmptyState, IconButton, Input, Panel, Switch } from '../../ui';
-import type { ApmProfilesResult } from './apmApi';
+import type { ApmProfilesResult, ApmServiceSelector } from './apmApi';
 
 interface FlameNode {
   id: string;
@@ -31,8 +31,14 @@ const barColors = [
 
 const runtimePattern = /^(runtime\.|std::|core::|alloc::|java\.lang\.|jdk\.|sun\.|tokio::|__)/;
 
-/** Converts Pyroscope or generic tree JSON payloads into a uniform FlameNode tree. */
-function normalizeFlameTree(raw: unknown): FlameNode | null {
+interface ParcaNode {
+  cumulative?: string | number;
+  meta?: { locationIndex?: number; lineIndex?: number; function?: { name?: string } };
+  children?: ParcaNode[];
+}
+
+/** Converts provider payloads into the tree used by the flame graph. */
+export function normalizeFlameTree(raw: unknown): FlameNode | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
 
@@ -53,11 +59,36 @@ function normalizeFlameTree(raw: unknown): FlameNode | null {
     return walk(obj);
   }
 
-  // Case 2: Pyroscope flamebearer format { names: string[], levels: number[][] }
+  if (obj.root && typeof obj.root === 'object') {
+    const graph = obj as {
+      root: ParcaNode;
+      locations?: { address?: string; lines?: { functionIndex?: number }[] }[];
+      function?: { name?: string; nameStringIndex?: number }[];
+      stringTable?: string[];
+    };
+    let seq = 0;
+    const walk = (node: ParcaNode, isRoot = false): FlameNode => {
+      const id = `parca-${seq++}`;
+      const meta = node.meta;
+      const location = meta && graph.locations?.[(meta.locationIndex ?? 0) - 1];
+      const line = location?.lines?.[meta?.lineIndex ?? 0];
+      const fn = line && graph.function?.[(line.functionIndex ?? 0) - 1];
+      const name = isRoot ? 'total' : meta?.function?.name || fn?.name || graph.stringTable?.[fn?.nameStringIndex ?? 0] || location?.address || 'unknown';
+      const children = node.children?.map(child => walk(child)) ?? [];
+      const total = Number(node.cumulative ?? 0);
+      const self = Math.max(0, total - children.reduce((sum, child) => sum + child.total, 0));
+      return { id, name, total, self, children };
+    };
+    return walk(graph.root, true);
+  }
+
+  // Pyroscope Connect JSON uses objects with values; legacy flamebearers carry bare arrays.
   const fb = (obj.flamebearer && typeof obj.flamebearer === 'object' ? obj.flamebearer : obj) as Record<string, unknown>;
   if (Array.isArray(fb.names) && Array.isArray(fb.levels)) {
     const names = fb.names as string[];
-    const levels = fb.levels as number[][];
+    const levels = (fb.levels as (unknown[] | { values?: unknown[] })[]).map(level =>
+      (Array.isArray(level) ? level : level?.values ?? []).map(Number),
+    );
     if (levels.length === 0) return null;
     interface FlatSpan {
       start: number;
@@ -185,84 +216,96 @@ function FlameRow({
   );
 }
 
+export function profileScopeHint(scope: ApmProfilesResult['aggregation_scope'], selector: ApmServiceSelector) {
+  if (!scope || scope === 'identity') return undefined;
+  const namespaceMissing = selector.namespace && scope !== 'namespace';
+  const environmentMissing = selector.environment && scope !== 'environment';
+  return namespaceMissing || environmentMissing ? scope : undefined;
+}
+
 export function FlamegraphPanel({
   data,
-  profileType,
+  selector,
   onProfileTypeChange,
 }: {
   data: ApmProfilesResult;
-  profileType: string;
+  selector: ApmServiceSelector;
   onProfileTypeChange: (next: string) => void;
 }) {
   const { t } = useTranslation('telemetry');
   const [search, setSearch] = useState('');
   const [foldRuntime, setFoldRuntime] = useState(false);
-  const [zoomNode, setZoomNode] = useState<FlameNode | null>(null);
+  const [zoom, setZoom] = useState<{ root: FlameNode; node: FlameNode } | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
 
   const root = useMemo(() => normalizeFlameTree(data.flamegraph), [data.flamegraph]);
+  const zoomNode = zoom && zoom.root === root ? zoom.node : null;
   const activeRoot = zoomNode ?? root;
   const hotspots = data.hotspots ?? [];
   const total = data.total ?? activeRoot?.total ?? hotspots.reduce((s, h) => s + h.self, 0);
 
-  if (!data.has_data || (!root && hotspots.length === 0)) {
-    return <EmptyState title={t('apm.profiling.noData')} />;
-  }
-
-  const profileTypes = [
-    { id: 'cpu', label: t('apm.profiling.types.cpu') },
-    { id: 'alloc_space', label: t('apm.profiling.types.alloc') },
-    { id: 'inuse_space', label: t('apm.profiling.types.inuse') },
-    { id: 'goroutines', label: t('apm.profiling.types.goroutines') },
-  ];
+  const profileTypes = data.profile_types ?? [];
+  const scopeHint = profileScopeHint(data.aggregation_scope, selector);
 
   const renderBody = (maxDepth: number) => (
     <div className="space-y-4">
+      {scopeHint && <p className="text-xs text-muted">
+        {data.warnings?.includes('profile_labels_unavailable') ? t('apm.warnings.profile_labels_unavailable') : t(`apm.profiling.scope.${scopeHint}`)}
+      </p>}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-lg border border-line bg-panel-2 p-0.5">
-          {profileTypes.map(pt => (
+        {profileTypes.length > 1 && <div className="inline-flex flex-wrap rounded-lg border border-line bg-panel-2 p-0.5">
+          {profileTypes.map(id => (
             <button
-              key={pt.id}
+              key={id}
               type="button"
+              title={id}
+              aria-label={id}
+              aria-pressed={data.profile_type === id}
               onClick={() => {
-                setZoomNode(null);
-                onProfileTypeChange(pt.id);
+                setZoom(null);
+                onProfileTypeChange(id);
               }}
               className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                profileType === pt.id ? 'bg-panel text-fg shadow-xs' : 'text-muted hover:text-fg'
+                data.profile_type === id ? 'bg-panel text-fg shadow-xs' : 'text-muted hover:text-fg'
               }`}
             >
-              {pt.label}
+              {id.split(':').slice(0, 2).join(' · ')}
             </button>
           ))}
-        </div>
-        <div className="relative min-w-[200px] flex-1 max-w-xs">
-          <Search size={13} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-          <Input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder={t('apm.profiling.searchPlaceholder')}
-            className="h-8 pl-8 text-xs"
-          />
-        </div>
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
-          <Switch checked={foldRuntime} onCheckedChange={setFoldRuntime} />
-          <span>{t('apm.profiling.foldRuntime')}</span>
-        </label>
-        {zoomNode && (
-          <Button size="sm" variant="secondary" onClick={() => setZoomNode(null)}>
-            <RotateCcw size={13} aria-hidden />
-            {t('apm.profiling.resetZoom')}
-          </Button>
-        )}
-        {!fullscreen && (
-          <IconButton label={t('apm.profiling.fullscreen')} onClick={() => setFullscreen(true)} className="ml-auto">
-            <Maximize2 size={14} aria-hidden />
-          </IconButton>
+        </div>}
+        {activeRoot && (
+          <>
+            <div className="relative min-w-[200px] flex-1 max-w-xs">
+              <Search size={13} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
+              <Input
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder={t('apm.profiling.searchPlaceholder')}
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+              <Switch checked={foldRuntime} onCheckedChange={setFoldRuntime} />
+              <span>{t('apm.profiling.foldRuntime')}</span>
+            </label>
+            {zoomNode && (
+              <Button size="sm" variant="secondary" onClick={() => setZoom(null)}>
+                <RotateCcw size={13} aria-hidden />
+                {t('apm.profiling.resetZoom')}
+              </Button>
+            )}
+            {!fullscreen && (
+              <IconButton label={t('apm.profiling.fullscreen')} onClick={() => setFullscreen(true)} className="ml-auto">
+                <Maximize2 size={14} aria-hidden />
+              </IconButton>
+            )}
+          </>
         )}
       </div>
 
-      {activeRoot && (
+      {(!data.has_data || (!root && hotspots.length === 0)) && <EmptyState title={t('apm.profiling.noData')} />}
+
+      {activeRoot && root && data.has_data && (
         <div className="overflow-x-auto rounded-lg border border-line bg-bg p-2">
           <FlameRow
             node={activeRoot}
@@ -271,7 +314,7 @@ export function FlamegraphPanel({
             foldRuntime={foldRuntime}
             depth={0}
             maxDepth={maxDepth}
-            onSelect={node => setZoomNode(node)}
+            onSelect={node => setZoom({ root, node })}
           />
         </div>
       )}
