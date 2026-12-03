@@ -19,6 +19,7 @@ import (
 
 	"picus/internal/actioncatalog"
 	"picus/internal/edgeproto"
+	"picus/internal/redact"
 )
 
 const (
@@ -40,6 +41,7 @@ type Executor struct {
 	// tell polkit which unit is meant; "" runs systemctl itself.
 	RestartHelper string
 	Log           *slog.Logger
+	ActionLedger  *ActionLedger
 
 	running atomic.Bool
 
@@ -55,47 +57,131 @@ func (e *Executor) RunAction(ctx context.Context, raw json.RawMessage) (any, err
 	if json.Unmarshal(raw, &p) != nil || p == nil {
 		return nil, errors.New("invalid_request")
 	}
+	if p.OpID == "" {
+		result, err := e.runAction(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
+	}
+	if !changeOpID.MatchString(p.OpID) {
+		return nil, errors.New("op_invalid")
+	}
+	log := e.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	refuse := func(reason string) edgeproto.ActionResult {
+		return edgeproto.ActionResult{ExitCode: exitCannotRun, Reason: reason}
+	}
+	ledger := e.ActionLedger
+	if ledger == nil {
+		return refuse(edgeproto.ActionReasonOpLedgerUnavailable), nil
+	}
+	existing, err := ledger.Begin(p.OpID, actionFingerprint(*p))
+	if errors.Is(err, ErrOpConflict) {
+		return refuse(edgeproto.ActionReasonOpConflict), nil
+	}
+	if err != nil {
+		log.Warn("recording action start failed", "op_id", p.OpID, "error", err)
+		return refuse(edgeproto.ActionReasonOpLedgerUnavailable), nil
+	}
+	if existing != nil {
+		if existing.Result == nil {
+			return refuse(edgeproto.ActionReasonOpInterrupted), nil
+		}
+		result := *existing.Result
+		result.Replayed = true
+		return result, nil
+	}
+
+	result, err := e.runAction(ctx, p)
+	if err != nil {
+		if forgetErr := ledger.forget(p.OpID); forgetErr != nil {
+			log.Warn("removing refused action from ledger failed", "op_id", p.OpID, "error", forgetErr)
+		}
+		return nil, err
+	}
+	// The platform masks output before storing it. Apply the same mask to the on-host record.
+	masked, _ := redact.String(result.Output)
+	out := &cappedBuffer{limit: maxActionOutput}
+	_, _ = out.Write([]byte(masked))
+	var cut bool
+	result.Output, cut = out.result()
+	result.Truncated = result.Truncated || cut
+	if err := ledger.Finish(p.OpID, result); err != nil {
+		log.Warn("recording action result failed", "op_id", p.OpID, "error", err)
+		return refuse(edgeproto.ActionReasonOpInterrupted), nil
+	}
+	return result, nil
+}
+
+// ActionOp reads a durable receipt, even if the owner changed the current action grant.
+func (e *Executor) ActionOp(_ context.Context, raw json.RawMessage) (any, error) {
+	var p edgeproto.ActionOpParams
+	if json.Unmarshal(raw, &p) != nil || !changeOpID.MatchString(p.OpID) {
+		return nil, errors.New("invalid_request")
+	}
+	if e.ActionLedger == nil {
+		return nil, reasonError{edgeproto.ActionReasonOpLedgerUnavailable, edgeproto.ActionReasonOpLedgerUnavailable}
+	}
+	entry, found, err := e.ActionLedger.Get(p.OpID)
+	if err != nil {
+		return nil, reasonError{edgeproto.ActionReasonOpLedgerUnavailable, edgeproto.ActionReasonOpLedgerUnavailable}
+	}
+	switch {
+	case !found:
+		return edgeproto.ActionOpResult{State: edgeproto.ActionOpNotSeen}, nil
+	case entry.Result == nil:
+		return edgeproto.ActionOpResult{State: edgeproto.ActionOpRunning}, nil
+	default:
+		return edgeproto.ActionOpResult{State: edgeproto.ActionOpFinished, Result: entry.Result}, nil
+	}
+}
+
+func (e *Executor) runAction(ctx context.Context, p *edgeproto.ActionRunParams) (edgeproto.ActionResult, error) {
+	var empty edgeproto.ActionResult
 	if !e.Scope.Actions {
-		return nil, reasonError{edgeproto.ReasonNotGranted, actioncatalog.ReasonActionsDisabled}
+		return empty, reasonError{edgeproto.ReasonNotGranted, actioncatalog.ReasonActionsDisabled}
 	}
 	action, ok := actioncatalog.Lookup(p.Action)
 	if !ok {
-		return nil, errors.New("unknown_action")
+		return empty, errors.New("unknown_action")
 	}
 	if action.ChangeOnly {
 		// Only change.run, with its operation id and expectations, may run these.
-		return nil, errors.New("change_only")
+		return empty, errors.New("change_only")
 	}
 	steps, err := actioncatalog.Steps(p.Action, p.Params)
 	if err != nil {
 		if errors.Is(err, actioncatalog.ErrUnknownAction) {
-			return nil, errors.New("unknown_action")
+			return empty, errors.New("unknown_action")
 		}
 		var pe *actioncatalog.ParamError
 		if errors.As(err, &pe) {
-			return nil, errors.New("invalid_params:" + pe.Param)
+			return empty, errors.New("invalid_params:" + pe.Param)
 		}
-		return nil, errors.New("invalid_request")
+		return empty, errors.New("invalid_request")
 	}
 	if reason := e.Scope.Check(p.Action, p.Params); reason != "" {
-		return nil, reasonError{edgeproto.ReasonNotGranted, reason}
+		return empty, reasonError{edgeproto.ReasonNotGranted, reason}
 	}
 	if !reflect.DeepEqual(steps, p.Steps) {
 		// Never run something other than what was approved.
-		return nil, errors.New("catalog_mismatch")
+		return empty, errors.New("catalog_mismatch")
 	}
 	for _, step := range steps {
 		if step.Builtin == actioncatalog.BuiltinCleanup {
 			if !cleanupSupported {
-				return nil, reasonError{edgeproto.ReasonNotApplicable, "unsupported_platform"}
+				return empty, reasonError{edgeproto.ReasonNotApplicable, "unsupported_platform"}
 			}
 			if inPrivateTmp(step.Args["dir"]) {
-				return nil, reasonError{edgeproto.ReasonPermissionDenied, "private_tmp"}
+				return empty, reasonError{edgeproto.ReasonPermissionDenied, "private_tmp"}
 			}
 		}
 	}
 	if !e.running.CompareAndSwap(false, true) {
-		return nil, errors.New("busy")
+		return empty, errors.New("busy")
 	}
 	defer e.running.Store(false)
 

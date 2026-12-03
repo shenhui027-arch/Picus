@@ -1,12 +1,15 @@
 package edge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +18,43 @@ import (
 
 	"picus/internal/edgeproto"
 )
+
+func TestActionOpFeatureRequiresStateDir(t *testing.T) {
+	for _, stateDir := range []string{"", t.TempDir()} {
+		a := &Agent{StateDir: stateDir}
+		a.defaults()
+		features := helloFeatures(a.methods)
+		if !slices.Contains(features, edgeproto.FeatureAction) ||
+			slices.Contains(features, edgeproto.FeatureActionOp) != (stateDir != "") {
+			t.Fatalf("features with state directory %q: %v", stateDir, features)
+		}
+	}
+}
+
+func TestOversizedFactsWarningChangesWithContent(t *testing.T) {
+	var logs bytes.Buffer
+	a := &Agent{Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	raw := make([]byte, edgeproto.MaxFactsBytes+1)
+	for i := range 4 {
+		if i == 2 {
+			raw[0]++ // Same size, different facts.
+		}
+		if a.factsFitForSend(raw, nil) {
+			t.Fatal("oversized facts fit for send")
+		}
+	}
+	const warning = "host facts exceeded limits"
+	if got := strings.Count(logs.String(), warning); got != 2 {
+		t.Fatalf("warnings for two distinct reports = %d", got)
+	}
+	if !a.factsFitForSend(raw[:edgeproto.MaxFactsBytes], nil) {
+		t.Fatal("facts at the limit were dropped")
+	}
+	a.factsFitForSend(raw, nil)
+	if got := strings.Count(logs.String(), warning); got != 3 {
+		t.Fatalf("warnings after a new oversize episode = %d", got)
+	}
+}
 
 // tunnelScript runs an agent with the given method table against a one-connection test server and
 // calls script once the agent's opening frames (hello, facts, heartbeat) have been read.

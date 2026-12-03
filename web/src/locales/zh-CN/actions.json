@@ -268,6 +268,10 @@
     "notRun": "没有执行"
   },
   "failure": {
+    "not_dispatched": "没有送达执行端，未执行，可重新发起。",
+    "op_interrupted": "Edge 已记录动作开始，结果未知，可能已经执行。",
+    "op_conflict": "同一操作 ID 已绑定其他动作内容，本次未执行。",
+    "op_ledger_unavailable": "Edge 的动作账本不可用，本次未执行。",
     "device_offline": "设备离线，请求没有发出，什么都没有执行。",
     "timeout": "执行超时，已停止；部分命令可能已经生效。",
     "edge_refused": "Edge 拒绝执行：{{reason}}",

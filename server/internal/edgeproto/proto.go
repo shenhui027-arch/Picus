@@ -136,6 +136,8 @@ type HostFacts struct {
 	BootTime        time.Time   `json:"boot_time"`
 	Disks           []Disk      `json:"disks"`
 	Interfaces      []Interface `json:"interfaces"`
+	// Truncated counts dropped entries or shortened fields by section; absent when nothing was cut.
+	Truncated map[string]int `json:"truncated,omitempty"`
 	// Scope is what the machine's owner lets the platform do here; nil from an Edge that does not report it.
 	Scope *actioncatalog.Scope `json:"scope,omitempty"`
 	// KubeAPI is the Kubernetes API address this Edge forwards read-only requests to (--kube-api);

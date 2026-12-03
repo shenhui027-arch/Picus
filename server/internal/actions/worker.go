@@ -23,9 +23,10 @@ const (
 	// first, and stays inside the job queue's one-minute attempt.
 	callTimeout = 50 * time.Second
 	// writeTimeout bounds recording the outcome; it runs even when the attempt's context has ended.
-	writeTimeout = 10 * time.Second
-	maxOutput    = 64 << 10 // bytes kept of a run's output
-	maxErrorText = 2000     // bytes kept of an Edge error
+	writeTimeout   = 10 * time.Second
+	dispatchWindow = callTimeout + writeTimeout
+	maxOutput      = 64 << 10 // bytes kept of a run's output
+	maxErrorText   = 2000     // bytes kept of an Edge error
 
 	// Reasons (error_code) of an outcome.
 	reasonOffline           = "device_offline"
@@ -38,6 +39,7 @@ const (
 	reasonUnitNotAuthorized = "unit_not_authorized"
 	reasonNoAnswer          = "no_answer"
 	reasonInterrupted       = "interrupted"
+	reasonNotDispatched     = "not_dispatched"
 	reasonExecuteDeadline   = "execute_deadline"
 )
 
@@ -61,8 +63,7 @@ func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
 	return count, err
 }
 
-// A failed attempt is retried only to record an outcome that could not be written; the retry
-// finds the request running and records the outcome as unknown without running it again.
+// A retry that finds a running request checks its receipt without running the action again.
 //
 // Actions on one device run one at a time: an attempt that finds the device busy leaves the
 // request approved and comes back after busyRetry, until the request's execute_by passes. The
@@ -74,14 +75,24 @@ const busyRetry = 3 * time.Second
 // errDeviceBusy means another action is running on the device; the request was not touched.
 var errDeviceBusy = errors.New("another action is running on the device")
 
+var errActionDispatchPending = errors.New("the action request may still be in transit")
+
 type executeWorker struct{ m *Module }
 
 func (w executeWorker) Work(ctx context.Context, job *jobs.Job[executeArgs]) error {
-	return w.m.execute(ctx, job.Args.RequestID)
+	err := w.m.execute(ctx, job.Args.RequestID)
+	if errors.Is(err, errActionDispatchPending) && job.Attempt >= job.MaxAttempts {
+		// The queue drops the current job after its last attempt. Keep the receipt check scheduled.
+		opts := *executeOpts
+		opts.ScheduledAt = w.NextRetry(job)
+		retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+		defer cancel()
+		return w.m.queue.Insert(retryCtx, job.Args, &opts)
+	}
+	return err
 }
 
-// NextRetry brings a failed attempt back soon: it is either waiting for the device to be free or
-// for the database to take an outcome.
+// NextRetry brings a failed attempt back soon, including when a dispatch may still be in transit.
 func (executeWorker) NextRetry(*jobs.Job[executeArgs]) time.Time { return time.Now().Add(busyRetry) }
 
 type expireArgs struct{}
@@ -95,11 +106,10 @@ func (w expireWorker) Work(ctx context.Context, _ *jobs.Job[expireArgs]) error {
 }
 
 // execute runs an approved request at most once. Jobs may repeat, so the run is claimed by moving
-// the request from approved to running; a repeat that finds it running cannot know whether the
-// steps ran, and records the outcome as unknown instead of running it again.
+// the request from approved to running; a repeat that finds it running only asks for its receipt.
 func (m *Module) execute(ctx context.Context, id int64) error {
-	req, rawArguments, claimed, changed, err := m.claim(ctx, id)
-	if err != nil || !claimed {
+	req, rawArguments, claimed, interrupted, changed, err := m.claim(ctx, id)
+	if err != nil || (!claimed && !interrupted) {
 		if err == nil && changed {
 			m.notify(ctx, id)
 		}
@@ -108,7 +118,13 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	var o outcome
-	if req.Action == ActionMCPCall {
+	switch {
+	case interrupted:
+		o, err = m.recoverAction(callCtx, req)
+		if err != nil {
+			return err
+		}
+	case req.Action == ActionMCPCall:
 		result := MCPOutcome{Status: StatusFailed, Code: "no_executor", Text: "外部工具执行器未配置，没有执行"}
 		if m.mcp != nil {
 			result = m.mcp.ExecuteApproved(callCtx, *req.MCP, rawArguments)
@@ -116,9 +132,9 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 		o = outcome{status: result.Status, errorCode: result.Code, errorText: clean(result.Text, maxErrorText),
 			output: clean(result.Output, maxOutput)}
 		o.truncated = len(o.output) < len(result.Output)
-	} else {
+	default:
 		raw, callErr := m.devs.Call(callCtx, req.DeviceID, edgeproto.MethodActionRun,
-			edgeproto.ActionRunParams{Action: req.Action, Params: req.Params, Steps: req.Steps})
+			edgeproto.ActionRunParams{Action: req.Action, Params: req.Params, Steps: req.Steps, OpID: req.opID})
 		var unexpected error
 		o, unexpected = classify(raw, callErr)
 		if unexpected != nil {
@@ -141,15 +157,32 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 	return err
 }
 
+func (m *Module) recoverAction(ctx context.Context, req Request) (outcome, error) {
+	raw, err := m.devs.Call(ctx, req.DeviceID, edgeproto.MethodActionOp, edgeproto.ActionOpParams{OpID: req.opID})
+	var receipt edgeproto.ActionOpResult
+	if err == nil && json.Unmarshal(raw, &receipt) == nil {
+		switch {
+		case receipt.State == edgeproto.ActionOpFinished && receipt.Result != nil:
+			return classifyActionResult(*receipt.Result), nil
+		case receipt.State == edgeproto.ActionOpNotSeen && req.StartedAt != nil:
+			if !req.dispatchWindowElapsed {
+				return outcome{}, errActionDispatchPending
+			}
+			return outcome{status: StatusFailed, errorCode: reasonNotDispatched}, nil
+		}
+	}
+	return outcome{status: StatusUnknown, errorCode: reasonInterrupted}, nil
+}
+
 // claim decides, under the request's row lock, what this attempt does. An approved request still
 // inside its window is moved to running and claimed is true: the caller executes it with the
 // external arguments read in the same transaction for an MCP call.
-// One past its window expires; one found running (left by an attempt that died) gets an unknown
-// outcome and changed is true; anything else is left alone. Each change commits with its audit row.
-func (m *Module) claim(ctx context.Context, id int64) (Request, json.RawMessage, bool, bool, error) {
+// One past its window expires. A running Edge action is resolved outside the transaction.
+// A running MCP call is recorded as unknown in the transaction as before.
+func (m *Module) claim(ctx context.Context, id int64) (Request, json.RawMessage, bool, bool, bool, error) {
 	var req Request
 	var rawArguments json.RawMessage
-	var claimed, changed bool
+	var claimed, interrupted, changed bool
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var err error
 		req, err = getRequest(ctx, tx, id, true)
@@ -162,6 +195,15 @@ func (m *Module) claim(ctx context.Context, id int64) (Request, json.RawMessage,
 		if req.Source == SourceChangeRun {
 			// Claimed and recorded by package changerun (ClaimChangeStep, FinishChangeStep) only.
 			return nil
+		}
+		if req.Action != ActionMCPCall && (req.Status == StatusApproved || req.Status == StatusRunning) {
+			// Use the clock that set started_at, and measure before the Edge can observe not_seen.
+			if err := tx.QueryRow(ctx, `SELECT op_id,
+				coalesce(clock_timestamp() - started_at > make_interval(secs => $2), false)
+				FROM action_requests WHERE id = $1`, id, dispatchWindow.Seconds()).
+				Scan(&req.opID, &req.dispatchWindowElapsed); err != nil {
+				return fmt.Errorf("read action operation id: %w", err)
+			}
 		}
 		switch req.Status {
 		case StatusApproved:
@@ -201,19 +243,25 @@ func (m *Module) claim(ctx context.Context, id int64) (Request, json.RawMessage,
 					return errDeviceBusy
 				}
 			}
-			if _, err := tx.Exec(ctx, `UPDATE action_requests SET status = 'running', started_at = now() WHERE id = $1`, id); err != nil {
+			// For an Edge dispatch, measure the window from after the device lock was acquired.
+			if _, err := tx.Exec(ctx, `UPDATE action_requests SET status = 'running',
+				started_at = CASE WHEN action = $2 THEN now() ELSE clock_timestamp() END WHERE id = $1`, id, ActionMCPCall); err != nil {
 				return fmt.Errorf("claim action request: %w", err)
 			}
 			claimed = true
 			return auth.AuditDetailIn(ctx, tx, actorSystem, "action.dispatch", target(id),
 				auditDetail(req, map[string]any{"requested_by": req.RequestedBy, "approved_by": req.DecidedBy}))
 		case StatusRunning:
+			if req.Action != ActionMCPCall {
+				interrupted = true
+				return nil
+			}
 			changed, err = recordIn(ctx, tx, id, outcome{status: StatusUnknown, errorCode: reasonInterrupted})
 			return err
 		}
 		return nil
 	})
-	return req, rawArguments, claimed, changed, err
+	return req, rawArguments, claimed, interrupted, changed, err
 }
 
 // record writes the outcome and its audit record together.
@@ -288,7 +336,17 @@ func classify(raw json.RawMessage, callErr error) (o outcome, unexpected error) 
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return outcome{status: StatusUnknown, errorCode: reasonNoAnswer}, fmt.Errorf("parse the answer: %w", err)
 	}
-	o = outcome{exitCode: &res.ExitCode, output: clean(res.Output, maxOutput), truncated: res.Truncated}
+	return classifyActionResult(res), nil
+}
+
+func classifyActionResult(res edgeproto.ActionResult) outcome {
+	switch res.Reason {
+	case edgeproto.ActionReasonOpInterrupted:
+		return outcome{status: StatusUnknown, errorCode: res.Reason}
+	case edgeproto.ActionReasonOpConflict, edgeproto.ActionReasonOpLedgerUnavailable:
+		return outcome{status: StatusFailed, errorCode: res.Reason}
+	}
+	o := outcome{exitCode: &res.ExitCode, output: clean(res.Output, maxOutput), truncated: res.Truncated, replayed: res.Replayed}
 	if len(o.output) < len(res.Output) {
 		o.truncated = true
 	}
@@ -302,7 +360,7 @@ func classify(raw json.RawMessage, callErr error) (o outcome, unexpected error) 
 	default:
 		o.status = StatusSucceeded
 	}
-	return o, nil
+	return o
 }
 
 // clean makes text storable: valid UTF-8 without NUL bytes, at most limit bytes, not splitting a character.

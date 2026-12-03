@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -36,6 +37,10 @@ func Enroll(ctx context.Context, server, token string, facts edgeproto.HostFacts
 	server, err := NormalizeServer(server, allowInsecure)
 	if err != nil {
 		return Credential{}, err
+	}
+	facts.Fit()
+	if len(facts.Truncated) != 0 {
+		slog.Warn("host facts exceeded limits", "truncated", facts.Truncated)
 	}
 	body, err := json.Marshal(edgeproto.EnrollRequest{Token: token, Facts: facts})
 	if err != nil {

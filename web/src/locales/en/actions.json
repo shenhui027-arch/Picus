@@ -270,6 +270,10 @@
     "notRun": "Not run"
   },
   "failure": {
+    "not_dispatched": "The request did not reach the Edge and was not run. You can submit it again.",
+    "op_interrupted": "The Edge recorded the start of the action, but its result is unknown. The action may have run.",
+    "op_conflict": "This operation ID is already bound to a different action payload. This request was not run.",
+    "op_ledger_unavailable": "The Edge's action ledger is unavailable. This request was not run.",
     "device_offline": "The device was offline; the request was not sent and nothing ran.",
     "timeout": "The run timed out and was stopped; some commands may already have taken effect.",
     "edge_refused": "The Edge refused to run it: {{reason}}",
