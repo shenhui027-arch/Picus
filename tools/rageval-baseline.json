@@ -1,0 +1,28 @@
+{
+  "split": "dev",
+  "embedding": "bge-m3",
+  "citation_policy": {
+    "mode": "informational",
+    "warn_drop_percentage_points": 5
+  },
+  "runs": {
+    "keyword": {
+      "citation_metrics": {
+        "annotated": 29,
+        "first_chunk_hit": null,
+        "top_k_chunk_hit": null,
+        "range_covered": null,
+        "heading_match": null
+      }
+    },
+    "hybrid": {
+      "citation_metrics": {
+        "annotated": 29,
+        "first_chunk_hit": null,
+        "top_k_chunk_hit": null,
+        "range_covered": null,
+        "heading_match": null
+      }
+    }
+  }
+}

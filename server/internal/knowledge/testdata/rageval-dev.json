@@ -1,0 +1,116 @@
+[
+  {"cat": "A原词", "q": "Too many connections", "topic": "mysqlconn",
+    "answer": {"doc": "samples/mysql-connections-exhausted.md", "heading": "1. 现象与影响", "lines": [14, 18]}
+  },
+  {"cat": "A原词", "q": "max_connections", "topic": "mysqlconn+param",
+    "answer": {"doc": "samples/mysql-parameter-handbook.md", "heading": "2. 连接相关", "lines": [34, 34]}
+  },
+  {"cat": "A原词", "q": "innodb_buffer_pool_size", "topic": "mysqlparam",
+    "answer": {"doc": "samples/mysql-parameter-handbook.md", "heading": "3. InnoDB 内存与日志", "lines": [48, 48]}
+  },
+  {"cat": "A原词", "q": "lsof +L1", "topic": "disk",
+    "answer": {"doc": "samples/linux-disk-full.md", "heading": "5. 已删除但仍被占用的文件（lsof +L1）", "lines": [96, 100]}
+  },
+  {"cat": "A原词", "q": "mem_fragmentation_ratio", "topic": "redis",
+    "answer": {"doc": "samples/redis-memory-alert.md", "heading": "5. 内存碎片：mem_fragmentation_ratio", "lines": [100, 104]}
+  },
+  {"cat": "A原词", "q": "NotReady kubelet", "topic": "k8s",
+    "answer": {"doc": "samples/k8s-node-notready.md", "heading": "3. 登录节点检查 kubelet 与运行时", "lines": [42, 43]}
+  },
+  {"cat": "A原词", "q": "certbot renew", "topic": "tls",
+    "answer": {"doc": "samples/tls-cert-renewal.md", "heading": "4. 获取新证书 > 4.1 自动签发：certbot renew", "lines": [78, 85]}
+  },
+  {"cat": "A原词", "q": "1040", "topic": "mysqlconn",
+    "answer": {"doc": "samples/mysql-connections-exhausted.md", "heading": "1. 现象与影响", "lines": [14, 16]}
+  },
+  {"cat": "A原词", "q": "LAG rebalance", "topic": "kafka",
+    "answer": {"doc": "samples/kafka-consumer-lag.md", "heading": "2. 查看 LAG", "lines": [52, 56]}
+  },
+  {"cat": "A原词", "q": "10.20.1.11", "topic": "mysqlconn",
+    "answer": {"doc": "samples/mysql-connections-exhausted.md", "heading": "2. 先确认连接数与上限", "lines": [24, 27]}
+  },
+  {"cat": "A原词", "q": "SET PERSIST", "topic": "mysqlparam",
+    "answer": {"doc": "samples/mysql-parameter-handbook.md", "heading": "7. 参数持久化：SET GLOBAL 与 SET PERSIST", "lines": [109, 116]}
+  },
+  {"cat": "B口语整句", "q": "数据库连接满了怎么办", "topic": "mysqlconn",
+    "answer": {"doc": "samples/mysql-connections-exhausted.md", "heading": "2. 先确认连接数与上限", "lines": [31, 42]}
+  },
+  {"cat": "B口语整句", "q": "磁盘满了", "topic": "disk",
+    "answer": {"doc": "samples/linux-disk-full.md", "heading": "2. 第一步：确认哪个分区满了", "lines": [26, 40]}
+  },
+  {"cat": "B口语整句", "q": "redis 内存快满了", "topic": "redis",
+    "answer": {"doc": "samples/redis-memory-alert.md", "heading": "2. 先看内存全貌：INFO memory", "lines": [22, 33]}
+  },
+  {"cat": "B口语整句", "q": "证书快过期了怎么换", "topic": "tls"},
+  {"cat": "B口语整句", "q": "节点挂了", "topic": "k8s"},
+  {"cat": "B口语整句", "q": "消息堆积消费不过来", "topic": "kafka"},
+  {"cat": "B口语整句", "q": "下单接口超时", "topic": "case"},
+  {"cat": "B口语整句", "q": "删了文件空间没释放", "topic": "disk",
+    "answer": {"doc": "samples/linux-disk-full.md", "heading": "5. 已删除但仍被占用的文件（lsof +L1）", "lines": [93, 100]}
+  },
+  {"cat": "B口语整句", "q": "pod 一直被驱逐", "topic": "k8s"},
+  {"cat": "C同义", "q": "MySQL 连接耗尽", "topic": "mysqlconn",
+    "answer": {"doc": "samples/mysql-connections-exhausted.md", "heading": "1. 现象与影响", "lines": [14, 18]}
+  },
+  {"cat": "C同义", "q": "硬盘空间不足", "topic": "disk",
+    "answer": {"doc": "samples/linux-disk-full.md", "heading": "2. 第一步：确认哪个分区满了", "lines": [26, 40]}
+  },
+  {"cat": "C同义", "q": "缓存内存超限", "topic": "redis"},
+  {"cat": "C同义", "q": "SSL 证书更新", "topic": "tls"},
+  {"cat": "C同义", "q": "Kafka 消费延迟", "topic": "kafka",
+    "answer": {"doc": "samples/kafka-consumer-lag.md", "heading": "2. 查看 LAG", "lines": [27, 37]}
+  },
+  {"cat": "C同义", "q": "数据库上线变更流程", "topic": "dbchange"},
+  {"cat": "D缩写", "q": "k8s 节点不可用", "topic": "k8s",
+    "answer": {"doc": "samples/k8s-node-notready.md", "heading": "2. 第一步：看节点与 Conditions", "lines": [22, 34]}
+  },
+  {"cat": "D缩写", "q": "OOM", "topic": "k8s+redis"},
+  {"cat": "D缩写", "q": "DDL", "topic": "dbchange",
+    "answer": {"doc": "samples/db-change-checklist.md", "heading": "4. 变更前：大表 DDL 与锁等待评估 > 4.1 选择工具", "lines": [61, 65]}
+  },
+  {"cat": "D缩写", "q": "Kubernetes", "topic": "k8s"},
+  {"cat": "E中英混用", "q": "redis 大key 怎么查", "topic": "redis",
+    "answer": {"doc": "samples/redis-memory-alert.md", "heading": "4. 排查大 key 与内存分布 > 4.1 redis-cli --bigkeys", "lines": [70, 73]}
+  },
+  {"cat": "E中英混用", "q": "kafka rebalance 频繁", "topic": "kafka",
+    "answer": {"doc": "samples/kafka-consumer-lag.md", "heading": "4. rebalance 频繁", "lines": [91, 97]}
+  },
+  {"cat": "E中英混用", "q": "mysql 慢查询 kill", "topic": "mysqlconn+case",
+    "answer": {"doc": "samples/mysql-connections-exhausted.md", "heading": "4. 安全地 KILL", "lines": [97, 102]}
+  },
+  {"cat": "E中英混用", "q": "nginx reload 证书", "topic": "tls",
+    "answer": {"doc": "samples/tls-cert-renewal.md", "heading": "6. Nginx 部署与重载", "lines": [127, 130]}
+  },
+  {"cat": "F错别字", "q": "msyql 连接数", "topic": "mysqlconn",
+    "answer": {"doc": "samples/mysql-connections-exhausted.md", "heading": "2. 先确认连接数与上限", "lines": [31, 42]}
+  },
+  {"cat": "F错别字", "q": "kubelte 重启", "topic": "k8s",
+    "answer": {"doc": "samples/k8s-node-notready.md", "heading": "4. 按 Condition 分别处置 > 4.4 kubelet 本身停止", "lines": [97, 101]}
+  },
+  {"cat": "F错别字", "q": "磁盘写慢", "topic": "disk"},
+  {"cat": "F错别字", "q": "证书续其", "topic": "tls"},
+  {"cat": "F错别字", "q": "redis 内纯", "topic": "redis"},
+  {"cat": "G跨语言", "q": "disk full", "topic": "disk"},
+  {"cat": "G跨语言", "q": "certificate renewal", "topic": "tls"},
+  {"cat": "G跨语言", "q": "consumer lag", "topic": "kafka",
+    "answer": {"doc": "samples/kafka-consumer-lag.md", "heading": "2. 查看 LAG", "lines": [27, 37]}
+  },
+  {"cat": "G跨语言", "q": "node not ready", "topic": "k8s"},
+  {"cat": "G跨语言", "q": "database connection pool exhausted", "topic": "mysqlconn+case"},
+  {"cat": "H告警原文", "q": "主机 10.0.3.7 磁盘 /data 空间不足", "topic": "disk"},
+  {"cat": "H告警原文", "q": "主机 10.0.3.7 的 /data inode 不足", "topic": "disk",
+    "answer": {"doc": "samples/linux-disk-full.md", "heading": "3. inode 耗尽", "lines": [46, 52]}
+  },
+  {"cat": "H告警原文", "q": "主机 10.0.3.7 磁盘 /var 即将写满", "topic": "disk"},
+  {"cat": "H告警原文", "q": "服务 order-api 延迟升高", "topic": "case"},
+  {"cat": "H告警原文", "q": "服务 order-api 错误率升高", "topic": "case"},
+  {"cat": "I智能体关键词", "q": "mysql 连接数 打满", "topic": "mysqlconn"},
+  {"cat": "I智能体关键词", "q": "磁盘 inode", "topic": "disk"},
+  {"cat": "I智能体关键词", "q": "redis 内存 淘汰", "topic": "redis",
+    "answer": {"doc": "samples/redis-memory-alert.md", "heading": "3. 淘汰策略 maxmemory-policy", "lines": [48, 54]}
+  },
+  {"cat": "I智能体关键词", "q": "order-api 超时 慢查询", "topic": "case"},
+  {"cat": "J负例", "q": "交换机端口 down", "topic": ""},
+  {"cat": "J负例", "q": "elasticsearch 集群变红", "topic": ""},
+  {"cat": "J负例", "q": "主机 10.0.3.7 内存使用率过高", "topic": ""}
+]
