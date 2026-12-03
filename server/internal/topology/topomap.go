@@ -92,17 +92,18 @@ const (
 )
 
 type MapLink struct {
-	From     string   `json:"from"`
-	To       string   `json:"to"`
-	Mode     string   `json:"mode"`
-	Evidence string   `json:"evidence"`
-	Protocol string   `json:"protocol"` // from the target family and port
-	Port     int      `json:"port,omitempty"`
-	RPS      *float64 `json:"rps,omitempty"`
-	ErrRate  *float64 `json:"err_rate,omitempty"`
-	P95Ms    *float64 `json:"p95_ms,omitempty"`
-	Status   string   `json:"status"`
-	EdgeIDs  []string `json:"edge_ids"` // the /topology/graph edges it stands for
+	From     string         `json:"from"`
+	To       string         `json:"to"`
+	Mode     string         `json:"mode"`
+	Evidence string         `json:"evidence"`
+	Protocol string         `json:"protocol"` // from the target family and port
+	Port     int            `json:"port,omitempty"`
+	RPS      *float64       `json:"rps,omitempty"`
+	ErrRate  *float64       `json:"err_rate,omitempty"`
+	P95Ms    *float64       `json:"p95_ms,omitempty"`
+	Status   string         `json:"status"`
+	EdgeIDs  []string       `json:"edge_ids"` // the /topology/graph edges it stands for
+	Detail   map[string]any `json:"detail,omitempty"`
 
 	messagingDestinations map[string]struct{} // names from current, directed messaging evidence
 }
@@ -202,6 +203,7 @@ func buildMapFor(g *graph, keep keepSet, app string) MapView {
 		view.Components = append(view.Components, *components[key])
 	}
 	mapSummary(g, keep, app != "", &view)
+	view.Links = mapCandidateLinks(g, components, keys, links)
 	return view
 }
 
@@ -359,6 +361,26 @@ func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]
 		}
 	}
 	for _, c := range components {
+		if c.Status == statusOK {
+			var unknownTraffic, idleReason *reason
+			var otherIdle bool
+			for _, id := range c.NodeIDs {
+				n := g.nodes[id]
+				if n.status != statusIdle {
+					continue
+				}
+				if n.reason != nil && n.reason.Code == reasonTrafficUnknown {
+					unknownTraffic = n.reason
+				} else if !otherIdle {
+					otherIdle, idleReason = true, n.reason
+				}
+			}
+			if unknownTraffic != nil && !otherIdle {
+				c.Reason = unknownTraffic
+			} else if c.Reason != nil && c.Reason.Code == reasonTrafficUnknown {
+				c.Reason = idleReason
+			}
+		}
 		slices.Sort(c.HostIDs)
 		c.HostIDs = slices.Compact(c.HostIDs)
 	}
@@ -557,7 +579,7 @@ func mapTraffic(g *graph, keep keepSet, components map[string]*MapComponent, key
 		resolved, unresolved := false, false
 		for _, edge := range g.adj[id] {
 			from := components[keys[edge.From]]
-			if edge.To != id || edge.Relation != relationTalksTo || from == nil || from.orphan != "" {
+			if edge.candidate || edge.To != id || edge.Relation != relationTalksTo || from == nil || from.orphan != "" {
 				continue
 			}
 			ports := mapEdgePorts(edge)
@@ -639,6 +661,9 @@ func mapClientOnly(g *graph, n *gnode, process string) bool {
 	}
 	outbound := false
 	for _, e := range g.adj[n.row.ID] {
+		if e.candidate {
+			continue
+		}
 		switch e.Relation {
 		case relationTalksTo:
 			if e.To == n.row.ID {
@@ -761,7 +786,7 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 		}
 	}
 	for _, e := range g.edges {
-		if e.Relation != relationCalls && e.Relation != relationDependsOn && e.Relation != relationTalksTo {
+		if e.candidate || (e.Relation != relationCalls && e.Relation != relationDependsOn && e.Relation != relationTalksTo) {
 			continue
 		}
 		from := keys[e.From]
@@ -805,6 +830,46 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
 	})
 	return out
+}
+
+// mapCandidateLinks adds display-only backend links after the component map has been calculated.
+func mapCandidateLinks(g *graph, components map[string]*MapComponent, keys map[int64]string, links []MapLink) []MapLink {
+	var pairs map[[2]string]int
+	original := len(links)
+	for _, e := range g.edges {
+		if !e.candidate || e.Relation != relationTalksTo {
+			continue
+		}
+		from, to := keys[e.From], keys[e.To]
+		if from == to || components[from] == nil || components[to] == nil {
+			continue
+		}
+		if pairs == nil {
+			pairs = make(map[[2]string]int, original)
+			for i, link := range links {
+				pairs[[2]string{link.From, link.To}] = i
+			}
+		}
+		pair := [2]string{from, to}
+		if i, ok := pairs[pair]; ok {
+			if i >= original {
+				links[i].EdgeIDs = append(links[i].EdgeIDs, e.ID)
+			}
+			continue
+		}
+		pairs[pair] = len(links)
+		links = append(links, MapLink{From: from, To: to, Mode: MapModeSync, Status: statusUnknown,
+			EdgeIDs: []string{e.ID}, Detail: map[string]any{discover.EdgeCandidate: true}})
+	}
+	if len(links) > original {
+		for i := original; i < len(links); i++ {
+			slices.Sort(links[i].EdgeIDs)
+		}
+		slices.SortFunc(links, func(a, b MapLink) int {
+			return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
+		})
+	}
+	return links
 }
 
 func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, keys map[int64]string, links []MapLink) []MapSystem {

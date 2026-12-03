@@ -214,7 +214,11 @@ func (a *applier) run(ctx context.Context) error {
 		from, to int64
 		relation discover.Relation
 	}
-	edgeIndex := map[edgeKey]int{}
+	type edgeBatchEntry struct {
+		index     int
+		candidate bool
+	}
+	edgeIndex := map[edgeKey]edgeBatchEntry{}
 	var fromIDs, toIDs []int64
 	var relations, details []string
 	var traffics []bool
@@ -237,12 +241,17 @@ func (a *applier) run(ctx context.Context) error {
 			return fmt.Errorf("upsert edge %d -> %d: %w", fromID, toID, err)
 		}
 		key := edgeKey{fromID, toID, e.Relation}
-		if i, ok := edgeIndex[key]; ok {
-			details[i] = string(encoded)
-			traffics[i] = traffics[i] || e.Traffic
+		candidate := e.Detail[discover.EdgeCandidate] == true
+		if prior, ok := edgeIndex[key]; ok {
+			if candidate && !prior.candidate {
+				continue
+			}
+			edgeIndex[key] = edgeBatchEntry{prior.index, candidate}
+			details[prior.index] = string(encoded)
+			traffics[prior.index] = traffics[prior.index] || e.Traffic
 			continue
 		}
-		edgeIndex[key] = len(fromIDs)
+		edgeIndex[key] = edgeBatchEntry{len(fromIDs), candidate}
 		fromIDs = append(fromIDs, fromID)
 		toIDs = append(toIDs, toID)
 		relations = append(relations, string(e.Relation))
@@ -264,7 +273,8 @@ func (a *applier) run(ctx context.Context) error {
 			       )) || EXCLUDED.detail
 			       ELSE EXCLUDED.detail END,
 			     last_seen_at = now(),
-			     last_traffic_at = CASE WHEN EXCLUDED.last_traffic_at IS NOT NULL THEN EXCLUDED.last_traffic_at ELSE topology_edges.last_traffic_at END`,
+			     last_traffic_at = CASE WHEN EXCLUDED.last_traffic_at IS NOT NULL THEN EXCLUDED.last_traffic_at ELSE topology_edges.last_traffic_at END
+			 WHERE NOT (EXCLUDED.detail @> '{"candidate": true}'::jsonb) OR topology_edges.detail @> '{"candidate": true}'::jsonb`,
 			fromIDs, toIDs, relations, details, traffics, source); err != nil {
 			return fmt.Errorf("upsert edges: %w", err)
 		}
@@ -960,10 +970,16 @@ func (a *applier) merge(ctx context.Context, survivor, loser int64) error {
 		statements := []string{
 			// An edge the survivor already has absorbs the loser's copy.
 			`UPDATE topology_edges d
-			    SET last_seen_at = greatest(d.last_seen_at, e.last_seen_at),
+			    SET last_seen_at = CASE
+			          WHEN e.detail @> '{"candidate": true}'::jsonb AND NOT (d.detail @> '{"candidate": true}'::jsonb) THEN d.last_seen_at
+			          WHEN d.detail @> '{"candidate": true}'::jsonb AND NOT (e.detail @> '{"candidate": true}'::jsonb) THEN e.last_seen_at
+			          ELSE greatest(d.last_seen_at, e.last_seen_at) END,
 			        first_seen_at = least(d.first_seen_at, e.first_seen_at),
 			        last_traffic_at = greatest(d.last_traffic_at, e.last_traffic_at),
-			        detail = CASE WHEN e.last_seen_at > d.last_seen_at THEN e.detail ELSE d.detail END
+			        detail = CASE
+			          WHEN e.detail @> '{"candidate": true}'::jsonb AND NOT (d.detail @> '{"candidate": true}'::jsonb) THEN d.detail
+			          WHEN d.detail @> '{"candidate": true}'::jsonb AND NOT (e.detail @> '{"candidate": true}'::jsonb) THEN e.detail
+			          WHEN e.last_seen_at > d.last_seen_at THEN e.detail ELSE d.detail END
 			   FROM topology_edges e
 			  WHERE e.` + end + ` = $2 AND d.` + end + ` = $1 AND d.` + other + ` = e.` + other + `
 			    AND d.relation = e.relation AND d.source = e.source`,

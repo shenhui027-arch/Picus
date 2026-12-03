@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/agent"
 	filecatalog "picus/internal/catalog"
+	"picus/internal/telemetry"
 	"picus/internal/topology/catalog"
 	"picus/internal/topology/discover"
 )
@@ -37,6 +39,79 @@ func mapComponent(t *testing.T, view MapView, key string) MapComponent {
 	}
 	t.Fatalf("component %q missing from %+v", key, view.Components)
 	return MapComponent{}
+}
+
+func TestCandidateBackendIsVisibleWithoutTrafficOrImpact(t *testing.T) {
+	f := newFixture()
+	mapFixtureNode(f, 1, MapKindService, "service", "", 0)[discover.AttrEntry] = true
+	f.node(2, MapKindWorkload, "backend", 0)
+	f.node(3, MapKindService, "database", 0)
+	f.edge(1, 1, 2, relationTalksTo, map[string]any{discover.EdgeCandidate: true, "count": 1.0}, 0)
+	f.edge(2, 2, 3, relationTalksTo, map[string]any{"via": "tcp", "count": 1.0}, 0)
+	g := build(f.snap, staleAfter, true, false)
+	g.present(f.snap, newSourceHealth(f.snap, staleAfter, nil))
+	shown := presentEdge(g.edges[0])
+	if shown.Detail[discover.EdgeCandidate] != true || shown.LastTrafficAt != nil || len(shown.Objects) != 0 {
+		t.Fatalf("graph candidate = %+v", shown)
+	}
+	if impact := g.impact(2); len(impact) != 0 {
+		t.Fatalf("candidate propagated impact: %+v", impact)
+	}
+	view := buildMap(g, nil)
+	if len(view.Links) != 2 || view.Links[0].Detail[discover.EdgeCandidate] != true ||
+		view.Links[0].Evidence != "" || view.Links[0].RPS != nil {
+		t.Fatalf("component map links = %+v", view.Links)
+	}
+	if c := mapComponent(t, view, "workload:2"); c.Depth != 0 || len(c.SystemIDs) != 0 {
+		t.Fatalf("candidate backend entered a system or call path: %+v", c)
+	}
+	query := g.agentQuery(1, agent.TopologyQuery{Direction: "downstream", Hops: 2}, agentLimits{nodes: 5, edges: 5}, nil)
+	links := query["edges"].([]map[string]any)
+	if len(query["nodes"].([]map[string]any)) != 2 || len(links) != 1 || links[0]["relation"] != "possible_backend" ||
+		links[0]["label"] != "可能的后端" || links[0]["candidate"] != true {
+		t.Fatalf("model query = %+v", query)
+	}
+
+	f.edge(3, 1, 2, relationTalksTo, map[string]any{"via": "tcp", "count": 2.0}, 0)
+	f.snap.edges[2].LastTraffic = &testNow
+	g = build(f.snap, staleAfter, true, false)
+	g.present(f.snap, newSourceHealth(f.snap, staleAfter, nil))
+	shown = presentEdge(g.edges[0])
+	if len(g.edges) != 2 || shown.Detail[discover.EdgeCandidate] != nil || shown.LastTrafficAt == nil || len(shown.IDs) != 1 {
+		t.Fatalf("observed edge with a candidate for the same endpoints = %+v", shown)
+	}
+}
+
+func TestMapComponentTrafficUnknownReason(t *testing.T) {
+	for _, tt := range []struct{ first, second, want string }{
+		{"ok", "no_recent_samples", "traffic_unknown"},
+		{"no_recent_samples", "no_recent_samples", "traffic_unknown"},
+		{"no_recent_samples", "no_requests", "no_traffic"},
+	} {
+		t.Run(tt.first+"/"+tt.second, func(t *testing.T) {
+			f := newFixture()
+			f.node(1, MapKindService, "web", 0)
+			f.node(2, MapKindService, "web", 0)
+			g := build(f.snap, staleAfter, true, false)
+			for i, code := range []string{tt.first, tt.second} {
+				n := g.nodes[int64(i+1)]
+				state := telemetry.ServiceState{Status: "idle", ReasonCode: code}
+				if code == "ok" {
+					state.Status = "ok"
+				}
+				n.status, n.reason = serviceStatus(state)
+				if code == "no_recent_samples" {
+					if out := agentNodeOf(n, false); out["status"] != "traffic_unknown" || out["reason_code"] != "traffic_unknown" {
+						t.Fatalf("model node = %+v", out)
+					}
+				}
+			}
+			c := mapComponent(t, buildMap(g, nil), "service://web")
+			if c.Status != statusOK || c.Reason == nil || c.Reason.Code != tt.want {
+				t.Fatalf("component = %+v, want ok with %s", c, tt.want)
+			}
+		})
+	}
 }
 
 func TestBuildUnits(t *testing.T) {

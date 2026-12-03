@@ -116,6 +116,38 @@ func TestHomeAssetsMarksUnknownMajority(t *testing.T) {
 	}
 }
 
+type trafficAssets struct{ overviewAssets }
+
+func (trafficAssets) Services(context.Context) ([]telemetry.ServiceState, error) {
+	return []telemetry.ServiceState{
+		{Name: "zero", Status: "idle", ReasonCode: "no_requests"},
+		{Name: "missing", Status: "idle", ReasonCode: "no_recent_samples"},
+	}, nil
+}
+
+func TestHomeAssetsCountsTrafficUnknownWithinIdle(t *testing.T) {
+	assets := trafficAssets{}
+	m := New(Deps{Devices: deviceEvents{}, Kube: assets, Topology: assets, Sources: assets, Telemetry: assets},
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := httptest.NewRecorder()
+	m.assets(w, httptest.NewRequest(http.MethodGet, "/api/v1/home/assets", nil), auth.User{Role: "viewer"})
+	var body assetsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range body.Items {
+		if item.Kind != AssetServices {
+			continue
+		}
+		if w.Code != http.StatusOK || item.Total != 2 || item.Idle != 2 || item.TrafficUnknown != 1 ||
+			item.Unknown != 0 || item.Health != "idle" {
+			t.Fatalf("service asset = %+v, HTTP %d", item, w.Code)
+		}
+		return
+	}
+	t.Fatal("missing service asset")
+}
+
 func TestNavServiceCountsOnlyApplicationsAwaitingTracing(t *testing.T) {
 	assets := overviewAssets{}
 	m := New(Deps{Sources: assets, Telemetry: assets}, slog.New(slog.NewTextHandler(io.Discard, nil)))

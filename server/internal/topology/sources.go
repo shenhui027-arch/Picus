@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -567,6 +568,12 @@ func (m *Module) runKube(ctx context.Context, k Kube) []discover.Cluster {
 
 func clusterOf(inv kube.Inventory) discover.Cluster {
 	c := discover.Cluster{ID: inv.ClusterID, Name: inv.Cluster, Truncated: inv.Truncated, Orphans: inv.Orphans}
+	if len(inv.ServiceEndpoints) > 0 {
+		c.ServiceEndpoints = make(map[netip.AddrPort]discover.ClusterService, len(inv.ServiceEndpoints))
+		for endpoint, service := range inv.ServiceEndpoints {
+			c.ServiceEndpoints[endpoint] = discover.ClusterService{Namespace: service.Namespace, Name: service.Name}
+		}
+	}
 	for _, n := range inv.Nodes {
 		c.Nodes = append(c.Nodes, discover.ClusterNode{Name: n.Name, Hostname: n.Hostname, InternalIPs: n.InternalIPs, Ready: n.Ready})
 	}

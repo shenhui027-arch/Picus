@@ -108,6 +108,7 @@
       "unknown": "未知 {{count}}",
       "partial": "部分覆盖",
       "idle": "空闲",
+      "trafficUnknown": "流量未知",
       "empty": "0 项",
       "error": "无法读取"
     },

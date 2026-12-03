@@ -36,6 +36,8 @@ const relationCalls, relationDependsOn, relationRunsOn, relationBelongsTo, relat
 	string(discover.DependsOn), string(discover.RunsOn), string(discover.BelongsTo), string(discover.Connects)
 const relationTalksTo, relationMonitors = string(discover.TalksTo), string(discover.Monitors)
 
+const reasonTrafficUnknown = "traffic_unknown"
+
 type gnode struct {
 	row        *nodeRow
 	stale      bool
@@ -77,6 +79,7 @@ type gedge struct {
 	FromPort    string
 	ToPort      string
 	Sources     []edgeSource
+	candidate   bool
 	presence    presenceView
 	objects     []string // the relations (edgeObject) it shows: one, or several where interfaces or containers folded
 }
@@ -230,11 +233,17 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 			key = groupKey{to, from, row.Relation}
 		}
 		grp := groups[key]
+		candidate := row.Detail[discover.EdgeCandidate] == true
 		if grp == nil {
-			grp = &group{edge: &gedge{ID: "e" + strconv.FormatInt(row.ID, 10), From: from, To: to, Relation: row.Relation, Stale: true},
-				fromPorts: map[string]bool{}, toPorts: map[string]bool{}}
+			grp = &group{}
 			groups[key] = grp
 			ordered = append(ordered, grp)
+		}
+		if grp.edge == nil || (grp.edge.candidate && !candidate) {
+			*grp = group{edge: &gedge{ID: "e" + strconv.FormatInt(row.ID, 10), From: from, To: to, Relation: row.Relation,
+				Stale: true, candidate: candidate}, fromPorts: map[string]bool{}, toPorts: map[string]bool{}}
+		} else if candidate && !grp.edge.candidate {
+			continue
 		}
 		e := grp.edge
 		if e.From != from { // a connects reported the other way round
@@ -430,6 +439,9 @@ func serviceStatus(s telemetry.ServiceState) (string, *reason) {
 	case "ok":
 		return statusOK, nil
 	case "idle":
+		if s.ReasonCode == "no_recent_samples" {
+			return statusIdle, because(reasonTrafficUnknown, nil)
+		}
 		return statusIdle, because("no_traffic", nil)
 	case "unknown":
 		return statusUnknown, because("metrics_stale", nil)
@@ -700,7 +712,7 @@ func (g *graph) downstream(start []int64, depth int) keepSet {
 		var next []int64
 		for _, x := range frontier {
 			for _, e := range g.adj[x] {
-				if e.Relation == relationMonitors || (e.From != x && e.Relation != relationConnects) {
+				if e.candidate || e.Relation == relationMonitors || (e.From != x && e.Relation != relationConnects) {
 					continue
 				}
 				if y := e.other(x); !out[y] {

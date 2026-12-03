@@ -126,12 +126,17 @@ type edgeView struct {
 	Sources       []edgeSource `json:"sources"`
 	Presence      presenceView `json:"presence"`
 	// Objects are the relations it shows (presence.go), as a confirm names them.
-	Objects      []string `json:"objects"`
-	APMSelectors []any    `json:"apm_selectors,omitempty"`
+	Objects      []string       `json:"objects"`
+	APMSelectors []any          `json:"apm_selectors,omitempty"`
+	Detail       map[string]any `json:"detail,omitempty"`
 }
 
 func presentEdge(e *gedge) edgeView {
 	var selectors []any
+	var detail map[string]any
+	if e.candidate {
+		detail = e.Sources[0].row.Detail
+	}
 	for _, source := range e.Sources {
 		if source.Source == string(discover.SourceTraces) && source.row != nil {
 			raw, _ := source.row.Detail[discover.EdgeAPMSelectors].([]any)
@@ -139,7 +144,8 @@ func presentEdge(e *gedge) edgeView {
 		}
 	}
 	return edgeView{ID: e.ID, IDs: e.IDs, ManualIDs: e.ManualIDs, From: e.From, To: e.To, Relation: e.Relation, Stale: e.Stale, Manual: e.Manual,
-		LastSeenAt: e.LastSeen, LastTrafficAt: e.LastTraffic, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources, Presence: e.presence, Objects: e.objects, APMSelectors: selectors}
+		LastSeenAt: e.LastSeen, LastTrafficAt: e.LastTraffic, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources, Presence: e.presence,
+		Objects: e.objects, APMSelectors: selectors, Detail: detail}
 }
 
 func (m *Module) deviceStatuses(ctx context.Context) (map[int64]devices.Device, error) {

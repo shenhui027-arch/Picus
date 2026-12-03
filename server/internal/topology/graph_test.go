@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"picus/internal/devices"
+	"picus/internal/telemetry"
 )
 
 var testNow = time.Date(2026, 11, 13, 8, 0, 0, 0, time.UTC)
@@ -32,6 +33,20 @@ func (f *fixture) edge(id, from, to int64, relation string, detail map[string]an
 }
 
 func newFixture() *fixture { return &fixture{snap: snapshot{now: testNow}} }
+
+func TestServiceStatusDistinguishesTrafficUnknown(t *testing.T) {
+	for _, tt := range []struct{ input, want string }{
+		{"no_recent_samples", "traffic_unknown"},
+		{"no_requests", "no_traffic"},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			status, reason := serviceStatus(telemetry.ServiceState{Status: "idle", ReasonCode: tt.input})
+			if status != statusIdle || reason == nil || reason.Code != tt.want || len(reason.Params) != 0 {
+				t.Fatalf("serviceStatus = %s, %+v; want idle, %s", status, reason, tt.want)
+			}
+		})
+	}
+}
 
 func TestFoldInterfacesAndUndirectedConnects(t *testing.T) {
 	f := newFixture()

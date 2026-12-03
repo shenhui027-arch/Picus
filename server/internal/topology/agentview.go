@@ -21,9 +21,11 @@ import (
 
 const agentMaxAmbiguous = 10 // an ambiguous name lists at most this many candidates
 
+const agentPossibleBackend = "possible_backend"
+
 func agentNodeOf(n *gnode, detail bool) map[string]any {
 	v := presentNode(n)
-	out := map[string]any{"id": v.ID, "name": v.Name, "kind": v.Kind, "status": v.Status, "presence": v.Presence.State}
+	out := map[string]any{"id": v.ID, "name": v.Name, "kind": v.Kind, "status": agentNodeStatus(n), "presence": v.Presence.State}
 	if v.Subtype != "" {
 		out["subtype"] = v.Subtype
 	}
@@ -35,6 +37,13 @@ func agentNodeOf(n *gnode, detail bool) map[string]any {
 		out["last_seen_at"] = v.Presence.LastSeen
 	}
 	return out
+}
+
+func agentNodeStatus(n *gnode) string {
+	if n.reason != nil && n.reason.Code == reasonTrafficUnknown {
+		return reasonTrafficUnknown
+	}
+	return n.status
 }
 
 type agentSource struct {
@@ -172,26 +181,38 @@ func (g *graph) walkWhere(start int64, direction string, relations map[string]bo
 		return out
 	}
 	seen := keepSet{start: true}
+	canWalk := func(from int64, e *gedge) bool {
+		return (allowed == nil || allowed(e)) && (e.presence.State != presenceDormant || e.Manual) &&
+			(len(relations) == 0 && e.Relation != relationMonitors || relations[e.Relation]) &&
+			(direction != "downstream" || e.From == from || e.Relation == relationConnects)
+	}
 	for i := 0; i < len(out); i++ {
 		x := out[i]
 		if x.hops >= hops {
 			break
 		}
 		for _, e := range g.adj[x.id] {
-			if (allowed != nil && !allowed(e)) || (e.presence.State == presenceDormant && !e.Manual) ||
-				(len(relations) == 0 && e.Relation == relationMonitors) ||
-				(len(relations) > 0 && !relations[e.Relation]) {
+			if e.candidate || !canWalk(x.id, e) {
 				continue
 			}
 			y := e.other(x.id)
 			if seen[y] {
 				continue
 			}
-			if direction == "downstream" && e.From != x.id && e.Relation != relationConnects {
-				continue
-			}
 			seen[y] = true
 			out = append(out, reached{id: y, hops: x.hops + 1, parent: x.id, via: e.Relation})
+		}
+	}
+	// A possible backend is visible as a terminal hop and cannot imply further dependencies.
+	for _, x := range out {
+		if x.hops >= hops {
+			break
+		}
+		for _, e := range g.adj[x.id] {
+			if y := e.other(x.id); e.candidate && !seen[y] && canWalk(x.id, e) {
+				seen[y] = true
+				out = append(out, reached{id: y, hops: x.hops + 1, parent: x.id, via: agentPossibleBackend})
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -241,6 +262,9 @@ func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimit
 		}
 		item := agentNodeOf(n, q.Detail)
 		item["hops"], item["path"] = hit.hops, path
+		if hit.via == agentPossibleBackend {
+			item["via"] = agentPossibleBackend
+		}
 		nodes = append(nodes, item)
 		kept[hit.id] = hit.hops
 	}
@@ -272,6 +296,9 @@ func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimit
 		item := map[string]any{
 			"from": g.nodes[e.From].row.Name, "to": g.nodes[e.To].row.Name,
 			"relation": e.Relation, "state": e.presence.State,
+		}
+		if e.candidate {
+			item["relation"], item["candidate"], item["label"] = agentPossibleBackend, true, "可能的后端"
 		}
 		if e.Manual {
 			item["manual"] = true
@@ -386,7 +413,7 @@ func (g *graph) agentImpact(start int64, limit int) map[string]any {
 		for _, p := range x.path {
 			names = append(names, g.nodes[p].row.Name)
 		}
-		items = append(items, item{n.row.ID, n.row.Name, n.kind(), n.status, x.hops, x.via, names, x.stale, x.redundant, n.presence.State})
+		items = append(items, item{n.row.ID, n.row.Name, n.kind(), agentNodeStatus(n), x.hops, x.via, names, x.stale, x.redundant, n.presence.State})
 	}
 	out := map[string]any{"node": agentNodeOf(g.nodes[start], false), "counts": counts, "items": items}
 	if len(omitted) > 0 {

@@ -269,6 +269,7 @@
     "downstream_down": "下游故障：{{names}}",
     "service_offline": "服務已下線",
     "no_traffic": "最近沒有請求",
+    "traffic_unknown": "流量未知",
     "metrics_stale": "呼叫鏈指標停止更新",
     "not_traced": "未接入呼叫鏈",
     "high_usage": "{{metrics}}",

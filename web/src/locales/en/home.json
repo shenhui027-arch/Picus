@@ -110,6 +110,7 @@
       "unknown": "{{count}} unknown",
       "partial": "Partial",
       "idle": "Idle",
+      "trafficUnknown": "Traffic unknown",
       "empty": "0 items",
       "error": "Load failed"
     },

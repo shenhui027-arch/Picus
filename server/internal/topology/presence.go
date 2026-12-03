@@ -375,6 +375,13 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 	}
 	for _, e := range g.edges {
 		p := presenceView{Sources: []string{}, LastSeen: e.LastSeen}
+		e.LastTraffic = nil
+		if e.candidate {
+			p.State = presenceUnknown
+			e.presence = p
+			e.objects = []string{}
+			continue
+		}
 		objects := []string{}
 		var hasTraffic bool
 		for _, s := range e.Sources {
@@ -386,7 +393,6 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 			}
 		}
 		e.objects = objects
-		e.LastTraffic = nil
 		switch {
 		case trafficRelation(e.Relation) && hasTraffic:
 			p.State, p.Reason, p.Basis, e.LastTraffic = trafficState(e, l, snap.now, h.idleAfter)

@@ -61,6 +61,26 @@ func TestRoundLinksInstancesAcrossEdges(t *testing.T) {
 	}
 }
 
+func TestStoredCandidateDoesNotOverwriteTrafficEvidence(t *testing.T) {
+	e := setup(t)
+	nodes := []discover.Node{svcNode("service", "service"), {Ref: "blue", Kind: discover.KindWorkload, Key: "blue", Name: "blue"}}
+	candidate := edge("service", "blue", discover.TalksTo)
+	candidate.Detail = map[string]any{discover.EdgeCandidate: true, "count": 0}
+	e.apply(obs(discover.SourceEdge, nodes, candidate))
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE last_traffic_at IS NULL AND detail->>'candidate' = 'true'`); n != 1 {
+		t.Fatalf("stored candidates without traffic = %d, want 1", n)
+	}
+	actual := edge("service", "blue", discover.TalksTo)
+	actual.Traffic, actual.Detail = true, map[string]any{"via": "tcp", "count": 2}
+	e.apply(obs(discover.SourceEdge, nodes, actual))
+	e.exec(`UPDATE topology_edges SET last_seen_at = now() - interval '1 hour'`)
+	e.apply(obs(discover.SourceEdge, nodes, candidate))
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE last_traffic_at IS NOT NULL AND NOT (detail ? 'candidate')
+		AND detail->>'count' = '2' AND last_seen_at < now() - interval '59 minutes'`); n != 1 {
+		t.Fatalf("stored observed edge after a candidate sighting = %d, want 1", n)
+	}
+}
+
 func TestEdgeLLDPBackfillsDiscoveredNeighborDescription(t *testing.T) {
 	e := setup(t)
 	host := discover.ManagedHost{DeviceID: 1, Name: "reporter"}
