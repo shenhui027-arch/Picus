@@ -33,6 +33,8 @@ const (
 	rcaTraceTimeout   = 25 * time.Second
 	rcaTraceSearchCap = 24
 	rcaTraceFetchCap  = rcaFailedTraceLimit + rcaSlowTraceLimit + rcaNormalTraceLimit
+	// Allow sub-millisecond boundary error when attributing a synchronous call's wait.
+	rcaClockSkewTolerance = time.Millisecond
 	// Equal-width slices avoid Tempo's first-match search concentrating samples at one end.
 	rcaTraceSliceCount = 6
 	// A small distributed pilot estimates a high quantile without fetching whole traces.
@@ -297,8 +299,10 @@ func distributedRefs(slices [][]rca.TraceRef, limit int, alertAt time.Time, keep
 }
 
 func rcaTraceFromView(view traceView) rca.Trace {
-	trace := rca.Trace{ID: view.TraceID, Partial: view.Partial, Spans: make([]rca.Span, 0, min(len(view.Spans), rcaTraceSpanLimit))}
-	for _, span := range view.Spans[:min(len(view.Spans), rcaTraceSpanLimit)] {
+	spans := view.Spans[:min(len(view.Spans), rcaTraceSpanLimit)]
+	trace := rca.Trace{ID: view.TraceID, Partial: view.Partial, Spans: make([]rca.Span, 0, len(spans))}
+	starts, ends := make([]int64, len(spans)), make([]int64, len(spans))
+	for i, span := range spans {
 		peer := span.Attributes["peer.service"]
 		if peer == "" {
 			peer = span.Attributes["db.name"]
@@ -316,14 +320,20 @@ func rcaTraceFromView(view traceView) rca.Trace {
 		if dbSystem == "" {
 			dbSystem = span.Attributes["db.system.name"]
 		}
+		starts[i] = int64(span.Start * float64(time.Millisecond))
+		duration := time.Duration(span.DurationMs * float64(time.Millisecond))
+		ends[i] = starts[i] + int64(duration)
 		trace.Spans = append(trace.Spans, rca.Span{
-			ID: span.SpanID, Parent: span.ParentID, Service: span.Service, Name: span.Name, Kind: span.Kind,
-			Start:    time.Unix(0, int64(span.Start*float64(time.Millisecond))),
-			Duration: time.Duration(span.DurationMs * float64(time.Millisecond)),
+			ID: span.SpanID, Parent: span.ParentID, Service: span.Service, Instance: span.instance, Name: span.Name, Kind: span.Kind,
+			Duration: duration,
 			Status:   classifyRCASpan(span),
 			Message:  span.StatusMessage, Peer: peer, DBSystem: dbSystem,
 			MessagingSystem: span.Attributes["messaging.system"],
 		})
+	}
+	for i, skew := range traceClockSkews(spans, starts, ends, rcaClockSkewTolerance) {
+		trace.Spans[i].Start = time.Unix(0, starts[i]).Add(-skew)
+		trace.Spans[i].ClockSkew = skew
 	}
 	if len(view.Spans) > rcaTraceSpanLimit {
 		trace.Partial = true

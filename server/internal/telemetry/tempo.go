@@ -26,7 +26,7 @@ import (
 const (
 	defaultTraceLimit  = 20
 	maxTraceLimit      = 100
-	clockSkewTolerance = int64(time.Second)
+	clockSkewTolerance = time.Second
 )
 
 var traceIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{16,32}$`)
@@ -547,45 +547,20 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 			}
 		}
 	}
-	// A service can report timestamps on a different clock. A span cannot begin before the span that
-	// made it, so one that does by more than the tolerance starts a skewed subtree; its descendants
-	// share its offset. Only a minority is set aside: then the rest decide the trace's start and
-	// duration. A span starting after its parent ended is no sign (an asynchronous consumer does).
-	byID := make(map[string]int, len(view.Spans))
-	for i, span := range view.Spans {
-		byID[span.SpanID] = i
-	}
-	children := make([][]int, len(view.Spans))
-	order := make([]int, 0, len(view.Spans))
-	for i, span := range view.Spans {
-		if parent, ok := byID[span.ParentID]; ok && span.ParentID != "" {
-			children[parent] = append(children[parent], i)
-		} else {
-			order = append(order, i)
-		}
-	}
-	clockSkews := make([]int64, len(view.Spans))
+	// A minority of skewed spans is set aside when computing the displayed trace bounds.
+	clockSkews := traceClockSkews(view.Spans, starts, ends, clockSkewTolerance)
 	skewedSpans := 0
-	for next := 0; next < len(order); next++ {
-		parent := order[next]
-		for _, child := range children[parent] {
-			skew := clockSkews[parent]
-			if skew == 0 && starts[parent]-starts[child] > clockSkewTolerance {
-				skew = starts[parent] - starts[child]
-			}
-			if skew != 0 {
-				clockSkews[child] = skew
-				skewedSpans++
-			}
+	for _, skew := range clockSkews {
+		if skew != 0 {
+			skewedSpans++
 		}
-		order = append(order, children[parent]...)
 	}
 	if skewedSpans > 0 && skewedSpans < len(view.Spans)-skewedSpans {
 		view.SkewedSpans = skewedSpans
 		traceStart, traceEnd = math.MaxInt64, math.MinInt64
 		for i, skew := range clockSkews {
 			if skew != 0 {
-				view.Spans[i].ClockSkewMs = nsToMs(skew)
+				view.Spans[i].ClockSkewMs = nsToMs(-int64(skew))
 				continue
 			}
 			traceStart = min(traceStart, starts[i])
@@ -600,6 +575,64 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 	view.Environment = cmp.Or(rootEnv, firstEnv)
 	slices.Sort(view.Instrumentation)
 	return view
+}
+
+// clockSkew estimates how far a child span's clock runs ahead of its parent's. Callers use it
+// for spans in different processes. A child starting after the parent ends is treated as async.
+// A child that fits is centered if either boundary exceeds the tolerance. A longer child
+// can outlive a timed-out parent, so only an early start triggers alignment of the starts.
+func clockSkew(parentStart time.Time, parentDur time.Duration, childStart time.Time, childDur time.Duration, tolerance time.Duration) time.Duration {
+	parentEnd := parentStart.Add(parentDur)
+	if childStart.After(parentEnd) {
+		return 0
+	}
+	delta := childStart.Sub(parentStart)
+	if delta >= -tolerance && (childDur > parentDur || childStart.Add(childDur).Sub(parentEnd) <= tolerance) {
+		return 0
+	}
+	return delta - max(0, parentDur-childDur)/2
+}
+
+// traceClockSkews visits parents first so each child can be placed on the corrected timeline.
+func traceClockSkews(spans []spanView, starts, ends []int64, synchronousTolerance time.Duration) []time.Duration {
+	byID := make(map[string]int, len(spans))
+	for i, span := range spans {
+		byID[span.SpanID] = i
+	}
+	children := make([][]int, len(spans))
+	order := make([]int, 0, len(spans))
+	for i, span := range spans {
+		if parent, ok := byID[span.ParentID]; ok && span.ParentID != "" {
+			children[parent] = append(children[parent], i)
+		} else {
+			order = append(order, i)
+		}
+	}
+	clockSkews := make([]time.Duration, len(spans))
+	for next := 0; next < len(order); next++ {
+		parent := order[next]
+		parentSpan := spans[parent]
+		parentStart := time.Unix(0, starts[parent]).Add(-clockSkews[parent])
+		parentDur := time.Duration(ends[parent] - starts[parent])
+		for _, child := range children[parent] {
+			childSpan := spans[child]
+			if parentSpan.Service == childSpan.Service && parentSpan.instance == childSpan.instance {
+				clockSkews[child] = clockSkews[parent]
+				continue
+			}
+			if parentSpan.Kind == "producer" || childSpan.Kind == "consumer" {
+				continue
+			}
+			tolerance := clockSkewTolerance
+			if parentSpan.Kind == "client" && childSpan.Kind == "server" {
+				tolerance = synchronousTolerance
+			}
+			childStart := time.Unix(0, starts[child])
+			clockSkews[child] = clockSkew(parentStart, parentDur, childStart, time.Duration(ends[child]-starts[child]), tolerance)
+		}
+		order = append(order, children[parent]...)
+	}
+	return clockSkews
 }
 
 type spansByStart struct {

@@ -29,12 +29,16 @@ const (
 
 // Span is what the summary needs of a span.
 type Span struct {
-	ID, Parent      string
-	Service         string
-	Name            string
-	Kind            string // "server", "client", "internal", "consumer", "producer"
-	Start           time.Time
-	Duration        time.Duration
+	ID, Parent string
+	Service    string
+	Instance   string `json:"-"`
+	Name       string
+	Kind       string // "server", "client", "internal", "consumer", "producer"
+	Start      time.Time
+	Duration   time.Duration
+	// ClockSkew is the estimated offset against the parent's corrected clock. Start is already
+	// corrected by it. Non-zero marks the interval position (not the duration) as estimated.
+	ClockSkew       time.Duration `json:"-"`
 	Status          SpanStatus
 	Message         string // status message of a failed span
 	Peer            string // who a client span called: peer.service, else db.name, else server.address; "" when unknown
@@ -159,7 +163,8 @@ func traceHandledError(span Span) bool {
 // SelfTime is the time a span spent that none of its children accounts for.
 type SelfTime struct {
 	Location
-	Self time.Duration
+	Self      time.Duration
+	estimated bool
 }
 
 // SelfTimes splits a trace's duration over its spans. A client span whose server span is in the
@@ -199,12 +204,13 @@ func SelfTimes(t Trace) []SelfTime {
 				children = duplicates[i]
 			}
 		}
-		self := max(0, span.Duration) - traceCovered(t, span, children)
+		covered, estimated := traceCovered(t, span, children)
+		self := max(0, span.Duration) - covered
 		location := g.location(t, i)
 		if len(g.servers[i]) > 0 {
 			location = Location{Service: span.Service, Operation: span.Name, Peer: t.Spans[g.servers[i][0]].Service, Gap: true}
 		}
-		result = append(result, SelfTime{Location: location, Self: max(0, self)})
+		result = append(result, SelfTime{Location: location, Self: max(0, self), estimated: estimated})
 	}
 	return result
 }
@@ -224,11 +230,12 @@ type ErrorStat struct {
 // well above what it is in the baseline ones, or whose baseline is unknown.
 type SlowStat struct {
 	Location
-	SlowMedian   time.Duration // median self time over the slow traces
-	NormalMedian time.Duration // over the baseline traces at this location
-	NormalKnown  bool          // whether this location has a baseline self-time sample
-	Share        float64       // of the slow traces in which this location holds the largest self time
-	TraceIDs     []string
+	SlowMedian    time.Duration // median self time over the slow traces
+	NormalMedian  time.Duration // over the baseline traces at this location
+	NormalKnown   bool          // whether this location has a baseline self-time sample
+	Share         float64       // of the slow traces in which this location holds the largest self time
+	TraceIDs      []string
+	TimeEstimated bool `json:",omitempty"` // a slow or baseline call used duration-based coverage
 }
 
 // TraceSummary is what a bounded sample of traces says.
@@ -249,6 +256,7 @@ func SummarizeTraces(failed, slow, baseline []Trace, alertAt time.Time) TraceSum
 	}
 	normalErrors := make(map[Location]int)
 	normalTimes := make(map[Location][]time.Duration)
+	estimatedTimes := make(map[Location]bool)
 	for _, t := range baseline {
 		seen := make(map[Location]bool)
 		for _, terminal := range TerminalErrors(t) {
@@ -257,8 +265,11 @@ func SummarizeTraces(failed, slow, baseline []Trace, alertAt time.Time) TraceSum
 				seen[terminal.Location] = true
 			}
 		}
-		for location, self := range traceSelfByLocation(t) {
-			normalTimes[location] = append(normalTimes[location], self)
+		for location, item := range traceSelfByLocation(t) {
+			normalTimes[location] = append(normalTimes[location], item.Self)
+			if item.estimated {
+				estimatedTimes[location] = true
+			}
 		}
 	}
 	groups := [2]map[Location]*traceErrorGroup{make(map[Location]*traceErrorGroup), make(map[Location]*traceErrorGroup)}
@@ -307,18 +318,21 @@ func SummarizeTraces(failed, slow, baseline []Trace, alertAt time.Time) TraceSum
 	for _, t := range slow {
 		ref := traceReference(t)
 		selfTimes, largest := traceSelfByLocation(t), time.Duration(0)
-		for _, self := range selfTimes {
-			largest = max(largest, self)
+		for _, item := range selfTimes {
+			largest = max(largest, item.Self)
 		}
-		for location, self := range selfTimes {
+		for location, item := range selfTimes {
 			group := slowGroups[location]
 			if group == nil {
 				group = &slowGroup{}
 				slowGroups[location] = group
 			}
-			group.times = append(group.times, self)
+			group.times = append(group.times, item.Self)
 			group.refs = append(group.refs, ref)
-			if self > 0 && self == largest {
+			if item.estimated {
+				estimatedTimes[location] = true
+			}
+			if item.Self > 0 && item.Self == largest {
 				group.wins++
 			}
 		}
@@ -333,6 +347,7 @@ func SummarizeTraces(failed, slow, baseline []Trace, alertAt time.Time) TraceSum
 		result.Slows = append(result.Slows, SlowStat{
 			Location: location, SlowMedian: slowMedian, NormalMedian: normalMedian, NormalKnown: normalKnown,
 			Share: float64(group.wins) / float64(len(slow)), TraceIDs: traceExamples(group.refs, alertAt),
+			TimeEstimated: estimatedTimes[location],
 		})
 	}
 	sort.Slice(result.Slows, func(i, j int) bool {
@@ -464,12 +479,20 @@ func (g traceGraph) anchor(t Trace, i int) int {
 	return anchor
 }
 
-func traceCovered(t Trace, span Span, children []int) time.Duration {
+func traceCovered(t Trace, span Span, children []int) (time.Duration, bool) {
 	type interval struct{ start, end time.Time }
 	var intervals []interval
+	var estimatedCovered time.Duration
+	estimated := false
 	end := span.Start.Add(max(0, span.Duration))
 	for _, child := range children {
 		item := t.Spans[child]
+		if (span.ClockSkew != 0 || item.ClockSkew != 0) && (span.Service != item.Service || span.Instance != item.Instance) &&
+			strings.EqualFold(span.Kind, "client") && strings.EqualFold(item.Kind, "server") {
+			estimatedCovered = max(estimatedCovered, min(item.Duration, span.Duration))
+			estimated = true
+			continue
+		}
 		start, stop := item.Start, item.Start.Add(item.Duration)
 		if start.Before(span.Start) {
 			start = span.Start
@@ -494,7 +517,8 @@ func traceCovered(t Trace, span Span, children []int) time.Duration {
 			until = item.end
 		}
 	}
-	return covered
+	// The overlap between estimated and observed intervals is unknown. Use the larger coverage.
+	return max(covered, estimatedCovered), estimated
 }
 
 type traceErrorGroup struct {
@@ -533,10 +557,13 @@ func traceErrorRows(groups map[Location]*traceErrorGroup, normal map[Location]in
 	return rows
 }
 
-func traceSelfByLocation(t Trace) map[Location]time.Duration {
-	result := make(map[Location]time.Duration)
+func traceSelfByLocation(t Trace) map[Location]SelfTime {
+	result := make(map[Location]SelfTime)
 	for _, item := range SelfTimes(t) {
-		result[item.Location] += item.Self
+		total := result[item.Location]
+		total.Self += item.Self
+		total.estimated = total.estimated || item.estimated
+		result[item.Location] = total
 	}
 	return result
 }
