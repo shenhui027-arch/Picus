@@ -138,7 +138,8 @@ func (m *Module) apmLatency(w http.ResponseWriter, r *http.Request, _ auth.User)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	selector.bindTrace(m.traceMetricProbe(ctx, prom, base))
+	dialects, _ := m.traceMetricProbeAt(ctx, prom, base, tr)
+	selector.bindTrace(dialects.traceMetrics)
 	calls, errors, hist := selector.red("increase", step, 0)
 	names := []string{"requests", "error_rate", "p50_ms", "p95_ms", "p99_ms", "buckets"}
 	queries := []string{calls, errors, selector.quantile("0.50", hist), selector.quantile("0.95", hist), selector.quantile("0.99", hist), hist}
@@ -266,7 +267,8 @@ func (m *Module) apmBaseline(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	s.bindTrace(m.traceMetricProbe(ctx, prom, base))
+	dialects, _ := m.traceMetricProbeAt(ctx, prom, base, tr)
+	s.bindTrace(dialects.traceMetrics)
 	items, warnings, err := m.queryApmBaseline(ctx, prom, s, tr)
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)

@@ -258,7 +258,8 @@ func (m *Module) apmBreakdown(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	selector.bindTrace(m.traceMetricProbe(ctx, prom, base))
+	dialects, _ := m.traceMetricProbeAt(ctx, prom, base, tr)
+	selector.bindTrace(dialects.traceMetrics)
 	calls, errorRate, histogram := selector.red("increase", tr.seconds(), 0)
 	queries := []string{calls, errorRate, selector.quantile("0.50", histogram), selector.quantile("0.95", histogram), selector.quantile("0.99", histogram)}
 	vectors := make([]model.Vector, len(queries))
@@ -367,7 +368,7 @@ func (m *Module) apmCapabilities(w http.ResponseWriter, r *http.Request, _ auth.
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	trace := m.traceMetricProbe(ctx, prom, base)
+	trace, _ := m.traceMetricProbeAt(ctx, prom, base, tr)
 	metrics := map[string]string{"requests": trace.span.requests + "{" + apmServerKind + "}", "errors": trace.span.requests + "{" + apmServerKind + "," + trace.statusCode + `!=""}`,
 		"endpoints": trace.span.requests + "{" + apmServerKind + `,span_name!=""}`, "instances": trace.span.requests + "{" + apmServerKind + `,service_instance_id!=""}`,
 		"latency": trace.span.duration + "{" + apmServerKind + "}", "edges": trace.graph.requests, "edge_errors": trace.graph.failed, "edge_latency": trace.graph.duration}

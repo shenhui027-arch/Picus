@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -31,6 +32,8 @@ const (
 	rcaMaxMetricSeries   = 2500
 	rcaMaxSeriesPoints   = 600
 	rcaMetricsTimeout    = 25 * time.Second
+	rcaFocusAbove        = 40
+	rcaFocusMax          = 80
 	// Fifteen seconds preserves the collector resolution; baseline gives way before fault-window resolution.
 	rcaMinStepSeconds   = 15
 	rcaBaselineDuration = 60 * time.Minute
@@ -228,7 +231,7 @@ type RCAAnomaliesResponse struct {
 	Affected  []string            `json:"affected"`
 	Missing   []string            `json:"missing"`
 	Budget    RCABudget           `json:"budget"`
-	// Failed, skipped, warned, or truncated own request queries cannot establish history coverage.
+	// Own request queries must be complete for the alert, or for the whole query without an alert.
 	RequestsComplete bool `json:"requests_complete"`
 
 	Ambiguous []RCAScopeConflict `json:"ambiguous,omitempty"`
@@ -243,20 +246,59 @@ type rcaMetricQuery struct {
 	matrix                  model.Matrix
 	err                     error
 	warnings                []string
-	incomplete              bool
-	queried                 bool
-	scope                   *ServiceScope // Decode scope labels using the catalog that built the query.
-	scopeLabels             []string      // Labels added to the original grouping.
+	// trimmed counts the locally dropped series by the same object key used for metric assembly.
+	trimmed map[string]int
+	// upstream covers store errors, warnings, and responses outside the requested point budget.
+	upstream    bool
+	queried     bool
+	alt         *rcaMetricQuery
+	altOnly     map[string]bool // Objects whose own observations come from the alternate span dialect.
+	scope       *ServiceScope   // Decode scope labels using the catalog that built the query.
+	scopeLabels []string        // Labels added to the original grouping.
+}
+
+func (q *rcaMetricQuery) incompleteFor(object string) bool {
+	return q.upstream || q.trimmed[object] > 0
+}
+
+func (q *rcaMetricQuery) queryFor(object string) string {
+	if q.altOnly[object] {
+		return q.alt.query
+	}
+	return q.query
+}
+
+func (q *rcaMetricQuery) identityQuery() bool {
+	return q.id == "edge_requests" || q.id == "scopes" || q.id == "instances"
 }
 
 var rcaHostResourceIDs = []string{"cpu_used", "cpu_total", "memory_used", "memory_total", "filesystem_used", "filesystem_total"}
 
-func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect, trace traceMetrics) []rcaMetricQuery {
+func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect, trace traceMetrics, focus []string) []rcaMetricQuery {
 	spanWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["span"]))
 	graphWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["service_graph"]))
 	hostWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["host"]))
 	scope := activeServiceScope()
 	scopeLabels := slices.Concat(scope.Namespace.Labels, scope.Environment.Labels)
+	var pattern string
+	if len(focus) > 0 {
+		names := slices.Clone(focus)
+		slices.Sort(names)
+		for i, name := range names {
+			names[i] = regexp.QuoteMeta(name)
+		}
+		pattern = fmt.Sprintf("%q", strings.Join(names, "|"))
+	}
+	selector := func(label, matchers string) string {
+		if pattern != "" {
+			matchers = strings.TrimPrefix(matchers+","+label+"=~"+pattern, ",")
+		}
+		if matchers == "" {
+			return ""
+		}
+		return "{" + matchers + "}"
+	}
+	spanSelector := func(matchers string) string { return selector(trace.service, matchers) }
 	grouped := func(id, family, by, expr string, args ...any) rcaMetricQuery {
 		q := rcaMetricQuery{id: id, family: family, scope: scope, spanServiceLabel: trace.service}
 		labels := strings.Split(by, ", ")
@@ -274,7 +316,6 @@ func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect, trace
 		return q
 	}
 	const rate = "sum by (%s) (rate(%s[%s]))"
-	const spanRate = "sum by (%s) (rate(%s{%s}[%s]))"
 	const histogram = "histogram_quantile(0.99, sum by (%s) (rate(%s[%s])))"
 	seconds := func(expr string, milliseconds bool) string {
 		if milliseconds {
@@ -286,21 +327,24 @@ func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect, trace
 		if metric == "" {
 			return rcaMetricQuery{id: id, family: "service_graph"}
 		}
+		if id == "incoming_p99" {
+			metric += selector("server", "")
+		}
 		return grouped(id, "service_graph", dims, seconds(histogram, milliseconds), metric, graphWin)
 	}
 	queries := []rcaMetricQuery{
-		grouped("requests", "span", trace.service, spanRate, trace.span.requests, traceInboundKinds, spanWin),
-		grouped("failures", "span", trace.service, spanRate, trace.span.requests, traceInboundKinds+","+trace.statusCode+traceErrors, spanWin),
-		grouped("p99", "span", trace.service+", le", seconds("histogram_quantile(0.99, "+spanRate+")", trace.span.durationMillis), trace.span.duration, traceInboundKinds, spanWin),
+		grouped("requests", "span", trace.service, rate, trace.span.requests+spanSelector(traceInboundKinds), spanWin),
+		grouped("failures", "span", trace.service, rate, trace.span.requests+spanSelector(traceInboundKinds+","+trace.statusCode+traceErrors), spanWin),
+		grouped("p99", "span", trace.service+", le", seconds(histogram, trace.span.durationMillis), trace.span.duration+spanSelector(traceInboundKinds), spanWin),
 		grouped("edge_requests", "service_graph", "client, server, connection_type, virtual_node", rate, trace.graph.requests, graphWin),
 		grouped("edge_failures", "service_graph", "client, server, connection_type, virtual_node", rate, trace.graph.failed, graphWin),
 		graphP99("client_p99", "client, server, virtual_node, le", trace.graph.clientDuration, trace.graph.clientDurationMillis),
 		graphP99("server_p99", "client, server, virtual_node, le", trace.graph.duration, trace.graph.durationMillis),
-		grouped("incoming_requests", "service_graph", "server", rate, trace.graph.requests, graphWin),
-		grouped("incoming_failures", "service_graph", "server", rate, trace.graph.failed, graphWin),
+		grouped("incoming_requests", "service_graph", "server", rate, trace.graph.requests+selector("server", ""), graphWin),
+		grouped("incoming_failures", "service_graph", "server", rate, trace.graph.failed+selector("server", ""), graphWin),
 		graphP99("incoming_p99", "server, le", trace.graph.clientDuration, trace.graph.clientDurationMillis),
 		grouped("instances", "span", trace.service+", service_instance_id", `group by (%s) (%s{%s,service_instance_id!=""})`, trace.span.requests, traceInboundKinds),
-		grouped("hosts", "span", trace.service+", host_name", `group by (%s) (%s{%s,host_name!=""})`, trace.span.requests, traceInboundKinds),
+		grouped("hosts", "span", trace.service+", host_name", `group by (%s) (%s)`, trace.span.requests+spanSelector(traceInboundKinds+`,host_name!=""`)),
 		grouped("scopes", "span", trace.service, `group by (%s) (%s{%s})`, trace.span.requests, traceInboundKinds),
 	}
 	if host != nil && host.Scrape != nil {
@@ -316,9 +360,9 @@ func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect, trace
 	}
 
 	queries = append(queries,
-		grouped("connections_used", "application", "service_name", `sum by (%s) (db_client_connections_usage{state="used"})`),
-		grouped("connections_max", "application", "service_name", `sum by (%s) (db_client_connections_max)`),
-		grouped("process_memory", "application", "service_name", `sum by (%s) (process_memory_usage_bytes)`),
+		grouped("connections_used", "application", "service_name", `sum by (%s) (db_client_connections_usage%s)`, selector("service_name", `state="used"`)),
+		grouped("connections_max", "application", "service_name", `sum by (%s) (db_client_connections_max%s)`, selector("service_name", "")),
+		grouped("process_memory", "application", "service_name", `sum by (%s) (process_memory_usage_bytes%s)`, selector("service_name", "")),
 	)
 	for i := range queries {
 		queries[i].rateWindowSeconds = max(rcaRateWindowSeconds, rcaRateScrapes*scrapes[queries[i].family])
@@ -375,7 +419,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	ctx, cancel := context.WithTimeout(r.Context(), rcaMetricsTimeout)
 	defer cancel()
 	directory := activeDialects.Load()
-	trace := m.traceMetricProbe(ctx, prom, base)
+	trace, _ := m.traceMetricProbeAt(ctx, prom, base, fault)
 	var host *Dialect
 	families := []struct {
 		id, name, selector, labels string
@@ -387,6 +431,10 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		{id: "service_graph", name: "服务图", selector: trace.graph.requests, labels: "client, server"},
 		{id: "host", name: "主机资源"},
 		{id: "application", name: "应用资源", selector: `{__name__=~"db_client_connections_usage|process_memory_usage_bytes"}`, labels: "service_name"},
+	}
+	if trace.alt != nil {
+		families[0].selector = fmt.Sprintf(`{__name__=~%q,%s}`, trace.span.requests+"|"+trace.alt.span.requests, traceInboundKinds)
+		families[0].labels = strings.Join(slices.Compact([]string{trace.service, trace.alt.service, "__name__"}), ", ")
 	}
 	group := new(errgroup.Group)
 	group.SetLimit(rcaMetricConcurrency)
@@ -495,12 +543,16 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if baseline < rcaBaselineDuration {
 		body.Budget.Incomplete = append(body.Budget.Incomplete, fmt.Sprintf("保留完整故障窗，基线从 60 分钟缩短至 %.1f 分钟", fault.start.Sub(span.start).Minutes()))
 	}
-	queries := directory.rcaQueries(scrapes, host, trace)
-	group = new(errgroup.Group)
-	group.SetLimit(rcaMetricConcurrency)
+	queries := directory.rcaQueries(scrapes, host, trace.traceMetrics, nil)
+	var alternates []rcaMetricQuery
+	if trace.alt != nil {
+		alternates = directory.rcaQueries(scrapes, nil, *trace.alt, nil)
+	}
+	// Reserve the whole primary batch before either stage can spend budget on the alternate.
 	for i := range queries {
-		queries[i].step = max(step, scrapes[queries[i].family])
-		if scrapes[queries[i].family] == 0 || queries[i].query == "" {
+		q := &queries[i]
+		q.step = max(step, scrapes[q.family])
+		if scrapes[q.family] == 0 || q.query == "" {
 			continue
 		}
 		if body.Budget.Queries >= rcaMaxMetricQueries {
@@ -508,41 +560,158 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 			break
 		}
 		body.Budget.Queries++
-		queries[i].queried = true
-		group.Go(func() error {
-			matrix, warnings, queryErr := m.rangeMatrix(ctx, prom, queries[i].query, span, queries[i].step)
-			if queries[i].family == "span" && trace.service != "service" {
-				// RCA's consumers use a canonical service dimension; keep the actual labels for scope.
-				for _, stream := range matrix {
-					if name := stream.Metric[model.LabelName(trace.service)]; name != "" {
-						stream.Metric["service"] = name
+		q.queried = true
+	}
+	for i := range queries {
+		q := &queries[i]
+		if trace.alt == nil || q.family != "span" || !q.queried {
+			continue
+		}
+		q.alt = &alternates[i]
+		q.alt.step = q.step
+		if body.Budget.Queries >= rcaMaxMetricQueries {
+			body.Budget.Incomplete = append(body.Budget.Incomplete, q.id+"：查询次数达到上限，已跳过备用 Span 方言")
+			continue
+		}
+		body.Budget.Queries++
+		q.alt.queried = true
+	}
+	run := func(identities bool) {
+		var batch errgroup.Group
+		batch.SetLimit(rcaMetricConcurrency)
+		read := func(q *rcaMetricQuery) {
+			batch.Go(func() error {
+				matrix, warnings, err := m.rangeMatrix(ctx, prom, q.query, span, q.step)
+				q.matrix, q.warnings, q.err = matrix, []string(warnings), err
+				q.upstream = err != nil || len(warnings) > 0
+				if q.family == "span" && q.spanServiceLabel != "service" {
+					for _, stream := range matrix {
+						if name := stream.Metric[model.LabelName(q.spanServiceLabel)]; name != "" {
+							stream.Metric["service"] = name
+						}
 					}
 				}
+				return nil
+			})
+		}
+		for i := range queries {
+			q := &queries[i]
+			if q.queried && q.identityQuery() == identities {
+				read(q)
+				if q.alt != nil && q.alt.queried {
+					read(q.alt)
+				}
 			}
-			queries[i].matrix, queries[i].warnings, queries[i].err = matrix, []string(warnings), queryErr
-			return nil
-		})
+		}
+		_ = batch.Wait()
 	}
-	_ = group.Wait()
+	run(true)
+	merge := func(q *rcaMetricQuery, primaryRequests model.Matrix) {
+		if q.alt == nil || !q.alt.queried {
+			return
+		}
+		alt := q.alt
+		for _, warning := range alt.warnings {
+			body.Budget.Incomplete = append(body.Budget.Incomplete, q.id+"（备用 Span 方言）："+warning)
+		}
+		if alt.err != nil {
+			body.Budget.Incomplete = append(body.Budget.Incomplete, q.id+"（备用 Span 方言）："+m.upstream(prometheusSource, alt.err).Error())
+			return
+		}
+		q.upstream = q.upstream || alt.upstream
+		identity := func(metric model.Metric) string {
+			scope := rcaMetricScope(metric, q.scope, "")
+			return fmt.Sprintf("%q/%q/%q", metric["service"], scope.Namespace, scope.Environment)
+		}
+		// A sparse failure counter must follow the dialect chosen for the service's requests.
+		other := alt.matrix
+		if q.id == "failures" || q.id == "p99" {
+			other = mergeDialects(slices.Clone(primaryRequests), other, identity)[len(primaryRequests):]
+		}
+		primaryCount := len(q.matrix)
+		q.matrix = mergeDialects(q.matrix, other, identity)
+		q.altOnly = make(map[string]bool)
+		for _, stream := range q.matrix[primaryCount:] {
+			name := string(stream.Metric["service"])
+			q.altOnly[name] = true
+			if alt.spanServiceLabel != q.spanServiceLabel {
+				if alt.spanServiceLabel != "service" {
+					delete(stream.Metric, model.LabelName(alt.spanServiceLabel))
+				}
+				stream.Metric[model.LabelName(q.spanServiceLabel)] = stream.Metric["service"]
+			}
+		}
+		for _, stream := range q.matrix[:primaryCount] {
+			delete(q.altOnly, string(stream.Metric["service"]))
+		}
+	}
 	params := r.URL.Query()
 	alert := params.Get("service")
 	filter := rcaScopeFilter{alert: alert, want: RCAScope{
 		Namespace:   strings.TrimSpace(params.Get("namespace")),
 		Environment: strings.TrimSpace(params.Get("environment")),
 	}}
-	if filter.want != (RCAScope{}) {
-		for _, q := range queries {
-			if q.id == "scopes" && q.queried && q.err == nil {
-				scopes := rcaMetricScopes(q, nil)
+	for i := range queries {
+		q := &queries[i]
+		if q.id == "scopes" {
+			merge(q, nil)
+			if filter.want != (RCAScope{}) && q.queried && q.err == nil {
+				scopes := rcaMetricScopes(*q, nil)
 				body.Scoped = filter.observe(scopes)
 				body.Resolved = rcaScopeConflicts(scopes)
-				break
 			}
+		}
+	}
+	var graph []RCAEdge
+	focusAllowed := false
+	for _, q := range queries {
+		if q.id != "edge_requests" {
+			continue
+		}
+		focusAllowed = q.queried && !q.upstream
+		for _, stream := range filter.selectSeries(q) {
+			client, server := string(stream.Metric["client"]), string(stream.Metric["server"])
+			if client != "" && server != "" && stream.Metric["virtual_node"] != "client" {
+				graph = append(graph, RCAEdge{Client: client, Server: server,
+					ConnectionType: string(stream.Metric["connection_type"])})
+			}
+		}
+	}
+	downstream := RCAClosure(alert, graph, false)
+	if focus, omitted := rcaMetricFocus(alert, graph, downstream); focusAllowed && len(focus) > 0 {
+		body.Budget.Incomplete = append(body.Budget.Incomplete, fmt.Sprintf("已分析 %d 个相关对象，其余 %d 个未取数", len(focus), omitted))
+		focused := directory.rcaQueries(scrapes, host, trace.traceMetrics, focus)
+		var altFocused []rcaMetricQuery
+		if trace.alt != nil {
+			altFocused = directory.rcaQueries(scrapes, nil, *trace.alt, focus)
+		}
+		for i := range queries {
+			q := &queries[i]
+			if !q.identityQuery() {
+				q.query = focused[i].query
+				if q.alt != nil {
+					q.alt.query = altFocused[i].query
+				}
+			}
+		}
+	}
+	run(false)
+	var primaryRequests model.Matrix
+	for i := range queries {
+		q := &queries[i]
+		q.matrix = filter.selectSeries(*q)
+		if q.alt != nil && q.id != "scopes" {
+			q.alt.matrix = filter.selectSeries(*q.alt)
+		}
+		if q.id == "requests" {
+			primaryRequests = q.matrix
 		}
 	}
 	for i := range queries {
 		q := &queries[i]
-		q.matrix = filter.selectSeries(*q)
+		if q.id != "scopes" {
+			merge(q, primaryRequests)
+		}
 		if q.id == "scopes" && len(body.Resolved) > 0 {
 			remaining := map[string]bool{}
 			for _, conflict := range rcaScopeConflicts(rcaMetricScopes(*q, nil)) {
@@ -550,32 +719,6 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 			}
 			body.Resolved = slices.DeleteFunc(body.Resolved, func(c RCAScopeConflict) bool { return remaining[c.Service] })
 		}
-	}
-	var graph []RCAEdge
-	for _, q := range queries {
-		if q.id != "edge_requests" {
-			continue
-		}
-		for _, stream := range q.matrix {
-			if stream.Metric["virtual_node"] != "client" {
-				graph = append(graph, RCAEdge{Client: string(stream.Metric["client"]), Server: string(stream.Metric["server"]),
-					ConnectionType: string(stream.Metric["connection_type"])})
-			}
-		}
-	}
-	downstream := RCAClosure(alert, graph, false)
-	priority := func(stream *model.SampleStream) int {
-		level := 2
-		for _, label := range []model.LabelName{"service", "client", "server", "service_name"} {
-			name := string(stream.Metric[label])
-			if alert != "" && name == alert {
-				return 0
-			}
-			if alert != "" && downstream[name] {
-				level = 1
-			}
-		}
-		return level
 	}
 	successes := 0
 	var firstErr error
@@ -594,10 +737,66 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		if q.id != "scopes" && q.queried {
 			successes++
 		}
-		q.incomplete = len(q.warnings) > 0
 		for _, warning := range q.warnings {
 			body.Budget.Incomplete = append(body.Budget.Incomplete, q.id+"："+warning)
 		}
+	}
+	if successes == 0 && firstErr != nil {
+		m.fail(w, r, prometheusSource, firstErr)
+		return
+	}
+	rcaTrimMetrics(&body.Budget, queries, alert, downstream)
+	if ctx.Err() != nil {
+		body.Budget.Incomplete = append(body.Budget.Incomplete, "指标查询达到总超时，未取得的信号保持缺失")
+	}
+	m.assembleRCAAnomalies(&body, queries, graph, span, fault, alert, hostMissing)
+	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+func rcaMetricFocus(alert string, graph []RCAEdge, downstream map[string]bool) ([]string, int) {
+	if alert == "" {
+		return nil, 0
+	}
+	all, related := map[string]bool{}, maps.Clone(downstream)
+	for _, edge := range graph {
+		all[edge.Client], all[edge.Server] = true, true
+		if edge.Server == alert {
+			related[edge.Client] = true
+		}
+	}
+	if len(all) <= rcaFocusAbove || len(related) > rcaFocusMax {
+		return nil, 0
+	}
+	for name := range related {
+		delete(all, name)
+	}
+	return rcaNames(related), len(all)
+}
+
+func rcaMetricObject(metric model.Metric) string {
+	client, server := string(metric["client"]), string(metric["server"])
+	if client != "" && server != "" {
+		return rca.EdgeName(client, server)
+	}
+	return cmp.Or(server, string(metric["service"]), string(metric["service_name"]), string(metric["host_name"]))
+}
+
+func rcaTrimMetrics(budget *RCABudget, queries []rcaMetricQuery, alert string, downstream map[string]bool) {
+	priority := func(stream *model.SampleStream) int {
+		level := 2
+		for _, label := range []model.LabelName{"service", "client", "server", "service_name"} {
+			name := string(stream.Metric[label])
+			if alert != "" && name == alert {
+				return 0
+			}
+			if alert != "" && downstream[name] {
+				level = 1
+			}
+		}
+		return level
+	}
+	for i := range queries {
+		q := &queries[i]
 		sort.SliceStable(q.matrix, func(a, b int) bool {
 			left, right := q.matrix[a], q.matrix[b]
 			return left.Metric.String() < right.Metric.String()
@@ -609,43 +808,42 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	for level := 0; level < 3; level++ {
 		for i := range queries {
 			for _, stream := range queries[i].matrix {
-				if remaining > 0 && priority(stream) == level {
-					selected[i] = append(selected[i], stream)
-					remaining--
+				if priority(stream) != level {
+					continue
 				}
+				if remaining == 0 {
+					q := &queries[i]
+					if q.trimmed == nil {
+						q.trimmed = make(map[string]int)
+					}
+					q.trimmed[rcaMetricObject(stream.Metric)]++
+					continue
+				}
+				selected[i] = append(selected[i], stream)
+				remaining--
 			}
 		}
 	}
 	for i := range queries {
 		q := &queries[i]
 		if len(q.matrix) > len(selected[i]) {
-			body.Budget.Incomplete = append(body.Budget.Incomplete, fmt.Sprintf("%s：序列预算不足，略去 %d 条序列", q.id, len(q.matrix)-len(selected[i])))
-			q.incomplete = true
+			budget.Incomplete = append(budget.Incomplete, fmt.Sprintf("%s：序列预算不足，略去 %d 条序列", q.id, len(q.matrix)-len(selected[i])))
 		}
 		q.matrix = selected[i]
-		body.Budget.Series += len(q.matrix)
+		budget.Series += len(q.matrix)
 		for _, series := range q.matrix {
-			body.Budget.Points += min(len(series.Values), rcaMaxSeriesPoints)
+			budget.Points += min(len(series.Values), rcaMaxSeriesPoints)
 			if len(series.Values) > rcaMaxSeriesPoints {
-				q.incomplete = true
-				body.Budget.Incomplete = append(body.Budget.Incomplete, q.id+"：上游返回超出点数预算的序列，仅保留查询网格内的点")
+				q.upstream = true
+				budget.Incomplete = append(budget.Incomplete, q.id+"：上游返回超出点数预算的序列，仅保留查询网格内的点")
 			}
 		}
 		var partialP99 bool
 		q.matrix, partialP99 = rcaMergeMetricScopes(*q)
 		if partialP99 {
-			body.Budget.Incomplete = append(body.Budget.Incomplete, q.id+"：同名服务有多个兼容作用域，P99 只取其中一条")
+			budget.Incomplete = append(budget.Incomplete, q.id+"：同名服务有多个兼容作用域，P99 只取其中一条")
 		}
 	}
-	if successes == 0 && firstErr != nil {
-		m.fail(w, r, prometheusSource, firstErr)
-		return
-	}
-	if ctx.Err() != nil {
-		body.Budget.Incomplete = append(body.Budget.Incomplete, "指标查询达到总超时，未取得的信号保持缺失")
-	}
-	m.assembleRCAAnomalies(&body, queries, graph, span, fault, alert, hostMissing)
-	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
 type rcaMetricEndpoint struct {
@@ -1023,13 +1221,10 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			continue
 		}
 		if q.id == "requests" {
-			body.RequestsComplete = q.queried && q.err == nil && !q.incomplete
+			body.RequestsComplete = q.queried && !q.incompleteFor(alert) && (alert != "" || len(q.trimmed) == 0)
 		}
 		for _, stream := range q.matrix {
-			name := string(stream.Metric["service"])
-			if name == "" {
-				name = string(stream.Metric["service_name"])
-			}
+			name := rcaMetricObject(stream.Metric)
 			client, server := string(stream.Metric["client"]), string(stream.Metric["server"])
 			// Tempo stands in a client named "user" (virtual_node="client") for requests that enter
 			// the system from outside: it is no object of the system and has nothing to measure.
@@ -1037,7 +1232,6 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 				continue
 			}
 			if client != "" && server != "" {
-				name = rca.EdgeName(client, server)
 				edge := edges[name]
 				edge.Client, edge.Server = client, server
 				if connection := string(stream.Metric["connection_type"]); connection != "" {
@@ -1049,16 +1243,12 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 				edges[name] = edge
 				names[client], names[server] = true, true
 			} else if server != "" {
-				name = server
 				names[name] = true
-			} else if name != "" {
+			} else if stream.Metric["service"] != "" || stream.Metric["service_name"] != "" {
 				names[name] = true
 				if (q.id == "requests" || q.id == "failures" || q.id == "p99") && rcaHasFault(rcaGrid(stream, span, step), fault) {
 					own[name] = true
 				}
-			}
-			if name == "" {
-				name = string(stream.Metric["host_name"])
 			}
 			if name == "" {
 				continue
@@ -1112,8 +1302,9 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 	metric := func(name, id, title string, kind rca.MetricKind) RCAMetric {
 		q := byID[id]
 		s := series[id][name]
+		expr := q.queryFor(name)
 		if q.err != nil {
-			return rcaMissingMetric(title, kind, q.query, m.upstream(prometheusSource, q.err).Error())
+			return rcaMissingMetric(title, kind, expr, m.upstream(prometheusSource, q.err).Error())
 		}
 		if kind == rca.MetricLatency {
 			if q.query == "" {
@@ -1127,13 +1318,17 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 				requestID, labels = "incoming_requests", "server"
 			}
 			requests := byID[requestID]
+			if requests.altOnly[name] {
+				labels = q.alt.spanServiceLabel
+				expr = q.alt.query
+			}
 			rateWindowSeconds := q.rateWindowSeconds
 			labels = strings.Join(append([]string{labels}, q.scopeLabels...), ", ")
-			query := rcaLatencyQuery(q.query, requests.query, labels, rateWindowSeconds)
+			query := rcaLatencyQuery(expr, requests.queryFor(name), labels, rateWindowSeconds)
 			if requests.err != nil {
 				return rcaMissingMetric(title, kind, query, "无法核实延迟的请求量："+m.upstream(prometheusSource, requests.err).Error())
 			}
-			if q.incomplete || requests.incomplete {
+			if q.incompleteFor(name) || requests.incompleteFor(name) || requests.altOnly[name] != q.altOnly[name] {
 				return rcaMissingMetric(title, kind, query, "延迟或请求量查询不完整，无法核实 P99 的采样量")
 			}
 			if len(s.Values) == 0 || !rcaHasFault(series[requestID][name], fault) {
@@ -1143,22 +1338,29 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			return RCAMetric{Metric: title, Kind: kind, Query: query, Onset: rcaWireOnset(onset)}
 		}
 		if !rcaHasFault(s, fault) {
-			return rcaMissingMetric(title, kind, q.query, "故障窗内没有可用的指标数据")
+			return rcaMissingMetric(title, kind, expr, "故障窗内没有可用的指标数据")
 		}
-		return RCAMetric{Metric: title, Kind: kind, Query: q.query, Onset: rcaWireOnset(rca.DetectOnset(kind, s, options(kind)))}
+		return RCAMetric{Metric: title, Kind: kind, Query: expr, Onset: rcaWireOnset(rca.DetectOnset(kind, s, options(kind)))}
 	}
 	errorMetric := func(name, totalID, failedID string) RCAMetric {
 		total, failed := byID[totalID], byID[failedID]
 		step := total.step
-		query := "(" + failed.query + ") / (" + total.query + ")"
+		failedExpr := failed.queryFor(name)
+		if total.altOnly[name] {
+			failedExpr = failed.alt.query
+		}
+		query := "(" + failedExpr + ") / (" + total.queryFor(name) + ")"
 		denominator := series[totalID][name]
 		for _, q := range []*rcaMetricQuery{total, failed} {
 			if q.err != nil {
 				return rcaMissingMetric("error_rate", rca.MetricErrorRate, query, m.upstream(prometheusSource, q.err).Error())
 			}
-			if q.incomplete {
+			if q.incompleteFor(name) {
 				return rcaMissingMetric("error_rate", rca.MetricErrorRate, query, "请求量或错误量查询不完整，错误率未知")
 			}
+		}
+		if total.altOnly[name] && (!failed.alt.queried || failed.alt.err != nil || failed.alt.upstream) {
+			return rcaMissingMetric("error_rate", rca.MetricErrorRate, query, "备用 Span 方言的错误量查询不完整，错误率未知")
 		}
 		if !rcaHasFault(denominator, fault) {
 			return rcaMissingMetric("error_rate", rca.MetricErrorRate, query, "错误率的分子或分母未能取得")
@@ -1454,7 +1656,7 @@ func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRang
 		}
 		changes = append(changes, rca.Change{Kind: rca.ChangeInstances, What: strings.Join(fresh, "、"),
 			At:     rca.Window{Start: first.Add(-time.Duration(step) * time.Second), End: first},
-			Detail: detail, Query: query.query})
+			Detail: detail, Query: query.queryFor(name)})
 	}
 	return changes
 }

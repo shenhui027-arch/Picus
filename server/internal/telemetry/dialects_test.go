@@ -326,7 +326,7 @@ func TestSiteDialects(t *testing.T) {
 		t.Errorf("scrape query = %s", probe)
 	}
 	var ids []string
-	for _, q := range dir.rcaQueries(map[string]int{"host": 15}, dir.byName["node_exporter"], newModule("", "", "").traceMetricProbe(t.Context(), nil, config.Component{})) {
+	for _, q := range dir.rcaQueries(map[string]int{"host": 15}, dir.byName["node_exporter"], newModule("", "", "").traceMetricProbe(t.Context(), nil, config.Component{}), nil) {
 		if q.family != "host" {
 			continue
 		}

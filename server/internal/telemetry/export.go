@@ -256,7 +256,9 @@ func (m *Module) ServiceGraph(ctx context.Context, window time.Duration) ([]Grap
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	graph := m.traceMetricProbe(ctx, prom, base).graph
+	at := m.now()
+	dialects, _ := m.traceMetricProbeAt(ctx, prom, base, timeRange{at.Add(-window), at})
+	graph := dialects.graph
 	type key struct {
 		client, clientNamespace, clientEnvironment, server, serverNamespace, serverEnvironment, connectionType, virtualNode, dbSystem,
 		serverAddress, serverPort string
@@ -269,7 +271,6 @@ func (m *Module) ServiceGraph(ctx context.Context, window time.Duration) ([]Grap
 			l("client_server_address"), l("client_server_port")}
 	}
 	const by = `sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment, connection_type, virtual_node, client_db_system, client_server_address, client_server_port) (%s)`
-	at := m.now()
 	seconds := window / time.Second
 	if window%time.Second > 0 {
 		seconds++
@@ -326,15 +327,26 @@ func (m *Module) ActiveServices(ctx context.Context, window time.Duration) ([]Se
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	trace := m.traceMetricProbe(ctx, prom, base)
+	at := m.now()
+	dialects, _ := m.traceMetricProbeAt(ctx, prom, base, timeRange{at.Add(-window), at})
+	trace := dialects.traceMetrics
 	seconds := window / time.Second
 	if window%time.Second > 0 {
 		seconds++
 	}
-	query := fmt.Sprintf(`group by (%s) (increase(%s[%ds]) > 0)`, trace.serviceDims(), trace.span.requests, max(1, seconds))
-	vector, _, err := m.instantVector(ctx, prom, query, m.now())
+	query := func(trace traceMetrics) string {
+		return fmt.Sprintf(`group by (%s) (increase(%s[%ds]) > 0)`, trace.serviceDims(), trace.span.requests, max(1, seconds))
+	}
+	vector, _, err := m.instantVector(ctx, prom, query(trace), at)
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
+	}
+	if alt := dialects.alt; alt != nil {
+		other, _, err := m.instantVector(ctx, prom, query(*alt), at)
+		if err != nil {
+			return nil, m.upstream(prometheusSource, err)
+		}
+		vector = trace.mergeVectors(vector, *alt, other)
 	}
 	out := make([]ServiceID, 0, len(vector))
 	for _, s := range vector {
