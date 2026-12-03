@@ -142,8 +142,12 @@ func reconcileRestoredDB(ctx context.Context, pool *pgxpool.Pool) error {
 		if err != nil {
 			return err
 		}
+		deliveryCount, err := managed.QuarantineRestored(ctx, tx)
+		if err != nil {
+			return err
+		}
 		return auth.AuditDetailIn(ctx, tx, "system", "database.restore_reconciled", "database",
-			map[string]any{"action_requests": actionCount, "change_runs": runCount})
+			map[string]any{"action_requests": actionCount, "change_runs": runCount, "managed_deliveries": deliveryCount})
 	})
 	if err != nil {
 		return fmt.Errorf("处理数据库恢复标记: %w", err)
