@@ -76,6 +76,37 @@ type executeArgs struct {
 
 func (executeArgs) Kind() string { return "managed_execute" }
 
+const reasonInterrupted = "interrupted"
+
+// QuarantineRestored marks deliveries that may have executed after the snapshot and removes their jobs.
+// During rollback the new binary runs this against the old schema. Keep it compatible with v0.1.1 and later.
+func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
+	var supported bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pg_constraint c
+		WHERE c.conrelid = to_regclass('public.managed_deliveries')
+		  AND c.conname = 'managed_deliveries_status_check' AND c.contype = 'c'
+		  AND strpos(pg_get_constraintdef(c.oid), quote_literal($1::text)) > 0
+		  AND (SELECT count(*) FROM pg_attribute a
+		       WHERE a.attrelid = c.conrelid AND NOT a.attisdropped
+		         AND a.attname IN ('id', 'status', 'result_code', 'sealed', 'finished_at')) = 5
+	)`, StatusUnknown).Scan(&supported)
+	if err != nil || !supported {
+		return 0, err // The restored schema may predate managed delivery reconciliation.
+	}
+
+	var count int64
+	err = tx.QueryRow(ctx, `WITH affected AS (
+		UPDATE managed_deliveries
+		SET status = $1, result_code = $2, sealed = NULL, finished_at = now()
+		WHERE status IN ('approved', 'running') RETURNING id
+	), removed AS (
+		DELETE FROM jobs j USING affected a WHERE j.kind = $3 AND j.args->>'delivery_id' = a.id::text
+	)
+	SELECT count(*) FROM affected`, StatusUnknown, reasonInterrupted, (executeArgs{}).Kind()).Scan(&count)
+	return count, err
+}
+
 var executeOpts = &jobs.InsertOpts{MaxAttempts: 3}
 
 type executeWorker struct{ m *Module }
@@ -168,7 +199,7 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 	result := edgeproto.ManagedWriteResult{Code: "content_missing", Message: "下发内容已缺失"}
 	status := StatusFailed
 	if interrupted {
-		status, result = StatusUnknown, edgeproto.ManagedWriteResult{Code: "interrupted"}
+		status, result = StatusUnknown, edgeproto.ManagedWriteResult{Code: reasonInterrupted}
 	} else if !missingContent {
 		callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		raw, callErr := m.devs.Call(callCtx, delivery.DeviceID, edgeproto.MethodManagedWrite,

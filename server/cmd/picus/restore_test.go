@@ -4,6 +4,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/managed"
 	"picus/internal/store"
 	"picus/internal/testdb"
 )
@@ -52,11 +55,32 @@ func TestReconcileRestoredDB(t *testing.T) {
 		    ('action_execute', '{"request_id":1}', 3), ('action_execute', '{"request_id":2}', 3),
 		    ('change_run_dispatch', '{"step_id":1}', 3), ('change_run_dispatch', '{"step_id":2}', 3),
 		    ('change_run_advance', '{"run_id":1}', 3), ('change_run_advance', '{"run_id":3}', 3);`)
+	exec(`WITH device AS (
+		INSERT INTO devices (name) VALUES ('restore-target') RETURNING id
+	), target AS (
+		INSERT INTO managed_targets (kind, device_id, created_by, updated_by)
+		SELECT 'alertmanager', id, 'alice', 'alice' FROM device RETURNING id
+	), deliveries AS (
+		INSERT INTO managed_deliveries
+		    (target_id, sha256, size, sealed, status, "trigger", requested_by, result_code, finished_at)
+		SELECT id, status, 1, CASE WHEN status <> 'applied' THEN decode('01', 'hex') END, status, 'manual', 'alice',
+		       CASE WHEN status = 'applied' THEN 'unchanged' ELSE '' END,
+		       CASE WHEN status = 'applied' THEN now() - interval '1 day' END
+		FROM target CROSS JOIN (VALUES ('approved'), ('running'), ('pending'), ('applied')) AS states(status)
+		RETURNING id, status
+	)
+	INSERT INTO jobs (kind, args, max_attempts)
+	SELECT 'managed_execute', jsonb_build_object('delivery_id', id), 3 FROM deliveries
+	WHERE status IN ('approved', 'running')
+	UNION ALL
+	SELECT 'managed_reconcile', jsonb_build_object('target_id', id, 'version', 1, 'actor', 'alice'), 5 FROM target;`)
 	actionStates := `SELECT array_agg(status ORDER BY id) FROM action_requests`
+	deliveryStates := `SELECT array_agg(status ORDER BY sha256) FROM managed_deliveries`
 	if err := reconcileRestoredDB(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	check(actionStates, "approved", "running", "succeeded", "pending", "running", "approved")
+	check(deliveryStates, "applied", "approved", "pending", "running")
 
 	exec(`INSERT INTO jobs (kind, args, max_attempts, run_at) VALUES ('database_restore_pending', '{}', 1, 'infinity')`)
 	for range 2 { // The second start must not write a second audit event.
@@ -70,6 +94,21 @@ func TestReconcileRestoredDB(t *testing.T) {
 	check(`SELECT ARRAY[op_id] FROM change_run_steps WHERE id = 1`, "op-0123456789abcdef0123456789abcdef")
 	check(`SELECT ARRAY[successes::text] FROM change_run_eligibility WHERE scope_key = 'scope1'`, "0")
 	check(`SELECT array_agg(args->>'run_id') FROM jobs WHERE kind IN ('action_execute', 'change_run_dispatch', 'change_run_advance')`, "3")
+	check(deliveryStates, "applied", "unknown", "pending", "unknown")
+	check(`SELECT array_agg(result_code ORDER BY sha256) FROM managed_deliveries`, "unchanged", "interrupted", "", "interrupted")
+	check(`SELECT array_agg(sha256) FROM managed_deliveries WHERE sealed IS NOT NULL`, "pending")
+	check(`SELECT array_agg(sha256) FROM managed_deliveries WHERE finished_at IS NULL`, "pending")
+	check(`SELECT array_agg(kind ORDER BY id) FROM jobs WHERE kind IN ('managed_execute', 'managed_reconcile')`, "managed_reconcile")
 	check(`SELECT ARRAY[(SELECT count(*)::text FROM jobs WHERE kind = 'database_restore_pending'),
 		(SELECT count(*)::text FROM audit_log WHERE action = 'database.restore_reconciled')]`, "0", "1")
+	check(`SELECT ARRAY[detail->>'managed_deliveries'] FROM audit_log WHERE action = 'database.restore_reconciled'`, "2")
+
+	var deliveries int64
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		var err error
+		deliveries, err = managed.QuarantineRestored(ctx, tx)
+		return err
+	}); err != nil || deliveries != 0 {
+		t.Fatalf("repeat managed quarantine: got %d deliveries, err %v", deliveries, err)
+	}
 }
