@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,50 @@ import (
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 )
+
+type changeErrorCode string
+
+const (
+	codeClosed          changeErrorCode = "closed"
+	codeCloseForbidden  changeErrorCode = "close_forbidden"
+	codeInvalidCursor   changeErrorCode = "cursor_invalid"
+	codeInvalidID       changeErrorCode = "invalid_id"
+	codeInvalidOutcome  changeErrorCode = "invalid_outcome"
+	codeInvalidStatus   changeErrorCode = "invalid_status"
+	codeInvalidText     changeErrorCode = "invalid_text"
+	codeNotFound        changeErrorCode = "not_found"
+	codeInvalidPage     changeErrorCode = "page_invalid"
+	codeInvalidPageSize changeErrorCode = "page_size_invalid"
+	codeTitleRequired   changeErrorCode = "title_required"
+)
+
+var changeErrorTexts = map[changeErrorCode]string{
+	codeClosed:          "变更已关闭",
+	codeCloseForbidden:  "只有创建者或管理员可以收尾",
+	codeInvalidCursor:   "变更列表游标无效",
+	codeInvalidID:       "变更编号无效",
+	codeInvalidOutcome:  "结果必须为 success、failed 或 partial",
+	codeInvalidStatus:   "变更状态必须为 open 或 closed",
+	codeInvalidText:     "文本不能包含空字符",
+	codeNotFound:        "变更不存在",
+	codeInvalidPage:     "页码必须是正整数",
+	codeInvalidPageSize: "每页条数必须是正整数",
+	codeTitleRequired:   "请填写变更标题",
+}
+
+// ErrorCodes lists the suffixes translated under errors.change.
+func ErrorCodes() []string {
+	codes := make([]string, 0, len(changeErrorTexts))
+	for code := range changeErrorTexts {
+		codes = append(codes, string(code))
+	}
+	slices.Sort(codes)
+	return codes
+}
+
+func (code changeErrorCode) write(w http.ResponseWriter, status int) {
+	httpapi.WriteErrorCode(w, status, "change."+string(code), changeErrorTexts[code])
+}
 
 // Register adds the change-record API. All routes are operator; closing is further limited to the
 // creator or an admin (CloseRecord). Error codes use the "change." prefix.
@@ -40,11 +85,11 @@ func (m *Module) createHTTP(w http.ResponseWriter, r *http.Request, user auth.Us
 	}
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.title_required", "请填写变更标题")
+		codeTitleRequired.write(w, http.StatusBadRequest)
 		return
 	}
 	if strings.ContainsRune(in.Title+in.Component+in.FromVersion+in.ToVersion, 0) {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.invalid_text", "文本不能包含空字符")
+		codeInvalidText.write(w, http.StatusBadRequest)
 		return
 	}
 	record, err := m.Create(r.Context(), user.ID, user.Username, in)
@@ -59,7 +104,7 @@ func (m *Module) listHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	query := r.URL.Query()
 	status := query.Get("status")
 	if status != "" && status != StatusOpen && status != StatusClosed {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.invalid_status", "变更状态必须为 open 或 closed")
+		codeInvalidStatus.write(w, http.StatusBadRequest)
 		return
 	}
 	cursorMode := query.Has("cursor")
@@ -69,19 +114,19 @@ func (m *Module) listHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if cursorMode {
 		after, ok = decodeListCursor(query.Get("cursor"))
 		if !ok {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.cursor_invalid", "变更列表游标无效")
+			codeInvalidCursor.write(w, http.StatusBadRequest)
 			return
 		}
 	} else {
 		page, ok = httpapi.PositiveInt(query.Get("page"), 1)
 		if !ok {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.page_invalid", "页码必须是正整数")
+			codeInvalidPage.write(w, http.StatusBadRequest)
 			return
 		}
 	}
 	pageSize, ok := httpapi.PositiveInt(query.Get("page_size"), 50)
 	if !ok {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.page_size_invalid", "每页条数必须是正整数")
+		codeInvalidPageSize.write(w, http.StatusBadRequest)
 		return
 	}
 	pageSize = min(pageSize, 200)
@@ -137,13 +182,13 @@ func decodeListCursor(cursor string) (listCursor, bool) {
 func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.invalid_id", "变更编号无效")
+		codeInvalidID.write(w, http.StatusBadRequest)
 		return
 	}
 	detail, err := m.Get(r.Context(), id, user.Username)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "change.not_found", "变更不存在")
+		codeNotFound.write(w, http.StatusNotFound)
 	case err != nil:
 		httpapi.Fail(slog.Default(), w, r, err)
 	default:
@@ -154,7 +199,7 @@ func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, user auth.User)
 func (m *Module) closeHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.invalid_id", "变更编号无效")
+		codeInvalidID.write(w, http.StatusBadRequest)
 		return
 	}
 	var in Close
@@ -164,21 +209,21 @@ func (m *Module) closeHTTP(w http.ResponseWriter, r *http.Request, user auth.Use
 	switch in.Outcome {
 	case OutcomeSuccess, OutcomeFailed, OutcomePartial:
 	default:
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.invalid_outcome", "结果必须为 success、failed 或 partial")
+		codeInvalidOutcome.write(w, http.StatusBadRequest)
 		return
 	}
 	if strings.ContainsRune(in.Note, 0) {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.invalid_text", "文本不能包含空字符")
+		codeInvalidText.write(w, http.StatusBadRequest)
 		return
 	}
 	record, err := m.CloseRecord(r.Context(), id, user.ID, user.Username, user.Can("admin"), in)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "change.not_found", "变更不存在")
+		codeNotFound.write(w, http.StatusNotFound)
 	case errors.Is(err, errOwner):
-		httpapi.WriteErrorCode(w, http.StatusForbidden, "change.close_forbidden", "只有创建者或管理员可以收尾")
+		codeCloseForbidden.write(w, http.StatusForbidden)
 	case errors.Is(err, ErrClosed):
-		httpapi.WriteErrorCode(w, http.StatusConflict, "change.closed", "变更已关闭")
+		codeClosed.write(w, http.StatusConflict)
 	case err != nil:
 		httpapi.Fail(slog.Default(), w, r, err)
 	default:

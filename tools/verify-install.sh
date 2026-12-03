@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end check of deploy/install.sh on a stand-in for a clean Linux machine: a docker-in-docker
 # container (Alpine, busybox sh) with its own daemon, images, volumes and ports. Nothing is started
-# on this machine's own daemon except one machine at a time, a throwaway registry and a private network.
+# on this machine's own daemon except the run's build and test containers and their private resources.
 #   A (registry as an internal mirror, own data directory, root):
 #     refusals (port taken, damaged package, foreign or writable install directory) -> install with a
 #     polluted environment -> again -> status -> apply (a changed value, a mistyped key) -> custom alert rule
@@ -12,47 +12,103 @@
 #   B (no route out): install from the offline bundle, then as an unprivileged member of the docker
 #     group without the bundled observability stack
 # Limits: nested Docker is not a systemd host; no firewall, SELinux or real disks are involved.
-# While it builds the second version it puts one migration into the source tree and removes it again.
-# Usage: tools/verify-install.sh        (not part of the gate: it takes a quarter of an hour)
+# Usage: tools/verify-install.sh [--keep]   (not part of the gate: it takes a quarter of an hour)
 set -euo pipefail
+KEEP=0
+if [[ ${1:-} == --keep ]]; then
+  KEEP=1
+  shift
+fi
+if (( $# )); then
+  echo "Usage: $0 [--keep]" >&2
+  exit 2
+fi
 ROOT=$(git rev-parse --show-toplevel); cd "$ROOT"
 export MSYS_NO_PATHCONV=1
-VERSION=0.0.1-verify
-NEXT=0.0.2-verify
-ID=picus-verify
-REGISTRY_PORT=${VERIFY_REGISTRY_PORT:-5999}
-MIGRATION=server/internal/store/migrations/20991231000000_verify_install.sql
-VERIFY_WORK=""
 
+VERIFY_WORK=$(mktemp -d "${TMPDIR:-/tmp}/picus-verify-install.XXXXXXXX")
+SUFFIX=${VERIFY_WORK##*.}
+ID=picus-verify-install-${SUFFIX,,}
+VERSION=0.0.1-verify-${SUFFIX,,}
+NEXT=0.0.2-verify-${SUFFIX,,}
+RUN_FILTER=label=picus.verify.run=$ID
+LABELS=(--label picus.verify=install --label "picus.verify.run=$ID")
+PHASE_A=picus.verify.phase=a
+
+remove_labeled() {
+  local kind=$1 listed
+  local -a ids remove_args=()
+  shift
+  listed=$(docker "$kind" ls -q --filter "$RUN_FILTER" "$@") || return
+  [[ -n $listed ]] || return 0
+  mapfile -t ids <<< "${listed//$'\r'/}"
+  if [[ $kind == container ]]; then remove_args=(-f); fi
+  docker "$kind" rm "${remove_args[@]}" "${ids[@]}" >/dev/null
+}
 cleanup() {
-  rm -f "$ROOT/$MIGRATION"
-  docker rm -fv $ID-a $ID-b $ID-registry >/dev/null 2>&1 || true
-  docker network rm $ID-net $ID-offline >/dev/null 2>&1 || true
-  # shellcheck disable=SC2046
-  docker rmi $(docker images -q "127.0.0.1:$REGISTRY_PORT/*/*") picus/picus:$VERSION picus/picus:$NEXT >/dev/null 2>&1 || true
-  [ -z "$VERIFY_WORK" ] || rm -rf "$VERIFY_WORK"
+  local result=$? failed=0
+  trap '' INT TERM
+  if (( KEEP )); then
+    printf 'Kept run %s (filter %s) and work directory %s\n' "$ID" "$RUN_FILTER" "$VERIFY_WORK"
+    exit "$result"
+  fi
+  remove_labeled container -a || failed=1
+  remove_labeled network || failed=1
+  remove_labeled volume || failed=1
+  remove_labeled image || failed=1
+  if (( ! failed )) && rm -rf -- "$VERIFY_WORK"; then
+    exit "$result"
+  fi
+  printf 'Cleanup failed for %s; retained work directory %s\n' "$RUN_FILTER" "$VERIFY_WORK" >&2
+  if (( ! result )); then result=1; fi
+  exit "$result"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-cleanup
-mkdir -p "$ROOT/dist"
-VERIFY_WORK=$(mktemp -d "$ROOT/dist/.picus-verify.XXXXXX")
+
+# Use a native absolute path for Docker bind mounts on Git Bash.
+native_work=$(cd "$VERIFY_WORK" && { pwd -W 2>/dev/null || pwd -P; })
+VERIFY_WORK=$native_work
+SOURCE=$VERIFY_WORK/source
+mkdir "$SOURCE"
+GIT_METADATA=$(git rev-parse --absolute-git-dir)
+# Keep local source edits, without copying the checkout's Git files, caches or build outputs.
+git ls-files -z --cached --others --exclude-standard -- .dockerignore deploy server tools web |
+  while IFS= read -r -d '' path; do
+    if [[ -f $path || -L $path ]]; then printf '%s\0' "$path"; fi
+  done | tar --null -T - -cf - | tar -xf - -C "$SOURCE"
 export PICUS_EDGE_RECORD="$VERIFY_WORK/release.json"
 export PICUS_EDGE_DIST="$VERIFY_WORK/dist"
-cp deploy/edge/release.json "$PICUS_EDGE_RECORD"
+export PICUS_VERIFY_RUN=$ID
+export BUILDX_CONFIG="$VERIFY_WORK/buildx"
+cp "$SOURCE/deploy/edge/release.json" "$PICUS_EDGE_RECORD"
 
 say() { printf '\n=== %s ===\n' "$*"; }
-in_a() { docker exec $ID-a sh -c "$1"; }
-in_b() { docker exec $ID-b sh -c "$1"; }
+in_a() { docker exec "$ID-a" sh -c "$1"; }
+in_b() { docker exec "$ID-b" sh -c "$1"; }
 must_fail() { if "$@"; then echo "expected a failure: $*"; exit 1; fi; }
+build_release() (
+  cd "$SOURCE"
+  # Read the checkout's commit metadata while release.sh uses the private work tree.
+  # The Windows Docker client needs path conversion for some release.sh arguments.
+  env -u MSYS_NO_PATHCONV GIT_DIR="$GIT_METADATA" GIT_WORK_TREE="$SOURCE" tools/release.sh "$@" --allow-dirty
+)
 
 say "build two release packages (the second has one more migration) and the offline bundle"
-# Without path conversion the Windows docker client cannot open the image file release.sh loads.
-env -u MSYS_NO_PATHCONV tools/release.sh "$VERSION" --bundle --allow-dirty
-printf -- '-- +goose Up\nCREATE TABLE verify_install_next (id INT);\n\n-- +goose Down\nDROP TABLE verify_install_next;\n' > "$MIGRATION"
-env -u MSYS_NO_PATHCONV tools/release.sh "$NEXT" --allow-dirty
-rm -f "$MIGRATION"
+docker network create "${LABELS[@]}" "$ID-net" >/dev/null
+for volume in buildkit gomod gocache; do
+  docker volume create "${LABELS[@]}" "$ID-$volume" >/dev/null
+done
+docker run -d --privileged --name "$ID-buildkit" "${LABELS[@]}" --network "$ID-net" \
+  -v "$ID-buildkit:/var/lib/buildkit" moby/buildkit:buildx-stable-1 >/dev/null
+docker buildx create --name "$ID" --driver remote "docker-container://$ID-buildkit" >/dev/null
+build_release "$VERSION" --bundle
+migration=$SOURCE/server/internal/store/migrations/20991231000000_verify_install.sql
+rm -f -- "$migration"
+printf -- '-- +goose Up\nCREATE TABLE verify_install_next (id INT);\n\n-- +goose Down\nDROP TABLE verify_install_next;\n' \
+  > "$migration"
+build_release "$NEXT"
 ARCH=$(docker info --format '{{.Architecture}}' | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 PKG=/dist/picus-$VERSION-linux-$ARCH
 BUNDLE=/dist/picus-$VERSION-images-$ARCH.tar.gz
@@ -60,24 +116,30 @@ PKG_NEXT=/dist/picus-$NEXT-linux-$ARCH
 test -f "$PICUS_EDGE_DIST/${PKG##*/}/SHA256SUMS"
 test -f "$PICUS_EDGE_DIST/${BUNDLE##*/}.sha256"
 
-machine() {  # machine <a|b> <network> [dockerd options]: one machine at a time, each runs a whole stack
-  local name=$ID-$1 network=$2; shift 2
-  docker run -d --privileged --name "$name" --network "$network" -e DOCKER_TLS_CERTDIR= -v "$PICUS_EDGE_DIST:/dist:ro" \
-    docker:27-dind "$@" >/dev/null
+machine() {  # machine <a|b> <network> [dockerd options]
+  local phase=$1 name=$ID-$1 network=$2; shift 2
+  docker volume create "${LABELS[@]}" "$name-data" >/dev/null
+  docker run -d --privileged --name "$name" "${LABELS[@]}" --label "picus.verify.phase=$phase" \
+    --network "$network" -e DOCKER_TLS_CERTDIR= -v "$name-data:/var/lib/docker" \
+    -v "$PICUS_EDGE_DIST:/dist:ro" docker:27-dind "$@" >/dev/null
   for _ in $(seq 1 60); do docker exec "$name" docker info >/dev/null 2>&1 && break; sleep 1; done
   docker exec "$name" docker info >/dev/null
 }
 
 say "start machine A and the registry"
-docker network create $ID-net >/dev/null
-docker run -d --name $ID-registry --network $ID-net -p "127.0.0.1:$REGISTRY_PORT:5000" registry:2 >/dev/null
-machine a $ID-net --insecure-registry $ID-registry:5000
+docker volume create "${LABELS[@]}" "$ID-registry-data" >/dev/null
+docker run -d --name "$ID-registry" "${LABELS[@]}" --label "$PHASE_A" --network "$ID-net" \
+  -v "$ID-registry-data:/var/lib/registry" registry:2 >/dev/null
+machine a "$ID-net" --insecure-registry "$ID-registry:5000"
 
 say "fill the registry with the third-party images (stands in for an internal mirror)"
-docker exec $ID-a sh -c "cd $PKG && POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=$VERSION docker compose -f compose.yaml -f compose.release.yaml config --images" |
+in_a "cd $PKG && POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=$VERSION docker compose -f compose.yaml -f compose.release.yaml config --images" |
   tr -d '\r' | grep -v '^picus/picus:' | while read -r image; do
-    docker tag "$image" "127.0.0.1:$REGISTRY_PORT/$image"
-    docker push -q "127.0.0.1:$REGISTRY_PORT/$image" >/dev/null
+    mirror=$ID-registry:5000/$image
+    docker save "$image" | docker exec -i "$ID-a" docker load >/dev/null
+    docker exec "$ID-a" docker tag "$image" "$mirror"
+    docker exec "$ID-a" docker push -q "$mirror" >/dev/null
+    docker exec "$ID-a" docker image rm "$mirror" "$image" >/dev/null
   done
 
 OPTIONS="--registry $ID-registry:5000 --data-dir /srv/picus-data --grafana-port 127.0.0.1:5281"
@@ -129,7 +191,7 @@ say "A: a custom alert rule reaches Prometheus (the platform can write the share
 # A console save writes the rule into catalog.d and answers only after Prometheus has reloaded and
 # reports it. The password is the product's documented first-run default, on an instance that exists
 # for this check alone.
-docker exec -i $ID-a sh -eu <<'EOS'
+docker exec -i "$ID-a" sh -eu <<'EOS'
 api=http://127.0.0.1:5280/api/v1
 json='Content-Type: application/json'
 cookie=$(wget -q -S -O /dev/null --header "$json" --post-data '{"username":"admin","password":"123456"}' "$api/auth/login" 2>&1 |
@@ -215,9 +277,9 @@ in_a "grep -q '技能：备份里有 1 个自定义技能，平台可用 1 个' 
 in_a "grep -q '\[通过\] 通知路由：内置 Alertmanager 运行中的路由与通知策略一致' /tmp/full.out"
 
 say "B: no route out"
-docker rm -fv $ID-a $ID-registry >/dev/null
-docker network create --internal $ID-offline >/dev/null
-machine b $ID-offline
+if (( ! KEEP )); then remove_labeled container -a --filter "label=$PHASE_A"; fi
+docker network create --internal "${LABELS[@]}" "$ID-offline" >/dev/null
+machine b "$ID-offline"
 must_fail in_b "wget -q -T 5 -O /dev/null http://registry-1.docker.io/v2/"
 must_fail in_b "sh $PKG/install.sh install --skip-checks"
 
@@ -233,7 +295,7 @@ in_b "su op -c 'sh $PKG/install.sh install --dir /home/op/picus --bundle $BUNDLE
 in_b "su op -c '$OP status' && wget -q -O - http://127.0.0.1:18080/healthz"
 test "$(in_b 'docker ps --format "{{.Names}}" | wc -l' | tr -d '\r ')" = 2
 say "B: the non-root installer can back up and upgrade with Picus-owned UI files"
-docker exec -i $ID-b sh -eu <<'EOS'
+docker exec -i "$ID-b" sh -eu <<'EOS'
 api=http://127.0.0.1:18080/api/v1
 json='Content-Type: application/json'
 cookie=$(wget -q -S -O /dev/null --header "$json" --post-data '{"username":"admin","password":"123456"}' "$api/auth/login" 2>&1 |

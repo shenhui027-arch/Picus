@@ -130,21 +130,47 @@ func TestChangeListCursorAfterClosingLatest(t *testing.T) {
 	}
 }
 
-func TestChangeListRejectsInvalidCursor(t *testing.T) {
+func TestChangeValidationErrorCodes(t *testing.T) {
 	var m Module
-	for _, cursor := range []string{"!", "aW52YWxpZA"} {
-		r := httptest.NewRequest(http.MethodGet, "/api/v1/changes?cursor="+url.QueryEscape(cursor), nil)
-		w := httptest.NewRecorder()
-		m.listHTTP(w, r, auth.User{})
-		var response struct {
-			Code string `json:"code"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
-			t.Fatal(err)
-		}
-		if w.Code != http.StatusBadRequest || response.Code != "change.cursor_invalid" {
-			t.Fatalf("cursor %q: %d %s", cursor, w.Code, w.Body)
-		}
+	const route = "/api/v1/changes"
+	for _, tc := range []struct {
+		code, method, path, id, body string
+		handler                      func(http.ResponseWriter, *http.Request, auth.User)
+	}{
+		{"title_required", "POST", route, "", `{"title":" "}`, m.createHTTP},
+		{"invalid_text", "POST", route, "", `{"title":"bad\u0000title"}`, m.createHTTP},
+		{"invalid_status", "GET", route + "?status=unknown", "", "", m.listHTTP},
+		{"cursor_invalid", "GET", route + "?cursor=%21", "", "", m.listHTTP},
+		{"cursor_invalid", "GET", route + "?cursor=aW52YWxpZA", "", "", m.listHTTP},
+		{"page_invalid", "GET", route + "?page=0", "", "", m.listHTTP},
+		{"page_size_invalid", "GET", route + "?page_size=-1", "", "", m.listHTTP},
+		{"invalid_id", "GET", route + "/bad", "bad", "", m.getHTTP},
+		{"invalid_id", "POST", route + "/0/close", "0", `{}`, m.closeHTTP},
+		{"invalid_outcome", "POST", route + "/1/close", "1", `{"outcome":"unknown"}`, m.closeHTTP},
+		{"invalid_text", "POST", route + "/1/close", "1", `{"outcome":"success","note":"bad\u0000note"}`, m.closeHTTP},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			r.Header.Set("Content-Type", "application/json")
+			r.SetPathValue("id", tc.id)
+			w := httptest.NewRecorder()
+			tc.handler(w, r, auth.User{})
+			checkChangeError(t, w, http.StatusBadRequest, "change."+tc.code)
+		})
+	}
+}
+
+func checkChangeError(t *testing.T, w *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	var response struct {
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != status || response.Code != code || response.Error == "" {
+		t.Fatalf("got %d %s, want %d with code %q and a fallback message", w.Code, w.Body, status, code)
 	}
 }
 
@@ -171,6 +197,10 @@ func TestChangeLifecycle(t *testing.T) {
 		r.SetPathValue("id", strconv.FormatInt(id, 10))
 		w := httptest.NewRecorder()
 		handler(w, r, user)
+		if code, ok := result.(string); ok {
+			checkChangeError(t, w, want, code)
+			return
+		}
 		if w.Code != want {
 			t.Fatalf("%s %s: got %d %s, want %d", method, path, w.Code, w.Body.String(), want)
 		}
@@ -195,6 +225,7 @@ func TestChangeLifecycle(t *testing.T) {
 	if err := m.CanLink(ctx, id+1); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("missing change: %v", err)
 	}
+	call(m.getHTTP, other, "GET", route+"/"+strconv.FormatInt(id+1, 10), "", id+1, http.StatusNotFound, "change.not_found")
 	if _, err := pool.Exec(ctx, `INSERT INTO terminal_windows
 		(request_id, device_id, device_name, username, user_id, starts_at, expires_at, change_id)
 		VALUES (101, 3, 'edge', $1, $2, now(), now() + interval '1 hour', $3),
@@ -244,13 +275,13 @@ func TestChangeLifecycle(t *testing.T) {
 	}
 
 	const label = `{"outcome":"partial","note":"restarted one node"}`
-	call(m.closeHTTP, other, "POST", detailPath+"/close", label, id, http.StatusForbidden, nil)
+	call(m.closeHTTP, other, "POST", detailPath+"/close", label, id, http.StatusForbidden, "change.close_forbidden")
 	var closed Record
 	call(m.closeHTTP, admin, "POST", detailPath+"/close", label, id, http.StatusOK, &closed)
 	if closed.Outcome != OutcomePartial || closed.ClosedBy != admin.Username || closed.ClosedAt == nil {
 		t.Fatalf("closed: %+v", closed)
 	}
-	call(m.closeHTTP, owner, "POST", detailPath+"/close", label, id, http.StatusConflict, nil)
+	call(m.closeHTTP, owner, "POST", detailPath+"/close", label, id, http.StatusConflict, "change.closed")
 	if err := m.CanLink(ctx, id); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed change was linkable: %v", err)
 	}

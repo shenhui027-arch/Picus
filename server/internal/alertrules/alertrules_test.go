@@ -233,11 +233,9 @@ func TestCatalogWritePublishesAndRevertsOnFailure(t *testing.T) {
 	telemetryModule := telemetry.New(cfg, log)
 	source := fixedSource(prometheus.URL)
 	telemetryModule.UseSources(source)
-	previousService, previousRules := activeService.Load(), activeRules.Load()
-	t.Cleanup(func() {
-		activeService.Store(previousService)
-		activeRules.Store(previousRules)
-	})
+	keepPackageState(t)
+	previousRules := activeRules.Load()
+	t.Cleanup(func() { activeRules.Store(previousRules) })
 	s := New(testPool, telemetryModule, nil, nil, cfg, log)
 	s.UseSources(source)
 	if err := catalog.Activate(root); err != nil {

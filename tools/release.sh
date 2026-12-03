@@ -185,6 +185,22 @@ cp deploy/Dockerfile "$EDGE_DOCKERFILE"
 EDGE_CONTEXT="$EDGE_CONTEXT" EDGE_DOCKERFILE="$EDGE_DOCKERFILE" bash -eu -o pipefail -c '
   . tools/edge-inputs.sh
   edge_base_images
+  if [[ -n ${PICUS_VERIFY_RUN:-} ]]; then
+    # Scope the scanner to the verification run, including its two Go cache mounts.
+    docker() {
+      if [[ $1 != run ]]; then command docker "$@"; return; fi
+      shift
+      local arg
+      local -a args=(run --name "$PICUS_VERIFY_RUN-edge-inputs" --label picus.verify=install --label "picus.verify.run=$PICUS_VERIFY_RUN")
+      for arg; do
+        case $arg in
+          picus-gomod:*|picus-gocache:*) arg=$PICUS_VERIFY_RUN-${arg#picus-} ;;
+        esac
+        args+=("$arg")
+      done
+      command docker "${args[@]}"
+    }
+  fi
   inputs=$(edge_inputs)
   printf "%s\n" "$inputs" "$EDGE_GO_IMAGE" "$EDGE_BASE_IMAGE" "${edge_build_flags[*]}" \
     "$edge_oci_platforms" "$edge_oci_output" "$edge_docker_output" "${edge_gzip_flags[*]}" "$edge_image_name"
@@ -240,8 +256,10 @@ if [ -z "$NEW_EDGE" ] && [ -d "$EDGE_OUT" ]; then
 else
   PUBLISH_EDGE=1
   mkdir -p "$EDGE_SOURCE"
-  BUILDER=picus-edge-release
-  if ! docker buildx inspect "$BUILDER" > /dev/null 2>&1; then
+  BUILDER=${PICUS_VERIFY_RUN:-picus-edge-release}
+  if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
+    docker buildx inspect "$BUILDER" > /dev/null
+  elif ! docker buildx inspect "$BUILDER" > /dev/null 2>&1; then
     docker buildx create --name "$BUILDER" --driver docker-container > /dev/null
   fi
   set -- --build-arg EDGE_GO_IMAGE="$EDGE_GO_IMAGE" --build-arg EDGE_VERSION="$EV"
@@ -288,7 +306,11 @@ assert_release_versions() {
     echo "平台镜像内嵌的 Edge 版本应为 $V，读取结果为 '$actual'。" >&2
     exit 1
   fi
-  if ! actual=$(MSYS_NO_PATHCONV=1 docker run --rm --platform "linux/$ARCH" -v "$EDGE_BINARIES:/e:ro" \
+  set --
+  if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
+    set -- --name "$PICUS_VERIFY_RUN-edge-version" --label picus.verify=install --label "picus.verify.run=$PICUS_VERIFY_RUN"
+  fi
+  if ! actual=$(MSYS_NO_PATHCONV=1 docker run --rm "$@" --platform "linux/$ARCH" -v "$EDGE_BINARIES:/e:ro" \
     "$EDGE_BASE_IMAGE" "/e/picus-edge-linux-$ARCH" version) || [ "$actual" != "$V" ]; then
     echo "Edge $ARCH 二进制应报告版本 $V，实际输出为 '$actual'。" >&2
     exit 1
@@ -353,16 +375,28 @@ if [ -n "$PUBLISH_EDGE" ]; then
 fi
 
 export DOCKER_BUILDKIT=1
-bash -eu -c '. tools/build-cache.sh; pull_base_images "$1"' sh "$EDGE_DOCKERFILE"
+if [ -z "${PICUS_VERIFY_RUN:-}" ]; then
+  bash -eu -c '. tools/build-cache.sh; pull_base_images "$1"' sh "$EDGE_DOCKERFILE"
+fi
 printf '%s\n' "$EV" > "$EDGE_BINARIES/EDGE_VERSION"
 set -- --build-arg VERSION="$V" --build-arg BUILD_COMMIT="$BUILD_COMMIT" --build-arg COMMIT_TIME="$COMMIT_TIME" \
   --build-context "edge-binaries=$EDGE_FILES"
 [ -z "${GOPROXY:-}" ] || set -- "$@" --build-arg GOPROXY="$GOPROXY"
-docker build -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "$@" -t "picus/picus:$V" .
+if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
+  docker buildx build --builder "$PICUS_VERIFY_RUN" --load --provenance=false \
+    --label picus.verify=install --label "picus.verify.run=$PICUS_VERIFY_RUN" \
+    -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "$@" -t "picus/picus:$V" .
+else
+  docker build -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "$@" -t "picus/picus:$V" .
+fi
 image_id=$(docker image inspect --format '{{.Id}}' "picus/picus:$V")
 printf '%s\n' "$image_id" | grep -Eq '^sha256:[0-9a-f]{64}$'
 # The platform hands these binaries to hosts; refuse a package whose image carries other ones.
-image_box=$(docker create "picus/picus:$V")
+set --
+if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
+  set -- --name "$PICUS_VERIFY_RUN-image-check" --label picus.verify=install --label "picus.verify.run=$PICUS_VERIFY_RUN"
+fi
+image_box=$(docker create "$@" "picus/picus:$V")
 for edge_arch in amd64 arm64; do
   shipped=$(docker cp "$image_box:/usr/local/share/picus/edge/picus-edge-linux-$edge_arch" - | tar -xOf - | sha256sum)
   built=$(sha256sum < "$EDGE_BINARIES/picus-edge-linux-$edge_arch")
@@ -420,5 +454,7 @@ if [ -n "$NEW_EDGE" ]; then
   fi
 fi
 
-docker image rm -f "picus/picus:$V" >/dev/null 2>&1 || true
-bash -c '. tools/build-cache.sh; trim_build_cache'
+if [ -z "${PICUS_VERIFY_RUN:-}" ]; then
+  docker image rm -f "picus/picus:$V" >/dev/null 2>&1 || true
+  bash -c '. tools/build-cache.sh; trim_build_cache'
+fi

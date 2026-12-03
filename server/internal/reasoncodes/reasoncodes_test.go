@@ -14,6 +14,7 @@ import (
 	"picus/internal/agenttools"
 	"picus/internal/alertrules"
 	"picus/internal/changerun"
+	"picus/internal/changes"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
 	"picus/internal/skills"
@@ -45,6 +46,7 @@ func codes() map[string]map[string][]string {
 		"actions": {"failure": actions.ActionOpReasonCodes()},
 		"errors": {
 			"alertrules": alertrules.ErrorCodes(),
+			"change":     changes.ErrorCodes(),
 			"change_run": changerun.ErrorCodes(),
 			"connection": telemetry.ConnectionCauses(),
 		},

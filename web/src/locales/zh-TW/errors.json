@@ -314,9 +314,17 @@
     "not_found": "這份報告不存在或已超過恢復期限"
   },
   "change": {
+    "closed": "變更已關閉",
+    "close_forbidden": "只有建立者或管理員可以結束變更",
+    "invalid_id": "變更編號無效",
+    "invalid_outcome": "結果必須為 success、failed 或 partial",
+    "invalid_status": "變更狀態必須為 open 或 closed",
+    "invalid_text": "文字不能包含空字元",
+    "not_found": "變更不存在",
     "page_invalid": "頁碼必須是正整數",
     "page_size_invalid": "每頁條數必須是正整數",
-    "cursor_invalid": "變更清單游標無效，請重新整理後再試"
+    "cursor_invalid": "變更記錄游標無效，請重新整理後再試",
+    "title_required": "請填寫變更標題"
   },
   "change_skill": {
     "invalid_id": "技能編號無效",

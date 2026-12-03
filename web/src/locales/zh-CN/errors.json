@@ -314,9 +314,17 @@
     "not_found": "这份报告不存在或已超过恢复期限"
   },
   "change": {
+    "closed": "变更已关闭",
+    "close_forbidden": "只有创建者或管理员可以结束变更",
+    "invalid_id": "变更编号无效",
+    "invalid_outcome": "结果必须为 success、failed 或 partial",
+    "invalid_status": "变更状态必须为 open 或 closed",
+    "invalid_text": "文字不能包含空字符",
+    "not_found": "变更不存在",
     "page_invalid": "页码必须是正整数",
     "page_size_invalid": "每页条数必须是正整数",
-    "cursor_invalid": "变更列表游标无效，请刷新后重试"
+    "cursor_invalid": "变更记录游标无效，请刷新后再试",
+    "title_required": "请填写变更标题"
   },
   "change_skill": {
     "invalid_id": "技能编号无效",
