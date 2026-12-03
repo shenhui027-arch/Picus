@@ -108,6 +108,7 @@ func TestRulerDelivery(t *testing.T) {
 	server := httptest.NewServer(mimir)
 	defer server.Close()
 	cfg := config.Config{Alerting: config.Alerting{Rules: config.AlertRuleDelivery{Tenant: "team-a"}}}
+	keepPackageState(t)
 	s := New(nil, nil, nil, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.UseSources(fixedSource(server.URL + "/prometheus"))
 	ctx := context.Background()
@@ -216,8 +217,7 @@ func newExternalRuleTestService(t *testing.T, source config.Component, log *slog
 	}
 	source.Name = "Prometheus"
 	cfg := config.Config{Components: []config.Component{source}}
-	before := activeService.Load()
-	t.Cleanup(func() { activeService.Store(before) })
+	keepPackageState(t)
 	return New(nil, telemetry.New(cfg, log), nil, nil, cfg, log)
 }
 

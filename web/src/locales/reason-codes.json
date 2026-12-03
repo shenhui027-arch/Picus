@@ -79,6 +79,19 @@
       "too_many_rules",
       "write_failed"
     ],
+    "change": [
+      "close_forbidden",
+      "closed",
+      "cursor_invalid",
+      "invalid_id",
+      "invalid_outcome",
+      "invalid_status",
+      "invalid_text",
+      "not_found",
+      "page_invalid",
+      "page_size_invalid",
+      "title_required"
+    ],
     "change_run": [
       "bad_binding",
       "bad_params",

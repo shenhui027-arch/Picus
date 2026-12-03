@@ -69,18 +69,26 @@ func readRuleGroups(content []byte) ([]rulefmt.RuleGroup, error) {
 	return groups.Groups, nil
 }
 
+// keepPackageState restores every package-level hook New replaces when the test ends.
+func keepPackageState(t *testing.T) {
+	t.Helper()
+	before := activeService.Load()
+	t.Cleanup(func() {
+		activeService.Store(before)
+		// The publisher is installed alongside activeService by New.
+		if before == nil {
+			anomaly.UsePublisher(nil)
+		} else {
+			anomaly.UsePublisher(before.publish)
+		}
+	})
+}
+
 func newBundledAnomalyService(t *testing.T, reader Rules, reload http.HandlerFunc, dir string) *Service {
 	t.Helper()
 	server := httptest.NewServer(reload)
 	t.Cleanup(server.Close)
-	before := activeService.Load()
-	t.Cleanup(func() {
-		activeService.Store(before)
-		anomaly.UsePublisher(nil)
-		if before != nil {
-			anomaly.UsePublisher(before.publish)
-		}
-	})
+	keepPackageState(t)
 	cfg := config.Config{RulesDir: dir, PrometheusReloadURL: server.URL + "/-/reload"}
 	s := New(nil, reader, nil, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.UseSources(fixedSource(server.URL))
@@ -607,7 +615,6 @@ func TestAnomalyCatalogPublishes(t *testing.T) {
 	server := httptest.NewServer(mimir)
 	t.Cleanup(server.Close)
 	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
-	t.Cleanup(func() { anomaly.UsePublisher(nil) })
 	setTestRuleCatalog(t, nil)
 	restoreTestAnomalies(t)
 	root := t.TempDir()
@@ -643,6 +650,33 @@ detect: {absolute_min: 5}
 	mimir.mu.Unlock()
 	if !unchanged {
 		t.Fatal("invalid pack replaced the Ruler group")
+	}
+}
+
+func TestKeepPackageStateRestoresNewHooks(t *testing.T) {
+	mimir := &fakeMimir{}
+	server := httptest.NewServer(mimir)
+	t.Cleanup(server.Close)
+	setTestRuleCatalog(t, nil)
+	previous := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+	t.Run("replace", func(t *testing.T) {
+		keepPackageState(t)
+		replacement := New(nil, nil, nil, nil, config.Config{}, previous.log)
+		if activeService.Load() != replacement {
+			t.Fatal("New did not install the replacement service")
+		}
+	})
+	if activeService.Load() != previous {
+		t.Fatal("cleanup did not restore the previous service")
+	}
+	dir, _ := catalog.Lookup(anomaly.RulesDir)
+	if err := dir.PublishActive(t.Context()); err != nil {
+		t.Fatalf("PublishActive after cleanup: %v", err)
+	}
+	mimir.mu.Lock()
+	defer mimir.mu.Unlock()
+	if mimir.anomalies == "" {
+		t.Fatal("cleanup did not restore the previous anomaly publisher")
 	}
 }
 

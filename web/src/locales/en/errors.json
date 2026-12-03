@@ -314,9 +314,17 @@
     "not_found": "This report does not exist or can no longer be restored"
   },
   "change": {
+    "closed": "This change is already closed",
+    "close_forbidden": "Only the creator or an administrator can close this change",
+    "invalid_id": "Invalid change ID",
+    "invalid_outcome": "Outcome must be success, failed, or partial",
+    "invalid_status": "Change status must be open or closed",
+    "invalid_text": "Text cannot contain null characters",
+    "not_found": "Change not found",
     "page_invalid": "Page number must be a positive integer",
     "page_size_invalid": "Page size must be a positive integer",
-    "cursor_invalid": "The change list cursor is invalid; refresh and try again"
+    "cursor_invalid": "The change list cursor is invalid; refresh and try again",
+    "title_required": "Enter a title for the change"
   },
   "change_skill": {
     "invalid_id": "Invalid skill ID",
