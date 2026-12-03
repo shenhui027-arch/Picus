@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,7 +40,7 @@ type replyOptions struct {
 	Language     string `json:"language"`
 	ReplyTo      int64  `json:"reply_to_message_id,omitempty"`
 	TemplateKey  string `json:"template_key,omitempty"`
-	// Context is the page object the asker is looking at; it only shapes this turn and is not stored.
+	// Context is the page object the asker is looking at.
 	Context *pageContext `json:"context"`
 }
 
@@ -87,7 +88,7 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	m.respond(w, r, user, id, body.replyOptions, func(ctx context.Context, modelName string) (turn, error) {
-		return m.begin(ctx, user, id, content, body.ModelID, modelName)
+		return m.begin(ctx, user, id, content, body.ModelID, modelName, body.Context)
 	})
 }
 
@@ -99,7 +100,12 @@ func (m *Module) retry(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	var body replyOptions
-	if !httpapi.ReadJSON(w, r, &body) || !body.check(w, m.language) {
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	// Retrying answers the original message, including its stored context.
+	body.Context = nil
+	if !body.check(w, m.language) {
 		return
 	}
 	m.respond(w, r, user, id, body, func(ctx context.Context, modelName string) (turn, error) {
@@ -286,9 +292,9 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
 		content = q.framedAnswer()
 	}
-	if opts.Context != nil {
-		// Data in the user turn, never in the instructions; the stored message stays as typed.
-		content = opts.Context.framed() + "\n\n" + content
+	var pagePrefix string
+	if subject := cmp.Or(turn.user.Context, opts.Context); subject != nil {
+		pagePrefix = subject.framed() + "\n\n"
 	}
 	if selected != nil {
 		content += pageTemplateNote(*selected)
@@ -306,7 +312,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	in := runInput{client: client, model: model, tools: tools, language: opts.Language,
 		instructions: m.instructionsFor(ctx, instructions, opts.Language), reasoning: opts.Reasoning,
-		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask, steering: steering, pageHistory: pageHistory}
+		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask, steering: steering, pageHistory: pageHistory, pagePrefix: pagePrefix}
 	onCompact := func() {
 		stream.send("notice", map[string]string{"message": "正在压缩较早的对话", "code": "assistant.compacting"})
 	}
@@ -366,7 +372,8 @@ type runInput struct {
 	language     string // of the reply, and of a summary written for it
 	history      []llm.Message
 	pageHistory  pageHistoryContext
-	truncated    bool // older turns were left out of history
+	pagePrefix   string // framed data for the current user message
+	truncated    bool   // older turns were left out of history
 	tools        []agent.Tool
 	loaded       []string // tools loaded earlier in the conversation
 	reasoning    string
@@ -476,7 +483,7 @@ type turn struct {
 }
 
 // begin stores the user message and the empty assistant message that the stream will fill.
-func (m *Module) begin(ctx context.Context, user auth.User, id int64, content string, modelID *int64, modelName string) (turn, error) {
+func (m *Module) begin(ctx context.Context, user auth.User, id int64, content string, modelID *int64, modelName string, subject *pageContext) (turn, error) {
 	return m.startTurn(ctx, user, id, modelID, modelName, "assistant.message", func(tx pgx.Tx, t *turn) error {
 		var err error
 		if t.prior, err = messages(ctx, tx, id); err != nil {
@@ -486,8 +493,8 @@ func (m *Module) begin(ctx context.Context, user auth.User, id int64, content st
 			return err
 		}
 		t.content = content
-		t.user, err = scanMessage(tx.QueryRow(ctx, `INSERT INTO assistant_messages (conversation_id, role, content) VALUES ($1, 'user', $2)
-			RETURNING `+messageColumns, id, content))
+		t.user, err = scanMessage(tx.QueryRow(ctx, `INSERT INTO assistant_messages (conversation_id, role, content, page_context) VALUES ($1, 'user', $2, $3)
+			RETURNING `+messageColumns, id, content, subject))
 		return err
 	})
 }

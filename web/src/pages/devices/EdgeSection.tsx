@@ -214,15 +214,46 @@ function GrantOptions({ grants, onChange, disabled }: { grants: Grants; onChange
   );
 }
 
+/**
+ * localhost, 127.0.0.0/8 (also IPv4-mapped, which URL writes as [::ffff:7f00:1]), ::1 and the
+ * unspecified 0.0.0.0 and [::]: an address that names whichever machine runs the command.
+ */
+function isLoopback(url: URL): boolean {
+  const host = url.hostname.replace(/\.$/, '').toLowerCase();
+  return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '[::]' || host === '0.0.0.0'
+    || /^127(\.\d{1,3}){3}$/.test(host) || /^\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\]$/.test(host);
+}
+
+function edgeAddress(raw: string): URL | null {
+  const address = raw.trim();
+  if (!URL.canParse(address) || /[?#]/.test(address)) return null;
+  const url = new URL(address);
+  return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password ? url : null;
+}
+
+/** Where the copied command points the Edge: server.public_url, else the console's own address unless it is loopback, else what the admin typed. */
+export function edgeCommandServer(browser: URL, configured: string, entered: string): URL | null {
+  const server = edgeAddress(configured);
+  if (server) return server;
+  if (!isLoopback(browser)) return browser;
+  const manual = edgeAddress(entered);
+  return manual && !isLoopback(manual) ? manual : null;
+}
+
+const shellArgument = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+
+export function edgeCommandPrefix(server: URL): string {
+  const base = server.href.replace(/\/+$/, '');
+  return `curl -fsSLg ${shellArgument(base + '/api/v1/devices/edge/install.sh')} | sudo sh -s -- --server ${shellArgument(base)}`;
+}
+
 /** The command that upgrades an enrolled host's Edge in place: no token, grants and credential kept. */
-function UpgradeCommand() {
+function UpgradeCommand({ server }: { server: URL }) {
   const { t } = useTranslation('devices');
   const recommended = useDevices().data?.recommended_edge;
   const [copyFailed, setCopyFailed] = useState(false);
-  const origin = window.location.origin;
-  const curlFlags = origin.includes('[') ? '-fsSLg' : '-fsSL';
-  const insecure = window.location.protocol === 'http:';
-  const command = `curl ${curlFlags} ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --upgrade${insecure ? ' --insecure' : ''}`;
+  const insecure = server.protocol === 'http:';
+  const command = `${edgeCommandPrefix(server)} --upgrade${insecure ? ' --insecure' : ''}`;
   const copy = async () => {
     const ok = await copyToClipboard(command);
     setCopyFailed(!ok);
@@ -250,17 +281,20 @@ export function EdgeSection() {
   const kubeCreate = useCreateEnrollmentToken();
   const [copyFailed, setCopyFailed] = useState(false);
   const [grants, setGrants] = useState<Grants>(defaultGrants);
+  const [enteredAddress, setEnteredAddress] = useState('');
   const [kubeNodes, setKubeNodes] = useState('');
   const [kubeSocket, setKubeSocket] = useState('');
   const isAdmin = me.data?.role === 'admin';
   // The token lives in the mutation result only: never in the URL, storage or logs.
   const issued = create.data;
-  const origin = window.location.origin;
-  const curlFlags = origin.includes('[') ? '-fsSLg' : '-fsSL';
-  const insecure = window.location.protocol === 'http:';
+  const configured = info.data?.public_url ?? '';
+  const browser = new URL(window.location.origin);
+  const needsAddress = !info.isPending && !edgeAddress(configured) && isLoopback(browser);
+  const server = info.isPending ? null : edgeCommandServer(browser, configured, enteredAddress);
+  const insecure = server?.protocol === 'http:';
   const tokenPlaceholder = t('edge.tokenPlaceholder');
   const userPlaceholder = t('edge.grants.userPlaceholder');
-  const prefix = `curl ${curlFlags} ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --token `;
+  const prefix = server ? `${edgeCommandPrefix(server)} --token ` : '';
   const suffix = `${insecure ? ' --insecure' : ''}${grantFlags(grants, userPlaceholder)}`;
   const command = `${prefix}${issued?.token ?? tokenPlaceholder}${suffix}`;
   const incomplete =
@@ -288,6 +322,18 @@ export function EdgeSection() {
 
   const online = devices.data?.items.filter(device => device.status === 'online').length ?? 0;
 
+  const addressField = needsAddress && (
+    <div className="flex flex-col gap-1.5">
+      {isAdmin && (
+        <label className="flex flex-col gap-1 text-[13px] font-medium">
+          {t('edge.serverAddress')}
+          <Input value={enteredAddress} onChange={event => setEnteredAddress(event.target.value)} aria-invalid={!!enteredAddress.trim() && !server} placeholder="https://picus.example.com" spellCheck={false} className="font-mono" />
+        </label>
+      )}
+      <p className="text-[13px] text-muted">{t('edge.serverAddressHint')}</p>
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-4">
       <Panel title={<span className="inline-flex items-center gap-1">{t('edge.enrollTitle')}<InfoTip>{t('edge.requirement')}</InfoTip></span>}>
@@ -299,14 +345,15 @@ export function EdgeSection() {
           </TabsList>
           <TabsContent value="host" className="pt-0">
             <div className="flex flex-col gap-3 px-4 py-3.5">
+              {addressField}
               {insecure && <WarningBanner title={t('edge.insecureTitle')}>{t('edge.insecureBody')}</WarningBanner>}
-              <pre tabIndex={0} aria-label={t('edge.commandLabel')} className="whitespace-pre-wrap break-words rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">
+              {server && <pre tabIndex={0} aria-label={t('edge.commandLabel')} className="whitespace-pre-wrap break-words rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">
                 {prefix}
                 {issued ? <span className="break-all">{issued.token}</span> : <span className="whitespace-nowrap">{tokenPlaceholder}</span>}
                 {grants.terminal && !grants.terminalUser.trim()
                   ? suffix.split(userPlaceholder).map((part, i) => (i === 0 ? part : <span key={i}><span className="whitespace-nowrap">{userPlaceholder}</span>{part}</span>))
                   : suffix}
-              </pre>
+              </pre>}
               <GrantOptions grants={grants} onChange={setGrants} disabled={!isAdmin} />
               {issued && (
                 <p role="status" className="ui-reveal text-[13px] leading-5">{t('edge.tokenNote', { time: formatAt(issued.expires_at, info.data?.site.timezone) })}</p>
@@ -316,8 +363,8 @@ export function EdgeSection() {
               {me.data && !isAdmin && <p className="text-[13px] text-muted">{t('edge.adminOnly')}</p>}
               {isAdmin && (
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="primary" disabled={create.isPending} onClick={generate}>{create.isPending ? t('edge.generating') : issued ? t('edge.regenerate') : t('edge.generate')}</Button>
-                  {issued && <Button disabled={incomplete} onClick={() => void copyCommand()}>{t('edge.copy')}</Button>}
+                  <Button variant="primary" disabled={!server || create.isPending} onClick={generate}>{create.isPending ? t('edge.generating') : issued ? t('edge.regenerate') : t('edge.generate')}</Button>
+                  {issued && <Button disabled={!server || incomplete} onClick={() => void copyCommand()}>{t('edge.copy')}</Button>}
                 </div>
               )}
             </div>
@@ -325,7 +372,10 @@ export function EdgeSection() {
           <TabsContent value="kubernetes" className="pt-0">
             <KubernetesInstall create={kubeCreate} nodes={kubeNodes} onNodesChange={setKubeNodes} socket={kubeSocket} onSocketChange={setKubeSocket} />
           </TabsContent>
-          <TabsContent value="upgrade" className="pt-0"><UpgradeCommand /></TabsContent>
+          <TabsContent value="upgrade" className="pt-0">
+            {addressField && <div className="px-4 pt-3.5">{addressField}</div>}
+            {server && <UpgradeCommand server={server} />}
+          </TabsContent>
         </Tabs>
       </Panel>
 

@@ -1,7 +1,7 @@
 import { Fragment, startTransition, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 import { ArrowLeft, GitBranch } from 'lucide-react';
-import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
@@ -9,8 +9,8 @@ import { Button, Drawer, EmptyState, IconButton, InfoTip, Input, PageHeader, Pan
 import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
-import { defaultLogQuery, exploreLogQuery } from './links';
-import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
+import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
+import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchVolume, logLimit, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
 import { facetValue, toggleFacet, withoutFacet } from './logqlFacets';
 
 const maxBars = 120;
@@ -399,12 +399,29 @@ export function LogsPage() {
   const config = useTelemetryConfig();
   const serviceLabel = config.data?.loki_service_label ?? 'service_name';
   const defaultQuery = defaultLogQuery(serviceLabel);
-  const queryReady = params.has('q') || !config.isPending;
-  const applied = exploreLogQuery(params, serviceLabel);
   const fromParam = params.get('from');
   const toParam = params.get('to');
   const fixed = useMemo(() => fixedRange(fromParam, toParam), [fromParam, toParam]);
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
+  const service = params.has('q') ? '' : params.get('service') ?? '';
+  const requestedNamespace = service ? params.get('namespace') ?? '' : '';
+  const requestedEnvironment = service ? params.get('environment') ?? '' : '';
+  // Probed within this service's streams, so a label other services carry does not count as this one's scope.
+  const serviceSelector = logServiceSelector(serviceLabel, service);
+  const identity = useQueries({
+    queries: logIdentityLabels.map(label => ({
+      queryKey: ['telemetry', 'log-label', label, serviceSelector, range.start, range.end],
+      queryFn: () => fetchLogLabelValues(label, range, serviceSelector),
+      enabled: !config.isPending && (label === 'service_namespace' ? !!requestedNamespace : !!requestedEnvironment),
+      placeholderData: keepPreviousData,
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  const scope = logServiceScope(params, Object.fromEntries(logIdentityLabels.map((label, index) => [label, identity[index]?.data])));
+  const queryReady = params.has('q') || (!config.isPending && !identity.some(query => query.isLoading));
+  const partialScope = queryReady && (requestedNamespace !== scope.namespace || requestedEnvironment !== scope.environment) && !!service;
+  const applied = exploreLogQuery(params, serviceLabel, scope);
   const [draft, setDraft] = useState(applied);
   const [runSeq, setRunSeq] = useState(0);
   const subjectRange = useMemo(() => rangeToIso(range), [range]);
@@ -431,7 +448,7 @@ export function LogsPage() {
     // The router applies the new URL in a transition; re-anchoring in the same one keeps the old query from being fetched again.
     startTransition(() => {
       const next = new URLSearchParams(params);
-      next.set('q', query);
+      if (query !== applied || next.has('q')) next.set('q', query);
       if (fixed) {
         next.set('from', String(fixed.start));
         next.set('to', String(fixed.end));
@@ -504,6 +521,9 @@ export function LogsPage() {
             </div>
             <Button type="submit" variant="primary" disabled={!queryReady}>{t('logs.run')}</Button>
           </form>
+          {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn">
+            {t('scope.partial', { scope: [service, scope.namespace, scope.environment].filter(Boolean).join(' / ') })}
+          </p>}
         </div>
       }
     >

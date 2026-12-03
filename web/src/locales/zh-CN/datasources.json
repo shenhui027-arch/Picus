@@ -58,7 +58,10 @@
     "title": "把 {{name}} 恢复为默认配置？",
     "body": "这里保存的地址和凭据会被删除，回到部署时的默认地址，立即生效。",
     "confirm": "恢复默认",
-    "done": "{{name}} 已恢复默认"
+    "done": "{{name}} 已恢复默认",
+    "confirmUnbind": "解绑并恢复默认",
+    "unbinds_one": "同时会解绑 {{count}} 个从这个 Grafana 选取的数据源：",
+    "unbinds_other": "同时会解绑 {{count}} 个从这个 Grafana 选取的数据源："
   },
   "errors": {
     "unknown_kind": "没有这种数据源",
@@ -73,7 +76,8 @@
     "grafana_unreachable": "连不上 Grafana，请检查地址和它是否在运行",
     "grafana_kind": "只有 Prometheus、Loki、Tempo 能经 Grafana 访问",
     "grafana_unknown_source": "Grafana 里没有这个数据源，或它的类型不对",
-    "invalid_grafana_uid": "Grafana 数据源 UID 太长"
+    "invalid_grafana_uid": "Grafana 数据源 UID 太长",
+    "unbind_changed": "要解绑的数据源有变化，请重新确认"
   },
   "secretUnreadable": "凭据失效",
   "secretUnreadableTip": "已保存的密码或令牌无法解密（主密钥变了），请在编辑里重新填写",
@@ -117,5 +121,16 @@
     },
     "matchedBy": "按主机名对上 {{hostname}} 台 · 按 IP 对上 {{ip}} 台",
     "matchedByIp": "按 IP：{{names}}"
+  },
+  "unbind": {
+    "title_one": "更换 Grafana 会解绑 {{count}} 个数据源",
+    "title_other": "更换 Grafana 会解绑 {{count}} 个数据源",
+    "confirm": "解绑并保存",
+    "fallsBackTo": "回退到",
+    "noFallback": "未配置",
+    "done_one": "{{count}} 个数据源已解绑",
+    "done_other": "{{count}} 个数据源已解绑",
+    "rebind": "重新绑定 {{name}}",
+    "dismiss": "知道了"
   }
 }

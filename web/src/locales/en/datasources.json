@@ -58,7 +58,10 @@
     "title": "Restore {{name}} to its default?",
     "body": "The URL and credentials saved here are deleted and the address from deployment takes over, right away.",
     "confirm": "Restore default",
-    "done": "{{name}} restored to default"
+    "done": "{{name}} restored to default",
+    "confirmUnbind": "Unbind and restore",
+    "unbinds_one": "It also unbinds {{count}} data source picked from this Grafana:",
+    "unbinds_other": "It also unbinds {{count}} data sources picked from this Grafana:"
   },
   "errors": {
     "unknown_kind": "No such data source",
@@ -73,7 +76,8 @@
     "grafana_unreachable": "Can't reach Grafana: check its address and that it's running",
     "grafana_kind": "Only Prometheus, Loki and Tempo can go through Grafana",
     "grafana_unknown_source": "Grafana has no such data source, or it's of another kind",
-    "invalid_grafana_uid": "That Grafana data source id is too long"
+    "invalid_grafana_uid": "That Grafana data source id is too long",
+    "unbind_changed": "The sources to unbind changed; confirm again"
   },
   "secretUnreadable": "Credentials unreadable",
   "secretUnreadableTip": "The saved password or token can't be decrypted (the master key changed); edit the source and enter it again",
@@ -117,5 +121,16 @@
     },
     "matchedBy": "Matched by hostname {{hostname}} · by IP {{ip}}",
     "matchedByIp": "By IP: {{names}}"
+  },
+  "unbind": {
+    "title_one": "Replacing Grafana unbinds {{count}} data source",
+    "title_other": "Replacing Grafana unbinds {{count}} data sources",
+    "confirm": "Unbind and save",
+    "fallsBackTo": "falls back to",
+    "noFallback": "Not configured",
+    "done_one": "{{count}} data source unbound",
+    "done_other": "{{count}} data sources unbound",
+    "rebind": "Rebind {{name}}",
+    "dismiss": "Dismiss"
   }
 }

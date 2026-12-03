@@ -1,6 +1,7 @@
 import { ApiError, apiError } from '../../lib/api';
+import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
 import { createSseParser } from './sse';
-import type { Reasoning, StreamEvent } from './types';
+import type { Message, Reasoning, StreamEvent } from './types';
 
 /** What a reply is generated with; the same for a new message and a retry. */
 export interface ReplyOptions {
@@ -15,11 +16,22 @@ export interface ReplyOptions {
 
 /** The page subject as the server takes it: the time range flattened into `from` / `to`. */
 export interface ReplyContext {
-  kind: string;
+  kind: SubjectKind;
   id: string;
   name: string;
   from?: string;
   to?: string;
+}
+
+/**
+ * The object the conversation was last asked about. The server keeps it with that user message, so
+ * it survives a reload and a retry is about it; the composer shows it when the page offers none.
+ */
+export function conversationSubject(messages: readonly Message[]): PageSubject | null {
+  const context = [...messages].reverse().find(message => message.role === 'user' && message.context)?.context;
+  if (!context) return null;
+  const { kind, id, name, from, to } = context;
+  return { kind, id, name, range: from && to ? { from, to } : undefined };
 }
 
 const eventTypes = new Set(['start', 'text', 'thinking', 'step_start', 'step_end', 'page', 'notice', 'retry', 'done']);

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -85,13 +87,38 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
-func send(h func(http.ResponseWriter, *http.Request, auth.User), method, kind, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "/", strings.NewReader(body))
+func send(h func(http.ResponseWriter, *http.Request, auth.User), method, kind, body string, query ...string) *httptest.ResponseRecorder {
+	path := "/"
+	if len(query) != 0 {
+		path += "?" + query[0]
+	}
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.SetPathValue("kind", kind)
 	rec := httptest.NewRecorder()
 	h(rec, req, auth.User{Username: "admin", Role: "admin"})
 	return rec
+}
+
+func unbindPreview(t *testing.T, rec *httptest.ResponseRecorder) []unboundSource {
+	t.Helper()
+	var body struct {
+		Items []unboundSource `json:"items"`
+		Total int             `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK ||
+		body.Items == nil || body.Total != len(body.Items) {
+		t.Fatalf("preview: %d %s (%v)", rec.Code, rec.Body.String(), err)
+	}
+	return body.Items
+}
+
+func confirmUnbindQuery(items []unboundSource) string {
+	tokens := make([]string, 0, len(items))
+	for _, item := range items {
+		tokens = append(tokens, item.ConfirmToken)
+	}
+	return "confirm_unbind=" + url.QueryEscape(strings.Join(tokens, ","))
 }
 
 func TestSavedSettingsApplyAtOnceAndNeverLeakTheSecret(t *testing.T) {
@@ -193,7 +220,7 @@ func TestCommittedSaveIsCurrentWithoutAnotherQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(pool, box, config.Config{Components: []config.Component{{Name: "Loki", URL: "http://env-loki:3100"}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := s.save(ctx, auth.User{Username: "admin", Role: "admin"}, "loki", Draft{URL: "http://saved-loki:3100", AuthType: "none"}); err != nil {
+	if _, err := s.save(ctx, auth.User{Username: "admin", Role: "admin"}, "loki", Draft{URL: "http://saved-loki:3100", AuthType: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Source("Loki").URL; got != "http://saved-loki:3100" {
@@ -239,6 +266,92 @@ func TestTestWithoutAuthTypeProbesWithoutSignIn(t *testing.T) {
 	}
 }
 
+func TestResetGrafanaConfirmsBindingsAcrossReplicas(t *testing.T) {
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx := t.Context()
+	if _, err := testPool.Exec(ctx, `TRUNCATE datasources, audit_log`); err != nil {
+		t.Fatal(err)
+	}
+	lockProbe, err := pgx.Connect(ctx, testPool.Config().ConnConfig.ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockProbe.Close(ctx)
+	grafana := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var lockAvailable bool
+		err := lockProbe.QueryRow(r.Context(), `SELECT pg_try_advisory_xact_lock(hashtextextended('picus.datasources', 0))`).Scan(&lockAvailable)
+		if err != nil || lockAvailable {
+			t.Errorf("datasource lock during the catalog lookup: available=%v, err=%v", lockAvailable, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"uid":"prod-prom","name":"Production","type":"prometheus"},{"uid":"logs","name":"Logs","type":"loki"}]`)
+	}))
+	defer grafana.Close()
+
+	box, err := secrets.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Components: []config.Component{{Name: "Prometheus", URL: "http://default-prom:9090"}}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	writer := New(testPool, box, cfg, log)
+	binder := New(testPool, box, cfg, log)
+	resetter := New(testPool, box, cfg, log)
+	if rec := send(writer.put, http.MethodPut, "grafana", `{"url":"`+grafana.URL+`","auth_type":"bearer","secret":"test-token"}`); rec.Code != http.StatusOK {
+		t.Fatalf("save Grafana: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(binder.put, http.MethodPut, "prometheus", `{"grafana_uid":"prod-prom"}`); rec.Code != http.StatusOK {
+		t.Fatalf("bind from another replica: %d %s", rec.Code, rec.Body.String())
+	}
+
+	preview := func() []unboundSource {
+		return unbindPreview(t, send(resetter.deleteSaved, http.MethodDelete, "grafana", "", "dry_run=1"))
+	}
+	initial := preview()
+	if len(initial) != 1 || initial[0].Kind != "prometheus" || initial[0].Name != "Prometheus" ||
+		initial[0].GrafanaName != "Production" || initial[0].FallbackURL != "http://default-prom:9090" || initial[0].ConfirmToken == "" {
+		t.Fatalf("initial reset preview: %+v", initial)
+	}
+	if rec := send(resetter.deleteSaved, http.MethodDelete, "grafana", ""); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "datasources.unbind_changed") {
+		t.Fatalf("unconfirmed reset: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(binder.put, http.MethodPut, "loki", `{"grafana_uid":"logs"}`); rec.Code != http.StatusOK {
+		t.Fatalf("add a binding after the preview: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(resetter.deleteSaved, http.MethodDelete, "grafana", "", confirmUnbindQuery(initial)); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "datasources.unbind_changed") {
+		t.Fatalf("stale reset: %d %s", rec.Code, rec.Body.String())
+	}
+	var audits int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'datasource.reset'`).Scan(&audits); err != nil || audits != 0 {
+		t.Fatalf("preview and rejected resets wrote audit rows: %d, %v", audits, err)
+	}
+	current := preview()
+	if len(current) != 2 || current[0].Kind != "loki" || current[1] != initial[0] {
+		t.Fatalf("bindings after rejected reset: %+v", current)
+	}
+	rec := send(resetter.deleteSaved, http.MethodDelete, "grafana", "", confirmUnbindQuery(current))
+	var reset Source
+	if err := json.Unmarshal(rec.Body.Bytes(), &reset); err != nil || rec.Code != http.StatusOK ||
+		reset.Origin != "default" || !slices.Equal(reset.Unbound, current) {
+		t.Fatalf("confirmed reset: %d %s (%v)", rec.Code, rec.Body.String(), err)
+	}
+	if got := resetter.Source("Prometheus").URL; got != "http://default-prom:9090" {
+		t.Fatalf("Prometheus fallback URL: %q", got)
+	}
+	if len(preview()) != 0 {
+		t.Fatal("bindings remained after reset")
+	}
+	if rec := send(writer.put, http.MethodPut, "loki", `{"grafana_uid":"logs"}`); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "datasources.grafana_not_configured") {
+		t.Fatalf("bind with the old Grafana cached by another replica: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 // A source chosen from Grafana's catalog is queried through Grafana's proxy with Grafana's token,
 // and is named after the Grafana data source.
 func TestSourceThroughGrafanaUsesTheProxyAndItsToken(t *testing.T) {
@@ -269,7 +382,7 @@ func TestSourceThroughGrafanaUsesTheProxyAndItsToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Components: []config.Component{
-		{Name: "Prometheus", ProbePath: "/api/v1/query?query=vector(1)"},
+		{Name: "Prometheus", URL: "http://default-prom:9090", ProbePath: "/api/v1/query?query=vector(1)"},
 		{Name: "Grafana", ProbePath: "/api/health"},
 	}}
 	s := New(testPool, box, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -297,11 +410,55 @@ func TestSourceThroughGrafanaUsesTheProxyAndItsToken(t *testing.T) {
 		got.Explore == nil || *got.Explore != (config.ExploreRef{UID: "prod-prom", Type: "prometheus", OrgID: 3}) {
 		t.Fatalf("source through grafana: %+v explore %+v", got, got.Explore)
 	}
-	// Another Grafana may hold another source under the same uid: pointing Grafana elsewhere drops the choice.
-	if rec := send(s.put, http.MethodPut, "grafana", `{"url":"http://other-grafana:3000","auth_type":"bearer","secret":"glsa_other"}`); rec.Code != http.StatusOK {
-		t.Fatalf("move grafana: %d %s", rec.Code, rec.Body.String())
+	draft := `{"url":"http://other-grafana:3000","auth_type":"bearer","secret":"glsa_other"}`
+	var auditsBefore, auditsAfter int
+	if err := testPool.QueryRow(ctx, "SELECT count(*) FROM audit_log").Scan(&auditsBefore); err != nil {
+		t.Fatal(err)
 	}
-	if got := s.Source("Prometheus"); got.URL != "" || got.AuthHeader != "" || got.Explore != nil {
+	preview := func() []unboundSource {
+		return unbindPreview(t, send(s.put, http.MethodPut, "grafana", draft, "dry_run=1"))
+	}
+	initial := preview()
+	if len(initial) != 1 || initial[0].Kind != "prometheus" || initial[0].FallbackURL != "http://default-prom:9090" || initial[0].ConfirmToken == "" {
+		t.Fatalf("initial preview: %+v", initial)
+	}
+	if err := testPool.QueryRow(ctx, "SELECT count(*) FROM audit_log").Scan(&auditsAfter); err != nil || auditsAfter != auditsBefore {
+		t.Fatalf("preview audit count: %d -> %d (%v)", auditsBefore, auditsAfter, err)
+	}
+	if s.Source("Grafana").URL != grafana.URL || s.Source("Prometheus").URL != got.URL {
+		t.Fatal("preview changed the active sources")
+	}
+	if rec := send(s.put, http.MethodPut, "grafana", draft); rec.Code != http.StatusConflict {
+		t.Fatalf("unconfirmed save: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE datasources SET updated_at = updated_at + interval '1 second' WHERE kind = 'prometheus'`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := send(s.put, http.MethodPut, "grafana", draft, confirmUnbindQuery(initial)); rec.Code != http.StatusConflict {
+		t.Fatalf("stale binding revision: %d %s", rec.Code, rec.Body.String())
+	}
+	initial = preview()
+	if rec := send(s.put, http.MethodPut, "loki", `{"grafana_uid":"logs"}`); rec.Code != http.StatusOK {
+		t.Fatalf("save Loki through Grafana: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(s.put, http.MethodPut, "grafana", draft, confirmUnbindQuery(initial)); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "datasources.unbind_changed") {
+		t.Fatalf("stale preview: %d %s", rec.Code, rec.Body.String())
+	}
+	if s.Source("Grafana").URL != grafana.URL || s.Source("Prometheus").URL != got.URL {
+		t.Fatal("stale confirmation changed the active sources")
+	}
+	current := preview()
+	if len(current) != 2 || current[0].Kind != "loki" || current[0].GrafanaName != "Logs" || current[0].FallbackURL != "" {
+		t.Fatalf("preview after Loki binding: %+v", current)
+	}
+	rec := send(s.put, http.MethodPut, "grafana", draft, confirmUnbindQuery(current))
+	var saved Source
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil || rec.Code != http.StatusOK ||
+		len(saved.Unbound) != 2 || saved.Unbound[0] != current[0] || saved.Unbound[1] != current[1] {
+		t.Fatalf("move grafana: %d %s (%v)", rec.Code, rec.Body.String(), err)
+	}
+	if got := s.Source("Prometheus"); got.URL != "http://default-prom:9090" || got.AuthHeader != "" || got.Explore != nil {
 		t.Fatalf("source still bound after grafana moved: %+v", got)
 	}
 }

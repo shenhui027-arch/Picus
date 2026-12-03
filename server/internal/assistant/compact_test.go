@@ -16,6 +16,40 @@ import (
 
 // --- without a database ---
 
+func TestHistoryKeepsPageContextAndSharesRepeatedFrames(t *testing.T) {
+	older := &pageContext{Kind: "incident", ID: "42", Name: "Payments", From: "2026-11-14T08:00:00Z", To: "2026-11-14T09:00:00Z"}
+	newer := *older
+	newer.From, newer.To = "2026-11-14T09:00:00Z", "2026-11-14T10:00:00Z"
+	prior := []Message{
+		{ID: 1, Role: "user", Content: "earlier question", Context: older},
+		{ID: 2, Role: "assistant", Content: "first reply"},
+		{ID: 3, Role: "user", Content: "question with a different window", Context: &newer},
+		{ID: 4, Role: "assistant", Content: "second reply"},
+		{ID: 5, Role: "user", Content: "follow-up", Context: &newer},
+		{ID: 6, Role: "assistant", Content: "third reply"},
+	}
+	turns, err := (&Module{}).renderHistory(t.Context(), prior, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentFrame := newer.framed() + "\n\n"
+	out, truncated := fit(compaction{}, turns, "current question", currentFrame, -1)
+	if truncated || len(out) != 7 ||
+		!strings.Contains(out[0].Text, `"id":"42"`) || !strings.Contains(out[0].Text, `"from":"2026-11-14T08:00:00Z"`) ||
+		out[2].Text != currentFrame+prior[2].Content || out[4].Text != prior[4].Content || out[6].Text != "current question" {
+		t.Fatalf("full history: %+v, truncated %t", out, truncated)
+	}
+	// The first kept message carries the frame again when budget drops the earlier copy.
+	out, truncated = fit(compaction{}, turns, "current question", currentFrame, turns[2].bytes()+len("current question"))
+	if !truncated || len(out) != 3 || out[0].Text != currentFrame+"follow-up" || out[2].Text != "current question" {
+		t.Fatalf("kept history: %+v, truncated %t", out, truncated)
+	}
+	out, truncated = fit(compaction{}, turns, "current question", currentFrame, len(currentFrame)+len("current question"))
+	if !truncated || len(out) != 1 || out[0].Text != currentFrame+"current question" {
+		t.Fatalf("current message only: %+v, truncated %t", out, truncated)
+	}
+}
+
 // The line leaves the answer the model may write and a margin; an unknown window or cap takes the
 // fallbacks, and an answer as large as the window is counted at half of it.
 func TestContextLimits(t *testing.T) {
@@ -285,7 +319,7 @@ func TestFitDropsTheSourcesBeforeTheSummary(t *testing.T) {
 		{"then the sources", len(bare) + len(last), true, false, false, true},
 		{"then the summary, the room going to the turns", len(bare) + len(last) - 1, false, false, true, true},
 	} {
-		out, truncated := fit(c, turns, last, x.room)
+		out, truncated := fit(c, turns, last, "", x.room)
 		text := ""
 		for _, m := range out {
 			text += m.Text + "\n"

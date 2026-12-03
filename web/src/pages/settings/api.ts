@@ -133,6 +133,19 @@ export interface Source {
   /** Set when Prometheus, Loki or Tempo is reached through Grafana's proxy instead of its own address. */
   grafana_uid: string;
   grafana_name: string;
+  /** Set by a save that replaced Grafana: the sources picked from the old one's catalog, now unbound. */
+  unbound?: UnboundSource[];
+}
+
+/** A source chosen from Grafana's catalog that replacing Grafana drops, and the address it falls back to. */
+export interface UnboundSource {
+  kind: SourceKind;
+  name: string;
+  grafana_name: string;
+  /** Empty when the configuration file names no address. */
+  fallback_url: string;
+  /** Names this binding as previewed; the save sends them back, in preview order, to confirm. */
+  confirm_token: string;
 }
 
 export interface Draft {
@@ -181,9 +194,33 @@ function useSourceMutation<Input>(request: (input: Input) => Promise<Source>) {
   });
 }
 
-export const useSaveSource = () => useSourceMutation(({ kind, ...draft }: Draft & { kind: SourceKind }) => api<Source>(`/datasources/${kind}`, { method: 'PUT', body: draft }));
+/**
+ * Where a source is saved. `dryRun` asks which Grafana bindings the save would drop, without saving;
+ * `confirmed` names the set the person agreed to drop, and the server refuses the save if it changed.
+ */
+export function sourcePath(kind: SourceKind, options: { dryRun?: boolean; confirmed?: readonly string[] } = {}): string {
+  const query = new URLSearchParams();
+  if (options.dryRun) query.set('dry_run', '1');
+  if (options.confirmed) query.set('confirm_unbind', options.confirmed.join(','));
+  const text = query.toString();
+  return `/datasources/${kind}${text ? `?${text}` : ''}`;
+}
 
-export const useResetSource = () => useSourceMutation((kind: SourceKind) => api<Source>(`/datasources/${kind}`, { method: 'DELETE' }));
+export const useSaveSource = () => useSourceMutation(({ kind, confirmed, ...draft }: Draft & { kind: SourceKind; confirmed?: string[] }) =>
+  api<Source>(sourcePath(kind, { confirmed }), { method: 'PUT', body: draft }));
+
+export const usePreviewSource = () => useMutation({
+  mutationFn: ({ kind, ...draft }: Draft & { kind: SourceKind }) =>
+    api<List<UnboundSource>>(sourcePath(kind, { dryRun: true }), { method: 'PUT', body: draft }),
+});
+
+/** Resetting Grafana drops the sources picked from its catalog too, so it takes the same preview and confirmation as a save. */
+export const resetSource = ({ kind, confirmed }: { kind: SourceKind; confirmed?: string[] }) =>
+  api<Source>(sourcePath(kind, { confirmed }), { method: 'DELETE' });
+export const previewReset = (kind: SourceKind) => api<List<UnboundSource>>(sourcePath(kind, { dryRun: true }), { method: 'DELETE' });
+
+export const useResetSource = () => useSourceMutation(resetSource);
+export const usePreviewReset = () => useMutation({ mutationFn: previewReset });
 
 /** Tries a draft without saving it. */
 export const useTestSource = () =>

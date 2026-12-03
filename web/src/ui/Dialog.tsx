@@ -57,13 +57,15 @@ export function DialogFooter({ children }: { children: ReactNode }) {
  * A yes/no before something that cannot be taken back: the consequence is the description. The
  * confirm button is `danger` unless `tone="primary"` (a reversible but noticeable change).
  */
-export function ConfirmDialog({ open, onOpenChange, title, children, confirm, pending, tone = 'danger', error, onConfirm }: {
+export function ConfirmDialog({ open, onOpenChange, title, children, confirm, pending, disabled, tone = 'danger', error, onConfirm }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   children?: ReactNode;
   confirm: string;
   pending?: boolean;
+  /** The confirm button stays off without a spinner: what it would act on is not known (the error says why). */
+  disabled?: boolean;
   tone?: 'danger' | 'primary';
   error?: string;
   onConfirm: () => void;
@@ -75,7 +77,7 @@ export function ConfirmDialog({ open, onOpenChange, title, children, confirm, pe
         {error && <p role="alert" className="ui-reveal m-0 text-[13px] text-bad">{error}</p>}
         <DialogFooter>
           <Button data-autofocus onClick={() => onOpenChange(false)}>{t('dialog.cancel')}</Button>
-          <Button variant={tone} disabled={pending} onClick={onConfirm}>
+          <Button variant={tone} disabled={pending || disabled} onClick={onConfirm}>
             {pending && <Spinner />}
             {confirm}
           </Button>

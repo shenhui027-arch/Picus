@@ -1378,13 +1378,8 @@ func (m *Module) recordDispatch(ctx context.Context, step StepRecord, receipt *e
 		case StepRefused:
 			if runStatus == "" {
 				if step.Direction == DirectionRollback {
-					switch refusal := precheckReason(detail, ReasonEdgeRefused); refusal {
-					case ReasonConfigBaseline, ReasonSourceVersion:
-						return m.stopRollback(ctx, tx, run, step, ReasonExternalChange, detail)
-					case ReasonBackupMissing, ReasonBackupExpired, ReasonBackupMismatch:
-						return m.stopRollback(ctx, tx, run, step, refusal, detail)
-					case ReasonArtifact:
-						return m.stopRollback(ctx, tx, run, step, ReasonRollbackManual, detail)
+					if manual := rollbackRefusalReason(detail); manual != "" {
+						return m.stopRollback(ctx, tx, run, step, manual, detail)
 					}
 				}
 				runStatus = RunPaused
@@ -1395,6 +1390,18 @@ func (m *Module) recordDispatch(ctx context.Context, step StepRecord, receipt *e
 		}
 		return m.queueAdvance(ctx, tx, run.ID, time.Time{})
 	})
+}
+
+func rollbackRefusalReason(detail string) string {
+	switch refusal := precheckReason(detail, ReasonEdgeRefused); refusal {
+	case ReasonConfigBaseline, ReasonSourceVersion:
+		return ReasonExternalChange
+	case ReasonBackupMissing, ReasonBackupExpired, ReasonBackupMismatch:
+		return refusal
+	case ReasonArtifact:
+		return ReasonRollbackManual
+	}
+	return ""
 }
 
 func satisfiesWrite(run Run, step StepRecord, receipt *edgeproto.ChangeReceipt) bool {

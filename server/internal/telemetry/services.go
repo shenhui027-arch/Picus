@@ -358,7 +358,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			return nil
 		})
 		logs.Go(func() error {
-			data.logNames, data.lokiErr = m.lokiLabelValues(ctx, data.logServiceLabel, tr)
+			data.logNames, data.lokiErr = m.lokiLabelValues(ctx, data.logServiceLabel, tr, "")
 			return nil
 		})
 		logs.Go(func() error {

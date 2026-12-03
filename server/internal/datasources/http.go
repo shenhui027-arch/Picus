@@ -22,20 +22,21 @@ const (
 
 // Source is a data source as the settings page shows it. It never carries the secret.
 type Source struct {
-	Kind             string     `json:"kind"`
-	Name             string     `json:"name"`
-	URL              string     `json:"url"`
-	PublicURL        string     `json:"public_url"`
-	AuthType         string     `json:"auth_type"`
-	Username         string     `json:"username"`
-	HasSecret        bool       `json:"has_secret"`
-	SecretUnreadable bool       `json:"secret_unreadable"`
-	GrafanaUID       string     `json:"grafana_uid"`
-	GrafanaName      string     `json:"grafana_name"`
-	GrafanaType      string     `json:"grafana_type"`
-	Origin           string     `json:"origin"` // "default" (configuration file) or "saved"
-	UpdatedAt        *time.Time `json:"updated_at"`
-	UpdatedBy        string     `json:"updated_by"`
+	Kind             string          `json:"kind"`
+	Name             string          `json:"name"`
+	URL              string          `json:"url"`
+	PublicURL        string          `json:"public_url"`
+	AuthType         string          `json:"auth_type"`
+	Username         string          `json:"username"`
+	HasSecret        bool            `json:"has_secret"`
+	SecretUnreadable bool            `json:"secret_unreadable"`
+	GrafanaUID       string          `json:"grafana_uid"`
+	GrafanaName      string          `json:"grafana_name"`
+	GrafanaType      string          `json:"grafana_type"`
+	Origin           string          `json:"origin"` // "default" (configuration file) or "saved"
+	UpdatedAt        *time.Time      `json:"updated_at"`
+	UpdatedBy        string          `json:"updated_by"`
+	Unbound          []unboundSource `json:"unbound,omitempty"`
 }
 
 func (s *Service) Register(r *httpapi.Router) {
@@ -79,7 +80,12 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 }
 
 func (s *Service) grafanaCatalog(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	items, err := s.catalog(r.Context())
+	rows, err := s.rows(r.Context(), s.pool)
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	items, err := s.catalog(r.Context(), rows)
 	switch {
 	case errors.Is(err, errGrafanaNotConfigured):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "datasources.grafana_not_configured", errGrafanaNotConfigured.Error())
@@ -185,8 +191,17 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request, actor auth.User) {
 	if !ok {
 		return
 	}
-	err := s.save(r.Context(), actor, kind, d)
+	if s.writeUnbindPreview(w, r, kind, d.URL) {
+		return
+	}
+	source, err := s.save(r.Context(), actor, kind, d, unbindConfirmation(r))
+	s.respond(w, r, source, err)
+}
+
+func (s *Service) respond(w http.ResponseWriter, r *http.Request, source Source, err error) {
 	switch {
+	case errors.Is(err, errUnbindChanged):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "datasources.unbind_changed", "Grafana 绑定已变化，请重新预估并确认")
 	case errors.Is(err, errSecretRequired):
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.secret_required", "请填写密码或令牌")
 	case errors.Is(err, errSecretUnreadable):
@@ -199,8 +214,10 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request, actor auth.User) {
 		httpapi.WriteErrorCode(w, http.StatusBadGateway, "datasources.grafana_auth", errGrafanaAuth.Error())
 	case errors.Is(err, errGrafanaUnreachable):
 		httpapi.WriteErrorCode(w, http.StatusBadGateway, "datasources.grafana_unreachable", err.Error())
+	case err != nil:
+		httpapi.Fail(s.log, w, r, err)
 	default:
-		s.respond(w, r, kind, err)
+		httpapi.WriteJSON(w, http.StatusOK, source)
 	}
 }
 
@@ -209,20 +226,34 @@ func (s *Service) deleteSaved(w http.ResponseWriter, r *http.Request, actor auth
 	if !ok {
 		return
 	}
-	s.respond(w, r, kind, s.reset(r.Context(), actor, kind))
-}
-
-// respond answers with the source's new state after a change, or the failure.
-func (s *Service) respond(w http.ResponseWriter, r *http.Request, kind string, err error) {
-	var rows map[string]saved
-	if err == nil {
-		rows, err = s.rows(r.Context(), s.pool)
-	}
-	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
+	name, _ := nameOf(kind)
+	if s.writeUnbindPreview(w, r, kind, s.cfg.Component(name).URL) {
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, s.view(kind, rows))
+	source, err := s.reset(r.Context(), actor, kind, unbindConfirmation(r))
+	s.respond(w, r, source, err)
+}
+
+func (s *Service) writeUnbindPreview(w http.ResponseWriter, r *http.Request, kind, address string) bool {
+	if r.URL.Query().Get("dry_run") != "1" {
+		return false
+	}
+	items, err := s.previewUnbind(r.Context(), kind, address)
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+	} else {
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	}
+	return true
+}
+
+func unbindConfirmation(r *http.Request) *string {
+	query := r.URL.Query()
+	if !query.Has("confirm_unbind") {
+		return nil
+	}
+	value := query.Get("confirm_unbind")
+	return &value
 }
 
 // test probes the draft as it stands, without saving it. An empty secret falls back to the saved

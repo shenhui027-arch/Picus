@@ -985,5 +985,13 @@
     "emptyGridHint": "可調整系統、類型篩選或展開底部已收納物件。",
     "emptyTitle": "還沒有發現主機部署資料",
     "emptyHelp": "主機安裝 Edge 或服務接入呼叫鏈後，主機部署檢視會自動呈現。"
+  },
+  "incident": {
+    "noMatch": "事件 #{{id}} 未匹配到拓撲節點",
+    "loadFailed": "事件 #{{id}} 的拓撲沒能載入",
+    "showAll": "檢視全圖",
+    "offFlow": "事件 #{{id}} 匹配到{{kind}} {{name}}，鏈路圖中沒有對應元件",
+    "offFlowUnnamed": "事件 #{{id}} 匹配到的節點在鏈路圖中沒有對應元件",
+    "openDeploy": "在部署檢視查看"
   }
 }

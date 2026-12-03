@@ -240,95 +240,101 @@ func sameOrigin(first, second string) bool {
 	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
-// unbindGrafanaSources drops the sources chosen from Grafana's catalog when the Grafana they were
-// chosen in is replaced: a data source uid is only meaningful in the Grafana that listed it, and
-// another Grafana may hold a different source under the same uid.
-func unbindGrafanaSources(ctx context.Context, tx pgx.Tx) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM datasources WHERE grafana_uid <> ''`); err != nil {
-		return fmt.Errorf("unbind grafana sources: %w", err)
-	}
-	return nil
+type unboundSource struct {
+	Kind         string `json:"kind"`
+	Name         string `json:"name"`
+	GrafanaName  string `json:"grafana_name"`
+	FallbackURL  string `json:"fallback_url"`
+	ConfirmToken string `json:"confirm_token"`
 }
 
-// save stores the draft and makes it current. The caller has normalized the draft.
-func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draft) error {
+var errUnbindChanged = errors.New("Grafana bindings changed after preview")
+
+// grafanaBindings plans the unbinding from one database snapshot. Removing a binding
+// restores the configuration-file default for its data source.
+func (s *Service) grafanaBindings(rows map[string]saved, kind, address string) []unboundSource {
+	items := []unboundSource{}
+	if kind != "grafana" {
+		return items
+	}
+	current := s.cfg.Component("Grafana").URL
+	if row, ok := rows["grafana"]; ok {
+		current = row.URL
+	}
+	if address == current {
+		return items
+	}
+	for kind, row := range rows {
+		if row.GrafanaUID == "" {
+			continue
+		}
+		name, _ := nameOf(kind)
+		items = append(items, unboundSource{
+			Kind: kind, Name: name, GrafanaName: row.GrafanaName,
+			FallbackURL:  redactURL(s.cfg.Component(name).URL),
+			ConfirmToken: fmt.Sprintf("%s:%d", kind, row.UpdatedAt.UnixMicro()),
+		})
+	}
+	slices.SortFunc(items, func(a, b unboundSource) int { return strings.Compare(a.Kind, b.Kind) })
+	return items
+}
+
+func (s *Service) previewUnbind(ctx context.Context, kind, address string) ([]unboundSource, error) {
+	if kind != "grafana" {
+		return []unboundSource{}, nil
+	}
+	rows, err := s.rows(ctx, s.pool)
+	if err != nil {
+		return nil, err
+	}
+	return s.grafanaBindings(rows, kind, address), nil
+}
+
+const mutationLockSQL = `SELECT pg_advisory_xact_lock(hashtextextended('picus.datasources', 0))`
+
+// mutate keeps the binding decision, write and audit in one transaction. The database lock
+// serializes both changing Grafana and validating a binding against its current catalog.
+func (s *Service) mutate(ctx context.Context, kind, address string, confirmed *string, write func(pgx.Tx, map[string]saved) error) (Source, error) {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
 
-	var selected CatalogEntry
-	if d.GrafanaUID != "" {
-		entries, err := s.catalog(ctx)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			if entry.UID == d.GrafanaUID && entry.Kind == kind {
-				selected = entry
-				break
-			}
-		}
-		if selected.UID == "" {
-			return errGrafanaUnknownSource
-		}
-	}
-	name, _ := nameOf(kind)
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return fmt.Errorf("begin: %w", err)
+		return Source{}, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var row saved
-	err = tx.QueryRow(ctx, `SELECT url, auth_type, secret FROM datasources WHERE kind = $1 FOR UPDATE`, kind).Scan(&row.URL, &row.AuthType, &row.Secret)
-	exists := err == nil
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("load saved source: %w", err)
+	if _, err := tx.Exec(ctx, mutationLockSQL); err != nil {
+		return Source{}, fmt.Errorf("lock datasources: %w", err)
 	}
-	if kind == "grafana" && d.URL != s.Source(name).URL {
-		if err := unbindGrafanaSources(ctx, tx); err != nil {
-			return err
-		}
-	}
-	var sealed []byte
-	switch {
-	case d.AuthType == "none":
-		sealed = nil
-	case d.Secret != "":
-		if sealed, err = s.box.Seal("datasources/"+kind, []byte(d.Secret)); err != nil {
-			return fmt.Errorf("seal secret: %w", err)
-		}
-	default:
-		var ok bool
-		sealed, ok = keptSecret(row, exists, d)
-		if !ok {
-			return errSecretRequired
-		}
-		if _, err := s.box.Open("datasources/"+kind, sealed); err != nil {
-			return errSecretUnreadable
-		}
-	}
-	_, err = tx.Exec(ctx,
-		`INSERT INTO datasources (kind, url, public_url, auth_type, username, secret, updated_at, updated_by,
-			grafana_uid, grafana_name, grafana_type, grafana_org_id)
-		 VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8, $9, $10, $11)
-		 ON CONFLICT (kind) DO UPDATE SET url = $2, public_url = $3, auth_type = $4, username = $5, secret = $6,
-			updated_at = now(), updated_by = $7, grafana_uid = $8, grafana_name = $9, grafana_type = $10, grafana_org_id = $11`,
-		kind, d.URL, d.PublicURL, d.AuthType, d.Username, sealed, actor.Username,
-		selected.UID, selected.Name, selected.Type, selected.OrgID)
+	before, err := s.rows(ctx, tx)
 	if err != nil {
-		return fmt.Errorf("save source: %w", err)
+		return Source{}, err
 	}
-	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.update", name, map[string]any{
-		"url": d.URL, "auth_type": d.AuthType, "grafana_uid": selected.UID,
-	}); err != nil {
-		return fmt.Errorf("audit: %w", err)
+	unbound := s.grafanaBindings(before, kind, address)
+	if len(unbound) != 0 || confirmed != nil {
+		tokens := make([]string, 0, len(unbound))
+		for _, item := range unbound {
+			tokens = append(tokens, item.ConfirmToken)
+		}
+		if confirmed == nil || strings.Join(tokens, ",") != *confirmed {
+			return Source{}, errUnbindChanged
+		}
+	}
+	if len(unbound) != 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM datasources WHERE grafana_uid <> ''`); err != nil {
+			return Source{}, fmt.Errorf("remove Grafana bindings: %w", err)
+		}
+	}
+	if err := write(tx, before); err != nil {
+		return Source{}, err
 	}
 	rows, err := s.rows(ctx, tx)
 	if err != nil {
-		return err
+		return Source{}, err
 	}
 	list := s.build(rows)
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return Source{}, err
 	}
 	s.current.Store(&list)
 	if kind == "prometheus" || kind == "grafana" {
@@ -336,47 +342,86 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 			f()
 		}
 	}
-	return nil
+	source := s.view(kind, rows)
+	source.Unbound = unbound
+	return source, nil
+}
+
+// save stores the normalized draft and returns the bindings removed by the committed save.
+func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draft, confirmed *string) (Source, error) {
+	return s.mutate(ctx, kind, d.URL, confirmed, func(tx pgx.Tx, before map[string]saved) error {
+		var selected CatalogEntry
+		if d.GrafanaUID != "" {
+			entries, err := s.catalog(ctx, before)
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				if entry.UID == d.GrafanaUID && entry.Kind == kind {
+					selected = entry
+					break
+				}
+			}
+			if selected.UID == "" {
+				return errGrafanaUnknownSource
+			}
+		}
+		var sealed []byte
+		switch {
+		case d.AuthType == "none":
+			sealed = nil
+		case d.Secret != "":
+			var err error
+			if sealed, err = s.box.Seal("datasources/"+kind, []byte(d.Secret)); err != nil {
+				return fmt.Errorf("seal secret: %w", err)
+			}
+		default:
+			row, exists := before[kind]
+			var ok bool
+			sealed, ok = keptSecret(row, exists, d)
+			if !ok {
+				return errSecretRequired
+			}
+			if _, err := s.box.Open("datasources/"+kind, sealed); err != nil {
+				return errSecretUnreadable
+			}
+		}
+		_, err := tx.Exec(ctx,
+			`INSERT INTO datasources (kind, url, public_url, auth_type, username, secret, updated_at, updated_by,
+				grafana_uid, grafana_name, grafana_type, grafana_org_id)
+			 VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), $7, $8, $9, $10, $11)
+			 ON CONFLICT (kind) DO UPDATE SET url = $2, public_url = $3, auth_type = $4, username = $5, secret = $6,
+				updated_at = EXCLUDED.updated_at, updated_by = $7, grafana_uid = $8, grafana_name = $9, grafana_type = $10, grafana_org_id = $11`,
+			kind, d.URL, d.PublicURL, d.AuthType, d.Username, sealed, actor.Username,
+			selected.UID, selected.Name, selected.Type, selected.OrgID)
+		if err != nil {
+			return fmt.Errorf("save source: %w", err)
+		}
+		name, _ := nameOf(kind)
+		if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.update", name, map[string]any{
+			"url": d.URL, "auth_type": d.AuthType, "grafana_uid": selected.UID,
+		}); err != nil {
+			return fmt.Errorf("audit: %w", err)
+		}
+		return nil
+	})
 }
 
 // reset drops the saved setting so the configuration-file default applies again.
-func (s *Service) reset(ctx context.Context, actor auth.User, kind string) error {
-	s.reloadMu.Lock()
-	defer s.reloadMu.Unlock()
-
+func (s *Service) reset(ctx context.Context, actor auth.User, kind string, confirmed *string) (Source, error) {
 	name, _ := nameOf(kind)
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `DELETE FROM datasources WHERE kind = $1`, kind); err != nil {
-		return fmt.Errorf("delete source: %w", err)
-	}
 	def := s.cfg.Component(name)
-	if kind == "grafana" && def.URL != s.Source(name).URL {
-		if err := unbindGrafanaSources(ctx, tx); err != nil {
-			return err
+	return s.mutate(ctx, kind, def.URL, confirmed, func(tx pgx.Tx, _ map[string]saved) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM datasources WHERE kind = $1`, kind); err != nil {
+			return fmt.Errorf("delete source: %w", err)
 		}
-	}
-	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.reset", name, map[string]any{"url": redactURL(def.URL), "auth_type": "none"}); err != nil {
-		return fmt.Errorf("audit: %w", err)
-	}
-	rows, err := s.rows(ctx, tx)
-	if err != nil {
-		return err
-	}
-	list := s.build(rows)
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	s.current.Store(&list)
-	if kind == "prometheus" || kind == "grafana" {
-		for _, f := range s.onChange {
-			f()
+		if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.reset", name, map[string]any{
+			"url": redactURL(def.URL), "auth_type": "none",
+		}); err != nil {
+			return fmt.Errorf("audit: %w", err)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // An address from the configuration file may carry user:password; it must not reach the page or the audit log.

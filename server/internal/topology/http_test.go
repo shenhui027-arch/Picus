@@ -186,17 +186,17 @@ func TestIncidentView(t *testing.T) {
 
 	var body graphBody
 	e.do("GET", "/api/v1/topology/graph?incident=5", "viewer", nil, &body)
-	if len(body.Nodes) != 1 || body.Nodes[0].Name != "db-host" || len(body.Incident.Matched) != 1 {
+	if len(body.Nodes) != 1 || body.Nodes[0].Name != "db-host" || !slices.Equal(body.Incident.Matched, []int64{body.Nodes[0].ID}) || body.Incident.Reason != "" {
 		t.Fatalf("incident 5: %+v", body)
 	}
 	body = graphBody{}
 	e.do("GET", "/api/v1/topology/graph?incident=6", "viewer", nil, &body)
-	if len(body.Nodes) != 0 || body.Incident.Reason != "no_match" {
+	if len(body.Nodes) != 0 || len(body.Incident.Matched) != 0 || body.Incident.Reason != "no_match" {
 		t.Fatalf("incident 6: %+v", body)
 	}
 	body = graphBody{}
 	e.do("GET", "/api/v1/topology/graph?incident=7", "viewer", nil, &body)
-	if len(body.Nodes) != 0 || body.Incident.Reason != "not_found" {
+	if len(body.Nodes) != 0 || len(body.Incident.Matched) != 0 || body.Incident.Reason != "not_found" {
 		t.Fatalf("unknown incident: %+v", body)
 	}
 }

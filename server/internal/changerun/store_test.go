@@ -72,6 +72,7 @@ type changeTestEdge struct {
 	targets                      []int64
 	opCalls                      int
 	ledger, failAction, failWith string
+	ledgerReason                 string
 	failVerify                   bool
 	stubStatusExit               map[int64]int
 	clockOffset                  time.Duration
@@ -175,7 +176,7 @@ func (e *changeTestEdge) Call(_ context.Context, id int64, method string, params
 	case edgeproto.MethodChangeOp:
 		e.opCalls++
 		return json.Marshal(edgeproto.ChangeReceipt{OpID: params.(edgeproto.ChangeOpParams).OpID, Status: e.ledger,
-			After: &edgeproto.ChangeState{InstalledVersion: e.versions[id]}})
+			Reason: e.ledgerReason, After: &edgeproto.ChangeState{InstalledVersion: e.versions[id]}})
 	default:
 		return nil, fmt.Errorf("unexpected method %s", method)
 	}
@@ -791,6 +792,40 @@ func TestResolveUnknown(t *testing.T) {
 				t.Fatal("rollback unavailable after resolution")
 			}
 		})
+	}
+}
+
+func TestResolveRecordedRefusalWithoutManualOutcome(t *testing.T) {
+	e := newChangeRunEnv(t, false)
+	run, step := e.first()
+	e.edge.failAction, e.edge.failWith = step.Action, "disconnect"
+	e.approve(*step.RequestID)
+	e.dispatch(step.ID)
+	if got := e.get(run.ID); got.Status != RunUnknown {
+		t.Fatalf("run status after losing receipt: %s", got.Status)
+	}
+	path := fmt.Sprintf("/api/v1/change-runs/%d/steps/%d/resolve", run.ID, step.ID)
+	resolve := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"outcome":""}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(e.cookies[e.approver.ID])
+		rec := httptest.NewRecorder()
+		e.handler.ServeHTTP(rec, req)
+		return rec
+	}
+	e.edge.ledger = edgeproto.ChangeUnknown
+	if rec := resolve(); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "change_run.resolution") {
+		t.Fatalf("automatic resolution without a refusal: %d %s", rec.Code, rec.Body.String())
+	}
+	e.edge.ledger, e.edge.ledgerReason = edgeproto.ChangeRefused, "Edge refused before writing"
+	if rec := resolve(); rec.Code != http.StatusOK {
+		t.Fatalf("automatic resolution: %d %s", rec.Code, rec.Body.String())
+	}
+	got := e.get(run.ID)
+	refused := e.writeStep(run.ID, canaryID, step.Action, StepRefused)
+	if got.Status != RunPaused || refused.Resolution != "not_run" || refused.ResolvedBy != e.approver.Username ||
+		refused.Receipt == nil || refused.Receipt.Reason != e.edge.ledgerReason {
+		t.Fatalf("run status %s, resolved step %+v", got.Status, refused)
 	}
 }
 

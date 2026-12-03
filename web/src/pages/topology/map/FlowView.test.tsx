@@ -20,6 +20,7 @@ import {
   zoomDetailTier,
 } from './FlowView';
 import { layoutLayered, LONG_SPAN_MIN_COLS } from './layoutLayered';
+import { pickDefaultIncidentFocus, pickIncidentFocus, pickIncidentHit } from './pathMode';
 
 const { captureFlowNodes, captureFlowEdges } = vi.hoisted(() => ({
   captureFlowNodes: vi.fn<(nodes: NonNullable<ReactFlowProps['nodes']>) => void>(),
@@ -49,6 +50,18 @@ vi.mock('@xyflow/react', async importOriginal => {
 const comp = (key: string, kind: MapComponent['kind'] = 'service'): MapComponent => ({
   key, name: key, kind, family: '', abbr: '', tier: kind === 'service' ? 'app' : 'middleware', role: '',
   system_ids: ['sys'], depth: 0, instances: 1, topology: 'single', host_ids: [], node_ids: [1], status: 'ok',
+});
+
+it('uses the incident node IDs even when a different failure is more severe', () => {
+  const payment = { ...comp('payment'), node_ids: [42], status: 'warn' as const };
+  const warehouse = { ...comp('warehouse'), node_ids: [99], status: 'bad' as const };
+  const components = [warehouse, payment];
+  expect(pickDefaultIncidentFocus(components, [], true)).toBe('warehouse');
+  expect(pickIncidentFocus(components, [42])).toBe('payment');
+  expect(pickIncidentFocus(components, [])).toBeNull();
+  expect(pickIncidentFocus(components, [123])).toBeNull();
+  // The panel takes the node the flow focuses, not the first match when that one has no component.
+  expect(pickIncidentHit(components, [123, 99, 42])).toEqual({ node: 99, key: 'warehouse' });
 });
 
 it('renders every orphan reason the server can send without crashing', () => {

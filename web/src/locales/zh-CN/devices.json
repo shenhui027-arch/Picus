@@ -301,7 +301,9 @@
     "upgrade": {
       "commandLabel": "Edge 升级命令",
       "recommended": "平台推荐 Edge {{version}}"
-    }
+    },
+    "serverAddress": "平台地址",
+    "serverAddressHint": "当前是本机地址，目标主机连不上。填它能访问的平台地址，或在 application.yaml 设置 server.public_url"
   },
   "errors": {
     "not_found": "设备不存在，可能已被移除",

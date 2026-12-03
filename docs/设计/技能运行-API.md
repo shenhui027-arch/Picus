@@ -14,7 +14,7 @@
 | `POST /api/v1/change-runs/{id}/cancel` | 可选 `note` | 取消，撤回未处理的审批单 |
 | `POST /api/v1/change-runs/{id}/rollback` | 可选 `note` | 生成回滚计划，状态 `rolling_back`，每个回滚步骤逐台单独审批 |
 | `POST /api/v1/change-runs/{id}/steps/{step}/retry` | — | 失败步骤在该主机重新检查通过后另起一次尝试 |
-| `POST /api/v1/change-runs/{id}/steps/{step}/resolve` | `outcome`（`succeeded`、`failed`、`not_run`）、`note` | 核对结果未知的步骤；发起人不能核对；与 Edge 账本矛盾返回 `409 change_run.resolution` |
+| `POST /api/v1/change-runs/{id}/steps/{step}/resolve` | `outcome`（`succeeded`、`failed`、`not_run` 或空字符串）、`note` | 核对结果未知的步骤。发起人不能核对。空 `outcome` 仅在重新查询 Edge 账本确认 `refused` 时生效，此时 `note` 可省略。与账本矛盾返回 `409 change_run.resolution`。 |
 | `GET /api/v1/change-runs/{id}/steps/{step}/op` | — | 实时查询该步骤在 Edge 账本里的记录（`status`：`succeeded`、`failed`、`refused`、`in_progress`、`unknown`、`not_seen`） |
 
 步骤的批准不在这里：走审批中心 `POST /api/v1/approvals/{id}/approve`，只能在控制台，发起人不能批准自己的运行，全局自批开关对技能运行无效。

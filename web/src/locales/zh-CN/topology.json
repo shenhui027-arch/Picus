@@ -985,5 +985,13 @@
     "emptyGridHint": "可调整系统、类型筛选或展开底部已收纳对象。",
     "emptyTitle": "还没有发现主机部署数据",
     "emptyHelp": "主机安装 Edge 或服务接入调用链后，主机部署视图会自动呈现。"
+  },
+  "incident": {
+    "noMatch": "事件 #{{id}} 未匹配到拓扑节点",
+    "loadFailed": "事件 #{{id}} 的拓扑没能加载",
+    "showAll": "查看全图",
+    "offFlow": "事件 #{{id}} 匹配到{{kind}} {{name}}，链路图中没有对应组件",
+    "offFlowUnnamed": "事件 #{{id}} 匹配到的节点在链路图中没有对应组件",
+    "openDeploy": "在部署视图查看"
   }
 }

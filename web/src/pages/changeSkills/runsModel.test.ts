@@ -14,6 +14,7 @@ import {
   parseConfigFields,
   partitionRollback,
   sortRoles,
+  unknownSettlement,
   validateStartForm,
 } from './runsModel';
 
@@ -372,5 +373,15 @@ describe('run detail matrix and state guards', () => {
     expect(diff.configRows).toEqual([
       { path: '/etc/nginx/nginx.conf', before: 'aaa', after: 'bbb', changed: true },
     ]);
+  });
+});
+
+describe('unknownSettlement', () => {
+  it('settles a refusal recorded by the Edge without asking a person', () => {
+    expect(unknownSettlement('refused')).toEqual({ by: 'refusal' });
+    expect(unknownSettlement('not_seen')).toEqual({ by: 'record', outcome: 'not_run' });
+    expect(unknownSettlement('succeeded')).toEqual({ by: 'record', outcome: 'succeeded' });
+    expect(unknownSettlement('unknown')).toEqual({ by: 'person' });
+    expect(unknownSettlement('in_progress')).toBeNull();
   });
 });

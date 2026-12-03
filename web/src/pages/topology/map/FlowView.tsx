@@ -64,7 +64,7 @@ import { UserBadge } from './ComponentBadge';
 import { ComponentCard } from './ComponentCard';
 import { FlowEdge, type FlowEdgeData } from './FlowEdge';
 import { layoutLayered, type LayeredLink, type LayeredNode } from './layoutLayered';
-import { pathCrumbs, pickDefaultIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
+import { pathCrumbs, pickDefaultIncidentFocus, pickIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
 import {
   CARD_HEIGHT,
   detectHubs,
@@ -869,15 +869,22 @@ function componentTechLine(
  * shared middleware in a column on the right, hubs folded to a badge, orphans in a tray, path mode
  * on click (§5.4). Reads only the component map; instance details stay in the existing node panel.
  */
-export function FlowView({ map, onSelectNode }: { map: MapView; onSelectNode: (nodeId: number) => void }) {
+interface FlowViewProps {
+  map: MapView;
+  onSelectNode: (nodeId: number) => void;
+  incidentNodes?: readonly number[];
+  autoFocus?: boolean;
+}
+
+export function FlowView(props: FlowViewProps) {
   return (
     <ReactFlowProvider>
-      <FlowViewInner map={map} onSelectNode={onSelectNode} />
+      <FlowViewInner {...props} />
     </ReactFlowProvider>
   );
 }
 
-function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nodeId: number) => void }) {
+function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: FlowViewProps) {
   const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowCanvasNode, FlowCanvasEdge>();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1012,6 +1019,12 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
   const homeIncidents = useHomeIncidents();
   useEffect(() => {
     if (focusKey !== null || dismissedAutoIncident) return;
+    if (incidentNodes) {
+      const target = pickIncidentFocus(map.components, incidentNodes);
+      if (target) setFocusKey(target);
+      return;
+    }
+    if (!autoFocus) return;
     const activeAlerts = homeIncidents.data?.active_alerts ?? [];
     const activeItems = homeIncidents.data?.items ?? [];
     const firing = [
@@ -1023,7 +1036,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     if (targetKey) {
       setFocusKey(targetKey);
     }
-  }, [homeIncidents.data, projection.connectedComps, focusKey, dismissedAutoIncident]);
+  }, [homeIncidents.data, projection.connectedComps, focusKey, dismissedAutoIncident, autoFocus, incidentNodes, map.components]);
 
   // Keep focusKey valid if filters remove it.
   useEffect(() => {

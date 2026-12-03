@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router';
 import { Button, EmptyState, FilterBox, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip } from '../../ui';
 import { defaultRangeSeconds, formatDuration, formatTime, FilterSelect, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, useSiteTimezone, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
+import { traceServiceScope } from './links';
 import { TraceComparePanel } from './TraceComparePanel';
 import { TraceDetailPanel } from './TraceDetail';
 import { fetchTraceServices, fetchTraceTags, fetchTraceTagValues, searchTraces, traceSearchLimit, type TraceSummary } from './tracesApi';
@@ -31,8 +32,9 @@ export function TracesPage() {
   const [sortBy, setSortBy] = useState<TraceSort>('priority');
 
   const service = params.get('service') ?? '';
-  const namespace = params.get('namespace') ?? '';
-  const environment = params.get('environment') ?? '';
+  const requestedNamespace = params.get('namespace') ?? '';
+  const requestedEnvironment = params.get('environment') ?? '';
+  const inspectScope = params.get('service_scope') === '1' && !!service && !!(requestedNamespace || requestedEnvironment);
   const endpoint = params.get('endpoint') ?? '';
   const status = params.get('status') ?? '';
   const minDuration = params.get('min') ?? '';
@@ -66,6 +68,7 @@ export function TracesPage() {
       if (key === 'service' && value !== service) {
         next.delete('namespace');
         next.delete('environment');
+        next.delete('service_scope');
       }
       next.delete('trace');
       return next;
@@ -133,7 +136,7 @@ export function TracesPage() {
   const tagsQuery = useQuery({
     queryKey: ['telemetry', 'trace-tags', service, range.start, range.end],
     queryFn: () => fetchTraceTags(range, service || undefined),
-    enabled: tagPopoverOpen,
+    enabled: tagPopoverOpen || inspectScope,
     staleTime: 60_000,
     retry: false,
   });
@@ -146,6 +149,8 @@ export function TracesPage() {
     retry: false,
   });
 
+  const { namespace, environment } = traceServiceScope(requestedNamespace, requestedEnvironment, inspectScope ? tagsQuery.data : undefined);
+  const partialScope = namespace !== requestedNamespace || environment !== requestedEnvironment;
   const search = useQuery({
     queryKey: [
       'telemetry',
@@ -175,6 +180,7 @@ export function TracesPage() {
         durationScope,
         tags,
       }),
+    enabled: !inspectScope || !tagsQuery.isLoading,
     staleTime: 30_000,
     retry: false,
   });
@@ -377,6 +383,9 @@ export function TracesPage() {
             <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
             <InfoTip>{t('traces.limitHint', { count: traceSearchLimit })}</InfoTip>
           </div>
+          {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn">
+            {t('scope.partial', { scope: [service, namespace, environment].filter(Boolean).join(' / ') })}
+          </p>}
           {tags.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               {tags.map(tag => (

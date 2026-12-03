@@ -111,14 +111,15 @@ type compactionRefs struct {
 // historyTurn is a user message and what followed it. upto is the id of its last message, replies
 // left out of the model input included.
 type historyTurn struct {
-	upto     int64
-	pending  bool // it ends with a question the person has not answered
-	messages []llm.Message
-	steps    []agent.Step // the tool steps of its replies
+	upto       int64
+	pending    bool // it ends with a question the person has not answered
+	messages   []llm.Message
+	pagePrefix string
+	steps      []agent.Step // the tool steps of its replies
 }
 
 func (t historyTurn) bytes() int {
-	size := 0
+	size := len(t.pagePrefix)
 	for _, msg := range t.messages {
 		size += messageBytes(msg)
 	}
@@ -247,8 +248,13 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 			continue
 		}
 		e := llm.Message{Role: llm.RoleUser, Text: msg.Content}
-		if q := answers[msg.ID]; q != nil && msg.Role == "user" {
-			e.Text = q.framedAnswer()
+		if msg.Role == "user" {
+			if q := answers[msg.ID]; q != nil {
+				e.Text = q.framedAnswer()
+			}
+			if msg.Context != nil {
+				t.pagePrefix = msg.Context.framed() + "\n\n"
+			}
 		}
 		if msg.Role == "assistant" {
 			note := ""
@@ -273,10 +279,11 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 // fit assembles the history of a request: the note of summary c, the turns and last, a user message,
 // keeping within room bytes (room < 0: no bound). The oldest turns are left out first and the
 // note last, as it stands for everything older; of the note, the list of consulted sources goes
-// before the summary. truncated says whether anything was left out.
-func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Message, truncated bool) {
+// before the summary. A repeated page frame is shared across consecutive turns in the kept history.
+// truncated says whether anything was left out.
+func fit(c compaction, turns []historyTurn, last, pagePrefix string, room int) (out []llm.Message, truncated bool) {
 	bounded := room >= 0
-	budget := room - len(last)
+	budget := room - len(last) - len(pagePrefix)
 	note := c.note()
 	if note != "" && bounded {
 		if len(note) > budget {
@@ -290,13 +297,19 @@ func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Me
 	start := 0
 	if bounded {
 		start = len(turns)
+		followingPrefix := pagePrefix
 		for start > 0 {
-			size := turns[start-1].bytes()
+			turn := turns[start-1]
+			size := turn.bytes()
+			if turn.pagePrefix == followingPrefix {
+				size -= len(followingPrefix)
+			}
 			if size > budget {
 				break
 			}
 			start--
 			budget -= size
+			followingPrefix = turn.pagePrefix
 		}
 		truncated = truncated || start > 0
 	}
@@ -316,13 +329,21 @@ func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Me
 	if note != "" {
 		add(llm.Message{Role: llm.RoleUser, Text: note})
 	}
+	var previousPrefix string
 	for _, turn := range turns[start:] {
-		for _, msg := range turn.messages {
+		for i, msg := range turn.messages {
+			if i == 0 && turn.pagePrefix != previousPrefix {
+				msg.Text = turn.pagePrefix + msg.Text
+			}
 			// The history has to start with a user message; the note is one.
 			if len(out) != 0 || msg.Role == llm.RoleUser {
 				add(msg)
 			}
 		}
+		previousPrefix = turn.pagePrefix
+	}
+	if pagePrefix != previousPrefix {
+		last = pagePrefix + last
 	}
 	add(llm.Message{Role: llm.RoleUser, Text: last})
 	return out, truncated
@@ -342,7 +363,7 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 	if err != nil {
 		return err
 	}
-	in.history, _ = fit(previous, turns, content, -1)
+	in.history, _ = fit(previous, turns, content, in.pagePrefix, -1)
 	// Tools loaded in any earlier reply, summarized ones included, are in the prefix from the start.
 	if in.loaded, err = m.runner.Loaded(ctx, priorRuns(t.prior)); err != nil {
 		return err
@@ -370,7 +391,8 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 	compacted := false
 	// When not even a summary fits after the prefix, compacting would cost a request and a stored
 	// summary on every reply and send none of it: the oldest turns are left out right away.
-	if lim.summaryFits(prefix, len(content)) {
+	lastBytes := len(content) + len(in.pagePrefix)
+	if lim.summaryFits(prefix, lastBytes) {
 		keep := lim.keepBytes(prefix)
 		if t.overflowed {
 			keep = 0
@@ -395,15 +417,15 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 		}
 	}
 	room := max((lim.line-prefix-1)*agent.BytesPerToken, 0)
-	in.history, in.truncated = fit(previous, turns, content, room)
+	in.history, in.truncated = fit(previous, turns, content, in.pagePrefix, room)
 	if t.overflowed {
 		budget := before - prefix
 		if sent > 0 {
 			budget = min(budget, sent)
 		}
 		if !compacted || agent.EstimateTokens("", nil, in.history) >= budget {
-			room = min(room, len(content)+max(budget*agent.BytesPerToken-len(content), 0)/2)
-			in.history, in.truncated = fit(previous, turns, content, room)
+			room = min(room, lastBytes+max(budget*agent.BytesPerToken-lastBytes, 0)/2)
+			in.history, in.truncated = fit(previous, turns, content, in.pagePrefix, room)
 		}
 	}
 	in.truncated = in.truncated || failed
@@ -427,7 +449,7 @@ func priorRuns(prior []Message) []int64 {
 func (m *Module) compact(ctx context.Context, user auth.User, id int64, in *runInput, system string, specs []llm.ToolSpec,
 	previous compaction, turns []historyTurn, before int) (compaction, error) {
 	lim := contextLimits(in.model)
-	messages, _ := fit(previous, turns, summaryInstruction(previous.Summary != "", lim.summaryChars()), -1)
+	messages, _ := fit(previous, turns, summaryInstruction(previous.Summary != "", lim.summaryChars()), "", -1)
 	// The turns go exactly as a reply would send them, thinking included where the model replays it:
 	// the shared prefix is what makes the request cheap, and providers that require the thinking of
 	// earlier answers with tools refuse a request without it. The summary is asked of the text only,
@@ -862,7 +884,7 @@ func (m *Module) compactConversation(ctx context.Context, user auth.User, id int
 	in := runInput{client: client, model: model, language: body.Language,
 		tools:        m.replyTools(ctx, collected, asker, id, last, useKnowledge, &asking{fixed: m.cursorQuestions}),
 		instructions: m.instructionsFor(ctx, instructions, body.Language)}
-	in.history, _ = fit(previous, turns, "", -1)
+	in.history, _ = fit(previous, turns, "", "", -1)
 	if in.loaded, err = m.runner.Loaded(ctx, priorRuns(prior)); err != nil {
 		return compaction{}, err
 	}

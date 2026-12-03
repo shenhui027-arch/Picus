@@ -28,20 +28,34 @@ export const metricsHref = (query: string, seconds?: number) => `/explore?${with
 /** The logs tab in Explore running this LogQL; `seconds` is kept only when it is one of the picker's presets (the page ignores anything else). */
 export const logsHref = (query: string, seconds?: number) => `/explore?${withPresetRange(new URLSearchParams({ tab: 'logs', q: query }), seconds)}`;
 
-export function scopedLogsHref(scope: { service?: string; host?: string }, seconds?: number): string {
+interface ServiceIdentity { namespace?: string; environment?: string }
+interface FixedWindow { from?: number; to?: number }
+
+function withWindow(params: URLSearchParams, window: FixedWindow | undefined, seconds?: number): URLSearchParams {
+  if (window?.from !== undefined && window.to !== undefined) {
+    params.set('from', String(window.from));
+    params.set('to', String(window.to));
+  } else {
+    withPresetRange(params, seconds);
+  }
+  return params;
+}
+
+export function scopedLogsHref(scope: ServiceIdentity & FixedWindow & { service?: string; host?: string }, seconds?: number): string {
   const params = new URLSearchParams({ tab: 'logs' });
   if (scope.service) params.set('service', scope.service);
   if (scope.host) params.set('host', scope.host);
-  return `/explore?${withPresetRange(params, seconds)}`;
+  if (scope.namespace) params.set('namespace', scope.namespace);
+  if (scope.environment) params.set('environment', scope.environment);
+  return `/explore?${withWindow(params, scope, seconds)}`;
 }
 
 export function tracesHref(
   service: string,
   seconds?: number,
-  extra?: {
+  extra?: ServiceIdentity & FixedWindow & {
     endpoint?: string; minDurationMs?: number; maxDurationMs?: number | null;
-    scope?: 'span' | 'trace'; from?: number; to?: number; trace?: string;
-    namespace?: string; environment?: string;
+    scope?: 'span' | 'trace'; trace?: string; serviceScope?: boolean;
   },
 ) {
   const params = new URLSearchParams({ tab: 'traces', service });
@@ -51,14 +65,9 @@ export function tracesHref(
   if (extra?.scope) params.set('scope', extra.scope);
   if (extra?.namespace) params.set('namespace', extra.namespace);
   if (extra?.environment) params.set('environment', extra.environment);
-  if (extra?.from !== undefined && extra?.to !== undefined) {
-    params.set('from', String(extra.from));
-    params.set('to', String(extra.to));
-  } else {
-    withPresetRange(params, seconds);
-  }
+  if (extra?.serviceScope) params.set('service_scope', '1');
   if (extra?.trace) params.set('trace', extra.trace);
-  return `/explore?${params}`;
+  return `/explore?${withWindow(params, extra, seconds)}`;
 }
 
 /** Every service's logs from one machine, on the logs page's own stream selector. */
@@ -66,13 +75,43 @@ export const hostLogQuery = (host: string, serviceLabel = 'service_name') => `${
 
 export const defaultLogQuery = (serviceLabel = 'service_name') => `{${serviceLabel}=~".+"}`;
 
-export function exploreLogQuery(params: URLSearchParams, serviceLabel = 'service_name'): string {
+/** The stream selector for one service's logs, which also scopes the label probes to that service. */
+export const logServiceSelector = (serviceLabel: string, service: string) => `{${exactly(serviceLabel, service)}}`;
+
+export const logIdentityLabels = ['service_namespace', 'deployment_environment_name', 'deployment_environment'] as const;
+type LogIdentityLabel = (typeof logIdentityLabels)[number];
+
+export function logServiceScope(params: URLSearchParams, values: Partial<Record<LogIdentityLabel, string[]>> = {}) {
+  const namespace = values.service_namespace?.length === 0 ? '' : params.get('namespace') ?? '';
+  const requested = params.get('environment') ?? '';
+  const aliases = ['deployment_environment_name', 'deployment_environment'] as const;
+  const environmentLabel = aliases.find(label => values[label]?.includes(requested))
+    ?? aliases.find(label => values[label]?.length)
+    ?? aliases.find(label => values[label] === undefined);
+  return { namespace, environment: environmentLabel ? requested : '', environmentLabel };
+}
+
+export function traceServiceScope(namespace: string, environment: string, tags?: { items: string[]; truncated: boolean }) {
+  if (!tags || tags.truncated) return { namespace, environment };
+  return {
+    namespace: tags.items.includes('resource.service.namespace') ? namespace : '',
+    environment: tags.items.some(tag => tag === 'resource.deployment.environment' || tag === 'resource.deployment.environment.name') ? environment : '',
+  };
+}
+
+export function exploreLogQuery(params: URLSearchParams, serviceLabel = 'service_name', scope = logServiceScope(params)): string {
   const explicit = params.get('q');
   if (explicit !== null) return explicit;
   const service = params.get('service');
   const host = params.get('host');
   const trace = params.get('trace_id');
-  let query = service ? `{${exactly(serviceLabel, service)}}` : defaultLogQuery(serviceLabel);
+  let query = defaultLogQuery(serviceLabel);
+  if (service) {
+    const matchers = [exactly(serviceLabel, service)];
+    if (scope.namespace) matchers.push(exactly('service_namespace', scope.namespace));
+    if (scope.environment && scope.environmentLabel) matchers.push(exactly(scope.environmentLabel, scope.environment));
+    query = `{${matchers.join(',')}}`;
+  }
   if (host) query += ` | ${exactly('host_name', host)}`;
   if (trace) query += ` | ${exactly('trace_id', trace)}`;
   return query;

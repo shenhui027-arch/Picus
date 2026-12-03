@@ -40,4 +40,10 @@ export const logLimit = 200;
 
 export const fetchLogs = (query: string, range: TimeRange) => api<LogQueryResult>(`/telemetry/logs/query?${queryString(range, { query, limit: logLimit })}`);
 export const fetchVolume = (query: string, range: TimeRange) => api<VolumeResult>(`/telemetry/logs/volume?${queryString(range, { query })}`);
+/** Where one Loki label's values are probed; `selector` limits them to the streams it matches (one service's). */
+export const logLabelPath = (label: string, range: TimeRange, selector?: string) => `/telemetry/logs/labels?${queryString(range, { label, query: selector })}`;
+/** The values one Loki label takes in the window; empty when no matching stream carries it. */
+export const fetchLogLabelValues = (label: string, range: TimeRange, selector?: string) =>
+  api<{ items: { name: string; values: string[] | null }[] }>(logLabelPath(label, range, selector)).then(result => result.items[0]?.values ?? []);
+
 export const fetchFacets = (query: string, range: TimeRange) => api<{ items: FacetGroup[]; total: number }>(`/telemetry/logs/facets?${queryString(range, { query })}`);

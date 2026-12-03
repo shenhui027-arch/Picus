@@ -14,6 +14,7 @@ import {
   toast,
 } from '../../ui';
 import { shortDigest } from './model';
+import { unknownSettlement } from './runsModel';
 import {
   useResolveRunStep,
   useStepOpStatus,
@@ -21,7 +22,7 @@ import {
   type StepRecord,
 } from './runsApi';
 
-const outcomes: ResolutionOutcome[] = ['succeeded', 'failed', 'not_run'];
+const outcomes: ResolutionOutcome[] = ['succeeded', 'failed'];
 
 export function UnknownResolveDialog({
   runId,
@@ -42,6 +43,10 @@ export function UnknownResolveDialog({
   const [tried, setTried] = useState(false);
 
   const ledger = askOp.data;
+  const settlement = ledger ? unknownSettlement(ledger.status) : null;
+  const manual = settlement?.by === 'person';
+  const checkedOutcome = manual ? outcome : settlement?.by === 'record' ? settlement.outcome : '';
+  const settled = settlement?.by === 'refusal' && resolveStep.isSuccess;
 
   function handleClose() {
     if (resolveStep.isPending || askOp.isPending) return;
@@ -56,15 +61,22 @@ export function UnknownResolveDialog({
   function handleAsk() {
     if (!step) return;
     resolveStep.reset();
-    askOp.mutate(step.id);
+    setOutcome('');
+    setTried(false);
+    askOp.mutate(step.id, {
+      onSuccess: result => {
+        // A refusal is the Edge's own answer: it settles the step the way a refused receipt would.
+        if (unknownSettlement(result.status)?.by === 'refusal') resolveStep.mutate({ stepId: step.id, outcome: '', note: '' });
+      },
+    });
   }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
-    if (!step || !ledger || !outcome || !note.trim()) return;
+    if (!step || !checkedOutcome || !note.trim()) return;
     resolveStep.mutate(
-      { stepId: step.id, outcome, note: note.trim() },
+      { stepId: step.id, outcome: checkedOutcome, note: note.trim() },
       {
         onSuccess: () => {
           toast({ title: t('changeRuns:unknown.submit'), tone: 'ok' });
@@ -100,10 +112,10 @@ export function UnknownResolveDialog({
                   type="button"
                   size="sm"
                   variant={ledger ? 'secondary' : 'primary'}
-                  disabled={askOp.isPending}
+                  disabled={askOp.isPending || resolveStep.isPending || settled}
                   onClick={handleAsk}
                 >
-                  {askOp.isPending ? <Spinner /> : <Search size={13} aria-hidden />}
+                  {askOp.isPending || (settlement?.by === 'refusal' && resolveStep.isPending) ? <Spinner /> : <Search size={13} aria-hidden />}
                   {t('changeRuns:unknown.ask')}
                 </Button>
                 {!ledger && (
@@ -149,6 +161,9 @@ export function UnknownResolveDialog({
                     </div>
                   )}
 
+                  {ledger.status === 'refused' && ledger.reason && <p className="m-0 break-words text-muted">{ledger.reason}</p>}
+                  {settled && <p role="status" className="ui-reveal m-0 text-ok">{t('changeRuns:unknown.refusalSettled')}</p>}
+
                   {ledger.result?.output && (
                     <pre className="m-0 max-h-36 overflow-auto rounded border border-line bg-code-bg px-2.5 py-2 font-mono text-[11px] leading-4 text-code-fg whitespace-pre-wrap break-words">
                       {ledger.result.output}
@@ -158,13 +173,11 @@ export function UnknownResolveDialog({
               )}
             </div>
 
-            {/* Step 2: Select outcome + note */}
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1.5">
+            {(manual || checkedOutcome) && <div className="flex flex-col gap-3">
+              {manual ? <div className="flex flex-col gap-1.5">
                 <span className="text-[13px] font-medium">{t('changeRuns:unknown.title')}</span>
                 <ToggleChips<ResolutionOutcome>
                   single
-                  disabled={!ledger}
                   value={outcome ? [outcome] : []}
                   options={outcomes.map(item => ({
                     value: item,
@@ -175,7 +188,7 @@ export function UnknownResolveDialog({
                     setOutcome(picked ?? '');
                   }}
                 />
-              </div>
+              </div> : <span className="text-[13px] font-medium">{t(`changeRuns:unknown.outcome.${checkedOutcome}`)}</span>}
 
               <Field
                 label={t('changeRuns:unknown.note')}
@@ -186,7 +199,6 @@ export function UnknownResolveDialog({
                     {...control}
                     rows={3}
                     maxLength={500}
-                    disabled={!ledger}
                     value={note}
                     onChange={event => {
                       resolveStep.reset();
@@ -195,7 +207,7 @@ export function UnknownResolveDialog({
                   />
                 )}
               </Field>
-            </div>
+            </div>}
 
             {resolveStep.isError && (
               <p role="alert" className="m-0 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] text-bad-text">
@@ -205,16 +217,16 @@ export function UnknownResolveDialog({
 
             <DialogFooter>
               <Button disabled={resolveStep.isPending} onClick={handleClose}>
-                {t('ui:dialog.cancel')}
+                {t(settled ? 'ui:dialog.close' : 'ui:dialog.cancel')}
               </Button>
-              <Button
+              {(manual || checkedOutcome) && <Button
                 type="submit"
                 variant="primary"
-                disabled={!ledger || !outcome || !note.trim() || resolveStep.isPending}
+                disabled={!checkedOutcome || !note.trim() || askOp.isPending || resolveStep.isPending}
               >
                 {resolveStep.isPending && <Spinner />}
                 {t('changeRuns:unknown.submit')}
-              </Button>
+              </Button>}
             </DialogFooter>
           </form>
         )}

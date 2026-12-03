@@ -8,6 +8,19 @@ export interface PathSelection {
   links: Set<string>; // `${from}>${to}` on the selection
 }
 
+/** The first of the graph's ordered incident matches that lands on a component of the flow, with that component. */
+export function pickIncidentHit(components: readonly MapComponent[], matched: readonly number[]): { node: number; key: string } | null {
+  for (const id of matched) {
+    const component = components.find(item => item.node_ids.includes(id));
+    if (component) return { node: id, key: component.key };
+  }
+  return null;
+}
+
+/** Maps the graph's ordered incident matches to the components displayed in the flow. */
+export const pickIncidentFocus = (components: readonly MapComponent[], matched: readonly number[]): string | null =>
+  pickIncidentHit(components, matched)?.key ?? null;
+
 const linkKey = (from: string, to: string) => `${from}>${to}`;
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 

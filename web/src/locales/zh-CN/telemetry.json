@@ -674,7 +674,8 @@
       "unscoped": "没有作用域标签，同名服务无法区分",
       "otherLabels": "序列上还有",
       "addTo": "加到{{dimension}}的指标标签"
-    }
+    },
+    "partial": "实际查询范围：{{scope}}（数据源缺少其余标签）"
   },
   "instrumentation": {
     "action": "接入调用链",

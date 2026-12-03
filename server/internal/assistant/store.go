@@ -67,6 +67,7 @@ type Message struct {
 	CreatedAt   time.Time       `json:"created_at"`
 	Steps       *[]agent.Step   `json:"steps,omitempty"`
 	Pages       []pages.Receipt `json:"pages,omitempty"`
+	Context     *pageContext    `json:"context,omitempty"`
 	// Question is set on a reply that ended by asking the person (ask_user).
 	Question *Question `json:"question,omitempty"`
 	// Reasoning is the thinking of a reply's last model turn, which goes back with the reply on later
@@ -80,7 +81,7 @@ func isNotice(m Message) bool {
 }
 
 const conversationColumns = `id, title, model_id, role_cap, created_at, updated_at`
-const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at, question, notice_code, error_code, error_params, page_receipts`
+const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at, question, notice_code, error_code, error_params, page_receipts, page_context`
 
 func scanConversation(row pgx.Row) (Conversation, error) {
 	var c Conversation
@@ -92,7 +93,7 @@ func scanConversation(row pgx.Row) (Conversation, error) {
 func scanMessage(row pgx.Row, extra ...any) (Message, error) {
 	var m Message
 	err := row.Scan(append([]any{&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt, &m.Question,
-		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams, &m.Pages}, extra...)...)
+		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams, &m.Pages, &m.Context}, extra...)...)
 	return m, err
 }
 

@@ -163,7 +163,7 @@ const codeKinds = new Set<SubjectKind>(['log_query', 'metric_query']);
  * The object the next message carries, as a chip over the text; removable. It folds open and shut
  * rather than popping, and keeps showing the last object while it folds away.
  */
-function SubjectChip({ subject, onDismiss, trailing }: { subject: PageSubject | null; onDismiss?: () => void; trailing?: ReactNode }) {
+function SubjectChip({ subject, previous, onDismiss, trailing }: { subject: PageSubject | null; previous: boolean; onDismiss?: () => void; trailing?: ReactNode }) {
   const { t } = useTranslation('assistant');
   const timezone = useTimezone();
   const kept = useKept(subject);
@@ -171,6 +171,7 @@ function SubjectChip({ subject, onDismiss, trailing }: { subject: PageSubject | 
   const open = shown || Boolean(trailing);
   const Icon = kept ? subjectIcons[kept.kind] : null;
   const kind = kept ? t(`subject.kinds.${kept.kind}`) : '';
+  const label = previous ? t('subject.previous', { kind }) : kind;
   const tooLong = kept?.tooLong ? t('subject.tooLong') : '';
   const range = kept?.range ? t('subject.range', { from: formatRecent(kept.range.from, timezone), to: formatRecent(kept.range.to, timezone) }) : '';
   const showKeptChip = Boolean(kept && Icon && (shown || !trailing));
@@ -183,7 +184,7 @@ function SubjectChip({ subject, onDismiss, trailing }: { subject: PageSubject | 
               <span
                 key={`${kept.kind} ${kept.id}`}
                 role="group"
-                aria-label={`${kind}: ${kept.name}${tooLong ? `. ${tooLong}` : ''}`}
+                aria-label={`${label}: ${kept.name}${tooLong ? `. ${tooLong}` : ''}`}
                 className={`ui-swap inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border ${tooLong ? 'border-warn/50' : 'border-line'} bg-panel-2/70 pl-2 pr-0.5 text-xs leading-4`}
               >
                 <Icon size={13} aria-hidden className={`shrink-0 ${tooLong ? 'text-warn' : 'text-accent-fg'}`} />
@@ -197,7 +198,7 @@ function SubjectChip({ subject, onDismiss, trailing }: { subject: PageSubject | 
                   }
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="shrink-0 text-dim">{kind}</span>
+                    <span className="shrink-0 text-dim">{label}</span>
                     <span className={`truncate ${tooLong ? 'text-dim line-through' : 'text-fg'} ${codeKinds.has(kept.kind) ? 'font-mono text-[11.5px]' : 'font-medium'}`}>{kept.name}</span>
                   </span>
                 </Tooltip>
@@ -247,6 +248,7 @@ export function Composer({
   settings,
   onSettings,
   subject = null,
+  lastSubject = null,
   onDismissSubject,
   templates,
   template = null,
@@ -276,6 +278,7 @@ export function Composer({
   onSettings: (next: Partial<ComposerSettings>) => void;
   /** The object the next message carries; shown as a removable chip over the text. */
   subject?: PageSubject | null;
+  lastSubject?: PageSubject | null;
   onDismissSubject?: () => void;
   templates?: PageTemplate[];
   template?: PageTemplate | null;
@@ -350,13 +353,14 @@ export function Composer({
           }}
         >
           <SubjectChip
-            subject={subject}
+            subject={subject ?? lastSubject}
+            previous={!subject && !!lastSubject}
             onDismiss={
-              onDismissSubject &&
+              subject && onDismissSubject ?
               (() => {
                 onDismissSubject();
                 inputRef.current?.focus();
-              })
+              }) : undefined
             }
             trailing={
               template ? (

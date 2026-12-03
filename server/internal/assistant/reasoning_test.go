@@ -260,21 +260,21 @@ func TestFitKeepsTheThinkingOfJoinedReplies(t *testing.T) {
 		{Role: llm.RoleAssistant, Text: "甲", Reasoning: one},
 		{Role: llm.RoleAssistant, Text: "乙", Reasoning: two},
 	}}}
-	out, _ := fit(compaction{}, turns, "再问", -1)
+	out, _ := fit(compaction{}, turns, "再问", "", -1)
 	if len(out) != 3 || out[1].Text != "甲\n\n乙" || out[1].Reasoning != one {
 		t.Fatalf("joined: %+v", out)
 	}
 	turns[0].messages[1].Reasoning = nil
-	if out, _ := fit(compaction{}, turns, "再问", -1); out[1].Reasoning != two {
+	if out, _ := fit(compaction{}, turns, "再问", "", -1); out[1].Reasoning != two {
 		t.Fatalf("joined without the first one's thinking: %+v", out[1])
 	}
 	turns[0].messages[1].Reasoning = one
 	// Room for the text of every message but not for the thinking: the replies are left out.
 	text := len("问") + len("甲") + len("乙") + len("再问")
-	if _, truncated := fit(compaction{}, turns, "再问", text); !truncated {
+	if _, truncated := fit(compaction{}, turns, "再问", "", text); !truncated {
 		t.Fatal("the thinking is not counted in the room")
 	}
-	if _, truncated := fit(compaction{}, turns, "再问", text+len("一")+len("二")); truncated {
+	if _, truncated := fit(compaction{}, turns, "再问", "", text+len("一")+len("二")); truncated {
 		t.Fatal("history with its thinking left out though it fits")
 	}
 }

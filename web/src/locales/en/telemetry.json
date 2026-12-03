@@ -674,7 +674,8 @@
       "unscoped": "No scope labels; services of this name cannot be told apart",
       "otherLabels": "Also on the series",
       "addTo": "Add to the {{dimension}} metric labels"
-    }
+    },
+    "partial": "Querying {{scope}} (the source lacks the other labels)"
   },
   "instrumentation": {
     "action": "Send traces",

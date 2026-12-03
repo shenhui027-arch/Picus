@@ -674,7 +674,8 @@
       "unscoped": "沒有作用域標籤，同名服務無法區分",
       "otherLabels": "序列上還有",
       "addTo": "加到{{dimension}}的指標標籤"
-    }
+    },
+    "partial": "實際查詢範圍：{{scope}}（資料來源缺少其餘標籤）"
   },
   "instrumentation": {
     "action": "接入呼叫鏈",
