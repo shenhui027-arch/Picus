@@ -236,12 +236,13 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 
 // fetchServices reads the stores and the evidence used to classify components.
 func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base config.Component, tr timeRange) (*fetched, error) {
-	trace := m.traceMetricProbe(requestCtx, prom, base)
+	dialects, _ := m.traceMetricProbeAt(requestCtx, prom, base, tr)
+	trace := dialects.traceMetrics
 	k := traceInboundKinds
 	win := promDuration(int(rateWindow.Seconds()))
 	trendStep := max(60, (tr.seconds()+29)/30)
 	trendWindow := promDuration(max(trendStep, 120))
-	errorRate := func(window string) string {
+	errorRate := func(trace traceMetrics, window string) string {
 		return spanErrorRate(trace.serviceRate(k, window),
 			trace.serviceRate(k+","+trace.statusCode+traceErrors, window),
 			trace.serviceRate(k+","+trace.statusCode+`=""`, window))
@@ -257,6 +258,28 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 				handle(vector)
 			}
 			return err
+		})
+	}
+	spanInstant := func(query func(traceMetrics) string, handle func(model.Vector), optional bool) {
+		group.Go(func() error {
+			vector, warnings, err := m.instantVector(ctx, prom, query(trace), tr.end)
+			if optional && (err != nil || len(warnings) > 0) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if alt := dialects.alt; alt != nil {
+				other, warnings, err := m.instantVector(ctx, prom, query(*alt), tr.end)
+				if !optional && err != nil {
+					return err
+				}
+				if err == nil && (!optional || len(warnings) == 0) {
+					vector = trace.mergeVectors(vector, *alt, other)
+				}
+			}
+			handle(vector)
+			return nil
 		})
 	}
 	byService := func(into *map[serviceIdentity]float64) func(model.Vector) {
@@ -281,18 +304,19 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			}
 		}
 	}
-	discoverServices := func(seconds int) string {
-		return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, k, seconds)
-	}
 	seconds := tr.seconds()
 	lookback := max(seconds, int(knownLookback.Seconds()))
-	discovery := discoverServices(seconds)
-	if lookback > seconds {
-		// PromQL's or keeps the left-hand value for matching identities. The zero on the right
-		// identifies services found only in the extended lookback, separate from stale in-range data.
-		discovery += " or 0 * " + discoverServices(lookback)
-	}
-	instant(discovery, func(v model.Vector) {
+	spanInstant(func(trace traceMetrics) string {
+		discover := func(seconds int) string {
+			return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, k, seconds)
+		}
+		discovery := discover(seconds)
+		if lookback > seconds {
+			// Zero identifies services found only in the extended lookback.
+			discovery += " or 0 * " + discover(lookback)
+		}
+		return discovery
+	}, func(v model.Vector) {
 		data.all = v
 		if m.liveness == nil || len(v) == 0 {
 			return
@@ -307,23 +331,23 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		if len(keys) > 0 {
 			data.liveness = m.liveness(ctx, keys)
 		}
-	})
-	instant(fmt.Sprintf(`max by (%s) (timestamp(%s{%s}))`, trace.serviceDims(), trace.span.requests, k), byService(&data.lastSample))
-	instant(trace.serviceRate(k, win), byService(&data.rps))
+	}, false)
+	spanInstant(func(trace traceMetrics) string {
+		return fmt.Sprintf(`max by (%s) (timestamp(%s{%s}))`, trace.serviceDims(), trace.span.requests, k)
+	}, byService(&data.lastSample), false)
+	spanInstant(func(trace traceMetrics) string { return trace.serviceRate(k, win) }, byService(&data.rps), false)
 	// Partial responses cannot establish that the only missing series are failure counters.
-	group.Go(func() error {
-		vector, warnings, err := m.instantVector(ctx, prom, errorRate(win), tr.end)
-		if err == nil && len(warnings) == 0 {
-			byService(&data.errorRate)(vector)
+	spanInstant(func(trace traceMetrics) string { return errorRate(trace, win) }, byService(&data.errorRate), true)
+	spanInstant(func(trace traceMetrics) string {
+		latency := fmt.Sprintf(`histogram_quantile(0.99, sum by (%s, le) (rate(%s{%s}[%s])))`, trace.serviceDims(), trace.span.duration, k, win)
+		if trace.span.durationMillis {
+			latency += " / 1000"
 		}
-		return nil
-	})
-	latency := fmt.Sprintf(`histogram_quantile(0.99, sum by (%s, le) (rate(%s{%s}[%s])))`, trace.serviceDims(), trace.span.duration, k, win)
-	if trace.span.durationMillis {
-		latency += " / 1000"
-	}
-	instant(latency, byService(&data.p99))
-	instant(fmt.Sprintf(`count by (%[1]s) (group by (%[1]s, service_instance_id) (last_over_time(%[2]s{%[3]s,service_instance_id!=""}[%[4]s])))`, trace.serviceDims(), trace.span.requests, k, win), byService(&data.instances))
+		return latency
+	}, byService(&data.p99), false)
+	spanInstant(func(trace traceMetrics) string {
+		return fmt.Sprintf(`count by (%[1]s) (group by (%[1]s, service_instance_id) (last_over_time(%[2]s{%[3]s,service_instance_id!=""}[%[4]s])))`, trace.serviceDims(), trace.span.requests, k, win)
+	}, byService(&data.instances), false)
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.requests, win), byEdge(&data.edgeTotal))
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.failed, win), byEdge(&data.edgeFailed))
 	// A target is down only when no replica reports a successful scrape.
@@ -338,8 +362,19 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		}
 	})
 	group.Go(func() error {
-		matrix, warnings, err := m.rangeMatrix(ctx, prom, errorRate(trendWindow), tr, trendStep)
+		matrix, warnings, err := m.rangeMatrix(ctx, prom, errorRate(trace, trendWindow), tr, trendStep)
 		if err == nil && len(warnings) == 0 {
+			if alt := dialects.alt; alt != nil {
+				other, warnings, err := m.rangeMatrix(ctx, prom, errorRate(*alt, trendWindow), tr, trendStep)
+				if err == nil && len(warnings) == 0 {
+					for _, row := range other {
+						alt.alignServiceLabel(row.Metric, trace.service)
+					}
+					matrix = mergeTraceRows(matrix, other, func(row *model.SampleStream) serviceIdentity {
+						return trace.identity(row.Metric)
+					})
+				}
+			}
 			data.errorTrend = matrix
 		}
 		return nil

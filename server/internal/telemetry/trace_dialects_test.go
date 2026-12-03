@@ -5,10 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/prometheus/common/model"
 
 	"picus/internal/rcaeval"
 )
@@ -135,6 +138,112 @@ func TestTraceDialectSwitchesWhenTempoLeavesTheRecentWindow(t *testing.T) {
 	}
 }
 
+func TestTraceDialectHistoricalWindowAndCache(t *testing.T) {
+	const tempo = "traces_spanmetrics_calls_total"
+	const collector = "traces_span_metrics_calls_total"
+	end := fixedNow.Truncate(traceDialectTTL).Add(-5 * time.Hour)
+	evaluator := rcaeval.PrometheusOf(
+		rcaeval.Samples{Labels: []string{"__name__", tempo, "service", "api"}, Times: []time.Time{fixedNow.Add(-time.Minute)}, Values: []float64{1}},
+		rcaeval.Samples{Labels: []string{"__name__", collector, "service_name", "api"}, Times: []time.Time{end.Add(-time.Minute)}, Values: []float64{1}},
+	)
+	type probe struct{ at, query string }
+	probes := make(chan probe, traceHistoryLimit+10)
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if q := r.FormValue("query"); strings.HasPrefix(q, traceProbePrefix) {
+			probes <- probe{r.FormValue("time"), q}
+		}
+		evaluator.ServeHTTP(w, r)
+	}))
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	client, source, err := m.promAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(window timeRange, duration, metric string) {
+		t.Helper()
+		got, err := m.traceMetricProbeAt(t.Context(), client, source, window)
+		if err != nil || got.span.requests != metric || got.alt != nil {
+			t.Fatalf("probe = %+v, error = %v, want only %s", got, err, metric)
+		}
+		select {
+		case p := <-probes:
+			at, err := strconv.ParseFloat(p.at, 64)
+			if err != nil || int64(at) != window.end.Unix() || !strings.HasSuffix(p.query, "["+duration+"]))") {
+				t.Fatalf("probe request = %+v, want end %v and duration %s", p, window.end, duration)
+			}
+		default:
+			t.Fatal("expected Prometheus probe")
+		}
+	}
+	check(timeRange{fixedNow.Add(-time.Hour), fixedNow}, "1h", tempo)
+	window := timeRange{end.Add(-2 * time.Hour), end}
+	check(window, "2h", collector)
+	sameBucket := timeRange{window.start.Add(time.Minute), window.end.Add(time.Minute)}
+	got, err := m.traceMetricProbeAt(t.Context(), client, source, sameBucket)
+	if err != nil || got.span.requests != collector || len(probes) != 0 {
+		t.Fatalf("same historical bucket re-probed: %+v, error = %v, probes = %d", got, err, len(probes))
+	}
+	check(timeRange{end.Add(-10 * time.Hour), end}, "6h", collector)
+	check(timeRange{end.Add(-5 * time.Minute), end}, "1h", collector)
+	for i := 1; i <= traceHistoryLimit; i++ {
+		at := end.Add(-time.Duration(i) * traceDialectTTL)
+		check(timeRange{at.Add(-time.Hour), at}, "1h", tempo)
+	}
+	if size := len(m.traceProbe.history); size != traceHistoryLimit {
+		t.Fatalf("history cache size = %d, want %d", size, traceHistoryLimit)
+	}
+	check(window, "2h", collector)
+}
+
+func TestTraceDialectMergePreservesScopedPrimaryValues(t *testing.T) {
+	sample := func(name, namespace, environment string, value model.SampleValue) *model.SampleStream {
+		return &model.SampleStream{Metric: model.Metric{"service": model.LabelValue(name),
+			"service_namespace": model.LabelValue(namespace), "deployment_environment": model.LabelValue(environment)},
+			Values: []model.SamplePair{{Value: value}}}
+	}
+	primary := model.Matrix{sample("shared", "shop", "prod", 10)}
+	other := model.Matrix{sample("shared", "shop", "prod", 100), sample("shared", "shop", "dev", 20),
+		sample("shared", "warehouse", "prod", 30), sample("worker", "shop", "prod", 40), sample("worker", "shop", "prod", 50)}
+	merged := mergeDialects(primary, other, func(metric model.Metric) string {
+		id := (traceMetrics{}).identity(metric)
+		return fmt.Sprintf("%q/%q/%q", id.name, id.namespace, id.environment)
+	})
+	want := model.Matrix{primary[0], other[1], other[2], other[3], other[4]}
+	if !slices.Equal(merged, want) {
+		t.Fatalf("merged = %v, want %v", merged, want)
+	}
+}
+
+func TestServiceDiscoveryMergesOverlappingCollectors(t *testing.T) {
+	var times []time.Time
+	var primary, other []float64
+	for i := 0; i <= 20; i++ {
+		times = append(times, fixedNow.Add(time.Duration(i-20)*15*time.Second))
+		primary, other = append(primary, float64(i*150)), append(other, float64(i*450))
+	}
+	counter := func(metric, label, name string, values []float64) rcaeval.Samples {
+		return rcaeval.Samples{Labels: []string{"__name__", metric, label, name, "span_kind", "SPAN_KIND_SERVER",
+			"service_namespace", "shop", "deployment_environment", "prod"}, Times: times, Values: values}
+	}
+	prom := httptest.NewServer(rcaeval.PrometheusOf(
+		counter("traces_spanmetrics_calls_total", "service", "api", primary),
+		counter("traces_span_metrics_calls_total", "service_name", "api", other),
+		counter("traces_span_metrics_calls_total", "service_name", "worker", other),
+	))
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	items := getServices(t, m).Items
+	if len(items) != 2 || items[0].Name != "api" || items[0].RPS == nil || *items[0].RPS != 10 ||
+		items[1].Name != "worker" || items[1].RPS == nil || *items[1].RPS != 30 {
+		t.Fatalf("services = %+v", items)
+	}
+	active, err := m.ActiveServices(t.Context(), 5*time.Minute)
+	if want := []ServiceID{{"api", "shop", "prod"}, {"worker", "shop", "prod"}}; err != nil || !slices.Equal(active, want) {
+		t.Fatalf("active services = %+v, error = %v, want %+v", active, err, want)
+	}
+}
+
 func TestRCAQueriesUseCollectorLabelsAndSeconds(t *testing.T) {
 	const calls = "traces_span_metrics_calls_total"
 	const duration = "traces_span_metrics_duration_milliseconds_bucket"
@@ -163,7 +272,7 @@ func TestRCAQueriesUseCollectorLabelsAndSeconds(t *testing.T) {
 		t.Fatal(err)
 	}
 	trace := m.traceMetricProbe(t.Context(), client, source)
-	for _, q := range activeDialects.Load().rcaQueries(nil, nil, trace) {
+	for _, q := range activeDialects.Load().rcaQueries(nil, nil, trace, nil) {
 		switch q.id {
 		case "p99", "failures":
 			v, _, err := m.instantVector(t.Context(), client, q.query, fixedNow)
