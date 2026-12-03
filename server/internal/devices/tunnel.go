@@ -487,6 +487,16 @@ func (h *hub) call(ctx context.Context, agentID int64, method string, params any
 	if err := sess.require(ctx, method); err != nil {
 		return nil, err
 	}
+	if action, ok := params.(edgeproto.ActionRunParams); method == edgeproto.MethodActionRun && ok && action.OpID != "" {
+		// Use the same negotiated session for selecting the wire fields and sending them.
+		sess.mu.Lock()
+		supportsOp := slices.Contains(sess.link.Features, edgeproto.FeatureActionOp)
+		sess.mu.Unlock()
+		if !supportsOp {
+			action.OpID = ""
+			params = action
+		}
+	}
 	rawParams, err := json.Marshal(params)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrRequestNotSent, err)

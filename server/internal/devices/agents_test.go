@@ -156,16 +156,22 @@ func TestPickAgentSingleEdge(t *testing.T) {
 
 func TestMergeFactsTakesGrantsFromOwners(t *testing.T) {
 	h, k := hostAgent(), k8sAgent()
+	h.Facts.Truncated = map[string]int{"interfaces": 5, "containers": 1, "skill_connections": 2}
+	k.Facts.Truncated = map[string]int{"interfaces": 6, "skill_connections": 3}
 	h.Facts.SkillTools.Connections = append(make([]edgeproto.SkillConnection, 0, 2), h.Facts.SkillTools.Connections...)
 	agents := []agentRow{k, h}
 	got := mergeFacts(agents, assignCapabilities(agents))
 	want := h.Facts
+	want.Truncated = map[string]int{"interfaces": 5, "skill_connections": 5}
 	want.Containers, want.KubeAPI = k.Facts.Containers, k.Facts.KubeAPI
 	want.SkillTools = &edgeproto.SkillToolScope{Enabled: true, Scripts: true,
 		Connections:     []edgeproto.SkillConnection{{Name: "shared", Address: "host"}, {Name: "cluster", Address: "pod"}},
 		LocalComponents: []edgeproto.SkillConnection{{Name: "local", Address: "host"}, {Name: "cluster-local"}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("merged facts = %#v, want %#v", got, want)
+	}
+	if h.Facts.Truncated["containers"] != 1 || h.Facts.Truncated["skill_connections"] != 2 {
+		t.Errorf("input truncation counts were modified: %v", h.Facts.Truncated)
 	}
 	if n := h.Facts.SkillTools.Connections[:2][1]; n.Name != "" || n.Address != "" {
 		t.Errorf("input backing array was modified: %#v", n)

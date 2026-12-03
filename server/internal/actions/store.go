@@ -2,6 +2,8 @@ package actions
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,7 +80,9 @@ type Request struct {
 	Change *ChangeView `json:"change,omitempty"`
 	// ReasonFull is the whole reason of an AI proposal when Reason had to be shortened to maxReason
 	// (Reason then ends in "…"); empty when it fit.
-	ReasonFull string `json:"reason_full,omitempty"`
+	ReasonFull            string `json:"reason_full,omitempty"`
+	opID                  string
+	dispatchWindowElapsed bool // Measured at claim time, before querying the Edge.
 }
 
 // Request statuses.
@@ -202,18 +206,23 @@ type newRequest struct {
 }
 
 func insertRequest(ctx context.Context, db querier, n newRequest) (Request, error) {
+	var randomID [16]byte
+	if _, err := rand.Read(randomID[:]); err != nil {
+		return Request{}, fmt.Errorf("generate action operation id: %w", err)
+	}
+	opID := "op-" + hex.EncodeToString(randomID[:])
 	// Workflow requests use the internal arguments JSON to store their step ID.
 	r, err := scanRequest(db.QueryRow(ctx,
 		`INSERT INTO action_requests (action, params, steps, risk, device_id, device_name, reason, source, incident_id,
 		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, expires_at, external, external_arguments,
-		     reason_full, change)
+		     reason_full, change, op_id)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending',
 		     LEAST(now() + make_interval(secs => $17), $21::timestamptz), $18,
-		     CASE WHEN $8 = 'workflow' THEN jsonb_build_object('workflow_step_id', $22::text) ELSE $19::jsonb END, $20, $23)
+		     CASE WHEN $8 = 'workflow' THEN jsonb_build_object('workflow_step_id', $22::text) ELSE $19::jsonb END, $20, $23, $24)
 		 RETURNING `+selectColumns(true),
 		n.action, n.params, n.steps, n.risk, n.deviceID, n.deviceName, n.reason, n.source, n.incidentID,
 		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, n.originAuthor, n.originAuthorID, requestTTL.Seconds(), n.external, n.externalArguments,
-		n.reasonFull, n.deadline, n.originStepID, n.change))
+		n.reasonFull, n.deadline, n.originStepID, n.change, opID))
 	if err != nil {
 		return r, fmt.Errorf("insert action request: %w", err)
 	}
@@ -279,6 +288,7 @@ type outcome struct {
 	truncated bool
 	errorCode string
 	errorText string
+	replayed  bool
 }
 
 // finish records the outcome of a running request; false when it was no longer running.
@@ -302,6 +312,9 @@ func finish(ctx context.Context, db querier, id int64, o outcome) (bool, map[str
 	}
 	if o.exitCode != nil {
 		detail["exit_code"] = *o.exitCode
+	}
+	if o.replayed {
+		detail["replayed"] = true
 	}
 	return true, detail, nil
 }

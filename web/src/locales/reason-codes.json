@@ -1,5 +1,13 @@
 {
   "$comment": "生成文件，勿手改：由 server/internal/reasoncodes 的测试生成，go test ./internal/reasoncodes -update 刷新。键是 locale 命名空间与键前缀，值是该前缀下要有文案的原因码。",
+  "actions": {
+    "failure": [
+      "not_dispatched",
+      "op_conflict",
+      "op_interrupted",
+      "op_ledger_unavailable"
+    ]
+  },
   "changeRuns": {
     "reasons": [
       "actions_disabled",

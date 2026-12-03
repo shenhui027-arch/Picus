@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -71,6 +72,7 @@ var methodCapability = map[string]Capability{
 	edgeproto.MethodTCPInfoLocal:    CapabilityHost,
 	edgeproto.MethodDiskUsage:       CapabilityHost,
 	edgeproto.MethodActionRun:       CapabilityAction,
+	edgeproto.MethodActionOp:        CapabilityAction,
 	edgeproto.MethodManagedWrite:    CapabilityAction,
 	edgeproto.TypeTermOpen:          CapabilityTerminal,
 	edgeproto.TypeFileOpen:          CapabilityTerminal,
@@ -298,12 +300,35 @@ func mergeFacts(agents []agentRow, assign map[Capability]int64) edgeproto.HostFa
 	action := byID[assign[CapabilityAction]]
 	facts.Scope, facts.Managed = action.Scope, action.Managed
 	facts.Terminal = byID[assign[CapabilityTerminal]].Terminal
-	facts.Containers = byID[assign[CapabilityContainers]].Containers
+	containers := byID[assign[CapabilityContainers]]
+	facts.Containers = containers.Containers
 	facts.KubeAPI = byID[assign[CapabilityKube]].KubeAPI
 
 	owner := assign[CapabilitySkill]
+	skill := byID[owner]
+	facts.Truncated = maps.Clone(facts.Truncated)
+	addCut := func(section string, n int) {
+		if n == 0 {
+			return
+		}
+		if facts.Truncated == nil {
+			facts.Truncated = make(map[string]int)
+		}
+		facts.Truncated[section] += n
+	}
+	for section, cuts := range map[string]map[string]int{
+		"managed":                     action.Truncated,
+		"containers":                  containers.Truncated,
+		"skill_connections":           skill.Truncated,
+		"skill_local_components":      skill.Truncated,
+		"skill_builtin_script_hashes": skill.Truncated,
+		"skill_connections_error":     skill.Truncated,
+	} {
+		delete(facts.Truncated, section)
+		addCut(section, cuts[section])
+	}
 	var merged *edgeproto.SkillToolScope
-	if scope := byID[owner].SkillTools; scope != nil {
+	if scope := skill.SkillTools; scope != nil {
 		copy := *scope
 		copy.Connections = slices.Clone(scope.Connections)
 		copy.LocalComponents = slices.Clone(scope.LocalComponents)
@@ -322,6 +347,8 @@ func mergeFacts(agents []agentRow, assign map[Capability]int64) edgeproto.HostFa
 		if a.PendingReplacement || a.ID == owner || scope == nil {
 			continue
 		}
+		addCut("skill_connections", a.Facts.Truncated["skill_connections"])
+		addCut("skill_local_components", a.Facts.Truncated["skill_local_components"])
 		if merged == nil {
 			if len(scope.Connections)+len(scope.LocalComponents) == 0 {
 				continue

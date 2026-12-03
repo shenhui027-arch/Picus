@@ -33,6 +33,7 @@ package edge
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,7 +114,7 @@ type Agent struct {
 	SkillTools SkillToolConfig
 	// Managed is the owner's declared managed paths; the zero value declares none.
 	Managed ManagedConfig
-	// StateDir holds connection status, restart watcher state and the upload ledger.
+	// StateDir holds connection status, restart watcher state and operation ledgers.
 	StateDir string
 
 	// restarts holds the restart records until the server pulls them; set by defaults together
@@ -136,9 +137,12 @@ type Agent struct {
 	wins *windowTable
 	// factsPTY is refreshed and read by the facts send loop only.
 	factsPTY PTYInfo
+	// lastOversizedFacts deduplicates dropped-frame warnings across reconnects.
+	lastOversizedFacts [sha256.Size]byte
 
 	// connectionsStamp is how the connections file looked at the last heartbeat; send loop only.
 	change             *ChangeExecutor
+	actionLedger       *ActionLedger
 	connectionsStamp   string
 	connectionsStamped bool
 	// maxInFlight caps the requests handled at once; default 8.
@@ -180,6 +184,11 @@ func (a *Agent) defaults() {
 	if a.methods == nil {
 		a.methods = DefaultMethods()
 		ex := &Executor{Scope: a.Scope, Log: a.Log, RestartHelper: a.RestartHelper}
+		if a.StateDir != "" {
+			a.actionLedger = &ActionLedger{Dir: filepath.Join(a.StateDir, "action-ledger")}
+			ex.ActionLedger = a.actionLedger
+			a.methods[edgeproto.MethodActionOp] = ex.ActionOp
+		}
 		a.methods[edgeproto.MethodActionRun] = ex.RunAction
 		a.methods[edgeproto.MethodInspectRun] = ex.RunInspection
 		if hasChangeGrants(a.Scope) {
@@ -259,6 +268,9 @@ func (a *Agent) defaults() {
 // when the server marks the credential as belonging to a removed device.
 func (a *Agent) Run(ctx context.Context) error {
 	a.defaults()
+	if a.actionLedger != nil {
+		go a.actionLedger.sweep(ctx, a.Log)
+	}
 	if a.change != nil {
 		changeCtx, stop := context.WithCancel(ctx)
 		defer stop()
@@ -524,7 +536,15 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 		facts.Managed = a.Managed.paths()
 		facts.Capabilities = a.capabilities(runtime, facts.SkillTools)
 		facts.Host = hostSummary(theHost())
-		return t.write(ctx, edgeproto.TypeFacts, "", facts)
+		facts.Fit()
+		raw, err := json.Marshal(facts)
+		if err != nil {
+			return err
+		}
+		if !a.factsFitForSend(raw, facts.Truncated) {
+			return nil // The protected fields alone do not fit; keep heartbeats working.
+		}
+		return t.write(ctx, edgeproto.TypeFacts, "", json.RawMessage(raw))
 	}
 	sendHeartbeat := func() error {
 		if err := t.write(ctx, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: CollectMetrics(ctx)}); err != nil {
@@ -576,6 +596,23 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 			return ctxOr(ctx, err)
 		}
 	}
+}
+
+func (a *Agent) factsFitForSend(raw []byte, truncated map[string]int) bool {
+	oversized := len(raw) > edgeproto.MaxFactsBytes
+	if oversized {
+		digest := sha256.Sum256(raw)
+		if digest == a.lastOversizedFacts {
+			return false
+		}
+		a.lastOversizedFacts = digest
+	} else {
+		a.lastOversizedFacts = [sha256.Size]byte{}
+	}
+	if oversized || len(truncated) != 0 {
+		a.Log.Warn("host facts exceeded limits", "truncated", truncated, "bytes", len(raw))
+	}
+	return !oversized
 }
 
 // helloFeatures are the features whose every method is in methods; the terminal and file streams

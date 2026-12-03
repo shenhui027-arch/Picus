@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"picus/internal/edgeproto"
 )
 
 // What became of a request, as the model and the conversation it came from are told: the status and
@@ -56,17 +58,27 @@ type Result struct {
 
 // reasonText words the reason code a request ended with.
 var reasonText = map[string]string{
-	reasonOffline:         "设备离线，没有执行",
-	reasonEdgeOutdated:    "Edge 版本过旧，不支持这个动作",
-	reasonServerOutdated:  "平台版本过旧",
-	reasonNotSent:         "请求未发送，没有执行",
-	reasonEdgeRefused:     "设备上的 Edge 拒绝执行",
-	reasonTimeout:         "执行超时，被 Edge 终止",
-	reasonExitNonzero:     "命令以非零退出码结束",
-	reasonNoAnswer:        "没有收到 Edge 的回答，可能已经执行",
-	reasonInterrupted:     "执行中平台中断，结果未知，可能已经执行",
-	reasonExecuteDeadline: "批准后没能在期限内开始执行",
-	"no_executor":         "外部工具执行器未配置，没有执行",
+	reasonOffline:                             "设备离线，没有执行",
+	reasonEdgeOutdated:                        "Edge 版本过旧，不支持这个动作",
+	reasonServerOutdated:                      "平台版本过旧",
+	reasonNotSent:                             "请求未发送，没有执行",
+	reasonEdgeRefused:                         "设备上的 Edge 拒绝执行",
+	reasonTimeout:                             "执行超时，被 Edge 终止",
+	reasonExitNonzero:                         "命令以非零退出码结束",
+	reasonNoAnswer:                            "没有收到 Edge 的回答，可能已经执行",
+	reasonInterrupted:                         "执行中平台中断，结果未知，可能已经执行",
+	reasonNotDispatched:                       "没有送达执行端，未执行，可重新发起",
+	edgeproto.ActionReasonOpInterrupted:       "Edge 已记录动作开始，结果未知，可能已经执行",
+	edgeproto.ActionReasonOpConflict:          "同一操作 ID 已绑定其他动作内容，本次未执行",
+	edgeproto.ActionReasonOpLedgerUnavailable: "Edge 的动作账本不可用，本次未执行",
+	reasonExecuteDeadline:                     "批准后没能在期限内开始执行",
+	"no_executor":                             "外部工具执行器未配置，没有执行",
+}
+
+// ActionOpReasonCodes are operation receipt outcomes displayed by the console.
+func ActionOpReasonCodes() []string {
+	return []string{reasonNotDispatched, edgeproto.ActionReasonOpInterrupted,
+		edgeproto.ActionReasonOpConflict, edgeproto.ActionReasonOpLedgerUnavailable}
 }
 
 // StatusText says in a few words where a request stands or how it ended.

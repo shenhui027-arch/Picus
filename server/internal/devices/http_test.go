@@ -976,6 +976,63 @@ func TestOfflineDetection(t *testing.T) {
 	}
 }
 
+func TestActionOpWireFeaturesAndFacts(t *testing.T) {
+	const opID = "op-00000000000000000000000000000001"
+	for _, name := range []string{"legacy", "action.op"} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t, t.TempDir())
+			d := e.enroll("web-01")
+			conn := e.connect(d.Credential)
+			features := []string{edgeproto.FeatureAction}
+			wantOp := ""
+			if name == "action.op" {
+				features = append(features, edgeproto.FeatureActionOp)
+				wantOp = opID
+			}
+			helloWith(t, conn, edgeproto.Hello{Protocol: &edgeproto.ProtocolRange{Min: 1, Max: 1}, Features: features})
+			report := facts("web-01")
+			if wantOp != "" {
+				report.Truncated = map[string]int{"interfaces": 1747, "disks": 1249}
+			}
+			send(t, conn, edgeproto.TypeFacts, "", report)
+			eventually(t, "facts available in device detail", func() bool {
+				got := e.getDevice(d.ID)
+				return got.Status == "online" && got.Facts.Truncated["interfaces"] == report.Truncated["interfaces"] &&
+					got.Facts.Truncated["disks"] == report.Truncated["disks"]
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if wantOp == "" {
+				if _, err := e.mod.Call(ctx, d.ID, edgeproto.MethodActionOp, edgeproto.ActionOpParams{OpID: opID}); !errors.Is(err, devices.ErrEdgeOutdated) {
+					t.Fatalf("legacy action.op call = %v", err)
+				}
+			} else {
+				expectCall(t, e, d, conn, edgeproto.MethodActionOp, edgeproto.ActionOpParams{OpID: opID})
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := e.mod.Call(ctx, d.ID, edgeproto.MethodActionRun, edgeproto.ActionRunParams{OpID: opID})
+				done <- err
+			}()
+			frame := readEnvelope(t, conn)
+			var r edgeproto.Request
+			var p map[string]json.RawMessage
+			if frame.Type != edgeproto.TypeRequest || json.Unmarshal(frame.Payload, &r) != nil ||
+				r.Method != edgeproto.MethodActionRun || json.Unmarshal(r.Params, &p) != nil {
+				t.Fatalf("expected action.run, got %s %s", frame.Type, frame.Payload)
+			}
+			if op, present := p["op_id"]; (wantOp == "" && present) || (wantOp != "" && string(op) != strconv.Quote(wantOp)) {
+				t.Fatalf("wire op_id = %s, want %q", op, wantOp)
+			}
+			send(t, conn, edgeproto.TypeResponse, frame.ID, edgeproto.Response{Result: json.RawMessage(`{}`)})
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestCall(t *testing.T) {
 	e := setup(t, t.TempDir())
 	d := e.enroll("web-01")

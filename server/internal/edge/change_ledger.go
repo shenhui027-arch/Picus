@@ -218,7 +218,12 @@ func (l *ChangeLedger) update(opID string, update func(*LedgerEntry)) error {
 		return errors.New("operation is absent or finished")
 	}
 	update(&entry)
-	f, err := os.CreateTemp(l.Dir, ".op-*")
+	return replaceLedgerEntry(l.Dir, l.path(opID), entry, os.Rename)
+}
+
+// replaceLedgerEntry writes and syncs a temporary file before atomically publishing it.
+func replaceLedgerEntry(dir, path string, entry any, publish func(string, string) error) error {
+	f, err := os.CreateTemp(dir, ".op-*")
 	if err != nil {
 		return err
 	}
@@ -226,10 +231,10 @@ func (l *ChangeLedger) update(opID string, update func(*LedgerEntry)) error {
 	if err := writeChangeJSON(f, entry); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), l.path(opID)); err != nil {
+	if err := publish(f.Name(), path); err != nil {
 		return err
 	}
-	return syncChangeDir(l.Dir)
+	return syncChangeDir(dir)
 }
 
 func writeChangeJSON(f *os.File, value any) error {

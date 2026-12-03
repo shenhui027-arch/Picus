@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pressly/goose/v3"
 
+	"picus/internal/edgeproto"
 	"picus/internal/store"
 	"picus/internal/testdb"
 )
@@ -43,6 +45,34 @@ func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
 		t.Fatal(err)
 	}
 	return provider, db
+}
+
+func TestActionRequestOpIDUpgrade(t *testing.T) {
+	const beforeOpID = 20261205100000
+	const withOpID = 20261206100000
+	ctx := t.Context()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, beforeOpID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO action_requests (action, steps, risk, device_id, reason, source, requested_by, status, expires_at)
+		SELECT 'files.cleanup', '[]', 'low', 1, 'legacy', 'manual', 'operator', 'pending', now() FROM generate_series(1, 5)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, withOpID); err != nil {
+		t.Fatal(err)
+	}
+	var total, distinct, matching int
+	if err := db.QueryRowContext(ctx, `SELECT count(*), count(DISTINCT op_id), count(*) FILTER (WHERE op_id ~ $1)
+		FROM action_requests`, edgeproto.OpIDPattern).Scan(&total, &distinct, &matching); err != nil || total != 5 || distinct != total || matching != total {
+		t.Fatalf("backfilled IDs: %d total, %d distinct, %d matching, %v", total, distinct, matching, err)
+	}
+	_, err := db.ExecContext(ctx, `UPDATE action_requests SET op_id = (SELECT op_id FROM action_requests ORDER BY id LIMIT 1)
+		WHERE id = (SELECT max(id) FROM action_requests)`)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Fatalf("duplicate operation id accepted: %v", err)
+	}
 }
 
 // The baseline seeds a fresh database, runs once, and refuses rollback.

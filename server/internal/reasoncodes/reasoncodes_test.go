@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"picus/internal/actions"
 	"picus/internal/agenttools"
 	"picus/internal/alertrules"
 	"picus/internal/changerun"
@@ -41,6 +42,7 @@ func codes() map[string]map[string][]string {
 		capabilities = append(capabilities, strings.TrimPrefix(code, "telemetry.")) // worded as telemetry's errors
 	}
 	return map[string]map[string][]string{
+		"actions": {"failure": actions.ActionOpReasonCodes()},
 		"errors": {
 			"alertrules": alertrules.ErrorCodes(),
 			"change_run": changerun.ErrorCodes(),
