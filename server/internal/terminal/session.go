@@ -76,6 +76,9 @@ type session struct {
 	lw      *liveWindow
 	ls      *liveSession
 	rec     *recorder // nil when the window is not recorded
+	// broadcasting and broadcastMarks: see broadcast.go.
+	broadcasting   bool
+	broadcastMarks int
 	stream  devices.TerminalStream
 	capture func([]byte) // nil input closes the capture and drains pending writes
 }
@@ -575,8 +578,8 @@ func (s *session) loop(ctx context.Context, in <-chan inMsg, out <-chan outMsg) 
 	}
 }
 
-// fromBrowser handles one frame: binary is keystrokes, text may be a resize. Keystrokes go to the
-// shell and nowhere else.
+// fromBrowser handles one frame: binary is keystrokes, text may be a resize or a broadcast mark
+// (broadcast.go). Keystrokes go to the shell and nowhere else.
 func (s *session) fromBrowser(ctx context.Context, msg inMsg, idle *time.Timer) (ended, bool) {
 	if msg.err != nil {
 		return ended{reason: reasonClientClosed}, true
@@ -592,11 +595,20 @@ func (s *session) fromBrowser(ctx context.Context, msg inMsg, idle *time.Timer) 
 		return ended{}, false
 	}
 	var frame struct {
-		Type string `json:"type"`
-		Cols int    `json:"cols"`
-		Rows int    `json:"rows"`
+		Type  string `json:"type"`
+		Cols  int    `json:"cols"`
+		Rows  int    `json:"rows"`
+		On    *bool  `json:"on"`
+		Panes int    `json:"panes"`
 	}
-	if json.Unmarshal(msg.data, &frame) != nil || frame.Type != "resize" || frame.Cols <= 0 || frame.Rows <= 0 {
+	if json.Unmarshal(msg.data, &frame) != nil {
+		return ended{}, false
+	}
+	if frame.Type == "broadcast" {
+		s.markBroadcast(ctx, frame.On, frame.Panes)
+		return ended{}, false
+	}
+	if frame.Type != "resize" || frame.Cols <= 0 || frame.Rows <= 0 {
 		return ended{}, false
 	}
 	cols, rows := clampSize(frame.Cols, frame.Rows)

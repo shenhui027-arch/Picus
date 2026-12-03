@@ -208,9 +208,33 @@ export interface RecordingHeader {
 /** An event of a recording: output bytes at an offset, or the terminal changing size. */
 export type RecordingEvent = { at: number; kind: 'o'; data: Uint8Array } | { at: number; kind: 'r'; cols: number; rows: number };
 
+/** A stretch of a session in which its keys were typed for all the panes of a tab at once; `to` is null when it lasted to the end. */
+export interface BroadcastSpan { from: number; to: number | null }
+
 export interface Recording {
   header: RecordingHeader;
   events: RecordingEvent[];
+  broadcasts: BroadcastSpan[];
+}
+
+/** The stretches between the "on" and "off" marks of a recording; a mark that repeats the state changes nothing. */
+export function broadcastSpans(marks: { at: number; on: boolean }[]): BroadcastSpan[] {
+  const spans: BroadcastSpan[] = [];
+  let open: BroadcastSpan | null = null;
+  for (const mark of marks) {
+    if (mark.on && !open) {
+      open = { from: mark.at, to: null };
+      spans.push(open);
+    } else if (!mark.on && open) {
+      open.to = mark.at;
+      open = null;
+    }
+  }
+  return spans;
+}
+
+export function isBroadcasting(spans: BroadcastSpan[], at: number): boolean {
+  return spans.some(span => at >= span.from && (span.to === null || at < span.to));
 }
 
 function fromBase64(text: string): Uint8Array {
@@ -235,6 +259,7 @@ function parseRecording(text: string): Recording {
   const last = lines.filter(Boolean).at(-1);
   if (last !== '{"type":"complete"}') throw new ApiError(0, '', 'terminal.recording_incomplete');
   const events: RecordingEvent[] = [];
+  const marks: { at: number; on: boolean }[] = [];
   for (let index = 1; index < lines.length; index++) {
     if (!lines[index]) continue;
     try {
@@ -243,12 +268,12 @@ function parseRecording(text: string): Recording {
       else if (kind === 'r') {
         const [cols, rows] = payload.split('x').map(Number);
         if (cols > 0 && rows > 0) events.push({ at, kind, cols, rows });
-      }
+      } else if (kind === 'b') marks.push({ at, on: payload === 'on' });
     } catch {
       // A damaged line costs that moment of the replay, not the whole of it.
     }
   }
-  return { header, events };
+  return { header, events, broadcasts: broadcastSpans(marks) };
 }
 
 /** Downloads and parses a session's recording. Opening it is audited server-side, so it is fetched once and kept. */

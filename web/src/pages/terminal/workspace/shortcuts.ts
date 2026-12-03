@@ -6,7 +6,7 @@
 
 export type Command =
   | 'newTab' | 'close' | 'nextTab' | 'prevTab' | 'splitRight' | 'splitDown' | 'focusNext'
-  | 'maximize' | 'search' | 'files' | 'palette' | 'fontUp' | 'fontDown' | 'fontReset' | `tab${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
+  | 'maximize' | 'search' | 'files' | 'palette' | 'broadcast' | 'fontUp' | 'fontDown' | 'fontReset' | `tab${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 
 /** In the order the help lists them; `label` is the key as printed. */
 export const bindings: { command: Command; code: string; label: string }[] = [
@@ -21,6 +21,7 @@ export const bindings: { command: Command; code: string; label: string }[] = [
   { command: 'search', code: 'KeyF', label: 'F' },
   { command: 'files', code: 'KeyE', label: 'E' },
   { command: 'palette', code: 'KeyP', label: 'P' },
+  { command: 'broadcast', code: 'KeyB', label: 'B' },
   { command: 'fontUp', code: 'Period', label: '.' },
   { command: 'fontDown', code: 'Comma', label: ',' },
   { command: 'fontReset', code: 'Digit0', label: '0' },

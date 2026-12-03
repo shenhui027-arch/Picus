@@ -154,6 +154,7 @@
     "change_close": "關閉變更記錄",
     "terminal_open": "開啟遠端終端",
     "terminal_open_failed": "遠端終端開啟失敗",
+    "terminal_broadcast": "遠端終端廣播輸入",
     "terminal_transfer": "終端檔案傳輸",
     "terminal_replay": "回放終端錄影",
     "terminal_recording_purge": "清理終端錄影",

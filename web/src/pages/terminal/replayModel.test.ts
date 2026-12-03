@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChangeEvent, Recording } from './api';
+import { broadcastSpans, isBroadcasting, type ChangeEvent, type Recording } from './api';
 import {
   activeCommandIdAt,
   buildSessionTimeline,
@@ -15,6 +15,7 @@ function makeRecording(events: Recording['events'], duration_ms = 20_000): Recor
   return {
     header: { version: 2, cols: 120, rows: 36, started_at: '2026-11-26T00:00:00.000Z', duration_ms },
     events,
+    broadcasts: [],
   };
 }
 
@@ -123,5 +124,24 @@ describe('session command timeline projection', () => {
     expect(activeCommandIdAt(items, 11_999)).toBe(3);
     expect(activeCommandIdAt(items, 12_500)).toBe(2);
     expect(activeCommandIdAt(items, 30_000)).toBe(4);
+  });
+});
+
+describe('broadcast marks of a recording', () => {
+  it('turns on and off marks into stretches, ignoring a mark that repeats the state', () => {
+    const spans = broadcastSpans([
+      { at: 500, on: false },
+      { at: 1000, on: true },
+      { at: 1500, on: true },
+      { at: 4000, on: false },
+      { at: 9000, on: true },
+    ]);
+    expect(spans).toEqual([{ from: 1000, to: 4000 }, { from: 9000, to: null }]);
+    expect(isBroadcasting(spans, 999)).toBe(false);
+    expect(isBroadcasting(spans, 1000)).toBe(true);
+    expect(isBroadcasting(spans, 3999)).toBe(true);
+    expect(isBroadcasting(spans, 4000)).toBe(false);
+    expect(isBroadcasting(spans, 60_000)).toBe(true);
+    expect(broadcastSpans([])).toEqual([]);
   });
 });

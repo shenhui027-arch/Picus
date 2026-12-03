@@ -220,6 +220,8 @@
     "search": "查詢輸出",
     "skipIdle": "跳過空閒",
     "skipIdleHint": "將超過 2 秒的空閒片段壓縮為 0.5 秒",
+    "broadcast": "廣播輸入中",
+    "broadcastHint": "這段時間的按鍵同時發給了同一標籤頁的其他 shell",
     "realDuration": "原始 {{time}}",
     "side": {
       "title": "同一時間窗",

@@ -1,4 +1,4 @@
-import { ArrowDown, Check, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react';
+import { ArrowDown, Check, Maximize2, Minimize2, RadioTower, RotateCcw, Unplug, X } from 'lucide-react';
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -17,7 +17,7 @@ function IdleChip({ pane }: { pane: TerminalPane }) {
   const left = idleTimeout * 1000 - (now - lastKey);
   if (!idleTimeout || left > idleWarnMs) return null;
   return (
-    <span role="timer" className="ui-reveal pointer-events-none absolute right-3 top-2 z-10 rounded-md border border-warn/40 bg-warn-soft px-2 py-0.5 text-xs tabular-nums text-warn">
+    <span role="timer" className="ui-reveal rounded-md border border-warn/40 bg-warn-soft px-2 py-0.5 text-xs tabular-nums text-warn">
       {t('pane.idle', { time: clockText(left) })}
     </span>
   );
@@ -95,7 +95,16 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
           </span>
         </div>
 
-        {state.phase === 'live' && <IdleChip pane={pane} />}
+        {state.phase === 'live' && (
+          <div className={cx('pointer-events-none absolute top-2 z-10 flex flex-col items-end gap-1', maximized ? 'right-11' : 'right-3')}>
+            {state.broadcast && (
+              <span role="status" className="ui-reveal flex items-center gap-1 rounded-md border border-warn/50 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn shadow-lg shadow-black/40">
+                <RadioTower size={12} aria-hidden />{t('broadcast.on')}
+              </span>
+            )}
+            <IdleChip pane={pane} />
+          </div>
+        )}
 
         {state.scrolledUp && !ending && (
           <button
@@ -155,7 +164,13 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
         )}
 
         {multiple && (
-          <div aria-hidden className={cx('motion-fast pointer-events-none absolute inset-0 ring-1 ring-inset transition-shadow', focused ? 'ring-accent-fg/35' : 'ring-transparent')} />
+          <div
+            aria-hidden
+            className={cx(
+              'motion-fast pointer-events-none absolute inset-0 ring-1 ring-inset transition-shadow',
+              state.broadcast && state.phase === 'live' ? (focused ? 'ring-warn/80' : 'ring-warn/40') : focused ? 'ring-accent-fg/35' : 'ring-transparent',
+            )}
+          />
         )}
       </div>
     </section>

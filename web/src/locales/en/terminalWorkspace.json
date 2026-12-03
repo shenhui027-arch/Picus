@@ -54,7 +54,8 @@
     "clear": "Clear screen",
     "saveSelection": "Save as snippet",
     "newSnippet": "New snippet",
-    "snippets": "Manage snippets"
+    "snippets": "Manage snippets",
+    "broadcast": "Broadcast input"
   },
   "palette": {
     "title": "Command palette",
@@ -94,6 +95,15 @@
     "removed": "Deleted \"{{name}}\"",
     "undo": "Undo",
     "full": "At most {{max}} snippets"
+  },
+  "broadcast": {
+    "on": "Broadcasting input",
+    "start": "Broadcast input to every pane of this tab",
+    "stop": "Stop broadcasting input",
+    "needPanes": "Broadcasting needs at least two panes",
+    "rootTitle": "Broadcast input to root shells?",
+    "rootText": "What you type in any pane goes to every root shell of this tab at once: one mistake runs once in each of them.",
+    "rootConfirm": "Start broadcasting"
   },
   "tabs": {
     "label": "Tabs",
