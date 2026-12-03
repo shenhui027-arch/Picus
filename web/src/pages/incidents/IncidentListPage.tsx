@@ -12,6 +12,7 @@ import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
 import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type ActiveAlert, type Incident, type IncidentGroup, type IncidentStatus } from './api';
 import { FlappingBadge, groupDuration, GroupMembers } from './group';
+import { useIncidentOrigin } from './origin';
 import { assigneeName, IncidentStatusPill, IncidentSuppressionPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
 import { AlertRulesSection } from '../alertrules/AlertRulesPage';
@@ -58,6 +59,7 @@ export function IncidentListPage() {
   const { t: tInv } = useTranslation('investigate');
   const timezone = useTimezone();
   const [params, setParams] = useSearchParams();
+  const origin = useIncidentOrigin();
   const view = views.find(value => value === params.get('view')) ?? 'incidents';
   const isAlerts = view === 'alerts';
   const inConfig = (configViews as readonly string[]).includes(view);
@@ -173,7 +175,7 @@ export function IncidentListPage() {
         <Td className="max-md:w-0 max-md:align-top"><SeverityBadge severity={group.severity} /></Td>
         <Td className="max-md:pr-4">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <Link to={`/incidents/${primary.id}`} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(primary, t)}</Link>
+            <Link to={`/incidents/${primary.id}`} state={origin} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(primary, t)}</Link>
             {many && (
               <button
                 type="button"
@@ -227,7 +229,7 @@ export function IncidentListPage() {
         <Td className="max-md:w-0 max-md:align-top"><SeverityBadge severity={alert.severity} /></Td>
         <Td className="max-md:pr-4">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <Link to={`/incidents/${alert.id}`} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(alert, t)}</Link>
+            <Link to={`/incidents/${alert.id}`} state={origin} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(alert, t)}</Link>
           </span>
           <span className="block text-xs text-muted">
             {[`#${alert.id}`, alert.object || alert.service].filter(Boolean).join(' · ')}
@@ -247,7 +249,7 @@ export function IncidentListPage() {
                   <span tabIndex={0} className="relative z-10 truncate rounded-sm outline-offset-2">{t('alerts.relatedFault', { title: fault.title })}</span>
                 </Tooltip>
                 <span aria-hidden className="shrink-0 text-dim">·</span>
-                <Link to={faultLink} className="relative z-10 shrink-0 text-accent-fg hover:underline">{t('alerts.viewAnalysis')}</Link>
+                <Link to={faultLink} state={origin} className="relative z-10 shrink-0 text-accent-fg hover:underline">{t('alerts.viewAnalysis')}</Link>
               </span>
             )}
           </span>
@@ -268,7 +270,7 @@ export function IncidentListPage() {
                 <span tabIndex={0} className="relative z-10 max-w-[260px] truncate rounded-sm text-muted outline-offset-2">{fault.title}</span>
               </Tooltip>
               <span aria-hidden className="text-dim">·</span>
-              <Link to={faultLink} className="relative z-10 shrink-0 text-accent-fg hover:underline">{t('alerts.viewAnalysis')}</Link>
+              <Link to={faultLink} state={origin} className="relative z-10 shrink-0 text-accent-fg hover:underline">{t('alerts.viewAnalysis')}</Link>
             </span>
           ) : <span className="text-dim">—</span>}
         </Td>

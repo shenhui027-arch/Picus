@@ -9,6 +9,7 @@ import { Badge, Button, Input, Popover, PopoverContent, PopoverTrigger, Tooltip 
 import { cx } from '../../ui/cx';
 import { Expand } from '../mcp/parts';
 import { useGroupAction, useIncidentGroups, type GroupMember, type Incident, type IncidentGroup, type Reason } from './api';
+import { useIncidentOrigin } from './origin';
 import { incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 
 /** One reason in the reader's language. `t` is the incidents namespace. */
@@ -63,10 +64,11 @@ function Why({ group, member }: { group: IncidentGroup; member: GroupMember }) {
   const unknown = member.reasons.some(r => r.code === 'topology_unknown');
   if (!main) return null;
   const other = group.members.find(m => m.id === member.related_to);
+  const origin = useIncidentOrigin();
   return (
     <span className="text-muted">
       {reasonText(main, t)}
-      {other && <> · <Link to={`/incidents/${other.id}`} className="relative z-10 text-muted underline decoration-line-strong underline-offset-2 hover:text-fg">#{other.id}</Link></>}
+      {other && <> · <Link to={`/incidents/${other.id}`} state={origin} className="relative z-10 text-muted underline decoration-line-strong underline-offset-2 hover:text-fg">#{other.id}</Link></>}
       {member.source === 'manual' && <> · {t('group.source.manual')}</>}
       {member.source === 'investigation' && <> · {t('group.source.investigation')}</>}
       {unknown && <> · <span className="text-dim">{t('group.reason.topology_unknown')}</span></>}
@@ -77,6 +79,7 @@ function Why({ group, member }: { group: IncidentGroup; member: GroupMember }) {
 /** The members of a group as compact rows; the current incident (on its detail page) is marked, not linked. */
 export function GroupMembers({ group, current, className }: { group: IncidentGroup; current?: number; className?: string }) {
   const { t } = useTranslation('incidents');
+  const origin = useIncidentOrigin();
   return (
     <ul className={cx('text-[13px] leading-5', className)}>
       {group.members.map(member => {
@@ -89,7 +92,7 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
               <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 {member.id === current
                   ? <span className="font-medium">{title}</span>
-                  : <Link to={`/incidents/${member.id}`} className="font-medium text-fg hover:underline">{title}</Link>}
+                  : <Link to={`/incidents/${member.id}`} state={origin} className="font-medium text-fg hover:underline">{title}</Link>}
                 {primary && (
                   <Tooltip content={group.primary_pinned ? t('group.pinned') : t('group.primaryTip')}>
                     <span tabIndex={0} className="inline-flex rounded"><Badge tone="accent"><Crown size={11} aria-hidden className="mr-0.5 inline align-[-1px]" />{t('group.primary')}</Badge></span>
