@@ -13,6 +13,7 @@ package knowledge
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -69,7 +71,7 @@ func TestVectorCalibrationOfflineWithoutActiveSpace(t *testing.T) {
 		until: time.Now().Add(time.Minute),
 	})
 	e := &vectorEnv{testEnv: &testEnv{t: t, module: m}}
-	e.logVectorCalibration()
+	e.logVectorCalibration(nil)
 }
 
 func TestSemanticEmbeddingOfflineUsesTheActiveSpaceModel(t *testing.T) {
@@ -88,9 +90,31 @@ func TestSemanticEmbeddingOfflineUsesTheActiveSpaceModel(t *testing.T) {
 }
 
 type devQuery struct {
-	Cat   string `json:"cat"`
-	Q     string `json:"q"`
-	Topic string `json:"topic"` // "" = nothing in the knowledge base answers it
+	Cat    string          `json:"cat"`
+	Q      string          `json:"q"`
+	Topic  string          `json:"topic"` // "" = nothing in the knowledge base answers it
+	Answer *answerLocation `json:"answer,omitempty"`
+}
+
+const devEvalTopK = 10
+
+//go:embed testdata/rageval-dev.json
+var devQueriesJSON []byte
+
+func loadDevQueries(t *testing.T) []devQuery {
+	t.Helper()
+	var queries []devQuery
+	if err := json.Unmarshal(devQueriesJSON, &queries); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range queries {
+		if a := q.Answer; a != nil && (!slices.Contains(devTopics[q.Topic], a.Doc) ||
+			normalizedHeading(a.Heading) == "" || len(a.Lines) != 2 ||
+			a.Lines[0] < 1 || a.Lines[1] < a.Lines[0]) {
+			t.Fatalf("invalid answer location for %q: %+v", q.Q, a)
+		}
+	}
+	return queries
 }
 
 var devTopics = map[string][]string{
@@ -145,75 +169,6 @@ var linkedQueries = []linkedQuery{
 	{"证书快到期 值班交接时要做什么", "samples/oncall-handover-checklist.md"},
 }
 
-var devQueries = []devQuery{
-	// A 原词
-	{"A原词", "Too many connections", "mysqlconn"},
-	{"A原词", "max_connections", "mysqlconn+param"},
-	{"A原词", "innodb_buffer_pool_size", "mysqlparam"},
-	{"A原词", "lsof +L1", "disk"},
-	{"A原词", "mem_fragmentation_ratio", "redis"},
-	{"A原词", "NotReady kubelet", "k8s"},
-	{"A原词", "certbot renew", "tls"},
-	{"A原词", "1040", "mysqlconn"},
-	{"A原词", "LAG rebalance", "kafka"},
-	{"A原词", "10.20.1.11", "mysqlconn"},
-	{"A原词", "SET PERSIST", "mysqlparam"},
-	// B 口语整句
-	{"B口语整句", "数据库连接满了怎么办", "mysqlconn"},
-	{"B口语整句", "磁盘满了", "disk"},
-	{"B口语整句", "redis 内存快满了", "redis"},
-	{"B口语整句", "证书快过期了怎么换", "tls"},
-	{"B口语整句", "节点挂了", "k8s"},
-	{"B口语整句", "消息堆积消费不过来", "kafka"},
-	{"B口语整句", "下单接口超时", "case"},
-	{"B口语整句", "删了文件空间没释放", "disk"},
-	{"B口语整句", "pod 一直被驱逐", "k8s"},
-	// C 同义改写
-	{"C同义", "MySQL 连接耗尽", "mysqlconn"},
-	{"C同义", "硬盘空间不足", "disk"},
-	{"C同义", "缓存内存超限", "redis"},
-	{"C同义", "SSL 证书更新", "tls"},
-	{"C同义", "Kafka 消费延迟", "kafka"},
-	{"C同义", "数据库上线变更流程", "dbchange"},
-	// D 缩写与全称
-	{"D缩写", "k8s 节点不可用", "k8s"},
-	{"D缩写", "OOM", "k8s+redis"},
-	{"D缩写", "DDL", "dbchange"},
-	{"D缩写", "Kubernetes", "k8s"},
-	// E 中英混用
-	{"E中英混用", "redis 大key 怎么查", "redis"},
-	{"E中英混用", "kafka rebalance 频繁", "kafka"},
-	{"E中英混用", "mysql 慢查询 kill", "mysqlconn+case"},
-	{"E中英混用", "nginx reload 证书", "tls"},
-	// F 错别字
-	{"F错别字", "msyql 连接数", "mysqlconn"},
-	{"F错别字", "kubelte 重启", "k8s"},
-	{"F错别字", "磁盘写慢", "disk"},
-	{"F错别字", "证书续其", "tls"},
-	{"F错别字", "redis 内纯", "redis"},
-	// G 跨语言（英文问中文文档）
-	{"G跨语言", "disk full", "disk"},
-	{"G跨语言", "certificate renewal", "tls"},
-	{"G跨语言", "consumer lag", "kafka"},
-	{"G跨语言", "node not ready", "k8s"},
-	{"G跨语言", "database connection pool exhausted", "mysqlconn+case"},
-	// H 独立来源：告警规则 summary 原文（deploy/config/rules），变量已代入
-	{"H告警原文", "主机 10.0.3.7 磁盘 /data 空间不足", "disk"},
-	{"H告警原文", "主机 10.0.3.7 的 /data inode 不足", "disk"},
-	{"H告警原文", "主机 10.0.3.7 磁盘 /var 即将写满", "disk"},
-	{"H告警原文", "服务 order-api 延迟升高", "case"},
-	{"H告警原文", "服务 order-api 错误率升高", "case"},
-	// H' 智能体式关键词（照工具说明「空格分隔原词」）
-	{"I智能体关键词", "mysql 连接数 打满", "mysqlconn"},
-	{"I智能体关键词", "磁盘 inode", "disk"},
-	{"I智能体关键词", "redis 内存 淘汰", "redis"},
-	{"I智能体关键词", "order-api 超时 慢查询", "case"},
-	// J 负例：知识库里没有
-	{"J负例", "交换机端口 down", ""},
-	{"J负例", "elasticsearch 集群变红", ""},
-	{"J负例", "主机 10.0.3.7 内存使用率过高", ""},
-}
-
 type evalRun struct {
 	Ranks   map[string]int      `json:"ranks"`  // query -> rank of the first answer in the top 10, 0 = none
 	Counts  map[string]int      `json:"counts"` // query -> number of results
@@ -226,7 +181,8 @@ type evalRun struct {
 	// vector timed out, say): they came back as keyword results, and the run is not a fair one.
 	WithoutVectors int `json:"without_vectors"`
 	// Rerank is what the reranker was sent for each query and what it answered.
-	Rerank map[string]rerankCall `json:"rerank,omitempty"`
+	Rerank          map[string]rerankCall `json:"rerank,omitempty"`
+	CitationMetrics *CitationMetrics      `json:"citation_metrics,omitempty"`
 }
 
 // rerankCall is one request to the reranker: the passages in the order sent (ids into the report's
@@ -287,6 +243,8 @@ func TestRetrievalEval(t *testing.T) {
 	e.module.indexConfig.Batch = 16
 
 	files := devCorpus(root)
+	devQueries := loadDevQueries(t)
+	lineOffsets := citationLineOffsets(t, devQueries, files)
 	for i := 0; i < len(files); i += 10 {
 		e.upload("operator", files[i:min(i+10, len(files))], map[string]string{"type": "manual"})
 	}
@@ -298,6 +256,7 @@ func TestRetrievalEval(t *testing.T) {
 	var recorder *recordingReranker
 	run := func(params string) evalRun {
 		r := evalRun{Ranks: map[string]int{}, Counts: map[string]int{}, NDCG: map[string]float64{}, Top10: map[string][]string{}}
+		citations := make(map[string][]citationHit)
 		if recorder != nil {
 			recorder.mu.Lock()
 			recorder.calls = map[string]rerankCall{}
@@ -309,7 +268,7 @@ func TestRetrievalEval(t *testing.T) {
 				gold[p] = true
 			}
 			start := time.Now()
-			resp := e.hybrid(q(dq.Q) + "&page_size=10&wait_ms=5000" + params)
+			resp := e.hybrid(fmt.Sprintf("%s&page_size=%d&wait_ms=5000%s", q(dq.Q), devEvalTopK, params))
 			r.Latency = append(r.Latency, time.Since(start).Milliseconds())
 			r.Counts[dq.Q] = resp.Total
 			if resp.Semantic.Reranked {
@@ -321,6 +280,9 @@ func TestRetrievalEval(t *testing.T) {
 			dcg, idcg := 0.0, 0.0
 			for i, item := range resp.Items {
 				r.Top10[dq.Q] = append(r.Top10[dq.Q], item.Document.Path)
+				if dq.Answer != nil {
+					citations[dq.Q] = append(citations[dq.Q], citationHit{doc: item.Document.Path, chunk: item.Chunk})
+				}
 				if gold[item.Document.Path] {
 					if r.Ranks[dq.Q] == 0 {
 						r.Ranks[dq.Q] = i + 1
@@ -328,12 +290,15 @@ func TestRetrievalEval(t *testing.T) {
 					dcg += 1 / math.Log2(float64(i+2))
 				}
 			}
-			for i := range min(len(gold), 10) {
+			for i := range min(len(gold), devEvalTopK) {
 				idcg += 1 / math.Log2(float64(i+2))
 			}
 			if idcg > 0 {
 				r.NDCG[dq.Q] = dcg / idcg
 			}
+		}
+		if metrics := measureCitations(devQueries, citations, lineOffsets); metrics.Annotated > 0 {
+			r.CitationMetrics = &metrics
 		}
 		if recorder != nil {
 			recorder.mu.Lock()
@@ -410,6 +375,16 @@ func TestRetrievalEval(t *testing.T) {
 		// keep at least as many first places. A rank that slips within the top 5 is reported above.
 		if name != "keyword" && (lost > 0 || top1AI < baseTop1AI) {
 			t.Errorf("%s drops %d keyword top-5 hits, original-term first places %d < %d", name, lost, top1AI, baseTop1AI)
+		}
+	}
+	if keyword.CitationMetrics != nil {
+		fmt.Fprintln(&report, "\n引用段落正确（informational）：")
+		fmt.Fprintln(&report, "\n| 方法 | 标注题数 | 首片命中 | 前 10 片命中 | 完整覆盖 | 标题匹配 |")
+		fmt.Fprintln(&report, "|---|---|---|---|---|---|")
+		for _, name := range names {
+			m := runs[name].CitationMetrics
+			fmt.Fprintf(&report, "| %s | %d | %.1f%% | %.1f%% | %.1f%% | %.1f%% |\n",
+				name, m.Annotated, m.FirstChunkHit*100, m.TopKChunkHit*100, m.RangeCovered*100, m.HeadingMatch*100)
 		}
 	}
 	fmt.Fprintln(&report, "\n逐条名次（0 = 前 10 名里没有答案）：")
@@ -492,13 +467,13 @@ func TestRetrievalEval(t *testing.T) {
 	}
 	if embedURL != "" {
 		// The runner prints the tail of the test log. Keep these diagnostics visible.
-		e.logVectorCalibration()
+		e.logVectorCalibration(devQueries)
 	}
 }
 
 // logVectorCalibration uses the real model's score for the best vector-only candidate and for
 // every labeled answer, including answers that did not enter the nearest-neighbor shortlist.
-func (e *vectorEnv) logVectorCalibration() {
+func (e *vectorEnv) logVectorCalibration(devQueries []devQuery) {
 	e.t.Helper()
 	ctx, m := e.t.Context(), e.module
 	statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
