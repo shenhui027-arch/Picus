@@ -16,12 +16,13 @@ type webhookPayload struct {
 }
 
 type webhookAlert struct {
-	Status      string            `json:"status"` // "firing" or "resolved"
-	Labels      map[string]string `json:"labels"`
-	Annotations map[string]string `json:"annotations"`
-	StartsAt    time.Time         `json:"startsAt"`
-	EndsAt      time.Time         `json:"endsAt"` // zero time while firing
-	Fingerprint string            `json:"fingerprint"`
+	Status       string            `json:"status"` // "firing" or "resolved"
+	Labels       map[string]string `json:"labels"`
+	Annotations  map[string]string `json:"annotations"`
+	StartsAt     time.Time         `json:"startsAt"`
+	EndsAt       time.Time         `json:"endsAt"` // zero time while firing
+	Fingerprint  string            `json:"fingerprint"`
+	reconciledAt *time.Time
 }
 
 // clockSkew is how far ahead of Picus a sender's clock may run before its startsAt is not believed.
@@ -150,8 +151,12 @@ func (p webhookPayload) labels(g alertGroup) map[string]string {
 // endedAt is when the recovered alert ended: its endsAt, or the time the recovery was received when
 // endsAt is missing or lies in the future (as startedAt).
 func (a webhookAlert) endedAt(received time.Time) time.Time {
-	if a.EndsAt.IsZero() || a.EndsAt.After(received.Add(clockSkew)) {
-		return received
+	if a.hasReportedEnd(received) {
+		return a.EndsAt
 	}
-	return a.EndsAt
+	return received
+}
+
+func (a webhookAlert) hasReportedEnd(received time.Time) bool {
+	return !a.EndsAt.IsZero() && !a.EndsAt.After(received.Add(clockSkew))
 }

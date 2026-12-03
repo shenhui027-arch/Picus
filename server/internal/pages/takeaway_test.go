@@ -125,6 +125,17 @@ func TestRuleTakeaway(t *testing.T) {
 	}
 }
 
+func TestRuleTakeawayOmitsReconciledRecoveryTime(t *testing.T) {
+	start := float64(time.Date(2026, 11, 26, 15, 22, 0, 0, time.UTC).UnixMilli())
+	block := ResolvedBlock{Type: "timeline", State: "ok", Data: map[string]any{"events": []event{
+		{Kind: "alert_fired", At: start},
+		{Kind: "recovery", At: start + 480000, LabelKey: "incidents.detail.timeline.code.auto_reconciled"},
+	}}}
+	if got := RuleTakeaway(block, "en"); got != "" {
+		t.Fatalf("takeaway reports a duration for an inferred recovery: %q", got)
+	}
+}
+
 func TestReportChartTakeawayLocationAndObject(t *testing.T) {
 	start := time.Date(2026, 11, 25, 17, 20, 0, 0, time.UTC)
 	period := &Period{Start: start.Add(time.Minute).Format(time.RFC3339), End: start.Add(2 * time.Minute).Format(time.RFC3339)}

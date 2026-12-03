@@ -279,7 +279,8 @@ func timelineTakeaway(l summaryLanguage, events []event, reportLocation *time.Lo
 				start = e
 			}
 		case "recovery", "recovered", "resolved", "auto_resolved", "marked_resolved":
-			if recovery == nil && start != nil && e.sourceKind != "get_restarts" && e.At > start.At {
+			if recovery == nil && start != nil && e.sourceKind != "get_restarts" &&
+				e.LabelKey != "incidents.detail.timeline.code.auto_reconciled" && e.At > start.At {
 				recovery = e
 			}
 		}

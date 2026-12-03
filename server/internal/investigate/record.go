@@ -100,11 +100,17 @@ func ReadRecord(ctx context.Context, db llm.Querier, api http.Handler, steps Ste
 	return rec, nil
 }
 
-// AlertsAsOf returns a copy of the alerts that had started by the given time.
+// AlertsAsOf returns a copy of the alerts that had started, with only times up to at.
 func AlertsAsOf(alerts []incidents.Alert, at time.Time) []incidents.Alert {
 	var kept []incidents.Alert
 	for _, a := range alerts {
 		if !a.StartsAt.After(at) {
+			if a.EndsAt != nil && a.EndsAt.After(at) {
+				a.EndsAt = nil
+			}
+			if a.ReconciledAt != nil && a.ReconciledAt.After(at) {
+				a.ReconciledAt = nil
+			}
 			kept = append(kept, a)
 		}
 	}
@@ -135,9 +141,10 @@ func AsOf(inc incidents.Incident, timeline []incidents.TimelineEntry, at time.Ti
 		when := e.At
 		switch e.Kind {
 		case "alert":
-			if e.Code == incidents.TimelineAlertRecovered {
+			switch e.Code {
+			case incidents.TimelineAlertRecovered, incidents.TimelineAlertReconciled:
 				firing = max(firing-1, 0)
-			} else {
+			default:
 				fired++
 				firing++
 			}
@@ -145,7 +152,7 @@ func AsOf(inc incidents.Incident, timeline []incidents.TimelineEntry, at time.Ti
 			switch e.Code {
 			case incidents.TimelineReopened:
 				status, resolved = incidents.StatusFiring, nil
-			case incidents.TimelineAutoResolved:
+			case incidents.TimelineAutoResolved, incidents.TimelineAutoReconciled:
 				status, resolved, firing = incidents.StatusResolved, &when, 0
 			}
 		case "human":

@@ -186,6 +186,7 @@
     "newWindow": "（在新視窗開啟）",
     "moreActions": "更多操作",
     "durationChip": "持續 {{duration}}",
+    "reconciledRecovery": "對賬確認恢復，實際時間未知",
     "expandBrief": "展開完整背景",
     "collapseBrief": "收起背景",
     "alertList": {
@@ -217,8 +218,10 @@
         "alert_fired": "{{alert}} 觸發",
         "alert_fired_created": "{{alert}} 觸發，事件建立",
         "alert_recovered": "{{alert}} 恢復",
+        "alert_reconciled": "{{alert}} 對賬確認恢復，實際時間未知",
         "reopened": "告警再次觸發，事件重開",
         "auto_resolved": "全部告警已恢復，事件自動恢復",
+        "auto_reconciled": "對賬確認恢復，實際時間未知",
         "acknowledged": "認領了事件",
         "taken_over": "從 {{previous}} 接手了事件",
         "marked_resolved": "標記為已恢復",

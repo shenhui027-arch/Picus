@@ -186,6 +186,7 @@
     "newWindow": "（在新窗口打开）",
     "moreActions": "更多操作",
     "durationChip": "持续 {{duration}}",
+    "reconciledRecovery": "对账确认恢复，实际时间未知",
     "expandBrief": "展开完整背景",
     "collapseBrief": "收起背景",
     "alertList": {
@@ -217,8 +218,10 @@
         "alert_fired": "{{alert}} 触发",
         "alert_fired_created": "{{alert}} 触发，事件创建",
         "alert_recovered": "{{alert}} 恢复",
+        "alert_reconciled": "{{alert}} 对账确认恢复，实际时间未知",
         "reopened": "告警再次触发，事件重开",
         "auto_resolved": "全部告警已恢复，事件自动恢复",
+        "auto_reconciled": "对账确认恢复，实际时间未知",
         "acknowledged": "认领了事件",
         "taken_over": "从 {{previous}} 接手了事件",
         "marked_resolved": "标记为已恢复",

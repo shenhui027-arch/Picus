@@ -21,6 +21,7 @@ func TestAutoPhase(t *testing.T) {
 		{"acknowledged", incidents.TimelineEntry{Kind: "human", Code: incidents.TimelineAcknowledged}, PhaseDiagnose},
 		{"taken over", incidents.TimelineEntry{Kind: "human", Code: incidents.TimelineTakenOver}, PhaseDiagnose},
 		{"all alerts recovered", incidents.TimelineEntry{Kind: "system", Code: incidents.TimelineAutoResolved}, PhaseRecover},
+		{"episode reconciled", incidents.TimelineEntry{Kind: "system", Code: incidents.TimelineAutoReconciled}, PhaseRecover},
 		{"marked resolved", incidents.TimelineEntry{Kind: "human", Code: incidents.TimelineMarkedResolved}, PhaseRecover},
 		{"one alert recovered is context", incidents.TimelineEntry{Kind: "alert", Code: incidents.TimelineAlertRecovered}, ""},
 		{"closed is context", incidents.TimelineEntry{Kind: "human", Code: incidents.TimelineClosed}, ""},

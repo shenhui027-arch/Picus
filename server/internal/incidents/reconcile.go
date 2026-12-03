@@ -130,7 +130,7 @@ func (s *Service) reconcileOnce(ctx context.Context, active ActiveFingerprints, 
 		for _, alert := range alerts {
 			group.alerts = append(group.alerts, webhookAlert{
 				Status: "resolved", Labels: alert.labels, Annotations: alert.annotations,
-				StartsAt: alert.startsAt, EndsAt: now, Fingerprint: alert.fingerprint,
+				StartsAt: alert.startsAt, EndsAt: now, Fingerprint: alert.fingerprint, reconciledAt: &now,
 			})
 		}
 		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

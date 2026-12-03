@@ -144,11 +144,15 @@ func listTimeline(ctx context.Context, q db, incidentID int64) ([]TimelineEntry,
 // addTimeline writes a line the platform words: code is one of the Timeline* constants, params its
 // parameters (nil for none), text what a person or monitoring wrote with it ("" for nothing).
 func addTimeline(ctx context.Context, tx pgx.Tx, incidentID int64, kind, actor, code string, params map[string]any, text string) error {
+	return addTimelineAt(ctx, tx, incidentID, kind, actor, code, params, text, nil)
+}
+
+func addTimelineAt(ctx context.Context, tx pgx.Tx, incidentID int64, kind, actor, code string, params map[string]any, text string, at *time.Time) error {
 	if params == nil {
 		params = map[string]any{}
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO incident_timeline (incident_id, kind, actor, code, params, text) VALUES ($1, $2, $3, $4, $5, $6)`,
-		incidentID, kind, actor, code, params, text)
+	_, err := tx.Exec(ctx, `INSERT INTO incident_timeline (incident_id, kind, actor, code, params, text, at)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, clock_timestamp()))`, incidentID, kind, actor, code, params, text, at)
 	if err != nil {
 		return fmt.Errorf("add timeline entry: %w", err)
 	}
@@ -216,6 +220,24 @@ func historicalHasAlert(ctx context.Context, tx pgx.Tx, currentID int64, groupKe
 	return exists, nil
 }
 
+// lockHistoricalReconciliation finds the exact inferred recovery even after its incident was closed or replaced.
+func lockHistoricalReconciliation(ctx context.Context, tx pgx.Tx, currentID int64, groupKey string, alert webhookAlert) (int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, `SELECT i.id FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
+		JOIN incident_alert_generations g ON g.incident_id = a.incident_id AND g.fingerprint = a.fingerprint AND g.starts_at = $2
+		WHERE a.fingerprint = $1 AND a.starts_at >= $2 AND g.reconciled_at IS NOT NULL AND g.resolved_received_at IS NULL
+		AND (i.status = 'closed' OR (i.group_key = $3 AND i.id <> $4 AND i.status = 'resolved'))
+		ORDER BY (i.group_key = $3) DESC, i.id DESC LIMIT 1 FOR NO KEY UPDATE OF i`,
+		alert.Fingerprint, alert.StartsAt, groupKey, currentID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("lock historical reconciliation: %w", err)
+	}
+	return id, nil
+}
+
 // incidentRecoveredAt returns the latest episode's end, including recoveries received in this body
 // before the episode has been finalized. An episode with any firing alert is still going on.
 func incidentRecoveredAt(ctx context.Context, tx pgx.Tx, inc Incident) (at *time.Time, err error) {
@@ -266,7 +288,7 @@ func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert w
 		 VALUES ($1, $2, 'firing', $3, $4, $5)
 		 ON CONFLICT (incident_id, fingerprint) DO UPDATE
 		    SET status = 'firing', labels = EXCLUDED.labels, annotations = EXCLUDED.annotations,
-		        starts_at = EXCLUDED.starts_at, suppressed_at = NULL, silenced_by = '{}', inhibited_by = '{}'`,
+		        starts_at = EXCLUDED.starts_at, reconciled_at = NULL, suppressed_at = NULL, silenced_by = '{}', inhibited_by = '{}'`,
 		incidentID, alert.Fingerprint, alert.Labels, alert.Annotations, alert.StartsAt)
 	if err != nil {
 		return fmt.Errorf("save alert: %w", err)
@@ -278,9 +300,9 @@ func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert w
 // earlier firing, delivered after the alert fired again, says nothing about the newer firing and is ignored.
 func resolveAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) (bool, error) {
 	tag, err := tx.Exec(ctx,
-		`UPDATE incident_alerts SET status = 'resolved', suppressed_at = NULL, silenced_by = '{}', inhibited_by = '{}'
+		`UPDATE incident_alerts SET status = 'resolved', reconciled_at = $4, suppressed_at = NULL, silenced_by = '{}', inhibited_by = '{}'
 		  WHERE incident_id = $1 AND fingerprint = $2 AND status = 'firing' AND starts_at <= $3`,
-		incidentID, alert.Fingerprint, alert.StartsAt)
+		incidentID, alert.Fingerprint, alert.StartsAt, alert.reconciledAt)
 	if err != nil {
 		return false, fmt.Errorf("resolve alert: %w", err)
 	}
@@ -317,12 +339,16 @@ func countFiring(ctx context.Context, tx pgx.Tx, id int64, severity, title, desc
 }
 
 func setStatus(ctx context.Context, tx pgx.Tx, id int64, status string) error {
+	return setStatusAt(ctx, tx, id, status, nil)
+}
+
+func setStatusAt(ctx context.Context, tx pgx.Tx, id int64, status string, resolvedAt *time.Time) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE incidents
 		    SET status = $2,
-		        resolved_at = CASE WHEN $2 = 'resolved' THEN now() ELSE resolved_at END,
+		        resolved_at = CASE WHEN $2 = 'resolved' THEN COALESCE($3, now()) ELSE resolved_at END,
 		        closed_at = CASE WHEN $2 = 'closed' THEN now() ELSE closed_at END
-		  WHERE id = $1`, id, status)
+		  WHERE id = $1`, id, status, resolvedAt)
 	if err != nil {
 		return fmt.Errorf("set incident status: %w", err)
 	}
@@ -398,57 +424,105 @@ func supersedeGenerations(ctx context.Context, tx pgx.Tx, incidentID int64, fing
 	return nil
 }
 
-// endGeneration records the recovery of this generation of the alert: the end it reported (an end
-// already known is kept) and when Picus received it. known is false when the incident does not hold
-// the generation; ended says the end was not known before; episodeID is the round that took it in.
-func endGeneration(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert, received time.Time) (known, ended bool, episodeID *int64, err error) {
+// endGeneration records this generation's first end. The first reported end supersedes reconciliation.
+// changed includes both the first end and a correction. corrected identifies the latter.
+func endGeneration(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert, received time.Time) (known, changed, corrected bool, episodeID *int64, err error) {
+	end := alert.endedAt(received)
+	if alert.reconciledAt != nil {
+		end = *alert.reconciledAt
+	}
 	err = tx.QueryRow(ctx, `WITH previous AS (
-			SELECT ends_at IS NULL AS end_pending FROM incident_alert_generations
+			SELECT ends_at IS NULL AS end_pending, (reconciled_at IS NOT NULL AND ends_at IS DISTINCT FROM $4
+				AND resolved_received_at IS NULL AND $6::timestamptz IS NULL AND $7::boolean) AS correction
+			FROM incident_alert_generations
 			WHERE incident_id = $1 AND fingerprint = $2 AND starts_at = $3 FOR UPDATE
 		)
 		UPDATE incident_alert_generations g
-		SET ends_at = COALESCE(g.ends_at, $4), resolved_received_at = COALESCE(g.resolved_received_at, $5)
+		SET ends_at = CASE WHEN previous.correction THEN $4 ELSE COALESCE(g.ends_at, $4) END,
+		    reconciled_at = CASE WHEN previous.end_pending THEN $6 ELSE g.reconciled_at END,
+		    resolved_received_at = CASE WHEN $6 IS NULL AND (g.reconciled_at IS NULL OR $7)
+		        THEN COALESCE(g.resolved_received_at, $5) ELSE g.resolved_received_at END
 		FROM previous
 		WHERE g.incident_id = $1 AND g.fingerprint = $2 AND g.starts_at = $3
-		RETURNING previous.end_pending, g.episode_id`,
-		incidentID, alert.Fingerprint, alert.StartsAt, alert.endedAt(received), received).Scan(&ended, &episodeID)
+		RETURNING previous.end_pending OR previous.correction, previous.correction, g.episode_id`,
+		incidentID, alert.Fingerprint, alert.StartsAt, end, received,
+		alert.reconciledAt, alert.hasReportedEnd(received)).Scan(&changed, &corrected, &episodeID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, nil, nil
+		return false, false, false, nil, nil
 	}
 	if err != nil {
-		return false, false, nil, fmt.Errorf("end alert generation: %w", err)
+		return false, false, false, nil, fmt.Errorf("end alert generation: %w", err)
 	}
-	return true, ended, episodeID, nil
+	return true, changed, corrected, episodeID, nil
 }
+
+// EpisodeRecoveryInferredSQL tests whether the latest generation end of episode e is inferred.
+// At the same timestamp, prefer a recorded end over supersession, then a reported end over reconciliation.
+const EpisodeRecoveryInferredSQL = `COALESCE((
+	SELECT COALESCE(g.ends_at = g.reconciled_at, false) AS inferred
+	FROM incident_alert_generations g WHERE g.episode_id = e.id
+	ORDER BY COALESCE(g.ends_at, g.superseded_at) DESC NULLS LAST, (g.ends_at IS NULL), inferred
+	LIMIT 1
+), false)`
 
 // endEpisodeByAlerts ends the incident's round because its alerts all recovered: at the latest end of
 // the generations it took in (an end not known is bounded by the next firing's start), else at
 // fallback; never before the round started.
-func endEpisodeByAlerts(ctx context.Context, tx pgx.Tx, incidentID int64, fallback time.Time) error {
-	_, err := tx.Exec(ctx, `UPDATE incident_episodes e
+func endEpisodeByAlerts(ctx context.Context, tx pgx.Tx, incidentID int64, fallback time.Time) (id int64, reconciledEnd *time.Time, inferred bool, err error) {
+	err = tx.QueryRow(ctx, `UPDATE incident_episodes e
 		SET ended_at = GREATEST(e.started_at, COALESCE((
 			SELECT max(COALESCE(g.ends_at, g.superseded_at)) FROM incident_alert_generations g
 			WHERE g.episode_id = e.id
 		), $2)), ended_by = $3
-		WHERE e.incident_id = $1 AND e.ended_at IS NULL`, incidentID, fallback, endedByAlert)
-	if err != nil {
-		return fmt.Errorf("end episode by alerts: %w", err)
+		WHERE e.incident_id = $1 AND e.ended_at IS NULL
+		RETURNING e.id, CASE WHEN EXISTS (SELECT 1 FROM incident_alert_generations g
+			WHERE g.episode_id = e.id AND g.reconciled_at IS NOT NULL) THEN e.ended_at END,
+		`+EpisodeRecoveryInferredSQL,
+		incidentID, fallback, endedByAlert).Scan(&id, &reconciledEnd, &inferred)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, false, nil
 	}
-	return nil
+	if err != nil {
+		return 0, nil, false, fmt.Errorf("end episode by alerts: %w", err)
+	}
+	return id, reconciledEnd, inferred, nil
 }
 
 // refreshEpisodeEnd moves the end of a round its alerts ended to the latest end of its generations,
 // once a recovery that arrived late made one of them known. A round a person ended is left alone.
+// Only a round with a reconciled generation also updates the incident and its timeline.
 func refreshEpisodeEnd(ctx context.Context, tx pgx.Tx, episodeID int64) error {
-	_, err := tx.Exec(ctx, `UPDATE incident_episodes e
-		SET ended_at = GREATEST(e.started_at, alerts.ended_at)
-		FROM (
-			SELECT max(COALESCE(g.ends_at, g.superseded_at)) AS ended_at FROM incident_alert_generations g
-			WHERE g.episode_id = $1
-		) alerts
-		WHERE e.id = $1 AND e.ended_by = $2 AND e.ended_at IS NOT NULL AND alerts.ended_at IS NOT NULL`, episodeID, endedByAlert)
+	_, err := tx.Exec(ctx, `WITH alerts AS (
+			SELECT max(COALESCE(ends_at, superseded_at)) AS ended_at
+			FROM incident_alert_generations WHERE episode_id = $1
+		), refreshed AS (
+			UPDATE incident_episodes e SET ended_at = GREATEST(e.started_at, alerts.ended_at)
+			FROM alerts WHERE e.id = $1 AND e.ended_by = $2 AND e.ended_at IS NOT NULL AND alerts.ended_at IS NOT NULL
+			RETURNING e.incident_id, e.ended_at, `+EpisodeRecoveryInferredSQL+` AS inferred
+		), reconciled AS (
+			UPDATE incident_timeline t
+			SET code = CASE WHEN r.inferred THEN $3 ELSE $4 END, at = r.ended_at
+			FROM refreshed r WHERE t.incident_id = r.incident_id AND t.code IN ($3, $4) AND t.params->>'episode_id' = $1::bigint::text
+			RETURNING t.incident_id
+		)
+		UPDATE incidents i SET resolved_at = r.ended_at FROM refreshed r JOIN reconciled USING (incident_id)
+		WHERE i.id = r.incident_id AND i.resolved_at IS NOT NULL AND NOT EXISTS (
+			SELECT 1 FROM incident_episodes e WHERE e.incident_id = i.id AND e.id > $1
+		)`, episodeID, endedByAlert, TimelineAutoReconciled, TimelineAutoResolved)
 	if err != nil {
 		return fmt.Errorf("refresh episode end: %w", err)
+	}
+	return nil
+}
+
+func correctReconciledTimeline(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) error {
+	_, err := tx.Exec(ctx, `UPDATE incident_timeline
+		SET code = $2, at = $3
+		WHERE incident_id = $1 AND code = $4 AND params->>'fingerprint' = $5 AND params->>'starts_at' = $6`,
+		incidentID, TimelineAlertRecovered, alert.EndsAt, TimelineAlertReconciled, alert.Fingerprint,
+		alert.StartsAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano))
+	if err != nil {
+		return fmt.Errorf("correct reconciled alert timeline: %w", err)
 	}
 	return nil
 }

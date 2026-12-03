@@ -105,8 +105,8 @@ func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
 //
 // Which notification came first is decided by the alerts' own times (startsAt, endsAt), never by
 // the order they arrive in: every firing of an alert (a generation: fingerprint and startsAt) is kept
-// in incident_alert_generations with when it ended, so a late or repeated delivery changes nothing
-// and a round ends at the latest end of every generation it took in.
+// in incident_alert_generations with when it ended. A late delivery can supply an end that was
+// missing or inferred; a round ends at the latest end of every generation it took in.
 type ingestRun struct {
 	s       *Service
 	tx      pgx.Tx
@@ -141,6 +141,9 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 			return err
 		}
 		if historical {
+			if err := r.recoverHistorical(ctx, alert); err != nil {
+				return err
+			}
 			continue
 		}
 		if alert.Status == "resolved" {
@@ -297,13 +300,23 @@ func (r *ingestRun) open(ctx context.Context, alert webhookAlert, startedAt time
 // first, then the recovery, so the outcome is that of the two arriving in order. A recovery of an
 // older generation than the one held, which the incident never took in, is history and changes nothing.
 func (r *ingestRun) recover(ctx context.Context, alert webhookAlert) error {
+	if alert.reconciledAt != nil {
+		// The reconciler read a snapshot before this transaction. Only recover a firing still held.
+		if !r.found {
+			return nil
+		}
+		kind, _, err := classifyFiring(ctx, r.tx, r.inc.ID, alert)
+		if err != nil || kind != firingRepeat {
+			return err
+		}
+	}
 	var (
-		known, ended bool
-		episodeID    *int64
-		err          error
+		known, changed, corrected bool
+		episodeID                 *int64
+		err                       error
 	)
 	if r.found {
-		known, ended, episodeID, err = endGeneration(ctx, r.tx, r.inc.ID, alert, r.received)
+		known, changed, corrected, episodeID, err = endGeneration(ctx, r.tx, r.inc.ID, alert, r.received)
 		if err != nil {
 			return err
 		}
@@ -331,7 +344,7 @@ func (r *ingestRun) recover(ctx context.Context, alert webhookAlert) error {
 		} else if _, err := r.fire(ctx, alert); err != nil {
 			return err
 		}
-		_, ended, episodeID, err = endGeneration(ctx, r.tx, r.inc.ID, alert, r.received)
+		_, changed, corrected, episodeID, err = endGeneration(ctx, r.tx, r.inc.ID, alert, r.received)
 		if err != nil {
 			return err
 		}
@@ -342,12 +355,47 @@ func (r *ingestRun) recover(ctx context.Context, alert webhookAlert) error {
 		return err
 	}
 	if wasFiring {
-		if err := addTimeline(ctx, r.tx, r.inc.ID, "alert", "", TimelineAlertRecovered, map[string]any{"alert": alert.name()}, ""); err != nil {
+		code := TimelineAlertRecovered
+		params := map[string]any{"alert": alert.name()}
+		if alert.reconciledAt != nil {
+			code = TimelineAlertReconciled
+			params["fingerprint"] = alert.Fingerprint
+			params["starts_at"] = alert.StartsAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+			params["reconciled_at"] = alert.reconciledAt.UTC().Truncate(time.Microsecond)
+		}
+		if err := addTimelineAt(ctx, r.tx, r.inc.ID, "alert", "", code, params, "", alert.reconciledAt); err != nil {
 			return err
 		}
 		r.recovered = true
 	}
-	if ended && episodeID != nil {
+	if changed {
+		return r.refreshRecovery(ctx, r.inc.ID, alert, corrected, episodeID)
+	}
+	return nil
+}
+
+func (r *ingestRun) recoverHistorical(ctx context.Context, alert webhookAlert) error {
+	if alert.Status != "resolved" || alert.reconciledAt != nil || !alert.hasReportedEnd(r.received) {
+		return nil
+	}
+	id, err := lockHistoricalReconciliation(ctx, r.tx, r.inc.ID, r.group.key, alert)
+	if err != nil || id == 0 {
+		return err
+	}
+	_, _, corrected, episodeID, err := endGeneration(ctx, r.tx, id, alert, r.received)
+	if err != nil || !corrected {
+		return err
+	}
+	return r.refreshRecovery(ctx, id, alert, true, episodeID)
+}
+
+func (r *ingestRun) refreshRecovery(ctx context.Context, id int64, alert webhookAlert, corrected bool, episodeID *int64) error {
+	if corrected {
+		if err := correctReconciledTimeline(ctx, r.tx, id, alert); err != nil {
+			return err
+		}
+	}
+	if episodeID != nil {
 		return refreshEpisodeEnd(ctx, r.tx, *episodeID)
 	}
 	return nil
@@ -371,16 +419,25 @@ func (r *ingestRun) endRoundIfRecovered(ctx context.Context) error {
 // of the generations it took in.
 func (r *ingestRun) endRound(ctx context.Context) error {
 	tx := r.tx
-	if err := endEpisodeByAlerts(ctx, tx, r.inc.ID, r.received); err != nil {
+	episodeID, reconciledEnd, inferred, err := endEpisodeByAlerts(ctx, tx, r.inc.ID, r.received)
+	if err != nil {
 		return err
 	}
-	if err := setStatus(ctx, tx, r.inc.ID, StatusResolved); err != nil {
+	if err := setStatusAt(ctx, tx, r.inc.ID, StatusResolved, reconciledEnd); err != nil {
 		return err
 	}
 	if err := r.s.startCycleResolution(ctx, tx, r.inc.ID, false, false); err != nil {
 		return err
 	}
-	if err := addTimeline(ctx, tx, r.inc.ID, "system", "", TimelineAutoResolved, nil, ""); err != nil {
+	code := TimelineAutoResolved
+	var params map[string]any
+	if inferred {
+		code = TimelineAutoReconciled
+	}
+	if reconciledEnd != nil {
+		params = map[string]any{"episode_id": episodeID}
+	}
+	if err := addTimelineAt(ctx, tx, r.inc.ID, "system", "", code, params, "", reconciledEnd); err != nil {
 		return err
 	}
 	inc, err := getIncident(ctx, tx, r.inc.ID)

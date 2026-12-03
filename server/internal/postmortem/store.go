@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"picus/internal/incidents"
 )
 
 var errNotFound = errors.New("postmortem not found")
@@ -75,7 +77,7 @@ func readEpisodes(ctx context.Context, db querier, incidentID int64) ([]episode,
 	// A manual end can also be a closure. A subsequent reopen proves the previous round resolved,
 	// and the incident's resolution flag tells the two cases apart for the latest round.
 	rows, err := db.Query(ctx, `SELECT e.id, e.started_at, e.ended_at,
-		CASE WHEN e.ended_by = 'alert' OR (e.ended_by = 'manual' AND
+		CASE WHEN (e.ended_by = 'alert' AND NOT `+incidents.EpisodeRecoveryInferredSQL+`) OR (e.ended_by = 'manual' AND
 			(e.id < max(e.id) OVER () OR i.resolved_at IS NOT NULL)) THEN e.ended_at END
 		FROM incident_episodes e JOIN incidents i ON i.id = e.incident_id
 		WHERE e.incident_id = $1 ORDER BY e.id`, incidentID)
