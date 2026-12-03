@@ -31,6 +31,62 @@ import (
 	"picus/internal/llm/llmtest"
 )
 
+func TestVectorOnlyRelevanceOffline(t *testing.T) {
+	// These scores straddle the test floor by construction. Model quality and
+	// calibration are measured separately by the real embedding evaluation.
+	const floor float32 = 0.5
+	keyword := []docHit{{documentID: 1, docType: "manual"}, {documentID: 2, docType: "manual"}}
+	vectors := []vectorHit{
+		{documentID: 3, docType: "case", similarity: floor},
+		{documentID: 4, docType: "case", similarity: floor / 2},
+		{documentID: 2, docType: "manual", similarity: -floor},
+		{documentID: 5, docType: "case", similarity: -floor},
+	}
+	if total, _ := fusedCounts(fuse(keyword, vectors, 0), nil); total != 5 {
+		t.Fatalf("disabled floor returned %d hits, want 5 including the negative cosine scores", total)
+	}
+	hits := fuse(keyword, vectors, floor)
+	total, facets := fusedCounts(hits, hits)
+	if total != 3 || facets["manual"] != 2 || facets["case"] != 1 {
+		t.Fatalf("total = %d, facets = %v, hits = %+v", total, facets, hits)
+	}
+	want := map[int64][2]int{1: {1, 0}, 2: {2, 3}, 3: {0, 1}}
+	for _, hit := range hits {
+		if ranks, ok := want[hit.documentID]; !ok || ranks != [2]int{hit.keywordRank, hit.vectorRank} {
+			t.Errorf("unexpected document or route ranks: %+v", hit)
+		}
+	}
+}
+
+func TestVectorCalibrationOfflineWithoutActiveSpace(t *testing.T) {
+	m := &Module{now: time.Now}
+	m.searchStatus.Store(&cachedIndexStatus{
+		status: indexStatus{
+			State:   "unavailable",
+			Reason:  "model_unreachable",
+			Pending: &indexPending{Error: "embedding timeout"},
+		},
+		until: time.Now().Add(time.Minute),
+	})
+	e := &vectorEnv{testEnv: &testEnv{t: t, module: m}}
+	e.logVectorCalibration()
+}
+
+func TestSemanticEmbeddingOfflineUsesTheActiveSpaceModel(t *testing.T) {
+	previous := llm.EmbeddingConfig{ModelID: 1, Model: "previous", Host: "previous.invalid"}
+	current := llm.EmbeddingConfig{ModelID: 2, Model: "current", Host: "current.invalid"}
+	m := &Module{models: &fakeModels{cfg: current, old: map[int64]llm.EmbeddingConfig{previous.ModelID: previous}}}
+	status := indexStatus{State: "building", Spaces: []indexSpace{
+		{embeddingSpace: embeddingSpace{ID: 8, State: "building", ModelID: &current.ModelID, Model: current.Model, Host: current.Host}},
+		{embeddingSpace: embeddingSpace{ID: 7, State: "active", ModelID: &previous.ModelID, Model: previous.Model, Host: previous.Host}},
+	}}
+	info := semanticStatus(status)
+	space, cfg := m.semanticEmbedding(t.Context(), status, &info)
+	if space == nil || space.ID != 7 || cfg.ModelID != previous.ModelID {
+		t.Fatalf("selected space %+v and model %d, want active space 7 and model %d", space, cfg.ModelID, previous.ModelID)
+	}
+}
+
 type devQuery struct {
 	Cat   string `json:"cat"`
 	Q     string `json:"q"`
@@ -214,7 +270,8 @@ func TestRetrievalEval(t *testing.T) {
 	}
 	e := newVectorEnv(t)
 	label := "stand-in (hashed n-grams, not a model)"
-	if base := os.Getenv("RAGEVAL_EMBED_URL"); base != "" {
+	embedURL := os.Getenv("RAGEVAL_EMBED_URL")
+	if base := embedURL; base != "" {
 		model := os.Getenv("RAGEVAL_EMBED_MODEL")
 		u, _ := url.Parse(base)
 		e.models.mu.Lock()
@@ -433,6 +490,123 @@ func TestRetrievalEval(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if embedURL != "" {
+		// The runner prints the tail of the test log. Keep these diagnostics visible.
+		e.logVectorCalibration()
+	}
+}
+
+// logVectorCalibration uses the real model's score for the best vector-only candidate and for
+// every labeled answer, including answers that did not enter the nearest-neighbor shortlist.
+func (e *vectorEnv) logVectorCalibration() {
+	e.t.Helper()
+	ctx, m := e.t.Context(), e.module
+	statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	status, err := m.cachedStatus(statusCtx)
+	if err != nil {
+		e.t.Logf("向量校准跳过，索引状态读取失败 %v", err)
+		return
+	}
+	info := semanticStatus(status)
+	space, cfg := m.semanticEmbedding(statusCtx, status, &info)
+	cancel()
+	if space == nil {
+		probeError := ""
+		if status.Pending != nil {
+			probeError = status.Pending.Error
+		}
+		e.t.Logf("向量校准跳过，当前无可查询的 active 空间（state=%s reason=%s probe_error=%q）",
+			info.State, info.Reason, probeError)
+		return
+	}
+	e.t.Logf("向量校准使用检索空间 %d（model=%s dimensions=%d）", space.ID, space.Model, space.Dimensions)
+	for _, dq := range devQueries {
+		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		best, answers, err := e.vectorCalibrationScores(queryCtx, dq, *space, cfg)
+		cancel()
+		if err != nil {
+			e.t.Logf("向量校准跳过查询 %q，%v", dq.Q, err)
+			continue
+		}
+		e.t.Logf("%s %q | 仅向量命中最高分 %s | 答案文档向量分 %s", dq.Cat, dq.Q, best, answers)
+	}
+}
+
+func (e *vectorEnv) vectorCalibrationScores(ctx context.Context, dq devQuery, space embeddingSpace, cfg llm.EmbeddingConfig) (string, string, error) {
+	m := e.module
+	scope := sourceScope{}
+	query, ok := parseQuery(dq.Q)
+	if !ok {
+		return "", "", fmt.Errorf("invalid evaluation query")
+	}
+	km, err := m.keywordMatch(ctx, query, "", scope)
+	if err != nil {
+		return "", "", err
+	}
+	page, err := m.store.rankDocuments(ctx, km, "", scope, nil, 0)
+	if err != nil {
+		return "", "", err
+	}
+	keywordIDs := make(map[int64]bool, len(page.hits))
+	for _, h := range page.hits {
+		keywordIDs[h.documentID] = true
+	}
+	qvec, err := m.queryVector(ctx, space, cfg, dq.Q)
+	if err != nil {
+		return "", "", err
+	}
+	vectors, err := m.vectorCandidates(ctx, space, qvec, scope, "")
+	if err != nil {
+		return "", "", err
+	}
+	best := "无候选"
+	for _, v := range vectors {
+		if !keywordIDs[v.documentID] {
+			best = fmt.Sprintf("%.6f (%s)", v.similarity, v.chunk.document.Path)
+			break
+		}
+	}
+	answers, err := e.answerVectorScores(ctx, dq, space, qvec)
+	return best, answers, err
+}
+
+func (e *vectorEnv) answerVectorScores(ctx context.Context, dq devQuery, space embeddingSpace, qvec []float32) (string, error) {
+	paths := devTopics[dq.Topic]
+	if len(paths) == 0 {
+		return "无标注答案", nil
+	}
+	rows, err := e.pool.Query(ctx, `
+		SELECT d.path, max(1 - (`+cosineDistanceSQL(space.Dimensions)+`))
+		FROM knowledge_documents d JOIN knowledge_chunks c ON c.document_id = d.id
+		JOIN knowledge_embeddings e ON e.embed_key = c.embed_key AND e.space_id = $3
+		WHERE d.path = ANY($2::text[])
+		GROUP BY d.path`, vectorLiteral(qvec), paths, space.ID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	scores := make(map[string]float64, len(paths))
+	for rows.Next() {
+		var path string
+		var score float64
+		if err := rows.Scan(&path, &score); err != nil {
+			return "", err
+		}
+		scores[path] = score
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	answers := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if score, ok := scores[path]; ok {
+			answers = append(answers, fmt.Sprintf("%s=%.6f", path, score))
+		} else {
+			answers = append(answers, path+"=无向量")
+		}
+	}
+	return strings.Join(answers, "、"), nil
 }
 
 // devCorpus is the development corpus: docs/样例文档, the test sample documents, the other Markdown

@@ -4,7 +4,9 @@
 # 判定（见 server/internal/anomaly/doc.go）：
 #   当前值 > max(日基线, 上周同时段基线) × ratio，且 > absolute_min，且基线窗口覆盖率 ≥ min_coverage，
 #   持续 for；偏离持续超过 new_normal_after 视为发版后的新常态，不再告警。
+# 上周同时段的基线仅在该时间窗覆盖率达到 min_coverage 时参与比较。
 # growth 判定长窗口趋势向上、涨幅超过起点比例和绝对下限，且当前值高于昨日同时段的指定倍数。
+# 昨日同时段的覆盖率也须达到 min_coverage。
 # 日基线 = quantile_over_time(quantile, 值[window] offset exclude_recent)。
 # onset 段只给调查检测器用；for、absolute_min 两者共用。内置 onset 值与 rca 的常量一致，
 # 前三类的 for 也等于 rca 的 Sustain（2m），调查的既有行为不变；backlog 不对应独立的检测器种类，可另设。

@@ -3,7 +3,9 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -135,6 +137,7 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		own[member.ID] = true
 	}
 	var docs []HistoryDocument
+	var failures similarReadFailures
 	for rank, item := range hits {
 		d := item.Document
 		if d.IncidentID == nil || own[*d.IncidentID] || seen[d.ID] {
@@ -142,11 +145,54 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		}
 		seen[d.ID] = true
 		doc := HistoryDocument{ID: d.ID, IncidentID: *d.IncidentID, Source: d.Source, Rank: rank}
-		if err := t.get(ctx, user, "/api/v1/knowledge/documents/"+strconv.FormatInt(d.ID, 10), nil, &doc); err == nil {
+		err := t.get(ctx, user, "/api/v1/knowledge/documents/"+strconv.FormatInt(d.ID, 10), nil, &doc)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return agent.ToolResult{}, ctxErr
+		}
+		var route *routeError
+		_ = errors.As(err, &route)
+		switch {
+		case err == nil:
 			docs = append(docs, doc)
+		case route != nil && route.status == http.StatusNotFound && route.code == "knowledge.document_not_found":
+			// A document may have been deleted since the search.
+		case errors.Is(err, context.DeadlineExceeded),
+			route != nil && (route.status/100 == 5 || route.status == http.StatusRequestTimeout):
+			failures.retryable++
+		default:
+			failures.permanent++
+			reason := "响应无法解码"
+			if route != nil {
+				reason = strings.TrimSuffix(failureKind(route.status), "：")
+				if reason == "" {
+					reason = fmt.Sprintf("HTTP %d", route.status)
+				}
+			}
+			if !slices.Contains(failures.reasons, reason) {
+				failures.reasons = append(failures.reasons, reason)
+			}
 		}
 	}
-	return RankHistory(members, graph, docs, false)
+	if failures.retryable+failures.permanent > 0 && len(docs) == 0 {
+		return agent.ToolResult{}, &agent.UserError{Message: "历史案例读取失败。" + failures.note()}
+	}
+	return rankHistory(members, graph, docs, false, failures)
+}
+
+type similarReadFailures struct {
+	retryable, permanent int
+	reasons              []string
+}
+
+func (f similarReadFailures) note() string {
+	var note string
+	if f.retryable > 0 {
+		note = fmt.Sprintf("%d 条暂未能读取，可稍后重试。", f.retryable)
+	}
+	if f.permanent > 0 {
+		note += fmt.Sprintf("%d 条读取失败（%s），需先处理错误。", f.permanent, strings.Join(f.reasons, "、"))
+	}
+	return note
 }
 
 // RankHistory scores the retrieved cases and renders the existing tool result without I/O.
@@ -154,21 +200,29 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 // Live investigations use the cases available at lookup time. The replay cutoff is enforced
 // separately when building the evaluation library.
 func RankHistory(members []incidents.Incident, graph incidents.HistoryTopology, docs []HistoryDocument, legacy bool) (agent.ToolResult, error) {
+	return rankHistory(members, graph, docs, legacy, similarReadFailures{})
+}
+
+func rankHistory(members []incidents.Incident, graph incidents.HistoryTopology, docs []HistoryDocument, legacy bool, failures similarReadFailures) (agent.ToolResult, error) {
 	inc := members[0]
 	terms := HistoryTerms(inc)
+	missing := failures.retryable + failures.permanent
 	out := struct {
 		IncidentID int64         `json:"incident_id"`
 		Searched   string        `json:"searched"`
 		Cases      []similarCase `json:"cases"`
 		Note       string        `json:"note"`
+		Missing    int           `json:"missing,omitempty"`
 	}{IncidentID: inc.ID, Searched: textutil.ClipRunes(strings.Join(terms, " "), 200), Cases: []similarCase{},
-		Note: "历史案例只是参考线索：可以作为假设来源，根因依据必须有本次的工具结果。rejected 表示上次那样判断被人否定了。"}
+		Note: "历史案例只是参考线索：可以作为假设来源，根因依据必须有本次的工具结果。rejected 表示上次那样判断被人否定了。", Missing: missing}
 	if !legacy {
 		out.Note = "仅供参考，须用本次证据核对。"
 	}
-	nothing := func() (agent.ToolResult, error) {
-		return concluded(out, "没有相似的历史案例",
-			fmt.Sprintf("没有找到与事件 %d 相似的已确认案例、驳回经验或复盘案例（按告警名、服务和事件标题「%s」在知识库的历史案例里查找）。", inc.ID, out.Searched))
+	var missingNote string
+	if missing > 0 {
+		note := "另有 " + failures.note()
+		missingNote = "。" + note
+		out.Note += " " + note
 	}
 	own := map[int64]bool{}
 	for _, member := range members {
@@ -207,7 +261,11 @@ func RankHistory(members []incidents.Incident, graph incidents.HistoryTopology, 
 		out.Cases = append(out.Cases, c)
 	}
 	if len(out.Cases) == 0 {
-		return nothing()
+		if missing > 0 {
+			return result(out, "已读取的案例均不匹配"+missingNote)
+		}
+		return concluded(out, "没有相似的历史案例",
+			fmt.Sprintf("没有找到与事件 %d 相似的已确认案例、驳回经验或复盘案例（按告警名、服务和事件标题「%s」在知识库的历史案例里查找）。", inc.ID, out.Searched))
 	}
 	out.Cases = oneRejectionPerReport(out.Cases)
 	slices.SortStableFunc(out.Cases, func(x, y similarCase) int { return y.score - x.score })
@@ -231,7 +289,7 @@ func RankHistory(members []incidents.Incident, graph incidents.HistoryTopology, 
 	for _, c := range out.Cases {
 		kinds[c.Kind]++
 	}
-	return result(out, fmt.Sprintf("相似历史 %d 条（已确认 %d、被否定 %d、复盘 %d）", len(out.Cases), kinds["confirmed"], kinds["rejected"], kinds["postmortem"]))
+	return result(out, fmt.Sprintf("相似历史 %d 条（已确认 %d、被否定 %d、复盘 %d）", len(out.Cases), kinds["confirmed"], kinds["rejected"], kinds["postmortem"])+missingNote)
 }
 
 // oneRejectionPerReport leaves one rejected case for each report: its review and people's "not

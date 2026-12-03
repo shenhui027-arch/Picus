@@ -37,20 +37,21 @@ const maxConcurrentImports = 2
 
 // Module serves the knowledge base API.
 type Module struct {
-	store        *store
-	parser       *parser
-	importSlots  chan struct{}
-	loc          *time.Location
-	log          *slog.Logger
-	models       EmbeddingSource
-	queue        *jobs.Queue
-	indexConfig  IndexConfig
-	vector       atomic.Pointer[vectorSupport]
-	searchStatus atomic.Pointer[cachedIndexStatus]
-	queryVectors queryVectorCache
-	now          func() time.Time
-	box          *secrets.Box
-	questions    QuestionLookup
+	store                   *store
+	parser                  *parser
+	importSlots             chan struct{}
+	loc                     *time.Location
+	log                     *slog.Logger
+	models                  EmbeddingSource
+	queue                   *jobs.Queue
+	indexConfig             IndexConfig
+	vectorOnlyMinSimilarity float32
+	vector                  atomic.Pointer[vectorSupport]
+	searchStatus            atomic.Pointer[cachedIndexStatus]
+	queryVectors            queryVectorCache
+	now                     func() time.Time
+	box                     *secrets.Box
+	questions               QuestionLookup
 
 	batchUnavailableUntil batchOutage // per batch host: one address down must not take another out of use
 	adaptiveBatch         atomic.Int64
@@ -99,7 +100,8 @@ func New(pool *pgxpool.Pool, _ *auth.Service, cfg config.Config, log *slog.Logge
 		store: &store{pool: pool}, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
 		loc: loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1), dataDir: cfg.DataDir,
 		traceIntervals: cfg.Knowledge.TraceIntervals, repoCache: cfg.Knowledge.RepoCache,
-		version: "dev", packCtx: packCtx, packCancel: packCancel, packRuns: map[int64]*packRun{},
+		vectorOnlyMinSimilarity: cfg.Knowledge.VectorOnlyMinSimilarity,
+		version:                 "dev", packCtx: packCtx, packCancel: packCancel, packRuns: map[int64]*packRun{},
 	}
 }
 

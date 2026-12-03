@@ -31,7 +31,8 @@ func TestEmptyFileGivesDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Server.Timezone != "Asia/Shanghai" || cfg.Server.ReportLanguage != "zh-CN" || cfg.Topology.Interval != time.Minute ||
-		cfg.Terminal.IdleTimeout != 10*time.Minute || cfg.Knowledge.Embedding.Batch != 16 || cfg.Deploy.Ports.HTTP != "5280" {
+		cfg.Terminal.IdleTimeout != 10*time.Minute || cfg.Knowledge.Embedding.Batch != 16 ||
+		cfg.Knowledge.VectorOnlyMinSimilarity != 0 || cfg.Deploy.Ports.HTTP != "5280" {
 		t.Fatalf("defaults not applied: %+v", cfg)
 	}
 	if got := cfg.Database.URL(); got != "postgres://picus:@postgres:5432/picus?sslmode=disable" {
@@ -40,6 +41,18 @@ func TestEmptyFileGivesDefaults(t *testing.T) {
 	// The bundled stack is the default, so the sources point at it and custom alert rules are on.
 	if cfg.Component("Prometheus").URL != "http://prometheus:9090" || cfg.RulesDir != "/rules" {
 		t.Fatalf("bundled defaults missing: %+v", cfg.Components)
+	}
+}
+
+func TestVectorOnlyMinSimilarityConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  float32
+	}{{"0", 0}, {"0.6", 0.6}, {"1", 1}} {
+		cfg, err := Parse([]byte("knowledge:\n  vector_only_min_similarity: " + tc.value + "\n"))
+		if err != nil || cfg.Knowledge.VectorOnlyMinSimilarity != tc.want {
+			t.Errorf("configured value %q: got %g, error %v", tc.value, cfg.Knowledge.VectorOnlyMinSimilarity, err)
+		}
 	}
 }
 
@@ -165,6 +178,9 @@ func TestBadValuesNameTheirPath(t *testing.T) {
 		{"deploy:\n  data_dir: relative/dir\n", "deploy.data_dir"},
 		{"deploy:\n  project: Picus\n", "deploy.project"},
 		{"knowledge:\n  embedding:\n    batch: 500\n", "knowledge.embedding.batch 应在 1–128 之间"},
+		{"knowledge:\n  vector_only_min_similarity: .nan\n", "knowledge.vector_only_min_similarity"},
+		{"knowledge:\n  vector_only_min_similarity: -0.01\n", "knowledge.vector_only_min_similarity"},
+		{"knowledge:\n  vector_only_min_similarity: 1.01\n", "knowledge.vector_only_min_similarity"},
 		{"datasources:\n  loki:\n    url: loki:3100\n", "datasources.loki.url"},
 		{"server: [a, b]\n", "server 应为一组键值"},
 	} {

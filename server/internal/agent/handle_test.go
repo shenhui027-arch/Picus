@@ -136,6 +136,82 @@ func TestPrefetchPutsEvidenceInTheFirstMessage(t *testing.T) {
 	}
 }
 
+func TestInvestigationPrefetchFitsBeforeTheFirstModelTurn(t *testing.T) {
+	const window = 8192
+	bulk := "skill body marker\n" + strings.Repeat("Ordinary skill text.\n", 540)
+	long := tool("load_skill", "viewer", nil, bulk)
+	candidates := tool("get_rca_candidates", "viewer", nil,
+		`{"verdict":"candidates","candidates":[{"id":"C1","object":"checkout-db","supports":["`+
+			strings.Repeat("large evidence ", 650)+`"]}],"blind_spots":["no host metrics"]}`)
+	alerts := tool("concurrent_alerts", "viewer", nil, `{"in_group":[{"id":42,"title":"database unavailable"}]}`)
+	var first string
+	read := use("", call("read_result", `{"ref":"E1","contains":"skill body marker"}`))
+	model := checking{script(func(req llm.Request) (llm.Response, error) {
+		if EstimateTokens(req.System, req.Tools, req.Messages) >= window {
+			return llm.Response{}, &llm.Error{Status: 400, Code: "context_length_exceeded"}
+		}
+		first = req.Messages[0].Text
+		for _, want := range []string{"Checkout alarm", "[E1]", "[E2]", "[E3]", "[E4]", "[E5]", "read_result",
+			"checkout-db", "no host metrics", "database unavailable"} {
+			if !strings.Contains(first, want) {
+				t.Errorf("opening lost %q: %s", want, first)
+			}
+		}
+		if strings.Contains(first, "skill body marker") || strings.Contains(first, "large evidence") {
+			t.Error("opening still contains the oversized bodies")
+		}
+		return read(req)
+	}, func(req llm.Request) (llm.Response, error) {
+		if req.Messages[0].Text != first {
+			t.Error("opening changed between turns")
+		}
+		if reply := req.Messages[len(req.Messages)-1]; reply.IsError || !strings.Contains(reply.Text, "skill body marker") {
+			t.Errorf("read_result did not restore the omitted result: %+v", reply)
+		}
+		return say("done")(req)
+	})}
+	res := mustRun(t, NewMemory(nil), context.Background(), Request{
+		Kind: KindInvestigation, User: viewer, Model: model, ContextWindow: window,
+		History: []llm.Message{{Role: llm.RoleUser, Text: "Checkout alarm"}},
+		Tools:   []Tool{long, candidates, alerts},
+		Prefetch: []Prefetch{
+			{Name: long.Name, Arguments: json.RawMessage(`{}`)},
+			{Name: long.Name, Arguments: json.RawMessage(`{}`)},
+			{Name: long.Name, Arguments: json.RawMessage(`{}`)},
+			{Name: candidates.Name, Arguments: json.RawMessage(`{}`), KeepFields: []string{"verdict", "blind_spots", "candidates"}},
+			{Name: alerts.Name, Arguments: json.RawMessage(`{}`), KeepFields: []string{"in_group"}},
+		},
+	})
+	if res.Status != StatusCompleted || model.calls() != 2 {
+		t.Fatalf("investigation did not complete: %+v", res)
+	}
+}
+
+func TestTightPrefetchBudgetKeepsReferencesAndUnnumberedReplies(t *testing.T) {
+	r := &run{
+		req:  Request{Kind: KindInvestigation, ContextWindow: 1},
+		full: map[string]string{},
+	}
+	body := strings.Repeat("正文", 300)
+	refused := "参数有误"
+	entries := []prefetchResult{
+		{call: Prefetch{Name: "log_overview"}, reply: llm.Message{Text: "[E1] log_overview\n" + body}, done: &result{ref: "E1"}},
+		{call: Prefetch{Name: "get_rca_candidates"}, reply: llm.Message{Text: "[E2] get_rca_candidates\n" + body}, done: &result{ref: "E2"}},
+		{reply: llm.Message{Text: refused, IsError: true}},
+		{reply: llm.Message{Text: "长错误：" + body, IsError: true}},
+	}
+	got := r.prefetchSection(&loop{}, entries, 0)
+	for _, want := range []string{prefetchIntro, "[E1]", "[E2]", "read_result", refused, "长错误："} {
+		if !strings.Contains(got, want) {
+			t.Errorf("opening lost %q: %q", want, got)
+		}
+	}
+	if len(got) > prefetchIndexBytes || !utf8.ValidString(got) || strings.Contains(got, body) ||
+		r.full["E1"] != body || r.full["E2"] != body {
+		t.Fatalf("opening index was not safely bounded or the bodies were lost: %q", got)
+	}
+}
+
 func TestPrefetchOnlyAndArchivedConclusion(t *testing.T) {
 	e := NewMemory(nil)
 	const detail = `{"platform_details":[]}`

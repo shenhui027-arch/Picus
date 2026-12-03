@@ -188,9 +188,9 @@ func (t *toolset) get(ctx context.Context, user auth.User, path string, query ur
 			Params map[string]json.RawMessage `json:"params"`
 		}
 		if json.Unmarshal(rec.Body.Bytes(), &body) == nil && body.Error != "" {
-			return &routeError{UserError: &agent.UserError{Message: failureKind(rec.Code) + body.Error}, status: rec.Code, code: body.Code, params: body.Params}
+			return &routeError{err: &agent.UserError{Message: failureKind(rec.Code) + body.Error}, status: rec.Code, code: body.Code, params: body.Params}
 		}
-		return fmt.Errorf("internal route %s answered %d without a reason", path, rec.Code)
+		return &routeError{err: fmt.Errorf("internal route %s answered %d without a reason", path, rec.Code), status: rec.Code}
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
 		return fmt.Errorf("internal route %s answered something unreadable: %w", path, err)
@@ -214,13 +214,14 @@ func failureKind(status int) string {
 }
 
 type routeError struct {
-	*agent.UserError
+	err    error
 	status int
 	code   string
 	params map[string]json.RawMessage
 }
 
-func (e *routeError) Unwrap() error { return e.UserError }
+func (e *routeError) Error() string { return e.err.Error() }
+func (e *routeError) Unwrap() error { return e.err }
 
 // marshal writes compact JSON without HTML escaping, which would turn > and & in queries and log
 // lines into > and make them harder for the model to read.

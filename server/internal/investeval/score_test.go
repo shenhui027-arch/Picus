@@ -73,9 +73,6 @@ func TestScoreObjects(t *testing.T) {
 	if sc := score(none, pending("web", ""), nil, nil); sc.Verdict != VerdictFalsePositive || sc.Points != 0 {
 		t.Errorf("false positive: %+v", sc)
 	}
-	if sc := score(none, investigate.Report{Status: investigate.StatusInconclusive}, nil, nil); sc.Verdict != VerdictCorrectNone || sc.Points != 1 {
-		t.Errorf("correct none: %+v", sc)
-	}
 	if sc := score(Scenario{Truth: edge}, investigate.Report{Status: investigate.StatusInconclusive}, nil, nil); sc.Verdict != VerdictMiss {
 		t.Errorf("inconclusive with a root cause: %+v", sc)
 	}

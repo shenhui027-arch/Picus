@@ -100,6 +100,7 @@ type Summary struct {
 
 	MissedFault  int `json:"missed_fault"`   // questions with a fault concluded as no_fault
 	NoFaultNamed int `json:"no_fault_named"` // questions without a fault concluded as no_fault
+	NoFaultGaps  int `json:"no_fault_gaps"`  // no-fault questions answered with a stated evidence gap
 
 	// SupportUnknown are reports scored again without the results of their calls (Rescore): their
 	// evidence is in neither SupportRefs nor SupportBase.
@@ -223,6 +224,9 @@ func Summarize(results []Result) Summary {
 			if sc.Conclusion == "no_fault" {
 				s.NoFaultNamed++
 			}
+			if sc.Verdict == VerdictNoFaultGap {
+				s.NoFaultGaps++
+			}
 		}
 		if len(r.TrapObjects) > 0 {
 			s.TrapQs++
@@ -236,7 +240,9 @@ func Summarize(results []Result) Summary {
 		case VerdictHit:
 			s.Hits++
 		case VerdictPartial:
-			s.Partials++
+			if r.Truth.Expect == ExpectRootCause {
+				s.Partials++
+			}
 		case VerdictFalsePositive:
 			s.FalsePos++
 		case VerdictMissedFault:
@@ -495,6 +501,9 @@ func Markdown(o Outcome) string {
 		fmt.Fprintf(&b, "| 证据不足判断正确 | %d/%d |\n", s.CorrectGaps, s.GapQs)
 	}
 	fmt.Fprintf(&b, "| 误报率（无故障题给出根因） | %s；判为没有故障 %d |\n", falsePositives(s), s.NoFaultNamed)
+	if s.NoneQs > 0 {
+		fmt.Fprintf(&b, "| 无故障题说明证据不足（半分） | %d/%d |\n", s.NoFaultGaps, s.NoneQs)
+	}
 	fmt.Fprintf(&b, "| 有故障判成没有故障 | %d/%d |\n", s.MissedFault, s.RootCauseQs)
 	fmt.Fprintf(&b, "| 与算法第一候选一致率 | %s（%d/%d；不一致时模型对 %d、算法对 %d、都不对 %d） |\n", pct(s.AgreementRate), s.Agree, s.WithTop, s.ModelRight, s.AlgoRight, s.BothWrong)
 	var verdicts []string
@@ -608,6 +617,7 @@ var verdictText = map[string]string{
 	VerdictHit: "命中", VerdictPartial: "部分命中", VerdictMiss: "未命中", VerdictFalsePositive: "误报",
 	VerdictMissedFault: "有故障判成无故障",
 	VerdictCorrectNone: "正确（无根因）", VerdictCorrectGap: "正确（证据不足）",
+	VerdictNoFaultGap:    "无故障·证据不足（半分）",
 	VerdictRejectedAgain: "重复驳回结论", VerdictUnscored: "未判定",
 }
 
@@ -636,6 +646,9 @@ func Compare(a, b Outcome) string {
 	fmt.Fprintf(&out, "| 误报率 | %s | %s |\n", falsePositives(sa), falsePositives(sb))
 	fmt.Fprintf(&out, "| 有故障判成无故障 | %d | %d |\n", sa.MissedFault, sb.MissedFault)
 	fmt.Fprintf(&out, "| 无故障题判为没有故障 | %d | %d |\n", sa.NoFaultNamed, sb.NoFaultNamed)
+	if sa.NoneQs > 0 || sb.NoneQs > 0 {
+		fmt.Fprintf(&out, "| 无故障题说明证据不足（半分） | %d | %d |\n", sa.NoFaultGaps, sb.NoFaultGaps)
+	}
 	fmt.Fprintf(&out, "| 与算法一致率 | %s | %s |\n", pct(sa.AgreementRate), pct(sb.AgreementRate))
 	fmt.Fprintf(&out, "| 每题输入 token（P50） | %.0f | %.0f |\n", sa.Input.P50, sb.Input.P50)
 	fmt.Fprintf(&out, "| 缓存命中率 | %s | %s |\n", pct(sa.CacheHitRate), pct(sb.CacheHitRate))

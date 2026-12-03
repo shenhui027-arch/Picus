@@ -462,6 +462,7 @@ func TestEmbeddingFailuresAreClassified(t *testing.T) {
 // falls back to keywords silently.
 func TestHybridSearchIsHonest(t *testing.T) {
 	e := newVectorEnv(t)
+	e.module.vectorOnlyMinSimilarity = 0
 	e.upload("operator", sampleDocs, nil)
 
 	if r := e.hybrid(q("连接数")); r.Semantic.State != "building" || r.Semantic.Used {

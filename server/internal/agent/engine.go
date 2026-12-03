@@ -111,7 +111,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	coordinator := r.coordinator()
 	coordinator.messages = slices.Clone(req.History)
 
-	var texts []string
+	var prefetched []prefetchResult
 	var stopped *outcome
 	if req.SkillRouteNote != "" {
 		stopped = r.record(coordinator, Step{Kind: StepSteer, Name: SteerSystemName, Status: StepOK,
@@ -132,7 +132,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 			continue
 		}
 		loadedForPrefetch := coordinator.loadTool(p.Name)
-		reply, _, stop := r.callTool(coordinator, llm.ToolCall{ID: fmt.Sprintf("prefetch_%d", i+1), Name: p.Name, Arguments: p.Arguments})
+		reply, done, stop := r.callTool(coordinator, llm.ToolCall{ID: fmt.Sprintf("prefetch_%d", i+1), Name: p.Name, Arguments: p.Arguments})
 		if loadedForPrefetch && req.Kind == KindInvestigation {
 			// Prefetch can vary by alert. Only its result goes to the model; it cannot change the initial tool table.
 			delete(coordinator.loaded, p.Name)
@@ -145,15 +145,16 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 			stopped = stop
 			break
 		}
-		texts = append(texts, reply.Text)
+		prefetched = append(prefetched, prefetchResult{call: p, reply: reply, done: done})
 	}
 	last := &coordinator.messages[len(coordinator.messages)-1]
-	if len(texts) > 0 {
-		section := "\n\n" + prefetchIntro + "\n\n" + strings.Join(texts, "\n\n")
+	now := "\n\n" + promptNow(started)
+	if len(prefetched) > 0 && stopped == nil && !req.PrefetchOnly {
+		section := r.prefetchSection(coordinator, prefetched, len(now))
 		last.Text += section
 		coordinator.prefetch = len(section)
 	}
-	last.Text += "\n\n" + promptNow(started)
+	last.Text += now
 	var out outcome
 	if stopped != nil {
 		out = *stopped
@@ -353,7 +354,7 @@ func (r *run) specs(l *loop) []llm.ToolSpec {
 		tool := r.tools[name]
 		specs = append(specs, llm.ToolSpec{Name: tool.Name, Description: tool.Description, Schema: tool.Schema})
 	}
-	if len(l.tools) > 0 {
+	if r.canReadResult(l) {
 		specs = append(specs, readResultSpec())
 	}
 	if len(l.declared) > 0 {
@@ -792,7 +793,7 @@ func humanDuration(d time.Duration) string {
 // stop is set when the run has to end.
 func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *result, stop *outcome) {
 	// Prefetch uses this entry point too; a run tool cannot replace the engine's reader.
-	if call.Name == readResultToolName && len(l.tools) > 0 {
+	if call.Name == readResultToolName && r.canReadResult(l) {
 		return r.readResult(l, call)
 	}
 	p, reply, stop := r.prepare(l, call)

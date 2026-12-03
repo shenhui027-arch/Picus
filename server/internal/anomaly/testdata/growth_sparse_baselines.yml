@@ -1,0 +1,30 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: coverage checks the history used for each comparison
+    interval: 1m
+    input_series:
+      # At 48h, the recent 12h and one hour yesterday are present. Only 7h of
+      # recorded samples fall in the daily baseline, from 18h to 42h.
+      - series: 'test_memory_bytes{instance="host:9256",groupname="sparse_daily"}'
+        values: '_x1410 536870912+0x59 stale _x689 536870912+0x360 538968064+2097152x359'
+      # The daily baseline has over 22h of data, but only about 15 minutes are in the
+      # one-hour window centered on 24h. The rise crosses the absolute floor
+      # at 47h45m, after yesterday's coverage falls below half.
+      - series: 'test_memory_bytes{instance="host:9256",groupname="sparse_yesterday"}'
+        values: '536870912+0x1424 stale _x59 536870912+0x1364 554696704+17825792x30'
+    promql_expr_test:
+      - expr: count by (groupname) (picus_anomaly:process_resident_memory_growth:coverage >= 0.5)
+        eval_time: 48h
+        exp_samples:
+          - labels: '{groupname="sparse_yesterday"}'
+            value: 1
+      - expr: count by (groupname) (picus_anomaly:process_resident_memory_growth:upper)
+        eval_time: 48h
+        exp_samples:
+          - labels: '{groupname="sparse_daily"}'
+            value: 1
+      - expr: ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}
+        eval_time: 48h
+        exp_samples: []

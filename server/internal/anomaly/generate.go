@@ -45,7 +45,7 @@ const (
 	PartValue     = "value"       // Signal.Expr
 	PartVolume    = "volume"      // Volume.Expr, only with a volume guard
 	PartBaseline  = "baseline"    // quantile_over_time(q, value[window] offset exclude_recent)
-	PartBaselineW = "baseline_1w" // quantile_over_time(q, value[seasonal.window] offset 1w-window/2), weekly only
+	PartBaselineW = "baseline_1w" // weekly quantile, only present with sufficient weekly coverage
 	PartUpper     = "upper"       // max(baseline, baseline_1w) × ratio
 	PartCoverage  = "coverage"    // share of the baseline window holding samples
 	PartBreach    = "breach"      // value > bool upper, for the new-normal cut-off
@@ -119,29 +119,37 @@ func recordingRules(r Resolved) []rulefmt.Rule {
 		rules = append(rules, rulefmt.Rule{Record: RecordName(name, PartVolume), Expr: strings.TrimSpace(volume.Expr)})
 	}
 	q := strconv.FormatFloat(p.Baseline.Quantile, 'g', -1, 64)
-	quantile := func(window, offset model.Duration) string {
-		return fmt.Sprintf("quantile_over_time(%s, %s[%s] offset %s)", q, value, window, offset)
+	quantile := func(samples string) string {
+		return fmt.Sprintf("quantile_over_time(%s, %s)", q, samples)
 	}
-	rules = append(rules, rulefmt.Rule{Record: baseline, Expr: quantile(p.Baseline.Window, p.Baseline.ExcludeRecent)})
+	samples := offsetSamples(value, p.Baseline.Window, p.Baseline.ExcludeRecent)
+	rules = append(rules, rulefmt.Rule{Record: baseline, Expr: quantile(samples)})
 	maxBaseline := baseline
 	if p.Seasonal.Weekly {
 		weekly := RecordName(name, PartBaselineW)
 		offset := model.Duration(7*24*time.Hour) - p.Seasonal.Window/2
-		rules = append(rules, rulefmt.Rule{Record: weekly, Expr: quantile(p.Seasonal.Window, offset)})
+		weekSamples := offsetSamples(value, p.Seasonal.Window, offset)
+		covered := fmt.Sprintf("%s >= %g", sampleCoverage(weekSamples, p.Seasonal.Window), p.Baseline.MinCoverage)
+		rules = append(rules, rulefmt.Rule{Record: weekly, Expr: quantile(weekSamples) + " and " + covered})
 		maxBaseline = fmt.Sprintf("((%s > %s) or %s or %s)", baseline, weekly, weekly, baseline)
 	}
 	ratio := strconv.FormatFloat(p.Detect.Ratio, 'g', -1, 64)
-	stepSeconds := strconv.FormatFloat(EvalInterval.Seconds(), 'g', -1, 64)
-	windowSeconds := strconv.FormatFloat(time.Duration(p.Baseline.Window).Seconds(), 'g', -1, 64)
 	rules = append(rules,
 		rulefmt.Rule{Record: upper, Expr: maxBaseline + " * " + ratio},
-		rulefmt.Rule{Record: RecordName(name, PartCoverage), Expr: fmt.Sprintf(
-			"count_over_time(%s[%s]) * %s / %s", value, p.Baseline.Window, stepSeconds, windowSeconds)},
+		rulefmt.Rule{Record: RecordName(name, PartCoverage), Expr: sampleCoverage(samples, p.Baseline.Window)},
 	)
 	if p.Detect.NewNormalAfter > 0 {
 		rules = append(rules, rulefmt.Rule{Record: RecordName(name, PartBreach), Expr: value + " > bool " + upper})
 	}
 	return rules
+}
+
+func offsetSamples(value string, window, offset model.Duration) string {
+	return fmt.Sprintf("%s[%s] offset %s", value, window, offset)
+}
+
+func sampleCoverage(samples string, window model.Duration) string {
+	return fmt.Sprintf("count_over_time(%s) * %g / %g", samples, EvalInterval.Seconds(), time.Duration(window).Seconds())
 }
 
 // alertingRule is one rule's alert.
@@ -170,7 +178,7 @@ func alertingRule(r Resolved) rulefmt.Rule {
 	if description == "" {
 		weekly := ""
 		if p.Seasonal.Weekly {
-			weekly = "，并高于上周同时段"
+			weekly = "，上周同时段样本充足时也纳入基线上界"
 		}
 		description = fmt.Sprintf(`%s当前为 {{ $value | printf "%%.3g" }}，已持续 %s 高于基线上界（日基线 q%s × %s%s）且超过下限 %s。`,
 			r.Rule.Title, p.Detect.For, number(p.Baseline.Quantile), number(p.Detect.Ratio), weekly, floor)
@@ -229,9 +237,8 @@ func growthRecordingRules(r Resolved) []rulefmt.Rule {
 		rules = append(rules, rulefmt.Rule{Record: record(PartVolume), Expr: strings.TrimSpace(volume.Expr)})
 	}
 	q := strconv.FormatFloat(p.Baseline.Quantile, 'g', -1, 64)
-	stepSeconds := strconv.FormatFloat(EvalInterval.Seconds(), 'g', -1, 64)
-	windowSeconds := strconv.FormatFloat(time.Duration(p.Baseline.Window).Seconds(), 'g', -1, 64)
-	dayOffset := model.Duration(24*time.Hour) - p.Growth.DayWindow/2
+	samples := offsetSamples(value, p.Baseline.Window, p.Baseline.ExcludeRecent)
+	yesterday := offsetSamples(value, p.Growth.DayWindow, model.Duration(24*time.Hour)-p.Growth.DayWindow/2)
 	ratio := strconv.FormatFloat(p.Detect.Ratio, 'g', -1, 64)
 	number := func(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
 	rise, start := record(PartRise), record(PartStart)
@@ -255,16 +262,15 @@ func growthRecordingRules(r Resolved) []rulefmt.Rule {
 		record(PartCandidate), by, pending, baseline, value, trigger, record(PartRecovery))
 	return append(rules,
 		rulefmt.Rule{Record: record(PartBaseline), Expr: fmt.Sprintf(
-			"quantile_over_time(%s, %s[%s] offset %s)", q, value, p.Baseline.Window, p.Baseline.ExcludeRecent)},
-		rulefmt.Rule{Record: record(PartCoverage), Expr: fmt.Sprintf(
-			"count_over_time(%s[%s]) * %s / %s", value, p.Baseline.Window, stepSeconds, windowSeconds)},
+			"quantile_over_time(%s, %s)", q, samples)},
+		rulefmt.Rule{Record: record(PartCoverage), Expr: sampleCoverage(samples, p.Baseline.Window)},
 		rulefmt.Rule{Record: record(PartStart), Expr: fmt.Sprintf(
 			"avg_over_time(%s[%s] offset %s)", value, p.Growth.StartWindow, p.Growth.Window)},
 		rulefmt.Rule{Record: record(PartSlope), Expr: fmt.Sprintf("deriv(%s[%s])", value, p.Growth.Window)},
 		rulefmt.Rule{Record: record(PartRise), Expr: value + " - " + record(PartStart)},
-		rulefmt.Rule{Record: record(PartYesterday), Expr: fmt.Sprintf(
-			"avg_over_time(%s[%s] offset %s)", value, p.Growth.DayWindow, dayOffset)},
-		rulefmt.Rule{Record: record(PartUpper), Expr: record(PartYesterday) + " * " + ratio},
+		rulefmt.Rule{Record: record(PartYesterday), Expr: fmt.Sprintf("avg_over_time(%s)", yesterday)},
+		rulefmt.Rule{Record: record(PartUpper), Expr: record(PartYesterday) + " * " + ratio +
+			" and " + sampleCoverage(yesterday, p.Growth.DayWindow) + " >= " + number(p.Baseline.MinCoverage)},
 		rulefmt.Rule{Record: record(PartRecovery), Expr: recovery},
 		rulefmt.Rule{Record: record(PartCandidate), Expr: candidate},
 	)

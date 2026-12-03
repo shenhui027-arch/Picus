@@ -1,6 +1,7 @@
 package anomaly
 
 import (
+	"fmt"
 	"maps"
 	"math"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/rulefmt"
 	"github.com/prometheus/prometheus/promql/parser"
 	"gopkg.in/yaml.v3"
@@ -261,7 +263,21 @@ func parseRule(t *testing.T, rule rulefmt.Rule) parser.Expr {
 
 func assertBaseline(t *testing.T, r Resolved, part string, window, offset time.Duration) {
 	t.Helper()
-	call, ok := parseRule(t, record(t, r, part)).(*parser.Call)
+	expr := parseRule(t, record(t, r, part))
+	if part == PartBaselineW {
+		guard, ok := expr.(*parser.BinaryExpr)
+		if !ok || guard.Op != parser.LAND {
+			t.Fatalf("weekly baseline has no coverage guard: %s", expr)
+		}
+		value := RecordName(r.Rule.Name, PartValue)
+		samples := offsetSamples(value, model.Duration(window), model.Duration(offset))
+		want := parseRule(t, rulefmt.Rule{Expr: fmt.Sprintf("%s >= %g", sampleCoverage(samples, model.Duration(window)), r.Profile.Baseline.MinCoverage)})
+		if guard.RHS.String() != want.String() {
+			t.Fatalf("weekly coverage guard = %s, want %s", guard.RHS, want)
+		}
+		expr = guard.LHS
+	}
+	call, ok := expr.(*parser.Call)
 	if !ok || call.Func.Name != "quantile_over_time" || len(call.Args) != 2 {
 		t.Fatalf("baseline expression = %v", call)
 	}
@@ -348,9 +364,9 @@ func TestGenerateGrowthRecords(t *testing.T) {
 		}
 		wantExpr := map[string]string{
 			PartValue:    r.Rule.Signal.Expr,
-			PartCoverage: "count_over_time(" + value + "[1d]) * 60 / 86400",
+			PartCoverage: "count_over_time(" + value + "[1d] offset 6h) * 60 / 86400",
 			PartRise:     value + " - " + recordName(PartStart),
-			PartUpper:    recordName(PartYesterday) + " * 1.2",
+			PartUpper:    recordName(PartYesterday) + " * 1.2 and count_over_time(" + value + "[1h] offset 23h30m) * 60 / 3600 >= 0.5",
 		}
 		candidate := recordName(PartCandidate)
 		baseline := "(" + recordName(PartBaseline) + " > -Inf < +Inf)"
