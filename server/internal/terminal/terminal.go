@@ -56,6 +56,9 @@ type Options struct {
 	IdleTimeout        time.Duration // a session with no keystrokes for this long ends
 	RecordingMaxBytes  int64         // most raw output one recording keeps; the session ends at it
 	RecordingRetention time.Duration // how long a recording is kept after its session ended
+	// ReattachGrace is how long a shell waits for its browser after the connection is lost
+	// (reattach.go). Negative turns reattaching off: a lost connection ends the shell at once.
+	ReattachGrace time.Duration
 }
 
 const (
@@ -122,6 +125,10 @@ func (lw *liveWindow) isEnded() bool {
 type liveSession struct {
 	terminate chan string   // an administrator's name; capacity 1, sent without blocking
 	done      chan struct{} // closed once the session's end is stored
+	// Reattaching (reattach.go): whose session it is and in which window, and where a new
+	// connection of that person is handed to the session's goroutine (unbuffered).
+	userID, windowID int64
+	attach           chan attachReq
 }
 
 // liveTransfer is a running transfer or directory listing; id is the transfer's row (0 for a listing).
@@ -136,6 +143,9 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, acts *actions.Module, devs Devic
 	}
 	if opts.RecordingMaxBytes <= 0 {
 		opts.RecordingMaxBytes = defaultRecordingMaxBytes
+	}
+	if opts.ReattachGrace == 0 {
+		opts.ReattachGrace = defaultReattachGrace
 	}
 	if opts.RecordingRetention <= 0 {
 		opts.RecordingRetention = defaultRecordingRetention
@@ -222,7 +232,7 @@ func (m *Module) registerSession(w Window, id int64) (*liveWindow, *liveSession,
 		m.dropIfIdleLocked(lw)
 		return nil, nil, reasonWindowNotActive
 	}
-	ls := &liveSession{terminate: make(chan string, 1), done: make(chan struct{})}
+	ls := &liveSession{terminate: make(chan string, 1), done: make(chan struct{}), userID: w.UserID, windowID: w.ID, attach: make(chan attachReq)}
 	lw.sessions[id] = ls
 	m.sessions[id] = ls
 	return lw, ls, ""

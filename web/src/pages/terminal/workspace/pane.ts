@@ -14,7 +14,8 @@ import { copyToClipboard } from '../../../lib/clipboard';
 import { toast } from '../../../ui';
 import { readText } from './util';
 
-type PanePhase = 'connecting' | 'live' | 'ended';
+/** `reconnecting`: the connection was lost and the server still keeps the shell; the pane is asking for it back. */
+type PanePhase = 'connecting' | 'live' | 'reconnecting' | 'ended';
 
 interface PaneState {
   phase: PanePhase;
@@ -50,6 +51,8 @@ export interface PaneHooks {
   confirmPaste(text: string): Promise<string | null>;
   /** The line written into the scrollback when a new shell starts in a pane that had one. */
   separator(): string;
+  /** The line written when a shell came back with part of its output missing. */
+  gapNotice(): string;
   /** A shell ended, or an attempt was refused, for this reason. */
   onEnded(reason: string, detail: string, pane: TerminalPane): void;
   /** Whether Enter on an ended pane may start a new shell. */
@@ -60,6 +63,9 @@ export interface PaneHooks {
 
 /** Under this much idle time left, the pane says when it will be closed for idling. */
 export const idleWarnMs = 120_000;
+
+/** Waits before each try to get a lost shell back; the last one repeats until the server's grace is over. */
+const resumeDelays = [300, 1000, 2000, 3000, 5000];
 
 const encoder = new TextEncoder();
 
@@ -87,7 +93,7 @@ export class TerminalPane {
   private readonly listeners = new Set<() => void>();
   private readonly cleanups: (() => void)[] = [];
   private observer: ResizeObserver | null = null;
-  private timers = { connect: 0, fit: 0, resize: 0, copy: 0, copied: 0 };
+  private timers = { connect: 0, fit: 0, resize: 0, copy: 0, copied: 0, resume: 0 };
   private settings: TerminalSettings;
   private pointerSelecting = false;
   private selectionDirty = false;
@@ -98,6 +104,12 @@ export class TerminalPane {
   private shells = 0;
   /** The panes of the tab while it broadcasts, told to the server with the mark. */
   private broadcastPanes = 0;
+  /** Bytes of the current shell's output that arrived: where the server resumes from. */
+  private received = 0;
+  /** How long the server keeps a shell whose connection was lost, in seconds; 0: it does not. */
+  private resumeSeconds = 0;
+  private resumeUntil = 0;
+  private resumeTries = 0;
 
   constructor(readonly id: string, private readonly hooks: PaneHooks, settings: TerminalSettings) {
     this.settings = settings;
@@ -205,7 +217,15 @@ export class TerminalPane {
     this.host.addEventListener('mouseleave', onMouseLeave);
     this.host.addEventListener('wheel', onWheel, { passive: false, capture: true });
     this.host.addEventListener('contextmenu', onContextMenu);
+    // Back on the network: no reason to sit out the rest of a wait.
+    const onOnline = () => {
+      if (this.state.phase !== 'reconnecting' || this.socket) return;
+      window.clearTimeout(this.timers.resume);
+      this.open(true);
+    };
+    window.addEventListener('online', onOnline);
     this.cleanups.push(() => {
+      window.removeEventListener('online', onOnline);
       this.host.removeEventListener('paste', onPaste, true);
       this.host.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
@@ -280,22 +300,44 @@ export class TerminalPane {
   }
 
   private connect() {
+    this.open(false);
+  }
+
+  /** Opens the socket: for a new shell, or (`resume`) to get back the one whose connection was lost. */
+  private open(resume: boolean) {
     if (this.disposed || this.socket) return;
     this.fitNow();
-    this.set({ phase: 'connecting', ending: null, sessionId: null });
-    const ws = new WebSocket(connectUrl(this.hooks.windowId, this.term.cols, this.term.rows));
+    const session = this.state.sessionId;
+    if (!resume || !session) {
+      this.received = 0;
+      this.set({ phase: 'connecting', ending: null, sessionId: null });
+    }
+    const ws = new WebSocket(connectUrl(this.hooks.windowId, this.term.cols, this.term.rows, resume && session ? { session, received: this.received } : undefined));
     ws.binaryType = 'arraybuffer';
     this.socket = ws;
     // Events of a socket this pane has let go of (ended, closed, replaced) are no longer its own.
     ws.onmessage = event => {
       if (this.socket !== ws) return;
       if (typeof event.data !== 'string') {
-        this.term.write(new Uint8Array(event.data as ArrayBuffer));
+        const data = new Uint8Array(event.data as ArrayBuffer);
+        this.received += data.byteLength;
+        this.term.write(data);
         if (this.background && !this.state.activity) this.set({ activity: true });
         return;
       }
       const frame = parseFrame(event.data);
-      if (frame?.type === 'ready') {
+      if (frame?.type === 'ready' && frame.resumed) {
+        // The same shell again: no separator, and what was missed comes next.
+        this.resumeSeconds = frame.resume_seconds ?? 0;
+        this.resumeTries = 0;
+        if (typeof frame.offset === 'number') this.received = frame.offset;
+        if (frame.gap) this.term.write(`\r\n\x1b[2m${this.hooks.gapNotice()}\x1b[0m\r\n`);
+        this.term.options.cursorBlink = this.settings.cursorBlink;
+        this.set({ phase: 'live', idleTimeout: frame.idle_timeout_seconds || 0 });
+        this.hooks.onReady(frame.window);
+        this.send(JSON.stringify({ type: 'resize', cols: this.term.cols, rows: this.term.rows }));
+      } else if (frame?.type === 'ready') {
+        this.resumeSeconds = frame.resume_seconds ?? 0;
         // Only a shell that actually started gets the separator; a refused attempt leaves no trace.
         if (this.shells > 0) this.term.write(`\r\n\x1b[2m${this.hooks.separator()}\x1b[0m\r\n`);
         this.shells += 1;
@@ -310,19 +352,44 @@ export class TerminalPane {
         // Let go at once, so a new shell can start before the close of this one comes through.
         this.socket = null;
         ws.close(1000);
-        this.finish(frame.reason || 'edge_closed', frame.detail ?? '');
+        // A shell that could not be taken back is, to the person, a connection that was lost.
+        this.finish(frame.reason === 'resume_gone' ? 'connection_lost' : frame.reason || 'edge_closed', frame.detail ?? '');
       }
     };
     ws.onclose = () => {
       if (this.socket !== ws) return;
       this.socket = null;
-      this.finish('connection_lost', '');
+      this.lost();
     };
     ws.onerror = () => undefined;
   }
 
+  /**
+   * The socket closed without the server ending the shell. While the server keeps the shell the
+   * pane asks for it back, again and again until the server's grace is over; otherwise the shell
+   * is gone with the connection.
+   */
+  private lost() {
+    const now = Date.now();
+    if (this.state.phase === 'live' && this.resumeSeconds > 0 && this.state.sessionId) {
+      this.resumeUntil = now + this.resumeSeconds * 1000;
+      this.resumeTries = 0;
+      this.term.options.cursorBlink = false;
+      this.set({ phase: 'reconnecting', linkHover: null });
+    }
+    if (this.state.phase !== 'reconnecting' || now >= this.resumeUntil) {
+      this.finish('connection_lost', '');
+      return;
+    }
+    const delay = resumeDelays[Math.min(this.resumeTries, resumeDelays.length - 1)];
+    this.resumeTries += 1;
+    window.clearTimeout(this.timers.resume);
+    this.timers.resume = window.setTimeout(() => this.open(true), Math.min(delay, this.resumeUntil - now));
+  }
+
   private finish(reason: string, detail: string) {
     if (this.disposed || this.state.phase === 'ended') return;
+    window.clearTimeout(this.timers.resume);
     this.term.options.cursorBlink = false;
     this.set({ phase: 'ended', ending: { reason, detail }, linkHover: null });
     this.hooks.onEnded(reason, detail, this);
@@ -339,6 +406,7 @@ export class TerminalPane {
   endLocally(reason: string, detail = '') {
     if (this.state.phase === 'ended') return;
     window.clearTimeout(this.timers.connect);
+    window.clearTimeout(this.timers.resume);
     this.socket?.close(1000);
     this.socket = null;
     this.finish(reason, detail);
