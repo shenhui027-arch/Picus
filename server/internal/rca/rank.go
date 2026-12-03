@@ -145,6 +145,7 @@ type Elevated struct {
 const (
 	VerdictCandidates           = "candidates"
 	VerdictNoAnomaly            = "no_anomaly"            // nothing in scope changed in a way the data can show
+	VerdictInsufficientEvidence = "insufficient_evidence" // the alert's own observations cannot establish normality
 	VerdictInsufficientBaseline = "insufficient_baseline" // observations are clues until enough history exists
 )
 
@@ -215,7 +216,7 @@ func Rank(in Input) Result {
 	if loc == nil {
 		loc = time.UTC
 	}
-	result := Result{Verdict: VerdictNoAnomaly, Candidates: []Candidate{}}
+	result := Result{Verdict: VerdictInsufficientEvidence, Candidates: []Candidate{}}
 	// Short own history cannot establish either normality or a root-cause shortlist.
 	insufficientBaseline := in.AlertHistory >= 0 && in.AlertHistory < MinBaselineHistory
 	baselineNote := ""
@@ -223,6 +224,8 @@ func Rank(in Input) Result {
 		result.Verdict = VerdictInsufficientBaseline
 		baselineNote = fmt.Sprintf("基线历史只有 %d 分钟（至少需要 %d 分钟），无法判断这些错误和日志是这次新出现的还是平时就有", int(in.AlertHistory/time.Minute), int(MinBaselineHistory/time.Minute))
 		result.BlindSpots = append(result.BlindSpots, baselineNote)
+	} else if in.AlertHistory >= MinBaselineHistory && rankAlertReadable(in) {
+		result.Verdict = VerdictNoAnomaly
 	}
 	objects := rankObjects(in)
 	traffic, trafficReasons := rankTrafficChanges(objects, in.Edges, in.Fault, loc)
@@ -329,11 +332,13 @@ func Rank(in Input) Result {
 	if len(weak) > 0 {
 		result.Note = "以下对象仅有调用链或日志信号，未见指标异常或有效状态变化，未作为候选：" + rankBriefNames(weak)
 	}
-	// Gate G can only judge normality when the baseline is long enough to compare.
+	// The gate can withhold candidates even when history is unknown; the verdict still reflects coverage.
 	if note := rankAlertGate(in); !insufficientBaseline && note != "" {
 		if !rankAlertCausal(items, alertSymptom, in.Fault) {
 			result.Note = note
-			result.Elevated = rankElevated(in, objects, downstream)
+			if result.Verdict == VerdictNoAnomaly {
+				result.Elevated = rankElevated(in, objects, downstream)
+			}
 			return result
 		}
 		result.Note = "告警对象自身未见持续异常或通过基线检验的间歇异常，但范围内存在不晚于症状、可解释本次告警的因果类状态变化，保留候选供复核"
@@ -342,10 +347,10 @@ func Rank(in Input) Result {
 		}
 	}
 	if len(items) == 0 {
-		if result.Note == "" {
+		if result.Verdict == VerdictNoAnomaly && result.Note == "" {
 			result.Note = "范围内未见指标异常或有效状态变化"
 		}
-		if !insufficientBaseline {
+		if result.Verdict == VerdictNoAnomaly {
 			result.Elevated = rankElevated(in, objects, downstream)
 		}
 		return result
@@ -1065,6 +1070,19 @@ func rankAlertAnomaly(in Input, kind MetricKind) bool {
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+// Readable own metric onsets have usable samples in both the fault and comparison windows.
+func rankAlertReadable(in Input) bool {
+	for _, object := range in.Objects {
+		if in.Alert != "" && object.Name == in.Alert && !slices.Contains(object.Missing, "metrics") {
+			return slices.ContainsFunc(object.Onsets, func(metric MetricOnset) bool {
+				return metric.Source != "callers" && (metric.Kind == MetricErrorRate || metric.Kind == MetricLatency) &&
+					(metric.Onset.Status == StatusNormal || metric.Onset.Status == StatusAnomalous)
+			})
 		}
 	}
 	return false

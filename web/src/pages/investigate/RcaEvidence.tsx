@@ -393,6 +393,7 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
   const ruledOutIndex = new Map((report.ruled_out ?? []).map((item, i) => [item.candidate, i]));
   const ambiguous = (data.ambiguous_scope?.length ?? 0) > 0;
+  const insufficient = data.verdict === 'insufficient_evidence';
   const none = !ambiguous && (data.verdict === 'no_anomaly' || candidates.length === 0);
   const leads = data.verdict === 'insufficient_baseline';
   const maxBar = Math.max(1, ...candidates.map(c => candidateBarScore(c).bar ?? 0));
@@ -408,7 +409,9 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
       </div>
       {leads && <p className="m-0 rounded-md border border-warn/35 bg-warn-soft/40 px-2.5 py-1.5 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
       <ScopeConflicts items={data.ambiguous_scope} />
-      {none ? (
+      {insufficient ? (
+        <p className="m-0 text-[13px] text-warn">{t('reason.insufficient_evidence')}</p>
+      ) : none ? (
         <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
       ) : null}
       {data.verdict === 'no_anomaly' && (data.elevated?.length ?? 0) > 0 ? (
@@ -519,6 +522,7 @@ function CandidateSummary({ data }: { data: CandidatesData }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const candidates = data.candidates ?? [];
   if ((data.ambiguous_scope?.length ?? 0) > 0) return <ScopeConflicts items={data.ambiguous_scope} />;
+  if (data.verdict === 'insufficient_evidence') return <p className="m-0 text-xs text-warn">{t('reason.insufficient_evidence')}</p>;
   if (data.verdict === 'no_anomaly' || candidates.length === 0) return <p className="m-0 text-xs text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>;
   return (
     <ol className="@container m-0 flex list-none flex-col gap-1 p-0 text-xs leading-[22px]">

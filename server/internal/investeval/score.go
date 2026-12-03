@@ -10,6 +10,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/investigate"
+	"picus/internal/rca"
 )
 
 // Verdicts of a scored report.
@@ -147,10 +148,10 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 	// The algorithm's first candidate.
 	top, verdict := investigate.ComparedCandidates(steps)
 	sc.AlgoVerdict = verdict
-	if verdict == "candidates" || verdict == "insufficient_baseline" {
+	if verdict == rca.VerdictCandidates || verdict == rca.VerdictInsufficientBaseline {
 		sc.AlgoTop = top
 	}
-	if sc.AlgoTop == "" && r.TopObject != "" {
+	if sc.AlgoTop == "" && r.TopObject != "" && verdict != rca.VerdictInsufficientEvidence {
 		sc.AlgoTop = r.TopObject
 	}
 	checkEvidenceRequirement(s.Truth, r, byRef, &sc)
@@ -276,7 +277,7 @@ func agree(t Truth, sc *Score) {
 		same = sc.Conclusion == "root_cause" && sc.ReportAgreement == investigate.AgreementTop
 	}
 	switch {
-	case t.Expect == ExpectNone && sc.AlgoTop == "" && sc.Conclusion != "root_cause":
+	case t.Expect == ExpectNone && sc.AlgoTop == "" && sc.Conclusion != "root_cause" && sc.AlgoVerdict != rca.VerdictInsufficientEvidence:
 		sc.Agreement = AgreeNoneOK
 	case sc.AlgoTop == "":
 		sc.Agreement = AgreeNoTop

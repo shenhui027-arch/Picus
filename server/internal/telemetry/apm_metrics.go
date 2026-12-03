@@ -167,9 +167,14 @@ func (s apmSelector) red(fn string, seconds, days int) (calls, errorRate, histog
 	} else {
 		failed := s.aggregate(metric, s.trace.statusCode+traceErrors, fn, seconds, days, false)
 		unlabelled := s.aggregate(metric, s.trace.statusCode+`=""`, fn, seconds, days, false)
-		errorRate = "((" + failed + " or (" + calls + " * 0)) / (" + calls + " > 0) unless " + unlabelled + ")"
+		errorRate = spanErrorRate(calls, failed, unlabelled)
 	}
 	return calls, errorRate, s.histogram(fn, seconds, days)
+}
+
+// Fill absent failure counters only for identities with traffic and complete status labels.
+func spanErrorRate(calls, failed, unlabelled string) string {
+	return "((" + failed + " or (" + calls + " * 0)) / (" + calls + " > 0) unless " + unlabelled + ")"
 }
 
 func (s apmSelector) quantile(q, histogram string) string {

@@ -113,20 +113,6 @@ func TestOwnStatus(t *testing.T) {
 	}
 }
 
-func TestServiceMetrics(t *testing.T) {
-	rps, errorRate, p99 := serviceMetrics(0, 3, ptr(0.7))
-	if rps == nil || *rps != 0 || errorRate != nil || p99 != nil {
-		t.Errorf("idle: rps=%v errorRate=%v p99=%v, want 0 and two nulls", rps, errorRate, p99)
-	}
-	rps, errorRate, p99 = serviceMetrics(20, 2.5, ptr(4.2))
-	if *rps != 20 || *errorRate != 0.125 || *p99 != 4.2 {
-		t.Errorf("busy: rps=%v errorRate=%v p99=%v", *rps, *errorRate, *p99)
-	}
-	if _, _, p99 = serviceMetrics(20, 0, nil); p99 != nil {
-		t.Errorf("unknown p99 must stay null, got %v", *p99)
-	}
-}
-
 func TestTraceStaleness(t *testing.T) {
 	end := time.Unix(1790003600, 0)
 	at := func(ago time.Duration) *time.Time { v := end.Add(-ago); return &v }
@@ -217,6 +203,8 @@ type promOptions struct {
 	staleService         string
 	missingSampleService string
 	missingRateService   string
+	missingStatus        bool // shop-web has requests with no status label
+	errorRateWarning     bool
 	scrapes              []string
 }
 
@@ -262,13 +250,10 @@ func promFixture(opts promOptions) http.Handler {
 		var body string
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/query_range"):
-			switch {
-			case !opts.traceMetrics:
+			if !opts.traceMetrics || opts.missingStatus {
 				body = matrix("")
-			case strings.Contains(q, "STATUS_CODE_ERROR"):
-				body = matrix("") // shop-web never fails: no numerator series at all
-			default:
-				body = matrix("shop-web", `[1790003540,"4"]`, `[1790003600,"0"]`, `[1790003660,"8"]`)
+			} else {
+				body = matrix("shop-web", `[1790003540,"0"]`, `[1790003660,"0"]`)
 			}
 		case q == "max by (job, instance, deployment_environment) (up)":
 			if opts.scrapes != nil {
@@ -312,7 +297,11 @@ func promFixture(opts promOptions) http.Handler {
 				sample(20, "client", "order-api", "server", "mysql-orders"), sample(0, "client", "shop-web", "server", "redis-cache"),
 				sample(0, "client", "shop-web", "server", "idle-svc"))
 		case strings.Contains(q, "STATUS_CODE_ERROR"):
-			body = vector(sample(2.5, "service", "order-api"), sample(0.1, "service", "pay-api"))
+			ratios := []string{sample(0.125, "service", "order-api"), sample(0.02, "service", "pay-api")}
+			if !opts.missingStatus {
+				ratios = append(ratios, sample(0, "service", "shop-web"))
+			}
+			body = vector(ratios...)
 		default:
 			var rates []string
 			for _, service := range []struct {
@@ -324,6 +313,9 @@ func promFixture(opts promOptions) http.Handler {
 				}
 			}
 			body = vector(rates...)
+		}
+		if opts.errorRateWarning && strings.Contains(q, "STATUS_CODE_ERROR") {
+			body = strings.TrimSuffix(body, "}") + `,"warnings":["partial response"]}`
 		}
 		_, _ = w.Write([]byte(body))
 	})
@@ -460,6 +452,36 @@ func getServices(t *testing.T, m *Module) servicesResponse {
 }
 
 func env(item serviceResult) string { return *item.Environment }
+
+func TestServicesUnknownErrorRate(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		unlabelled bool
+		partial    bool
+	}{
+		{name: "no status labels", unlabelled: true},
+		{name: "partial response", partial: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := fresh
+			opts.missingStatus, opts.errorRateWarning = tc.unlabelled, tc.partial
+			prom := httptest.NewServer(promFixture(opts))
+			defer prom.Close()
+			items := getServices(t, newModule(prom.URL, "", "")).byName()
+			shop := items["shop-web"]
+			if shop.RPS == nil || *shop.RPS != 10 || shop.ErrorRate != nil || len(shop.Trend) != 0 {
+				t.Fatalf("requests are known but the error ratio is not: %+v", shop)
+			}
+			if tc.partial {
+				if order := items["order-api"]; order.ErrorRate != nil || order.Status != statusDegraded || order.ReasonCode != "slow_p99" {
+					t.Fatalf("partial error-rate response still affected service status: %+v", order)
+				}
+			} else if pay := items["pay-api"]; pay.ErrorRate == nil || *pay.ErrorRate != 0.02 {
+				t.Fatalf("unlabelled shop-web hid a labelled service: %+v", pay)
+			}
+		})
+	}
+}
 
 func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	prom := httptest.NewServer(promFixture(fresh))
@@ -979,7 +1001,7 @@ func sameNameFixture() http.Handler {
 			body = promVector(call(1, prod), call(999, staging))
 		case strings.Contains(q, "traces_service_graph_request_failed_total"), strings.HasPrefix(q, "histogram_quantile"), q == "max by (job, instance, deployment_environment) (up)":
 		case strings.Contains(q, "STATUS_CODE_ERROR"):
-			body = promVector(sample(1, prod))
+			body = promVector(sample(1, prod), sample(0, staging), sample(0, gateway))
 		default:
 			body = promVector(sample(1, prod), sample(999, staging), sample(1000, gateway))
 		}

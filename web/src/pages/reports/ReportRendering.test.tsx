@@ -16,6 +16,7 @@ import { ReportExportDocument } from './ReportExportDocument';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
 import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
+import { RankingBlock } from './blocks/VisualBlocks';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
 import { buildOfflineHtml, formatExportFileName } from './exportHtml';
 import { buildVersionExportDoc } from './reportDoc';
@@ -623,6 +624,20 @@ it('renders a published page on its assistant reply using the receipt version an
   expect(card).toContain('>checkout</span>');
   expect(card).toContain('>42</span>');
   expect(card).toContain('>v2<');
+});
+
+it('shows the RCA evidence gap in both the ranking and the report', () => {
+  const ranking = { verdict: 'insufficient_evidence', items: [] };
+  const rankingHtml = render(<RankingBlock data={ranking} />);
+  const reportHtml = render(<PageView snapshot={{
+    header: { title: 'Checkout report' },
+    blocks: [{ type: 'ranking', key: 'candidates', title: 'Root cause candidates', width: 'full', state: 'missing', data: ranking }],
+    sources: [],
+  }} />);
+  for (const html of [rankingHtml, reportHtml]) {
+    expect(html).toContain('Insufficient evidence');
+    expect(html).not.toContain(i18n.t('investigate:rca.noAnomaly'));
+  }
 });
 
 it('renders a verified value at its UTF-8 byte range and labels an unavailable block', () => {

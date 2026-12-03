@@ -368,6 +368,7 @@ func TestPageStepEvidenceState(t *testing.T) {
 		{"unknown restart coverage", agent.Step{Result: `{"items":[],"total":0,"coverage":{"state":"unknown"}}`}, "unknown"},
 		{"ambiguous scope", agent.Step{Observation: agent.ObservationAmbiguousScope, Result: `{"status":"normal"}`}, "unknown"},
 		{"insufficient baseline", agent.Step{Result: `{"verdict":"insufficient_baseline","candidates":[{"id":"C1"}]}`}, "unknown"},
+		{"insufficient evidence", agent.Step{Result: `{"verdict":"insufficient_evidence","candidates":[]}`}, "unknown"},
 		{"successful metric query without verdict", agent.Step{Status: agent.StepOK, Result: `{"status":"ok","items":[{"value":42}]}`}, "unknown"},
 		{"prose alone", agent.Step{Concluded: true, Result: "）无异常：", Summary: "没有数据"}, "unknown"},
 	} {

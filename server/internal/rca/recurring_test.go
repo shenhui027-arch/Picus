@@ -219,6 +219,13 @@ func TestRankElevated(t *testing.T) {
 				{Client: "api", Server: "cache", Onsets: []MetricOnset{own(rate(0.95))}},
 			}}
 	}
+	unknown := input(false, true)
+	downstream := input(true, true).Objects[0].Onsets[0]
+	unknown.Objects[1].Onsets = []MetricOnset{downstream}
+	if got := Rank(unknown); got.Verdict != VerdictInsufficientEvidence || len(got.Candidates) != 0 || len(got.Elevated) != 0 {
+		t.Fatalf("unknown history with a downstream anomaly and no alert symptom: %+v", got)
+	}
+
 	cases := []struct {
 		name           string
 		alertAnomalous bool
@@ -233,14 +240,18 @@ func TestRankElevated(t *testing.T) {
 		{"candidates", true, VerdictCandidates, nil},
 	}
 	for _, c := range cases {
-		got := Rank(input(c.alertAnomalous, true))
+		highHistory := input(c.alertAnomalous, true)
+		lowHistory := input(c.alertAnomalous, false)
+		if c.verdict == VerdictNoAnomaly {
+			highHistory.AlertHistory, lowHistory.AlertHistory = time.Hour, time.Hour
+		}
+		got, low := Rank(highHistory), Rank(lowHistory)
 		if got.Verdict != c.verdict {
 			t.Errorf("%s: verdict %s, want %s", c.name, got.Verdict, c.verdict)
 		}
 		if !reflect.DeepEqual(got.Elevated, c.want) {
 			t.Errorf("%s: elevated %+v, want %+v", c.name, got.Elevated, c.want)
 		}
-		low := Rank(input(c.alertAnomalous, false))
 		if len(low.Elevated) != 0 {
 			t.Errorf("%s: healthy baselines still listed: %+v", c.name, low.Elevated)
 		}

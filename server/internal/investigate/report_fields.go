@@ -154,7 +154,7 @@ func evidenceResultState(result map[string]any) string {
 			normal = true
 		case "empty", "no_data", "not_found":
 			empty = true
-		case "unknown", "ambiguous_scope", "insufficient", "insufficient_baseline", "missing", "partial", "partial_scan":
+		case "unknown", "ambiguous_scope", "insufficient", "insufficient_baseline", "insufficient_evidence", "missing", "partial", "partial_scan":
 			unknown = true
 		}
 	}
