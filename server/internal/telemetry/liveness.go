@@ -106,8 +106,9 @@ type livenessCheck struct {
 
 // instanceUp is one scrape target's up value.
 type instanceUp struct {
-	Instance string
-	Up       float64
+	Instance    string
+	Environment string
+	Up          float64
 }
 
 // socketView answers questions about what the Edges reported.
@@ -313,18 +314,21 @@ func (v *socketView) judgeProcess(name string) (string, []livenessCheck, bool) {
 	return "unknown", []livenessCheck{{Kind: checkProcess, State: checkUnknown, Reason: reason}}, false
 }
 
-// capChecks keeps the first maxChecks, failures first, then unknowns.
+// capChecks keeps failed scrapes first so a job's reported failure always has its target.
 func capChecks(checks []livenessCheck) []livenessCheck {
-	rank := func(state string) int {
-		switch state {
+	rank := func(check livenessCheck) int {
+		switch check.State {
 		case checkFail:
-			return 0
-		case checkUnknown:
+			if check.Kind == checkScrape {
+				return 0
+			}
 			return 1
+		case checkUnknown:
+			return 2
 		}
-		return 2
+		return 3
 	}
-	sort.SliceStable(checks, func(i, j int) bool { return rank(checks[i].State) < rank(checks[j].State) })
+	sort.SliceStable(checks, func(i, j int) bool { return rank(checks[i]) < rank(checks[j]) })
 	if len(checks) > maxChecks {
 		checks = checks[:maxChecks]
 	}

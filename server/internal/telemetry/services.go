@@ -52,8 +52,7 @@ const traceInboundKinds = `span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER|SERVE
 // traceStaleness returns the warning when span metrics stop arriving, or an empty cause when they
 // are fresh. It looks at the newest sample's timestamp, not at whether rates are 0: Tempo's
 // generator keeps re-writing a series with its last value for about 15 minutes after its spans
-// stop, so a flat counter while samples keep arriving is a genuinely idle service; only when no
-// series for that service gets new samples are the metrics broken. last is nil when the instant
+// stop, so a flat counter while samples keep arriving is a genuinely idle service. last is nil when the instant
 // query saw no sample within Prometheus' 5-minute lookback.
 func traceStaleness(last *time.Time, end time.Time) cause {
 	if last == nil {
@@ -236,7 +235,7 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	items, components, warnings := m.assembleServices(data)
-	// items are the traced services; components the names without traces, apart.
+	// Traced services and component checks are listed separately.
 	body := list(items)
 	body["components"] = components
 	body["component_counts"] = countComponents(components)
@@ -336,11 +335,14 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	instant(fmt.Sprintf(`count by (%[1]s) (group by (%[1]s, service_instance_id) (last_over_time(%[2]s{%[3]s,service_instance_id!=""}[%[4]s])))`, trace.serviceDims(), trace.span.requests, k, win), byService(&data.instances))
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.requests, win), byEdge(&data.edgeTotal))
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.failed, win), byEdge(&data.edgeFailed))
-	instant(`max by (job, instance) (up)`, func(v model.Vector) {
+	// A target is down only when no replica reports a successful scrape.
+	instant(`max by (job, instance, deployment_environment) (up)`, func(v model.Vector) {
 		data.up = map[string][]instanceUp{}
 		for _, s := range v {
 			if job := string(s.Metric["job"]); job != "" && !math.IsNaN(float64(s.Value)) {
-				data.up[job] = append(data.up[job], instanceUp{string(s.Metric["instance"]), float64(s.Value)})
+				data.up[job] = append(data.up[job], instanceUp{
+					Instance: string(s.Metric["instance"]), Environment: string(s.Metric["deployment_environment"]), Up: float64(s.Value),
+				})
 			}
 		}
 	})
@@ -428,7 +430,7 @@ func trendPoints(trace traceMetrics, errors, total model.Matrix) map[serviceIden
 	return out
 }
 
-// assembleServices judges the traced services and lists the components without traces apart.
+// assembleServices judges the traced services and lists component checks apart.
 func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem, []cause) {
 	warnings := []cause{}
 	traced := map[serviceIdentity]bool{} // value: seen in the selected range or the rate window
@@ -456,9 +458,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			}
 		}
 	}
-	// Only when no service gets new samples is the span-metrics pipeline broken. While others still
-	// do, a service without new samples or a rate has simply had no requests: the generator drops a
-	// series some minutes after its last span, so it is idle, not unknown.
+	// The newest sample diagnoses pipeline-wide staleness; each service needs its own usable rate.
 	pipelineStale := traceStaleness(newest, data.end)
 	for id, recent := range traced {
 		if recent {
@@ -470,17 +470,14 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			at := time.UnixMilli(int64(math.Round(seconds * 1000)))
 			last = &at
 		}
-		errs, p99In := data.errors[id], optional(data.p99, id)
-		if !hasRate || traceStaleness(last, data.end).Code != "" {
-			rate, errs, p99In = 0, 0, nil
+		usableRate := hasRate && rate >= 0 && !math.IsInf(rate, 0) && traceStaleness(last, data.end).Code == ""
+		var rps, errorRate, p99 *float64
+		if usableRate {
+			rps, errorRate, p99 = serviceMetrics(rate, data.errors[id], optional(data.p99, id))
 		}
-		rps, errorRate, p99 := serviceMetrics(rate, errs, p99In)
 		offline, confirmed := data.liveness[ServiceID{id.name, id.namespace, id.environment}]
 		recentSample := last != nil && !last.After(data.end) && data.end.Sub(*last) <= rateWindow
-		if rate <= 0 && recentSample && confirmed && !offline.DownSince.After(data.end) {
-			if pipelineStale.Code != "" {
-				rps = nil
-			}
+		if (!usableRate || rate <= 0) && recentSample && confirmed && !offline.DownSince.After(data.end) {
 			reason := cause{Code: "service_offline"}
 			if !offline.DownSince.IsZero() {
 				reason.Params = map[string]any{"since": offline.DownSince.UTC().Format(time.RFC3339)}
@@ -490,6 +487,14 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		}
 		if recent && pipelineStale.Code != "" {
 			own[id] = verdict{status: statusUnknown, reason: stale}
+			continue
+		}
+		if !usableRate {
+			reason := cause{Code: "no_recent_samples"}
+			if last != nil {
+				reason.Params = map[string]any{"minutes": int(data.end.Sub(*last) / time.Minute)}
+			}
+			own[id] = verdict{status: statusIdle, reason: reason}
 			continue
 		}
 		status, reason := ownStatus(*rps, errorRate, p99)
@@ -528,7 +533,11 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		dep := dependency{Name: e.server.name, Status: edgeStatus(total, data.edgeFailed[e])}
 		if known {
 			dep.Namespace, dep.Environment = server.namespace, server.environment
-			dep.Status = own[server].status
+			v := own[server]
+			dep.Status = v.status
+			if v.reason.Code == "no_recent_samples" {
+				dep.Status = statusUnknown
+			}
 		}
 		dependencies[client] = append(dependencies[client], dep)
 	}
@@ -539,10 +548,6 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 	trends := trendPoints(data.trace, data.trendErr, data.trendTotal)
 	items := make([]serviceItem, 0, len(traced))
 	for id, recent := range traced {
-		// Historical services also suppress components with the same name.
-		if !recent {
-			byName[id.name] = append(byName[id.name], id)
-		}
 		v := own[id]
 		deps := dependencies[id]
 		sort.Slice(deps, func(i, j int) bool {
@@ -579,7 +584,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 	}
 
 	sortServices(items)
-	components, more := m.assembleComponents(data, byName, newSocketView(data.sockets, data.socketsErr))
+	components, more := m.assembleComponents(data, items, newSocketView(data.sockets, data.socketsErr))
 	return items, components, append(warnings, more...)
 }
 

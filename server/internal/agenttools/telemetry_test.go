@@ -335,7 +335,7 @@ func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 		t.Error("the trend is bulk the model does not need")
 	}
 	search := asMap(t, services[2])
-	if search["error_rate"] != nil || search["p99_seconds"] != nil || search["rps"] != float64(0) {
+	if search["error_rate"] != nil || search["p99_seconds"] != nil || search["rps"] != float64(0) || search["reason"] != "最近 5 分钟没有请求" {
 		t.Errorf("an undefined figure must stay null, got %v", search)
 	}
 	counts := asMap(t, out["status_counts"])
@@ -368,8 +368,40 @@ func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(comps["note"]), "其余 3 个组件") {
 		t.Errorf("note = %v", comps["note"])
 	}
-	if res.Summary != "3 个服务：down 2、idle 1；另有 4 个组件，其中 1 个业务应用待接入调用链（liveness down 1、up 1、unknown 2）" {
+	if res.Summary != "3 个服务：down 2、确认零请求 1；另有 4 个组件，其中 1 个业务应用待接入调用链（liveness down 1、up 1、unknown 2）" {
 		t.Errorf("summary = %q", res.Summary)
+	}
+}
+
+func TestServiceOverviewKeepsUnknownTrafficAndSameNameScrapeFailure(t *testing.T) {
+	const body = `{
+ "items":[{"name":"checkout","namespace":"shop","environment":"prod","status":"idle","reason_code":"no_recent_samples","reason_params":{"minutes":10},"rps":null},
+ {"name":"checkout","namespace":"shop","environment":"staging","status":"idle","reason_code":"no_requests","reason_params":{"minutes":5},"rps":0}],
+ "components":[{"name":"checkout","liveness":"down","reason_code":"liveness_down","evidence":["scrape"],"role":"application",
+ "checks":[{"kind":"scrape","state":"fail","instance":"host-b:8080"}]}],"window_seconds":300}`
+	res, out := mustRun(t, newFake(map[string]reply{servicesAPI: ok(body)}), "get_service_overview", `{"service":"checkout"}`)
+	services := asList(t, out["services"])
+	listed := asList(t, asMap(t, out["components"])["listed"])
+	if len(services) != 2 || len(listed) != 1 {
+		t.Fatalf("overview = %v", out)
+	}
+	service, component := asMap(t, services[0]), asMap(t, listed[0])
+	if service["status"] != "idle" || service["rps"] != nil || service["reason"] != "近期没有样本，流量未知（上次样本在 10 分钟前）" {
+		t.Errorf("service = %v", service)
+	}
+	counts := asMap(t, out["status_counts"])
+	if len(counts) != 2 || counts["idle"] != float64(1) || counts["traffic_unknown"] != float64(1) {
+		t.Errorf("counts = %v", counts)
+	}
+	if !strings.HasPrefix(res.Summary, "2 个服务：确认零请求 1、流量未知 1") {
+		t.Errorf("summary = %q", res.Summary)
+	}
+	checks := asList(t, component["checks"])
+	if component["reason"] != "只有存活检查：抓取失败" || fmt.Sprint(component["evidence"]) != "[scrape]" || len(checks) != 1 {
+		t.Fatalf("component = %v", component)
+	}
+	if check := asMap(t, checks[0]); check["kind"] != "scrape" || check["state"] != "fail" || check["instance"] != "host-b:8080" {
+		t.Errorf("check = %v", check)
 	}
 }
 

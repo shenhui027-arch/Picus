@@ -26,9 +26,10 @@ func (t *toolset) getServiceOverview() agent.Tool {
 	return tool("get_service_overview", "应用性能", []string{"服务健康", "故障总览", "service health", "RED"},
 		brief("要看各服务现在是否健康时用：返回健康状态、请求量、错误率、P99 和下游依赖的状态。", agent.RoleAssistant, agent.RoleInvestigation),
 		"调查起步时查服务当前健康和异常下游。services 是有调用链的服务，含状态和原因、rps（次/秒）、error_rate（0–1）、p99_seconds（秒）、实例数和下游状态。"+
-			"状态 ok 正常，degraded 降级，down 故障，idle 无近期请求，unknown 指标停更或缺失。无请求时错误率和延迟为 null。warnings 说明指标缺失。trace_metrics 给出当前指标名、延迟单位和查询匹配器。"+
+			"状态 ok 正常，degraded 降级，down 故障，unknown 指标停更或缺失。idle 需结合原因和 rps 判断：rps 为 0 是确认零请求，为 null 是近期没有可用样本或速率、流量未知。无请求时错误率和延迟为 null。warnings 说明指标缺失。trace_metrics 给出当前指标名、延迟单位和查询匹配器。"+
+			"status_counts 单独计数：idle 是确认零请求，traffic_unknown 是局部流量未知。"+
 			"components 是从日志或 Prometheus 抓取发现的组件，含总数、角色计数 role_counts 和存活计数 liveness_counts（up 存活、partial 部分异常、down 无响应、unknown 未知）。"+
-			"角色有 application（业务应用，待接入调用链）、middleware（中间件）、observability（观测或平台组件）、system（系统组件）。listed 默认只列 down 和 partial，详情含 role、checks、主机和中间件实例。",
+			"角色有 application（业务应用，待接入调用链）、middleware（中间件）、observability（观测或平台组件）、system（系统组件）。listed 默认只列 down 和 partial，详情含 role、checks、主机和中间件实例；scrape 检查的 fail 表示 Prometheus 抓取失败，业务是否可用需要其他证据。",
 		serviceOverviewSchema, t.runServiceOverview)
 }
 
@@ -212,7 +213,11 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			s.Dependencies = append(s.Dependencies, dependency{d.Name, d.Status})
 		}
 		out.Services = append(out.Services, s)
-		out.StatusCounts[item.Status]++
+		status := item.Status
+		if status == "idle" && item.RPS == nil {
+			status = "traffic_unknown"
+		}
+		out.StatusCounts[status]++
 	}
 	out.Total = len(out.Services)
 
@@ -259,9 +264,12 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	if out.Total > 0 || want == "" {
 		summary = fmt.Sprintf("%d 个服务", out.Total)
 		var parts []string
-		for _, status := range []string{"down", "degraded", "unknown", "ok", "idle"} {
-			if n := out.StatusCounts[status]; n > 0 {
-				parts = append(parts, fmt.Sprintf("%s %d", status, n))
+		for _, entry := range []struct{ status, label string }{
+			{"down", "down"}, {"degraded", "degraded"}, {"unknown", "unknown"}, {"ok", "ok"},
+			{"idle", "确认零请求"}, {"traffic_unknown", "流量未知"},
+		} {
+			if n := out.StatusCounts[entry.status]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%s %d", entry.label, n))
 			}
 		}
 		if len(parts) > 0 {

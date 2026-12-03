@@ -10,10 +10,9 @@ import (
 	"picus/internal/topology/catalog"
 )
 
-// Components are the names the stores know that have no trace metrics: a Prometheus scrape job,
-// the service label of a log stream. Requests, errors and latency are unknown for them, so they are
-// not listed with the services but apart, with what is known: the evidence that they exist, where
-// they were seen, whether they are alive, and the topology node they are when that is certain.
+// Components are Prometheus scrape jobs and Loki log streams listed apart from traced services.
+// They show where a component was seen, whether its checks passed, and the topology node it is
+// when that is certain.
 
 // Evidence of a component, in the order it is listed.
 const (
@@ -62,7 +61,7 @@ type componentMiddleware struct {
 
 type componentItem struct {
 	Name string `json:"name"`
-	// Environment is "demo" for the bundled demo load's log streams, else "".
+	// Environment comes from scrape targets or log streams when known.
 	Environment string `json:"environment"`
 	// Evidence is what shows the component exists: "scrape", "logs" and "process", in that order.
 	Evidence []string `json:"evidence"`
@@ -211,9 +210,10 @@ var (
 
 // logOrigin is what the streams of one service say about where it runs.
 type logOrigin struct {
-	runtime string   // the most specific form of any stream: pod, container, host
-	journal bool     // every stream came from a machine's journal or syslog
-	hosts   []string // machine names the streams carry
+	runtime     string   // the most specific form of any stream: pod, container, host
+	journal     bool     // every stream came from a machine's journal or syslog
+	hosts       []string // machine names the streams carry
+	environment string   // shared by all included streams, when known
 }
 
 // streamForm reads how one stream was collected from its label names.
@@ -246,16 +246,17 @@ func streamForm(labels map[string]string) (runtime string, journal bool) {
 	if hasAny(journalLabels) {
 		return runtimeHost, true
 	}
+	if hasAny(fileLabels) {
+		return runtimeHost, false
+	}
 	// Collectors also name the source in the job label, e.g. job="systemd-journal" or "syslog".
 	for key, value := range labels {
 		if strings.EqualFold(key, "job") {
-			if v := strings.ToLower(value); strings.Contains(v, "journal") || strings.Contains(v, "syslog") {
+			switch strings.ToLower(value) {
+			case "systemd-journal", "journal", "journald", "systemd-journald", "syslog":
 				return runtimeHost, true
 			}
 		}
-	}
-	if hasAny(fileLabels) {
-		return runtimeHost, false
 	}
 	return "", false
 }
@@ -283,18 +284,30 @@ func streamHost(labels map[string]string, runtime string) string {
 
 var runtimeRank = map[string]int{runtimePod: 3, runtimeContainer: 2, runtimeHost: 1}
 
-// logOrigins groups the streams by service.
-func logOrigins(streams []map[string]string, serviceLabel string) map[string]*logOrigin {
+// logOrigins groups the included streams by service.
+func logOrigins(streams []map[string]string, serviceLabel string, demoNames map[string]bool, include func(name, environment string) bool) map[string]*logOrigin {
 	out := map[string]*logOrigin{}
 	for _, labels := range streams {
 		name := labels[serviceLabel]
 		if name == "" {
 			continue
 		}
+		environment := labels["deployment_environment"]
+		if environment == "" {
+			environment = labels["deployment_environment_name"]
+		}
+		if environment == "" && demoNames[name] {
+			environment = demoEnvironment
+		}
+		if !include(name, environment) {
+			continue
+		}
 		o := out[name]
 		if o == nil {
-			o = &logOrigin{journal: true}
+			o = &logOrigin{journal: true, environment: environment}
 			out[name] = o
+		} else if o.environment != environment {
+			o.environment = ""
 		}
 		runtime, journal := streamForm(labels)
 		o.journal = o.journal && journal
@@ -335,9 +348,20 @@ func (m *Module) lokiStreams(ctx context.Context, tr timeRange, serviceLabel str
 	return resp.Data, err
 }
 
-// assembleComponents lists the scrape jobs and log names that are not traced services.
-func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceIdentity, sockets *socketView) ([]componentItem, []cause) {
+// assembleComponents deduplicates healthy scrapes and logs against known trace identities.
+func (m *Module) assembleComponents(data *fetched, services []serviceItem, sockets *socketView) ([]componentItem, []cause) {
 	var warnings []cause
+	traced := map[string][]string{}
+	for _, service := range services {
+		traced[service.Name] = append(traced[service.Name], service.Environment)
+	}
+	hasTrace := func(name, environment string) bool {
+		matches := traced[name]
+		if environment == "" {
+			return len(matches) > 0
+		}
+		return slices.Contains(matches, environment)
+	}
 	byName := map[string]*componentItem{}
 	var names []string
 	add := func(c componentItem) *componentItem {
@@ -357,15 +381,20 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 		"down":    {Code: "liveness_down"},
 	}
 	for _, job := range jobs {
-		if len(traced[job]) > 0 {
+		instances := data.up[job]
+		if !slices.ContainsFunc(instances, func(in instanceUp) bool {
+			return in.Up != 1 || !hasTrace(job, in.Environment)
+		}) {
 			continue
 		}
-		instances := data.up[job]
 		sort.Slice(instances, func(i, j int) bool { return instances[i].Instance < instances[j].Instance })
 		liveness, checks := sockets.judgeScrape(instances)
-		c := add(componentItem{Name: job, Evidence: []string{evidenceScrape}, Liveness: liveness, Checks: checks})
+		c := add(componentItem{Name: job, Environment: instances[0].Environment, Evidence: []string{evidenceScrape}, Liveness: liveness, Checks: checks})
 		c.because(reasons[liveness])
 		for _, in := range instances {
+			if c.Environment != in.Environment {
+				c.Environment = ""
+			}
 			host, port, ok := splitInstance(in.Instance)
 			if h := sockets.host(host); ok && h != nil {
 				c.at(h, port)
@@ -391,15 +420,24 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 		if data.streamsErr != nil {
 			m.log.Warn("telemetry could not read Loki streams", "error", data.streamsErr)
 		}
-		origins = logOrigins(data.streams, data.logServiceLabel)
+		origins = logOrigins(data.streams, data.logServiceLabel, data.demoNames, func(name, environment string) bool {
+			return byName[name] != nil || !hasTrace(name, environment)
+		})
 		for _, name := range data.logNames {
-			if name == "unknown_service" || len(traced[name]) > 0 {
+			if name == "unknown_service" {
 				continue
 			}
 			c := byName[name]
+			o := origins[name]
+			environment := ""
+			if o != nil {
+				environment = o.environment
+			} else if data.demoNames[name] {
+				environment = demoEnvironment
+			}
 			// Label values come from Loki's index, which can name streams with no entry in the range;
-			// when the streams were read, a log-only name without one is not listed.
-			if c == nil && data.streamsErr == nil && origins[name] == nil {
+			// fall back to those values only when the streams could not be read.
+			if c == nil && o == nil && (data.streamsErr == nil || hasTrace(name, environment)) {
 				continue
 			}
 			if c == nil {
@@ -412,10 +450,10 @@ func (m *Module) assembleComponents(data *fetched, traced map[string][]serviceId
 				}
 			}
 			c.Evidence = append(c.Evidence, evidenceLogs)
-			if data.demoNames[name] {
-				c.Environment = demoEnvironment
+			if c.Environment == "" {
+				c.Environment = environment
 			}
-			if o := origins[name]; o != nil {
+			if o != nil {
 				c.Runtime = o.runtime
 				for _, host := range o.hosts {
 					if h := sockets.host(host); h != nil {

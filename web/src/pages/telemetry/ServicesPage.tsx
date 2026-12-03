@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -178,11 +178,16 @@ function Metric({ value, service, children }: { value: number | null; service: S
   return <Td className={`text-right ${emphasis[service.status] ?? ''}`}>{children}</Td>;
 }
 
-/** The values of a status reason, ready for the sentence: a list of services becomes one phrase in the user's language. */
+function serviceStatusKey(service: ServiceSummary) {
+  return service.reason_code === 'no_recent_samples' ? 'trafficUnknown' : service.status;
+}
+
 function serviceReasonKey(code: string, params: Record<string, unknown> | undefined) {
+  if (code === 'no_recent_samples' && typeof params?.minutes === 'number') return 'no_recent_samples_ago';
   return code === 'service_offline' && typeof params?.since === 'string' ? 'service_offline_since' : code;
 }
 
+/** The values of a status reason, ready for the sentence: a list of services becomes one phrase in the user's language. */
 function reasonValues(params: Record<string, unknown> | undefined, timeZone: string | undefined) {
   const names = Array.isArray(params?.names) ? new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(params.names.map(String)) : undefined;
   const since = typeof params?.since === 'string' ? formatTime(Date.parse(params.since), timeZone, 'date') : undefined;
@@ -295,10 +300,9 @@ function ServicesPage() {
     return map;
   }, [coverageTargets, coverageQueries]);
 
-  const count = (status: ServiceStatus) => (data?.items ?? []).filter(item => item.status === status).length;
+  const count = (status: ReturnType<typeof serviceStatusKey>) => (data?.items ?? []).filter(item => serviceStatusKey(item) === status).length;
   const unknown = count('unknown');
   const down = count('down');
-  const idle = count('idle');
   const failedComponents = data ? data.component_counts.down + data.component_counts.partial : 0;
   const abnormalCount = data
     ? data.items.filter(item => (!namespace || item.namespace === namespace) && abnormal(item)).length + (namespace ? 0 : failedComponents)
@@ -355,18 +359,21 @@ function ServicesPage() {
                       {formatNumber(down)}
                     </strong>
                   </span>
-                  {idle > 0 && (
-                    <>
-                      <span aria-hidden className="text-line-strong">·</span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span aria-hidden className="size-1.5 rounded-full bg-dim" />
-                        {t('services.status.idle')}{' '}
-                        <strong className="font-semibold tabular-nums text-muted">
-                          {formatNumber(idle)}
-                        </strong>
-                      </span>
-                    </>
-                  )}
+                  {(['idle', 'trafficUnknown'] as const).map(status => {
+                    const total = count(status);
+                    return total > 0 && (
+                      <Fragment key={status}>
+                        <span aria-hidden className="text-line-strong">·</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span aria-hidden className="size-1.5 rounded-full bg-dim" />
+                          {t(`services.status.${status}`)}{' '}
+                          <strong className="font-semibold tabular-nums text-muted">
+                            {formatNumber(total)}
+                          </strong>
+                        </span>
+                      </Fragment>
+                    );
+                  })}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -482,7 +489,7 @@ function ServicesPage() {
                         </div>
                         {meta && <p className="mt-0.5 truncate text-xs text-dim">{meta}</p>}
                       </div>
-                      <StatusPill tone={statusTones[service.status]}>{t(`services.status.${service.status}`)}</StatusPill>
+                      <StatusPill tone={statusTones[service.status]}>{t(`services.status.${serviceStatusKey(service)}`)}</StatusPill>
                     </div>
 
                     {service.reason_code && (
@@ -598,7 +605,7 @@ function ServicesPage() {
                       <span className="text-xs text-muted">{[service.namespace, service.environment].filter(Boolean).join(' · ')}</span>
                     </Td>
                     <Td>
-                      <StatusPill tone={statusTones[service.status]}>{t(`services.status.${service.status}`)}</StatusPill>
+                      <StatusPill tone={statusTones[service.status]}>{t(`services.status.${serviceStatusKey(service)}`)}</StatusPill>
                       {service.reason_code && <p className="mt-0.5 text-xs text-muted">{t(`services.reasons.${serviceReasonKey(service.reason_code, service.reason_params)}`, { ...reasonValues(service.reason_params, timeZone), defaultValue: service.reason_code })}</p>}
                     </Td>
                     <Metric value={service.rps} service={service}>{service.rps === null ? '' : rate(service.rps)}</Metric>
