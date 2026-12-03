@@ -65,17 +65,6 @@ func traceStaleness(last *time.Time, end time.Time) cause {
 	return cause{Code: "trace_metrics_stale", Params: map[string]any{"minutes": int(age / time.Minute)}}
 }
 
-// serviceMetrics derives the displayed numbers. Without requests the error ratio and the latency
-// quantile are undefined, so they are null instead of 0 or a leftover value.
-func serviceMetrics(rps, errors float64, p99 *float64) (rpsOut, errorRate, p99Out *float64) {
-	if rps <= 0 {
-		zero := 0.0
-		return &zero, nil, nil
-	}
-	ratio := errors / rps
-	return &rps, &ratio, p99
-}
-
 // cause carries the code and values behind a service or component status or a page warning.
 type cause struct {
 	Code   string         `json:"code"`
@@ -196,11 +185,10 @@ type fetched struct {
 	all             model.Vector                // by service identity: 1 in range, 0 only in the extended lookback
 	lastSample      map[serviceIdentity]float64 // newest sample per identity, within the lookback
 	rps             map[serviceIdentity]float64
-	errors          map[serviceIdentity]float64
+	errorRate       map[serviceIdentity]float64
 	p99             map[serviceIdentity]float64
 	instances       map[serviceIdentity]float64
-	trendErr        model.Matrix
-	trendTotal      model.Matrix
+	errorTrend      model.Matrix
 	edgeTotal       map[edge]float64
 	edgeFailed      map[edge]float64
 	up              map[string][]instanceUp // scrape targets per job
@@ -253,7 +241,11 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	win := promDuration(int(rateWindow.Seconds()))
 	trendStep := max(60, (tr.seconds()+29)/30)
 	trendWindow := promDuration(max(trendStep, 120))
-	errSel := k + "," + trace.statusCode + traceErrors
+	errorRate := func(window string) string {
+		return spanErrorRate(trace.serviceRate(k, window),
+			trace.serviceRate(k+","+trace.statusCode+traceErrors, window),
+			trace.serviceRate(k+","+trace.statusCode+`=""`, window))
+	}
 
 	data := &fetched{end: tr.end, socketsErr: errNoSockets, trace: trace}
 	group, ctx := errgroup.WithContext(requestCtx)
@@ -289,14 +281,6 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			}
 		}
 	}
-	trend := func(query string, into *model.Matrix) {
-		group.Go(func() error {
-			matrix, _, err := m.rangeMatrix(ctx, prom, query, tr, trendStep)
-			*into = matrix
-			return err
-		})
-	}
-
 	discoverServices := func(seconds int) string {
 		return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, k, seconds)
 	}
@@ -326,7 +310,14 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	})
 	instant(fmt.Sprintf(`max by (%s) (timestamp(%s{%s}))`, trace.serviceDims(), trace.span.requests, k), byService(&data.lastSample))
 	instant(trace.serviceRate(k, win), byService(&data.rps))
-	instant(trace.serviceRate(errSel, win), byService(&data.errors))
+	// Partial responses cannot establish that the only missing series are failure counters.
+	group.Go(func() error {
+		vector, warnings, err := m.instantVector(ctx, prom, errorRate(win), tr.end)
+		if err == nil && len(warnings) == 0 {
+			byService(&data.errorRate)(vector)
+		}
+		return nil
+	})
 	latency := fmt.Sprintf(`histogram_quantile(0.99, sum by (%s, le) (rate(%s{%s}[%s])))`, trace.serviceDims(), trace.span.duration, k, win)
 	if trace.span.durationMillis {
 		latency += " / 1000"
@@ -346,10 +337,13 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			}
 		}
 	})
-	// A service without errors has no numerator series, so dividing in PromQL would drop it
-	// from the trend; both sides are fetched and divided here.
-	trend(trace.serviceRate(errSel, trendWindow), &data.trendErr)
-	trend(trace.serviceRate(k, trendWindow), &data.trendTotal)
+	group.Go(func() error {
+		matrix, warnings, err := m.rangeMatrix(ctx, prom, errorRate(trendWindow), tr, trendStep)
+		if err == nil && len(warnings) == 0 {
+			data.errorTrend = matrix
+		}
+		return nil
+	})
 
 	// Sockets and stream labels are optional evidence for component roles and liveness.
 	group.Go(func() error {
@@ -404,27 +398,14 @@ func (m *Module) lokiDemoServices(ctx context.Context, tr timeRange, serviceLabe
 	return names, nil
 }
 
-// trendPoints divides the error series by the request series per timestamp. A missing numerator
-// means no errors; points without traffic are skipped.
-func trendPoints(trace traceMetrics, errors, total model.Matrix) map[serviceIdentity][]point {
-	numerators := map[serviceIdentity]map[model.Time]float64{}
-	for _, series := range errors {
-		values := map[model.Time]float64{}
-		for _, s := range series.Values {
-			values[s.Timestamp] = float64(s.Value)
-		}
-		numerators[trace.identity(series.Metric)] = values
-	}
+func trendPoints(trace traceMetrics, ratios model.Matrix) map[serviceIdentity][]point {
 	out := map[serviceIdentity][]point{}
-	for _, series := range total {
+	for _, series := range ratios {
 		name := trace.identity(series.Metric)
 		for _, s := range series.Values {
-			denominator := float64(s.Value)
-			numerator := numerators[name][s.Timestamp]
-			if math.IsNaN(denominator) || math.IsNaN(numerator) || denominator <= 0 {
-				continue
+			if rate := finiteMetric(float64(s.Value)); rate != nil {
+				out[name] = append(out[name], point{int64(s.Timestamp), *rate})
 			}
-			out[name] = append(out[name], point{int64(s.Timestamp), numerator / denominator})
 		}
 	}
 	return out
@@ -473,7 +454,10 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		usableRate := hasRate && rate >= 0 && !math.IsInf(rate, 0) && traceStaleness(last, data.end).Code == ""
 		var rps, errorRate, p99 *float64
 		if usableRate {
-			rps, errorRate, p99 = serviceMetrics(rate, data.errors[id], optional(data.p99, id))
+			rps = &rate
+			if rate > 0 {
+				errorRate, p99 = optional(data.errorRate, id), optional(data.p99, id)
+			}
 		}
 		offline, confirmed := data.liveness[ServiceID{id.name, id.namespace, id.environment}]
 		recentSample := last != nil && !last.After(data.end) && data.end.Sub(*last) <= rateWindow
@@ -545,7 +529,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		warnings = append(warnings, cause{Code: "ambiguous_callers"})
 	}
 
-	trends := trendPoints(data.trace, data.trendErr, data.trendTotal)
+	trends := trendPoints(data.trace, data.errorTrend)
 	items := make([]serviceItem, 0, len(traced))
 	for id, recent := range traced {
 		v := own[id]

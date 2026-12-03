@@ -473,7 +473,8 @@
     "listSeparator": ", ",
     "onsetHint": "When this object first changed within the lookback; it can be earlier than this occurrence",
     "reason": {
-      "ambiguous_scope": "Services of the same name run in more than one scope; metrics and traces summed by name are mixed, so the evidence is insufficient"
+      "ambiguous_scope": "Services of the same name run in more than one scope; metrics and traces summed by name are mixed, so the evidence is insufficient",
+      "insufficient_evidence": "Insufficient evidence"
     },
     "coverageLabel": "{{count}}/{{total}} dims",
     "undecided": "Unconfirmed",

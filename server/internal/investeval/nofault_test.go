@@ -1,12 +1,49 @@
 package investeval
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"picus/internal/agent"
 	"picus/internal/investigate"
+	"picus/internal/rca"
 )
+
+func TestDrillReplayKeepsRCAEvidenceGap(t *testing.T) {
+	drills, err := Drills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"h02-cache-primary-down", "h05-replica-io-stopped", "h06-redis-maxmemory-writes-rejected",
+		"h07-pg-idle-transaction-lock-wait", "h08-oracle-tablespace-full", "h09-starrocks-be-down",
+		"h10-doris-compaction-backlog", "h13-host-cpu-busy-no-container-metrics",
+	} {
+		t.Run(name, func(t *testing.T) {
+			i := slices.IndexFunc(drills, func(s Scenario) bool { return s.Name == name })
+			if i < 0 {
+				t.Fatal("missing drill")
+			}
+			drill := drills[i]
+			j := slices.IndexFunc(drill.Calls, func(c Call) bool { return c.Prefetch && c.Tool == "get_rca_candidates" })
+			if j < 0 {
+				t.Fatal("missing RCA prefetch")
+			}
+			call := drill.Calls[j]
+			steps := []agent.Step{{Kind: agent.StepTool, Status: agent.StepOK, Name: call.Tool, Ref: "E1", Result: call.Content}}
+			report := investigate.Report{Status: investigate.StatusAwaitingReview, NoFault: "自动排序没有发现异常"}
+			got := score(drill, report, steps, nil)
+			if got.AlgoVerdict != rca.VerdictInsufficientEvidence || got.AlgoTop != "" || got.Agreement != AgreeNoTop || got.Verdict != VerdictMissedFault || got.Points != 0 {
+				t.Fatalf("a diagnosis with insufficient automatic evidence: %+v", got)
+			}
+			got = score(Scenario{Truth: Truth{Expect: ExpectNone}}, report, steps, nil)
+			if got.Agreement != AgreeNoTop {
+				t.Fatalf("missing evidence was counted as algorithm agreement on no fault: %+v", got)
+			}
+		})
+	}
+}
 
 // No fault is right where nothing changed and is counted apart where there was a fault: it is the
 // one wrong answer that tells people to stop looking.

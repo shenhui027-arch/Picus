@@ -109,6 +109,7 @@ function getEmptyBlockNotice(
       const isRca = rank.verdict !== undefined || (rank.items ?? []).some(item => 'ranks' in item || 'object' in item);
       if (isRca) {
         if (rank.verdict === 'no_anomaly') return tInv('noAnomaly');
+        if (rank.verdict === 'insufficient_evidence') return tInv('reason.insufficient_evidence');
         if ((rank.items?.length ?? 0) === 0 && !(rank.ambiguous_scope?.length) && rank.verdict !== 'insufficient_baseline') {
           return rank.verdict === undefined ? t('blocks.missingData') : tInv('noCandidates');
         }

@@ -18,6 +18,15 @@ const (
 	traceSlowMinIncrease = 5 * time.Millisecond
 )
 
+// SpanStatus describes the outcome established by a span.
+type SpanStatus uint8
+
+const (
+	SpanUnknown SpanStatus = iota
+	SpanFailed
+	SpanSucceeded
+)
+
 // Span is what the summary needs of a span.
 type Span struct {
 	ID, Parent      string
@@ -26,7 +35,7 @@ type Span struct {
 	Kind            string // "server", "client", "internal", "consumer", "producer"
 	Start           time.Time
 	Duration        time.Duration
-	Error           bool
+	Status          SpanStatus
 	Message         string // status message of a failed span
 	Peer            string // who a client span called: peer.service, else db.name, else server.address; "" when unknown
 	DBSystem        string // database semantic convention, when the peer is a datastore
@@ -74,7 +83,7 @@ func TerminalErrors(t Trace) []TerminalError {
 	g := traceLinks(t)
 	hasFailedChild := make([]bool, len(t.Spans))
 	for i, span := range t.Spans {
-		if span.Error {
+		if span.Status == SpanFailed {
 			for parent, hops := g.parent[i], 0; parent >= 0 && hops < len(t.Spans); parent, hops = g.parent[parent], hops+1 {
 				if traceHandledError(t.Spans[parent]) {
 					break
@@ -91,7 +100,7 @@ func TerminalErrors(t Trace) []TerminalError {
 	latestChild := make(map[string]time.Time)
 	latestCall := make(map[string]time.Time)
 	for i, span := range t.Spans {
-		if !span.Error || hasFailedChild[i] {
+		if span.Status != SpanFailed || hasFailedChild[i] {
 			continue
 		}
 		anchor := g.anchor(t, i)
@@ -144,7 +153,7 @@ func TerminalErrors(t Trace) []TerminalError {
 
 // A successful serving or client call boundary shows that its child error was handled locally.
 func traceHandledError(span Span) bool {
-	return !span.Error && (strings.EqualFold(span.Kind, "server") || strings.EqualFold(span.Kind, "consumer") || strings.EqualFold(span.Kind, "client"))
+	return span.Status == SpanSucceeded && (strings.EqualFold(span.Kind, "server") || strings.EqualFold(span.Kind, "consumer") || strings.EqualFold(span.Kind, "client"))
 }
 
 // SelfTime is the time a span spent that none of its children accounts for.
@@ -415,9 +424,9 @@ func traceLinks(t Trace) traceGraph {
 func (g traceGraph) location(t Trace, i int) Location {
 	span := t.Spans[i]
 	location := Location{Service: span.Service, Operation: span.Name}
-	callFailed := span.Error
+	callFailed := span.Status == SpanFailed
 	for _, server := range g.servers[i] {
-		if t.Spans[server].Error {
+		if t.Spans[server].Status == SpanFailed {
 			callFailed = false
 			break
 		}
@@ -542,7 +551,7 @@ func traceReference(t Trace) TraceRef {
 		if i == 0 || span.Start.Add(span.Duration).After(end) {
 			end = span.Start.Add(span.Duration)
 		}
-		if span.Error {
+		if span.Status == SpanFailed {
 			ref.Errors++
 		}
 	}

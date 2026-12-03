@@ -1364,10 +1364,12 @@ function buildBlockElements(
   }
 
   if (block.type === 'ranking') {
+    const verdict = (data as RankingBlockData).verdict;
+    const message = verdict === 'insufficient_evidence' ? 'pages.conclusion.insufficient_evidence' : 'blocks.missingData';
     out.push(
       new docx.Paragraph({
         spacing: { before: 20, after: 40 },
-        children: [new docx.TextRun({ text: tr('blocks.missingData'), size: 19, color: INK_50 })],
+        children: [new docx.TextRun({ text: tr(message), size: 19, color: INK_50 })],
       }),
     );
     return out;

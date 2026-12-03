@@ -1,0 +1,28 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: keeps a zero baseline before the first error and leaves unlabelled services unknown
+    interval: 1m
+    input_series:
+      - series: 'traces_spanmetrics_calls_total{service="checkout",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_UNSET"}'
+        values: '0+60x1450'
+      - series: 'traces_spanmetrics_calls_total{service="checkout",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}'
+        # Keep two samples in the left-open rate window at the final evaluation.
+        values: '_x1439 0+600x11'
+      - series: 'traces_spanmetrics_calls_total{service="unlabelled",span_kind="SPAN_KIND_SERVER"}'
+        values: '0+60x1450'
+    promql_expr_test:
+      - expr: picus_anomaly:service_entry_error_ratio:value
+        eval_time: 23h
+        exp_samples:
+          - labels: 'picus_anomaly:service_entry_error_ratio:value{service="checkout"}'
+            value: 0
+      - expr: picus_anomaly:service_entry_error_ratio:value{service="unlabelled"}
+        eval_time: 24h10m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="AnomalyServiceEntryErrorRatio",service="checkout",alertstate="firing"})
+        eval_time: 24h10m
+        exp_samples:
+          - labels: '{}'
+            value: 1

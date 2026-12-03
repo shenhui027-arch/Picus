@@ -254,6 +254,9 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
 
   if (isRcaRanking(data)) {
     const items = (data.items ?? []) as RcaCandidateItem[];
+    if (data.verdict === 'insufficient_evidence') {
+      return <p className="m-0 text-[13px] leading-5 text-warn">{tInv('reason.insufficient_evidence')}</p>;
+    }
     if (data.verdict === 'no_anomaly') {
       return (
         <p className="m-0 text-[13px] leading-5 text-muted">

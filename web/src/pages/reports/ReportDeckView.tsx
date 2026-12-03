@@ -210,6 +210,9 @@ function DeckTimelineTable({ data }: { data: TimelineBlockData }) {
 function DeckRcaRankingTable({ data }: { data: RankingBlockData }) {
   const { t } = useTranslation('reports');
   const items = (data.items ?? []) as RcaCandidateItem[];
+  if (data.verdict === 'insufficient_evidence') {
+    return <p className="report-deck-muted">{t('pages.conclusion.insufficient_evidence')}</p>;
+  }
   if (items.length === 0) {
     return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
   }

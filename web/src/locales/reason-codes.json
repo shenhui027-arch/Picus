@@ -189,7 +189,8 @@
       "top_not_ruled_out_no_fault"
     ],
     "rca.reason": [
-      "ambiguous_scope"
+      "ambiguous_scope",
+      "insufficient_evidence"
     ],
     "reason.failed": [
       "cancelled",

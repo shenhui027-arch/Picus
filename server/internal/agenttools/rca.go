@@ -48,7 +48,9 @@ const (
 )
 
 // RCAReasonCodes lists the RCA verdict codes that have console text.
-func RCAReasonCodes() []string { return []string{rca.VerdictAmbiguousScope} }
+func RCAReasonCodes() []string {
+	return []string{rca.VerdictAmbiguousScope, rca.VerdictInsufficientEvidence}
+}
 
 const rcaSchema = `{"type":"object","additionalProperties":false,"properties":{
     "service":{"type":"string","description":"告警服务，可省；给出时沿服务图检查上下游依赖。"},
@@ -1551,6 +1553,9 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
+	if out.Verdict == rca.VerdictInsufficientEvidence {
+		return fault.withSpan(result(out, fmt.Sprintf("证据不足，%d 项盲区", len(out.BlindSpots))))
+	}
 	label := "根因候选"
 	if out.Verdict == rca.VerdictInsufficientBaseline {
 		// The summary must describe the same clues as the detailed output.
@@ -1595,6 +1600,8 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window, s
 		out.BaselineMinutes = &minutes
 		out.BaselineRequiredMinutes = int(rca.MinBaselineHistory / time.Minute)
 		out.Note = "基线历史不足，下面是线索而不是根因候选；不能据此认定根因。 " + out.Note
+	} else if answer.Verdict == rca.VerdictInsufficientEvidence {
+		out.Note = "证据不足：无法用告警对象自身在故障窗和对照窗的观测判断是否异常。 " + out.Note
 	}
 	if answer.Note != "" {
 		out.Note += " " + answer.Note

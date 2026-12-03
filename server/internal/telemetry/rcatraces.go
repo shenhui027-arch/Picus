@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
@@ -37,7 +39,7 @@ const (
 	rcaTracePilotPerSlice = 30
 	// The pre-fault pilot P90 defines slow traces against prior behavior, not the fault's own tail.
 	rcaTraceSlowQuantile = 0.90
-	// HTTP status codes below this bound are valid; 2xx/3xx prove success and 5xx prove failure.
+	// HTTP 5xx indicate a server failure; other valid HTTP statuses complete the call.
 	rcaHTTPStatusEnd = 600
 )
 
@@ -314,12 +316,11 @@ func rcaTraceFromView(view traceView) rca.Trace {
 		if dbSystem == "" {
 			dbSystem = span.Attributes["db.system.name"]
 		}
-		status := rcaTraceHTTPStatus(span)
 		trace.Spans = append(trace.Spans, rca.Span{
 			ID: span.SpanID, Parent: span.ParentID, Service: span.Service, Name: span.Name, Kind: span.Kind,
 			Start:    time.Unix(0, int64(span.Start*float64(time.Millisecond))),
 			Duration: time.Duration(span.DurationMs * float64(time.Millisecond)),
-			Error:    span.Status == "error" || status >= http.StatusInternalServerError && status < rcaHTTPStatusEnd,
+			Status:   classifyRCASpan(span),
 			Message:  span.StatusMessage, Peer: peer, DBSystem: dbSystem,
 			MessagingSystem: span.Attributes["messaging.system"],
 		})
@@ -340,17 +341,9 @@ func rcaTraceFromView(view traceView) rca.Trace {
 	return trace
 }
 
-type rcaTraceClass uint8
-
-const (
-	rcaTraceUnknown rcaTraceClass = iota
-	rcaTraceFailed
-	rcaTraceSucceeded
-)
-
 type rcaTraceSample struct {
 	trace rca.Trace
-	class rcaTraceClass
+	class rca.SpanStatus
 }
 
 func rcaTraceTopology(samples map[string]rcaTraceSample) ([]RCATraceCall, []string) {
@@ -417,9 +410,31 @@ func rcaTraceHTTPStatus(span spanView) int {
 	return status
 }
 
+func classifyRCASpan(span spanView) rca.SpanStatus {
+	httpStatus := rcaTraceHTTPStatus(span)
+	grpcCode := span.Attributes["rpc.grpc.status_code"]
+	grpcStatus, grpcErr := strconv.Atoi(grpcCode)
+	if span.Status == "error" || httpStatus >= http.StatusInternalServerError && httpStatus < rcaHTTPStatusEnd {
+		return rca.SpanFailed
+	}
+	if grpcErr == nil && grpcStatus >= 0 && grpcStatus <= int(codes.Unauthenticated) {
+		// Use the OpenTelemetry server-side error convention for protocol fallback.
+		switch codes.Code(grpcStatus) {
+		case codes.Unknown, codes.DeadlineExceeded, codes.Unimplemented, codes.Internal, codes.Unavailable, codes.DataLoss:
+			return rca.SpanFailed
+		default:
+			return rca.SpanSucceeded
+		}
+	}
+	if span.Status == "ok" || httpStatus >= http.StatusContinue && httpStatus < http.StatusInternalServerError || grpcCode == "OK" {
+		return rca.SpanSucceeded
+	}
+	return rca.SpanUnknown
+}
+
 // Child errors can be background failures in an otherwise successful request. A partial
 // trace can prove a visible root failed, but cannot prove that the request succeeded.
-func classifyRCATrace(view traceView) rcaTraceClass {
+func classifyRCATrace(view traceView) rca.SpanStatus {
 	var root *spanView
 	ids := make(map[string]bool, len(view.Spans))
 	for i := range view.Spans {
@@ -429,29 +444,26 @@ func classifyRCATrace(view traceView) rcaTraceClass {
 			continue
 		}
 		if root != nil || span.Kind != "server" && span.Kind != "consumer" {
-			return rcaTraceUnknown
+			return rca.SpanUnknown
 		}
 		root = span
 	}
 	if root == nil {
-		return rcaTraceUnknown
+		return rca.SpanUnknown
 	}
-	status := rcaTraceHTTPStatus(*root)
-	if root.Status == "error" || status >= http.StatusInternalServerError && status < rcaHTTPStatusEnd {
-		return rcaTraceFailed
+	status := classifyRCASpan(*root)
+	if status == rca.SpanFailed {
+		return status
 	}
 	if view.Partial || len(view.Spans) > rcaTraceSpanLimit {
-		return rcaTraceUnknown
+		return rca.SpanUnknown
 	}
 	for _, span := range view.Spans {
 		if span.ParentID != "" && !ids[span.ParentID] {
-			return rcaTraceUnknown
+			return rca.SpanUnknown
 		}
 	}
-	if root.Status == "ok" || root.Status == "unset" && status >= http.StatusOK && status < http.StatusBadRequest {
-		return rcaTraceSucceeded
-	}
-	return rcaTraceUnknown
+	return status
 }
 
 func rcaTraceScopes(raw otlpTrace, scope *ServiceScope, into map[string][]RCAScope) {
@@ -527,7 +539,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		Incomplete: []string{}, Missing: []string{},
 		Sampling: RCASampling{
 			Rule:     "故障窗与等长基线窗各等宽分成 6 片；基线结束于故障窗前的指标回溯与持续判定间隔之前，并按最早异常起点继续前移；故障出错搜索每片最多 5 条，故障全量补漏、基线及慢链搜索每片最多 30 条，各片轮流取样；错误搜索与全量补漏合并后在 30 条读取配额内按 rca.OrderTraces 排序读取；故障窗根 SERVER/CONSUMER 请求出错为失败，完整且根明确成功才作慢链；基线包含成功及出错请求，不用故障窗里的成功请求作对照；先出错，再慢调用链，最后基线对照",
-			SlowRule: "故障前等长基线窗分片搜索样本耗时的 P90；根 status=ok，或 unset 且 HTTP 2xx/3xx 视为成功；故障窗成功请求耗时严格超过基线阈值为慢调用链；基线没有耗时样本时慢阈值未知；根 error 或 HTTP 5xx 为失败；根缺失或成功证据不足为未知",
+			SlowRule: "故障前等长基线窗分片搜索样本耗时的 P90；根 error、HTTP 5xx 或 gRPC 状态码 2/4/12/13/14/15 为失败；其余有效协议状态码或根 status=ok 视为已完成；故障窗内已完成请求耗时严格超过基线阈值为慢调用链；基线没有耗时样本时慢阈值未知；根缺失或状态证据不足为未知",
 			Slices:   rcaTraceSliceCount,
 			Limits: RCATraceLimits{
 				Failed: rcaFailedTraceLimit, Slow: rcaSlowTraceLimit, Normal: rcaNormalTraceLimit,
@@ -602,7 +614,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	read := map[string]bool{}
 	samples := map[string]rcaTraceSample{}
 	scopes := map[string][]RCAScope{}
-	fetchGroup := func(group string, refs []rca.TraceRef, want rcaTraceClass) []rca.Trace {
+	fetchGroup := func(group string, refs []rca.TraceRef, want rca.SpanStatus) []rca.Trace {
 		traces := make([]rca.Trace, 0, len(refs))
 		for _, ref := range refs {
 			sample, cached := samples[ref.ID]
@@ -637,7 +649,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 				}
 			}
 			// Controls include failed roots; incomplete or unclassified roots cannot prove absence.
-			if want == rcaTraceUnknown {
+			if want == rca.SpanUnknown {
 				within := true
 				for _, span := range sample.trace.Spans {
 					if span.Start.Before(baseline.start) || !span.Start.Before(baseline.end) || span.Start.Add(span.Duration).After(baseline.end) {
@@ -648,12 +660,12 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 				if !within {
 					rcaTraceNote(&body.Incomplete, "部分基线调用链的实际 span 跨出基线窗，未作对照")
 				}
-				if within && !sample.trace.Partial && sample.class != rcaTraceUnknown {
+				if within && !sample.trace.Partial && sample.class != rca.SpanUnknown {
 					traces = append(traces, sample.trace)
 				}
 				continue
 			}
-			if sample.class == rcaTraceUnknown {
+			if sample.class == rca.SpanUnknown {
 				rcaTraceNote(&body.Missing, "部分调用链的根请求缺失、不完整或没有明确结果；unset 且缺少 HTTP 成功状态的请求无法作正常对照")
 				rcaTraceNote(&body.Incomplete, group+"的部分请求结果未知，未按正常请求计入")
 				continue
@@ -675,7 +687,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	if more {
 		rcaTraceNote(&body.Incomplete, "故障窗出错及补漏样本超过 30 条，仅在前 30 条分散样本中识别失败请求")
 	}
-	failed := fetchGroup("出错调用链", failedRefs, rcaTraceFailed)
+	failed := fetchGroup("出错调用链", failedRefs, rca.SpanFailed)
 	pilot := searchGroup("故障前基线样本", buildTraceQL(service, "", 0, filters...), baseline, rcaTracePilotPerSlice)
 	for i, refs := range pilot {
 		pilot[i] = pilot[i][:0]
@@ -707,18 +719,18 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		}
 		slowRefs, more := distributedRefs(slowSlices, rcaSlowTraceLimit, alertAt, func(ref rca.TraceRef) bool {
 			sample, cached := samples[ref.ID]
-			return (!cached || sample.class == rcaTraceSucceeded) && float64(ref.Duration)/float64(time.Millisecond) > threshold
+			return (!cached || sample.class == rca.SpanSucceeded) && float64(ref.Duration)/float64(time.Millisecond) > threshold
 		})
 		if more {
 			rcaTraceNote(&body.Incomplete, "慢调用链超过 15 条，仅保留分散取样的前 15 条")
 		}
-		slow = fetchGroup("慢调用链", slowRefs, rcaTraceSucceeded)
+		slow = fetchGroup("慢调用链", slowRefs, rca.SpanSucceeded)
 	}
 	normalRefs, more := distributedRefs(pilot, rcaNormalTraceLimit, baseline.end, func(rca.TraceRef) bool { return true })
 	if more {
 		rcaTraceNote(&body.Incomplete, "故障前基线对照超过 15 条，仅保留分散取样的前 15 条")
 	}
-	normal := fetchGroup("故障前基线对照", normalRefs, rcaTraceUnknown)
+	normal := fetchGroup("故障前基线对照", normalRefs, rca.SpanUnknown)
 	summary := rca.SummarizeTraces(failed, slow, normal, alertAt)
 	body.Calls, body.Services = rcaTraceTopology(samples)
 	faultSamples := make(map[string]rcaTraceSample, len(failed)+len(slow))

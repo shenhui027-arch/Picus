@@ -461,7 +461,8 @@
     "listSeparator": "、",
     "onsetHint": "這個對象在回溯範圍內最早出現變化的時刻，可能早於本次發作",
     "reason": {
-      "ambiguous_scope": "同名服務落在多個作用域，按服務名彙總的指標和呼叫鏈混在一起，證據不足"
+      "ambiguous_scope": "同名服務落在多個作用域，按服務名彙總的指標和呼叫鏈混在一起，證據不足",
+      "insufficient_evidence": "證據不足"
     },
     "coverageLabel": "{{count}}/{{total}} 維",
     "undecided": "待確認",

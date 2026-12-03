@@ -65,11 +65,10 @@ func TestServiceDiscoveryAcrossTraceDialects(t *testing.T) {
 							result = promVector(api(1), worker(1))
 						case strings.Contains(q, "timestamp("):
 							result = promVector(api(fresh.lastSample), worker(fresh.lastSample))
+						case strings.Contains(q, tc.statusLabel+`=~"`) && strings.Contains(q, "|Error|"):
+							result = promVector(api(0.02))
 						case strings.HasPrefix(q, "sum by"):
 							result = promVector(api(10))
-							if strings.Contains(q, tc.statusLabel+`=~"`) && strings.Contains(q, "|Error|") {
-								result = promVector(api(0.2))
-							}
 						}
 					}
 					fmt.Fprint(w, result)

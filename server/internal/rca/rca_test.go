@@ -61,8 +61,12 @@ func TestOnsetContracts(t *testing.T) {
 
 func TestTerminalErrorOfATimedOutCallBelongsToTheCallee(t *testing.T) {
 	span := func(id, parent, service, kind string, failed bool, peer string) Span {
+		status := SpanSucceeded
+		if failed {
+			status = SpanFailed
+		}
 		return Span{ID: id, Parent: parent, Service: service, Name: service + "-op", Kind: kind, Start: t0,
-			Duration: time.Second, Error: failed, Message: "timeout", Peer: peer}
+			Duration: time.Second, Status: status, Message: "timeout", Peer: peer}
 	}
 	// gateway → order-api; order-api's client call to stock-svc times out while stock-svc's own
 	// server span finishes cleanly. The failure is the call to stock-svc, not order-api itself.
@@ -118,5 +122,34 @@ func TestRankWithTooLittleHistory(t *testing.T) {
 	in.AlertHistory = MinBaselineHistory
 	if got := Rank(in); got.Verdict == VerdictInsufficientBaseline {
 		t.Errorf("with %s of history the baseline is enough, yet the verdict is %s", MinBaselineHistory, got.Verdict)
+	}
+}
+
+func TestRankRequiresReadableOwnEvidence(t *testing.T) {
+	fault := Window{Start: t0.Add(time.Hour), End: t0.Add(70 * time.Minute)}
+	for _, tc := range []struct {
+		name, source, status string
+		kind                 MetricKind
+		history              time.Duration
+		want                 string
+	}{
+		{"all signals missing", "", StatusMissing, MetricErrorRate, -1, VerdictInsufficientEvidence},
+		{"no fault-window samples", "", StatusMissing, MetricErrorRate, time.Hour, VerdictInsufficientEvidence},
+		{"no comparable baseline samples", "", StatusInsufficient, MetricErrorRate, time.Hour, VerdictInsufficientEvidence},
+		{"unknown history", "", StatusNormal, MetricErrorRate, -1, VerdictInsufficientEvidence},
+		{"only caller observations", "callers", StatusNormal, MetricErrorRate, time.Hour, VerdictInsufficientEvidence},
+		{"only traffic readable", "", StatusNormal, MetricTraffic, time.Hour, VerdictInsufficientEvidence},
+		{"observed zero errors", "", StatusNormal, MetricErrorRate, time.Hour, VerdictNoAnomaly},
+		{"only latency readable", "", StatusNormal, MetricLatency, time.Hour, VerdictNoAnomaly},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := Input{Alert: "mysql", AlertAt: fault.Start, Fault: fault, AlertHistory: tc.history,
+				Objects: []ObjectSignals{{Name: "mysql", Kind: KindService, Missing: []string{"traces", "logs"},
+					Onsets: []MetricOnset{{Kind: tc.kind, Source: tc.source, Onset: Onset{Status: tc.status}}},
+				}}}
+			if got := Rank(in); got.Verdict != tc.want || len(got.Candidates) != 0 {
+				t.Fatalf("ranking = %+v, want %s with no candidates", got, tc.want)
+			}
+		})
 	}
 }

@@ -16,6 +16,41 @@ import (
 	"picus/internal/rcaeval"
 )
 
+func TestRCATracePropagatesFailureThroughUnsetBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		attributes   map[string]string
+		want         rca.SpanStatus
+	}{
+		{"unset", "unset", nil, rca.SpanUnknown},
+		{"explicit ok", "ok", nil, rca.SpanSucceeded},
+		{"http completed", "unset", map[string]string{"http.response.status_code": "404"}, rca.SpanSucceeded},
+		{"grpc ok", "unset", map[string]string{"rpc.grpc.status_code": "0"}, rca.SpanSucceeded},
+		{"grpc not found", "unset", map[string]string{"rpc.grpc.status_code": "5"}, rca.SpanSucceeded},
+		{"grpc unavailable", "unset", map[string]string{"rpc.grpc.status_code": "14"}, rca.SpanFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := traceView{Spans: []spanView{
+				{SpanID: "1", Service: "gateway", Kind: "server", Status: "unset", Attributes: map[string]string{"http.response.status_code": "500"}},
+				{SpanID: "2", ParentID: "1", Service: "checkout", Kind: "server", Status: tc.status, Attributes: tc.attributes},
+				{SpanID: "3", ParentID: "2", Service: "checkout", Kind: "client", Status: "error", Attributes: map[string]string{"db.system": "mysql", "db.name": "orders"}},
+			}}
+			trace := rcaTraceFromView(view)
+			if trace.Spans[1].Status != tc.want || classifyRCATrace(view) != rca.SpanFailed {
+				t.Fatalf("span statuses = %+v", trace.Spans)
+			}
+			got := rca.TerminalErrors(trace)
+			if tc.want == rca.SpanSucceeded {
+				if len(got) != 2 || got[0].Object() != "gateway" || got[0].Side || got[1].Object() != "orders" || !got[1].Side {
+					t.Fatalf("successful boundary did not handle the child error: %+v", got)
+				}
+			} else if len(got) != 1 || got[0].Object() != "orders" || got[0].Side {
+				t.Fatalf("database failure did not reach the gateway: %+v", got)
+			}
+		})
+	}
+}
+
 func TestRCAScopeConflicts(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
