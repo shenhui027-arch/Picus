@@ -36,6 +36,12 @@ export interface Asset {
   stale?: boolean;
 }
 
+/** Splits the idle count into those known to be idle and those whose traffic is unknown. */
+export function idleSplit(asset: Pick<Asset, 'idle' | 'traffic_unknown'>): { idle: number; trafficUnknown: number } {
+  const trafficUnknown = Math.max(0, Math.min(asset.traffic_unknown ?? 0, asset.idle));
+  return { idle: asset.idle - trafficUnknown, trafficUnknown };
+}
+
 export type FindingStatus = 'queued' | 'investigating' | 'awaiting_review' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
 
 export interface ActiveIncident extends Incident {

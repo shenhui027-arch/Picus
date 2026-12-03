@@ -121,6 +121,7 @@
     "account.password.effect": "修改後，這個帳號在其他瀏覽器和裝置上的登入會失效"
   },
   "topology": {
+    "incident.openDeploy": "在部署檢視查看",
     "settings.add": "新增 SNMP 設定",
     "settings.adminOnly": "只有管理員可以檢視和修改 SNMP 設定",
     "settings.loading": "正在讀取 SNMP 設定",

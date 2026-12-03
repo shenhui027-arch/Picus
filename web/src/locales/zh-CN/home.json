@@ -90,6 +90,7 @@
     "absent": "未接入",
     "absentLabel": "未接入",
     "idleCount": "空闲 {{count}}",
+    "trafficUnknownCount": "流量未知 {{count}}",
     "none": "暂无",
     "fine": "正常",
     "partial": "有集群读取失败，数字只覆盖读得到的集群",

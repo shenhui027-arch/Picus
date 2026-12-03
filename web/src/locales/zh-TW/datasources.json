@@ -60,8 +60,8 @@
     "confirm": "恢復預設",
     "done": "{{name}} 已恢復預設",
     "confirmUnbind": "解綁並恢復預設",
-    "unbinds_one": "同時會解綁 {{count}} 個從這個 Grafana 選取的資料源：",
-    "unbinds_other": "同時會解綁 {{count}} 個從這個 Grafana 選取的資料源："
+    "unbinds_one": "同時會解綁 {{count}} 個從這個 Grafana 選取的資料來源：",
+    "unbinds_other": "同時會解綁 {{count}} 個從這個 Grafana 選取的資料來源："
   },
   "errors": {
     "unknown_kind": "沒有這種資料來源",
