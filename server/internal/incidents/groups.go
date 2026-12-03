@@ -793,9 +793,7 @@ func (s *Service) loadGroups(ctx context.Context, q db, groupIDs []int64, limit 
 	}); err != nil {
 		return nil, fmt.Errorf("load fault groups: %w", err)
 	}
-	rows, err = q.Query(ctx, `SELECT m.group_id, m.source, m.related_to, m.score, m.reasons, m.joined_at,
-		(SELECT e.started_at FROM incident_episodes e WHERE e.incident_id = i.id ORDER BY e.id DESC LIMIT 1), `+incidentColumns+`
-		FROM fault_group_members m JOIN incidents i ON i.id = m.incident_id WHERE m.group_id = ANY($1)
+	rows, err = q.Query(ctx, selectGroupMembers+` WHERE m.group_id = ANY($1)
 		ORDER BY m.group_id, i.started_at, i.id`, groupIDs)
 	if err != nil {
 		return nil, fmt.Errorf("load fault group members: %w", err)
@@ -803,20 +801,10 @@ func (s *Service) loadGroups(ctx context.Context, q db, groupIDs []int64, limit 
 	var members []GroupMember
 	var groupOf []int64
 	for rows.Next() {
-		var gm GroupMember
-		var gid int64
-		var reasons []byte
-		inc, err := scanIncident(rowFunc(func(dest ...any) error {
-			return rows.Scan(append([]any{&gid, &gm.Source, &gm.RelatedTo, &gm.Score, &reasons, &gm.JoinedAt, &gm.EpisodeStartedAt}, dest...)...)
-		}))
+		gid, gm, err := scanGroupMember(rows)
 		if err != nil {
 			rows.Close()
 			return nil, err
-		}
-		gm.Incident = inc
-		if err := json.Unmarshal(reasons, &gm.Reasons); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode reasons: %w", err)
 		}
 		members = append(members, gm)
 		groupOf = append(groupOf, gid)
@@ -861,6 +849,53 @@ func (s *Service) loadGroups(ctx context.Context, q db, groupIDs []int64, limit 
 		out = append(out, *grp)
 	}
 	return out, nil
+}
+
+const selectGroupMembers = `SELECT m.group_id, m.source, m.related_to, m.score, m.reasons, m.joined_at,
+	(SELECT e.started_at FROM incident_episodes e WHERE e.incident_id = i.id ORDER BY e.id DESC LIMIT 1), ` + incidentColumns + `
+	FROM fault_group_members m JOIN incidents i ON i.id = m.incident_id`
+
+func scanGroupMember(row pgx.Row) (int64, GroupMember, error) {
+	var gm GroupMember
+	var gid int64
+	var reasons []byte
+	inc, err := scanIncident(rowFunc(func(dest ...any) error {
+		return row.Scan(append([]any{&gid, &gm.Source, &gm.RelatedTo, &gm.Score, &reasons, &gm.JoinedAt, &gm.EpisodeStartedAt}, dest...)...)
+	}))
+	if err != nil {
+		return 0, GroupMember{}, err
+	}
+	gm.Incident = inc
+	if err := json.Unmarshal(reasons, &gm.Reasons); err != nil {
+		return 0, GroupMember{}, fmt.Errorf("decode reasons: %w", err)
+	}
+	return gid, gm, nil
+}
+
+// GroupMember returns the incident's membership in this fault group, or nil if it is not a member.
+func (s *Service) GroupMember(ctx context.Context, groupID, incidentID int64) (*GroupMember, error) {
+	return s.groupMember(ctx, s.pool, groupID, incidentID)
+}
+
+// GroupMemberIn looks up the membership within the caller's transaction.
+func (s *Service) GroupMemberIn(ctx context.Context, tx pgx.Tx, groupID, incidentID int64) (*GroupMember, error) {
+	return s.groupMember(ctx, tx, groupID, incidentID)
+}
+
+func (s *Service) groupMember(ctx context.Context, q db, groupID, incidentID int64) (*GroupMember, error) {
+	_, gm, err := scanGroupMember(q.QueryRow(ctx, selectGroupMembers+` WHERE m.group_id = $1 AND m.incident_id = $2`, groupID, incidentID))
+	if errors.Is(err, errNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load fault group member: %w", err)
+	}
+	flaps, err := s.loadFlapping(ctx, q, []string{gm.GroupKey})
+	if err != nil {
+		return nil, err
+	}
+	gm.Flapping = flaps[gm.GroupKey]
+	return &gm, nil
 }
 
 var statusRank = map[string]int{StatusFiring: 4, StatusAcknowledged: 3, StatusResolved: 2, StatusClosed: 1}

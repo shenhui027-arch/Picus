@@ -17,7 +17,7 @@ import (
 func TestReconcile(t *testing.T) {
 	ctx := context.Background()
 	now := t0.Add(2 * reconcileGrace)
-	empty := func(context.Context) (map[string]alertmanager.AlertState, error) { return nil, nil }
+	empty := func(context.Context) (alertmanager.AlertRounds, error) { return nil, nil }
 	check := func(e *testEnv, active ActiveFingerprints, at time.Time, previous map[string]struct{}) map[string]struct{} {
 		e.t.Helper()
 		missing, err := e.service.reconcileOnce(ctx, active, at, previous)
@@ -141,8 +141,8 @@ func TestReconcile(t *testing.T) {
 			e.mustSend(first, second)
 			active := empty
 			if tc.secondListed {
-				active = func(context.Context) (map[string]alertmanager.AlertState, error) {
-					return map[string]alertmanager.AlertState{second.Fingerprint: {}}, nil
+				active = func(context.Context) (alertmanager.AlertRounds, error) {
+					return alertmanager.AlertRounds{second.Fingerprint: {start.Truncate(time.Millisecond): {}}}, nil
 				}
 			}
 			missing := check(e, active, start.Add(10*time.Minute), nil)
@@ -161,16 +161,61 @@ func TestReconcile(t *testing.T) {
 		})
 	}
 
-	t.Run("a listed fingerprint clears its miss", func(t *testing.T) {
+	t.Run("a millisecond snapshot matches the stored microseconds and updates suppression", func(t *testing.T) {
 		e := newEnv(t, testToken)
 		e.mustSend(firing("CPU", "fp1", t0))
 		missing := check(e, empty, now, nil)
-		active := func(context.Context) (map[string]alertmanager.AlertState, error) {
-			return map[string]alertmanager.AlertState{"fp1": {}}, nil
+		active := func(context.Context) (alertmanager.AlertRounds, error) {
+			return alertmanager.AlertRounds{"fp1": {
+				t0.Truncate(time.Millisecond): {AlertState: alertmanager.AlertState{State: "suppressed", SilencedBy: []string{"s1"}}},
+			}}, nil
 		}
 		missing = check(e, active, now.Add(reconcileInterval), missing)
-		if inc := e.only(); len(missing) != 0 || inc.Status != StatusFiring || inc.FiringCount != 1 {
+		if inc := e.only(); len(missing) != 0 || inc.Status != StatusFiring || inc.FiringCount != 1 ||
+			!inc.Suppressed || !slices.Equal(inc.SilencedBy, []string{"s1"}) {
 			t.Fatalf("while still listed: missing=%v incident=%+v", missing, inc)
+		}
+	})
+
+	t.Run("new round does not keep the old round active or suppress it", func(t *testing.T) {
+		e := newEnv(t, testToken)
+		e.mustSend(firing("CPU", "fp1", t0))
+		oldStart := t0.Truncate(time.Millisecond)
+		newStart := oldStart.Add(30 * time.Minute)
+		rounds := alertmanager.AlertRounds{"fp1": {
+			newStart: {AlertState: alertmanager.AlertState{State: "suppressed", SilencedBy: []string{"new"}}},
+		}}
+		active := func(context.Context) (alertmanager.AlertRounds, error) { return rounds, nil }
+		checkFiring := func(missing map[string]struct{}, wantMisses int) {
+			t.Helper()
+			if inc := e.only(); len(missing) != wantMisses || inc.Status != StatusFiring || inc.Suppressed || len(inc.SilencedBy) != 0 {
+				t.Fatalf("missing = %v, incident = %+v, want %d misses and an unsuppressed firing alert", missing, inc, wantMisses)
+			}
+		}
+		at := newStart.Add(reconcileInterval)
+		// A lagging peer still lists the old round. That round's state is inconclusive.
+		uncertain := alertmanager.AlertRound{
+			AlertState: alertmanager.AlertState{State: "suppressed", InhibitedBy: []string{"lagging"}},
+			Uncertain:  true,
+		}
+		rounds["fp1"][oldStart] = uncertain
+		missing := check(e, active, at, nil)
+		checkFiring(missing, 0)
+		delete(rounds["fp1"], oldStart)
+
+		missing = check(e, active, at.Add(reconcileInterval), missing)
+		checkFiring(missing, 1)
+		rounds["fp1"][oldStart] = uncertain
+		previous := maps.Clone(missing)
+		missing = check(e, active, at.Add(2*reconcileInterval), missing)
+		checkFiring(missing, 1)
+		if !maps.Equal(missing, previous) {
+			t.Fatalf("uncertain round changed the previous misses: got %v, want %v", missing, previous)
+		}
+		delete(rounds["fp1"], oldStart)
+		check(e, active, at.Add(3*reconcileInterval), missing)
+		if inc := e.only(); inc.Status != StatusResolved || inc.FiringCount != 0 {
+			t.Fatalf("old round was not recovered after two misses: %+v", inc)
 		}
 	})
 
@@ -180,7 +225,7 @@ func TestReconcile(t *testing.T) {
 		previous := check(e, empty, now, nil)
 		want := maps.Clone(previous)
 		unavailable := errors.New("alertmanager unavailable")
-		active := func(context.Context) (map[string]alertmanager.AlertState, error) { return nil, unavailable }
+		active := func(context.Context) (alertmanager.AlertRounds, error) { return nil, unavailable }
 		missing, err := e.service.reconcileOnce(ctx, active, now.Add(reconcileInterval), previous)
 		if !errors.Is(err, unavailable) || len(want) != 1 || !maps.Equal(previous, want) || !maps.Equal(missing, want) {
 			t.Fatalf("lookup failure: missing=%v previous=%v want=%v err=%v", missing, previous, want, err)
@@ -232,11 +277,11 @@ func TestRefreshSuppression(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	e.mustSend(firing("CPU", "fp1", now, "host", "node-1"), firing("CPU", "fp2", now, "host", "node-1"))
-	states := map[string]alertmanager.AlertState{
-		"fp1": {State: "suppressed", SilencedBy: []string{"s1"}},
-		"fp2": {State: "active"},
+	states := alertmanager.AlertRounds{
+		"fp1": {now: {AlertState: alertmanager.AlertState{State: "suppressed", SilencedBy: []string{"s1"}}}},
+		"fp2": {now: {AlertState: alertmanager.AlertState{State: "active"}}},
 	}
-	active := func(context.Context) (map[string]alertmanager.AlertState, error) { return states, nil }
+	active := func(context.Context) (alertmanager.AlertRounds, error) { return states, nil }
 	refresh := func() {
 		t.Helper()
 		if err := e.service.refreshSuppression(ctx, active); err != nil {
@@ -247,7 +292,7 @@ func TestRefreshSuppression(t *testing.T) {
 	if inc := e.only(); inc.Suppressed || inc.FiringCount != 2 {
 		t.Fatalf("only one alert is suppressed: %+v", inc)
 	}
-	states["fp2"] = alertmanager.AlertState{State: "suppressed", InhibitedBy: []string{"i1"}}
+	states["fp2"][now] = alertmanager.AlertRound{AlertState: alertmanager.AlertState{State: "suppressed", InhibitedBy: []string{"i1"}}}
 	refresh()
 	inc := e.only()
 	if !inc.Suppressed || !slices.Equal(inc.SilencedBy, []string{"s1"}) || inc.Status != StatusFiring {
@@ -257,7 +302,7 @@ func TestRefreshSuppression(t *testing.T) {
 	if disk := e.incidentOf("DiskFull", "node-1"); disk.GroupID == inc.GroupID {
 		t.Fatalf("suppressed incident drew another member into group %d", inc.GroupID)
 	}
-	states["fp1"] = alertmanager.AlertState{State: "active"}
+	states["fp1"][now] = alertmanager.AlertRound{AlertState: alertmanager.AlertState{State: "active"}}
 	refresh()
 	cpu := e.incidentOf("CPU", "node-1")
 	if cpu.Suppressed || len(cpu.SilencedBy) != 0 {
@@ -272,7 +317,7 @@ func TestSuppressionRefreshRunsInReconciler(t *testing.T) {
 	deadline := make(chan bool, 1)
 	go func() {
 		defer close(done)
-		e.service.Reconcile(ctx, func(ctx context.Context) (map[string]alertmanager.AlertState, error) {
+		e.service.Reconcile(ctx, func(ctx context.Context) (alertmanager.AlertRounds, error) {
 			until, ok := ctx.Deadline()
 			deadline <- ok && time.Until(until) <= suppressionRefreshTimeout
 			<-ctx.Done()

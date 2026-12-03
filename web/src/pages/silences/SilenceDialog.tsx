@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, StatusPill, Textarea, ToggleChips } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatDateTime } from '../../lib/format';
-import { useCreateSilence, useSilenceLabels, useSilencePreview, type Matcher } from './api';
+import { silencePreviewState, useCreateSilence, useSilenceLabels, useSilencePreview, type Matcher, type PreviewConfirmation } from './api';
 
 /** What a silence starts from: the labels of the object it is opened on, and which of them are ticked. */
 export interface SilenceSeed {
@@ -70,6 +70,7 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
   const [customEnd, setCustomEnd] = useState(() => localInput(new Date(Date.now() + 2 * 3600_000)));
   const [comment, setComment] = useState('');
   const [tried, setTried] = useState(false);
+  const [confirmation, setConfirmation] = useState<PreviewConfirmation | null>(null);
   const create = useCreateSilence();
   const labels = useSilenceLabels(open);
   const listId = useId();
@@ -81,6 +82,7 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
     setDuration('2h');
     setComment('');
     setTried(false);
+    setConfirmation(null);
     create.reset();
   }, [open]);
 
@@ -88,7 +90,8 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
     .filter(c => (c.on || !c.fixed) && labelName.test(c.name) && c.value.trim() !== '')
     .map(c => ({ name: c.name, value: c.value.trim(), is_equal: c.is_equal, is_regex: false })), [conditions]);
   const settled = useSettled(matchers);
-  const preview = useSilencePreview(settled, open);
+  const result = useSilencePreview(settled, open && settled === matchers);
+  const preview = silencePreviewState(matchers, settled, result, confirmation);
   const noPositive = matchers.length > 0 && !matchers.some(m => m.is_equal);
   const badRow = conditions.some(c => !c.fixed && (!labelName.test(c.name) || c.value.trim() === ''));
 
@@ -111,7 +114,7 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
 
   const submit = () => {
     setTried(true);
-    if (blocked) return;
+    if (blocked || !preview.canSubmit || create.isPending) return;
     create.mutate({ matchers, ends_at: endsAt.toISOString(), comment: comment.trim() }, { onSuccess: () => onOpenChange(false) });
   };
 
@@ -184,7 +187,9 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
           </div>
         </section>
 
-        <Preview matchers={settled} state={preview} />
+        {matchers.length > 0 && (
+          <Preview state={preview} onConfirm={checked => setConfirmation(checked ? { matchers, errorUpdateCount: result.errorUpdateCount } : null)} />
+        )}
 
         <div className="flex flex-col gap-1.5">
           <span className="text-[13px] font-medium" id={`${listId}-dur`}>{t('dialog.duration')}</span>
@@ -206,7 +211,7 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
         {create.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{create.error.message}</p>}
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)}>{t('dialog.cancel')}</Button>
-          <Button variant="primary" disabled={create.isPending || (tried && blocked)} onClick={submit}>
+          <Button variant="primary" disabled={create.isPending || !preview.canSubmit || (tried && blocked)} onClick={submit}>
             {create.isPending && <Spinner />}{t('dialog.create')}
           </Button>
         </DialogFooter>
@@ -218,19 +223,24 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
 /** Labels that say which alert a preview row is, in the order people look for them. */
 const identifying = ['host', 'instance', 'service', 'pod', 'namespace', 'job'];
 
-function Preview({ matchers, state }: { matchers: Matcher[]; state: ReturnType<typeof useSilencePreview> }) {
+function Preview({ state, onConfirm }: { state: ReturnType<typeof silencePreviewState>; onConfirm: (checked: boolean) => void }) {
   const { t } = useTranslation('silences');
-  if (matchers.length === 0) return null;
-  const data = state.data;
+  const data = state.status === 'success' ? state.data : undefined;
   return (
     <section aria-live="polite" className="flex flex-col overflow-hidden rounded-lg border border-line bg-bg/40">
       <header className="flex items-center gap-2 border-b border-panel-2 px-3 py-2 text-[13px]">
-        {state.isFetching && <Spinner />}
-        {state.isError ? <span className="text-bad">{state.error.message}</span>
+        {state.status === 'loading' && <Spinner />}
+        {state.status === 'error' ? <span className="text-bad">{t('dialog.preview.unknown')}</span>
           : data ? (data.total > 0 ? <span><span className="font-semibold tabular-nums">{data.total}</span> {t('dialog.preview.hits', { count: data.total })}</span>
             : <span className="text-muted">{t('dialog.preview.none')}</span>)
           : <span className="text-muted">{t('dialog.preview.loading')}</span>}
       </header>
+      {state.status === 'error' && (
+        <label className="flex items-center gap-2 px-3 py-2 text-[13px]">
+          <input type="checkbox" checked={state.canSubmit} onChange={event => onConfirm(event.target.checked)} />
+          {t('dialog.preview.confirmUnknown')}
+        </label>
+      )}
       {data && data.alerts.length > 0 && (
         <ul className="max-h-44 overflow-y-auto">
           {data.alerts.map(alert => (

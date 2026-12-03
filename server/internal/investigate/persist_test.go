@@ -134,6 +134,36 @@ func TestInvestigatedGroupIsNotInvestigatedAgain(t *testing.T) {
 	}
 }
 
+func TestLargeGroupPersistenceFindsMembersPastDetailLimit(t *testing.T) {
+	setup(t, nil)
+	_, primary, last := largeGroup(t)
+	putSettings(t, map[string]any{"enabled": false})
+	ctx := t.Context()
+	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, finished_at)
+		VALUES ($1, 'manual', 'inconclusive', now())`, last); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{primary, last} {
+		skip := persistSkip{IncidentID: id}
+		if err := testPool.QueryRow(ctx, `UPDATE incidents SET severity = 'P3', status = 'firing', resolved_at = NULL
+			WHERE id = $1 RETURNING started_at`, id).Scan(&skip.Episode); err != nil {
+			t.Fatal(err)
+		}
+		if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, created_at)
+			VALUES ($1, 'auto', 'skipped', 'severity_off', now() - interval '1 minute') RETURNING id, created_at`,
+			id).Scan(&skip.ReportID, &skip.CreatedAt); err != nil {
+			t.Fatal(err)
+		}
+		if err := testModule.persistOne(ctx, skip); err != nil {
+			t.Fatal(err)
+		}
+		report, err := getReport(ctx, testPool, skip.ReportID)
+		if err != nil || report.ReasonParams["persist_checked"] != "covered" {
+			t.Fatalf("skip for member %d: %+v, err=%v", id, report, err)
+		}
+	}
+}
+
 // persist_after 0 turns the rule off, and the skip does not promise it.
 func TestPersistAfterZeroIsOff(t *testing.T) {
 	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("orders") }))

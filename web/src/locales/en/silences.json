@@ -85,6 +85,8 @@
       "hits_other": "current alerts will be silenced",
       "none": "No current alert matches; matching alerts that fire later will be silenced",
       "loading": "Looking for matching alerts",
+      "unknown": "Impact unknown",
+      "confirmUnknown": "Create the silence anyway",
       "alreadySilenced": "Already silenced"
     },
     "alsoMatch": "Also match"

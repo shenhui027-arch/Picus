@@ -15,6 +15,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/incidents"
+	"picus/internal/jobs"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 )
@@ -169,6 +170,162 @@ func TestGroupIsInvestigatedOnceAfterTheWait(t *testing.T) {
 		if v.Report != nil || v.Group == nil || v.Group.CoveredBy == nil || v.Group.CoveredBy.ReportID != report.ID || v.Group.CoveredBy.IncidentID != a {
 			t.Fatalf("member %d: %+v %+v", id, v.Report, v.Group)
 		}
+	}
+}
+
+func largeGroup(t *testing.T) (groupID, primary, last int64) {
+	t.Helper()
+	ctx := t.Context()
+	start := time.Now().Add(-time.Hour)
+	if err := testPool.QueryRow(ctx, `INSERT INTO fault_groups (started_at) VALUES ($1) RETURNING id`, start).Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `WITH added AS (
+		INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, resolved_at)
+		SELECT $2::text || ':' || n, 'Large group member', 'P2',
+		       CASE WHEN n = 1001 THEN 'firing' ELSE 'resolved' END,
+		       $3::timestamptz + n * interval '1 second', $3::timestamptz + n * interval '1 second',
+		       CASE WHEN n < 1001 THEN $3::timestamptz + (n + 1) * interval '1 second' END
+		FROM generate_series(1, 1001) n ORDER BY n RETURNING id
+	), members AS (
+		INSERT INTO fault_group_members (group_id, incident_id, source)
+		SELECT $1::bigint, id, 'auto' FROM added RETURNING incident_id
+	) SELECT min(incident_id), max(incident_id) FROM members`,
+		groupID, unique("large-group"), start).Scan(&primary, &last); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE fault_groups SET primary_incident_id = $2 WHERE id = $1`, groupID, primary); err != nil {
+		t.Fatal(err)
+	}
+	group, err := testIncidents.GroupByID(ctx, groupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group == nil || group.MemberCount != 1001 || group.Status != incidents.StatusFiring ||
+		len(group.Members) != 1000 || group.Members[0].Status != incidents.StatusResolved || member(group, last) != nil {
+		t.Fatal("expected the only firing member to be beyond the group's detail limit")
+	}
+	return groupID, primary, last
+}
+
+func TestLargeGroupKeepsInvestigatingAndSeesItsNewestMember(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	releaseModel := func() { once.Do(func() { close(release) }) }
+	defer releaseModel()
+	setup(t, llmtest.NewFunc(func(n int, _ llm.Request) llmtest.Step {
+		if n == 0 {
+			close(started)
+			<-release
+		}
+		return gapsOnly("node")
+	}))
+	testModule.SetGrouping(0, 0, 0)
+
+	ctx := t.Context()
+	groupID, primary, last := largeGroup(t)
+	var reportID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, group_id, trigger, status)
+		VALUES ($1, $2, 'auto', 'queued') RETURNING id`, primary, groupID).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testModule.start(ctx, reportID); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := getReport(ctx, testPool, reportID); err != nil || report.Status == StatusSkipped {
+		t.Fatalf("investigation was skipped or unreadable: %+v, %v", report, err)
+	}
+	select {
+	case <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the investigation did not start")
+	}
+	job := &jobs.Job[groupNoteArgs]{Args: groupNoteArgs{ReportID: reportID, IncidentID: last}}
+	if err := (groupNoteWorker{testModule}).Work(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	testModule.mu.Lock()
+	run := testModule.runs[reportID]
+	testModule.mu.Unlock()
+	if run == nil {
+		t.Fatal("the investigation's run is missing")
+	}
+	run.mu.Lock()
+	injected := slices.Contains(run.injected, last)
+	run.mu.Unlock()
+	if !injected {
+		t.Fatalf("the investigation did not receive member %d", last)
+	}
+	releaseModel()
+	if report := settled(t, primary); report.Status != StatusInconclusive {
+		t.Fatalf("unexpected investigation outcome: %+v", report)
+	}
+	waitUntil(t, "the investigation to release its slot", func() bool {
+		testModule.mu.Lock()
+		defer testModule.mu.Unlock()
+		return !testModule.active[reportID]
+	})
+}
+
+func TestLargeGroupFollowsUpNewMemberBeyondDetailLimit(t *testing.T) {
+	setup(t, nil)
+	groupID, primary, last := largeGroup(t)
+	ctx := t.Context()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // Keep the jobs away from the worker.
+	if err := testIncidents.LockGroupsIn(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first investigation had no group recorded and is now attached through its incident.
+	var initial, joined int64
+	if err := tx.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, reason_params)
+		VALUES ($1, 'auto', 'investigating', jsonb_build_object('seen', jsonb_build_array($2::bigint))) RETURNING id`, last, primary).Scan(&initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `WITH added AS (
+		INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+		SELECT group_key || ':joined', 'New group member', severity, 'firing', now(), now()
+		FROM incidents WHERE id = $2 RETURNING id
+	) INSERT INTO fault_group_members (group_id, incident_id, source)
+		SELECT $1::bigint, id, 'auto' FROM added RETURNING incident_id`, groupID, last).Scan(&joined); err != nil {
+		t.Fatal(err)
+	}
+	change := incidents.Change{Kind: incidents.ChangeCreated, Incident: incidents.Incident{ID: joined}}
+	if err := testModule.onGroupChange(ctx, tx, change); err != nil {
+		t.Fatal(err)
+	}
+	note := groupNoteArgs{ReportID: initial, IncidentID: joined}
+	var noteQueued bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE kind = $1 AND args = $2::jsonb)`,
+		note.Kind(), note).Scan(&noteQueued); err != nil || !noteQueued {
+		t.Fatalf("running report did not receive a note for the new member: queued=%v err=%v", noteQueued, err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE investigation_reports SET status = 'inconclusive', finished_at = now() WHERE id = $1`, initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := testModule.onGroupChange(ctx, tx, change); err != nil {
+		t.Fatal(err)
+	}
+	reports, err := groupReports(ctx, tx, groupID, nil)
+	if err != nil || len(reports) != 2 || reports[0].Trigger != triggerFollowup ||
+		reports[0].Why != "joined_after" || reports[0].Joined != fmt.Sprint(joined) || reports[1].ID != initial {
+		t.Fatalf("reports after joining: %+v, err=%v", reports, err)
+	}
+	light := reports[0].ID
+	if _, err := tx.Exec(ctx, `UPDATE investigation_reports SET status = 'inconclusive', finished_at = now() WHERE id = $1`, light); err != nil {
+		t.Fatal(err)
+	}
+	if queued, err := testModule.escalateFollowup(ctx, tx, light); err != nil || !queued {
+		t.Fatalf("escalate follow-up: queued=%v err=%v", queued, err)
+	}
+	reports, err = groupReports(ctx, tx, groupID, nil)
+	if err != nil || len(reports) != 3 || reports[0].Why != whyUnexplained ||
+		reports[0].IncidentID != joined || reports[0].Status != StatusQueued {
+		t.Fatalf("reports after escalation: %+v, err=%v", reports, err)
 	}
 }
 
@@ -342,7 +499,7 @@ func TestEscalateFollowup(t *testing.T) {
 			if queued, err := testModule.escalateFollowup(ctx, tx, light); err != nil || queued != tc.queued {
 				t.Fatalf("queued %t, want %t, error %v", queued, tc.queued, err)
 			}
-			reports, err := groupReports(ctx, tx, group, []int64{primary, joined})
+			reports, err := groupReports(ctx, tx, group, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
