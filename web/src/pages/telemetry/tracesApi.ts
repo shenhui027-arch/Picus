@@ -10,8 +10,9 @@ export interface TraceSummary {
   start: number;
   duration_ms: number;
   span_count: number;
-  service_count: number;
   error_count: number;
+  /** Every service with a span in the trace, by name. */
+  services: string[];
 }
 
 interface TraceSearchResult {
