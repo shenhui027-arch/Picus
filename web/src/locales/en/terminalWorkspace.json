@@ -49,7 +49,51 @@
     "copy": "Copy selection",
     "paste": "Paste",
     "appearance": "Appearance and behavior",
-    "shortcuts": "Keyboard shortcuts"
+    "shortcuts": "Keyboard shortcuts",
+    "palette": "Command palette",
+    "clear": "Clear screen",
+    "saveSelection": "Save as snippet",
+    "newSnippet": "New snippet",
+    "snippets": "Manage snippets"
+  },
+  "palette": {
+    "title": "Command palette",
+    "placeholder": "Type a command, snippet or tab",
+    "empty": "Nothing matches \"{{query}}\"",
+    "groups": {
+      "snippet": "Snippets",
+      "tab": "Tabs",
+      "command": "Commands"
+    },
+    "goTab": "Go to {{name}}",
+    "noShell": "No running shell in this pane",
+    "danger": "High-risk command",
+    "hints": {
+      "navigate": "↑↓ Navigate",
+      "run": "Enter Run",
+      "fill": "Enter Insert, not run",
+      "close": "Esc Close"
+    }
+  },
+  "snippets": {
+    "title": "Snippets",
+    "newTitle": "New snippet",
+    "editTitle": "Edit snippet",
+    "note": "A snippet is typed at the prompt and never run for you. Kept in this browser.",
+    "command": "Command",
+    "name": "Name",
+    "namePlaceholder": "Optional",
+    "danger": "High-risk command: {{patterns}}",
+    "save": "Save",
+    "cancel": "Cancel",
+    "new": "New snippet",
+    "empty": "No snippets yet",
+    "fill": "Insert {{name}}",
+    "edit": "Edit {{name}}",
+    "remove": "Delete {{name}}",
+    "removed": "Deleted \"{{name}}\"",
+    "undo": "Undo",
+    "full": "At most {{max}} snippets"
   },
   "tabs": {
     "label": "Tabs",

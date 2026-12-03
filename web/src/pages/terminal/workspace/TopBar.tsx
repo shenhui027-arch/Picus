@@ -1,4 +1,4 @@
-import { ArrowLeft, Cable, Columns2, FolderTree, Keyboard, MoreHorizontal, Palette, Plus, Rows2, Search, ShieldAlert, Timer, Unplug } from 'lucide-react';
+import { ArrowLeft, Cable, Columns2, FolderTree, Keyboard, MoreHorizontal, Palette, Plus, Rows2, Search, ShieldAlert, SquareChevronRight, Timer, Unplug } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -40,7 +40,7 @@ function Separator() {
   return <span aria-hidden className="mx-1 hidden h-4 w-px shrink-0 bg-line sm:inline-block" />;
 }
 
-export function TopBar({ window: win, over, shells, canOpen, filesOpen, settingsOpen, onSettingsOpen, settings, shortcuts, onNewTab, onSplit, onSearch, onFiles, onEnd, onPopoverClosed }: {
+export function TopBar({ window: win, over, shells, canOpen, filesOpen, settingsOpen, onSettingsOpen, settings, shortcuts, onNewTab, onSplit, onSearch, onPalette, onFiles, onEnd, onPopoverClosed }: {
   window: WindowDetail;
   over: boolean;
   shells: number;
@@ -53,6 +53,7 @@ export function TopBar({ window: win, over, shells, canOpen, filesOpen, settings
   onNewTab: () => void;
   onSplit: (dir: 'row' | 'column') => void;
   onSearch: () => void;
+  onPalette: () => void;
   onFiles: () => void;
   onEnd: () => void;
   onPopoverClosed: () => void;
@@ -112,6 +113,7 @@ export function TopBar({ window: win, over, shells, canOpen, filesOpen, settings
           <BarButton label={openHint ?? t('cmd.splitRight')} shortcut={openHint ? undefined : '\\'} disabled={!canOpen} onClick={() => onSplit('row')}><Columns2 size={15} aria-hidden /></BarButton>
           <BarButton label={openHint ?? t('cmd.splitDown')} shortcut={openHint ? undefined : '-'} disabled={!canOpen} onClick={() => onSplit('column')}><Rows2 size={15} aria-hidden /></BarButton>
           <BarButton label={t('cmd.search')} shortcut="F" onClick={onSearch}><Search size={15} aria-hidden /></BarButton>
+          <BarButton label={t('cmd.palette')} shortcut="P" onClick={onPalette}><SquareChevronRight size={15} aria-hidden /></BarButton>
           {files && <BarButton label={t('cmd.files')} shortcut="E" active={filesOpen} disabled={over} onClick={onFiles}><FolderTree size={15} aria-hidden /></BarButton>}
         </div>
         <DropdownMenu>
@@ -129,6 +131,7 @@ export function TopBar({ window: win, over, shells, canOpen, filesOpen, settings
             <DropdownMenuItem disabled={!canOpen} aria-keyshortcuts={canOpen ? 'Alt+Shift+\\' : undefined} onSelect={() => { afterMenu.current = () => onSplit('row'); }}><Columns2 size={15} aria-hidden />{t('cmd.splitRight')}<MenuTrail shortcut={canOpen ? '\\' : undefined} reason={openHint} /></DropdownMenuItem>
             <DropdownMenuItem disabled={!canOpen} aria-keyshortcuts={canOpen ? 'Alt+Shift+-' : undefined} onSelect={() => { afterMenu.current = () => onSplit('column'); }}><Rows2 size={15} aria-hidden />{t('cmd.splitDown')}<MenuTrail shortcut={canOpen ? '-' : undefined} reason={openHint} /></DropdownMenuItem>
             <DropdownMenuItem aria-keyshortcuts="Alt+Shift+F" onSelect={() => { afterMenu.current = onSearch; }}><Search size={15} aria-hidden />{t('cmd.search')}<MenuTrail shortcut="F" /></DropdownMenuItem>
+            <DropdownMenuItem aria-keyshortcuts="Alt+Shift+P" onSelect={() => { afterMenu.current = onPalette; }}><SquareChevronRight size={15} aria-hidden />{t('cmd.palette')}<MenuTrail shortcut="P" /></DropdownMenuItem>
             {files && <DropdownMenuItem disabled={over} aria-keyshortcuts={over ? undefined : 'Alt+Shift+E'} onSelect={() => { afterMenu.current = onFiles; }}><FolderTree size={15} aria-hidden />{t('cmd.files')}<MenuTrail shortcut={over ? undefined : 'E'} /></DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => { afterMenu.current = () => onSettingsOpen(true); }}><Palette size={15} aria-hidden />{t('cmd.appearance')}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => { afterMenu.current = () => setShortcutsOpen(true); }}><Keyboard size={15} aria-hidden />{t('cmd.shortcuts')}</DropdownMenuItem>
