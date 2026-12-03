@@ -367,13 +367,70 @@ share_data_labels() {
 # The shell reads a running script as it goes: a new file renamed over it leaves the open one intact.
 put_file() { cp "$1" "$2.tmp" && mv "$2.tmp" "$2"; }
 
+# Carry over a direct scalar from a block mapping, leaving the destination alone if either match is ambiguous.
+migrate_loki_setting() {  # migrate_loki_setting <section> <key>
+  loki_stage=$DIR/config.tmp/loki.yaml
+  if awk -v section="$1" -v key="$2" '
+    function scalar(line,    value) {
+      value = line
+      sub(/^[^:]*:[ \t]*/, "", value)
+      sub(/[ \t]+#.*$/, "", value)
+      sub(/[ \t\r]+$/, "", value)
+      if (key == "retention_enabled") {
+        if (value ~ /^(true|True|TRUE|yes|Yes|YES|on|On|ON)$/) return "true"
+        if (value ~ /^(false|False|FALSE|no|No|NO|off|Off|OFF)$/) return "false"
+        return ""
+      }
+      if (value ~ /^"[^"]*"$/ || value ~ /^\047[^\047]*\047$/) value = substr(value, 2, length(value) - 2)
+      if (value == "0" || (value != "" && value ~ /^([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?$/)) return value
+      return ""
+    }
+    FNR == 1 { in_section = indent = 0 }
+    FILENAME == ARGV[2] { lines[FNR] = $0 }
+    /^[ \t\r]*(#|$)/ { next }
+    /^[^ \t\r]/ {
+      in_section = $0 ~ ("^" section "[ \t]*:[ \t]*(#.*)?[ \t\r]*$")
+      indent = 0
+      next
+    }
+    in_section && match($0, /^ +/) {
+      if (!indent) indent = RLENGTH
+      if (RLENGTH != indent || $0 !~ ("^ +" key "[ \t]*:([ \t\r]|$)")) next
+      if (FILENAME == ARGV[1]) {
+        old_count++
+        site_value = scalar($0)
+      } else {
+        new_count++
+        if (scalar($0) != "") target_line = FNR
+      }
+    }
+    END {
+      if (old_count != 1 || new_count != 1 || site_value == "" || !target_line) exit
+      line = lines[target_line]
+      colon = index(line, ":")
+      tail = substr(line, colon + 1)
+      comment = match(tail, /[ \t]+#/)
+      lines[target_line] = substr(line, 1, colon) " " site_value (comment ? substr(tail, comment) : "")
+      for (i = 1; i <= FNR; i++) print lines[i]
+    }' "$DIR/config/loki.yaml" "$loki_stage" > "$loki_stage.tmp" && [ -s "$loki_stage.tmp" ]; then
+    mv "$loki_stage.tmp" "$loki_stage"
+  else
+    rm -f "$loki_stage.tmp"
+    LOKI_UNMIGRATED=${LOKI_UNMIGRATED:+$LOKI_UNMIGRATED、}$1.$2
+  fi
+}
+
 # Custom alert rules added in the console live in the prometheus-rules volume, not under config/,
 # so replacing config/ never touches them.
 replace_config() {  # replace_config <new config dir>: a changed config/ is kept aside, never dropped
   rm -rf "$DIR/config.tmp"
   cp -R "$1" "$DIR/config.tmp"
   chmod -R a+rX "$DIR/config.tmp"
-  if [ -d "$DIR/config" ] && ! diff -r "$1" "$DIR/config" > /dev/null 2>&1; then
+  if [ -f "$DIR/config/loki.yaml" ] && [ -f "$DIR/config.tmp/loki.yaml" ]; then
+    migrate_loki_setting limits_config retention_period
+    migrate_loki_setting compactor retention_enabled
+  fi
+  if [ -d "$DIR/config" ] && ! diff -r "$DIR/config.tmp" "$DIR/config" > /dev/null 2>&1; then
     CONFIG_KEPT=$DIR/config.bak-$(date +%Y%m%d-%H%M%S)
     mv "$DIR/config" "$CONFIG_KEPT"
     say "原来的 config/ 与新的不同，已另存为 $CONFIG_KEPT。"
@@ -826,9 +883,10 @@ verify_restore() {
   [ -z "$failed" ]
 }
 
-FAIL_HINT="" CLEANUP=""
+FAIL_HINT="" CLEANUP="" LOKI_UNMIGRATED=""
 on_exit() {
   [ -z "$CLEANUP" ] || rm -rf "$CLEANUP"
+  [ -z "$LOKI_UNMIGRATED" ] || warn "未能迁移 Loki 的 $LOKI_UNMIGRATED，已保留目标配置中的取值。请核对 $DIR/config/loki.yaml。"
   [ "$1" -eq 0 ] || [ -z "$FAIL_HINT" ] || printf '\n%s\n' "$FAIL_HINT" >&2
 }
 trap 'on_exit $?' EXIT
@@ -1091,6 +1149,9 @@ cmd_upgrade() {
     installed_image=${before_image:-$(installed_build)}
   fi
   say "开始前会先把数据库备份到 $DIR/backups/upgrade。"
+  if [ ! -f "$DIR/config/loki.yaml" ]; then
+    warn "按安装包默认配置，Loki 将启用 7 天日志保留，更早的日志会在首次清理时删除；如需更长，先修改安装包里的 config/loki.yaml 再执行升级。修改后请按部署手册更新该文件在 SHA256SUMS 中的校验和。"
+  fi
   [ -n "$YES" ] || confirm "继续吗？" y
 
   if [ -n "$BUNDLE" ]; then
