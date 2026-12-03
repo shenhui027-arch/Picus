@@ -159,6 +159,9 @@ case $1 in
           [ -d "$VERIFY_DATA_ROOT/$dir" ] || fail "$1 $2 前缺少数据目录 $VERIFY_DATA_ROOT/$dir"
         done
         printf '%s\n' "$1 $2" >> "$VERIFY_EVENTS"
+        if [ "$2" = -d ] && [ -n "${VERIFY_LOKI_AT_START:-}" ]; then
+          cp "${compose_env%/*}/config/loki.yaml" "$VERIFY_LOKI_AT_START"
+        fi
         # Compose creates the picus container from the image its tag names, unless the test makes it keep
         # the running one.
         if [ "$2" = -d ] && [ -z "${VERIFY_KEEP_CONTAINER:-}" ]; then
@@ -308,12 +311,56 @@ assert_tags() {  # assert_tags <version> <image ID>: both names of the version p
 }
 
 setup_install upgrade "$old_version"
-if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+sed -e 's/retention_period: 168h/retention_period: "720h" # Site retention/' \
+  -e 's/retention_enabled: true/retention_enabled: false/' \
+  -e 's|working_directory: /loki/compactor|working_directory: /loki/site-compactor|' \
+  "$pkg/config/loki.yaml" > "$install/config/loki.yaml"
+if ! VERIFY_LINEAGE=ok VERIFY_LOKI_AT_START="$scenario/loki-at-start.yaml" \
+  sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '升级失败'
 fi
 upgrade_events=$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'up --no-start' labels 'up -d')
 assert_events "$upgrade_events"
-printf '%s\n' '通过：--data-dir 升级'
+sed -e 's/retention_period: 168h/retention_period: 720h/' -e 's/retention_enabled: true/retention_enabled: false/' \
+  "$pkg/config/loki.yaml" > "$scenario/loki-expected.yaml"
+diff -u "$scenario/loki-expected.yaml" "$scenario/loki-at-start.yaml" || fail '启动前应只迁移 Loki 的 720h 保留期和清理开关'
+diff -u "$scenario/loki-expected.yaml" "$install/config/loki.yaml" || fail '升级后 Loki 配置与启动时不一致'
+printf '%s\n' '通过：--data-dir 升级在启动前保留 Loki 的 720h 保留期和清理开关'
+
+setup_install upgrade-retention-only "$old_version"
+sed 's/retention_period: 168h/retention_period: 720h/' "$pkg/config/loki.yaml" > "$install/config/loki.yaml"
+if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '只调整 Loki 保留期时升级失败'
+fi
+grep -Fxq '  retention_period: 720h' "$install/config/loki.yaml" || fail '升级后应保留 Loki 的 720h 保留期'
+for backup in "$install"/config.bak-*; do
+  [ ! -e "$backup" ] || fail '只调整 Loki 保留期时不应另存 config.bak-*'
+done
+! grep -Fq '对照副本重新应用' "$output" || fail '只调整 Loki 保留期时不应提示重新应用配置'
+printf '%s\n' '通过：只调整 Loki 保留期时升级无需另存配置副本'
+
+setup_install upgrade-partial-loki "$old_version"
+sed -e '/^  retention_period:/d' -e 's/retention_enabled: true/retention_enabled: false/' \
+  "$pkg/config/loki.yaml" > "$install/config/loki.yaml"
+if ! VERIFY_LINEAGE=ok VERIFY_LOKI_AT_START="$scenario/loki-at-start.yaml" \
+  sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '旧配置缺少 Loki 保留期时升级失败'
+fi
+sed 's/retention_enabled: true/retention_enabled: false/' "$pkg/config/loki.yaml" > "$scenario/loki-expected.yaml"
+diff -u "$scenario/loki-expected.yaml" "$scenario/loki-at-start.yaml" || fail '缺少 Loki 保留期时应使用包内取值并保留清理开关'
+grep -Fq '未能迁移 Loki 的 limits_config.retention_period，' "$output" || fail '升级结尾缺少保留期迁移提示'
+printf '%s\n' '通过：缺失的 Loki 保留期沿用包内取值，其余设置照常迁移'
+
+setup_install upgrade-no-loki "$old_version"
+rm "$install/config/loki.yaml"
+if ! VERIFY_LINEAGE=ok VERIFY_LOKI_AT_START="$scenario/loki-at-start.yaml" \
+  sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '旧安装没有 loki.yaml 时升级失败'
+fi
+grep -Fq 'Loki 将启用 7 天日志保留，更早的日志会在首次清理时删除；如需更长，先修改安装包里的 config/loki.yaml 再执行升级' "$output" ||
+  fail '旧安装没有 loki.yaml 时 --yes 升级仍应提示默认保留规则'
+diff -u "$pkg/config/loki.yaml" "$scenario/loki-at-start.yaml" || fail '旧安装没有 loki.yaml 时应使用包内配置'
+printf '%s\n' '通过：没有 loki.yaml 的旧安装在 --yes 升级时仍提示 7 天保留规则'
 
 # An earlier build of the same version still tagged under the registry's name: the package's image must
 # replace it, so the binary that checked the configuration is the one Compose starts.
@@ -532,6 +579,7 @@ grep -Fq '沿用已有的' "$output" || fail '新机器安装没有沿用放进�
 [ "$(grep -c '^load$' "$VERIFY_EVENTS")" = 1 ] || fail "新机器安装重复加载了平台镜像：$(cat "$VERIFY_EVENTS")"
 grep -Fq 'sha256:package' "$output" || fail '新机器安装没有报告所用平台镜像的 ID'
 grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail '新机器安装没有启动平台'
+diff -u "$pkg/config/loki.yaml" "$install/config/loki.yaml" || fail '新安装的 Loki 配置应沿用包内默认值'
 printf '%s\n' '通过：新机器沿用备份里的 application.yaml 安装，不要求版本记录'
 
 setup_placed install-placed-data
