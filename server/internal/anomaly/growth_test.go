@@ -25,7 +25,10 @@ func TestGenerateGrowthPromtool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"growth_leak", "growth_daily_ramp", "growth_recovery", "growth_flat"} {
+	for _, name := range []string{
+		"growth_leak", "growth_daily_ramp", "growth_recovery", "growth_flat",
+		"growth_long_plateau", "growth_second_episode", "growth_stale_series", "growth_missing_reference",
+	} {
 		t.Run(name, func(t *testing.T) {
 			fixture, err := os.ReadFile(filepath.Join("testdata", name+".yml"))
 			if err != nil {

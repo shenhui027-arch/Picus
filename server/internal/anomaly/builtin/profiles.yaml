@@ -61,13 +61,21 @@
 
 - category: growth
   # 检测内存、连接数和文件句柄的缓慢增长，用昨日同时段过滤日常爬坡。
-  # 持续泄漏不会成为新常态，触发后等指标回落到基线才恢复。
+  # 每轮取首次进入 pending 时的日基线，缺少参考值时用首个可用的日基线补上。
   onset_kind: saturation
   severity: warning
   baseline: {window: 1d, quantile: 0.5, exclude_recent: 6h, min_coverage: 0.5}
   seasonal: {weekly: false, window: 0s}
   detect: {for: 15m, ratio: 1.2, new_normal_after: 0s}
-  growth: {window: 6h, start_window: 15m, min_rise_ratio: 0.2, day_window: 1h}
+  growth:
+    window: 6h
+    start_window: 15m
+    min_rise_ratio: 0.2
+    day_window: 1h
+    # 容忍跨天的采集间断（回归用例缺样 31h），达到上限后结束本轮告警。
+    max_gap: 36h
+    # 恢复检查点回看窗口，至少留出 Prometheus rules.alert.for-outage-tolerance（默认 1h）加一次规则评估（1m）。
+    checkpoint_lookback: 1h1m
   onset: {threshold: 3.5, backtrack: 15m, min_baseline: 5m, min_requests: 30}
   exclude_metrics:
     - up

@@ -1,0 +1,22 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: ends a firing episode once the series has been absent for 36 hours
+    interval: 1m
+    input_series:
+      - series: 'test_memory_bytes{instance="host:9256",groupname="worker"}'
+        # The last value is at 47h16m. The series goes stale at 47h17m.
+        values: '536870912+0x2160 538968064+2097152x255 1073741824+0x419 stale'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="AnomalyProcessResidentMemoryGrowth",alertstate="firing"})
+        eval_time: 83h15m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}
+        eval_time: 83h16m
+        exp_samples: []
+      - expr: ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}
+        eval_time: 120h
+        exp_samples: []
