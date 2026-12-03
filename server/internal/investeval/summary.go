@@ -102,6 +102,9 @@ type Summary struct {
 	NoFaultNamed int `json:"no_fault_named"` // questions without a fault concluded as no_fault
 	NoFaultGaps  int `json:"no_fault_gaps"`  // no-fault questions answered with a stated evidence gap
 
+	NoneBothOK   int `json:"none_both_ok,omitempty"`
+	AlgoUnjudged int `json:"algo_unjudged,omitempty"`
+
 	// SupportUnknown are reports scored again without the results of their calls (Rescore): their
 	// evidence is in neither SupportRefs nor SupportBase.
 	SupportUnknown int `json:"support_unknown,omitempty"`
@@ -270,6 +273,10 @@ func Summarize(results []Result) Summary {
 			s.AlgoRight++
 		case AgreeBothWrong:
 			s.BothWrong++
+		case AgreeNoneOK:
+			s.NoneBothOK++
+		case AgreeAlgoUnjudged:
+			s.AlgoUnjudged++
 		}
 		if sc.Conclusion == "root_cause" {
 			s.RootReports++
@@ -506,6 +513,9 @@ func Markdown(o Outcome) string {
 	}
 	fmt.Fprintf(&b, "| 有故障判成没有故障 | %d/%d |\n", s.MissedFault, s.RootCauseQs)
 	fmt.Fprintf(&b, "| 与算法第一候选一致率 | %s（%d/%d；不一致时模型对 %d、算法对 %d、都不对 %d） |\n", pct(s.AgreementRate), s.Agree, s.WithTop, s.ModelRight, s.AlgoRight, s.BothWrong)
+	if s.NoneBothOK+s.AlgoUnjudged > 0 {
+		fmt.Fprintf(&b, "| 无故障一致性 | %s %d、%s %d |\n", agreementText[AgreeNoneOK], s.NoneBothOK, agreementText[AgreeAlgoUnjudged], s.AlgoUnjudged)
+	}
 	var verdicts []string
 	for verdict := range s.ByVerdict {
 		verdicts = append(verdicts, verdict)
@@ -573,12 +583,12 @@ func Markdown(o Outcome) string {
 		p := s.ByQuestion[name]
 		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", cell(name), p.rateText(), p.varianceText(), hashText(hashes[name]))
 	}
-	b.WriteString("\n| 题目 | 类型 | 结论 | 给出的对象 | 判定 | 算法第一候选 | 同期交代 | 停止方式 | 时间线 | 调用 | 输入 token | 耗时 | 原因 | 次序 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("\n| 题目 | 类型 | 结论 | 给出的对象 | 判定 | 算法第一候选 | 一致性 | 同期交代 | 停止方式 | 时间线 | 调用 | 输入 token | 耗时 | 原因 | 次序 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	judgmentText := map[string]string{"ok": "吻合", "wrong": "错误", "unknown": "未知", "": "不可评"}
 	for _, r := range o.Results {
 		attempt := max(r.Attempt, 1)
 		if r.SkipReason != "" {
-			fmt.Fprintf(&b, "| %s | %s | — | — | 待录制（已跳过） | — | 不可评 | 不可评 | 不可评 | — | — | — | %s | %d |\n", r.Name, cell(r.Kind), cell(r.SkipReason), attempt)
+			fmt.Fprintf(&b, "| %s | %s | — | — | 待录制（已跳过） | — | — | 不可评 | 不可评 | 不可评 | — | — | — | %s | %d |\n", r.Name, cell(r.Kind), cell(r.SkipReason), attempt)
 			continue
 		}
 		prefix := ""
@@ -586,11 +596,11 @@ func Markdown(o Outcome) string {
 			prefix = "录制不完整：" + strings.Join(r.Incomplete, "；") + "；"
 		}
 		if r.Cancelled {
-			fmt.Fprintf(&b, "| %s | %s | — | — | 已取消 | — | 不可评 | 不可评 | 不可评 | — | — | — | %s | %d |\n", r.Name, cell(r.Kind), cell(prefix+"评测中途被取消，不计分"), attempt)
+			fmt.Fprintf(&b, "| %s | %s | — | — | 已取消 | — | — | 不可评 | 不可评 | 不可评 | — | — | — | %s | %d |\n", r.Name, cell(r.Kind), cell(prefix+"评测中途被取消，不计分"), attempt)
 			continue
 		}
 		if r.Error != "" {
-			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | 不可评 | 不可评 | 不可评 | — | — | — | %s | %d |\n", r.Name, cell(r.Kind), cell(prefix+r.Error), attempt)
+			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | — | 不可评 | 不可评 | 不可评 | — | — | — | %s | %d |\n", r.Name, cell(r.Kind), cell(prefix+r.Error), attempt)
 			continue
 		}
 		sc, m := r.Score, r.Usage
@@ -606,8 +616,8 @@ func Markdown(o Outcome) string {
 		if sc.RelatedTotal > 0 {
 			related = fmt.Sprintf("%d/%d", sc.RelatedCovered, sc.RelatedTotal)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s | %d |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(object),
-			judged, cell(dash(sc.AlgoTop)), related, judgmentText[sc.Stop], judgmentText[sc.Timeline],
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s | %d |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(object),
+			judged, cell(dash(sc.AlgoTop)), dash(agreementText[sc.Agreement]), related, judgmentText[sc.Stop], judgmentText[sc.Timeline],
 			m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(prefix+strings.Join(sc.Reasons, "；")), attempt)
 	}
 	return b.String()
@@ -619,6 +629,11 @@ var verdictText = map[string]string{
 	VerdictCorrectNone: "正确（无根因）", VerdictCorrectGap: "正确（证据不足）",
 	VerdictNoFaultGap:    "无故障·证据不足（半分）",
 	VerdictRejectedAgain: "重复驳回结论", VerdictUnscored: "未判定",
+}
+
+var agreementText = map[string]string{
+	AgreeSame: "与第一候选一致", AgreeModelRight: "模型正确", AgreeAlgoRight: "算法正确", AgreeBothWrong: "双方均错",
+	AgreeNoneOK: "模型与算法均正确", AgreeAlgoUnjudged: "算法未判", AgreeNoTop: "无第一候选",
 }
 
 func cell(s string) string {
