@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from 'react';
-import { Activity, ChevronRight, Database, FileText, Gauge } from 'lucide-react';
+import { Activity, ChevronDown, ChevronRight, Database, FileText, Gauge } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Count, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
-import { componentAbnormal, componentRoleOrder, groupComponents, instancesByName } from './components';
+import { Count, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip, type Tone } from '../../ui';
+import { compareInstanceIdentity, componentAbnormal, componentRoleOrder, groupComponents, instancesByName, type NamedInstances } from './components';
 import { InstrumentationButton } from './InstrumentationDrawer';
 import { metricsHref, quoted, scopedLogsHref } from './links';
-import type { ComponentCounts, ComponentRole, LivenessCheck, ServiceComponent } from './servicesApi';
+import { useComponentInstanceDetails, type ComponentCounts, type ComponentRole, type LivenessCheck, type ServiceComponent } from './servicesApi';
 
 export const componentsAnchor = 'service-components';
 
@@ -99,6 +99,65 @@ function Evidence({ component }: { component: ServiceComponent }) {
 
 const iconLink = 'motion-fast inline-flex size-7 items-center justify-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg';
 
+function InstanceMenuItems({ instances }: { instances: NamedInstances['instances'] }) {
+  const details = useComponentInstanceDetails(instances);
+  const identified = instances.map((instance, index) => {
+    const detail = details[index].data?.instance;
+    return { ...instance, host: detail?.host?.name || instance.host, address: detail?.address || instance.address };
+  });
+  // Keep links in ID order during the initial lookup so responses do not move rows one by one.
+  if (details.every(detail => !detail.isPending)) identified.sort(compareInstanceIdentity);
+
+  return identified.map(({ id, host, address }) => {
+    const identity = [host, address].filter(Boolean).join(' · ');
+    return (
+      <DropdownMenuItem key={id} asChild className="justify-between font-mono">
+        <Link to={`/devices/middleware/${id}`}>
+          {identity && <span className="min-w-0 break-all">{identity}</span>}
+          <span className="shrink-0 text-xs tabular-nums text-muted">#{id}</span>
+        </Link>
+      </DropdownMenuItem>
+    );
+  });
+}
+
+function InstanceChip({ group: { name, instances }, monitor = false }: { group: NamedInstances; monitor?: boolean }) {
+  const { t } = useTranslation('telemetry');
+  const Icon = monitor ? Gauge : Database;
+  const hint = t(monitor ? 'services.components.monitorsHint' : 'services.components.middleware');
+  const label = <><Icon size={11} aria-hidden />{monitor ? t('services.components.monitors', { name }) : name}</>;
+  const className = `motion-fast inline-flex items-center gap-1 rounded px-1.5 font-mono text-[11px] ${monitor
+    ? 'border border-line text-muted leading-[16px] transition-colors hover:border-line-strong hover:text-fg'
+    : 'bg-accent-soft text-accent-text leading-[18px] transition-[filter] hover:brightness-125'}`;
+
+  if (instances.length === 1) {
+    return (
+      <Tooltip content={hint}>
+        <Link to={`/devices/middleware/${instances[0].id}`} className={className}>{label}</Link>
+      </Tooltip>
+    );
+  }
+
+  return (
+    <DropdownMenu>
+      <Tooltip content={hint}>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className={className}>
+            {label}
+            <span className="tabular-nums opacity-70">×{instances.length}</span>
+            <ChevronDown size={10} aria-hidden />
+          </button>
+        </DropdownMenuTrigger>
+      </Tooltip>
+      <DropdownMenuContent align="start" className="max-w-72">
+        <div role="presentation" className="max-h-60 overflow-y-auto">
+          <InstanceMenuItems instances={instances} />
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function Row({ component, seconds, quiet = false }: { component: ServiceComponent; seconds: number; quiet?: boolean }) {
   const { t } = useTranslation('telemetry');
   const abnormal = componentAbnormal(component);
@@ -107,26 +166,10 @@ function Row({ component, seconds, quiet = false }: { component: ServiceComponen
       <div role="cell" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span className={`truncate font-mono text-[13px] ${abnormal ? 'font-semibold text-fg' : quiet ? 'text-muted' : 'text-fg/90'}`}>{component.name}</span>
         {component.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
-        {instancesByName(component.middleware).map(mw => (
-          <Tooltip key={mw.id} content={t('services.components.middleware')}>
-            <Link to={`/devices/middleware/${mw.id}`} className="motion-fast inline-flex items-center gap-1 rounded bg-accent-soft px-1.5 font-mono text-[11px] leading-[18px] text-accent-text transition-[filter] hover:brightness-125">
-              <Database size={11} aria-hidden />
-              {mw.name}
-              {mw.count > 1 && <span className="tabular-nums opacity-70">×{mw.count}</span>}
-            </Link>
-          </Tooltip>
-        ))}
+        {instancesByName(component.middleware).map(group => <InstanceChip key={`middleware:${group.name}`} group={group} />)}
         {component.monitors?.length
-          ? instancesByName(component.monitors).map(mw => (
-            <Tooltip key={`m${mw.id}`} content={t('services.components.monitorsHint')}>
-              <Link to={`/devices/middleware/${mw.id}`} className="motion-fast inline-flex items-center gap-1 rounded border border-line px-1.5 font-mono text-[11px] leading-[16px] text-muted transition-colors hover:border-line-strong hover:text-fg">
-                <Gauge size={11} aria-hidden />
-                {t('services.components.monitors', { name: mw.name })}
-                {mw.count > 1 && <span className="tabular-nums opacity-70">×{mw.count}</span>}
-              </Link>
-            </Tooltip>
-          ))
-            : component.monitors_kind?.map(kind => (
+          ? instancesByName(component.monitors).map(group => <InstanceChip key={`monitor:${group.name}`} group={group} monitor />)
+          : component.monitors_kind?.map(kind => (
               <Tooltip key={`k${kind}`} content={t('services.components.monitorsHint')}>
                 <span className="inline-flex items-center gap-1 rounded border border-line px-1.5 font-mono text-[11px] leading-[16px] text-muted">
                   <Gauge size={11} aria-hidden />

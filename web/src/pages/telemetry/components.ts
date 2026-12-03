@@ -35,20 +35,30 @@ export function groupComponents(items: ServiceComponent[], { search = '', onlyAb
   return groups;
 }
 
+type ComponentInstance = ServiceComponent['middleware'][number] & {
+  host?: string;
+  address?: string;
+};
+
 export interface NamedInstances {
   name: string;
-  /** The first instance of that name, which the chip links to. */
-  id: number;
-  count: number;
+  instances: ComponentInstance[];
 }
 
-/** Instances that share a name (one per machine, say) collapsed into one entry, first-seen order kept. */
-export function instancesByName(list: readonly { id: number; name: string }[]): NamedInstances[] {
-  const out: NamedInstances[] = [];
+export function compareInstanceIdentity(a: ComponentInstance, b: ComponentInstance) {
+  return (a.host || a.address || '').localeCompare(b.host || b.address || '')
+    || (a.address ?? '').localeCompare(b.address ?? '')
+    || a.id - b.id;
+}
+
+/** Group by name in first-seen order, keeping every instance and ordering members by identity. */
+export function instancesByName(list: readonly ComponentInstance[]): NamedInstances[] {
+  const groups = new Map<string, NamedInstances>();
   for (const item of list) {
-    const seen = out.find(entry => entry.name === item.name);
-    if (seen) seen.count++;
-    else out.push({ name: item.name, id: item.id, count: 1 });
+    const group = groups.get(item.name);
+    if (group) group.instances.push(item);
+    else groups.set(item.name, { name: item.name, instances: [item] });
   }
-  return out;
+  for (const group of groups.values()) group.instances.sort(compareInstanceIdentity);
+  return [...groups.values()];
 }
