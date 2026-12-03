@@ -13,6 +13,9 @@ import (
 
 const casePathPrefix = "cases/incident-"
 
+// ErrCaseVersionConflict means a newer version of this incident's case is already stored.
+var ErrCaseVersionConflict = errors.New("a newer case version already exists")
+
 // CaseInput is a confirmed postmortem written out as a Markdown document.
 type CaseInput struct {
 	IncidentID      int64
@@ -22,7 +25,7 @@ type CaseInput struct {
 
 func casePath(incidentID int64) string { return fmt.Sprintf(casePathPrefix+"%d.md", incidentID) }
 
-// SaveCase stores (or replaces) the case of an incident: type "case", path "cases/incident-<id>.md", source "事件复盘".
+// SaveCase stores an incident case, replacing the previous document only when the version is current or newer.
 func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Document, error) {
 	select {
 	case m.importSlots <- struct{}{}:

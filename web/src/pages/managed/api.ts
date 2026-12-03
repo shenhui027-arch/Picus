@@ -8,7 +8,7 @@ import { api } from '../../lib/api';
  */
 export type ManagedKind = 'prometheus_rules' | 'alertmanager';
 
-export type DeliveryStatus = 'pending' | 'approved' | 'running' | 'applied' | 'failed' | 'rejected' | 'superseded' | 'cancelled';
+export type DeliveryStatus = 'pending' | 'approved' | 'running' | 'applied' | 'failed' | 'unknown' | 'rejected' | 'superseded' | 'cancelled';
 
 export interface DeviceCap {
   state: 'ok' | 'degraded' | 'unavailable' | 'missing';

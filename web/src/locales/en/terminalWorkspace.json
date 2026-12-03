@@ -83,6 +83,13 @@
     "text": "Its shell is still running; closing ends it along with any command it is running.",
     "confirm": "Close"
   },
+  "leave": {
+    "title": "Leave the terminal workspace?",
+    "text_one": "Leaving will close {{count}} terminal session.",
+    "text_other": "Leaving will close {{count}} terminal sessions.",
+    "stay": "Stay in workspace",
+    "confirm": "Close sessions and leave"
+  },
   "endWindow": {
     "title": "End this window now?",
     "text": "Every shell disconnects at once and running transfers are canceled. The window cannot be reopened; a new request is needed.",

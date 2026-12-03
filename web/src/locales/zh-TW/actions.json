@@ -406,6 +406,7 @@
     "reason_too_long": "理由最多 500 字",
     "not_found": "這個申請不存在",
     "not_pending": "這個申請已經處理過了",
+    "config_changed": "配置已更新，請查看最新的下發申請",
     "expired": "這個申請已過期，需重新發起",
     "self_approval": "不能批准自己發起的申請",
     "note_required": "請寫明拒絕原因",

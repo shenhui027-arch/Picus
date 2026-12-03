@@ -22,7 +22,7 @@ import {
  * approval or done.
  */
 export function ManagedDeliveryButton({ kind }: { kind: ManagedKind }) {
-  const { t } = useTranslation('managed');
+  const { t } = useTranslation(['managed', 'actions']);
   const [open, setOpen] = useState(false);
   const overview = useManaged(kind);
   const o = overview.data;
@@ -35,6 +35,7 @@ export function ManagedDeliveryButton({ kind }: { kind: ManagedKind }) {
         {t('button')}
         {o && o.pending > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-warn px-1 text-[10px] font-semibold leading-none text-bg">{o.pending}</span>}
         {o && o.pending === 0 && last?.status === 'failed' && <span className="size-1.5 rounded-full bg-bad" aria-label={t('status.failed')} />}
+        {o && o.pending === 0 && last?.status === 'unknown' && <span className="size-1.5 rounded-full bg-warn" aria-label={t('actions:status.unknown')} />}
       </Button>
       <Drawer open={open} onClose={() => setOpen(false)} title={t(`title.${kind}`)} width="w-[min(560px,100vw)]">
         <ManagedBody kind={kind} overview={overview.data} loading={overview.isPending} error={overview.error?.message} />
@@ -240,13 +241,13 @@ function AddTarget({ kind, candidates, selfApproval, first }: { kind: ManagedKin
 }
 
 const statusTone: Record<DeliveryStatus, Tone> = {
-  pending: 'warn', approved: 'info', running: 'info', applied: 'ok', failed: 'bad', rejected: 'neutral', superseded: 'neutral', cancelled: 'neutral',
+  pending: 'warn', approved: 'info', running: 'info', applied: 'ok', failed: 'bad', unknown: 'warn', rejected: 'neutral', superseded: 'neutral', cancelled: 'neutral',
 };
 
 function StatusIcon({ status }: { status: DeliveryStatus }) {
-  const Icon = { pending: Clock, approved: Clock, running: Loader2, applied: CheckCircle2, failed: XCircle, rejected: Ban, superseded: Ban, cancelled: Ban }[status];
+  const Icon = { pending: Clock, approved: Clock, running: Loader2, applied: CheckCircle2, failed: XCircle, unknown: AlertTriangle, rejected: Ban, superseded: Ban, cancelled: Ban }[status];
   const tint = { pending: 'bg-warn-soft text-warn', approved: 'bg-info-soft text-info', running: 'bg-info-soft text-info', applied: 'bg-ok-soft text-ok',
-    failed: 'bg-bad-soft text-bad-text', rejected: 'bg-panel-2 text-muted', superseded: 'bg-panel-2 text-dim', cancelled: 'bg-panel-2 text-muted' }[status];
+    failed: 'bg-bad-soft text-bad-text', unknown: 'bg-warn-soft text-warn', rejected: 'bg-panel-2 text-muted', superseded: 'bg-panel-2 text-dim', cancelled: 'bg-panel-2 text-muted' }[status];
   return (
     <span className={cx('relative z-10 grid size-6 shrink-0 place-items-center rounded-full', tint)}>
       <Icon size={13} aria-hidden className={status === 'running' ? 'animate-spin' : undefined} />
@@ -255,7 +256,7 @@ function StatusIcon({ status }: { status: DeliveryStatus }) {
 }
 
 function DeliveryRow({ kind, delivery: d, me, index, last }: { kind: ManagedKind; delivery: Delivery; me?: string; index: number; last: boolean }) {
-  const { t } = useTranslation('managed');
+  const { t } = useTranslation(['managed', 'actions']);
   const timezone = useTimezone();
   const decide = useDecide(kind);
   const [rejecting, setRejecting] = useState(false);
@@ -268,7 +269,7 @@ function DeliveryRow({ kind, delivery: d, me, index, last }: { kind: ManagedKind
       <StatusIcon status={d.status} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
-          <Badge tone={statusTone[d.status]}>{t(`status.${d.status}`)}</Badge>
+          <Badge tone={statusTone[d.status]}>{d.status === 'unknown' ? t('actions:status.unknown') : t(`status.${d.status}`)}</Badge>
           <span className="font-medium">{d.device_name}</span>
           <span className="font-mono text-[11px] text-dim" title={d.sha256}>{d.sha256.slice(0, 8)}</span>
           {d.result_code === 'unchanged' && <span className="text-xs text-dim">{t('unchanged')}</span>}
@@ -283,6 +284,7 @@ function DeliveryRow({ kind, delivery: d, me, index, last }: { kind: ManagedKind
             {d.result_message && t(`result.${d.result_code}`, { defaultValue: '' }) && <span className="mt-0.5 block text-muted">{d.result_message}</span>}
           </p>
         )}
+        {d.status === 'unknown' && <p className="m-0 mt-1 text-xs text-warn">{t(d.result_code === 'interrupted' ? 'actions:failure.interrupted' : 'actions:failure.no_answer')}</p>}
         {d.status === 'applied' && d.result_message && <p className="m-0 mt-1 text-xs text-warn">{d.result_message}</p>}
         {d.status === 'cancelled' && <p className="m-0 text-xs text-muted">{t(`result.${d.result_code}`, { defaultValue: d.result_message || d.result_code })}</p>}
         {d.started_before_disable && <p className="m-0 text-xs text-warn">{t('inFlight')}</p>}

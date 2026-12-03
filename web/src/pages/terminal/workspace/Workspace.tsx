@@ -21,6 +21,7 @@ import { TabView } from './TabView';
 import { TopBar } from './TopBar';
 import { schemeById } from './themes';
 import { TransferQueue } from './transfers';
+import { WorkspaceLeaveDialog } from './WorkspaceLeaveDialog';
 
 /** End reasons that mean the whole window is over, not just one shell. */
 /** How long an exited shell's pane stays up before it closes. */
@@ -150,8 +151,9 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const over = win.status !== 'active' || expired || gone !== null;
   const activeTab = state.tabs.find(tab => tab.id === state.active);
   const allPanes = state.tabs.flatMap(tab => paneIds(tab.layout));
+  const activeSessions = over ? 0 : allPanes.filter(id => isRunning(registry.current.get(id))).length;
   // Shells in other browser tabs count against the window's limit too; the server's count includes them.
-  const shells = over ? 0 : Math.max(allPanes.filter(id => isRunning(registry.current.get(id))).length, win.active_sessions ?? 0);
+  const shells = over ? 0 : Math.max(activeSessions, win.active_sessions ?? 0);
   const canOpen = !over && shells < maxShells;
   const filesAllowed = win.upload || win.download;
   const scheme = schemeById(settings.scheme);
@@ -280,14 +282,6 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     setFinding(false);
     if (!ended) void client.invalidateQueries({ queryKey: windowKey(win.id) });
   }, [over, gone, win.status, win.end_reason, win.id, client]);
-
-  // Closing the browser tab ends the shells; the browser's own prompt is the only brake there is.
-  useEffect(() => {
-    if (shells === 0) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [shells]);
 
   // Shortcuts while the focus is outside a terminal (the tab strip, the files panel); inside one the pane handles them.
   useEffect(() => {
@@ -650,6 +644,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
           </div>
         )}
       </div>
+
+      <WorkspaceLeaveDialog activeSessions={activeSessions} onStay={focusAfterDialog} />
 
       <ConfirmDialog
         open={!!closeAsk}

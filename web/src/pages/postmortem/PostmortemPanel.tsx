@@ -9,75 +9,17 @@ import { useMe } from '../../lib/session';
 import { Badge, Button, ConfirmDialog, EmptyState, Panel, Spinner, TagInput, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import {
-  editableOf, useCreatePostmortem, usePostmortemStep, usePostmortemView, useReloadPostmortem, useSavePostmortem,
-  type AiField, type Editable, type Postmortem, type PostmortemView,
+  useCreatePostmortem, usePostmortemStep, usePostmortemView, useReloadPostmortem, useSavePostmortem,
+  type AiField, type Postmortem, type PostmortemView,
 } from './api';
-import { ActionItemsEditor, AiMark, Disposal, ImpactFacts, LongText, PostmortemBadge, ReadText, Section, TimelineEditor, type Keyed } from './parts';
+import { createDraft, isDirty, isOutdated, keepChanges, newKey, saveBody, syncDraft, type Draft, type Form } from './draft';
+import { ActionItemsEditor, AiMark, Disposal, ImpactFacts, LongText, PostmortemBadge, ReadText, Section, TimelineEditor } from './parts';
 
 /** A disabled button shows no tooltip of its own, so the reason hangs on a focusable wrapper. */
 function WithReason({ reason, children }: { reason: string | null; children: ReactElement }) {
   if (!reason) return children;
   return <Tooltip content={reason}><span tabIndex={0} className="inline-flex [&>button]:pointer-events-none">{children}</span></Tooltip>;
 }
-
-let lastKey = 0;
-const newKey = () => ++lastKey;
-
-/** The form keeps a key on every list row so rows can animate in and out; the server never sees it. */
-interface Form extends Omit<Editable, 'timeline' | 'action_items'> {
-  timeline: Keyed<Editable['timeline'][number]>[];
-  action_items: Keyed<Editable['action_items'][number]>[];
-}
-
-const byTime = (a: { at: string }, b: { at: string }) => new Date(a.at).getTime() - new Date(b.at).getTime();
-
-function toForm(postmortem: Postmortem): Form {
-  const editable = editableOf(postmortem);
-  return {
-    ...editable,
-    timeline: editable.timeline.map(item => ({ ...item, key: newKey() })),
-    action_items: editable.action_items.map(item => ({ ...item, key: newKey() })),
-  };
-}
-
-/** What a save sends: rows without their keys, the timeline in order, follow-ups with no text left out. */
-function toEditable(form: Form | Editable): Editable {
-  return {
-    summary: form.summary,
-    services: form.services,
-    timeline: [...form.timeline]
-      .sort(byTime)
-      .map(({ at, text, actor, phase, source, truncated, omitted }) => ({
-        at,
-        text,
-        actor,
-        ...(phase ? { phase } : {}),
-        ...(source ? { source } : {}),
-        truncated,
-        omitted,
-      })),
-    root_cause: form.root_cause,
-    lessons: form.lessons,
-    action_items: form.action_items
-      .filter(
-        item =>
-          item.text.trim() ||
-          item.owner.trim() ||
-          Boolean(item.type) ||
-          Boolean(item.due?.trim()),
-      )
-      .map(({ text, type, owner, due, status }) => ({
-        text: text.trim(),
-        ...(type ? { type } : {}),
-        owner: owner.trim(),
-        ...(due?.trim() ? { due: due.trim() } : {}),
-        status,
-      })),
-    ai_fields: [...form.ai_fields].sort(),
-  };
-}
-
-const sameAs = (form: Form, postmortem: Postmortem) => JSON.stringify(toEditable(form)) === JSON.stringify(toEditable(editableOf(postmortem)));
 
 /** The longest root cause a postmortem keeps, in characters, as the server counts them. */
 const rootCauseMax = 4000;
@@ -91,18 +33,18 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const postmortem = view.postmortem as Postmortem;
   const confirmed = postmortem.status === 'confirmed';
 
-  const [form, setForm] = useState(() => toForm(postmortem));
-  const [syncedVersion, setSyncedVersion] = useState(postmortem.version);
+  const [editor, setEditor] = useState(() => createDraft(postmortem));
+  const [preview, setPreview] = useState<{ draft: Draft; confirmed: boolean } | null>(null);
+  const form = preview?.draft.form ?? editor.form;
+  const editable = canEdit && !preview;
+  const setForm = (update: (current: Form) => Form) => setEditor(current => ({ ...current, form: update(current.form) }));
   // Each AI-filled field gets a new revision, so its new text eases in rather than snapping.
   const [revisions, setRevisions] = useState<Record<AiField, number>>({ summary: 0, root_cause: 0, lessons: 0 });
   const fresh = useRef(new Set<number>()).current;
-  const dirty = !sameAs(form, postmortem);
+  const dirty = isDirty(editor);
 
-  // A change made elsewhere (another tab, another person) is taken in while there is nothing unsaved here.
-  if (postmortem.version !== syncedVersion) {
-    setSyncedVersion(postmortem.version);
-    if (!dirty) setForm(toForm(postmortem));
-  }
+  const synced = syncDraft(editor, postmortem);
+  if (synced !== editor) setEditor(synced);
 
   const save = useSavePostmortem(incidentId);
   const confirm = usePostmortemStep(incidentId, 'confirm');
@@ -110,38 +52,48 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const saveCase = usePostmortemStep(incidentId, 'case');
   const busy = save.isPending || confirm.isPending || draft.isPending || saveCase.isPending;
   const failed = [save, confirm, draft, saveCase].find(mutation => mutation.isError)?.error ?? null;
-  const conflict = failed instanceof ApiError && failed.code === 'postmortem.conflict';
+  const conflict = isOutdated(editor, postmortem) || (failed instanceof ApiError && failed.code === 'postmortem.conflict');
   const reopened = !view.eligible;
   const reloadView = useReloadPostmortem(incidentId);
-  const [reloading, setReloading] = useState(false);
+  const [reloading, setReloading] = useState<'load' | 'review' | null>(null);
 
   const [asking, setAsking] = useState<'draft' | 'confirm' | 'import' | null>(null);
   const leave = useLeaveGuard(dirty && canEdit);
 
   const adopt = (next: PostmortemView) => {
     if (!next.postmortem) return;
-    setSyncedVersion(next.postmortem.version);
-    setForm(toForm(next.postmortem));
+    setEditor(createDraft(next.postmortem));
   };
   const reset = () => [save, confirm, draft, saveCase].forEach(mutation => mutation.reset());
-  /** Takes the server's copy over the form; what was typed and not saved is dropped. */
-  const reload = async () => {
-    setReloading(true);
+  const resolve = (next: Draft) => {
+    setEditor(next);
+    setPreview(null);
+    reset();
+  };
+  const reload = async (action: 'load' | 'review') => {
+    setReloading(action);
     try {
-      adopt(await reloadView());
-      reset();
+      const latest = (await reloadView()).postmortem;
+      if (!latest) return;
+      const next = createDraft(latest);
+      if (action === 'review') setPreview({ draft: next, confirmed: latest.status === 'confirmed' });
+      else resolve(next);
     } catch {
       // The conflict note stays; the button can be pressed again.
     } finally {
-      setReloading(false);
+      setReloading(null);
     }
+  };
+  const reviewOrKeep = () => {
+    if (!preview || isOutdated(preview.draft, postmortem)) void reload('review');
+    else resolve(keepChanges(editor, preview.draft, preview.confirmed));
   };
 
   /** Saves pending edits first, so a step never acts on an older version than the one on screen. */
   const flush = async (): Promise<number | null> => {
-    if (!dirty) return postmortem.version;
+    if (!dirty) return editor.base.version;
     try {
-      const saved = await save.mutateAsync({ id: postmortem.id, body: { ...toEditable(form), version: postmortem.version } });
+      const saved = await save.mutateAsync({ id: postmortem.id, body: saveBody(editor) });
       adopt(saved);
       return saved.postmortem?.version ?? null;
     } catch {
@@ -149,6 +101,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
     }
   };
   const runStep = async (step: typeof confirm, after?: (view: PostmortemView) => void) => {
+    if (conflict) return;
     reset();
     const version = await flush();
     if (version === null) return;
@@ -192,7 +145,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const textField = (field: AiField, label: string, max: number, extra?: ReactElement | false) => (
     <Section title={label} extra={<>{aiOn(field) && <AiMark />}{extra}</>}>
       <div key={revisions[field]} className={revisions[field] ? 'ui-swap' : undefined}>
-        {canEdit ? <LongText label={label} value={form[field]} maxLength={max} onChange={value => setText(field, value)} /> : <ReadText text={form[field]} />}
+        {editable ? <LongText label={label} value={form[field]} maxLength={max} onChange={value => setText(field, value)} /> : <ReadText text={form[field]} />}
       </div>
     </Section>
   );
@@ -231,7 +184,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
         ) : (
           <span className="text-xs text-dim">{t('page.unpublished')}</span>
         )}
-        {canEdit && (
+        {editable && (
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {!confirmed && (
               <WithReason reason={draftReason}>
@@ -260,7 +213,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
               <WithReason reason={saveReason}>
                 <Button
                   variant="primary" className="ui-reveal" disabled={busy || conflict || !!saveReason}
-                  onClick={() => { reset(); save.mutate({ id: postmortem.id, body: { ...toEditable(form), version: postmortem.version } }, { onSuccess: adopt }); }}
+                  onClick={() => { reset(); void flush(); }}
                 >
                   {save.isPending && <Spinner />}{t('save')}
                 </Button>
@@ -268,11 +221,12 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             )}
           </div>
         )}
-        {conflict && (
-          <p role="alert" className="ui-reveal m-0 flex basis-full flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-warn">
-            {t('conflict.text')}
-            <Button size="sm" disabled={reloading} onClick={() => void reload()}>{reloading && <Spinner />}{t('conflict.reload')}</Button>
-          </p>
+        {canEdit && (conflict || preview) && (
+          <div className="ui-reveal flex basis-full flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-warn">
+            <span role="alert">{t(preview ? 'conflict.review' : 'conflict.text')}</span>
+            <Button size="sm" disabled={!!reloading || busy} onClick={() => void reload('load')}>{reloading === 'load' && <Spinner />}{t('conflict.reload')}</Button>
+            <Button size="sm" disabled={!!reloading || busy} onClick={reviewOrKeep}>{reloading === 'review' && <Spinner />}{t('conflict.keep')}</Button>
+          </div>
         )}
         {failed && !conflict && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{failed.message}</p>}
       </div>
@@ -283,11 +237,11 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             {textField('summary', t('fields.summary'), 2000)}
             <Section title={t('fields.timeline')}>
               <TimelineEditor
-                items={form.timeline} editable={canEdit} timezone={timezone} fresh={fresh} newKey={newKey}
+                items={form.timeline} editable={editable} timezone={timezone} fresh={fresh} newKey={newKey}
                 onChange={update => setForm(current => ({ ...current, timeline: update(current.timeline) }))}
               />
             </Section>
-            {textField('root_cause', t('fields.rootCause'), rootCauseMax, canImport && (
+            {textField('root_cause', t('fields.rootCause'), rootCauseMax, editable && canImport && (
               <Button
                 variant="ghost" size="sm" className="ml-auto" disabled={busy || conflict}
                 onClick={() => (form.root_cause.trim() ? setAsking('import') : importConclusion())}
@@ -297,7 +251,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             ))}
             <Section title={t('fields.actionItems')}>
               <ActionItemsEditor
-                items={form.action_items} editable={canEdit} timezone={timezone} fresh={fresh} newKey={newKey}
+                items={form.action_items} editable={editable} timezone={timezone} fresh={fresh} newKey={newKey}
                 onChange={update => setForm(current => ({ ...current, action_items: update(current.action_items) }))}
               />
             </Section>
@@ -308,7 +262,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
         <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
           <Panel title={t('fields.impact')}>
             <div className="flex flex-col gap-3 px-4 py-3">
-              {canEdit ? (
+              {editable ? (
                 <TagInput
                   aria-label={t('impact.services')} placeholder={t('impact.addService')} value={form.services} max={30} mono
                   accept={word => word.length <= 100} onChange={services => setForm(current => ({ ...current, services }))}
@@ -376,8 +330,8 @@ export function PostmortemPanel({ incidentId }: { incidentId: number }) {
       </div>
     );
   }
-  if (view.isError) {
-    return <Panel><EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void view.refetch()}>{t('retry')}</Button>}>{view.error.message}</EmptyState></Panel>;
+  if (!view.data) {
+    return <Panel><EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void view.refetch()}>{t('retry')}</Button>}>{view.error?.message}</EmptyState></Panel>;
   }
   if (!view.data.postmortem) {
     return (

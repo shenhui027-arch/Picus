@@ -114,6 +114,7 @@ var (
 	errNoModel          = refusal{http.StatusConflict, "postmortem.model_not_configured", "没有可用的模型，请先在设置里配置"}
 	errDraftFailed      = refusal{http.StatusBadGateway, "postmortem.draft_failed", "AI 起草失败，请稍后重试"}
 	errNotConfirmed     = refusal{http.StatusConflict, "postmortem.not_confirmed", "复盘确认后才能存为案例"}
+	errCaseVersion      = refusal{http.StatusConflict, "postmortem.case_version_conflict", "已有更新的案例版本"}
 )
 
 func invalid(text string) refusal {
@@ -559,5 +560,8 @@ func (m *Module) saveCase(ctx context.Context, user auth.User, id int64) (int64,
 	}
 	title, markdown := caseDocument(m.present(p), inc, m.impact(inc), d, m.deps.Location)
 	_, err = m.deps.Knowledge.SaveCase(ctx, user, knowledge.CaseInput{IncidentID: p.IncidentID, Version: p.Version, Title: title, Markdown: markdown})
+	if errors.Is(err, knowledge.ErrCaseVersionConflict) {
+		return 0, errCaseVersion
+	}
 	return p.IncidentID, err
 }

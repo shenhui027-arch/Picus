@@ -219,6 +219,13 @@ function useRequestMutation<Input>(request: (input: Input) => Promise<ActionRequ
   const client = useQueryClient();
   return useMutation({
     mutationFn: request,
+    onError: error => {
+      if (error instanceof ApiError && error.code === 'actions.config_changed') {
+        void client.invalidateQueries({ queryKey: ['actions'] });
+        void client.invalidateQueries({ queryKey: ['managed'] });
+        void client.invalidateQueries({ queryKey: ['home', 'todo'] });
+      }
+    },
     onSuccess: result => {
       client.setQueryData(['actions', 'approval', result.id], result);
       void client.invalidateQueries({ queryKey: ['actions', 'approvals'] });

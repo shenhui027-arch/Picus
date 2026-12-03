@@ -183,12 +183,14 @@ func TestRetention(t *testing.T) {
 		       ($1, 'current-applied', 0, 'applied', 'manual', 'test', $2, $2),
 		       ($1, 'old-failed', 0, 'failed', 'manual', 'test', $2, $2),
 		       ($1, 'recent-failed', 0, 'failed', 'manual', 'test', $2, $3),
+		       ($1, 'old-unknown', 0, 'unknown', 'manual', 'test', $2, $2),
+		       ($1, 'recent-unknown', 0, 'unknown', 'manual', 'test', $2, $3),
 		       ($1, 'running', 0, 'running', 'manual', 'test', $2, NULL)`, target, old, recent)
 
 	if err := w.purge(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	for table, want := range map[string]int64{"incidents": 14, "notify_deliveries": 16, "audit_log": 503, "topology_presence_changes": 2, "local_alerts": 5, "managed_deliveries": 5} {
+	for table, want := range map[string]int64{"incidents": 14, "notify_deliveries": 16, "audit_log": 503, "topology_presence_changes": 2, "local_alerts": 5, "managed_deliveries": 7} {
 		check(want, fmt.Sprintf("SELECT count(*) FROM %s", table))
 	}
 
@@ -235,6 +237,6 @@ func TestRetention(t *testing.T) {
 	check(0, `SELECT count(*) FROM topology_presence_changes WHERE name = 'old'`)
 	check(3, `SELECT count(*) FROM local_alerts WHERE fingerprint IN ('new', 'firing', 'unpublished')`)
 	check(0, `SELECT count(*) FROM local_alerts WHERE fingerprint IN ('old', 'cascade')`)
-	check(3, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1 AND sha256 IN ('current-applied', 'recent-failed', 'running')`, target)
-	check(0, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1 AND sha256 IN ('old-applied', 'old-failed')`, target)
+	check(4, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1 AND sha256 IN ('current-applied', 'recent-failed', 'recent-unknown', 'running')`, target)
+	check(0, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1 AND sha256 IN ('old-applied', 'old-failed', 'old-unknown')`, target)
 }

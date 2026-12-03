@@ -32,6 +32,16 @@ func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
 
 func testDB(t *testing.T) *pgxpool.Pool { return testDatabase.Pool(t) }
 
+func latestReconcileJob(t *testing.T, pool *pgxpool.Pool, targetID int64) *jobs.Job[reconcileArgs] {
+	t.Helper()
+	var job jobs.Job[reconcileArgs]
+	if err := pool.QueryRow(t.Context(), `SELECT id, args FROM jobs WHERE kind = 'managed_reconcile'
+		AND (args->>'target_id')::bigint = $1 ORDER BY id DESC LIMIT 1`, targetID).Scan(&job.ID, &job.Args); err != nil {
+		t.Fatal(err)
+	}
+	return &job
+}
+
 type fakeDevices struct {
 	list   []devices.Device
 	writes []edgeproto.ManagedWriteParams
@@ -113,33 +123,22 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 
 	waitForChange := func(actor, want string, afterID int64) int64 {
 		t.Helper()
-		wait, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		ticker := time.NewTicker(10 * time.Millisecond)
-		defer ticker.Stop()
-		m.Changed(KindAlertmanager, actor)
-		for {
-			var id int64
-			var requestedBy, status string
-			var hasContent bool
-			err := pool.QueryRow(wait, `SELECT id, requested_by, status, sealed IS NOT NULL FROM managed_deliveries
-				WHERE target_id = $1 AND id > $2 AND "trigger" = 'change' ORDER BY id DESC LIMIT 1`, target.ID, afterID).
-				Scan(&id, &requestedBy, &status, &hasContent)
-			if err == nil {
-				if requestedBy != want || status != StatusPending || !hasContent {
-					t.Fatalf("delivery %d: requester = %q, status = %q, sealed present = %v", id, requestedBy, status, hasContent)
-				}
-				return id
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				t.Fatal(err)
-			}
-			select {
-			case <-wait.Done():
-				t.Fatalf("timed out waiting for a proposal by %q", want)
-			case <-ticker.C:
-			}
+		if err := m.Changed(ctx, KindAlertmanager, actor); err != nil {
+			t.Fatal(err)
 		}
+		if err := (reconcileWorker{m}).Work(ctx, latestReconcileJob(t, pool, target.ID)); err != nil {
+			t.Fatal(err)
+		}
+		var id int64
+		var requestedBy, status string
+		var hasContent bool
+		err := pool.QueryRow(ctx, `SELECT id, requested_by, status, sealed IS NOT NULL FROM managed_deliveries
+			WHERE target_id = $1 AND id > $2 AND "trigger" = 'change' ORDER BY id DESC LIMIT 1`, target.ID, afterID).
+			Scan(&id, &requestedBy, &status, &hasContent)
+		if err != nil || requestedBy != want || status != StatusPending || !hasContent {
+			t.Fatalf("delivery %d: requester = %q, status = %q, sealed present = %v (%v)", id, requestedBy, status, hasContent, err)
+		}
+		return id
 	}
 	firstID := waitForChange("alice", "alice", 0)
 	if _, err := m.decide(ctx, firstID, alice, true, ""); !errors.As(err, &refusal) || refusal.Code != "managed.self_approval" {
@@ -258,10 +257,196 @@ func mustJSON(t *testing.T, v any) []byte {
 	return b
 }
 
-// An approved delivery that runs after a newer one was applied is superseded without reaching the
-// Edge; an Edge that does not answer in time fails the delivery with "timeout". Both drop the
-// sealed content.
-func TestOutOfOrderSupersededAndTimeout(t *testing.T) {
+func TestReconcileOnlyCurrentDesiredVersion(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		name := "manual approval"
+		if auto {
+			name = "auto approval"
+		}
+		t.Run(name, func(t *testing.T) {
+			pool := testDB(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			var edgeID int64
+			if err := pool.QueryRow(ctx, `INSERT INTO devices (name, facts) VALUES ('prometheus', '{}') RETURNING id`).Scan(&edgeID); err != nil {
+				t.Fatal(err)
+			}
+			devs := &fakeDevices{answer: edgeproto.ManagedWriteResult{OK: true}, list: []devices.Device{{ID: edgeID, Name: "prometheus", Status: "online",
+				Facts: edgeproto.HostFacts{Capabilities: []edgeproto.Capability{{Name: edgeproto.CapManagedPrometheusRules, Granted: true, State: edgeproto.StateOK}}}}}}
+			box, err := secrets.New("test-master-key-test-master-key-00")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var content atomic.Value
+			content.Store("old rules")
+			entered, release := make(chan struct{}), make(chan struct{})
+			source := SourceFuncs{
+				ReadyFunc: func(context.Context) (string, string) { return "", "" },
+				ContentFunc: func(ctx context.Context) ([]byte, error) {
+					value := content.Load().(string)
+					if value == "old rules" {
+						close(entered)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					}
+					return []byte(value), nil
+				},
+			}
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			newModule := func() *Module {
+				return New(pool, jobs.New(pool, log), box, devs, func() bool { return true }, map[string]Source{KindPrometheusRules: source}, log)
+			}
+			m := newModule()
+			target, err := m.createTarget(ctx, KindPrometheusRules, edgeID, auto, auth.User{Username: "editor", Role: "admin"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := `INSERT INTO catalog_versions (category, entry_key, version, op, source, layer, actor)
+				VALUES ('alert-rules', 'example', $1, 'update', 'ui', 'ui', $2)`
+			if _, err := pool.Exec(ctx, record, 1, "earlier"); err != nil {
+				t.Fatal(err)
+			}
+			first := latestReconcileJob(t, pool, target.ID)
+			rollback := errors.New("configuration save failed")
+			if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, record, 2, "rolled-back"); err != nil {
+					return err
+				}
+				return rollback
+			}); !errors.Is(err, rollback) {
+				t.Fatal(err)
+			}
+			if job := latestReconcileJob(t, pool, target.ID); job.Args.Version != 1 || job.ID != first.ID {
+				t.Fatalf("rolled-back save changed durable work: %+v", job)
+			}
+
+			done := make(chan error, 1)
+			go func() { done <- (reconcileWorker{m}).Work(ctx, first) }()
+			select {
+			case <-entered:
+			case err := <-done:
+				t.Fatalf("older job exited before obtaining its content: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			content.Store("new rules")
+			if _, err := pool.Exec(ctx, record, 2, "later"); err != nil {
+				t.Fatal(err)
+			}
+			// A new module has only the persisted job and the current configuration.
+			restarted := newModule()
+			latest := latestReconcileJob(t, pool, target.ID)
+			for _, job := range []*jobs.Job[reconcileArgs]{latest, first, latest} {
+				if err := (reconcileWorker{restarted}).Work(ctx, job); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+
+			var count, id, version int64
+			var status, actor string
+			if err := pool.QueryRow(ctx, `SELECT count(*) OVER (), id, desired_version, status, requested_by
+				FROM managed_deliveries WHERE target_id = $1 ORDER BY id DESC LIMIT 1`, target.ID).
+				Scan(&count, &id, &version, &status, &actor); err != nil || count != 1 || version != 2 || actor != "later" {
+				t.Fatalf("deliveries=%d id=%d version=%d status=%s actor=%s (%v)", count, id, version, status, actor, err)
+			}
+			if !auto && status != StatusPending || auto && status != StatusApproved {
+				t.Fatalf("approval state = %q for auto approval %v", status, auto)
+			}
+			if auto {
+				if err := restarted.execute(ctx, id); err != nil || len(devs.writes) != 1 || devs.writes[0].Content != "new rules" {
+					t.Fatalf("Edge writes = %+v (%v)", devs.writes, err)
+				}
+			}
+		})
+	}
+}
+
+func TestStaleManagedApprovalIsSuperseded(t *testing.T) {
+	for _, tc := range []struct {
+		name, readyCode string
+		generationFails bool
+		decide          bool
+	}{
+		{name: "source not ready", readyCode: "not_external"},
+		{name: "generation fails on last attempt", generationFails: true},
+		{name: "reviewer decides before reconciliation", decide: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := testDB(t)
+			ctx := t.Context()
+			var deviceID, targetID int64
+			if err := pool.QueryRow(ctx, `INSERT INTO devices (name) VALUES ('managed') RETURNING id`).Scan(&deviceID); err != nil {
+				t.Fatal(err)
+			}
+			if err := pool.QueryRow(ctx, `INSERT INTO managed_targets (kind, device_id, created_by, updated_by, desired_version)
+				VALUES ($1, $2, 'editor', 'editor', 2) RETURNING id`, KindAlertmanager, deviceID).Scan(&targetID); err != nil {
+				t.Fatal(err)
+			}
+			pending := func(version int64) (id, approvalID int64) {
+				t.Helper()
+				if err := pool.QueryRow(ctx, `INSERT INTO managed_deliveries
+					(target_id, sha256, size, sealed, status, "trigger", requested_by, desired_version)
+					VALUES ($1, 'digest', 1, decode('01', 'hex'), 'pending', 'change', 'editor', $2) RETURNING id, approval_id`,
+					targetID, version).Scan(&id, &approvalID); err != nil {
+					t.Fatal(err)
+				}
+				return id, approvalID
+			}
+			old, approvalID := pending(1)
+			current, _ := pending(2)
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			m := New(pool, jobs.New(pool, log), nil, nil, func() bool { return false }, map[string]Source{
+				KindAlertmanager: SourceFuncs{
+					ReadyFunc: func(context.Context) (string, string) { return tc.readyCode, "source is not ready" },
+					ContentFunc: func(context.Context) ([]byte, error) {
+						return nil, errors.New("source failed to generate content")
+					},
+				},
+			}, log)
+			if tc.decide {
+				for range 2 {
+					var conflict *actions.Error
+					err := m.DecideApproval(ctx, approvalID, auth.User{Username: "reviewer", Role: "admin"}, true, "")
+					if !errors.As(err, &conflict) || conflict.Code != "config_changed" || conflict.Status != http.StatusConflict {
+						t.Fatalf("decision on obsolete version: %v", err)
+					}
+				}
+			} else {
+				job := &jobs.Job[reconcileArgs]{Attempt: 5, MaxAttempts: 5, Args: reconcileArgs{TargetID: targetID, Version: 2, Actor: "editor"}}
+				err := (reconcileWorker{m}).Work(ctx, job)
+				if (err != nil) != tc.generationFails {
+					t.Fatalf("reconcile error = %v, want an error = %v", err, tc.generationFails)
+				}
+			}
+			var status string
+			var cleared, finished bool
+			if err := pool.QueryRow(ctx, `SELECT status, sealed IS NULL, finished_at IS NOT NULL FROM managed_deliveries WHERE id = $1`, old).
+				Scan(&status, &cleared, &finished); err != nil || status != StatusSuperseded || !cleared || !finished {
+				t.Fatalf("obsolete approval = %s, sealed cleared = %v, finished = %v (%v)", status, cleared, finished, err)
+			}
+			var count int
+			if err := pool.QueryRow(ctx, `SELECT count(*), max(status) FILTER (WHERE id = $2) FROM managed_deliveries WHERE target_id = $1`, targetID, current).
+				Scan(&count, &status); err != nil || count != 2 || status != StatusPending {
+				t.Fatalf("after reconciliation: deliveries = %d, current approval = %s (%v)", count, status, err)
+			}
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'managed.delivery.supersede'
+				AND target = 'managed_delivery:' || $1::bigint::text`, old).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("supersede audits = %d (%v)", count, err)
+			}
+		})
+	}
+}
+
+// An out-of-order approval cannot roll back a newer write. A lost result forces a new proposal
+// even when the desired file matches the last confirmed application.
+func TestOutOfOrderAndLostReceipt(t *testing.T) {
 	pool := testDB(t)
 	ctx := context.Background()
 	var edgeID int64
@@ -330,8 +515,46 @@ func TestOutOfOrderSupersededAndTimeout(t *testing.T) {
 	if err := m.execute(ctx, late); err != nil {
 		t.Fatal(err)
 	}
-	if status, code, sealed := state(late); status != StatusFailed || code != "timeout" || sealed {
+	if status, code, sealed := state(late); status != StatusUnknown || code != "no_answer" || sealed {
 		t.Fatalf("timed out delivery %s %s, sealed kept = %v", status, code, sealed)
+	}
+	var approvalStatus string
+	if err := pool.QueryRow(ctx, `SELECT a.status FROM approval_requests a JOIN managed_deliveries d ON a.id = d.approval_id WHERE d.id = $1`, late).
+		Scan(&approvalStatus); err != nil || approvalStatus != actions.StatusUnknown {
+		t.Fatalf("approval center status = %q (%v)", approvalStatus, err)
+	}
+	content.Store("a: 2\n")
+	correction, err := m.propose(ctx, target.ID, alice, false)
+	if err != nil || correction.Status != StatusPending || correction.ID <= late {
+		t.Fatalf("correction after lost receipt: %+v (%v)", correction, err)
+	}
+	devs.err = nil
+	if _, err := m.decide(ctx, correction.ID, bob, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.execute(ctx, correction.ID); err != nil || len(devs.writes) != 3 || devs.writes[2].Content != "a: 2\n" {
+		t.Fatalf("correction did not reach Edge: %+v (%v)", devs.writes, err)
+	}
+}
+
+func TestClassifyDeliveryWithoutReceipt(t *testing.T) {
+	for _, tt := range []struct {
+		name, raw, status, code string
+		err                     error
+	}{
+		{"offline before send", "", StatusFailed, "device_offline", devices.ErrNotConnected},
+		{"cancelled before send", "", StatusFailed, "request_not_sent", errors.Join(devices.ErrRequestNotSent, context.DeadlineExceeded)},
+		{"disconnected after send", "", StatusUnknown, "no_answer", devices.ErrDisconnected},
+		{"timed out waiting for receipt", "", StatusUnknown, "no_answer", context.DeadlineExceeded},
+		{"missing receipt payload", `{}`, StatusUnknown, "no_answer", nil},
+		{"explicit refusal", `{"ok":false,"code":"reload_failed"}`, StatusFailed, "reload_failed", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status, result := classify(json.RawMessage(tt.raw), tt.err)
+			if status != tt.status || result.Code != tt.code {
+				t.Fatalf("delivery outcome = %s/%s, want %s/%s", status, result.Code, tt.status, tt.code)
+			}
+		})
 	}
 }
 
@@ -543,16 +766,13 @@ func TestDisableCancelsQueuedDeliveries(t *testing.T) {
 	if err := retryModule.execute(ctx, retrying); err != nil || len(retryDevs.writes) != 0 {
 		t.Fatalf("retry on disabled target: Edge calls = %d (%v)", len(retryDevs.writes), err)
 	}
-	checkCancelled(retrying)
-	checkCancelAudit(retrying, "system", "true")
-	if d := getDelivery(retrying); !d.StartedBeforeDisable {
-		t.Fatalf("retry lost started-before-disable marker: %+v", d)
+	if d := getDelivery(retrying); d.Status != StatusUnknown || d.ResultCode != "interrupted" || !d.StartedBeforeDisable {
+		t.Fatalf("retry did not preserve the uncertain outcome: %+v", d)
 	}
 	if err := finishRetrying(); err != nil || len(devs.writes) != 2 || devs.writes[1].Content != retryContent {
 		t.Fatalf("finish original attempt: Edge writes = %+v (%v)", devs.writes, err)
 	}
-	checkCancelled(retrying)
-	if d := getDelivery(retrying); !d.StartedBeforeDisable {
-		t.Fatalf("original attempt lost started-before-disable marker: %+v", d)
+	if d := getDelivery(retrying); d.Status != StatusUnknown || !d.StartedBeforeDisable {
+		t.Fatalf("retry result changed after the original attempt stopped: %+v", d)
 	}
 }

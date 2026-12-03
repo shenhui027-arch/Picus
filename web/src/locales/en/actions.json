@@ -408,6 +408,7 @@
     "reason_too_long": "The reason is at most 500 characters",
     "not_found": "This request does not exist",
     "not_pending": "This request has already been handled",
+    "config_changed": "The configuration has changed. Check for the latest delivery request.",
     "expired": "This request has expired; request it again",
     "self_approval": "You cannot approve your own request",
     "note_required": "Give a reason for rejecting",

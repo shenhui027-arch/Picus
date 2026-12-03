@@ -291,6 +291,7 @@ function ActionApproveDialog({ request, open, onClose }: { request: ActionReques
   const group = isChangeGroup(request);
   const groupSteps = request.change?.group ?? [];
   const stale = request.status !== 'pending';
+  const configChanged = approve.error instanceof ApiError && approve.error.code === 'actions.config_changed';
   const [note, setNote] = useState('');
   return (
     <Dialog open={open} onOpenChange={next => { if (!next && !approve.isPending) onClose(); }}>
@@ -315,12 +316,12 @@ function ActionApproveDialog({ request, open, onClose }: { request: ActionReques
         ) : !call && <StepsBlock steps={request.steps} />}
         {call && <McpArguments call={call} className="max-h-[240px]" />}
         <Field label={t('note')}>{control => <Textarea {...control} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}</Field>
-        {stale && <p role="alert" className="ui-reveal text-[13px] text-warn">{te('not_pending')}</p>}
+        {stale && !configChanged && <p role="alert" className="ui-reveal text-[13px] text-warn">{te('not_pending')}</p>}
         {approve.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{approve.error.message}</p>}
         <DialogFooter>
           <Button disabled={approve.isPending} onClick={onClose}>{t('cancel')}</Button>
           <Button
-            variant="primary" disabled={approve.isPending || stale}
+            variant="primary" disabled={approve.isPending || stale || configChanged}
             onClick={() => approve.mutate({ note: note.trim() }, { onSuccess: () => { toast({ title: t('done', { name }), tone: 'ok' }); onClose(); } })}
           >
             {approve.isPending && <Spinner />}
@@ -338,6 +339,7 @@ function RejectDialog({ request, open, onClose }: { request: ActionRequest; open
   const name = useActionName()(request.action);
   const reject = useReject(request.id);
   const stale = request.status !== 'pending';
+  const configChanged = reject.error instanceof ApiError && reject.error.code === 'actions.config_changed';
   const [note, setNote] = useState('');
   const [missing, setMissing] = useState(false);
   function submit() {
@@ -350,11 +352,11 @@ function RejectDialog({ request, open, onClose }: { request: ActionRequest; open
         <Field label={t('reason')} error={missing && !note.trim() ? t('reasonRequired') : undefined}>
           {control => <Textarea {...control} data-autofocus autoFocus rows={3} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}
         </Field>
-        {stale && <p role="alert" className="ui-reveal text-[13px] text-warn">{te('not_pending')}</p>}
+        {stale && !configChanged && <p role="alert" className="ui-reveal text-[13px] text-warn">{te('not_pending')}</p>}
         {reject.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{reject.error.message}</p>}
         <DialogFooter>
           <Button disabled={reject.isPending} onClick={onClose}>{t('cancel')}</Button>
-          <Button variant="danger" disabled={reject.isPending || stale} onClick={submit}>{reject.isPending && <Spinner />}{t('confirm')}</Button>
+          <Button variant="danger" disabled={reject.isPending || stale || configChanged} onClick={submit}>{reject.isPending && <Spinner />}{t('confirm')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

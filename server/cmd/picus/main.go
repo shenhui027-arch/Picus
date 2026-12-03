@@ -225,17 +225,42 @@ func run(log *slog.Logger, path string) error {
 	instrumentModule := instrument.New(&cfg, devicesModule, topologyModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	actionsModule.AllowSelfApproval(cfg.Approval.AllowSelfApproval)
+	// Catalog edits activate a tentative value before commit. Read only after all policy edits settle.
+	managedAlertmanagerContent := func(ctx context.Context) ([]byte, error) {
+		for _, dir := range alertPolicyDirs {
+			unlock := catalog.Lock(dir)
+			defer unlock()
+		}
+		return amConfigModule.ManagedContent(ctx)
+	}
 	managedModule := managed.New(pool, queue, secretBox, devicesModule, actionsModule.SelfApprovalAllowed, map[string]managed.Source{
-		managed.KindAlertmanager:    managed.SourceFuncs{ReadyFunc: amConfigModule.ManagedReady, ContentFunc: amConfigModule.ManagedContent},
+		managed.KindAlertmanager:    managed.SourceFuncs{ReadyFunc: amConfigModule.ManagedReady, ContentFunc: managedAlertmanagerContent},
 		managed.KindPrometheusRules: managed.SourceFuncs{ReadyFunc: alertRulesModule.ManagedReady, ContentFunc: alertRulesModule.ManagedContent},
 	}, log)
 	actionsModule.UseManagedDecisions(managedModule.DecideApproval)
-	// Subscribe after startup loads so they do not propose managed deliveries.
-	amConfigModule.OnChange(func(actor string) { managedModule.Changed(managed.KindAlertmanager, actor) })
-	for _, dir := range alertPolicyDirs {
-		catalog.OnActivate(dir, func(a catalog.Activation) { amConfigModule.Changed(a.Actor) })
+	queueManagedChange := func(kind, actor string) {
+		go func() {
+			changeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if err := managedModule.Changed(changeCtx, kind, actor); err != nil {
+				log.Warn("queue managed reconciliation", "kind", kind, "error", err)
+			}
+		}()
 	}
-	catalog.OnActivate(alertrules.Dir, func(a catalog.Activation) { managedModule.Changed(managed.KindPrometheusRules, a.Actor) })
+	// UI edits and imports enqueue in their database transactions; file reloads notify here.
+	amConfigModule.OnChange(func(actor string) { queueManagedChange(managed.KindAlertmanager, actor) })
+	for _, dir := range alertPolicyDirs {
+		catalog.OnActivate(dir, func(a catalog.Activation) {
+			if a.Actor == "" {
+				amConfigModule.Changed(a.Actor)
+			}
+		})
+	}
+	catalog.OnActivate(alertrules.Dir, func(a catalog.Activation) {
+		if a.Actor == "" {
+			queueManagedChange(managed.KindPrometheusRules, a.Actor)
+		}
+	})
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 	pagesModule := pages.New(pool, log, cfg.Pages.RetentionDays, cfg.Pages.MaxVersions)
 	inspectionsModule.SetPages(pagesModule)
@@ -491,7 +516,7 @@ func run(log *slog.Logger, path string) error {
 	go telemetryModule.StartCapabilityProbe(ctx)
 	go skillsModule.Watch(ctx, cfg.Skills.RescanInterval)
 	go alertRulesModule.WatchShadowIsolation(ctx, time.Minute, func() {
-		managedModule.Changed(managed.KindPrometheusRules, "system")
+		queueManagedChange(managed.KindPrometheusRules, "system")
 	})
 	go func() {
 		if err := incidentService.RefreshLegacyPrimaryReasons(ctx); err != nil && ctx.Err() == nil {

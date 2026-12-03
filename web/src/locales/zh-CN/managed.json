@@ -121,6 +121,7 @@
     "unavailable": "暂时无法判断能否下发",
     "too_large": "生成的文件超过 512 KB，无法经 Edge 下发",
     "not_found": "下发目标或记录不存在",
+    "config_changed": "配置已更新，请查看最新配置后再操作",
     "target_disabled": "下发目标已停用，排队中的下发已取消",
     "device_not_found": "机器不存在",
     "capability_missing": "这台机器的 Edge 不能写这个文件",
