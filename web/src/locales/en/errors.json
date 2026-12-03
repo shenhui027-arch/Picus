@@ -315,7 +315,8 @@
   },
   "change": {
     "page_invalid": "Page number must be a positive integer",
-    "page_size_invalid": "Page size must be a positive integer"
+    "page_size_invalid": "Page size must be a positive integer",
+    "cursor_invalid": "The change list cursor is invalid; refresh and try again"
   },
   "change_skill": {
     "invalid_id": "Invalid skill ID",

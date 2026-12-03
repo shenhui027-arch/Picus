@@ -311,7 +311,7 @@ export const changePageSize = 50;
 /** The server's page_size ceiling; whole-list reads use it to keep the number of requests small. */
 export const changePageSizeMax = 200;
 
-type ChangePage = { items: ChangeRecord[]; total: number };
+type ChangePage = { items: ChangeRecord[]; total: number; next_cursor?: string };
 
 /** The list request for one page; status is left out when it is empty (all changes). */
 export function changeListPath(status: '' | 'open' | 'closed', page: number, pageSize = changePageSize) {
@@ -341,23 +341,36 @@ export function useChanges(status: '' | 'open' | 'closed' = '', enabled = true, 
   });
 }
 
+/** The keyset request for one batch: an empty cursor starts from the newest change. */
+export function changeCursorPath(status: '' | 'open' | 'closed', cursor: string, pageSize = changePageSizeMax) {
+  const query = new URLSearchParams({ cursor, page_size: String(pageSize) });
+  if (status) query.set('status', status);
+  return `/changes?${query}`;
+}
+
+/** Guard against a server that never ends the cursor chain: 200 batches of 200 rows. */
+export const changeCursorMaxPages = 200;
+
 /**
- * Reads every change with the status, page by page at the server's maximum page size, until the
- * reported total is reached or a page comes back short (rows closed while paging), so no row is missed.
+ * Reads every change with the status by cursor (newest first) until the server returns no next
+ * cursor. Unlike page offsets, a row closed between batches cannot shift a still-open row out of view.
  */
 export async function fetchAllChanges(status: '' | 'open' | 'closed', fetchPage: (path: string) => Promise<ChangePage> = api) {
   const items: ChangeRecord[] = [];
   const seen = new Set<number>();
-  for (let page = 1; ; page++) {
-    const result = await fetchPage(changeListPath(status, page, changePageSizeMax));
+  let cursor = '';
+  for (let page = 0; page < changeCursorMaxPages; page++) {
+    const result = await fetchPage(changeCursorPath(status, cursor));
     for (const item of result.items) {
       if (!seen.has(item.id)) {
         seen.add(item.id);
         items.push(item);
       }
     }
-    if (result.items.length < changePageSizeMax || page * changePageSizeMax >= result.total) return items;
+    if (!result.next_cursor || result.next_cursor === cursor) return items;
+    cursor = result.next_cursor;
   }
+  return items;
 }
 
 /** Every open change, for picking one to join; not paged, since a missing row could not be picked. */
