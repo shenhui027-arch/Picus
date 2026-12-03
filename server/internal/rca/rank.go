@@ -946,6 +946,9 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 		if !stat.NormalKnown {
 			text = fmt.Sprintf("慢调用链中的%s中位数为 %.3g ms，占主耗时位置的 %.1f%%；故障前基线对照未知，无法比较变化幅度", where, stat.SlowMedian.Seconds()*1000, stat.Share*100)
 		}
+		if stat.TimeEstimated {
+			text += "；时间位置为估计"
+		}
 		if traceKind != MetricLatency {
 			text += "；当前为错误类告警，自耗时仅作辅证，不参与调用链名次"
 			contrast = 0
@@ -2106,33 +2109,31 @@ func rankSignalsTogether(items []*rankItem) {
 				known = append(known, item)
 			}
 		}
+		if signal == 2 {
+			windows := make([]Window, len(known))
+			for i, item := range known {
+				windows[i] = Window{Start: item.order.Start, End: item.order.End}
+			}
+			ranks := rankOnsetOrder(windows)
+			counts := make([]int, len(known)+1)
+			for _, rank := range ranks {
+				counts[rank]++
+			}
+			for i, item := range known {
+				rank := ranks[i]
+				item.candidate.Ranks[signal] = SignalRank{Signal: rankSignalNames[signal], Rank: float64(rank), Tied: counts[rank] > 1}
+			}
+			continue
+		}
 		sort.SliceStable(known, func(i, j int) bool {
-			if signal == 2 {
-				if !known[i].order.Start.Equal(known[j].order.Start) {
-					return known[i].order.Start.Before(known[j].order.Start)
-				}
-			} else if known[i].values[signal] != known[j].values[signal] {
+			if known[i].values[signal] != known[j].values[signal] {
 				return known[i].values[signal] > known[j].values[signal]
 			}
 			return known[i].candidate.Object < known[j].candidate.Object
 		})
 		for start := 0; start < len(known); {
 			end := start + 1
-			var last time.Time
-			if signal == 2 {
-				last = known[start].order.End
-			}
-			for end < len(known) {
-				if signal == 2 {
-					if known[end].order.Start.After(last) {
-						break
-					}
-					if known[end].order.End.After(last) {
-						last = known[end].order.End
-					}
-				} else if known[end].values[signal] != known[start].values[signal] {
-					break
-				}
+			for end < len(known) && known[end].values[signal] == known[start].values[signal] {
 				end++
 			}
 			for _, item := range known[start:end] {
@@ -2152,6 +2153,20 @@ func rankSignalsTogether(items []*rankItem) {
 		}
 		item.mean /= float64(len(rankSignalNames))
 	}
+}
+
+// rankOnsetOrder gives each window the number of windows that certainly ended before it began, plus one.
+func rankOnsetOrder(windows []Window) []int {
+	ends := make([]time.Time, len(windows))
+	for i, window := range windows {
+		ends[i] = window.End
+	}
+	slices.SortFunc(ends, time.Time.Compare)
+	ranks := make([]int, len(windows))
+	for i, window := range windows {
+		ranks[i] = 1 + sort.Search(len(ends), func(j int) bool { return !ends[j].Before(window.Start) })
+	}
+	return ranks
 }
 
 func rankBlindSpots(objects []ObjectSignals, alert string, edges []CallEdge) []string {
