@@ -133,33 +133,73 @@ type policyTickWorker struct {
 	service *Service
 }
 
+// A tick can drain multiple batches, but each transaction holds at most this many cycle locks.
+const policyTickBatchSize = 100
+
 func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]) error {
+	now := time.Now()
+	var firstFailure error
+	for _, orphaned := range []bool{false, true} {
+		var after int64
+		for {
+			next, err := w.runBatch(ctx, now, after, orphaned)
+			if err != nil {
+				w.service.log.Warn("process notification policy batch", "orphaned", orphaned,
+					"after_id", after, "last_claimed_id", next, "error", err)
+				if firstFailure == nil {
+					firstFailure = err
+				}
+			}
+			if next == 0 {
+				break
+			}
+			after = next
+		}
+	}
+	return firstFailure
+}
+
+func (w *policyTickWorker) runBatch(ctx context.Context, now time.Time, after int64, orphaned bool) (int64, error) {
 	s := w.service
-	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	// Bound the time holding cycle locks independently of the job's one-minute timeout.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var next int64
+	var batchSize int
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var locked bool
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('notify.policy_tick', 0))`).Scan(&locked); err != nil || !locked {
 			return err
 		}
-		now, intervals := time.Now(), alertpolicy.ActiveIntervals()
+		intervals := alertpolicy.ActiveIntervals()
 		full := s.cfg.Notifications.Mode != config.NotifyConclusionsOnly
 		policyChanged := &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "policy_changed"}}
 		mutedResolved := &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "muted_resolved"}}
 
 		// Incident changes hold the cycle lock before their notification hook. Skip busy cycles
 		// and read their deliveries only after taking the same lock in this transaction.
-		rows, err := tx.Query(ctx, `WITH locked_cycles AS (
+		query := `WITH locked_cycles AS (
 			SELECT c.id, c.incident_id, c.status, c.quiet FROM incident_alert_cycles c
-			WHERE EXISTS (SELECT 1 FROM notify_deliveries d WHERE d.cycle_id = c.id AND d.status = 'muted')
-			   OR ($1 AND c.status = 'firing' AND NOT c.quiet AND EXISTS (
+			WHERE c.id > $1 AND (
+			   EXISTS (SELECT 1 FROM notify_deliveries d WHERE d.cycle_id = c.id AND d.status = 'muted')
+			   OR ($3 AND c.status = 'firing' AND NOT c.quiet AND EXISTS (
 			       SELECT 1 FROM notify_deliveries d WHERE d.cycle_id = c.id AND d.status = 'sent'
-			       AND d.event IN `+firingEvents+`))
-			ORDER BY c.id FOR NO KEY UPDATE SKIP LOCKED
+			       AND d.event IN ` + firingEvents + `)))
+			ORDER BY c.id LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 		)
-		SELECT i.id, i.labels, c.id, c.status, c.quiet FROM locked_cycles c JOIN incidents i ON i.id = c.incident_id
-		UNION ALL
-		SELECT DISTINCT i.id, i.labels, d.cycle_id, 'resolved', true
-		FROM notify_deliveries d JOIN incidents i ON i.id = d.incident_id
-		WHERE d.status = 'muted' AND NOT EXISTS (SELECT 1 FROM incident_alert_cycles c WHERE c.id = d.cycle_id)`, full)
+		SELECT i.id, i.labels, c.id, c.status, c.quiet, c.id
+		FROM locked_cycles c JOIN incidents i ON i.id = c.incident_id ORDER BY c.id`
+		args := []any{after, policyTickBatchSize, full}
+		if orphaned {
+			// A retained delivery may outlive its cycle or incident. Page these by delivery ID.
+			query = `SELECT COALESCE(i.id, 0), i.labels, d.cycle_id, 'resolved', true, d.id
+				FROM notify_deliveries d LEFT JOIN incidents i ON i.id = d.incident_id
+				WHERE d.id > $1 AND d.status = 'muted'
+				AND (i.id IS NULL OR NOT EXISTS (SELECT 1 FROM incident_alert_cycles c WHERE c.id = d.cycle_id))
+				ORDER BY d.id LIMIT $2`
+			args = args[:2]
+		}
+		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			return fmt.Errorf("查找需要处理的告警周期：%w", err)
 		}
@@ -169,24 +209,36 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 			CycleID    *int64
 			Status     string
 			Quiet      bool
+			Cursor     int64
 		}])
 		if err != nil {
 			return fmt.Errorf("读取需要处理的告警周期：%w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE notify_deliveries d SET status = 'failed', error = $1, error_info = $2
-			WHERE d.status = 'muted' AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.id = d.incident_id)`,
-			policyChanged.Error(), policyChanged); err != nil {
-			return fmt.Errorf("关闭事件已不存在的静默投递：%w", err)
+		batchSize = len(cycles)
+		if batchSize > 0 {
+			// A failed transaction rolls back the whole claim, including rows not yet processed.
+			next = cycles[batchSize-1].Cursor
 		}
-
 		for _, cycle := range cycles {
+			if cycle.IncidentID == 0 {
+				if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'failed', error = $2, error_info = $3
+					WHERE id = $1 AND status = 'muted'`, cycle.Cursor, policyChanged.Error(), policyChanged); err != nil {
+					return fmt.Errorf("关闭事件已不存在的静默投递：%w", err)
+				}
+				continue
+			}
 			targets, err := s.destinations(ctx, tx, cycle.Labels, 0, "updated")
 			if err != nil {
 				return err
 			}
+			var deliveryID int64
+			if orphaned {
+				deliveryID = cycle.Cursor
+			}
 			rows, err := tx.Query(ctx, `SELECT id, channel_id, event FROM notify_deliveries
 				WHERE status = 'muted' AND incident_id = $1
-				AND (cycle_id = $2 OR (cycle_id IS NULL AND $2 IS NULL)) ORDER BY id`, cycle.IncidentID, cycle.CycleID)
+				AND (cycle_id = $2 OR (cycle_id IS NULL AND $2 IS NULL))
+				AND ($3::bigint = 0 OR id = $3) ORDER BY id`, cycle.IncidentID, cycle.CycleID, deliveryID)
 			if err != nil {
 				return fmt.Errorf("查找静默投递：%w", err)
 			}
@@ -346,4 +398,8 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 		}
 		return nil
 	})
+	if err == nil && batchSize < policyTickBatchSize {
+		return 0, nil
+	}
+	return next, err
 }

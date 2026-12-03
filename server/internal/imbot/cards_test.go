@@ -20,9 +20,10 @@ import (
 
 // fixedPlatform is a platform that takes every card and, when fixed is set, can update none.
 type fixedPlatform struct {
-	fixed bool
-	keys  []string // the key of every card sent, in order
-	cards []card
+	fixed   bool
+	keys    []string // the key of every card sent, in order
+	cards   []card
+	updates []card
 }
 
 func (*fixedPlatform) check(context.Context) error                          { return nil }
@@ -99,6 +100,46 @@ func TestManagedDeliveryApprovalCards(t *testing.T) {
 	if result := bot.action(ctx, inAction{Platform: Feishu, UserID: "ou_managed-approver", Token: token}); result.Toast != text("zh-CN", "done_approved") {
 		t.Fatalf("approval from IM: %+v", result)
 	}
+	for _, want := range []struct {
+		status, tone, footer string
+		final                bool
+	}{
+		{actions.StatusApproved, "blue", "已批准，等待执行", false},
+		{actions.StatusRunning, "blue", "执行中", false},
+		{actions.StatusFailed, "red", "执行失败", true},
+	} {
+		if _, err := testPool.Exec(ctx, `UPDATE managed_deliveries SET status = $2 WHERE approval_id = $1`, approveID, want.status); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := testPool.Exec(ctx, `UPDATE imbot_cards SET tried_at = now() - interval '1 minute'
+			WHERE kind = 'approval' AND ref_id = $1`, approveID); err != nil {
+			t.Fatal(err)
+		}
+		count := len(conn.updates)
+		if err := bot.syncCards(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(conn.updates) != count+1 {
+			t.Fatalf("%s: got %d card updates, want 1", want.status, len(conn.updates)-count)
+		}
+		c := conn.updates[count]
+		if c.Tone != want.tone || len(c.Buttons) != 0 || !strings.HasPrefix(c.Footer, want.footer) {
+			t.Fatalf("%s card: %+v", want.status, c)
+		}
+		var final bool
+		if err := testPool.QueryRow(ctx, `SELECT final FROM imbot_cards WHERE kind = 'approval' AND ref_id = $1`, approveID).Scan(&final); err != nil || final != want.final {
+			t.Fatalf("%s card final = %v, want %v: %v", want.status, final, want.final, err)
+		}
+		if want.status == actions.StatusApproved {
+			if _, err := testPool.Exec(ctx, `UPDATE imbot_cards SET final = true
+				WHERE kind = 'approval' AND ref_id = $1`, approveID); err != nil {
+				t.Fatal(err)
+			}
+			if err := bot.resumeApprovalCards(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	var cardID int64
 	if err := testPool.QueryRow(ctx, `UPDATE imbot_cards SET created_at = now() - interval '8 days'
 		WHERE kind = 'approval' AND ref_id = $1 RETURNING id`, rejectID).Scan(&cardID); err != nil {
@@ -116,11 +157,69 @@ func TestManagedDeliveryApprovalCards(t *testing.T) {
 		t.Fatalf("rejection from IM: %+v: %v", req, err)
 	}
 }
-func (r *fixedPlatform) updateCard(context.Context, string, string, card) error {
+func (r *fixedPlatform) updateCard(_ context.Context, _, _ string, c card) error {
 	if r.fixed {
 		return errNotUpdatable
 	}
+	r.updates = append(r.updates, c)
 	return nil
+}
+
+type approvalCardRequest struct {
+	Approvals
+	status string
+}
+
+func (r *approvalCardRequest) Request(_ context.Context, id int64) (actions.Request, error) {
+	return actions.Request{ID: id, Status: r.status}, nil
+}
+
+func TestFixedApprovalCardOnlySendsTerminalReplacement(t *testing.T) {
+	conn := &fixedPlatform{fixed: true}
+	approval := &approvalCardRequest{}
+	bot := botWith(t, DingTalk, conn, Deps{Approvals: approval})
+	ctx := t.Context()
+	var id int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO imbot_cards (kind, ref_id, platform, chat_id, message_ref, state)
+		VALUES ('approval', 1, 'dingtalk', 'chat', 'text:original', 'pending') RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	assertState := func(wantState string, wantFinal bool, wantSends int) {
+		t.Helper()
+		var state string
+		var final bool
+		if err := testPool.QueryRow(ctx, `SELECT state, final FROM imbot_cards WHERE id = $1`, id).Scan(&state, &final); err != nil {
+			t.Fatal(err)
+		}
+		if state != wantState || final != wantFinal || len(conn.cards) != wantSends {
+			t.Fatalf("state=%q final=%v sent=%d, want %q, %v, %d", state, final, len(conn.cards), wantState, wantFinal, wantSends)
+		}
+	}
+	for _, status := range []string{actions.StatusApproved, actions.StatusRunning, actions.StatusFailed} {
+		approval.status = status
+		if err := bot.syncCard(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if status != actions.StatusFailed {
+			assertState(status, false, 0)
+		}
+	}
+	// Syncing an already finalized result must not send it a second time.
+	if err := bot.syncCard(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	assertState(actions.StatusFailed, true, 1)
+	if c := conn.cards[0]; len(c.Buttons) != 0 || !strings.HasPrefix(c.Footer, "执行失败") {
+		t.Fatalf("replacement card: %+v", c)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE imbot_cards SET created_at = now() - interval '8 days',
+		final = false, state = 'running' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := bot.syncCard(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	assertState(actions.StatusRunning, true, 1)
 }
 
 func botWith(t *testing.T, platform string, conn connector, deps Deps) *Module {

@@ -118,9 +118,11 @@ func loadItems(ctx context.Context, q db, where string, args ...any) ([]*fusionI
 	return queryItems(ctx, q, `WHERE `+where+` ORDER BY i.id`, args...)
 }
 
-// maxCandidates is how many of the incidents going on or recovered lately a new incident is weighed
-// against at most: the latest to start, which an alert storm's new incidents are most likely related to.
-const maxCandidates = 500
+// Keep the latest incidents, plus separate slots for related objects displaced by a storm.
+const (
+	maxCandidates      = 500
+	reservedCandidates = 50
+)
 
 func seconds(d time.Duration) float64 { return d.Seconds() }
 
@@ -208,6 +210,79 @@ func (f fuser) locate(items []*fusionItem) {
 // excludedBy is the condition that incident $1 and the member gm.incident_id were taken apart by a person.
 const excludedBy = `x.incident_a = LEAST($1, gm.incident_id) AND x.incident_b = GREATEST($1, gm.incident_id)`
 
+func (f fuser) candidates(ctx context.Context, tx pgx.Tx, self *fusionItem) ([]*fusionItem, error) {
+	// A group holding any incident a person took apart from this one is never where the rules put it.
+	const eligible = `WHERE i.id <> $1 AND m.group_id <> $2
+		AND (i.status IN ('firing', 'acknowledged') OR (i.status = 'resolved' AND i.resolved_at > now() - make_interval(secs => $3)))
+		AND NOT ` + fullySuppressed + `
+		AND ($6::double precision = 0 OR COALESCE(e.started_at, i.started_at) >= $7::timestamptz - make_interval(secs => $6)
+		     OR EXISTS (SELECT 1 FROM incident_alert_generations g WHERE g.episode_id = e.id
+		                AND g.starts_at BETWEEN $7::timestamptz - make_interval(secs => $3) AND $7::timestamptz))
+		AND (e.ended_by = $5 OR EXISTS (SELECT 1 FROM fault_group_members gm JOIN incidents i ON i.id = gm.incident_id
+		            WHERE gm.group_id = m.group_id AND i.id <> $1 AND i.status IN ('firing', 'acknowledged')
+		              AND NOT ` + fullySuppressed + `))
+		AND NOT EXISTS (SELECT 1 FROM fault_group_members gm JOIN fault_group_exclusions x ON ` + excludedBy + `
+		                 WHERE gm.group_id = m.group_id)`
+	const latest = ` ORDER BY began DESC, i.id DESC LIMIT $4`
+	// Read one extra row to distinguish a full result from a truncated one.
+	args := []any{self.ID, self.GroupID, seconds(f.cfg.Window), maxCandidates + 1, endedByAlert, seconds(f.cfg.MaxAge), self.StartedAt}
+	candidates, err := queryItems(ctx, tx, eligible+latest, args...)
+	if err != nil || len(candidates) <= maxCandidates {
+		return candidates, err
+	}
+	candidates = candidates[:maxCandidates]
+	if self.Object.Kind == "" {
+		return candidates, nil
+	}
+
+	scope := make([]string, len(scopeLabels))
+	for i, label := range scopeLabels {
+		scope[i] = strings.ToLower(strings.TrimSpace(self.Labels[label]))
+	}
+	scoped := eligible + ` AND i.id <> ALL($10::bigint[]) AND NOT EXISTS (
+		SELECT 1 FROM unnest($8::text[], $9::text[]) AS s(label, value)
+		WHERE lower(regexp_replace(COALESCE(COALESCE(a.labels, i.labels)->>s.label, ''),
+			'^[[:space:]]+|[[:space:]]+$', '', 'g')) <> s.value)`
+	args[3] = reservedCandidates
+	exact, err := queryItems(ctx, tx, scoped+` AND i.object_kind = $11 AND lower(i.object) = $12`+latest,
+		append(args, scopeLabels, scope, ids(candidates), self.Object.Kind, strings.ToLower(self.Object.Name))...)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range exact {
+		if self.sameObject(item) {
+			candidates = append(candidates, item)
+		}
+	}
+
+	f.locate([]*fusionItem{self})
+	if len(self.nodes) == 0 || f.cfg.Hops < 1 {
+		return candidates, nil
+	}
+	// The topology view can compare two placed objects. Probe a bounded set of other scoped
+	// incidents, and reserve only the ones it identifies as direct dependencies or dependents.
+	args[3] = maxCandidates
+	scopedItems, err := queryItems(ctx, tx, scoped+latest, append(args, scopeLabels, scope, ids(candidates))...)
+	if err != nil {
+		return nil, err
+	}
+	limit := len(candidates) + reservedCandidates
+	for _, item := range scopedItems {
+		f.locate([]*fusionItem{item})
+		if len(item.nodes) == 0 {
+			continue
+		}
+		link := f.view.Link(self.nodes, item.nodes, 1)
+		if link.Hops == 1 && directed(link.Kind) && link.Toward != 0 {
+			candidates = append(candidates, item)
+			if len(candidates) == limit {
+				break
+			}
+		}
+	}
+	return candidates, nil
+}
+
 // fuse places an incident just opened or reopened into a fault group: the group of the incident it
 // is most related to in an active group, with a recently recovered group as a fallback for a delayed
 // caller. Otherwise it starts a group of its own. A reopened incident stays
@@ -238,20 +313,7 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopen
 		}
 	}
 
-	// A group holding any incident a person took apart from this one is never where the rules put it.
-	candidates, err := queryItems(ctx, tx, `WHERE i.id <> $1 AND m.group_id <> $2
-		AND (i.status IN ('firing', 'acknowledged') OR (i.status = 'resolved' AND i.resolved_at > now() - make_interval(secs => $3)))
-		AND NOT `+fullySuppressed+`
-		AND ($6::double precision = 0 OR COALESCE(e.started_at, i.started_at) >= $7::timestamptz - make_interval(secs => $6)
-		     OR EXISTS (SELECT 1 FROM incident_alert_generations g WHERE g.episode_id = e.id
-		                AND g.starts_at BETWEEN $7::timestamptz - make_interval(secs => $3) AND $7::timestamptz))
-		AND (e.ended_by = $5 OR EXISTS (SELECT 1 FROM fault_group_members gm JOIN incidents i ON i.id = gm.incident_id
-		            WHERE gm.group_id = m.group_id AND i.id <> $1 AND i.status IN ('firing', 'acknowledged')
-		              AND NOT `+fullySuppressed+`))
-		AND NOT EXISTS (SELECT 1 FROM fault_group_members gm JOIN fault_group_exclusions x ON `+excludedBy+`
-		                 WHERE gm.group_id = m.group_id)
-		ORDER BY began DESC, i.id DESC LIMIT $4`, id, self.GroupID, seconds(s.fusion.Window), maxCandidates, endedByAlert,
-		seconds(s.fusion.MaxAge), self.StartedAt)
+	candidates, err := f.candidates(ctx, tx, self)
 	if err != nil {
 		return err
 	}
