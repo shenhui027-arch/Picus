@@ -19,6 +19,37 @@ fail() {
 }
 
 (
+  data=$work/failed-data-restore
+  backup=$work/failed-data-backup
+  output=$work/failed-data-restore.out
+  mkdir -p "$data/skills/existing" "$data/skills/added" "$data/aaa" "$backup/skills/existing"
+  printf '%s\n' 'current skill' > "$data/skills/existing/SKILL.md"
+  printf '%s\n' 'added skill' > "$data/skills/added/SKILL.md"
+  printf '%s\n' 'top-level file' > "$data/skills/local.txt"
+  printf '%s\n' 'occupied directory' > "$data/aaa/child"
+  printf '%s\n' 'backed-up skill' > "$backup/skills/existing/SKILL.md"
+  printf '%s\n' 'conflicting file' > "$backup/aaa"
+  printf '%s\n' 'earlier archive member' > "$backup/overlay-first"
+  cp -R "$data/skills" "$work/skills-before"
+  tar -C "$backup" -cf "$backup/picus-data.tar" overlay-first skills aaa
+
+  # Run the same volume command as rollback, against a local directory.
+  dc() {
+    while [ "$1" != -c ]; do shift; done
+    sh -c "$2" sh "$data" "$5"
+  }
+  eval "$(sed -n '/^replace_data() {/,/^}/p' "$repo/deploy/install.sh")"
+  if replace_data "$backup" rollback > "$output" 2>&1; then
+    fail '数据卷解包遇到文件和非空目录冲突时应失败'
+  fi
+  [ -f "$data/overlay-first" ] || fail '未模拟解包中途失败'
+  diff -r "$work/skills-before" "$data/skills" || fail '解包失败后原技能目录未完整恢复'
+  set -- "$data"/.picus-skills-old.* "$data"/skills.bak-*
+  [ "$#" -eq 2 ] && [ ! -e "$1" ] && [ ! -e "$2" ] || fail '回退失败后仍有留存或临时目录'
+  printf '%s\n' '通过：数据卷解包中途失败时完整移回原技能目录'
+)
+
+(
   release_ge_source=$(sed -n '/^release_ge() {/,/^}/p' "$repo/deploy/install.sh")
   [ -n "$release_ge_source" ] || fail '安装脚本缺少 release_ge 函数'
   eval "$release_ge_source"
@@ -190,7 +221,7 @@ case $1 in
                 printf '%s\n' 'goose_db_version 1' ;;
               *) fail '未模拟的 psql 查询' ;;
             esac ;;
-          'picus tar -C /data') printf '%s\n' 'fake /data tar' ;;
+          'picus tar -C /data') tar -C "$VERIFY_DATA_ROOT/picus" -cf - . ;;
           'picus wget -q -O') : > "$VERIFY_IMAGES/healthy" ;;
           *) fail "未模拟的 exec：$*" ;;
         esac ;;
@@ -198,9 +229,10 @@ case $1 in
         rm -f "$VERIFY_IMAGES/healthy"
         printf '%s\n' 'stop picus' >> "$VERIFY_EVENTS" ;;
       'run --rm')
-        case $* in
-          *'--entrypoint tar picus -C /data -xf -')
-            cat > /dev/null
+        case "$*" in
+          *'--entrypoint sh picus -c '*)
+            while [ "$1" != -c ]; do shift; done
+            sh -c "$2" sh "$VERIFY_DATA_ROOT/picus" "$5" || exit 1
             printf '%s\n' 'restore /data' >> "$VERIFY_EVENTS" ;;
           *) fail "未模拟的 compose run：$*" ;;
         esac ;;
@@ -478,9 +510,25 @@ upgrade_then() {  # upgrade_then <scenario name>: an upgrade from the old versio
 }
 
 upgrade_then rollback-image
+pre_upgrade=$(cat "$install/previous/BACKUP")
+mkdir -p "$scenario/old-data/skills/existing" "$VERIFY_DATA_ROOT/picus/skills/existing" "$VERIFY_DATA_ROOT/picus/skills/added"
+printf '%s\n' 'old skill content' > "$scenario/old-data/skills/existing/SKILL.md"
+tar -C "$scenario/old-data" -cf "$pre_upgrade/picus-data.tar" .
+printf '%s\n' 'new skill content' > "$VERIFY_DATA_ROOT/picus/skills/existing/SKILL.md"
+printf '%s\n' 'extra file' > "$VERIFY_DATA_ROOT/picus/skills/existing/extra"
+printf '%s\n' 'added skill content' > "$VERIFY_DATA_ROOT/picus/skills/added/SKILL.md"
+printf '%s\n' 'top-level file' > "$VERIFY_DATA_ROOT/picus/skills/local.txt"
+printf '%s\n' 'other data' > "$VERIFY_DATA_ROOT/picus/unrelated"
 if ! sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '回退失败'
 fi
+diff -r "$scenario/old-data/skills" "$VERIFY_DATA_ROOT/picus/skills" || fail '回退后技能目录与备份不同'
+set -- "$VERIFY_DATA_ROOT/picus"/skills.bak-*
+[ "$#" -eq 1 ] && [ "$(cat "$1/added/SKILL.md")" = 'added skill content' ] || fail '升级后新增的技能没有留存'
+[ ! -e "$1/local.txt" ] && [ ! -e "$1/existing" ] || fail '误将顶层普通文件或原有技能留存'
+grep -Fq "${1##*/}" "$output" || fail '回退没有提示技能留存目录'
+grep -Fq '顶层普通文件不另行留存' "$output" || fail '回退没有提示顶层普通文件的处理方式'
+[ -f "$VERIFY_DATA_ROOT/picus/unrelated" ] || fail '回退误删其他平台数据'
 assert_tags "$old_version" sha256:installed
 [ "$(cat "$VERIFY_IMAGES/container")" = sha256:installed ] || fail '回退后 picus 容器没有运行升级前的镜像'
 [ "$(cat "$install/VERSION")" = "$old_version" ] || fail '回退后安装版本不对'

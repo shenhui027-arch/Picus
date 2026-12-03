@@ -31,20 +31,24 @@ import (
 // What the module needs from the others; each is the exported side of that module.
 type Incidents interface {
 	Incident(ctx context.Context, id int64) (incidents.Incident, error)
+	IncidentIn(ctx context.Context, tx pgx.Tx, id int64) (incidents.Incident, error)
 	Timeline(ctx context.Context, id int64) ([]incidents.TimelineEntry, error)
 }
 
 type Investigations interface {
 	Conclusion(ctx context.Context, incidentID int64) (investigate.Report, bool, error)
+	ConclusionIn(ctx context.Context, tx pgx.Tx, incidentID int64) (investigate.Report, bool, error)
 	Corrections(ctx context.Context, incidentID int64) ([]investigate.Correction, error)
 }
 
 type Actions interface {
 	ForIncident(ctx context.Context, incidentID int64) ([]actions.Request, error)
+	ForIncidentIn(ctx context.Context, tx pgx.Tx, incidentID int64) ([]actions.Request, error)
 }
 
 type Workflows interface {
 	RunsForIncident(ctx context.Context, incidentID int64) ([]workflows.Run, error)
+	RunsForIncidentIn(ctx context.Context, tx pgx.Tx, incidentID int64) ([]workflows.Run, error)
 }
 
 type Topology interface {
@@ -135,7 +139,14 @@ func eligible(inc incidents.Incident) bool {
 }
 
 func (m *Module) incident(ctx context.Context, id int64) (incidents.Incident, error) {
-	inc, err := m.deps.Incidents.Incident(ctx, id)
+	return incidentResult(m.deps.Incidents.Incident(ctx, id))
+}
+
+func (m *Module) incidentIn(ctx context.Context, tx pgx.Tx, id int64) (incidents.Incident, error) {
+	return incidentResult(m.deps.Incidents.IncidentIn(ctx, tx, id))
+}
+
+func incidentResult(inc incidents.Incident, err error) (incidents.Incident, error) {
 	if errors.Is(err, incidents.ErrNotFound) {
 		return inc, errIncidentNotFound
 	}
@@ -208,7 +219,10 @@ func (m *Module) view(ctx context.Context, user auth.User, incidentID int64) (Vi
 }
 
 func (m *Module) conclusion(ctx context.Context, incidentID int64) (*investigate.Report, error) {
-	report, ok, err := m.deps.Investigations.Conclusion(ctx, incidentID)
+	return conclusionResult(m.deps.Investigations.Conclusion(ctx, incidentID))
+}
+
+func conclusionResult(report investigate.Report, ok bool, err error) (*investigate.Report, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -233,21 +247,36 @@ func (m *Module) impact(inc incidents.Incident) Impact {
 // disposal lists what was done about the incident. An action's title is its catalog id: the
 // catalog has no display names.
 func (m *Module) disposal(ctx context.Context, incidentID int64) (Disposal, error) {
-	d := Disposal{Actions: []DisposalAction{}, WorkflowRuns: []DisposalRun{}}
-	requests, err := m.deps.Actions.ForIncident(ctx, incidentID)
-	if err != nil {
-		return d, err
+	return m.disposalIn(ctx, nil, incidentID)
+}
+
+func (m *Module) disposalIn(ctx context.Context, tx pgx.Tx, incidentID int64) (Disposal, error) {
+	var requests []actions.Request
+	var runs []workflows.Run
+	var err error
+	if tx == nil {
+		requests, err = m.deps.Actions.ForIncident(ctx, incidentID)
+	} else {
+		requests, err = m.deps.Actions.ForIncidentIn(ctx, tx, incidentID)
 	}
+	if err != nil {
+		return Disposal{}, err
+	}
+	if tx == nil {
+		runs, err = m.deps.Workflows.RunsForIncident(ctx, incidentID)
+	} else {
+		runs, err = m.deps.Workflows.RunsForIncidentIn(ctx, tx, incidentID)
+	}
+	if err != nil {
+		return Disposal{}, err
+	}
+	d := Disposal{Actions: []DisposalAction{}, WorkflowRuns: []DisposalRun{}}
 	loc := m.deps.Location
 	for _, r := range requests {
 		d.Actions = append(d.Actions, DisposalAction{
 			ID: r.ID, Action: r.Action, Title: r.Action, DeviceName: r.DeviceName, Status: r.Status, Source: r.Source,
 			RequestedByName: r.RequestedByName, DecidedByName: r.DecidedByName, CreatedAt: r.CreatedAt.In(loc), FinishedAt: inZone(r.FinishedAt, loc),
 		})
-	}
-	runs, err := m.deps.Workflows.RunsForIncident(ctx, incidentID)
-	if err != nil {
-		return d, err
 	}
 	for _, r := range runs {
 		d.WorkflowRuns = append(d.WorkflowRuns, DisposalRun{
@@ -500,7 +529,7 @@ func (m *Module) confirm(ctx context.Context, user auth.User, id, version int64)
 		if current.Version != version {
 			return errConflict
 		}
-		inc, err := m.incident(ctx, current.IncidentID)
+		inc, err := m.incidentIn(ctx, tx, current.IncidentID)
 		if err != nil {
 			return err
 		}

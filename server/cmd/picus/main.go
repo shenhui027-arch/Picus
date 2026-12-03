@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -73,6 +74,12 @@ import (
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
+
+// Compose gives picus 40 seconds, leaving time after this shared shutdown deadline.
+const shutdownTimeout = 25 * time.Second
+
+// End streaming requests early enough for the modules to stop within the shared budget.
+const httpDrainTimeout = 15 * time.Second
 
 func main() {
 	// The knowledge module parses uploads in a child process running this binary.
@@ -175,7 +182,12 @@ func run(log *slog.Logger, path string) error {
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	serving := false
+	defer func() {
+		if !serving {
+			pool.Close()
+		}
+	}()
 	if err := reconcileRestoredDB(ctx, pool); err != nil {
 		return err
 	}
@@ -468,6 +480,9 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetActionReader(actionsModule)
 	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL, ReportLanguage: cfg.Server.ReportLanguage, Pages: pagesModule, Timezone: siteZone.String()}, log)
 	defer func() {
+		if serving {
+			return
+		}
 		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		workflowsModule.Stop(stopCtx)
@@ -486,12 +501,15 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 
-	// Not ctx: a signal must not cancel jobs in flight. queue.Stop below lets them finish first.
+	// The shutdown path pauses dispatch without cancelling attempts in flight.
 	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	defer func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if serving {
+			return
+		}
+		stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		if err := queue.Stop(stopCtx); err != nil {
 			log.Error("stop job queue", "error", err)
@@ -554,9 +572,8 @@ func run(log *slog.Logger, path string) error {
 		restartsModule,
 		hostsecModule,
 	}
-	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
-	// flight can finish, and is cancelled when the grace period ends, so that nothing still running
-	// (a handler waiting on the database, an Edge tunnel) can keep the process from exiting.
+	// Every request and tunnel runs under serveCtx. It outlives the stop signal and is cancelled
+	// after HTTP drains or reaches its own deadline.
 	serveCtx, cancelServe := context.WithCancel(context.Background())
 	defer cancelServe()
 	server := &http.Server{
@@ -600,25 +617,61 @@ func run(log *slog.Logger, path string) error {
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)
 
+	var serveErr error
 	select {
 	case err := <-failed:
 		if !errors.Is(err, http.ErrServerClosed) {
-			return err
+			serveErr = err
 		}
-		return nil
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		err := server.Shutdown(shutdownCtx)
-		cancelServe()
-		for _, module := range modules {
-			if stopper, ok := module.(httpapi.Stopper); ok {
-				stopper.Stop(shutdownCtx)
-			}
+	}
+	serving = true
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	return errors.Join(serveErr, shutdownServer(shutdownCtx, httpDrainTimeout, server, cancelServe, queue.Stop, modules, pool.Close))
+}
+
+func shutdownServer(ctx context.Context, drainTimeout time.Duration, server *http.Server, cancelServe context.CancelFunc,
+	stopQueue func(context.Context) error, modules []httpapi.Module, closePool func()) error {
+	queueDone := make(chan struct{})
+	var queueErr error
+	go func() {
+		queueErr = stopQueue(ctx)
+		close(queueDone)
+	}()
+	drainCtx, cancelDrain := context.WithTimeout(ctx, drainTimeout)
+	err := server.Shutdown(drainCtx)
+	// Keep Edge tunnels available to active attempts until the drain deadline.
+	select {
+	case <-queueDone:
+	case <-drainCtx.Done():
+	}
+	cancelDrain()
+	cancelServe()
+	// Shutdown does not track upgraded connections.
+	_ = server.Close()
+	var stoppers sync.WaitGroup
+	for _, module := range modules {
+		if stopper, ok := module.(httpapi.Stopper); ok {
+			stoppers.Add(1)
+			go func() {
+				defer stoppers.Done()
+				stopper.Stop(ctx)
+			}()
 		}
-		// Shutdown does not track upgraded connections; Close drops whatever is left.
-		_ = server.Close()
-		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		stoppers.Wait()
+		<-queueDone
+		closePool()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return errors.Join(err, queueErr)
+	case <-ctx.Done():
+		return errors.Join(err, ctx.Err())
 	}
 }
 

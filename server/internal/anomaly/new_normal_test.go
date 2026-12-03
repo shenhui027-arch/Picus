@@ -12,10 +12,7 @@ import (
 
 // Run with promtool on PATH to exercise the generated rules in Prometheus.
 func TestGenerateNewNormalPromtool(t *testing.T) {
-	promtool, err := exec.LookPath("promtool")
-	if err != nil {
-		t.Skip("promtool is required for the anomaly time-series tests")
-	}
+	promtool := requirePromtool(t)
 
 	r := builtinRule(t, "service_entry_latency_p99")
 	// Use minute samples directly so the fixture controls exactly when a signal is absent.

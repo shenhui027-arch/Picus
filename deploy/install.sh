@@ -820,25 +820,64 @@ SQL
   $(restore_cleanup_command "$RESTORE_PREV")"
 }
 
-# overlay_data <backup dir>: unpacks the backup's platform data volume over the current one (rollback).
-overlay_data() {
-  [ ! -f "$1/picus-data.tar" ] || dc run --rm --no-deps -T --entrypoint tar picus -C /data -xf - < "$1/picus-data.tar"
-}
-
-# replace_data <backup dir>: the platform data volume becomes exactly the backup's (custom skills in
-# /data/skills among it). The backup is unpacked beside the current contents first, which are removed only
-# once it has all been written. As root, so files of any owner go and tar keeps the owners it recorded.
+# replace_data <backup dir> [rollback]: stage a full restore. Rollback extracts directly onto the
+# volume and keeps the original skills on hand until extraction and retention succeed.
 replace_data() {
   dc run --rm --no-deps -T --user 0 --entrypoint sh picus -c '
-    cd /data && rm -rf .picus-restore && mkdir .picus-restore || exit 1
-    tar -C .picus-restore -xf - || { rm -rf .picus-restore; exit 1; }
+    set -eu
+    cd "$1"
+    if [ "$2" = rollback ]; then
+      old=$(mktemp -d .picus-skills-old.XXXXXX)
+      kept=
+      had_skills=no
+      if [ -e skills ] || [ -L skills ]; then had_skills=yes; fi
+      restore_skills() {
+        if [ -e "$old/skills" ] || [ -L "$old/skills" ]; then
+          if [ -n "$kept" ]; then
+            for f in "$kept"/* "$kept"/.[!.]* "$kept"/..?*; do
+              [ -d "$f" ] || continue
+              mv "$f" "$old/skills/" || return 1
+            done
+            rmdir "$kept" || return 1
+          fi
+          rm -rf skills && mv "$old/skills" skills || return 1
+        elif [ "$had_skills" = no ]; then
+          rm -rf skills || return 1
+        fi
+        rmdir "$old"
+      }
+      trap '\''restore_skills || printf "恢复原技能目录失败，原文件仍保存在 %s/%s 和 %s\n" "$1" "$old" "${kept:-无留存目录}" >&2'\'' 0
+      trap '\''exit 129'\'' HUP
+      trap '\''exit 130'\'' INT
+      trap '\''exit 143'\'' TERM
+      if [ "$had_skills" = yes ]; then mv skills "$old/skills"; fi
+      tar -xf -
+      if [ -d "$old/skills" ] && [ ! -L "$old/skills" ]; then
+        for f in "$old"/skills/* "$old"/skills/.[!.]* "$old"/skills/..?*; do
+          [ -d "$f" ] && [ ! -L "$f" ] || continue
+          name=${f##*/}
+          if [ ! -L skills ] && [ -d "skills/$name" ] && [ ! -L "skills/$name" ]; then continue; fi
+          if [ -z "$kept" ]; then
+            kept=$(mktemp -d "skills.bak-$(date +%Y%m%d-%H%M%S).XXXXXX")
+          fi
+          mv "$f" "$kept/"
+        done
+      fi
+      trap - 0 HUP INT TERM
+      rm -rf "$old"
+      if [ -n "$kept" ]; then printf "%s/%s\n" "$1" "$kept"; fi
+      exit 0
+    fi
+    stage=$(mktemp -d .picus-restore.XXXXXX)
+    trap '\''rm -rf "$stage"'\'' 0
+    tar -C "$stage" -xf -
     for f in * .[!.]* ..?*; do
-      if [ "$f" != .picus-restore ] && { [ -e "$f" ] || [ -L "$f" ]; }; then rm -rf "$f" || exit 1; fi
+      if [ "$f" != "$stage" ] && { [ -e "$f" ] || [ -L "$f" ]; }; then rm -rf "$f"; fi
     done
-    for f in .picus-restore/* .picus-restore/.[!.]* .picus-restore/..?*; do
-      if [ -e "$f" ] || [ -L "$f" ]; then mv "$f" . || exit 1; fi
-    done
-    rmdir .picus-restore' < "$1/picus-data.tar"
+    for f in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      mv "$f" .
+    done' sh /data "${2:-full}" < "$1/picus-data.tar"
 }
 
 # put_catalog <directory>|"": catalog.d becomes exactly that directory, or absent when none is given. A
@@ -1364,6 +1403,9 @@ cmd_rollback() {
     [ -f "$bk/VERSION" ] || die "备份 $bk 缺少 VERSION，来源版本未知，无法回退到 $to。"
     backup_version=$(head -n 1 "$bk/VERSION" | tr -d ' \r\n')
     [ "$backup_version" = "$to" ] || die "备份 $bk 来自 Picus ${backup_version:-未知版本}，回退目标是 $to，版本不符。"
+    if [ -f "$bk/picus-data.tar" ]; then
+      tar -tf "$bk/picus-data.tar" > /dev/null || die "备份 $bk 的 picus-data.tar 无法解析。"
+    fi
   fi
   if [ -n "$rollback_db" ]; then
     say "将用 $bk 恢复数据库，升级之后写入的数据会丢失。"
@@ -1376,6 +1418,9 @@ cmd_rollback() {
     fi
   fi
   say "将把 Picus 从 $current 回退到 $to，换回旧版本的文件、升级前的 application.yaml 和 catalog.d。"
+  if [ -n "$bk" ] && [ -f "$bk/picus-data.tar" ]; then
+    say "数据卷仅精确恢复 /data/skills，其余内容按备份覆盖。升级后对原有技能的修改会被备份覆盖，skills 顶层普通文件不另行留存。"
+  fi
   [ -n "$YES" ] || confirm "确定吗？" rollback
 
   FAIL_HINT="回退没有完成。处理好问题后重新执行 sh $DIR/install.sh rollback。"
@@ -1390,7 +1435,10 @@ cmd_rollback() {
   else
     dc stop picus
   fi
-  [ -z "$bk" ] || overlay_data "$bk"
+  if [ -n "$bk" ] && [ -f "$bk/picus-data.tar" ]; then
+    skills_kept=$(replace_data "$bk" rollback) || die "平台数据卷没能恢复。请查看上面的错误。"
+    [ -z "$skills_kept" ] || say "升级后新增的自定义技能已留存于平台数据卷的 $skills_kept，Picus 不会加载该目录。"
+  fi
   for f in "$prev"/compose*.yaml; do
     [ ! -e "$f" ] || put_file "$f" "$DIR/${f##*/}"
   done

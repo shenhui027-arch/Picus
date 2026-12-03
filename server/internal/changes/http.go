@@ -17,7 +17,7 @@ import (
 // creator or an admin (CloseRecord). Error codes use the "change." prefix.
 //
 //	POST /api/v1/changes             NewRecord  -> Record (201)
-//	GET  /api/v1/changes?status=     -          -> {"items": []Record}
+//	GET  /api/v1/changes?status=&page=&page_size= -> {"items": []Record, "total": n}
 //	GET  /api/v1/changes/{id}        -          -> Detail
 //	POST /api/v1/changes/{id}/close  Close      -> Record
 //
@@ -53,17 +53,28 @@ func (m *Module) createHTTP(w http.ResponseWriter, r *http.Request, user auth.Us
 }
 
 func (m *Module) listHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	status := r.URL.Query().Get("status")
+	query := r.URL.Query()
+	status := query.Get("status")
 	if status != "" && status != StatusOpen && status != StatusClosed {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.invalid_status", "变更状态必须为 open 或 closed")
 		return
 	}
-	records, err := m.List(r.Context(), status, 0)
+	page, ok := httpapi.PositiveInt(query.Get("page"), 1)
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.page_invalid", "页码必须是正整数")
+		return
+	}
+	pageSize, ok := httpapi.PositiveInt(query.Get("page_size"), 50)
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.page_size_invalid", "每页条数必须是正整数")
+		return
+	}
+	records, total, err := m.List(r.Context(), status, page, min(pageSize, 200))
 	if err != nil {
 		httpapi.Fail(slog.Default(), w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string][]Record{"items": records})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": records, "total": total})
 }
 
 func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {

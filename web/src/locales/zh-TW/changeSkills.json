@@ -247,6 +247,9 @@
     "notFound": "變更記錄不存在",
     "loadFailed": "變更記錄載入失敗",
     "empty": "還沒有變更記錄",
+    "pastEnd": "這一頁沒有內容了",
+    "lastPage": "回到最後一頁（第 {{page}} 頁）",
+    "firstPage": "回到第一頁",
     "status": {
       "open": "進行中",
       "closed": "已收尾"

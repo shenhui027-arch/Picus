@@ -52,11 +52,11 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p *Postmortem, user
 	if m.pages == nil {
 		return nil
 	}
-	inc, err := m.incident(ctx, p.IncidentID)
+	inc, err := m.incidentIn(ctx, tx, p.IncidentID)
 	if err != nil {
 		return fmt.Errorf("postmortem %d: read page incident: %w", p.ID, err)
 	}
-	report, err := m.conclusion(ctx, p.IncidentID)
+	report, err := conclusionResult(m.deps.Investigations.ConclusionIn(ctx, tx, p.IncidentID))
 	if err != nil {
 		return fmt.Errorf("postmortem %d: read investigation conclusion: %w", p.ID, err)
 	}
@@ -74,7 +74,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p *Postmortem, user
 	}
 	in := pageInput{Postmortem: *p, Incident: inc, Report: report,
 		Timing: episodeDurations(p.Timeline, inc, episodes, selected, m.deps.Location)}
-	in.Disposal, err = m.disposal(ctx, p.IncidentID)
+	in.Disposal, err = m.disposalIn(ctx, tx, p.IncidentID)
 	if err != nil {
 		return fmt.Errorf("postmortem %d: read disposal: %w", p.ID, err)
 	}

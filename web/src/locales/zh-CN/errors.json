@@ -313,6 +313,10 @@
     "forbidden": "你没有权限访问或操作这份报告",
     "not_found": "这份报告不存在或已超过恢复期限"
   },
+  "change": {
+    "page_invalid": "页码必须是正整数",
+    "page_size_invalid": "每页条数必须是正整数"
+  },
   "change_skill": {
     "invalid_id": "技能编号无效",
     "invalid_status": "状态必须为 draft、published 或 archived",

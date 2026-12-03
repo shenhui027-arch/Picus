@@ -192,18 +192,28 @@ func (m *Module) Create(ctx context.Context, userID int64, actor string, in NewR
 	return result, err
 }
 
-// List returns records newest first, optionally filtered by status ("" = all), with counts.
-func (m *Module) List(ctx context.Context, status string, limit int) ([]Record, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	rows, err := m.pool.Query(ctx, recordQuery+`WHERE c.id IN (
-		SELECT id FROM change_records WHERE ($1 = '' OR status = $1) ORDER BY created_at DESC, id DESC LIMIT $2
-	) ORDER BY c.created_at DESC, c.id DESC`, status, min(limit, 200))
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Record])
+// List returns the requested page and total from the same snapshot, newest first.
+func (m *Module) List(ctx context.Context, status string, page, pageSize int) ([]Record, int, error) {
+	const filter = ` FROM change_records WHERE ($1 = '' OR status = $1)`
+	items := []Record{}
+	var total int
+	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT count(*)`+filter, status).Scan(&total); err != nil {
+			return err
+		}
+		if total == 0 || page-1 > (total-1)/pageSize {
+			return nil
+		}
+		rows, err := tx.Query(ctx, recordQuery+`WHERE c.id IN (
+			SELECT id`+filter+` ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3
+		) ORDER BY c.created_at DESC, c.id DESC`, status, pageSize, (page-1)*pageSize)
+		if err != nil {
+			return err
+		}
+		items, err = pgx.AppendRows(items, rows, pgx.RowToStructByPos[Record])
+		return err
+	})
+	return items, total, err
 }
 
 // Get returns a record with its windows and events in time order. Audits "change.view".
