@@ -106,19 +106,24 @@ env_get() {  # env_get KEY [FILE]: the last value of KEY in a rendered env file,
 
 installed_version() { head -n 1 "$DIR/VERSION" 2> /dev/null | tr -d ' \r\n'; }
 
-# picus_cli <version> <application.yaml> <arguments...>: the platform binary of that version, reading the
+# picus_cli <version or image ID> <application.yaml> <arguments...>: the platform binary reading the
 # file. It runs as root in the container only to read a file private to whoever installed Picus.
 # CATALOG_SRC, when set, is the catalog.d to mount instead of the installation's (a backup's, before restoring it).
 # The shared bind label (:z) applies before validation as well as at Compose startup, using the Docker daemon.
 picus_cli() {
   v=$1 f=$2 cat=${CATALOG_SRC:-$DIR/catalog.d}
   shift 2
+  case $v in sha256:*) ;; *) v=picus/picus:$v ;; esac
   if [ -d "$cat" ]; then
     docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" -v "$cat:/etc/picus/catalog.d:ro,z" \
-      "picus/picus:$v" "$@"
+      "$v" "$@"
   else
-    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" "picus/picus:$v" "$@"
+    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" "$v" "$@"
   fi
+}
+
+database_host() {
+  picus_cli "$1" "$2" config get database.host || die "无法从 $2 读取 database.host。"
 }
 
 # check_catalog <version>: checks catalog.d with that version's binary; a mistake stops here, naming file and
@@ -301,9 +306,9 @@ pg_healthy() {
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$id" 2> /dev/null)" = healthy ]
 }
 
-# pg <command>: a shell command in the database container, where POSTGRES_USER and POSTGRES_DB name the
+# pg <command> [sh arguments...]: a shell command in the database container, where POSTGRES_USER and POSTGRES_DB name the
 # platform's account and database.
-pg() { dc exec -T postgres sh -c "$1"; }
+pg() { dc exec -T postgres sh -c "$@"; }
 
 wait_healthy() {
   deadline=$(($(date +%s) + WAIT_TIMEOUT))
@@ -573,20 +578,25 @@ prepare_data_root() {
   for v in $VOLUMES; do mkdir -p "$DATA_ROOT/$v"; done
 }
 
-do_backup() {  # do_backup <parent directory> [upgrade]; sets BACKUP_PATH
+do_backup() {  # do_backup <parent directory> [upgrade] [database host]; sets BACKUP_PATH
   mkdir -p "$1" || return 1
   BACKUP_PATH=$(cd "$1" && pwd -P)/picus-backup-$(date +%Y%m%d-%H%M%S)
   (umask 077 && mkdir "$BACKUP_PATH") || return 1
   if [ "${2:-}" = upgrade ]; then
     (umask 077 && printf '%s\n' "$$" > "$BACKUP_PATH/UPGRADE") || return 1
   fi
-  say "备份数据库到 $BACKUP_PATH ……"
-  # A plain redirect, not a pipe, so the exit status is pg_dump's.
-  # shellcheck disable=SC2016 # expanded in the container
-  if ! (umask 077 && pg 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$BACKUP_PATH/db.dump"); then
-    rm -rf "$BACKUP_PATH"
-    warn "数据库备份失败（postgres 在运行吗？sh $DIR/install.sh status 查看）。"
-    return 1
+  if [ "${3:-postgres}" = postgres ]; then
+    say "备份数据库到 $BACKUP_PATH ……"
+    # A plain redirect, not a pipe, so the exit status is pg_dump's.
+    # shellcheck disable=SC2016 # expanded in the container
+    if ! (umask 077 && pg 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$BACKUP_PATH/db.dump"); then
+      rm -rf "$BACKUP_PATH"
+      warn "数据库备份失败（postgres 在运行吗？sh $DIR/install.sh status 查看）。"
+      return 1
+    fi
+  else
+    say "备份平台数据卷到 $BACKUP_PATH ……"
+    : > "$BACKUP_PATH/EXTERNAL_DATABASE" || return 1
   fi
   if picus_running; then
     set -- exec -T picus tar
@@ -619,7 +629,8 @@ prune_backups() {  # prune_backups <dir> <keep> [upgrade]
     else
       [ "$d" != "$keep_for_rollback" ] || continue
     fi
-    if [ ! -f "$d/db.dump" ] || [ ! -f "$d/picus-data.tar" ] || [ ! -f "$d/application.yaml" ] || [ ! -s "$d/VERSION" ]; then
+    if { [ ! -f "$d/db.dump" ] && [ ! -f "$d/EXTERNAL_DATABASE" ]; } ||
+      [ ! -f "$d/picus-data.tar" ] || [ ! -f "$d/application.yaml" ] || [ ! -s "$d/VERSION" ]; then
       if [ "$backup_kind" = upgrade ] && [ "$d" != "$keep_for_rollback" ]; then
         backup_pid=$(head -n 1 "$d/UPGRADE") || continue
         case $backup_pid in
@@ -671,16 +682,16 @@ LINEAGE_SQL="SELECT CASE
   WHEN xpath_exists('/table/row', query_to_xml('SELECT 1 FROM public.schema_lineage WHERE lineage = ''picus-v0.1.0'' LIMIT 1', false, false, '')) THEN 'ok'
   ELSE 'foreign' END;"
 
-# db_counts <suffix of the database name>: "table rows" lines for the core tables.
+# db_counts <database name or empty for the installed database>: "table rows" lines for the core tables.
 # shellcheck disable=SC2016 # expanded in the container
-db_counts() { printf '%s\n' "$COUNT_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}'"$1"'" -X -q -At -F " " -v ON_ERROR_STOP=1'; }
+db_counts() { printf '%s\n' "$COUNT_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${1:-$POSTGRES_DB}" -X -q -At -F " " -v ON_ERROR_STOP=1' sh "$1"; }
 
 # shellcheck disable=SC2016 # expanded in the container
-db_lineage() { printf '%s\n' "$LINEAGE_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}'"$1"'" -X -q -At -v ON_ERROR_STOP=1'; }
+db_lineage() { printf '%s\n' "$LINEAGE_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${1:-$POSTGRES_DB}" -X -q -At -v ON_ERROR_STOP=1' sh "$1"; }
 
 # A database being installed over may still be empty; one restored from a backup must be a Picus database.
 # shellcheck disable=SC2016 # expanded in the container
-check_lineage() {  # check_lineage <database suffix> <hint if refused>
+check_lineage() {  # check_lineage <database name or empty> <hint if refused>
   lineage=$(db_lineage "$1") || lineage=""
   case $1:$lineage in
     *:ok | :empty) return 0 ;;
@@ -688,33 +699,125 @@ check_lineage() {  # check_lineage <database suffix> <hint if refused>
     *:foreign) reason="数据库不是 Picus v0.1.0 基线建立的（旧开发版本留下的库），不能在此库上升级或用它恢复；不会自动清理。" ;;
     *) reason="无法确认数据库谱系，操作已中止。" ;;
   esac
-  if [ "$1" = _restore ]; then
-    pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists --force "${POSTGRES_DB}_restore"' || true
-  fi
   die "$reason $2"
+}
+
+restore_lock() {
+  lock=$DIR/.restore.lock
+  if ! mkdir "$lock" 2> /dev/null; then
+    lock_pid=$(cat "$lock/pid" 2> /dev/null || true)
+    die "无法取得恢复锁 $lock（PID ${lock_pid:-未记录}）。请等当前操作结束；若确认进程和 PostgreSQL 中的切换会话都已退出，请删除锁目录中的 pid 文件并用 rmdir 移除锁目录，再重试。"
+  fi
+  RESTORE_LOCK=$lock
+  printf '%s\n' "$$" > "$lock/pid"
+  RESTORE_PROGRESS=$DIR/.restore-progress
+}
+
+# shellcheck disable=SC2016 # expanded in the container
+DROP_RESTORE_DB='dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists -- "$1"'
+drop_restore_db() { pg "$DROP_RESTORE_DB" sh "$1"; }
+
+shell_quote() { printf "'%s'" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")"; }
+
+restore_cleanup_command() {
+  printf 'docker exec postgres sh -c %s sh %s && rm -f -- %s\n' \
+    "$(shell_quote "$DROP_RESTORE_DB")" "$(shell_quote "$1")" "$(shell_quote "$RESTORE_PROGRESS")"
+}
+
+write_restore_progress() {
+  printf '%s\n' "$1" "$restore_db_name" "$RESTORE_PREV" "$RESTORE_SCRATCH" > "$RESTORE_PROGRESS.tmp"
+  mv "$RESTORE_PROGRESS.tmp" "$RESTORE_PROGRESS"
+}
+
+check_restore_progress() {
+  [ -f "$RESTORE_PROGRESS" ] || return 0
+  {
+    IFS= read -r phase && IFS= read -r live_name && IFS= read -r previous_name && IFS= read -r scratch_name
+  } < "$RESTORE_PROGRESS" || die "恢复进度文件 $RESTORE_PROGRESS 不完整，请先检查数据库和该文件。"
+  if [ "$phase" = switching ]; then
+    pg_up || die "上次数据库切换中断，无法连接 postgres 检查 $RESTORE_PROGRESS。"
+    # shellcheck disable=SC2016 # expanded in the container
+    swap_state=$(pg 'psql -U "$POSTGRES_USER" -d postgres -X -qAt -v ON_ERROR_STOP=1 -v live="$1" -v previous="$2" -v scratch="$3"' \
+      sh "$live_name" "$previous_name" "$scratch_name" <<'SQL'
+SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_database WHERE datname = :'live') THEN
+  CASE WHEN EXISTS (SELECT 1 FROM pg_database WHERE datname = :'scratch')
+            AND NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'previous') THEN 'before'
+       WHEN EXISTS (SELECT 1 FROM pg_database WHERE datname = :'previous')
+            AND NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'scratch') THEN 'after' END
+  END;
+SQL
+    ) || die "无法核实上次数据库切换，请检查 $RESTORE_PROGRESS。"
+    if [ "$swap_state" = before ]; then
+      say "上次数据库切换未提交，正式库 $live_name 仍在。清理临时库后继续。"
+      drop_restore_db "$scratch_name"
+      rm -f "$RESTORE_PROGRESS"
+      return 0
+    fi
+    [ "$swap_state" != after ] || phase=switched
+  fi
+  [ "$phase" = switched ] || die "上次数据库切换中断（阶段 $phase）。请在 PostgreSQL 的 pg_database 中核对正式库 $live_name、保留的原库 $previous_name 和临时库 $scratch_name。"
+  # shellcheck disable=SC2016 # printed for execution in the PostgreSQL container
+  revert_sql='psql -U "$POSTGRES_USER" -d postgres -X -v ON_ERROR_STOP=1 -1 -f - -v live="$1" -v scratch="$2" -v previous="$3"'
+  cat >&2 <<EOF
+错误：上次数据库切换中断。正式库 $live_name 已换成备份，原库为 $previous_name。请选择一条处理路径。
+继续：完成上次恢复或回退的文件和数据卷步骤，确认平台和当前库正常后，执行：
+  $(restore_cleanup_command "$previous_name")
+复原：停止平台，把当前库另存为 $scratch_name，再把原库换回正式库名。执行：
+  docker stop picus &&
+  docker exec -i postgres sh -c $(shell_quote "$revert_sql") sh $(shell_quote "$live_name") $(shell_quote "$scratch_name") $(shell_quote "$previous_name") <<'PICUS_SQL' &&
+ALTER DATABASE :"live" RENAME TO :"scratch";
+ALTER DATABASE :"previous" RENAME TO :"live";
+PICUS_SQL
+  rm -f -- $(shell_quote "$RESTORE_PROGRESS")
+若上次操作已更换平台版本、配置或数据卷，先将它们还原到与原库匹配的状态，再执行 sh $(shell_quote "$DIR/install.sh") start。
+EOF
+  exit 1
+}
+
+finish_restore() {
+  [ -z "$RESTORE_PREV" ] || drop_restore_db "$RESTORE_PREV"
+  RESTORE_SCRATCH=""
+  rm -f "$RESTORE_PROGRESS"
 }
 
 # Restores into a scratch database first, so a bad backup never costs the current one. Sets RESTORED_COUNTS.
 # The caller starts the platform afterwards; the platform data volume and catalog.d are the caller's business.
 # shellcheck disable=SC2016 # the database commands expand POSTGRES_USER and POSTGRES_DB in the container
-restore_db() {  # restore_db <backup dir> <FAIL_HINT once the current database is being replaced>
+restore_db() {
   pg_up || die "postgres 没有就绪，无法恢复（sh $DIR/install.sh logs postgres 查看日志）。"
   pg 'pg_restore -l' < "$1/db.dump" > /dev/null ||
     die "备份损坏或不完整：$1/db.dump 无法解析。"
+  restore_db_name=$(env_get POSTGRES_DB)
+  restore_id=$(date +%Y%m%d%H%M%S)_$$
+  restore_suffix=_prev_$restore_id
+  restore_prefix=$restore_db_name
+  while [ "$(printf '%s' "$restore_prefix$restore_suffix" | wc -c)" -gt 63 ]; do restore_prefix=${restore_prefix%?}; done
+  RESTORE_PREV=$restore_prefix$restore_suffix
+  scratch=picus_restore_$restore_id
   say "在临时库里恢复 $1 ……"
-  pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists --force "${POSTGRES_DB}_restore"'
-  pg 'createdb -U "$POSTGRES_USER" --maintenance-db=postgres -O "$POSTGRES_USER" "${POSTGRES_DB}_restore"'
-  if ! pg 'pg_restore -U "$POSTGRES_USER" -d "${POSTGRES_DB}_restore" --no-owner --exit-on-error --single-transaction' < "$1/db.dump"; then
-    pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists --force "${POSTGRES_DB}_restore"' || true
+  pg 'createdb -U "$POSTGRES_USER" --maintenance-db=postgres -O "$POSTGRES_USER" -- "$1"' sh "$scratch"
+  RESTORE_SCRATCH=$scratch
+  if ! pg 'pg_restore -U "$POSTGRES_USER" -d "$1" --no-owner --exit-on-error --single-transaction' sh "$scratch" < "$1/db.dump"; then
     die "备份 $1 恢复失败。"
   fi
-  check_lineage _restore "请换用 Picus v0.1.0 基线或其后续版本生成的备份。"
-  RESTORED_COUNTS=$(db_counts _restore) || RESTORED_COUNTS=""
-  FAIL_HINT=$2
+  check_lineage "$scratch" "请换用 Picus v0.1.0 基线或其后续版本生成的备份。"
+  RESTORED_COUNTS=$(db_counts "$scratch") || RESTORED_COUNTS=""
+  pg 'psql -U "$POSTGRES_USER" -d "$1" -X -q -v ON_ERROR_STOP=1' sh "$scratch" <<'SQL'
+INSERT INTO public.jobs (kind, args, max_attempts, run_at)
+VALUES ('database_restore_pending', '{}', 1, 'infinity');
+SQL
+  write_restore_progress switching
+  FAIL_HINT="数据库切换尚未确认提交。重跑 restore 会检查进度并在未提交时继续。确认正式库仍是原库后，也可用 sh $(shell_quote "$DIR/install.sh") start 恢复平台运行。"
   say "用恢复好的数据库替换当前数据库……"
   dc stop picus
-  pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --force "$POSTGRES_DB"'
-  pg 'psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE \"${POSTGRES_DB}_restore\" RENAME TO \"$POSTGRES_DB\""'
+  pg 'psql -U "$POSTGRES_USER" -d postgres -X -q -v ON_ERROR_STOP=1 -1 -f - -v live="$POSTGRES_DB" -v previous="$1" -v scratch="$2"' \
+    sh "$RESTORE_PREV" "$scratch" <<'SQL'
+ALTER DATABASE :"live" RENAME TO :"previous";
+ALTER DATABASE :"scratch" RENAME TO :"live";
+SQL
+  write_restore_progress switched
+  FAIL_HINT="数据库已切换，进度见 $RESTORE_PROGRESS。重跑 restore 或 rollback 可查看复原命令。确认平台和当前库正常后，可执行以下命令收尾：
+  $(restore_cleanup_command "$RESTORE_PREV")"
 }
 
 # overlay_data <backup dir>: unpacks the backup's platform data volume over the current one (rollback).
@@ -884,13 +987,22 @@ verify_restore() {
 }
 
 FAIL_HINT="" CLEANUP="" LOKI_UNMIGRATED=""
+RESTORE_LOCK="" RESTORE_PROGRESS="" RESTORE_SCRATCH="" RESTORE_PREV=""
 on_exit() {
   [ -z "$CLEANUP" ] || rm -rf "$CLEANUP"
+  if [ -n "$RESTORE_LOCK" ]; then
+    if [ -n "$RESTORE_SCRATCH" ] && [ ! -e "$RESTORE_PROGRESS" ]; then
+      drop_restore_db "$RESTORE_SCRATCH" || warn "无法清理临时库 $RESTORE_SCRATCH。"
+    fi
+    rm -f "$RESTORE_LOCK/pid"
+    rmdir "$RESTORE_LOCK"
+  fi
   [ -z "$LOKI_UNMIGRATED" ] || warn "未能迁移 Loki 的 $LOKI_UNMIGRATED，已保留目标配置中的取值。请核对 $DIR/config/loki.yaml。"
   [ "$1" -eq 0 ] || [ -z "$FAIL_HINT" ] || printf '\n%s\n' "$FAIL_HINT" >&2
 }
-trap 'on_exit $?' EXIT
+trap 'on_exit $?' 0
 # dash skips the EXIT trap on a signal unless the signal is turned into an exit.
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -1122,6 +1234,8 @@ cmd_apply() {
 cmd_upgrade() {
   need_version
   need_install
+  restore_lock
+  check_restore_progress
   [ "$PKG" != "$DIR" ] || die "upgrade 要从新版本的发布包目录运行，而不是安装目录。"
   [ "$PKG" != "$DIR/previous" ] || die "不要从 $DIR/previous 运行 upgrade。要回到升级前的版本，用：sh $DIR/install.sh rollback"
   from=$(installed_version)
@@ -1135,8 +1249,15 @@ cmd_upgrade() {
   fi
   verify_pkg
   verify_bundle
-  pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
-  check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
+  upgrade_db_host=$(database_host "$from" "$DIR/application.yaml") || exit 1
+  if [ "$upgrade_db_host" = postgres ]; then
+    pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
+    check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
+    say "开始前会先把数据库备份到 $DIR/backups/upgrade。"
+  else
+    warn "数据库为外置，升级前请自行备份；本次升级无法自动回退数据库。"
+    say "开始前会先把平台数据卷备份到 $DIR/backups/upgrade。"
+  fi
   # The image running now goes into previous/, so a rollback starts this very program again, whatever its
   # version's tag points to by then.
   before_image=$(container_image) || before_image=""
@@ -1148,7 +1269,6 @@ cmd_upgrade() {
   if [ "$from" = "$VERSION" ]; then
     installed_image=${before_image:-$(installed_build)}
   fi
-  say "开始前会先把数据库备份到 $DIR/backups/upgrade。"
   if [ ! -f "$DIR/config/loki.yaml" ]; then
     warn "按安装包默认配置，Loki 将启用 7 天日志保留，更早的日志会在首次清理时删除；如需更长，先修改安装包里的 config/loki.yaml 再执行升级。修改后请按部署手册更新该文件在 SHA256SUMS 中的校验和。"
   fi
@@ -1168,7 +1288,12 @@ cmd_upgrade() {
   ENVF=$DIR/.compose.env.next
   prepare_images
   ENVF=$DIR/.compose.env
-  do_backup "$DIR/backups/upgrade" upgrade || die "备份失败，升级已中止，什么都没有改动。"
+  do_backup "$DIR/backups/upgrade" upgrade "$upgrade_db_host" || die "备份失败，升级已中止，什么都没有改动。"
+  if [ "$upgrade_db_host" = postgres ]; then
+    rollback_note="它会用 $BACKUP_PATH 恢复数据库和平台数据卷，并换回旧版本的文件。升级之后写入的数据会丢失。"
+  else
+    rollback_note="它会还原平台数据卷和旧版本文件。请先用外置 PostgreSQL 的升级前备份自行还原数据库。"
+  fi
 
   # previous/ is what rollback needs: the old files, the old version and the backup taken just now.
   rm -rf "$DIR/previous.tmp"
@@ -1184,12 +1309,13 @@ cmd_upgrade() {
   fi
   printf '%s\n' "$from" > "$DIR/previous.tmp/VERSION"
   printf '%s\n' "$BACKUP_PATH" > "$DIR/previous.tmp/BACKUP"
+  [ "$upgrade_db_host" = postgres ] || : > "$DIR/previous.tmp/EXTERNAL_DATABASE"
   printf '%s\n' "${before_image:-unknown}" > "$DIR/previous.tmp/IMAGE_ID"
   rm -rf "$DIR/previous"
   mv "$DIR/previous.tmp" "$DIR/previous"
   FAIL_HINT="升级没有完成。回到 $from：
   sh $DIR/install.sh rollback
-它会用 $BACKUP_PATH 恢复数据库，并换回旧版本的文件。"
+$rollback_note"
   prune_backups "$(dirname "$BACKUP_PATH")" 5 upgrade
   copy_release replace
   mv "$DIR/.compose.env.next" "$ENVF"
@@ -1197,8 +1323,9 @@ cmd_upgrade() {
   wait_healthy || exit 1
   FAIL_HINT=""
   say ""
-  say "Picus 已是 $VERSION。升级前的备份在 $BACKUP_PATH。访问地址：$(access_url)"
-  say "如需回到 $from：sh $DIR/install.sh rollback（用上面的备份恢复数据库，升级之后写入的数据会丢失）。"
+  say "Picus 已是 $VERSION。访问地址：$(access_url)"
+  say "升级前的备份在 $BACKUP_PATH。"
+  say "如需回到 $from：sh $DIR/install.sh rollback。$rollback_note"
   if [ -n "$EDGE_VERSION" ] && ! release_ge "$from_edge" "$EDGE_VERSION"; then
     say "本包推荐 Edge $EDGE_VERSION，Edge 需单独升级（见 docs/部署.md）"
   fi
@@ -1207,16 +1334,15 @@ cmd_upgrade() {
 
 cmd_rollback() {
   need_install
+  restore_lock
+  check_restore_progress
   prev=$DIR/previous
   for f in BACKUP VERSION install.sh application.yaml .compose.env; do
     [ -f "$prev/$f" ] || die "没有可回退的升级：$prev 不存在或不完整（只有 upgrade 之后才能 rollback，且只能回退一次）。"
   done
   bk=$(head -n 1 "$prev/BACKUP")
   to=$(head -n 1 "$prev/VERSION" | tr -d ' \r\n')
-  [ -f "$bk/db.dump" ] || die "没有可回退的升级：升级前的备份 $bk 里没有 db.dump。"
-  [ -f "$bk/VERSION" ] || die "备份 $bk 缺少 VERSION，来源版本未知，无法回退到 $to。"
-  backup_version=$(head -n 1 "$bk/VERSION" | tr -d ' \r\n')
-  [ "$backup_version" = "$to" ] || die "备份 $bk 来自 Picus ${backup_version:-未知版本}，回退目标是 $to，版本不符。"
+  current=$(installed_version)
   # The program goes back by the image the platform ran before the upgrade, not by the version's tag, which
   # a reinstall may have pointed at another build.
   prev_image=$(head -n 1 "$prev/IMAGE_ID" 2> /dev/null | tr -d ' \r\n')
@@ -1225,21 +1351,46 @@ cmd_rollback() {
   esac
   docker image inspect "$prev_image" > /dev/null 2>&1 ||
     die "升级前运行的平台镜像 $prev_image 已不在本机，回退只能换回数据、换不回程序，已中止，什么都没有改动。先把 Picus $to 的这个镜像重新加载到本机，再执行 rollback。"
-  say "将把 Picus 从 $(installed_version) 回退到 $to：用 $bk 恢复数据库，换回旧版本的文件、升级前的 application.yaml 和 catalog.d。"
-  say "升级之后写入的数据会丢失。"
+  current_db_host=$(database_host "$current" "$DIR/application.yaml") || exit 1
+  previous_db_host=$(database_host "$prev_image" "$prev/application.yaml") || exit 1
+  rollback_db=""
+  if [ "$current_db_host" = postgres ] && [ "$previous_db_host" = postgres ] && [ ! -f "$prev/EXTERNAL_DATABASE" ]; then
+    rollback_db=1
+    [ -n "$bk" ] && [ -f "$bk/db.dump" ] || die "没有可回退的升级：升级前的备份 $bk 里没有 db.dump。"
+  elif [ -n "$bk" ]; then
+    [ -f "$bk/picus-data.tar" ] || die "没有可回退的升级：升级前的备份 $bk 里没有 picus-data.tar。"
+  fi
+  if [ -n "$bk" ]; then
+    [ -f "$bk/VERSION" ] || die "备份 $bk 缺少 VERSION，来源版本未知，无法回退到 $to。"
+    backup_version=$(head -n 1 "$bk/VERSION" | tr -d ' \r\n')
+    [ "$backup_version" = "$to" ] || die "备份 $bk 来自 Picus ${backup_version:-未知版本}，回退目标是 $to，版本不符。"
+  fi
+  if [ -n "$rollback_db" ]; then
+    say "将用 $bk 恢复数据库，升级之后写入的数据会丢失。"
+  else
+    warn "数据库为外置，rollback 不会恢复数据库。请先用外置 PostgreSQL 的升级前备份自行还原数据库。"
+    if [ -n "$bk" ]; then
+      say "将用 $bk 还原平台数据卷。"
+    else
+      warn "这次升级未留下平台数据卷备份，将保留当前数据卷。"
+    fi
+  fi
+  say "将把 Picus 从 $current 回退到 $to，换回旧版本的文件、升级前的 application.yaml 和 catalog.d。"
   [ -n "$YES" ] || confirm "确定吗？" rollback
 
-  hint="回退没有完成。处理好问题后重新执行：
-  sh $DIR/install.sh rollback
-它仍会用 $bk 恢复数据库。"
-  FAIL_HINT=$hint
-  # The current database may be what broke, so failing to save it does not stop the rollback.
-  do_backup "$DIR/backups" || warn "回退前的保险备份失败，继续回退。"
-  # restore_db stops the platform only once the backup has been restored and checked, and the old
-  # platform comes up only after the files are switched back.
-  restore_db "$bk" "$hint"
-  overlay_data "$bk"
-  put_file "$prev/install.sh" "$DIR/install.sh"
+  FAIL_HINT="回退没有完成。处理好问题后重新执行 sh $DIR/install.sh rollback。"
+  if [ -n "$rollback_db" ]; then
+    # The current database may be what broke, so failing to save it does not stop the rollback.
+    do_backup "$DIR/backups" || warn "回退前的保险备份失败，继续回退。"
+    restore_db "$bk"
+    # The old image may predate the marker. Use the current binary with the restored version's
+    # database configuration, without running its migrations or starting any workers.
+    docker run --rm --pull never --network "$(env_get COMPOSE_PROJECT_NAME)_default" --user 0 \
+      -v "$prev/application.yaml:/etc/picus/application.yaml:ro" "picus/picus:$current" --reconcile-restore
+  else
+    dc stop picus
+  fi
+  [ -z "$bk" ] || overlay_data "$bk"
   for f in "$prev"/compose*.yaml; do
     [ ! -e "$f" ] || put_file "$f" "$DIR/${f##*/}"
   done
@@ -1257,13 +1408,15 @@ cmd_rollback() {
   (umask 077 && put_file "$prev/application.yaml" "$DIR/application.yaml")
   put_file "$prev/.compose.env" "$ENVF"
   if [ -f "$prev/EDGE_VERSION" ]; then put_file "$prev/EDGE_VERSION" "$DIR/EDGE_VERSION"; else rm -f "$DIR/EDGE_VERSION"; fi
-  printf '%s\n' "$to" > "$DIR/VERSION"
   point_tags "$prev_image" "$to" || die "无法把镜像标签 picus/picus:$to 指回升级前的镜像 $prev_image。"
   up
   wait_healthy || exit 1
   now_image=$(container_image) || now_image=""
   [ "$now_image" = "$prev_image" ] ||
     die "回退失败：数据和文件已换回 $to，但 picus 容器运行的镜像是 ${now_image:-未知}，不是升级前的 $prev_image。"
+  [ -z "$rollback_db" ] || finish_restore
+  printf '%s\n' "$to" > "$DIR/VERSION"
+  put_file "$prev/install.sh" "$DIR/install.sh"
   FAIL_HINT=""
   # One upgrade, one rollback: keep the upgrade backup for rotation and remove previous/.
   rm -rf "$prev"
@@ -1275,19 +1428,26 @@ cmd_rollback() {
 
 cmd_backup() {
   need_install
-  do_backup "${TO:-$DIR/backups}" || die "备份失败。"
+  backup_db_host=$(database_host "$(installed_version)" "$DIR/application.yaml") || exit 1
+  [ "$backup_db_host" = postgres ] || warn "数据库为外置，请通过外置 PostgreSQL 的备份工具另行备份数据库。"
+  do_backup "${TO:-$DIR/backups}" "" "$backup_db_host" || die "备份失败。"
   size=$(du -sk "$BACKUP_PATH" | awk '{ printf "%.1f MB", $1 / 1024 }')
   say ""
   say "备份完成：$BACKUP_PATH（$size）"
-  say "包含整个数据库、平台数据卷（含自定义技能 /data/skills）、catalog.d 和 application.yaml。指标、日志、调用链在 Prometheus / Loki / Tempo 各自的卷里，不在备份和恢复范围内：它们体量大、可再生，平台的配置与业务数据都在 PostgreSQL 里。"
+  [ "$backup_db_host" != postgres ] || say "包含整个 PostgreSQL 数据库。"
+  say "包含平台数据卷（含自定义技能 /data/skills）、catalog.d 和 application.yaml。指标、日志、调用链在 Prometheus / Loki / Tempo 各自的卷里，不在备份和恢复范围内。"
   say "备份里含数据库密码和主密钥，请妥善保管，并拷到别的机器上。"
   [ -z "$KEEP" ] || prune_backups "$(dirname "$BACKUP_PATH")" "$KEEP"
 }
 
 cmd_restore() {
   need_install
+  restore_lock
+  check_restore_progress
+  restore_db_host=$(database_host "$(installed_version)" "$DIR/application.yaml") || exit 1
+  [ "$restore_db_host" = postgres ] || die "数据库为外置，请通过外置 PostgreSQL 的恢复工具还原数据库。"
   [ -n "$POS" ] || bad_usage "restore 需要备份目录，如：sh $0 restore $DIR/backups/picus-backup-<时间>"
-  [ -f "$POS/db.dump" ] || die "$POS 里没有 db.dump，不是 Picus 的备份目录。"
+  [ -f "$POS/db.dump" ] || die "$POS 里没有 db.dump，无法恢复数据库。"
   src=$(cd "$POS" && pwd -P)
   current=$(installed_version)
   if [ -n "$FULL" ]; then
@@ -1316,29 +1476,33 @@ cmd_restore() {
   fi
   if [ -z "$FULL" ]; then
     FAIL_HINT="恢复没有完成，当前数据库没有被改动。"
-    restore_db "$src" "恢复没有完成，当前数据库可能是空的或不完整。$undo"
-    FAIL_HINT="数据库已从 $src 恢复，但平台没有就绪。处理好问题后执行 sh $DIR/install.sh start。$undo"
+    restore_db "$src"
+    FAIL_HINT="$FAIL_HINT
+$undo"
     up
     wait_healthy || exit 1
+    finish_restore
     FAIL_HINT=""
     say "已从 $src 恢复数据库。"
     return 0
   fi
 
   FAIL_HINT="恢复没有完成，当前数据库、平台数据卷和 catalog.d 都没有被改动。"
-  restore_db "$src" "完整恢复没有完成，数据库、平台数据卷、catalog.d 可能只恢复了一部分。$undo"
+  restore_db "$src"
+  FAIL_HINT="$FAIL_HINT
+$undo"
   say "用备份里的平台数据卷替换当前的……"
   replace_data "$src" || die "平台数据卷没能恢复。"
   replace_catalog "$src"
   [ -z "$CATALOG_KEPT" ] || say "原来的 catalog.d 与备份里的不同，已另存为 $CATALOG_KEPT。"
-  FAIL_HINT="数据库、平台数据卷和 catalog.d 已从 $src 恢复，但平台没有就绪。处理好问题后执行 sh $DIR/install.sh start。$undo"
   refresh_config
   up
   wait_healthy || exit 1
-  FAIL_HINT=""
   if ! verify_restore; then
     die "已从 $src 完整恢复，但恢复后验证没有通过：${VERIFY_FAILED# }（见上面）。$undo"
   fi
+  finish_restore
+  FAIL_HINT=""
   say "已从 $src 完整恢复，验证通过。访问地址：$(access_url)"
 }
 

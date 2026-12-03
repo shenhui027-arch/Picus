@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pressly/goose/v3"
 
@@ -242,6 +244,31 @@ func TestOpenDatabaseLineage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOpenWithMaxConns(t *testing.T) {
+	databaseURL := testdb.Empty(t, "store_max_conns")
+	u, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("pool_max_conns", "8")
+	u.RawQuery = q.Encode()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	pool, err := store.Open(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if got := pool.Config().MaxConns; got != 8 {
+		t.Fatalf("pool max connections = %d, want 8", got)
+	}
+	var lineage string
+	if err := pool.QueryRow(ctx, `SELECT lineage FROM public.schema_lineage`).Scan(&lineage); err != nil || lineage != store.Lineage {
+		t.Fatalf("read migrated schema from pool: lineage=%q, err=%v", lineage, err)
 	}
 }
 

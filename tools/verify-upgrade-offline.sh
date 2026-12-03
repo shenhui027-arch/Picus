@@ -118,17 +118,66 @@ case $1 in
           'postgres sh -c pg_restore -l')
             cat > /dev/null
             printf '%s\n' 'pg_restore -l' >> "$VERIFY_EVENTS" ;;
-          'postgres sh -c pg_restore '*_restore*)
+          'postgres sh -c pg_restore '*)
             cat > /dev/null
+            [ "$8" = "$(cat "$VERIFY_IMAGES/scratch")" ] || fail '恢复没有使用本次创建的临时库'
+            if [ -n "${VERIFY_HUP_RESTORE:-}" ]; then
+              kill -HUP "$(cat "${compose_env%/*}/.restore.lock/pid")" || fail '无法发送 HUP'
+            fi
+            if [ -n "${VERIFY_PAUSE_RESTORE:-}" ]; then
+              : > "$VERIFY_IMAGES/restore-paused"
+              attempts=0
+              until [ -f "$VERIFY_IMAGES/restore-release" ]; do
+                attempts=$((attempts + 1))
+                [ "$attempts" -lt 20 ] || fail '等待测试放行超时'
+                sleep 1
+              done
+            fi
             printf '%s\n' 'pg_restore picus_restore' >> "$VERIFY_EVENTS" ;;
-          'postgres sh -c dropdb '*_restore*) printf '%s\n' 'dropdb picus_restore' >> "$VERIFY_EVENTS" ;;
-          'postgres sh -c dropdb '*) printf '%s\n' 'dropdb picus' >> "$VERIFY_EVENTS" ;;
-          'postgres sh -c createdb '*_restore*) printf '%s\n' 'createdb picus_restore' >> "$VERIFY_EVENTS" ;;
-          'postgres sh -c psql '*'ALTER DATABASE '*) printf '%s\n' 'rename picus_restore picus' >> "$VERIFY_EVENTS" ;;
+          'postgres sh -c dropdb '*)
+            case $8 in
+              picus_restore_*)
+                [ "$8" = "$(cat "$VERIFY_IMAGES/scratch")" ] || fail '试图删除不同的临时库'
+                rm "$VERIFY_IMAGES/scratch"
+                printf '%s\n' 'dropdb picus_restore' >> "$VERIFY_EVENTS" ;;
+              picus_prev_*)
+                [ "$8" = "$(cat "$VERIFY_IMAGES/retained")" ] || fail '试图删除不同的原库'
+                [ -f "$VERIFY_IMAGES/healthy" ] || fail '平台健康检查前删除了原库'
+                rm "$VERIFY_IMAGES/retained"
+                printf '%s\n' 'dropdb picus_prev' >> "$VERIFY_EVENTS" ;;
+              *) fail '试图删除正式库' ;;
+            esac ;;
+          'postgres sh -c createdb '*)
+            case $8 in picus_restore_[0-9]*_[0-9]*) ;; *) fail '临时库名缺少时间和 PID' ;; esac
+            [ ! -e "$VERIFY_IMAGES/scratch" ] || fail '重复创建临时库'
+            printf '%s\n' "$8" > "$VERIFY_IMAGES/scratch"
+            printf '%s\n' 'createdb picus_restore' >> "$VERIFY_EVENTS" ;;
           'postgres sh -c psql '*)
-            case $(cat) in
+            query=$(cat)
+            case $query in
+              *"VALUES ('database_restore_pending', '{}', 1, 'infinity');")
+                [ "$8" = "$(cat "$VERIFY_IMAGES/scratch")" ] || fail '恢复标记未写入恢复出来的库'
+                printf '%s\n' 'restore marker' >> "$VERIFY_EVENTS"
+                : > "$VERIFY_IMAGES/restore-marker" ;;
+              'ALTER DATABASE :"live" RENAME TO :"previous";'*)
+                [ -f "$VERIFY_IMAGES/restore-marker" ] || fail '切换前缺少数据库恢复标记'
+                case $6 in *' -1 -f - '*) ;; *) fail '两个改名未使用同一事务' ;; esac
+                case $8 in picus_prev_[0-9]*_[0-9]*) ;; *) fail '原库没有改为唯一的 prev 名称' ;; esac
+                [ "$9" = "$(cat "$VERIFY_IMAGES/scratch")" ] || fail '切换使用了不同的临时库'
+                printf '%s\n' "$query" | grep -Fxq 'ALTER DATABASE :"scratch" RENAME TO :"live";' || fail '缺少第二次改名'
+                [ "${VERIFY_SWAP_INTERRUPTED:-}" != before ] || exit 1
+                printf '%s\n' "$8" > "$VERIFY_IMAGES/retained"
+                rm "$VERIFY_IMAGES/scratch"
+                printf '%s\n' 'switch database' >> "$VERIFY_EVENTS"
+                [ "${VERIFY_SWAP_INTERRUPTED:-}" != after ] ;;
+              *'FROM pg_database WHERE datname'*)
+                if [ ! -e "$VERIFY_IMAGES/retained" ] && [ -f "$VERIFY_IMAGES/scratch" ]; then
+                  printf '%s\n' before
+                elif [ -f "$VERIFY_IMAGES/retained" ] && [ ! -e "$VERIFY_IMAGES/scratch" ]; then
+                  printf '%s\n' after
+                fi ;;
               *schema_lineage*)
-                case $6 in
+                case ${8:-} in
                   *_restore*)
                     printf '%s\n' 'lineage picus_restore' >> "$VERIFY_EVENTS"
                     printf '%s\n' "${VERIFY_RESTORE_LINEAGE:-ok}" ;;
@@ -142,10 +191,12 @@ case $1 in
               *) fail '未模拟的 psql 查询' ;;
             esac ;;
           'picus tar -C /data') printf '%s\n' 'fake /data tar' ;;
-          'picus wget -q -O') ;;
+          'picus wget -q -O') : > "$VERIFY_IMAGES/healthy" ;;
           *) fail "未模拟的 exec：$*" ;;
         esac ;;
-      'stop picus') printf '%s\n' 'stop picus' >> "$VERIFY_EVENTS" ;;
+      'stop picus')
+        rm -f "$VERIFY_IMAGES/healthy"
+        printf '%s\n' 'stop picus' >> "$VERIFY_EVENTS" ;;
       'run --rm')
         case $* in
           *'--entrypoint tar picus -C /data -xf -')
@@ -154,6 +205,7 @@ case $1 in
           *) fail "未模拟的 compose run：$*" ;;
         esac ;;
       'up --no-start' | 'up -d')
+        if [ "$2" = -d ] && [ -n "${VERIFY_FAIL_PLATFORM_START:-}" ]; then exit 1; fi
         grep -Fxq "DATA_ROOT='$VERIFY_DATA_ROOT'" "$compose_env" || fail "升级没有使用带数据目录的新配置"
         for dir in picus postgres prometheus prometheus-rules alertmanager-config alertmanager loki tempo grafana; do
           [ -d "$VERIFY_DATA_ROOT/$dir" ] || fail "$1 $2 前缺少数据目录 $VERIFY_DATA_ROOT/$dir"
@@ -172,20 +224,33 @@ case $1 in
     esac ;;
   run)
     shift
+    source_config=""
     while [ "$#" -gt 0 ]; do
       case $1 in
         --rm) shift ;;
-        --network | --user | -v) shift 2 ;;
+        --network | --user | --pull) shift 2 ;;
+        -v)
+          case $2 in *:/etc/picus/application.yaml:ro) source_config=${2%:/etc/picus/application.yaml:ro} ;; esac
+          shift 2 ;;
         *) break ;;
       esac
     done
-    [ "$1" = "picus/picus:$VERIFY_VERSION" ] || fail "配置渲染没有使用新版本镜像：$1"
+    image_ref=$1
     shift
     case $* in
       "config compose-env --version $VERIFY_VERSION")
+        [ "$image_ref" = "picus/picus:$VERIFY_VERSION" ] || fail "配置渲染没有使用新版本镜像：$image_ref"
         printf '%s\n' 'config compose-env' >> "$VERIFY_EVENTS"
         cat "$VERIFY_NEXT_ENV" ;;
       'config get catalog.dir') printf '%s\n' /etc/picus/catalog.d ;;
+      'config get database.host')
+        [ -f "$source_config" ] || fail '没有挂载 application.yaml'
+        host=$(sed -n 's/^  host: //p' "$source_config")
+        printf '%s\n' "${host:-postgres}" ;;
+      '--reconcile-restore')
+        [ "$image_ref" = "picus/picus:$VERIFY_VERSION" ] || fail '回退前没有使用新版二进制处理恢复标记'
+        [ -f "$VERIFY_IMAGES/restore-marker" ] && [ -f "$VERIFY_IMAGES/retained" ] || fail '回退核对早于数据库切换'
+        printf '%s\n' 'reconcile restore' >> "$VERIFY_EVENTS" ;;
       'catalog check') ;;
       *) fail "未模拟的平台命令：$*" ;;
     esac ;;
@@ -422,7 +487,44 @@ assert_tags "$old_version" sha256:installed
 [ ! -e "$install/previous" ] || fail '回退成功后 previous/ 没有清掉'
 grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail '回退没有启动平台'
 grep -Fq '{{.Image}}' "$VERIFY_LOG" || fail '回退没有核对启动后容器的镜像 ID'
+grep -Fxq 'reconcile restore' "$VERIFY_EVENTS" || fail '回退没有在启动旧版前核对写操作'
+[ ! -e "$VERIFY_IMAGES/retained" ] || fail '回退成功后没有清理原库'
 printf '%s\n' '通过：回退把标签指回升级前的镜像 ID 并核对运行的容器'
+
+setup_install upgrade-external-db "$old_version"
+awk '{ print } /^database:$/ { print "  host: db.example.invalid" }' "$install/application.yaml" > "$scenario/external.yaml"
+cp "$scenario/external.yaml" "$install/application.yaml"
+old_backup=$install/backups/picus-backup-20000101-000000
+mkdir -p "$old_backup"
+for file in EXTERNAL_DATABASE picus-data.tar application.yaml; do : > "$old_backup/$file"; done
+printf '%s\n' "$old_version" > "$old_backup/VERSION"
+sh "$install/install.sh" backup --keep 1 > "$output" 2>&1 || fail '外置 PostgreSQL 平台备份失败'
+grep -Fq '另行备份数据库' "$output" || fail '外置库备份缺少说明'
+[ ! -e "$old_backup" ] || fail '轮转没有计入完整的外置库平台备份'
+set -- "$install"/backups/picus-backup-*
+[ "$#" -eq 1 ] && [ -s "$1/picus-data.tar" ] && [ -d "$1/catalog.d" ] && [ ! -e "$1/db.dump" ] ||
+  fail '外置库备份应包含平台数据卷和 catalog.d，且没有 db.dump'
+assert_events ''
+printf '%s\n' '通过：外置 PostgreSQL 的独立备份保存平台数据并参与轮转'
+
+if ! VERIFY_LINEAGE=foreign sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '外置 PostgreSQL 升级失败'
+fi
+grep -Fq '数据库为外置，升级前请自行备份；本次升级无法自动回退数据库' "$output" || fail '外置库升级缺少备份提醒'
+grep -Fq '它会还原平台数据卷和旧版本文件' "$output" || fail '外置库升级缺少数据卷回退说明'
+! grep -Eq 'lineage|pg_dump' "$VERIFY_EVENTS" || fail '外置库升级操作了内置库'
+external_backup=$(cat "$install/previous/BACKUP")
+[ -s "$external_backup/picus-data.tar" ] && [ ! -e "$external_backup/db.dump" ] || fail '外置库升级没有正确保存数据卷'
+: > "$VERIFY_EVENTS"
+if ! sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '外置 PostgreSQL 平台回退失败'
+fi
+grep -Fq 'rollback 不会恢复数据库' "$output" || fail '外置库回退缺少数据库说明'
+grep -Fq '还原平台数据卷' "$output" || fail '外置库回退缺少数据卷说明'
+! grep -Eq 'pg_restore|pg_dump|switch database' "$VERIFY_EVENTS" || fail '外置库回退操作了内置库'
+grep -Fxq 'restore /data' "$VERIFY_EVENTS" || fail '外置库回退没有还原数据卷'
+[ "$(cat "$install/VERSION")" = "$old_version" ] || fail '外置库回退未恢复旧版本'
+printf '%s\n' '通过：外置 PostgreSQL 升级保存平台数据，回退还原数据卷和版本文件'
 
 upgrade_then rollback-image-gone
 grep -Fxv sha256:installed "$VERIFY_IMAGES/ids" > "$scenario/ids" || true
@@ -445,6 +547,11 @@ grep -Fq '回退失败：' "$output" || fail '容器镜像不符时缺少回退�
 grep -Fq 'sha256:package' "$output" || fail '回退失败说明没有列出实际运行的镜像'
 ! grep -Fq '已回退到' "$output" || fail '容器镜像不符时仍报告回退成功'
 [ -d "$install/previous" ] || fail '回退失败后 previous/ 不应被删掉'
+[ -f "$VERIFY_IMAGES/retained" ] || fail '回退未验证通过却删除了原库'
+[ "$(head -n 1 "$install/.restore-progress")" = switched ] || fail '回退未通过时没有保留切换进度'
+grep -Fq '确认平台和当前库正常后，可执行以下命令收尾' "$output" || fail '回退未通过时没有收尾说明'
+if sh "$install/install.sh" rollback --yes > "$output" 2>&1; then fail '已切换时应暂停新回退'; fi
+grep -Fq '继续：' "$output" && grep -Fq '复原：' "$output" || fail '已切换时缺少继续或复原指引'
 printf '%s\n' '通过：启动后容器镜像与升级前不符时，回退报失败'
 
 # Without a picus container the image before the upgrade is unknown: the upgrade goes on, but says so, and
@@ -481,7 +588,7 @@ reject_upgrade() {  # reject_upgrade <scenario name> <installed version> <descri
 reject_upgrade upgrade-foreign "$old_version" '升级'
 reject_upgrade reinstall-foreign "$VERIFY_VERSION" '同版本重装'
 
-restore_events="$(printf '%s\n' 'pg_restore -l' 'dropdb picus_restore' 'createdb picus_restore' \
+restore_events="$(printf '%s\n' 'pg_restore -l' 'createdb picus_restore' \
   'pg_restore picus_restore' 'lineage picus_restore' 'dropdb picus_restore')"
 
 reject_restore() {  # reject_restore <scenario name> <lineage of the backup> <expected message> <description>
@@ -500,6 +607,76 @@ reject_restore() {  # reject_restore <scenario name> <lineage of the backup> <ex
 
 reject_restore restore-foreign foreign '数据库不是 Picus v0.1.0 基线建立的' '旧开发库备份'
 reject_restore restore-empty empty '备份里没有已初始化的 Picus 数据库' '空数据库备份'
+
+setup_restore() {
+  setup_install "$1" "$VERIFY_VERSION"
+  mkdir "$scenario/backup"
+  printf '%s\n' 'fake db.dump' > "$scenario/backup/db.dump"
+  printf '%s\n' "$VERIFY_VERSION" > "$scenario/backup/VERSION"
+}
+
+restore_fixture() {
+  sh "$install/install.sh" restore "$scenario/backup" --no-safety-backup --yes --wait-timeout 1
+}
+
+setup_restore restore-overlap
+VERIFY_PAUSE_RESTORE=1 restore_fixture > "$output" 2>&1 &
+first_restore=$!
+attempts=0
+until [ -f "$VERIFY_IMAGES/restore-paused" ]; do
+  attempts=$((attempts + 1))
+  [ "$attempts" -lt 20 ] || fail '第一次恢复没有到达临时库导入步骤'
+  sleep 1
+done
+if restore_fixture > "$scenario/overlap.out" 2>&1; then fail '第二次恢复应被互斥锁拦下'; fi
+grep -Fq '无法取得恢复锁' "$scenario/overlap.out" || fail '同时恢复缺少互斥提示'
+if sh "$install/install.sh" rollback --yes > "$scenario/overlap.out" 2>&1; then fail '回退应与恢复互斥'; fi
+grep -Fq '无法取得恢复锁' "$scenario/overlap.out" || fail '同时回退缺少互斥提示'
+: > "$VERIFY_IMAGES/restore-release"
+wait "$first_restore" || fail '第一次恢复失败'
+assert_events "$(printf '%s\n' 'pg_restore -l' 'createdb picus_restore' 'pg_restore picus_restore' 'lineage picus_restore' \
+  'count rows' 'restore marker' 'stop picus' 'switch database' 'up --no-start' labels 'up -d' 'dropdb picus_prev')"
+[ ! -e "$install/.restore.lock" ] && [ ! -e "$install/.restore-progress" ] || fail '恢复成功后没有清理锁或进度'
+printf '%s\n' '通过：恢复写入启动标记，拦截并发恢复和回退，健康后才清理原库'
+
+setup_restore restore-hup
+exit_code=0
+VERIFY_HUP_RESTORE=1 restore_fixture > "$output" 2>&1 || exit_code=$?
+[ "$exit_code" -eq 129 ] || fail '恢复收到 HUP 后应以 129 退出'
+[ ! -e "$install/.restore.lock" ] && [ ! -e "$VERIFY_IMAGES/scratch" ] || fail 'HUP 后未清理恢复锁或临时库'
+printf '%s\n' '通过：恢复导入阶段收到 HUP 后释放锁并清理临时库'
+
+setup_restore restore-interrupted-before
+if VERIFY_SWAP_INTERRUPTED=before restore_fixture > "$output" 2>&1; then fail '切换事务中断应报失败'; fi
+[ "$(head -n 1 "$install/.restore-progress")" = switching ] || fail '中断前没有记录进度'
+[ ! -e "$VERIFY_IMAGES/retained" ] || fail '事务未提交就改名了原库'
+grep -Fq "sh '$install/install.sh' start" "$output" || fail '切换未提交时缺少恢复平台的命令'
+restore_fixture > "$output" 2>&1 || fail '事务未提交时恢复应能重试'
+grep -Fq '上次数据库切换未提交，正式库 picus 仍在' "$output" || fail '没有识别未提交的切换'
+printf '%s\n' '通过：切换事务未提交时，恢复重试会识别并清理前次临时库'
+
+setup_restore restore-interrupted-after
+if VERIFY_SWAP_INTERRUPTED=after restore_fixture > "$output" 2>&1; then fail '切换后中断应报失败'; fi
+[ "$(head -n 1 "$install/.restore-progress")" = switching ] || fail '中断前没有记录进度'
+retained=$(cat "$VERIFY_IMAGES/retained")
+if sh "$install/install.sh" rollback --yes > "$output" 2>&1; then fail '切换已提交时应暂停新回退'; fi
+grep -Fq '上次数据库切换中断' "$output" && grep -Fq "$retained" "$output" || fail '没有提示原库名和中断阶段'
+grep -F 'docker exec postgres sh -c' "$output" | grep -Fq "sh '$retained' && rm -f -- '$install/.restore-progress'" ||
+  fail '继续命令缺少正确的原库名或进度文件路径'
+grep -Fxq 'ALTER DATABASE :"live" RENAME TO :"scratch";' "$output" || fail '复原命令没有保留当前库'
+grep -Fxq 'ALTER DATABASE :"previous" RENAME TO :"live";' "$output" || fail '复原命令没有把原库换回正式库名'
+sed -n '/^  docker stop picus &&$/,/^  rm -f -- /p' "$output" | sh -n || fail '复原命令不能直接交给 sh 执行'
+[ "$(cat "$VERIFY_IMAGES/retained")" = "$retained" ] || fail '中断后的重试改动了原库'
+! grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail '中断后启动了平台'
+printf '%s\n' '通过：切换已提交但未记完成时，回退会列出保留的原库和继续指引'
+
+setup_restore restore-start-failed
+if VERIFY_FAIL_PLATFORM_START=1 restore_fixture > "$output" 2>&1; then fail '平台启动失败时恢复应报失败'; fi
+[ "$(head -n 1 "$install/.restore-progress")" = switched ] || fail '启动失败时应保留已切换的进度'
+[ -f "$VERIFY_IMAGES/retained" ] || fail '启动失败时应保留原库'
+[ "$(sed -n 's/^  docker exec postgres .* && rm -f -- //p' "$output")" = "'$install/.restore-progress'" ] ||
+  fail '启动失败提示应给出独立一行的收尾命令'
+printf '%s\n' '通过：恢复后平台启动失败时保留原库，并给出可复制的收尾命令'
 
 # A rollback whose backup holds no Picus database is refused before the platform is stopped.
 setup_install rollback-empty "$VERIFY_VERSION"
@@ -526,6 +703,7 @@ printf '%s\n' "$backup_version" > "$scenario/backup/VERSION"
 printf '%s\n' "$scenario/backup" > "$install/previous/BACKUP"
 printf '%s\n' "$old_version" > "$install/previous/VERSION"
 cp "$install/install.sh" "$install/application.yaml" "$install/.compose.env" "$install/previous/"
+printf '%s\n' sha256:installed > "$install/previous/IMAGE_ID"
 cp -R "$install" "$scenario/before"
 if sh "$install/install.sh" rollback --yes > "$output" 2>&1; then
   fail '回退应拒绝版本不符的备份'

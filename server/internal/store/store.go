@@ -3,16 +3,16 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver used by the migration tool
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
 
@@ -27,27 +27,29 @@ var ErrForeignLineage = errors.New("foreign database lineage")
 
 // Open waits for the database, applies pending migrations and returns the pool.
 func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
-	if err := migrate(ctx, databaseURL); err != nil {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse database config: %w", err)
+	}
+	if err := migrate(ctx, cfg.ConnConfig); err != nil {
 		return nil, err
 	}
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open database pool: %w", err)
 	}
 	return pool, nil
 }
 
-func migrate(ctx context.Context, databaseURL string) error {
-	db, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		return fmt.Errorf("open database: %w", err)
-	}
+func migrate(ctx context.Context, cfg *pgx.ConnConfig) error {
+	db := stdlib.OpenDB(*cfg)
 	defer db.Close()
 
 	// The database container may still be starting when the server does.
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		if err = db.PingContext(ctx); err == nil {
+		err := db.PingContext(ctx)
+		if err == nil {
 			break
 		}
 		if time.Now().After(deadline) {

@@ -173,6 +173,7 @@
     "action_approve": "Approved action",
     "assistant_notice": "Conversation notice",
     "device_enroll_failed": "Host enrollment failed",
+    "database_restore_reconciled": "Reconciled unfinished external operations after restore",
     "investigation_record_root_cause": "Recorded investigation root cause",
     "investigation_unreview": "Withdrew investigation review",
     "password_change_failed": "Password change failed",
