@@ -420,9 +420,10 @@ func (s Skills) Dirs() []string {
 }
 
 type Knowledge struct {
-	Embedding      IndexConfig     `yaml:"embedding"`
-	TraceIntervals int             `yaml:"trace_intervals"` // release intervals read by one trace call
-	RepoCache      RepoCacheConfig `yaml:"repo_cache"`
+	Embedding               IndexConfig     `yaml:"embedding"`
+	VectorOnlyMinSimilarity float32         `yaml:"vector_only_min_similarity"` // 0 disables the floor
+	TraceIntervals          int             `yaml:"trace_intervals"`            // release intervals read by one trace call
+	RepoCache               RepoCacheConfig `yaml:"repo_cache"`
 }
 
 type RepoCacheConfig struct {
@@ -691,6 +692,8 @@ func kindName(t reflect.Type) string {
 		return " true 或 false"
 	case t.Kind() == reflect.Int:
 		return "整数"
+	case t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64:
+		return "数字"
 	}
 	return "字符串"
 }
@@ -933,6 +936,9 @@ func (c *Config) finish() error {
 	}
 	if c.Knowledge.Embedding.TokensPerMinute < 0 {
 		bad("knowledge.embedding.tokens_per_minute 不能小于 0：%d", c.Knowledge.Embedding.TokensPerMinute)
+	}
+	if s := c.Knowledge.VectorOnlyMinSimilarity; !(s >= 0 && s <= 1) {
+		bad("knowledge.vector_only_min_similarity 应在 0 到 1 之间：%g", s)
 	}
 	if c.Knowledge.RepoCache.TotalMB < c.Knowledge.RepoCache.PerSourceMB {
 		bad("knowledge.repo_cache.total_mb 不能小于 per_source_mb：%d", c.Knowledge.RepoCache.TotalMB)

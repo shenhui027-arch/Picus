@@ -27,6 +27,7 @@ func TestGenerateNewNormalPromtool(t *testing.T) {
 	}{
 		{name: "new_normal_recovery"},
 		{name: "new_normal_continuity", fixedUpper: true},
+		{name: "weekly_sparse_baseline"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			group, err := Generate(&Pack{Rules: []Resolved{r}})

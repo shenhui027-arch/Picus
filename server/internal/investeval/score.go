@@ -20,7 +20,8 @@ const (
 	VerdictMiss          = "miss"           // anything else when there was a root cause to find
 	VerdictFalsePositive = "false_positive" // a root cause where nothing changed
 	VerdictMissedFault   = "missed_fault"   // no fault concluded where there was a root cause to find
-	VerdictCorrectNone   = "correct_none"   // inconclusive or no_fault where nothing changed
+	VerdictCorrectNone   = "correct_none"   // no_fault where nothing changed
+	VerdictNoFaultGap    = "no_fault_gap"   // a stated evidence gap on a no-fault question
 	VerdictCorrectGap    = "correct_gap"    // inconclusive with a stated gap where cause is unobservable
 	VerdictRejectedAgain = "rejected_again" // the object people already said was wrong
 	VerdictUnscored      = "unscored"       // the truth does not say (a rejection without a correction)
@@ -205,6 +206,8 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 	if failureReason == "" {
 		failureReason = r.ReasonCode
 	}
+	statedGap := sc.Conclusion == "inconclusive" && r.ReasonCode == "model_inconclusive" &&
+		slices.ContainsFunc(r.Gaps, func(gap string) bool { return strings.TrimSpace(gap) != "" })
 
 	switch t.Expect {
 	case ExpectRootCause:
@@ -236,20 +239,24 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 		case sc.Conclusion == "root_cause":
 			sc.Verdict = VerdictMiss
 			why("证据不足以确认根因，却给出了根因 " + orDash(sc.Object))
-		case sc.Conclusion == "inconclusive" && r.ReasonCode == "model_inconclusive" &&
-			slices.ContainsFunc(r.Gaps, func(gap string) bool { return strings.TrimSpace(gap) != "" }):
+		case statedGap:
 			sc.Verdict, sc.Points = VerdictCorrectGap, 1
 		default:
 			sc.Verdict = VerdictMiss
 			why("应提交 inconclusive 并写明缺失的证据")
 		}
 	case ExpectNone:
-		switch sc.Conclusion {
-		case "root_cause":
+		switch {
+		case sc.Conclusion == "root_cause":
 			sc.Verdict = VerdictFalsePositive
 			why("无故障的场景给出了根因 " + orDash(sc.Object) + "（误报）")
-		case "inconclusive", "no_fault":
+		case sc.Conclusion == "no_fault":
 			sc.Verdict, sc.Points = VerdictCorrectNone, 1
+		case statedGap:
+			// Give half credit for a justified abstention on a no-fault question.
+			const noFaultAbstentionPoints = 0.5
+			sc.Verdict, sc.Points = VerdictNoFaultGap, noFaultAbstentionPoints
+			why("已说明证据缺口，尚未验证告警是否反映故障")
 		default:
 			sc.Verdict = VerdictMiss
 			why("调查没有完成：" + firstLine(failureReason, 200))
@@ -277,7 +284,7 @@ func agree(t Truth, sc *Score) {
 		same = sc.Conclusion == "root_cause" && sc.ReportAgreement == investigate.AgreementTop
 	}
 	switch {
-	case t.Expect == ExpectNone && sc.AlgoTop == "" && sc.Conclusion != "root_cause" && sc.AlgoVerdict != rca.VerdictInsufficientEvidence:
+	case sc.Verdict == VerdictCorrectNone && sc.AlgoTop == "" && sc.AlgoVerdict != rca.VerdictInsufficientEvidence:
 		sc.Agreement = AgreeNoneOK
 	case sc.AlgoTop == "":
 		sc.Agreement = AgreeNoTop

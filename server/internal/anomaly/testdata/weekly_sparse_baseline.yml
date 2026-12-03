@@ -1,0 +1,28 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: a sparse weekly comparison falls back to the daily baseline
+    interval: 1m
+    input_series:
+      # At 169h2m the weekly comparison covers (32m, 92m]. Both services have
+      # enough daily data, but only the covered service has a usable weekly level.
+      - series: 'test_latency_seconds{service="sparse"}'
+        values: '_x60 1+0x9 stale _x9229 0.1+0x838 1+0x4'
+      - series: 'test_latency_seconds{service="covered"}'
+        values: '1+0x120 stale _x9178 0.1+0x838 1+0x4'
+      - series: 'test_requests_per_second{service="sparse"}'
+        values: '1+0x10143'
+      - series: 'test_requests_per_second{service="covered"}'
+        values: '1+0x10143'
+    promql_expr_test:
+      - expr: count by (service) (picus_anomaly:service_entry_latency_p99:baseline_1w)
+        eval_time: 169h2m
+        exp_samples:
+          - labels: '{service="covered"}'
+            value: 1
+      - expr: count by (service) (ALERTS{alertname="AnomalyServiceEntryLatencyP99",alertstate="firing"})
+        eval_time: 169h2m
+        exp_samples:
+          - labels: '{service="sparse"}'
+            value: 1

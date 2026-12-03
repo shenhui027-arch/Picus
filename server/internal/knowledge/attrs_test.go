@@ -295,6 +295,7 @@ func searchDocs(r searchResponse) []Document {
 // returns only matching documents, the vector route included.
 func TestHybridSearchFiltersBothRoutes(t *testing.T) {
 	e := newVectorEnv(t)
+	e.module.vectorOnlyMinSimilarity = 0
 	response := e.upload("operator", sampleDocs, nil)
 	var mysqlID int64
 	for _, item := range response.Items {

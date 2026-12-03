@@ -37,7 +37,7 @@ func TestSimulatedPipeline(t *testing.T) {
 	}{
 		{"c01", 6, VerdictHit, "mysql-ledger", AgreeSame},
 		{"c06", 15, VerdictMiss, "open-api", AgreeSame}, // the algorithm ranks the alert's own service first
-		{"c26", 6, VerdictCorrectNone, "", AgreeNoneOK},
+		{"c26", 6, VerdictNoFaultGap, "", AgreeNoTop},   // the baseline reports an evidence gap
 	} {
 		s, _, err := Simulate(tc.class, tc.seed, SimEnd)
 		if err != nil {

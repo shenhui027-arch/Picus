@@ -180,14 +180,22 @@ type vectorHit struct {
 	similarity float32
 }
 
-// Joining live chunks both before and after the nearest-neighbor scan applies the search filters
-// and respects deletions even when an old embedding is still awaiting collection.
-func (m *Module) vectorCandidates(ctx context.Context, sp embeddingSpace, qvec []float32, scope sourceScope, docType string) ([]vectorHit, error) {
+func vectorLiteral(qvec []float32) string {
 	parts := make([]string, len(qvec))
 	for i, value := range qvec {
 		parts[i] = strconv.FormatFloat(float64(value), 'g', -1, 32)
 	}
-	vector := "[" + strings.Join(parts, ",") + "]"
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+func cosineDistanceSQL(dimensions int) string {
+	return fmt.Sprintf(`e.embedding::halfvec(%[1]d) <=> $1::halfvec(%[1]d)`, dimensions)
+}
+
+// Joining live chunks both before and after the nearest-neighbor scan applies the search filters
+// and respects deletions even when an old embedding is still awaiting collection.
+func (m *Module) vectorCandidates(ctx context.Context, sp embeddingSpace, qvec []float32, scope sourceScope, docType string) ([]vectorHit, error) {
+	vector := vectorLiteral(qvec)
 	tx, err := m.store.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -200,7 +208,7 @@ func (m *Module) vectorCandidates(ctx context.Context, sp embeddingSpace, qvec [
 		return nil, err
 	}
 	// Space and dimension are database integers. Literals let generic plans use the partial index.
-	distance := fmt.Sprintf(`e.embedding::halfvec(%d) <=> $1::halfvec(%d)`, sp.Dimensions, sp.Dimensions)
+	distance := cosineDistanceSQL(sp.Dimensions)
 	filter := scope.condition(2) + ` AND ($7::text = '' OR d.doc_type = $7)`
 	rows, err := tx.Query(ctx, `
 		WITH near AS (
@@ -266,9 +274,10 @@ func modelErrorReason(err error) string {
 	}
 }
 
-func (m *Module) semanticCandidates(ctx context.Context, query, docType string, scope sourceScope, status indexStatus, info *semanticInfo) ([]vectorHit, []vectorHit) {
+// semanticEmbedding selects the active space and the model that can query it.
+func (m *Module) semanticEmbedding(ctx context.Context, status indexStatus, info *semanticInfo) (*embeddingSpace, llm.EmbeddingConfig) {
 	if status.State == "off" || status.State == "unavailable" {
-		return nil, nil
+		return nil, llm.EmbeddingConfig{}
 	}
 	var active *embeddingSpace
 	for i := range status.Spaces {
@@ -282,17 +291,25 @@ func (m *Module) semanticCandidates(ctx context.Context, query, docType string, 
 		if status.State == "building" {
 			info.Reason = "building" // no space yet: the first round has not run
 		}
-		return nil, nil
+		return nil, llm.EmbeddingConfig{}
 	}
 	cfg, err := m.models.Embedding(ctx)
 	if err != nil {
 		info.Reason = modelErrorReason(err)
-		return nil, nil
+		return nil, llm.EmbeddingConfig{}
 	}
 	// While a new model builds, search stays on the active space, so the query is embedded by the
 	// active space's own model (whose host the admin confirmed when that space was made).
 	if cfg, err = m.configForSpace(ctx, *active, cfg); err != nil {
 		info.State, info.Reason = "unavailable", "model_changed"
+		return nil, llm.EmbeddingConfig{}
+	}
+	return active, cfg
+}
+
+func (m *Module) semanticCandidates(ctx context.Context, query, docType string, scope sourceScope, status indexStatus, info *semanticInfo) ([]vectorHit, []vectorHit) {
+	active, cfg := m.semanticEmbedding(ctx, status, info)
+	if active == nil {
 		return nil, nil
 	}
 	vector, err := m.queryVector(ctx, *active, cfg, query)
@@ -381,16 +398,17 @@ func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query st
 
 type fusedHit struct {
 	documentID              int64
+	docType                 string
 	keywordRank, vectorRank int
 	score                   float64
 }
 
-func fuse(keyword []docHit, vectors []vectorHit) []fusedHit {
+func fuse(keyword []docHit, vectors []vectorHit, minSimilarity float32) []fusedHit {
 	hits := make(map[int64]*fusedHit, len(keyword)+len(vectors))
-	add := func(id int64, rank int, vector bool) {
+	add := func(id int64, docType string, rank int, vector bool) {
 		h := hits[id]
 		if h == nil {
-			h = &fusedHit{documentID: id}
+			h = &fusedHit{documentID: id, docType: docType}
 			hits[id] = h
 		}
 		h.score += 1 / (60 + float64(rank))
@@ -401,10 +419,14 @@ func fuse(keyword []docHit, vectors []vectorHit) []fusedHit {
 		}
 	}
 	for i, h := range keyword {
-		add(h.documentID, i+1, false)
+		add(h.documentID, h.docType, i+1, false)
 	}
 	for i, h := range vectors {
-		add(h.documentID, i+1, true)
+		// RRF ranks are relative. Only the cosine score can rule out an unrelated
+		// nearest neighbor that had no keyword match.
+		if _, matched := hits[h.documentID]; matched || minSimilarity == 0 || h.similarity >= minSimilarity {
+			add(h.documentID, h.docType, i+1, true)
+		}
 	}
 	out := make([]fusedHit, 0, len(hits))
 	for _, h := range hits {
@@ -428,6 +450,14 @@ func fuse(keyword []docHit, vectors []vectorHit) []fusedHit {
 		return rankOrLast(a.vectorRank) < rankOrLast(b.vectorRank)
 	})
 	return out
+}
+
+func fusedCounts(hits, facetHits []fusedHit) (int, map[string]int) {
+	facets := typeCounts()
+	for _, h := range facetHits {
+		facets[h.docType]++
+	}
+	return len(hits), facets
 }
 
 func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, docType string, scope sourceScope, semantic bool, waitMS, limit, offset int) (SearchResult, semanticInfo, error) {
@@ -459,7 +489,8 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	if err != nil {
 		return SearchResult{}, info, err
 	}
-	facetHits := page.hits
+	fused := fuse(page.hits, vectors, m.vectorOnlyMinSimilarity)
+	facetHits := fused
 	if docType != "" {
 		allMatch, err := m.keywordMatch(ctx, q, "", scope)
 		if err != nil {
@@ -469,26 +500,15 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 		if err != nil {
 			return SearchResult{}, info, err
 		}
-		facetHits = allTypes.hits
+		facetHits = fuse(allTypes.hits, vectorFacets, m.vectorOnlyMinSimilarity)
 	}
-	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
+	total, facets := fusedCounts(fused, facetHits)
+	result := SearchResult{Items: []SearchHit{}, Total: total, Facets: facets, Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
 	if !page.complete && len(page.hits) > 0 {
 		result.Match = "any"
 	} else if page.complete && km.fuzzy {
 		result.Match = "fuzzy"
 	}
-	byType := make(map[int64]string, len(facetHits)+len(vectorFacets))
-	for _, h := range facetHits {
-		byType[h.documentID] = h.docType
-	}
-	for _, h := range vectorFacets {
-		byType[h.documentID] = h.docType
-	}
-	for _, t := range byType {
-		result.Facets[t]++
-	}
-	fused := fuse(page.hits, vectors)
-	result.Total = len(fused)
 	from, to := min(offset, len(fused)), min(offset+limit, len(fused))
 	needed := make(map[int64]bool, limit+rerankCandidates)
 	for _, h := range fused[from:to] {

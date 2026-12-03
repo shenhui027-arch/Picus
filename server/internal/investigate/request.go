@@ -130,6 +130,19 @@ func NewRequest(b Setup) agent.Request {
 		req.SkillRouteNote = fmt.Sprintf("组件族 %s · 技能 %s · 匹配依据 %s",
 			cmp.Or(route.Family, "无"), cmp.Or(strings.Join(req.RoutedSkills, "、"), "无"), cmp.Or(route.Reason, "未匹配或有歧义"))
 	}
+	for i := range req.Prefetch {
+		p := &req.Prefetch[i]
+		switch p.Name {
+		case candidatesTool:
+			p.KeepFields = []string{"verdict", "blind_spots", "candidates"}
+		case overviewTool:
+			p.KeepFields = []string{"blind_spots"}
+		case concurrentTool:
+			p.KeepFields = []string{"in_group", "in_group_omitted", "outside", "outside_categories"}
+		case TransportCheckName:
+			p.KeepFields = []string{"gap"}
+		}
+	}
 	req.History = []llm.Message{{Role: llm.RoleUser, Text: message}}
 	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(instructions, proposing, fusion, promptCorrections))
 	return req

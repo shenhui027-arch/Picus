@@ -280,6 +280,8 @@ knowledge:
     concurrency: 1
     # 每分钟估算的向量化 token 上限；0 不限。
     tokens_per_minute: 0
+  # 仅向量命中的文档所需的最低余弦相似度（0–1）。按所用嵌入模型实测校准，未校准前设为 0（关闭）。
+  vector_only_min_similarity: 0
   # 版本追溯一次读取多少个发布区间（1–40）。
   trace_intervals: 5
   # 代码仓库的本地 Git 缓存超过这些阈值（MiB）时清理：单个来源（64–65536），全站合计（不小于单来源）。

@@ -1,6 +1,7 @@
 package investeval
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,41 @@ import (
 	"picus/internal/investigate"
 	"picus/internal/rca"
 )
+
+func TestScoreNoFaultDistinguishesAnUnfinishedRun(t *testing.T) {
+	none := Scenario{Name: "none", Truth: Truth{Expect: ExpectNone}}
+	steps := []agent.Step{{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E1",
+		Result: "错误率在日常范围内"}}
+	var results []Result
+	for _, tc := range []struct {
+		name    string
+		run     agent.Result
+		verdict string
+		points  float64
+	}{
+		{"no_fault", agent.Result{Final: json.RawMessage(`{"conclusion":"no_fault","no_fault":"阈值抖动","evidence":[{"ref":"E1","finding":"错误率在日常范围内"}]}`)}, VerdictCorrectNone, 1},
+		{"model_inconclusive", agent.Result{Final: json.RawMessage(`{"conclusion":"inconclusive","gaps":["缺少指标"]}`)}, VerdictNoFaultGap, 0.5},
+		{agent.StopBudget, agent.Result{Status: agent.StatusLimit, StopReason: agent.StopBudget}, VerdictMiss, 0},
+		{agent.StopFinalRejected, agent.Result{Status: agent.StatusLimit, StopReason: agent.StopFinalRejected}, VerdictMiss, 0},
+		{agent.StopMaxDuration, agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, VerdictMiss, 0},
+		{"false_positive", agent.Result{Final: json.RawMessage(`{"conclusion":"root_cause","root_cause":"mysql 故障"}`)}, VerdictFalsePositive, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := score(none, investigate.Settle(tc.run, steps), steps, nil)
+			if got.Verdict != tc.verdict || got.Points != tc.points || (got.Agreement == AgreeNoneOK) != (tc.verdict == VerdictCorrectNone) {
+				t.Fatalf("score = %+v, want %s, %g points", got, tc.verdict, tc.points)
+			}
+			results = append(results, Result{Name: tc.name, Truth: none.Truth, Score: got})
+		})
+	}
+	summary := Summarize(results)
+	if summary.Pass.Passed != 1 || summary.Partials != 0 || summary.NoFaultGaps != 1 || summary.FalsePos != 1 || summary.NoneQs != len(results) {
+		t.Fatalf("summary = %+v", summary)
+	}
+	if report := Markdown(Outcome{Model: "test", Results: results}); !strings.Contains(report, "无故障·证据不足（半分）") {
+		t.Fatalf("missing the no-fault gap verdict in the report:\n%s", report)
+	}
+}
 
 func TestDrillReplayKeepsRCAEvidenceGap(t *testing.T) {
 	drills, err := Drills()

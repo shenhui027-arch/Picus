@@ -1,13 +1,98 @@
 package agenttools
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"picus/internal/incidents"
 )
+
+func TestSimilarDistinguishesCaseReadFailures(t *testing.T) {
+	const detail = "/api/v1/knowledge/documents/"
+	gone := reply{http.StatusNotFound, `{"error":"文档不存在","code":"knowledge.document_not_found"}`}
+	unavailable := failure(http.StatusServiceUnavailable, "读取超时")
+	gateway := reply{http.StatusBadGateway, "bad gateway"}
+	timeout := failure(http.StatusRequestTimeout, "请求超时")
+	forbidden := failure(http.StatusForbidden, "无权读取")
+	badRequest := failure(http.StatusBadRequest, "编号错误")
+	badJSON := ok("invalid JSON")
+	saved := ok(`{"id":1,"incident_id":5,"source":"调查确认","title":"历史故障","body":"- 告警名：ServiceErrorRateHigh\n- 服务：checkout-api\n- 根因：下游连接耗尽"}`)
+	for _, tc := range []struct {
+		name           string
+		first, second  reply
+		cases, missing int
+		wantInfo       string
+		wantError      bool
+		wantRetry      bool
+	}{
+		{"deleted", gone, gone, 0, 0, "没有找到", false, false},
+		{"partial", saved, unavailable, 1, 1, "1 条暂未能读取", false, true},
+		{"partial forbidden", saved, forbidden, 1, 1, "权限不足", false, false},
+		{"all temporarily unreadable", unavailable, gateway, 0, 0, "2 条暂未能读取", true, true},
+		{"deleted and timeout", gone, timeout, 0, 0, "1 条暂未能读取", true, true},
+		{"forbidden and invalid request", forbidden, badRequest, 0, 0, "权限不足、查询有误", true, false},
+		{"invalid response", gone, badJSON, 0, 0, "响应无法解码", true, false},
+		{"mixed failures", unavailable, forbidden, 0, 0, "权限不足", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(map[string]reply{
+				incidentByID:          ok(`{"incident":{"id":9,"service":"checkout-api","labels":{"alertname":"ServiceErrorRateHigh"}}}`),
+				knowledgeFind:         ok(`{"items":[{"document":{"id":1,"incident_id":5,"source":"调查确认"}},{"document":{"id":2,"incident_id":6,"source":"调查确认"}}]}`),
+				"GET " + detail + "1": tc.first,
+				"GET " + detail + "2": tc.second,
+			})
+			res, err := run(t, f, nil, SimilarIncidentsName, `{"incident_id":9}`)
+			if tc.wantError {
+				wantUserError(t, err, tc.wantInfo)
+				if strings.Contains(err.Error(), "稍后重试") != tc.wantRetry {
+					t.Fatalf("retry message = %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Cases   []similarCase `json:"cases"`
+				Missing int           `json:"missing"`
+			}
+			if err := json.Unmarshal([]byte(res.Content), &got); err != nil || len(got.Cases) != tc.cases || got.Missing != tc.missing {
+				t.Fatalf("case result = %s (%v)", res.Content, err)
+			}
+			if !strings.Contains(res.Conclusion+res.Summary, tc.wantInfo) ||
+				strings.Contains(res.Summary, "稍后重试") != tc.wantRetry {
+				t.Fatalf("case result = %+v", res)
+			}
+		})
+	}
+}
+
+func TestSimilarPropagatesCancelledCaseRead(t *testing.T) {
+	f := newFake(map[string]reply{
+		incidentByID:                        ok(`{"incident":{"id":9,"service":"checkout-api"}}`),
+		knowledgeFind:                       ok(`{"items":[{"document":{"id":1,"incident_id":5,"source":"调查确认"}}]}`),
+		"GET /api/v1/knowledge/documents/1": failure(http.StatusServiceUnavailable, "读取失败"),
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	api := f.handler()
+	set := &toolset{api: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.ServeHTTP(w, r)
+		if r.URL.Path == "/api/v1/knowledge/documents/1" {
+			cancel()
+		}
+	})}
+	_, err := set.runSimilar(ctx, viewer, json.RawMessage(`{"incident_id":9}`))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("case read returned %v, want context cancellation", err)
+	}
+}
 
 func TestRankHistoryIncludesCasesSavedAfterIncidentStarted(t *testing.T) {
 	start := time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC)

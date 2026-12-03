@@ -235,9 +235,10 @@ type FinalTool struct {
 // anything: the result is recorded as an ordinary tool step with its own reference number and is
 // put into the first message, so the model starts with evidence instead of spending turns on it.
 type Prefetch struct {
-	Name      string          // a tool of the run
-	Arguments json.RawMessage // a JSON object
-	Tool      *Tool           // optional implementation available only for this prefetch
+	Name       string          // a tool of the run
+	Arguments  json.RawMessage // a JSON object
+	Tool       *Tool           // optional implementation available only for this prefetch
+	KeepFields []string        // result fields to show first when the opening is over budget
 }
 
 // Request is one run.
