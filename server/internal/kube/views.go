@@ -409,8 +409,14 @@ type Inventory struct {
 	Truncated bool
 	Nodes     []InventoryNode
 	Workloads []InventoryWorkload
+	// ServiceEndpoints identifies the Service owning each workload's TCP ClusterIP endpoint.
+	ServiceEndpoints map[netip.AddrPort]InventoryService `json:"-"`
 	// Orphans counts the pods no workload owns.
 	Orphans int
+}
+
+type InventoryService struct {
+	Namespace, Name string
 }
 
 type InventoryNode struct {

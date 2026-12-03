@@ -40,11 +40,28 @@ func TestServiceAddressesUsePodSelectorsAndWorkloadOwners(t *testing.T) {
 	}
 	owners := ownersOf([]ownerItem{{namespace: "shop", name: "blue-7cf",
 		controller: &OwnerRef{Kind: "Deployment", Name: "blue"}}}, nil)
-	addServiceAddresses(workloads, services, pods, owners)
+	endpoints := addServiceAddresses(workloads, services, pods, owners)
 	want := []netip.AddrPort{netip.MustParseAddrPort("10.96.0.10:80"), netip.MustParseAddrPort("[fd00::10]:80")}
+	if len(endpoints) != len(want) {
+		t.Fatalf("Service owners = %v, want one for each of %v", endpoints, want)
+	}
+	for _, endpoint := range want {
+		if got := endpoints[endpoint]; got != (InventoryService{Namespace: "shop", Name: "checkout"}) {
+			t.Errorf("Service owning %s = %+v, want shop/checkout", endpoint, got)
+		}
+	}
 	for i, w := range workloads {
 		if i < 2 && !slices.Equal(w.ServiceAddresses, want) || i >= 2 && len(w.ServiceAddresses) != 0 {
 			t.Errorf("%s/%s endpoints = %v", w.Namespace, w.Name, w.ServiceAddresses)
 		}
 	}
+	t.Run("single backend retains both addresses", func(t *testing.T) {
+		blue := workloads[0]
+		blue.ServiceAddresses = nil
+		onlyBlue := []InventoryWorkload{blue}
+		addServiceAddresses(onlyBlue, services, pods, owners)
+		if !slices.Equal(onlyBlue[0].ServiceAddresses, want) {
+			t.Errorf("single backend addresses = %v, want %v", onlyBlue[0].ServiceAddresses, want)
+		}
+	})
 }

@@ -497,10 +497,10 @@ func trafficState(e *gedge, l *lives, now time.Time, idleAfter time.Duration) (s
 	return presenceOnline, "", "", lastTraffic
 }
 
-// excluded skips monitoring, disconnected traffic and dormant traffic without a declared dependency.
+// excluded skips possible backends, monitoring and inactive traffic without a declared dependency.
 func (e *gedge) excluded() bool {
 	// present sets LastTraffic only for edges that used the traffic state machine.
 	// A declared dependency still matters while its traffic is dormant.
-	return e.Relation == relationMonitors ||
+	return e.candidate || e.Relation == relationMonitors ||
 		(e.LastTraffic != nil && (e.presence.State == presenceDisconnected || (e.presence.State == presenceDormant && !e.Manual)))
 }

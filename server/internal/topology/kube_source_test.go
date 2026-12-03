@@ -2,10 +2,13 @@ package topology
 
 import (
 	"context"
+	"net/netip"
 	"sync"
 	"testing"
 
+	"picus/internal/edgeproto"
 	"picus/internal/kube"
+	"picus/internal/topology/discover"
 )
 
 type fakeKube struct {
@@ -28,6 +31,64 @@ func (f *fakeKube) set(list ...kube.Inventory) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.list = list
+}
+
+func TestInventoryClusterIPServiceOwnershipReachesGraph(t *testing.T) {
+	endpoint := netip.MustParseAddrPort("10.96.0.10:80")
+	inv := kube.Inventory{ClusterID: 1, Cluster: "prod",
+		Nodes: []kube.InventoryNode{{Name: "worker", InternalIPs: []string{"10.40.0.1"}}},
+		Workloads: []kube.InventoryWorkload{
+			{Kind: "Deployment", Namespace: "shop", Name: "blue", ServiceAddresses: []netip.AddrPort{endpoint}},
+			{Kind: "Deployment", Namespace: "shop", Name: "green", ServiceAddresses: []netip.AddrPort{endpoint}},
+		},
+		ServiceEndpoints: map[netip.AddrPort]kube.InventoryService{endpoint: {Namespace: "shop", Name: "orders"}},
+	}
+	host := discover.HostLinks{Host: discover.ManagedHost{DeviceID: 1, Name: "worker", Interfaces: []edgeproto.Interface{
+		{Name: "eth0", Addrs: []string{"10.40.0.1/24"}, Up: true},
+	}}}
+	host.Conns = []discover.Conn{{PID: 10, Process: "frontend", RemoteAddr: endpoint.Addr().String(), RemotePort: endpoint.Port(), Count: 1}}
+	links := discover.FromConnections([]discover.HostLinks{host}, clusterOf(inv))
+
+	f := newFixture()
+	ids := make(map[string]int64, len(links.Nodes))
+	for i, n := range links.Nodes {
+		ids[n.Ref] = int64(i + 1)
+	}
+	for _, n := range links.Nodes {
+		f.node(ids[n.Ref], string(n.Kind), n.Name, ids[n.Owner])
+		row := &f.snap.nodes[len(f.snap.nodes)-1]
+		row.Key, row.Attrs = n.Key, n.Attrs
+	}
+	for i, e := range links.Edges {
+		f.edge(int64(i+1), ids[e.From], ids[e.To], string(e.Relation), e.Detail, 0)
+		if e.Traffic {
+			f.snap.edges[len(f.snap.edges)-1].LastTraffic = &testNow
+		}
+	}
+	g := build(f.snap, staleAfter, true, true)
+	g.present(f.snap, newSourceHealth(f.snap, staleAfter, nil))
+	serviceKey := discover.ServiceKey("shop", "", "orders")
+	backends := map[string]bool{"blue": true, "green": true}
+	traffic := 0
+	for _, e := range g.edges {
+		from, to := g.nodes[e.From].row, g.nodes[e.To].row
+		view := presentEdge(e)
+		if view.Detail[discover.EdgeCandidate] == true {
+			if from.Key != serviceKey || to.Kind != string(discover.KindWorkload) || !backends[to.Name] ||
+				view.LastTrafficAt != nil || view.Detail["count"] != 0 {
+				t.Fatalf("unexpected candidate %s -> %s: %+v", from.Name, to.Name, view)
+			}
+			delete(backends, to.Name)
+			continue
+		}
+		if from.Name != "frontend@worker" || to.Kind != string(discover.KindService) || to.Key != serviceKey || view.LastTrafficAt == nil {
+			t.Fatalf("unexpected observed link %s -> %s: %+v", from.Name, to.Name, view)
+		}
+		traffic += e.Sources[0].row.Detail["count"].(int)
+	}
+	if len(g.edges) != 3 || len(backends) != 0 || traffic != 1 {
+		t.Fatalf("graph has %d links, missing candidates %v, and traffic %d; want three links and traffic 1", len(g.edges), backends, traffic)
+	}
 }
 
 // TestKubeSource: a cluster the account may not read fails with kube's reason and its parameters,

@@ -30,6 +30,9 @@ const EdgeAPMSelectors = "apm_selectors"
 // EdgeTCPRemotes holds the remote sockets observed on an outgoing TCP edge.
 const EdgeTCPRemotes = "tcp_remotes"
 
+// EdgeCandidate marks a possible backend without observed traffic on this edge.
+const EdgeCandidate = "candidate"
+
 // EdgeTCPServerPeers holds peer IPs confirmed at both ends of a host listener.
 // Each is encoded as peer-IP:listener-port.
 const EdgeTCPServerPeers = "tcp_server_peers"

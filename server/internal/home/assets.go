@@ -34,7 +34,7 @@ const (
 //	nodes     OK ready · Bad not ready · Unknown ready condition unknown
 //	pods      OK running fine or done · Bad unhealthy (kube's own warn + error)
 //	network   OK answering SNMP · Bad not answering · Unknown never polled
-//	services  traced services and applications awaiting tracing · OK · Warn degraded · Bad down · Unknown no tracing or no fresh samples · Idle no traffic
+//	services  traced services and applications awaiting tracing · OK · Warn degraded · Bad down · Unknown no tracing or metrics stale · Idle no traffic or traffic unknown
 type Asset struct {
 	Kind    string `json:"kind"`
 	State   string `json:"state"`
@@ -45,6 +45,8 @@ type Asset struct {
 	Bad     int    `json:"bad"`
 	Unknown int    `json:"unknown"`
 	Idle    int    `json:"idle"`
+	// TrafficUnknown is the subset of Idle without recent traffic samples.
+	TrafficUnknown int `json:"traffic_unknown"`
 	// Partial marks unreadable or truncated cluster resources so incomplete counts are not totals.
 	Partial bool `json:"partial"`
 	// Focus is the cluster to open for this row: the one with the most trouble, else the first. 0 when
@@ -192,6 +194,9 @@ func (m *Module) assets(w http.ResponseWriter, r *http.Request, _ auth.User) {
 				service.Issues = append(service.Issues, Issue{s.Name, "warn"})
 			case "idle":
 				service.Idle++
+				if s.ReasonCode == "no_recent_samples" {
+					service.TrafficUnknown++
+				}
 			default:
 				service.Unknown++
 				service.Issues = append(service.Issues, Issue{s.Name, "unknown"})

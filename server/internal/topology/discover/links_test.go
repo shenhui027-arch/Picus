@@ -3,6 +3,7 @@ package discover
 import (
 	"fmt"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -26,18 +27,80 @@ func TestFromConnectionsResolvesClusterIPInCallerCluster(t *testing.T) {
 	workload := func(name string) Workload {
 		return Workload{Kind: "Deployment", Namespace: "shop", Name: name, ServiceAddresses: []netip.AddrPort{endpoint}}
 	}
-	a := Cluster{ID: 1, Nodes: []ClusterNode{{InternalIPs: []string{"10.1.0.1"}}}, Workloads: []Workload{workload("blue"), workload("green")}}
+	blue := workload("blue")
+	blue.Pods = []string{"blue-1"}
+	a := Cluster{ID: 1, Nodes: []ClusterNode{{InternalIPs: []string{"10.1.0.1"}}},
+		Workloads:        []Workload{workload("green"), blue},
+		ServiceEndpoints: map[netip.AddrPort]ClusterService{endpoint: {Namespace: "shop", Name: "backend"}}}
 	b := Cluster{ID: 2, Nodes: []ClusterNode{{InternalIPs: []string{"10.1.0.2"}}}, Workloads: []Workload{workload("other-cluster")}}
-	got := linkSet(FromConnections([]HostLinks{source}, a, b))
-	if len(got) != 2 {
-		t.Fatalf("links = %v", got)
-	}
-	for _, name := range []string{"blue", "green"} {
-		link := got["checkout -talks_to-> "+name]
-		if !link.Traffic || link.Detail["count"] != 1 || link.Detail["port"] != 80 {
-			t.Errorf("%s link = %+v", name, link)
+	t.Run("one workload preserves the observed edge", func(t *testing.T) {
+		cluster := a
+		cluster.Workloads = []Workload{blue}
+		got := FromConnections([]HostLinks{source}, cluster, b)
+		want := Edge{From: "ct:1:" + client.ID, To: "wl:" + WorkloadKey(1, "shop", "Deployment", "blue"), Relation: TalksTo,
+			Detail: map[string]any{"via": "tcp", "port": 80, "ports": []int{80}, "process": "checkout", "count": 1,
+				EdgeTCPRemotes: []string{endpoint.String()}}, Traffic: true}
+		if !reflect.DeepEqual(got.Edges, []Edge{want}) || len(got.Nodes) != 3 {
+			t.Fatalf("observation = %+v, want one edge %+v", got, want)
 		}
-	}
+	})
+	t.Run("multiple workloads record traffic at the exact Service", func(t *testing.T) {
+		got := FromConnections([]HostLinks{source}, a, b)
+		service := byKey(t, got, KindService, ServiceKey("shop", "", "backend"))
+		if service.Ref != "svc:"+service.Key || len(got.Edges) != 3 {
+			t.Fatalf("observation = %+v", got)
+		}
+		for _, e := range got.Edges {
+			if e.Traffic && (e.To != service.Ref || e.Detail["count"] != 1 || e.Detail["port"] != 80 ||
+				!reflect.DeepEqual(e.Detail["ports"], []int{80}) || !reflect.DeepEqual(e.Detail[EdgeTCPRemotes], []string{endpoint.String()})) {
+				t.Errorf("observed edge = %+v", e)
+			}
+		}
+		links := linkSet(got)
+		if !links["checkout -talks_to-> backend"].Traffic {
+			t.Fatal("missing observed traffic to the Service")
+		}
+		for _, name := range []string{"blue", "green"} {
+			e := links["backend -talks_to-> "+name]
+			if e.Traffic || e.Detail[EdgeCandidate] != true || e.Detail["count"] != 0 {
+				t.Errorf("candidate %s = %+v", name, e)
+			}
+		}
+	})
+	t.Run("unidentified Service keeps one count across sorted candidates", func(t *testing.T) {
+		cluster := a
+		cluster.ServiceEndpoints = nil
+		got := linkSet(FromConnections([]HostLinks{source}, cluster, b))
+		if len(got) != 2 {
+			t.Fatalf("links = %v", got)
+		}
+		for name, count := range map[string]int{"blue": 1, "green": 0} {
+			e := got["checkout -talks_to-> "+name]
+			if e.Traffic || e.Detail[EdgeCandidate] != true || e.Detail["count"] != count {
+				t.Errorf("candidate %s = %+v", name, e)
+			}
+		}
+	})
+	t.Run("direct Pod traffic is independent of candidate order", func(t *testing.T) {
+		const podIP = "10.244.0.8"
+		backend := podContainer(ctID('b'), "app", "netns:222", podIP)
+		backend.Pod, backend.Namespace = "blue-1", "shop"
+		host := source
+		host.Seen.Containers = append(slices.Clone(host.Seen.Containers), backend)
+		host.Seen.Listeners = []edgeproto.Listener{nsListen(backend.ID, backend.NetScope, 8080, 30, "app")}
+		direct := Conn{PID: 20, Process: "checkout", Scope: client.NetScope, Container: client.ID, RemoteAddr: podIP, RemotePort: 8080, Count: 2}
+		for _, cluster := range []Cluster{a, {ID: a.ID, Nodes: a.Nodes, Workloads: a.Workloads}} {
+			for _, conns := range [][]Conn{{source.Conns[0], direct}, {direct, source.Conns[0]}} {
+				host.Conns = conns
+				got := linkSet(FromConnections([]HostLinks{host}, cluster, b))
+				e := got["checkout -talks_to-> blue"]
+				if !e.Traffic || e.Detail[EdgeCandidate] != nil || e.Detail["count"] != 2 ||
+					!reflect.DeepEqual(e.Detail[EdgeTCPRemotes], []string{podIP + ":8080"}) {
+					t.Errorf("direct Pod edge = %+v, all links = %v", e, got)
+				}
+			}
+		}
+	})
 }
 
 func linkHost(id int64, name string, addrs ...string) ManagedHost {

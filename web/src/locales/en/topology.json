@@ -280,6 +280,7 @@
     "downstream_down": "Downstream down: {{names}}",
     "service_offline": "Service offline",
     "no_traffic": "No recent requests",
+    "traffic_unknown": "Traffic unknown",
     "metrics_stale": "Trace metrics stopped",
     "not_traced": "Not traced",
     "high_usage": "{{metrics}}",

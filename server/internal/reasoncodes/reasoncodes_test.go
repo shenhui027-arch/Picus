@@ -67,6 +67,7 @@ func codes() map[string]map[string][]string {
 			"errors":            capabilities,
 			"meaning":           telemetry.MeaningKeys(),
 		},
+		"topology":  {"reason": {"traffic_unknown"}},
 		"workflows": {"skillGap": skills.WorkflowGapCodes()},
 	}
 }
@@ -118,5 +119,34 @@ func TestCodesAreUnique(t *testing.T) {
 				seen[code] = true
 			}
 		}
+	}
+}
+
+func TestTrafficUnknownHasTranslations(t *testing.T) {
+	locales := filepath.Dir(snapshotPath)
+	for _, tt := range []struct{ lang, want string }{
+		{"zh-CN", "流量未知"}, {"en", "Traffic unknown"}, {"zh-TW", "流量未知"},
+	} {
+		t.Run(tt.lang, func(t *testing.T) {
+			for _, translation := range []struct{ file, key string }{
+				{"topology.json", "reason.traffic_unknown"}, {"home.json", "assets.health.trafficUnknown"},
+			} {
+				raw, err := os.ReadFile(filepath.Join(locales, tt.lang, translation.file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var catalog any
+				if err := json.Unmarshal(raw, &catalog); err != nil {
+					t.Fatal(err)
+				}
+				for _, part := range strings.Split(translation.key, ".") {
+					parent, _ := catalog.(map[string]any)
+					catalog = parent[part]
+				}
+				if catalog != tt.want {
+					t.Errorf("%s %s = %q, want %q", translation.file, translation.key, catalog, tt.want)
+				}
+			}
+		})
 	}
 }

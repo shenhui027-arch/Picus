@@ -9,14 +9,20 @@ import (
 
 // Cluster is what the kube source reads of one Kubernetes cluster.
 type Cluster struct {
-	ID        int64
-	Name      string
-	Nodes     []ClusterNode
-	Workloads []Workload
+	ID               int64
+	Name             string
+	Nodes            []ClusterNode
+	Workloads        []Workload
+	ServiceEndpoints map[netip.AddrPort]ClusterService
 	// Truncated: the cluster holds more objects than were read, so the lists are incomplete.
 	Truncated bool
 	// Orphans counts the pods no workload owns.
 	Orphans int
+}
+
+// ClusterService identifies the Kubernetes Service owning a ClusterIP endpoint.
+type ClusterService struct {
+	Namespace, Name string
 }
 
 // ClusterNode is a Kubernetes node: a machine of the cluster.

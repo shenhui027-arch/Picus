@@ -125,12 +125,13 @@ func (m *Module) inventory(ctx context.Context, r row) Inventory {
 	}
 	if services.err == nil {
 		inv.Truncated = inv.Truncated || services.l.truncated
-		addServiceAddresses(inv.Workloads, services.l.items, pods.l.items, o)
+		inv.ServiceEndpoints = addServiceAddresses(inv.Workloads, services.l.items, pods.l.items, o)
 	}
 	return inv
 }
 
-func addServiceAddresses(workloads []InventoryWorkload, services []Service, pods []podItem, owners owners) {
+func addServiceAddresses(workloads []InventoryWorkload, services []Service, pods []podItem, owners owners) map[netip.AddrPort]InventoryService {
+	serviceEndpoints := map[netip.AddrPort]InventoryService{}
 	byKey := make(map[string]*InventoryWorkload, len(workloads))
 	for i := range workloads {
 		w := &workloads[i]
@@ -174,6 +175,7 @@ func addServiceAddresses(workloads []InventoryWorkload, services []Service, pods
 			}
 			if w := byKey[workloadKey(owner.Kind, service.Namespace, owner.Name)]; w != nil {
 				for _, endpoint := range endpoints {
+					serviceEndpoints[endpoint] = InventoryService{Namespace: service.Namespace, Name: service.Name}
 					if !slices.Contains(w.ServiceAddresses, endpoint) {
 						w.ServiceAddresses = append(w.ServiceAddresses, endpoint)
 					}
@@ -181,4 +183,5 @@ func addServiceAddresses(workloads []InventoryWorkload, services []Service, pods
 			}
 		}
 	}
+	return serviceEndpoints
 }

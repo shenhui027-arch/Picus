@@ -337,6 +337,11 @@
       "trace_metrics_stale"
     ]
   },
+  "topology": {
+    "reason": [
+      "traffic_unknown"
+    ]
+  },
   "workflows": {
     "skillGap": [
       "skill_tools",
