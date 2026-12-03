@@ -393,23 +393,23 @@ func (m *Module) Retry(ctx context.Context, user auth.User, runID, stepID int64)
 
 // Resolution settles an unknown step.
 type Resolution struct {
-	// Outcome: "succeeded" (the effect is there and verified), "failed" (it is not, or partly),
-	// "not_run" (the Edge never started it).
+	// Empty settles only a refusal confirmed by a fresh ledger read and needs no note.
+	// Explicit outcomes are "succeeded", "failed", and "not_run".
 	Outcome string `json:"outcome"`
-	Note    string `json:"note"` // required, <= 500 chars
+	Note    string `json:"note"` // required for a manual outcome, <= 500 chars
 }
 
 // Resolve settles an unknown step for an operator (not the requester). It first asks the Edge
-// (change.op): a finished ledger entry decides the outcome itself and Resolution must not
-// contradict it (ErrResolution); "not_run" needs the ledger to say not_seen; "succeeded" needs the
-// step's verify probes to pass now. The step's request is resolved too (actions.FinishChangeStep).
+// (change.op): a finished ledger entry constrains the outcome (ErrResolution). A refusal can be
+// settled immediately. For not_seen, "not_run" must wait until the dispatch expires; "succeeded"
+// still requires current verification. The step request is settled too (actions.FinishChangeStep).
 // The run's eligibility scope was already reset when the step became unknown and stays reset.
 func (m *Module) Resolve(ctx context.Context, user auth.User, runID, stepID int64, r Resolution) (Run, error) {
 	if !user.Can("operator") {
 		return Run{}, ErrNotRequester
 	}
 	r.Note = strings.TrimSpace(r.Note)
-	if r.Note == "" || strings.ContainsRune(r.Note, 0) || utf8.RuneCountInString(r.Note) > 500 {
+	if (r.Outcome != "" && r.Note == "") || strings.ContainsRune(r.Note, 0) || utf8.RuneCountInString(r.Note) > 500 {
 		return Run{}, ErrResolution
 	}
 	return m.mutateRun(ctx, user, runID, func(tx pgx.Tx, run Run) error {
@@ -429,8 +429,12 @@ func (m *Module) Resolve(ctx context.Context, user auth.User, runID, stepID int6
 			if r.Outcome != ledger.Status {
 				return ErrResolution
 			}
-		case edgeproto.ChangeNotSeen, edgeproto.ChangeRefused:
-			if r.Outcome != "not_run" || ledger.Status != edgeproto.ChangeNotSeen {
+		case edgeproto.ChangeRefused:
+			if r.Outcome != "" && r.Outcome != "not_run" {
+				return ErrResolution
+			}
+		case edgeproto.ChangeNotSeen:
+			if r.Outcome != "not_run" {
 				return ErrResolution
 			}
 		case edgeproto.ChangeUnknown:
@@ -444,7 +448,11 @@ func (m *Module) Resolve(ctx context.Context, user auth.User, runID, stepID int6
 		if step.Direction == DirectionRollback {
 			runStatus = RunRollbackFailed
 		}
-		if r.Outcome == "not_run" {
+		detail := ledger.Reason
+		if ledger.Status == edgeproto.ChangeRefused {
+			status, reason, detail = changeReceiptOutcome(ledger)
+			r.Outcome, runStatus = "not_run", RunPaused
+		} else if r.Outcome == "not_run" {
 			// A call whose answer was lost can still reach the Edge before its deadline.
 			var deadline *time.Time
 			if step.RequestID != nil {
@@ -466,14 +474,19 @@ func (m *Module) Resolve(ctx context.Context, user auth.User, runID, stepID int6
 		if run.Reason == ReasonApprovalCancelled {
 			runStatus = RunCancelled
 		}
-		if err := storeChangeResult(ctx, tx, step, ledger, status, reason, ledger.Reason, user.Username, r.Outcome); err != nil {
-			return err
-		}
-		if err := setRunStatus(ctx, tx, runID, runStatus, reason, user.Username, terminalRun(runStatus)); err != nil {
+		if err := storeChangeResult(ctx, tx, step, ledger, status, reason, detail, user.Username, r.Outcome); err != nil {
 			return err
 		}
 		if err := auditRun(ctx, tx, user.Username, "resolve", runID, map[string]any{
 			"step_id": step.ID, "op_id": step.OpID, "ledger_status": ledger.Status, "outcome": r.Outcome, "note": r.Note}); err != nil {
+			return err
+		}
+		if ledger.Status == edgeproto.ChangeRefused && runStatus == RunPaused && step.Direction == DirectionRollback {
+			if manual := rollbackRefusalReason(detail); manual != "" {
+				return m.stopRollback(ctx, tx, run, step, manual, detail)
+			}
+		}
+		if err := setRunStatus(ctx, tx, runID, runStatus, reason, user.Username, terminalRun(runStatus)); err != nil {
 			return err
 		}
 		if runStatus == RunRunning || runStatus == RunRollingBack {
@@ -922,5 +935,6 @@ func (m *Module) readOp(ctx context.Context, step StepRecord) (*edgeproto.Change
 		return nil, errEdgeUnreachable
 	}
 	receipt.Result.Output, receipt.Result.Truncated = cleanChangeOutput(receipt.Result.Output, 32<<10, receipt.Result.Truncated)
+	receipt.Reason, _ = cleanChangeOutput(receipt.Reason, 300, false)
 	return &receipt, nil
 }

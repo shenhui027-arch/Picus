@@ -204,7 +204,8 @@
       "not_run": "没有执行"
     },
     "note": "核对说明",
-    "submit": "确认"
+    "submit": "确认",
+    "refusalSettled": "已按 Edge 的拒绝记录收尾"
   },
   "rollback": {
     "title": "回滚计划",

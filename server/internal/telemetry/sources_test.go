@@ -22,7 +22,7 @@ func TestUseSourcesRedirectsTheNextRequestAndAuthenticates(t *testing.T) {
 
 	m := newModule("", closedServerURL(), "")
 	m.UseSources(fixedSources{"Loki": {Name: "Loki", URL: loki.URL, AuthHeader: "Bearer s3cret"}})
-	values, err := m.lokiLabelValues(t.Context(), "service_name", timeRange{start: fixedNow.Add(-1e9), end: fixedNow})
+	values, err := m.lokiLabelValues(t.Context(), "service_name", timeRange{start: fixedNow.Add(-1e9), end: fixedNow}, "")
 	if err != nil || len(values) != 1 || values[0] != "api" {
 		t.Fatalf("values %v, err %v", values, err)
 	}

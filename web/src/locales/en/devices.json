@@ -301,7 +301,9 @@
     "upgrade": {
       "commandLabel": "Edge upgrade command",
       "recommended": "The platform recommends Edge {{version}}"
-    }
+    },
+    "serverAddress": "Platform address",
+    "serverAddressHint": "This is a loopback address the target host cannot reach. Enter one it can, or set server.public_url in application.yaml"
   },
   "errors": {
     "not_found": "Device not found. It may have been removed",

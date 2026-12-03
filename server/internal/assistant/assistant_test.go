@@ -1000,12 +1000,14 @@ func TestStopEndsTheReplyOfItsOwner(t *testing.T) {
 	}
 }
 
-func TestRetryReplacesAFailedReply(t *testing.T) {
+func TestRetryReplacesAFailedReplyAndRestoresItsContext(t *testing.T) {
 	setup(t)
 	model := llmtest.NewScripted(llmtest.Fail(errors.New("upstream down")), llmtest.Text("第二次成功"))
 	testModels.set(model)
 	conv := newConversation(t, "alice")
-	failed := donePayload(t, chat(t, "alice", conv.ID, "hi", nil))
+	failed := donePayload(t, chat(t, "alice", conv.ID, "hi", map[string]any{"context": pageContext{
+		Kind: "incident", ID: "42", Name: "Payments", From: "2026-11-14T08:00:00Z", To: "2026-11-14T09:00:00Z",
+	}}))
 	if failed.Status != statusFailed || failed.RunID == nil {
 		t.Fatalf("first reply %+v", failed)
 	}
@@ -1014,11 +1016,13 @@ func TestRetryReplacesAFailedReply(t *testing.T) {
 	if reply.Status != statusComplete || reply.Content != "第二次成功" || reply.ID == failed.ID {
 		t.Fatalf("retried reply %+v", reply)
 	}
-	if sent := model.Requests()[1].Messages; len(sent) != 1 || typed(sent[0].Text) != "hi" {
+	sent := model.Requests()[1].Messages
+	first := model.Requests()[0].Messages
+	if len(sent) != 1 || typed(sent[0].Text) != typed(first[0].Text) || !strings.Contains(typed(sent[0].Text), `"id":"42"`) {
 		t.Fatalf("retry sent %+v", sent)
 	}
 	_, stored := detail(t, "alice", conv.ID)
-	if len(stored) != 2 || stored[0].Content != "hi" || stored[1].ID != reply.ID {
+	if len(stored) != 2 || stored[0].Content != "hi" || stored[0].Context == nil || stored[0].Context.To != "2026-11-14T09:00:00Z" || stored[1].ID != reply.ID {
 		t.Fatalf("stored %+v", stored)
 	}
 	var runs int

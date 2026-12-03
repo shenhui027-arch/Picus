@@ -204,7 +204,8 @@
       "not_run": "Did not run"
     },
     "note": "What you checked",
-    "submit": "Confirm"
+    "submit": "Confirm",
+    "refusalSettled": "Settled from the Edge refusal record"
   },
   "rollback": {
     "title": "Rollback plan",

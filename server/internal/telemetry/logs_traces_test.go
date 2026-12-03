@@ -231,6 +231,54 @@ func TestLogLabels(t *testing.T) {
 	}
 }
 
+func TestLogLabelsScopesValuesToTheRequestedStream(t *testing.T) {
+	const path = "/loki/api/v1/label/deployment_environment/values"
+	loki := newFakeStore(map[string]canned{path: {200, `{"status":"success","data":["prod"]}`}})
+	defer loki.Close()
+	m := newModule("", loki.URL, "")
+	target := "/?label=deployment_environment" + rangeQuery
+	const selector = `  {service_name="checkout+orders&prod", job=~"api\\w+\\{\\}"}  `
+	const queryPrefix = `{service_name="`
+	const querySuffix = `"}`
+	atLimit := queryPrefix + strings.Repeat("x", maxLogLabelQuery-len(queryPrefix)-len(querySuffix)) + querySuffix
+	for _, suffix := range []string{"", "&query=", "&query=" + url.QueryEscape(selector), "&query=" + url.QueryEscape(atLimit)} {
+		rec := call(m.logLabels, target+suffix)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("label lookup: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	for _, tc := range []struct{ name, query, code string }{
+		{"missing braces", `service_name="checkout"`, "telemetry.selector_required"},
+		{"malformed matcher", `{service_name}`, "telemetry.selector_required"},
+		{"empty selector", `{}`, "telemetry.selector_required"},
+		{"pipeline", `{service_name="checkout"} | json`, "telemetry.selector_required"},
+		{"second selector", `{service_name="checkout"} or {service_name="cart"}`, "telemetry.selector_required"},
+		{"over limit", atLimit + " ", "telemetry.selector_too_long"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := call(m.logLabels, "/?query="+url.QueryEscape(tc.query))
+			if rec.Code != http.StatusBadRequest || decode(t, rec)["code"] != tc.code {
+				t.Fatalf("invalid selector: %d %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	loki.mu.Lock()
+	defer loki.mu.Unlock()
+	wantQueries := []string{"", "", selector, atLimit}
+	if len(loki.requests) != len(wantQueries) {
+		t.Fatalf("Loki received %d requests, want %d", len(loki.requests), len(wantQueries))
+	}
+	for i, req := range loki.requests {
+		if req.path != path || req.query.Get("start") != "1790000000000000000" || req.query.Get("end") != "1790003600000000000" {
+			t.Errorf("request %d lost its path or time range: %+v", i, req)
+		}
+		want := wantQueries[i]
+		if req.query.Get("query") != want || req.query.Has("query") != (want != "") {
+			t.Errorf("request %d passed a different query to Loki", i)
+		}
+	}
+}
+
 func TestBuildTraceQL(t *testing.T) {
 	cases := []struct {
 		service, status string

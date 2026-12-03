@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, Pencil, PlugZap, X } from 'lucide-react';
+import { Check, Link2Off, Pencil, PlugZap, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
@@ -7,7 +7,7 @@ import { useComponents, useSystemInfo, type ComponentStatus } from '../../lib/se
 import {
   Badge, Button, EmptyState, IconButton, Panel, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, type Tone,
 } from '../../ui';
-import { savedDraft, useSources, useTestSource, type Source } from './api';
+import { savedDraft, useSources, useTestSource, type Source, type SourceKind, type UnboundSource } from './api';
 import { CapabilitiesPanel } from './CapabilitiesPanel';
 import { SourceDrawer } from './SourceDrawer';
 import { probeText, TableSkeleton } from './parts';
@@ -20,10 +20,30 @@ export function DataSourcesSection() {
   const sources = useSources();
   const components = useComponents();
   const [editing, setEditing] = useState<Source | null>(null);
+  const [rebind, setRebind] = useState<SourceKind | null>(null);
+  const [unbound, setUnbound] = useState<UnboundSource[]>([]);
+  const pendingBindings = unbound.filter(item => sources.data?.items.some(source => source.kind === item.kind && !source.grafana_uid));
   const byName = new Map(components.data?.map(component => [component.name, component]));
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
+      {pendingBindings.length > 0 && (
+        <div role="status" className="ui-reveal flex flex-wrap items-center gap-2 rounded-[10px] border border-warn/40 bg-warn-soft py-2 pl-4 pr-2">
+          <Link2Off size={15} aria-hidden className="shrink-0 text-warn" />
+          <span className="mr-1 text-[13px] font-medium text-warn">{t('unbind.done', { count: pendingBindings.length })}</span>
+          {pendingBindings.map(item => (
+            <Button key={item.kind} size="sm" onClick={() => {
+              const source = sources.data?.items.find(source => source.kind === item.kind);
+              if (source) {
+                setRebind(item.kind);
+                setEditing(source);
+              }
+            }}>{t('unbind.rebind', { name: item.name })}</Button>
+          ))}
+          <span className="flex-1" />
+          <IconButton label={t('unbind.dismiss')} onClick={() => setUnbound([])} className="size-7 rounded-md"><X size={14} aria-hidden /></IconButton>
+        </div>
+      )}
       <Panel title={t('title')} className="overflow-x-auto">
         {sources.isPending && <TableSkeleton rows={5} label={t('loading')} />}
         {sources.isError && (
@@ -48,7 +68,7 @@ export function DataSourcesSection() {
                   status={byName.get(source.name)}
                   statusLoading={components.isPending}
                   selected={editing?.kind === source.kind}
-                  onEdit={() => setEditing(source)}
+                  onEdit={() => { setRebind(null); setEditing(source); }}
                 />
               ))}
             </TBody>
@@ -56,7 +76,12 @@ export function DataSourcesSection() {
         )}
       </Panel>
       <CapabilitiesPanel />
-      <SourceDrawer source={editing && (sources.data?.items.find(item => item.kind === editing.kind) ?? editing)} onClose={() => setEditing(null)} />
+      <SourceDrawer
+        source={editing && (sources.data?.items.find(item => item.kind === editing.kind) ?? editing)}
+        rebind={editing !== null && editing.kind === rebind}
+        onClose={() => setEditing(null)}
+        onUnbound={setUnbound}
+      />
     </div>
   );
 }

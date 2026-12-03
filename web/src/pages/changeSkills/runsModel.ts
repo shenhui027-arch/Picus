@@ -4,8 +4,10 @@ import type {
   ChangeState,
   DeviceOption,
   Eligibility,
+  LedgerStatus,
   PlannedStep,
   RunOptions,
+  ResolutionOutcome,
   RunStatus,
   StepPhase,
   StepRecord,
@@ -184,6 +186,21 @@ export function canResolveUnknownStep(
   currentUsername?: string,
 ): boolean {
   return step.status === 'unknown' && Boolean(currentUsername) && currentUsername !== run.requested_by;
+}
+
+/**
+ * How the Edge's record settles an unknown step: a refusal settles itself the way a refused receipt
+ * would; a record that names the outcome only needs a note; only an interrupted run is a person's call.
+ * Null while the Edge is still running it.
+ */
+export function unknownSettlement(status: LedgerStatus): { by: 'refusal' } | { by: 'record'; outcome: ResolutionOutcome } | { by: 'person' } | null {
+  switch (status) {
+    case 'refused': return { by: 'refusal' };
+    case 'succeeded': case 'failed': return { by: 'record', outcome: status };
+    case 'not_seen': return { by: 'record', outcome: 'not_run' };
+    case 'unknown': return { by: 'person' };
+    case 'in_progress': return null;
+  }
 }
 
 export interface MatrixColumn {

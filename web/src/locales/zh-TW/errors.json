@@ -355,5 +355,9 @@
     "self_resolve": "發起人不能核對自己執行的未知結果",
     "resolution": "與 Edge 的執行記錄矛盾",
     "edge_unreachable": "沒能查詢主機的 Edge"
+  },
+  "telemetry": {
+    "selector_required": "日誌流選擇器格式不正確",
+    "selector_too_long": "日誌流選擇器過長"
   }
 }

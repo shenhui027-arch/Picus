@@ -23,6 +23,8 @@ interface SystemInfo {
   version: string;
   build?: { commit?: string; time?: string } | string;
   site: { name: string; timezone: string };
+  /** server.public_url from application.yaml; empty when not set. */
+  public_url?: string;
 }
 
 const meKey = ['me'];

@@ -1007,5 +1007,13 @@
     "emptyGridHint": "Adjust system or type filters, or expand the docked items below.",
     "emptyTitle": "No host deployment data yet",
     "emptyHelp": "Deployment cards appear once hosts run Edge or services send traces."
+  },
+  "incident": {
+    "noMatch": "Incident #{{id}} matches no topology node",
+    "loadFailed": "Could not load the topology for incident #{{id}}",
+    "showAll": "View full map",
+    "offFlow": "Incident #{{id}} matched {{name}} ({{kind}}), which has no component in the flow view",
+    "offFlowUnnamed": "Incident #{{id}} matched only nodes that have no component in the flow view",
+    "openDeploy": "View in deployment"
   }
 }

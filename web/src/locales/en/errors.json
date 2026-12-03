@@ -355,5 +355,9 @@
     "self_resolve": "The requester cannot settle an unknown step of their own run",
     "resolution": "This contradicts the Edge's record",
     "edge_unreachable": "The host's Edge could not be asked"
+  },
+  "telemetry": {
+    "selector_required": "Invalid log stream selector",
+    "selector_too_long": "Log stream selector is too long"
   }
 }

@@ -55,6 +55,9 @@ func (c *pageContext) normalize() (msg string, ok bool) {
 		c.Name = string([]rune(c.ID)[:maxContextName])
 	}
 	c.ID, c.Name = noControl(c.ID), noControl(c.Name)
+	// Page queries can contain credentials. Mask them before keeping the context with the message.
+	c.ID, _ = redact.String(c.ID)
+	c.Name, _ = redact.String(c.Name)
 
 	c.From, c.To = strings.TrimSpace(c.From), strings.TrimSpace(c.To)
 	if c.From == "" && c.To == "" {
@@ -65,7 +68,7 @@ func (c *pageContext) normalize() (msg string, ok bool) {
 	if errFrom != nil || errTo != nil || !from.Before(to) {
 		return "页面上下文的时间范围必须是 from 早于 to 的 RFC 3339 时间", false
 	}
-	c.From, c.To = from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339)
+	c.From, c.To = from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)
 	return "", true
 }
 

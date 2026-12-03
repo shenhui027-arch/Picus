@@ -79,7 +79,7 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer m.replies.finish(m.replies.track(id, user.ID, cancel))
 
-	turn, err := m.begin(ctx, user, id, req.Content, nil, model.Name)
+	turn, err := m.begin(ctx, user, id, req.Content, nil, model.Name, nil)
 	if err != nil {
 		return AskResult{}, err
 	}

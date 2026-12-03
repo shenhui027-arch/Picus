@@ -292,7 +292,8 @@
       "log_query": "日志查询",
       "metric_query": "指标查询",
       "middleware": "中间件实例"
-    }
+    },
+    "previous": "对话中的{{kind}}"
   },
   "compaction": {
     "divider": "较早的对话已压缩",

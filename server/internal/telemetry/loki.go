@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/prometheus/promql/parser"
 	"golang.org/x/sync/errgroup"
 
 	"picus/internal/auth"
@@ -29,6 +30,7 @@ const (
 	volumeBuckets    = 60
 	maxFacetValues   = 20
 	maxErrorBodySize = 64 << 10
+	maxLogLabelQuery = 4 << 10 // bytes before URL encoding
 )
 
 // getJSON sends a GET to a store's HTTP API and decodes the JSON answer into out.
@@ -470,8 +472,8 @@ func (m *Module) lokiServiceLabel(ctx context.Context) string {
 	})
 }
 
-// lokiLabelValues lists the values of one stream label in the range.
-func (m *Module) lokiLabelValues(ctx context.Context, label string, tr timeRange) ([]string, error) {
+// lokiLabelValues lists the values of one stream label in the range, optionally filtered by query.
+func (m *Module) lokiLabelValues(ctx context.Context, label string, tr timeRange, query string) ([]string, error) {
 	base, err := m.baseURL(lokiSource)
 	if err != nil {
 		return nil, err
@@ -479,10 +481,14 @@ func (m *Module) lokiLabelValues(ctx context.Context, label string, tr timeRange
 	var resp struct {
 		Data []string `json:"data"`
 	}
-	err = m.getJSON(ctx, base, "/loki/api/v1/label/"+url.PathEscape(label)+"/values", url.Values{
+	params := url.Values{
 		"start": {nanos(tr.start)},
 		"end":   {nanos(tr.end)},
-	}, &resp)
+	}
+	if query != "" {
+		params.Set("query", query)
+	}
+	err = m.getJSON(ctx, base, "/loki/api/v1/label/"+url.PathEscape(label)+"/values", params, &resp)
 	if err != nil {
 		return nil, err
 	}
@@ -493,26 +499,45 @@ func (m *Module) lokiLabelValues(ctx context.Context, label string, tr timeRange
 	return resp.Data, nil
 }
 
+func validateLogLabelQuery(query string) error {
+	if query == "" {
+		return nil
+	}
+	if len(query) > maxLogLabelQuery {
+		return badRequest("telemetry.selector_too_long", fmt.Sprintf("流选择器不能超过 %d 字节", maxLogLabelQuery))
+	}
+	selector := strings.TrimSpace(query)
+	if strings.HasPrefix(selector, "{") && strings.HasSuffix(selector, "}") {
+		if matchers, err := parser.ParseMetricSelector(selector); err == nil && len(matchers) != 0 {
+			return nil
+		}
+	}
+	return badRequest("telemetry.selector_required", "这里需要一个流选择器，不能带管道")
+}
+
 func (m *Module) logLabels(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	tr, err := m.parseRange(r)
 	if err != nil {
 		m.fail(w, r, lokiSource, err)
 		return
 	}
-	label := ""
-	if q := r.URL.Query(); q.Has("label") {
-		label = q.Get("label")
-		if !labelName.MatchString(label) {
-			m.fail(w, r, lokiSource, badRequest("telemetry.invalid_label", "label 不是合法的标签名"))
-			return
-		}
+	params := r.URL.Query()
+	label := params.Get("label")
+	if params.Has("label") && !labelName.MatchString(label) {
+		m.fail(w, r, lokiSource, badRequest("telemetry.invalid_label", "label 不是合法的标签名"))
+		return
+	}
+	query := params.Get("query")
+	if err := validateLogLabelQuery(query); err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	if label == "" {
 		label = m.lokiServiceLabel(ctx)
 	}
-	values, err := m.lokiLabelValues(ctx, label, tr)
+	values, err := m.lokiLabelValues(ctx, label, tr, query)
 	if err != nil {
 		m.fail(w, r, lokiSource, err)
 		return

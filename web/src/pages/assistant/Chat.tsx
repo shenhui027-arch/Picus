@@ -17,7 +17,7 @@ import { conversationKey, conversationsKey, createConversation, discardConversat
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
-import { answerQuestion, replyCodes, retryReply, sendMessage, type ReplyContext, type ReplyOptions } from './stream';
+import { answerQuestion, conversationSubject, replyCodes, retryReply, sendMessage, type ReplyContext, type ReplyOptions } from './stream';
 import type { Message, StreamEvent } from './types';
 
 export type ChatVariant = 'page' | 'panel';
@@ -121,7 +121,7 @@ interface ChatProps {
   onOpen: (id: string | undefined) => void;
   variant: ChatVariant;
   header: (info: ChatHeader) => ReactNode;
-  /** What the reader is looking at; sent with every message and retry while shown. */
+  /** What the reader is looking at; sent with a new message while shown. */
   subject?: PageSubject | null;
   onDismissSubject?: () => void;
   /** Text to place in the input (never sent on its own); applied whenever `seq` changes. */
@@ -184,9 +184,6 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   // Keeps the element of a sent message the same from the moment it is sent to the server's copy.
   const keysRef = useRef(new Map<number, string>());
   const sentCount = useRef(0);
-  // What each reply's request carried, by assistant message id, so a retry is about the same object
-  // even after the reader moved on to another page.
-  const contextsRef = useRef(new Map<number, ReplyContext | undefined>());
   // Messages newer than this rise in; what a conversation opens with does not.
   const enterRef = useRef<{ id: string | undefined; after: number } | null>(null);
   const [earlier, setEarlier] = useState<{ convId: string; messages: Message[]; hasMore: boolean } | null>(null);
@@ -296,6 +293,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const hasMore = older ? older.hasMore : !!detail.data?.has_more;
   // A note the platform added afterwards (no run, no model: an external call's outcome) does not hide the reply before it.
   const lastMessage = [...messages].reverse().find(({ message: m }) => !(m.role === 'assistant' && m.run_id === null && !m.model_name && m.id > 0))?.message;
+  const lastSubject = conversationSubject(messages.map(({ message: m }) => m));
   const retryId = !working && lastMessage?.role === 'assistant' && retryable.has(lastMessage.status) && lastMessage.id > 0 ? lastMessage.id : null;
 
   if (enterRef.current?.id !== id) {
@@ -408,8 +406,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       language: lang,
       ...(activeTpl ? { template_key: activeTpl.key } : {}),
     };
-    const context: ReplyContext | undefined = answer ? undefined : text === null ? (retryId === null ? undefined : contextsRef.current.get(retryId))
-      : subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
+    const context: ReplyContext | undefined = !answer && text !== null && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
     if (context) options.context = context;
     try {
       if (convId === undefined) {
@@ -443,7 +440,6 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
           if (stopRequested) stopRun(target);
           if (outgoingText !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
           keysRef.current.set(event.assistant_message.id, `${key}-a`);
-          contextsRef.current.set(event.assistant_message.id, context);
           void client.invalidateQueries({ queryKey: conversationsKey });
         }
         if (mine()) pacer.push(event);
@@ -695,6 +691,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
             if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
           }}
           subject={subject}
+          lastSubject={lastSubject}
           onDismissSubject={onDismissSubject}
           templates={templateItems}
           template={selectedTemplate}

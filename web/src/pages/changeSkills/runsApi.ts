@@ -414,7 +414,7 @@ export const useRetryRunStep = (runId: number) =>
   useRunMutation((stepId: number) => api<ChangeRun>(`/change-runs/${runId}/steps/${stepId}/retry`, { method: 'POST', body: {} }));
 
 export const useResolveRunStep = (runId: number) =>
-  useRunMutation((input: { stepId: number; outcome: ResolutionOutcome; note: string }) =>
+  useRunMutation((input: { stepId: number; outcome: ResolutionOutcome | ''; note: string }) =>
     api<ChangeRun>(`/change-runs/${runId}/steps/${input.stepId}/resolve`, {
       method: 'POST',
       body: { outcome: input.outcome, note: input.note },

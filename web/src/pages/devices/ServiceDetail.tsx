@@ -19,7 +19,7 @@ import {
   useApmCapabilities,
   type ApmServiceSelector,
 } from '../telemetry/apmApi';
-import { defaultRangeSeconds, errorMessage, parseRangeSeconds, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
+import { defaultRangeSeconds, errorMessage, parseRangeSeconds, rangeToIso, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
 import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
@@ -158,19 +158,20 @@ function Changes({ id }: { id: number }) {
   return <ChangesPanel query={changes} hint={t('service.changesHint')} />;
 }
 
-function Jumps({ service }: { service: Service }) {
+function Jumps({ service, range }: { service: Service; range: TimeRange }) {
   const { t } = useTranslation('devices');
   const traceMetrics = useTelemetryConfig().data?.trace_metrics;
   const traced = (service.sources ?? []).includes('traces');
+  const context = { namespace: service.namespace, environment: service.environment, from: range.start, to: range.end };
   return (
     <div className="flex flex-wrap gap-2">
       <JumpLink to={traced && traceMetrics ? metricsHref(serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment)) : null} reason={t('service.jump.metricsNone')}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
-      <JumpLink to={scopedLogsHref({ service: service.name })}>
+      <JumpLink to={scopedLogsHref({ service: service.name, ...context })}>
         <ScrollText size={14} aria-hidden />{t('service.jump.logs')}
       </JumpLink>
-      <JumpLink to={traced ? tracesHref(service.name) : null} reason={t('service.jump.tracesNone')}>
+      <JumpLink to={traced ? tracesHref(service.name, undefined, { ...context, serviceScope: true }) : null} reason={t('service.jump.tracesNone')}>
         <GitBranch size={14} aria-hidden />{t('service.jump.traces')}
       </JumpLink>
       <JumpLink to={`/topology?node=${service.id}`}>
@@ -235,7 +236,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
   const coverage = coverageQuery.data;
   const isEbpf = hasEbpfInstrumentation(coverage?.instrumentation);
 
-  const subject = { kind: 'service' as const, id: service.name, name: service.name };
+  const subject = { kind: 'service' as const, id: service.name, name: service.name, range: rangeToIso(range) };
   usePageSubject(subject);
 
   const handleRangeChange = (nextSeconds: number) => {
@@ -298,7 +299,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
               <BellPlus size={14} aria-hidden />
               {t('service.apm.alertTemplates')}
             </Button>
-            <Jumps service={service} />
+            <Jumps service={service} range={range} />
             <SilenceButton seed={{ labels: { service: service.name }, picked: ['service'] }} subject={service.name} />
           </div>
         </header>

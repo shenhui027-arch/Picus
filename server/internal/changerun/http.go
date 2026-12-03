@@ -287,13 +287,14 @@ func (m *Module) resolveHTTP(w http.ResponseWriter, r *http.Request, user auth.U
 	if !readChangeJSON(w, r, &in) || !validChangeText(w, in.Note, in.Outcome) {
 		return
 	}
+	// An empty outcome asks Resolve to settle only a refusal confirmed by the Edge ledger.
 	switch in.Outcome {
-	case "succeeded", "failed", "not_run":
+	case "", "succeeded", "failed", "not_run":
 	default:
-		invalidChangeBody(w, "核对结果须为 succeeded、failed 或 not_run")
+		invalidChangeBody(w, "核对结果须留空或为 succeeded、failed、not_run")
 		return
 	}
-	if strings.TrimSpace(in.Note) == "" || utf8.RuneCountInString(in.Note) > 500 {
+	if (in.Outcome != "" && strings.TrimSpace(in.Note) == "") || utf8.RuneCountInString(in.Note) > 500 {
 		invalidChangeBody(w, "核对说明须为 1 到 500 个字符")
 		return
 	}

@@ -46,8 +46,8 @@ var (
 )
 
 // catalog lists supported data sources through the saved Grafana connection, sorted by kind then name.
-func (s *Service) catalog(ctx context.Context) ([]CatalogEntry, error) {
-	grafana := s.Source("Grafana")
+func (s *Service) catalog(ctx context.Context, rows map[string]saved) ([]CatalogEntry, error) {
+	grafana := sourceNamed(s.build(rows), "Grafana")
 	if grafana.URL == "" || grafana.AuthHeader == "" {
 		return nil, errGrafanaNotConfigured
 	}

@@ -1,4 +1,5 @@
 import type { Thought } from './activity';
+import type { ReplyContext } from './stream';
 
 /** The agent's record of one thing it did; mirrors `agent.Step` on the server. */
 export interface Step {
@@ -97,6 +98,7 @@ export interface Message {
   steps?: Step[];
   /** Published report pages attached to this reply via `publish_page` or conversation conversion. */
   pages?: PageReceipt[];
+  context?: ReplyContext;
   /** Set on a reply that ended by asking the reader (ask_user). */
   question?: Question;
   /** Client only: the thinking streamed with this reply, which the server does not send back. */

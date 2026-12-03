@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { ScanSearch } from 'lucide-react';
+import { ArrowRight, ScanSearch } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
 import { Button, EmptyState, PageHeader, Popover, PopoverContent, PopoverTrigger, Segmented, toast, WarningBanner } from '../../ui';
@@ -18,6 +18,7 @@ import { useTopologyMap, type MapView } from './map/api';
 import { ArchView } from './map/ArchView';
 import { DeployView } from './map/DeployView';
 import { FlowView } from './map/FlowView';
+import { pickIncidentHit } from './map/pathMode';
 
 type PageViewMode = 'flow' | 'arch' | 'deploy';
 
@@ -116,10 +117,14 @@ function ArchViewPane({
 
 function FlowViewPane({
   app,
+  incidentNodes,
+  autoFocus,
   onSelect,
   onClearApp,
 }: {
   app: number | null;
+  incidentNodes?: readonly number[];
+  autoFocus: boolean;
   onSelect: (id: number | null) => void;
   onClearApp: () => void;
 }) {
@@ -153,7 +158,7 @@ function FlowViewPane({
         )}
         {scopedMap && hasContent && (
           <div className="topo-fade-in absolute inset-0">
-            <FlowView map={scopedMap} onSelectNode={id => onSelect(id)} />
+            <FlowView map={scopedMap} incidentNodes={incidentNodes} autoFocus={autoFocus} onSelectNode={id => onSelect(id)} />
           </div>
         )}
       </div>
@@ -220,6 +225,45 @@ function DeployViewPane({
   );
 }
 
+/** Arriving from an incident whose nodes the topology does not hold: say so instead of focusing anything else. */
+export function IncidentNotice({ id, failed, onRetry, onShowAll }: { id: number; failed: boolean; onRetry: () => void; onShowAll: () => void }) {
+  const { t } = useTranslation('topology');
+  return (
+    <div className="ui-reveal px-7 pt-3">
+      <WarningBanner
+        title={t(failed ? 'incident.loadFailed' : 'incident.noMatch', { id })}
+        actions={
+          <>
+            {failed && <Button size="sm" onClick={onRetry}>{t('state.retry')}</Button>}
+            <Button size="sm" onClick={onShowAll}>{t('incident.showAll')}</Button>
+          </>
+        }
+      />
+    </div>
+  );
+}
+
+/** The incident matched only nodes the flow has no component for (a host, a device, a container): name one and offer the deployment view. */
+export function IncidentOffFlowNotice({ id, node, onOpenDeploy }: { id: number; node: { kind: TopoNode['kind']; name: string } | null; onOpenDeploy: () => void }) {
+  const { t } = useTranslation('topology');
+  return (
+    <div role="status" className="ui-reveal flex flex-wrap items-center gap-x-2 gap-y-1 px-7 pt-3 text-[13px] text-muted">
+      <span className="min-w-0 break-words">
+        {node ? t('incident.offFlow', { id, kind: t(`kind.${node.kind}`), name: node.name }) : t('incident.offFlowUnnamed', { id })}
+      </span>
+      <Button size="sm" variant="ghost" onClick={onOpenDeploy}>{t('incident.openDeploy')}<ArrowRight size={14} aria-hidden /></Button>
+    </div>
+  );
+}
+
+/**
+ * "View full map" quiets the automatic focus only for the plain map it opened from incident `from`;
+ * arriving with another incident brings it back (leaving the page resets it anyway).
+ */
+export function showAllAfter(from: number | null, incident: number | undefined): number | null {
+  return incident !== undefined && incident !== from ? null : from;
+}
+
 function positiveInt(value: string | null): number | undefined {
   const number = Number(value);
   return Number.isInteger(number) && number > 0 ? number : undefined;
@@ -238,7 +282,24 @@ export function TopologyPage() {
   const canOperate = isAdmin || me.data?.role === 'operator';
 
   const app = positiveInt(params.get('app')) ?? null;
-  const selectedId = positiveInt(params.get('node')) ?? null;
+  const incident = positiveInt(params.get('incident'));
+  const [shownAllFrom, setShownAllFrom] = useState<number | null>(null);
+  const shownAll = showAllAfter(shownAllFrom, incident);
+  if (shownAll !== shownAllFrom) setShownAllFrom(shownAll);
+  const graph = useGraph(emptyGraphQuery);
+  // The incident's own nodes come from the server's match; without ?incident= this is the same query as the graph above.
+  const incidentGraph = useGraph(incident ? { incident } : emptyGraphQuery);
+  const incidentMatch = incident !== undefined && incidentGraph.data?.incident?.id === incident ? incidentGraph.data.incident : undefined;
+  const matched = incidentMatch?.matched?.length ? incidentMatch.matched : null;
+  // The panel shows the node the flow focuses: the first match that lands on a component (same map query as the panes).
+  const flowMap = useTopologyMap(null);
+  const incidentHit = useMemo(() => {
+    const components = scopeMapByApp(flowMap.data, app)?.components;
+    return matched && components ? pickIncidentHit(components, matched) : null;
+  }, [flowMap.data, app, matched]);
+  const flowKnown = flowMap.data !== undefined || flowMap.isError;
+  const incidentNode = matched ? incidentHit?.node ?? (flowKnown ? matched[0] : null) : null;
+  const selectedId = params.has('node') ? positiveInt(params.get('node')) ?? null : incidentNode;
   const [selectedCompKey, setSelectedCompKey] = useState<string | null>(null);
 
   const update = useCallback((change: (next: URLSearchParams) => void) => {
@@ -258,7 +319,6 @@ export function TopologyPage() {
     }
   }, [params, update]);
 
-  const graph = useGraph(emptyGraphQuery);
   const impact = useImpact(selectedId);
   const data = graph.data;
   usePresenceWatch(data?.presence_cursor);
@@ -272,6 +332,7 @@ export function TopologyPage() {
   const resolvedView: PageViewMode = (() => {
     if (viewParam === 'flow' || viewParam === 'arch' || viewParam === 'deploy') return viewParam;
     if (viewParam === 'infra') return 'deploy';
+    if (incident) return 'flow';
     if (positiveInt(params.get('host')) !== undefined || params.get('unmanaged') === 'only') return 'deploy';
     try {
       const saved = localStorage.getItem('picus:topo:view');
@@ -292,10 +353,11 @@ export function TopologyPage() {
   const select = useCallback((id: number | null) => {
     update(next => {
       keepView(next);
-      if (id === null) next.delete('node');
+      if (id === null && incident) next.set('node', '');
+      else if (id === null) next.delete('node');
       else next.set('node', String(id));
     });
-  }, [update, keepView]);
+  }, [update, keepView, incident]);
 
   const handleSelectFromMap = useCallback((id: number | null) => {
     setSelectedCompKey(null);
@@ -442,6 +504,31 @@ export function TopologyPage() {
         </div>
       </header>
 
+      {incident && (incidentMatch ? !incidentMatch.matched?.length : incidentGraph.isError) && (
+        <IncidentNotice
+          id={incident}
+          failed={!incidentMatch}
+          onRetry={() => void incidentGraph.refetch()}
+          onShowAll={() => {
+            setShownAllFrom(incident);
+            update(next => {
+              next.delete('incident');
+              next.delete('app');
+              next.delete('node');
+              next.set('view', 'flow');
+            });
+          }}
+        />
+      )}
+
+      {incident && resolvedView === 'flow' && matched && flowMap.data && !incidentHit && (
+        <IncidentOffFlowNotice
+          id={incident}
+          node={(incidentGraph.data?.nodes ?? data?.nodes)?.find(node => node.id === matched[0]) ?? null}
+          onOpenDeploy={() => update(next => { next.set('view', 'deploy'); })}
+        />
+      )}
+
       <div className="relative flex flex-1 flex-col lg:min-h-0 lg:flex-row">
         {resolvedView === 'arch' ? (
           <ArchViewPane
@@ -451,7 +538,10 @@ export function TopologyPage() {
           />
         ) : resolvedView === 'flow' ? (
           <FlowViewPane
+            key={incident ?? 'all'}
             app={app}
+            incidentNodes={incidentMatch?.matched ?? undefined}
+            autoFocus={!incident && shownAll === null}
             onSelect={handleSelectFromMap}
             onClearApp={clearApp}
           />

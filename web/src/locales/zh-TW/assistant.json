@@ -292,7 +292,8 @@
       "log_query": "日誌查詢",
       "metric_query": "指標查詢",
       "middleware": "中介軟體實例"
-    }
+    },
+    "previous": "對話中的{{kind}}"
   },
   "compaction": {
     "divider": "較早的對話已壓縮",

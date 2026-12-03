@@ -1,4 +1,4 @@
-import { CheckCircle2, RotateCcw, XCircle } from 'lucide-react';
+import { ArrowRight, CheckCircle2, RotateCcw, XCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
@@ -8,24 +8,54 @@ import {
   Badge, Button, ConfirmDialog, Drawer, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, ToggleChips, useKept,
 } from '../../ui';
 import {
-  authTypes, savedDraft, useGrafanaCatalog, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type Source, type SourceKind,
+  authTypes, savedDraft, useGrafanaCatalog, usePreviewReset, usePreviewSource, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type Source, type SourceKind, type UnboundSource,
 } from './api';
 import { FormError, probeText, useOpenCount } from './parts';
 
 /** Editing one data source in a side drawer; `source` null closes it. */
-export function SourceDrawer({ source, onClose }: { source: Source | null; onClose: () => void }) {
+export function SourceDrawer({ source, rebind, onClose, onUnbound }: {
+  source: Source | null; rebind: boolean; onClose: () => void; onUnbound: (items: UnboundSource[]) => void;
+}) {
   const { t } = useTranslation('datasources');
   const system = useSystemInfo();
   const kept = useKept(source);
   const reset = useResetSource();
+  const resetPreview = usePreviewReset();
   const [confirming, setConfirming] = useState(false);
+  const [resetItems, setResetItems] = useState<UnboundSource[]>([]);
   const opened = useOpenCount(!!source);
 
-  const restore = () =>
-    reset.mutate(kept!.kind, {
-      onSuccess: () => { setConfirming(false); toast({ title: t('reset.done', { name: kept!.name }), tone: 'ok' }); onClose(); },
-      onError: error => toast({ title: error.message, tone: 'bad' }),
+  // Resetting Grafana drops the sources picked from its catalog as well: the server says which before
+  // the question is asked, and the reset names the set that was confirmed, so a changed set is asked about again.
+  const previewReset = (then?: (items: UnboundSource[]) => void) =>
+    resetPreview.mutate(kept!.kind, {
+      onSuccess: ({ items }) => { setResetItems(items); then?.(items); },
+      onSettled: () => setConfirming(true),
     });
+  const askReset = () => {
+    reset.reset();
+    setResetItems([]);
+    if (kept!.kind === 'grafana') previewReset();
+    else setConfirming(true);
+  };
+  const restore = (items: UnboundSource[]) =>
+    reset.mutate({ kind: kept!.kind, confirmed: kept!.kind === 'grafana' ? items.map(item => item.confirm_token) : undefined }, {
+      onSuccess: saved => {
+        setConfirming(false);
+        toast({ title: t('reset.done', { name: kept!.name }), tone: 'ok' });
+        if (saved.unbound?.length) onUnbound(saved.unbound);
+        onClose();
+      },
+      onError: error => {
+        if (error instanceof ApiError && error.code === 'datasources.unbind_changed') previewReset(next => { if (!next.length) restore(next); });
+      },
+    });
+  const closeReset = (open: boolean) => {
+    if (open || reset.isPending || resetPreview.isPending) return;
+    setConfirming(false);
+    reset.reset();
+    resetPreview.reset();
+  };
 
   return (
     <Drawer
@@ -40,19 +70,25 @@ export function SourceDrawer({ source, onClose }: { source: Source | null; onClo
         </span>
       )}
       actions={kept?.origin === 'saved' && (
-        <IconButton label={t('reset.action')} onClick={() => setConfirming(true)} className="size-8 rounded-lg"><RotateCcw size={15} aria-hidden /></IconButton>
+        <IconButton label={t('reset.action')} disabled={resetPreview.isPending} onClick={askReset} className="size-8 rounded-lg">
+          {resetPreview.isPending && !confirming ? <Spinner /> : <RotateCcw size={15} aria-hidden />}
+        </IconButton>
       )}
     >
-      {kept && <SourceForm key={`${kept.kind}-${opened}`} source={kept} onDone={onClose} />}
+      {kept && <SourceForm key={`${kept.kind}-${opened}`} source={kept} rebind={rebind} onDone={onClose} onUnbound={onUnbound} />}
       <ConfirmDialog
         open={confirming}
-        onOpenChange={setConfirming}
+        onOpenChange={closeReset}
         title={t('reset.title', { name: kept?.name ?? '' })}
-        confirm={t('reset.confirm')}
-        pending={reset.isPending}
-        onConfirm={restore}
+        confirm={t(resetItems.length ? 'reset.confirmUnbind' : 'reset.confirm')}
+        pending={reset.isPending || resetPreview.isPending}
+        disabled={!!resetPreview.error}
+        error={resetPreview.error?.message ?? reset.error?.message}
+        onConfirm={() => restore(resetItems)}
       >
         {t('reset.body')}
+        {resetItems.length > 0 && <span className="mt-2 block">{t('reset.unbinds', { count: resetItems.length })}</span>}
+        <UnbindList items={resetItems} />
       </ConfirmDialog>
     </Drawer>
   );
@@ -72,13 +108,18 @@ const fieldOf: Record<string, keyof Draft> = {
   'datasources.grafana_unreachable': 'grafana_uid',
 };
 
-function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) {
+function SourceForm({ source, rebind, onDone, onUnbound }: {
+  source: Source; rebind: boolean; onDone: () => void; onUnbound: (items: UnboundSource[]) => void;
+}) {
   const { t } = useTranslation(['datasources', 'home']);
   const save = useSaveSource();
+  const preview = usePreviewSource();
+  const [confirmation, setConfirmation] = useState<{ draft: Draft; items: UnboundSource[] } | null>(null);
+  const busy = save.isPending || preview.isPending;
   const test = useTestSource();
   const [draft, setDraft] = useState<Draft>(savedDraft(source));
   const canUseGrafana = viaGrafanaKinds.includes(source.kind);
-  const [via, setVia] = useState<'direct' | 'grafana'>(source.grafana_uid ? 'grafana' : 'direct');
+  const [via, setVia] = useState<'direct' | 'grafana'>(source.grafana_uid || rebind ? 'grafana' : 'direct');
   const viaGrafana = canUseGrafana && via === 'grafana';
   const catalog = useGrafanaCatalog(viaGrafana);
   // A saved choice that Grafana no longer lists cannot be tested or saved: it is picked again.
@@ -91,19 +132,46 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
     setDraft(current => ({ ...current, ...patch }));
     test.reset();
     save.reset();
+    preview.reset();
   };
   // No address means not configured, so there is nothing to sign in to either.
   const sent = (): Draft => (viaGrafana
     ? { ...unset, grafana_uid: draft.grafana_uid }
     : draft.url.trim() ? { ...trimmed(draft), grafana_uid: '' } : unset);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    save.mutate({ kind: source.kind, ...sent() }, {
-      onSuccess: saved => { toast({ title: t('saved', { name: saved.name }), tone: 'ok' }); onDone(); },
+  // Replacing Grafana drops the sources picked from its catalog: the server says which first, and
+  // the save names the set that was confirmed, so a set that changed meanwhile is asked about again.
+  const persist = (draft: Draft, confirmed?: string[]) => {
+    save.mutate({ kind: source.kind, ...draft, confirmed }, {
+      onSuccess: saved => {
+        setConfirmation(null);
+        toast({ title: t('saved', { name: saved.name }), tone: 'ok' });
+        if (saved.unbound?.length) onUnbound(saved.unbound);
+        onDone();
+      },
+      onError: error => {
+        if (error instanceof ApiError && error.code === 'datasources.unbind_changed') ask(draft);
+      },
+    });
+  };
+  const ask = (draft: Draft) => {
+    preview.mutate({ kind: source.kind, ...draft }, {
+      onSuccess: ({ items }) => {
+        if (items.length) setConfirmation({ draft, items });
+        else persist(draft, []);
+      },
     });
   };
 
-  const error = save.error ?? test.error;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const draft = sent();
+    save.reset();
+    if (source.kind === 'grafana') ask(draft);
+    else persist(draft);
+  };
+
+  const error = save.error ?? preview.error ?? test.error;
   // The server checks the address before the browser address, so with a well-formed address the browser address is the bad one.
   const errorField = error instanceof ApiError && error.code
     ? (error.code === 'datasources.invalid_url' && source.kind === 'grafana' && wellFormed(draft.url) ? 'public_url' : fieldOf[error.code])
@@ -112,7 +180,7 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
 
   return (
     <form onSubmit={submit} autoComplete="off" className="flex h-full flex-col">
-      <div className="flex flex-1 flex-col gap-4 px-5 py-4">
+      <fieldset disabled={busy} className="flex min-w-0 flex-1 flex-col gap-4 px-5 py-4">
         {canUseGrafana && (
           <ToggleChips
             single aria-label={t('via.label')} value={[via]}
@@ -132,7 +200,7 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
           )}
         </div>
         <FormError message={errorField ? undefined : error?.message} />
-      </div>
+      </fieldset>
       <footer className="sticky bottom-0 flex shrink-0 items-center gap-2 border-t border-panel-2 bg-panel px-5 py-3">
         <Button disabled={test.isPending || (viaGrafana ? !picked : !draft.url.trim())} onClick={() => test.mutate({ kind: source.kind, ...sent() })}>
           {test.isPending && <Spinner />}
@@ -140,13 +208,48 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
         </Button>
         <span className="flex-1" />
         <Button onClick={onDone}>{t('form.cancel')}</Button>
-        <Button type="submit" variant="primary" disabled={save.isPending || (viaGrafana && !picked)}>
-          {save.isPending && <Spinner />}
+        <Button type="submit" variant="primary" disabled={busy || (viaGrafana && !picked)}>
+          {busy && <Spinner />}
           {t('form.save')}
         </Button>
       </footer>
+      <ConfirmDialog
+        open={confirmation !== null}
+        onOpenChange={open => {
+          if (open || busy) return;
+          // Cancelling drops what the dialog was about, the refusal of a changed set included, so the form starts clean.
+          setConfirmation(null);
+          save.reset();
+          preview.reset();
+        }}
+        tone="primary"
+        title={t('unbind.title', { count: confirmation?.items.length ?? 0 })}
+        confirm={t('unbind.confirm')}
+        pending={busy}
+        // A preview that failed after the set changed leaves nothing confirmed to save.
+        disabled={!!preview.error}
+        error={preview.error?.message ?? save.error?.message}
+        onConfirm={() => { if (confirmation) persist(confirmation.draft, confirmation.items.map(item => item.confirm_token)); }}
+      >
+        <UnbindList items={confirmation?.items ?? []} />
+      </ConfirmDialog>
     </form>
   );
+}
+
+/** The sources a Grafana change unbinds, each with the address it falls back to; shown in the confirmation before saving or resetting. */
+export function UnbindList({ items }: { items: readonly UnboundSource[] }) {
+  const { t } = useTranslation('datasources');
+  return items.map(item => (
+    <span key={item.kind} className="mt-1.5 flex min-w-0 items-center gap-1.5 first:mt-2">
+      <span className="shrink-0 font-medium text-fg">{item.name}</span>
+      {item.grafana_name && <span className="min-w-0 truncate">{item.grafana_name}</span>}
+      <ArrowRight size={13} aria-label={t('unbind.fallsBackTo')} className="shrink-0 text-dim" />
+      {item.fallback_url
+        ? <span className="min-w-0 truncate font-mono text-[12px] text-fg">{item.fallback_url}</span>
+        : <span className="shrink-0">{t('unbind.noFallback')}</span>}
+    </span>
+  ));
 }
 
 /** The Grafana data sources of this kind, to pick the one Picus goes through. */
