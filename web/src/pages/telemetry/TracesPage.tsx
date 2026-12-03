@@ -31,6 +31,8 @@ export function TracesPage() {
   const [sortBy, setSortBy] = useState<TraceSort>('priority');
 
   const service = params.get('service') ?? '';
+  const namespace = params.get('namespace') ?? '';
+  const environment = params.get('environment') ?? '';
   const endpoint = params.get('endpoint') ?? '';
   const status = params.get('status') ?? '';
   const minDuration = params.get('min') ?? '';
@@ -61,6 +63,10 @@ export function TracesPage() {
       const next = new URLSearchParams(prev);
       if (value) next.set(key, value);
       else next.delete(key);
+      if (key === 'service' && value !== service) {
+        next.delete('namespace');
+        next.delete('environment');
+      }
       next.delete('trace');
       return next;
     }, { replace: true });
@@ -147,6 +153,8 @@ export function TracesPage() {
       range.start,
       range.end,
       service,
+      namespace,
+      environment,
       endpoint,
       status,
       minDuration,
@@ -158,6 +166,8 @@ export function TracesPage() {
     queryFn: () =>
       searchTraces(range, {
         service,
+        namespace: namespace || undefined,
+        environment: environment || undefined,
         endpoint: endpoint || undefined,
         status,
         minDurationMs: minDuration || undefined,

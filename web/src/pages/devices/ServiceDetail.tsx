@@ -46,7 +46,11 @@ export function ServiceDetail() {
   const query = useService(id);
   const crumbs = [{ label: t('service.list'), to: '/services' }];
 
-  if (query.data) return <ServiceView key={id} service={query.data.service} now={query.data.now} crumbs={crumbs} stale={query.isError} onRetry={() => void query.refetch()} />;
+  if (query.data) {
+    const { service, now } = query.data;
+    const identity = JSON.stringify([id, service.name, service.namespace ?? '', service.environment ?? '']);
+    return <ServiceView key={identity} service={service} now={now} crumbs={crumbs} stale={query.isError} onRetry={() => void query.refetch()} />;
+  }
   const missing = query.error instanceof ApiError && query.error.status === 404;
   return (
     <Page>
@@ -54,8 +58,8 @@ export function ServiceDetail() {
       {query.isPending ? (
         <div role="status" aria-label={t('common:loading')} className="flex flex-col gap-4">
           <span aria-hidden className="ui-skeleton h-7 w-64 rounded-md" />
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            {[0, 1, 2, 3, 4].map(idx => <span key={idx} aria-hidden className="ui-skeleton h-[86px] rounded-[10px]" />)}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+            {Array.from({ length: 6 }, (_, idx) => <span key={idx} aria-hidden className="ui-skeleton h-[86px] rounded-[10px]" />)}
           </div>
           <span aria-hidden className="ui-skeleton h-[340px] rounded-[10px]" />
         </div>
@@ -184,7 +188,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
   const [templateEndpoint, setTemplateEndpoint] = useState<string | undefined>(undefined);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [pendingEndpoint, setPendingEndpoint] = useState<string | null>(null);
-  const [profileType, setProfileType] = useState('cpu');
+  const [profileType, setProfileType] = useState<string>();
 
   const selector = useMemo<ApmServiceSelector>(
     () => ({ service: service.name, namespace: service.namespace || undefined, environment: service.environment || undefined }),
@@ -220,8 +224,8 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
   });
 
   const profilesQuery = useQuery({
-    queryKey: ['telemetry', 'apm', 'profiles', selector.service, profileType, range.start, range.end],
-    queryFn: () => fetchApmProfiles(selector, range, profileType, 25),
+    queryKey: ['telemetry', 'apm', 'profiles', selector.service, selector.namespace ?? '', selector.environment ?? '', profilingProvider, profileType, range.start, range.end],
+    queryFn: () => fetchApmProfiles(selector, range, { profileType, limit: 25 }),
     enabled: hasProfiling && activeTab === 'profiling',
     placeholderData: keepPreviousData,
     staleTime: 30_000,
@@ -253,7 +257,10 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
           <div className="flex min-w-0 flex-[1_1_360px] flex-wrap items-center gap-x-2.5 gap-y-1">
             <h1 className="min-w-0 break-all font-mono text-xl font-semibold leading-7">{service.name}</h1>
             <TypeChip node={service} />
-            <NodeStatus status={service.status} />
+            <span className="inline-flex items-center gap-1.5">
+              <span className="text-xs text-muted">{t('service.apm.currentStatus')}</span>
+              <NodeStatus status={service.status} />
+            </span>
             {isEbpf && (
               <Tooltip content={coverage?.instrumentation.join(', ')}>
                 <Badge tone="info">
@@ -299,7 +306,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
 
       {stale && <StaleStrip onRetry={onRetry} />}
 
-      <HeroSummaryStrip service={service} selector={selector} range={range} apdexThresholdMs={caps.data?.apdex_threshold_ms} />
+      <HeroSummaryStrip selector={selector} range={range} currentInstances={service.figures?.instances ?? null} />
 
       <Tabs value={activeTab} onValueChange={setTab}>
         <TabsList>
@@ -375,7 +382,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
                 ) : profilesQuery.isError ? (
                   <EmptyState tone="bad" title={errorMessage(profilesQuery.error)} action={<Button size="sm" onClick={() => void profilesQuery.refetch()}>{t('list.retry')}</Button>} />
                 ) : profilesQuery.data ? (
-                  <FlamegraphPanel data={profilesQuery.data} profileType={profileType} onProfileTypeChange={setProfileType} />
+                  <FlamegraphPanel data={profilesQuery.data} selector={selector} onProfileTypeChange={setProfileType} />
                 ) : null}
               </div>
             </Panel>

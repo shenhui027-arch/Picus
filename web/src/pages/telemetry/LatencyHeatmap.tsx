@@ -1,19 +1,49 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatNumber } from '../../lib/format';
 import { formatDuration, formatTime, useSiteTimezone, type TimeRange } from './common';
 import type { ApmHeatmapBucket } from './apmApi';
 import { readChartTheme } from '../../ui/chart/theme';
 
-interface HoveredCell {
-  colIdx: number;
-  rowIdx: number;
-  startSec: number;
-  endSec: number;
+interface LatencyCell extends TimeRange {
   minMs: number;
   maxMs: number | null;
-  count: number;
+  count: number | null;
+}
+
+interface HoveredCell extends LatencyCell {
+  colIdx: number;
+  rowIdx: number;
   px: number;
   py: number;
+}
+
+export function buildLatencyGrid(buckets: ApmHeatmapBucket[], window: [number, number], stepSec: number) {
+  const [first, last] = window;
+  // The backend aligns range samples to the window end. Each sample covers (end - step, end].
+  const length = Math.max(1, Math.floor((last - first) / 1000 / stepSec));
+  const columns = Array.from({ length }, (_, index) => {
+    const end = last / 1000 - (length - 1 - index) * stepSec;
+    return { start: end - stepSec, end };
+  });
+  const sorted = [...buckets].sort((a, b) => (a.upper_ms ?? Infinity) - (b.upper_ms ?? Infinity));
+  let maxCount = 0;
+  const rows = sorted.map((bucket, index) => {
+    const values = new Map(bucket.points);
+    const counts = columns.map(({ end }) => {
+      const value = values.get(Math.round(end * 1000));
+      if (value == null || !Number.isFinite(value) || value < 0) return null;
+      maxCount = Math.max(maxCount, value);
+      return value;
+    });
+    return { minMs: sorted[index - 1]?.upper_ms ?? 0, maxMs: bucket.upper_ms, counts };
+  });
+  return { columns, rows, maxCount };
+}
+
+export function latencyCell(grid: ReturnType<typeof buildLatencyGrid>, colIdx: number, rowIdx: number): LatencyCell {
+  const { minMs, maxMs, counts } = grid.rows[rowIdx];
+  return { ...grid.columns[colIdx], minMs, maxMs, count: counts[colIdx] };
 }
 
 /** Resolves any CSS color expression into an RGB triple via an offscreen 1×1 canvas. */
@@ -45,17 +75,18 @@ function lerpColor(a: [number, number, number], b: [number, number, number], t: 
  */
 export function LatencyHeatmap({
   buckets,
+  window: sampleWindow,
   stepSec,
   height = 180,
   onZoom,
   onSelectCell,
 }: {
   buckets: ApmHeatmapBucket[];
-  stepSec?: number;
-  range?: TimeRange;
+  window: [number, number];
+  stepSec: number;
   height?: number;
   onZoom?: (next: TimeRange) => void;
-  onSelectCell?: (cell: { start: number; end: number; minMs: number; maxMs: number | null }) => void;
+  onSelectCell?: (cell: LatencyCell) => void;
 }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
@@ -64,40 +95,14 @@ export function LatencyHeatmap({
   const [hover, setHover] = useState<HoveredCell | null>(null);
   const [drag, setDrag] = useState<{ startX: number; currentX: number } | null>(null);
 
-  const grid = useMemo(() => {
-    const sorted = [...buckets].sort((a, b) => {
-      if (a.upper_ms === null && b.upper_ms === null) return 0;
-      if (a.upper_ms === null) return 1;
-      if (b.upper_ms === null) return -1;
-      return a.upper_ms - b.upper_ms;
-    });
-    const stampSet = new Set<number>();
-    for (const bucket of sorted) {
-      for (const [ts] of bucket.points) stampSet.add(ts);
-    }
-    const timestamps = [...stampSet].sort((a, b) => a - b);
-    const tsIndex = new Map(timestamps.map((ts, idx) => [ts, idx]));
-    const rows = sorted.map((bucket, idx) => {
-      const prevUpper = idx > 0 ? sorted[idx - 1].upper_ms ?? 0 : 0;
-      const values = new Array<number>(timestamps.length).fill(0);
-      for (const [ts, val] of bucket.points) {
-        const col = tsIndex.get(ts);
-        if (col !== undefined && Number.isFinite(val)) values[col] = Math.max(0, val);
-      }
-      return { minMs: prevUpper, maxMs: bucket.upper_ms, values };
-    });
-    let maxCount = 0;
-    for (const row of rows) for (const v of row.values) if (v > maxCount) maxCount = v;
-    const slotSec =
-      stepSec && stepSec > 0
-        ? stepSec
-        : timestamps.length >= 2
-          ? Math.max(1, Math.round((timestamps[1] - timestamps[0]) / 1000))
-          : 60;
-    return { timestamps, rows, maxCount, slotSec };
-  }, [buckets, stepSec]);
+  const grid = useMemo(() => buildLatencyGrid(buckets, sampleWindow, stepSec), [buckets, sampleWindow, stepSec]);
 
   const pad = { top: 8, right: 12, bottom: 26, left: 64 };
+  const minWidth = 180;
+  const columnAt = (x: number, width: number) => {
+    const plotW = Math.max(minWidth, width) - pad.left - pad.right;
+    return Math.max(0, Math.min(grid.columns.length - 1, Math.ceil(((x - pad.left) / plotW) * grid.columns.length) - 1));
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -105,7 +110,7 @@ export function LatencyHeatmap({
     if (!canvas || !wrap) return;
 
     const draw = () => {
-      const width = Math.max(wrap.clientWidth, 180);
+      const width = Math.max(wrap.clientWidth, minWidth);
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
@@ -123,13 +128,13 @@ export function LatencyHeatmap({
       const rgbWarn = resolveRgb(theme.warn);
       const rgbHigh = resolveRgb(theme.danger);
 
-      const plotW = Math.max(40, width - pad.left - pad.right);
+      const plotW = width - pad.left - pad.right;
       const plotH = Math.max(40, height - pad.top - pad.bottom);
 
       ctx.strokeStyle = theme.panel2;
       ctx.lineWidth = 1;
 
-      const cols = grid.timestamps.length;
+      const cols = grid.columns.length;
       const rowCount = grid.rows.length;
       if (cols === 0 || rowCount === 0) return;
 
@@ -140,17 +145,17 @@ export function LatencyHeatmap({
         const y = pad.top + plotH - (r + 1) * cellH;
         const row = grid.rows[r];
         for (let c = 0; c < cols; c += 1) {
-          const v = row.values[c];
-          if (v <= 0 || grid.maxCount <= 0) continue;
+          const v = row.counts[c];
+          if (v === null) continue;
           // Log scaling lifts low-volume tail latency cells so occasional slow outliers remain visible.
-          const ratio = Math.log1p(v) / Math.log1p(grid.maxCount);
+          const ratio = v === 0 ? 0 : Math.log1p(v) / Math.log1p(grid.maxCount);
           const color =
             ratio < 0.35
               ? lerpColor(rgbLow, rgbMid, ratio / 0.35, 0.35 + ratio * 0.65)
               : ratio < 0.72
                 ? lerpColor(rgbMid, rgbWarn, (ratio - 0.35) / 0.37, 0.85)
                 : lerpColor(rgbWarn, rgbHigh, (ratio - 0.72) / 0.28, 0.95);
-          ctx.fillStyle = color;
+          ctx.fillStyle = v === 0 ? theme.panel2 : color;
           const x = pad.left + c * cellW;
           ctx.fillRect(x + 0.5, y + 0.5, Math.max(1, cellW - 1), Math.max(1, cellH - 1));
         }
@@ -181,7 +186,7 @@ export function LatencyHeatmap({
       ctx.textAlign = 'center';
       const xStep = Math.max(1, Math.ceil(cols / 6));
       for (let c = 0; c < cols; c += xStep) {
-        const ts = grid.timestamps[c];
+        const ts = grid.columns[c].end * 1000;
         const x = pad.left + (c + 0.5) * cellW;
         ctx.fillText(formatTime(ts, timeZone, 'minute'), x, pad.top + plotH + 6);
       }
@@ -191,33 +196,26 @@ export function LatencyHeatmap({
     const observer = new ResizeObserver(draw);
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, [grid, height, timeZone, hover, pad.bottom, pad.left, pad.right, pad.top]);
+  }, [grid, height, timeZone, hover, minWidth, pad.bottom, pad.left, pad.right, pad.top]);
 
   const locateCell = (clientX: number, clientY: number): HoveredCell | null => {
     const wrap = wrapRef.current;
-    if (!wrap || grid.timestamps.length === 0 || grid.rows.length === 0) return null;
+    if (!wrap || grid.rows.length === 0) return null;
     const rect = wrap.getBoundingClientRect();
     const px = clientX - rect.left;
     const py = clientY - rect.top;
-    const plotW = Math.max(40, rect.width - pad.left - pad.right);
+    const plotW = Math.max(minWidth, wrap.clientWidth) - pad.left - pad.right;
     const plotH = Math.max(40, height - pad.top - pad.bottom);
     if (px < pad.left || px > pad.left + plotW || py < pad.top || py > pad.top + plotH) return null;
-    const colIdx = Math.min(grid.timestamps.length - 1, Math.max(0, Math.floor(((px - pad.left) / plotW) * grid.timestamps.length)));
+    const colIdx = columnAt(px, wrap.clientWidth);
     const fromTop = Math.floor(((py - pad.top) / plotH) * grid.rows.length);
     const rowIdx = Math.min(grid.rows.length - 1, Math.max(0, grid.rows.length - 1 - fromTop));
-    const tsMs = grid.timestamps[colIdx];
-    const row = grid.rows[rowIdx];
-    return {
-      colIdx,
-      rowIdx,
-      startSec: Math.floor(tsMs / 1000),
-      endSec: Math.ceil(tsMs / 1000) + grid.slotSec,
-      minMs: row.minMs,
-      maxMs: row.maxMs,
-      count: row.values[colIdx] ?? 0,
-      px,
-      py,
-    };
+    return { ...latencyCell(grid, colIdx, rowIdx), colIdx, rowIdx, px, py };
+  };
+
+  const selectCell = (clientX: number, clientY: number) => {
+    const cell = locateCell(clientX, clientY);
+    if (cell?.count != null && cell.count > 0) onSelectCell?.(cell);
   };
 
   const wrapWidth = wrapRef.current?.clientWidth ?? 360;
@@ -244,32 +242,22 @@ export function LatencyHeatmap({
         }}
         onMouseUp={e => {
           if (!drag) return;
-          const rect = wrapRef.current?.getBoundingClientRect();
-          const x0 = Math.min(drag.startX, drag.currentX);
-          const x1 = Math.max(drag.startX, drag.currentX);
+          const wrap = wrapRef.current;
+          if (!wrap) return;
+          const rect = wrap.getBoundingClientRect();
+          const x0 = Math.min(drag.startX, e.clientX - rect.left);
+          const x1 = Math.max(drag.startX, e.clientX - rect.left);
           setDrag(null);
-          if (x1 - x0 >= 8 && rect && onZoom && grid.timestamps.length > 0) {
-            const plotW = Math.max(40, rect.width - pad.left - pad.right);
-            const c0 = Math.max(0, Math.min(grid.timestamps.length - 1, Math.floor(((x0 - pad.left) / plotW) * grid.timestamps.length)));
-            const c1 = Math.max(0, Math.min(grid.timestamps.length - 1, Math.floor(((x1 - pad.left) / plotW) * grid.timestamps.length)));
-            const start = Math.floor(grid.timestamps[c0] / 1000);
-            const end = Math.ceil(grid.timestamps[c1] / 1000) + grid.slotSec;
+          if (x1 - x0 >= 8 && onZoom) {
+            const start = grid.columns[columnAt(x0, wrap.clientWidth)].start;
+            const end = grid.columns[columnAt(x1, wrap.clientWidth)].end;
             if (end > start) onZoom({ start, end });
             return;
           }
-          if (Math.abs(drag.currentX - drag.startX) < 5 && onSelectCell) {
-            const cell = locateCell(e.clientX, e.clientY);
-            if (cell && cell.count > 0) {
-              onSelectCell({ start: cell.startSec, end: cell.endSec, minMs: cell.minMs, maxMs: cell.maxMs });
-            }
-          }
+          if (x1 - x0 < 5) selectCell(e.clientX, e.clientY);
         }}
         onClick={e => {
-          if (onZoom || !onSelectCell) return;
-          const cell = locateCell(e.clientX, e.clientY);
-          if (cell && cell.count > 0) {
-            onSelectCell({ start: cell.startSec, end: cell.endSec, minMs: cell.minMs, maxMs: cell.maxMs });
-          }
+          if (!onZoom && onSelectCell) selectCell(e.clientX, e.clientY);
         }}
         onMouseLeave={() => {
           setHover(null);
@@ -296,7 +284,9 @@ export function LatencyHeatmap({
               ...(flipLeft ? { right: Math.max(8, wrapWidth - hover.px + 12) } : { left: Math.min(hover.px + 12, Math.max(8, wrapWidth - 200)) }),
             }}
           >
-            <p className="font-mono text-[10px] text-dim tabular-nums">{formatTime(hover.startSec * 1000, timeZone, 'date')}</p>
+            <p className="font-mono text-[10px] text-dim tabular-nums">
+              {formatTime(hover.start * 1000, timeZone, 'date')} – {formatTime(hover.end * 1000, timeZone)}
+            </p>
             <p className="mt-0.5 flex items-center justify-between gap-2 text-muted">
               <span>{t('apm.heatmap.bucket')}</span>
               <span className="font-mono font-medium text-fg tabular-nums">
@@ -305,7 +295,9 @@ export function LatencyHeatmap({
             </p>
             <p className="flex items-center justify-between gap-2 text-muted">
               <span>{t('apm.heatmap.count')}</span>
-              <span className="font-mono font-medium text-fg tabular-nums">{Math.round(hover.count)}</span>
+              <span className="font-mono font-medium text-fg tabular-nums">
+                {hover.count === null ? t('apm.heatmap.noData') : formatNumber(hover.count, { maximumSignificantDigits: 4 })}
+              </span>
             </p>
           </div>
         )}

@@ -565,6 +565,7 @@
     },
     "callerOnly": "调用链里只有它发出的调用，没有它处理的请求，无法判定",
     "apm": {
+      "currentStatus": "当前状态",
       "baselineHint": "较过去 7 天均值变化",
       "latencyP95": "P95 延迟",
       "apdex": "Apdex 评分",

@@ -61,6 +61,7 @@ func codes() map[string]map[string][]string {
 			"related.reasonCode":  investigate.JudgmentReasonCodes(),
 		},
 		"telemetry": {
+			"apm.warnings":      telemetry.APMWarningCodes(),
 			"services.reasons":  services,
 			"services.warnings": warnings,
 			"errors":            capabilities,

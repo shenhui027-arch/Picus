@@ -239,6 +239,10 @@
     ]
   },
   "telemetry": {
+    "apm.warnings": [
+      "baseline_unavailable",
+      "profile_labels_unavailable"
+    ],
     "errors": [
       "bad_response",
       "capabilities_auth_rejected",

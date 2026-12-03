@@ -53,7 +53,7 @@ export interface ApmRedList {
 export interface ApmHeatmapBucket {
   upper_ms: number | null;
   /** [Unix milliseconds, bucket count/delta]. */
-  points: [number, number][];
+  points: [number, number | null][];
 }
 
 export interface ApmLatencyResult {
@@ -62,8 +62,11 @@ export interface ApmLatencyResult {
   step: number;
   apdex_threshold_ms: number;
   /** Request samples contain the count in the preceding `step` seconds. */
-  series: Record<'requests' | 'error_rate' | 'p50_ms' | 'p95_ms' | 'p99_ms' | 'apdex', [number, number | null][]>;
+  series: Record<'requests' | 'p50_ms' | 'p95_ms' | 'p99_ms' | 'apdex', [number, number | null][]> & {
+    error_rate?: [number, number | null][];
+  };
   heatmap: ApmHeatmapBucket[];
+  baseline?: ApmBaselineItem[];
   warnings: string[];
 }
 
@@ -124,6 +127,9 @@ export interface ApmProfilesResult {
   provider?: 'pyroscope' | 'parca';
   service?: string;
   profile_type?: string;
+  profile_types?: string[];
+  aggregation_scope?: 'service' | 'namespace' | 'environment' | 'identity';
+  warnings?: string[];
   unit?: string;
   window?: [number, number];
   has_data?: boolean;
@@ -220,12 +226,13 @@ export function fetchApmEdges(
 export function fetchApmLatency(
   target: ApmScopeTarget,
   range: TimeRange,
-  options?: { step?: number; summary?: boolean },
+  options?: { step?: number; summary?: boolean; baseline?: boolean },
 ): Promise<ApmLatencyResult> {
   const params = buildScopeParams(target, range);
   if (options?.step) params.set('step', String(options.step));
   if (options?.summary === false) params.set('summary', '0');
   else params.set('summary', '1');
+  if (options?.baseline) params.set('baseline', '1');
   return api<ApmLatencyResult>(`/telemetry/apm/latency?${params}`);
 }
 
@@ -241,9 +248,8 @@ export function fetchApmAlertTemplates(selector: ApmServiceSelector): Promise<Ap
 }
 
 export function fetchApmBaseline(target: ApmScopeTarget, range: TimeRange): Promise<ApmBaselineResult> {
-  const span = range.end - range.start;
   // Backend caps baseline window to 24h.
-  const capped = span > 86_400 ? { start: range.end - 86_400, end: range.end } : range;
+  const capped = { start: Math.max(range.start, range.end - 86_400), end: range.end };
   const params = buildScopeParams(target, capped);
   return api<ApmBaselineResult>(`/telemetry/apm/baseline?${params}`);
 }
@@ -251,13 +257,12 @@ export function fetchApmBaseline(target: ApmScopeTarget, range: TimeRange): Prom
 export function fetchApmProfiles(
   selector: ApmServiceSelector,
   range: TimeRange,
-  profileType = 'cpu',
-  limit = 20,
+  options?: { profileType?: string; limit?: number; summary?: boolean },
 ): Promise<ApmProfilesResult> {
   const params = buildScopeParams({ kind: 'service', selector }, range);
-  params.set('profile_type', profileType);
-  params.set('summary', '1');
-  params.set('limit', String(limit));
+  if (options?.profileType) params.set('profile_type', options.profileType);
+  if (options?.summary) params.set('summary', '1');
+  params.set('limit', String(options?.limit ?? 20));
   return api<ApmProfilesResult>(`/telemetry/apm/profiles?${params}`);
 }
 

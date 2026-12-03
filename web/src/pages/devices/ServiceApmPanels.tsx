@@ -16,7 +16,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Badge, Button, Drawer, EmptyState, InfoTip, Input, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, Drawer, EmptyState, Input, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import type { RuleInput } from '../alertrules/api';
 import { HomePanel } from '../home/parts';
 import { nodeHref } from './HostWorkloads';
@@ -24,13 +24,13 @@ import type { AssetRelation, ServiceDetail as Service } from './api';
 import { Missing, NodeStatus, Rows, TypeChip } from './blocks';
 import {
   fetchApmAlertTemplates,
-  fetchApmBaseline,
   fetchApmEdges,
   fetchApmEndpoints,
   fetchApmInstances,
   fetchApmLatency,
   type ApmAlertTemplate,
   type ApmBaselineItem,
+  type ApmLatencyResult,
   type ApmRedRow,
   type ApmServiceSelector,
 } from '../telemetry/apmApi';
@@ -77,50 +77,35 @@ function DeltaPill({
   );
 }
 
-/** Top 5-metric APM summary strip with optional 7-day baseline comparison pills. */
+/** Windowed APM summary, with current instance count and optional 7-day comparisons. */
 export function HeroSummaryStrip({
-  service,
   selector,
   range,
-  apdexThresholdMs,
+  currentInstances,
 }: {
-  service: Service;
   selector: ApmServiceSelector;
   range: TimeRange;
-  apdexThresholdMs?: number;
+  currentInstances: number | null;
 }) {
-  const { t } = useTranslation('devices');
+  const { t } = useTranslation(['devices', 'telemetry']);
   const latencyQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'latency', 'hero', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
-    queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: true }),
+    queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: true, baseline: true }),
     placeholderData: keepPreviousData,
     staleTime: 20_000,
     retry: false,
   });
-  const baselineQuery = useQuery({
-    queryKey: ['telemetry', 'apm', 'baseline', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
-    queryFn: () => fetchApmBaseline({ kind: 'service', selector }, range),
-    placeholderData: keepPreviousData,
-    staleTime: 60_000,
-    retry: false,
-  });
-
-  const baselineByMetric = useMemo(() => {
-    const map = new Map<string, ApmBaselineItem>();
-    for (const item of baselineQuery.data?.items ?? []) map.set(item.metric, item);
-    return map;
-  }, [baselineQuery.data]);
-
-  const fig = service.figures;
-  const series = latencyQuery.data?.series;
+  const summary = latencyQuery.data;
+  const baselineByMetric = new Map(summary?.baseline?.map(item => [item.metric, item]));
+  const series = summary?.series;
   const requests = latestPoint(series?.requests);
-  const rps = fig?.rps ?? (latencyQuery.data && requests !== null ? requests / latencyQuery.data.step : null);
-  const errorRate = fig?.error_rate ?? latestPoint(series?.error_rate);
+  const rps = summary && requests !== null ? requests / summary.step : null;
+  const errorRate = latestPoint(series?.error_rate);
   const p50 = latestPoint(series?.p50_ms);
   const p95 = latestPoint(series?.p95_ms);
-  const p99 = fig?.p99_seconds != null ? fig.p99_seconds * 1000 : latestPoint(series?.p99_ms);
+  const p99 = latestPoint(series?.p99_ms);
   const apdex = latestPoint(series?.apdex);
-  const threshold = latencyQuery.data?.apdex_threshold_ms ?? apdexThresholdMs;
+  const threshold = summary?.apdex_threshold_ms;
   const missing = t('service.missing');
 
   const cards: {
@@ -130,14 +115,13 @@ export function HeroSummaryStrip({
     tone: string;
     delta: ReactNode;
     sub: string | undefined;
-    hint?: string;
   }[] = [
     {
       label: t('service.figures.rps'),
       value: rps === null ? missing : t('service.perSecond', { value: formatNumber(rps, { maximumFractionDigits: rps < 1 ? 2 : 1 }) }),
       muted: rps === null,
       tone: 'text-fg',
-      delta: <DeltaPill baseline={baselineByMetric.get('rps')} />,
+      delta: rps !== null && <DeltaPill baseline={baselineByMetric.get('rps')} />,
       sub: undefined,
     },
     {
@@ -145,19 +129,24 @@ export function HeroSummaryStrip({
       value: errorRate === null ? missing : formatPercent(errorRate),
       muted: errorRate === null,
       tone: errorRate !== null && errorRate >= 0.05 ? 'text-bad' : errorRate !== null && errorRate >= 0.01 ? 'text-warn' : 'text-fg',
-      delta: <DeltaPill baseline={baselineByMetric.get('error_rate')} inverse />,
+      delta: errorRate !== null && <DeltaPill baseline={baselineByMetric.get('error_rate')} inverse />,
       sub: undefined,
     },
     {
       label: t('service.apm.latencyP95'),
-      value: p95 !== null ? formatDuration(p95) : p99 !== null ? formatDuration(p99) : missing,
-      muted: p95 === null && p99 === null,
+      value: p95 !== null ? formatDuration(p95) : missing,
+      muted: p95 === null,
       tone: 'text-fg',
-      delta: <DeltaPill baseline={baselineByMetric.get('p95_ms')} inverse />,
-      sub:
-        p50 !== null || p99 !== null
-          ? `P50 ${p50 !== null ? formatDuration(p50) : '—'} · P99 ${p99 !== null ? formatDuration(p99) : '—'}`
-          : undefined,
+      delta: p95 !== null && <DeltaPill baseline={baselineByMetric.get('p95_ms')} inverse />,
+      sub: p50 !== null ? `P50 ${formatDuration(p50)}` : undefined,
+    },
+    {
+      label: t('service.figures.p99'),
+      value: p99 !== null ? formatDuration(p99) : missing,
+      muted: p99 === null,
+      tone: 'text-fg',
+      delta: undefined,
+      sub: undefined,
     },
     {
       label: t('service.apm.apdex'),
@@ -169,34 +158,65 @@ export function HeroSummaryStrip({
     },
     {
       label: t('service.figures.instances'),
-      value: fig?.instances == null ? missing : formatNumber(fig.instances),
-      muted: fig?.instances == null,
+      value: currentInstances === null ? missing : formatNumber(currentInstances),
+      muted: currentInstances === null,
       tone: 'text-fg',
       delta: undefined,
-      sub: undefined,
-      hint: fig?.instances == null ? t('telemetry:services.instancesHint') : undefined,
+      sub: t('service.apm.currentStatus'),
     },
   ];
 
   return (
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {cards.map(card => (
-        <div key={card.label} className="flex min-w-0 flex-col justify-between rounded-[10px] border border-line bg-panel px-4 py-3">
-          <div className="flex items-center justify-between gap-2">
-            <dt className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
-              <span className="truncate">{card.label}</span>
-              {card.hint && <InfoTip>{card.hint}</InfoTip>}
-            </dt>
-            {card.delta}
+    <div className="space-y-2">
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        {cards.map(card => (
+          <div key={card.label} className="flex min-w-0 flex-col justify-between rounded-[10px] border border-line bg-panel px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <dt className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
+                <span className="truncate">{card.label}</span>
+              </dt>
+              {card.delta}
+            </div>
+            <dd className={`mt-1.5 truncate text-xl font-semibold leading-7 tabular-nums ${card.muted ? 'text-dim' : card.tone}`}>
+              {card.value}
+            </dd>
+            {card.sub && <p className="mt-0.5 truncate font-mono text-[11px] text-dim tabular-nums">{card.sub}</p>}
           </div>
-          <dd className={`mt-1.5 truncate text-xl font-semibold leading-7 tabular-nums ${card.muted ? 'text-dim' : card.tone}`}>
-            {card.value}
-          </dd>
-          {card.sub && <p className="mt-0.5 truncate font-mono text-[11px] text-dim tabular-nums">{card.sub}</p>}
-        </div>
-      ))}
-    </dl>
+        ))}
+      </dl>
+      {summary?.warnings.includes('baseline_unavailable') && (
+        <p role="status" className="text-xs text-warn">{t('telemetry:apm.warnings.baseline_unavailable')}</p>
+      )}
+    </div>
   );
+}
+
+export function requestRateSeries(data: ApmLatencyResult | undefined, names: { total: string; ok: string; error: string }): ChartSeries[] {
+  if (!data?.series.requests.length) return [];
+  const { series, step } = data;
+  const requests: ChartSeries['points'] = series.requests.map(([ts, count]) => [ts, count === null ? null : count / step]);
+  const rates = new Map(series.error_rate);
+  if (!requests.some(([ts, rps]) => rps !== null && rates.get(ts) != null)) {
+    return [{ name: names.total, points: requests, colorVar: '--color-muted', showPoints: true }];
+  }
+  const okPts: ChartSeries['points'] = [];
+  const errPts: ChartSeries['points'] = [];
+  const unknownPts: ChartSeries['points'] = [];
+  for (const [ts, rps] of requests) {
+    const observed = rates.get(ts);
+    const rate = observed == null ? null : Math.max(0, Math.min(1, observed));
+    okPts.push([ts, rps === null || rate === null ? null : rps * (1 - rate)]);
+    errPts.push([ts, rps === null || rate === null ? null : rps * rate]);
+    unknownPts.push([ts, rate === null ? rps : null]);
+  }
+  const result: ChartSeries[] = [
+    { name: names.ok, points: okPts, colorVar: '--color-ok', fill: true },
+    { name: names.error, points: errPts, colorVar: '--color-bad', fill: true },
+  ];
+  if (unknownPts.some(([, rps]) => rps !== null)) {
+    result.push({ name: names.total, points: unknownPts, colorVar: '--color-muted', showPoints: true });
+  }
+  return result;
 }
 
 /** 2×2 synchronized APM chart grid (Requests, Latency Percentiles, Heatmap, Error Rate + Apdex). */
@@ -235,23 +255,11 @@ export function ServiceLatencyGrid({
 
   const syncKey = `apm-service-${selector.service}-${selector.endpoint ?? ''}`;
 
-  const throughputSeries = useMemo<ChartSeries[]>(() => {
-    if (!query.data?.series.requests.length) return [];
-    const { series, step } = query.data;
-    const errByTs = new Map(series.error_rate);
-    const okPts: [number, number | null][] = [];
-    const errPts: [number, number | null][] = [];
-    for (const [ts, total] of series.requests) {
-      const rps = total === null ? null : total / step;
-      const rate = Math.max(0, Math.min(1, errByTs.get(ts) ?? 0));
-      okPts.push([ts, rps === null ? null : rps * (1 - rate)]);
-      errPts.push([ts, rps === null ? null : rps * rate]);
-    }
-    return [
-      { name: t('service.apm.series.okRps'), points: okPts, colorVar: '--color-ok', fill: true },
-      { name: t('service.apm.series.errorRps'), points: errPts, colorVar: '--color-bad', fill: true },
-    ];
-  }, [query.data, t]);
+  const throughputSeries = useMemo(() => requestRateSeries(query.data, {
+    total: t('service.figures.rps'),
+    ok: t('service.apm.series.okRps'),
+    error: t('service.apm.series.errorRps'),
+  }), [query.data, t]);
 
   const percentileSeries = useMemo<ChartSeries[]>(() => {
     const s = query.data?.series;
@@ -267,12 +275,11 @@ export function ServiceLatencyGrid({
     const s = query.data?.series;
     if (!s) return [];
     const out: ChartSeries[] = [];
-    if (s.error_rate.length > 0) out.push({ name: t('service.figures.errorRate'), points: s.error_rate, colorVar: '--color-bad', fill: true, axis: 'y' });
+    if (s.error_rate?.length) out.push({ name: t('service.figures.errorRate'), points: s.error_rate, colorVar: '--color-bad', fill: true, axis: 'y' });
     if (s.apdex.length > 0) out.push({ name: 'Apdex', points: s.apdex, colorVar: '--color-ok', dash: [4, 3], axis: 'y2' });
     return out;
   }, [query.data, t]);
 
-  const heatmap = query.data?.heatmap ?? [];
 
   if (query.isPending && !query.data) {
     return (
@@ -317,24 +324,29 @@ export function ServiceLatencyGrid({
       </Panel>
 
       <Panel title={t('telemetry:apm.charts.heatmap')}>
-        {heatmap.length === 0 ? (
+        {!query.data?.heatmap.length ? (
           <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
             <Missing>{t('service.apm.noChartData')}</Missing>
           </div>
         ) : (
           <LatencyHeatmap
-            buckets={heatmap}
-            stepSec={query.data?.step}
-            range={range}
+            buckets={query.data.heatmap}
+            window={query.data.window}
+            stepSec={query.data.step}
             height={chartHeight + 28}
             onZoom={onZoom}
             onSelectCell={cell => {
+              if (query.isPlaceholderData) return;
               void navigate(
                 tracesHref(selector.service, undefined, {
                   endpoint: selector.endpoint,
+                  namespace: selector.namespace,
+                  environment: selector.environment,
                   from: cell.start,
                   to: cell.end,
-                  minDurationMs: Math.max(1, Math.round(cell.minMs)),
+                  minDurationMs: cell.minMs,
+                  maxDurationMs: cell.maxMs,
+                  scope: 'span',
                 }),
               );
             }}
@@ -397,15 +409,15 @@ export function TopEndpointsPair({
     if (isLoading && rows.length === 0) return <Rows count={3} height="h-7" />;
     if (rows.length === 0) return <Missing className="flex-1 items-center">{t('service.apm.noEndpoints')}</Missing>;
     const maxVal = Math.max(
-      ...rows.map(r => (kind === 'slow' ? r.p95_ms ?? r.p99_ms ?? 0 : r.error_rate ?? 0)),
+      ...rows.map(r => (kind === 'slow' ? r.p95_ms : r.error_rate) ?? 0),
       kind === 'slow' ? 1 : 0.001,
     );
     return (
       <ul className="divide-y divide-panel-2">
         {rows.map(row => {
           const ep = row.labels.span_name ?? '—';
-          const metricVal = kind === 'slow' ? row.p95_ms ?? row.p99_ms : row.error_rate;
-          const pct = metricVal !== null ? Math.min(100, (metricVal / maxVal) * 100) : 0;
+          const metricVal = kind === 'slow' ? row.p95_ms : row.error_rate;
+          const pct = Math.min(100, ((metricVal ?? 0) / maxVal) * 100);
           return (
             <li key={ep}>
               <button
@@ -421,11 +433,16 @@ export function TopEndpointsPair({
                 <span className="relative min-w-0 truncate font-mono text-fg" title={ep}>{ep}</span>
                 <span className="relative flex shrink-0 items-center gap-3 font-mono tabular-nums">
                   {row.rps !== null && <span className="text-dim">{row.rps.toFixed(row.rps < 1 ? 2 : 1)}/s</span>}
-                  <span className={`font-semibold ${kind === 'err' && (row.error_rate ?? 0) > 0.01 ? 'text-bad' : 'text-fg'}`}>
-                    {kind === 'slow'
-                      ? metricVal !== null ? formatDuration(metricVal) : '—'
-                      : metricVal !== null ? formatPercent(metricVal) : '—'}
-                  </span>
+                  {kind === 'slow' ? (
+                    <span className="flex flex-wrap justify-end gap-x-2 text-fg">
+                      <span>P95 {row.p95_ms == null ? '—' : formatDuration(row.p95_ms)}</span>
+                      <span>P99 {row.p99_ms == null ? '—' : formatDuration(row.p99_ms)}</span>
+                    </span>
+                  ) : (
+                    <span className={`font-semibold ${(row.error_rate ?? 0) > 0.01 ? 'text-bad' : 'text-fg'}`}>
+                      {row.error_rate == null ? '—' : formatPercent(row.error_rate)}
+                    </span>
+                  )}
                   <ChevronRight size={13} aria-hidden className="text-dim" />
                 </span>
               </button>

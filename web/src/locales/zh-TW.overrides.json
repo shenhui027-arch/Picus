@@ -44,6 +44,15 @@
   "audit": {
     "actions.api_token_revoke": "撤銷 API 權杖"
   },
+  "devices": {
+    "service.apm.currentStatus": "目前狀態"
+  },
+  "telemetry": {
+    "apm.warnings.profile_labels_unavailable": "無法取得剖析標籤，僅按服務名稱彙總。",
+    "apm.profiling.scope.service": "僅按服務名稱彙總",
+    "apm.profiling.scope.namespace": "按服務名稱和命名空間彙總",
+    "apm.profiling.scope.environment": "按服務名稱和環境彙總"
+  },
   "users": {
     "roles.viewer.name": "唯讀",
     "form.roleTip": "唯讀：只能檢視。維運：日常操作，如認領、處理事件。管理員：另可修改平台設定、管理使用者。"

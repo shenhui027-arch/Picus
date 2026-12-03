@@ -202,6 +202,14 @@ func finiteMetric(v float64) *float64 {
 	return &v
 }
 
+const (
+	apmBaselineUnavailable      = "baseline_unavailable"
+	apmProfileLabelsUnavailable = "profile_labels_unavailable"
+)
+
+// APMWarningCodes lists the platform's APM warnings for the console translations.
+func APMWarningCodes() []string { return []string{apmBaselineUnavailable, apmProfileLabelsUnavailable} }
+
 func apmWarnings(warnings []v1.Warnings) []string {
 	out := []string{}
 	for _, batch := range warnings {

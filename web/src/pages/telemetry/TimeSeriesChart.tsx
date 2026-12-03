@@ -13,6 +13,8 @@ export interface ChartSeries {
   colorVar?: string;
   /** Fill the area under the line with translucent color. */
   fill?: boolean;
+  /** Mark samples so an isolated point is visible even when it has no connecting line. */
+  showPoints?: boolean;
   /** Dashed line pattern in CSS pixels, e.g. `[4, 4]`. */
   dash?: number[];
   /** Scale key: default `y`, or `y2` for a secondary right-hand axis. */
@@ -116,7 +118,7 @@ export function TimeSeriesChart({
   const seriesKey = useMemo(
     () =>
       `${series.length}:${hasY2}:${series
-        .map(s => `${s.name}|${s.colorVar ?? ''}|${s.fill ? 1 : 0}|${s.dash?.join(',') ?? ''}|${s.axis ?? 'y'}`)
+        .map(s => `${s.name}|${s.colorVar ?? ''}|${s.fill ? 1 : 0}|${s.showPoints ? 1 : 0}|${s.dash?.join(',') ?? ''}|${s.axis ?? 'y'}`)
         .join('\0')}`,
     [series, hasY2],
   );
@@ -209,7 +211,7 @@ export function TimeSeriesChart({
           fill: s.fill ? translucentFill(colors[i], 0.14) : undefined,
           dash: s.dash,
           width: 1.7,
-          points: { show: false },
+          points: { show: s.showPoints ?? false, size: 4 },
         })),
       ],
       hooks: {

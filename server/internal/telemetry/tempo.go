@@ -116,7 +116,8 @@ type traceSummary struct {
 func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	q := r.URL.Query()
 	tr, err := m.parseRange(r)
-	var limit, minDuration int
+	var limit int
+	var minDuration time.Duration
 	var base config.Component
 	if err == nil {
 		limit, err = parseLimit(r, defaultTraceLimit, maxTraceLimit)
@@ -126,9 +127,9 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 		err = badRequest("telemetry.invalid_status", "status 只能是 error 或 ok")
 	}
 	if err == nil && q.Get("min_duration_ms") != "" {
-		minDuration, err = strconv.Atoi(q.Get("min_duration_ms"))
-		if err != nil || minDuration < 0 {
-			err = badRequest("telemetry.invalid_min_duration", "min_duration_ms 需要是非负整数")
+		minDuration, err = parseTraceDuration(q.Get("min_duration_ms"))
+		if err != nil {
+			err = badRequest("telemetry.invalid_min_duration", "min_duration_ms 需要是非负数")
 		}
 	}
 	if err == nil {

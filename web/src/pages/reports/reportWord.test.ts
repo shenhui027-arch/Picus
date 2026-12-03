@@ -332,6 +332,32 @@ describe('reportWord', () => {
     expect(xml).not.toContain('Incident topology');
   });
 
+  it('exports the same neutral threshold decisions as the report document', async () => {
+    const snapshot: PageSnapshot = {
+      header: { title: 'Checkout latency' },
+      sources: [],
+      blocks: [{
+        key: 'metrics', type: 'stats', width: 'full', state: 'ok',
+        data: { items: [
+          { label: 'Legacy peak', ref: 'old', pick: 'metric_peak', value: 7.8, unit: 's', state: 'ok' },
+          { label: 'Legacy threshold', ref: 'old', pick: 'metric_threshold', value: 2, unit: 's', state: 'ok' },
+          {
+            label: 'Resolved peak', ref: 'new', pick: 'metric_peak', value: 9.2, unit: 's', state: 'ok',
+            compare: { kind: 'threshold', ref: 'new', value: 3, unit: 's', delta: 6.2, direction: 'up', tone: 'info' },
+          },
+        ] },
+      }],
+    };
+    const doc = buildReportDoc(snapshot, 'rca-investigation', 'en', 'UTC');
+    const blob = await buildReportDocx(doc, { language: 'en', timezone: 'UTC', renderFigure: async () => null });
+    const entries = await unpackDocxEntries(blob);
+    const xml = new TextDecoder().decode(entries.get('word/document.xml'));
+    expect(xml).toContain('Legacy threshold');
+    const peakRun = (value: string) => [...xml.matchAll(/<w:r>.*?<\/w:r>/g)].find(([run]) => run.includes('>' + value + '</w:t>'))?.[0];
+    expect(peakRun('7.8 s')).toContain('w:val="0F172A"');
+    expect(peakRun('9.2 s')).toContain('w:val="0F172A"');
+  });
+
   it('exports postmortem phase bar, key nodes, action item labels, disposal kinds, missing timing copy and draft footer on every Word page', async () => {
     const t0 = Date.parse('2026-11-25T13:45:00Z');
     const pmSnap: PageSnapshot = {

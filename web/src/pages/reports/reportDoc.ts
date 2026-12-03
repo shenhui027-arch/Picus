@@ -967,7 +967,7 @@ function buildKpis(
     // Single-series rollup stats block -> collapse into one KPI with peak & avg comparison.
     const last = items.find(i => i.pick === 'series.last');
     const rollup = items.some(i => i.pick === 'series.max' || i.pick === 'series.avg' || i.pick === 'series.delta');
-    if (last && rollup) {
+    if (last && rollup && !items.some(i => i.compare)) {
       const peak = items.find(i => i.pick === 'series.max');
       const avg = items.find(i => i.pick === 'series.avg');
       const delta = items.find(i => i.pick === 'series.delta');
@@ -993,10 +993,12 @@ function buildKpis(
       continue;
     }
 
-    const thresholdItem = items.find(i => i.pick === 'metric_threshold');
     for (const item of items) {
       if (kpis.length >= 4) break;
-      if (item.pick === 'metric_threshold' && items.some(i => i.pick === 'metric_peak')) continue;
+      if (item.pick === 'metric_threshold' && items.some(i => (
+        i.pick === 'metric_peak' && i.compare?.kind === 'threshold' && i.compare.ref === item.ref &&
+        i.state !== 'missing' && i.value != null
+      ))) continue;
       const missing = item.state === 'missing' || item.value === null || item.value === undefined;
       const label = item.label || block.title || t.tr('blocks.defaultTitle.stats');
       const value = missing ? '—' : POSTMORTEM_TIMING_PICKS.has(item.pick) && typeof item.value === 'number'
@@ -1021,18 +1023,8 @@ function buildKpis(
           );
           compare = `${cmpLabel} ${formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn)}`;
         }
-        if (item.compare.tone === 'bad' || item.compare.tone === 'ok' || item.compare.tone === 'warn') {
-          tone = item.compare.tone;
-        } else if (item.compare.kind === 'threshold' && typeof item.value === 'number') {
-          tone = item.value > item.compare.value ? 'bad' : 'ok';
-        }
-      } else if (item.pick === 'metric_peak' && thresholdItem && typeof thresholdItem.value === 'number') {
-        compare = t.tr('doc.kpi.compareThreshold', {
-          value: formatDocMetric(thresholdItem.value, thresholdItem.unit || item.unit, t.isEn),
-        });
-        if (typeof item.value === 'number') {
-          tone = item.value > thresholdItem.value ? 'bad' : 'ok';
-        }
+        const resolvedTone = item.compare.tone;
+        tone = resolvedTone === 'bad' || resolvedTone === 'ok' || resolvedTone === 'warn' ? resolvedTone : 'neutral';
       } else if (item.pick === 'detect_seconds') {
         compare = t.tr('pages.postmortem.detectHint');
       } else if (item.pick === 'recover_seconds') {

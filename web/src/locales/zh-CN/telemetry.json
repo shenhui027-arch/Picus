@@ -400,22 +400,26 @@
     },
     "heatmap": {
       "bucket": "延迟分桶",
-      "count": "请求数"
+      "count": "请求数",
+      "noData": "无数据"
+    },
+    "warnings": {
+      "baseline_unavailable": "无法计算历史基线。",
+      "profile_labels_unavailable": "无法获取剖析标签，仅按服务名聚合。"
     },
     "profiling": {
+      "scope": {
+        "service": "仅按服务名聚合",
+        "namespace": "按服务名和命名空间聚合",
+        "environment": "按服务名和环境聚合"
+      },
       "title": "持续剖析火焰图",
       "noData": "这段时间没有采集到剖析数据",
       "searchPlaceholder": "搜索函数或符号",
       "foldRuntime": "折叠运行时帧",
       "resetZoom": "还原缩放",
       "fullscreen": "全屏查看",
-      "hotspots": "自耗时热点函数",
-      "types": {
-        "cpu": "CPU",
-        "alloc": "内存分配",
-        "inuse": "常驻内存",
-        "goroutines": "协程"
-      }
+      "hotspots": "自耗时热点函数"
     }
   },
   "errors": {
@@ -441,7 +445,8 @@
     "label_required": "请指定 label",
     "invalid_label": "label 不是合法的标签名",
     "invalid_status": "status 只能是 error 或 ok",
-    "invalid_min_duration": "min_duration_ms 需要是非负整数",
+    "invalid_min_duration": "min_duration_ms 需要是非负数",
+    "trace_duration_range": "时长上限需要是非负数，并大于已指定的正数下限",
     "invalid_trace_id": "Trace ID 格式不对",
     "trace_not_found": "找不到这条调用链，可能已超过保留时间",
     "query_invalid": "查询语句有误：{{detail}}",

@@ -565,6 +565,7 @@
     },
     "callerOnly": "呼叫鏈裡只有它發出的呼叫，沒有它處理的請求，無法判定",
     "apm": {
+      "currentStatus": "目前狀態",
       "baselineHint": "較過去 7 天均值變化",
       "latencyP95": "P95 延遲",
       "apdex": "Apdex 評分",
