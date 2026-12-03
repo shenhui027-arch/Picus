@@ -1,5 +1,7 @@
+import { useQueries } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { Coded } from '../../lib/coded';
+import type { MiddlewareInstance } from '../devices/api';
 import { queryString, type TimeRange, type TraceMetricNames } from './common';
 
 /** `unknown` = this service's trace metrics stopped updating or its request rate is missing. */
@@ -96,4 +98,15 @@ interface ServicesResult {
 
 export function fetchServices(range: TimeRange) {
   return api<ServicesResult>(`/telemetry/services?${queryString(range)}`);
+}
+
+/** Service links carry only a name and ID. Share the asset detail cache when resolving their identities. */
+export function useComponentInstanceDetails(instances: readonly ServiceComponent['middleware'][number][]) {
+  return useQueries({
+    queries: instances.map(({ id }) => ({
+      queryKey: ['assets', 'middleware', id],
+      queryFn: () => api<{ instance: MiddlewareInstance; now: string }>(`/assets/middleware/${id}`),
+      retry: false,
+    })),
+  });
 }
