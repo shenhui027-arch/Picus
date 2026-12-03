@@ -47,6 +47,20 @@ type executeArgs struct {
 
 func (executeArgs) Kind() string { return "action_execute" }
 
+// QuarantineRestored marks approvals that may have been executed after the snapshot and removes their jobs.
+// During rollback the new binary runs this against the old schema. Keep it compatible with v0.1.1 and later.
+func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
+	var count int64
+	err := tx.QueryRow(ctx, `WITH affected AS (
+		UPDATE action_requests SET status = $1, error_code = $2, finished_at = now()
+		WHERE status IN ('approved', 'running') RETURNING id
+	), removed AS (
+		DELETE FROM jobs j USING affected a WHERE j.kind = $3 AND j.args->>'request_id' = a.id::text
+	)
+	SELECT count(*) FROM affected`, StatusUnknown, reasonInterrupted, (executeArgs{}).Kind()).Scan(&count)
+	return count, err
+}
+
 // A failed attempt is retried only to record an outcome that could not be written; the retry
 // finds the request running and records the outcome as unknown without running it again.
 //

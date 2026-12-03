@@ -173,6 +173,7 @@
     "action_approve": "批准動作",
     "assistant_notice": "對話提示",
     "device_enroll_failed": "主機接入失敗",
+    "database_restore_reconciled": "還原後核對未完結的外部操作",
     "investigation_record_root_cause": "補記調查根因",
     "investigation_unreview": "撤銷調查複核",
     "password_change_failed": "修改密碼失敗",

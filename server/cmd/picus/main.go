@@ -15,6 +15,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"picus/internal/accounts"
 	"picus/internal/actions"
 	"picus/internal/agent"
@@ -93,12 +96,59 @@ func main() {
 	}
 	flags := flag.NewFlagSet("picus", flag.ExitOnError)
 	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径")
+	reconcile := flags.Bool("reconcile-restore", false, "只处理恢复标记，不迁移数据库或启动服务")
 	_ = flags.Parse(os.Args[1:])
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(log, *path); err != nil {
+	var err error
+	if *reconcile {
+		err = reconcileBeforeRollback(*path)
+	} else {
+		err = run(log, *path)
+	}
+	if err != nil {
 		log.Error("picus stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+// A rollback may start an older image, so reconcile its schema without applying new migrations.
+func reconcileBeforeRollback(path string) error {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, cfg.Database.URL())
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return reconcileRestoredDB(ctx, pool)
+}
+
+func reconcileRestoredDB(ctx context.Context, pool *pgxpool.Pool) error {
+	// install.sh writes a marker that travels with the restored database and is never due for a worker.
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		marker, err := tx.Exec(ctx, `DELETE FROM public.jobs WHERE kind = 'database_restore_pending' AND run_at = 'infinity'`)
+		if err != nil || marker.RowsAffected() == 0 {
+			return err
+		}
+		actionCount, err := actions.QuarantineRestored(ctx, tx)
+		if err != nil {
+			return err
+		}
+		runCount, err := changerun.QuarantineRestored(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return auth.AuditDetailIn(ctx, tx, "system", "database.restore_reconciled", "database",
+			map[string]any{"action_requests": actionCount, "change_runs": runCount})
+	})
+	if err != nil {
+		return fmt.Errorf("处理数据库恢复标记: %w", err)
+	}
+	return nil
 }
 
 func run(log *slog.Logger, path string) error {
@@ -122,6 +172,9 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	defer pool.Close()
+	if err := reconcileRestoredDB(ctx, pool); err != nil {
+		return err
+	}
 
 	catalogModule := catalogedit.New(pool, cfg.Catalog.Dir, log)
 	loadCatalog := func(d catalog.Domain) {
