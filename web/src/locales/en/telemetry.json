@@ -313,6 +313,7 @@
       "tagKey": "Attribute key",
       "tagValue": "Value",
       "applyTag": "Add filter",
+      "removeTag": "Remove tag {{tag}}",
       "error": "Error",
       "ok": "OK"
     },

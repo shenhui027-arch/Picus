@@ -18,6 +18,7 @@
   },
   "bar": {
     "back": "返回终端列表",
+    "more": "更多操作",
     "remaining": "时间窗剩余",
     "remainingHint": "时间窗剩余时间；到期后所有 shell 随之结束",
     "over": "已结束",

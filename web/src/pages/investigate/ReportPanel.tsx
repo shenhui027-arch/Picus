@@ -21,6 +21,7 @@ import {
   Tooltip,
   type Tone,
 } from '../../ui';
+import { prefersReducedMotion } from '../../ui/chart/theme';
 import { cx } from '../../ui/cx';
 import { ModelCalls } from '../assistant/ModelCalls';
 import { failureText, retryParams } from '../assistant/retry';
@@ -889,7 +890,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         setHighlightedRef(ref);
         setOpenEvidence(prev => new Set(prev).add(idx));
         requestAnimationFrame(() => {
-          document.getElementById(`evidence-row-${idx}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          document.getElementById(`evidence-row-${idx}`)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
         });
       },
     };
@@ -988,8 +989,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const scrollToSection = (sectionId: string, expandGaps = false) => {
     if (expandGaps) setOpenGaps(true);
     requestAnimationFrame(() => {
-      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      document.getElementById(sectionId)?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
     });
   };
 
@@ -1488,8 +1488,7 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
     const target = document.getElementById('investigation');
     if (!target) return;
     scrolledRef.current = key;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
   }, [hasHash, hash, incidentId, readyToScroll, reportId, reportOwned, reports.isPending, shouldScroll]);
 
   const failure = (message: string, retry: () => void) => (

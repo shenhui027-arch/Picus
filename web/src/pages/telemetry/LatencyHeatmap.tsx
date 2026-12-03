@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
 import { formatDuration, formatTime, useSiteTimezone, type TimeRange } from './common';
 import type { ApmHeatmapBucket } from './apmApi';
-import { readChartTheme } from '../../ui/chart/theme';
+import { readChartTheme, type ChartTheme } from '../../ui/chart/theme';
 
 interface LatencyCell extends TimeRange {
   minMs: number;
@@ -46,27 +46,10 @@ export function latencyCell(grid: ReturnType<typeof buildLatencyGrid>, colIdx: n
   return { ...grid.columns[colIdx], minMs, maxMs, count: counts[colIdx] };
 }
 
-/** Resolves any CSS color expression into an RGB triple via an offscreen 1×1 canvas. */
-function resolveRgb(color: string): [number, number, number] {
-  if (/^#[0-9a-fA-F]{6}$/.test(color.trim())) {
-    const h = color.trim();
-    return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-  }
-  if (typeof document === 'undefined') return [109, 74, 255];
-  const ctx = document.createElement('canvas').getContext('2d');
-  if (!ctx) return [109, 74, 255];
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, 1, 1);
-  const data = ctx.getImageData(0, 0, 1, 1).data;
-  return [data[0], data[1], data[2]];
-}
-
-function lerpColor(a: [number, number, number], b: [number, number, number], t: number, alpha = 1): string {
-  const k = Math.max(0, Math.min(1, t));
-  const r = Math.round(a[0] + (b[0] - a[0]) * k);
-  const g = Math.round(a[1] + (b[1] - a[1]) * k);
-  const bl = Math.round(a[2] + (b[2] - a[2]) * k);
-  return `rgba(${r}, ${g}, ${bl}, ${alpha})`;
+export function latencyCellPaint(theme: Pick<ChartTheme, 'panel2' | 'accent'>, count: number, maxCount: number) {
+  if (count === 0) return { color: theme.panel2, opacity: 1 };
+  // Log scaling lifts low-volume tail latency cells so occasional slow outliers remain visible.
+  return { color: theme.accent, opacity: 0.3 + 0.7 * (Math.log1p(count) / Math.log1p(maxCount)) };
 }
 
 /**
@@ -123,10 +106,6 @@ export function LatencyHeatmap({
       ctx.clearRect(0, 0, width, height);
 
       const theme = readChartTheme(wrap);
-      const rgbLow = resolveRgb(theme.series[0]);
-      const rgbMid = resolveRgb(theme.accent);
-      const rgbWarn = resolveRgb(theme.warn);
-      const rgbHigh = resolveRgb(theme.danger);
 
       const plotW = width - pad.left - pad.right;
       const plotH = Math.max(40, height - pad.top - pad.bottom);
@@ -147,19 +126,14 @@ export function LatencyHeatmap({
         for (let c = 0; c < cols; c += 1) {
           const v = row.counts[c];
           if (v === null) continue;
-          // Log scaling lifts low-volume tail latency cells so occasional slow outliers remain visible.
-          const ratio = v === 0 ? 0 : Math.log1p(v) / Math.log1p(grid.maxCount);
-          const color =
-            ratio < 0.35
-              ? lerpColor(rgbLow, rgbMid, ratio / 0.35, 0.35 + ratio * 0.65)
-              : ratio < 0.72
-                ? lerpColor(rgbMid, rgbWarn, (ratio - 0.35) / 0.37, 0.85)
-                : lerpColor(rgbWarn, rgbHigh, (ratio - 0.72) / 0.28, 0.95);
-          ctx.fillStyle = v === 0 ? theme.panel2 : color;
+          const { color, opacity } = latencyCellPaint(theme, v, grid.maxCount);
+          ctx.fillStyle = color;
+          ctx.globalAlpha = opacity;
           const x = pad.left + c * cellW;
           ctx.fillRect(x + 0.5, y + 0.5, Math.max(1, cellW - 1), Math.max(1, cellH - 1));
         }
       }
+      ctx.globalAlpha = 1;
 
       if (hover) {
         const x = pad.left + hover.colIdx * cellW;

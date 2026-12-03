@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router';
 import { ScanSearch } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, PageHeader, Popover, PopoverContent, PopoverTrigger, toast, WarningBanner } from '../../ui';
+import { Button, EmptyState, PageHeader, Popover, PopoverContent, PopoverTrigger, Segmented, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type GraphQuery, type TopoNode } from './api';
 import { formatAge, siteTime } from './format';
@@ -23,27 +23,6 @@ type PageViewMode = 'flow' | 'arch' | 'deploy';
 
 const noNodes: TopoNode[] = [];
 const emptyGraphQuery: GraphQuery = {};
-
-function ViewSwitch({ value, onChange, label, options }: { value: PageViewMode; onChange: (value: PageViewMode) => void; label: string; options: { value: PageViewMode; label: string }[] }) {
-  return (
-    <div role="radiogroup" aria-label={label} className="mr-1 inline-flex h-8 items-center gap-0.5 rounded-lg border border-line bg-panel p-0.5">
-      {options.map(option => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={value === option.value}
-          onClick={() => onChange(option.value)}
-          className={`motion-fast h-full whitespace-nowrap rounded-md px-2.5 text-[13px] transition-colors ${
-            value === option.value ? 'bg-panel-2 font-medium text-fg shadow-[inset_0_0_0_1px_var(--color-line-strong)]' : 'text-muted hover:text-fg'
-          }`}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /** Unified header pill for pending topology items requiring attention (disconnected or unmanaged). */
 export function PendingPill({
@@ -449,7 +428,8 @@ export function TopologyPage() {
         />
 
         <div className="flex flex-wrap items-center gap-2">
-          <ViewSwitch
+          <Segmented<PageViewMode>
+            className="mr-1"
             label={t('view.label')}
             options={[
               { value: 'flow', label: t('view.flow') },

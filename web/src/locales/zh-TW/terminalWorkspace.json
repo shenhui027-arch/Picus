@@ -18,6 +18,7 @@
   },
   "bar": {
     "back": "返回終端列表",
+    "more": "更多操作",
     "remaining": "時間窗剩餘",
     "remainingHint": "時間窗剩餘時間；到期後所有 shell 隨之結束",
     "over": "已結束",

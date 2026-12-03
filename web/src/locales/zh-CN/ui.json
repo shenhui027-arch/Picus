@@ -4,7 +4,8 @@
     "range": "第 {{from, number}}–{{to, number}} 条，共 {{total, number}} 条",
     "empty": "共 0 条",
     "previous": "上一页",
-    "next": "下一页"
+    "next": "下一页",
+    "page": "页码"
   },
   "dialog": { "close": "关闭", "cancel": "取消" },
   "toast": { "close": "关闭通知", "label": "通知（{hotkey}）" },

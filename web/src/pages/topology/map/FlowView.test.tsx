@@ -14,6 +14,7 @@ import {
   computeFitViewport,
   FlowView,
   MIN_FIT_ZOOM,
+  pathBarArrowStep,
   pickAutoCollapsedSystems,
   projectFlowMap,
   zoomDetailTier,
@@ -566,4 +567,13 @@ it('uses >= 11px badge text in ComponentCard and sans-serif font on ArchSvg memb
   const arch = layoutArch(model);
   const svgHtml = renderToStaticMarkup(<ArchSvg arch={arch} theme="screen" showStatus showProtocols={false} />);
   expect(svgHtml).toMatch(/<text[^>]*font-family="var\(--font-sans\)"[^>]*>b<\/text>/);
+});
+
+it('steps the Path Bar on bare Left/Right but not on keys a control already handled', () => {
+  expect(pathBarArrowStep({ key: 'ArrowRight', defaultPrevented: false })).toBe(1);
+  expect(pathBarArrowStep({ key: 'ArrowLeft', defaultPrevented: false })).toBe(-1);
+  expect(pathBarArrowStep({ key: 'ArrowUp', defaultPrevented: false })).toBe(0);
+  // A Segmented view switch prevents the default on its arrow keys before they reach the window.
+  expect(pathBarArrowStep({ key: 'ArrowRight', defaultPrevented: true })).toBe(0);
+  expect(pathBarArrowStep({ key: 'ArrowLeft', defaultPrevented: true })).toBe(0);
 });
