@@ -662,6 +662,25 @@ it('shows the RCA evidence gap in both the ranking and the report', () => {
   }
 });
 
+it('scopes the RCA verdict to the observed or missing metric in both the ranking and the report', () => {
+  const note = '告警对象 api 在已观测的延迟指标中未找到足以解释告警的异常。';
+  const quiet = { verdict: 'no_anomaly', items: [], alert_metric: 'latency', observed_metrics: ['latency'], note };
+  const report = (data: object) => render(<PageView snapshot={{
+    header: { title: 'Checkout report' },
+    blocks: [{ type: 'ranking', key: 'candidates', title: 'Root cause candidates', width: 'full', state: 'no_anomaly', data }],
+    sources: [],
+  }} />);
+  for (const html of [render(<RankingBlock data={quiet} />), report(quiet)]) {
+    expect(html).toContain('Observed latency shows no anomaly');
+    expect(html).toContain('告警对象 api 在已观测的延迟指标中未找到足以解释告警的异常。');
+    expect(html).not.toContain(i18n.t('investigate:rca.noAnomaly'));
+  }
+  const gap = { verdict: 'insufficient_evidence', items: [], alert_metric: 'error_rate', missing_metrics: ['error_rate'] };
+  for (const html of [render(<RankingBlock data={gap} />), report(gap)]) {
+    expect(html).toContain('Insufficient evidence: no usable error rate observations');
+  }
+});
+
 it('renders a verified value at its UTF-8 byte range and labels an unavailable block', () => {
   const html = render(<PageView partial snapshot={{
     header: {

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '../../ui/cx';
+import { rcaVerdictText } from '../investigate/rcaVerdict';
 import {
   ActionListBlock,
   CalloutBlock,
@@ -209,9 +210,11 @@ function DeckTimelineTable({ data }: { data: TimelineBlockData }) {
 
 function DeckRcaRankingTable({ data }: { data: RankingBlockData }) {
   const { t } = useTranslation('reports');
+  const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
   const items = (data.items ?? []) as RcaCandidateItem[];
-  if (data.verdict === 'insufficient_evidence') {
-    return <p className="report-deck-muted">{t('pages.conclusion.insufficient_evidence')}</p>;
+  const verdict = rcaVerdictText(data, tInv);
+  if (verdict) {
+    return <p className="report-deck-muted">{verdict}</p>;
   }
   if (items.length === 0) {
     return <p className="report-deck-muted">{t('blocks.missingData')}</p>;

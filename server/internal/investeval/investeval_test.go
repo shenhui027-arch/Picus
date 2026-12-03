@@ -20,6 +20,7 @@ import (
 	"picus/internal/investigate"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
+	"picus/internal/rca"
 	"picus/internal/redact"
 )
 
@@ -43,12 +44,23 @@ func TestSimulatedPipeline(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := RunOne(context.Background(), s, Options{Model: NewRules(), ModelName: RulesModel})
+		var steps []agent.Step
+		r := RunOne(context.Background(), s, Options{Model: NewRules(), ModelName: RulesModel,
+			onSteps: func(_ agent.Result, got []agent.Step) { steps = got }})
 		if r.Error != "" {
 			t.Fatalf("%s: %s", s.Name, r.Error)
 		}
 		if r.Usage.Prefetched != 3 || len(r.Calls) < 4 || !r.Calls[0].Prefetch || !r.Calls[2].Prefetch {
 			t.Fatalf("%s: the prefetch did not run first: %+v", s.Name, r.Calls)
+		}
+		if tc.class == "c26" {
+			i := slices.IndexFunc(steps, func(s agent.Step) bool { return s.Kind == agent.StepTool && s.Name == "get_rca_candidates" })
+			var ranking struct {
+				AlertMetric rca.MetricKind `json:"alert_metric"`
+			}
+			if i < 0 || json.Unmarshal([]byte(steps[i].ResultContent()), &ranking) != nil || ranking.AlertMetric != rca.MetricLatency {
+				t.Fatalf("%s: ranking prefetch did not bind the simulated latency alert: %+v", s.Name, ranking)
+			}
 		}
 		if r.Report == nil || r.Report.Status == investigate.StatusFailed {
 			t.Fatalf("%s: no report: %+v", s.Name, r.Report)

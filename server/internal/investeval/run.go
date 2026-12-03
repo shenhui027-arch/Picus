@@ -332,7 +332,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
 	r.PromptHash = req.PromptHash
 	began := time.Now()
-	res, err := engine.Run(agenttools.WithIncident(ctx, s.Incident.ID), req)
+	res, err := engine.Run(agenttools.WithRCAAlert(agenttools.WithIncident(ctx, s.Incident.ID), s.Incident), req)
 	res.Duration = time.Since(began) // the engine's clock stood still
 	r.Cancelled = ctx.Err() != nil
 	if err != nil {

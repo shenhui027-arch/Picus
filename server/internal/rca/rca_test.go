@@ -2,6 +2,7 @@ package rca
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,5 +152,82 @@ func TestRankRequiresReadableOwnEvidence(t *testing.T) {
 				t.Fatalf("ranking = %+v, want %s with no candidates", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRankKnownAlertMetricRetainsOtherAnomaly(t *testing.T) {
+	fault := Window{Start: t0.Add(time.Hour), End: t0.Add(70 * time.Minute)}
+	in := Input{Alert: "api", AlertMetric: MetricErrorRate, AlertAt: fault.Start, AlertHistory: time.Hour, Fault: fault,
+		Objects: []ObjectSignals{{Name: "api", Kind: KindService, Onsets: []MetricOnset{
+			{Metric: "error_rate", Kind: MetricErrorRate, Onset: Onset{Status: StatusNormal}},
+			{Metric: "p99", Kind: MetricLatency, Onset: Onset{
+				Status: StatusAnomalous, Direction: "up", Shape: ShapeStep, Score: 20, Baseline: 0.1, Peak: 1,
+				Start: fault.Start, End: fault.Start.Add(15 * time.Second), DetectedAt: fault.Start.Add(time.Minute),
+			}},
+		}}}}
+	got := Rank(in)
+	if got.Verdict != VerdictCandidates || len(got.Candidates) != 1 || got.Candidates[0].Object != "api" {
+		t.Fatalf("the sustained latency anomaly should retain the alert service: %+v", got)
+	}
+	if !slices.Equal(got.ObservedMetrics, []MetricKind{MetricErrorRate}) {
+		t.Errorf("normal observations = %v, want only error rate", got.ObservedMetrics)
+	}
+}
+
+func TestRankKnownAlertMetricRetainsCausalChange(t *testing.T) {
+	fault := Window{Start: t0.Add(time.Hour), End: t0.Add(70 * time.Minute)}
+	in := Input{Alert: "api", AlertMetric: MetricLatency, AlertAt: fault.Start.Add(time.Minute), AlertHistory: time.Hour, Fault: fault,
+		Objects: []ObjectSignals{{Name: "api", Kind: KindService,
+			Onsets:  []MetricOnset{{Metric: "p99", Kind: MetricLatency, Onset: Onset{Status: StatusNormal}}},
+			Changes: []Change{{Kind: ChangeInstances, What: "instance replaced", At: Window{Start: fault.Start, End: fault.Start}}},
+		}}}
+	got := Rank(in)
+	if got.Verdict != VerdictCandidates || len(got.Candidates) != 1 ||
+		!strings.Contains(got.Note, "已观测的延迟指标") || !strings.Contains(got.Note, "因果类状态变化") {
+		t.Fatalf("causal candidate and the scope of the normal observation should both be retained: %+v", got)
+	}
+	if !slices.ContainsFunc(got.Candidates[0].Against, func(e Evidence) bool {
+		return e.Signal == "strength" && strings.Contains(e.Text, "需复核告警指标及症状起点") && !strings.Contains(e.Text, "已观测的延迟指标")
+	}) {
+		t.Errorf("candidate lacks the short counter-evidence: %+v", got.Candidates[0].Against)
+	}
+}
+
+func TestRankKnownAlertMetricBlindSpotWithLimitedHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, want, gap string
+		history                 time.Duration
+	}{
+		{"short history and insufficient samples", StatusInsufficient, VerdictInsufficientBaseline, "样本不足以判断", time.Minute},
+		{"unknown history and missing samples", StatusMissing, VerdictInsufficientEvidence, "缺少可用样本", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fault := Window{Start: t0.Add(time.Hour), End: t0.Add(70 * time.Minute)}
+			in := Input{Alert: "api", AlertMetric: MetricErrorRate, AlertAt: fault.Start, AlertHistory: tc.history, Fault: fault,
+				Objects: []ObjectSignals{{Name: "api", Kind: KindService, Missing: []string{"metrics"},
+					Onsets: []MetricOnset{{Kind: MetricErrorRate, Onset: Onset{Status: tc.status}}},
+				}}}
+			got := Rank(in)
+			if got.Verdict != tc.want || !slices.ContainsFunc(got.BlindSpots, func(gap string) bool {
+				return strings.Contains(gap, "错误率") && strings.Contains(gap, tc.gap)
+			}) {
+				t.Fatalf("got %s, gaps %v; want %s with an error-rate gap containing %q", got.Verdict, got.BlindSpots, tc.want, tc.gap)
+			}
+		})
+	}
+}
+
+func TestRankUnknownHistoryDoesNotTurnAnomalyIntoMissingMetric(t *testing.T) {
+	fault := Window{Start: t0.Add(time.Hour), End: t0.Add(70 * time.Minute)}
+	in := Input{Alert: "api", AlertMetric: MetricErrorRate, AlertAt: fault.Start, AlertHistory: -1, Fault: fault,
+		Objects: []ObjectSignals{{Name: "api", Kind: KindService, Onsets: []MetricOnset{
+			{Kind: MetricErrorRate, Onset: Onset{Status: StatusAnomalous, Direction: "up", Shape: ShapeRecovered,
+				Start: fault.Start.Add(-5 * time.Minute), RecoveredAt: fault.Start.Add(-time.Minute)}},
+			{Kind: MetricLatency, Onset: Onset{Status: StatusInsufficient}},
+		}}}}
+	got := Rank(in)
+	if got.Verdict != VerdictInsufficientEvidence || len(got.Candidates) != 0 || len(got.ObservedMetrics) != 0 ||
+		!slices.Equal(got.MissingMetrics, []MetricKind{MetricLatency}) {
+		t.Fatalf("ranking = %+v, want insufficient history with a gap for latency only", got)
 	}
 }

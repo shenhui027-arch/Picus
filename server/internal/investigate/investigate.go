@@ -847,7 +847,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 	}
 	req.History[0].Text += earlierClues(openingNotes, m.loc)
-	runCtx := agenttools.WithIncident(ctx, incidentID)
+	runCtx := agenttools.WithRCAAlert(agenttools.WithIncident(ctx, incidentID), detail.Incident)
 	res, err := m.runner.Run(runCtx, req)
 	if err != nil {
 		m.log.Error("start investigation run", "report", reportID, "error", err)

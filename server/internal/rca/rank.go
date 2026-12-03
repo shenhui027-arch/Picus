@@ -80,7 +80,8 @@ type LogSignal struct {
 
 // Input is one ranking problem.
 type Input struct {
-	Alert             string // the object the alert names; where the search starts, not a suspect by itself
+	Alert             string     // the object the alert names; where the search starts, not a suspect by itself
+	AlertMetric       MetricKind // the triggering error-rate or latency metric; empty when unknown
 	AlertAt           time.Time
 	AlertHistory      time.Duration  // own metric history before Fault.Start; -1 means unknown or inapplicable
 	Location          *time.Location // nil means UTC for evidence text
@@ -151,13 +152,15 @@ const (
 
 // Result is the answer to an Input.
 type Result struct {
-	Verdict    string
-	Candidates []Candidate // best first, at most MaxCandidates
-	Affected   []string    // objects upstream that are carried along: they should recover with the cause
-	Excluded   []Excluded
-	BlindSpots []string // what was not checked or is missing, in Chinese, for the model and the report
-	Note       string   // weak trace or log observations that cannot establish an anomaly
-	Elevated   []Elevated
+	Verdict         string
+	Candidates      []Candidate // best first, at most MaxCandidates
+	Affected        []string    // objects upstream that are carried along: they should recover with the cause
+	Excluded        []Excluded
+	BlindSpots      []string // what was not checked or is missing, in Chinese, for the model and the report
+	Note            string   // weak trace or log observations that cannot establish an anomaly
+	Elevated        []Elevated
+	ObservedMetrics []MetricKind // own metrics with normal observations in the fault and comparison windows
+	MissingMetrics  []MetricKind // own metrics without samples sufficient to judge in both windows
 }
 
 // MaxCandidates keeps the shortlist at the five objects a reader can inspect together.
@@ -217,6 +220,18 @@ func Rank(in Input) Result {
 		loc = time.UTC
 	}
 	result := Result{Verdict: VerdictInsufficientEvidence, Candidates: []Candidate{}}
+	alertMetrics := rankAlertMetrics(in)
+	readable, metricInsufficient := rankAlertCoverage(alertMetrics, in.AlertMetric)
+	var observed []string
+	for _, kind := range readable {
+		observed = append(observed, rankAlertMetricName(kind))
+	}
+	observation := fmt.Sprintf("告警对象 %s 在已观测的%s指标中", in.Alert, strings.Join(observed, "、"))
+	if in.AlertMetric == "" && len(readable) == 1 {
+		observation = "告警指标类型未知。" + observation
+	}
+	result.ObservedMetrics = rankNormalAlertMetrics(alertMetrics)
+	result.MissingMetrics = rankMissingAlertMetrics(alertMetrics, in.AlertMetric)
 	// Short own history cannot establish either normality or a root-cause shortlist.
 	insufficientBaseline := in.AlertHistory >= 0 && in.AlertHistory < MinBaselineHistory
 	baselineNote := ""
@@ -224,8 +239,15 @@ func Rank(in Input) Result {
 		result.Verdict = VerdictInsufficientBaseline
 		baselineNote = fmt.Sprintf("基线历史只有 %d 分钟（至少需要 %d 分钟），无法判断这些错误和日志是这次新出现的还是平时就有", int(in.AlertHistory/time.Minute), int(MinBaselineHistory/time.Minute))
 		result.BlindSpots = append(result.BlindSpots, baselineNote)
-	} else if in.AlertHistory >= MinBaselineHistory && rankAlertReadable(in) {
+	} else if in.AlertHistory >= MinBaselineHistory && len(readable) > 0 {
 		result.Verdict = VerdictNoAnomaly
+	}
+	if in.AlertMetric != "" && len(readable) == 0 {
+		reason := "缺少可用样本"
+		if metricInsufficient {
+			reason = "样本不足以判断"
+		}
+		result.BlindSpots = append(result.BlindSpots, fmt.Sprintf("告警对象 %s 的%s指标在故障窗或基线窗%s", in.Alert, rankAlertMetricName(in.AlertMetric), reason))
 	}
 	objects := rankObjects(in)
 	traffic, trafficReasons := rankTrafficChanges(objects, in.Edges, in.Fault, loc)
@@ -333,7 +355,11 @@ func Rank(in Input) Result {
 		result.Note = "以下对象仅有调用链或日志信号，未见指标异常或有效状态变化，未作为候选：" + rankBriefNames(weak)
 	}
 	// The gate can withhold candidates even when history is unknown; the verdict still reflects coverage.
-	if note := rankAlertGate(in); !insufficientBaseline && note != "" {
+	note := ""
+	if !insufficientBaseline && len(readable) > 0 {
+		note = rankAlertGate(in, alertMetrics, observation)
+	}
+	if note != "" {
 		if !rankAlertCausal(items, alertSymptom, in.Fault) {
 			result.Note = note
 			if result.Verdict == VerdictNoAnomaly {
@@ -341,17 +367,18 @@ func Rank(in Input) Result {
 			}
 			return result
 		}
-		result.Note = "告警对象自身未见持续异常或通过基线检验的间歇异常，但范围内存在不晚于症状、可解释本次告警的因果类状态变化，保留候选供复核"
+		result.Note = observation + "未见持续异常或通过基线检验的间歇异常，但范围内存在不晚于症状、可解释本次告警的因果类状态变化，保留候选供复核"
 		for _, item := range items {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "告警对象自身未见持续异常或通过基线检验的间歇异常，当前归因依赖范围内的因果类状态变化，需复核告警指标及症状起点"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "当前归因依赖因果类状态变化，需复核告警指标及症状起点"})
 		}
 	}
+	noAnomaly := func() {
+		result.Note = observation + "未找到足以解释告警的异常。" + result.Note
+		result.Elevated = rankElevated(in, objects, downstream)
+	}
 	if len(items) == 0 {
-		if result.Verdict == VerdictNoAnomaly && result.Note == "" {
-			result.Note = "范围内未见指标异常或有效状态变化"
-		}
 		if result.Verdict == VerdictNoAnomaly {
-			result.Elevated = rankElevated(in, objects, downstream)
+			noAnomaly()
 		}
 		return result
 	}
@@ -457,7 +484,7 @@ func Rank(in Input) Result {
 	}
 	sort.Strings(result.Affected)
 	if result.Verdict == VerdictNoAnomaly {
-		result.Elevated = rankElevated(in, objects, downstream)
+		noAnomaly()
 	}
 	return result
 }
@@ -1075,44 +1102,93 @@ func rankAlertAnomaly(in Input, kind MetricKind) bool {
 	return false
 }
 
-// Readable own metric onsets have usable samples in both the fault and comparison windows.
-func rankAlertReadable(in Input) bool {
+// rankAlertMetrics collects the alert object's own error rate and latency.
+func rankAlertMetrics(in Input) []MetricOnset {
 	for _, object := range in.Objects {
-		if in.Alert != "" && object.Name == in.Alert && !slices.Contains(object.Missing, "metrics") {
-			return slices.ContainsFunc(object.Onsets, func(metric MetricOnset) bool {
-				return metric.Source != "callers" && (metric.Kind == MetricErrorRate || metric.Kind == MetricLatency) &&
-					(metric.Onset.Status == StatusNormal || metric.Onset.Status == StatusAnomalous)
-			})
+		if in.Alert == "" || object.Name != in.Alert {
+			continue
+		}
+		missing := slices.Contains(object.Missing, "metrics")
+		var metrics []MetricOnset
+		for _, metric := range object.Onsets {
+			if metric.Source != "callers" && rankAlertMetricName(metric.Kind) != "" &&
+				(!missing || metric.Onset.Status == StatusMissing || metric.Onset.Status == StatusInsufficient) {
+				metrics = append(metrics, metric)
+			}
+		}
+		return metrics
+	}
+	return nil
+}
+
+func rankAlertMetricName(kind MetricKind) string {
+	switch kind {
+	case MetricErrorRate:
+		return "错误率"
+	case MetricLatency:
+		return "延迟"
+	}
+	return ""
+}
+
+// Readability follows the triggering metric when known and requires usable samples in both windows.
+func rankAlertCoverage(metrics []MetricOnset, alertMetric MetricKind) (readable []MetricKind, insufficient bool) {
+	for _, metric := range metrics {
+		if alertMetric != "" && metric.Kind != alertMetric {
+			continue
+		}
+		switch metric.Onset.Status {
+		case StatusNormal, StatusAnomalous:
+			if !slices.Contains(readable, metric.Kind) {
+				readable = append(readable, metric.Kind)
+			}
+		case StatusInsufficient:
+			insufficient = true
 		}
 	}
-	return false
+	return readable, insufficient
+}
+
+func rankNormalAlertMetrics(metrics []MetricOnset) []MetricKind {
+	var normal, anomalous []MetricKind
+	for _, metric := range metrics {
+		switch metric.Onset.Status {
+		case StatusNormal:
+			if !slices.Contains(normal, metric.Kind) {
+				normal = append(normal, metric.Kind)
+			}
+		case StatusAnomalous:
+			anomalous = append(anomalous, metric.Kind)
+		}
+	}
+	return slices.DeleteFunc(normal, func(kind MetricKind) bool { return slices.Contains(anomalous, kind) })
+}
+
+func rankMissingAlertMetrics(metrics []MetricOnset, alertMetric MetricKind) []MetricKind {
+	var missing []MetricKind
+	for _, kind := range [...]MetricKind{MetricErrorRate, MetricLatency} {
+		if readable, _ := rankAlertCoverage(metrics, kind); len(readable) > 0 {
+			continue
+		}
+		if kind == alertMetric || slices.ContainsFunc(metrics, func(metric MetricOnset) bool {
+			return metric.Kind == kind && (metric.Onset.Status == StatusMissing || metric.Onset.Status == StatusInsufficient)
+		}) {
+			missing = append(missing, kind)
+		}
+	}
+	return missing
 }
 
 // rankAlertGate checks every fault-window episode, since an earlier recovered metric does not disprove a later alert.
 // A fault-window episode passes when ongoing or recurrent; recurrence need not satisfy the persistence rule.
-func rankAlertGate(in Input) string {
-	if in.Alert == "" {
-		return ""
-	}
-	var alert *ObjectSignals
-	for i := range in.Objects {
-		if in.Objects[i].Name == in.Alert {
-			alert = &in.Objects[i]
-			break
-		}
-	}
-	if alert == nil || slices.Contains(alert.Missing, "metrics") {
-		return ""
-	}
-	known := false
-	for _, metric := range alert.Onsets {
-		if metric.Source == "callers" || (metric.Kind != MetricErrorRate && metric.Kind != MetricLatency) {
+func rankAlertGate(in Input, alertMetrics []MetricOnset, observation string) string {
+	for _, metric := range alertMetrics {
+		if metric.Onset.Status != StatusNormal && metric.Onset.Status != StatusAnomalous {
+			if in.AlertMetric == "" || metric.Kind == in.AlertMetric {
+				return ""
+			}
 			continue
 		}
-		if metric.Onset.Status != StatusNormal && metric.Onset.Status != StatusAnomalous {
-			return ""
-		}
-		known = true
 		for _, onset := range rankOnsetEpisodes(metric.Onset) {
 			// A recurring episode passes even when it is short and already over: an alert that fired
 			// on the latest round of a failure seen before is that failure, and the investigation
@@ -1122,9 +1198,6 @@ func rankAlertGate(in Input) string {
 				return ""
 			}
 		}
-	}
-	if !known {
-		return ""
 	}
 	metrics, errors, slows, logs := 0, 0, 0, 0
 	for _, object := range in.Objects {
@@ -1141,7 +1214,7 @@ func rankAlertGate(in Input) string {
 			}
 		}
 	}
-	return fmt.Sprintf("告警对象 %s 的自身错误率或延迟指标可读，但未见同向上升的持续异常或通过基线检验的间歇异常；另观察到 %d 条指标异常、%d 处终止错误、%d 处慢链归因、%d 个新颖日志模板，不足以据此给出本次告警的根因候选", in.Alert, metrics, errors, slows, logs)
+	return fmt.Sprintf("%s未见持续上升或通过基线检验的间歇异常；另观察到 %d 条指标异常、%d 处终止错误、%d 处慢链归因、%d 个新颖日志模板，当前证据不足以给出本次告警的根因候选", observation, metrics, errors, slows, logs)
 }
 
 // rankAlertSymptomTime includes short symptoms of the alert's kind, since an unrelated error fluctuation must not veto a latency cause.

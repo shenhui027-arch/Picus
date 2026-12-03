@@ -13,6 +13,7 @@ import { extractInlineRefs } from '../reports/format';
 import type { Report } from './api';
 import { InvestigateRefChips } from './EvidenceChips';
 import { parseStep } from './LogEvidence';
+import { rcaVerdictNote, rcaVerdictText, type RcaVerdictData } from './rcaVerdict';
 import { Truncated } from './Truncated';
 
 interface Support { signal?: string; text?: string; trace_ids?: string[]; template_ids?: string[]; query?: string }
@@ -35,8 +36,7 @@ interface Candidate {
 /** A service name that stands for services in more than one scope: what is summed by that name is mixed. */
 interface ScopeConflict { service?: string; scopes?: { namespace?: string; environment?: string }[] }
 
-interface CandidatesData {
-  verdict?: string;
+interface CandidatesData extends RcaVerdictData {
   ambiguous_scope?: ScopeConflict[];
   alert_service?: string;
   baseline_minutes?: number; // set with verdict insufficient_baseline: how much history there was
@@ -46,7 +46,6 @@ interface CandidatesData {
   affected?: string[];
   excluded?: { object?: string; kind?: string; rule?: string; reason?: string }[];
   blind_spots?: string[];
-  note?: string;
 }
 
 interface AnomalyMetric {
@@ -104,6 +103,14 @@ function useSiteTimes() {
 
 function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono text-xs text-code-fg">{children}</span>;
+}
+
+/** The server's scoping note under a no_anomaly verdict, as one secondary line. */
+function VerdictNote({ data }: { data: RcaVerdictData }) {
+  const siteTimes = useSiteTimes();
+  const note = siteTimes(rcaVerdictNote(data) ?? undefined);
+  if (!note) return null;
+  return <p className="m-0 truncate text-xs text-dim" title={note}>{note}</p>;
 }
 
 /** Which scopes were mixed under one name; shown instead of evidence the tools would not give. */
@@ -410,10 +417,11 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
       {leads && <p className="m-0 rounded-md border border-warn/35 bg-warn-soft/40 px-2.5 py-1.5 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
       <ScopeConflicts items={data.ambiguous_scope} />
       {insufficient ? (
-        <p className="m-0 text-[13px] text-warn">{t('reason.insufficient_evidence')}</p>
+        <p className="m-0 text-[13px] text-warn">{rcaVerdictText(data, t)}</p>
       ) : none ? (
-        <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
+        <p className="m-0 text-[13px] text-muted">{rcaVerdictText(data, t) ?? t('noCandidates')}</p>
       ) : null}
+      {!ambiguous && <VerdictNote data={data} />}
       {data.verdict === 'no_anomaly' && (data.elevated?.length ?? 0) > 0 ? (
         <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-warn">
           <span>{t('elevated')}</span>
@@ -522,8 +530,16 @@ function CandidateSummary({ data }: { data: CandidatesData }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const candidates = data.candidates ?? [];
   if ((data.ambiguous_scope?.length ?? 0) > 0) return <ScopeConflicts items={data.ambiguous_scope} />;
-  if (data.verdict === 'insufficient_evidence') return <p className="m-0 text-xs text-warn">{t('reason.insufficient_evidence')}</p>;
-  if (data.verdict === 'no_anomaly' || candidates.length === 0) return <p className="m-0 text-xs text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>;
+  if (data.verdict === 'insufficient_evidence') return <p className="m-0 text-xs text-warn">{rcaVerdictText(data, t)}</p>;
+  if (data.verdict === 'no_anomaly') {
+    return (
+      <div className="flex flex-col gap-0.5">
+        <p className="m-0 text-xs text-muted">{rcaVerdictText(data, t)}</p>
+        <VerdictNote data={data} />
+      </div>
+    );
+  }
+  if (candidates.length === 0) return <p className="m-0 text-xs text-muted">{t('noCandidates')}</p>;
   return (
     <ol className="@container m-0 flex list-none flex-col gap-1 p-0 text-xs leading-[22px]">
       {candidates.map((item, i) => (

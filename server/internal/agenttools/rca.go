@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"picus/internal/agent"
+	"picus/internal/anomaly"
 	"picus/internal/auth"
 	"picus/internal/incidents"
+	"picus/internal/investigate/toolsets"
 	"picus/internal/rca"
 	"picus/internal/telemetry"
 	"picus/internal/textutil"
@@ -69,6 +71,56 @@ type rcaArgs struct {
 	AlertAt     string `json:"alert_at"`
 	timeArgs
 	alertAt time.Time
+}
+
+type rcaAlertKey struct{}
+
+type rcaAlert struct {
+	service, namespace, environment string
+	metric                          rca.MetricKind
+}
+
+// WithRCAAlert binds the incident's triggering metric to RCA calls for its service and scope.
+func WithRCAAlert(ctx context.Context, inc incidents.Incident) context.Context {
+	if inc.Service == "" || inc.ObjectKind != "" && inc.ObjectKind != incidents.ObjectService {
+		return ctx
+	}
+	metric := rcaAlertMetric(inc)
+	if metric == "" {
+		return ctx
+	}
+	scope := incidents.ScopeOf(inc.Labels)
+	return context.WithValue(ctx, rcaAlertKey{}, rcaAlert{inc.Service, scope.ServiceNamespace, scope.Environment, metric})
+}
+
+func rcaAlertMetric(inc incidents.Incident) rca.MetricKind {
+	name := cmp.Or(inc.Rule, inc.Labels["alertname"])
+	// Dependency latency measures a caller's outbound requests.
+	if strings.HasPrefix(name, "Dependency") && strings.Contains(name, "Latency") {
+		return ""
+	}
+	if inc.Labels[anomaly.LabelRulePack] == anomaly.RulePackAnomaly {
+		switch anomaly.Category(inc.Labels[anomaly.LabelCategory]) {
+		case anomaly.CategoryErrorRate:
+			return rca.MetricErrorRate
+		case anomaly.CategoryLatency:
+			return rca.MetricLatency
+		}
+	}
+	if rule, ok := anomaly.RuleForAlert(name); ok {
+		switch rule.Profile.OnsetKind {
+		case rca.MetricErrorRate, rca.MetricLatency:
+			return rule.Profile.OnsetKind
+		}
+	}
+	pattern := toolsets.TracingAlertPattern(name)
+	switch {
+	case strings.Contains(pattern, "ErrorRate"), strings.Contains(pattern, "5xxRate"):
+		return rca.MetricErrorRate
+	case strings.Contains(pattern, "Latency"):
+		return rca.MetricLatency
+	}
+	return ""
 }
 
 func (t *toolset) rcaRequest(raw json.RawMessage) (rcaArgs, window, url.Values, error) {
@@ -1252,6 +1304,9 @@ type rcaElevatedOutput struct {
 
 type rcaCandidatesOutput struct {
 	Verdict                 string               `json:"verdict"`
+	AlertMetric             rca.MetricKind       `json:"alert_metric,omitempty"`
+	ObservedMetrics         []rca.MetricKind     `json:"observed_metrics,omitempty"`
+	MissingMetrics          []rca.MetricKind     `json:"missing_metrics,omitempty"`
 	BaselineMinutes         *int                 `json:"baseline_minutes,omitempty"`
 	BaselineRequiredMinutes int                  `json:"baseline_required_minutes,omitempty"`
 	AlertService            string               `json:"alert_service"`
@@ -1285,7 +1340,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 			Excluded:       []rcaExcludedOutput{},
 			BlindSpots:     []string{},
 			AmbiguousScope: conflicts,
-			Note:           rcaScopeNote(conflicts) + " " + rcaNote,
+			Note:           rcaScopeNote(conflicts),
 		}
 		if err := out.fit(); err != nil {
 			return agent.ToolResult{}, err
@@ -1296,6 +1351,11 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	}
 	in := rca.Input{Alert: a.Service, AlertAt: a.alertAt, AlertHistory: -1,
 		Location: t.location(), Fault: rca.Window{Start: fault.start, End: fault.end}}
+	if alert, ok := ctx.Value(rcaAlertKey{}).(rcaAlert); ok &&
+		a.Service == alert.service && (a.Namespace == "" || a.Namespace == alert.namespace) &&
+		(a.Environment == "" || a.Environment == alert.environment) {
+		in.AlertMetric = alert.metric
+	}
 	index := map[string]int{}
 	object := func(name, kind string) *rca.ObjectSignals {
 		if i, ok := index[name]; ok {
@@ -1561,7 +1621,11 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		// The summary must describe the same clues as the detailed output.
 		label = "线索"
 	}
-	return fault.withSpan(result(out, fmt.Sprintf("%d 个%s，%d 项盲区；排序是调查起点", len(out.Candidates), label, len(out.BlindSpots))))
+	summary := fmt.Sprintf("%d 个%s，%d 项盲区", len(out.Candidates), label, len(out.BlindSpots))
+	if len(out.Candidates) > 0 {
+		summary += "；排序是调查起点"
+	}
+	return fault.withSpan(result(out, summary))
 }
 
 // The longest history retains the most complete recurrence evidence; recurrence is context, not proof of cause.
@@ -1590,25 +1654,34 @@ func (t *toolset) rcaRecurring(metrics []rca.MetricOnset) *rcaRecurringOutput {
 func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window, sampleRefs map[string]string) rcaCandidatesOutput {
 	out := rcaCandidatesOutput{
 		Verdict: answer.Verdict, AlertService: in.Alert, AlertAt: t.formatTime(in.AlertAt), Window: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
+		AlertMetric: in.AlertMetric, ObservedMetrics: answer.ObservedMetrics, MissingMetrics: answer.MissingMetrics,
 		Candidates: []rcaCandidateOutput{}, Affected: append([]string{}, answer.Affected...), Excluded: []rcaExcludedOutput{},
-		BlindSpots: []string{}, Note: rcaNote,
+		BlindSpots: []string{},
 	}
+	var remarks []string
 	insufficientBaseline := answer.Verdict == rca.VerdictInsufficientBaseline
 	if insufficientBaseline {
 		// Preserve zero minutes in JSON so absent history is not mistaken for inapplicability.
 		minutes := int(in.AlertHistory / time.Minute)
 		out.BaselineMinutes = &minutes
 		out.BaselineRequiredMinutes = int(rca.MinBaselineHistory / time.Minute)
-		out.Note = "基线历史不足，下面是线索而不是根因候选；不能据此认定根因。 " + out.Note
+		if len(answer.Candidates) > 0 {
+			remarks = append(remarks, "基线历史不足，下面是线索而不是根因候选；不能据此认定根因。")
+		} else {
+			remarks = append(remarks, "基线历史不足，不能据此认定根因。")
+		}
 	} else if answer.Verdict == rca.VerdictInsufficientEvidence {
-		out.Note = "证据不足：无法用告警对象自身在故障窗和对照窗的观测判断是否异常。 " + out.Note
+		remarks = append(remarks, "证据不足：无法用告警对象自身在故障窗和对照窗的观测判断是否异常。")
+	}
+	if len(answer.Candidates) > 0 {
+		remarks = append(remarks, rcaNote)
 	}
 	if answer.Note != "" {
-		out.Note += " " + answer.Note
+		remarks = append(remarks, answer.Note)
 	}
 	for _, obj := range in.Objects {
 		if obj.Name == in.Alert && t.rcaRecurring(obj.Onsets) != nil {
-			out.Note += " " + rcaAlertRecurringNote
+			remarks = append(remarks, rcaAlertRecurringNote)
 			break
 		}
 	}
@@ -1795,8 +1868,9 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window, s
 	}
 	if len(out.Elevated) > 0 {
 		// Elevated baselines describe persistent symptoms; onset quality contamination is a separate observation.
-		out.Note += " " + rcaElevatedNote(out.Elevated)
+		remarks = append(remarks, rcaElevatedNote(out.Elevated))
 	}
+	out.Note = strings.Join(remarks, " ")
 	return out
 }
 
@@ -1904,7 +1978,11 @@ func (out *rcaCandidatesOutput) fit() error {
 			}
 		}
 		reduced = append(reduced, what)
-		out.Note = baseNote + " 输出已合并、缩减或省略：" + strings.Join(reduced, "、") + "；保留现有前三" + label + "及其最强支持和反证，原文编号可用于补查。"
+		out.Note = strings.TrimSpace(baseNote + " 输出已合并、缩减或省略：" + strings.Join(reduced, "、"))
+		if len(out.Candidates) > 0 {
+			out.Note += "；保留现有前三" + label + "及其最强支持和反证，原文编号可用于补查"
+		}
+		out.Note += "。"
 		if elevatedNote != "" {
 			out.Note += " " + elevatedNote
 		}

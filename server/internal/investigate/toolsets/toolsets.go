@@ -133,6 +133,22 @@ func Use(s *Set) { active.Store(s) }
 // Builtin returns the shared, immutable catalog shipped with the server.
 func Builtin() (*Set, error) { return builtin() }
 
+// TracingAlertPattern returns the matching built-in tracing rule pattern for an alert name.
+func TracingAlertPattern(name string) string {
+	set, _ := Builtin() // Built-in rules were validated at initialization.
+	for _, rule := range set.rules {
+		if rule.ID != "tracing" {
+			continue
+		}
+		for _, pattern := range rule.Match.Rules {
+			if matched, _ := path.Match(pattern, name); matched {
+				return pattern
+			}
+		}
+	}
+	return ""
+}
+
 // BuiltinFiles reads the built-in rules with their embedded file names.
 func BuiltinFiles() ([]catalog.File[Rule], error) {
 	return catalog.Load[Rule](builtins, "*.yaml")
