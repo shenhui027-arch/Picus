@@ -16,7 +16,7 @@ import { catalogEntry, useCatalog } from './catalog';
 import { ComponentPack } from './ComponentPack';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
-import { goneState, impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
+import { goneState, impactStatusClass, layerChip, layerOrder, statusLabelKey, statusTone } from './labels';
 import { AddRelationButton, DeleteManualRelation, ManualPin } from './ManualRelation';
 import { quietTraffic } from './marks';
 import { familyFromProcess, looksLikeMainClass, openComponents, openProfiles } from './rules/api';
@@ -321,7 +321,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
         <span className="flex flex-wrap items-center gap-1.5 text-xs leading-5">
           <span className={`rounded px-1.5 font-semibold ${layerChip[node.layer]}`}>{typeName(node.kind, node.subtype)}</span>
           {/* Health is of when it was last seen: shown only while it still is. */}
-          {(!node.presence || node.presence.state === 'online' || node.presence.state === 'unknown') && <Badge tone={statusTone[node.status]}>{t(`status.${node.status}`)}</Badge>}
+          {(!node.presence || node.presence.state === 'online' || node.presence.state === 'unknown') && <Badge tone={statusTone[node.status]}>{t(statusLabelKey(node))}</Badge>}
           {node.presence && node.presence.state !== 'online'
             ? <Badge tone={node.presence.state === 'disconnected' ? 'warn' : 'neutral'}>{t(`presence.state.${node.presence.state}`)}</Badge>
             : node.presence?.new ? <Badge tone="info">{t('presence.badge.new')}</Badge> : node.stale && <Badge tone="warn">{t('panel.stale')}</Badge>}
@@ -444,7 +444,7 @@ function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: 
                   <button type="button" onClick={() => onSelect(node.id)} className="min-w-0 truncate text-left font-mono text-xs text-fg hover:underline">{node.name}</button>
                   {goneState(node.presence?.state)
                     ? <span className="shrink-0 text-xs text-dim">{t(`presence.state.${node.presence.state}`)}</span>
-                    : <span className={`shrink-0 text-xs ${impactStatusClass[node.status]}`}>{t(`status.${node.status}`)}</span>}
+                    : <span className={`shrink-0 text-xs ${impactStatusClass[node.status]}`}>{t(statusLabelKey(node))}</span>}
                 </li>
               ))}
             </ul>

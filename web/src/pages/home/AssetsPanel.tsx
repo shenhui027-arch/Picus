@@ -68,6 +68,11 @@ function deriveHealth(asset: Asset): AssetHealth {
 
 const maxNamed = 2;
 
+/** Idle without recent samples is not known to be idle: the uncertain reading wins. */
+function idleLabel(asset: Asset, t: TFunction<'home'>): string {
+  return (asset.traffic_unknown ?? 0) > 0 ? t('assets.health.trafficUnknown') : t('assets.health.idle');
+}
+
 function healthDisplay(
   asset: Asset,
   health: AssetHealth,
@@ -89,7 +94,7 @@ function healthDisplay(
     case 'partial':
       return { tone: 'warn', label: t('assets.health.partial') };
     case 'idle':
-      return { tone: 'neutral', label: t('assets.health.idle') };
+      return { tone: 'neutral', label: idleLabel(asset, t) };
     case 'empty':
       return { tone: 'neutral', label: t('assets.health.empty') };
     case 'absent':
@@ -121,7 +126,7 @@ function IssueSummary({ asset, health, footnote }: { asset: Asset; health: Asset
     if (asset.partial || health === 'partial') {
       return <span className="truncate text-warn">{t('assets.partialCoverage')}</span>;
     }
-    return <span className="truncate text-dim">{t('assets.health.idle')}</span>;
+    return <span className="truncate text-dim">{idleLabel(asset, t)}</span>;
   }
 
   const listed = issues.slice(0, maxNamed);
