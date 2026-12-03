@@ -62,6 +62,10 @@ func validateProfile(p Profile) error {
 			return fieldErr("growth.day_window", "昨日同期窗口必须在 10m 到 6h 之间")
 		case !(g.MinRiseRatio > 0) || math.IsInf(g.MinRiseRatio, 0):
 			return fieldErr("growth.min_rise_ratio", "最小涨幅比例必须大于 0 且为有限值")
+		case time.Duration(g.MaxGap) < EvalInterval:
+			return fieldErr("growth.max_gap", "最长缺样时间必须至少为 %s", model.Duration(EvalInterval))
+		case time.Duration(g.CheckpointLookback) < EvalInterval:
+			return fieldErr("growth.checkpoint_lookback", "检查点回看窗口必须至少为 %s", model.Duration(EvalInterval))
 		case d.NewNormalAfter != 0:
 			return fieldErr("detect.new_normal_after", "增长类的新常态时长必须为 0")
 		case s.Weekly:
@@ -302,6 +306,12 @@ func resolveRule(r Rule, profiles map[Category]Profile) (Resolved, error) {
 			}
 			if g.DayWindow != 0 {
 				growth.DayWindow = g.DayWindow
+			}
+			if g.MaxGap != 0 {
+				growth.MaxGap = g.MaxGap
+			}
+			if g.CheckpointLookback != 0 {
+				growth.CheckpointLookback = g.CheckpointLookback
 			}
 		}
 		p.Growth = &growth

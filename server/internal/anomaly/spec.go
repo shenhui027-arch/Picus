@@ -100,14 +100,15 @@ type Detect struct {
 //   - the baseline coverage and the volume guard, as in the other categories.
 //
 // There is no new-normal cut-off (Detect.NewNormalAfter must be 0: a leak does not become normal).
-// Once firing, the alert holds while value stays above the baseline (the profile's
-// quantile_over_time of the day before the window, Baseline.ExcludeRecent ≥ Window), and resolves
-// when the level falls back to it.
+// Once firing, the alert holds until the value reaches its recovery reference or the signal
+// has been absent for MaxGap. CheckpointLookback controls how far back that reference is read.
 type GrowthParams struct {
-	Window       model.Duration `yaml:"window"`         // deriv range and how far back start is, e.g. 6h
-	StartWindow  model.Duration `yaml:"start_window"`   // smoothing of start, e.g. 15m
-	MinRiseRatio float64        `yaml:"min_rise_ratio"` // rise / start must exceed this, e.g. 0.2
-	DayWindow    model.Duration `yaml:"day_window"`     // stretch around the same time yesterday, e.g. 1h
+	Window             model.Duration `yaml:"window"`                        // deriv range and how far back start is, e.g. 6h
+	StartWindow        model.Duration `yaml:"start_window"`                  // smoothing of start, e.g. 15m
+	MinRiseRatio       float64        `yaml:"min_rise_ratio"`                // rise / start must exceed this, e.g. 0.2
+	DayWindow          model.Duration `yaml:"day_window"`                    // stretch around the same time yesterday, e.g. 1h
+	MaxGap             model.Duration `yaml:"max_gap,omitempty"`             // maximum time since the last value sample
+	CheckpointLookback model.Duration `yaml:"checkpoint_lookback,omitempty"` // range for reading the last recovery checkpoint
 }
 
 // OnsetParams are the rca.DetectOnset parameters that have no counterpart in the alert rule.

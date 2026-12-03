@@ -1,0 +1,40 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: captures a new reference and waits for a sample that proves recovery
+    interval: 1m
+    input_series:
+      - series: 'test_memory_bytes{instance="host:9256",groupname="worker"}'
+        # First episode starts at 512 MiB. After recovery, the level settles at 640 MiB
+        # through 102h. The second ramp reaches 1152 MiB, then telemetry stops for 31h.
+        # The 600 MiB sample at 144h17m is below the second reference but above the first.
+        values: '536870912+0x2160 538968064+2097152x255 1073741824+0x419 503316480+0x59 671088640+0x3223 673185792+2097152x255 1207959552+0x419 stale _x1859 629145600+0x4'
+    promql_expr_test:
+      - expr: picus_anomaly:process_resident_memory_growth:recovery
+        eval_time: 38h30m
+        exp_samples:
+          - labels: 'picus_anomaly:process_resident_memory_growth:recovery{instance="host:9256",groupname="worker"}'
+            value: 536870912
+      - expr: ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}
+        eval_time: 47h17m
+        exp_samples: []
+      - expr: ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}
+        eval_time: 48h17m
+        exp_samples: []
+      - expr: picus_anomaly:process_resident_memory_growth:recovery
+        eval_time: 104h30m
+        exp_samples:
+          - labels: 'picus_anomaly:process_resident_memory_growth:recovery{instance="host:9256",groupname="worker"}'
+            value: 671088640
+      - expr: picus_anomaly:process_resident_memory_growth:baseline
+        eval_time: 144h16m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="AnomalyProcessResidentMemoryGrowth",alertstate="firing"})
+        eval_time: 144h16m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: ALERTS{alertname="AnomalyProcessResidentMemoryGrowth"}
+        eval_time: 144h17m
+        exp_samples: []

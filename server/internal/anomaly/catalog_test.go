@@ -155,6 +155,8 @@ func TestValidation(t *testing.T) {
 		{name: "growth recent overlap", profile: "{category: growth, baseline: {exclude_recent: 5h59m}}", field: "baseline.exclude_recent"},
 		{name: "growth recent covers whole baseline", profile: "{category: growth, baseline: {exclude_recent: 1d}}", field: "baseline.exclude_recent"},
 		{name: "growth rule window overrides recent exclusion", rule: "name: process_resident_memory_growth\ngrowth: {window: 7h}\n", field: "baseline.exclude_recent"},
+		{name: "growth gap too short", profile: "{category: growth, growth: {max_gap: 0s}}", field: "growth.max_gap"},
+		{name: "growth checkpoint lookback too short", rule: "name: process_resident_memory_growth\ngrowth: {checkpoint_lookback: 30s}\n", field: "growth.checkpoint_lookback"},
 		{name: "uppercase", rule: rule("SiteMetric", "latency", "process_metric", "[instance]", ""), field: "name"},
 		{name: "leading digit", rule: rule("1site", "latency", "process_metric", "[instance]", ""), field: "name"},
 		{name: "duplicate alert", rule: rule("host__load_per_core", "latency", "process_metric", "[instance]", ""), field: "name", reason: "AnomalyHostLoadPerCore"},
@@ -208,9 +210,9 @@ func TestValidation(t *testing.T) {
 
 func TestGrowthOverrides(t *testing.T) {
 	root := t.TempDir()
-	writeSite(t, root, ProfilesDir, "site.yaml", "category: growth\ngrowth: {min_rise_ratio: 0.25, day_window: 30m}\n")
+	writeSite(t, root, ProfilesDir, "site.yaml", "category: growth\ngrowth: {min_rise_ratio: 0.25, day_window: 30m, max_gap: 40h}\n")
 	writeSite(t, root, RulesDir, "site.yaml", `- name: process_resident_memory_growth
-  growth: {window: 4h, start_window: 10m, min_rise_ratio: 0.3, day_window: 20m}
+  growth: {window: 4h, start_window: 10m, min_rise_ratio: 0.3, day_window: 20m, max_gap: 24h, checkpoint_lookback: 2h}
 - name: container_memory_growth
   growth: {start_window: 5m, min_rise_ratio: 0, day_window: 0s}
 `)
@@ -222,6 +224,7 @@ func TestGrowthOverrides(t *testing.T) {
 	wantProfile := GrowthParams{
 		Window: model.Duration(6 * time.Hour), StartWindow: model.Duration(15 * time.Minute),
 		MinRiseRatio: 0.25, DayWindow: model.Duration(30 * time.Minute),
+		MaxGap: model.Duration(40 * time.Hour), CheckpointLookback: model.Duration(61 * time.Minute),
 	}
 	if profile == nil || *profile != wantProfile {
 		t.Fatalf("profile growth = %+v, want %+v", profile, wantProfile)
@@ -230,10 +233,12 @@ func TestGrowthOverrides(t *testing.T) {
 		"process_resident_memory_growth": {
 			Window: model.Duration(4 * time.Hour), StartWindow: model.Duration(10 * time.Minute),
 			MinRiseRatio: 0.3, DayWindow: model.Duration(20 * time.Minute),
+			MaxGap: model.Duration(24 * time.Hour), CheckpointLookback: model.Duration(2 * time.Hour),
 		},
 		"container_memory_growth": {
 			Window: wantProfile.Window, StartWindow: model.Duration(5 * time.Minute),
 			MinRiseRatio: wantProfile.MinRiseRatio, DayWindow: wantProfile.DayWindow,
+			MaxGap: wantProfile.MaxGap, CheckpointLookback: wantProfile.CheckpointLookback,
 		},
 		"process_open_fds_growth": wantProfile,
 	}

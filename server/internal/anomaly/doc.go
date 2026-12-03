@@ -14,10 +14,11 @@
 //
 // Growth detects a positive slope over a long window. The rise from the smoothed window start must
 // exceed both an absolute floor and a fraction of the starting level, and the current value must
-// exceed a multiple of the same time yesterday. Growth disables new_normal_after. Once the alert
-// is firing, a branch matching its ALERTS{alertstate="firing"} series by object labels holds it
-// while the value remains above the historical baseline. It resolves on return to the baseline
-// or below, even if growth stopped earlier.
+// exceed a multiple of the same time yesterday. Growth disables new_normal_after. Each pending
+// alert captures its object's historical baseline at entry. A firing alert persists that reference
+// in Prometheus and uses the first available baseline if the snapshot is missing. It resolves when
+// an observed value reaches the reference or falls below it, or when the signal is absent for max_gap.
+// Set checkpoint_lookback to cover Prometheus' rules.alert.for-outage-tolerance plus one evaluation.
 //
 // Knowledge lives in the catalog, algorithms stay in code (catalog package):
 //

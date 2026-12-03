@@ -2,8 +2,10 @@ package anomaly
 
 import (
 	"maps"
+	"math"
 	"strings"
 	"testing"
+	"text/template"
 	"time"
 
 	"github.com/prometheus/prometheus/model/rulefmt"
@@ -49,8 +51,13 @@ func TestGenerateParses(t *testing.T) {
 	if _, errs := rulefmt.Parse(content, false); len(errs) != 0 {
 		t.Fatal(errs)
 	}
-	alerts, records := map[string]int{}, map[string]bool{}
-	for _, rule := range group.Rules {
+	alerts, records := map[string]int{}, map[string]int{}
+	for i, rule := range group.Rules {
+		if rule.Record != "" {
+			records[rule.Record] = i
+		}
+	}
+	for i, rule := range group.Rules {
 		name := rule.Record + rule.Alert
 		t.Logf("%s\n%s", name, rule.Expr)
 		expr, err := parser.ParseExpr(rule.Expr)
@@ -58,18 +65,20 @@ func TestGenerateParses(t *testing.T) {
 			t.Fatalf("%s: %v\n%s", name, err, rule.Expr)
 		}
 		parser.Inspect(expr, func(node parser.Node, _ []parser.Node) error {
-			if v, ok := node.(*parser.VectorSelector); ok && strings.HasPrefix(v.Name, recordNamePrefix) && !records[v.Name] {
-				t.Errorf("%s reads %s before its recording rule", name, v.Name)
+			if v, ok := node.(*parser.VectorSelector); ok && strings.HasPrefix(v.Name, recordNamePrefix) {
+				position, exists := records[v.Name]
+				if !exists || (position >= i && v.OriginalOffset <= 0) {
+					t.Errorf("%s reads %s before its recording rule", name, v.Name)
+				}
 			}
 			return nil
 		})
 		if rule.Alert != "" {
 			alerts[rule.Alert]++
 		} else {
-			if !strings.HasPrefix(rule.Record, recordNamePrefix) || records[rule.Record] {
+			if !strings.HasPrefix(rule.Record, recordNamePrefix) || records[rule.Record] != i {
 				t.Errorf("unexpected record %s", rule.Record)
 			}
-			records[rule.Record] = true
 		}
 	}
 	want := map[string]int{}
@@ -298,8 +307,9 @@ func TestGenerateGrowthRecords(t *testing.T) {
 		if volume != nil {
 			parts = append(parts, PartVolume)
 		}
-		parts = append(parts, PartBaseline, PartCoverage, PartStart, PartSlope, PartRise, PartYesterday, PartUpper)
-		if len(group.Rules) != len(parts)+1 || group.Rules[len(parts)].Alert != AlertName(r.Rule.Name) {
+		parts = append(parts, PartBaseline, PartCoverage, PartStart, PartSlope, PartRise, PartYesterday, PartUpper, PartRecovery, PartCandidate)
+		if len(group.Rules) != len(parts)+2 || group.Rules[len(parts)].Alert != AlertName(r.Rule.Name) ||
+			group.Rules[len(parts)+1].Record != recordName(PartCheckpoint) {
 			t.Fatalf("growth rule group = %+v", group.Rules)
 		}
 		records := make(map[string]rulefmt.Rule, len(parts))
@@ -342,9 +352,27 @@ func TestGenerateGrowthRecords(t *testing.T) {
 			PartRise:     value + " - " + recordName(PartStart),
 			PartUpper:    recordName(PartYesterday) + " * 1.2",
 		}
+		candidate := recordName(PartCandidate)
+		baseline := "(" + recordName(PartBaseline) + " > -Inf < +Inf)"
+		trigger := value + " > " + recordName(PartUpper) + " and " + recordName(PartSlope) + " > 0 and " +
+			recordName(PartRise) + " > 268435456 and " + recordName(PartRise) + " > " + recordName(PartStart) +
+			" * 0.2 and " + recordName(PartCoverage) + " >= 0.5"
 		if volume != nil {
 			wantExpr[PartVolume] = volume.Expr
+			trigger += " and " + recordName(PartVolume) + " >= 1"
 		}
+		pending := `ALERTS{alertname="AnomalyProcessResidentMemoryGrowth",picus_anomaly="process_resident_memory_growth",alertstate="pending"}`
+		firing := `ALERTS{alertname="AnomalyProcessResidentMemoryGrowth",picus_anomaly="process_resident_memory_growth",alertstate="firing"}`
+		recovery := recordName(PartRecovery)
+		wantExpr[PartCandidate] = "((" + candidate + " offset 1ms > -Inf and on(instance,groupname) " + pending + ") or " + baseline +
+			" or (group without () (" + value + ") * -Inf)) and (" + trigger + ") unless " + recovery
+		prior := "((last_over_time(" + recordName(PartCheckpoint) + "[1h1m] offset 1ms) or on(instance,groupname) (group by (instance,groupname) (" + firing + ") * -Inf)) != +Inf)"
+		wantExpr[PartRecovery] = "(" + prior + " > -Inf) or on(instance,groupname) (" + baseline + " and on(instance,groupname) " + prior +
+			") or on(instance,groupname) (group without () (" + prior + ") * -Inf)"
+		wantExpr[PartCheckpoint] = "(group without () (" + value + " <= (" + recovery + " > -Inf)) * +Inf) or (" + recovery +
+			" and on(instance,groupname) present_over_time(" + value + "[1d12h])) or (group without () (" + recovery + ") * +Inf)" +
+			" or (" + candidate + " and on(instance,groupname) " + firing + ")"
+		records[PartCheckpoint] = group.Rules[len(parts)+1]
 		for part, expr := range wantExpr {
 			want := parseRule(t, rulefmt.Rule{Expr: expr}).String()
 			if got := parseRule(t, records[part]).String(); got != want {
@@ -356,18 +384,16 @@ func TestGenerateGrowthRecords(t *testing.T) {
 
 func TestGenerateGrowthAlert(t *testing.T) {
 	r := builtinRule(t, "process_resident_memory_growth")
-	r.Rule.Volume = &Volume{Expr: "test_process_requests", Min: 2}
 	alert := growthAlertingRule(r)
 	recordName := func(part string) string { return RecordName(r.Rule.Name, part) }
-	value, rise, start := recordName(PartValue), recordName(PartRise), recordName(PartStart)
+	value, recovery := recordName(PartValue), recordName(PartRecovery)
 	binary, ok := parseRule(t, alert).(*parser.BinaryExpr)
 	if !ok || binary.Op != parser.LOR {
 		t.Fatalf("growth alert = %s, want onset and hold branches", alert.Expr)
 	}
-	wantTrigger := "(" + value + " > " + recordName(PartUpper) + " and " + recordName(PartSlope) + " > 0 and " +
-		rise + " > 268435456 and " + rise + " > " + start + " * 0.2 and " + recordName(PartCoverage) + " >= 0.5 and " +
-		recordName(PartVolume) + " >= 2)"
-	wantHold := "(" + value + " > " + recordName(PartBaseline) + ` and on(instance,groupname) ALERTS{alertname="AnomalyProcessResidentMemoryGrowth",alertstate="firing"})`
+	wantTrigger := "(" + value + " and " + recordName(PartCandidate) + ")"
+	wantHold := "((" + value + " or " + recovery + " * NaN) and " + recovery + " and on(instance,groupname) present_over_time(" +
+		value + "[1d12h]) unless (" + value + " <= (" + recovery + " > -Inf)))"
 	for _, branch := range []struct {
 		got  parser.Expr
 		want string
@@ -379,8 +405,19 @@ func TestGenerateGrowthAlert(t *testing.T) {
 	if time.Duration(alert.For) != 15*time.Minute || alert.Labels[LabelMethod] != MethodGrowth || alert.Labels[LabelShadow] != "true" {
 		t.Errorf("growth alert for = %s, labels = %v", alert.For, alert.Labels)
 	}
-	if alert.Annotations[annotationBaseline] != recordName(PartUpper) || alert.Annotations[annotationValueUnit] != "bytes" ||
+	if alert.Annotations[annotationBaseline] != recovery || alert.Annotations[annotationValueUnit] != "bytes" ||
 		alert.Annotations["summary"] != "{{ $labels.instance }} 进程常驻内存持续增长" {
 		t.Errorf("growth alert annotations = %v", alert.Annotations)
+	}
+	description, err := template.New("description").Parse(`{{ $value := . }}` + alert.Annotations["description"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rendered strings.Builder
+	if err := description.Execute(&rendered, math.NaN()); err != nil {
+		t.Fatal(err)
+	}
+	if got := rendered.String(); !strings.Contains(got, "当前无样本") || strings.Contains(got, "NaN") {
+		t.Errorf("growth alert description with a missing sample = %q", got)
 	}
 }
