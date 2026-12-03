@@ -7,6 +7,7 @@ import { Badge, Tooltip, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { useTimezone, formatTime } from '../../incidents/time';
 import { formatSpan } from '../../investigate/format';
+import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { CopyButton, Expand } from '../../mcp/parts';
 import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
 import { cleanSeriesLabel, extractInlineRefs, formatMetricValue, formatUnitLabel } from '../format';
@@ -255,13 +256,15 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
   if (isRcaRanking(data)) {
     const items = (data.items ?? []) as RcaCandidateItem[];
     if (data.verdict === 'insufficient_evidence') {
-      return <p className="m-0 text-[13px] leading-5 text-warn">{tInv('reason.insufficient_evidence')}</p>;
+      return <p className="m-0 text-[13px] leading-5 text-warn">{rcaVerdictText(data, tInv)}</p>;
     }
     if (data.verdict === 'no_anomaly') {
+      const note = rcaVerdictNote(data);
       return (
-        <p className="m-0 text-[13px] leading-5 text-muted">
-          {tInv('noAnomaly')}
-        </p>
+        <div className="flex flex-col gap-0.5">
+          <p className="m-0 text-[13px] leading-5 text-muted">{rcaVerdictText(data, tInv)}</p>
+          {note && <p className="m-0 truncate text-[12px] text-dim" title={note}>{note}</p>}
+        </div>
       );
     }
     const maxBar = Math.max(

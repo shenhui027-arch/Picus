@@ -400,6 +400,17 @@
     "ruledOut": "报告排除",
     "noAnomaly": "未发现显著异常",
     "noCandidates": "没有可列出的候选",
+    "noAnomalyObserved": {
+      "error_rate": "已观测的错误率未见异常",
+      "latency": "已观测的延迟未见异常",
+      "both": "错误率与延迟均未见异常"
+    },
+    "insufficientMetric": "证据不足：缺少可判断的{{metric}}观测",
+    "metricName": {
+      "error_rate": "错误率",
+      "latency": "延迟",
+      "both": "错误率与延迟"
+    },
     "firstFailure": "最先出问题",
     "onset": "最早变化",
     "supports": "支持",

@@ -1,18 +1,23 @@
 # 调用链与 APM：统一按需，服务延迟、错误率类告警在首条消息中推荐加载。
 # 依据：v0.1.2 基线 51 次调查里，这四个工具几乎只在延迟类告警上调用（query_traces 13/51、query_apm 10/51、
 # get_trace 9/51、trace_error_summary 7/51），其他告警首轮带着它们的完整定义却不用。
-# 告警名模式与技能 service-latency、service-error-rate 的 picus-alerts 同口径（内置规则包与常见命名）。
+# 告警名模式沿用技能 service-latency、service-error-rate 的 picus-alerts，并包含通用告警名和仿真告警名。
 id: tracing
 match:
   rules:
     - ServiceHighLatency
     - ServiceLatencyHigh
+    - ServiceLatencyP99High
+    - HighLatency
+    - LatencyHigh
     - "*HighRequestLatency"
     - "*RequestLatencyHigh"
     - "Dependency*HighLatency"
     - "Dependency*LatencyHigh"
     - ServiceHighErrorRate
     - ServiceErrorRateHigh
+    - HighErrorRate
+    - ErrorRateHigh
     - "*ApiErrorRateHigh"
     - "*HighRequestErrorRate"
     - "*RequestErrorRateHigh"

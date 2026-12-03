@@ -450,6 +450,9 @@ export interface ValueRankingItem {
 
 export interface RankingBlockData {
   verdict?: string;
+  alert_metric?: string;
+  observed_metrics?: string[];
+  missing_metrics?: string[];
   baseline_minutes?: number;
   baseline_required_minutes?: number;
   tentative?: boolean;

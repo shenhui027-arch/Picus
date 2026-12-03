@@ -411,6 +411,17 @@
     "ruledOut": "Ruled out in report",
     "noAnomaly": "No significant anomaly found",
     "noCandidates": "No candidates to list",
+    "noAnomalyObserved": {
+      "error_rate": "Observed error rate shows no anomaly",
+      "latency": "Observed latency shows no anomaly",
+      "both": "Neither error rate nor latency shows an anomaly"
+    },
+    "insufficientMetric": "Insufficient evidence: no usable {{metric}} observations",
+    "metricName": {
+      "error_rate": "error rate",
+      "latency": "latency",
+      "both": "error rate and latency"
+    },
     "firstFailure": "First failure",
     "onset": "Earliest change",
     "supports": "For",

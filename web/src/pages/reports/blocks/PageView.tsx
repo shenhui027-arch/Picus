@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Copy, ExternalLink, FileCode, HelpCircle, Image, Lock, MoreHorizontal, Table as TableIcon, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
@@ -17,6 +18,7 @@ import {
 import { readChartTheme } from '../../../ui/chart/theme';
 import { cx } from '../../../ui/cx';
 import { Expand } from '../../mcp/parts';
+import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { formatMetricValue } from '../format';
 import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import type { PanelExportFormat } from '../exportPanel';
@@ -86,7 +88,7 @@ const colSpanClass: Record<number, string> = {
 function getEmptyBlockNotice(
   block: ResolvedBlock,
   t: (key: string) => string,
-  tInv: (key: string) => string,
+  tInv: TFunction<'investigate', 'rca'>,
 ): string | null {
   if (block.type === 'callout') {
     if (block.state === 'missing' && !block.data && !block.title) return t('blocks.missingData');
@@ -108,8 +110,8 @@ function getEmptyBlockNotice(
       const rank = data as RankingBlockData;
       const isRca = rank.verdict !== undefined || (rank.items ?? []).some(item => 'ranks' in item || 'object' in item);
       if (isRca) {
-        if (rank.verdict === 'no_anomaly') return tInv('noAnomaly');
-        if (rank.verdict === 'insufficient_evidence') return tInv('reason.insufficient_evidence');
+        const verdict = rcaVerdictText(rank, tInv);
+        if (verdict) return verdict;
         if ((rank.items?.length ?? 0) === 0 && !(rank.ambiguous_scope?.length) && rank.verdict !== 'insufficient_baseline') {
           return rank.verdict === undefined ? t('blocks.missingData') : tInv('noCandidates');
         }
@@ -626,6 +628,7 @@ export function PageBlockCard({
   const referenceNote = reference && <p className="mt-0 mb-2 text-[13px] leading-5 text-muted">{reference.note}</p>;
   const emptyNotice = !block.fold ? getEmptyBlockNotice(block, t, tInv) : null;
   if (emptyNotice) {
+    const verdictNote = block.type === 'ranking' ? rcaVerdictNote((block.data ?? {}) as RankingBlockData) : null;
     return (
       <section
         aria-label={heading}
@@ -639,6 +642,7 @@ export function PageBlockCard({
         </span>
         <span>{emptyNotice}</span>
         <RefChips refs={block.refs} />
+        {verdictNote && <span className="basis-full truncate text-[12px] text-dim" title={verdictNote}>{verdictNote}</span>}
       </section>
     );
   }
