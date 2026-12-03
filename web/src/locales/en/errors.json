@@ -189,6 +189,7 @@
     "model_not_configured": "No model is configured, so AI can't draft",
     "draft_failed": "The AI draft failed; try again later",
     "not_confirmed": "Confirm the postmortem before saving it as a case",
+    "case_version_conflict": "A newer version of this case already exists",
     "conflict": "Someone else changed this postmortem; reload it",
     "draft_running": "This postmortem is already being drafted",
     "draft_busy": "Many AI drafts are running; try again shortly"

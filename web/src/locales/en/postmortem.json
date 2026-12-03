@@ -25,8 +25,10 @@
   "unsaved": "Unsaved",
   "reopened": "Incident reopened",
   "conflict": {
-    "text": "Someone else changed this postmortem. Reloading discards your unsaved edits.",
-    "reload": "Reload"
+    "text": "Someone updated the postmortem",
+    "reload": "Load latest version",
+    "keep": "Keep my edits",
+    "review": "You're viewing the latest version. Choose Keep my edits, then save again."
   },
   "save": "Save",
   "aiMark": "From AI · needs review",

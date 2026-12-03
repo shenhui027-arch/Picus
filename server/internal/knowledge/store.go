@@ -114,6 +114,7 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 		version = pdfChunkerVersion
 	}
 	// xmax is set only on a row the upsert updated, which tells a replacement from a new document.
+	// Check the case version against the row locked by the upsert before replacing its chunks.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version, chunker_version,
 			service, environment, verified_at, imported_from)
@@ -130,14 +131,19 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 			environment = CASE WHEN `+keepEdited("environment")+` THEN knowledge_documents.environment ELSE EXCLUDED.environment END,
 			verified_at = CASE WHEN `+keepEdited("verified_at")+` THEN knowledge_documents.verified_at ELSE EXCLUDED.verified_at END,
 			attrs_edited = ARRAY(SELECT a FROM unnest(knowledge_documents.attrs_edited) AS a WHERE a <> ALL($19::text[]))
-		WHERE $20 = '' OR (knowledge_documents.imported_from = $20 AND knowledge_documents.repo_id IS NULL
-			AND knowledge_documents.incident_id IS NULL AND knowledge_documents.doc_type <> 'case')
+		WHERE ($20 = '' OR (knowledge_documents.imported_from = $20 AND knowledge_documents.repo_id IS NULL
+			AND knowledge_documents.incident_id IS NULL AND knowledge_documents.doc_type <> 'case'))
+		AND (EXCLUDED.case_version IS NULL OR knowledge_documents.case_version IS NULL
+			OR EXCLUDED.case_version >= knowledge_documents.case_version)
 		RETURNING id, xmax::text <> '0'`,
 		doc.title, doc.docType, doc.format, doc.source, doc.owner, doc.path, doc.body, doc.original, len(doc.original),
 		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion, version,
 		doc.service, doc.environment, doc.verifiedAt, fileAttrs, doc.importedFrom,
 	).Scan(&id, &replaced)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if doc.caseVersion != nil {
+			return Document{}, false, ErrCaseVersionConflict
+		}
 		return Document{}, false, errPackConflict
 	}
 	if err != nil {

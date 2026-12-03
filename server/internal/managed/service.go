@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -46,6 +45,7 @@ type Module struct {
 func New(pool *pgxpool.Pool, queue *jobs.Queue, box *secrets.Box, devs Devices, selfApproval func() bool, sources map[string]Source, log *slog.Logger) *Module {
 	m := &Module{pool: pool, queue: queue, box: box, devs: devs, selfApproval: selfApproval, sources: sources, log: log}
 	jobs.AddWorker[executeArgs](queue, executeWorker{m})
+	jobs.AddWorker[reconcileArgs](queue, reconcileWorker{m})
 	return m
 }
 
@@ -75,53 +75,59 @@ func (m *Module) deviceCap(d devices.Device, kind string) (capability DeviceCap,
 	return DeviceCap{State: "missing"}, path, false
 }
 
-// Changed proposes a delivery to each enabled target without holding up the catalog commit.
-func (m *Module) Changed(kind, actor string) {
+// RecordChange advances the desired version and queues enabled targets in the caller's transaction.
+func (m *Module) RecordChange(ctx context.Context, tx pgx.Tx, kind, actor string) error {
 	if actor == "" {
 		actor = "system"
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		rows, err := m.pool.Query(ctx, `SELECT id FROM managed_targets WHERE kind = $1 AND enabled ORDER BY id`, kind)
-		if err != nil {
-			m.log.Warn("list enabled managed targets", "kind", kind, "error", err)
-			return
+	rows, err := tx.Query(ctx, `SELECT t.id, t.version, COALESCE(u.id, 0)
+		FROM managed_advance_targets($1) t LEFT JOIN users u ON u.username = NULLIF($2, 'system')`, kind, actor)
+	if err != nil {
+		return err
+	}
+	args, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (reconcileArgs, error) {
+		a := reconcileArgs{Actor: actor}
+		err := row.Scan(&a.TargetID, &a.Version, &a.ActorID)
+		return a, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, a := range args {
+		if err := m.queue.InsertTx(ctx, tx, a, nil); err != nil {
+			return err
 		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil {
-			m.log.Warn("read enabled managed targets", "kind", kind, "error", err)
-			return
-		}
-		if len(ids) == 0 {
-			return
-		}
-		source := m.sources[kind]
-		if source == nil {
-			m.log.Warn("managed source is not ready", "kind", kind, "code", "kind_unavailable")
-			return
-		}
-		if code, _ := source.Ready(ctx); code != "" {
-			m.log.Warn("managed source is not ready", "kind", kind, "code", code)
-			return
-		}
-		for _, id := range ids {
-			if _, err := m.propose(ctx, id, auth.User{Username: actor}, false); err != nil {
-				m.log.Warn("propose managed delivery", "kind", kind, "target_id", id, "error", err)
-			}
-		}
-	}()
+	}
+	return nil
+}
+
+// Changed records activations that do not have a catalog edit transaction, such as a file reload.
+func (m *Module) Changed(ctx context.Context, kind, actor string) error {
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		return m.RecordChange(ctx, tx, kind, actor)
+	})
 }
 
 func (m *Module) propose(ctx context.Context, targetID int64, requester auth.User, manual bool) (Delivery, error) {
+	return m.proposeVersion(ctx, targetID, requester, manual, nil)
+}
+
+func (m *Module) proposeVersion(ctx context.Context, targetID int64, requester auth.User, manual bool, expected *int64) (Delivery, error) {
 	actor := requester.Username
 	var kind string
-	err := m.pool.QueryRow(ctx, `SELECT kind FROM managed_targets WHERE id = $1`, targetID).Scan(&kind)
+	var version int64
+	err := m.pool.QueryRow(ctx, `SELECT kind, desired_version FROM managed_targets WHERE id = $1`, targetID).Scan(&kind, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if expected != nil {
+			return Delivery{}, nil
+		}
 		return Delivery{}, refusal(http.StatusNotFound, "managed.not_found", "下发目标不存在")
 	}
 	if err != nil {
 		return Delivery{}, err
+	}
+	if expected != nil && version != *expected {
+		return Delivery{}, nil
 	}
 	source := m.sources[kind]
 	if source == nil {
@@ -146,11 +152,14 @@ func (m *Module) propose(ctx context.Context, targetID int64, requester auth.Use
 
 	var delivery Delivery
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		var deviceID int64
+		var deviceID, currentVersion int64
 		var autoApprove, enabled bool
-		err := tx.QueryRow(ctx, `SELECT device_id, auto_approve, enabled FROM managed_targets WHERE id = $1 FOR UPDATE`,
-			targetID).Scan(&deviceID, &autoApprove, &enabled)
+		err := tx.QueryRow(ctx, `SELECT device_id, auto_approve, enabled, desired_version FROM managed_targets WHERE id = $1 FOR UPDATE`,
+			targetID).Scan(&deviceID, &autoApprove, &enabled, &currentVersion)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if expected != nil {
+				return nil
+			}
 			return refusal(http.StatusNotFound, "managed.not_found", "下发目标不存在")
 		}
 		if err != nil {
@@ -162,13 +171,26 @@ func (m *Module) propose(ctx context.Context, targetID int64, requester auth.Use
 			}
 			return nil
 		}
+		if version != currentVersion {
+			if manual {
+				return refusal(http.StatusConflict, "managed.config_changed", "配置已更新，请重新发起下发")
+			}
+			return nil
+		}
+		if expected != nil {
+			var proposed bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM managed_deliveries
+				WHERE target_id = $1 AND desired_version = $2 AND "trigger" = 'change')`, targetID, version).Scan(&proposed); err != nil || proposed {
+				return err
+			}
+		}
 
 		var id int64
 		if !manual {
 			var applied bool
 			err := tx.QueryRow(ctx, `SELECT COALESCE((
 					SELECT id FROM managed_deliveries
-					WHERE target_id = $1 AND status = 'pending' AND sha256 = $2 ORDER BY id DESC LIMIT 1
+					WHERE target_id = $1 AND desired_version = $3 AND status = 'pending' AND sha256 = $2 ORDER BY id DESC LIMIT 1
 				), 0), EXISTS (
 					SELECT 1 FROM (
 						SELECT id, sha256 FROM managed_deliveries
@@ -176,9 +198,9 @@ func (m *Module) propose(ctx context.Context, targetID int64, requester auth.Use
 					) last_applied
 					WHERE sha256 = $2 AND NOT EXISTS (
 						SELECT 1 FROM managed_deliveries
-						WHERE target_id = $1 AND id > last_applied.id AND status IN ('pending','approved','running')
+						WHERE target_id = $1 AND id > last_applied.id AND status IN ('pending','approved','running','unknown')
 					)
-				)`, targetID, sha).Scan(&id, &applied)
+				)`, targetID, sha, version).Scan(&id, &applied)
 			if err != nil {
 				return err
 			}
@@ -192,7 +214,7 @@ func (m *Module) propose(ctx context.Context, targetID int64, requester auth.Use
 				return err
 			}
 			rows, err := tx.Query(ctx, `UPDATE managed_deliveries SET status = 'superseded', sealed = NULL, finished_at = now()
-				WHERE target_id = $1 AND status = 'pending' RETURNING id`, targetID)
+				WHERE target_id = $1 AND (status = 'pending' OR (status = 'approved' AND desired_version < $2)) RETURNING id`, targetID, version)
 			if err != nil {
 				return err
 			}
@@ -200,23 +222,20 @@ func (m *Module) propose(ctx context.Context, targetID int64, requester auth.Use
 			if err != nil {
 				return err
 			}
-			for _, oldID := range superseded {
-				if err := auth.AuditDetailIn(ctx, tx, actor, "managed.delivery.supersede", fmt.Sprintf("managed_delivery:%d", oldID),
-					map[string]any{"kind": kind, "device_id": deviceID, "target_id": targetID}); err != nil {
-					return err
-				}
+			if err := auditSupersededIn(ctx, tx, actor, kind, deviceID, targetID, superseded...); err != nil {
+				return err
 			}
 			if err := tx.QueryRow(ctx, `INSERT INTO managed_deliveries
-				(target_id, sha256, size, sealed, status, "trigger", requested_by, requested_by_id)
+				(target_id, sha256, size, sealed, status, "trigger", requested_by, requested_by_id, desired_version)
 				VALUES ($1, $2, $3, $4, 'pending', $5, $6,
-					COALESCE(NULLIF($7::bigint, 0), CASE WHEN $6 <> 'system' THEN (SELECT id FROM users WHERE username = $6) END))
+					COALESCE(NULLIF($7::bigint, 0), CASE WHEN $6 <> 'system' THEN (SELECT id FROM users WHERE username = $6) END), $8)
 				RETURNING id`,
-				targetID, sha, len(content), sealed, trigger, actor, requester.ID).Scan(&id); err != nil {
+				targetID, sha, len(content), sealed, trigger, actor, requester.ID, version).Scan(&id); err != nil {
 				return err
 			}
 			auditTarget := fmt.Sprintf("managed_delivery:%d", id)
 			detail := map[string]any{
-				"kind": kind, "device_id": deviceID, "target_id": targetID, "sha256": sha, "size": len(content), "trigger": trigger,
+				"kind": kind, "device_id": deviceID, "target_id": targetID, "sha256": sha, "size": len(content), "trigger": trigger, "desired_version": version,
 			}
 			if err := auth.AuditDetailIn(ctx, tx, actor, "managed.delivery.propose", auditTarget, detail); err != nil {
 				return err
@@ -243,6 +262,16 @@ func (m *Module) propose(ctx context.Context, targetID int64, requester auth.Use
 		return err
 	})
 	return delivery, err
+}
+
+func auditSupersededIn(ctx context.Context, tx pgx.Tx, actor, kind string, deviceID, targetID int64, ids ...int64) error {
+	for _, id := range ids {
+		if err := auth.AuditDetailIn(ctx, tx, actor, "managed.delivery.supersede", fmt.Sprintf("managed_delivery:%d", id),
+			map[string]any{"kind": kind, "device_id": deviceID, "target_id": targetID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DecideApproval translates the approval center's ID and refusals. Both entry points use decide.
@@ -287,9 +316,11 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		return Delivery{}, err
 	}
 	var delivery Delivery
+	var stale bool
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var enabled bool
-		err := tx.QueryRow(ctx, `SELECT enabled FROM managed_targets WHERE id = $1 FOR SHARE`, targetID).Scan(&enabled)
+		var version int64
+		err := tx.QueryRow(ctx, `SELECT enabled, desired_version FROM managed_targets WHERE id = $1 FOR SHARE`, targetID).Scan(&enabled, &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return refusal(http.StatusNotFound, "managed.not_found", "下发记录不存在")
 		}
@@ -309,6 +340,18 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		}
 		if !enabled {
 			return refusal(http.StatusConflict, "managed.target_disabled", "下发目标已停用，排队中的下发已取消")
+		}
+		if delivery.DesiredVersion != version && (delivery.Status == StatusPending || delivery.Status == StatusSuperseded) {
+			stale = true
+			if delivery.Status == StatusSuperseded {
+				return nil
+			}
+			if err := tx.QueryRow(ctx, `UPDATE managed_deliveries SET status = 'superseded', sealed = NULL, finished_at = now()
+				WHERE id = $1 RETURNING finished_at`, id).Scan(&delivery.FinishedAt); err != nil {
+				return err
+			}
+			delivery.Status = StatusSuperseded
+			return auditSupersededIn(ctx, tx, user.Username, delivery.Kind, delivery.DeviceID, targetID, id)
 		}
 		if delivery.Status != StatusPending {
 			return refusal(http.StatusConflict, "managed.not_pending", "这条下发已不在待审批状态")
@@ -342,6 +385,9 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		}
 		return nil
 	})
+	if err == nil && stale {
+		err = refusal(http.StatusConflict, "managed.config_changed", "配置已更新，请查看最新的下发申请")
+	}
 	return delivery, err
 }
 

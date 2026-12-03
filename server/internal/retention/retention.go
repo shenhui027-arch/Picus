@@ -72,7 +72,7 @@ func (w worker) purge(ctx context.Context, now time.Time) error {
 		{"topology_presence_changes", "at", "", w.cfg.TopologyChangesDays},
 		{"local_alerts", "ends_at", "AND d.done", w.cfg.LocalAlertsDays},
 		// The last applied delivery is also the target's current version for display and deduplication.
-		{"managed_deliveries", "finished_at", `AND d.status IN ('applied', 'failed', 'rejected', 'superseded', 'cancelled')
+		{"managed_deliveries", "finished_at", `AND d.status IN ('applied', 'failed', 'unknown', 'rejected', 'superseded', 'cancelled')
 			AND (d.status <> 'applied' OR EXISTS (
 				SELECT 1 FROM managed_deliveries newer WHERE newer.target_id = d.target_id AND newer.id > d.id AND newer.status = 'applied'
 			))`, w.cfg.ManagedDeliveriesDays},

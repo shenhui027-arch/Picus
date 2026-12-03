@@ -189,6 +189,7 @@
     "model_not_configured": "沒有配置可用的模型，無法起草",
     "draft_failed": "AI 起草失敗，請稍後再試",
     "not_confirmed": "復盤確認後才能存為案例",
+    "case_version_conflict": "已有更新的案例版本",
     "conflict": "復盤已被其他人修改，請重新載入",
     "draft_running": "這份復盤正在起草，請稍後",
     "draft_busy": "正在進行的 AI 起草較多，請稍後再試"

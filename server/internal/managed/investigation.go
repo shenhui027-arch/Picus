@@ -22,7 +22,7 @@ func (m *Module) InvestigationChanges(ctx context.Context, deviceIDs []int64, ho
                 'host', dev.name, 'device_id', t.device_id, 'requested_at', d.requested_at,
                 'finished_at', d.finished_at, 'status', d.status, 'result', d.result_code) AS item
             FROM managed_deliveries d JOIN managed_targets t ON t.id = d.target_id JOIN devices dev ON dev.id = t.device_id
-            WHERE d.requested_at <= $4 AND COALESCE(d.finished_at, $4) >= $3 AND d.status IN ('running', 'applied', 'failed')
+            WHERE d.requested_at <= $4 AND COALESCE(d.finished_at, $4) >= $3 AND d.status IN ('running', 'applied', 'failed', 'unknown')
               AND scope.matched = CASE WHEN cardinality($1::bigint[]) > 0 THEN t.device_id = ANY($1) ELSE false END
               AND (scope.matched OR lower(dev.name) = ANY($2))
             ORDER BY d.requested_at DESC, d.id DESC LIMIT $5

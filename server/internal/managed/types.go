@@ -7,6 +7,8 @@ package managed
 import (
 	"context"
 	"time"
+
+	"picus/internal/actions"
 )
 
 // Kinds of targets: one per kind of generated file. They are the edgeproto Managed* targets.
@@ -17,14 +19,15 @@ const (
 
 // Delivery statuses.
 const (
-	StatusPending    = "pending"    // waits for a person
-	StatusApproved   = "approved"   // queued to run
-	StatusRunning    = "running"    // sent to the Edge
-	StatusApplied    = "applied"    // the Edge wrote and reloaded
-	StatusFailed     = "failed"     // see ResultCode
-	StatusRejected   = "rejected"   // a person said no
-	StatusSuperseded = "superseded" // a newer delivery of the same target replaced it before it ran
-	StatusCancelled  = "cancelled"  // the target was disabled before it ran
+	StatusPending    = "pending"             // waits for a person
+	StatusApproved   = "approved"            // queued to run
+	StatusRunning    = "running"             // sent to the Edge
+	StatusApplied    = "applied"             // the Edge wrote and reloaded
+	StatusFailed     = "failed"              // see ResultCode
+	StatusUnknown    = actions.StatusUnknown // no confirmed outcome from the Edge
+	StatusRejected   = "rejected"            // a person said no
+	StatusSuperseded = "superseded"          // a newer delivery of the same target replaced it before it ran
+	StatusCancelled  = "cancelled"           // the target was disabled before it ran
 )
 
 // Source produces the file a kind of target should hold.
@@ -97,6 +100,7 @@ type Delivery struct {
 	Trigger        string     `json:"trigger"` // change (a saved rule or policy), manual (deliver now)
 	RequestedBy    string     `json:"requested_by"`
 	RequestedByID  *int64     `json:"-"`
+	DesiredVersion int64      `json:"-"`
 	RequestedAt    time.Time  `json:"requested_at"`
 	DecidedBy      string     `json:"decided_by,omitempty"`
 	DecidedAt      *time.Time `json:"decided_at,omitempty"`

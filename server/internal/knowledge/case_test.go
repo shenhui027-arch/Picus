@@ -2,10 +2,69 @@ package knowledge
 
 import (
 	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"picus/internal/auth"
 )
+
+func TestLateCaseSaveKeepsNewerBodyAndChunks(t *testing.T) {
+	e := newTestEnv(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	user := auth.User{Username: "operator"}
+	old := CaseInput{IncidentID: 9, Version: 7, Title: "Incident", Markdown: "# Incident\n\nThe old root cause.\n"}
+	newer := CaseInput{IncidentID: 9, Version: 8, Title: "Incident", Markdown: "# Incident\n\nThe corrected root cause.\n"}
+
+	// Pause the old request during preparation, before it opens its write transaction.
+	preparing := make(chan struct{})
+	resume := make(chan struct{})
+	var first atomic.Bool
+	e.module.now = func() time.Time {
+		if first.CompareAndSwap(false, true) {
+			close(preparing)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+			}
+		}
+		return time.Now()
+	}
+	late := make(chan error, 1)
+	go func() {
+		_, err := e.module.SaveCase(ctx, user, old)
+		late <- err
+	}()
+	select {
+	case <-preparing:
+	case err := <-late:
+		t.Fatalf("old save finished before the newer one began: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	saved, err := e.module.SaveCase(ctx, user, newer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	if err := <-late; !errors.Is(err, ErrCaseVersionConflict) {
+		t.Fatalf("old save = %v, want %v", err, ErrCaseVersionConflict)
+	}
+
+	var version int64
+	var body, chunks string
+	if err := e.pool.QueryRow(ctx, `SELECT case_version, body, (SELECT string_agg(content, ' ' ORDER BY ordinal)
+		FROM knowledge_chunks WHERE document_id = d.id) FROM knowledge_documents d WHERE id = $1`, saved.ID).
+		Scan(&version, &body, &chunks); err != nil {
+		t.Fatal(err)
+	}
+	if version != newer.Version || body != newer.Markdown || !strings.Contains(chunks, "The corrected root cause.") || strings.Contains(chunks, "The old root cause.") {
+		t.Fatalf("after old save: version %d, body %q, chunks %q", version, body, chunks)
+	}
+}
 
 func TestSaveCaseIsFoundByServiceAndReplacedOnResave(t *testing.T) {
 	e := newTestEnv(t)

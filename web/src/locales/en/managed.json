@@ -121,6 +121,7 @@
     "unavailable": "Cannot tell right now whether delivery is possible",
     "too_large": "The generated file is larger than 512 KB and cannot go through an Edge",
     "not_found": "The target or delivery does not exist",
+    "config_changed": "The configuration has changed. Review the latest configuration before trying again.",
     "target_disabled": "The target is disabled; its queued deliveries were cancelled",
     "device_not_found": "The machine does not exist",
     "capability_missing": "This machine's Edge cannot write this file",

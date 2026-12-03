@@ -127,18 +127,6 @@ export interface PostmortemView {
   ai: { model_configured: boolean };
 }
 
-export function editableOf(postmortem: Postmortem): Editable {
-  return {
-    summary: postmortem.summary,
-    services: postmortem.services ?? [],
-    timeline: postmortem.timeline ?? [],
-    root_cause: postmortem.root_cause,
-    lessons: postmortem.lessons,
-    action_items: postmortem.action_items ?? [],
-    ai_fields: postmortem.ai_fields ?? [],
-  };
-}
-
 const viewKey = (incidentId: number) => ['postmortems', 'incident', incidentId];
 
 const fetchView = (incidentId: number) => api<PostmortemView>(`/postmortems/incident/${incidentId}`);

@@ -18,6 +18,58 @@ import (
 	"picus/internal/jobs"
 )
 
+// Keep this payload in sync with managed_queue_config_change in 20261203100000_managed_reconciliation.sql.
+type reconcileArgs struct {
+	TargetID int64  `json:"target_id"`
+	Version  int64  `json:"version"`
+	Actor    string `json:"actor"`
+	ActorID  int64  `json:"actor_id,omitempty"`
+}
+
+func (reconcileArgs) Kind() string { return "managed_reconcile" }
+
+type reconcileWorker struct{ m *Module }
+
+func (w reconcileWorker) Work(ctx context.Context, job *jobs.Job[reconcileArgs]) error {
+	a := job.Args
+	// Retire expired approvals before reading the source, which can fail or exhaust its retries.
+	if err := w.supersedeStalePending(ctx, a); err != nil {
+		return err
+	}
+	_, err := w.m.proposeVersion(ctx, a.TargetID, auth.User{Username: a.Actor, ID: a.ActorID}, false, &a.Version)
+	var refusal *Error
+	if errors.As(err, &refusal) && refusal.Code != "managed.import_pending" && refusal.Code != "managed.unavailable" {
+		w.m.log.Warn("managed source is not ready", "target_id", a.TargetID, "code", refusal.Code)
+		return nil
+	}
+	return err
+}
+
+func (w reconcileWorker) supersedeStalePending(ctx context.Context, a reconcileArgs) error {
+	return pgx.BeginFunc(ctx, w.m.pool, func(tx pgx.Tx) error {
+		var kind string
+		var deviceID int64
+		err := tx.QueryRow(ctx, `SELECT kind, device_id FROM managed_targets
+			WHERE id = $1 AND desired_version = $2 FOR UPDATE`, a.TargetID, a.Version).Scan(&kind, &deviceID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `UPDATE managed_deliveries SET status = 'superseded', sealed = NULL, finished_at = now()
+			WHERE target_id = $1 AND desired_version < $2 AND status = 'pending' RETURNING id`, a.TargetID, a.Version)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
+		return auditSupersededIn(ctx, tx, a.Actor, kind, deviceID, a.TargetID, ids...)
+	})
+}
+
 type executeArgs struct {
 	DeliveryID int64 `json:"delivery_id"`
 }
@@ -48,19 +100,20 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 
 	auditTarget := fmt.Sprintf("managed_delivery:%d", id)
 	var content []byte
-	var claimed, missingContent bool
+	var claimed, interrupted, missingContent bool
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var enabled bool
-		err := tx.QueryRow(ctx, `SELECT enabled FROM managed_targets WHERE id = $1 FOR SHARE`, delivery.TargetID).Scan(&enabled)
+		var version int64
+		err := tx.QueryRow(ctx, `SELECT enabled, desired_version FROM managed_targets WHERE id = $1 FOR SHARE`, delivery.TargetID).Scan(&enabled, &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `SELECT d.status, d.sha256, t.kind, t.device_id
+		err = tx.QueryRow(ctx, `SELECT d.status, d.sha256, t.kind, t.device_id, d.desired_version
 			FROM managed_deliveries d JOIN managed_targets t ON t.id = d.target_id
-			WHERE d.id = $1 FOR UPDATE OF d`, id).Scan(&delivery.Status, &delivery.SHA256, &delivery.Kind, &delivery.DeviceID)
+			WHERE d.id = $1 FOR UPDATE OF d`, id).Scan(&delivery.Status, &delivery.SHA256, &delivery.Kind, &delivery.DeviceID, &delivery.DesiredVersion)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -70,30 +123,29 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 		if delivery.Status != StatusApproved && delivery.Status != StatusRunning {
 			return nil
 		}
-		// An execution already in flight has passed this claim. A running delivery
-		// seen here is a retry and must respect the current target state.
+		if delivery.Status == StatusRunning {
+			// A previous attempt may have reached the Edge before losing its outcome.
+			claimed, interrupted = true, true
+			return nil
+		}
 		if !enabled {
 			if _, err := tx.Exec(ctx, `UPDATE managed_deliveries
 				SET status = 'cancelled', result_code = 'target_disabled', sealed = NULL, finished_at = now() WHERE id = $1`, id); err != nil {
 				return err
 			}
 			detail := map[string]any{"kind": delivery.Kind, "device_id": delivery.DeviceID, "target_id": delivery.TargetID, "reason": "target_disabled"}
-			if delivery.Status == StatusRunning {
-				detail["retry"] = true
-			}
 			return auth.AuditDetailIn(ctx, tx, "system", "managed.delivery.cancel", auditTarget, detail)
 		}
 		var newer bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM managed_deliveries
-			WHERE target_id = $1 AND id > $2 AND status IN ('applied','running'))`, delivery.TargetID, id).Scan(&newer); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT $3::boolean OR EXISTS (SELECT 1 FROM managed_deliveries
+			WHERE target_id = $1 AND id > $2 AND status IN ('applied','running','unknown'))`, delivery.TargetID, id, delivery.DesiredVersion != version).Scan(&newer); err != nil {
 			return err
 		}
 		if newer {
 			if _, err := tx.Exec(ctx, `UPDATE managed_deliveries SET status = 'superseded', sealed = NULL, finished_at = now() WHERE id = $1`, id); err != nil {
 				return err
 			}
-			return auth.AuditDetailIn(ctx, tx, "system", "managed.delivery.supersede", auditTarget,
-				map[string]any{"kind": delivery.Kind, "device_id": delivery.DeviceID, "target_id": delivery.TargetID})
+			return auditSupersededIn(ctx, tx, "system", delivery.Kind, delivery.DeviceID, delivery.TargetID, id)
 		}
 		var sealed []byte
 		if err := tx.QueryRow(ctx, `UPDATE managed_deliveries SET status = 'running' WHERE id = $1 RETURNING sealed`, id).Scan(&sealed); err != nil {
@@ -114,16 +166,15 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 	}
 
 	result := edgeproto.ManagedWriteResult{Code: "content_missing", Message: "下发内容已缺失"}
-	if !missingContent {
+	status := StatusFailed
+	if interrupted {
+		status, result = StatusUnknown, edgeproto.ManagedWriteResult{Code: "interrupted"}
+	} else if !missingContent {
 		callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		raw, callErr := m.devs.Call(callCtx, delivery.DeviceID, edgeproto.MethodManagedWrite,
 			edgeproto.ManagedWriteParams{Target: delivery.Kind, Content: string(content), SHA256: delivery.SHA256})
 		cancel()
-		result = classify(raw, callErr)
-	}
-	status := StatusFailed
-	if result.OK {
-		status = StatusApplied
+		status, result = classify(raw, callErr)
 	}
 	// PostgreSQL text excludes NUL bytes and a byte limit can cut a UTF-8 character.
 	message := strings.ReplaceAll(strings.ToValidUTF8(result.Message, "�"), "\x00", "")
@@ -144,33 +195,34 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 			return err
 		}
 		return auth.AuditDetailIn(writeCtx, tx, "system", "managed.delivery.apply", auditTarget, map[string]any{
-			"kind": delivery.Kind, "device_id": delivery.DeviceID, "ok": result.OK, "code": result.Code,
+			"kind": delivery.Kind, "device_id": delivery.DeviceID, "ok": result.OK, "status": status, "code": result.Code,
 			"sha256": delivery.SHA256, "previous_sha256": result.PreviousSHA256,
 		})
 	})
 }
 
-func classify(raw json.RawMessage, callErr error) edgeproto.ManagedWriteResult {
+func classify(raw json.RawMessage, callErr error) (string, edgeproto.ManagedWriteResult) {
 	var edgeErr *devices.EdgeError
 	switch {
-	case errors.Is(callErr, devices.ErrNotConnected), errors.Is(callErr, devices.ErrDisconnected):
-		return edgeproto.ManagedWriteResult{Code: "device_offline"}
+	case errors.Is(callErr, devices.ErrNotConnected):
+		return StatusFailed, edgeproto.ManagedWriteResult{Code: "device_offline"}
 	case errors.Is(callErr, devices.ErrEdgeOutdated):
-		return edgeproto.ManagedWriteResult{Code: "edge_outdated"}
+		return StatusFailed, edgeproto.ManagedWriteResult{Code: "edge_outdated"}
 	case errors.Is(callErr, devices.ErrServerOutdated):
-		return edgeproto.ManagedWriteResult{Code: "server_outdated"}
+		return StatusFailed, edgeproto.ManagedWriteResult{Code: "server_outdated"}
 	case errors.Is(callErr, devices.ErrRequestNotSent):
-		return edgeproto.ManagedWriteResult{Code: "request_not_sent"}
-	case errors.Is(callErr, context.DeadlineExceeded):
-		return edgeproto.ManagedWriteResult{Code: "timeout"}
+		return StatusFailed, edgeproto.ManagedWriteResult{Code: "request_not_sent"}
 	case errors.As(callErr, &edgeErr):
-		return edgeproto.ManagedWriteResult{Code: "edge_refused", Message: edgeErr.Message}
+		return StatusFailed, edgeproto.ManagedWriteResult{Code: "edge_refused", Message: edgeErr.Message}
 	case callErr != nil:
-		return edgeproto.ManagedWriteResult{Code: "no_answer"}
+		return StatusUnknown, edgeproto.ManagedWriteResult{Code: "no_answer"}
 	}
 	var result *edgeproto.ManagedWriteResult
-	if err := json.Unmarshal(raw, &result); err != nil || result == nil {
-		return edgeproto.ManagedWriteResult{Code: "no_answer"}
+	if err := json.Unmarshal(raw, &result); err != nil || result == nil || (!result.OK && result.Code == "") {
+		return StatusUnknown, edgeproto.ManagedWriteResult{Code: "no_answer"}
 	}
-	return *result
+	if result.OK {
+		return StatusApplied, *result
+	}
+	return StatusFailed, *result
 }
