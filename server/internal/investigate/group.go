@@ -91,8 +91,8 @@ func (r groupReport) active() bool {
 func groupReports(ctx context.Context, db llm.Querier, groupID int64, incidentIDs []int64) ([]groupReport, error) {
 	rows, err := db.Query(ctx, `SELECT id, incident_id, trigger, status, created_at, finished_at, group_id,
 		COALESCE(reason_params->>'why', ''), COALESCE(reason_params->>'joined', '') FROM investigation_reports
-		WHERE trigger IN ('auto', 'followup') AND CASE WHEN $2 = 0 THEN incident_id = ANY($1)
-		ELSE group_id = $2 OR (incident_id = ANY($1)
+		WHERE trigger IN ('auto', 'followup') AND CASE WHEN $2::bigint = 0 THEN incident_id = ANY($1)
+		ELSE group_id = $2 OR (incident_id IN (SELECT m.incident_id FROM fault_group_members m WHERE m.group_id = $2)
 			AND (group_id = 0 OR NOT EXISTS (SELECT 1 FROM fault_groups g WHERE g.id = investigation_reports.group_id))
 			AND investigation_reports.created_at >= (SELECT started_at FROM fault_groups WHERE id = $2)) END
 		ORDER BY id DESC`, incidentIDs, groupID)
@@ -199,7 +199,7 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	if group.PrimaryID == 0 {
 		group.PrimaryID = inc.ID
 	}
-	reports, err := groupReports(ctx, tx, group.ID, memberIDs(group))
+	reports, err := groupReports(ctx, tx, group.ID, []int64{inc.ID})
 	if err != nil {
 		return err
 	}
@@ -222,9 +222,11 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 		return nil
 	}
 	gm := member(group, inc.ID)
-	episodeStart := inc.StartedAt
-	if gm != nil && gm.EpisodeStartedAt != nil {
-		episodeStart = *gm.EpisodeStartedAt
+	if gm == nil {
+		gm, err = m.incidents.GroupMemberIn(ctx, tx, group.ID, inc.ID)
+		if err != nil || gm == nil {
+			return err
+		}
 	}
 	var done *groupReport
 	for i := range reports {
@@ -237,8 +239,12 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	// is still going on, is the same fault: followed up, within the limit. One that came back to a group
 	// that had ended is a new fault, admitted afresh.
 	if done != nil && (change.Kind == incidents.ChangeCreated || change.Kind == incidents.ChangeRegrouped || othersGoingOn(group, inc.ID)) {
-		_, err := m.followUp(ctx, tx, group, inc, change.Kind == incidents.ChangeReopened, *done)
+		_, err := m.followUp(ctx, tx, group, *gm, change.Kind == incidents.ChangeReopened, *done)
 		return err
+	}
+	episodeStart := gm.StartedAt
+	if gm.EpisodeStartedAt != nil {
+		episodeStart = *gm.EpisodeStartedAt
 	}
 	return m.admit(ctx, tx, group, inc.ID, episodeStart)
 }
@@ -402,7 +408,7 @@ func (m *Module) queueGroup(ctx context.Context, tx pgx.Tx, group *incidents.Gro
 // allows automatic investigation, or when the group's primary changed. Follow-ups must remain in
 // the current round (since its latest automatic investigation), and the hourly budget must not be
 // used up. A failed report is not followed up: that would be a retry outside the budget.
-func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group, inc incidents.Incident, reopened bool, last groupReport) (bool, error) {
+func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group, gm incidents.GroupMember, reopened bool, last groupReport) (bool, error) {
 	if m.maxFollowups == 0 || last.Status == StatusFailed {
 		return false, nil
 	}
@@ -419,11 +425,10 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	}
 	why := ""
 	primary := member(group, group.PrimaryID)
-	gm := member(group, inc.ID)
 	switch {
 	case group.PrimaryID != last.IncidentID && (primary == nil || !looked(report, *primary)):
 		why = "primary_changed"
-	case (reopened || gm == nil || !looked(report, *gm)) && (slices.Contains(settings.Severities, activeSeverity(group)) || slices.Contains(settings.Severities, m.effectiveSeverity(group)) || m.wide(group)):
+	case (reopened || !looked(report, gm)) && (slices.Contains(settings.Severities, activeSeverity(group)) || slices.Contains(settings.Severities, m.effectiveSeverity(group)) || m.wide(group)):
 		why = "joined_after"
 	default:
 		return false, nil
@@ -431,7 +436,7 @@ func (m *Module) followUp(ctx context.Context, tx pgx.Tx, group *incidents.Group
 	if ok, err := m.followupBudget(ctx, tx, settings); err != nil || !ok {
 		return false, err
 	}
-	return m.queueGroup(ctx, tx, group, inc.ID, triggerFollowup, map[string]any{"previous": last.ID, "why": why, "joined": inc.ID}, time.Time{})
+	return m.queueGroup(ctx, tx, group, gm.ID, triggerFollowup, map[string]any{"previous": last.ID, "why": why, "joined": gm.ID}, time.Time{})
 }
 
 // followupRound holds admission through the caller's transaction and returns the reports since the
@@ -440,7 +445,7 @@ func (m *Module) followupRound(ctx context.Context, tx pgx.Tx, group *incidents.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
 		return nil, false, err
 	}
-	reports, err := groupReports(ctx, tx, group.ID, memberIDs(group))
+	reports, err := groupReports(ctx, tx, group.ID, []int64{group.PrimaryID})
 	if err != nil || slices.ContainsFunc(reports, groupReport.active) {
 		return nil, false, err
 	}
@@ -471,18 +476,11 @@ func (m *Module) followupBudget(ctx context.Context, tx pgx.Tx, settings Setting
 // over says whether what an automatic investigation would look at has ended: the incident, or, for
 // one in a fault group, every incident of the group.
 func over(d incidentDetail) bool {
-	ended := func(status string) bool {
-		return status == incidents.StatusResolved || status == incidents.StatusClosed
+	status := d.Incident.Status
+	if d.Group != nil {
+		status = d.Group.Status
 	}
-	if d.Group == nil || len(d.Group.Members) == 0 {
-		return ended(d.Incident.Status)
-	}
-	for _, gm := range d.Group.Members {
-		if !ended(gm.Status) {
-			return false
-		}
-	}
-	return true
+	return status == incidents.StatusResolved || status == incidents.StatusClosed
 }
 
 // repoint moves a waiting group investigation to the group's primary when it changed during the
@@ -513,16 +511,12 @@ func (m *Module) addSystemSteer(reportID int64, note string) bool {
 }
 
 // joinedNote tells a running investigation about an incident that joined (or came back to) its group.
-func joinedNote(g *incidents.Group, id int64, kind incidents.ChangeKind, loc *time.Location) string {
-	gm := member(g, id)
-	if gm == nil {
-		return ""
-	}
+func joinedNote(g *incidents.Group, gm incidents.GroupMember, kind incidents.ChangeKind, loc *time.Location) string {
 	verb := "新增关联事件"
 	if kind == incidents.ChangeReopened {
 		verb = "有关联事件重新触发"
 	}
-	return fmt.Sprintf("故障组 #%d %s：\n%s", g.ID, verb, memberLine(g, *gm, loc))
+	return fmt.Sprintf("故障组 #%d %s：\n%s", g.ID, verb, memberLine(g, gm, loc))
 }
 
 // memberLine describes one member of a group for the model.
@@ -655,7 +649,11 @@ func (m *Module) escalateFollowup(ctx context.Context, tx pgx.Tx, reportID int64
 	if err != nil || group == nil {
 		return false, err
 	}
-	if gm := member(group, joined); gm == nil || gm.Status == incidents.StatusClosed {
+	gm, err := m.incidents.GroupMemberIn(ctx, tx, group.ID, joined)
+	if err != nil || gm == nil {
+		return false, err
+	}
+	if gm.Status == incidents.StatusClosed {
 		return false, nil
 	}
 	round, ok, err := m.followupRound(ctx, tx, group)
@@ -756,7 +754,7 @@ func (m *Module) roundSpent(ctx context.Context, reportID int64) (int, error) {
 	if err != nil || group == nil {
 		return 0, err
 	}
-	reports, err := groupReports(ctx, m.pool, group.ID, memberIDs(group))
+	reports, err := groupReports(ctx, m.pool, group.ID, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -986,7 +984,7 @@ func (m *Module) lateJoiners(ctx context.Context, reportID int64) {
 		if len(late) == 0 {
 			return nil
 		}
-		reports, err := groupReports(ctx, tx, group.ID, memberIDs(group))
+		reports, err := groupReports(ctx, tx, group.ID, nil)
 		if err != nil || slices.ContainsFunc(reports, groupReport.active) {
 			return err
 		}
@@ -995,7 +993,7 @@ func (m *Module) lateJoiners(ctx context.Context, reportID int64) {
 			if last < 0 {
 				return nil
 			}
-			if queued, err := m.followUp(ctx, tx, group, gm.Incident, false, reports[last]); err != nil || queued {
+			if queued, err := m.followUp(ctx, tx, group, gm, false, reports[last]); err != nil || queued {
 				return err
 			}
 		}
@@ -1010,10 +1008,14 @@ func (m *Module) lateJoiners(ctx context.Context, reportID int64) {
 // after this one was queued (two groups merged while both waited): the later one gives way. A failed
 // lookup lets it run.
 func superseded(ctx context.Context, db llm.Querier, r Report, d incidentDetail, log *slog.Logger) bool {
-	if d.Group == nil || len(d.Group.Members) <= 1 {
+	if d.Group == nil || d.Group.MemberCount <= 1 {
 		return false
 	}
-	reports, err := groupReports(ctx, db, d.Group.ID, memberIDs(d.Group))
+	var ids []int64
+	if d.Group.ID == 0 {
+		ids = memberIDs(d.Group)
+	}
+	reports, err := groupReports(ctx, db, d.Group.ID, ids)
 	if err != nil {
 		log.Warn("look for an earlier investigation of the group", "report", r.ID, "error", err)
 		return false
@@ -1054,7 +1056,7 @@ func (m *Module) coverageOf(ctx context.Context, incidentID int64, own *Report) 
 	c := &coverage{GroupID: g.ID}
 	self := member(g, incidentID)
 	ownActive := own != nil && (own.Status == StatusQueued || own.Status == StatusInvestigating)
-	reports, err := groupReports(ctx, m.pool, g.ID, memberIDs(g))
+	reports, err := groupReports(ctx, m.pool, g.ID, nil)
 	if err != nil {
 		return nil, err
 	}

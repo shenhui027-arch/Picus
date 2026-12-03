@@ -31,8 +31,8 @@ import (
 //   - the alert came from Alertmanager (not a Picus local alert, not a shadow alert);
 //   - the alert has been firing here for at least reconcileGrace (a firing just delivered may not be
 //     listed yet);
-//   - the alert was missing from Alertmanager on two consecutive checks (a single answer from a
-//     restarting Alertmanager with an empty state must not recover everything).
+//   - the alert was missing from Alertmanager on the current and previous conclusive checks
+//     (a single empty snapshot from a restarting Alertmanager must not recover everything).
 
 // reconcileInterval is how often the reconciler compares with Alertmanager.
 const reconcileInterval = 5 * time.Minute
@@ -43,10 +43,10 @@ const suppressionRefreshTimeout = 30 * time.Second
 // recover it.
 const reconcileGrace = 10 * time.Minute
 
-// ActiveFingerprints lists the fingerprints of every alert Alertmanager holds (active, silenced,
+// ActiveFingerprints lists the rounds of every alert Alertmanager holds (active, silenced,
 // inhibited, unprocessed). It must fail unless every configured member answered, and return
 // alertmanager.ErrNotConfigured (or any error) when none is configured.
-type ActiveFingerprints func(ctx context.Context) (map[string]alertmanager.AlertState, error)
+type ActiveFingerprints func(ctx context.Context) (alertmanager.AlertRounds, error)
 
 // heldAlert is one alert Picus holds as firing, as the reconciler needs it.
 type heldAlert struct {
@@ -94,7 +94,8 @@ func (s *Service) Reconcile(ctx context.Context, active ActiveFingerprints) {
 }
 
 // reconcileOnce compares once. previouslyMissing is the set returned by the previous call (nil on
-// the first). It returns the alerts missing now, and recovers those that were also missing before.
+// the first). It records confirmed misses, keeps prior misses when peers disagree, and recovers
+// only rounds confirmed missing both before and now.
 func (s *Service) reconcileOnce(ctx context.Context, active ActiveFingerprints, now time.Time, previouslyMissing map[string]struct{}) (map[string]struct{}, error) {
 	held, fingerprints, err := s.syncSuppression(ctx, active)
 	if err != nil {
@@ -104,7 +105,16 @@ func (s *Service) reconcileOnce(ctx context.Context, active ActiveFingerprints, 
 	missing := make(map[string]struct{})
 	groups := make(map[string][]heldAlert)
 	for _, alert := range held {
-		if _, ok := fingerprints[alert.fingerprint]; ok || alert.startsAt.After(now.Add(-reconcileGrace)) {
+		if state, ok := fingerprints.Lookup(alert.fingerprint, alert.startsAt); ok {
+			if state.Uncertain {
+				key := heldKey(alert)
+				if _, wasMissing := previouslyMissing[key]; wasMissing {
+					missing[key] = struct{}{}
+				}
+			}
+			continue
+		}
+		if alert.startsAt.After(now.Add(-reconcileGrace)) {
 			continue
 		}
 		key := heldKey(alert)
@@ -156,7 +166,7 @@ func (s *Service) refreshSuppression(ctx context.Context, active ActiveFingerpri
 	return err
 }
 
-func (s *Service) syncSuppression(ctx context.Context, active ActiveFingerprints) ([]heldAlert, map[string]alertmanager.AlertState, error) {
+func (s *Service) syncSuppression(ctx context.Context, active ActiveFingerprints) ([]heldAlert, alertmanager.AlertRounds, error) {
 	held, err := s.firingAlerts(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list firing alerts: %w", err)
@@ -175,9 +185,8 @@ func (s *Service) syncSuppression(ctx context.Context, active ActiveFingerprints
 	}
 	var updates []update
 	for _, alert := range held {
-		// Absence is inconclusive during an Alertmanager restart. Only a listed alert
-		// can tell us its suppression ended; resolving it also clears suppression.
-		if state, ok := fingerprints[alert.fingerprint]; ok {
+		// Only a matching round listed by every member can tell us its suppression state.
+		if state, ok := fingerprints.Lookup(alert.fingerprint, alert.startsAt); ok && !state.Uncertain {
 			updates = append(updates, update{alert.incidentID, alert.fingerprint, alert.startsAt,
 				state.State == "suppressed", state.SilencedBy, state.InhibitedBy})
 		}

@@ -52,15 +52,19 @@ func (w groupNoteWorker) Work(ctx context.Context, job *jobs.Job[groupNoteArgs])
 	if err != nil {
 		return err
 	}
-	// Moved to another group since it joined: not this investigation's any more.
-	if group == nil || member(group, job.Args.IncidentID) == nil {
+	if group == nil {
 		return nil
+	}
+	// Check the current membership because the group's detail may omit this incident.
+	gm, err := w.m.incidents.GroupMember(ctx, group.ID, job.Args.IncidentID)
+	if err != nil || gm == nil {
+		return err
 	}
 	kind := incidents.ChangeCreated
 	if job.Args.Reopened {
 		kind = incidents.ChangeReopened
 	}
-	note := joinedNote(group, job.Args.IncidentID, kind, w.m.loc)
+	note := joinedNote(group, *gm, kind, w.m.loc)
 	if w.m.addSystemSteer(job.Args.ReportID, note) {
 		w.m.inject(job.Args.ReportID, job.Args.IncidentID)
 	}

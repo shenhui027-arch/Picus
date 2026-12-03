@@ -215,33 +215,59 @@ func mergeAlerts(responses [][]alertResponse, errs []error) []AlertState {
 			if !exists {
 				position = len(alerts)
 				positions[item.Fingerprint] = position
-				alert := item.AlertState
-				alert.State = item.Status.State
-				alert.SilencedBy, alert.InhibitedBy = []string{}, []string{}
-				alerts = append(alerts, alert)
+				alerts = append(alerts, item.initialState())
 			}
-			alert := &alerts[position]
-			if item.Status.State == "suppressed" || len(item.Status.SilencedBy)+len(item.Status.InhibitedBy) > 0 {
-				alert.State = "suppressed"
-			}
-			for _, id := range item.Status.SilencedBy {
-				if !slices.Contains(alert.SilencedBy, id) {
-					alert.SilencedBy = append(alert.SilencedBy, id)
-				}
-			}
-			for _, id := range item.Status.InhibitedBy {
-				if !slices.Contains(alert.InhibitedBy, id) {
-					alert.InhibitedBy = append(alert.InhibitedBy, id)
-				}
-			}
+			item.mergeStatus(&alerts[position])
 		}
 	}
 	return alerts
 }
 
-// ActiveFingerprints lists all alerts held by any Alertmanager member, keyed by fingerprint.
+func (item alertResponse) initialState() AlertState {
+	alert := item.AlertState
+	alert.State = item.Status.State
+	alert.SilencedBy, alert.InhibitedBy = []string{}, []string{}
+	return alert
+}
+
+func (item alertResponse) mergeStatus(alert *AlertState) {
+	if item.Status.State == "suppressed" || len(item.Status.SilencedBy)+len(item.Status.InhibitedBy) > 0 {
+		alert.State = "suppressed"
+	}
+	for _, id := range item.Status.SilencedBy {
+		if !slices.Contains(alert.SilencedBy, id) {
+			alert.SilencedBy = append(alert.SilencedBy, id)
+		}
+	}
+	for _, id := range item.Status.InhibitedBy {
+		if !slices.Contains(alert.InhibitedBy, id) {
+			alert.InhibitedBy = append(alert.InhibitedBy, id)
+		}
+	}
+}
+
+// AlertRound holds the routing state of one alert round. Uncertain means some members lack it.
+type AlertRound struct {
+	AlertState
+	Uncertain bool
+}
+
+// AlertRounds is the union of all members' alerts by fingerprint and UTC startsAt at millisecond precision.
+type AlertRounds map[string]map[time.Time]AlertRound
+
+// Lookup matches the precision of GET /api/v2/alerts, even when StartsAt came from a webhook.
+func (r AlertRounds) Lookup(fingerprint string, startsAt time.Time) (AlertRound, bool) {
+	round, ok := r[fingerprint][roundStart(startsAt)]
+	return round, ok
+}
+
+func roundStart(startsAt time.Time) time.Time {
+	return startsAt.UTC().Truncate(time.Millisecond)
+}
+
+// ActiveFingerprints lists all alert rounds held by any Alertmanager member.
 // Unlike Alerts, it fails if any member fails: a partial list could make a firing alert look resolved.
-func (c *Client) ActiveFingerprints(ctx context.Context) (map[string]AlertState, error) {
+func (c *Client) ActiveFingerprints(ctx context.Context) (AlertRounds, error) {
 	responses, errs := c.fetchAlerts(ctx, nil)
 	if len(responses) == 0 {
 		return nil, ErrNotConfigured
@@ -249,9 +275,33 @@ func (c *Client) ActiveFingerprints(ctx context.Context) (map[string]AlertState,
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	fingerprints := make(map[string]AlertState)
-	for _, alert := range mergeAlerts(responses, errs) {
-		fingerprints[alert.Fingerprint] = alert
+	type key struct {
+		fingerprint string
+		startsAt    time.Time
+	}
+	fingerprints := make(AlertRounds)
+	confirmedThrough := make(map[key]int)
+	for member, response := range responses {
+		for _, item := range response {
+			start := roundStart(item.StartsAt)
+			rounds := fingerprints[item.Fingerprint]
+			if rounds == nil {
+				rounds = make(map[time.Time]AlertRound)
+				fingerprints[item.Fingerprint] = rounds
+			}
+			round, exists := rounds[start]
+			if !exists {
+				round.AlertState = item.initialState()
+			}
+			item.mergeStatus(&round.AlertState)
+			// Advance once per member, and only if every preceding member listed this round.
+			k := key{item.Fingerprint, start}
+			if confirmedThrough[k] == member {
+				confirmedThrough[k] = member + 1
+			}
+			round.Uncertain = confirmedThrough[k] != len(responses)
+			rounds[start] = round
+		}
 	}
 	return fingerprints, nil
 }

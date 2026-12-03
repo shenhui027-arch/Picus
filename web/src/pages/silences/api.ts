@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
 /** One condition: the label equals (or, `is_equal` false, does not equal) the value. The console never makes a regex one; Alertmanager may hold some. */
@@ -34,6 +34,11 @@ export interface PreviewAlert {
   silenced_by: string[];
 }
 
+export interface SilencePreview {
+  alerts: PreviewAlert[];
+  total: number;
+}
+
 export interface NewSilence {
   matchers: Matcher[];
   ends_at: string;
@@ -65,11 +70,34 @@ export function useSilenceLabels(enabled: boolean) {
 export function useSilencePreview(matchers: Matcher[], enabled: boolean) {
   return useQuery({
     queryKey: ['silences', 'preview', matchers],
-    queryFn: () => api<{ alerts: PreviewAlert[]; total: number }>('/silences/preview', { method: 'POST', body: { matchers } }),
+    queryFn: () => api<SilencePreview>('/silences/preview', { method: 'POST', body: { matchers } }),
     enabled: enabled && matchers.length > 0,
-    placeholderData: keepPreviousData,
     retry: false,
   });
+}
+
+export interface PreviewConfirmation {
+  matchers: Matcher[];
+  errorUpdateCount: number;
+}
+
+export function silencePreviewState(
+  matchers: Matcher[],
+  settled: Matcher[],
+  result: Pick<ReturnType<typeof useSilencePreview>, 'status' | 'fetchStatus' | 'data' | 'isPlaceholderData' | 'errorUpdateCount'>,
+  confirmation: PreviewConfirmation | null,
+) {
+  // The debounced value is the same array once it catches up with the current form.
+  if (matchers !== settled || result.fetchStatus !== 'idle' || result.isPlaceholderData || result.status === 'pending') {
+    return { status: 'loading', canSubmit: false } as const;
+  }
+  if (result.status === 'error') {
+    return {
+      status: 'error',
+      canSubmit: confirmation?.matchers === matchers && confirmation.errorUpdateCount === result.errorUpdateCount,
+    } as const;
+  }
+  return { status: 'success', data: result.data, canSubmit: true } as const;
 }
 
 export function useCreateSilence() {

@@ -143,14 +143,17 @@ func (m *Module) persistOne(ctx context.Context, skip persistSkip) error {
 		if err != nil {
 			return err
 		}
-		if group == nil || len(group.Members) == 0 {
+		if group == nil {
 			return nil
 		}
 		if group.PrimaryID == 0 {
 			group.PrimaryID = skip.IncidentID
 		}
-		gm := member(group, skip.IncidentID)
-		if gm == nil || (gm.Status != incidents.StatusFiring && gm.Status != incidents.StatusAcknowledged) {
+		gm, err := m.incidents.GroupMemberIn(ctx, tx, group.ID, skip.IncidentID)
+		if err != nil || gm == nil {
+			return err
+		}
+		if gm.Status != incidents.StatusFiring && gm.Status != incidents.StatusAcknowledged {
 			return nil
 		}
 		episode := gm.StartedAt
@@ -168,8 +171,7 @@ func (m *Module) persistOne(ctx context.Context, skip persistSkip) error {
 			return nil
 		}
 
-		ids := memberIDs(group)
-		reports, err := groupReports(ctx, tx, group.ID, ids)
+		reports, err := groupReports(ctx, tx, group.ID, nil)
 		if err != nil {
 			return err
 		}
@@ -178,8 +180,9 @@ func (m *Module) persistOne(ctx context.Context, skip persistSkip) error {
 		})
 		if !covered {
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM investigation_reports
-				WHERE incident_id = ANY($1) AND trigger = 'manual' AND (status IN ('queued', 'investigating') OR status <> 'skipped' AND created_at > $2))`,
-				ids, skip.CreatedAt).Scan(&covered); err != nil {
+				WHERE incident_id IN (SELECT m.incident_id FROM fault_group_members m WHERE m.group_id = $1)
+				  AND trigger = 'manual' AND (status IN ('queued', 'investigating') OR status <> 'skipped' AND created_at > $2))`,
+				group.ID, skip.CreatedAt).Scan(&covered); err != nil {
 				return err
 			}
 		}

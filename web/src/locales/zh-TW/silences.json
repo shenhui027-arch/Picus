@@ -85,6 +85,8 @@
       "hits_other": "條當前告警會被靜默",
       "none": "現在沒有命中的告警，之後出現的同類告警會被靜默",
       "loading": "正在查詢命中的告警",
+      "unknown": "影響範圍未知",
+      "confirmUnknown": "確認繼續靜默",
       "alreadySilenced": "已被靜默"
     },
     "alsoMatch": "也匹配"
