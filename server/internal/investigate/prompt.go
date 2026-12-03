@@ -276,8 +276,9 @@ func openingChanges(inc incidents.Incident, began, now time.Time, lookback time.
 		return nil
 	}
 	args := map[string]string{"object": object, "start": start.In(loc).Format(time.RFC3339Nano), "end": now.In(loc).Format(time.RFC3339Nano)}
-	if inc.ObjectKind == incidents.ObjectHost {
-		args["kind"] = "host"
+	switch inc.ObjectKind {
+	case incidents.ObjectHost, incidents.ObjectService:
+		args["kind"] = inc.ObjectKind
 	}
 	raw, _ := json.Marshal(args)
 	return []agent.Prefetch{{Name: agenttools.RecentChangesName, Arguments: raw}}

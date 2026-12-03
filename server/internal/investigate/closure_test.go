@@ -59,16 +59,24 @@ func TestChangePrefetchUsesTheCurrentEpisode(t *testing.T) {
 		Started:  now, Location: time.UTC, ChangeLookback: 2 * time.Hour,
 		Tools: []agent.Tool{{Name: agenttools.RecentChangesName}},
 	}
-	for _, req := range []agent.Request{NewRequest(setup), algorithmRequest(setup)} {
-		if len(req.Prefetch) != 1 || req.Prefetch[0].Name != agenttools.RecentChangesName {
-			t.Fatalf("prefetch = %+v", req.Prefetch)
-		}
-		var got map[string]string
-		if err := json.Unmarshal(req.Prefetch[0].Arguments, &got); err != nil ||
-			got["start"] != reopened.Add(-2*time.Hour).Format(time.RFC3339) || got["end"] != now.Format(time.RFC3339) ||
-			got["object"] != "host-1" || got["kind"] != "host" {
-			t.Fatalf("change lookback = %v, err = %v", got, err)
-		}
+	for _, tc := range []struct{ kind, object string }{
+		{incidents.ObjectHost, "host-1"},
+		{incidents.ObjectService, "ledger"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			setup.Incident.ObjectKind, setup.Incident.Object = tc.kind, tc.object
+			for _, req := range []agent.Request{NewRequest(setup), algorithmRequest(setup)} {
+				if len(req.Prefetch) != 1 || req.Prefetch[0].Name != agenttools.RecentChangesName {
+					t.Fatalf("prefetch = %+v", req.Prefetch)
+				}
+				var got map[string]string
+				if err := json.Unmarshal(req.Prefetch[0].Arguments, &got); err != nil ||
+					got["start"] != reopened.Add(-2*time.Hour).Format(time.RFC3339) || got["end"] != now.Format(time.RFC3339) ||
+					got["object"] != tc.object || got["kind"] != tc.kind {
+					t.Fatalf("change lookback = %v, err = %v", got, err)
+				}
+			}
+		})
 	}
 }
 

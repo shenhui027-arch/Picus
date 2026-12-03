@@ -10,6 +10,8 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/topology"
+	"picus/internal/topology/discover"
 )
 
 const RecentChangesName = "recent_changes"
@@ -26,7 +28,12 @@ const recentChangesSchema = `{
   "required": ["object", "start", "end"]
 }`
 
-type ChangeReader func(context.Context, []string, time.Time, time.Time, int) ([]json.RawMessage, error)
+type changeItem = struct {
+	Item    json.RawMessage
+	Matched bool
+}
+
+type ChangeReader func(ctx context.Context, deviceIDs []int64, hostNames, componentNames []string, componentsResolved bool, start, end time.Time, limit int) ([]changeItem, error)
 
 type ChangeReaders struct {
 	Runs, Records, Sessions, Deliveries, Actions ChangeReader
@@ -55,14 +62,12 @@ func RecentChanges(graph Topology, hops int, readers ChangeReaders) agent.Tool {
 				return agent.ToolResult{}, userError("不支持的拓扑节点类型：%q", args.Kind)
 			}
 
-			names, topologyGap := changeScope(ctx, graph, user, args.Object, args.Kind, hops)
-			gaps := []string{}
-			if topologyGap != "" {
-				gaps = append(gaps, topologyGap)
-			}
-			out := map[string]any{"object": args.Object, "matched_names": names, "start": args.Start, "end": args.End, "topology_hops": hops}
+			scope, gaps := changeScope(ctx, graph, user, args.Object, args.Kind, hops)
+			out := map[string]any{"object": args.Object, "matched_nodes": scope.nodes, "start": args.Start, "end": args.End, "topology_hops": hops}
+			unknown := map[string][]json.RawMessage{}
+			out["scope_unknown"] = unknown
 			const limit = 15
-			count := 0
+			count, unknownCount := 0, 0
 			for _, source := range []struct {
 				name string
 				read ChangeReader
@@ -70,72 +75,157 @@ func RecentChanges(graph Topology, hops int, readers ChangeReaders) agent.Tool {
 				{"change_runs", readers.Runs}, {"change_records", readers.Records}, {"terminal_sessions", readers.Sessions},
 				{"managed_deliveries", readers.Deliveries}, {"executed_actions", readers.Actions},
 			} {
-				items, err := source.read(ctx, names, args.Start, args.End, limit+1)
-				switch {
-				case err != nil:
+				items, err := source.read(ctx, scope.deviceIDs, scope.hostNames, scope.componentNames, len(scope.nodes) > 0, args.Start, args.End, limit+1)
+				if err != nil {
 					gaps = append(gaps, source.name+" 读取失败")
 					continue
-				case len(items) > limit:
-					gaps = append(gaps, source.name+" 仅显示最近 15 条")
-					items = items[:limit]
-				case items == nil:
-					items = []json.RawMessage{}
 				}
-				out[source.name] = items
-				count += len(items)
+				matched, uncertain := []json.RawMessage{}, []json.RawMessage{}
+				for _, item := range items {
+					if item.Matched {
+						matched = append(matched, item.Item)
+					} else {
+						uncertain = append(uncertain, item.Item)
+					}
+				}
+				if len(matched) > limit {
+					gaps = append(gaps, source.name+" 仅显示最近 15 条")
+					matched = matched[:limit]
+				}
+				if len(uncertain) > limit {
+					gaps = append(gaps, source.name+" 范围不明的记录仅显示最近 15 条")
+					uncertain = uncertain[:limit]
+				}
+				if len(uncertain) > 0 {
+					unknown[source.name] = uncertain
+					unknownCount += len(uncertain)
+				}
+				out[source.name] = matched
+				count += len(matched)
 			}
 			out["gaps"] = gaps
 			summary := fmt.Sprintf("找到 %d 条相关的 Picus 平台操作记录", count)
-			if count == 0 {
+			if count == 0 && unknownCount == 0 {
 				summary = "查询时间窗内相关对象没有 Picus 平台变更记录"
 			}
 			if len(gaps) > 0 {
-				summary = fmt.Sprintf("找到 %d 条 Picus 平台操作记录，部分范围未查全", count)
+				summary = fmt.Sprintf("找到 %d 条相关的 Picus 平台操作记录，部分范围未查全（%s）", count, strings.Join(gaps, "、"))
+			}
+			if unknownCount > 0 {
+				note := fmt.Sprintf("另有 %d 条记录范围不明，未计入相关操作，不可作为已匹配证据", unknownCount)
+				out["scope_unknown_note"] = note
+				summary += "。" + note
 			}
 			res, err := result(out, summary)
 			res.Span = &agent.Span{Start: args.Start, End: args.End}
 			if count == 0 {
 				res.Observation = agent.ObservationNoData
-				if len(gaps) > 0 {
+				if len(gaps) > 0 || unknownCount > 0 {
 					res.Observation = agent.ObservationPartialScan
 				}
 				res.Conclusion = fmt.Sprintf("%s（%s 至 %s）。", summary, args.Start.Format(time.RFC3339), args.End.Format(time.RFC3339))
-				res.ArchiveOnly = true
+				res.ArchiveOnly = unknownCount == 0
 			}
 			return res, err
 		})
 }
 
-func changeScope(ctx context.Context, graph Topology, user auth.User, object, kind string, hops int) ([]string, string) {
-	names := []string{strings.ToLower(object)}
+type changeNode struct {
+	ID        int64   `json:"id"`
+	Kind      string  `json:"kind"`
+	Name      string  `json:"name"`
+	HostIDs   []int64 `json:"host_ids,omitempty"`
+	DeviceIDs []int64 `json:"device_ids,omitempty"`
+}
+
+type changeSearchScope struct {
+	nodes          []changeNode
+	deviceIDs      []int64
+	hostNames      []string
+	componentNames []string
+}
+
+func changeScope(ctx context.Context, graph Topology, user auth.User, object, kind string, hops int) (changeSearchScope, []string) {
+	var scope changeSearchScope
+	scope.nodes = []changeNode{}
+	// If the start cannot be resolved, its name can only locate unconfirmed candidates.
+	name := strings.ToLower(object)
+	if kind == "" || kind == string(discover.KindHost) {
+		scope.hostNames = []string{name}
+	}
+	if kind != string(discover.KindHost) {
+		scope.componentNames = []string{name}
+	}
 	if graph == nil {
-		return names, "拓扑不可用，未查上下游"
+		return scope, []string{"拓扑不可用，未查上下游"}
 	}
-	raw, err := graph.Query(ctx, user, agent.TopologyQuery{Node: object, NodeKind: kind, Direction: "both", Hops: hops, Limit: 100})
+	raw, err := graph.Query(ctx, user, agent.TopologyQuery{Node: object, NodeKind: kind, Direction: "both", Hops: hops, Limit: 100, Detail: true})
 	if err != nil {
-		return names, "未能定位拓扑起点，未查上下游"
+		return scope, []string{"未能定位拓扑起点，未查上下游"}
 	}
-	var scope struct {
-		Nodes []struct {
-			Name string `json:"name"`
-		} `json:"nodes"`
-		Omitted struct {
+	type edge struct {
+		From     int64  `json:"from_id"`
+		To       int64  `json:"to_id"`
+		Relation string `json:"relation"`
+	}
+	var walk struct {
+		Nodes        []changeNode `json:"nodes"`
+		Edges        []edge       `json:"edges"`
+		PendingEdges []edge       `json:"pending_edges"`
+		Omitted      struct {
 			Nodes map[string]int `json:"nodes"`
+			Edges int            `json:"edges"`
 		} `json:"omitted"`
 		Warnings []json.RawMessage `json:"warnings"`
 	}
-	if json.Unmarshal(raw, &scope) != nil || len(scope.Nodes) == 0 {
-		return names, "拓扑未返回节点，未查上下游"
+	if json.Unmarshal(raw, &walk) != nil || len(walk.Nodes) == 0 {
+		return scope, []string{"拓扑未返回节点，未查上下游"}
 	}
-	for _, node := range scope.Nodes {
-		if node.Name != "" {
-			names = append(names, strings.ToLower(node.Name))
+	scope = changeSearchScope{nodes: walk.Nodes}
+	nodesByID := make(map[int64]*changeNode, len(walk.Nodes))
+	var newestHostID int64
+	for i := range scope.nodes {
+		node := &scope.nodes[i]
+		nodesByID[node.ID] = node
+		if node.Kind == string(discover.KindHost) {
+			newestHostID = max(newestHostID, node.ID)
+			scope.hostNames = append(scope.hostNames, strings.ToLower(node.Name))
+		} else if node.Kind != "" {
+			scope.componentNames = append(scope.componentNames, strings.ToLower(node.Name))
 		}
 	}
-	slices.Sort(names)
-	names = slices.Compact(names)
-	if len(scope.Omitted.Nodes) > 0 || len(scope.Warnings) > 0 {
-		return names, "上下游拓扑未查全"
+	// The agent's walk has topology IDs. The asset view provides their device IDs.
+	if source, ok := graph.(interface {
+		AssetsHaving(context.Context, int64) (*topology.Assets, error)
+	}); ok && newestHostID > 0 {
+		assets, err := source.AssetsHaving(ctx, newestHostID)
+		if err == nil {
+			for i := range scope.nodes {
+				node := &scope.nodes[i]
+				if node.Kind != string(discover.KindHost) {
+					continue
+				}
+				asset, ok := assets.Node(node.ID)
+				if ok && asset.ID == node.ID && asset.Kind == node.Kind && asset.DeviceID > 0 {
+					node.DeviceIDs = []int64{asset.DeviceID}
+					scope.deviceIDs = append(scope.deviceIDs, asset.DeviceID)
+				}
+			}
+		}
 	}
-	return names, ""
+	for _, e := range slices.Concat(walk.Edges, walk.PendingEdges) {
+		from, to := nodesByID[e.From], nodesByID[e.To]
+		if e.Relation == string(discover.RunsOn) && from != nil && to != nil && to.Kind == string(discover.KindHost) {
+			from.HostIDs = append(from.HostIDs, to.ID)
+			from.DeviceIDs = append(from.DeviceIDs, to.DeviceIDs...)
+		}
+	}
+	gaps := []string{}
+	if len(scope.deviceIDs) < len(scope.hostNames) {
+		gaps = append(gaps, "无法确定主机标识")
+	}
+	if len(walk.Omitted.Nodes) > 0 || walk.Omitted.Edges > 0 || len(walk.Warnings) > 0 {
+		gaps = append(gaps, "上下游拓扑未查全")
+	}
+	return scope, gaps
 }
