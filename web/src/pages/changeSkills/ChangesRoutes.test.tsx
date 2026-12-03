@@ -8,6 +8,8 @@ import changeSkills from '../../locales/en/changeSkills.json';
 import ui from '../../locales/en/ui.json';
 import { TooltipProvider } from '../../ui';
 import {
+  changeCursorMaxPages,
+  changeCursorPath,
   changeListPath,
   changePageParam,
   changePageSizeMax,
@@ -47,31 +49,72 @@ describe('change list paging helpers', () => {
     expect(changeListPath('open', 1, 200)).toBe('/changes?page=1&page_size=200&status=open');
   });
 
-  it('reads every open change across pages at the maximum page size', async () => {
-    const all = Array.from({ length: 450 }, (_, i) => change(450 - i));
-    const paths: string[] = [];
-    const items = await fetchAllChanges('open', async path => {
-      paths.push(path);
-      const params = new URLSearchParams(path.split('?')[1]);
-      const page = Number(params.get('page'));
-      const size = Number(params.get('page_size'));
-      return { items: all.slice((page - 1) * size, page * size), total: all.length };
-    });
-    expect(paths).toEqual([1, 2, 3].map(page => changeListPath('open', page, changePageSizeMax)));
-    expect(items.map(item => item.id)).toEqual(all.map(item => item.id));
+  it('builds the cursor request path', () => {
+    expect(changeCursorPath('open', '')).toBe('/changes?cursor=&page_size=200&status=open');
+    expect(changeCursorPath('', 'abc')).toBe('/changes?cursor=abc&page_size=200');
   });
 
-  it('stops on a short page and drops rows repeated by a shifting list', async () => {
-    const pages = [
-      { items: Array.from({ length: changePageSizeMax }, (_, i) => change(1000 - i)), total: 260 },
-      // A new change pushed the last row of page 1 onto page 2, and some rows were closed meanwhile.
-      { items: [change(1000 - changePageSizeMax + 1), change(10)], total: 202 },
-    ];
-    const fetchPage = vi.fn(async (path: string) => pages[Number(new URLSearchParams(path.split('?')[1]).get('page')) - 1]!);
+  /** A fake list endpoint in cursor mode: open rows newest first, the cursor is the last id returned. */
+  function cursorServer(open: Map<number, ChangeRecord>) {
+    const paths: string[] = [];
+    const fetchPage = vi.fn(async (path: string) => {
+      paths.push(path);
+      const params = new URLSearchParams(path.split('?')[1]);
+      expect(params.has('cursor')).toBe(true);
+      expect(params.has('page')).toBe(false);
+      const cursor = params.get('cursor')!;
+      const size = Number(params.get('page_size'));
+      const rows = [...open.values()].sort((x, y) => y.id - x.id).filter(row => cursor === '' || row.id < Number(cursor));
+      const items = rows.slice(0, size);
+      const next = rows.length > size ? String(items[items.length - 1]!.id) : '';
+      return { items, total: open.size, next_cursor: next };
+    });
+    return { fetchPage, paths };
+  }
+
+  it('reads every open change by cursor until the cursor runs out', async () => {
+    const open = new Map(Array.from({ length: 450 }, (_, i) => [i + 1, change(i + 1)] as const));
+    const { fetchPage, paths } = cursorServer(open);
+    const items = await fetchAllChanges('open', fetchPage);
+    expect(paths).toEqual([
+      changeCursorPath('open', ''),
+      changeCursorPath('open', String(450 - changePageSizeMax + 1)),
+      changeCursorPath('open', String(450 - 2 * changePageSizeMax + 1)),
+    ]);
+    expect(items.map(item => item.id)).toEqual(Array.from({ length: 450 }, (_, i) => 450 - i));
+  });
+
+  it('keeps the oldest open change when the newest is closed between batches (#618)', async () => {
+    const open = new Map(Array.from({ length: 201 }, (_, i) => [i + 1, change(i + 1)] as const));
+    const server = cursorServer(open);
+    const fetchPage = vi.fn(async (path: string) => {
+      const result = await server.fetchPage(path);
+      // The newest change is closed right after the first batch of 200 is read.
+      if (fetchPage.mock.calls.length === 1) open.delete(201);
+      return result;
+    });
     const items = await fetchAllChanges('open', fetchPage);
     expect(fetchPage).toHaveBeenCalledTimes(2);
-    expect(items).toHaveLength(changePageSizeMax + 1);
+    expect(items).toHaveLength(201);
+    expect(items.map(item => item.id)).toContain(1);
     expect(new Set(items.map(item => item.id)).size).toBe(items.length);
+  });
+
+  it('drops repeated rows and stops on an empty or repeated cursor', async () => {
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce({ items: [change(3), change(2)], total: 3, next_cursor: 'c1' })
+      .mockResolvedValueOnce({ items: [change(2), change(1)], total: 3, next_cursor: 'c1' });
+    const items = await fetchAllChanges('open', fetchPage);
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+    expect(items.map(item => item.id)).toEqual([3, 2, 1]);
+  });
+
+  it('stops after the maximum number of batches', async () => {
+    let n = 0;
+    const fetchPage = vi.fn(async () => ({ items: [change(++n)], total: 0, next_cursor: `c${n}` }));
+    const items = await fetchAllChanges('open', fetchPage);
+    expect(fetchPage).toHaveBeenCalledTimes(changeCursorMaxPages);
+    expect(items).toHaveLength(changeCursorMaxPages);
   });
 });
 

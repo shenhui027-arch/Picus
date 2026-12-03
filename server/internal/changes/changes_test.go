@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -58,6 +59,91 @@ func TestChangeListPageBoundaryWithEqualTimestamps(t *testing.T) {
 			if want := strconv.Itoa(51 - page*50 - i); record.Title != want {
 				t.Fatalf("page %d row %d = %q, want %q", page+1, i, record.Title, want)
 			}
+		}
+	}
+}
+
+func TestChangeListCursorAfterClosingLatest(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	m := New(pool, Options{})
+	owner := auth.User{Username: "owner", Role: "operator"}
+	if err := pool.QueryRow(ctx, `INSERT INTO users (username, display_name, role, password_hash)
+		VALUES ($1, 'Owner', $2, 'unused') RETURNING id`, owner.Username, owner.Role).Scan(&owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The last row on the first page and the first row on the next share a timestamp.
+	if _, err := pool.Exec(ctx, `INSERT INTO change_records (title, created_by, created_at)
+		SELECT n::text, $1, '2026-12-01T00:00:00.123456Z'::timestamptz + make_interval(secs => greatest(n, 2))
+		FROM generate_series(1, 201) n ORDER BY n`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	type page struct {
+		Items      []Record `json:"items"`
+		Total      int      `json:"total"`
+		NextCursor *string  `json:"next_cursor"`
+	}
+	readPage := func(cursor string) page {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/changes?status=open&page=ignored&page_size=200&cursor="+url.QueryEscape(cursor), nil)
+		w := httptest.NewRecorder()
+		m.listHTTP(w, r, owner)
+		if w.Code != http.StatusOK {
+			t.Fatalf("cursor page: %d %s", w.Code, w.Body)
+		}
+		var response page
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if response.NextCursor == nil {
+			t.Fatal("missing next_cursor in cursor response")
+		}
+		return response
+	}
+
+	first := readPage("")
+	if first.Total != 201 || len(first.Items) != 200 || *first.NextCursor == "" || first.Items[0].Title != "201" {
+		t.Fatalf("first page: total %d, items %d, next cursor %q", first.Total, len(first.Items), *first.NextCursor)
+	}
+	if _, err := m.CloseRecord(ctx, first.Items[0].ID, owner.ID, owner.Username, false, Close{Outcome: OutcomeSuccess}); err != nil {
+		t.Fatal(err)
+	}
+	second := readPage(*first.NextCursor)
+	if second.Total != 200 || len(second.Items) != 1 || *second.NextCursor != "" {
+		t.Fatalf("second page: total %d, items %d, next cursor %q", second.Total, len(second.Items), *second.NextCursor)
+	}
+	for i, record := range append(first.Items, second.Items...) {
+		if want := strconv.Itoa(201 - i); record.Title != want || record.Status != StatusOpen {
+			t.Fatalf("row %d = %q (%s), want %q (open)", i, record.Title, record.Status, want)
+		}
+	}
+
+	stable := readPage("")
+	if stable.Total != 200 || len(stable.Items) != 200 || *stable.NextCursor != "" {
+		t.Fatalf("stable page: total %d, items %d, next cursor %q", stable.Total, len(stable.Items), *stable.NextCursor)
+	}
+	for i, record := range stable.Items {
+		if want := strconv.Itoa(200 - i); record.Title != want || record.Status != StatusOpen {
+			t.Fatalf("stable row %d = %q (%s), want %q (open)", i, record.Title, record.Status, want)
+		}
+	}
+}
+
+func TestChangeListRejectsInvalidCursor(t *testing.T) {
+	var m Module
+	for _, cursor := range []string{"!", "aW52YWxpZA"} {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/changes?cursor="+url.QueryEscape(cursor), nil)
+		w := httptest.NewRecorder()
+		m.listHTTP(w, r, auth.User{})
+		var response struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusBadRequest || response.Code != "change.cursor_invalid" {
+			t.Fatalf("cursor %q: %d %s", cursor, w.Code, w.Body)
 		}
 	}
 }

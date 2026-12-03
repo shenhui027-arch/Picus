@@ -192,8 +192,17 @@ func (m *Module) Create(ctx context.Context, userID int64, actor string, in NewR
 	return result, err
 }
 
+type listCursor struct {
+	createdAt time.Time
+	id        int64
+}
+
 // List returns the requested page and total from the same snapshot, newest first.
 func (m *Module) List(ctx context.Context, status string, page, pageSize int) ([]Record, int, error) {
+	return m.list(ctx, status, page, pageSize, nil)
+}
+
+func (m *Module) list(ctx context.Context, status string, page, limit int, after *listCursor) ([]Record, int, error) {
 	const filter = ` FROM change_records WHERE ($1 = '' OR status = $1)`
 	items := []Record{}
 	var total int
@@ -201,12 +210,25 @@ func (m *Module) List(ctx context.Context, status string, page, pageSize int) ([
 		if err := tx.QueryRow(ctx, `SELECT count(*)`+filter, status).Scan(&total); err != nil {
 			return err
 		}
-		if total == 0 || page-1 > (total-1)/pageSize {
+		if total == 0 {
 			return nil
 		}
+		where, offset := filter, ""
+		args := []any{status, limit}
+		switch {
+		case after == nil:
+			if page-1 > (total-1)/limit {
+				return nil
+			}
+			offset = ` OFFSET $3`
+			args = append(args, (page-1)*limit)
+		case after.id != 0:
+			where += ` AND (created_at, id) < ($3, $4)`
+			args = append(args, after.createdAt, after.id)
+		}
 		rows, err := tx.Query(ctx, recordQuery+`WHERE c.id IN (
-			SELECT id`+filter+` ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3
-		) ORDER BY c.created_at DESC, c.id DESC`, status, pageSize, (page-1)*pageSize)
+			SELECT id`+where+` ORDER BY created_at DESC, id DESC LIMIT $2`+offset+`
+		) ORDER BY c.created_at DESC, c.id DESC`, args...)
 		if err != nil {
 			return err
 		}

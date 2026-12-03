@@ -315,7 +315,8 @@
   },
   "change": {
     "page_invalid": "頁碼必須是正整數",
-    "page_size_invalid": "每頁條數必須是正整數"
+    "page_size_invalid": "每頁條數必須是正整數",
+    "cursor_invalid": "變更清單游標無效，請重新整理後再試"
   },
   "change_skill": {
     "invalid_id": "技能編號無效",
