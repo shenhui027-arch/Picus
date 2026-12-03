@@ -16,6 +16,8 @@ import { ReportExportDocument } from './ReportExportDocument';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
 import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
+import { CoverPreview } from './blocks/Thumbnails';
+import type { ChartBlockDataExt } from './blocks/chart/buildOption';
 import { RankingBlock } from './blocks/VisualBlocks';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
 import { buildOfflineHtml, formatExportFileName } from './exportHtml';
@@ -55,6 +57,26 @@ function render(node: ReactNode, client = new QueryClient(), path = '/') {
 }
 
 const timestamp = '2026-11-24T00:00:00Z';
+
+it('breaks the cover stroke and area at explicit nulls and missing intervals, and draws isolated samples as dots', () => {
+  const start = Date.parse(timestamp);
+  const samples: [number, number | null][] = [[0, 1], [1, 2], [2, null], [3, 3], [4, 4], [7, 5]];
+  const data: ChartBlockDataExt = {
+    kind: 'area',
+    series: [{
+      label: 'Requests', step_ms: 60_000,
+      points: samples.map(([minute, value]) => [start + minute * 60_000, value]),
+    }],
+  };
+  const html = render(<CoverPreview title="Gapped report" cover={[{ type: 'chart', key: 'requests', state: 'ok', data }]} />);
+
+  const stroke = html.match(/<path d="([^"]+)" fill="none" stroke=/)?.[1];
+  const area = html.match(/<path d="([^"]+)" fill="url\(#/)?.[1];
+  expect(stroke?.match(/M[\d.]+/g)).toEqual(['M0.0', 'M120.0']);
+  expect(stroke?.match(/L[\d.]+/g)).toEqual(['L40.0', 'L160.0']);
+  expect(area?.match(/L[\d.]+ 44 L[\d.]+ 44 Z/g)).toEqual(['L40.0 44 L0.0 44 Z', 'L160.0 44 L120.0 44 Z']);
+  expect(html).toMatch(/<circle cx="280" cy="3" r="2.5"/);
+});
 
 const exportClocks = ['2026-11-25T02:00:00Z', '2026-11-26T02:00:00Z'];
 const frozenVersion: VersionExport = {

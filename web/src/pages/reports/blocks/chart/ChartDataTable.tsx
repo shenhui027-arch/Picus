@@ -1,6 +1,7 @@
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatNumber } from '../../../../lib/format';
-import { Table, TBody, Td, Th, THead, Tr } from '../../../../ui';
+import { Pagination, Table, TBody, Td, Th, THead, Tr } from '../../../../ui';
 import { cleanSeriesLabel, formatMetricValue, formatScaledValue, pickScale } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
@@ -31,6 +32,62 @@ function formatSeriesTime(ts: number, timezone: string | undefined): string {
 
 function headerWithUnit(base: string, unit: string): string {
   return unit ? `${base} (${unit})` : base;
+}
+
+const samplePageSize = 50;
+
+/** Every sample of every series, 50 rows a page; `initialPage` opens on another page. */
+export function SeriesDataTable({ data, timezone, initialPage = 1 }: { data: ChartBlockData; timezone?: string; initialPage?: number }) {
+  const { t } = useTranslation('reports');
+  const [page, setPage] = useState(initialPage);
+  const hasMixedAxes = Boolean(data.axis_units);
+  const { rows, sharedScale } = useMemo(() => {
+    const series = data.series ?? [];
+    const values = (points: [number, number | null][]) =>
+      points.map(([, v]) => v).filter((v): v is number => v !== null && Number.isFinite(v));
+    const sharedScale = hasMixedAxes ? null : pickScale(
+      series.flatMap(s => values(s.points)), data.unit || series[0]?.unit || '',
+    );
+    const rows = series.flatMap((s, idx) => {
+      const unit = s.unit || data.unit || '';
+      const name = cleanSeriesLabel(s.label, s.labels, unit, idx);
+      const scale = sharedScale ?? pickScale(values(s.points), unit);
+      return s.points.map(([ts, value]) => ({ name, ts, value: value !== null && Number.isFinite(value) ? value : null, scale }));
+    });
+    return { rows, sharedScale };
+  }, [data.series, data.unit, hasMixedAxes]);
+  const current = Math.min(page, Math.max(1, Math.ceil(rows.length / samplePageSize)));
+  const offset = (current - 1) * samplePageSize;
+
+  return (
+    <div>
+      <div key={current} className="max-h-64 overflow-auto">
+        <Table className="text-xs">
+          <THead>
+            <Tr>
+              <Th>{t('chart.table.series')}</Th>
+              <Th>{t('chart.table.time')}</Th>
+              <Th className="text-right">{headerWithUnit(t('chart.table.value'), sharedScale?.unit ?? '')}</Th>
+            </Tr>
+          </THead>
+          <TBody>
+            {rows.slice(offset, offset + samplePageSize).map(({ name, ts, value, scale }, idx) => (
+              <Tr key={offset + idx}>
+                <Td>{name}</Td>
+                <Td className="tabular-nums text-muted">{formatSeriesTime(ts, timezone)}</Td>
+                <Td className={value === null ? 'text-right text-dim' : 'text-right tabular-nums'}>
+                  {value === null ? t('blocks.missingShort') : formatScaledValue(value, scale, hasMixedAxes)}
+                </Td>
+              </Tr>
+            ))}
+          </TBody>
+        </Table>
+      </div>
+      {rows.length > samplePageSize && (
+        <Pagination page={current} pageSize={samplePageSize} total={rows.length} onPage={setPage} jump />
+      )}
+    </div>
+  );
 }
 
 /** Accessible tabular view of any ChartBlockData payload for screen readers and exact value inspection. */
@@ -210,51 +267,7 @@ export function ChartDataTable({
     );
   }
 
-  if ((data.series?.length ?? 0) > 0) {
-    const series = data.series!;
-    const hasMixedAxes = Boolean(data.axis_units);
-    const sharedUnit = unit || series[0]?.unit || '';
-    const sharedScale = !hasMixedAxes
-      ? pickScale(
-          series.flatMap(s => s.points.map(([, v]) => v).filter((v): v is number => v !== null && Number.isFinite(v))),
-          sharedUnit,
-        )
-      : null;
-
-    return (
-      <div className="max-h-64 overflow-y-auto">
-        <Table className="text-xs">
-          <THead>
-            <Tr>
-              <Th>{t('chart.table.series')}</Th>
-              <Th>{t('chart.table.time')}</Th>
-              <Th className="text-right">{headerWithUnit(t('chart.table.value'), sharedScale?.unit ?? '')}</Th>
-            </Tr>
-          </THead>
-          <TBody>
-            {series.slice(0, 6).flatMap((s, sIdx) => {
-              const sUnit = s.unit || unit || '';
-              const sName = cleanSeriesLabel(s.label, s.labels, sUnit, sIdx);
-              const pts = s.points.filter(([, v]) => v !== null);
-              const sScale = sharedScale ?? pickScale(pts.map(([, v]) => v as number), sUnit);
-              const step = pts.length > 24 ? Math.ceil(pts.length / 24) : 1;
-              return pts
-                .filter((_, idx) => idx % step === 0 || idx === pts.length - 1)
-                .map(([ts, val], pIdx) => (
-                  <Tr key={`${sName}-${sIdx}-${pIdx}`}>
-                    <Td>{sName}</Td>
-                    <Td className="tabular-nums text-muted">{formatSeriesTime(ts, timezone)}</Td>
-                    <Td className="text-right tabular-nums">
-                      {formatScaledValue(val as number, sScale, hasMixedAxes)}
-                    </Td>
-                  </Tr>
-                ));
-            })}
-          </TBody>
-        </Table>
-      </div>
-    );
-  }
+  if (data.series?.length) return <SeriesDataTable data={data} timezone={timezone} />;
 
   return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
 }

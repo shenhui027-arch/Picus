@@ -1,6 +1,17 @@
 import { expect, it } from 'vitest';
-import { buildLatencyGrid, latencyCell } from './LatencyHeatmap';
+import { buildLatencyGrid, latencyCell, latencyCellPaint } from './LatencyHeatmap';
 import { tracesHref } from './links';
+
+it('uses the same accent hue at all positive request volumes', () => {
+  const theme = { panel2: '#181820', accent: '#a78bfa' };
+  const low = latencyCellPaint(theme, 1, 5_000);
+  const high = latencyCellPaint(theme, 5_000, 5_000);
+  expect(latencyCellPaint(theme, 0, 5_000)).toEqual({ color: theme.panel2, opacity: 1 });
+  expect(low.color).toBe(theme.accent);
+  expect(low.opacity).toBeGreaterThan(0);
+  expect(low.opacity).toBeLessThan(high.opacity);
+  expect(high).toEqual({ color: theme.accent, opacity: 1 });
+});
 
 it('keeps missing buckets and whole missing slots distinct from measured zeros', () => {
   const end = Date.parse('2026-12-03T10:06:00Z');

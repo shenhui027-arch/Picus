@@ -288,7 +288,7 @@ export function FilterChip({ label, onClear, clearLabel }: { label: ReactNode; o
   return (
     <span className="ui-reveal inline-flex h-8 items-center gap-1 rounded-lg border border-accent-fg/50 bg-accent-soft pl-2.5 pr-1 text-[13px] text-accent-text">
       {label}
-      <IconButton label={clearLabel} onClick={onClear} className="size-6 text-accent-text hover:bg-transparent">
+      <IconButton label={clearLabel} onClick={onClear} className="!size-6 !text-accent-text hover:bg-transparent">
         <X size={13} aria-hidden />
       </IconButton>
     </span>

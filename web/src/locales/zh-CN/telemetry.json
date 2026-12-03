@@ -313,6 +313,7 @@
       "tagKey": "属性名",
       "tagValue": "属性值",
       "applyTag": "添加条件",
+      "removeTag": "移除标签 {{tag}}",
       "error": "出错",
       "ok": "正常"
     },

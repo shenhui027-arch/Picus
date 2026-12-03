@@ -31,6 +31,29 @@ function truncateText(text: string, maxChars: number): string {
   return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
 }
 
+/**
+ * Cuts `text` with an ellipsis until it measures within `maxWidth` in `font`. Without a 2D context it
+ * falls back to `fallbackChars`, a cap at which full-width CJK glyphs still fit.
+ */
+function fitText(text: string, maxWidth: number, font: string, fallbackChars: number): string {
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (!ctx) return truncateText(text, fallbackChars);
+  ctx.font = font;
+  const fits = (candidate: string) => {
+    const metrics = ctx.measureText(candidate);
+    return Math.max(metrics.width, metrics.actualBoundingBoxRight || 0) <= maxWidth;
+  };
+  if (fits(text)) return text;
+  const characters = typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment)
+    : Array.from(text);
+  do {
+    characters.pop();
+    text = `${characters.join('').trimEnd()}…`;
+  } while (!fits(text) && characters.length > 0);
+  return text;
+}
+
 function formatExportTimestamp(isoOrDate: Date, timezone?: string): string {
   return formatDateTime(isoOrDate, timezone, {
     year: 'numeric',
@@ -178,6 +201,12 @@ async function buildChartCardSvg(
   const footer = buildAttributionText(meta);
   const fontSans = "'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif";
   const fontMono = "'Cascadia Mono', 'SF Mono', Consolas, ui-monospace, monospace";
+  const titleSize = 20;
+  const titleWeight = 700;
+  // 40 / 70 wide CJK glyphs at 20px / 12.5px still fit the chart width when canvas is unavailable.
+  const fittedTitle = fitText(title, chartW, `${titleWeight} ${titleSize}px ${fontSans}`, 40);
+  const subtitleSize = 12.5;
+  const fittedSubtitle = subtitle ? fitText(subtitle, chartW, `${subtitleSize}px ${fontSans}`, 70) : '';
 
   // Extract inner SVG body and wrap inside a translated <svg> viewport.
   const innerChartSvg = rendered.svg.replace(/^<svg\b[^>]*>/, '').replace(/<\/svg>\s*$/, '');
@@ -224,9 +253,9 @@ async function buildChartCardSvg(
     tagText
       ? `<text x="${padX + 52}" y="30" fill="#64748b" font-size="11.5" font-family="${fontMono}">${escapeXml(truncateText(tagText, 40))}</text>`
       : '',
-    `<text x="${padX}" y="54" fill="#0f172a" font-size="20" font-weight="700" font-family="${fontSans}">${escapeXml(truncateText(title, 54))}</text>`,
-    subtitle
-      ? `<text x="${padX}" y="72" fill="#475569" font-size="12.5" font-family="${fontSans}">${escapeXml(truncateText(subtitle, 96))}</text>`
+    `<text x="${padX}" y="54" fill="#0f172a" font-size="${titleSize}" font-weight="${titleWeight}" font-family="${fontSans}">${escapeXml(fittedTitle)}</text>`,
+    fittedSubtitle
+      ? `<text x="${padX}" y="72" fill="#475569" font-size="${subtitleSize}" font-family="${fontSans}">${escapeXml(fittedSubtitle)}</text>`
       : '',
     `<line x1="${padX}" y1="${headerH + 4}" x2="${W - padX}" y2="${headerH + 4}" stroke="#e8edf3" stroke-width="1" />`,
     `<svg x="${padX}" y="${chartTop}" width="${chartW}" height="${chartH}" viewBox="0 0 ${chartW} ${chartH}">${innerChartSvg}</svg>`,

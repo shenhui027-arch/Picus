@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { GitCompareArrows, PanelLeftClose, PanelLeftOpen, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { Button, EmptyState, FilterBox, InfoTip, Input, PageHeader, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip } from '../../ui';
+import { Button, EmptyState, FilterBox, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip } from '../../ui';
 import { defaultRangeSeconds, formatDuration, formatTime, FilterSelect, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, useSiteTimezone, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
 import { TraceComparePanel } from './TraceComparePanel';
@@ -382,9 +382,9 @@ export function TracesPage() {
               {tags.map(tag => (
                 <span key={tag} className="inline-flex items-center gap-1 rounded-full border border-accent/50 bg-accent-soft px-2.5 py-0.5 font-mono text-xs text-accent-text">
                   <span>{tag}</span>
-                  <button type="button" aria-label="Remove tag" onClick={() => removeTag(tag)} className="rounded-full hover:text-fg">
+                  <IconButton label={t('traces.filters.removeTag', { tag })} onClick={() => removeTag(tag)} className="!size-4 !rounded-full !text-accent-text hover:bg-transparent">
                     <X size={11} aria-hidden />
-                  </button>
+                  </IconButton>
                 </span>
               ))}
             </div>

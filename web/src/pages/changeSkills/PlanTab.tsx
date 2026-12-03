@@ -2,6 +2,7 @@ import { AlertTriangle, HelpCircle, RotateCcw } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Panel } from '../../ui';
+import { prefersReducedMotion } from '../../ui/chart/theme';
 import { cx } from '../../ui/cx';
 import type { ChangeSkillDraft } from './api';
 import {
@@ -14,6 +15,22 @@ import {
 export interface PlanFocusTarget {
   step?: string;
   field?: string;
+}
+
+export function scrollToPlanTarget(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+}
+
+/** The element id a focus target scrolls to, or '' when it names nothing on the plan. */
+export function planTargetId(target: PlanFocusTarget): string {
+  if (target.step) return `plan-step-${target.step}`;
+  switch (target.field) {
+    case 'version_pairs': return 'plan-version-pairs';
+    case 'roles': return 'plan-roles';
+    case 'params': return 'plan-params';
+    case 'rollback': return 'plan-rollback';
+    default: return '';
+  }
 }
 
 export function PlanTab({
@@ -33,24 +50,13 @@ export function PlanTab({
   const roles = useMemo(() => [...plan.roles].sort((a, b) => a.order - b.order), [plan.roles]);
 
   useEffect(() => {
-    if (!focusedTarget) return;
-    const targetId = focusedTarget.step
-      ? `plan-step-${focusedTarget.step}`
-      : focusedTarget.field === 'version_pairs'
-        ? 'plan-version-pairs'
-        : focusedTarget.field === 'roles'
-          ? 'plan-roles'
-          : focusedTarget.field === 'params'
-            ? 'plan-params'
-            : focusedTarget.field === 'rollback'
-              ? 'plan-rollback'
-              : '';
+    const targetId = focusedTarget ? planTargetId(focusedTarget) : '';
     if (!targetId) return;
-    document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    scrollToPlanTarget(targetId);
   }, [focusedTarget]);
 
   const scrollToStep = (stepId: string) => {
-    document.getElementById(`plan-step-${stepId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    scrollToPlanTarget(`plan-step-${stepId}`);
   };
 
   return (

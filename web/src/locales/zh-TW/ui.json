@@ -4,7 +4,8 @@
     "range": "第 {{from, number}}–{{to, number}} 條，共 {{total, number}} 條",
     "empty": "共 0 條",
     "previous": "上一頁",
-    "next": "下一頁"
+    "next": "下一頁",
+    "page": "頁碼"
   },
   "dialog": {
     "close": "關閉",

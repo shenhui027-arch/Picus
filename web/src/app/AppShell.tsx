@@ -180,7 +180,7 @@ function NavEntry({
   const linkClass = [
     'group/entry relative flex shrink-0 items-center overflow-hidden whitespace-nowrap rounded-lg motion-fast transition-colors',
     compact ? 'min-h-[27px] gap-2 px-2 text-[13px]' : 'min-h-[30px] gap-2.5 px-2.5 text-sm',
-    isAbsent ? 'text-dim/70' : 'text-muted',
+    isAbsent ? 'text-dim' : 'text-muted',
     aliasMatched ? 'bg-bubble font-medium text-fg' : '',
     'aria-[current=page]:bg-bubble aria-[current=page]:font-medium aria-[current=page]:text-fg [&:not([aria-current])]:hover:bg-panel [&:not([aria-current])]:hover:text-fg',
   ]
@@ -454,7 +454,8 @@ function subscribeNarrow(onChange: () => void) {
   media.addEventListener('change', onChange);
   return () => media.removeEventListener('change', onChange);
 }
-const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => window.matchMedia(narrowQuery).matches);
+// A server render (no window) lays out the wide sidebar.
+const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => window.matchMedia(narrowQuery).matches, () => false);
 
 const sidebarClass = 'sidebar flex shrink-0 flex-col overflow-hidden border-r border-panel-2 bg-sidebar px-3 py-2.5';
 

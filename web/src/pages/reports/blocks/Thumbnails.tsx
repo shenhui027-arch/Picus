@@ -28,7 +28,7 @@ import type {
   TopologyBlockData,
   ValueRankingItem,
 } from '../types';
-import { resolveLineSeriesVisuals } from './chart/buildOption';
+import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from './chart/buildOption';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import { reportChartTheme } from './chart/reportChartTheme';
 
@@ -210,7 +210,7 @@ const SPARK_W = 280;
 const SPARK_H = 44;
 
 /** Line / area series as a bare sparkline with the latest value of each series underneath. */
-function CoverSpark({ data }: { data: ChartBlockData }) {
+function CoverSpark({ data }: { data: ChartBlockDataExt }) {
   const gradientId = useId();
   const visuals = useMemo(() => resolveLineSeriesVisuals(data, reportChartTheme('screen-dark')), [data]);
   const series = (data.series ?? []).slice(0, 3);
@@ -238,13 +238,32 @@ function CoverSpark({ data }: { data: ChartBlockData }) {
     const span = hi - floor || 1;
     const isContext = visual?.role === 'previous' || visual?.role === 'baseline';
     const color = isContext ? 'var(--color-dim)' : CAT_COLORS[colorCursor++ % CAT_COLORS.length];
-    const pts = s.points
-      .filter((p): p is [number, number] => typeof p[1] === 'number' && Number.isFinite(p[1]))
-      .map(([ts, v]) => [((ts - minT) / spanT) * SPARK_W, 3 + (1 - (v - floor) / span) * (SPARK_H - 6)] as const);
-    const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-    const area =
-      pts.length > 1 ? `${line} L${pts[pts.length - 1][0].toFixed(1)} ${SPARK_H} L${pts[0][0].toFixed(1)} ${SPARK_H} Z` : '';
-    return { line, area, color, isContext, single: pts.length === 1 ? pts[0] : undefined, visual };
+    const lines: string[] = [];
+    const areas: string[] = [];
+    const singles: [number, number][] = [];
+    let segment: [number, number][] = [];
+    const flush = () => {
+      if (segment.length === 1) {
+        singles.push(segment[0]);
+      } else if (segment.length > 1) {
+        const line = segment.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+        lines.push(line);
+        if (idx === 0) {
+          areas.push(`${line} L${segment[segment.length - 1][0].toFixed(1)} ${SPARK_H} L${segment[0][0].toFixed(1)} ${SPARK_H} Z`);
+        }
+      }
+      segment = [];
+    };
+    const step = s.step_ms && s.step_ms > 0 ? s.step_ms : inferStepMs(s.points);
+    for (const [ts, v] of insertGapNulls(s.points, step)) {
+      if (v === null || !Number.isFinite(v) || !Number.isFinite(ts)) {
+        flush();
+      } else {
+        segment.push([((ts - minT) / spanT) * SPARK_W, 3 + (1 - (v - floor) / span) * (SPARK_H - 6)]);
+      }
+    }
+    flush();
+    return { line: lines.join(' '), area: areas.join(' '), color, isContext, singles, visual };
   });
 
   return (
@@ -262,23 +281,23 @@ function CoverSpark({ data }: { data: ChartBlockData }) {
           </linearGradient>
         </defs>
         {paths[0]?.area && <path d={paths[0].area} fill={`url(#${gradientId})`} />}
-        {paths.map((p, idx) =>
-          p.single ? (
-            <circle key={idx} cx={p.single[0]} cy={p.single[1]} r="2.5" fill={p.color} />
-          ) : (
-            <path
-              key={idx}
-              d={p.line}
-              fill="none"
-              stroke={p.color}
-              strokeWidth="1.6"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              strokeDasharray={p.isContext ? '4 3' : undefined}
-              vectorEffect="non-scaling-stroke"
-            />
-          ),
-        )}
+        {paths.map((p, idx) => (
+          <g key={idx}>
+            {p.line && (
+              <path
+                d={p.line}
+                fill="none"
+                stroke={p.color}
+                strokeWidth="1.6"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                strokeDasharray={p.isContext ? '4 3' : undefined}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {p.singles.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="2.5" fill={p.color} />)}
+          </g>
+        ))}
       </svg>
       <div className="flex min-w-0 items-center gap-3 text-[11px] leading-[16px]">
         {paths.slice(0, 2).map((p, idx) => (

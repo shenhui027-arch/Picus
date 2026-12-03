@@ -91,6 +91,7 @@ function KnowledgeToggle({ value, disabled, onChange }: { value: boolean; disabl
     <button
       type="button"
       disabled={disabled}
+      aria-label={t('knowledge.label')}
       aria-pressed={value}
       onClick={() => onChange(!value)}
       className={`${chip} ${value && !disabled ? 'bg-accent-soft text-accent-text hover:brightness-125' : 'text-muted hover:bg-panel-2 hover:text-fg disabled:hover:bg-transparent'}`}

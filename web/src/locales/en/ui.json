@@ -4,7 +4,8 @@
     "range": "{{from, number}}–{{to, number}} of {{total, number}}",
     "empty": "0 results",
     "previous": "Previous",
-    "next": "Next"
+    "next": "Next",
+    "page": "Page"
   },
   "dialog": { "close": "Close", "cancel": "Cancel" },
   "toast": { "close": "Dismiss", "label": "Notifications ({hotkey})" },

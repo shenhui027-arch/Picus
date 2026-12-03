@@ -287,6 +287,15 @@ export const ZOOM_DETAIL_MID = 0.85;
 export const ZOOM_DETAIL_FAR = 0.5;
 
 /** Maps current canvas zoom to the three semantic card detail tiers (§4.2). Pure. */
+/**
+ * Path Bar step for a window-level arrow key: -1/1 for Left/Right, 0 otherwise. A key some control
+ * already handled (e.g. a Segmented view switch) is skipped so it doesn't also move the path focus.
+ */
+export function pathBarArrowStep(e: Pick<KeyboardEvent, 'key' | 'defaultPrevented'>): -1 | 0 | 1 {
+  if (e.defaultPrevented) return 0;
+  return e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+}
+
 export function zoomDetailTier(zoom: number): 'full' | 'mid' | 'far' {
   if (zoom < ZOOM_DETAIL_FAR) return 'far';
   if (zoom < ZOOM_DETAIL_MID) return 'mid';
@@ -1630,10 +1639,11 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
         setDismissedAutoIncident(true);
         return;
       }
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const step = pathBarArrowStep(e);
+      if (!step) return;
       const idx = crumbs.findIndex(c => c.key === focusKey);
       if (idx < 0) return;
-      const nextIdx = e.key === 'ArrowRight' ? Math.min(crumbs.length - 1, idx + 1) : Math.max(0, idx - 1);
+      const nextIdx = Math.min(crumbs.length - 1, Math.max(0, idx + step));
       if (nextIdx !== idx) {
         e.preventDefault();
         const nextKey = crumbs[nextIdx].key;

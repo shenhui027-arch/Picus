@@ -80,3 +80,20 @@ it('sends the cited environment, namespace and 60-minute window in the trace sea
     'span.http.route=/checkout',
   ]);
 });
+
+it('names each trace tag removal button with its own tag value', () => {
+  const path = '/observe/explore?tab=traces&tag=http.method%3DGET&tag=http.method%3DPOST';
+  const page = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={[path]}>
+          <TooltipProvider><TracesPage /></TooltipProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+  expect(page).toContain('aria-label="Remove tag http.method=GET"');
+  expect(page).toContain('aria-label="Remove tag http.method=POST"');
+  // IconButton's own text-dim would win over a plain text-accent-text, so the tag color is forced.
+  expect(page).toMatch(/aria-label="Remove tag http\.method=GET"[^>]*class="[^"]*!text-accent-text/);
+});

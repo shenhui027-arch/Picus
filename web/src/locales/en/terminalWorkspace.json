@@ -18,6 +18,7 @@
   },
   "bar": {
     "back": "Back to terminals",
+    "more": "More actions",
     "remaining": "Time left in the window",
     "remainingHint": "Time left in the window; when it runs out every shell ends",
     "over": "Over",
