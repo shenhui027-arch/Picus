@@ -27,14 +27,15 @@ const (
 	VerdictUnscored      = "unscored"       // the truth does not say (a rejection without a correction)
 )
 
-// How the conclusion compares with the algorithm's first candidate.
+// How the conclusion compares with the algorithm's result.
 const (
-	AgreeSame       = "agree"         // the model named the first candidate's object
-	AgreeModelRight = "model_right"   // it did not, and it was right
-	AgreeAlgoRight  = "algo_right"    // it did not, and the first candidate was right
-	AgreeBothWrong  = "both_wrong"    // neither was right
-	AgreeNoneOK     = "none_both_ok"  // nothing to find: neither named one
-	AgreeNoTop      = "no_candidates" // the algorithm gave no first candidate
+	AgreeSame         = "agree"         // the model named the first candidate's object
+	AgreeModelRight   = "model_right"   // it did not, and it was right
+	AgreeAlgoRight    = "algo_right"    // it did not, and the first candidate was right
+	AgreeBothWrong    = "both_wrong"    // neither was right
+	AgreeNoneOK       = "none_both_ok"  // the model and algorithm both explicitly found no fault
+	AgreeAlgoUnjudged = "algo_unjudged" // the model correctly found no fault and the algorithm did not decide
+	AgreeNoTop        = "no_candidates" // no first candidate to compare
 )
 
 // Score is how a report fares against the truth.
@@ -275,7 +276,7 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 	return sc
 }
 
-// agree compares the conclusion with the algorithm's first candidate (sc.AlgoTop).
+// agree compares the conclusion with the algorithm's verdict or first candidate.
 func agree(t Truth, sc *Score) {
 	sc.AlgoTopHit = sc.AlgoTop != "" && slices.ContainsFunc(t.Objects, func(o string) bool { return sameObject(sc.AlgoTop, o) })
 	modelRight := sc.Verdict == VerdictHit || sc.Verdict == VerdictCorrectNone
@@ -284,8 +285,11 @@ func agree(t Truth, sc *Score) {
 		same = sc.Conclusion == "root_cause" && sc.ReportAgreement == investigate.AgreementTop
 	}
 	switch {
-	case sc.Verdict == VerdictCorrectNone && sc.AlgoTop == "" && sc.AlgoVerdict != rca.VerdictInsufficientEvidence:
-		sc.Agreement = AgreeNoneOK
+	case sc.Verdict == VerdictCorrectNone && sc.AlgoTop == "":
+		sc.Agreement = AgreeAlgoUnjudged
+		if sc.AlgoVerdict == rca.VerdictNoAnomaly {
+			sc.Agreement = AgreeNoneOK
+		}
 	case sc.AlgoTop == "":
 		sc.Agreement = AgreeNoTop
 	case same:

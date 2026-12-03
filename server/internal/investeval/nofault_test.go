@@ -31,7 +31,7 @@ func TestScoreNoFaultDistinguishesAnUnfinishedRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := score(none, investigate.Settle(tc.run, steps), steps, nil)
-			if got.Verdict != tc.verdict || got.Points != tc.points || (got.Agreement == AgreeNoneOK) != (tc.verdict == VerdictCorrectNone) {
+			if got.Verdict != tc.verdict || got.Points != tc.points {
 				t.Fatalf("score = %+v, want %s, %g points", got, tc.verdict, tc.points)
 			}
 			results = append(results, Result{Name: tc.name, Truth: none.Truth, Score: got})
@@ -43,6 +43,45 @@ func TestScoreNoFaultDistinguishesAnUnfinishedRun(t *testing.T) {
 	}
 	if report := Markdown(Outcome{Model: "test", Results: results}); !strings.Contains(report, "无故障·证据不足（半分）") {
 		t.Fatalf("missing the no-fault gap verdict in the report:\n%s", report)
+	}
+}
+
+func TestNoFaultAlgorithmAgreement(t *testing.T) {
+	none := Scenario{Truth: Truth{Expect: ExpectNone}}
+	report := investigate.Report{Status: investigate.StatusAwaitingReview, NoFault: "阈值抖动"}
+	var results []Result
+	for _, tc := range []struct {
+		name, status, verdict, agreement, label string
+	}{
+		{"no anomaly", agent.StepOK, rca.VerdictNoAnomaly, AgreeNoneOK, "模型与算法均正确"},
+		{"insufficient baseline", agent.StepOK, rca.VerdictInsufficientBaseline, AgreeAlgoUnjudged, "算法未判"},
+		{"insufficient evidence", agent.StepOK, rca.VerdictInsufficientEvidence, AgreeAlgoUnjudged, "算法未判"},
+		{"no successful result", agent.StepError, "", AgreeAlgoUnjudged, "算法未判"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			step := agent.Step{Kind: agent.StepTool, Status: tc.status, Name: "get_rca_candidates"}
+			if tc.status == agent.StepOK {
+				step.Ref = "E1"
+				step.Result = `{"verdict":"` + tc.verdict + `","candidates":[]}`
+			}
+			got := score(none, report, []agent.Step{step}, nil)
+			if got.Verdict != VerdictCorrectNone || got.Points != 1 || got.AlgoVerdict != tc.verdict || got.AlgoTop != "" || got.Agreement != tc.agreement {
+				t.Errorf("score = %+v, want correct_none, 1 point, algorithm verdict %q and agreement %q", got, tc.verdict, tc.agreement)
+			}
+			result := Result{Name: tc.name, Truth: none.Truth, Report: &report, Score: got}
+			md := Markdown(Outcome{Results: []Result{result}})
+			if !strings.Contains(md, "| "+tc.name+" |  | no_fault | — | 正确（无根因） | — | "+tc.label+" |") {
+				t.Errorf("missing %q in the question row:\n%s", tc.label, md)
+			}
+			results = append(results, result)
+		})
+	}
+	out := Outcome{Results: results}
+	if s := Summarize(results); s.WithTop != 0 || len(s.ByVerdict) != 0 || s.ScoreRate != 1 {
+		t.Errorf("summary = %+v, want full model credit without first-candidate comparisons", s)
+	}
+	if md := Markdown(out); !strings.Contains(md, "| 无故障一致性 | 模型与算法均正确 1、算法未判 3 |") {
+		t.Errorf("missing no-fault agreement counts:\n%s", md)
 	}
 }
 
@@ -74,7 +113,7 @@ func TestDrillReplayKeepsRCAEvidenceGap(t *testing.T) {
 				t.Fatalf("a diagnosis with insufficient automatic evidence: %+v", got)
 			}
 			got = score(Scenario{Truth: Truth{Expect: ExpectNone}}, report, steps, nil)
-			if got.Agreement != AgreeNoTop {
+			if got.Agreement != AgreeAlgoUnjudged {
 				t.Fatalf("missing evidence was counted as algorithm agreement on no fault: %+v", got)
 			}
 		})
