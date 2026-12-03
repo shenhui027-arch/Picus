@@ -92,6 +92,7 @@
     "absent": "Not connected",
     "absentLabel": "Not connected",
     "idleCount": "{{count}} idle",
+    "trafficUnknownCount": "{{count}} traffic unknown",
     "none": "None yet",
     "fine": "Healthy",
     "partial": "Some clusters couldn't be read; the figures cover the readable ones only",

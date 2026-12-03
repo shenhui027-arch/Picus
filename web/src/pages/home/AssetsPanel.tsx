@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { StatusPill, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
-import { assetKinds, type Asset, type AssetHealth, type AssetKind, type HomeAssets } from './api';
+import { assetKinds, idleSplit, type Asset, type AssetHealth, type AssetKind, type HomeAssets } from './api';
 import { HealthBar, HomePanel, PanelError, SkeletonRows } from './parts';
 
 const icons: Record<AssetKind, LucideIcon> = {
@@ -71,6 +71,20 @@ const maxNamed = 2;
 /** Idle without recent samples is not known to be idle: the uncertain reading wins. */
 function idleLabel(asset: Asset, t: TFunction<'home'>): string {
   return (asset.traffic_unknown ?? 0) > 0 ? t('assets.health.trafficUnknown') : t('assets.health.idle');
+}
+
+/** The idle count, with the part that has no recent samples named for what it is. */
+function IdleCounts({ asset }: { asset: Asset }) {
+  const { t } = useTranslation('home');
+  const { idle, trafficUnknown } = idleSplit(asset);
+  return (
+    <>
+      {idle > 0 && <span className="text-dim">{t('assets.idleCount', { count: idle })}</span>}
+      {trafficUnknown > 0 && (
+        <span className="text-dim">{t('assets.trafficUnknownCount', { count: trafficUnknown })}</span>
+      )}
+    </>
+  );
 }
 
 function healthDisplay(
@@ -198,11 +212,7 @@ function AssetTile({
                   {t('assets.knownIssues', { count: knownIssuesCount })}
                 </span>
               )}
-              {asset.idle > 0 && (
-                <span className="text-dim">
-                  {t('assets.idleCount', { count: asset.idle })}
-                </span>
-              )}
+              <IdleCounts asset={asset} />
               {asset.unknown > 0 && (
                 <span className="text-dim">
                   {t('assets.unknownCount', { count: asset.unknown, pct: unknownPct })}
@@ -242,11 +252,7 @@ function AssetTile({
                   {t('assets.knownIssues', { count: knownIssuesCount })}
                 </span>
               )}
-              {asset.idle > 0 && (
-                <span className="text-dim">
-                  {t('assets.idleCount', { count: asset.idle })}
-                </span>
-              )}
+              <IdleCounts asset={asset} />
               {asset.unknown > 0 && (
                 <span className="text-dim">
                   {t('assets.unknownCount', { count: asset.unknown, pct: unknownPct })}

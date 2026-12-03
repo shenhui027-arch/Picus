@@ -406,13 +406,13 @@
     },
     "warnings": {
       "baseline_unavailable": "無法計算歷史基線。",
-      "profile_labels_unavailable": "無法取得剖析標籤，僅按服務名稱彙總。"
+      "profile_labels_unavailable": "無法獲取剖析標籤，僅按服務名聚合。"
     },
     "profiling": {
       "scope": {
-        "service": "僅按服務名稱彙總",
-        "namespace": "按服務名稱和命名空間彙總",
-        "environment": "按服務名稱和環境彙總"
+        "service": "僅按服務名聚合",
+        "namespace": "按服務名和名稱空間聚合",
+        "environment": "按服務名和環境聚合"
       },
       "title": "持續剖析火焰圖",
       "noData": "這段時間沒有採集到剖析資料",

@@ -90,6 +90,7 @@
     "absent": "未接入",
     "absentLabel": "未接入",
     "idleCount": "空閒 {{count}}",
+    "trafficUnknownCount": "流量未知 {{count}}",
     "none": "暫無",
     "fine": "正常",
     "partial": "有叢集讀取失敗，數字只覆蓋讀得到的叢集",
