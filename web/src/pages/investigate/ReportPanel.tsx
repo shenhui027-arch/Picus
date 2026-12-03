@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import { CheckCircle2, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, HelpCircle, Loader, LoaderCircle, Network, Sparkles, Terminal, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { Link, useLocation } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import type { Coded } from '../../lib/coded';
 import { formatAgo, formatClock, formatNumber } from '../../lib/format';
 import { useMe } from '../../lib/session';
@@ -76,6 +76,7 @@ import { PastCases } from './PastCases';
 import { ProcessTurns } from './ProcessTurns';
 import { RcaCandidates, RcaEvidence } from './RcaEvidence';
 import { RelatedAlerts } from './Related';
+import { reportAddress } from './reportAddress';
 import { QuietMark, Truncated } from './Truncated';
 
 function useReason() {
@@ -1454,13 +1455,23 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
 
 export function ReportPanel({ incidentId, reportId = null }: { incidentId: string | number; reportId?: number | null }) {
   const { t } = useTranslation('investigate');
-  const { hash } = useLocation();
+  const location = useLocation();
+  const { hash } = location;
+  const navigate = useNavigate();
   const me = useMe();
   const reports = useIncidentReports(incidentId);
   const scope = `${incidentId}:${reportId ?? ''}`;
   const [view, setView] = useState<{ scope: string; id: number | null }>({ scope, id: reportId });
   if (view.scope !== scope) setView({ scope, id: reportId });
-  const setViewId = (id: number | null) => setView({ scope, id });
+  const scrolledRef = useRef<string | null>(null);
+  // The address names the report on screen, so a refresh or a copied link opens the same one.
+  const setViewId = (id: number | null) => {
+    setView({ scope, id });
+    const next = reportAddress(location.search, hash, id);
+    // The reader is already at the report: do not scroll the page under them.
+    scrolledRef.current = `${incidentId}:${id ?? ''}:${next.hash === '#investigation' ? next.hash : ''}`;
+    void navigate(next, { replace: true, state: location.state, preventScrollReset: true });
+  };
   const latestId = reports.data?.report?.id ?? null;
   const hasReport = (id: number | null): id is number =>
     id !== null && !!reports.data && (latestId === id || reports.data.history.some(entry => entry.id === id));
@@ -1475,7 +1486,6 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
   const reportOwned = hasReport(reportId);
   const shouldScroll = hasHash || reportOwned;
   const readyToScroll = !reports.isPending && (picked === null || !older.isPending);
-  const scrolledRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!shouldScroll) {

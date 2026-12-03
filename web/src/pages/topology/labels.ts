@@ -56,6 +56,14 @@ export const impactStatusClass: Record<NodeStatus, string> = {
   unknown: 'text-dim',
 };
 
+/**
+ * The i18n key naming a node's status. An idle service whose recent samples are missing is not
+ * known to be without traffic, so it reads as traffic unknown.
+ */
+export function statusLabelKey(node: { status: NodeStatus; reason?: { code: string } | null }): 'reason.traffic_unknown' | `status.${NodeStatus}` {
+  return node.status === 'idle' && node.reason?.code === 'traffic_unknown' ? 'reason.traffic_unknown' : `status.${node.status}`;
+}
+
 /** No longer seen: disconnected, or kept as known offline. Its health is of when it was last seen. */
 export const goneState = (state: string | undefined) => state === 'disconnected' || state === 'known_offline';
 

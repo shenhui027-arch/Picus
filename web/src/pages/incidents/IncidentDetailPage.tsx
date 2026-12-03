@@ -2,7 +2,7 @@ import { BellOff, BookOpen, Check, ChevronLeft, ChevronRight, Copy, GitMerge, Mo
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../../lib/clipboard';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatAgo, formatDuration } from '../../lib/format';
@@ -56,6 +56,7 @@ import {
   type TimelineEntry,
 } from './api';
 import { FlappingBadge, GroupPanel } from './group';
+import { useIncidentOrigin } from './origin';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
 import { timelineLine } from './timeline';
@@ -134,8 +135,9 @@ function GroupKey({ value, compact = false }: { value: string; compact?: boolean
 
 function BackLink() {
   const { t } = useTranslation('incidents');
+  const origin = useIncidentOrigin();
   return (
-    <Link to="/incidents" className="motion-fast inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg">
+    <Link to={origin?.from ?? '/incidents'} className="motion-fast inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg">
       <ChevronLeft size={14} aria-hidden />{t('detail.back')}
     </Link>
   );
@@ -702,6 +704,7 @@ const postmortemTab = 'postmortem';
 function Sections({ incident, children }: { incident: Incident; children: ReactNode }) {
   const { t } = useTranslation('postmortem');
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const over = incident.status === 'resolved' || incident.status === 'closed';
   const marks = usePostmortemStatuses(over ? [] : [incident.id]);
   const existing = over || marks.data?.has(incident.id) === true;
@@ -715,7 +718,7 @@ function Sections({ incident, children }: { incident: Incident; children: ReactN
     const next = new URLSearchParams(params);
     if (value === postmortemTab) next.set('tab', value);
     else next.delete('tab');
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state });
   };
   return (
     <Tabs value={tab} onValueChange={select} className="px-4 pb-7 pt-2 md:px-7">

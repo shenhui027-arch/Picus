@@ -889,6 +889,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
   const flow = useReactFlow<FlowCanvasNode, FlowCanvasEdge>();
   const containerRef = useRef<HTMLDivElement>(null);
   const weakSwitchId = useId();
+  const searchListId = useId();
   const deploySwitchId = useId();
 
   const [selectedSystem, setSelectedSystem] = useState<string>('all');
@@ -1682,6 +1683,8 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
       .slice(0, 8);
   }, [map.components, trimmedSearch]);
 
+  const searchOpen = searchFocused && trimmedSearch !== '';
+
   const pickSearchComp = (comp: MapComponent) => {
     setSearchQuery('');
     setSearchActiveIdx(0);
@@ -1695,6 +1698,8 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
   };
 
   const onSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    // Enter and the arrows belong to the input method while it is composing.
+    if (e.nativeEvent.isComposing || e.key === 'Process') return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSearchActiveIdx(i => Math.min(i + 1, Math.max(0, searchMatches.length - 1)));
@@ -1756,29 +1761,35 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
                 onFocus={() => setSearchFocused(true)}
                 onBlur={() => setSearchFocused(false)}
                 onKeyDown={onSearchKeyDown}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={searchOpen}
+                aria-controls={searchOpen && searchMatches.length > 0 ? searchListId : undefined}
+                aria-activedescendant={searchOpen && searchMatches[searchActiveIdx] ? `${searchListId}-${searchActiveIdx}` : undefined}
                 placeholder={t('map.searchPlaceholder')}
                 className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
               />
             </label>
-            {searchFocused && trimmedSearch !== '' && (
+            {searchOpen && (
               <div className="absolute left-0 top-9 z-40 w-[260px] overflow-hidden rounded-lg border border-line-strong bg-panel shadow-xl">
                 {searchMatches.length === 0 ? (
-                  <p className="px-3 py-2 text-xs text-muted">{t('canvas.searchNone', { query: searchQuery.trim() })}</p>
+                  <p role="status" className="px-3 py-2 text-xs text-muted">{t('canvas.searchNone', { query: searchQuery.trim() })}</p>
                 ) : (
-                  <ul className="m-0 list-none p-1">
+                  <ul id={searchListId} role="listbox" aria-label={t('map.searchPlaceholder')} className="m-0 list-none p-1">
                     {searchMatches.map((comp, idx) => (
-                      <li key={comp.key}>
-                        <button
-                          type="button"
-                          onMouseEnter={() => setSearchActiveIdx(idx)}
-                          onMouseDown={e => { e.preventDefault(); pickSearchComp(comp); }}
-                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                            idx === searchActiveIdx ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg'
-                          }`}
-                        >
-                          <span className="min-w-0 flex-1 truncate">{comp.name}</span>
-                          <span className="shrink-0 text-[11px] text-dim">{comp.family || t(`kind.${comp.kind}`)}</span>
-                        </button>
+                      <li
+                        key={comp.key}
+                        id={`${searchListId}-${idx}`}
+                        role="option"
+                        aria-selected={idx === searchActiveIdx}
+                        onMouseEnter={() => setSearchActiveIdx(idx)}
+                        onMouseDown={e => { e.preventDefault(); pickSearchComp(comp); }}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          idx === searchActiveIdx ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg'
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{comp.name}</span>
+                        <span className="shrink-0 text-[11px] text-dim">{comp.family || t(`kind.${comp.kind}`)}</span>
                       </li>
                     ))}
                   </ul>

@@ -25,6 +25,8 @@ export interface Asset {
   bad: number;
   unknown: number;
   idle: number;
+  /** How many of the idle ones have no recent samples: their traffic is unknown, not absent. */
+  traffic_unknown?: number;
   /** Some cluster could not be read: the counts cover the readable ones only. */
   partial: boolean;
   /** The cluster this row opens; 0 when there is none. */
