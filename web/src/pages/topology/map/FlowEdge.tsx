@@ -11,6 +11,28 @@ import {
 } from './visual';
 
 const STUB_PILL_MAX_W = 84;
+/** Room kept clear on each side of a pill so it never touches the cards the edge joins. */
+const PILL_CLEARANCE = 10;
+
+const pillWidthOf = (text: string) => Math.max(38, estimateTextWidth(text, 11) + 14);
+
+/** The words an edge would like to show, longest first; later ones are what is left when room runs short. */
+export function edgeLabelChoices(data: Pick<FlowEdgeData, 'aggregateCount' | 'errorLabel' | 'onPath' | 'label'>): string[] {
+  if (data.aggregateCount && data.aggregateCount > 1) return [`×${data.aggregateCount}`];
+  const rate = data.label?.split(' · ')[0];
+  if (data.errorLabel) return data.onPath && data.label ? [`${data.label} · ${data.errorLabel}`, data.errorLabel] : [data.errorLabel];
+  if (data.onPath && data.label) return rate && rate !== data.label ? [data.label, rate] : [data.label];
+  return [];
+}
+
+/** The first choice that fits the straight run it sits on, or nothing. */
+export function fitPill(choices: string[], span: number): { text: string; width: number } {
+  for (const text of choices) {
+    const width = pillWidthOf(text);
+    if (width + PILL_CLEARANCE * 2 <= span) return { text, width };
+  }
+  return { text: '', width: 0 };
+}
 
 export type FlowEdgeData = {
   points: { x: number; y: number }[];
@@ -93,18 +115,12 @@ export const FlowEdge = memo(function FlowEdge({ data }: EdgeProps<Edge<FlowEdge
     );
   }
 
-  const { line, arrow, mid } = buildFlowEdgeGeometry(data.points);
+  const { line, arrow, mid, midSpan } = buildFlowEdgeGeometry(data.points);
   if (!line) return null;
 
-  const showAgg = Boolean(data.aggregateCount && data.aggregateCount > 1);
-  const pillText = showAgg
-    ? `×${data.aggregateCount}`
-    : data.errorLabel
-      ? (data.onPath && data.label ? `${data.label} · ${data.errorLabel}` : data.errorLabel)
-      : data.onPath && data.label
-        ? data.label
-        : '';
-  const pillWidth = pillText ? Math.max(38, estimateTextWidth(pillText, 11) + 14) : 0;
+  const { text: pillText, width: pillWidth } = fitPill(edgeLabelChoices(data), midSpan);
+  // A troubled edge too short for any words still marks itself with a dot.
+  const showDot = !pillText && data.status !== 'ok' && Boolean(data.errorLabel);
 
   return (
     <g>
@@ -122,6 +138,9 @@ export const FlowEdge = memo(function FlowEdge({ data }: EdgeProps<Edge<FlowEdge
           <circle r={8} fill="var(--color-panel)" stroke="var(--color-accent-fg)" strokeWidth={1} />
           <Pin x={-4.5} y={-4.5} width={9} height={9} strokeWidth={2.2} className="text-accent-fg" />
         </g>
+      )}
+      {showDot && (
+        <circle cx={mid.x} cy={mid.y} r={3.5} className="pointer-events-none" fill={data.status === 'bad' ? 'var(--color-bad)' : 'var(--color-warn)'} stroke="var(--color-panel)" strokeWidth={1.5} />
       )}
       {pillText && (
         <g transform={`translate(${mid.x},${mid.y})`} className="pointer-events-none">

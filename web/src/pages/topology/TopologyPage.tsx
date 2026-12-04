@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router';
 import { ArrowRight, ScanSearch } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, PageHeader, Popover, PopoverContent, PopoverTrigger, Segmented, toast, WarningBanner } from '../../ui';
+import { Button, EmptyState, Popover, PopoverContent, PopoverTrigger, Segmented, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type GraphQuery, type TopoNode } from './api';
 import { formatAge, siteTime } from './format';
@@ -467,31 +467,10 @@ export function TopologyPage() {
   return (
     <div className="flex min-h-full flex-col lg:h-full lg:min-h-[640px]">
       <header className="flex flex-col gap-2.5 border-b border-panel-2 px-7 pb-3 pt-4">
-        <PageHeader
-          title={t('page.title')}
-          actions={
-            <>
-              {(offlineEntry || unmanagedEntry) && (
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  {offlineEntry}
-                  {unmanagedEntry}
-                </span>
-              )}
-              {(discoveryLine || canOperate) && (
-                <span className="inline-flex flex-wrap items-center gap-2.5">
-                  {discoveryLine}
-                  {canOperate && <Button disabled={scanning} onClick={rescan}>{t(scanning ? 'page.scanning' : 'page.rescan')}</Button>}
-                </span>
-              )}
-              <Button onClick={() => openComponents()}><ScanSearch size={15} aria-hidden />{t('topoRules:entry')}</Button>
-              {canOperate && <Button variant="primary" onClick={() => setCreating(true)}>{t('page.newNode')}</Button>}
-            </>
-          }
-        />
-
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Title, view switch and actions share one row so the canvas keeps the height. */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+          <h1 className="text-xl font-semibold leading-7">{t('page.title')}</h1>
           <Segmented<PageViewMode>
-            className="mr-1"
             label={t('view.label')}
             options={[
               { value: 'flow', label: t('view.flow') },
@@ -501,6 +480,22 @@ export function TopologyPage() {
             value={resolvedView}
             onChange={setMode}
           />
+          <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-2">
+            {(offlineEntry || unmanagedEntry) && (
+              <span className="inline-flex flex-wrap items-center gap-2">
+                {offlineEntry}
+                {unmanagedEntry}
+              </span>
+            )}
+            {(discoveryLine || canOperate) && (
+              <span className="inline-flex flex-wrap items-center gap-2.5">
+                {discoveryLine}
+                {canOperate && <Button disabled={scanning} onClick={rescan}>{t(scanning ? 'page.scanning' : 'page.rescan')}</Button>}
+              </span>
+            )}
+            <Button onClick={() => openComponents()}><ScanSearch size={15} aria-hidden />{t('topoRules:entry')}</Button>
+            {canOperate && <Button variant="primary" onClick={() => setCreating(true)}>{t('page.newNode')}</Button>}
+          </div>
         </div>
       </header>
 
