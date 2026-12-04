@@ -27,3 +27,27 @@ it('keeps rounded tick labels at their time offsets on the same scale as span ba
   ]);
   expect(html).toContain('style="left:25%;width:50%"');
 });
+
+it('fades the spans a search missed and marks the match being looked at', () => {
+  const html = renderToStaticMarkup(
+    <TooltipProvider>
+      <TraceWaterfall
+        spans={[
+          { span_id: 'a', service: 'checkout', name: 'POST /orders', start: 0, duration_ms: 10, status: 'ok' },
+          { span_id: 'b', parent_id: 'a', service: 'redis', name: 'GET cart', start: 2, duration_ms: 3, status: 'ok' },
+        ]}
+        startTime={0}
+        totalDurationMs={10}
+        operationHeader="Operation"
+        formatSpanDuration={ms => `${ms} ms`}
+        matchIds={new Set(['b'])}
+        activeMatchId="b"
+      />
+    </TooltipProvider>,
+  );
+  const rows = [...html.matchAll(/data-span-id="(\w)" class="([^"]+)"><div class="([^"]+)"/g)];
+  expect(rows.map(([, id]) => id)).toEqual(['a', 'b']);
+  expect(rows[0][2]).toContain('opacity-35');
+  expect(rows[1][2]).not.toContain('opacity-35');
+  expect(rows[1][3]).toContain('bg-accent-soft');
+});

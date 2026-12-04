@@ -340,8 +340,6 @@
     },
     "list": {
       "label": "呼叫鏈列表",
-      "show": "展開列表",
-      "hide": "收起列表",
       "table": "呼叫鏈",
       "startTime": "開始時間",
       "entry": "入口",
@@ -422,7 +420,14 @@
       "copyId": "複製 Trace ID",
       "copyValue": "複製值",
       "filterAttributes": "篩選屬性",
-      "noAttributeMatch": "沒有匹配的屬性"
+      "noAttributeMatch": "沒有匹配的屬性",
+      "backToList": "呼叫鏈列表",
+      "prevTrace": "上一條呼叫鏈",
+      "nextTrace": "下一條呼叫鏈",
+      "spanSearch": "搜尋跨度",
+      "prevMatch": "上一個匹配",
+      "nextMatch": "下一個匹配",
+      "hiddenCalls": "摺疊了 {{count}} 個呼叫"
     },
     "compare": {
       "title": "慢/快呼叫鏈對比",

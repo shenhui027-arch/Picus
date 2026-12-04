@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, GitCompareArrows, ListTree, Route, ScrollText, Search, ShieldCheck, Table as TableIcon, BarChart3, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, GitCompareArrows, ListTree, Route, ScrollText, Search, ShieldCheck, Table as TableIcon, BarChart3, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -100,11 +100,30 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
   const [showCriticalPath, setShowCriticalPath] = useState(false);
   const [sortKey, setSortKey] = useState<SpanSortKey>('duration');
   const [sortDesc, setSortDesc] = useState(true);
+  const [spanQuery, setSpanQuery] = useState('');
+  const [matchAt, setMatchAt] = useState(0);
 
   const rows = useMemo(() => waterfallRows(trace.spans), [trace.spans]);
   const failures = useMemo(() => deepestErrors(trace.spans), [trace.spans]);
   const selfTimes = useMemo(() => computeSelfTimes(trace.spans), [trace.spans]);
   const criticalIds = useMemo(() => (showCriticalPath ? computeCriticalPath(trace.spans) : null), [trace.spans, showCriticalPath]);
+
+  // Spans whose name, service, ID or any attribute holds the search, in waterfall order.
+  const matches = useMemo(() => {
+    const needle = spanQuery.trim().toLowerCase();
+    if (!needle) return null;
+    return rows
+      .filter(({ span }) =>
+        [span.name, span.service, span.span_id, ...Object.values(span.attributes ?? {})].some(value => String(value ?? '').toLowerCase().includes(needle)),
+      )
+      .map(({ span }) => span.span_id);
+  }, [rows, spanQuery]);
+  const matchIds = useMemo(() => (matches ? new Set(matches) : null), [matches]);
+  const activeMatch = matches && matches.length > 0 ? matches[Math.min(matchAt, matches.length - 1)] : null;
+  const stepMatch = (by: number) => {
+    if (!matches || matches.length === 0) return;
+    setMatchAt(at => (Math.min(at, matches.length - 1) + by + matches.length) % matches.length);
+  };
 
   const servicePalette = useMemo(() => {
     const map = new Map<string, string>();
@@ -185,47 +204,37 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
   return (
     <Panel className={fill ? 'flex-1' : ''}>
       <section aria-label={t('traces.detail.label')}>
-        <div className="flex flex-wrap items-start gap-x-3 gap-y-2 border-b border-panel-2 px-4 py-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="min-w-0 truncate font-mono text-sm font-semibold leading-[22px]">{root?.name ?? trace.trace_id}</h2>
-              {failed && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
-              {trace.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
-              {isEbpf && (
-                <Tooltip content={(trace.instrumentation ?? []).join(', ')}>
-                  <Badge tone="info">
-                    <span className="inline-flex items-center gap-1"><ShieldCheck size={11} aria-hidden />{t('apm.ebpf')}</span>
-                  </Badge>
-                </Tooltip>
-              )}
-              {(trace.skewed_spans ?? 0) > 0 && (
-                <Badge tone="warn">{t('traces.detail.clockSkew', { count: trace.skewed_spans })}</Badge>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-muted">
-              <span className="inline-flex items-center gap-0.5 font-mono text-dim">
-                {trace.trace_id}
-                <CopyIcon text={trace.trace_id} label={t('traces.detail.copyId')} />
-              </span>
-              <span className="tabular-nums">{formatTime(trace.start, timeZone, 'date')}</span>
-              <span>{t('traces.list.duration')} <b className="font-semibold tabular-nums text-fg">{formatDuration(trace.duration_ms)}</b></span>
-              <span className="tabular-nums">{t('traces.detail.spans', { count: trace.span_count })}</span>
-              <span className="tabular-nums">{t('traces.detail.services', { count: trace.service_count })}</span>
-            </div>
-          </div>
-          <span className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-panel-2 px-4 py-2.5">
+          <h2 className="min-w-0 max-w-[40%] truncate font-mono text-sm font-semibold leading-[22px]" title={root?.name}>{root?.name ?? trace.trace_id}</h2>
+          {failed && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
+          {trace.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
+          {isEbpf && (
+            <Tooltip content={(trace.instrumentation ?? []).join(', ')}>
+              <Badge tone="info">
+                <span className="inline-flex items-center gap-1"><ShieldCheck size={11} aria-hidden />{t('apm.ebpf')}</span>
+              </Badge>
+            </Tooltip>
+          )}
+          {(trace.skewed_spans ?? 0) > 0 && (
+            <Badge tone="warn">{t('traces.detail.clockSkew', { count: trace.skewed_spans })}</Badge>
+          )}
+          <span className="flex min-w-0 flex-1 items-center gap-x-4 text-xs text-muted">
+            <span className="inline-flex min-w-0 items-center gap-0.5 font-mono text-dim" title={trace.trace_id}>
+              <span className="max-w-[10rem] truncate">{trace.trace_id}</span>
+              <CopyIcon text={trace.trace_id} label={t('traces.detail.copyId')} />
+            </span>
+            <span className="shrink-0 tabular-nums">{formatTime(trace.start, timeZone, 'date')}</span>
+            <span className="shrink-0">{t('traces.list.duration')} <b className="font-semibold tabular-nums text-fg">{formatDuration(trace.duration_ms)}</b></span>
+            <span className="shrink-0 tabular-nums">{t('traces.detail.spans', { count: trace.span_count })}</span>
+            <span className="shrink-0 tabular-nums">{t('traces.detail.services', { count: trace.service_count })}</span>
+          </span>
+          <span className="flex shrink-0 items-center gap-2">
             {onCompare && (
               <Button size="sm" variant="secondary" onClick={() => onCompare(trace)}>
                 <GitCompareArrows size={13} aria-hidden />
                 {t('traces.compare.action')}
               </Button>
             )}
-            <Link
-              to={`/explore?tab=logs&${logsParams.toString()}`}
-              className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-[13px] font-medium motion-fast transition-colors hover:bg-panel-2"
-            >
-              {t('traces.detail.viewLogs')}
-            </Link>
             <GrafanaLink source="tempo" query={trace.trace_id} range={traceRange} size="sm" />
             {onClose && (
               <IconButton label={t('traces.detail.close')} onClick={onClose}>
@@ -264,7 +273,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
             })}
           </div>
 
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <div className="ui-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
             {[...servicePalette.map.entries()].map(([svc, bgClass]) => {
               const active = highlightedService === svc;
               const dimmed = highlightedService !== null && !active;
@@ -274,7 +283,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
                   type="button"
                   aria-pressed={active}
                   onClick={() => setHighlightedService(prev => (prev === svc ? null : svc))}
-                  className={`motion-fast inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-[opacity,color,background-color,border-color] ${
+                  className={`motion-fast inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-[opacity,color,background-color,border-color] ${
                     active ? 'border-accent bg-accent-soft text-accent-text' : 'border-line bg-panel text-muted hover:text-fg'
                   } ${dimmed ? 'opacity-45' : ''}`}
                 >
@@ -285,6 +294,43 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
               );
             })}
           </div>
+
+          {view === 'tree' && (
+            <div className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-panel pl-2 pr-0.5 focus-within:border-accent">
+              <Search size={13} aria-hidden className="text-dim" />
+              <input
+                type="search"
+                aria-label={t('traces.detail.spanSearch')}
+                placeholder={t('traces.detail.spanSearch')}
+                value={spanQuery}
+                onChange={event => {
+                  setSpanQuery(event.target.value);
+                  setMatchAt(0);
+                }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    stepMatch(event.shiftKey ? -1 : 1);
+                  } else if (event.key === 'Escape' && spanQuery) {
+                    event.stopPropagation();
+                    setSpanQuery('');
+                  }
+                }}
+                className="h-7 w-36 bg-transparent text-xs text-fg outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden"
+              />
+              {matches && (
+                <span className={`ui-reveal px-1 font-mono text-[11px] tabular-nums ${matches.length === 0 ? 'text-bad-text' : 'text-muted'}`}>
+                  {matches.length === 0 ? '0/0' : `${Math.min(matchAt, matches.length - 1) + 1}/${matches.length}`}
+                </span>
+              )}
+              <IconButton label={t('traces.detail.prevMatch')} disabled={!matches?.length} onClick={() => stepMatch(-1)} className="!size-6">
+                <ChevronUp size={13} aria-hidden />
+              </IconButton>
+              <IconButton label={t('traces.detail.nextMatch')} disabled={!matches?.length} onClick={() => stepMatch(1)} className="!size-6">
+                <ChevronDown size={13} aria-hidden />
+              </IconButton>
+            </div>
+          )}
 
           {view === 'tree' && (
             <Button
@@ -331,6 +377,9 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
               detailedTicks
               highlightedService={highlightedService}
               criticalPathIds={criticalIds}
+              matchIds={matchIds}
+              activeMatchId={activeMatch}
+              hiddenLabel={count => t('traces.detail.hiddenCalls', { count })}
               selectedSpanId={selectedSpan?.span_id ?? null}
               onSelectSpan={setSelectedSpan}
               serviceColorMap={servicePalette.map}
@@ -456,7 +505,13 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
         )}
 
         {view === 'logs' && (
-          <div className="p-4">
+          <div className="flex flex-col gap-2 p-4">
+            <Link
+              to={`/explore?tab=logs&${logsParams.toString()}`}
+              className="self-end text-xs font-medium text-accent-fg motion-fast transition-colors hover:underline"
+            >
+              {t('traces.detail.viewLogs')}
+            </Link>
             {traceLogsQuery.isPending ? (
               <Skeleton height={160} />
             ) : traceLogsQuery.isError ? (

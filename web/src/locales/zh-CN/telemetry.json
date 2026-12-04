@@ -340,8 +340,6 @@
     },
     "list": {
       "label": "调用链列表",
-      "show": "展开列表",
-      "hide": "收起列表",
       "table": "调用链",
       "startTime": "开始时间",
       "entry": "入口",
@@ -422,7 +420,14 @@
       "copyId": "复制 Trace ID",
       "copyValue": "复制值",
       "filterAttributes": "筛选属性",
-      "noAttributeMatch": "没有匹配的属性"
+      "noAttributeMatch": "没有匹配的属性",
+      "backToList": "调用链列表",
+      "prevTrace": "上一条调用链",
+      "nextTrace": "下一条调用链",
+      "spanSearch": "搜索跨度",
+      "prevMatch": "上一个匹配",
+      "nextMatch": "下一个匹配",
+      "hiddenCalls": "折叠了 {{count}} 个调用"
     },
     "compare": {
       "title": "慢/快调用链对比",
