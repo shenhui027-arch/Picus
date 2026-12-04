@@ -5,21 +5,25 @@ import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { Coded } from '../../lib/coded';
 import { formatAgo, formatClock, formatNumber } from '../../lib/format';
-import { useMe, useTimezone } from '../../lib/session';
+import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import { formatTokens } from '../../lib/tokens';
 import {
   Ago,
   Badge,
+  BlockError,
   Button,
   CopyButton,
   EmptyState,
   Expand,
+  IconButton,
   Input,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SkeletonRows,
+  StatusDot,
   Tooltip,
   type Tone,
 } from '../../ui';
@@ -165,7 +169,7 @@ function InvestigatingProgress({
             </span>
             {failedCount > 0 && (
               <span className="inline-flex items-center gap-1 text-bad-text">
-                <span aria-hidden className="size-1.5 rounded-full bg-bad" />
+                <StatusDot tone="bad" size="xs" />
                 {t('progress.failedSteps', { count: failedCount })}
               </span>
             )}
@@ -196,9 +200,11 @@ function InvestigatingProgress({
                 ) : (
                   <CircleCheck size={11} aria-hidden className="shrink-0 text-ok" />
                 )}
-                <span title={call.name} className="shrink-0 font-medium text-muted">
-                  {toolDisplay(call.name, call.kind === 'delegate')}
-                </span>
+                <Tooltip content={call.name}>
+                  <span className="shrink-0 font-medium text-muted">
+                    {toolDisplay(call.name, call.kind === 'delegate')}
+                  </span>
+                </Tooltip>
                 {callSummary && <span className="min-w-0 flex-1 truncate text-dim">{callSummary}</span>}
                 {call.status !== 'running' && call.duration_ms >= 100 && (
                   <span className="shrink-0 font-mono tabular-nums text-dim">{formatSpan(call.duration_ms)}</span>
@@ -238,7 +244,7 @@ function SteerBox({ reportId }: { reportId: number }) {
     >
       <div className="flex gap-2">
         <Input value={clue} onChange={event => setClue(event.target.value)} maxLength={2000} aria-label={t('steer.label')} placeholder={t('steer.placeholder')} />
-        <Button type="submit" size="sm" disabled={steer.isPending || clue.trim() === ''}>{t('steer.send')}</Button>
+        <Button type="submit" disabled={steer.isPending || clue.trim() === ''}>{t('steer.send')}</Button>
       </div>
       {steer.isError ? (
         <p role="alert" className="m-0 text-[13px] text-bad-text">{steer.error.message}</p>
@@ -346,11 +352,11 @@ function StepDetail({ step }: { step: Step }) {
 type StepsQuery = ReturnType<typeof useStepsById>;
 type EvidenceState = 'abnormal' | 'normal' | 'empty' | 'unknown';
 
-const evidenceDot: Record<EvidenceState, string> = {
-  abnormal: 'bg-bad',
-  normal: 'bg-ok',
-  empty: 'bg-line-strong',
-  unknown: 'bg-warn',
+const evidenceTone: Record<EvidenceState, Tone> = {
+  abnormal: 'bad',
+  normal: 'ok',
+  empty: 'neutral',
+  unknown: 'warn',
 };
 
 function useReadableToolName() {
@@ -406,34 +412,35 @@ function EvidenceRows({
                 onClick={() => onToggle(index)}
                 className="motion-fast flex min-w-0 flex-1 flex-wrap items-start gap-x-2 rounded text-left transition-colors hover:text-accent-fg sm:col-span-4 sm:grid sm:grid-cols-subgrid"
               >
-                <span className={cx('mt-2 size-2 shrink-0 rounded-full', evidenceDot[state])} aria-hidden />
+                <StatusDot tone={evidenceTone[state]} size="sm" className="mt-2" />
                 <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
-                <span
-                  title={toolLabel !== item.tool ? item.tool : undefined}
-                  className={cx(
-                    'min-w-0 shrink self-start truncate rounded bg-panel-2 px-1.5 text-xs font-medium leading-[22px] text-code-fg sm:shrink-0 sm:text-center',
-                    toolLabel === item.tool && 'font-mono',
-                  )}
-                >
-                  {toolLabel}
-                </span>
+                <Tooltip content={item.tool} disabled={toolLabel === item.tool}>
+                  <span
+                    className={cx(
+                      'min-w-0 shrink self-start truncate rounded bg-panel-2 px-1.5 text-xs font-medium leading-[22px] text-code-fg sm:shrink-0 sm:text-center',
+                      toolLabel === item.tool && 'font-mono',
+                    )}
+                  >
+                    {toolLabel}
+                  </span>
+                </Tooltip>
                 <span className="order-last min-w-0 basis-full break-words pl-[26px] text-fg sm:order-none sm:flex-1 sm:basis-0 sm:pl-0">
                   {cleanFinding.clean || item.finding}
-                  {item.origin === 'draft' && <QuietMark label={t('evidenceDraft')} hint={t('evidenceDraftHint')} />}
-                  <Truncated report={report} field={`evidence[${index}].finding`} />
                 </span>
               </button>
               <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                {item.origin === 'draft' && <QuietMark label={t('evidenceDraft')} hint={t('evidenceDraftHint')} />}
+                <Truncated report={report} field={`evidence[${index}].finding`} />
                 {item.ref && <InvestigateCitationChip code={item.ref} citedText={cleanFinding.clean || item.finding} />}
-                <button
-                  type="button"
-                  aria-label={cleanFinding.clean || item.finding}
+                <IconButton
+                  label={cleanFinding.clean || item.finding}
+                  tooltip={false}
                   aria-expanded={expanded}
                   onClick={() => onToggle(index)}
-                  className="motion-fast inline-flex size-5 items-center justify-center rounded text-dim transition-colors hover:text-fg"
+                  className="!size-5"
                 >
                   <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${expanded ? 'rotate-90' : ''}`} />
-                </button>
+                </IconButton>
               </div>
             </div>
             {item.source && (
@@ -444,11 +451,9 @@ function EvidenceRows({
             <div className="sm:col-span-full">
             <Expand open={expanded}>
               <div className="ml-[26px] border-l border-line pl-3 pt-1">
-                {steps.isPending && steps.fetchStatus !== 'idle' && <p className="m-0 text-[13px] text-dim">{t('stepsLoading')}</p>}
+                {steps.isPending && steps.fetchStatus !== 'idle' && <SkeletonRows rows={2} label={t('stepsLoading')} />}
                 {steps.isError && (
-                  <p role="alert" className="m-0 text-[13px] text-bad-text">
-                    {t('stepsFailed', { message: steps.error.message })} <button type="button" className="font-semibold underline" onClick={() => void steps.refetch()}>{t('retry')}</button>
-                  </p>
+                  <BlockError message={t('stepsFailed', { message: steps.error.message })} retryLabel={t('retry')} onRetry={() => void steps.refetch()} className="px-0 py-2" />
                 )}
                 {steps.data && (step ? <StepDetail step={step} /> : <p className="m-0 text-[13px] text-warn">{t('stepMissing')}</p>)}
               </div>
@@ -505,7 +510,6 @@ function EvidenceSection({
       )}
       {normal.length > 0 && (
         <BlockFold
-          key={normalHasOpen ? 'normal-open' : 'normal'}
           title={t('panel.normalEvidence', { count: normal.length })}
           count={normal.length}
           tone="ok"
@@ -523,7 +527,6 @@ function EvidenceSection({
       )}
       {empty.length > 0 && (
         <BlockFold
-          key={emptyHasOpen ? 'empty-open' : 'empty'}
           title={t('panel.emptyEvidence', { count: empty.length })}
           count={empty.length}
           defaultOpen={emptyHasOpen}
@@ -548,11 +551,9 @@ function Process({ reportId, pages, active }: { reportId: number; pages: ReturnT
   const earlier = pages.data ? Math.max(0, pages.data.total - pages.data.steps.length) : 0;
   return (
     <div className="flex flex-col gap-2">
-      {pages.isPending && <p className="m-0 text-[13px] text-dim">{t('processLoading')}</p>}
+      {pages.isPending && <SkeletonRows rows={2} label={t('processLoading')} />}
       {pages.error && (
-        <p role="alert" className="m-0 text-[13px] text-bad-text">
-          {t('processFailed', { message: pages.error.message })} <button type="button" className="font-semibold underline" onClick={pages.retry}>{t('retry')}</button>
-        </p>
+        <BlockError message={t('processFailed', { message: pages.error.message })} retryLabel={t('retry')} onRetry={pages.retry} className="px-0 py-2" />
       )}
       {pages.hasEarlier && (
         <button
@@ -653,7 +654,7 @@ function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
           return (
             <li key={index} className="flex flex-col gap-2 rounded-lg border border-panel-2 bg-bg/40 px-3 py-2.5">
               <div className="flex flex-wrap items-start justify-between gap-x-2.5 gap-y-1.5">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-[1_1_220px] flex-wrap items-center gap-2">
                   <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
                   <span className="min-w-0 flex-1 break-words font-medium leading-5 text-fg">
                     {action.title}
@@ -689,7 +690,7 @@ function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
           </li>
         ))}
       </ul>
-      <p className="m-0 mt-2 text-xs text-dim">{t(results.length > 0 ? 'noticeFiled' : 'notice')}</p>
+      {results.length > 0 && <p className="m-0 mt-2 text-xs text-dim">{t('noticeFiled')}</p>}
     </div>
   );
 }
@@ -805,11 +806,9 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const { t: tReports } = useTranslation('reports');
   const { t: tEvidence } = useTranslation('evidence', { useSuspense: false });
   const reasonOf = useReason();
-  const me = useMe();
   const timezone = useTimezone();
-  const role = me.data?.role;
-  const canOperate = role === 'admin' || role === 'operator';
-  const admin = role === 'admin';
+  const canOperate = useCanOperate();
+  const admin = useIsAdmin();
   const status = report.status;
   const active = isActive(status);
   const tone = frameTone[status];
@@ -1031,13 +1030,11 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const impactKvData: KvBlockData | null = useMemo(() => {
     if (snapshotImpactBlock?.data) return snapshotImpactBlock.data as KvBlockData;
     const pairs: NonNullable<KvBlockData['pairs']> = [];
-    if (report.object) pairs.push({ key: t('object'), text: report.object });
-    if (timeWindow) pairs.push({ key: t('window'), text: timeWindow });
     if (report.rca_top_object && report.rca_agreement !== 'top') {
-      pairs.push({ key: t('panel.algorithmTop'), text: report.rca_top_object });
+      pairs.push({ key: t('panel.algorithmTopLabel'), text: report.rca_top_object });
     }
     return pairs.length > 0 ? { pairs } : null;
-  }, [snapshotImpactBlock, report.object, report.rca_top_object, report.rca_agreement, timeWindow, t]);
+  }, [snapshotImpactBlock, report.rca_top_object, report.rca_agreement, t]);
 
   const hasRightRail = ran && (Boolean(topologyData?.nodes?.length) || Boolean(impactKvData?.pairs?.length));
 
@@ -1086,13 +1083,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
           {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
-          {ran && (
-            <Tooltip content={`${absolute(finishedAt)} · ${runUsage}`}>
-              <span className="text-xs text-dim">
-                <Ago at={finishedAt} timezone={timezone} className="text-dim" />
-              </span>
-            </Tooltip>
-          )}
+          {ran && <Ago at={finishedAt} timezone={timezone} className="text-xs text-dim" />}
           <span className="ml-auto flex flex-wrap items-center gap-2">
             {pageQuery.summary && (
               <Link to={pageQuery.summary.path} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent-fg hover:bg-panel-2/60 hover:underline">
@@ -1256,42 +1247,45 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 )}
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-panel-2 bg-bg/45 px-3.5 py-2 text-xs">
-                  <button
-                    type="button"
-                    disabled={evidence.length === 0}
-                    onClick={() => scrollToSection('inv-evidence')}
-                    title={evidence.length > 0 ? t('panel.jumpToEvidence') : undefined}
-                    className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
-                  >
-                    <span className="text-dim">{t('panel.statEvidence')}</span>
-                    <span className="font-mono font-semibold tabular-nums text-fg">{evidence.length}</span>
-                  </button>
+                  <Tooltip content={t('panel.jumpToEvidence')} disabled={evidence.length === 0}>
+                    <button
+                      type="button"
+                      disabled={evidence.length === 0}
+                      onClick={() => scrollToSection('inv-evidence')}
+                      className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
+                    >
+                      <span className="text-dim">{t('panel.statEvidence')}</span>
+                      <span className="font-mono font-semibold tabular-nums text-fg">{evidence.length}</span>
+                    </button>
+                  </Tooltip>
                   <span aria-hidden className="text-line-strong">·</span>
-                  <button
-                    type="button"
-                    disabled={gapCount === 0}
-                    onClick={() => scrollToSection('inv-gaps', true)}
-                    title={gapCount > 0 ? t('panel.jumpToGaps') : undefined}
-                    className={cx(
-                      'motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors disabled:cursor-default disabled:hover:bg-transparent',
-                      gapCount > 0 ? 'text-warn hover:bg-warn-soft/35 hover:brightness-110' : 'text-dim',
-                    )}
-                  >
-                    {gapCount > 0 && <span aria-hidden className="size-1.5 rounded-full bg-warn" />}
-                    <span>{t('panel.statGaps')}</span>
-                    <span className="font-mono font-semibold tabular-nums">{gapCount}</span>
-                  </button>
+                  <Tooltip content={t('panel.jumpToGaps')} disabled={gapCount === 0}>
+                    <button
+                      type="button"
+                      disabled={gapCount === 0}
+                      onClick={() => scrollToSection('inv-gaps', true)}
+                      className={cx(
+                        'motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors disabled:cursor-default disabled:hover:bg-transparent',
+                        gapCount > 0 ? 'text-warn hover:bg-warn-soft/35 hover:brightness-110' : 'text-dim',
+                      )}
+                    >
+                      {gapCount > 0 && <StatusDot tone="warn" size="xs" />}
+                      <span>{t('panel.statGaps')}</span>
+                      <span className="font-mono font-semibold tabular-nums">{gapCount}</span>
+                    </button>
+                  </Tooltip>
                   <span aria-hidden className="text-line-strong">·</span>
-                  <button
-                    type="button"
-                    disabled={checkCountValue === 0}
-                    onClick={() => scrollToSection('inv-checks')}
-                    title={checkCountValue > 0 ? t('panel.jumpToChecks') : undefined}
-                    className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
-                  >
-                    <span className="text-dim">{t('panel.statChecks')}</span>
-                    <span className="font-mono font-semibold tabular-nums text-fg">{checkCountValue}</span>
-                  </button>
+                  <Tooltip content={t('panel.jumpToChecks')} disabled={checkCountValue === 0}>
+                    <button
+                      type="button"
+                      disabled={checkCountValue === 0}
+                      onClick={() => scrollToSection('inv-checks')}
+                      className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
+                    >
+                      <span className="text-dim">{t('panel.statChecks')}</span>
+                      <span className="font-mono font-semibold tabular-nums text-fg">{checkCountValue}</span>
+                    </button>
+                  </Tooltip>
                   <span className="ml-auto inline-flex items-center gap-1.5 text-dim">
                     <span>{t('panel.statDuration')}</span>
                     <span className="font-mono tabular-nums text-muted">{formatSpan(report.duration_ms)}</span>
@@ -1309,9 +1303,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
 
                 {report.run_id !== null && (
                   candidates.isError ? (
-                    <p role="alert" className="m-0 text-[13px] text-bad-text">
-                      {t('rca.loadFailed', { message: candidates.error.message })} <button type="button" className="font-semibold underline" onClick={() => void candidates.refetch()}>{t('retry')}</button>
-                    </p>
+                    <BlockError message={t('rca.loadFailed', { message: candidates.error.message })} retryLabel={t('retry')} onRetry={() => void candidates.refetch()} className="px-0 py-2" />
                   ) : (
                     <div className={status === 'rejected' ? 'opacity-70' : ''}>
                       <RcaCandidates report={report} step={candidates.data} headingClass={style.heading} />
@@ -1393,9 +1385,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 </div>
 
                 {similar.isError ? (
-                  <p role="alert" className="m-0 text-[13px] text-bad-text">
-                    {t('pastCases.loadFailed', { message: similar.error.message })} <button type="button" className="font-semibold underline" onClick={() => void similar.refetch()}>{t('retry')}</button>
-                  </p>
+                  <BlockError message={t('pastCases.loadFailed', { message: similar.error.message })} retryLabel={t('retry')} onRetry={() => void similar.refetch()} className="px-0 py-2" />
                 ) : pastCases.length > 0 && (
                   <BlockFold title={t('pastCases.title')} count={pastCases.length}>
                     <PastCases cases={pastCases} />
@@ -1412,7 +1402,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                     </div>
                   ) : report.object ? (
                     <div className="flex items-center justify-between gap-2 rounded-lg border border-panel-2 bg-bg/45 px-3 py-2.5 text-xs">
-                      <span className="truncate font-mono text-muted">{report.object}</span>
+                      <span className="truncate font-medium text-muted">{tReports('blocks.defaultTitle.topology')}</span>
                       <Link to={`/topology?incident=${incidentId}`} className="inline-flex shrink-0 items-center gap-1 font-medium text-accent-fg hover:underline">
                         <Network size={13} aria-hidden />
                         <span>{t('panel.viewTopology')}</span>
@@ -1464,7 +1454,6 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
   const location = useLocation();
   const { hash } = location;
   const navigate = useNavigate();
-  const me = useMe();
   const reports = useIncidentReports(incidentId);
   const scope = `${incidentId}:${reportId ?? ''}`;
   const [view, setView] = useState<{ scope: string; id: number | null }>({ scope, id: reportId });
@@ -1485,8 +1474,8 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
   const validViewId = hasReport(rawViewId) ? rawViewId : null;
   const picked = validViewId !== null && validViewId !== latestId ? validViewId : null;
   const older = useReport(picked);
-  const role = me.data?.role;
-  const canOperate = role === 'admin' || role === 'operator';
+  const canOperate = useCanOperate();
+  const admin = useIsAdmin();
 
   const hasHash = hash === '#investigation';
   const reportOwned = hasReport(reportId);
@@ -1546,7 +1535,7 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
           <p className="m-0 text-[13px] leading-5 text-muted">{auto.model_configured ? t('neverInvestigated') : t('noModel')}</p>
           {canOperate && (
             <div className="flex flex-wrap items-center gap-3">
-              {!auto.model_configured && <ModelHint admin={role === 'admin'} />}
+              {!auto.model_configured && <ModelHint admin={admin} />}
               <RunButton report={null} incidentId={incidentId} canOperate label={t('start')} onStarted={() => setViewId(null)} />
             </div>
           )}

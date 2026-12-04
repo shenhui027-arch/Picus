@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { memo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
+import { Button, Tooltip } from '../../ui';
 import { stepFailureReason } from './activity';
 import { MarkdownBlocks } from './MarkdownBlocks';
 import { useToolDisplayName } from './toolDisplay';
@@ -67,9 +68,9 @@ function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: Lo
     return (
       <p role="alert" className="m-0 flex flex-wrap items-center gap-2 text-[13px] text-bad">
         {t('steps.resultFailed', { error: loaded.error.message })}
-        <button type="button" onClick={() => void loaded.refetch()} className="rounded border border-line-strong px-2 text-xs text-fg motion-fast transition-colors hover:bg-panel-2">
+        <Button size="sm" variant="secondary" onClick={() => void loaded.refetch()}>
           {t('steps.retry')}
-        </button>
+        </Button>
       </p>
     );
   }
@@ -88,7 +89,11 @@ function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: Lo
   }
   return (
     <>
-      {failure && <p className="m-0 min-w-0 truncate text-xs leading-5 text-bad-text" title={failure}>{failure}</p>}
+      {failure && (
+        <Tooltip content={failure}>
+          <p className="m-0 min-w-0 truncate text-xs leading-5 text-bad-text">{failure}</p>
+        </Tooltip>
+      )}
       {result
         ? <Block title={concluded ? t('steps.conclusion') : title}>{result}</Block>
         : !failure && empty && <p className="m-0 text-[13px] text-dim">{empty}</p>}
@@ -209,17 +214,22 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
         className={`group flex h-9 w-full items-center gap-2.5 px-3 text-left motion-fast transition-colors hover:bg-panel-2 ${step.status === 'error' ? 'bg-bad-soft/60' : ''}`}
       >
         <StatusIcon status={step.status} />
-        <span
-          title={label !== step.name ? step.name : undefined}
-          className={`shrink-0 leading-5 ${delegate || label !== step.name ? 'text-[13px] font-medium text-fg' : 'font-mono text-[12.5px] text-fg'}`}
-        >
-          {label}
-        </span>
+        <Tooltip content={step.name} disabled={label === step.name}>
+          <span
+            className={`shrink-0 leading-5 ${delegate || label !== step.name ? 'text-[13px] font-medium text-fg' : 'font-mono text-[12.5px] text-fg'}`}
+          >
+            {label}
+          </span>
+        </Tooltip>
         <span className={`min-w-0 flex-1 truncate text-[13px] ${step.status === 'error' ? 'text-bad-text' : 'text-muted'}`}>{line}</span>
         {sparkValues && <InlineStepSparkline values={sparkValues} />}
         {step.truncated && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs leading-5 text-warn">{t('steps.truncated')}</span>}
         {step.concluded && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim">{t('steps.concluded')}</span>}
-        {(step.redacted ?? 0) > 0 && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim" title={t('steps.redactedHint')}>{t('steps.redacted', { count: step.redacted })}</span>}
+        {(step.redacted ?? 0) > 0 && (
+          <Tooltip content={t('steps.redactedHint')}>
+            <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim">{t('steps.redacted', { count: step.redacted })}</span>
+          </Tooltip>
+        )}
         {step.status !== 'running' && step.duration_ms >= 100 && <span className="shrink-0 text-xs tabular-nums text-dim">{seconds(step.duration_ms)}</span>}
         <ChevronRight size={14} aria-hidden className={`shrink-0 text-dim motion-base transition-transform group-hover:text-muted ${open ? 'rotate-90' : ''}`} />
       </button>

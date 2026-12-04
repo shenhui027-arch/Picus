@@ -91,6 +91,7 @@
     },
     "absent": "Not connected",
     "absentLabel": "Not connected",
+    "healthyPrefix": "Healthy",
     "idleCount": "{{count}} idle",
     "trafficUnknownCount": "{{count}} traffic unknown",
     "none": "None yet",

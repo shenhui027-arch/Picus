@@ -1,3 +1,4 @@
+import { AlertTriangle, Bell, Lock, Plus, Send } from 'lucide-react';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -6,7 +7,7 @@ import { useTimezone } from '../../lib/session';
 import { boundChat, imbotUrl, useChats, usePlatforms, type PlatformId } from '../imbot/api';
 import { formatTime } from '../incidents/time';
 import {
-  Button, EmptyState, Field, InfoTip, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Switch,
+  Button, EmptyState, Field, InfoTip, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, StaleStrip, StatusPill, Switch,
   Table, TBody, Td, Th, THead, toast, Tooltip, Tr, WarningBanner, type Tone,
 } from '../../ui';
 import {
@@ -82,11 +83,6 @@ function ImbotTarget({ platform, chat, onPlatform, onChat, keep }: {
 }
 
 const td = 'align-top';
-const skeleton = (label: string) => (
-  <div role="status" aria-label={label} className="flex flex-col gap-3 px-4 py-4">
-    {[0, 1, 2].map(row => <div key={row} className="ui-skeleton h-5 rounded-md" />)}
-  </div>
-);
 
 /** Adds a channel, or edits one: the stored address and secret are never shown, so empty means "keep" unless they cannot be decrypted. */
 function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => void }) {
@@ -248,7 +244,7 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
         ) : (
           <span className="flex flex-wrap gap-1.5">
             {/* A disabled button gets no pointer events, so the reason hangs on a focusable wrapper. */}
-            {channel.credentials_ok ? sendTest : <Tooltip content={t('channels.sendTestBlocked')}><span tabIndex={0} className="inline-flex">{sendTest}</span></Tooltip>}
+            {channel.credentials_ok ? sendTest : <Tooltip content={t('channels.sendTestBlocked')}><span tabIndex={0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none">{sendTest}</span></Tooltip>}
             <Button size="sm" onClick={onEdit}>{t('channels.edit')}</Button>
             <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>{t('channels.delete')}</Button>
           </span>
@@ -281,16 +277,18 @@ function DeliveriesPanel() {
   const stale = deliveries.isPlaceholderData;
   useEffect(() => {
     const last = Math.max(1, Math.ceil(total / deliveriesPageSize));
-    if (!stale && page > last) setPage(last);
-  }, [stale, total, page]);
+    if (deliveries.data && !stale && page > last) setPage(last);
+  }, [deliveries.data, stale, total, page]);
   return (
-    <Panel title={t('deliveries.title')} className="overflow-x-auto">
-      {deliveries.isPending && skeleton(t('deliveries.loading'))}
-      {deliveries.isError && <EmptyState tone="bad" title={t('deliveries.failed')} action={<Button onClick={() => void deliveries.refetch()}>{t('deliveries.retry')}</Button>}>{deliveries.error.message}</EmptyState>}
-      {deliveries.data?.total === 0 && <EmptyState title={t('deliveries.empty')} />}
+    <Panel title={t('deliveries.title')}>
+      {deliveries.isPending && !deliveries.data && <SkeletonRows rows={3} label={t('deliveries.loading')} />}
+      {deliveries.isError && !deliveries.data && <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('deliveries.failed')} action={<Button size="sm" onClick={() => void deliveries.refetch()}>{t('deliveries.retry')}</Button>}>{deliveries.error.message}</EmptyState>}
+      {deliveries.isError && deliveries.data && <StaleStrip onRetry={() => void deliveries.refetch()} className="rounded-none border-x-0 border-t-0" />}
+      {deliveries.data?.total === 0 && <EmptyState icon={<Send size={20} />} title={t('deliveries.empty')} />}
       {deliveries.data && deliveries.data.total > 0 && (
         <>
-          <Table className="min-w-[820px]">
+          <div className="overflow-x-auto">
+            <Table className="min-w-[820px]">
             <THead>
               <Tr>
                 <Th>{t('deliveries.columns.time')}</Th><Th>{t('deliveries.columns.channel')}</Th><Th>{t('deliveries.columns.event')}</Th><Th>{t('deliveries.columns.incident')}</Th>
@@ -316,7 +314,8 @@ function DeliveriesPanel() {
                 </Tr>
               ))}
             </TBody>
-          </Table>
+            </Table>
+          </div>
           <Pagination page={page} pageSize={deliveriesPageSize} total={deliveries.data.total} onPage={setPage} />
         </>
       )}
@@ -339,18 +338,19 @@ export function ChannelsSection() {
       {broken > 0 && <WarningBanner title={t('channels.brokenBanner', { count: broken })} />}
       {form && <ChannelForm key={form === 'new' ? 'new' : form.id} channel={form === 'new' ? undefined : form} onDone={() => setEditing(null)} />}
       <Panel
-        className="overflow-x-auto"
         title={t('title')}
-        actions={channels.data && !form && <Button variant="primary" size="sm" onClick={() => setEditing('new')}>{t('channels.add')}</Button>}
+        actions={channels.data && !form && <Button variant="primary" size="sm" onClick={() => setEditing('new')}><Plus size={14} aria-hidden />{t('channels.add')}</Button>}
       >
-        {channels.isPending && skeleton(t('channels.loading'))}
-        {forbidden && <EmptyState title={t('channels.forbidden')} />}
-        {channels.isError && !forbidden && (
-          <EmptyState tone="bad" title={t('channels.failed')} action={<Button onClick={() => void channels.refetch()}>{t('channels.retry')}</Button>}>{channels.error.message}</EmptyState>
+        {channels.isPending && !channels.data && <SkeletonRows rows={3} label={t('channels.loading')} />}
+        {forbidden && <EmptyState icon={<Lock size={20} />} title={t('channels.forbidden')} />}
+        {channels.isError && !forbidden && !channels.data && (
+          <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('channels.failed')} action={<Button size="sm" onClick={() => void channels.refetch()}>{t('channels.retry')}</Button>}>{channels.error.message}</EmptyState>
         )}
-        {channels.data?.total === 0 && <EmptyState title={t('channels.empty')} />}
+        {channels.isError && !forbidden && channels.data && <StaleStrip onRetry={() => void channels.refetch()} className="rounded-none border-x-0 border-t-0" />}
+        {channels.data?.total === 0 && <EmptyState icon={<Bell size={20} />} title={t('channels.empty')} />}
         {channels.data && channels.data.total > 0 && (
-          <Table className="min-w-[820px]">
+          <div className="overflow-x-auto">
+            <Table className="min-w-[820px]">
             <THead>
               <Tr>
                 <Th>{t('channels.columns.name')}</Th><Th>{t('channels.columns.kind')}</Th><Th>{t('channels.columns.target')}</Th>
@@ -360,7 +360,8 @@ export function ChannelsSection() {
             <TBody>
               {channels.data.items.map(channel => <ChannelRow key={channel.id} channel={channel} onEdit={() => setEditing(channel.id)} />)}
             </TBody>
-          </Table>
+            </Table>
+          </div>
         )}
       </Panel>
       {channels.data && <DeliveriesPanel />}

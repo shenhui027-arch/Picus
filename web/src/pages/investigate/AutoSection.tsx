@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { useMe } from '../../lib/session';
-import { Button, EmptyState, InfoTip, Input, Panel, Switch } from '../../ui';
+import { useIsAdmin, useMe } from '../../lib/session';
+import { BlockError, Button, EmptyState, InfoTip, Input, Panel, SkeletonRows, Switch, ToggleChips } from '../../ui';
 import { useChatModels } from '../llm/api';
 import { useInvestigationSettings, useSaveInvestigationSettings, type InvestigationSettings } from './api';
 
@@ -15,9 +15,7 @@ function ModelStatus({ admin }: { admin: boolean }) {
   if (models.isPending) return null;
   if (models.isError) {
     return (
-      <p role="alert" className="m-0 text-[13px] text-bad-text">
-        {t('modelUnknown')} <button type="button" className="font-semibold underline" onClick={() => void models.refetch()}>{t('retry')}</button>
-      </p>
+      <BlockError message={t('modelUnknown')} retryLabel={t('retry')} onRetry={() => void models.refetch()} className="px-0 py-2" />
     );
   }
   const id = models.data.defaults.investigation;
@@ -53,15 +51,6 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
   const validHourly = Number.isInteger(hourly) && hourly >= 1 && hourly <= 100;
   const used = saved.used_this_hour;
 
-  const toggle = (level: string) => {
-    setDone(false);
-    setSeverities(current => {
-      const next = new Set(current);
-      if (!next.delete(level)) next.add(level);
-      return next;
-    });
-  };
-
   return (
     <form
       className="flex flex-col gap-4 px-4 py-4"
@@ -82,14 +71,16 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
 
       <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0" disabled={!admin}>
         <legend className="mb-1 p-0 text-[13px] font-medium"><span className="inline-flex items-center gap-1.5">{t('severities')}<InfoTip>{t('severitiesHint')}</InfoTip></span></legend>
-        <div className="flex flex-wrap gap-4">
-          {levels.map(level => (
-            <label key={level} className="inline-flex items-center gap-1.5 text-[13px]">
-              <input type="checkbox" checked={severities.has(level)} onChange={() => toggle(level)} className="accent-accent" />
-              <span className="font-mono">{level}</span>
-            </label>
-          ))}
-        </div>
+        <ToggleChips
+          aria-label={t('severities')}
+          disabled={!admin}
+          value={levels.filter(level => severities.has(level))}
+          onChange={next => {
+            setDone(false);
+            setSeverities(new Set(next));
+          }}
+          options={levels.map(level => ({ value: level, label: <span className="font-mono">{level}</span> }))}
+        />
       </fieldset>
 
       <div className="flex flex-col gap-1">
@@ -171,7 +162,7 @@ export function AutoSection() {
   const { t } = useTranslation('investigate', { keyPrefix: 'auto' });
   const me = useMe();
   const settings = useInvestigationSettings();
-  const admin = me.data?.role === 'admin';
+  const admin = useIsAdmin();
 
   return (
     <div className="flex max-w-[720px] flex-col gap-4">
@@ -181,9 +172,9 @@ export function AutoSection() {
       {me.data && !admin && <p className="m-0 text-[13px] text-muted">{t('adminOnly')}</p>}
       <ModelStatus admin={admin} />
       <Panel>
-        {settings.isPending && <EmptyState compact title={t('loading')} />}
+        {settings.isPending && <SkeletonRows rows={3} label={t('loading')} />}
         {settings.isError && (
-          <EmptyState tone="bad" title={t('loadFailed')} action={<Button onClick={() => void settings.refetch()}>{t('retry')}</Button>}>
+          <EmptyState compact tone="bad" title={t('loadFailed')} action={<Button size="sm" onClick={() => void settings.refetch()}>{t('retry')}</Button>}>
             {settings.error.message}
           </EmptyState>
         )}

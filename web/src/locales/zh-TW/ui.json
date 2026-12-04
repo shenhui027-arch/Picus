@@ -24,5 +24,11 @@
   "assistant": {
     "ask": "問 Picus",
     "askAbout": "就 {{name}} 問 Picus"
-  }
+  },
+  "copy": {
+    "action": "複製",
+    "done": "已複製",
+    "failed": "複製失敗，請手動選中"
+  },
+  "stale": "這次重新整理沒讀到，顯示的是上一次的資料；會自動重試"
 }

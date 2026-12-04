@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { ExternalLink, Globe, Lock, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useMe, useTimezone } from '../../lib/session';
+import { useIsAdmin, useTimezone } from '../../lib/session';
 import {
   Badge,
   Button,
@@ -41,6 +41,7 @@ export function ShareDialog({
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   const updateVis = useUpdateVisibility(page.id);
+  const radioRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const pageTitle = resolveLabel(page.title_key, page.title) || `#${page.id}`;
   const currentUrl = fullUrl(page.path || `/reports/${page.id}`);
   const pinnedVersion = version ?? page.current_version;
@@ -89,17 +90,28 @@ export function ShareDialog({
               )}
             </div>
             <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={t('share.visibilityLabel')}>
-              {options.map(opt => {
+              {options.map((opt, idx) => {
                 const Icon = opt.icon;
                 const active = page.visibility === opt.value;
                 return (
                   <button
                     key={opt.value}
+                    ref={el => {
+                      radioRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    tabIndex={active ? 0 : -1}
                     disabled={!page.can_manage_visibility || updateVis.isPending}
                     onClick={() => handleVisibility(opt.value)}
+                    onKeyDown={e => {
+                      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+                      e.preventDefault();
+                      const nextIdx = (idx + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+                      handleVisibility(options[nextIdx].value);
+                      radioRefs.current[nextIdx]?.focus();
+                    }}
                     className={cx(
                       'flex flex-col items-start gap-1 rounded-[9px] border p-3 text-left transition-colors',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
@@ -184,12 +196,12 @@ export function RestoreDeletedPopover({
 }) {
   const { t } = useTranslation('reports');
   const timezone = useTimezone();
-  const me = useMe();
+  const isAdmin = useIsAdmin();
   const restore = useRestorePage();
   const [open, setOpen] = useState(false);
   const [manualId, setManualId] = useState('');
 
-  if (me.data?.role !== 'admin') return null;
+  if (!isAdmin) return null;
 
   const triggerRestore = (id: number) => {
     restore.mutate(id, {
@@ -215,7 +227,7 @@ export function RestoreDeletedPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="ghost">
+        <Button variant="secondary">
           <RotateCcw size={13} aria-hidden />
           {t('restore.trigger')}
         </Button>

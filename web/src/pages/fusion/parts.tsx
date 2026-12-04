@@ -1,6 +1,6 @@
 import { Lock, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { IconButton, Input, Tooltip } from '../../ui';
+import { Button, IconButton, Input, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 
 export type Pair = [string, string];
@@ -36,24 +36,23 @@ export function LabelPairs({ value, onChange, lockedKeys = [], lockNote, disable
             <div className="relative min-w-0 flex-1">
               {locked && <Lock size={10} aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-dim" />}
               <Input id={idPrefix && i === 0 ? idPrefix : undefined} value={k} readOnly={locked} disabled={disabled} aria-label={t('labels.key')} placeholder={t('labels.key')} spellCheck={false}
-                onChange={e => set(i, [e.target.value, v])} className={cx('font-mono text-xs', locked && 'pl-6 text-muted', compact && 'h-7')} />
+                onChange={e => set(i, [e.target.value, v])} className={cx('font-mono text-xs', locked && 'pl-6 text-muted', compact && '!h-7')} />
             </div>
             <span aria-hidden className="text-dim">=</span>
             <Input value={v} disabled={disabled} aria-label={t('labels.value')} placeholder={t('labels.value')} spellCheck={false}
-              onChange={e => set(i, [k, e.target.value])} className={cx('min-w-0 flex-1 font-mono text-xs', compact && 'h-7')} />
+              onChange={e => set(i, [k, e.target.value])} className={cx('min-w-0 flex-1 font-mono text-xs', compact && '!h-7')} />
             {locked ? (
-              <Tooltip content={lockNote ?? t('labels.locked')}><span tabIndex={0} className="grid size-8 shrink-0 place-items-center text-dim"><Lock size={13} aria-label={t('labels.locked')} /></span></Tooltip>
+              <Tooltip content={lockNote ?? t('labels.locked')}><span tabIndex={0} className={cx('grid shrink-0 place-items-center text-dim', compact ? 'size-7' : 'size-8')}><Lock size={13} aria-label={t('labels.locked')} /></span></Tooltip>
             ) : (
-              <IconButton label={t('labels.remove')} disabled={disabled} onClick={() => onChange(value.filter((_, n) => n !== i))}><X size={14} aria-hidden /></IconButton>
+              <IconButton size={compact ? 'sm' : 'md'} tone="danger" label={t('labels.remove')} disabled={disabled} onClick={() => onChange(value.filter((_, n) => n !== i))}><X size={14} aria-hidden /></IconButton>
             )}
           </div>
         );
       })}
       <div>
-        <button type="button" disabled={disabled} onClick={() => onChange([...value, ['', '']])}
-          className="motion-fast inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-60">
+        <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onChange([...value, ['', '']])}>
           <Plus size={13} aria-hidden />{t('labels.add')}
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -120,6 +120,7 @@
     "relatedFault": "Related fault: {{title}}",
     "viewAnalysis": "View analysis",
     "empty": "No active alerts",
+    "emptyHint": "No alerts are currently firing or resolving.",
     "emptyFiltered": "No active alerts match this filter",
     "showAll": "Show all active alerts",
     "loading": "Loading active alerts",

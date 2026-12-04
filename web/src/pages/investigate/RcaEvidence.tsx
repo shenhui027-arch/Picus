@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock, formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, CopyButton, Expand, Tooltip, type Tone } from '../../ui';
+import { Badge, CopyButton, Expand, StatusDot, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import type { Step } from '../assistant/types';
 import { extractInlineRefs } from '../reports/format';
@@ -109,7 +109,7 @@ function VerdictNote({ data }: { data: RcaVerdictData }) {
   const siteTimes = useSiteTimes();
   const note = siteTimes(rcaVerdictNote(data) ?? undefined);
   if (!note) return null;
-  return <p className="m-0 truncate text-xs text-dim" title={note}>{note}</p>;
+  return <Tooltip content={note}><p className="m-0 truncate text-xs text-dim">{note}</p></Tooltip>;
 }
 
 /** Which scopes were mixed under one name; shown instead of evidence the tools would not give. */
@@ -267,9 +267,7 @@ function CandidateRow({
                 const rank = candidate.ranks?.[signal];
                 const known = typeof rank === 'number' && rank > 0 && !neutral.has(signal);
                 return (
-                  <Tooltip key={signal} content={`${t(`signal.${signal}`)}: ${known ? `#${rank}` : t('unknown')}`}>
-                    <span className={cx('size-1.5 rounded-full', known ? (selected ? 'bg-ok' : 'bg-accent-fg') : 'bg-line-strong')} />
-                  </Tooltip>
+                  <StatusDot key={signal} tone={known ? (selected ? 'ok' : 'accent') : 'neutral'} size="xs" />
                 );
               })}
             </span>
@@ -288,10 +286,12 @@ function CandidateRow({
       </div>
 
       {(cleanReason.clean || change) && (
-        <p className="m-0 mt-1 truncate pl-6 text-xs text-muted" title={cleanReason.clean || change || ''}>
-          {cleanReason.clean || change}
-          {reasonMark}
-        </p>
+        <Tooltip content={cleanReason.clean || change || ''}>
+          <p className="m-0 mt-1 truncate pl-6 text-xs text-muted">
+            {cleanReason.clean || change}
+            {reasonMark}
+          </p>
+        </Tooltip>
       )}
 
       <Expand open={open}>

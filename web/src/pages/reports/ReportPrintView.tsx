@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, buttonClass, EmptyState, Spinner, ToggleChips, toast } from '../../ui';
+import { Badge, Button, buttonClass, EmptyState, Segmented, Spinner, Tooltip, toast } from '../../ui';
 import { cx } from '../../ui/cx';
 import { describeError, useVersionExport } from './api';
 import { localizeSnapshotBlocks } from './blocks/PageView';
@@ -15,16 +15,16 @@ import { buildDeck } from './reportDeck';
 import { buildVersionExportDoc } from './reportDoc';
 import { ReportExportDocument } from './ReportExportDocument';
 
-function PrintSkeleton() {
+function PrintSkeleton({ label }: { label: string }) {
   return (
-    <div className="space-y-4 animate-pulse motion-reduce:animate-none">
-      <div className="h-24 rounded-[10px] border border-panel-2 bg-panel" />
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div role="status" aria-label={label} className="space-y-4">
+      <div aria-hidden className="ui-skeleton h-24 rounded-[10px] border border-panel-2 bg-panel" />
+      <div aria-hidden className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {Array.from({ length: 4 }).map((_, idx) => (
-          <div key={idx} className="h-16 rounded-[10px] border border-panel-2 bg-panel" />
+          <div key={idx} className="ui-skeleton h-16 rounded-[10px] border border-panel-2 bg-panel" />
         ))}
       </div>
-      <div className="h-64 rounded-[10px] border border-panel-2 bg-panel" />
+      <div aria-hidden className="ui-skeleton h-64 rounded-[10px] border border-panel-2 bg-panel" />
     </div>
   );
 }
@@ -187,49 +187,45 @@ export function ReportPrintView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <ToggleChips
-              single
-              aria-label={t('export.layoutLabel')}
-              value={[layout]}
-              onChange={vals => {
-                const next = vals[0] as 'slides' | 'document' | undefined;
-                if (next) setLayout(next);
-              }}
+            <Segmented
+              label={t('export.layoutLabel')}
+              value={layout}
+              onChange={setLayout}
               options={[
                 { value: 'document', label: t('export.layoutDocument') },
                 { value: 'slides', label: t('export.layoutSlides') },
               ]}
             />
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!exportQuery.data || downloadingWord}
-              title={t('export.wordHint')}
-              onClick={() => void handleDownloadWord()}
-            >
-              {downloadingWord ? <Spinner size={12} /> : <FileText size={13} aria-hidden />}
-              <span>{t('export.word')}</span>
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!exportQuery.data || downloadingHtml}
-              title={t('export.htmlLightHint')}
-              onClick={() => void handleDownloadHtml()}
-            >
-              {downloadingHtml ? <Spinner size={12} /> : <FileCode size={13} aria-hidden />}
-              <span>{t('export.html')}</span>
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!exportQuery.data || renderingCharts}
-              title={t('export.printHint')}
-              onClick={() => window.print()}
-            >
-              {renderingCharts ? <Spinner size={12} /> : <Printer size={13} aria-hidden />}
-              <span>{t('export.printAction')}</span>
-            </Button>
+            <Tooltip content={t('export.wordHint')}>
+              <Button
+                variant="secondary"
+                disabled={!exportQuery.data || downloadingWord}
+                onClick={() => void handleDownloadWord()}
+              >
+                {downloadingWord ? <Spinner size={12} /> : <FileText size={13} aria-hidden />}
+                <span>{t('export.word')}</span>
+              </Button>
+            </Tooltip>
+            <Tooltip content={t('export.htmlLightHint')}>
+              <Button
+                variant="secondary"
+                disabled={!exportQuery.data || downloadingHtml}
+                onClick={() => void handleDownloadHtml()}
+              >
+                {downloadingHtml ? <Spinner size={12} /> : <FileCode size={13} aria-hidden />}
+                <span>{t('export.html')}</span>
+              </Button>
+            </Tooltip>
+            <Tooltip content={t('export.printHint')}>
+              <Button
+                variant="primary"
+                disabled={!exportQuery.data || renderingCharts}
+                onClick={() => window.print()}
+              >
+                {renderingCharts ? <Spinner size={12} /> : <Printer size={13} aria-hidden />}
+                <span>{t('export.printAction')}</span>
+              </Button>
+            </Tooltip>
           </div>
         </div>
       </div>
@@ -245,7 +241,7 @@ export function ReportPrintView({
           )}
         >
           {exportQuery.isPending ? (
-            <PrintSkeleton />
+            <PrintSkeleton label={t('common:loading')} />
           ) : exportQuery.isError || !exportQuery.data ? (
             <EmptyState
               tone={is404 ? 'neutral' : 'bad'}

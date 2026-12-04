@@ -3,8 +3,8 @@ import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
-import { useMe, useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Input, Spinner, Textarea, toast, ToggleChips, Tooltip, type Tone } from '../../ui';
+import { useIsAdmin, useTimezone } from '../../lib/session';
+import { Badge, Button, buttonClass, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, IconButton, Input, Spinner, StaleStrip, Textarea, toast, ToggleChips, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { ManagedDeliveryButton } from '../managed/ManagedDelivery';
 import {
@@ -19,9 +19,8 @@ import {
  */
 export function AlertmanagerBar() {
   const { t } = useTranslation('alertpolicy');
-  const me = useMe();
   const status = useAmStatus();
-  const admin = me.data?.role === 'admin';
+  const admin = useIsAdmin();
   const [importing, setImporting] = useState(false);
   const [history, setHistory] = useState(false);
   const [open, setOpen] = useState(false);
@@ -66,17 +65,14 @@ export function AlertmanagerBar() {
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Tooltip content={t('am.refresh')}>
-            <button type="button" aria-label={t('am.refresh')} onClick={() => void status.refetch()}
-              className="motion-fast grid size-8 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
-              <RefreshCw size={14} aria-hidden className={cx(status.isFetching && 'animate-spin')} />
-            </button>
-          </Tooltip>
+          <IconButton size="sm" label={t('am.refresh')} onClick={() => void status.refetch()}>
+            <RefreshCw size={14} aria-hidden className={cx(status.isFetching && 'animate-spin')} />
+          </IconButton>
           <Button size="sm" variant="ghost" onClick={() => setHistory(true)}><History size={14} aria-hidden />{t('am.history')}</Button>
           {admin && s && s.mode !== 'none' && (
             s.public_url_set || s.mode === 'bundled'
               ? <a href={configFileURL} download className={buttonClass({ size: 'sm', variant: 'ghost' })}><Download size={14} aria-hidden />{t('am.download')}</a>
-              : <Tooltip content={t('am.publicUrlMissing')}><span><Button size="sm" variant="ghost" disabled><Download size={14} aria-hidden />{t('am.download')}</Button></span></Tooltip>
+              : <Tooltip content={t('am.publicUrlMissing')}><span tabIndex={0} className="inline-flex [&>button:disabled]:pointer-events-none"><Button size="sm" variant="ghost" disabled><Download size={14} aria-hidden />{t('am.download')}</Button></span></Tooltip>
           )}
           {s?.mode === 'external' && <ManagedDeliveryButton kind="alertmanager" />}
           {admin && <Button size="sm" variant={unmanaged ? 'primary' : undefined} onClick={() => setImporting(true)}><Import size={14} aria-hidden />{t('am.import')}</Button>}
@@ -144,16 +140,18 @@ function ImportDialog({ canReadRunning, onClose }: { canReadRunning: boolean; on
                 ...(canReadRunning ? [{ value: 'alertmanager' as const, label: t('import.fromRunning') }] : []),
               ]} />
             {source === 'file' && (
-              <button type="button" onClick={() => picker.current?.click()}
-                onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
-                onDrop={e => { e.preventDefault(); setDragging(false); readFile(e.dataTransfer.files[0]); }}
-                className={cx('motion-base flex h-36 flex-col items-center justify-center gap-2 rounded-xl border border-dashed text-[13px] transition-colors',
-                  dragging ? 'border-accent bg-accent-soft/40 text-fg' : 'border-line-strong text-muted hover:border-dim hover:text-fg')}>
-                <FileUp size={20} aria-hidden className="text-dim" />
-                {fileName ? <span className="font-mono text-xs text-fg">{fileName}</span> : t('import.drop')}
+              <>
+                <button type="button" onClick={() => picker.current?.click()}
+                  onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+                  onDrop={e => { e.preventDefault(); setDragging(false); readFile(e.dataTransfer.files[0]); }}
+                  className={cx('motion-base flex h-36 flex-col items-center justify-center gap-2 rounded-xl border border-dashed text-[13px] transition-colors',
+                    dragging ? 'border-accent bg-accent-soft/40 text-fg' : 'border-line-strong text-muted hover:border-dim hover:text-fg')}>
+                  <FileUp size={20} aria-hidden className="text-dim" />
+                  {fileName ? <span className="font-mono text-xs text-fg">{fileName}</span> : t('import.drop')}
+                </button>
                 <input ref={picker} type="file" accept=".yml,.yaml,text/yaml,text/plain" aria-label={t('import.fromFile')} className="hidden"
                   onChange={e => { readFile(e.target.files?.[0]); e.target.value = ''; }} />
-              </button>
+              </>
             )}
             {source === 'paste' && (
               <Textarea editor rows={12} value={text} onChange={e => setText(e.target.value)} spellCheck={false} aria-label={t('import.fromPaste')} placeholder={t('import.pastePlaceholder')} className="max-h-[50vh] text-xs" />
@@ -284,13 +282,14 @@ function useConflictText() {
 
 /** A rollback refused because something it would undo has changed since: the refusal, then what changed. */
 function useRollbackError() {
+  const { i18n } = useTranslation('alertpolicy');
   const conflictText = useConflictText();
   return (error: Error | null) => {
     if (!error) return undefined;
     if (error instanceof ApiError && error.code === 'alertpolicy.rollback_conflict') {
       const d = error.details ?? {};
       const list = conflictText((d.entries as EntryRef[] | undefined) ?? [], (d.channels as ChannelConflict[] | undefined) ?? []);
-      if (list) return `${error.message}：${list}`;
+      if (list) return `${error.message}${i18n.language.startsWith('en') ? ': ' : '：'}${list}`;
     }
     return error.message;
   };
@@ -333,9 +332,10 @@ function ImportHistory({ open, onClose, admin }: { open: boolean; onClose: () =>
   return (
     <Drawer open={open} onClose={onClose} title={t('history.title')} width="w-[min(520px,100vw)]">
       <div className="flex flex-col gap-2 px-5 py-4">
-      {list.isPending && <div className="flex flex-col gap-2">{[0, 1, 2].map(i => <div key={i} className="ui-skeleton h-14 rounded-lg" />)}</div>}
-      {list.isError && <EmptyState tone="bad" title={t('history.failed')}>{list.error.message}</EmptyState>}
-      {list.data?.length === 0 && <EmptyState title={t('history.empty')} />}
+      {list.isPending && !list.data && <div className="flex flex-col gap-2">{[0, 1, 2].map(i => <div key={i} className="ui-skeleton h-14 rounded-lg" />)}</div>}
+      {list.isError && !list.data && <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('history.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>}
+      {list.isError && list.data && <StaleStrip onRetry={() => void list.refetch()} />}
+      {list.data?.length === 0 && <EmptyState icon={<History size={20} />} title={t('history.empty')} />}
       <ol className="m-0 flex list-none flex-col gap-2 p-0">
         {list.data?.map((r, i) => {
           const stuck = r.status === 'applying' && r.revert_issue != null;

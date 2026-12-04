@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { canAccessItem, primaryNavItems, type NavGroupKey, type NavItem } from '../../app/nav';
 import { useNavCounts, type NavCountEntry, type NavCountState, type NavCountValues } from '../../app/navApi';
-import { useComponents, useMe, useTimezone, type ComponentStatus } from '../../lib/session';
+import { useCanOperate, useComponents, useIsAdmin, useMe, useTimezone, type ComponentStatus } from '../../lib/session';
 import { Ago, Button, Donut, Gauge, Page, PageHeader, WarningBanner, type ChartSegment, type Tone } from '../../ui';
 import { useSkills } from '../skills/api';
 import { useHomeAssets, useHomeChanges, type Asset, type AssetKind, type Change } from '../home/api';
@@ -80,7 +80,9 @@ function moduleBadge(
     if (assetTone === 'bad') return { tone: 'bad', label: t('overview.badges.abnormal') };
     if (assetTone === 'warn') return { tone: 'warn', label: t('overview.badges.attention') };
     if (assetTone === 'ok') return { tone: 'ok', label: t('overview.badges.healthy') };
+    if (asset?.partial) return { tone: 'warn', label: t('overview.badges.attention') };
     if (asset && asset.unknown > asset.total / 2) return { tone: 'neutral', label: t('overview.badges.unknownMajority') };
+    return { tone: 'neutral', label: t('overview.badges.partial') };
   }
   return { tone: 'ok', label: t('overview.badges.ready') };
 }
@@ -189,7 +191,9 @@ function ModuleCard({
       ? { tone: 'bad', label: t('overview.states.error') }
       : state === 'absent'
         ? { tone: 'neutral', label: t('overview.states.absent') }
-        : null;
+        : state === 'ok'
+          ? { tone: 'neutral', label: t('overview.states.empty') }
+          : null;
 
   let detail: string;
   if (live) {
@@ -286,8 +290,8 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
     return map;
   }, [assetsQuery.data?.items]);
 
-  const canConfigure = user?.role === 'admin' || user?.role === 'operator';
-  const isAdmin = user?.role === 'admin';
+  const canConfigure = useCanOperate();
+  const isAdmin = useIsAdmin();
   const loading = countsQuery.isPending && !countsQuery.data;
   const hasItems = (key: string) => group === 'automation' && countItems[key]?.state === 'ok' && (countItems[key]?.counts?.total ?? 0) > 0;
   const { workflowsQuery, inspectionsQuery } = useAutomationLists(hasItems('workflows'), hasItems('inspections'));
@@ -309,6 +313,7 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
               void countsQuery.refetch();
               void assetsQuery.refetch();
               void changesQuery.refetch();
+              void componentsQuery.refetch();
               const keys =
                 group === 'observe'
                   ? [['telemetry', 'services'], ['topology', 'graph'], ['home', 'incidents']]

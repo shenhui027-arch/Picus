@@ -9,8 +9,6 @@ import { Chat, type ChatHeader } from './Chat';
 import { ConversationPane, paneFold, paneWidth, usePaneFolded, usePaneNarrow } from './ConversationPane';
 import { useCompactConversation, useDeleteConversation, useRenameConversation } from './api';
 
-const iconButton = 'grid size-7 place-items-center rounded-md motion-fast transition-colors';
-
 /** Opens the pane (folded, or a drawer on a narrow window), and starts a new conversation while the pane's own button is out of sight. */
 function PaneButtons({ shown, onOpen, onNew }: { shown: boolean; onOpen: () => void; onNew: () => void }) {
   const { t } = useTranslation('assistant');
@@ -60,7 +58,7 @@ function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, on
   }
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-x-2 px-3">
+    <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-1.5">
       <PaneButtons shown={!paneShown} onOpen={onOpenPane} onNew={onNew} />
       {editing ? (
         <form
@@ -79,16 +77,12 @@ function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, on
             onKeyDown={event => event.key === 'Escape' && setEditing(false)}
             className="h-8 min-w-0 max-w-[420px] flex-1 rounded-lg border border-line-strong bg-panel px-2.5 text-[15px] font-semibold outline-none motion-fast transition-colors focus:border-accent-fg"
           />
-          <Tooltip content={t('title.save')}>
-            <button type="submit" aria-label={t('title.save')} disabled={rename.isPending} className={`${iconButton} text-ok hover:bg-panel`}>
-              <Check size={15} aria-hidden />
-            </button>
-          </Tooltip>
-          <Tooltip content={t('title.cancel')}>
-            <button type="button" aria-label={t('title.cancel')} onClick={() => setEditing(false)} className={`${iconButton} text-dim hover:bg-panel hover:text-fg`}>
-              <X size={15} aria-hidden />
-            </button>
-          </Tooltip>
+          <IconButton label={t('title.save')} size="sm" type="submit" disabled={rename.isPending} className="text-ok hover:text-ok">
+            <Check size={15} aria-hidden />
+          </IconButton>
+          <IconButton label={t('title.cancel')} size="sm" onClick={() => setEditing(false)}>
+            <X size={15} aria-hidden />
+          </IconButton>
           {rename.isError && <span role="alert" className="ui-reveal text-xs text-bad">{t('title.renameFailed', { error: rename.error.message })}</span>}
         </form>
       ) : (
@@ -100,9 +94,9 @@ function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, on
             <DropdownMenu>
               <Tooltip content={t('title.more')}>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" aria-label={t('title.more')} className={`${iconButton} shrink-0 text-dim hover:bg-panel hover:text-fg data-[state=open]:bg-panel data-[state=open]:text-fg`}>
+                  <IconButton label={t('title.more')} size="sm" tooltip={false} className="shrink-0 data-[state=open]:bg-panel data-[state=open]:text-fg">
                     <MoreHorizontal size={15} aria-hidden />
-                  </button>
+                  </IconButton>
                 </DropdownMenuTrigger>
               </Tooltip>
               <DropdownMenuContent align="start" className="min-w-40">

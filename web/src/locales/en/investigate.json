@@ -544,6 +544,7 @@
     "viewTopology": "Topology",
     "impactTitle": "Impact & Scope",
     "algorithmTop": "Top pick {{object}}",
+    "algorithmTopLabel": "Algorithm top pick",
     "faultTimeline": "Fault timeline",
     "jumpToEvidence": "Jump to evidence",
     "jumpToGaps": "Jump to gaps",

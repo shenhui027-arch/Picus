@@ -395,7 +395,7 @@ function DocumentSection({ section }: { section: ReportSection }) {
   );
 }
 
-const kpiToneClass: Record<'ok' | 'warn' | 'bad' | 'neutral', string> = {
+export const kpiToneClass: Record<'ok' | 'warn' | 'bad' | 'neutral', string> = {
   ok: 'text-ok',
   warn: 'text-warn',
   bad: 'text-bad',

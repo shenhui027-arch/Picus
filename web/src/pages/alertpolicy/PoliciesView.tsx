@@ -1,8 +1,8 @@
-import { ArrowDown, ArrowUp, BellOff, Clock3, CornerDownRight, Forward, Plus, Repeat2 } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, BellOff, Clock3, CornerDownRight, Forward, Plus, Repeat2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { issueAt, patchOver, unclaimedIssues, useCatalogBatch, useCatalogEntries, type CatalogEntry } from '../../lib/catalog';
-import { Button, Drawer, EmptyState, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, TagInput, toast, ToggleChips, Tooltip } from '../../ui';
+import { Button, Drawer, EmptyState, Expand, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, TagInput, toast, ToggleChips, Tooltip } from '../../ui';
 import { EntryMenu, IssueList, SourceBadge, TryPanel, useAppliedText, useCanEditCatalog, useEntrySave, type FieldSpec } from '../../ui/catalog';
 import { cx } from '../../ui/cx';
 import { incidentTitle } from '../incidents/parts';
@@ -70,10 +70,13 @@ export function PoliciesView() {
   const intervalNames = (intervals.data ?? []).map(i => i.key);
 
   if (all.error) {
-    return <EmptyState tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
+    return <EmptyState tone="bad" icon={<AlertTriangle size={20} />} title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
   }
-  if (!entries || !tree || !tree.root) {
+  if (!entries || !tree) {
     return <div role="status" aria-label={t('load.loading')} className="flex flex-col gap-3 p-5">{[0, 1, 2].map(i => <div key={i} className="ui-skeleton h-20 rounded-xl" style={{ marginLeft: i * 28 }} />)}</div>;
+  }
+  if (!tree.root) {
+    return <EmptyState tone="bad" icon={<AlertTriangle size={20} />} title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>} />;
   }
 
   const hitNames = new Set(hits?.hits.map(h => h.name) ?? []);
@@ -114,7 +117,7 @@ export function PoliciesView() {
   );
 
   return (
-    <div className="grid gap-4 p-3 md:gap-5 md:p-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+    <div className="grid gap-4 md:gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
       <div className="flex min-w-0 flex-col gap-4">
         <AlertmanagerBar />
         <IssueList issues={reorder.issues} />
@@ -213,10 +216,12 @@ function PolicyCard({ entry, resolved, channels, depth, hit, onPath, dimmed, can
 }
 
 function usePolicyFields(): FieldSpec[] {
-  const { t } = useTranslation('alertpolicy');
+  const { t, i18n } = useTranslation('alertpolicy');
   const duration = useDurationText();
-  const list = (v: unknown) => (Array.isArray(v) ? v.join('、') : String(v ?? ''));
-  const matchers = (v: unknown) => (Array.isArray(v) ? (v as Matcher[]).map(m => `${m.label} ${t(`op.${m.op}`)} ${m.value}`).join('；') : '');
+  const listSep = i18n.language.startsWith('zh') ? '、' : ', ';
+  const matcherSep = i18n.language.startsWith('zh') ? '；' : '; ';
+  const list = (v: unknown) => (Array.isArray(v) ? v.join(listSep) : String(v ?? ''));
+  const matchers = (v: unknown) => (Array.isArray(v) ? (v as Matcher[]).map(m => `${m.label} ${t(`op.${m.op}`)} ${m.value}`).join(matcherSep) : '');
   return [
     { path: 'name', hidden: true },
     { path: 'samples', hidden: true },
@@ -349,7 +354,7 @@ function PolicyEditor({ open, entry, parent, entries, tree, channels, intervals,
         <div className="flex w-full items-center justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
           <Tooltip content={t('readOnly')} disabled={canEdit}>
-            <span><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('policy.create') : t('save')}</Button></span>
+            <span tabIndex={canEdit ? undefined : 0}><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('policy.create') : t('save')}</Button></span>
           </Tooltip>
         </div>
       )}>
@@ -427,8 +432,8 @@ function PolicyEditor({ open, entry, parent, entries, tree, channels, intervals,
             </button>
             <InfoTip>{t('policy.advancedHint')}</InfoTip>
           </div>
-          <div className={cx('motion-base grid transition-[grid-template-rows,opacity]', advanced ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
-            <div className="flex flex-col gap-3 overflow-hidden">
+          <Expand open={advanced}>
+            <div className="flex flex-col gap-3">
               <div className="flex items-center gap-2">
                 <span className="flex-1 text-[13px]">{t('policy.groupBy')}</span>
                 <label className="flex items-center gap-2 text-xs text-muted">
@@ -441,7 +446,7 @@ function PolicyEditor({ open, entry, parent, entries, tree, channels, intervals,
                 <OptionalDuration label={t('policy.groupInterval')} value={form.groupInterval} onChange={groupInterval => set({ groupInterval })} disabled={!canEdit} />
               </div>
             </div>
-          </div>
+          </Expand>
         </section>
         <IssueList issues={unclaimedIssues(saver.issues, claimed)} />
       </div>

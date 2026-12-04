@@ -5,9 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
-import { formatDuration, formatNumber } from '../../lib/format';
+import { formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Donut, gridRow, LegendItem, StatusDot, StatusPill, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, BlockError, Donut, gridRow, LegendItem, StatusDot, StatusPill, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useHomeIncidents, type ActiveIncident, type Change } from '../home/api';
 import { CardSummary, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
@@ -35,14 +35,6 @@ const serviceStatusTone: Record<ServiceStatus, Tone> = {
   unknown: 'neutral',
 };
 
-const serviceStatusDotTone: Record<ServiceStatus, Tone> = {
-  ok: 'ok',
-  degraded: 'warn',
-  down: 'bad',
-  idle: 'neutral',
-  unknown: 'neutral',
-};
-
 const sparkColors: Partial<Record<ServiceStatus, string>> = {
   down: 'stroke-bad',
   degraded: 'stroke-warn',
@@ -51,7 +43,7 @@ const sparkColors: Partial<Record<ServiceStatus, string>> = {
 };
 
 const maxServicesShown = 30;
-const maxNodesPerLayer = 4;
+const maxNodesPerLayer = 3;
 const emptyGraphQuery: GraphQuery = {};
 const observeChangePrefixes = ['topology.', 'datasource.', 'alertrule.'];
 
@@ -90,6 +82,8 @@ function ServicesHealthPanel({
   items,
   total,
   loading,
+  error,
+  onRetry,
   pageByIdentity,
   scrollHeight,
   scrollAt,
@@ -97,6 +91,8 @@ function ServicesHealthPanel({
   items: ServiceSummary[];
   total: number;
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   pageByIdentity: Map<string, number>;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
@@ -107,6 +103,13 @@ function ServicesHealthPanel({
     return (
       <HomePanel title={t('common:overview.dashboard.servicesTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
         <SkeletonRows rows={4} />
+      </HomePanel>
+    );
+  }
+  if (error && items.length === 0) {
+    return (
+      <HomePanel title={t('common:overview.dashboard.servicesTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
+        <BlockError message={t('common:loadFailed')} onRetry={onRetry} />
       </HomePanel>
     );
   }
@@ -126,10 +129,6 @@ function ServicesHealthPanel({
   const okCount = sorted.filter(item => item.status === 'ok').length;
   const shownAbnormal = sorted.filter(item => item.status === 'down' || item.status === 'degraded').length;
   const otherCount = Math.max(0, sorted.length - okCount - shownAbnormal);
-  const formatRps = (rps: number) =>
-    t('telemetry:services.rate', {
-      value: rps < 0.1 ? formatNumber(rps, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : formatNumber(rps, { maximumFractionDigits: 1 }),
-    });
 
   return (
     <HomePanel
@@ -140,7 +139,7 @@ function ServicesHealthPanel({
       action={
         <span className="flex items-center gap-3">
           {abnormalCount > 0 && (
-            <Link to="/services?status=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad-text hover:text-bad')}>
+            <Link to="/services?status=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
               <StatusDot tone="bad" size="xs" />
               <span>{t('common:overview.dashboard.abnormalServices')}</span>
             </Link>
@@ -153,7 +152,14 @@ function ServicesHealthPanel({
       }
     >
       <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[520px]:grid-cols-[minmax(0,1fr)_auto_64px_auto_auto]">
-        {sorted.map(service => {
+        <li aria-hidden className={cx(gridRow, 'hidden border-b border-panel-2 px-4 py-1.5 text-[11px] font-medium text-dim @[520px]:grid')}>
+          <span>{t('common:overview.dashboard.serviceCol')}</span>
+          <span>{t('common:overview.dashboard.statusCol')}</span>
+          <span className="text-center">{t('common:overview.dashboard.trendCol')}</span>
+          <span className="text-right">{t('common:overview.dashboard.errorRate')}</span>
+          <span className="text-right">{t('common:overview.dashboard.latencyP99')}</span>
+        </li>
+        {sorted.map((service, index) => {
           const nodeId = pageByIdentity.get(identityKey(service.name, service.namespace, service.environment));
           const to = nodeId ? `/services/${nodeId}` : service.status === 'down' || service.status === 'degraded' ? '/services?status=abnormal' : '/services';
           const meta = [service.namespace, service.environment].filter(Boolean).join(' · ');
@@ -164,14 +170,14 @@ function ServicesHealthPanel({
                 ? 'font-semibold text-warn'
                 : 'text-muted';
           return (
-            <li key={identityKey(service.name, service.namespace, service.environment)} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
+            <li key={identityKey(service.name, service.namespace, service.environment)} className={cx(gridRow, index > 0 && 'border-t border-panel-2')}>
               <Link
                 to={to}
                 data-quiet-focus
                 className={cx(gridRow, 'motion-fast gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <StatusDot tone={serviceStatusDotTone[service.status]} size="xs" />
+                  <StatusDot tone={serviceStatusTone[service.status]} size="xs" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-mono text-[13px] font-medium text-fg">{service.name}</span>
                     {meta && <span className="block truncate text-[11px] text-dim">{meta}</span>}
@@ -195,11 +201,7 @@ function ServicesHealthPanel({
                   </span>
                   <span className="whitespace-nowrap tabular-nums text-muted @[520px]:text-right">
                     <span className="mr-1 text-dim @[520px]:hidden">{t('common:overview.dashboard.latencyP99')}</span>
-                    {service.p99_seconds !== null
-                      ? formatLatency(service.p99_seconds * 1000)
-                      : service.rps !== null
-                        ? formatRps(service.rps)
-                        : '—'}
+                    {service.p99_seconds !== null ? formatLatency(service.p99_seconds * 1000) : '—'}
                   </span>
                 </span>
               </Link>
@@ -326,7 +328,7 @@ function buildTopologyLayout(rawNodes: TopoNode[], rawEdges: TopoEdge[]): Topolo
     const y = topPad + rowIdx * rowHeight;
     const slots = entry.nodes.length + (entry.overflow > 0 ? 1 : 0);
     const gap = 8;
-    const pillW = Math.min(104, Math.max(66, (usableW - gap * Math.max(0, slots - 1)) / Math.max(1, slots)));
+    const pillW = Math.min(124, Math.max(82, (usableW - gap * Math.max(0, slots - 1)) / Math.max(1, slots)));
     const pillH = 26;
     const items = entry.nodes.map((node, colIdx) => {
       const x = labelCol + colIdx * (pillW + gap);
@@ -372,11 +374,15 @@ function buildTopologyLayout(rawNodes: TopoNode[], rawEdges: TopoEdge[]): Topolo
 function MiniTopologyPanel({
   layout,
   loading,
+  error,
+  onRetry,
   scrollHeight,
   scrollAt,
 }: {
   layout: TopologyLayout | null;
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
 }) {
@@ -388,6 +394,13 @@ function MiniTopologyPanel({
     return (
       <HomePanel title={t('common:overview.dashboard.topologyTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
         <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (error && !layout) {
+    return (
+      <HomePanel title={t('common:overview.dashboard.topologyTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
+        <BlockError message={t('common:loadFailed')} onRetry={onRetry} />
       </HomePanel>
     );
   }
@@ -513,7 +526,20 @@ function MiniTopologyPanel({
               );
             }),
             row.overflowPos && (
-              <g key={`${row.layer}-more`}>
+              <g
+                key={`${row.layer}-more`}
+                role="link"
+                tabIndex={0}
+                aria-label={t('common:overview.dashboard.openTopology')}
+                onClick={() => navigate('/topology')}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    navigate('/topology');
+                  }
+                }}
+                className="cursor-pointer outline-none focus-visible:[&_rect]:stroke-accent-fg"
+              >
                 <rect
                   x={row.overflowPos.x}
                   y={row.overflowPos.y}
@@ -551,7 +577,7 @@ function MiniTopologyPanel({
                 />
                 <span className="text-muted">{t(`topology:chip.${layerChipKey[row.layer]}`)}</span>
                 <span className="tabular-nums">{row.total}</span>
-                {row.abnormal > 0 && <span className="font-semibold tabular-nums text-bad-text">({row.abnormal})</span>}
+                {row.abnormal > 0 && <span className="font-semibold tabular-nums text-bad">({row.abnormal})</span>}
               </span>
             );
           })}
@@ -573,11 +599,15 @@ const severityInk: Record<Severity, string> = {
 function ObserveActivityPanel({
   activeIncidents,
   observeChanges,
+  error,
+  onRetry,
   scrollHeight,
   scrollAt,
 }: {
   activeIncidents: ActiveIncident[];
   observeChanges: Change[];
+  error?: boolean;
+  onRetry?: () => void;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
 }) {
@@ -586,6 +616,13 @@ function ObserveActivityPanel({
   const timezone = useTimezone();
   const auditActionName = useAuditActionName();
 
+  if (error && activeIncidents.length === 0 && observeChanges.length === 0) {
+    return (
+      <HomePanel title={t('common:overview.dashboard.activeIncidents')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
+        <BlockError message={t('common:loadFailed')} onRetry={onRetry} />
+      </HomePanel>
+    );
+  }
   if (activeIncidents.length === 0 && observeChanges.length === 0) return null;
   const severitySegments: ChartSegment[] = severities.map(severity => ({
     value: activeIncidents.filter(incident => incident.severity === severity).length,
@@ -622,7 +659,7 @@ function ObserveActivityPanel({
                 {severitySegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
               </div>
             </div>
-            <ul className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto_auto] content-start gap-x-2.5">
+            <ul className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] content-start gap-x-2.5 @[480px]:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
               {activeIncidents.map(incident => {
                 const title = incidentTitle(incident, ti);
                 return (
@@ -638,7 +675,7 @@ function ObserveActivityPanel({
                       <Tooltip content={title}>
                         <span className="min-w-0 truncate font-medium text-fg">{title}</span>
                       </Tooltip>
-                      <span className="max-w-[140px] truncate font-mono text-xs text-muted">{incident.service}</span>
+                      <span className="hidden max-w-[140px] truncate font-mono text-xs text-muted @[480px]:inline">{incident.service}</span>
                       <span className="whitespace-nowrap text-right text-xs tabular-nums text-dim">
                         {formatDuration(incidentDuration(incident))}
                       </span>
@@ -727,18 +764,21 @@ export function ObserveDashboard({
   );
 
   const servicesLoading = hasServices && servicesQuery.isPending && !servicesQuery.data;
+  const servicesError = hasServices && servicesQuery.isError && !servicesQuery.data;
   const serviceItems = servicesQuery.data?.items ?? [];
-  const showServices = servicesLoading || (hasServices && serviceItems.length > 0);
+  const showServices = servicesLoading || servicesError || (hasServices && serviceItems.length > 0);
 
   const topoLoading = hasTopology && graphQuery.isPending && !graphQuery.data;
-  const showTopology = topoLoading || (hasTopology && topoLayout !== null);
+  const topoError = hasTopology && graphQuery.isError && !graphQuery.data;
+  const showTopology = topoLoading || topoError || (hasTopology && topoLayout !== null);
 
   const activeIncidents: ActiveIncident[] =
     incidentsQuery.data?.state === 'ok' ? (incidentsQuery.data.items ?? []).slice(0, 4) : [];
   const observeChanges = (changes ?? [])
     .filter(change => observeChangePrefixes.some(prefix => change.action.startsWith(prefix)))
     .slice(0, 4);
-  const showActivity = activeIncidents.length > 0 || observeChanges.length > 0;
+  const activityError = incidentsQuery.isError && !incidentsQuery.data && observeChanges.length === 0;
+  const showActivity = activityError || activeIncidents.length > 0 || observeChanges.length > 0;
 
   if (!showServices && !showTopology && !showActivity) return null;
 
@@ -751,19 +791,30 @@ export function ObserveDashboard({
               items={serviceItems}
               total={servicesQuery.data?.total ?? serviceItems.length}
               loading={servicesLoading}
+              error={servicesError}
+              onRetry={() => void servicesQuery.refetch()}
               pageByIdentity={pageByIdentity}
               scrollHeight="lg"
               scrollAt="xl"
             />
           </div>
           <div className="min-w-0">
-            <MiniTopologyPanel layout={topoLayout} loading={topoLoading} scrollHeight="lg" scrollAt="xl" />
+            <MiniTopologyPanel
+              layout={topoLayout}
+              loading={topoLoading}
+              error={topoError}
+              onRetry={() => void graphQuery.refetch()}
+              scrollHeight="lg"
+              scrollAt="xl"
+            />
           </div>
         </div>
         {showActivity && (
           <ObserveActivityPanel
             activeIncidents={activeIncidents}
             observeChanges={observeChanges}
+            error={activityError}
+            onRetry={() => void incidentsQuery.refetch()}
             scrollHeight="sm"
             scrollAt="max"
           />
@@ -780,17 +831,28 @@ export function ObserveDashboard({
             items={serviceItems}
             total={servicesQuery.data?.total ?? serviceItems.length}
             loading={servicesLoading}
+            error={servicesError}
+            onRetry={() => void servicesQuery.refetch()}
             pageByIdentity={pageByIdentity}
             scrollHeight="md"
             scrollAt="xl"
           />
         )}
         {showTopology && (
-          <MiniTopologyPanel layout={topoLayout} loading={topoLoading} scrollHeight="md" scrollAt="xl" />
+          <MiniTopologyPanel
+            layout={topoLayout}
+            loading={topoLoading}
+            error={topoError}
+            onRetry={() => void graphQuery.refetch()}
+            scrollHeight="md"
+            scrollAt="xl"
+          />
         )}
         <ObserveActivityPanel
           activeIncidents={activeIncidents}
           observeChanges={observeChanges}
+          error={activityError}
+          onRetry={() => void incidentsQuery.refetch()}
           scrollHeight="md"
           scrollAt="xl"
         />
@@ -805,18 +867,29 @@ export function ObserveDashboard({
           items={serviceItems}
           total={servicesQuery.data?.total ?? serviceItems.length}
           loading={servicesLoading}
+          error={servicesError}
+          onRetry={() => void servicesQuery.refetch()}
           pageByIdentity={pageByIdentity}
           scrollHeight="lg"
           scrollAt="max"
         />
       )}
       {showTopology && (
-        <MiniTopologyPanel layout={topoLayout} loading={topoLoading} scrollHeight="lg" scrollAt="max" />
+        <MiniTopologyPanel
+          layout={topoLayout}
+          loading={topoLoading}
+          error={topoError}
+          onRetry={() => void graphQuery.refetch()}
+          scrollHeight="lg"
+          scrollAt="max"
+        />
       )}
       {showActivity && (
         <ObserveActivityPanel
           activeIncidents={activeIncidents}
           observeChanges={observeChanges}
+          error={activityError}
+          onRetry={() => void incidentsQuery.refetch()}
           scrollHeight="sm"
           scrollAt="max"
         />

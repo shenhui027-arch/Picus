@@ -5,8 +5,8 @@ import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { useLeaveGuard } from '../../lib/leave';
-import { useMe, useTimezone } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, EmptyState, InfoTip, Panel, Spinner, TagInput, Tooltip } from '../../ui';
+import { useCanOperate, useTimezone } from '../../lib/session';
+import { Badge, Button, ConfirmDialog, EmptyState, InfoTip, Panel, Spinner, StatusDot, TagInput, Tooltip } from '../../ui';
 import {
   useCreatePostmortem, usePostmortemStep, usePostmortemView, useReloadPostmortem, useSavePostmortem,
   type AiField, type Postmortem, type PostmortemView,
@@ -26,8 +26,7 @@ const aiFieldNames: AiField[] = ['summary', 'root_cause', 'lessons'];
 
 function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incidentId: number }) {
   const { t } = useTranslation('postmortem');
-  const role = useMe().data?.role;
-  const canEdit = role === 'admin' || role === 'operator';
+  const canEdit = useCanOperate();
   const timezone = useTimezone();
   const postmortem = view.postmortem as Postmortem;
   const confirmed = postmortem.status === 'confirmed';
@@ -164,7 +163,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
           <span className="text-[13px] text-muted">{t('updatedBy', { name: postmortem.updated_by_name || postmortem.created_by_name || t('someone'), when: formatDateTime(postmortem.updated_at, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</span>
         )}
         {reopened && <span className="ui-reveal"><Badge tone="warn">{t('reopened')}</Badge></span>}
-        {dirty && canEdit && <span className="ui-reveal inline-flex items-center gap-1.5 text-xs text-warn"><span aria-hidden className="size-1.5 rounded-full bg-warn" />{t('unsaved')}</span>}
+        {dirty && canEdit && <span className="ui-reveal inline-flex items-center gap-1.5 text-xs text-warn"><StatusDot tone="warn" size="xs" />{t('unsaved')}</span>}
         {view.case && (
           <span className="ui-reveal inline-flex items-center gap-2 text-[13px]">
             <Link to={`/knowledge/documents/${view.case.document_id}`} className="motion-fast inline-flex items-center gap-1.5 font-medium text-accent-fg transition-colors hover:underline">
@@ -311,8 +310,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
 /** The incident's postmortem: started from here once the incident is over, then written, confirmed and kept as a case. */
 export function PostmortemPanel({ incidentId }: { incidentId: number }) {
   const { t } = useTranslation('postmortem');
-  const role = useMe().data?.role;
-  const canEdit = role === 'admin' || role === 'operator';
+  const canEdit = useCanOperate();
   const view = usePostmortemView(incidentId);
   const create = useCreatePostmortem(incidentId);
 
@@ -336,6 +334,7 @@ export function PostmortemPanel({ incidentId }: { incidentId: number }) {
     return (
       <Panel className="page-enter">
         <EmptyState
+          icon={<FileText size={20} />}
           title={view.data.eligible ? t('empty.title') : t('empty.notOver')}
           action={view.data.eligible && canEdit ? (
             <Button variant="primary" disabled={create.isPending} onClick={() => create.mutate()}>{create.isPending && <Spinner />}{t('empty.start')}</Button>

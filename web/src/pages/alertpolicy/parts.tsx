@@ -1,6 +1,6 @@
 import { Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, ToggleChips } from '../../ui';
+import { Button, IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import type { ChannelName, Matcher, MatchOp } from './api';
 
@@ -35,11 +35,13 @@ export function matcherIssue(m: Matcher): 'label' | 'regex' | null {
 export function MatcherChip({ matcher, hit }: { matcher: Matcher; hit?: boolean | null }) {
   const negative = matcher.op === '!=' || matcher.op === '!~';
   return (
-    <span title={`${matcher.label} ${opSign[matcher.op]} ${matcher.value}`}
-      className={cx('motion-base inline-flex max-w-full items-center truncate rounded px-1.5 font-mono text-[11.5px] leading-5 transition-colors',
-        hit === true ? 'bg-accent-soft text-accent-text' : hit === false ? 'bg-panel-2/50 text-dim line-through decoration-dim/60' : 'bg-panel-2 text-code-fg')}>
-      {matcher.label}<span className={cx('px-0.5', negative ? 'text-warn' : 'text-dim')}>{opSign[matcher.op]}</span>{matcher.value === '' ? '""' : matcher.value}
-    </span>
+    <Tooltip content={`${matcher.label} ${opSign[matcher.op]} ${matcher.value}`}>
+      <span
+        className={cx('motion-base inline-flex max-w-full items-center truncate rounded px-1.5 font-mono text-[11.5px] leading-5 transition-colors',
+          hit === true ? 'bg-accent-soft text-accent-text' : hit === false ? 'bg-panel-2/50 text-dim line-through decoration-dim/60' : 'bg-panel-2 text-code-fg')}>
+        {matcher.label}<span className={cx('px-0.5', negative ? 'text-warn' : 'text-dim')}>{opSign[matcher.op]}</span>{matcher.value === '' ? '""' : matcher.value}
+      </span>
+    </Tooltip>
   );
 }
 
@@ -85,10 +87,9 @@ export function MatcherRows({ value, onChange, disabled, idPrefix, labelHints = 
         );
       })}
       <div>
-        <button type="button" disabled={disabled} onClick={() => onChange([...value, { label: '', op: '=', value: '' }])}
-          className="motion-fast inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-60">
+        <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onChange([...value, { label: '', op: '=', value: '' }])}>
           <Plus size={13} aria-hidden />{t('matcher.add')}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -166,7 +167,8 @@ export function ChannelPicker({ mode, value, onMode, onChange, channels, inherit
   inheritedText?: string;
   disabled?: boolean;
 }) {
-  const { t } = useTranslation('alertpolicy');
+  const { t, i18n } = useTranslation('alertpolicy');
+  const sep = i18n.language.startsWith('en') ? ', ' : '、';
   const modes: ChannelMode[] = inheritable ? ['inherit', 'pick', 'none'] : ['pick', 'none'];
   const all = value.includes('*');
   const missing = value.filter(v => v !== '*' && !channels.some(c => c.name === v));
@@ -183,7 +185,7 @@ export function ChannelPicker({ mode, value, onMode, onChange, channels, inherit
               value: c.name,
               label: <span className={cx(!c.enabled && 'text-dim line-through')}>{c.name}</span>,
             })), ...missing.map(name => ({ value: name, label: <span className="text-bad">{name}</span> }))]} />
-          {missing.length > 0 && <p className="m-0 text-xs text-bad">{t('channels.missing', { names: missing.join('、') })}</p>}
+          {missing.length > 0 && <p className="m-0 text-xs text-bad">{t('channels.missing', { names: missing.join(sep) })}</p>}
           {channels.length === 0 && <p className="m-0 text-xs text-dim">{t('channels.empty')}</p>}
         </div>
       )}

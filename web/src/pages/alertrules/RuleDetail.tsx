@@ -5,7 +5,7 @@ import { incidentTitle } from '../incidents/parts';
 import { Link } from 'react-router';
 import { useCatalogEntry } from '../../lib/catalog';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, Drawer, Switch, toast, Tooltip } from '../../ui';
+import { Ago, Badge, Button, buttonClass, Drawer, Switch, toast, Tooltip } from '../../ui';
 import { EntryMenu, restoreTarget, SourceBadge } from '../../ui/catalog';
 import { AnomalyNoiseCard } from './AnomalyNoiseCard';
 import { AnomalyParamsCard } from './AnomalyParamsCard';
@@ -72,7 +72,9 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
         rule ? (
           <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span>{rule.name}</span>
-            {anomaly?.title && <span className="text-[13px] font-normal text-muted">{anomaly.title}</span>}
+            {anomaly?.title && anomaly.title !== rule.name && (
+              <span className="text-[13px] font-normal text-muted">{anomaly.title}</span>
+            )}
           </span>
         ) : ''
       }
@@ -105,10 +107,7 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
             </Tooltip>
           )}
           <span className="flex-1" />
-          <Link
-            to={ruleMetricsHref(rule)}
-            className="motion-fast inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-[background-color,transform] hover:bg-panel-2 active:scale-[0.98]"
-          >
+          <Link to={ruleMetricsHref(rule)} className={buttonClass({ variant: 'secondary' })}>
             <LineChart size={15} aria-hidden />{t('actions.viewInMetrics')}
           </Link>
           {canWrite && rule.source === 'builtin' && <Button onClick={() => onCopy(rule)}><Copy size={15} aria-hidden />{t('actions.copy')}</Button>}
