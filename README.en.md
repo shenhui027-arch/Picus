@@ -9,7 +9,7 @@ English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 **When an alert fires, AI follows the topology, gathers evidence, and puts "root cause, evidence, and what is still missing" in front of you. Conclusions are confirmed manually; actions are approved manually.**
 
 [![version](https://img.shields.io/badge/version-v0.1.1-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.1)
-[![server](https://img.shields.io/badge/server-Go%201.24-00ADD8?style=flat&logo=go&logoColor=white)](server/go.mod)
+[![server](https://img.shields.io/badge/server-Go%201.27-00ADD8?style=flat&logo=go&logoColor=white)](server/go.mod)
 [![web](https://img.shields.io/badge/web-React%2019%20%C2%B7%20TypeScript-2F74C0?style=flat&logo=react&logoColor=white)](web/package.json)
 [![database](https://img.shields.io/badge/database-PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white)](docs/蓝图.md)
 [![observability](https://img.shields.io/badge/observability-Prometheus%20%C2%B7%20Loki%20%C2%B7%20Tempo-E6522C?style=flat&logo=prometheus&logoColor=white)](docs/部署.md)
