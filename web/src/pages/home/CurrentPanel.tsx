@@ -111,12 +111,12 @@ function IncidentRow({ incident, arrived, gone, onGone }: {
               </span>
             </span>
             <span className="flex min-w-0 items-center gap-1.5 text-dim">
-              <span className="shrink-0 whitespace-nowrap tabular-nums">
-                {formatDuration(incidentDuration(incident))}
-              </span>
-              <span aria-hidden className="shrink-0">·</span>
               <span title={assignee || t('incidents.unassigned')} className="truncate">
                 {owner}
+              </span>
+              <span aria-hidden className="shrink-0">·</span>
+              <span className="shrink-0 whitespace-nowrap tabular-nums">
+                {formatDuration(incidentDuration(incident))}
               </span>
             </span>
           </span>
@@ -224,7 +224,7 @@ function ResolvedIncidentRow({ incident, timezone }: { incident: Incident; timez
         className="motion-fast flex items-center gap-2.5 px-4 py-2 text-[13px] transition-colors hover:bg-panel-2/70 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
       >
         <Dot tone="ok" />
-        <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">
+        <span className="w-7 shrink-0 rounded bg-panel-2 text-center text-[11px] font-medium leading-4 text-muted">
           {incident.severity}
         </span>
         <Tooltip content={title}>
@@ -237,10 +237,10 @@ function ResolvedIncidentRow({ incident, timezone }: { incident: Incident; timez
             {incident.service}
           </span>
         )}
-        <span className="hidden shrink-0 whitespace-nowrap text-xs tabular-nums text-dim @[420px]:inline">
+        <span className="hidden min-w-[4.5rem] shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-dim @[420px]:inline">
           {formatDuration(incidentDuration(incident))}
         </span>
-        <Ago at={resolvedAt} timezone={timezone} className="shrink-0 whitespace-nowrap text-xs tabular-nums text-dim" />
+        <Ago at={resolvedAt} timezone={timezone} className="min-w-[4.5rem] shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-dim" />
       </Link>
     </li>
   );

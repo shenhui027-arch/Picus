@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, IconButton, InfoTip, PageHeader, PinnedPage, Switch, Tooltip } from '../../ui';
+import { Button, EmptyState, gridRow, IconButton, InfoTip, PageHeader, PinnedPage, Switch, TagCell, Tooltip } from '../../ui';
 import { Expand } from '../mcp/parts';
 import { docTypes, documentLink, fileUrl, hitLink, useDocument, useKnowledgeStats, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
@@ -304,15 +304,15 @@ function Neighbors({ items }: { items: SearchNeighbor[] }) {
   return (
     <section aria-labelledby="docs-neighbors-title" className="border-t border-line">
       <h3 id="docs-neighbors-title" className="px-4 pb-1 pt-3 text-xs text-muted">{t('docs.neighbors.title')}</h3>
-      <ul className="m-0 list-none p-0 pb-1.5">
+      <ul className="m-0 grid list-none grid-cols-[auto_minmax(0,1fr)] gap-x-2 p-0 pb-1.5">
         {items.map(item => (
-          <li key={item.document.id}>
-            <Link to={`/knowledge/documents/${item.document.id}`} className="motion-fast flex flex-col gap-0.5 px-4 py-2 text-fg no-underline transition-colors hover:bg-panel-2/50">
-              <span className="flex min-w-0 items-center gap-2">
+          <li key={item.document.id} className={gridRow}>
+            <Link to={`/knowledge/documents/${item.document.id}`} className={`${gridRow} motion-fast gap-y-0.5 px-4 py-2 text-fg no-underline transition-colors hover:bg-panel-2/50`}>
+              <TagCell>
                 <TypeBadge type={item.document.type} />
-                <span className="min-w-0 truncate text-sm font-semibold">{item.document.title}</span>
-              </span>
-              <span className="truncate text-xs text-dim">{t(item.direction === 'out' ? 'docs.neighbors.linkedFrom' : 'docs.neighbors.linksTo', { title: item.via_document.title })}</span>
+              </TagCell>
+              <span className="min-w-0 truncate text-sm font-semibold">{item.document.title}</span>
+              <span className="col-start-2 truncate text-xs text-dim">{t(item.direction === 'out' ? 'docs.neighbors.linkedFrom' : 'docs.neighbors.linksTo', { title: item.via_document.title })}</span>
             </Link>
           </li>
         ))}

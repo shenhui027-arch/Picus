@@ -381,7 +381,8 @@ function EvidenceRows({
   const { t } = useTranslation('investigate');
   const readableTool = useReadableToolName();
   return (
-    <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
+    // From sm up the rows share columns, so every finding starts after the widest tool name.
+    <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px] sm:grid sm:grid-cols-[auto_auto_auto_minmax(0,1fr)_auto] sm:gap-x-2">
       {entries.map(({ item, index, state }) => {
         const expanded = open.has(index);
         const step = steps.data?.find(candidate => candidate.id === item.step_id);
@@ -394,23 +395,23 @@ function EvidenceRows({
             key={`${item.ref}-${index}`}
             id={`evidence-row-${index}`}
             className={cx(
-              'flex flex-col gap-1.5 rounded-lg border px-2.5 py-1.5',
+              'flex flex-col gap-1.5 rounded-lg border px-2.5 py-1.5 sm:col-span-full sm:grid sm:grid-cols-subgrid sm:gap-x-2',
               isHighlighted ? 'border-accent-fg bg-selected/60' : 'border-panel-2 bg-bg/40',
             )}
           >
-            <div className="flex w-full items-start gap-x-2">
+            <div className="flex w-full items-start gap-x-2 sm:col-span-full sm:grid sm:grid-cols-subgrid">
               <button
                 type="button"
                 aria-expanded={expanded}
                 onClick={() => onToggle(index)}
-                className="motion-fast flex min-w-0 flex-1 flex-wrap items-start gap-x-2 rounded text-left transition-colors hover:text-accent-fg sm:flex-nowrap"
+                className="motion-fast flex min-w-0 flex-1 flex-wrap items-start gap-x-2 rounded text-left transition-colors hover:text-accent-fg sm:col-span-4 sm:grid sm:grid-cols-subgrid"
               >
                 <span className={cx('mt-2 size-2 shrink-0 rounded-full', evidenceDot[state])} aria-hidden />
                 <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
                 <span
                   title={toolLabel !== item.tool ? item.tool : undefined}
                   className={cx(
-                    'min-w-0 shrink self-start truncate rounded bg-panel-2 px-1.5 text-xs font-medium leading-[22px] text-code-fg sm:shrink-0',
+                    'min-w-0 shrink self-start truncate rounded bg-panel-2 px-1.5 text-xs font-medium leading-[22px] text-code-fg sm:shrink-0 sm:text-center',
                     toolLabel === item.tool && 'font-mono',
                   )}
                 >
@@ -436,10 +437,11 @@ function EvidenceRows({
               </div>
             </div>
             {item.source && (
-              <Link to={item.source.link} className="motion-fast ml-[26px] self-start text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
+              <Link to={item.source.link} className="motion-fast ml-[26px] self-start sm:col-span-full text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
                 {t('evidenceSource', { title: item.source.title })}{item.source.heading && ` › ${item.source.heading}`}
               </Link>
             )}
+            <div className="sm:col-span-full">
             <Expand open={expanded}>
               <div className="ml-[26px] border-l border-line pl-3 pt-1">
                 {steps.isPending && steps.fetchStatus !== 'idle' && <p className="m-0 text-[13px] text-dim">{t('stepsLoading')}</p>}
@@ -451,6 +453,7 @@ function EvidenceRows({
                 {steps.data && (step ? <StepDetail step={step} /> : <p className="m-0 text-[13px] text-warn">{t('stepMissing')}</p>)}
               </div>
             </Expand>
+            </div>
           </li>
         );
       })}
