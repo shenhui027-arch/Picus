@@ -74,7 +74,7 @@ if [ "$ONLY" = s3 ]; then
       shift 3
       MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$work:/it:ro" \
         -e "PICUS_IT_S3_COMPONENT=$component" -e "PICUS_IT_S3_ENDPOINT=$endpoint" -e "PICUS_IT_S3_SERIES=$series" \
-        "$@" golang:1.24-alpine /it/s3.test -test.v -test.run "^TestITS3$/${RUN}"
+        "$@" golang:1.27-alpine /it/s3.test -test.v -test.run "^TestITS3$/${RUN}"
     }
     s3_record() {
       printf '| 组件 | 版本 | 操作 | 变体 | 结果 | 故障复现 |\n|---|---|---|---|---|---|\n'
@@ -113,7 +113,7 @@ EOF
     MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo:ro" -v "$work:/it" \
       -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build -w /repo/server \
       -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" \
-      -e CGO_ENABLED=0 golang:1.24-alpine \
+      -e CGO_ENABLED=0 golang:1.27-alpine \
       go test -mod=mod -modfile=/it/s3.mod -c -o /it/s3.test ./internal/skillclient/
 
     for release in 2019 2022; do
@@ -1363,7 +1363,7 @@ build_skillclient_test() {
   MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo:ro" -v "$WORK:/it" \
     -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build -w /repo/server \
     -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" \
-    -e CGO_ENABLED=0 golang:1.24-alpine "$@"
+    -e CGO_ENABLED=0 golang:1.27-alpine "$@"
 }
 
 skip_except() {
@@ -1443,7 +1443,7 @@ fi
 run_skillclient_http() {
   MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo" -v "$WORK:/it:ro" -v "$WORK/record:/it-record" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
     -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" \
-    "$@" golang:1.24-alpine "${http_test[@]}"
+    "$@" golang:1.27-alpine "${http_test[@]}"
 }
 status=0
 if [ "$ONLY" != s2b ] || [ "${#s2b_env[@]}" -gt 0 ]; then
