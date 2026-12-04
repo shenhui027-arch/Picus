@@ -32,6 +32,8 @@ import {
   Tooltip,
   toast,
   type Tone,
+  gridRow,
+  TagCell,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { ReportPanel } from '../investigate/ReportPanel';
@@ -579,7 +581,6 @@ export function IncidentDetailPage() {
   const self = group?.members.find(member => member.id === incident.id);
   const labels = Object.entries(incident.labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const times = timeline.map(entry => formatTime(entry.at, timezone));
-  const timeWidth = times.some(time => time.length > 5) ? 'w-[84px]' : 'w-11';
   const recoveryUnknown = timeline.find(entry => entry.code === 'auto_reconciled' || entry.code === 'auto_resolved' || entry.code === 'reopened')?.code === 'auto_reconciled';
   const duration = formatDuration(incidentDuration(incident));
 
@@ -646,12 +647,12 @@ export function IncidentDetailPage() {
         <GroupPanel incident={incident} group={group} />
         <div className="flex flex-wrap items-start gap-4">
           <Panel title={<>{t('detail.timeline.activityTitle')} <span className="font-normal text-dim">· {t('detail.timeline.count', { count: timeline.length })}</span></>} className="min-w-0 flex-[999_1_520px]">
-            <ul className="text-[13px] leading-5">
+            <ul className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3 text-[13px] leading-5">
               {timeline.map((entry, index) => (
-                <li key={entry.id} className="flex gap-3 border-t border-panel-2 px-4 py-2.5 first:border-t-0">
-                  <time dateTime={entry.at} className={`${timeWidth} shrink-0 tabular-nums text-dim`}>{times[index]}</time>
-                  <span className="self-start"><KindChip kind={entry.kind} /></span>
-                  <span className="min-w-0 flex-1 break-words">{entry.kind === 'human' && entry.actor && <span className="font-medium">{entry.actor} </span>}{timelineLine(entry, t)}</span>
+                <li key={entry.id} className={cx(gridRow, 'items-start border-t border-panel-2 px-4 py-2.5 first:border-t-0')}>
+                  <time dateTime={entry.at} className="tabular-nums text-dim">{times[index]}</time>
+                  <TagCell><KindChip kind={entry.kind} /></TagCell>
+                  <span className="min-w-0 break-words">{entry.kind === 'human' && entry.actor && <span className="font-medium">{entry.actor} </span>}{timelineLine(entry, t)}</span>
                 </li>
               ))}
             </ul>
