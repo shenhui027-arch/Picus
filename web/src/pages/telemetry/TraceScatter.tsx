@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDuration, formatTime, useSiteTimezone } from './common';
+import { useTimezone } from '../../lib/session';
+import { formatDuration, formatTime } from './common';
 import type { TraceSummary } from './tracesApi';
 
 export interface ScatterPoint {
@@ -112,7 +113,7 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
   onBrush?: (start: number, end: number) => void;
 }) {
   const { t } = useTranslation('telemetry');
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   const hostRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);

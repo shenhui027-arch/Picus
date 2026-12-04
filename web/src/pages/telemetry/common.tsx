@@ -7,8 +7,8 @@ import i18n from '../../i18n';
 import { api, ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { fromFieldValue, toFieldValue } from '../../lib/zone';
-import { useMe, useSystemInfo } from '../../lib/session';
-import { Button, buttonClass, EmptyState, Input, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import { useIsAdmin, useTimezone } from '../../lib/session';
+import { Button, buttonClass, EmptyState, IconButton, Input, Popover, PopoverContent, PopoverTrigger, Tooltip, type Tone } from '../../ui';
 
 /** What the four monitoring pages share: the time range, time and number formatting, and Grafana links. */
 
@@ -65,7 +65,7 @@ const unconfiguredCodes = new Set([
 /** Failure state for a telemetry query: adds a direct settings link for admins when a data source is unconfigured. */
 export function SourceErrorState({ error, code, title, onRetry }: { error?: unknown; code?: string; title?: string; onRetry: () => void }) {
   const { t } = useTranslation('telemetry');
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const errorCode = code ?? (error instanceof ApiError ? error.code : undefined);
   const needsConfig = errorCode !== undefined && unconfiguredCodes.has(errorCode);
   return (
@@ -176,7 +176,7 @@ export function TimeRangePicker({ seconds, onChange, fixed, onFixed }: {
   onFixed?: (range: TimeRange) => void;
 }) {
   const { t } = useTranslation('telemetry');
-  const timeZone = useSiteTimezone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = useTimezone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -302,7 +302,6 @@ export function Pager({ page, nextCursor, onPrev, onNext, onFirst, size, sizes, 
   busy?: boolean;
 }) {
   const { t } = useTranslation('telemetry');
-  const step = 'motion-fast inline-flex size-6 items-center justify-center rounded-md text-muted transition-colors enabled:hover:bg-panel-2 enabled:hover:text-fg disabled:opacity-35';
   return (
     <nav aria-label={t('common.pager.label')} className="flex shrink-0 items-center justify-between gap-3 border-t border-panel-2 px-3 py-1.5 text-xs text-dim">
       <span className="inline-flex items-center gap-1.5">
@@ -323,26 +322,34 @@ export function Pager({ page, nextCursor, onPrev, onNext, onFirst, size, sizes, 
       </span>
       <span className={`motion-base inline-flex items-center gap-0.5 transition-opacity ${busy ? 'opacity-60' : ''}`}>
         {page > 1 && (
-          <button type="button" className={step} onClick={onFirst} disabled={busy} aria-label={t('common.pager.first')}>
+          <IconButton label={t('common.pager.first')} onClick={onFirst} disabled={busy} className="!size-6">
             <ChevronsLeft size={14} aria-hidden />
-          </button>
+          </IconButton>
         )}
-        <button type="button" className={step} onClick={onPrev} disabled={busy || page === 0} aria-label={t('common.pager.prev')}>
+        <IconButton label={t('common.pager.prev')} onClick={onPrev} disabled={busy || page === 0} className="!size-6">
           <ChevronLeft size={14} aria-hidden />
-        </button>
+        </IconButton>
         <span aria-live="polite" className="min-w-14 text-center tabular-nums text-muted">{t('common.pager.page', { page: page + 1 })}</span>
-        <button type="button" className={step} onClick={() => onNext(nextCursor)} disabled={busy || !nextCursor} aria-label={t('common.pager.next')}>
+        <IconButton label={t('common.pager.next')} onClick={() => onNext(nextCursor)} disabled={busy || !nextCursor} className="!size-6">
           <ChevronRight size={14} aria-hidden />
-        </button>
+        </IconButton>
       </span>
     </nav>
   );
 }
 
-/** The site's time zone as the server reports it; the browser's own until that has loaded. */
-export function useSiteTimezone(): string | undefined {
-  return useSystemInfo().data?.site.timezone;
-}
+/** Re-exported from `lib/session` for existing telemetry callers. */
+export { useTimezone as useSiteTimezone } from '../../lib/session';
+
+export const isErrorLevel = (level: string) => {
+  const l = level.toLowerCase();
+  return l === 'error' || l === 'fatal' || l === 'critical';
+};
+export const isWarnLevel = (level: string) => {
+  const l = level.toLowerCase();
+  return l === 'warn' || l === 'warning';
+};
+export const logLevelTone = (level: string): Tone => (isErrorLevel(level) ? 'bad' : isWarnLevel(level) ? 'warn' : 'neutral');
 
 /** Formats Unix milliseconds in the site's time zone: `time` 02:40:58, `millis` 02:40:58.214, `minute` 02:40, `date` month and day plus 02:40:58 (ordered by language). */
 export function formatTime(ms: number, timeZone: string | undefined, style: 'time' | 'millis' | 'minute' | 'date' = 'time'): string {
@@ -472,11 +479,10 @@ export function GrafanaLink({ source, query, range, compact = false, size = 'md'
     return null;
   }
   const text = label ?? t('common.grafana.open');
-  const sizeClass = size === 'sm' ? 'h-7 px-2.5' : 'h-[34px] px-3';
   const content = compact ? <ExternalLink size={14} aria-hidden /> : text;
   const enabledShape = compact
     ? 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim motion-fast transition-colors hover:text-fg'
-    : `inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel text-[13px] font-medium text-fg motion-fast transition-colors hover:bg-panel-2 ${sizeClass}`;
+    : buttonClass({ size });
   const link = (
     <a href={grafanaExploreUrl(grafanaUrl, ref, source, query, range)} target="_blank" rel="noreferrer" aria-label={compact ? text : undefined} className={enabledShape}>
       {content}

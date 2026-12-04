@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Segmented, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { usePods, type Pod } from './api';
-import { Age, DebouncedSearch, FilterChip, ListFrame, PodStatus, Ratio, Restarts, Segmented } from './parts';
+import { Age, DebouncedSearch, FilterChip, ListFrame, PodStatus, Ratio, Restarts } from './parts';
 import { sameSubject, subjectOf, useDrawer, useFilters, type Subject } from './url';
 
 const healthFilters = ['', 'unhealthy', 'ok', 'done'] as const;
@@ -53,7 +53,7 @@ export function PodsTab({ cluster, head }: { cluster: number; head: ReactNode })
                   onClear={() => filters.set({ on_node: '' })}
                 />
               )}
-              <div className="ml-auto">
+              <div className="w-full sm:ml-auto sm:w-auto">
                 <DebouncedSearch value={q} onChange={value => filters.set({ q: value })} label={t('search.label')} placeholder={t('search.name')} />
               </div>
             </div>
@@ -62,6 +62,7 @@ export function PodsTab({ cluster, head }: { cluster: number; head: ReactNode })
       }}
       query={pods} page={filters.page} onPage={page => filters.set({ page: String(page) })}
       label={t('tabs.pods')} empty={filtered ? t('list.noMatch') : t('pods.empty')}
+      onClearFilters={filtered ? () => filters.set({ health: '', on_node: '', q: '' }) : undefined}
     >
       {items => (
         <Table className="min-w-[1080px]">

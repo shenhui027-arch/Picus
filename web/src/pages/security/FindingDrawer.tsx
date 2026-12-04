@@ -1,14 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Network, RotateCw, Siren } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Network, RotateCw, Siren } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import {
-  Badge, BlockError, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, IconButton, SkeletonRows, Spinner,
+  Badge, BlockError, Button, ConfirmDialog, CopyButton, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, SkeletonRows, Spinner,
   Swap, Textarea, toast, Tooltip, useKept, type Tone,
 } from '../../ui';
 import { useRelatedIncidents } from '../devices/api';
@@ -33,31 +32,15 @@ const recheckTimeoutMs = 30_000;
 
 function EvidenceBlock({ lines }: { lines: string[] }) {
   const { t } = useTranslation('security');
-  const [copyState, setCopyState] = useState<'idle' | 'done' | 'failed'>('idle');
-  const timer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  const copy = async () => {
-    setCopyState(await copyToClipboard(lines.join('\n')) ? 'done' : 'failed');
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setCopyState('idle'), 2000);
-  };
-
-  const label = copyState === 'done'
-    ? t('drawer.copied')
-    : copyState === 'failed'
-      ? t('drawer.copyFailed')
-      : t('drawer.copyEvidence');
+  const text = lines.join('\n');
 
   return (
     <div className="relative rounded-lg border border-line bg-code-bg">
       <div className="absolute right-1.5 top-1.5">
-        <IconButton label={label} onClick={() => void copy()}>
-          {copyState === 'done' ? <Check size={14} aria-hidden className="text-ok" /> : <Copy size={14} aria-hidden />}
-        </IconButton>
+        <CopyButton text={text} label={t('drawer.copyEvidence')} showText={false} />
       </div>
       <pre className="m-0 overflow-x-auto px-3 py-2.5 pr-10 font-mono text-xs leading-5 text-code-fg">
-        {lines.join('\n')}
+        {text}
       </pre>
     </div>
   );

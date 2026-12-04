@@ -53,7 +53,17 @@
     },
     "node": "节点",
     "clearNode": "清除节点筛选",
+    "clear": "清除筛选",
     "eventType": "事件类型"
+  },
+  "eventType": {
+    "Warning": "警告",
+    "Normal": "正常"
+  },
+  "conditionStatus": {
+    "True": "是",
+    "False": "否",
+    "Unknown": "未知"
   },
   "columns": {
     "status": "状态",

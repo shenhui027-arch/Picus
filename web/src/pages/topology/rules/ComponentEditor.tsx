@@ -3,7 +3,7 @@ import { ArrowLeft, FlaskConical, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { diffValues, fieldRule, issueAt, patchOver, unclaimedIssues, useCatalogEntry, useFieldRules, type CatalogEntry } from '../../../lib/catalog';
-import { Badge, Button, IconButton, InfoTip, Input, Popover, PopoverContent, PopoverTrigger, Switch, ToggleChips, Tooltip } from '../../../ui';
+import { Badge, BlockError, Button, IconButton, InfoTip, Input, Popover, PopoverContent, PopoverTrigger, SkeletonRows, Switch, ToggleChips, Tooltip } from '../../../ui';
 import { AppendTags, EntryMenu, IssueList, RestoreDialog, SourceBadge, useCanEditCatalog, useEntrySave } from '../../../ui/catalog';
 import { cx } from '../../../ui/cx';
 import {
@@ -200,8 +200,8 @@ export function ComponentEditor({ familyKey, create, probe, onBack, onCreated }:
   const tryBox = useRef<HTMLDivElement>(null);
   const [restoring, setRestoring] = useState(false);
 
-  if (!isNew && entry.isPending) return <div className="flex flex-col gap-3 p-6">{[0, 1, 2, 3].map(i => <div key={i} className="ui-skeleton h-12 rounded-lg" />)}</div>;
-  if (!isNew && entry.isError) return <p role="alert" className="m-0 p-6 text-[13px] text-bad">{entry.error.message}</p>;
+  if (!isNew && entry.isPending) return <SkeletonRows rows={4} className="p-2" />;
+  if (!isNew && entry.isError && !entry.data) return <BlockError message={entry.error.message} onRetry={() => void entry.refetch()} className="p-6" />;
   if (!form) return null;
 
   const key = isNew ? form.family : familyKey;

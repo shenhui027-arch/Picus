@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../../lib/api';
 import { formatRecent } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
-import { Button, ConfirmDialog } from '../../../ui';
+import { Button, ConfirmDialog, EmptyState, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { joinPath, parentPath, reasonOf, useFiles, type FileEntry, type WindowDetail } from './api';
 import { BarButton } from './bits';
@@ -195,16 +195,20 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
           <div role="status" aria-label={t('files.loading')} className="flex flex-col gap-2 px-3 py-2.5">
             {[68, 52, 80, 44, 60, 72].map((width, index) => <span key={index} className="ui-skeleton h-3.5 rounded" style={{ width: `${width}%` }} />)}
           </div>
-        ) : files.isError ? (
-          <div role="alert" className="flex flex-col items-start gap-2 px-3 py-4">
-            <p className="text-[13px] text-bad-text">{listError(files.error)}</p>
-            <div className="flex gap-2">
-              <Button size="sm" onClick={() => void files.refetch()}>{t('files.retry')}</Button>
-              {path !== '' && <Button size="sm" variant="ghost" onClick={() => setPath('')}>{t('files.home')}</Button>}
-            </div>
-          </div>
+        ) : files.isError && !files.data ? (
+          <EmptyState
+            compact
+            tone="bad"
+            title={listError(files.error)}
+            action={(
+              <div className="flex gap-2">
+                <Button size="sm" onClick={() => void files.refetch()}>{t('files.retry')}</Button>
+                {path !== '' && <Button size="sm" variant="ghost" onClick={() => setPath('')}>{t('files.home')}</Button>}
+              </div>
+            )}
+          />
         ) : entries.length === 0 ? (
-          <p role="status" className="px-3 py-4 text-[13px] text-dim">{t('files.empty')}</p>
+          <EmptyState compact title={t('files.empty')} />
         ) : (
           <div
             ref={listRef}
@@ -236,13 +240,17 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
               const file = isFile(entry);
               const dir = isDir(entry);
               const canDownload = mayDownload && file;
-              return (
+              const rowTip = entry.kind === 'link' && !entry.link_kind
+                ? t('files.brokenLink')
+                : entry.kind === 'other'
+                  ? t('files.notRegular')
+                  : undefined;
+              const row = (
                 <div
                   key={entry.name}
                   id={rowId(index)}
                   role="option"
                   aria-selected={index === cursor}
-                  title={entry.kind === 'link' && !entry.link_kind ? t('files.brokenLink') : entry.kind === 'other' ? t('files.notRegular') : undefined}
                   onClick={() => setCursor(index)}
                   onDoubleClick={() => open(entry)}
                   className={cx(
@@ -253,7 +261,9 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
                 >
                   <span className="relative flex min-w-0 flex-1 items-center gap-2">
                     <EntryIcon entry={entry} />
-                    <span title={name} className={cx('min-w-0 flex-1 truncate font-mono', entry.kind === 'link' && 'italic')}>{name}</span>
+                    <Tooltip content={name}>
+                      <span className={cx('min-w-0 flex-1 truncate font-mono', entry.kind === 'link' && 'italic')}>{name}</span>
+                    </Tooltip>
                     {canDownload && (
                       <button
                         type="button"
@@ -270,6 +280,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
                   <span className="w-[76px] shrink-0 truncate text-right text-[11px] tabular-nums text-dim">{modified}</span>
                 </div>
               );
+              return rowTip ? <Tooltip key={entry.name} content={rowTip}>{row}</Tooltip> : row;
             })}
             {files.data?.truncated && <p role="status" className="px-3 py-2 text-[11px] text-warn">{t('files.truncated')}</p>}
           </div>

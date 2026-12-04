@@ -53,41 +53,43 @@ export function TraceComparePanel({
       ) : query.data.items.length === 0 ? (
         <EmptyState title={t('traces.compare.empty')} />
       ) : (
-        <Table className="tabular-nums">
-          <THead>
-            <Tr>
-              <Th>{t('traces.detail.operation')}</Th>
-              <Th className="text-right">{t('traces.compare.slow')}</Th>
-              <Th className="text-right">{t('traces.compare.normal')}</Th>
-              <Th className="text-right">{t('traces.compare.delta')}</Th>
-            </Tr>
-          </THead>
-          <TBody>
-            {query.data.items.map((item, idx) => {
-              const slowMs = item.slow?.duration_ms ?? null;
-              const normMs = item.normal?.duration_ms ?? null;
-              const delta = item.delta_ms;
-              return (
-                <Tr key={`${item.service}-${item.name}-${idx}`}>
-                  <Td className="font-mono text-xs">
-                    <span className="font-medium text-fg">{item.service}</span>
-                    {' · '}
-                    <span className="text-muted">{item.name}</span>
-                  </Td>
-                  <Td className="text-right font-mono text-xs">
-                    {slowMs !== null ? formatDuration(slowMs) : <Badge tone="neutral">{t('traces.compare.missingSpan')}</Badge>}
-                  </Td>
-                  <Td className="text-right font-mono text-xs">
-                    {normMs !== null ? formatDuration(normMs) : <Badge tone="neutral">{t('traces.compare.missingSpan')}</Badge>}
-                  </Td>
-                  <Td className={`text-right font-mono text-xs font-semibold ${delta !== null && delta > 0 ? 'text-bad' : delta !== null && delta < 0 ? 'text-ok' : 'text-dim'}`}>
-                    {delta === null ? '—' : `${delta > 0 ? '+' : ''}${formatDuration(delta)}`}
-                  </Td>
-                </Tr>
-              );
-            })}
-          </TBody>
-        </Table>
+        <div className="overflow-x-auto">
+          <Table className="tabular-nums">
+            <THead>
+              <Tr>
+                <Th>{t('traces.detail.operation')}</Th>
+                <Th className="text-right">{t('traces.compare.slow')}</Th>
+                <Th className="text-right">{t('traces.compare.normal')}</Th>
+                <Th className="text-right">{t('traces.compare.delta')}</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {query.data.items.map((item, idx) => {
+                const slowMs = item.slow?.duration_ms ?? null;
+                const normMs = item.normal?.duration_ms ?? null;
+                const delta = item.delta_ms;
+                return (
+                  <Tr key={`${item.service}-${item.name}-${idx}`}>
+                    <Td className="font-mono text-xs">
+                      <span className="font-medium text-fg">{item.service}</span>
+                      {' · '}
+                      <span className="text-muted">{item.name}</span>
+                    </Td>
+                    <Td className="text-right font-mono text-xs">
+                      {slowMs !== null ? formatDuration(slowMs) : <Badge tone="neutral">{t('traces.compare.missingSpan')}</Badge>}
+                    </Td>
+                    <Td className="text-right font-mono text-xs">
+                      {normMs !== null ? formatDuration(normMs) : <Badge tone="neutral">{t('traces.compare.missingSpan')}</Badge>}
+                    </Td>
+                    <Td className={`text-right font-mono text-xs font-semibold ${delta !== null && delta > 0 ? 'text-bad' : delta !== null && delta < 0 ? 'text-ok' : 'text-dim'}`}>
+                      {delta === null ? '—' : `${delta > 0 ? '+' : ''}${formatDuration(delta)}`}
+                    </Td>
+                  </Tr>
+                );
+              })}
+            </TBody>
+          </Table>
+        </div>
       )}
     </Panel>
   );

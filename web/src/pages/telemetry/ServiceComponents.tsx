@@ -47,7 +47,7 @@ function Liveness({ component }: { component: ServiceComponent }) {
     <Popover>
       <PopoverTrigger asChild>
         <button type="button" aria-label={`${label} · ${t('services.liveness.evidence')}`} className="motion-fast -mx-1 rounded px-1 text-left transition-colors hover:bg-panel-2">
-          {component.liveness === 'unknown' ? <span className="text-xs text-dim">{label}</span> : <StatusPill tone={livenessTones[component.liveness]}>{label}</StatusPill>}
+          <StatusPill tone={livenessTones[component.liveness]}>{label}</StatusPill>
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-80">
@@ -92,7 +92,7 @@ function Evidence({ component }: { component: ServiceComponent }) {
       {component.evidence.map(kind => (
         <span key={kind} className="rounded border border-line px-1.5 text-[11px] leading-[18px] text-muted">{t(`services.components.evidence.${kind}`)}</span>
       ))}
-      {component.runtime && <span className="text-[11px] text-dim">{t(`services.components.runtime.${component.runtime}`)}</span>}
+      {component.runtime && <span className="rounded border border-line px-1.5 text-[11px] leading-[18px] text-muted">{t(`services.components.runtime.${component.runtime}`)}</span>}
     </span>
   );
 }
@@ -126,9 +126,9 @@ function InstanceChip({ group: { name, instances }, monitor = false }: { group: 
   const Icon = monitor ? Gauge : Database;
   const hint = t(monitor ? 'services.components.monitorsHint' : 'services.components.middleware');
   const label = <><Icon size={11} aria-hidden />{monitor ? t('services.components.monitors', { name }) : name}</>;
-  const className = `motion-fast inline-flex items-center gap-1 rounded px-1.5 font-mono text-[11px] ${monitor
-    ? 'border border-line text-muted leading-[16px] transition-colors hover:border-line-strong hover:text-fg'
-    : 'bg-accent-soft text-accent-text leading-[18px] transition-[filter] hover:brightness-125'}`;
+  const className = `motion-fast inline-flex items-center gap-1 rounded px-1.5 font-mono text-[11px] leading-[18px] ${monitor
+    ? 'border border-line text-muted transition-colors hover:border-line-strong hover:text-fg'
+    : 'bg-accent-soft text-accent-text transition-[filter] hover:brightness-125'}`;
 
   if (instances.length === 1) {
     return (
@@ -171,7 +171,7 @@ function Row({ component, seconds, quiet = false }: { component: ServiceComponen
           ? instancesByName(component.monitors).map(group => <InstanceChip key={`monitor:${group.name}`} group={group} monitor />)
           : component.monitors_kind?.map(kind => (
               <Tooltip key={`k${kind}`} content={t('services.components.monitorsHint')}>
-                <span className="inline-flex items-center gap-1 rounded border border-line px-1.5 font-mono text-[11px] leading-[16px] text-muted">
+                <span className="inline-flex items-center gap-1 rounded border border-line px-1.5 font-mono text-[11px] leading-[18px] text-muted">
                   <Gauge size={11} aria-hidden />
                   {t('services.components.monitors', { name: kind })}
                 </span>

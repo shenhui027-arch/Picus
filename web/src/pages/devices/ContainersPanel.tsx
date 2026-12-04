@@ -28,10 +28,12 @@ function Ports({ ports }: { ports: ContainerPort[] | null }) {
   const all = [...new Set(ports.map(portText))];
   const shown = all.slice(0, maxPorts).join(', ');
   return (
-    <span title={all.join(', ')} className="whitespace-nowrap font-mono text-xs">
-      {shown}
-      {all.length > maxPorts && <span className="ml-1 text-muted">{t('containers.more', { count: all.length - maxPorts })}</span>}
-    </span>
+    <Tooltip content={all.join(', ')}>
+      <span tabIndex={0} className="whitespace-nowrap rounded-sm font-mono text-xs outline-offset-2">
+        {shown}
+        {all.length > maxPorts && <span className="ml-1 text-muted">{t('containers.more', { count: all.length - maxPorts })}</span>}
+      </span>
+    </Tooltip>
   );
 }
 
@@ -44,19 +46,11 @@ function StateLine({ data, panel = false }: { data: HostContainers; panel?: bool
       return panel ? <Missing>{t('containers.notEnabled')}</Missing> : <p className={`${line} text-muted`}>{t('containers.notEnabled')}</p>;
     case 'failed': {
       const reason = t(`containers.reason.${data.reason}`, { defaultValue: data.reason || t('containers.reason.unknown') });
+      const msg = data.detail ? `${t('containers.failed', { reason })}: ${data.detail}` : t('containers.failed', { reason });
       return panel ? (
-        <div role="alert" className={`flex items-start gap-2.5 px-4 py-5 ${line} text-bad`}>
-          <TriangleAlert size={15} aria-hidden className="mt-0.5 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <p>{t('containers.failed', { reason })}</p>
-            {data.detail && <p className="mt-0.5 break-words font-mono text-xs text-muted">{data.detail}</p>}
-          </div>
-        </div>
+        <BlockError message={msg} />
       ) : (
-        <p role="alert" className={`${line} text-bad`}>
-          {t('containers.failed', { reason })}
-          {data.detail && <span className="mt-0.5 block break-words font-mono text-xs text-muted">{data.detail}</span>}
-        </p>
+        <BlockError message={msg} className="px-0 py-1" />
       );
     }
     case 'unknown':
@@ -94,13 +88,28 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
           <Tr key={item.id}>
             <Td className="max-w-[180px]">
               <span className="flex min-w-0 items-center gap-1.5">
-                <span title={item.container_id} className="truncate font-mono text-xs font-medium text-fg">{item.name}</span>
+                <Tooltip content={item.container_id}>
+                  <span tabIndex={0} className="truncate rounded-sm font-mono text-xs font-medium text-fg outline-offset-2">{item.name}</span>
+                </Tooltip>
                 <RestartMark mark={markOf(restarts.get(`container/${deviceId}/${item.container_id}`))} days={restartDays} />
               </span>
-              {item.pod && <span className="block truncate text-xs text-muted" title={`${item.namespace}/${item.pod}`}>{item.namespace ? `${item.namespace}/${item.pod}` : item.pod}</span>}
+              {item.pod && (() => {
+                const podLabel = item.namespace ? `${item.namespace}/${item.pod}` : item.pod;
+                return (
+                  <Tooltip content={podLabel}>
+                    <span tabIndex={0} className="block truncate rounded-sm text-xs text-muted outline-offset-2">{podLabel}</span>
+                  </Tooltip>
+                );
+              })()}
             </Td>
             <Td className="max-w-[200px]">
-              <span title={item.image} className="block truncate font-mono text-xs text-muted">{item.image || t('containers.dash')}</span>
+              {item.image ? (
+                <Tooltip content={item.image}>
+                  <span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-muted outline-offset-2">{item.image}</span>
+                </Tooltip>
+              ) : (
+                <span className="block truncate font-mono text-xs text-muted">{t('containers.dash')}</span>
+              )}
             </Td>
             <Td>
               <StatusPill tone={data.state === 'collected' ? (stateTone[item.state] ?? 'neutral') : 'neutral'}>
@@ -127,11 +136,13 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
     const action = data && (data.dropped > 0 || data.stale) ? (
       <span className="inline-flex items-center gap-2">
         {data.dropped > 0 && <InfoTip>{t('containers.dropped', { count: data.dropped })}</InfoTip>}
-        {data.stale && (
-          <span title={data.observed_at ? t('containers.observedAt', { time: formatAt(data.observed_at, timezone) }) : undefined}>
-            <Badge>{t('containers.stale')}</Badge>
-          </span>
-        )}
+        {data.stale && (data.observed_at ? (
+          <Tooltip content={t('containers.observedAt', { time: formatAt(data.observed_at, timezone) })}>
+            <span tabIndex={0} className="inline-flex rounded outline-offset-2"><Badge>{t('containers.stale')}</Badge></span>
+          </Tooltip>
+        ) : (
+          <Badge>{t('containers.stale')}</Badge>
+        ))}
       </span>
     ) : undefined;
     return (
@@ -166,11 +177,13 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
             </span>
           </Tooltip>
         )}
-        {data?.stale && (
-          <span className="ml-auto" title={data.observed_at ? t('containers.observedAt', { time: formatAt(data.observed_at, timezone) }) : undefined}>
-            <Badge>{t('containers.stale')}</Badge>
-          </span>
-        )}
+        {data?.stale && (data.observed_at ? (
+          <Tooltip content={t('containers.observedAt', { time: formatAt(data.observed_at, timezone) })}>
+            <span tabIndex={0} className="ml-auto inline-flex rounded outline-offset-2"><Badge>{t('containers.stale')}</Badge></span>
+          </Tooltip>
+        ) : (
+          <span className="ml-auto"><Badge>{t('containers.stale')}</Badge></span>
+        ))}
       </h3>
 
       {query.isPending && (
@@ -179,10 +192,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
         </div>
       )}
       {query.isError && !data && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] leading-5 text-bad">
-          <span className="min-w-0 flex-1">{t('containers.loadFailed', { reason: query.error.message })}</span>
-          <Button size="sm" onClick={() => void query.refetch()}>{t('list.retry')}</Button>
-        </div>
+        <BlockError message={t('containers.loadFailed', { reason: query.error.message })} onRetry={() => void query.refetch()} retryLabel={t('list.retry')} className="px-0 py-1" />
       )}
       {data && (data.state !== 'collected' || all.length === 0) && <StateLine data={data} />}
       {data && data.state !== 'collected' && all.length > 0 && (

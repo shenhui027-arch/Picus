@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { AskAssistant, Badge, Button, EmptyState, InfoTip, Input, PageHeader, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { AskAssistant, Badge, Button, EmptyState, InfoTip, PageHeader, Panel, PinnedPage, SearchBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation, type ApmCoverage } from './apmApi';
-import { defaultRangeSeconds, formatDuration, formatPercent, formatTime, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useSiteTimezone, useTimeRange } from './common';
+import { defaultRangeSeconds, formatDuration, formatPercent, formatTime, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
 import { serviceCallsQuery, tracesHref } from './links';
 import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
 import { componentsAnchor, ServiceComponents } from './ServiceComponents';
@@ -58,7 +59,7 @@ function trendPath(trend: [number, number][]): string {
 
 function Sparkline({ service }: { service: ServiceSummary }) {
   const { t } = useTranslation('telemetry');
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const pts = service.trend;
   const empty = pts.length === 0;
@@ -228,7 +229,7 @@ const statusSeverity: Record<ServiceStatus, number> = { down: 4, degraded: 3, un
 
 function ServicesPage() {
   const { t } = useTranslation('telemetry');
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   // "Abnormal only" and time range live in the URL (?status=abnormal&range=…) so links and reloads preserve them.
   const [params, setParams] = useSearchParams();
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')));
@@ -329,14 +330,19 @@ function ServicesPage() {
   const failedComponents = data ? data.component_counts.down + data.component_counts.partial : 0;
   const rate = (rps: number) => t('services.rate', { value: rps < 0.1 ? formatNumber(rps, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : formatNumber(rps, { maximumFractionDigits: 1 }) });
 
-  const ready = !services.isError && !!data && (data.items.length > 0 || data.components.length > 0);
+  const ready = !!data && (data.items.length > 0 || data.components.length > 0);
 
   return (
     <PinnedPage
       header={
         <>
         <PageHeader
-          title={t('services.title')}
+          title={data ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span>{t('services.title')}</span>
+              <InfoTip>{t('services.hint', { minutes: data.window_seconds / 60 })}</InfoTip>
+            </span>
+          ) : t('services.title')}
           actions={
             <>
               <TimeRangePicker seconds={seconds} onChange={changeRange} />
@@ -352,10 +358,13 @@ function ServicesPage() {
           {ready && data && (
             <>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative min-w-0 flex-[0_1_280px]">
-                    <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
-                    <Input type="text" aria-label={t('services.search.label')} placeholder={t('services.search.placeholder')} value={search} onChange={event => setSearch(event.target.value)} className="pl-8" />
-                  </div>
+                  <SearchBox
+                    label={t('services.search.label')}
+                    placeholder={t('services.search.placeholder')}
+                    value={search}
+                    onChange={setSearch}
+                    className="min-w-0 flex-[0_1_280px]"
+                  />
                   <ToggleChips
                     aria-label={t('services.statusFilter')}
                     value={statuses.length === 0 ? ['all'] : statuses}
@@ -367,7 +376,7 @@ function ServicesPage() {
                         .map(status => ({ value: status, label: <ChipCount label={t(`services.status.${status}`)} count={count(status)} dot={statusDot[status]} /> })),
                     ]}
                   />
-                  {namespaces.length > 0 && <span aria-hidden className="mx-1 h-4 w-px bg-line-strong" />}
+                  {namespaces.length > 0 && <span aria-hidden className="mx-1 hidden h-4 w-px bg-line-strong xl:block" />}
                   {namespaces.length > 0 && (
                     <ToggleChips
                       single
@@ -393,14 +402,13 @@ function ServicesPage() {
                       </SelectContent>
                     </Select>
                   )}
-                  <span className="ml-auto"><InfoTip>{t('services.hint', { minutes: data.window_seconds / 60 })}</InfoTip></span>
                 </div>
             </>
           )}
         </>
       }
     >
-      {services.isError ? (
+      {services.isError && !data ? (
         <Panel>
           <SourceErrorState error={services.error} onRetry={manualRefresh} />
         </Panel>
@@ -414,6 +422,7 @@ function ServicesPage() {
         </Panel>
       ) : (
         <>
+          {services.isError && <StaleStrip onRetry={manualRefresh} />}
 
           {failedComponents > 0 && !namespace && (
             <button
@@ -555,7 +564,7 @@ function ServicesPage() {
                     </button>
                   </Th>
                   <Th className="text-left">{t('services.table.trend')}</Th>
-                  <Th className="text-left">
+                  <Th className="text-right">
                     <button type="button" onClick={() => toggleSort('instances')} className="inline-flex items-center gap-1 hover:text-fg">
                       {t('services.table.instances')}
                       {sortKey === 'instances' ? (sortDesc ? <ArrowDown size={12} /> : <ArrowUp size={12} />) : <ArrowUpDown size={11} className="opacity-45" />}
@@ -594,7 +603,7 @@ function ServicesPage() {
                     <Metric value={service.error_rate} service={service}>{service.error_rate === null ? '' : formatPercent(service.error_rate)}</Metric>
                     <Metric value={service.p99_seconds} service={service}>{service.p99_seconds === null ? '' : formatDuration(service.p99_seconds * 1000)}</Metric>
                     <Td><Sparkline service={service} /></Td>
-                    <Td>
+                    <Td className="text-right tabular-nums">
                       {service.instances === null ? (
                         <Tooltip content={t('services.instancesHint')}><span className="text-dim">—</span></Tooltip>
                       ) : (

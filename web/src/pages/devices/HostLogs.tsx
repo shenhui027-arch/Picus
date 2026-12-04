@@ -3,20 +3,20 @@ import { ScrollText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { BlockError, StatusPill, Tooltip, type Tone } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { BlockError, StatusPill, Tooltip } from '../../ui';
 import { HomePanel, panelLink } from '../home/parts';
-import { errorMessage, formatTime, useSiteTimezone, useTelemetryConfig, type TimeRange } from '../telemetry/common';
+import { errorMessage, formatTime, logLevelTone, useTelemetryConfig, type TimeRange } from '../telemetry/common';
 import { hostLogQuery, scopedLogsHref } from '../telemetry/links';
 import { fetchLogs, fetchVolume } from '../telemetry/logsApi';
 import { Missing, Rows } from './blocks';
 
 const shown = 8;
-const levelTone = (level: string): Tone => (level === 'error' ? 'bad' : level === 'warn' || level === 'warning' ? 'warn' : 'neutral');
 
 /** The latest lines this machine logged in the page's range, with how many there were in all. */
 export function HostLogs({ host, range, seconds }: { host: string; range: TimeRange; seconds: number }) {
   const { t } = useTranslation(['devices', 'telemetry']);
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   const config = useTelemetryConfig();
   const query = hostLogQuery(host, config.data?.loki_service_label);
   // The same keys as the logs page, so following the link there finds these answers already in hand.
@@ -51,9 +51,13 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
                   <td className="whitespace-nowrap py-1.5 pl-4 pr-2 text-dim">
                     <Tooltip content={formatTime(line.time, timeZone, 'date')}><span tabIndex={0}>{formatTime(line.time, timeZone, 'time')}</span></Tooltip>
                   </td>
-                  <td className="px-2 py-1.5">{line.level ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
+                  <td className="px-2 py-1.5">{line.level ? <StatusPill tone={logLevelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
                   <td className="truncate px-2 py-1.5 text-muted">{line.service || '—'}</td>
-                  <td className="py-1.5 pl-2 pr-4"><span className="block truncate" title={line.line}>{line.line}</span></td>
+                  <td className="py-1.5 pl-2 pr-4">
+                    <Tooltip content={<span className="break-all font-mono">{line.line}</span>}>
+                      <span tabIndex={0} className="block truncate rounded-sm outline-offset-2">{line.line}</span>
+                    </Tooltip>
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Switch, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Segmented, Switch, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { useWorkloads, workloadKinds, type Workload, type WorkloadKind } from './api';
-import { Age, DebouncedSearch, Images, ListFrame, Ratio, Restarts, Segmented, WorkloadStatus } from './parts';
+import { Age, DebouncedSearch, Images, ListFrame, Ratio, Restarts, WorkloadStatus } from './parts';
 import { sameSubject, useDrawer, useFilters } from './url';
 
 /** Ready / desired for the kinds that keep replicas; a Job counts its finished pods instead, a CronJob its active jobs. */
@@ -40,7 +40,7 @@ export function WorkloadsTab({ cluster, head }: { cluster: number; head: ReactNo
                 <Switch checked={unhealthy} onCheckedChange={checked => filters.set({ status: checked ? 'unhealthy' : '' })} />
                 {t('filters.unhealthyOnly')}
               </label>
-              <div className="ml-auto">
+              <div className="w-full sm:ml-auto sm:w-auto">
                 <DebouncedSearch value={q} onChange={value => filters.set({ q: value })} label={t('search.label')} placeholder={t('search.name')} />
               </div>
             </div>
@@ -49,6 +49,7 @@ export function WorkloadsTab({ cluster, head }: { cluster: number; head: ReactNo
       }}
       query={workloads} page={filters.page} onPage={page => filters.set({ page: String(page) })}
       label={t('tabs.workloads')} empty={filtered ? t('list.noMatch') : t('workloads.empty')}
+      onClearFilters={filtered ? () => filters.set({ kind: '', status: '', q: '' }) : undefined}
     >
       {items => (
         <Table className="min-w-[980px]">

@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { ArrowRight, ScanSearch } from 'lucide-react';
 import { ApiError } from '../../lib/api';
-import { useMe, useTimezone } from '../../lib/session';
-import { Button, EmptyState, Popover, PopoverContent, PopoverTrigger, Segmented, toast, WarningBanner } from '../../ui';
+import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
+import { Button, EmptyState, Popover, PopoverContent, PopoverTrigger, Segmented, Spinner, toast, Tooltip, WarningBanner } from '../../ui';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type GraphQuery, type TopoNode } from './api';
 import { formatAge, siteTime } from './format';
 import { NewNodeDialog } from './NewNodeDialog';
@@ -43,7 +43,7 @@ export function PendingPill({
     <button
       type="button"
       onClick={onClick}
-      className={`topo-pop motion-fast inline-flex h-[30px] items-center gap-2 whitespace-nowrap rounded-full border px-3 text-[13px] transition-colors ${toneCls}`}
+      className={`topo-pop motion-fast inline-flex h-8 items-center gap-2 whitespace-nowrap rounded-full border px-3 text-[13px] transition-colors ${toneCls}`}
       data-shown="true"
     >
       <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dotCls}`} />
@@ -85,12 +85,12 @@ function ArchViewPane({
   return (
     <section aria-label={t('arch.diagramLabel')} className="flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0">
       {scopedMap && mapQuery.isError && (
-        <div className="px-7 pt-3">
+        <div className="px-4 pt-3 md:px-7">
           <WarningBanner title={t('arch.refreshFailed')}>{mapQuery.error.message}</WarningBanner>
         </div>
       )}
       <div className="relative flex-1 min-h-[420px] lg:min-h-0">
-        {mapQuery.isPending && <EmptyState title={t('arch.loading')} />}
+        {mapQuery.isPending && <EmptyState icon={<Spinner size={20} />} title={t('arch.loading')} />}
         {mapQuery.isError && !scopedMap && (
           <EmptyState tone="bad" title={t('arch.failed')} action={<Button onClick={() => void mapQuery.refetch()}>{t('state.retry')}</Button>}>
             {mapQuery.error.message}
@@ -136,12 +136,12 @@ function FlowViewPane({
   return (
     <section aria-label={t('canvas.label')} className="flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0">
       {scopedMap && mapQuery.isError && (
-        <div className="px-7 pt-3">
+        <div className="px-4 pt-3 md:px-7">
           <WarningBanner title={t('state.refreshFailed')}>{mapQuery.error.message}</WarningBanner>
         </div>
       )}
       <div className="relative min-h-[420px] flex-1 lg:min-h-0">
-        {mapQuery.isPending && <EmptyState title={t('state.loading')} />}
+        {mapQuery.isPending && <EmptyState icon={<Spinner size={20} />} title={t('state.loading')} />}
         {mapQuery.isError && !scopedMap && (
           <EmptyState tone="bad" title={t('state.failed')} action={<Button onClick={() => void mapQuery.refetch()}>{t('state.retry')}</Button>}>
             {mapQuery.error.message}
@@ -195,12 +195,12 @@ function DeployViewPane({
   return (
     <section aria-label={t('deploy.label')} className="flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0">
       {scopedMap && mapQuery.isError && (
-        <div className="px-7 pt-3">
+        <div className="px-4 pt-3 md:px-7">
           <WarningBanner title={t('state.refreshFailed')}>{mapQuery.error.message}</WarningBanner>
         </div>
       )}
       <div className="relative min-h-[420px] flex-1 lg:min-h-0">
-        {mapQuery.isPending && <EmptyState title={t('state.loading')} />}
+        {mapQuery.isPending && <EmptyState icon={<Spinner size={20} />} title={t('state.loading')} />}
         {mapQuery.isError && !scopedMap && (
           <EmptyState tone="bad" title={t('state.failed')} action={<Button onClick={() => void mapQuery.refetch()}>{t('state.retry')}</Button>}>
             {mapQuery.error.message}
@@ -275,10 +275,9 @@ function positiveInt(value: string | null): number | undefined {
 export function TopologyPage() {
   const { t } = useTranslation(['topology', 'topoRules']);
   const [params, setParams] = useSearchParams();
-  const me = useMe();
   const timezone = useTimezone();
-  const isAdmin = me.data?.role === 'admin';
-  const canOperate = isAdmin || me.data?.role === 'operator';
+  const isAdmin = useIsAdmin();
+  const canOperate = useCanOperate();
 
   const app = positiveInt(params.get('app')) ?? null;
   const incident = positiveInt(params.get('incident'));
@@ -435,11 +434,13 @@ export function TopologyPage() {
   const discoveryLine = data && (
     <span className="whitespace-nowrap text-[13px] text-muted">
       <Popover>
-        <PopoverTrigger asChild>
-          <button type="button" title={data.discovery.last_finished_at ? siteTime(data.discovery.last_finished_at, timezone) : undefined} className="motion-fast rounded-md px-1 py-0.5 transition-colors hover:bg-panel-2 hover:text-fg">
-            {data.discovery.last_finished_at ? t('page.lastScan', { age: formatAge(data.discovery.last_finished_at, data.now) }) : t('page.neverScanned')}
-          </button>
-        </PopoverTrigger>
+        <Tooltip content={data.discovery.last_finished_at ? siteTime(data.discovery.last_finished_at, timezone) : ''} disabled={!data.discovery.last_finished_at}>
+          <PopoverTrigger asChild>
+            <button type="button" className="motion-fast rounded-md px-1 py-0.5 transition-colors hover:bg-panel-2 hover:text-fg">
+              {data.discovery.last_finished_at ? t('page.lastScan', { age: formatAge(data.discovery.last_finished_at, data.now) }) : t('page.neverScanned')}
+            </button>
+          </PopoverTrigger>
+        </Tooltip>
         <PopoverContent align="end" className="w-80">
           <DiscoveryOverview isAdmin={isAdmin} />
         </PopoverContent>
@@ -465,7 +466,7 @@ export function TopologyPage() {
 
   return (
     <div className="flex min-h-full flex-col lg:h-full lg:min-h-[640px]">
-      <header className="flex flex-col gap-2.5 border-b border-panel-2 px-7 pb-3 pt-4">
+      <header className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-4 md:px-7">
         {/* Title, view switch and actions share one row so the canvas keeps the height. */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
           <h1 className="text-xl font-semibold leading-7">{t('page.title')}</h1>

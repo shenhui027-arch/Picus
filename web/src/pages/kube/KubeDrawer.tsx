@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { AskAssistant, Badge, Drawer, IconButton, Labels, Swap, Table, TBody, Td, Th, THead, Tr, useKept } from '../../ui';
+import { AskAssistant, Badge, Drawer, EmptyState, IconButton, Labels, Swap, Table, TBody, Td, Th, THead, Tr, useKept } from '../../ui';
 import { formatBytes } from '../devices/format';
 import { useClusters, useIngressByName, useNode, useServiceByName, useWorkload } from './api';
 import { portText } from './NetworkTab';
@@ -17,7 +17,7 @@ import { subjectOf, subjectValue, useDrawer, type Subject } from './url';
 
 function NotFound() {
   const { t } = useTranslation('errors');
-  return <p role="status" className="px-5 py-8 text-[13px] text-muted">{t('kube.object_not_found')}</p>;
+  return <EmptyState title={t('kube.object_not_found')} />;
 }
 
 const kindOf = (subject: Subject) => (subject.type === 'workload' ? subject.kind : { node: 'Node', pod: 'Pod', service: 'Service', ingress: 'Ingress' }[subject.type]);

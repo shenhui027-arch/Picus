@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { errorText } from '../../lib/api';
-import { useMe } from '../../lib/session';
+import { useIsAdmin } from '../../lib/session';
 import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, type TimeRange } from '../telemetry/common';
 import { metricsHref, withSelector } from '../telemetry/links';
@@ -87,7 +87,7 @@ export function ObjectMetrics({ object, title, target, range, onRetry }: { objec
 /** A machine's host, container and process charts, each from what the metrics source holds for it. */
 export function DeviceMetrics({ deviceId, range }: { deviceId: number; range: TimeRange }) {
   const { t } = useTranslation(['devices', 'telemetry']);
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const client = useQueryClient();
   const coverage = useQuery(coverageQuery);
   const refreshCaps = useMutation({

@@ -2,7 +2,7 @@ import { Check, Minus, Plus } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../../lib/format';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, ToggleChips } from '../../../ui';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, ToggleChips, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { BarButton } from './bits';
 import { defaults, fontSizes, scrollbackOptions, type TerminalSettings } from './settings';
@@ -58,23 +58,23 @@ export function SettingsPanel({ settings, update, reset }: { settings: TerminalS
             const on = settings.scheme === scheme.id;
             const colors = [scheme.theme.red, scheme.theme.green, scheme.theme.yellow, scheme.theme.blue, scheme.theme.magenta];
             return (
-              <button
-                key={scheme.id}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                aria-label={t(`schemes.${scheme.id}`)}
-                title={t(`schemes.${scheme.id}`)}
-                onClick={() => update({ scheme: scheme.id })}
-                className={cx('motion-fast relative flex h-11 flex-col justify-between rounded-md border p-1.5 text-left transition-[border-color,transform] active:scale-[0.97]', on ? 'border-accent-fg' : 'border-line-strong hover:border-dim')}
-                style={{ background: scheme.theme.background, color: scheme.theme.foreground }}
-              >
-                <span className="min-w-0 truncate text-[10px] font-medium leading-3">{t(`schemes.${scheme.id}`)}</span>
-                <span aria-hidden className="flex gap-0.5">
-                  {colors.map((color, index) => <span key={index} className="size-1.5 rounded-full" style={{ background: color }} />)}
-                </span>
-                {on && <Check size={11} aria-hidden className="absolute bottom-1 right-1" />}
-              </button>
+              <Tooltip key={scheme.id} content={t(`schemes.${scheme.id}`)}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  aria-label={t(`schemes.${scheme.id}`)}
+                  onClick={() => update({ scheme: scheme.id })}
+                  className={cx('motion-fast relative flex h-11 flex-col justify-between rounded-md border p-1.5 text-left transition-[border-color,transform] active:scale-[0.97]', on ? 'border-accent-fg' : 'border-line-strong hover:border-dim')}
+                  style={{ background: scheme.theme.background, color: scheme.theme.foreground }}
+                >
+                  <span className="min-w-0 truncate text-[10px] font-medium leading-3">{t(`schemes.${scheme.id}`)}</span>
+                  <span aria-hidden className="flex gap-0.5">
+                    {colors.map((color, index) => <span key={index} className="size-1.5 rounded-full" style={{ background: color }} />)}
+                  </span>
+                  {on && <Check size={11} aria-hidden className="absolute bottom-1 right-1" />}
+                </button>
+              </Tooltip>
             );
           })}
         </div>

@@ -5,8 +5,9 @@ import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from '@ta
 import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
-import { Button, Drawer, EmptyState, IconButton, Input, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
-import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
+import { useTimezone } from '../../lib/session';
+import { Button, buttonClass, Drawer, EmptyState, IconButton, Input, Panel, PinnedPage, StatusPill, Tooltip } from '../../ui';
+import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, isErrorLevel, isWarnLevel, logLevelTone, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
 import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
@@ -27,10 +28,6 @@ function historyDepth(state: unknown): number {
   const depth = state.logsDepth;
   return typeof depth === 'number' && Number.isInteger(depth) && depth >= 0 ? depth : 0;
 }
-
-const isErrorLevel = (level: string) => level === 'error' || level === 'fatal' || level === 'critical';
-const isWarnLevel = (level: string) => level === 'warn' || level === 'warning';
-const levelTone = (level: string): Tone => (isErrorLevel(level) ? 'bad' : isWarnLevel(level) ? 'warn' : 'neutral');
 
 interface Bucket {
   time: number;
@@ -75,7 +72,7 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, shown }
   shown?: { from: number; to: number };
 }) {
   const { t } = useTranslation('telemetry');
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   const volume = useQuery({
     queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end, runSeq],
     queryFn: () => fetchVolume(query, range),
@@ -365,7 +362,7 @@ function LogRow({
         </td>
         <td className="w-px whitespace-nowrap px-2 py-1.5">
           {line.level && line.level.toLowerCase() !== 'unknown'
-            ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill>
+            ? <StatusPill tone={logLevelTone(line.level)}>{line.level}</StatusPill>
             : <span className="font-mono text-xs text-dim">—</span>}
         </td>
         <td className="w-px whitespace-nowrap px-2 py-1.5 text-muted">
@@ -380,18 +377,19 @@ function LogRow({
               <span className="min-w-0 flex-1 line-clamp-3">{line.line.length > previewChars ? `${line.line.slice(0, previewChars)}…` : line.line}</span>
             )}
             {traceId && (
-              <button
-                type="button"
-                onClick={e => {
-                  e.stopPropagation();
-                  onOpenTrace(traceId);
-                }}
-                title={traceId}
-                className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] text-accent-text hover:brightness-110"
-              >
-                <GitBranch size={11} aria-hidden />
-                {traceId.slice(0, 8)}
-              </button>
+              <Tooltip content={traceId}>
+                <button
+                  type="button"
+                  onClick={e => {
+                    e.stopPropagation();
+                    onOpenTrace(traceId);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] text-accent-text hover:brightness-110"
+                >
+                  <GitBranch size={11} aria-hidden />
+                  {traceId.slice(0, 8)}
+                </button>
+              </Tooltip>
             )}
           </div>
         </td>
@@ -421,7 +419,7 @@ function LogRow({
 
 function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQueryResult>; rangeSeconds?: number; onReset?: () => void }) {
   const { t } = useTranslation('telemetry');
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [drawerTraceId, setDrawerTraceId] = useState<string | null>(null);
 
@@ -487,7 +485,7 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
           drawerTraceId && (
             <Link
               to={`/explore?tab=traces&trace=${encodeURIComponent(drawerTraceId)}`}
-              className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-xs font-medium text-fg hover:bg-panel-2"
+              className={buttonClass({ size: 'sm' })}
             >
               {t('logs.table.viewTrace')}
             </Link>
@@ -642,7 +640,7 @@ export function LogsPage() {
                 run(draft);
               }}
             >
-              <IconButton label={t('logs.back')} disabled={depth === 0} onClick={() => navigate(-1)}><Undo2 size={15} aria-hidden /></IconButton>
+              <IconButton size="md" label={t('logs.back')} disabled={depth === 0} onClick={() => navigate(-1)}><Undo2 size={15} aria-hidden /></IconButton>
               <div className="relative min-w-0 flex-1">
                 <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
                 <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />

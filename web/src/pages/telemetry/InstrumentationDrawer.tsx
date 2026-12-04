@@ -1,9 +1,8 @@
-import { Check, ChevronRight, Copy, Download, Plug } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, Download, Plug } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { copyToClipboard } from '../../lib/clipboard';
-import { Badge, Button, Drawer, EmptyState, Expand, IconButton, Segmented, ToggleChips, Tooltip } from '../../ui';
+import { Badge, Button, CopyButton, Drawer, EmptyState, Expand, Segmented, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { errorMessage } from './common';
 import {
@@ -22,55 +21,6 @@ import {
 
 type Mode = 'sdk' | 'obi';
 type RunMode = 'systemd' | 'docker';
-
-function CopySnippetButton({
-  text,
-  label,
-  iconOnly = false,
-}: {
-  text: string;
-  label: string;
-  iconOnly?: boolean;
-}) {
-  const { t } = useTranslation('telemetry');
-  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
-  const timer = useRef<number>(undefined);
-
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  async function copy() {
-    setState((await copyToClipboard(text)) ? 'done' : 'failed');
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setState('idle'), 1800);
-  }
-
-  const icon = (
-    <span key={state} className="ui-swap grid place-items-center">
-      {state === 'done' ? <Check size={13} aria-hidden className="text-ok" /> : <Copy size={13} aria-hidden />}
-    </span>
-  );
-  const statusLabel =
-    state === 'done'
-      ? t('instrumentation.copied')
-      : state === 'failed'
-        ? t('instrumentation.copyFailed')
-        : label;
-
-  if (iconOnly) {
-    return (
-      <IconButton label={statusLabel} onClick={() => void copy()}>
-        {icon}
-      </IconButton>
-    );
-  }
-
-  return (
-    <Button size="sm" aria-label={label} onClick={() => void copy()}>
-      {icon}
-      <span>{state === 'idle' ? t('instrumentation.copy') : statusLabel}</span>
-    </Button>
-  );
-}
 
 function downloadTextFile(content: string, filename: string) {
   const blob = new Blob([content], { type: 'application/yaml;charset=utf-8' });
@@ -99,7 +49,7 @@ function CodeBlock({
         <div className="min-w-0 flex-1 text-xs font-medium text-muted">{title}</div>
         <div className="flex shrink-0 items-center gap-1.5">
           {actions}
-          <CopySnippetButton text={code} label={copyLabel} />
+          <CopyButton text={code} label={copyLabel} size="sm" />
         </div>
       </div>
       <pre className="ui-scroll max-h-64 overflow-auto whitespace-pre px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">
@@ -366,13 +316,15 @@ export function InstrumentationDrawer({
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2 rounded-lg border border-line bg-code-bg py-1 pl-2.5 pr-1">
         <span className="shrink-0 text-xs text-dim">{t('instrumentation.endpoint.label')}</span>
-        <code className="min-w-0 flex-1 truncate font-mono text-xs text-code-fg" title={endpoint.url}>
-          {endpoint.url}
-        </code>
-        <CopySnippetButton
+        <Tooltip content={endpoint.url}>
+          <code className="min-w-0 flex-1 truncate font-mono text-xs text-code-fg">
+            {endpoint.url}
+          </code>
+        </Tooltip>
+        <CopyButton
           text={endpoint.url}
           label={t('instrumentation.endpoint.copy')}
-          iconOnly
+          showText={false}
         />
       </div>
       {!endpoint.configured && (

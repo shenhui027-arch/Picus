@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../../lib/clipboard';
 import { download } from '../../lib/api';
-import { useMe, useSystemInfo } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import { Button, InfoTip, Input, Spinner, toast, WarningBanner } from '../../ui';
 import { useRevokeEnrollmentToken, type useCreateEnrollmentToken } from './api';
 import { Consequence } from './blocks';
@@ -32,7 +32,7 @@ export function KubernetesInstall({
   const { t } = useTranslation('devices', { keyPrefix: 'edge.kube' });
   const { t: edge } = useTranslation('devices', { keyPrefix: 'edge' });
   const me = useMe();
-  const info = useSystemInfo();
+  const timezone = useTimezone();
   const revoke = useRevokeEnrollmentToken();
   const [copyFailed, setCopyFailed] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -88,7 +88,7 @@ export function KubernetesInstall({
         <div className="ui-reveal flex flex-col gap-1.5">
           <p className="inline-flex items-center gap-1 text-[13px] font-medium">{t('token')}<InfoTip>{t('tokenHint')}</InfoTip></p>
           <pre tabIndex={0} className="whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{issued.token}</pre>
-          <p role="status" className="text-[13px] leading-5">{t(issued.uses === 1 ? 'tokenNoteSingle' : 'tokenNote', { count: issued.uses, time: formatAt(issued.expires_at, info.data?.site.timezone) })}</p>
+          <p role="status" className="text-[13px] leading-5">{t(issued.uses === 1 ? 'tokenNoteSingle' : 'tokenNote', { count: issued.uses, time: formatAt(issued.expires_at, timezone) })}</p>
         </div>
       )}
       {issued && copyFailed && <p role="alert" className="text-[13px] text-warn">{t('copyTokenFailed')}</p>}

@@ -2,7 +2,7 @@ import { ArrowDown, Check, Maximize2, Minimize2, RadioTower, RotateCcw, Unplug, 
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Button, Spinner } from '../../../ui';
+import { Button, buttonClass, Spinner, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { clockText, useNow } from '../clock';
 import { BarButton, RecordingMark, useEndText, windowOverReasons } from './bits';
@@ -77,10 +77,14 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
         >
           <span className="tabular-nums">{index}</span>
           <span aria-hidden className={cx('size-1.5 rounded-full motion-base transition-colors', state.phase === 'live' ? 'bg-ok' : connecting || reconnecting ? 'bg-warn' : 'bg-dim')} />
-          {host && <span className={cx('min-w-0 shrink truncate font-mono', root ? 'text-bad-text' : focused ? 'text-fg' : 'text-muted')} title={host}>{host}</span>}
+          {host && (
+            <Tooltip content={host}>
+              <span tabIndex={0} className={cx('min-w-0 shrink truncate rounded-sm font-mono outline-offset-2', root ? 'text-bad-text' : focused ? 'text-fg' : 'text-muted')}>{host}</span>
+            </Tooltip>
+          )}
           <span className={cx('min-w-0 flex-1 truncate', host && 'text-dim')}>{t(`pane.phase.${state.phase}`)}</span>
           <BarButton label={t('cmd.maximize')} shortcut="Z" onClick={onToggleMaximize} className="size-5"><Maximize2 size={11} aria-hidden /></BarButton>
-          <BarButton label={t('cmd.closePane')} shortcut="W" onClick={onClose} className="size-5 hover:bg-bad-soft hover:text-bad-text"><X size={12} aria-hidden /></BarButton>
+          <BarButton label={t('cmd.closePane')} shortcut="W" tone="danger" onClick={onClose} className="size-5"><X size={12} aria-hidden /></BarButton>
         </header>
       )}
       {maximized && (
@@ -165,7 +169,7 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
               <div className="flex justify-end gap-2">
                 {(windowOver ? elsewhere : multiple) && <Button size="sm" variant="ghost" onClick={onClose}>{t('pane.close')}</Button>}
                 {!canReconnect && !elsewhere && (
-                  <Link to="/terminal" className="motion-fast inline-flex h-7 items-center rounded-lg border border-line-strong px-2.5 text-[13px] font-medium transition-colors hover:bg-panel-2">{t('state.back')}</Link>
+                  <Link to="/terminal" className={buttonClass({ size: 'sm' })}>{t('state.back')}</Link>
                 )}
                 {canReconnect && (
                   // Not auto-focused: keys typed into the ended pane stay there; Enter in the pane or Tab + Enter here reconnects.

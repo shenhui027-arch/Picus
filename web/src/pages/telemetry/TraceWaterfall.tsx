@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 
@@ -252,6 +253,7 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
   onSelectSpan,
   serviceColorMap,
 }: TraceWaterfallProps<T>) {
+  const { t } = useTranslation('telemetry');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(new Set());
 
@@ -437,7 +439,7 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
                         e.stopPropagation();
                         toggleCollapse(span.span_id);
                       }}
-                      aria-label={isCollapsed ? 'Expand' : 'Collapse'}
+                      aria-label={isCollapsed ? t('traces.waterfall.expand') : t('traces.waterfall.collapse')}
                       className="grid size-4 shrink-0 place-items-center rounded text-dim hover:bg-panel-2 hover:text-fg"
                     >
                       {isCollapsed ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
@@ -503,13 +505,13 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
                 <dl className="mb-2 ml-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-0.5 rounded-lg bg-panel-2 px-3 py-2 font-mono text-xs leading-5">
                   {span.kind && (
                     <Fragment>
-                      <dt className="text-dim">kind</dt>
+                      <dt className="text-dim">{t('traces.table.kind')}</dt>
                       <dd>{span.kind}</dd>
                     </Fragment>
                   )}
                   {(span.status || span.status_message) && (
                     <Fragment>
-                      <dt className="text-dim">status</dt>
+                      <dt className="text-dim">{t('traces.list.status')}</dt>
                       <dd className={isError ? 'text-bad' : ''}>
                         {span.status}
                         {span.status_message ? `: ${span.status_message}` : ''}

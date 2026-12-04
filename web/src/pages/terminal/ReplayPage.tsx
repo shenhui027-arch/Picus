@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, FastForward, LoaderCircle, PanelRight, Pause, Play, RadioTower, RotateCcw, Search, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, FastForward, PanelRight, Pause, Play, RadioTower, RotateCcw, Search, TerminalSquare } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -16,9 +16,11 @@ import { ApiError } from '../../lib/api';
 import { formatClock, formatDuration } from '../../lib/format';
 import {
   Badge,
+  BlockError,
   Button,
   EmptyState,
   IconButton,
+  SkeletonRows,
   Tabs,
   TabsContent,
   TabsList,
@@ -196,7 +198,6 @@ function Scrubber({
       {markers.map(marker => (
         <span
           key={marker.id}
-          title={marker.label}
           aria-hidden
           className={cx(
             'pointer-events-none absolute top-0.5 size-1.5 -translate-x-1/2 rounded-full',
@@ -522,7 +523,7 @@ function Player({
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-panel-2 px-3 py-2">
-        <IconButton label={playing ? t('pause') : finished ? t('again') : t('play')} onClick={toggle} className="size-8 text-fg">
+        <IconButton size="md" label={playing ? t('pause') : finished ? t('again') : t('play')} onClick={toggle} className="text-fg">
           {playing ? <Pause size={16} aria-hidden /> : finished ? <RotateCcw size={16} aria-hidden /> : <Play size={16} aria-hidden />}
         </IconButton>
         <span className="flex shrink-0 items-baseline gap-1.5 text-xs tabular-nums text-muted">
@@ -550,20 +551,14 @@ function Player({
           onStep={v => seekReal(timelineRef.current.virtualToReal(v))}
         />
         <Tooltip content={t('skipIdleHint')}>
-          <button
-            type="button"
-            aria-pressed={skipIdle}
-            onClick={() => setSkipIdle(prev => !prev)}
-            className={cx(
-              'motion-fast inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors',
-              skipIdle
-                ? 'border-accent-fg/40 bg-accent-soft text-accent-text'
-                : 'border-line bg-bg text-muted hover:bg-panel-2 hover:text-fg',
-            )}
-          >
-            <FastForward size={12} aria-hidden />
-            {t('skipIdle')}
-          </button>
+          <span className="inline-flex shrink-0">
+            <ToggleChips
+              aria-label={t('skipIdle')}
+              value={skipIdle ? ['skip'] : []}
+              options={[{ value: 'skip', label: <span className="inline-flex items-center gap-1"><FastForward size={12} aria-hidden />{t('skipIdle')}</span> }]}
+              onChange={next => setSkipIdle(next.includes('skip'))}
+            />
+          </span>
         </Tooltip>
         <ToggleChips
           single
@@ -577,6 +572,7 @@ function Player({
           }}
         />
         <IconButton
+          size="md"
           label={t('search')}
           onClick={() => {
             if (finding) setFinding(false);
@@ -650,25 +646,13 @@ function CommandTimeline({
   const { t: rootT } = useTranslation('terminal');
 
   if (isPending) {
-    return (
-      <p role="status" className="m-0 flex items-center gap-2 text-[13px] text-muted">
-        <LoaderCircle size={14} aria-hidden className="animate-spin" />
-        {t('loading')}
-      </p>
-    );
+    return <SkeletonRows rows={3} label={t('loading')} />;
   }
   if (error) {
-    return (
-      <div role="alert" className="flex flex-col items-start gap-2">
-        <p className="m-0 text-[13px] text-bad">{error.message || t('failed')}</p>
-        <Button size="sm" onClick={onRetry}>
-          {rootT('retry')}
-        </Button>
-      </div>
-    );
+    return <BlockError message={error.message || t('failed')} onRetry={onRetry} retryLabel={rootT('retry')} className="px-0 py-2" />;
   }
   if (items.length === 0) {
-    return <p className="m-0 text-[13px] text-dim">{t('empty')}</p>;
+    return <EmptyState compact title={t('empty')} />;
   }
 
   return (
@@ -742,24 +726,12 @@ function WindowSide({ windowId, current }: { windowId: number; current: number }
   const timezone = useTimezone();
   const detail = useWindow(windowId);
   if (detail.isPending) {
-    return (
-      <p role="status" className="m-0 flex items-center gap-2 text-[13px] text-muted">
-        <LoaderCircle size={14} aria-hidden className="animate-spin" />
-        {t('loading')}
-      </p>
-    );
+    return <SkeletonRows rows={3} label={t('loading')} />;
   }
-  if (detail.isError) {
-    return (
-      <div role="alert" className="flex flex-col items-start gap-2">
-        <p className="m-0 text-[13px] text-bad">{detail.error.message}</p>
-        <Button size="sm" onClick={() => void detail.refetch()}>
-          {rootT('retry')}
-        </Button>
-      </div>
-    );
+  if (detail.isError && !detail.data) {
+    return <BlockError message={detail.error.message} onRetry={() => void detail.refetch()} retryLabel={rootT('retry')} className="px-0 py-2" />;
   }
-  const { sessions, transfers } = detail.data;
+  const { sessions, transfers } = detail.data!;
   type Entry = { at: number; key: string; session?: TerminalSession; index?: number; transfer?: TerminalTransfer };
   const entries: Entry[] = [
     ...sessions.map((session, index): Entry => ({ at: Date.parse(session.started_at), key: `s${session.id}`, session, index: index + 1 })),
@@ -862,10 +834,15 @@ export function ReplayPage() {
       <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
         <div className="flex min-h-[320px] min-w-0 flex-1 flex-col gap-3 lg:min-h-0">
           {recording.isPending && (
-            <p role="status" className="flex items-center gap-2 text-[13px] text-muted">
-              <LoaderCircle size={14} aria-hidden className="animate-spin" />
-              {t('replay.loading')}
-            </p>
+            <div role="status" aria-label={t('replay.loading')} className="flex min-h-[320px] flex-1 flex-col overflow-hidden rounded-[10px] border border-line bg-panel">
+              <div className="ui-skeleton min-h-0 flex-1 bg-code-bg" />
+              <div className="flex items-center gap-2.5 border-t border-panel-2 px-3 py-2">
+                <span aria-hidden className="ui-skeleton size-8 rounded-md" />
+                <span aria-hidden className="ui-skeleton h-3 w-20 rounded" />
+                <span aria-hidden className="ui-skeleton h-1.5 flex-1 rounded-full" />
+                <span aria-hidden className="ui-skeleton h-8 w-24 rounded-md" />
+              </div>
+            </div>
           )}
           {recording.isError && (
             <div className="rounded-[10px] border border-line bg-panel">
@@ -906,7 +883,7 @@ export function ReplayPage() {
                       items={commandItems}
                       activeId={activeCommandId}
                       isPending={changeDetail.isPending}
-                      error={changeDetail.error}
+                      error={changeDetail.isError && !changeDetail.data ? changeDetail.error : null}
                       onRetry={() => void changeDetail.refetch()}
                       onSeek={ms => seekRef.current?.(ms)}
                     />
@@ -922,7 +899,7 @@ export function ReplayPage() {
                     items={commandItems}
                     activeId={activeCommandId}
                     isPending={changeDetail.isPending}
-                    error={changeDetail.error}
+                    error={changeDetail.isError && !changeDetail.data ? changeDetail.error : null}
                     onRetry={() => void changeDetail.refetch()}
                     onSeek={ms => seekRef.current?.(ms)}
                   />

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
-import { formatDuration, formatTime, useSiteTimezone, type TimeRange } from './common';
+import { useTimezone } from '../../lib/session';
+import { formatDuration, formatTime, type TimeRange } from './common';
 import type { ApmHeatmapBucket } from './apmApi';
 import { readChartTheme, type ChartTheme } from '../../ui/chart/theme';
 
@@ -72,7 +73,7 @@ export function LatencyHeatmap({
   onSelectCell?: (cell: LatencyCell) => void;
 }) {
   const { t } = useTranslation('telemetry');
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<HoveredCell | null>(null);

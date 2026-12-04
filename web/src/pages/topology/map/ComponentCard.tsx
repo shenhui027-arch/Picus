@@ -6,6 +6,7 @@ import {
   ENTRY_PILL_W,
   middleEllipsisToWidth,
   NEW_PILL_W,
+  statusDotClass,
   statusDotShape,
 } from './visual';
 
@@ -61,14 +62,7 @@ export function ComponentCard({
         : '';
   const focusCls = selected ? 'flow-card-focus' : onPath ? 'flow-card-path' : '';
 
-  const dotCls =
-    component.status === 'bad'
-      ? 'flow-dot-bad'
-      : component.status === 'warn'
-        ? 'flow-dot-warn'
-        : component.status === 'ok'
-          ? 'flow-dot-ok'
-          : 'flow-dot-unknown';
+  const dotCls = statusDotClass(component.status);
 
   const secondary =
     metricText ||

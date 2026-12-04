@@ -177,12 +177,10 @@ function RunRow({ run, selected, onOpen }: { run: Run; selected: boolean; onOpen
     <Tr selected={selected} aria-selected={selected} onClick={onOpen} className="motion-fast transition-colors">
       <Td className="w-[1%] whitespace-nowrap">
         <span className="inline-flex items-center gap-2">
-          <span
-            aria-hidden
-            className={cx(
-              'size-1.5 shrink-0 rounded-full',
-              active ? 'bg-info home-pulse' : run.status === 'failed' ? 'bg-bad' : run.failed_devices > 0 ? 'bg-warn' : 'bg-ok',
-            )}
+          <StatusDot
+            size="xs"
+            tone={active ? 'info' : run.status === 'failed' ? 'bad' : run.failed_devices > 0 ? 'warn' : 'ok'}
+            pulse={active}
           />
           <Ago at={run.started_at ?? run.created_at} timezone={timezone} />
         </span>
@@ -324,6 +322,7 @@ export function TasksTab({
     );
   };
 
+  const isEmptyTasks = Boolean(tasks.data) && taskItems.length === 0;
   const openCreate = () => setEditing({ key: Date.now(), open: true });
   const createButton = (
     <Button size="sm" variant="primary" disabled={!canOperate} onClick={openCreate}>
@@ -337,7 +336,7 @@ export function TasksTab({
       <Panel
         title={t('tasks.title')}
         actions={
-          canOperate ? (
+          isEmptyTasks ? undefined : canOperate ? (
             createButton
           ) : (
             <Tooltip content={t('readOnly')}>
@@ -361,11 +360,11 @@ export function TasksTab({
             {tasks.error.message}
           </EmptyState>
         )}
-        {tasks.data && taskItems.length === 0 && (
+        {isEmptyTasks && (
           <div className="page-enter">
             <EmptyState
               title={t('tasks.empty')}
-              action={canOperate ? <Button size="sm" onClick={openCreate}>{t('tasks.create')}</Button> : undefined}
+              action={canOperate ? <Button size="sm" variant="primary" onClick={openCreate}>{t('tasks.create')}</Button> : undefined}
             />
           </div>
         )}

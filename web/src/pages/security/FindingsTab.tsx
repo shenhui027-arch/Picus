@@ -1,11 +1,11 @@
-import { Search, Siren } from 'lucide-react';
+import { Siren } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
-  Ago, Button, EmptyState, Input, Pagination, PinnedPage, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
+  Ago, Button, EmptyState, Pagination, PinnedPage, SearchBox, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
   SelectTrigger, SelectValue, SkeletonRows, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -59,7 +59,7 @@ function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected:
         <Ago at={finding.last_seen_at} timezone={timezone} />
       </Td>
       <Td className="w-[1%] whitespace-nowrap text-right">
-        {finding.incident_id !== null && (
+        {finding.incident_id !== null ? (
           <Tooltip content={t('columns.incidentLink', { id: finding.incident_id })}>
             <Link
               to={`/incidents/${finding.incident_id}`}
@@ -70,6 +70,8 @@ function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected:
               <Siren size={15} aria-hidden />
             </Link>
           </Tooltip>
+        ) : (
+          <span className="text-dim">—</span>
         )}
       </Td>
     </Tr>
@@ -194,17 +196,13 @@ export function FindingsTab({
           onChange={([next]) => onUpdateParams({ status: next, page: null })}
         />
 
-        <div className="relative min-w-[200px] flex-1 sm:max-w-[280px]">
-          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-          <Input
-            type="search"
-            aria-label={t('filters.search')}
-            placeholder={t('filters.search')}
-            value={draft}
-            onChange={event => setDraft(event.target.value)}
-            className="bg-panel pl-8 [&::-webkit-search-cancel-button]:appearance-none"
-          />
-        </div>
+        <SearchBox
+          value={draft}
+          onChange={setDraft}
+          label={t('filters.search')}
+          placeholder={t('filters.search')}
+          className="min-w-[200px] flex-1 sm:max-w-[280px] [&_input]:bg-panel"
+        />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -281,7 +279,7 @@ export function FindingsTab({
           </SelectContent>
         </Select>
         {hasAnyFilter && (
-          <Button size="sm" variant="ghost" onClick={clearFilters}>
+          <Button variant="ghost" onClick={clearFilters}>
             {t('filters.clear')}
           </Button>
         )}

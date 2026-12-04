@@ -1,10 +1,10 @@
-import { Check as CheckIcon, Search } from 'lucide-react';
+import { Check as CheckIcon } from 'lucide-react';
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import {
-  Badge, Button, ConfirmDialog, Dialog, DialogContent, Expand, Field, Input, Select, SelectContent, SelectItem,
-  SelectTrigger, SelectValue, Spinner, Switch, Tabs, TabsList, TabsTrigger, toast,
+  Badge, Button, ConfirmDialog, Dialog, DialogContent, Expand, Field, Input, SearchBox, Segmented, Select, SelectContent, SelectItem,
+  SelectTrigger, SelectValue, Spinner, Switch, toast,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import {
@@ -239,16 +239,16 @@ export function TaskDialog({
 
           <div className="flex flex-col gap-2">
             <span className="text-[13px] font-medium">{t('taskDialog.devices')}</span>
-            <Tabs value={allDevices ? 'all' : 'some'} onValueChange={value => setAllDevices(value === 'all')}>
-              <TabsList aria-label={t('taskDialog.devices')}>
-                <TabsTrigger value="all">{t('tasks.scopeAllDevices')}</TabsTrigger>
-                <TabsTrigger value="some">{t('taskDialog.someDevices')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <Segmented<'all' | 'some'>
+              label={t('taskDialog.devices')}
+              value={allDevices ? 'all' : 'some'}
+              onChange={value => setAllDevices(value === 'all')}
+              options={[{ value: 'all', label: t('tasks.scopeAllDevices') }, { value: 'some', label: t('taskDialog.someDevices') }]}
+            />
             <Expand open={!allDevices}>
               <div className="flex flex-col gap-1.5 pt-1">
                 {overview.isPending && <span className="ui-skeleton h-8 w-48 rounded-lg" />}
-                {overview.isError && <p role="alert" className="m-0 text-[13px] text-bad">{overview.error.message}</p>}
+                {overview.isError && !overview.data && <p role="alert" className="m-0 text-[13px] text-bad">{overview.error.message}</p>}
                 {overview.data && devices.length === 0 && (
                   <p className="m-0 text-[13px] text-muted">{t('taskDialog.noDevices')}</p>
                 )}
@@ -282,27 +282,23 @@ export function TaskDialog({
 
           <div className="flex flex-col gap-2">
             <span className="text-[13px] font-medium">{t('taskDialog.rules')}</span>
-            <Tabs value={allRules ? 'all' : 'some'} onValueChange={value => setAllRules(value === 'all')}>
-              <TabsList aria-label={t('taskDialog.rules')}>
-                <TabsTrigger value="all">{t('tasks.scopeAllRules')}</TabsTrigger>
-                <TabsTrigger value="some">{t('taskDialog.someRules')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <Segmented<'all' | 'some'>
+              label={t('taskDialog.rules')}
+              value={allRules ? 'all' : 'some'}
+              onChange={value => setAllRules(value === 'all')}
+              options={[{ value: 'all', label: t('tasks.scopeAllRules') }, { value: 'some', label: t('taskDialog.someRules') }]}
+            />
             <Expand open={!allRules}>
               <div className="flex flex-col gap-2.5 pt-1">
-                <div className="relative max-w-[260px]">
-                  <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-                  <Input
-                    type="search"
-                    aria-label={t('taskDialog.searchRules')}
-                    placeholder={t('taskDialog.searchRules')}
-                    value={ruleSearch}
-                    onChange={event => setRuleSearch(event.target.value)}
-                    className="pl-8 [&::-webkit-search-cancel-button]:appearance-none"
-                  />
-                </div>
+                <SearchBox
+                  value={ruleSearch}
+                  onChange={setRuleSearch}
+                  label={t('taskDialog.searchRules')}
+                  placeholder={t('taskDialog.searchRules')}
+                  className="max-w-[260px]"
+                />
                 {rulesQuery.isPending && <span className="ui-skeleton h-8 w-56 rounded-lg" />}
-                {rulesQuery.isError && <p role="alert" className="m-0 text-[13px] text-bad">{rulesQuery.error.message}</p>}
+                {rulesQuery.isError && !rulesQuery.data && <p role="alert" className="m-0 text-[13px] text-bad">{rulesQuery.error.message}</p>}
                 {rulesQuery.data && groupedRules.length === 0 && (
                   <p className="m-0 text-[13px] text-muted">{t('rules.empty')}</p>
                 )}

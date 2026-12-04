@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import {
   Button,
+  IconButton,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -52,7 +53,10 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  StatusDot,
   Switch,
+  ToggleChips,
+  Tooltip,
 } from '../../../ui';
 import { useHomeIncidents } from '../../home/api';
 import { tracesHref } from '../../telemetry/links';
@@ -76,9 +80,11 @@ import {
   measureCardWidth,
   NODE_GAP,
   RANK_GAP,
+  STATUS_RANK,
   summarizeMapHealth,
   tierTokens,
   tierTone,
+  useColorMode,
   USER_H,
   USER_W,
 } from './visual';
@@ -88,8 +94,6 @@ type OrphanReason = MapOrphan['reason'];
 
 const ALL_KINDS: ComponentKind[] = ['service', 'middleware', 'external', 'workload'];
 const ORPHAN_REASONS: OrphanReason[] = ['not_traced', 'no_traffic', 'unresolved_peer', 'client_only', 'infra_only'];
-
-const statusRank: Record<MapStatus, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 };
 
 interface FlowActions {
   onClickComponent: (key: string) => void;
@@ -215,18 +219,19 @@ const FlowLaneNode = memo(function FlowLaneNode({ data }: NodeProps<Node<LaneNod
       onDoubleClick={() => onToggleCollapse(system.id)}
     >
       <div className="flex h-8 items-center gap-2 px-3">
-        <button
-          type="button"
-          onClick={() => onToggleCollapse(system.id)}
-          aria-expanded={!collapsed}
-          title={t(collapsed ? 'map.expandSystem' : 'map.collapseSystem')}
-          className="motion-fast pointer-events-auto inline-flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-panel-2"
-        >
-          {collapsed
-            ? <ChevronRight size={13} aria-hidden className="shrink-0 text-dim" />
-            : <ChevronDown size={13} aria-hidden className="shrink-0 text-dim" />}
-          <span className="truncate text-[12px] font-semibold text-fg">{system.name}</span>
-        </button>
+        <Tooltip content={t(collapsed ? 'map.expandSystem' : 'map.collapseSystem')}>
+          <button
+            type="button"
+            onClick={() => onToggleCollapse(system.id)}
+            aria-expanded={!collapsed}
+            className="motion-fast pointer-events-auto inline-flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-panel-2"
+          >
+            {collapsed
+              ? <ChevronRight size={13} aria-hidden className="shrink-0 text-dim" />
+              : <ChevronDown size={13} aria-hidden className="shrink-0 text-dim" />}
+            <span className="truncate text-[12px] font-semibold text-fg">{system.name}</span>
+          </button>
+        </Tooltip>
         {entryName && !collapsed && (
           <span className="truncate text-[11px] text-topo-sub">
             {t('map.laneEntry', { name: entryName })}
@@ -516,7 +521,7 @@ export function projectFlowMap(
     }
   }
   for (const list of trayGroups.values()) {
-    list.sort((a, b) => statusRank[b.status] - statusRank[a.status] || compare(a.name, b.name));
+    list.sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || compare(a.name, b.name));
   }
 
   // Shared middleware column (when showing multiple systems and component serves >=2 systems or has role==='shared').
@@ -891,6 +896,7 @@ export function FlowView(props: FlowViewProps) {
 function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: FlowViewProps) {
   const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowCanvasNode, FlowCanvasEdge>();
+  const colorMode = useColorMode();
   const containerRef = useRef<HTMLDivElement>(null);
   const weakSwitchId = useId();
   const searchListId = useId();
@@ -910,30 +916,12 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
     | null
   >(null);
   const [trayOpen, setTrayOpen] = useState(false);
-  const [legendOpen, setLegendOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchActiveIdx, setSearchActiveIdx] = useState(0);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [flowReady, setFlowReady] = useState(false);
   const [moving, setMoving] = useState(false);
-
-  const legendRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!legendOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!legendRef.current?.contains(e.target as globalThis.Node)) setLegendOpen(false);
-    };
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setLegendOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [legendOpen]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -1211,7 +1199,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
       for (const m of meta.members) {
         const live = rawCompByKey.get(m.key) ?? m;
         if (live.status === 'bad' || live.status === 'warn') abnormalCount += 1;
-        if (statusRank[live.status] > statusRank[worstStatus]) worstStatus = live.status;
+        if (STATUS_RANK[live.status] > STATUS_RANK[worstStatus]) worstStatus = live.status;
       }
       const primaryEntryKey = projection.primaryEntryBySys.get(meta.sys.id) ?? meta.sys.entry_ids[0];
       const entryName = primaryEntryKey ? (rawCompByKey.get(primaryEntryKey)?.name ?? '') : '';
@@ -1483,7 +1471,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
         if (live.err_rate !== undefined && (maxErr === undefined || live.err_rate > maxErr)) {
           maxErr = live.err_rate;
         }
-        if (statusRank[live.status] > statusRank[worstStatus]) worstStatus = live.status;
+        if (STATUS_RANK[live.status] > STATUS_RANK[worstStatus]) worstStatus = live.status;
       }
 
       const style = flowEdgeStyle(livePrimary);
@@ -1804,25 +1792,26 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
 
           {/* Status summary pill */}
           {summaryFocusKey && summaryFocusName ? (
-            <button
-              type="button"
-              onClick={() => handleSelectKey(summaryFocusKey)}
-              title={t('summaryBar.focusRoot')}
-              className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
-                healthSummary.tone === 'bad'
-                  ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
-                  : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
-              }`}
-            >
-              <span aria-hidden className={healthSummary.tone === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'} />
-              <span>
-                {healthSummary.abnormalCompCount > 0
-                  ? t('map.abnormalCapsule', { count: healthSummary.abnormalCompCount })
-                  : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
-              </span>
-              <span className="text-dim">·</span>
-              <span className="max-w-[160px] truncate">{summaryFocusName}</span>
-            </button>
+            <Tooltip content={t('summaryBar.focusRoot')}>
+              <button
+                type="button"
+                onClick={() => handleSelectKey(summaryFocusKey)}
+                className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                  healthSummary.tone === 'bad'
+                    ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
+                    : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
+                }`}
+              >
+                <span aria-hidden className={healthSummary.tone === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'} />
+                <span>
+                  {healthSummary.abnormalCompCount > 0
+                    ? t('map.abnormalCapsule', { count: healthSummary.abnormalCompCount })
+                    : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
+                </span>
+                <span className="text-dim">·</span>
+                <span className="max-w-[160px] truncate">{summaryFocusName}</span>
+              </button>
+            </Tooltip>
           ) : (
             <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
               <span
@@ -1894,7 +1883,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
           <div className="ml-auto flex items-center gap-2">
             <Popover>
               <PopoverTrigger asChild>
-                <Button size="sm" variant="secondary">
+                <Button variant="secondary">
                   <SlidersHorizontal size={14} aria-hidden />
                   <span>{t('filter.displayOptions')}</span>
                   {displayOverrides > 0 && (
@@ -1906,33 +1895,18 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
               </PopoverTrigger>
               <PopoverContent align="end" className="flex w-[240px] flex-col gap-2.5 p-3">
                 <div className="text-[11px] font-medium text-dim">{t('map.kindFilter')}</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {ALL_KINDS.map(kind => {
-                    const active = enabledKinds.has(kind);
-                    return (
-                      <button
-                        key={kind}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          setEnabledKinds(prev => {
-                            const next = new Set(prev);
-                            if (next.has(kind) && next.size > 1) next.delete(kind);
-                            else next.add(kind);
-                            return next;
-                          });
-                        }}
-                        className={`motion-fast rounded-md border px-2 py-0.5 text-xs transition-colors ${
-                          active
-                            ? 'border-accent bg-accent-soft text-accent-text'
-                            : 'border-line text-dim hover:border-line-strong hover:text-fg'
-                        }`}
-                      >
-                        {t(`kind.${kind}`)}
-                      </button>
-                    );
-                  })}
-                </div>
+                <ToggleChips<ComponentKind>
+                  size="sm"
+                  aria-label={t('map.kindFilter')}
+                  value={[...enabledKinds]}
+                  onChange={next => {
+                    if (next.length > 0) setEnabledKinds(new Set(next));
+                  }}
+                  options={ALL_KINDS.map(kind => ({
+                    value: kind,
+                    label: t(`kind.${kind}`),
+                  }))}
+                />
                 <div className="h-px bg-line" />
                 <span className="inline-flex items-center justify-between gap-2 text-[13px]">
                   <label htmlFor={weakSwitchId} className="cursor-pointer select-none text-fg">
@@ -2009,26 +1983,26 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
                             : 'border-line bg-panel-2/60 text-fg hover:border-line-strong'
                         }`}
                       >
-                        {comp?.status === 'bad' && <span aria-hidden className="size-1.5 rounded-full bg-bad" />}
-                        {comp?.status === 'warn' && <span aria-hidden className="size-1.5 rounded-full bg-warn" />}
+                        {(comp?.status === 'bad' || comp?.status === 'warn') && (
+                          <StatusDot tone={comp.status} size="xs" />
+                        )}
                         <span>{comp?.name ?? crumb.key}</span>
                       </button>
                     </div>
                   );
                 })}
-                <button
-                  type="button"
-                  aria-label={t('map.exitPathMode')}
-                  title={t('map.exitPathMode')}
+                <IconButton
+                  size="sm"
+                  label={t('map.exitPathMode')}
                   onClick={() => {
                     setFocusKey(null);
                     setForkChoices(new Map());
                     setDismissedAutoIncident(true);
                   }}
-                  className="motion-fast ml-auto grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+                  className="ml-auto"
                 >
                   <X size={14} aria-hidden />
-                </button>
+                </IconButton>
               </div>
 
               {(activeForkCrumb || entryServiceName) && (
@@ -2083,7 +2057,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
             edges={flowEdges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
-            colorMode="dark"
+            colorMode={colorMode}
             minZoom={0.25}
             maxZoom={2}
             nodesDraggable={false}
@@ -2199,7 +2173,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
 
           {/* Unconnected Orphans Tray grouped by reason (§5.4) */}
           {totalOrphans > 0 && (
-            <div className="absolute bottom-4 left-4 z-20 max-w-[calc(100%-22rem)] max-sm:max-w-[calc(100%-2rem)]">
+            <div className={`absolute bottom-4 left-4 max-sm:bottom-14 max-w-[calc(100%-22rem)] max-sm:max-w-[calc(100%-2rem)] ${trayOpen ? 'z-30' : 'z-20'}`}>
               {!trayOpen ? (
                 <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm">
                   <button
@@ -2232,14 +2206,13 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
                       );
                     })}
                   </div>
-                  <button
-                    type="button"
-                    aria-label={t('flow.unobservedExpand')}
+                  <IconButton
+                    size="sm"
+                    label={t('flow.unobservedExpand')}
                     onClick={() => setTrayOpen(true)}
-                    className="motion-fast grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
                   >
                     <ChevronUp size={14} aria-hidden />
-                  </button>
+                  </IconButton>
                 </div>
               ) : (
                 <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl">
@@ -2251,15 +2224,14 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
                         {totalOrphans}
                       </span>
                     </div>
-                    <button
-                      type="button"
+                    <IconButton
+                      size="sm"
                       aria-expanded={true}
-                      aria-label={t('flow.unobservedCollapse')}
+                      label={t('flow.unobservedCollapse')}
                       onClick={() => setTrayOpen(false)}
-                      className="motion-fast grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
                     >
                       <ChevronDown size={14} aria-hidden />
-                    </button>
+                    </IconButton>
                   </div>
                   <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-2.5">
                     {ORPHAN_REASONS.map(reason => {
@@ -2304,113 +2276,112 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
 
           {/* Legend & Zoom Buttons (§4.4, §5.4) */}
           <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
-            <div ref={legendRef} className="relative">
-              <button
-                type="button"
-                aria-expanded={legendOpen}
-                onClick={() => setLegendOpen(v => !v)}
-                className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-xs transition-colors ${
-                  legendOpen ? 'bg-panel-2 text-fg' : 'bg-panel text-muted hover:text-fg'
-                }`}
-              >
-                <SlidersHorizontal size={13} aria-hidden />
-                <span>{t('legend.title')}</span>
-              </button>
-              {legendOpen && (
-                <div className="topo-fade-in absolute bottom-10 right-0 w-[264px] rounded-xl border border-line-strong bg-panel p-3 shadow-xl">
-                  <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
-                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
-                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
-                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-bad" />{t('legend.healthBad')}</span>
-                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-unknown" />{t('map.legendUnknown')}</span>
-                  </div>
-                  <div className="mb-2 h-px bg-line" />
-                  <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-muted">
-                    <li className="flex items-center gap-2.5">
-                      <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" /></svg>
-                      <span>{t('map.legendSync')}</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" strokeDasharray="8 4" /></svg>
-                      <span>{t('map.legendAsync')}</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge-weak)" strokeWidth="1.4" strokeDasharray="2 4" /></svg>
-                      <span>{t('map.legendTcp')}</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <span className="inline-flex w-[28px] justify-center font-mono text-[11px] font-semibold text-muted">◀ 5</span>
-                      <span>{t('map.legendHub')}</span>
-                    </li>
-                  </ul>
-                  <div className="my-2 h-px bg-line" />
-                  <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
-                    {([
-                      ['access', 'access'],
-                      ['app', 'app'],
-                      ['mw', 'middleware'],
-                      ['data', 'data'],
-                    ] as const).map(([tone, rowKey]) => (
-                      <span key={tone} className="inline-flex items-center gap-1.5">
-                        <span
-                          aria-hidden
-                          className="size-2.5 shrink-0 rounded-[3px] border-[1.5px]"
-                          style={{
-                            borderColor: `var(--color-topo-tier-${tone}-fg)`,
-                            backgroundColor: `var(--color-topo-tier-${tone}-soft)`,
-                          }}
-                        />
-                        <span>{t(`arch.tiers.${rowKey}`)}</span>
-                      </span>
-                    ))}
-                  </div>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-2.5 text-xs text-muted transition-colors hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
+                >
+                  <SlidersHorizontal size={13} aria-hidden />
+                  <span>{t('legend.title')}</span>
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" side="top" className="w-[264px] p-3">
+                <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-bad" />{t('legend.healthBad')}</span>
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-unknown" />{t('map.legendUnknown')}</span>
                 </div>
-              )}
-            </div>
+                <div className="mb-2 h-px bg-line" />
+                <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-muted">
+                  <li className="flex items-center gap-2.5">
+                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" /></svg>
+                    <span>{t('map.legendSync')}</span>
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" strokeDasharray="8 4" /></svg>
+                    <span>{t('map.legendAsync')}</span>
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge-weak)" strokeWidth="1.4" strokeDasharray="2 4" /></svg>
+                    <span>{t('map.legendTcp')}</span>
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <span className="inline-flex w-[28px] justify-center font-mono text-[11px] font-semibold text-muted">◀ 5</span>
+                    <span>{t('map.legendHub')}</span>
+                  </li>
+                </ul>
+                <div className="my-2 h-px bg-line" />
+                <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
+                  {([
+                    ['access', 'access'],
+                    ['app', 'app'],
+                    ['mw', 'middleware'],
+                    ['data', 'data'],
+                  ] as const).map(([tone, rowKey]) => (
+                    <span key={tone} className="inline-flex items-center gap-1.5">
+                      <span
+                        aria-hidden
+                        className="size-2.5 shrink-0 rounded-[3px] border-[1.5px]"
+                        style={{
+                          borderColor: `var(--color-topo-tier-${tone}-fg)`,
+                          backgroundColor: `var(--color-topo-tier-${tone}-soft)`,
+                        }}
+                      />
+                      <span>{t(`arch.tiers.${rowKey}`)}</span>
+                    </span>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
 
-            <div className="flex overflow-hidden rounded-lg border border-line-strong bg-panel">
-              <button
-                type="button"
-                aria-label={t('canvas.zoomOut')}
-                title={t('canvas.zoomOut')}
-                onClick={() => {
-                  userInteractedRef.current = true;
-                  void flow.zoomOut(viewMotion());
-                }}
-                className="motion-fast grid h-[30px] w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
-              >
-                <Minus size={14} aria-hidden />
-              </button>
-              <button
-                type="button"
-                aria-label={t('canvas.fit')}
-                title={t('canvas.fit')}
-                onClick={() =>
-                  fitFlowViewport(
-                    flow,
-                    containerRef.current,
-                    layoutPlan.bounds,
-                    fitPadding,
-                    motionMs('slow'),
-                    focusKey ? initialFocusBounds : null,
-                  )
-                }
-                className="motion-fast grid h-[30px] w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
-              >
-                <Maximize2 size={13} aria-hidden />
-              </button>
-              <button
-                type="button"
-                aria-label={t('canvas.zoomIn')}
-                title={t('canvas.zoomIn')}
-                onClick={() => {
-                  userInteractedRef.current = true;
-                  void flow.zoomIn(viewMotion());
-                }}
-                className="motion-fast grid h-[30px] w-8 place-items-center text-fg transition-colors hover:bg-panel-2"
-              >
-                <Plus size={14} aria-hidden />
-              </button>
+            <div className="flex h-8 overflow-hidden rounded-lg border border-line-strong bg-panel">
+              <Tooltip content={t('canvas.zoomOut')}>
+                <button
+                  type="button"
+                  aria-label={t('canvas.zoomOut')}
+                  onClick={() => {
+                    userInteractedRef.current = true;
+                    void flow.zoomOut(viewMotion());
+                  }}
+                  className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
+                >
+                  <Minus size={14} aria-hidden />
+                </button>
+              </Tooltip>
+              <Tooltip content={t('canvas.fit')}>
+                <button
+                  type="button"
+                  aria-label={t('canvas.fit')}
+                  onClick={() =>
+                    fitFlowViewport(
+                      flow,
+                      containerRef.current,
+                      layoutPlan.bounds,
+                      fitPadding,
+                      motionMs('slow'),
+                      focusKey ? initialFocusBounds : null,
+                    )
+                  }
+                  className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
+                >
+                  <Maximize2 size={13} aria-hidden />
+                </button>
+              </Tooltip>
+              <Tooltip content={t('canvas.zoomIn')}>
+                <button
+                  type="button"
+                  aria-label={t('canvas.zoomIn')}
+                  onClick={() => {
+                    userInteractedRef.current = true;
+                    void flow.zoomIn(viewMotion());
+                  }}
+                  className="motion-fast grid h-full w-8 place-items-center text-fg transition-colors hover:bg-panel-2"
+                >
+                  <Plus size={14} aria-hidden />
+                </button>
+              </Tooltip>
             </div>
           </div>
         </div>

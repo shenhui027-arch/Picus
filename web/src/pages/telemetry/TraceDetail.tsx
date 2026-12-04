@@ -3,9 +3,10 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, GitCompareArrows, ListTree,
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Badge, Button, CopyButton, Drawer, EmptyState, IconButton, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Badge, BlockError, Button, CopyButton, Drawer, EmptyState, IconButton, Panel, SearchBox, Segmented, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { hasEbpfInstrumentation } from './apmApi';
-import { errorMessage, formatDuration, formatTime, GrafanaLink, Skeleton, SourceErrorState, useSiteTimezone, type TimeRange } from './common';
+import { errorMessage, formatDuration, formatTime, GrafanaLink, logLevelTone, Skeleton, SourceErrorState, type TimeRange } from './common';
 import { fetchTrace, fetchTraceLogs, type Span, type TraceDetail } from './tracesApi';
 import { TraceFlameGraph } from './TraceFlameGraph';
 import { computeCriticalPath, computeSelfTimes, seriesBackgrounds, TraceWaterfall, waterfallRows } from './TraceWaterfall';
@@ -93,7 +94,7 @@ function WaterfallSkeleton() {
 
 function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDetail; onCompare?: (trace: TraceDetail) => void; onClose?: () => void; fill?: boolean }) {
   const { t } = useTranslation('telemetry');
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   const [view, setView] = useState<DetailTab>('tree');
   const [selectedSpan, setSelectedSpan] = useState<Span | null>(null);
   const [highlightedService, setHighlightedService] = useState<string | null>(null);
@@ -205,7 +206,9 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
     <Panel className={fill ? 'flex-1' : ''}>
       <section aria-label={t('traces.detail.label')}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-panel-2 px-4 py-2.5">
-          <h2 className="min-w-0 max-w-[40%] truncate font-mono text-sm font-semibold leading-[22px]" title={root?.name}>{root?.name ?? trace.trace_id}</h2>
+          <Tooltip content={root?.name ?? trace.trace_id}>
+            <h2 className="min-w-0 max-w-[40%] truncate font-mono text-sm font-semibold leading-[22px]">{root?.name ?? trace.trace_id}</h2>
+          </Tooltip>
           {failed && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
           {trace.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
           {isEbpf && (
@@ -219,8 +222,10 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
             <Badge tone="warn">{t('traces.detail.clockSkew', { count: trace.skewed_spans })}</Badge>
           )}
           <span className="flex min-w-0 flex-1 items-center gap-x-4 text-xs text-muted">
-            <span className="inline-flex min-w-0 items-center gap-0.5 font-mono text-dim" title={trace.trace_id}>
-              <span className="max-w-[10rem] truncate">{trace.trace_id}</span>
+            <span className="inline-flex min-w-0 items-center gap-0.5 font-mono text-dim">
+              <Tooltip content={trace.trace_id}>
+                <span className="max-w-[10rem] truncate">{trace.trace_id}</span>
+              </Tooltip>
               <CopyButton text={trace.trace_id} label={t('traces.detail.copyId')} showText={false} size="xs" stopPropagation />
             </span>
             <span className="shrink-0 tabular-nums">{formatTime(trace.start, timeZone, 'date')}</span>
@@ -246,32 +251,18 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
 
         {/* One strip: the view switcher, the services as a clickable legend, and the critical path */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-panel-2 bg-panel-2/30 px-4 py-2">
-          <div className="inline-flex shrink-0 rounded-lg border border-line bg-panel p-0.5 text-xs">
-            {(
-              [
-                { id: 'tree', icon: ListTree, label: t('traces.views.tree') },
-                { id: 'table', icon: TableIcon, label: t('traces.views.table') },
-                { id: 'stats', icon: BarChart3, label: t('traces.views.stats') },
-                { id: 'logs', icon: ScrollText, label: t('traces.views.logs') },
-              ] as const
-            ).map(tab => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-pressed={view === tab.id}
-                  onClick={() => setView(tab.id)}
-                  className={`motion-fast inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                    view === tab.id ? 'bg-panel-2 text-fg shadow-xs' : 'text-muted hover:text-fg'
-                  }`}
-                >
-                  <Icon size={13} aria-hidden />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <Segmented<DetailTab>
+            label={t('traces.detail.label')}
+            value={view}
+            onChange={setView}
+            className="bg-panel"
+            options={[
+              { value: 'tree', label: <span className="inline-flex items-center gap-1.5"><ListTree size={13} aria-hidden /><span>{t('traces.views.tree')}</span></span> },
+              { value: 'table', label: <span className="inline-flex items-center gap-1.5"><TableIcon size={13} aria-hidden /><span>{t('traces.views.table')}</span></span> },
+              { value: 'stats', label: <span className="inline-flex items-center gap-1.5"><BarChart3 size={13} aria-hidden /><span>{t('traces.views.stats')}</span></span> },
+              { value: 'logs', label: <span className="inline-flex items-center gap-1.5"><ScrollText size={13} aria-hidden /><span>{t('traces.views.logs')}</span></span> },
+            ]}
+          />
 
           <div className="ui-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
             {[...servicePalette.map.entries()].map(([svc, bgClass]) => {
@@ -296,8 +287,8 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
           </div>
 
           {view === 'tree' && (
-            <div className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-panel pl-2 pr-0.5 focus-within:border-accent">
-              <Search size={13} aria-hidden className="text-dim" />
+            <div className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-line bg-panel pl-2 pr-1 focus-within:border-accent">
+              <Search size={13} aria-hidden className="shrink-0 text-dim" />
               <input
                 type="search"
                 aria-label={t('traces.detail.spanSearch')}
@@ -316,7 +307,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
                     setSpanQuery('');
                   }
                 }}
-                className="h-7 w-36 bg-transparent text-xs text-fg outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden"
+                className="h-full w-36 bg-transparent text-xs text-fg outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden"
               />
               {matches && (
                 <span className={`ui-reveal px-1 font-mono text-[11px] tabular-nums ${matches.length === 0 ? 'text-bad-text' : 'text-muted'}`}>
@@ -334,7 +325,6 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
 
           {view === 'tree' && (
             <Button
-              size="sm"
               variant={showCriticalPath ? 'primary' : 'secondary'}
               onClick={() => setShowCriticalPath(c => !c)}
             >
@@ -418,7 +408,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
                       {sortKey === 'name' && (sortDesc ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
                     </button>
                   </Th>
-                  <Th>kind</Th>
+                  <Th>{t('traces.table.kind')}</Th>
                   <Th className="text-right">
                     <button type="button" onClick={() => toggleSort('self')} className="inline-flex items-center gap-1 hover:text-fg">
                       {t('traces.table.selfTime')}
@@ -446,7 +436,11 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
                       className="cursor-pointer hover:bg-panel-2/70"
                     >
                       <Td className="font-mono text-xs">{span.service}</Td>
-                      <Td className="max-w-[320px] truncate font-mono text-xs" title={span.name}>{span.name}</Td>
+                      <Td className="max-w-[320px] font-mono text-xs">
+                        <Tooltip content={span.name}>
+                          <span className="block truncate">{span.name}</span>
+                        </Tooltip>
+                      </Td>
                       <Td className="text-xs text-dim">{span.kind || '—'}</Td>
                       <Td className="text-right font-mono text-xs">{formatDuration(selfMs)}</Td>
                       <Td className="text-right font-mono text-xs font-medium">{formatDuration(span.duration_ms)}</Td>
@@ -464,7 +458,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
         )}
 
         {view === 'stats' && (
-          <div className="p-4">
+          <div className="overflow-x-auto p-4">
             <Table className="tabular-nums">
               <THead>
                 <Tr>
@@ -527,7 +521,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
                   {traceLogsQuery.data.items.map((line, i) => (
                     <div key={`${i}-${line.time}`} className="flex flex-wrap items-baseline gap-2.5 px-3 py-2">
                       <span className="shrink-0 text-dim tabular-nums">{formatTime(line.time, timeZone, 'millis')}</span>
-                      {line.level && <StatusPill tone={line.level.toLowerCase().includes('err') ? 'bad' : line.level.toLowerCase().includes('warn') ? 'warn' : 'neutral'}>{line.level}</StatusPill>}
+                      {line.level && <StatusPill tone={logLevelTone(line.level)}>{line.level}</StatusPill>}
                       <span className="shrink-0 text-muted">{line.service}</span>
                       <span className="min-w-0 flex-1 break-all text-fg">{line.line}</span>
                     </div>
@@ -575,9 +569,9 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
               {spanLogsQuery.isPending ? (
                 <Skeleton height={80} />
               ) : spanLogsQuery.isError ? (
-                <p className="text-xs text-muted">{errorMessage(spanLogsQuery.error)}</p>
+                <BlockError message={errorMessage(spanLogsQuery.error)} onRetry={() => void spanLogsQuery.refetch()} className="px-0 py-2" />
               ) : !spanLogsQuery.data || spanLogsQuery.data.items.length === 0 ? (
-                <p className="text-xs text-dim">{t('traces.detail.noLogs')}</p>
+                <EmptyState compact title={t('traces.detail.noLogs')} />
               ) : (
                 <div className="divide-y divide-line rounded-lg border border-line bg-bg font-mono text-xs">
                   {spanLogsQuery.data.items.map((line, i) => (
@@ -620,19 +614,14 @@ function SpanAttributes({ span }: { span: Span }) {
   return (
     <div>
       <h3 className="mb-2 text-xs font-semibold text-dim">{t('traces.detail.attributes')}</h3>
+      <SearchBox
+        value={filter}
+        onChange={setFilter}
+        label={t('traces.detail.filterAttributes')}
+        placeholder={t('traces.detail.filterAttributes')}
+        className="mb-2"
+      />
       <div className="flex flex-col overflow-hidden rounded-lg border border-line">
-        <label className="relative flex h-8 items-center border-b border-panel-2 bg-panel">
-          <Search size={13} aria-hidden className="pointer-events-none absolute left-2.5 text-dim" />
-          <input
-            type="search"
-            value={filter}
-            onChange={event => setFilter(event.target.value)}
-            aria-label={t('traces.detail.filterAttributes')}
-            placeholder={t('traces.detail.filterAttributes')}
-            data-quiet-focus
-            className="h-full w-full bg-transparent pl-8 pr-3 text-xs text-fg outline-none placeholder:text-dim"
-          />
-        </label>
         <dl className="bg-panel-2/40 font-mono text-xs leading-5">
           {shown.map(([key, value]) => (
             <div key={key} className="group/attr grid grid-cols-[minmax(120px,34%)_minmax(0,1fr)_auto] items-center gap-3 border-t border-panel-2 px-3 py-1 first:border-t-0 hover:bg-panel-2/60">

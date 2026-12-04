@@ -1,8 +1,8 @@
-import { FlaskConical, Plus, Search } from 'lucide-react';
+import { FlaskConical, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCatalogEntries } from '../../../lib/catalog';
-import { Button, Drawer, EmptyState, Input, Panel, useKept } from '../../../ui';
+import { Button, Drawer, EmptyState, Panel, SearchBox, SkeletonRows, useKept } from '../../../ui';
 import { SourceBadge, useCanEditCatalog } from '../../../ui/catalog';
 import { cx } from '../../../ui/cx';
 import { closeProfiles, genericProfile, openProfiles, profilesDir, useProfilesRequest, useVendorProfiles, type ProfileTryResult, type ProfilesRequest, type SnmpVendorProfileSummary } from './api';
@@ -58,13 +58,16 @@ export function VendorProfiles() {
           </div>
         )}
         <div className="border-b border-panel-2 px-4 py-2.5">
-          <div className="relative max-w-[320px]">
-            <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-            <Input aria-label={t('profiles.search')} value={query} onChange={e => setQuery(e.target.value)} placeholder={t('profiles.search')} className="pl-8" />
-          </div>
+          <SearchBox
+            label={t('profiles.search')}
+            value={query}
+            onChange={setQuery}
+            placeholder={t('profiles.search')}
+            className="max-w-[320px]"
+          />
         </div>
-        {profiles.isPending && <div className="flex flex-col gap-2 p-4">{[0, 1, 2, 3].map(i => <div key={i} className="ui-skeleton h-9 rounded-lg" />)}</div>}
-        {profiles.isError && <EmptyState tone="bad" title={t('profiles.failed')} action={<Button onClick={() => void profiles.refetch()}>{t('retry')}</Button>}>{profiles.error.message}</EmptyState>}
+        {profiles.isPending && <SkeletonRows rows={4} className="p-1" />}
+        {profiles.isError && !profiles.data && <EmptyState tone="bad" title={t('profiles.failed')} action={<Button onClick={() => void profiles.refetch()}>{t('retry')}</Button>}>{profiles.error.message}</EmptyState>}
         {profiles.data && (
           <div role="table" aria-label={t('profiles.title')} className="text-[13px]">
             <div role="row" className="hidden grid-cols-[minmax(150px,1.1fr)_minmax(120px,0.9fr)_minmax(0,2.2fr)_110px] gap-3 border-b border-panel-2 px-4 py-2 text-xs text-dim md:grid">
@@ -89,7 +92,7 @@ export function VendorProfiles() {
                 </button>
               );
             })}
-            {items.length === 0 && <p className="m-0 px-4 py-6 text-[13px] text-dim">{t('profiles.empty')}</p>}
+            {items.length === 0 && <EmptyState compact title={t('profiles.empty')} />}
           </div>
         )}
       </Panel>
