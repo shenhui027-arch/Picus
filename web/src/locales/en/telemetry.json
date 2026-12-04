@@ -300,7 +300,12 @@
       "fields": {
         "service_name": "Service",
         "detected_level": "Level"
-      }
+      },
+      "title": "Fields",
+      "collapse": "Hide fields",
+      "expand": "Show fields",
+      "exclude": "Hide logs where {{field}} is {{value}}",
+      "unexclude": "Stop excluding"
     },
     "table": {
       "label": "Log lines",

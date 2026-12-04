@@ -1,6 +1,6 @@
 import { Fragment, startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
-import { GitBranch, Undo2 } from 'lucide-react';
+import { GitBranch, MinusCircle, PanelLeftClose, PanelLeftOpen, Undo2 } from 'lucide-react';
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
@@ -11,7 +11,7 @@ import { ExploreHeader } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
 import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
 import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchVolume, logLimit, logPageSizes, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
-import { facetValue, toggleFacet, withoutFacet } from './logqlFacets';
+import { excludedValues, facetValue, toggleExclude, toggleFacet, withoutFacet } from './logqlFacets';
 
 const maxBars = 120;
 const barAreaHeight = 64;
@@ -124,7 +124,16 @@ function VolumeSection({ query, range, runSeq }: { query: string; range: TimeRan
   );
 }
 
-function FacetsAside({ query, serviceLabel, range, runSeq, onPick }: { query: string; serviceLabel: string; range: TimeRange; runSeq: number; onPick: (label: string, value: string) => void }) {
+const facetsFoldedKey = 'picus.logs.facets.folded';
+function readFacetsFolded(): boolean {
+  try {
+    return localStorage.getItem(facetsFoldedKey) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function FacetsAside({ query, serviceLabel, range, runSeq, onPick, onExclude }: { query: string; serviceLabel: string; range: TimeRange; runSeq: number; onPick: (label: string, value: string) => void; onExclude: (label: string, value: string) => void }) {
   const { t } = useTranslation('telemetry');
   const facets = useQuery({
     queryKey: ['telemetry', 'logs', 'facets', query, range.start, range.end, runSeq],
@@ -148,8 +157,40 @@ function FacetsAside({ query, serviceLabel, range, runSeq, onPick }: { query: st
     }),
   });
 
+  const [folded, setFolded] = useState(readFacetsFolded);
+  const fold = (next: boolean) => {
+    setFolded(next);
+    try {
+      localStorage.setItem(facetsFoldedKey, next ? '1' : '0');
+    } catch {
+      // Private windows may refuse storage; the fold then lasts for this visit.
+    }
+  };
+  // Nothing to count in this window: the column folds away rather than hold a sentence.
+  const empty = facets.isSuccess && groups.length === 0;
+
+  if (folded || empty) {
+    return (
+      <aside aria-label={t('logs.facets.label')} className="hidden shrink-0 flex-col items-center border-r border-panel-2 py-3 pl-3 pr-1 md:flex">
+        <Tooltip content={empty ? t('logs.facets.empty') : t('logs.facets.expand')}>
+          <span>
+            <IconButton label={t('logs.facets.expand')} disabled={empty} onClick={() => fold(false)}>
+              <PanelLeftOpen size={15} aria-hidden />
+            </IconButton>
+          </span>
+        </Tooltip>
+      </aside>
+    );
+  }
+
   return (
-    <aside aria-label={t('logs.facets.label')} className="ui-scroll flex max-h-[30vh] shrink-0 flex-col gap-3.5 overflow-y-auto border-b border-panel-2 px-4 py-4 text-[13px] md:max-h-none md:w-56 md:border-b-0 md:border-r md:pl-7 md:pr-4">
+    <aside aria-label={t('logs.facets.label')} className="ui-scroll ui-reveal flex max-h-[30vh] shrink-0 flex-col gap-3.5 overflow-y-auto border-b border-panel-2 px-4 py-3 text-[13px] md:max-h-none md:w-56 md:border-b-0 md:border-r md:pl-7 md:pr-3">
+      <div className="-mb-1 hidden items-center justify-between md:flex">
+        <span className="text-xs font-medium text-muted">{t('logs.facets.title')}</span>
+        <IconButton label={t('logs.facets.collapse')} onClick={() => fold(true)} className="!size-6">
+          <PanelLeftClose size={14} aria-hidden />
+        </IconButton>
+      </div>
       {facets.isError ? (
         <div role="alert" className="flex flex-col items-start gap-1.5 text-xs leading-5 text-bad">
           <p>{t('logs.facets.failed')}: {errorMessage(facets.error)}</p>
@@ -157,11 +198,10 @@ function FacetsAside({ query, serviceLabel, range, runSeq, onPick }: { query: st
         </div>
       ) : facets.isPending ? (
         <div className="flex flex-col gap-2"><Skeleton height={14} /><Skeleton height={14} /><Skeleton height={14} /></div>
-      ) : groups.length === 0 ? (
-        <p role="status" className="text-xs leading-5 text-dim">{t('logs.facets.empty')}</p>
       ) : (
         groups.map(group => {
           const picked = facetValue(query, group.label, serviceLabel);
+          const excluded = excludedValues(query, group.label);
           const title = t(`logs.facets.fields.${group.label === serviceLabel ? 'service_name' : group.label}`, { defaultValue: group.title });
           const i = pickedGroups.indexOf(group);
           const values = unpicked[i]?.data?.items.find(g => g.label === group.label)?.values ?? group.values;
@@ -171,22 +211,41 @@ function FacetsAside({ query, serviceLabel, range, runSeq, onPick }: { query: st
               {values.map(item => {
                 const active = item.value === picked;
                 return (
-                  <Tooltip
-                    key={item.value}
-                    content={active ? t('logs.facets.unpick') : t('logs.facets.pick', { field: title, value: item.value })}
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => onPick(group.label, item.value)}
-                      className={`-mx-1.5 flex min-h-[26px] items-center gap-2 rounded px-1.5 text-left motion-fast transition-colors ${active ? 'bg-selected text-fg' : 'hover:bg-panel'}`}
+                  <div key={item.value} className={`group -mx-1.5 flex min-h-[26px] items-center rounded motion-fast transition-colors ${active ? 'bg-selected text-fg' : 'hover:bg-panel'}`}>
+                    <Tooltip content={active ? t('logs.facets.unpick') : t('logs.facets.pick', { field: title, value: item.value })}>
+                      <button
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onPick(group.label, item.value)}
+                        className="flex min-h-[26px] min-w-0 flex-1 items-center gap-2 pl-1.5 text-left"
+                      >
+                        <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.value}</span>
+                        <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
+                      </button>
+                    </Tooltip>
+                    <IconButton
+                      label={t('logs.facets.exclude', { field: title, value: item.value })}
+                      onClick={() => onExclude(group.label, item.value)}
+                      className="!size-6 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                     >
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.value}</span>
-                      <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
-                    </button>
-                  </Tooltip>
+                      <MinusCircle size={13} aria-hidden />
+                    </IconButton>
+                  </div>
                 );
               })}
+              {excluded.map(value => (
+                <Tooltip key={`not-${value}`} content={t('logs.facets.unexclude')}>
+                  <button
+                    type="button"
+                    aria-pressed
+                    onClick={() => onExclude(group.label, value)}
+                    className="ui-reveal -mx-1.5 flex min-h-[26px] items-center gap-2 rounded px-1.5 text-left text-dim motion-fast transition-colors hover:bg-panel hover:text-fg"
+                  >
+                    <MinusCircle size={12} aria-hidden className="shrink-0 text-bad-text" />
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs line-through">{value}</span>
+                  </button>
+                </Tooltip>
+              ))}
             </div>
           );
         })
@@ -486,6 +545,8 @@ export function LogsPage() {
 
   // A facet click picks a value, swaps it for another of the same label, or clears it when picked again.
   const pick = (label: string, value: string) => run(toggleFacet(applied, label, value, serviceLabel));
+  // Excluding a value adds `| label!="value"`; excluding it again takes that back.
+  const exclude = (label: string, value: string) => run(toggleExclude(applied, label, value, serviceLabel));
 
   const [pageSize, setPageSize] = useState(logLimit);
   // A new query, window or page size starts from the newest lines again.
@@ -543,7 +604,7 @@ export function LogsPage() {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} />
+          <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} onExclude={exclude} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
             <VolumeSection query={applied} range={range} runSeq={runSeq} />
             <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />

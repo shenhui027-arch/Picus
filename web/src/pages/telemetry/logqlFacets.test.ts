@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { facetValue, toggleFacet, withoutFacet } from './logqlFacets';
+import { excludedValues, facetValue, toggleExclude, toggleFacet, withoutFacet } from './logqlFacets';
 
 // links.ts reads the range presets from common.tsx, which boots i18n against a DOM this test does not have.
 vi.mock('./common', () => ({ rangePresets: [] }));
@@ -59,5 +59,16 @@ describe('withoutFacet', () => {
   it('leaves a non-empty selector behind', () => {
     expect(withoutFacet('{service_name="sshd"} | detected_level="info"', 'service_name')).toBe(`${all} | detected_level="info"`);
     expect(withoutFacet('{service_name="sshd"} | detected_level="info"', 'detected_level')).toBe('{service_name="sshd"}');
+  });
+});
+
+describe('toggleExclude', () => {
+  it('adds, lists and takes back an exclusion, dropping a pick of the same value', () => {
+    const picked = '{service_name="cart"} | level="error"';
+    const excluded = toggleExclude(picked, 'level', 'error');
+    expect(excluded).toBe('{service_name="cart"} | level!="error"');
+    expect(excludedValues(excluded, 'level')).toEqual(['error']);
+    expect(toggleExclude(excluded, 'level', 'error')).toBe('{service_name="cart"}');
+    expect(toggleExclude('{service_name="cart"}', 'service_name', 'cart')).toBe('{service_name=~".+"} | service_name!="cart"');
   });
 });
