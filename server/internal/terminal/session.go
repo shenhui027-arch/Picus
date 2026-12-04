@@ -73,14 +73,14 @@ type session struct {
 	shell      string
 	cols, rows int
 
-	lw      *liveWindow
-	ls      *liveSession
-	rec     *recorder // nil when the window is not recorded
+	lw  *liveWindow
+	ls  *liveSession
+	rec *recorder // nil when the window is not recorded
 	// broadcasting and broadcastMarks: see broadcast.go.
 	broadcasting   bool
 	broadcastMarks int
-	stream  devices.TerminalStream
-	capture func([]byte) // nil input closes the capture and drains pending writes
+	stream         devices.TerminalStream
+	capture        func([]byte) // nil input closes the capture and drains pending writes
 }
 
 type inMsg struct {

@@ -2,6 +2,9 @@ package terminal
 
 import (
 	"context"
+	"strconv"
+
+	"picus/internal/auth"
 )
 
 // # Broadcast input
@@ -47,15 +50,36 @@ const (
 // traceRefusal) and a failure is logged, never returned: the trace must not end a shell.
 // markBroadcast runs on the session's own goroutine (fromBrowser), so it needs no lock.
 func (s *session) markBroadcast(ctx context.Context, on *bool, panes int) {
-	// TODO(codex): implement as documented above.
-	_ = ctx
-	_ = on
-	_ = panes
+	if on == nil || *on == s.broadcasting || s.broadcastMarks >= maxBroadcastMarks {
+		return
+	}
+	s.broadcasting = *on
+	s.broadcastMarks++
+	s.rec.broadcast(*on)
+	if panes < 1 || panes > maxBroadcastPanes {
+		panes = 0
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
+	defer cancel()
+	if err := auth.AuditDetailIn(ctx, s.m.pool, s.user.Username, auditBroadcast, windowTarget(s.win.ID),
+		map[string]any{"session": s.id, "on": *on, "panes": panes}); err != nil {
+		s.m.log.Error("audit terminal broadcast", "session", s.id, "error", err)
+	}
 }
 
 // broadcast adds the line of a change: [<ms>,"b","on"] or [<ms>,"b","off"]. Like resize it does
 // not count against the recording's size limit and is flushed with the next chunk.
 func (r *recorder) broadcast(on bool) {
-	// TODO(codex): implement; a nil recorder keeps nothing.
-	_ = on
+	if r == nil {
+		return
+	}
+	state := "off"
+	if on {
+		state = "on"
+	}
+	r.buf = append(r.buf, '[')
+	r.buf = strconv.AppendInt(r.buf, r.offset(), 10)
+	r.buf = append(r.buf, `,"b","`...)
+	r.buf = append(r.buf, state...)
+	r.buf = append(r.buf, '"', ']', '\n')
 }
