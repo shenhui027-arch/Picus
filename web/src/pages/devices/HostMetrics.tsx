@@ -10,6 +10,7 @@ import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, type TimeRange } from '../telemetry/common';
 import { metricsHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, seriesName, type Coverage, type MetricObject, type MetricPanel, type Target } from '../telemetry/metricsApi';
+import { ChartSkeleton } from '../../ui';
 import { TimeSeriesChart } from '../telemetry/TimeSeriesChart';
 import { BlockError, IconLink, Missing } from './blocks';
 
@@ -32,7 +33,7 @@ function Chart({ object, panel, sel, range }: { object: MetricObject; panel: Met
 
   let body;
   if (result.isError && !result.data) body = <BlockError message={errorMessage(result.error)} onRetry={() => void result.refetch()} />;
-  else if (!result.data) body = <div className="px-3.5 pb-3 pt-2"><div role="status" aria-label={t('common:loading')} className="ui-skeleton rounded-lg" style={{ height: chartHeight + 36 }} /></div>;
+  else if (!result.data) body = <div className="px-3.5 pb-3 pt-2"><ChartSkeleton height={chartHeight + 36} /></div>;
   // The source has the metric and the object is found in it: an empty chart means this object had none in the range.
   else if (!hasPoints) body = <Missing className="min-h-[156px]">{t('metrics.none', { metric: title })}</Missing>;
   else body = <div className="page-enter"><TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} syncKey={`host-${object}`} /></div>;

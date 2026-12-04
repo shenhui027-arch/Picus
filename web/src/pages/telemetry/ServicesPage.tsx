@@ -90,7 +90,7 @@ function Sparkline({ service }: { service: ServiceSummary }) {
         className={empty ? '' : 'cursor-crosshair'}
       >
         <path d="M0 26h120" className="stroke-line" />
-        <path d={empty ? 'M0 14h120' : trendPath(pts)} className={empty ? 'stroke-line-strong' : (trendColors[service.status] ?? 'stroke-ok')} strokeWidth="1.8" strokeLinejoin="round" />
+        <path d={empty ? 'M0 14h120' : trendPath(pts)} pathLength={empty ? undefined : 1} className={empty ? 'stroke-line-strong' : `spark-draw ${trendColors[service.status] ?? 'stroke-ok'}`} strokeWidth="1.8" strokeLinejoin="round" />
         {safeIdx !== null && (
           <>
             <line x1={hx} x2={hx} y1={2} y2={26} className="stroke-line-strong" strokeWidth="1" strokeDasharray="2 2" />

@@ -322,7 +322,62 @@ body {
   .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
   .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) backwards; }
   .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
-  .ui-skeleton { animation: ui-skeleton calc(var(--motion-slow) * 4.5) ease-in-out infinite; }
+  .ui-skeleton { animation: ui-shimmer calc(var(--motion-slow) * 5) linear infinite; }
+}
+
+/* Loading motion. Every one plays once, when its element first appears: a poll or a filter that
+   re-renders what is already there replays nothing, and only rows or blocks new to the page arrive.
+   - `cascade`: a page's blocks (title, filters, panels) arrive top to bottom, a step apart; past the
+     sixth they come together, so a long page is still all there within half a second. A block drops
+     in from just above, so it never pushes past the bottom of the scroll area.
+   - Table rows in a cascade follow their block in the same order, the first ten a step apart.
+   - `ui-panel`: what a panel shows once its data comes fades in over the skeleton's place.
+   - `chart-wipe`: a chart draws in from left to right; `spark-draw` traces a sparkline (rows a
+     step apart); `scatter-in` brings the points of a scatter in along the time axis.
+   - Skeletons shimmer in one sweep across the window, so the ones on a page move together. */
+@keyframes cascade-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes chart-wipe { from { clip-path: inset(0 100% 0 0); } }
+@keyframes spark-draw { from { stroke-dashoffset: 1; } }
+@keyframes scatter-in { from { opacity: 0; } }
+@keyframes ui-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.cascade > :nth-child(2) { --ci: 1; }
+.cascade > :nth-child(3) { --ci: 2; }
+.cascade > :nth-child(4) { --ci: 3; }
+.cascade > :nth-child(5) { --ci: 4; }
+.cascade > :nth-child(n + 6) { --ci: 5; }
+.cascade tbody > tr:nth-child(2) { --ri: 1; }
+.cascade tbody > tr:nth-child(3) { --ri: 2; }
+.cascade tbody > tr:nth-child(4) { --ri: 3; }
+.cascade tbody > tr:nth-child(5) { --ri: 4; }
+.cascade tbody > tr:nth-child(6) { --ri: 5; }
+.cascade tbody > tr:nth-child(7) { --ri: 6; }
+.cascade tbody > tr:nth-child(8) { --ri: 7; }
+.cascade tbody > tr:nth-child(9) { --ri: 8; }
+.cascade tbody > tr:nth-child(n + 10) { --ri: 9; }
+@media (prefers-reduced-motion: no-preference) {
+  .cascade > * {
+    animation: cascade-in var(--motion-slow) var(--ease-smooth) backwards;
+    animation-delay: calc(var(--cascade-base, 0ms) + var(--ci, 0) * 35ms);
+  }
+  .cascade tbody > tr {
+    animation: scatter-in var(--motion-slow) var(--ease-smooth) backwards;
+    animation-delay: calc(var(--cascade-base, 0ms) + 60ms + var(--ri, 0) * 22ms);
+  }
+  .ui-panel > * { animation: ui-fade-in var(--motion-slow) var(--ease-smooth) backwards; }
+  .chart-wipe { animation: chart-wipe calc(var(--motion-slow) * 2) var(--ease-smooth) backwards; }
+  .spark-draw { stroke-dasharray: 1; animation: spark-draw calc(var(--motion-slow) * 2) var(--ease-smooth) backwards; animation-delay: calc(80ms + var(--ri, 0) * 22ms); }
+  .scatter-in { animation: scatter-in var(--motion-slow) var(--ease-smooth) backwards; animation-delay: var(--d, 0ms); }
+  .ui-skeleton {
+    background: linear-gradient(100deg, var(--color-panel-2) 40%, color-mix(in srgb, var(--color-line-strong) 45%, var(--color-panel-2)) 50%, var(--color-panel-2) 60%) var(--color-panel-2);
+    background-size: 200% 100%;
+    background-attachment: fixed;
+  }
+}
+
+/* A chart still loading: its frame and a line breathing where the data will be. */
+.chart-skeleton-line { stroke-dasharray: 4 5; }
+@media (prefers-reduced-motion: no-preference) {
+  .chart-skeleton-line { animation: ui-skeleton calc(var(--motion-slow) * 4.5) ease-in-out infinite; }
 }
 
 /* A detail pane switching to another item (`ui-swap`), and a row on its way out of a list (`ui-leave`:

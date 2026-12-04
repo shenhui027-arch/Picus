@@ -120,7 +120,7 @@ export function HomePage() {
 
   return (
     <div className="@container">
-      <div className="flex flex-col gap-4 px-7 py-5 @max-[520px]:px-4">
+      <div className="cascade flex flex-col gap-4 px-7 py-5 @max-[520px]:px-4">
         <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
           {situation && (
