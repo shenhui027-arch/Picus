@@ -51,7 +51,8 @@
       "metrics": "指標",
       "logs": "日誌",
       "traces": "呼叫鏈"
-    }
+    },
+    "run": "查詢"
   },
   "services": {
     "title": "服務監控",
@@ -281,7 +282,6 @@
   "logs": {
     "title": "日誌",
     "query": "查詢語句",
-    "run": "執行查詢",
     "back": "返回上一個查詢",
     "volume": {
       "label": "日誌量",
@@ -319,7 +319,6 @@
   },
   "traces": {
     "title": "呼叫鏈",
-    "search": "搜尋",
     "filters": {
       "service": "服務",
       "endpoint": "端點",
@@ -331,13 +330,13 @@
       "scopeTrace": "整條鏈",
       "scopeSpan": "單個跨度",
       "traceIdPlaceholder": "直接跳轉 Trace ID",
-      "addTag": "標籤過濾",
       "tagKey": "屬性名",
       "tagValue": "屬性值",
       "applyTag": "新增條件",
       "removeTag": "移除標籤 {{tag}}",
       "error": "出錯",
-      "ok": "正常"
+      "ok": "正常",
+      "more": "更多過濾"
     },
     "list": {
       "label": "呼叫鏈列表",

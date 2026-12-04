@@ -6,10 +6,10 @@ import { useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { useMe } from '../../lib/session';
-import { Badge, Button, ChartSkeleton, EmptyState, IconButton, InfoTip, PageHeader, Panel, PinnedPage, ToggleChips } from '../../ui';
+import { Badge, Button, ChartSkeleton, EmptyState, IconButton, InfoTip, Panel, PinnedPage, ToggleChips } from '../../ui';
 import { buildOverlaySeries } from './anomalyOverlay';
 import { defaultRangeSeconds, errorMessage, FilterSelect, fixedRange, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
-import { ExploreTabs } from './ExploreTabs';
+import { ExploreHeader } from './ExploreTabs';
 import { hostMatcher, withSelector } from './links';
 import { coverageQuery, fetchHosts, panelsQuery, rangeQuery, refreshCapabilities, seriesName, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
@@ -302,19 +302,10 @@ export function MetricsPage() {
     <PinnedPage
       flush
       header={
-        <div className="flex flex-col gap-2 border-b border-panel-2 px-4 pt-5 md:px-7">
-          <PageHeader
-            title={t('explore.title')}
-            actions={
-              <Button onClick={() => (view === 'dialects' ? void retryProbe() : handleRefresh())}>
-                <RefreshCw size={14} aria-hidden className={isRefreshing ? 'animate-spin' : ''} />
-                {t('common.refresh')}
-              </Button>
-            }
-          />
-          <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-            <ExploreTabs activeTab="metrics" />
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2 md:ml-auto">
+        <ExploreHeader
+          tab="metrics"
+          query={
+            <>
               <ToggleChips
                 single
                 aria-label={t('metrics.title')}
@@ -327,20 +318,32 @@ export function MetricsPage() {
               />
               {view === 'panels' && (
                 <>
-                  <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />
-                  <FilterSelect
-                    label={t('common.refresh')}
-                    value={String(refreshSeconds)}
-                    onChange={value => setRefreshSeconds(Number(value))}
-                    options={refreshOptions.map(option => ({ value: String(option.seconds), label: t(`metrics.refreshOptions.${option.key}`) }))}
-                  />
                   <FilterSelect label={t('metrics.device')} value={host} onChange={changeHost} options={hostOptions} />
                   {panels.data?.schema && <InfoTip>{t('metrics.schemaHint', { schema: panels.data.schema })}</InfoTip>}
                 </>
               )}
-            </div>
-          </div>
-        </div>
+            </>
+          }
+          range={
+            view === 'panels' && (
+              <>
+                <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />
+                <FilterSelect
+                  label={t('common.refresh')}
+                  value={String(refreshSeconds)}
+                  onChange={value => setRefreshSeconds(Number(value))}
+                  options={refreshOptions.map(option => ({ value: String(option.seconds), label: t(`metrics.refreshOptions.${option.key}`) }))}
+                />
+              </>
+            )
+          }
+          run={
+            <Button variant="primary" onClick={() => (view === 'dialects' ? void retryProbe() : handleRefresh())}>
+              <RefreshCw size={14} aria-hidden className={isRefreshing ? 'animate-spin' : ''} />
+              {t('common.refresh')}
+            </Button>
+          }
+        />
       }
       scrollKey={view}
     >

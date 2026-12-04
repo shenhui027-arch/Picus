@@ -1,13 +1,13 @@
 import { Fragment, startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
-import { ArrowLeft, GitBranch } from 'lucide-react';
+import { GitBranch, Undo2 } from 'lucide-react';
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
-import { Button, Drawer, EmptyState, IconButton, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
+import { Button, Drawer, EmptyState, IconButton, Input, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
 import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
-import { ExploreTabs } from './ExploreTabs';
+import { ExploreHeader } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
 import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
 import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchVolume, logLimit, logPageSizes, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
@@ -505,35 +505,32 @@ export function LogsPage() {
       flush
       scroll="none"
       header={
-        <div className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-5 md:px-7">
-          <PageHeader
-            title={t('explore.title')}
-            actions={
-              <>
-                <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />
-                {queryReady && <GrafanaLink source="loki" query={applied} range={range} />}
-              </>
-            }
-          />
-          <ExploreTabs activeTab="logs" />
-          <form
-            className="flex flex-wrap gap-2"
-            onSubmit={event => {
-              event.preventDefault();
-              run(draft);
-            }}
-          >
-            <IconButton label={t('logs.back')} disabled={depth === 0} onClick={() => navigate(-1)} className="self-center"><ArrowLeft size={16} aria-hidden /></IconButton>
-            <div className="relative min-w-0 flex-[1_1_200px]">
-              <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
-              <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />
-            </div>
-            <Button type="submit" variant="primary" disabled={!queryReady}>{t('logs.run')}</Button>
-          </form>
+        <ExploreHeader
+          tab="logs"
+          links={queryReady && <GrafanaLink source="loki" query={applied} range={range} />}
+          query={
+            <form
+              id="logs-query"
+              className="flex min-w-0 flex-1 items-center gap-2"
+              onSubmit={event => {
+                event.preventDefault();
+                run(draft);
+              }}
+            >
+              <IconButton label={t('logs.back')} disabled={depth === 0} onClick={() => navigate(-1)}><Undo2 size={15} aria-hidden /></IconButton>
+              <div className="relative min-w-0 flex-1">
+                <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
+                <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />
+              </div>
+            </form>
+          }
+          range={<TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />}
+          run={<Button type="submit" form="logs-query" variant="primary" disabled={!queryReady}>{t('explore.run')}</Button>}
+        >
           {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn">
             {t('scope.partial', { scope: [service, scope.namespace, scope.environment].filter(Boolean).join(' / ') })}
           </p>}
-        </div>
+        </ExploreHeader>
       }
     >
       {!queryReady ? (
