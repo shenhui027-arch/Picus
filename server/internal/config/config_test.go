@@ -343,3 +343,17 @@ func TestMovedCatalogKeysAreUnknown(t *testing.T) {
 		}
 	}
 }
+
+// Every version tools/release.sh agrees to build must be one install.sh can install.
+func TestReleaseVersion(t *testing.T) {
+	for _, version := range []string{"0.1.0", "0.1.0-rc.1", "0.1.3-rc.6", "0.0.1-verify-ab12cd34", "1.2.3-hotfix-2.build"} {
+		if !releaseVersion.MatchString(version) {
+			t.Errorf("%q is refused", version)
+		}
+	}
+	for _, version := range []string{"latest", "0.1", "0.1.0-", "0.1.0+build", "0.1.0-rc 1", "0.1.0-rc_1", "v0.1.0"} {
+		if releaseVersion.MatchString(version) {
+			t.Errorf("%q is accepted", version)
+		}
+	}
+}

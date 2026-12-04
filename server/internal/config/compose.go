@@ -10,7 +10,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$`)
+// What tools/release.sh builds: SemVer, whose pre-release identifiers may themselves hold hyphens.
+var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$`)
 
 // ComposeEnv renders what the compose files themselves need, as an env file for docker compose
 // --env-file: the project and its files, image names, published ports, data directory, and the secrets
