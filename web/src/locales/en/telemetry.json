@@ -51,7 +51,8 @@
       "metrics": "Metrics",
       "logs": "Logs",
       "traces": "Traces"
-    }
+    },
+    "run": "Run query"
   },
   "services": {
     "title": "Services",
@@ -281,7 +282,6 @@
   "logs": {
     "title": "Logs",
     "query": "Query",
-    "run": "Run query",
     "back": "Back to previous query",
     "volume": {
       "label": "Log volume",
@@ -319,7 +319,6 @@
   },
   "traces": {
     "title": "Traces",
-    "search": "Search",
     "filters": {
       "service": "Service",
       "endpoint": "Endpoint",
@@ -331,13 +330,13 @@
       "scopeTrace": "Whole trace",
       "scopeSpan": "Single span",
       "traceIdPlaceholder": "Jump by Trace ID",
-      "addTag": "Add tag",
       "tagKey": "Attribute key",
       "tagValue": "Value",
       "applyTag": "Add filter",
       "removeTag": "Remove tag {{tag}}",
       "error": "Error",
-      "ok": "OK"
+      "ok": "OK",
+      "more": "More filters"
     },
     "list": {
       "label": "Trace list",

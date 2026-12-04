@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { GitCompareArrows, PanelLeftClose, PanelLeftOpen, Plus, SearchX, Waypoints, X } from 'lucide-react';
+import { GitCompareArrows, PanelLeftClose, PanelLeftOpen, SearchX, SlidersHorizontal, Waypoints, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { Badge, Button, EmptyState, FilterBox, IconButton, Input, PageHeader, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import { Badge, Button, EmptyState, FilterBox, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, FilterSelect, GrafanaLink, Pager, parseRangeSeconds, SourceErrorState, TimeRangePicker, useCursorPages, useSiteTimezone, useTimeRange, type TimeRange } from './common';
-import { ExploreTabs } from './ExploreTabs';
+import { ExploreHeader } from './ExploreTabs';
 import { traceServiceScope } from './links';
 import { TraceComparePanel } from './TraceComparePanel';
 import { TraceDetailPanel } from './TraceDetail';
@@ -85,6 +85,16 @@ export function TracesPage() {
     setTagKey('');
     setTagVal('');
     setTagPopoverOpen(false);
+    refresh();
+  }
+
+  function clearDuration() {
+    setParams(prev => {
+      const next = new URLSearchParams(prev);
+      for (const key of ['min', 'max', 'scope']) next.delete(key);
+      next.delete('trace');
+      return next;
+    }, { replace: true });
     refresh();
   }
 
@@ -284,159 +294,153 @@ export function TracesPage() {
 
   return (
     <PinnedPage
+      flush
       scroll="none"
       header={
-        <>
-          <PageHeader
-            title={t('explore.title')}
-            actions={
-              <>
+        <ExploreHeader
+          tab="traces"
+          links={
+            <>
+              {!nothingOpen && (
                 <Button size="sm" variant="secondary" onClick={() => setListCollapsed(c => !c)}>
                   {listCollapsed ? <PanelLeftOpen size={14} aria-hidden /> : <PanelLeftClose size={14} aria-hidden />}
                   {t(listCollapsed ? 'traces.list.show' : 'traces.list.hide')}
                 </Button>
-                <GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />
-                <Button variant="primary" onClick={runSearch}>
-                  {t('traces.search')}
-                </Button>
-              </>
-            }
-          />
-          <ExploreTabs activeTab="traces" />
-          <div className="flex flex-wrap items-center gap-2">
-            <FilterSelect
-              label={t('traces.filters.service')}
-              value={service}
-              onChange={value => updateFilter('service', value)}
-              options={[{ value: '', label: t('common.all') }, ...serviceNames.map(name => ({ value: name, label: name }))]}
-            />
-            <FilterBox label={t('traces.filters.endpoint')}>
-              <input
-                type="text"
-                value={endpointDraft}
-                onChange={e => setEndpointDraft(e.target.value)}
-                onBlur={() => {
-                  if (endpointDraft.trim() !== endpoint) updateFilter('endpoint', endpointDraft.trim());
-                }}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') updateFilter('endpoint', endpointDraft.trim());
-                }}
-                placeholder={t('traces.filters.endpointPlaceholder')}
-                className="w-32 bg-transparent text-xs text-fg outline-none placeholder:text-dim"
+              )}
+              <GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />
+            </>
+          }
+          query={
+            <>
+              <FilterSelect
+                label={t('traces.filters.service')}
+                value={service}
+                onChange={value => updateFilter('service', value)}
+                options={[{ value: '', label: t('common.all') }, ...serviceNames.map(name => ({ value: name, label: name }))]}
               />
-            </FilterBox>
-            <FilterSelect
-              label={t('traces.filters.status')}
-              value={status}
-              onChange={value => updateFilter('status', value)}
-              options={[
-                { value: '', label: t('common.all') },
-                { value: 'error', label: t('traces.filters.error') },
-                { value: 'ok', label: t('traces.filters.ok') },
-              ]}
-            />
-            <FilterBox label={t('traces.filters.durationRange')}>
-              <div className="flex items-center gap-1 text-xs">
-                <select
-                  aria-label={t('traces.filters.durationScope')}
-                  value={durationScope}
-                  onChange={e => updateFilter('scope', e.target.value === 'span' ? 'span' : '')}
-                  className="bg-transparent text-muted outline-none"
-                >
-                  <option value="trace">{t('traces.filters.scopeTrace')}</option>
-                  <option value="span">{t('traces.filters.scopeSpan')}</option>
-                </select>
+              <FilterBox label={t('traces.filters.endpoint')}>
                 <input
-                  type="number"
-                  min={0}
-                  value={minDuration}
-                  onChange={e => updateFilter('min', e.target.value)}
-                  placeholder="min ms"
-                  className="w-16 bg-transparent text-right font-mono text-xs text-fg outline-none placeholder:text-dim"
+                  type="text"
+                  value={endpointDraft}
+                  onChange={e => setEndpointDraft(e.target.value)}
+                  onBlur={() => {
+                    if (endpointDraft.trim() !== endpoint) updateFilter('endpoint', endpointDraft.trim());
+                  }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') updateFilter('endpoint', endpointDraft.trim());
+                  }}
+                  placeholder={t('traces.filters.endpointPlaceholder')}
+                  className="w-32 bg-transparent text-xs text-fg outline-none placeholder:text-dim"
                 />
-                <span className="text-dim">–</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={maxDuration}
-                  onChange={e => updateFilter('max', e.target.value)}
-                  placeholder="max ms"
-                  className="w-16 bg-transparent text-right font-mono text-xs text-fg outline-none placeholder:text-dim"
-                />
-              </div>
-            </FilterBox>
-            <FilterBox label="Trace ID">
-              <input
-                type="text"
-                value={traceIdDraft}
-                onChange={e => setTraceIdDraft(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && traceIdDraft.trim()) select(traceIdDraft.trim());
-                }}
-                placeholder={t('traces.filters.traceIdPlaceholder')}
-                className="w-28 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-dim"
+              </FilterBox>
+              <FilterSelect
+                label={t('traces.filters.status')}
+                value={status}
+                onChange={value => updateFilter('status', value)}
+                options={[
+                  { value: '', label: t('common.all') },
+                  { value: 'error', label: t('traces.filters.error') },
+                  { value: 'ok', label: t('traces.filters.ok') },
+                ]}
               />
-            </FilterBox>
-            <Popover open={tagPopoverOpen} onOpenChange={setTagPopoverOpen}>
-              <PopoverTrigger asChild>
-                <Button size="sm" variant="secondary">
-                  <Plus size={13} aria-hidden />
-                  {t('traces.filters.addTag')}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="start" className="w-72 space-y-2.5 p-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-dim">{t('traces.filters.tagKey')}</label>
-                  <Input
-                    value={tagKey}
-                    onChange={e => setTagKey(e.target.value)}
-                    placeholder="span.http.method"
-                    list="trace-tag-keys"
-                    className="h-8 font-mono text-xs"
-                  />
-                  <datalist id="trace-tag-keys">
-                    {(tagsQuery.data?.items ?? []).map(k => (
-                      <option key={k} value={k} />
-                    ))}
-                  </datalist>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-dim">{t('traces.filters.tagValue')}</label>
-                  <Input
-                    value={tagVal}
-                    onChange={e => setTagVal(e.target.value)}
-                    placeholder="GET"
-                    list="trace-tag-vals"
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' && tagKey && tagVal) addTag(`${tagKey}=${tagVal}`);
-                    }}
-                    className="h-8 font-mono text-xs"
-                  />
-                  <datalist id="trace-tag-vals">
-                    {(tagValuesQuery.data?.items ?? []).map(v => (
-                      <option key={v.value} value={v.value} />
-                    ))}
-                  </datalist>
-                </div>
-                <Button size="sm" variant="primary" disabled={!tagKey.trim() || !tagVal.trim()} onClick={() => addTag(`${tagKey.trim()}=${tagVal.trim()}`)}>
-                  {t('traces.filters.applyTag')}
-                </Button>
-              </PopoverContent>
-            </Popover>
-            <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />
-          </div>
+              <FilterBox label="Trace ID">
+                <input
+                  type="text"
+                  value={traceIdDraft}
+                  onChange={e => setTraceIdDraft(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && traceIdDraft.trim()) select(traceIdDraft.trim());
+                  }}
+                  placeholder={t('traces.filters.traceIdPlaceholder')}
+                  className="w-28 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-dim"
+                />
+              </FilterBox>
+              <Popover open={tagPopoverOpen} onOpenChange={setTagPopoverOpen}>
+                <PopoverTrigger asChild>
+                  <Button size="sm" variant="secondary">
+                    <SlidersHorizontal size={13} aria-hidden />
+                    {t('traces.filters.more')}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-80 space-y-3 p-3">
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-dim">{t('traces.filters.durationRange')}</span>
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <select
+                        aria-label={t('traces.filters.durationScope')}
+                        value={durationScope}
+                        onChange={e => updateFilter('scope', e.target.value === 'span' ? 'span' : '')}
+                        className="h-8 rounded-md border border-line bg-bg px-1.5 text-muted outline-none"
+                      >
+                        <option value="trace">{t('traces.filters.scopeTrace')}</option>
+                        <option value="span">{t('traces.filters.scopeSpan')}</option>
+                      </select>
+                      <Input type="number" min={0} value={minDuration} onChange={e => updateFilter('min', e.target.value)} placeholder="min ms" className="h-8 min-w-0 flex-1 font-mono text-xs" />
+                      <span className="text-dim">–</span>
+                      <Input type="number" min={0} value={maxDuration} onChange={e => updateFilter('max', e.target.value)} placeholder="max ms" className="h-8 min-w-0 flex-1 font-mono text-xs" />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-dim">{t('traces.filters.tagKey')}</label>
+                    <Input
+                      value={tagKey}
+                      onChange={e => setTagKey(e.target.value)}
+                      placeholder="span.http.method"
+                      list="trace-tag-keys"
+                      className="h-8 font-mono text-xs"
+                    />
+                    <datalist id="trace-tag-keys">
+                      {(tagsQuery.data?.items ?? []).map(k => (
+                        <option key={k} value={k} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-dim">{t('traces.filters.tagValue')}</label>
+                    <Input
+                      value={tagVal}
+                      onChange={e => setTagVal(e.target.value)}
+                      placeholder="GET"
+                      list="trace-tag-vals"
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && tagKey && tagVal) addTag(`${tagKey}=${tagVal}`);
+                      }}
+                      className="h-8 font-mono text-xs"
+                    />
+                    <datalist id="trace-tag-vals">
+                      {(tagValuesQuery.data?.items ?? []).map(v => (
+                        <option key={v.value} value={v.value} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <Button size="sm" variant="primary" disabled={!tagKey.trim() || !tagVal.trim()} onClick={() => addTag(`${tagKey.trim()}=${tagVal.trim()}`)}>
+                    {t('traces.filters.applyTag')}
+                  </Button>
+                </PopoverContent>
+              </Popover>
+            </>
+          }
+          range={<TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />}
+          run={
+            <Button variant="primary" onClick={runSearch}>
+              {t('explore.run')}
+            </Button>
+          }
+        >
           {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn">
             {t('scope.partial', { scope: [service, namespace, environment].filter(Boolean).join(' / ') })}
           </p>}
-          {tags.length > 0 && (
+          {(tags.length > 0 || minDuration || maxDuration) && (
             <div className="flex flex-wrap items-center gap-1.5">
+              {(minDuration || maxDuration) && (
+                <FilterChip
+                  label={`${t(durationScope === 'span' ? 'traces.filters.scopeSpan' : 'traces.filters.scopeTrace')} ${minDuration || 0}–${maxDuration || '∞'} ms`}
+                  removeLabel={t('traces.filters.removeTag', { tag: t('traces.filters.durationRange') })}
+                  onRemove={clearDuration}
+                />
+              )}
               {tags.map(tag => (
-                <span key={tag} className="inline-flex items-center gap-1 rounded-full border border-accent/50 bg-accent-soft px-2.5 py-0.5 font-mono text-xs text-accent-text">
-                  <span>{tag}</span>
-                  <IconButton label={t('traces.filters.removeTag', { tag })} onClick={() => removeTag(tag)} className="!size-4 !rounded-full !text-accent-text hover:bg-transparent">
-                    <X size={11} aria-hidden />
-                  </IconButton>
-                </span>
+                <FilterChip key={tag} label={tag} removeLabel={t('traces.filters.removeTag', { tag })} onRemove={() => removeTag(tag)} />
               ))}
             </div>
           )}
@@ -446,10 +450,10 @@ export function TracesPage() {
               <button type="button" onClick={() => setCompareBaseline(null)} className="hover:underline">{t('traces.compare.cancel')}</button>
             </div>
           )}
-        </>
+        </ExploreHeader>
       }
     >
-      <div className={`flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto md:overflow-hidden ${stacked ? '' : 'md:flex-row'}`}>
+      <div className={`flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-4 md:overflow-hidden md:px-7 ${stacked ? '' : 'md:flex-row'}`}>
         {/* Left trace list */}
         {(!listCollapsed || listAlone) && (
           <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel ${listAlone ? 'md:h-full md:flex-1' : stacked ? 'order-last md:min-h-[240px] md:flex-1 md:shrink' : 'md:h-full md:w-[340px]'}`}>
@@ -677,5 +681,17 @@ function TraceListSkeleton() {
         </div>
       ))}
     </div>
+  );
+}
+
+/** An active filter shown under the query bar, removable in place. */
+function FilterChip({ label, removeLabel, onRemove }: { label: string; removeLabel: string; onRemove: () => void }) {
+  return (
+    <span className="ui-reveal inline-flex items-center gap-1 rounded-full border border-accent/50 bg-accent-soft px-2.5 py-0.5 font-mono text-xs text-accent-text">
+      <span>{label}</span>
+      <IconButton label={removeLabel} onClick={onRemove} className="!size-4 !rounded-full !text-accent-text hover:bg-transparent">
+        <X size={11} aria-hidden />
+      </IconButton>
+    </span>
   );
 }

@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Tabs, TabsList, TabsTrigger } from '../../ui';
+import { PageHeader, Tabs, TabsList, TabsTrigger } from '../../ui';
 import { useTelemetryConfig } from './common';
 import { facetValue } from './logqlFacets';
 
@@ -40,6 +41,44 @@ export function exploreTabParams(params: URLSearchParams, activeTab: ExploreTab,
     next.set('q', rawQ);
   }
   return next;
+}
+
+/**
+ * The header all three tabs share: the title with its quiet links, the tabs, then one query bar —
+ * what to look for on the left, the time window and the button that runs it fixed at the right end,
+ * so neither moves between tabs nor wraps under the filters. Rows that only some states need (active
+ * filters, a scope warning) go below it.
+ */
+export function ExploreHeader({
+  tab,
+  links,
+  query,
+  range,
+  run,
+  children,
+}: {
+  tab: ExploreTab;
+  links?: ReactNode;
+  query: ReactNode;
+  range?: ReactNode;
+  run: ReactNode;
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation('telemetry');
+  return (
+    <div className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-5 md:px-7">
+      <PageHeader title={t('explore.title')} actions={links} />
+      <ExploreTabs activeTab={tab} />
+      <div className="flex flex-col gap-2 md:flex-row md:items-start">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{query}</div>
+        <div className="flex shrink-0 items-center gap-2">
+          {range}
+          {run}
+        </div>
+      </div>
+      {children}
+    </div>
+  );
 }
 
 export function ExploreTabs({ activeTab }: { activeTab: ExploreTab }) {

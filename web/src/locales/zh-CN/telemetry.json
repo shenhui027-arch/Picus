@@ -51,7 +51,8 @@
       "metrics": "指标",
       "logs": "日志",
       "traces": "调用链"
-    }
+    },
+    "run": "查询"
   },
   "services": {
     "title": "服务监控",
@@ -281,7 +282,6 @@
   "logs": {
     "title": "日志",
     "query": "查询语句",
-    "run": "运行查询",
     "back": "返回上一个查询",
     "volume": {
       "label": "日志量",
@@ -319,7 +319,6 @@
   },
   "traces": {
     "title": "调用链",
-    "search": "搜索",
     "filters": {
       "service": "服务",
       "endpoint": "端点",
@@ -331,13 +330,13 @@
       "scopeTrace": "整条链",
       "scopeSpan": "单个跨度",
       "traceIdPlaceholder": "直接跳转 Trace ID",
-      "addTag": "标签过滤",
       "tagKey": "属性名",
       "tagValue": "属性值",
       "applyTag": "添加条件",
       "removeTag": "移除标签 {{tag}}",
       "error": "出错",
-      "ok": "正常"
+      "ok": "正常",
+      "more": "更多过滤"
     },
     "list": {
       "label": "调用链列表",
