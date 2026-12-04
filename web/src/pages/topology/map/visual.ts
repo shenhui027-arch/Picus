@@ -302,10 +302,12 @@ export function buildFlowEdgeGeometry(points: { x: number; y: number }[]): {
   line: string;
   arrow: string;
   mid: { x: number; y: number };
+  /** Length of the straight run the midpoint sits on: how wide a label there may be before it covers a card. */
+  midSpan: number;
 } {
   if (points.length < 2) {
     const p = points[0] ?? { x: 0, y: 0 };
-    return { line: '', arrow: '', mid: p };
+    return { line: '', arrow: '', mid: p, midSpan: 0 };
   }
   const deduped: { x: number; y: number }[] = [];
   for (const p of points) {
@@ -329,7 +331,7 @@ export function buildFlowEdgeGeometry(points: { x: number; y: number }[]): {
   }
   if (clean.length < 2) {
     const p = clean[0] ?? points[0];
-    return { line: '', arrow: '', mid: p };
+    return { line: '', arrow: '', mid: p, midSpan: 0 };
   }
 
   const end = clean[clean.length - 1];
@@ -402,5 +404,5 @@ export function buildFlowEdgeGeometry(points: { x: number; y: number }[]): {
       bestMid = segMid;
     }
   }
-  return { line, arrow, mid: bestMid };
+  return { line, arrow, mid: bestMid, midSpan: Math.max(bestHorizontalSpan, bestHorizontalSpan < 0 ? bestOverallSpan : 0) };
 }

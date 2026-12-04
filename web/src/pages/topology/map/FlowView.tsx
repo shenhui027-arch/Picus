@@ -358,7 +358,7 @@ export function computeTargetBounds(
 /**
  * Computes the fit viewport inside `container` minus overlays (§4.2):
  * clamps zoom to [min, max] (default [0.85, 1]), anchors entry side when overflowing horizontally,
- * and centers `focusBounds` when an active fault/path lies outside the entry-aligned view. Pure.
+ * and pans just far enough to bring `focusBounds` (an active fault/path) into the entry-aligned view. Pure.
  */
 export function computeFitViewport(
   container: { width: number; height: number },
@@ -389,7 +389,11 @@ export function computeFitViewport(
     if (scaledW > availW) {
       const fLeft = focusBounds.minX * zoom + x;
       const fRight = (focusBounds.minX + focusBounds.width) * zoom + x;
-      if (fLeft < padding.x || fRight > container.width - padding.x) {
+      const right = container.width - padding.x;
+      if (fRight > right && focusBounds.width * zoom <= availW) {
+        // Pan only as far as the fault needs, so as much of the entry side as possible stays in view.
+        x = Math.min(entryX, Math.max(minPanX, x - (fRight - right)));
+      } else if (fLeft < padding.x || fRight > right) {
         const focusCenterX = (focusBounds.minX + focusBounds.width / 2) * zoom;
         const centeredX = container.width / 2 - focusCenterX;
         x = Math.min(entryX, Math.max(minPanX, centeredX));
