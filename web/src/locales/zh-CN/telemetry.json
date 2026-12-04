@@ -66,10 +66,6 @@
       "trafficUnknown": "流量未知",
       "unknown": "数据缺失"
     },
-    "stats": {
-      "services": "服务",
-      "unknown": "其中 {{count}} 个数据缺失"
-    },
     "search": {
       "label": "搜索服务",
       "placeholder": "搜索服务、业务系统"
@@ -88,9 +84,7 @@
     "noMatch": "没有符合条件的服务",
     "clearFilters": "清除筛选",
     "noTraced": "还没有服务接入调用链",
-    "abnormalFilter": "异常筛选",
     "namespaceFilter": "命名空间筛选",
-    "onlyAbnormal": "只看异常 · {{count}}",
     "rate": "{{value}} 次/秒",
     "cardInstances_one": "{{count}} 个实例",
     "cardInstances_other": "{{count}} 个实例",
@@ -219,7 +213,8 @@
       "trace_metrics_stale_over": "调用链指标已经超过 {{minutes}} 分钟没有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知",
       "ambiguous_callers": "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix",
       "loki_failed": "Loki 查询失败，只有日志的组件没有列出：{{error}}"
-    }
+    },
+    "statusFilter": "状态筛选"
   },
   "metrics": {
     "title": "指标",
