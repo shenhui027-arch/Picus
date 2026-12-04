@@ -490,12 +490,12 @@ export function TracesPage() {
               <Panel>
                 <div role="status" aria-label={t('traces.overview.chart')} className="flex flex-col gap-3 p-4">
                   <span className="ui-skeleton h-4 w-48 rounded" />
-                  <span className="ui-skeleton rounded-lg" style={{ height: 130 }} />
+                  <span className="ui-skeleton rounded-lg" style={{ height: 150 }} />
                 </div>
               </Panel>
             ) : search.isError ? null : (
               <Panel>
-                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} chartHeight={130} />
+                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} onBrush={(start, end) => changeFixed({ start: Math.floor(start / 1000), end: Math.ceil(end / 1000) })} chartHeight={150} />
               </Panel>
             )}
           </div>

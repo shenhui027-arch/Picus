@@ -378,7 +378,8 @@
       "sampleHint": "这个时间范围里还有更多调用链。失败数和最慢只按返回的这些算，缩小时间范围或加筛选可看其余。",
       "failedInSample_one": "样本中 {{count}} 条有失败",
       "failedInSample_other": "样本中 {{count}} 条有失败",
-      "slowestInSample": "样本最慢"
+      "slowestInSample": "样本最慢",
+      "logScale": "对数刻度"
     },
     "sort": {
       "label": "列表排序",

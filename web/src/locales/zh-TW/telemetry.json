@@ -378,7 +378,8 @@
       "sampleHint": "這個時間範圍裡還有更多呼叫鏈。失敗數和最慢只按返回的這些算，縮小時間範圍或加篩選可看其餘。",
       "failedInSample_one": "樣本中 {{count}} 條有失敗",
       "failedInSample_other": "樣本中 {{count}} 條有失敗",
-      "slowestInSample": "樣本最慢"
+      "slowestInSample": "樣本最慢",
+      "logScale": "對數刻度"
     },
     "sort": {
       "label": "列表排序",

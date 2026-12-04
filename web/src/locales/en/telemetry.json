@@ -378,7 +378,8 @@
       "sampleHint": "This time range holds more traces. Failures and the slowest are counted from the returned ones only; narrow the range or add filters to see the rest.",
       "failedInSample_one": "{{count}} with failures in this sample",
       "failedInSample_other": "{{count}} with failures in this sample",
-      "slowestInSample": "Slowest in sample"
+      "slowestInSample": "Slowest in sample",
+      "logScale": "log scale"
     },
     "sort": {
       "label": "Sort traces",
