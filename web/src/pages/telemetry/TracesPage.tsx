@@ -495,7 +495,9 @@ export function TracesPage() {
               </Panel>
             ) : search.isError ? null : (
               <Panel>
-                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} onBrush={(start, end) => changeFixed({ start: Math.floor(start / 1000), end: Math.ceil(end / 1000) })} chartHeight={150} />
+                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} onBrush={(start, end) => changeFixed({ start: Math.floor(start / 1000), end: Math.ceil(end / 1000) })} chartHeight={150}
+                  first={search.data && (pages.page > 0 || !!search.data.next_cursor) ? pages.page * pageSize + 1 : undefined}
+                />
               </Panel>
             )}
           </div>

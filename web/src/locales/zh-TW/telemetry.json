@@ -295,7 +295,9 @@
         "warn": "警告",
         "other": "其他"
       },
-      "onlyLevel": "只看{{level}}日誌"
+      "onlyLevel": "只看{{level}}日誌",
+      "window": "第 {{from, number}}–{{to, number}} 條",
+      "about": "共約 {{count, number}} 條"
     },
     "facets": {
       "label": "欄位",
@@ -379,7 +381,8 @@
       "failedInSample_one": "樣本中 {{count}} 條有失敗",
       "failedInSample_other": "樣本中 {{count}} 條有失敗",
       "slowestInSample": "樣本最慢",
-      "logScale": "對數刻度"
+      "logScale": "對數刻度",
+      "window": "第 {{from, number}}–{{to, number}}"
     },
     "sort": {
       "label": "列表排序",

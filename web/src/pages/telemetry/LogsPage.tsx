@@ -65,7 +65,15 @@ function toBuckets(volume: VolumeResult, range: TimeRange): Bucket[] {
 /** The level filter the legend sets: Loki's detected_level, the label the facets count as well. */
 const levelFacet = 'detected_level';
 
-function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel }: { query: string; range: TimeRange; runSeq: number; pickedLevel?: string; onPickLevel: (level: string) => void }) {
+function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, shown }: {
+  query: string;
+  range: TimeRange;
+  runSeq: number;
+  pickedLevel?: string;
+  onPickLevel: (level: string) => void;
+  /** Which lines the page below holds, 1-based, when the window holds more than one page. */
+  shown?: { from: number; to: number };
+}) {
   const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const volume = useQuery({
@@ -103,7 +111,16 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel }: { que
       ) : (
         <>
           <div className="flex min-h-6 items-center gap-3 text-[13px]">
-            <span className="font-semibold tabular-nums">{volume.data ? t('logs.volume.count', { count: volume.data.count }) : '—'}</span>
+            <span className="tabular-nums">
+              {!volume.data ? '—' : shown ? (
+                <>
+                  <b className="font-semibold">{t('logs.volume.window', { from: shown.from, to: shown.to })}</b>
+                  <span className="text-muted"> · {t('logs.volume.about', { count: volume.data.count })}</span>
+                </>
+              ) : (
+                <b className="font-semibold">{t('logs.volume.count', { count: volume.data.count })}</b>
+              )}
+            </span>
             {volume.data && (
               <span className="ui-reveal ml-auto flex items-center gap-1 text-xs">
                 {legend.map(item => {
@@ -653,7 +670,13 @@ export function LogsPage() {
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} onExclude={exclude} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
-            <VolumeSection query={applied} range={range} runSeq={runSeq} pickedLevel={facetValue(applied, levelFacet, serviceLabel)} onPickLevel={level => pick(levelFacet, level)} />
+            <VolumeSection query={applied} range={range} runSeq={runSeq} pickedLevel={facetValue(applied, levelFacet, serviceLabel)} onPickLevel={level => pick(levelFacet, level)}
+              shown={
+                logs.data && logs.data.items.length > 0 && (pages.page > 0 || !!logs.data.next_cursor)
+                  ? { from: pages.page * pageSize + 1, to: pages.page * pageSize + logs.data.items.length }
+                  : undefined
+              }
+            />
             <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
             {logs.data && (pages.page > 0 || !!logs.data.next_cursor) && (
               <Pager
