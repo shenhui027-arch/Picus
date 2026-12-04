@@ -615,12 +615,12 @@ export function TracesPage() {
               <Panel>
                 <div role="status" aria-label={t('traces.overview.chart')} className="flex flex-col gap-3 p-4">
                   <span className="ui-skeleton h-4 w-48 rounded" />
-                  <span className="ui-skeleton rounded-lg" style={{ height: stacked ? 200 : 260 }} />
+                  <span className="ui-skeleton rounded-lg" style={{ height: stacked ? 130 : 260 }} />
                 </div>
               </Panel>
             ) : search.isError ? null : (
               <Panel>
-                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} chartHeight={stacked ? 200 : 260} />
+                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} chartHeight={stacked ? 130 : 260} />
               </Panel>
             )}
           </div>
