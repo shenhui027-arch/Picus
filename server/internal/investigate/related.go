@@ -643,7 +643,7 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 }
 
 // concurrentAlertsTool lists the concurrent alerts of the incident under investigation.
-func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, run *concurrentRun, base *followupBase) agent.Tool {
+func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, run *concurrentRun) agent.Tool {
 	return agent.Tool{
 		Name:        concurrentTool,
 		Category:    "事件",
@@ -673,9 +673,6 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 				return m.concurrentCategory(ctx, inc.ID, run, *in.Category)
 			}
 			first := run.begin()
-			if base != nil && !first {
-				return agent.ToolResult{}, &agent.UserError{Message: "补记请使用已经取得的组内告警"}
-			}
 			before, after := concurrentBefore, concurrentAfter
 			if in.Before > 0 {
 				before = time.Duration(min(in.Before, 24*60)) * time.Minute
@@ -683,11 +680,14 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 			if in.After > 0 {
 				after = time.Duration(min(in.After, 24*60)) * time.Minute
 			}
-			end := time.Now()
+			now := time.Now()
+			from, to := began.Add(-before), now.Add(after)
 			if inc.ResolvedAt != nil && inc.ResolvedAt.After(began) {
-				end = *inc.ResolvedAt
+				to = inc.ResolvedAt.Add(after)
+				if to.Before(now) {
+					to = now
+				}
 			}
-			from, to := began.Add(-before), end.Add(after)
 			if to.Sub(from) > concurrentSpan+before+after {
 				to = began.Add(concurrentSpan + after)
 			}
@@ -696,15 +696,6 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 				return agent.ToolResult{}, err
 			}
 			view := concurrentViewOf(c, inc.ID, m.loc)
-			if base != nil {
-				view.InGroup = slices.DeleteFunc(view.InGroup, func(a alertView) bool {
-					return a.ID != inc.ID && slices.Contains(base.Covered, a.ID)
-				})
-				// This supplement adjudicates the new members of this group. The previous report
-				// keeps its review of outside alerts, which otherwise has to be performed again.
-				view.Outside, view.OutsideCategories = []alertView{}, nil
-				view.Note = "本次补记只列未覆盖的组内告警。归组只说明可能相关，须核对对象、时间和证据。"
-			}
 			outside := len(view.Outside)
 			for _, category := range view.OutsideCategories {
 				outside += category.Count
@@ -713,7 +704,7 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 			run.add(view, first)
 			result := agent.ToolResult{Content: string(raw), Summary: fmt.Sprintf("同期告警：组内 %d 条，组外 %d 条",
 				len(view.InGroup)+view.InGroupOmitted, outside)}
-			if base == nil && view.InGroupOmitted == 0 && outside == 0 &&
+			if view.InGroupOmitted == 0 && outside == 0 &&
 				!slices.ContainsFunc(view.InGroup, func(a alertView) bool { return a.ID != inc.ID }) {
 				result.Conclusion = fmt.Sprintf("故障窗口（%s 至 %s）内除本事件外没有其他告警或事件。", view.Window[0], view.Window[1])
 			}
@@ -1060,7 +1051,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 							}
 							if attached {
 								if _, err := tx.Exec(ctx, `UPDATE investigation_reports SET status = 'skipped', reason_code = 'covered', reason = $2, finished_at = now()
-									WHERE incident_id = $1 AND trigger IN ('auto', 'followup') AND status = 'queued'`,
+									WHERE incident_id = $1 AND trigger = 'auto' AND status = 'queued'`,
 									e.IncidentID, fmt.Sprintf("已并入故障组 #%d，由该组的调查覆盖", view.GroupID)); err != nil {
 									return fmt.Errorf("skip covered investigation: %w", err)
 								}

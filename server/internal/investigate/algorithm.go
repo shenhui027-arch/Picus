@@ -9,7 +9,7 @@ import (
 )
 
 func algorithmRequest(setup Setup) agent.Request {
-	setup.Followup, setup.SkillRoute, setup.ProposeActions = nil, nil, false
+	setup.SkillRoute, setup.ProposeActions = nil, false
 	setup.Tools = slices.DeleteFunc(slices.Clone(setup.Tools), func(t agent.Tool) bool {
 		switch t.Name {
 		case overviewTool, candidatesTool, concurrentTool, agenttools.RecentChangesName:

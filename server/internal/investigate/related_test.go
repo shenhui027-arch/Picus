@@ -99,7 +99,7 @@ func TestFusionJudgments(t *testing.T) {
 	setup(t, model)
 	endEarlierIncidents(t)
 	testModule.noConcurrentPrefetch = false
-	testModule.SetGrouping(500*time.Millisecond, 500*time.Millisecond, DefaultMaxFollowups)
+	testModule.SetGrouping(500*time.Millisecond, 500*time.Millisecond)
 	ids.outside = alert(t, "ErrorRate", now.Add(-time.Minute), false, "service", elsewhere, "severity", "warning")
 	ids.a = alert(t, "HostDown", now, false, "host", host, "severity", "critical")
 	ids.b = alert(t, "DiskErrors", now.Add(10*time.Second), false, "host", host, "severity", "warning")
@@ -185,7 +185,7 @@ func TestUnevidencedJudgmentLeavesTheOtherInvestigation(t *testing.T) {
 	endEarlierIncidents(t)
 	testModule.noConcurrentPrefetch = false
 	// Leave the P1 outside investigation queued while the P2 investigation runs.
-	testModule.SetGrouping(0, time.Hour, DefaultMaxFollowups)
+	testModule.SetGrouping(0, time.Hour)
 	now := time.Now().Add(-2 * time.Minute)
 	outside = alert(t, "ErrorRate", now.Add(-time.Minute), false, "service", unique("billing"), "severity", "critical")
 	originalGroup, _ := groupIDOf(t, outside)
@@ -218,7 +218,7 @@ func TestObservedJudgmentAttachesAndRegroupRestoresTheInvestigation(t *testing.T
 	}))
 	endEarlierIncidents(t)
 	testModule.noConcurrentPrefetch = false
-	testModule.SetGrouping(0, time.Hour, DefaultMaxFollowups)
+	testModule.SetGrouping(0, time.Hour)
 	testModule.toolbox = agent.Toolbox{append(slices.Clone(fakeTools), agent.Tool{
 		Name: "query_logql_both", Description: "查连接日志", Schema: json.RawMessage(`{"type":"object"}`),
 		MinRole: "viewer", Source: "builtin", Resident: investigating,
@@ -277,7 +277,7 @@ func TestObservedJudgmentAttachesAndRegroupRestoresTheInvestigation(t *testing.T
 	}
 	reports := groupReportsOf(t, outside)
 	if !slices.ContainsFunc(reports, func(r groupReport) bool { return r.ID > reportID && r.Status != StatusSkipped }) {
-		t.Fatalf("no new auto or follow-up investigation after regroup: %+v", reports)
+		t.Fatalf("no new automatic investigation after regroup: %+v", reports)
 	}
 }
 

@@ -28,6 +28,7 @@ const closeAtPercent = 80
 
 const (
 	msgClosing        = "（平台提醒）本次调查的 token 预算快用完了，这是结案轮：不要再查新的方向，用已有的证据调用 %s 提交结论，查不到的写进 gaps 并说明是预算所限。"
+	msgClosingTurns   = "（平台提醒）本次调查已到取证轮数上限，这是最后一轮。必须用已有证据调用 %s 提交结论，未查明的事项写进 gaps。"
 	msgClosingRefused = "（平台）预算已到，结案轮里不再执行新的查询，这个调用没有执行。请用已有的证据调用 %s 提交结论。"
 	msgReused         = "这次调用与 [%s] 的工具和参数完全相同，时间窗是已经过去的固定区间，结果不会变，没有重新执行：直接引用 %s 的结果（需要原文用 read_result（ref=\"%s\"）取回）。"
 )
@@ -44,19 +45,9 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 		return outcome{}, false
 	}
 	used := r.usage.InputTokens
-	reserve := r.limits.ReserveFinalTurn && l.parent == nil && l.final != nil
-	if !r.closing {
-		closeNow := used >= limit*closeAtPercent/100
-		if reserve && !closeNow {
-			parts := measure(l.system, r.specs(l), l.messages, l.prefetch)
-			// Another evidence turn and the submission both send this context. Results
-			// from another tool call can only make the following turn larger.
-			closeNow = max(l.estimate(parts.total()), 1) > (limit-used)/2
-		}
-		if closeNow {
-			r.closing = true
-			r.emit(Event{Type: EventNotice, Message: "调查的 token 预算即将用完，已进入结案轮。"})
-		}
+	if !r.closing && used >= limit*closeAtPercent/100 {
+		r.closing = true
+		r.emit(Event{Type: EventNotice, Message: "调查的 token 预算即将用完，已进入结案轮。"})
 	}
 	if !r.closing {
 		return outcome{}, false
@@ -66,7 +57,7 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 	}
 	// A specialist may have reached the threshold before the coordinator's next turn.
 	const closingPrompt = "closing_prompt"
-	if used >= limit && l.final != nil && (!reserve || r.notified[closingPrompt]) {
+	if used >= limit && l.final != nil {
 		r.notice(l, StopBudget)
 		return outcome{status: StatusLimit, stop: StopBudget}, true
 	}
@@ -75,6 +66,36 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 		l.messages = append(l.messages, llm.Message{
 			Role:    llm.RoleUser,
 			Text:    fmt.Sprintf(msgClosing, l.finalName()),
+			MidTurn: true,
+		})
+	}
+	return outcome{}, false
+}
+
+// turnBudget reserves the last allowed turn for the coordinator and stops further turns after it.
+func (r *run) turnBudget(l *loop) (out outcome, stopped bool) {
+	if r.closingTurn > 0 && r.turns >= r.closingTurn {
+		r.notice(l, StopMaxTurns)
+		return outcome{status: StatusLimit, stop: StopMaxTurns}, true
+	}
+	if r.closingTurn == 0 {
+		hard := r.limits.MaxTurns > 0 && r.turns >= r.limits.MaxTurns-1
+		soft := r.steerDeadline > 0 && r.turns >= r.steerDeadline
+		if !hard && !soft {
+			return outcome{}, false
+		}
+		r.closingTurn = r.turns + 1
+		r.emit(Event{Type: EventNotice, Message: "已到调查取证轮数上限，进入结案轮。"})
+	}
+	if l.parent != nil {
+		return outcome{status: StatusCompleted, closed: true}, true
+	}
+	const closingTurnsPrompt = "closing_turns_prompt"
+	if !r.notified[closingTurnsPrompt] {
+		r.notified[closingTurnsPrompt] = true
+		l.messages = append(l.messages, llm.Message{
+			Role:    llm.RoleUser,
+			Text:    fmt.Sprintf(msgClosingTurns, l.finalName()),
 			MidTurn: true,
 		})
 	}
@@ -92,7 +113,7 @@ func (l *loop) finalName() string {
 // tool and read_result, recorded as a failed step (Error "结案轮，未执行") with msgClosingRefused as
 // its reply. refused is false when the call goes ahead.
 func (r *run) refuseClosing(l *loop, call llm.ToolCall) (reply llm.Message, stop *outcome, refused bool) {
-	if !r.closing || l.parent != nil {
+	if (!r.closing && r.closingTurn == 0) || l.parent != nil {
 		return llm.Message{}, nil, false
 	}
 	r.toolCalls++

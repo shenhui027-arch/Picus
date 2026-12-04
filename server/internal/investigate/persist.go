@@ -40,8 +40,8 @@ const (
 	TimelineInvestigationPersisted = "investigation_persisted"
 )
 
-// triggerParams keep how a report was admitted and which report a supplement follows.
-var triggerParams = []string{paramAdmitted, paramImpact, paramObjects, paramPersisted, paramPersistMinutes, "previous", "why", "joined"}
+// triggerParams keep how a report was admitted.
+var triggerParams = []string{paramAdmitted, paramImpact, paramObjects, paramPersisted, paramPersistMinutes}
 
 func init() {
 	incidents.RegisterTimelineLine(TimelineInvestigationPersisted, func(params map[string]any) string {
@@ -204,7 +204,7 @@ func (m *Module) persistOne(ctx context.Context, skip persistSkip) error {
 				return nil
 			}
 			minutes = int(time.Since(skip.Episode) / time.Minute)
-			queued, err = m.queueGroup(ctx, tx, group, skip.IncidentID, "auto",
+			queued, err = m.queueGroup(ctx, tx, group, skip.IncidentID,
 				map[string]any{paramAdmitted: admittedPersist, paramPersisted: skip.IncidentID, paramPersistMinutes: minutes}, time.Time{})
 			if err != nil {
 				return err

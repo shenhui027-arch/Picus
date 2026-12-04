@@ -1161,7 +1161,10 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
             </p>
           )}
           {joinedAfter > 0 && !active && (
-            <p className="m-0 text-[13px] leading-5 text-muted">{t('group.joinedAfter', { count: joinedAfter })}</p>
+            <div className="ui-reveal flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2">
+              <p className="m-0 min-w-0 flex-1 text-[13px] leading-5 text-fg">{t('group.joinedAfter', { count: joinedAfter })}</p>
+              <RunButton report={report} incidentId={incidentId} canOperate={canOperate} label={t('rerun')} onStarted={() => onPick(null)} />
+            </div>
           )}
           {status === 'investigating' && (
             <InvestigatingProgress

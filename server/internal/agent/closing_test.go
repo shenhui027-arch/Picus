@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +53,7 @@ func TestSameCallOverAPastWindowIsReused(t *testing.T) {
 // Near the budget the coordinator is told to conclude and its other calls are not carried out; the
 // final tool still is.
 func TestClosingTurnNearTheBudget(t *testing.T) {
-	e := newEngine(t)
+	e := NewMemory(nil)
 	var c counter
 	var checked [][]Step
 	big := func(r turn) turn {
@@ -76,6 +77,42 @@ func TestClosingTurnNearTheBudget(t *testing.T) {
 		Tools: []Tool{tool("query_promql", "viewer", &c, "disk 100%")}, Final: reportTool(&checked)})
 	if res.Status != StatusCompleted || res.Final == nil || c.n() != 1 {
 		t.Fatalf("result %+v, the tool ran %d times", res, c.n())
+	}
+}
+
+func TestTokenAndTurnClosingPromptsAreEachSentOnce(t *testing.T) {
+	var reads counter
+	var checked [][]Step
+	query := use("", call("query_promql", `{}`))
+	model := script(
+		func(req llm.Request) (llm.Response, error) {
+			resp, err := query(req)
+			resp.Usage.InputTokens = 850
+			return resp, err
+		},
+		query,
+		query,
+		use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}`)),
+	)
+	res := mustRun(t, NewMemory(nil), t.Context(), Request{
+		Kind: KindInvestigation, Model: model, Limits: Limits{MaxTurns: 4, MaxInputTokens: 1000},
+		Tools: []Tool{tool("query_promql", "viewer", &reads, "disk 100%")}, Final: reportTool(&checked),
+	})
+	if res.Final == nil || model.calls() != 4 || reads.n() != 1 {
+		t.Fatalf("result %+v, model turns %d, reads %d", res, model.calls(), reads.n())
+	}
+	for i, want := range [][2]int{{0, 0}, {1, 0}, {1, 0}, {1, 1}} {
+		var got [2]int
+		for _, msg := range model.request(t, i).Messages {
+			if msg.Role != llm.RoleUser || !msg.MidTurn {
+				continue
+			}
+			got[0] += strings.Count(msg.Text, fmt.Sprintf(msgClosing, "submit_report"))
+			got[1] += strings.Count(msg.Text, fmt.Sprintf(msgClosingTurns, "submit_report"))
+		}
+		if got != want {
+			t.Errorf("turn %d: token and turn closing prompt counts %v, want %v", i+1, got, want)
+		}
 	}
 }
 

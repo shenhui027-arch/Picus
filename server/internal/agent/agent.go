@@ -189,12 +189,17 @@ type UserError struct{ Message string }
 func (e *UserError) Error() string { return e.Message }
 
 // Limits bound one run, sub-tasks included. A zero field takes the default. MaxDuration and
-// MaxFinalRejections stop a run; the others bound a single call or result. A single model call is
-// bounded by its client (llm), and one that runs out is sent again like any passing failure.
+// MaxFinalRejections stop a run. A single model call is bounded by its client (llm), and one that
+// runs out is sent again like any passing failure.
 type Limits struct {
 	MaxDuration    time.Duration // wall-clock time of the whole run, the specialists' work included
 	MaxResultBytes int           // size of one tool result as given to the model
 	ToolTimeout    time.Duration // one tool call
+	// MaxTurns includes the closing turn and specialist turns. Zero defaults to no cap outside investigations.
+	MaxTurns int
+	// MaxTurnsPerSteer allows this many more evidence turns after a system note, then a closing turn.
+	// A subsequent system note resets this allowance within MaxTurns.
+	MaxTurnsPerSteer int
 	// MaxFinalRejections is how many calls of the FinalTool may be sent back (by its schema or Check)
 	// before the run ends as StopFinalRejected. A call sent back with the same arguments as the call
 	// of the final tool before it, also sent back, ends the run at once: the model is not correcting itself.
@@ -205,9 +210,6 @@ type Limits struct {
 	// and other calls are no longer carried out (closing.go). A run with a FinalTool still without an
 	// answer once all of it is spent ends as StopBudget. 0: no budget.
 	MaxInputTokens int
-	// ReserveFinalTurn leaves room for a submission in short runs, even if one request
-	// overshoots the estimate and the closing turn has not been sent yet.
-	ReserveFinalTurn bool
 }
 
 // Run kinds.
@@ -322,6 +324,7 @@ const (
 	StopUserCancelled = "user_cancelled"
 	StopFinalRejected = "final_rejected" // calls of the FinalTool were sent back Limits.MaxFinalRejections times, or twice in a row with the same arguments
 	StopBudget        = "token_budget"   // the run used up Limits.MaxInputTokens without a final answer
+	StopMaxTurns      = "max_turns"      // the run used its last turn without a final answer
 )
 
 // ErrUserCancelled marks the explicit stop action as the cause of a run's cancellation.

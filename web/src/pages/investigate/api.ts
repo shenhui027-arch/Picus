@@ -57,7 +57,7 @@ export interface RefutationCheck {
 export interface Report {
   id: number;
   incident_id: number;
-  trigger: 'auto' | 'manual' | 'followup';
+  trigger: 'auto' | 'manual';
   requested_by: string;
   status: ReportStatus;
   reason_code: string;
@@ -131,7 +131,7 @@ export interface SteerNote {
 export interface HistoryEntry {
   id: number;
   status: ReportStatus;
-  trigger: 'auto' | 'manual' | 'followup';
+  trigger: 'auto' | 'manual';
   created_at: string;
 }
 

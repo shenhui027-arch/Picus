@@ -23,29 +23,49 @@ import (
 )
 
 func TestOpeningCorrections(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		base *followupBase
-	}{{"full", nil}, {"follow-up", &followupBase{}}} {
-		t.Run(tc.name, func(t *testing.T) {
-			now := time.Now()
-			setup := Setup{Incident: incidents.Incident{ID: 1, StartedAt: now}, Started: now, Followup: tc.base}
-			none := NewRequest(setup)
-			if strings.Contains(none.History[0].Text, "人工更正") {
-				t.Fatal("opening without rejections includes correction data")
-			}
-			setup.Corrections = []Correction{{ReportID: 2, Title: "网络中断", Note: "优先检查连接池"}}
-			req := NewRequest(setup)
-			if none.Instructions != req.Instructions || none.PromptHash != req.PromptHash ||
-				!strings.HasSuffix(req.Instructions, promptCorrections) {
-				t.Fatal("correction data changed the system prompt or its hash")
-			}
-			for _, want := range []string{"人工更正", "网络中断", "优先检查连接池"} {
-				if !strings.Contains(req.History[0].Text, want) {
-					t.Fatalf("opening lacks %q: %s", want, req.History[0].Text)
-				}
-			}
-		})
+	now := time.Now()
+	setup := Setup{Incident: incidents.Incident{ID: 1, StartedAt: now}, Started: now}
+	none := NewRequest(setup)
+	if strings.Contains(none.History[0].Text, "人工更正") {
+		t.Fatal("opening without rejections includes correction data")
+	}
+	setup.Corrections = []Correction{{ReportID: 2, Title: "网络中断", Note: "优先检查连接池"}}
+	req := NewRequest(setup)
+	if none.Instructions != req.Instructions || none.PromptHash != req.PromptHash ||
+		!strings.HasSuffix(req.Instructions, promptCorrections) {
+		t.Fatal("correction data changed the system prompt or its hash")
+	}
+	for _, want := range []string{"人工更正", "网络中断", "优先检查连接池"} {
+		if !strings.Contains(req.History[0].Text, want) {
+			t.Fatalf("opening lacks %q: %s", want, req.History[0].Text)
+		}
+	}
+}
+
+func TestInvestigationStopsAfterBudgetOvershoot(t *testing.T) {
+	started := time.Date(2026, 11, 25, 6, 9, 0, 0, time.UTC)
+	inc := incidents.Incident{ID: 66, Title: "HostDiskSpaceCritical", StartedAt: started.Add(-8 * time.Minute)}
+	query := call("query_promql", nil)
+	query.Response.Usage.InputTokens = 31000
+	model := llmtest.NewScripted(query)
+	req := NewRequest(Setup{Incident: inc, Started: started, Tools: fakeTools, Location: time.UTC,
+		Limits: agent.Limits{MaxInputTokens: 30000}})
+	req.Model = model
+	engine := agent.NewMemory(nil)
+	res, err := engine.Run(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turns := len(model.Requests()); turns != 1 || res.StopReason != agent.StopBudget {
+		t.Fatalf("got %d turns, want 1, stopped as %q", turns, res.StopReason)
+	}
+	steps, err := engine.Steps(t.Context(), res.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := settle(res, steps)
+	if out.status != StatusInconclusive || len(out.evidence) != 1 || out.evidence[0].Tool != "query_promql" {
+		t.Fatalf("settled after budget overshoot: %+v", out)
 	}
 }
 

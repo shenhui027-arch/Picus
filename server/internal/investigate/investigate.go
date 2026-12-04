@@ -93,10 +93,9 @@ type Module struct {
 	maxRetries   int
 	retryBackoff time.Duration
 	// Investigations by fault group (group.go): the incidents module, the waits for related alerts
-	// before a group's investigation starts, and how often a finished one may be followed up.
+	// before a group's investigation starts.
 	incidents                  *incidents.Service
 	convergence, convergenceP1 time.Duration
-	maxFollowups               int
 	impactObjects              int           // see SetImpactObjects
 	impactSeverity             string        // see SetImpactSeverity
 	persistAfter               time.Duration // see SetPersistAfter
@@ -112,7 +111,6 @@ type Module struct {
 	retrying map[int64]agent.Retry
 	// steering holds, by report, what people add to the investigation running in this process.
 	steering map[int64]*steerSession
-	runs     map[int64]*concurrentRun // concurrent alerts and injected members of each running report
 
 	// Investigations run under ctx, outside the job that started them; Stop cancels it and waits.
 	ctx    context.Context
@@ -131,9 +129,9 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, language: agent.DefaultLanguage,
 		active: map[int64]bool{}, retrying: map[int64]agent.Retry{}, steering: map[int64]*steerSession{},
-		runs: map[int64]*concurrentRun{}, retention: defaultRetention,
+		retention:  defaultRetention,
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
-		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups, impactObjects: DefaultImpactObjects,
+		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, impactObjects: DefaultImpactObjects,
 		impactSeverity: DefaultImpactSeverity,
 		persistAfter:   DefaultPersistAfter,
 	}
@@ -341,10 +339,9 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 		m.release()
 		return err
 	}
-	if report.Trigger == "auto" || report.Trigger == triggerFollowup {
-		memberFollowup := report.ReasonParams["why"] == whyUnexplained
+	if report.Trigger == "auto" {
 		detail, status, err := m.readIncident(ctx, investigator, report.IncidentID)
-		if !memberFollowup && err == nil && status < http.StatusInternalServerError && report.Status == StatusQueued {
+		if err == nil && status < http.StatusInternalServerError && report.Status == StatusQueued {
 			if id, ok := report.ReasonParams["group"].(float64); ok && id != 0 && (detail.Group == nil || detail.Group.ID != int64(id)) {
 				var group *incidents.Group
 				group, err = m.incidents.GroupByID(ctx, int64(id))
@@ -366,7 +363,7 @@ func (m *Module) start(ctx context.Context, reportID int64) error {
 			m.release()
 			return err
 		}
-		if !memberFollowup && status == http.StatusOK && report.Status == StatusQueued && detail.Group != nil {
+		if status == http.StatusOK && report.Status == StatusQueued && detail.Group != nil {
 			if err := repoint(ctx, m.pool, report, investigationTarget(detail.Group, report.IncidentID)); err != nil {
 				m.release()
 				return err
@@ -518,31 +515,6 @@ func (m *Module) addSteer(reportID int64, note SteerNote) bool {
 	return true
 }
 
-func (m *Module) openRun(reportID int64) *concurrentRun {
-	run := &concurrentRun{}
-	m.mu.Lock()
-	m.runs[reportID] = run
-	m.mu.Unlock()
-	return run
-}
-
-func (m *Module) closeRun(reportID int64) {
-	m.mu.Lock()
-	delete(m.runs, reportID)
-	m.mu.Unlock()
-}
-
-// inject records, for the run of the report, an incident a system note passed to it: it may be
-// judged and must be accounted for.
-func (m *Module) inject(reportID, incidentID int64) {
-	m.mu.Lock()
-	run := m.runs[reportID]
-	m.mu.Unlock()
-	if run != nil {
-		run.inject(incidentID)
-	}
-}
-
 // withRetry adds to a report the retry its run waits for, if any.
 func (m *Module) withRetry(r *Report) {
 	if r == nil || r.Status != StatusInvestigating {
@@ -645,12 +617,6 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 				}); err != nil {
 					m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
 				}
-				if err := pgx.BeginFunc(saveCtx, tx, func(tx pgx.Tx) error {
-					_, err := m.escalateFollowup(saveCtx, tx, reportID)
-					return err
-				}); err != nil {
-					m.log.Warn("escalate unexplained follow-up", "report", reportID, "error", err)
-				}
 				if m.pages != nil && reportPageStatus(out.status) {
 					report, err := getReport(saveCtx, tx, reportID)
 					if err != nil {
@@ -674,9 +640,6 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			}
 			saveCtx, cancel := context.WithTimeout(saveBase, saveTimeout)
 			err = save(saveCtx)
-			if err == nil && f.runID != nil {
-				m.lateJoiners(saveCtx, reportID) // members that joined while it ran but were never passed to it (group.go)
-			}
 			cancel()
 			if err == nil {
 				return
@@ -755,9 +718,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
 	}
 
-	// The fault group, and for a follow-up the investigation it follows (group.go); the concurrent
-	// alerts, looked up before the model is first asked (related.go).
-	groupText, base := m.groupContext(ctx, reportID, detail)
+	// The fault group and its concurrent alerts give the model the opening context.
+	groupText := groupMessage(detail, m.loc)
 	var corrections []Correction
 	if !noModel {
 		corrections, err = m.corrections(ctx, incidentID, detail.Group, true)
@@ -767,10 +729,9 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			return
 		}
 	}
-	run := m.openRun(reportID)
-	defer m.closeRun(reportID)
+	run := &concurrentRun{}
 	if !m.noConcurrentPrefetch {
-		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline), run, base))
+		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline), run))
 	}
 	defer m.follow(reportID, agent.Event{}, true)
 	session = m.openSteering(reportID)
@@ -805,25 +766,17 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	limits := m.limits
 	if limits.MaxInputTokens > 0 {
 		limits.MaxInputTokens = m.remainingBudget(ctx, reportID)
-		if base != nil {
-			spent, err := m.roundSpent(ctx, reportID)
-			if err != nil {
-				m.log.Warn("read investigation round token usage", "report", reportID, "error", err)
-			} else {
-				limits.MaxInputTokens = max(limits.MaxInputTokens-spent, m.limits.MaxInputTokens/minBudgetShare)
-			}
-		}
 	}
 	rule, uniqueRule := m.alertRule(ctx, cmp.Or(detail.Incident.Rule, detail.Incident.Labels["alertname"]))
 	if uniqueRule {
 		pageRule = reportPageRule{name: rule.Name, expr: rule.Query, labels: rule.Labels}
 	}
 	var tcpPrefetch []agent.Prefetch
-	if (base == nil || noModel) && m.tcpTargets != nil {
+	if m.tcpTargets != nil {
 		tcpPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query, transportFaultStart(detail, time.Duration(rule.Duration*float64(time.Second))))
 	}
 	setup := Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, Corrections: corrections, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes, SkillRoute: &skillRoute, ProposeActions: proposing,
-		Language: language, Started: started, RuleWait: time.Duration(rule.Duration * float64(time.Second)), ChangeLookback: m.changeLookback, TCPPrefetch: tcpPrefetch, Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base}
+		Language: language, Started: started, RuleWait: time.Duration(rule.Duration * float64(time.Second)), ChangeLookback: m.changeLookback, TCPPrefetch: tcpPrefetch, Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run}
 	var req agent.Request
 	if noModel {
 		req = algorithmRequest(setup)
@@ -833,6 +786,11 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	f.promptHash = req.PromptHash
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
+		if e.Type == agent.EventStepEnd && e.Step != nil && e.Step.Kind == agent.StepSteer && e.Step.Name == agent.SteerSystemName {
+			for _, id := range joinedNoteIDs(e.Step.Text) {
+				run.inject(id)
+			}
+		}
 		m.follow(reportID, e, false)
 		// The run is linked to its report at its first step, so its steps can be followed
 		// while it goes and kept as evidence if the server stops mid-run.
@@ -859,9 +817,6 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	if noModel {
 		algorithmReason = "no_model"
 	} else if ctx.Err() == nil && res.Status == agent.StatusFailed && transientModelFailure(res.ErrorReason.Code) && current.ModelRetries >= m.maxRetries {
-		if base != nil && m.tcpTargets != nil {
-			setup.TCPPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query, transportFaultStart(detail, setup.RuleWait))
-		}
 		fallback := algorithmRequest(setup)
 		if evidence, err := m.runner.Run(runCtx, fallback); err == nil && evidence.Status != agent.StatusCancelled && evidence.ErrorReason.Code != "store_failed" {
 			priorRunID := res.RunID
@@ -888,7 +843,6 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.outcome = algorithmOutcome(res, steps, algorithmReason)
 		} else {
 			f.outcome, res, steps, suggestOnly = settleRun(res, steps, run)
-			base.supplement(&f.outcome, res, detail.Group, m.loc)
 		}
 		if m.pages != nil && reportPageStatus(f.status) {
 			pageCtx, done := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
@@ -938,7 +892,7 @@ func (m *Module) anchorToPrimary(ctx context.Context, tx pgx.Tx, reportID int64)
 		return nil
 	}
 	report, err := getReport(ctx, tx, reportID)
-	if err != nil || (report.Trigger != "auto" && report.Trigger != triggerFollowup) || report.ReasonParams["why"] == whyUnexplained {
+	if err != nil || report.Trigger != "auto" {
 		return err
 	}
 	group, err := m.reportGroup(ctx, tx, report)
