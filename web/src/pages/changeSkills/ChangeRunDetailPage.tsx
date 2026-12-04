@@ -115,7 +115,7 @@ export function ChangeRunDetailPage() {
         />
         <Panel>
           <EmptyState
-            tone="bad"
+            tone={missing ? 'neutral' : 'bad'}
             title={missing ? t('changeRuns:detail.notFound') : t('changeRuns:detail.loadFailed')}
             action={
               missing ? (
@@ -439,12 +439,12 @@ export function ChangeRunDetailPage() {
                         const approvalKind = step?.approval ?? cell.planned?.approval ?? 'none';
                         return (
                           <td key={col.key} className="border-l border-panel-2 px-2.5 py-2.5">
-                            <button
-                              type="button"
-                              onClick={() => openMatrixCell(cell, col.title)}
-                              className="motion-fast flex w-full flex-col items-start gap-1 rounded-lg border border-line bg-bg/50 px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-panel-2/50"
-                            >
-                              <div className="flex flex-wrap items-center gap-1">
+                            <div className="motion-fast relative flex w-full flex-col items-start gap-1 rounded-lg border border-line bg-bg/50 px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-panel-2/50">
+                              <button
+                                type="button"
+                                onClick={() => openMatrixCell(cell, col.title)}
+                                className="flex flex-wrap items-center gap-1 text-left after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent-fg"
+                              >
                                 {step ? <StepStatusBadge status={step.status} /> : <Badge>{t('changeRuns:stepStatus.waiting')}</Badge>}
                                 {step && step.attempt > 1 && (
                                   <Badge tone="neutral">
@@ -454,16 +454,15 @@ export function ChangeRunDetailPage() {
                                 {step?.already_at && (
                                   <Badge tone="info">{t('changeRuns:detail.alreadyAt')}</Badge>
                                 )}
-                              </div>
+                              </button>
 
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-dim">
+                              <div className="pointer-events-none relative z-10 flex flex-wrap items-center gap-1.5 text-[11px] text-dim">
                                 {step?.reason === 'version_unchecked' ? (
                                   <span>{t('changeRuns:reasons.version_unchecked')}</span>
                                 ) : step?.request_id ? (
                                   <Link
                                     to={`/approvals?id=${step.request_id}`}
-                                    onClick={event => event.stopPropagation()}
-                                    className="font-medium text-accent-fg hover:underline"
+                                    className="pointer-events-auto font-medium text-accent-fg hover:underline"
                                   >
                                     {step.status === 'awaiting_approval'
                                       ? t('changeRuns:detail.openApproval')
@@ -473,7 +472,7 @@ export function ChangeRunDetailPage() {
                                   <span>{t(`changeRuns:approval.${approvalKind}`)}</span>
                                 ) : null}
                               </div>
-                            </button>
+                            </div>
                           </td>
                         );
                       })}
@@ -497,11 +496,6 @@ export function ChangeRunDetailPage() {
           )
         }
       >
-        {precheckFailed && (
-          <div role="alert" className="border-b border-bad-line bg-bad-soft px-4 py-2.5 text-[13px] font-semibold text-bad-text">
-            {t('changeRuns:detail.nothingWritten')}
-          </div>
-        )}
         {!run.precheck || run.precheck.length === 0 ? (
           <p className="m-0 px-4 py-4 text-xs text-dim">—</p>
         ) : (
@@ -553,10 +547,10 @@ export function ChangeRunDetailPage() {
                       >
                         <span className={finding.ok ? 'text-ok' : 'text-bad'}>{finding.key}</span>
                         {finding.installed_version && (
-                          <span className="ml-2 text-muted">ver={finding.installed_version}</span>
+                          <span className="ml-2 text-muted">{t('changeRuns:detail.installedVersion', { version: finding.installed_version })}</span>
                         )}
                         {finding.artifact && (
-                          <span className="ml-2 text-dim">pkg={shortDigest(finding.artifact.sha256)}</span>
+                          <span className="ml-2 text-dim">{t('changeRuns:detail.packageDigest', { digest: shortDigest(finding.artifact.sha256) })}</span>
                         )}
                         {!finding.ok && finding.reason && (
                           <span className="ml-2 font-sans text-bad-text">{reasonText(finding.reason)}</span>

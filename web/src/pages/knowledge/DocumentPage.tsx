@@ -26,7 +26,6 @@ export function DocumentPage() {
   // A dialog belongs to the document it was opened on: the route keeps this page mounted when the
   // id changes (back and forward), and a dialog left open would then act on the other document.
   const [dialog, setDialog] = useState<{ kind: 'edit' | 'delete'; id: number } | null>(null);
-  if (dialog && dialog.id !== id) setDialog(null);
 
   const sectionParam = params.get('section');
   const section = sectionParam !== null && /^\d+$/.test(sectionParam) ? Number(sectionParam) : null;
@@ -42,14 +41,16 @@ export function DocumentPage() {
   if (!validId || (doc.error instanceof ApiError && doc.error.status === 404)) {
     return (
       <Page>
+        <PageHeader title={t('document.notFound')} actions={back} />
         <Panel><EmptyState title={t('document.notFound')} action={back} /></Panel>
       </Page>
     );
   }
-  if (doc.isError) {
+  if (doc.isError && !doc.data) {
     return (
       <Page>
-        <Panel><EmptyState tone="bad" title={doc.error.message} action={<div className="flex gap-2"><Button onClick={() => doc.refetch()}>{t('retry')}</Button>{back}</div>} /></Panel>
+        <PageHeader title={t('tabs.documents')} actions={back} />
+        <Panel><EmptyState tone="bad" title={doc.error.message} action={<div className="flex gap-2"><Button size="sm" onClick={() => doc.refetch()}>{t('retry')}</Button>{back}</div>} /></Panel>
       </Page>
     );
   }
@@ -57,6 +58,7 @@ export function DocumentPage() {
   if (!data) {
     return (
       <Page>
+        <PageHeader title={t('tabs.documents')} actions={back} />
         <Panel><RowsSkeleton /></Panel>
       </Page>
     );

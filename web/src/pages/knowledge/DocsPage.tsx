@@ -1,9 +1,9 @@
 import { ChevronRight, Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, Expand, gridRow, IconButton, InfoTip, PageHeader, PinnedPage, Switch, TagCell, Tooltip } from '../../ui';
+import { Badge, Button, EmptyState, Expand, gridRow, IconButton, InfoTip, PageHeader, PinnedPage, Switch, TagCell, ToggleChips, Tooltip } from '../../ui';
 import { docTypes, documentLink, fileUrl, hitLink, useDocument, useKnowledgeStats, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
 import { actionLink, AttrTags, Highlighted, needsReview, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
@@ -149,14 +149,21 @@ export function DocsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <TypePill pressed={type === ''} onClick={() => chooseType('')}>{t('docs.all')}{total !== null && ` ${formatNumber(total)}`}</TypePill>
-            {docTypes.map(value => (
-              <TypePill key={value} pressed={type === value} onClick={() => chooseType(value)}>
-                {t(`type.${value}`)}{first && ` ${formatNumber(first.facets[value] ?? 0)}`}
-              </TypePill>
-            ))}
+            <ToggleChips<DocType | ''>
+              single
+              aria-label={t('list.filter.type')}
+              value={[type]}
+              onChange={([next]) => chooseType(next ?? '')}
+              options={[
+                { value: '', label: `${t('docs.all')}${total !== null ? ` ${formatNumber(total)}` : ''}` },
+                ...docTypes.map(value => ({
+                  value,
+                  label: `${t(`type.${value}`)}${first ? ` ${formatNumber(first.facets[value] ?? 0)}` : ''}`,
+                })),
+              ]}
+            />
             <AttrFilters value={attrs} onChange={chooseAttrs} />
-            <div className="ml-auto flex min-h-8 items-center gap-2 text-[13px] text-muted">
+            <div className="ml-auto flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px] text-muted">
               {hasQuery && first && <SemanticStatus semantic={first.semantic} wanted={semanticWanted} />}
               <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={chooseSemantic} />
               <label htmlFor="docs-semantic">{t('docs.semantic.label')}</label>
@@ -183,6 +190,7 @@ export function DocsPage() {
           ) : (
             // The filters narrow a search; before one, they lead to the same documents in the list.
             <EmptyState
+              icon={<Search size={18} strokeWidth={1.8} />}
               title={t('docs.empty.start')}
               action={type !== '' || attrs.service !== '' || attrs.environment !== '' ? <Link to={`/knowledge?${withParams(new URLSearchParams(), { tab: 'documents', type, service: attrs.service, environment: attrs.environment })}`} className={actionLink}>{t('docs.empty.browse')}</Link> : undefined}
             />
@@ -190,7 +198,7 @@ export function DocsPage() {
         </div>
       ) : search.isError && !search.data ? (
         <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState tone="bad" title={search.error.message} action={<Button onClick={() => search.refetch()}>{t('retry')}</Button>} />
+          <EmptyState tone="bad" title={search.error.message} action={<Button size="sm" onClick={() => search.refetch()}>{t('retry')}</Button>} />
         </div>
       ) : search.isPending ? (
         <div className="rounded-[10px] border border-line bg-panel">
@@ -225,19 +233,6 @@ export function DocsPage() {
   );
 }
 
-function TypePill({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={`motion-fast min-h-8 rounded-full border px-3 text-[13px] font-medium transition-colors ${pressed ? 'border-accent bg-accent-soft text-accent-fg' : 'border-line-strong text-muted hover:bg-panel'}`}
-    >
-      {children}
-    </button>
-  );
-}
-
 function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boolean; first: boolean; to: string }) {
   const { t } = useTranslation('knowledge');
   const date = useDateFormat();
@@ -260,8 +255,8 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
         <Link to={to} aria-current={selected ? 'true' : undefined} className="flex min-w-0 flex-1 flex-col gap-1 text-fg no-underline">
           <span className="flex items-center gap-2 text-xs leading-[18px]">
             <TypeBadge type={document.type} strong={selected} />
-            {needsReview(document) && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs font-semibold text-warn">{t('list.status.needsReview')}</span>}
-            {onlyVector && <span className="shrink-0 rounded bg-info-soft px-1.5 text-xs font-semibold text-info">{t('docs.semantic.related')}</span>}
+            {needsReview(document) && <Badge tone="warn">{t('list.status.needsReview')}</Badge>}
+            {onlyVector && <Badge tone="info">{t('docs.semantic.related')}</Badge>}
             <span className="text-muted">{[document.owner, t('updatedOn', { date: date.day(document.updated_at) })].filter(Boolean).join(' · ')}</span>
           </span>
           <span className="text-base font-semibold leading-6"><Highlighted text={document.title} ranges={hit.title_highlights} /></span>
@@ -336,7 +331,7 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
   if (id === null) {
     content = <EmptyState title={t('docs.empty.pickOne')} />;
   } else if (doc.isError) {
-    content = <EmptyState tone="bad" title={doc.error.message} action={<Button onClick={() => doc.refetch()}>{t('retry')}</Button>} />;
+    content = <EmptyState tone="bad" title={doc.error.message} action={<Button size="sm" onClick={() => doc.refetch()}>{t('retry')}</Button>} />;
   } else if (!data) {
     content = <RowsSkeleton />;
   } else {

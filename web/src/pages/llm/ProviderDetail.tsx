@@ -5,9 +5,9 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
 import { formatTokens, fullTokens } from '../../lib/tokens';
-import { useSystemInfo } from '../../lib/session';
+import { useTimezone } from '../../lib/session';
 import {
-  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, Monogram, Spinner, Switch, toast, Tooltip, useArrivals, useKept, useLeaving,
+  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Input, Monogram, Spinner, Switch, toast, Tooltip, useArrivals, useKept, useLeaving,
 } from '../../ui';
 import {
   reasonText, useAddModels, useDeleteModel, useDeleteProvider, useEmbedding, useKnownModel, useRerank, useSaveProvider, useSetDefaults, useTestProvider, useUpdateModel,
@@ -51,16 +51,9 @@ function Header({ provider, defaults, saveProvider, onDeleted }: { provider: Pro
         {t('provider.enabled')}
         <Switch checked={enabled} onCheckedChange={value => toggle.mutate(value, { onError: error => toast({ title: error.message, tone: 'bad' }) })} />
       </label>
-      <Tooltip content={t('provider.delete')}>
-        <button
-          type="button"
-          aria-label={t('provider.delete')}
-          onClick={() => setConfirming(true)}
-          className="motion-fast grid size-8 shrink-0 place-items-center rounded-lg text-dim transition-colors hover:bg-bad-soft hover:text-bad-text"
-        >
-          <Trash2 size={15} aria-hidden />
-        </button>
-      </Tooltip>
+      <IconButton size="md" tone="danger" label={t('provider.delete')} onClick={() => setConfirming(true)}>
+        <Trash2 size={15} aria-hidden />
+      </IconButton>
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -153,7 +146,7 @@ function Connection({ provider, saveProvider }: { provider: Provider; saveProvid
   return (
     <form onSubmit={submit} autoComplete="off" className="flex flex-col gap-3 border-b border-panel-2 px-5 py-4">
       <h3 className="text-xs font-semibold text-dim">{t('connection.title')}</h3>
-      <div className="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-x-4 gap-y-3">
+      <div className="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 max-sm:grid-cols-1 max-sm:gap-y-1.5">
         <label htmlFor="provider-url" className="text-[13px] text-muted">{t('connection.baseUrl')}</label>
         <Input
           id="provider-url"
@@ -184,7 +177,7 @@ function Connection({ provider, saveProvider }: { provider: Provider; saveProvid
               <Button size="sm" variant="ghost" onClick={cancelKey}>{t('connection.cancel')}</Button>
             </div>
           ) : (
-            <div key="state" className="flex min-w-0 items-center gap-2">
+            <div key="state" className="flex min-w-0 flex-wrap items-center gap-2">
               <span className={`inline-flex items-center gap-1.5 text-[13px] ${hasKey ? 'text-fg' : 'text-dim'}`}>
                 <KeyRound size={14} aria-hidden className={hasKey ? 'text-ok' : 'text-dim'} />
                 {hasKey ? t('connection.keySaved') : t('connection.keyNone')}
@@ -195,7 +188,7 @@ function Connection({ provider, saveProvider }: { provider: Provider; saveProvid
           )}
         </div>
         {clearsKey && (
-          <p role="status" className="ui-reveal col-start-2 -mt-1.5 flex items-center gap-1.5 text-xs text-warn">
+          <p role="status" className="ui-reveal sm:col-start-2 -mt-1.5 flex items-center gap-1.5 text-xs text-warn">
             <AlertTriangle size={13} aria-hidden className="shrink-0" />
             {t('connection.urlClearsKey')}
           </p>
@@ -227,7 +220,7 @@ function Connection({ provider, saveProvider }: { provider: Provider; saveProvid
 function TestButton({ provider, disabled }: { provider: Provider; disabled: boolean }) {
   const { t } = useTranslation('llm');
   const test = useTestProvider();
-  const system = useSystemInfo();
+  const timezone = useTimezone();
   const [elapsed, setElapsed] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
 
@@ -244,7 +237,7 @@ function TestButton({ provider, disabled }: { provider: Provider; disabled: bool
       onError: error => toast({ title: error.message, tone: 'bad' }),
     });
   };
-  const when = provider.tested_at && system.data ? t('connection.testedAt', { time: formatDateTime(provider.tested_at, system.data.site.timezone, { dateStyle: 'short', timeStyle: 'short' }) }) : '';
+  const when = provider.tested_at ? t('connection.testedAt', { time: formatDateTime(provider.tested_at, timezone, { dateStyle: 'short', timeStyle: 'short' }) }) : '';
 
   const button = (
     <Button size="sm" onClick={run} disabled={disabled || test.isPending}>
@@ -271,16 +264,17 @@ function TestButton({ provider, disabled }: { provider: Provider; disabled: bool
               </span>
             </Tooltip>
           ) : (
-            <button
-              type="button"
-              onClick={() => setExpanded(value => !value)}
-              aria-expanded={expanded}
-              title={when}
-              className="flex w-full min-w-0 items-start gap-1.5 text-left text-[13px] leading-5 text-bad-text"
-            >
-              <XCircle size={15} aria-hidden className="mt-[3px] shrink-0 text-bad" />
-              <span className={expanded ? 'min-w-0 break-words' : 'min-w-0 truncate'}>{reasonText(t, provider.test_reason, provider.test_detail)}</span>
-            </button>
+            <Tooltip content={when} disabled={!when}>
+              <button
+                type="button"
+                onClick={() => setExpanded(value => !value)}
+                aria-expanded={expanded}
+                className="flex w-full min-w-0 items-start gap-1.5 text-left text-[13px] leading-5 text-bad-text"
+              >
+                <XCircle size={15} aria-hidden className="mt-[3px] shrink-0 text-bad" />
+                <span className={expanded ? 'min-w-0 break-words' : 'min-w-0 truncate'}>{reasonText(t, provider.test_reason, provider.test_detail)}</span>
+              </button>
+            </Tooltip>
           )}
         </span>
       )}
@@ -327,11 +321,9 @@ function Models({ provider, defaults }: { provider: Provider; defaults: Defaults
           <Download size={14} aria-hidden />
           {t('models.discover')}
         </Button>}
-        <Tooltip content={t('models.addManual')}>
-          <Button size="sm" aria-label={t('models.addManual')} onClick={() => setAdding(true)} className="w-7 !px-0">
-            <Plus size={15} aria-hidden />
-          </Button>
-        </Tooltip>
+        <IconButton label={t('models.addManual')} onClick={() => setAdding(true)}>
+          <Plus size={15} aria-hidden />
+        </IconButton>
       </div>
 
       {adding && <ManualAdd provider={provider} onClose={() => setAdding(false)} />}
@@ -405,7 +397,7 @@ function ManualAdd({ provider, onClose }: { provider: Provider; onClose: () => v
   };
   return (
     <form onSubmit={submit} className="ui-reveal flex flex-col gap-1.5">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           autoFocus
           value={model}
@@ -415,14 +407,14 @@ function ManualAdd({ provider, onClose }: { provider: Provider; onClose: () => v
           aria-label={t('models.addManual')}
           spellCheck={false}
           maxLength={200}
-          className="font-mono"
+          className="min-w-[160px] flex-1 font-mono"
         />
-        <CapabilitySelect value={capability} onChange={setCapability} label={t('capability.label')} className="!h-7" />
-        <Button size="sm" type="submit" variant="primary" disabled={!trimmed || (capability === 'chat' && values === null) || add.isPending}>
+        <CapabilitySelect value={capability} onChange={setCapability} label={t('capability.label')} />
+        <Button type="submit" variant="primary" disabled={!trimmed || (capability === 'chat' && values === null) || add.isPending}>
           {add.isPending && <Spinner size={13} />}
           {t('models.add')}
         </Button>
-        <Button size="sm" variant="ghost" onClick={onClose}>{t('models.cancel')}</Button>
+        <Button variant="ghost" onClick={onClose}>{t('models.cancel')}</Button>
       </div>
       {known && (
         <div className="ui-reveal">
@@ -462,8 +454,14 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {/* On a phone the name keeps its room; the defaults are shown at the top of the page as well. */}
-        <span className={`min-w-16 truncate font-mono text-[13px] ${enabled ? 'text-fg' : 'text-dim'}`} title={model.model}>{model.model}</span>
-        {model.name !== model.model && <span className="truncate text-xs text-dim max-sm:hidden" title={model.name}>{model.name}</span>}
+        <Tooltip content={model.model}>
+          <span tabIndex={0} className={`min-w-16 truncate rounded-sm font-mono text-[13px] ${enabled ? 'text-fg' : 'text-dim'}`}>{model.model}</span>
+        </Tooltip>
+        {model.name !== model.model && (
+          <Tooltip content={model.name}>
+            <span tabIndex={0} className="truncate rounded-sm text-xs text-dim max-sm:hidden">{model.name}</span>
+          </Tooltip>
+        )}
         <span className="contents max-sm:hidden">
           {isDefault('chat') && <Badge tone="accent">{t('models.defaultChat')}</Badge>}
           {isDefault('investigation') && <Badge tone="accent">{t('models.defaultInvestigation')}</Badge>}
@@ -493,9 +491,9 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
       />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" aria-label={t('models.more')} className="motion-fast -mr-1 grid size-7 shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg">
+          <IconButton tooltip={false} label={t('models.more')} className="-mr-1">
             <MoreHorizontal size={16} aria-hidden />
-          </button>
+          </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           {model.capability === 'chat' && (

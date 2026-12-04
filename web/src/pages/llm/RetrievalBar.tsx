@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
 import { parseTokens } from '../../lib/tokens';
 import {
-  Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, InfoTip, Input, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
+  Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
   SelectSeparator, SelectTrigger, SelectValue, Spinner, Swap, toast,
 } from '../../ui';
 import {
@@ -84,7 +84,7 @@ function RetrievalRow({ kind, items }: { kind: Kind; items: Provider[] }) {
         <InfoTip>{t(`retrieval.${kind}Tip`)}</InfoTip>
       </span>
       <Select value={configured ? String(config.model_id) : NONE} onValueChange={choose} disabled={query.isPending || query.isError || (groups.length === 0 && !configured)}>
-        <SelectTrigger id={id} aria-label={t(`retrieval.${kind}`)} className="!w-[260px] [&>span]:min-w-0 [&>span]:truncate">
+        <SelectTrigger id={id} aria-label={t(`retrieval.${kind}`)} className="w-full max-w-[260px] sm:w-[260px] [&>span]:min-w-0 [&>span]:truncate">
           <SelectValue>
             {configured ? (
               <span className="flex min-w-0 items-baseline gap-2">
@@ -120,9 +120,9 @@ function RetrievalRow({ kind, items }: { kind: Kind; items: Provider[] }) {
       {config && configured && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" aria-label={t('models.more')} className="motion-fast -mr-1 ml-auto grid size-7 shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg">
+            <IconButton tooltip={false} label={t('models.more')} className="-mr-1 ml-auto">
               <MoreHorizontal size={16} aria-hidden />
-            </button>
+            </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             {kind === 'embedding' && <DropdownMenuItem disabled={!config.enabled} onSelect={() => setPending(config.model_id)}>{t('retrieval.settings')}</DropdownMenuItem>}

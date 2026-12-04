@@ -1,5 +1,7 @@
 import type { TFunction } from 'i18next';
 import { useState } from 'react';
+import { SkeletonRows } from '../../ui';
+
 import type { ComponentStatus } from '../../lib/session';
 
 /** What a probe said, in words: the home page's wording for the same codes (the caller loads the `home` namespace). */
@@ -9,17 +11,7 @@ export function probeText(t: TFunction<any>, status: ComponentStatus): string {
 
 /** Placeholder rows in the shape of the table they stand for, while it loads. */
 export function TableSkeleton({ rows, label }: { rows: number; label: string }) {
-  return (
-    <div role="status" aria-label={label} className="flex flex-col">
-      {Array.from({ length: rows }, (_, row) => (
-        <div key={row} className="flex h-[53px] items-center gap-6 border-t border-panel-2 px-4 first:border-t-0">
-          <span className="ui-skeleton h-3.5 rounded" style={{ width: `${18 + ((row * 7) % 9)}%` }} />
-          <span className="ui-skeleton h-3 flex-1 rounded" />
-          <span className="ui-skeleton h-5 w-14 rounded" />
-        </div>
-      ))}
-    </div>
-  );
+  return <SkeletonRows rows={rows} label={label} />;
 }
 
 /** A request's error under a form, for an error no field owns. */

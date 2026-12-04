@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { formatDateTime, formatRecent } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
-import { Button, ConfirmDialog, EmptyState, Input, Monogram, Panel, Spinner, toast, useArrivals } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Button, ConfirmDialog, EmptyState, Input, Monogram, Panel, SkeletonRows, Spinner, toast, Tooltip, useArrivals } from '../../ui';
 import { useBind, useLookupCode, useMyBindings, useUnbind, type Binding, type BindingCandidate } from './api';
 
 const codeLength = 8;
@@ -12,7 +12,7 @@ const clean = (value: string) => value.replace(/\s+/g, '').toUpperCase().slice(0
 /** Account → bind IM: the chat accounts that act as this user, and the way to add one with the code the bot gives. */
 export function BindPanel() {
   const { t } = useTranslation('imbot');
-  const timezone = useSystemInfo().data?.site.timezone;
+  const timezone = useTimezone();
   const mine = useMyBindings();
   const lookup = useLookupCode();
   const bind = useBind();
@@ -86,10 +86,10 @@ export function BindPanel() {
 
   return (
     <Panel title={t('bind.title')}>
-      {mine.isError ? (
+      {mine.isError && !mine.data ? (
         <EmptyState compact tone="bad" title={t('bind.failed')} action={<Button size="sm" onClick={() => void mine.refetch()}>{t('retry')}</Button>}>{mine.error.message}</EmptyState>
       ) : mine.isPending ? (
-        <div role="status" aria-label={t('bind.loading')} className="flex flex-col gap-2 px-4 py-3.5"><span className="ui-skeleton h-5 rounded-md" /></div>
+        <SkeletonRows rows={2} label={t('bind.loading')} />
       ) : items.length === 0 ? null : (
         <ul className="flex flex-col">
           {items.map(item => (
@@ -99,55 +99,59 @@ export function BindPanel() {
                 <span className="font-medium">{t(`platform.${item.platform}`)}</span>
                 {item.im_name && <span className="text-muted"> · {item.im_name}</span>}
               </span>
-              <span className="shrink-0 whitespace-nowrap text-xs text-dim" title={formatDateTime(item.created_at, timezone)}>{formatRecent(item.created_at, timezone)}</span>
+              <Tooltip content={formatDateTime(item.created_at, timezone)}>
+                <span tabIndex={0} className="shrink-0 whitespace-nowrap rounded-sm text-xs text-dim">{formatRecent(item.created_at, timezone)}</span>
+              </Tooltip>
               <Button size="sm" variant="ghost" onClick={() => { setSubject(item); setRemoving(item); }}>{t('bind.remove')}</Button>
             </li>
           ))}
         </ul>
       )}
 
-      <form onSubmit={submit} className="flex flex-col gap-3 px-4 py-3.5">
-        {mine.data && items.length === 0 && <p className="text-[13px] leading-5 text-muted">{t('bind.empty')}</p>}
-        <div className="flex items-center gap-2">
-          <div ref={field} className="min-w-0">
-            <Input
-              aria-label={t('bind.code')}
-              aria-invalid={error ? true : undefined}
-              value={code}
-              readOnly={busy}
-              onChange={event => edit(event.target.value)}
-              maxLength={codeLength}
-              placeholder={t('bind.codePlaceholder')}
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              className="!w-48 font-mono tracking-[0.18em] placeholder:font-sans placeholder:tracking-normal"
-            />
-          </div>
-          <Button type="submit" disabled={code.length !== codeLength || busy}>
-            {lookup.isPending && <Spinner />}
-            {t('bind.lookup')}
-          </Button>
-        </div>
-        <div role="status" className="empty:hidden">
-          {error && <p className="ui-reveal text-[13px] leading-5 text-bad">{error}</p>}
-          {candidate && (
-            <div className="ui-reveal flex flex-col gap-3 rounded-lg border border-line-strong bg-bg px-3.5 py-3">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[13px] font-semibold">{t(`platform.${candidate.platform}`)} · {candidate.im_name}</span>
-                <span className="text-xs leading-5 text-muted">{t('bind.effect')}</span>
-              </div>
-              <div className="flex gap-2">
-                <Button type="button" variant="primary" size="sm" disabled={bind.isPending} onClick={confirm}>
-                  {bind.isPending && <Spinner />}
-                  {t('bind.confirm')}
-                </Button>
-                <Button type="button" size="sm" disabled={bind.isPending} onClick={() => setCandidate(null)}>{t('bind.cancel')}</Button>
-              </div>
+      {(!mine.isError || !!mine.data) && (
+        <form onSubmit={submit} className="flex flex-col gap-3 px-4 py-3.5">
+          {mine.data && items.length === 0 && <p className="text-[13px] leading-5 text-muted">{t('bind.empty')}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            <div ref={field} className="min-w-0 flex-1 max-w-48">
+              <Input
+                aria-label={t('bind.code')}
+                aria-invalid={error ? true : undefined}
+                value={code}
+                readOnly={busy}
+                onChange={event => edit(event.target.value)}
+                maxLength={codeLength}
+                placeholder={t('bind.codePlaceholder')}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                className="w-full font-mono tracking-[0.18em] placeholder:font-sans placeholder:tracking-normal"
+              />
             </div>
-          )}
-        </div>
-      </form>
+            <Button type="submit" disabled={code.length !== codeLength || busy}>
+              {lookup.isPending && <Spinner />}
+              {t('bind.lookup')}
+            </Button>
+          </div>
+          <div role="status" className="empty:hidden">
+            {error && <p className="ui-reveal text-[13px] leading-5 text-bad">{error}</p>}
+            {candidate && (
+              <div className="ui-reveal flex flex-col gap-3 rounded-lg border border-line-strong bg-bg px-3.5 py-3">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[13px] font-semibold">{t(`platform.${candidate.platform}`)} · {candidate.im_name}</span>
+                  <span className="text-xs leading-5 text-muted">{t('bind.effect')}</span>
+                </div>
+                <div className="flex gap-2">
+                  <Button type="button" variant="primary" size="sm" disabled={bind.isPending} onClick={confirm}>
+                    {bind.isPending && <Spinner />}
+                    {t('bind.confirm')}
+                  </Button>
+                  <Button type="button" size="sm" disabled={bind.isPending} onClick={() => setCandidate(null)}>{t('bind.cancel')}</Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </form>
+      )}
 
       <ConfirmDialog
         open={removing !== null}

@@ -180,7 +180,22 @@
     "incompatibleQueries": "不兼容的上游查询",
     "pickSelector": "取值方式",
     "wholeSource": "完整来源",
-    "anySource": "任意已授权查询"
+    "anySource": "任意已授权查询",
+    "sourceKind": {
+      "metrics": "指标",
+      "logs": "日志",
+      "traces": "链路",
+      "promql": "指标查询",
+      "loki": "日志查询",
+      "tempo": "链路查询",
+      "alerts": "告警",
+      "incidents": "事件",
+      "topology": "拓扑",
+      "devices": "设备",
+      "kube": "Kubernetes",
+      "knowledge": "知识库",
+      "inspection": "巡检"
+    }
   },
   "skillGap": {
     "skill_tools": "技能自带的 {{tools}} 要在主机上执行，工作流里调用不了",
@@ -193,7 +208,15 @@
     "disabled": "已停用",
     "pickChannel": "选择渠道",
     "noChannels": "还没有通知渠道",
-    "setUp": "去设置"
+    "setUp": "去设置",
+    "kind": {
+      "webhook": "Webhook",
+      "feishu": "飞书",
+      "dingtalk": "钉钉",
+      "wecom": "企业微信",
+      "email": "邮件",
+      "slack": "Slack"
+    }
   },
   "propose": {
     "action": "动作",

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Badge, Tooltip } from '../../ui';
+import { Badge, StatusDot, Tooltip } from '../../ui';
 import type { Finding, Skill } from './api';
 
 export function SourceTag({ source }: { source: Skill['source'] }) {
@@ -53,7 +53,7 @@ export function StateText({ skill }: { skill: Skill }) {
   const { t } = useTranslation('skills', { keyPrefix: 'state' });
   return (
     <span className={`inline-flex items-center gap-1.5 font-medium ${skill.enabled ? 'text-ok' : 'text-dim'}`}>
-      <span aria-hidden className={`size-1.5 rounded-full ${skill.enabled ? 'bg-ok' : 'bg-dim'}`} />
+      <StatusDot size="xs" tone={skill.enabled ? 'ok' : 'neutral'} />
       {skill.enabled ? t('enabled') : t('disabled')}
     </span>
   );

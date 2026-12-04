@@ -1,9 +1,9 @@
 import { Blocks, Pencil, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatAgo, formatNumber, formatRecent } from '../../lib/format';
+import { formatNumber } from '../../lib/format';
 import { useMe, useTimezone } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, InfoTip, PageHeader, PinnedPage, SearchBox, SkeletonRows, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
+import { Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, InfoTip, Page, PageHeader, Panel, PinnedPage, SearchBox, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
 import { useConnectServer, useDeleteServer, useServers, useToolStats, type McpServer, type ToolStats } from './api';
 import { EndpointDialog } from './EndpointDialog';
 import { ServerStatus, WriteCount } from './parts';
@@ -50,7 +50,7 @@ function ServerRow({ server, stats, selected, actions, onOpen }: {
       </Td>
       <Td className="whitespace-nowrap">
         {server.last_called_at ? (
-          <Tooltip content={formatRecent(server.last_called_at, timezone)}><span tabIndex={0} className="rounded-sm tabular-nums text-muted">{formatAgo(server.last_called_at)}</span></Tooltip>
+          <Ago at={server.last_called_at} timezone={timezone} />
         ) : <span className="text-dim">{t('list.neverCalled')}</span>}
       </Td>
       <Td className="w-[1%] whitespace-nowrap">
@@ -111,10 +111,10 @@ export function McpPage() {
   // The server list, its tools and the endpoint are admin-only; anyone else gets one line, not an error.
   if (me.data && !admin) {
     return (
-      <div className="flex flex-col gap-4 px-7 py-5">
-        <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
-        <section className="rounded-[10px] border border-line bg-panel"><EmptyState title={t('adminOnly')} /></section>
-      </div>
+      <Page>
+        <PageHeader title={t('title')} />
+        <Panel><EmptyState title={t('adminOnly')} /></Panel>
+      </Page>
     );
   }
 
@@ -149,9 +149,10 @@ export function McpPage() {
     >
       <div role="region" aria-label={t('list.label')}>
         {servers.isPending && <SkeletonRows rows={3} />}
-        {servers.isError && (
+        {servers.isError && !servers.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void servers.refetch()}>{t('retry')}</Button>}>{servers.error.message}</EmptyState>
         )}
+        {servers.isError && servers.data && <StaleStrip className="mb-3" onRetry={() => void servers.refetch()} />}
         {servers.data && items.length === 0 && (
           <EmptyState
             icon={<Blocks size={18} strokeWidth={1.8} />}

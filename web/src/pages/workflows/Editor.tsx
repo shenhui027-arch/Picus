@@ -6,9 +6,9 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useLeaveGuard } from '../../lib/leave';
-import { useCanOperate, useMe } from '../../lib/session';
+import { useCanOperate, useIsAdmin } from '../../lib/session';
 import {
-  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, IconButton, Spinner, Switch, toast, Tooltip, useKept,
+  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, IconButton, Page, Panel, Spinner, StatusDot, Switch, toast, Tooltip, useKept,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import {
@@ -134,7 +134,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const flow = useReactFlow<WfNode, WfEdge>();
   const [params, setParams] = useSearchParams();
   const canOperate = useCanOperate();
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const catalog = useCatalog();
   const reportTemplates = useWorkflowReportTemplates();
   const create = useCreateWorkflow();
@@ -506,7 +506,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   return (
     <div className="flex h-full min-h-[560px] flex-col">
       <header className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-panel-2 px-5 py-2.5">
-        <IconButton label={t('editor.back')} onClick={() => void navigate('/workflows')} className="size-8"><ArrowLeft size={16} aria-hidden /></IconButton>
+        <IconButton size="md" label={t('editor.back')} onClick={() => void navigate('/workflows')}><ArrowLeft size={16} aria-hidden /></IconButton>
         <input
           ref={nameField} key={nameBad} aria-label={t('form.name')} value={name} readOnly={readOnly} maxLength={limits.name}
           onChange={event => { setName(event.target.value); mark('name'); if (nameBad) setNameBad(0); }}
@@ -528,7 +528,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
         )}
         {dirty && canOperate && (
           <span className="ui-reveal inline-flex items-center gap-1.5 text-xs text-dim">
-            <span aria-hidden className="size-1.5 rounded-full bg-warn" />{t('editor.unsaved')}
+            <StatusDot tone="warn" size="xs" />{t('editor.unsaved')}
           </span>
         )}
         <span className="ml-auto flex items-center gap-2">
@@ -613,7 +613,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
       <RunsDrawer workflowID={workflowID} open={runsOpen} onClose={() => setRunsOpen(false)} />
       {runDialog && (
         <RunDialog
-          key={runDialog.key} open={runDialog.open} inputs={runInputs} incident dirty={dirty}
+          key={runDialog.key} open={runDialog.open} inputs={runInputs} incident={readsIncident} dirty={dirty}
           pending={startRun.isPending} error={startRun.error}
           onClose={() => setRunDialog({ ...runDialog, open: false })} onRun={start}
         />
@@ -670,17 +670,28 @@ export function EditorPage() {
       </div>
     );
   }
-  if (workflowID !== null && workflow.isError) {
+  if (workflowID !== null && workflow.isError && !workflow.data) {
     const missing = workflow.error instanceof ApiError && workflow.error.status === 404;
     return (
-      <div className="px-7 py-5">
-        <EmptyState
-          tone={missing ? 'neutral' : 'bad'} title={missing ? t('editor.notFound') : t('editor.loadFailed')}
-          action={missing ? <Button size="sm" onClick={() => navigate('/workflows')}>{t('editor.back')}</Button> : <Button size="sm" onClick={() => void workflow.refetch()}>{t('retry')}</Button>}
-        >
-          {missing ? undefined : workflow.error.message}
-        </EmptyState>
-      </div>
+      <Page>
+        <Panel>
+          <EmptyState
+            tone={missing ? 'neutral' : 'bad'} title={missing ? t('editor.notFound') : t('editor.loadFailed')}
+            action={
+              missing ? (
+                <Button size="sm" onClick={() => navigate('/workflows')}>{t('editor.back')}</Button>
+              ) : (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button size="sm" onClick={() => void workflow.refetch()}>{t('retry')}</Button>
+                  <Button size="sm" variant="ghost" onClick={() => navigate('/workflows')}>{t('editor.back')}</Button>
+                </div>
+              )
+            }
+          >
+            {missing ? undefined : workflow.error.message}
+          </EmptyState>
+        </Panel>
+      </Page>
     );
   }
   return (

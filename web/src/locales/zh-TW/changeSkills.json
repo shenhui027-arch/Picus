@@ -8,7 +8,7 @@
   "list": {
     "empty": "還沒有從變更提煉的技能",
     "all": "全部",
-    "loadFailed": "變更技能列表載入失敗",
+    "loadFailed": "變更技能列表讀取失敗",
     "filteredByChange": "僅看變更 #{{id}}",
     "clearFilter": "檢視全部",
     "columns": {
@@ -60,7 +60,7 @@
     "sourceOutcome": "變更結果",
     "openQuestions": "待確認",
     "copyDigest": "複製摘要",
-    "loadFailed": "草稿詳情載入失敗",
+    "loadFailed": "草稿詳情讀取失敗",
     "notFound": "技能草稿不存在",
     "backToList": "返回列表",
     "digestCopied": "已複製摘要",
@@ -154,6 +154,7 @@
     "kind": "變更類型",
     "title": "標題",
     "stepTitle": "步驟名稱",
+    "stepId": "步驟 ID",
     "phaseLabel": "階段",
     "role": "角色",
     "order": "順序 {{order}}",
@@ -245,7 +246,7 @@
   "change": {
     "title": "變更記錄",
     "notFound": "變更記錄不存在",
-    "loadFailed": "變更記錄載入失敗",
+    "loadFailed": "變更記錄讀取失敗",
     "empty": "還沒有變更記錄",
     "pastEnd": "這一頁沒有內容了",
     "lastPage": "回到最後一頁（第 {{page}} 頁）",

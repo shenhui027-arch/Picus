@@ -1,27 +1,10 @@
-import { Check as CheckIcon } from 'lucide-react';
-import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, ConfirmDialog, Dialog, DialogContent, Expand, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Tabs, TabsList, TabsTrigger, Textarea, toast } from '../../ui';
+import { Badge, Button, ConfirmDialog, Dialog, DialogContent, Expand, Field, InfoTip, Input, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, ToggleChips, toast } from '../../ui';
 import { useDevices } from '../devices/api';
 import { useChecks, useCreateTask, useDeleteTask, useUpdateTask, type Check, type Task, type TaskInput } from './api';
 import { intervals, thresholdText, useCheckName, useIntervalLabel } from './parts';
-
-/** A pressed-or-not chip for picking several things from a short list. */
-function Toggle({ on, onToggle, children, invalid }: { on: boolean; onToggle: () => void; children: ReactNode; invalid?: boolean }) {
-  return (
-    <button
-      type="button" role="checkbox" aria-checked={on} onClick={onToggle}
-      className={`motion-fast inline-flex h-8 min-w-0 items-center gap-2 rounded-lg border px-2.5 text-left text-[13px] transition-[background-color,border-color,color,scale] active:scale-[0.98]
-        ${on ? 'border-accent bg-accent-soft text-accent-text' : invalid ? 'border-bad text-fg hover:bg-panel-2' : 'border-line-strong text-fg hover:bg-panel-2'}`}
-    >
-      <span aria-hidden className={`motion-fast grid size-3.5 shrink-0 place-items-center rounded-[4px] border transition-colors ${on ? 'border-accent-fg bg-accent-fg text-bg' : 'border-dim'}`}>
-        <CheckIcon size={10} strokeWidth={3} className={`motion-fast transition-[opacity,scale] ${on ? 'scale-100 opacity-100' : 'scale-50 opacity-0'}`} />
-      </span>
-      {children}
-    </button>
-  );
-}
 
 /** "a.service, b.service" or one per line, as a list. */
 const splitTargets = (text: string) => text.split(/[\n,，]/).map(part => part.trim()).filter(Boolean);
@@ -150,7 +133,13 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
             <div className="flex flex-wrap gap-2">
               {checks.map(check => (
                 <span key={check.id} className="inline-flex items-center">
-                  <Toggle on={picked.has(check.id)} invalid={badCheck === check.id} onToggle={() => setPicked(toggle(picked, check.id))}>{checkName(check.id)}</Toggle>
+                  <ToggleChips
+                    value={picked.has(check.id) ? [check.id] : []}
+                    onChange={() => setPicked(toggle(picked, check.id))}
+                    invalid={badCheck === check.id}
+                    aria-label={checkName(check.id)}
+                    options={[{ value: check.id, label: checkName(check.id) }]}
+                  />
                   <InfoTip>{thresholdText(t, check.unit, check.warn, check.fail)}</InfoTip>
                 </span>
               ))}
@@ -181,31 +170,51 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
 
           <div className="flex flex-col gap-2">
             <span className="text-[13px] font-medium">{t('dialog.devices')}</span>
-            <Tabs value={allDevices ? 'all' : 'some'} onValueChange={value => setAllDevices(value === 'all')}>
-              <TabsList aria-label={t('dialog.devices')}>
-                <TabsTrigger value="all">{t('scope.allDevices')}</TabsTrigger>
-                <TabsTrigger value="some">{t('dialog.someDevices')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <div>
+              <Segmented
+                value={allDevices ? 'all' : 'some'}
+                onChange={value => setAllDevices(value === 'all')}
+                label={t('dialog.devices')}
+                options={[
+                  { value: 'all', label: t('scope.allDevices') },
+                  { value: 'some', label: t('dialog.someDevices') },
+                ]}
+              />
+            </div>
             <Expand open={!allDevices}>
               <div className="flex flex-col gap-1.5 pt-1">
                 {devices.isPending && <span className="ui-skeleton h-8 w-48 rounded-lg" />}
                 {devices.isError && <p role="alert" className="m-0 text-[13px] text-bad">{devices.error.message}</p>}
                 {devices.data && devices.data.items.length === 0 && <p className="m-0 text-[13px] text-muted">{t('dialog.noDevices')}</p>}
-                <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto">
-                  {devices.data?.items.map(device => (
-                    <Toggle key={device.id} on={deviceIDs.has(device.id)} invalid={tried && missing.devices} onToggle={() => setDeviceIDs(toggle(deviceIDs, device.id))}>
-                      <span className="truncate">{device.name}</span>
-                      {device.status === 'offline' && <Badge>{t('dialog.offline')}</Badge>}
-                    </Toggle>
-                  ))}
-                  {staleDeviceIDs.map(id => (
-                    <Toggle key={id} on invalid onToggle={() => setDeviceIDs(toggle(deviceIDs, id))}>
-                      <span className="font-mono">#{id}</span>
-                      <Badge tone="warn">{t('dialog.removed')}</Badge>
-                    </Toggle>
-                  ))}
-                </div>
+                {(devices.data?.items.length || staleDeviceIDs.length > 0) && (
+                  <ToggleChips
+                    value={[...deviceIDs].map(String)}
+                    onChange={next => setDeviceIDs(new Set(next.map(Number)))}
+                    invalid={(tried && missing.devices) || staleDeviceIDs.length > 0}
+                    aria-label={t('dialog.devices')}
+                    className="max-h-40 overflow-y-auto"
+                    options={[
+                      ...(devices.data?.items.map(device => ({
+                        value: String(device.id),
+                        label: (
+                          <>
+                            <span className="truncate">{device.name}</span>
+                            {device.status === 'offline' && <Badge>{t('dialog.offline')}</Badge>}
+                          </>
+                        ),
+                      })) ?? []),
+                      ...staleDeviceIDs.map(id => ({
+                        value: String(id),
+                        label: (
+                          <>
+                            <span className="font-mono">#{id}</span>
+                            <Badge tone="warn">{t('dialog.removed')}</Badge>
+                          </>
+                        ),
+                      })),
+                    ]}
+                  />
+                )}
                 {tried && missing.devices && <p role="alert" className="ui-reveal m-0 text-xs text-bad">{t('dialog.pickDevice')}</p>}
                 {errorFor('devices') && <p role="alert" className="ui-reveal m-0 text-xs text-bad">{errorFor('devices')}</p>}
               </div>

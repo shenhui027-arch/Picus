@@ -6,9 +6,11 @@ import { useTimezone } from '../../lib/session';
 import {
   Ago,
   Button,
+  buttonClass,
   EmptyState,
   PageHeader,
   PinnedPage,
+  Segmented,
   SkeletonRows,
   Table,
   Tabs,
@@ -18,7 +20,6 @@ import {
   Td,
   Th,
   THead,
-  ToggleChips,
   Tr,
 } from '../../ui';
 import { useChangeSkills, type RevisionStatus } from './api';
@@ -90,19 +91,19 @@ export function ChangeSkillListPage({ defaultView = 'skills' }: { defaultView?: 
               actions={
                 <Link
                   to="/changes"
-                  className="motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2"
+                  className={buttonClass()}
                 >
                   {t('change.title')}
                 </Link>
               }
             />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <TabsList aria-label={t('title')}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line">
+              <TabsList aria-label={t('title')} className="border-b-0">
                 <TabsTrigger value="skills">{tRuns('tabs.skills')}</TabsTrigger>
                 <TabsTrigger value="runs">{tRuns('tabs.runs')}</TabsTrigger>
               </TabsList>
               {view === 'skills' && changeId > 0 && (
-                <div className="inline-flex items-center gap-2 rounded-lg border border-line bg-panel px-2.5 py-1 text-xs">
+                <div className="mb-1 inline-flex items-center gap-2 rounded-lg border border-line bg-panel px-2.5 py-1 text-xs">
                   <span className="text-muted">{t('list.filteredByChange', { id: changeId })}</span>
                   <button
                     type="button"
@@ -116,16 +117,17 @@ export function ChangeSkillListPage({ defaultView = 'skills' }: { defaultView?: 
               )}
             </div>
             {view === 'skills' && (
-              <ToggleChips<StatusFilter>
-                single
-                aria-label={t('list.columns.status')}
-                value={[status]}
-                options={statusFilters.map(item => ({
-                  value: item,
-                  label: item === 'all' ? t('list.all') : t(`status.${item}`),
-                }))}
-                onChange={([picked]) => updateParams({ status: picked ?? 'all' })}
-              />
+              <div className="pt-0.5">
+                <Segmented<StatusFilter>
+                  value={status}
+                  onChange={picked => updateParams({ status: picked })}
+                  label={t('list.columns.status')}
+                  options={statusFilters.map(item => ({
+                    value: item,
+                    label: item === 'all' ? t('list.all') : t(`status.${item}`),
+                  }))}
+                />
+              </div>
             )}
           </>
         )}

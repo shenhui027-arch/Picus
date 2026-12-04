@@ -2,7 +2,7 @@ import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
 import { formatRecent } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
+import { useTimezone } from '../../lib/session';
 import { Badge, Button, EmptyState, IconButton, Panel, panelHeightClass, ScrollFade, Spinner, StatusPill, toast, Tooltip, type Tone } from '../../ui';
 import { useCapabilities, useRefreshCapabilities, useSources, type Capabilities, type ObjectCaps } from './api';
 import { seriesMeaning } from './meaning';
@@ -16,7 +16,7 @@ const namedDevices = 10;
 export function CapabilitiesPanel() {
   // telemetry too: the probe's errors are its codes, worded in its namespace.
   const { t } = useTranslation(['datasources', 'telemetry']);
-  const system = useSystemInfo();
+  const timezone = useTimezone();
   // Only a Prometheus or Grafana change makes the server probe again.
   const changedAt = useSources().data?.items
     .filter(source => source.kind === 'prometheus' || source.kind === 'grafana')
@@ -27,7 +27,7 @@ export function CapabilitiesPanel() {
 
   const actions = (
     <span className="flex min-w-0 items-center gap-2 text-xs text-dim">
-      {data && <span className="min-w-0 truncate">{t('caps.probed', { source: data.source || '—', when: formatRecent(data.probed_at, system.data?.site.timezone) })}</span>}
+      {data && <span className="min-w-0 truncate">{t('caps.probed', { source: data.source || '—', when: formatRecent(data.probed_at, timezone) })}</span>}
       <IconButton
         label={t('caps.refresh')} disabled={refresh.isPending}
         onClick={() => refresh.mutate(undefined, { onError: error => toast({ title: t('caps.refreshFailed'), description: error.message, tone: 'bad' }) })}
@@ -46,8 +46,8 @@ export function CapabilitiesPanel() {
           {[0, 1, 2, 3].map(i => <span key={i} aria-hidden className="ui-skeleton h-24 rounded-lg" />)}
         </div>
       )}
-      {caps.isError && (
-        <EmptyState tone="bad" title={t('caps.failed')} action={<Button size="sm" onClick={() => void caps.refetch()}>{t('retry')}</Button>}>{caps.error.message}</EmptyState>
+      {caps.isError && !data && (
+        <EmptyState compact tone="bad" title={t('caps.failed')} action={<Button size="sm" onClick={() => void caps.refetch()}>{t('retry')}</Button>}>{caps.error.message}</EmptyState>
       )}
       {data && (
         <div key={data.probed_at} className="page-enter flex flex-col gap-3 p-4">
@@ -100,11 +100,16 @@ function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }
         {object.reason_code && !caps.error && <p className="text-xs text-bad-text">{errorText(object.reason_code, object.reason_params, t('caps.status.failed'))}</p>}
         {present.length > 0 && (
           <ul className="flex flex-wrap gap-1">
-            {present.map(series => (
-              <li key={series.name} title={seriesMeaning(series, tTelemetry)} className="min-w-0 max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11px] leading-5 text-code-fg">
-                {series.name}
-              </li>
-            ))}
+            {present.map(series => {
+              const meaning = seriesMeaning(series, tTelemetry);
+              return (
+                <Tooltip key={series.name} content={meaning} disabled={!meaning}>
+                  <li tabIndex={0} className="min-w-0 max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11px] leading-5 text-code-fg">
+                    {series.name}
+                  </li>
+                </Tooltip>
+              );
+            })}
           </ul>
         )}
       </ScrollFade>

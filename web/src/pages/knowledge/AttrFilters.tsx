@@ -1,9 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { FilterBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui';
+import { FilterSelect } from '../../ui';
 import { useDocumentFacets, type AttrFilter } from './api';
-
-/** Radix Select cannot hold an empty value, so "all" is this stand-in; values are trimmed, so none is a lone space. */
-const allValues = ' ';
 
 const attrKeys = ['service', 'environment'] as const;
 
@@ -26,15 +23,13 @@ export function AttrFilters({ value, onChange }: { value: AttrFilter; onChange: 
         if (options.length === 0) return null;
         const label = t(`attrs.${key}`);
         return (
-          <FilterBox key={key} label={label}>
-            <Select value={current === '' ? allValues : current} onValueChange={next => onChange({ [key]: next === allValues ? '' : next })}>
-              <SelectTrigger aria-label={label} className="h-6 w-auto min-w-24 border-0 bg-transparent px-1"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={allValues}>{t('list.filter.all')}</SelectItem>
-                {options.map(option => <SelectItem key={option} value={option}>{option}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </FilterBox>
+          <FilterSelect
+            key={key}
+            label={label}
+            value={current}
+            onChange={next => onChange({ [key]: next })}
+            options={[{ value: '', label: t('list.filter.all') }, ...options.map(option => ({ value: option, label: option }))]}
+          />
         );
       })}
     </>

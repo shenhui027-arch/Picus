@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { ApiError } from '../../lib/api';
 import { formatNumber, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, Dialog, DialogContent, DialogFooter, Expand, Spinner, Switch, Table, TBody, Td, Tooltip, Tr, type Tone } from '../../ui';
+import { Badge, Button, Dialog, DialogContent, DialogFooter, Expand, Spinner, StatusDot, Switch, Table, TBody, Td, Tooltip, Tr, type Tone } from '../../ui';
 import { unreadableConnections, useDevices } from '../devices/api';
 import { ConnectionsCommands } from '../devices/ConnectionsCommands';
 import { useSkillToolRuns, useSkillToolToggle, type Skill, type SkillTool, type SkillToolParam, type SkillToolRun } from './api';
@@ -14,7 +14,7 @@ type RowError = { kind: 'changed' } | { kind: 'blocked' } | { kind: 'error'; err
 
 const runStatusTone: Record<SkillToolRun['status'], Tone> = {
   ok: 'ok',
-  failed: 'warn',
+  failed: 'bad',
   timeout: 'warn',
   refused: 'neutral',
   unknown: 'warn',
@@ -193,7 +193,7 @@ function ToolRow({
           />
         ) : (
           <span className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${!tool.blocked && tool.enabled ? 'text-ok' : 'text-dim'}`}>
-            <span aria-hidden className={`size-1.5 rounded-full ${!tool.blocked && tool.enabled ? 'bg-ok' : 'bg-dim'}`} />
+            <StatusDot size="xs" tone={!tool.blocked && tool.enabled ? 'ok' : 'neutral'} />
             {!tool.blocked && tool.enabled ? tc('state.enabled') : tc('state.disabled')}
           </span>
         )}
@@ -243,7 +243,9 @@ function ToolRow({
                   <li key={`${check.line}-${check.rule}-${index}`} className="flex items-baseline gap-2.5 px-3 py-1.5">
                     <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-dim">{t('line', { n: check.line })}</span>
                     <span className="shrink-0 whitespace-nowrap font-medium text-bad">{t(`rule.${check.rule}`, { defaultValue: check.rule })}</span>
-                    <code title={check.text} className="min-w-0 flex-1 truncate font-mono text-code-fg">{check.text}</code>
+                    <Tooltip content={check.text} disabled={!check.text}>
+                      <code className="min-w-0 flex-1 truncate font-mono text-code-fg">{check.text}</code>
+                    </Tooltip>
                   </li>
                 ))}
               </ul>
@@ -299,24 +301,29 @@ function ToolRow({
                 <ul className="m-0 flex max-h-[240px] list-none flex-col divide-y divide-panel-2 overflow-y-auto rounded-md border border-line bg-bg/60 p-0 text-xs leading-5">
                   {runItems.map(run => {
                     const target = run.container ? (run.host ? `${run.host} / ${run.container}` : run.container) : run.host;
+                    const argsText = formatRunArgs(run.args);
                     return (
-                      <li key={run.id} title={formatRunArgs(run.args)} className="flex items-center gap-2 px-3 py-1.5">
-                        <span className="shrink-0 whitespace-nowrap tabular-nums text-dim">
-                          {formatRecent(run.created_at, timezone)}
-                        </span>
-                        {target && <span className="min-w-0 truncate font-mono text-fg">{target}</span>}
-                        <Badge tone={runStatusTone[run.status]}>{t(`runStatus.${run.status}`)}</Badge>
-                        {run.status === 'refused' ? (
-                          <span title={run.detail || undefined} className="shrink-0 whitespace-nowrap text-dim">
-                            {t(`refused.${refusedReasonKey(run.detail)}`)}
-                          </span>
-                        ) : run.status !== 'unknown' ? (
+                      <Tooltip key={run.id} content={argsText} disabled={!argsText}>
+                        <li className="flex items-center gap-2 px-3 py-1.5">
                           <span className="shrink-0 whitespace-nowrap tabular-nums text-dim">
-                            {formatNumber(run.duration_ms)} ms
+                            {formatRecent(run.created_at, timezone)}
                           </span>
-                        ) : null}
-                        {run.actor && <span className="ml-auto max-w-[10rem] shrink-0 truncate text-dim">{run.actor}</span>}
-                      </li>
+                          {target && <span className="min-w-0 truncate font-mono text-fg">{target}</span>}
+                          <Badge tone={runStatusTone[run.status]}>{t(`runStatus.${run.status}`)}</Badge>
+                          {run.status === 'refused' ? (
+                            <Tooltip content={run.detail} disabled={!run.detail}>
+                              <span className="shrink-0 whitespace-nowrap text-dim">
+                                {t(`refused.${refusedReasonKey(run.detail)}`)}
+                              </span>
+                            </Tooltip>
+                          ) : run.status !== 'unknown' ? (
+                            <span className="shrink-0 whitespace-nowrap tabular-nums text-dim">
+                              {t('durationMs', { value: formatNumber(run.duration_ms) })}
+                            </span>
+                          ) : null}
+                          {run.actor && <span className="ml-auto max-w-[10rem] shrink-0 truncate text-dim">{run.actor}</span>}
+                        </li>
+                      </Tooltip>
                     );
                   })}
                 </ul>

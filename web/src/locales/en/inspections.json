@@ -82,6 +82,7 @@
     }
   },
   "value": {
+    "active": "Active",
     "inactive": "Not running",
     "days_one": "{{count}} day left",
     "days_other": "{{count}} days left",

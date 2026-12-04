@@ -1,19 +1,17 @@
 import type { TFunction } from 'i18next';
-import { ChevronRight, Copy, MoreHorizontal } from 'lucide-react';
+import { ChevronRight, MoreHorizontal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
-import { Ago, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, InfoTip, Panel, StatusPill, Swap, toast, Tooltip, type Tone } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Ago, Button, ConfirmDialog, CopyButton, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, IconButton, InfoTip, Panel, StatusPill, Swap, toast, Tooltip } from '../../ui';
 import { useEmbedding } from '../llm/api';
 import { InputLimit } from '../llm/parts';
-import { useIndexAction, useVectorIndex, type IndexAction, type IndexCheck, type IndexCounts, type IndexSource, type IndexSpace, type IndexState, type VectorIndex } from './api';
-import { useKnowledgeAccess } from './common';
+import { useIndexAction, useVectorIndex, type IndexAction, type IndexCheck, type IndexCounts, type IndexSource, type IndexSpace, type VectorIndex } from './api';
+import { indexTone, useKnowledgeAccess } from './common';
 
-const stateTone: Record<IndexState, Tone> = { off: 'neutral', unavailable: 'bad', building: 'info', partial: 'warn', ready: 'ok' };
 const countKeys: (keyof IndexCounts)[] = ['indexed', 'pending', 'retrying', 'slow', 'gave_up', 'excluded'];
 const sourceCountKeys = ['indexed', 'pending', 'retrying', 'slow', 'gave_up', 'excluded'] as const;
 
@@ -84,7 +82,7 @@ export function VectorIndexOffInline() {
 export function VectorIndexPanel({ hideOff = false }: { hideOff?: boolean } = {}) {
   const { t } = useTranslation('knowledge');
   const { canManageRepos: admin } = useKnowledgeAccess();
-  const timezone = useSystemInfo().data?.site.timezone;
+  const timezone = useTimezone();
   const index = useVectorIndex();
   const run = useIndexAction();
   const reasonText = useReasonText();
@@ -97,7 +95,7 @@ export function VectorIndexPanel({ hideOff = false }: { hideOff?: boolean } = {}
 
   const data = index.data;
   // Only an admin can act on a failure; everyone else keeps the page as it was.
-  if (index.isError && !data) return admin ? <Panel title={t('index.title')}><EmptyState tone="bad" title={index.error.message} action={<Button onClick={() => index.refetch()}>{t('retry')}</Button>} /></Panel> : null;
+  if (index.isError && !data) return admin ? <Panel title={t('index.title')}><EmptyState tone="bad" title={index.error.message} action={<Button size="sm" onClick={() => index.refetch()}>{t('retry')}</Button>} /></Panel> : null;
   // Nothing set up: only an admin can do something about it, and a line is enough. While loading,
   // an admin holds that line's height and everyone else nothing, so the basic mode (the usual case
   // without a GPU) does not move the page when the answer comes.
@@ -143,7 +141,7 @@ export function VectorIndexPanel({ hideOff = false }: { hideOff?: boolean } = {}
   const menu = admin && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" aria-label={t('index.actions')} disabled={run.isPending} className="w-7 !px-0"><MoreHorizontal size={16} aria-hidden /></Button>
+        <IconButton tooltip={false} label={t('index.actions')} disabled={run.isPending}><MoreHorizontal size={16} aria-hidden /></IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuItem onSelect={() => submit('retry')}>{t('index.action.retry')}</DropdownMenuItem>
@@ -262,7 +260,7 @@ function StateLabel({ data, main, reasonText }: { data: VectorIndex; main: Index
   const reason = data.state === 'unavailable' ? reasonText(data.reason || data.extension.reason || '') : '';
   return (
     <span className="flex items-center gap-1.5 text-xs font-normal">
-      <Swap token={data.state}><StatusPill tone={stateTone[data.state]}>{label}</StatusPill></Swap>
+      <Swap token={data.state}><StatusPill tone={indexTone[data.state]}>{label}</StatusPill></Swap>
       {reason && <span className="min-w-0 truncate text-bad-text">{reason}</span>}
     </span>
   );
@@ -273,20 +271,13 @@ function ExtensionHint({ extension }: { extension: VectorIndex['extension'] }) {
   const { t } = useTranslation('knowledge');
   const reasonText = useReasonText();
   const { reason, command = '' } = extension;
-  const copy = () => {
-    void copyToClipboard(command).then(ok => toast({ title: t(ok ? 'index.copied' : 'index.copyFailed'), tone: ok ? 'ok' : 'bad' }));
-  };
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5">
       {reason && <p className="text-[13px] font-semibold text-warn">{reason === 'extension_too_old' ? t('index.tooOld', { version: extension.version ?? '?', required: extension.required ?? '?' }) : reasonText(reason)}</p>}
       {extension.package_too_old && <p className="text-[13px] leading-5 text-fg">{t('index.packageTooOld', { version: extension.version ?? '?', required: extension.required ?? '?' })}</p>}
       {command && <div className="flex items-start gap-2">
         <code className="min-w-0 flex-1 break-all font-mono text-xs leading-5 text-fg">{command}</code>
-        <Tooltip content={t('index.copy')}>
-          <button type="button" aria-label={t('index.copy')} onClick={copy} className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
-            <Copy size={14} aria-hidden />
-          </button>
-        </Tooltip>
+        <CopyButton text={command} label={t('index.copy')} showText={false} size="xs" />
       </div>}
     </div>
   );
@@ -346,7 +337,7 @@ function SpaceCard({ space, label, timezone, action, ownLine }: { space: IndexSp
     <section className="flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-bg px-3 py-3">
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold text-dim">{label}</span>
-        <span className="min-w-0 flex-1 truncate text-right font-mono text-[13px]" title={space.model}>{space.model}</span>
+        <Tooltip content={space.model}><span tabIndex={0} className="min-w-0 flex-1 truncate rounded-sm text-right font-mono text-[13px]">{space.model}</span></Tooltip>
       </div>
       <Coverage value={space.coverage} />
       <InputLimit source={space.input_limit_source} tokens={space.max_input_tokens} />
@@ -377,7 +368,7 @@ function AbandonedCard({ space, timezone }: { space: IndexSpace; timezone: strin
     <section className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-bg px-3 py-3">
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold text-dim">{t('index.space.abandoned')}</span>
-        <span className="min-w-0 flex-1 truncate text-right font-mono text-[13px]" title={space.model}>{space.model}</span>
+        <Tooltip content={space.model}><span tabIndex={0} className="min-w-0 flex-1 truncate rounded-sm text-right font-mono text-[13px]">{space.model}</span></Tooltip>
       </div>
       <p className="text-xs tabular-nums text-muted">{t('index.abandoned.indexed', { count: space.counts.indexed, n: formatNumber(space.counts.indexed) })}</p>
       <p className="text-xs leading-5 text-muted">

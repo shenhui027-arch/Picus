@@ -136,11 +136,11 @@ function useBuiltinText(): (step: Step) => string {
       case 'package.switch':
         return `${args.package ?? ''} (${args.from_version ?? ''} → ${args.to_version ?? ''})`.trim();
       case 'config.backup':
-        return `config.backup ${args.root ?? ''}`.trim();
+        return t('configBackup', { path: args.root ?? '' }).trim();
       case 'config.apply':
-        return `config.apply ${args.root ?? ''}/${args.file ?? ''}`.trim();
+        return t('configApply', { path: [args.root, args.file].filter(Boolean).join('/') }).trim();
       case 'config.restore':
-        return `config.restore ${args.root ?? ''} (${args.backup_id ?? ''})`.trim();
+        return `${t('configRestore', { path: args.root ?? '' }).trim()}${args.backup_id ? ` (${args.backup_id})` : ''}`;
       default:
         return [builtin, ...Object.entries(args).map(([key, value]) => `${key}=${value}`)].join(' ');
     }

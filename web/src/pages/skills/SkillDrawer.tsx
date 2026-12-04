@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber, formatRecent } from '../../lib/format';
-import { useIsAdmin, useMe, useTimezone } from '../../lib/session';
+import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import { Badge, Button, ConfirmDialog, Drawer, EmptyState, IconButton, Switch } from '../../ui';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { downloadSkill, useSkill, useSkillAction, type Skill } from './api';
@@ -136,8 +136,7 @@ export function SkillDrawer({ name, open, onClose }: { name: string; open: boole
   const categoryLabel = useCategoryLabel();
   const skill = useSkill(name, open);
   const isAdmin = useIsAdmin();
-  const meRole = useMe().data?.role;
-  const canViewRevision = meRole === 'admin' || meRole === 'operator';
+  const canViewRevision = useCanOperate();
   const timezone = useTimezone();
   const data = skill.isError ? undefined : skill.data;
   const [prev, setPrev] = useState({ name, open });
@@ -185,7 +184,7 @@ export function SkillDrawer({ name, open, onClose }: { name: string; open: boole
       actions={data && <Actions key={scopeKey} skill={data} isAdmin={isAdmin} onError={setActionError} />}
     >
       {skill.isError ? (
-        <EmptyState tone="bad" title={missing ? t('notFoundTitle') : tc('list.loadFailed')} action={missing ? <Button size="sm" onClick={onClose}>{t('close')}</Button> : <Button size="sm" onClick={() => void skill.refetch()}>{tc('retry')}</Button>}>
+        <EmptyState tone={missing ? 'neutral' : 'bad'} title={missing ? t('notFoundTitle') : tc('list.loadFailed')} action={missing ? <Button size="sm" onClick={onClose}>{t('close')}</Button> : <Button size="sm" onClick={() => void skill.refetch()}>{tc('retry')}</Button>}>
           {missing ? t('notFoundBody') : skill.error.message}
         </EmptyState>
       ) : data ? (

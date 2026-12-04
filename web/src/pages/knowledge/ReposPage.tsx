@@ -4,14 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
-import { Ago, Button, ConfirmDialog, EmptyState, PageHeader, PinnedPage, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
-import { codeLink, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
-import { RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
+import { useTimezone } from '../../lib/session';
+import { Ago, Button, ConfirmDialog, EmptyState, PageHeader, PinnedPage, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
+import { codeLink, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoSummary } from './api';
+import { RepoReason, repoTone, RowsSkeleton, useKnowledgeAccess } from './common';
 import { KnowledgeTabs } from './KnowledgeTabs';
 import { intervalLabel, RepoDialog } from './RepoDialog';
-
-const statusTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
 
 /** What the index holds: the version (or branch) and commit of the last finished sync, and the version it moves to once a change of version has synced. */
 function IndexedAt({ repo }: { repo: Repo }) {
@@ -24,7 +22,7 @@ function IndexedAt({ repo }: { repo: Repo }) {
     <span className="flex flex-col leading-5">
       <span>
         <span className="text-fg">{repo.indexed_version || repo.branch}</span>
-        <span title={repo.last_commit} className="ml-1.5 text-muted">{shortCommit(repo.last_commit)}</span>
+        <Tooltip content={repo.last_commit}><span tabIndex={0} className="ml-1.5 rounded-sm text-muted">{shortCommit(repo.last_commit)}</span></Tooltip>
       </span>
       {moving && (
         <span className={`ui-reveal ${stuck ? 'text-warn' : 'text-dim'}`}>
@@ -123,7 +121,7 @@ function GraphLine({ repo }: { repo: Repo }) {
       }
     >
       <span tabIndex={0} className="mt-0.5 block w-fit text-xs font-normal leading-[18px] text-muted tabular-nums">
-        {t('graph.title')} · {t('graph.files')} {formatNumber(s.files)} · {t('graph.symbols')} {formatNumber(s.symbols)} · <span className="font-mono" title={graph.commit}>{shortCommit(graph.commit)}</span>
+        {t('graph.title')} · {t('graph.files')} {formatNumber(s.files)} · {t('graph.symbols')} {formatNumber(s.symbols)} · <span className="font-mono">{shortCommit(graph.commit)}</span>
         {repo.stats.graph_error && <> · <RepoReason code={repo.stats.graph_error} className="text-warn" /></>}
       </span>
     </Tooltip>
@@ -140,7 +138,7 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
     <Tr>
       <Td className={`${td} font-semibold`}>
         <span className="flex items-center gap-2">
-          <Link to={codeLink(repo.id, '', '')} title={t('code.browse')} className="motion-fast text-fg no-underline transition-colors hover:text-accent-fg">{repo.name}</Link>
+          <Tooltip content={t('code.browse')}><Link to={codeLink(repo.id, '', '')} className="motion-fast text-fg no-underline transition-colors hover:text-accent-fg">{repo.name}</Link></Tooltip>
         </span>
         <GraphLine repo={repo} />
       </Td>
@@ -152,7 +150,7 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
           {repo.version && (
             <>
               <Tag size={12} aria-hidden className="ml-1" />
-              <span className="font-mono text-fg" title={t('repos.version')}>{repo.version}</span>
+              <Tooltip content={t('repos.version')}><span tabIndex={0} className="rounded-sm font-mono text-fg">{repo.version}</span></Tooltip>
             </>
           )}
           <span>· {intervalLabel(t, repo.interval_minutes)}</span>
@@ -162,7 +160,7 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
       <Td className={td}>
         <span className="flex items-center gap-1">
           <Swap token={repo.status}>
-            <StatusPill tone={statusTone[repo.status]}>
+            <StatusPill tone={repoTone[repo.status]}>
               <span className="inline-flex items-center gap-1">
                 {syncing && <Spinner size={11} />}
                 {t(`repos.status.${repo.status}`)}
@@ -173,7 +171,7 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
         </span>
         {repo.status === 'failed' && <RepoReason code={repo.error_code} detail={repo.error_detail} className="mt-1 block max-w-[280px] text-xs leading-[18px] text-bad" />}
       </Td>
-      <Td className={`${td} whitespace-nowrap`}>{repo.last_synced_at ? <Ago at={repo.last_synced_at} timezone={timezone} /> : <span className="text-dim">—</span>}</Td>
+      <Td className={`${td} whitespace-nowrap text-right`}>{repo.last_synced_at ? <Ago at={repo.last_synced_at} timezone={timezone} /> : <span className="text-dim">—</span>}</Td>
       <Td className={`${td} font-mono text-xs`}><IndexedAt repo={repo} /></Td>
       {canManage && (
         <Td className={td}>
@@ -186,7 +184,7 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
               {t('repos.syncNow')}
             </Button>
             <Button size="sm" onClick={onEdit}>{t('repos.edit')}</Button>
-            <Button size="sm" variant="ghost" onClick={onDelete}>{t('repos.delete.action')}</Button>
+            <Button size="sm" variant="danger" onClick={onDelete}>{t('repos.delete.action')}</Button>
           </span>
         </Td>
       )}
@@ -200,9 +198,9 @@ function SummaryRow({ repo }: { repo: RepoSummary }) {
   return (
     <Tr>
       <Td className="py-2.5 font-semibold"><Link to={codeLink(repo.id, '', '')} className="motion-fast text-fg no-underline transition-colors hover:text-accent-fg">{repo.name}</Link></Td>
-      <Td className="py-2.5">
+      <Td className="w-[1%] whitespace-nowrap py-2.5 text-right">
         <Swap token={repo.status}>
-          <StatusPill tone={statusTone[repo.status]}>
+          <StatusPill tone={repoTone[repo.status]}>
             <span className="inline-flex items-center gap-1">
               {repo.status === 'syncing' && <Spinner size={11} />}
               {t(`repos.status.${repo.status}`)}
@@ -218,7 +216,7 @@ function SummaryRow({ repo }: { repo: RepoSummary }) {
 export function ReposPage() {
   const { t } = useTranslation('knowledge');
   const { canManageRepos } = useKnowledgeAccess();
-  const timezone = useSystemInfo().data?.site.timezone;
+  const timezone = useTimezone();
   const repos = useRepos();
   const remove = useDeleteRepo();
   const [editing, setEditing] = useState<Repo | 'new' | null>(null);
@@ -245,8 +243,8 @@ export function ReposPage() {
       }
     >
       <div>
-        {repos.isError ? (
-          <EmptyState tone="bad" title={repos.error.message} action={<Button onClick={() => repos.refetch()}>{t('retry')}</Button>} />
+        {repos.isError && !data ? (
+          <EmptyState tone="bad" title={repos.error.message} action={<Button size="sm" onClick={() => void repos.refetch()}>{t('retry')}</Button>} />
         ) : !data ? (
           <RowsSkeleton />
         ) : data.items.length === 0 ? (
@@ -257,8 +255,8 @@ export function ReposPage() {
               <Tr>
                 <Th className="text-left">{t('repos.columns.name')}</Th>
                 {full && <Th>{t('repos.columns.address')}</Th>}
-                <Th>{t('repos.columns.status')}</Th>
-                {full && <Th>{t('repos.columns.lastSynced')}</Th>}
+                <Th className={full ? undefined : 'w-[1%] whitespace-nowrap text-right'}>{t('repos.columns.status')}</Th>
+                {full && <Th className="text-right">{t('repos.columns.lastSynced')}</Th>}
                 {full && <Th>{t('repos.columns.commit')}</Th>}
                 {full && <Th>{t('list.columns.actions')}</Th>}
               </Tr>

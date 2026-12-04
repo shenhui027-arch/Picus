@@ -28,13 +28,13 @@ const texts: Record<CheckStatus, string> = { fail: 'text-bad', warn: 'text-warn'
 export const checkStatusTone: Record<CheckStatus, Tone> = { fail: 'bad', warn: 'warn', nodata: 'neutral', pass: 'ok' };
 
 /** pass / warn / fail / nodata at a glance: a segmented bar and the non-zero counts, worst first; the full breakdown on hover. */
-export function CountBar({ counts, wide }: { counts: Counts; wide?: boolean }) {
+export function CountBar({ counts, wide, interactive = true }: { counts: Counts; wide?: boolean; interactive?: boolean }) {
   const { t } = useTranslation('inspections', { keyPrefix: 'counts' });
   const total = statusOrder.reduce((sum, status) => sum + counts[status], 0);
   const label = statusOrder.map(status => t(status, { count: counts[status] })).join(' · ');
   return (
     <Tooltip content={label}>
-      <span tabIndex={0} role="img" aria-label={label} className={`${wide ? 'flex w-full' : 'inline-flex'} items-center gap-2.5 rounded-sm outline-offset-2`}>
+      <span tabIndex={interactive ? 0 : undefined} role="img" aria-label={label} className={`${wide ? 'flex w-full' : 'inline-flex'} items-center gap-2.5 rounded-sm outline-offset-2`}>
         <span className={`flex h-1.5 gap-px overflow-hidden rounded-full bg-panel-2 ${wide ? 'min-w-40 flex-1' : 'w-20'}`}>
           {total > 0 && statusOrder.map(status => counts[status] > 0 && (
             <span key={status} className={`h-full basis-0 ${fills[status]}`} style={{ flexGrow: counts[status] }} />
@@ -53,7 +53,7 @@ export function CountBar({ counts, wide }: { counts: Counts; wide?: boolean }) {
 /** A reading in its unit: "83.1%", "12 天", "0.42", "0.8 秒", "active". Null means missing, never zero. */
 export function formatReading(t: TFunction, unit: Unit, reading: Pick<Reading, 'value' | 'text'>): string {
   const { value, text } = reading;
-  if (unit === 'state') return text || (value === 1 ? 'active' : value === null ? '—' : t('value.inactive'));
+  if (unit === 'state') return text || (value === 1 ? t('value.active') : value === null ? '—' : t('value.inactive'));
   if (value === null) return '—';
   switch (unit) {
     case 'percent': return `${formatNumber(value, { maximumFractionDigits: 1 })}%`;

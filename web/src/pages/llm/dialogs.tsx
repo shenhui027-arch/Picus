@@ -1,8 +1,8 @@
-import { AlertCircle, Check, Gauge, Search } from 'lucide-react';
+import { AlertCircle, Check, Gauge } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatTokens, fullTokens } from '../../lib/tokens';
-import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Monogram, Spinner, toast, useKept } from '../../ui';
+import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Monogram, SearchBox, Spinner, toast, Tooltip, useKept } from '../../ui';
 import { discoverError, prefixCheckOf, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Capability, type Discovered, type Model, type Preset } from './api';
 import { AdvancedFields, CapabilitySelect, ModelSpecFields, specFrom, specValues, type ModelSpec } from './parts';
 
@@ -74,18 +74,18 @@ function AddProviderForm({ onCancel, onCreated }: { onCancel: () => void; onCrea
           : presets.data?.map((p, i, all) => {
               const selected = preset?.key === p.key;
               return (
-                <button
-                  key={p.key}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  title={presetName(p)}
-                  onClick={() => choose(p)}
-                  className={`motion-fast flex h-10 min-w-0 items-center ${i === all.length - 1 && all.length % 4 === 3 ? 'sm:col-span-2' : ''} gap-2 rounded-lg border px-2.5 text-left text-[13px] transition-[background-color,border-color,transform] active:scale-[0.98] ${selected ? 'border-accent-fg bg-accent-soft text-fg' : 'border-line-strong bg-bg text-muted hover:border-dim hover:text-fg'}`}
-                >
-                  <Monogram name={presetName(p)} size="sm" />
-                  <span className="truncate">{presetName(p)}</span>
-                </button>
+                <Tooltip key={p.key} content={presetName(p)}>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => choose(p)}
+                    className={`motion-fast flex h-10 min-w-0 items-center ${i === all.length - 1 && all.length % 4 === 3 ? 'sm:col-span-2' : ''} gap-2 rounded-lg border px-2.5 text-left text-[13px] transition-[background-color,border-color,transform] active:scale-[0.98] ${selected ? 'border-accent-fg bg-accent-soft text-fg' : 'border-line-strong bg-bg text-muted hover:border-dim hover:text-fg'}`}
+                  >
+                    <Monogram name={presetName(p)} size="sm" />
+                    <span className="truncate">{presetName(p)}</span>
+                  </button>
+                </Tooltip>
               );
             })}
       </div>
@@ -192,10 +192,7 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
   return (
     <>
       <div className="flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
-          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-          <Input autoFocus value={search} onChange={e => setSearch(e.target.value)} placeholder={t('discover.search')} aria-label={t('discover.search')} className="pl-8" />
-        </div>
+        <SearchBox value={search} onChange={setSearch} label={t('discover.search')} placeholder={t('discover.search')} className="min-w-0 flex-1" />
         <Button size="sm" variant="ghost" onClick={toggleAll} disabled={selectable.length === 0}>
           {allChosen ? t('discover.clearAll') : t('discover.selectAll')}
         </Button>
@@ -241,7 +238,7 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
                     onClick={() => toggle(item.model)}
                     className="motion-fast group flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 text-left transition-colors hover:bg-panel-2 disabled:hover:bg-transparent"
                   >
-                    <span className={`motion-fast grid size-4 shrink-0 place-items-center rounded border transition-colors ${checked ? 'border-accent bg-accent text-white' : 'border-line-strong group-hover:border-dim'} ${item.known ? 'opacity-40' : ''}`}>
+                    <span className={`motion-fast grid size-4 shrink-0 place-items-center rounded border transition-colors ${checked ? 'border-accent bg-accent text-on-accent' : 'border-line-strong group-hover:border-dim'} ${item.known ? 'opacity-40' : ''}`}>
                       {checked && <Check size={12} strokeWidth={3} aria-hidden />}
                     </span>
                     <span className={`min-w-0 flex-1 truncate font-mono text-[13px] ${item.known ? 'text-dim' : 'text-fg'}`}>{item.model}</span>
@@ -250,7 +247,11 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
                     ) : !editing && (
                       <>
                         {item.reasoning && <Gauge size={13} aria-label={t('models.reasoning')} className="shrink-0 text-dim" />}
-                        {item.context_window > 0 && <span title={fullTokens(item.context_window)} className="shrink-0 text-xs tabular-nums text-dim">{formatTokens(item.context_window)}</span>}
+                        {item.context_window > 0 && (
+                          <Tooltip content={fullTokens(item.context_window)}>
+                            <span className="shrink-0 text-xs tabular-nums text-dim">{formatTokens(item.context_window)}</span>
+                          </Tooltip>
+                        )}
                       </>
                     )}
                     {item.known && <span className="shrink-0 text-xs text-dim">{t('discover.added')}</span>}

@@ -122,6 +122,7 @@
     "offline": "離線",
     "params": "參數",
     "environment": "環境",
+    "environmentPlaceholder": "例如 prod / staging",
     "note": "說明",
     "submit": "檢查前提",
     "digestChanged": "技能已更新，請重新開啟",
@@ -134,6 +135,7 @@
     "removeHost": "移除主機",
     "intRange": "範圍 {{min}}–{{max}}",
     "invalidInt": "請填寫範圍內的整數",
+    "invalidEnum": "請選擇允許的值",
     "required": "必填",
     "reopen": "重新載入"
   },
@@ -182,7 +184,11 @@
     "actionParams": "動作引數",
     "configEdits": "配置欄位變更",
     "replayed": "來自 Edge 帳本",
-    "attempts": "嘗試記錄"
+    "attempts": "嘗試記錄",
+    "installedVersion": "版本 {{version}}",
+    "packageDigest": "包 {{digest}}",
+    "stateVersion": "版本",
+    "stateUnit": "服務單元"
   },
   "unknown": {
     "title": "核對結果未知的步驟",

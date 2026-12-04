@@ -1,6 +1,7 @@
 {
   "title": "用户",
   "loading": "正在读取用户",
+  "empty": "还没有用户",
   "failed": "用户读取失败",
   "retry": "重试",
   "bindingsFailed": "IM 绑定读取失败",

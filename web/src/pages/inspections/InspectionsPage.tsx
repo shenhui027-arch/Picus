@@ -18,7 +18,7 @@ function LastResult({ task }: { task: Task }) {
   return (
     <Swap token={token}>
       {active(run) ? (
-        <span className="inline-flex items-center gap-1.5 text-xs text-accent-fg"><Spinner size={13} />{t('runStatus.running')}</span>
+        <Badge tone="accent"><span className="inline-flex items-center gap-1"><Spinner size={11} />{t('runStatus.running')}</span></Badge>
       ) : run.status === 'failed' ? <Badge tone="bad">{t('runStatus.failed')}</Badge> : <CountBar counts={run.counts} />}
     </Swap>
   );
@@ -53,9 +53,9 @@ function Row({ task, selected, canOperate, running, onOpen, onRun, onEdit }: {
         </span>
       </Td>
       <Td className="whitespace-nowrap text-muted">{interval(task.interval_minutes)}</Td>
-      <Td className="whitespace-nowrap">{last ? <Ago at={last.started_at ?? last.created_at} timezone={timezone} /> : <span className="text-dim">—</span>}</Td>
+      <Td className="whitespace-nowrap text-right">{last ? <Ago at={last.started_at ?? last.created_at} timezone={timezone} /> : <span className="text-dim">—</span>}</Td>
       <Td className="whitespace-nowrap"><LastResult task={task} /></Td>
-      <Td className="whitespace-nowrap">
+      <Td className="whitespace-nowrap text-right">
         {task.enabled && task.next_run_at ? (
           <Tooltip content={formatDateTime(task.next_run_at, timezone)}><span tabIndex={0} className="rounded-sm tabular-nums text-muted">{formatRecent(task.next_run_at, timezone)}</span></Tooltip>
         ) : <span className="text-dim">—</span>}
@@ -116,7 +116,7 @@ export function InspectionsPage() {
       />
     }>
       <div>
-        {tasks.isPending && <div role="status" aria-label={t('loading')}><SkeletonRows rows={4} /></div>}
+        {tasks.isPending && <SkeletonRows rows={4} label={t('loading')} />}
         {tasks.isError && !tasks.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void tasks.refetch()}>{t('retry')}</Button>}>{tasks.error.message}</EmptyState>
         )}
@@ -135,8 +135,8 @@ export function InspectionsPage() {
             <Table className="min-w-[860px]">
               <THead>
                 <Tr>
-                  <Th>{t('list.task')}</Th><Th>{t('list.interval')}</Th><Th>{t('list.lastRun')}</Th><Th>{t('list.result')}</Th><Th>{t('list.nextRun')}</Th>
-                  <Th>{t('list.enabled')}</Th><Th><span className="sr-only">{t('list.actions')}</span></Th>
+                  <Th>{t('list.task')}</Th><Th>{t('list.interval')}</Th><Th className="text-right">{t('list.lastRun')}</Th><Th>{t('list.result')}</Th><Th className="text-right">{t('list.nextRun')}</Th>
+                  <Th>{t('list.enabled')}</Th><Th className="text-right">{t('list.actions')}</Th>
                 </Tr>
               </THead>
               <TBody>

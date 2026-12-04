@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { languages, type Language } from '../../i18n';
 import { useMe } from '../../lib/session';
-import { InfoTip, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, toast } from '../../ui';
+import { InfoTip, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, toast } from '../../ui';
 import { BindPanel } from '../imbot/BindPanel';
 import { PasswordForm } from './PasswordForm';
 
@@ -12,6 +12,13 @@ export function AccountSection() {
   const { t: tc, i18n } = useTranslation();
   const me = useMe();
   const user = me.data;
+  if (me.isPending) {
+    return (
+      <div className="flex max-w-[720px] flex-col gap-4">
+        <Panel><SkeletonRows rows={4} /></Panel>
+      </div>
+    );
+  }
   if (!user) return null;
   return (
     <div className="flex max-w-[720px] flex-col gap-4">

@@ -2,7 +2,7 @@ import { ChevronRight, Lock, Plus, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fieldRule, issueAt, issuesOf, patchOver, unclaimedIssues, useCatalogRestore, useFieldRules, type CatalogEntry } from '../../lib/catalog';
-import { Button, EmptyState, Input, Panel, Switch, Textarea, ToggleChips, Tooltip } from '../../ui';
+import { Button, EmptyState, IconButton, Input, Panel, Segmented, SkeletonRows, StatusDot, Switch, Textarea, ToggleChips, Tooltip } from '../../ui';
 import { EntryMenu, IssueList, SourceBadge, TryPanel, useCanEditCatalog, useEntrySave, useSavedToast, type FieldSpec } from '../../ui/catalog';
 import { cx } from '../../ui/cx';
 import { SaveBar } from '../fusion/FusionView';
@@ -38,11 +38,21 @@ export function RedactionSection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   ], [t]);
 
-  if (all.error) {
-    return <EmptyState tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
+  if (all.error && !all.data) {
+    return (
+      <div className="max-w-[920px]">
+        <Panel>
+          <EmptyState compact tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>
+        </Panel>
+      </div>
+    );
   }
   if (!all.data) {
-    return <div role="status" aria-label={t('load.loading')} className="flex max-w-[920px] flex-col gap-4">{[0, 1].map(i => <div key={i} className="ui-skeleton h-40 rounded-xl" />)}</div>;
+    return (
+      <div className="max-w-[920px]">
+        <Panel><SkeletonRows rows={5} label={t('load.loading')} /></Panel>
+      </div>
+    );
   }
   const entries = all.data as Entry[];
   const settingsEntry = entries.find(e => e.key === settingsKey);
@@ -61,7 +71,7 @@ export function RedactionSection() {
       >
         <div className="flex flex-col">
           {creating && <PatternRow entry={null} open existing={patterns.map(p => p.key)} fields={fields} canEdit={canEdit} onToggle={() => {}} onDone={key => { setCreating(false); setOpen(key ?? null); }} />}
-          {patterns.length === 0 && !creating && <p className="m-0 px-4 py-6 text-center text-[13px] text-dim">{t('custom.empty')}</p>}
+          {patterns.length === 0 && !creating && <EmptyState compact title={t('custom.empty')} />}
           {patterns.map(entry => (
             <PatternRow key={entry.key} entry={entry} open={open === entry.key} existing={[]} fields={fields} canEdit={canEdit}
               onToggle={() => setOpen(o => (o === entry.key ? null : entry.key))} />
@@ -218,7 +228,7 @@ function PatternRow({ entry, open, onToggle, onDone, existing, fields, canEdit }
           <span className="flex min-w-0 flex-col">
             <span className="flex items-center gap-2">
               <span className="truncate text-[13px] font-medium">{entry ? entry.key : t('custom.new')}</span>
-              {entry && changed && <span className="size-1.5 rounded-full bg-accent" aria-hidden />}
+              {entry && changed && <StatusDot tone="accent" size="xs" />}
             </span>
             {entry && <code className="truncate font-mono text-[11.5px] text-dim">{read.regex}</code>}
           </span>
@@ -318,7 +328,7 @@ function PatternForm({ entry, name, onName, nameError, regex, onRegex, scope, on
         <div className="relative overflow-hidden rounded-lg border border-line bg-code-bg px-3 py-2">
           <div className="mb-1 flex items-center gap-2 text-[11px] text-dim">
             <span>{t('preview.matches', { count: spans.length })}</span>
-            {checking && <span className="size-1.5 animate-pulse rounded-full bg-accent" aria-hidden />}
+            {checking && <StatusDot tone="accent" size="xs" pulse />}
           </div>
           <Marked text={text} spans={spans} />
           {spans.length > 0 && <div className="mt-1.5 border-t border-line pt-1.5 font-mono text-[12px] leading-5 text-muted whitespace-pre-wrap break-all"><span className="mr-2 text-[11px] text-dim">→</span>{masked}</div>}
@@ -332,8 +342,11 @@ function PatternForm({ entry, name, onName, nameError, regex, onRegex, scope, on
                 <span className="min-w-0 flex-1 truncate text-muted">{s.input}</span>
                 <span className="text-dim">→</span>
                 <span className="min-w-0 flex-1 truncate text-fg">{s.expect}</span>
-                {canEdit && <button type="button" aria-label={t('removeSample')} onClick={() => onSamples(samples.filter((_, n) => n !== i))}
-                  className="motion-fast grid size-5 place-items-center rounded text-dim hover:bg-line-strong hover:text-fg"><X size={11} aria-hidden /></button>}
+                {canEdit && (
+                  <IconButton tone="danger" label={t('removeSample')} onClick={() => onSamples(samples.filter((_, n) => n !== i))} className="!size-5 text-dim">
+                    <X size={11} aria-hidden />
+                  </IconButton>
+                )}
               </li>
             ))}
           </ul>
@@ -348,10 +361,15 @@ function PatternForm({ entry, name, onName, nameError, regex, onRegex, scope, on
 function Marked({ text, spans, ruleName }: { text: string; spans: Span[]; ruleName?: (rule: string) => string }) {
   return (
     <div className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-5 text-code-fg">
-      {segments(text, spans).map((s, i) => (s.rules.length ? (
-        <mark key={i} title={ruleName ? s.rules.map(ruleName).join('、') : undefined}
-          className="ui-reveal rounded-[3px] bg-accent-soft px-px text-accent-text shadow-[inset_0_-1.5px_0_var(--color-accent)]">{s.text}</mark>
-      ) : <span key={i}>{s.text}</span>))}
+      {segments(text, spans).map((s, i) => {
+        if (!s.rules.length) return <span key={i}>{s.text}</span>;
+        const tip = ruleName ? s.rules.map(ruleName).join('、') : '';
+        return (
+          <Tooltip key={i} content={tip} disabled={!tip}>
+            <mark tabIndex={tip ? 0 : undefined} className="ui-reveal rounded-[3px] bg-accent-soft px-px text-accent-text shadow-[inset_0_-1.5px_0_var(--color-accent)]">{s.text}</mark>
+          </Tooltip>
+        );
+      })}
     </div>
   );
 }
@@ -398,8 +416,13 @@ function RedactionTry({ settings, canEdit, ruleName }: { settings: RedactionSett
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[13px] font-medium">{t('try.count', { count: ran.count })}</span>
             {ran.hits.map(h => <span key={h.rule} className="rounded-md bg-accent-soft px-2 text-xs leading-6 text-accent-text">{ruleName(h.rule)} · {h.count}</span>)}
-            <ToggleChips single className="ml-auto" aria-label={t('try.view')} value={[view]} onChange={([v]) => setView(v)}
-              options={[{ value: 'marked', label: t('try.marked') }, { value: 'output', label: t('try.output') }]} />
+            <Segmented<'marked' | 'output'>
+              value={view}
+              onChange={setView}
+              label={t('try.view')}
+              className="ml-auto"
+              options={[{ value: 'marked', label: t('try.marked') }, { value: 'output', label: t('try.output') }]}
+            />
           </div>
           <div className="rounded-lg border border-line bg-code-bg px-3 py-2">
             {view === 'marked'

@@ -1,16 +1,14 @@
-import { Check, ChevronRight, Copy } from 'lucide-react';
+import { Check, ChevronRight } from 'lucide-react';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { copyToClipboard } from '../../lib/clipboard';
 import { languages } from '../../i18n';
 import {
-  Button, ConfirmDialog, EmptyState, IconButton, InfoTip, Input, Monogram, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner,
-  StatusPill, Swap, Switch, toast, ToggleChips, WarningBanner, type Tone,
+  Button, ConfirmDialog, CopyButton, EmptyState, InfoTip, Input, Monogram, Panel, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner,
+  StatusDot, StatusPill, Swap, Switch, toast, WarningBanner, type Tone,
 } from '../../ui';
 import { usePlatforms, useSavePlatform, useTestPlatform, type BotMode, type BotState, type Platform, type PlatformId, type PlatformInput, type TestResult } from './api';
 
 const stateTone: Record<BotState, Tone> = { disabled: 'neutral', connecting: 'info', connected: 'ok', listening: 'ok', error: 'bad' };
-const dotColor: Record<BotState, string> = { disabled: 'bg-line-strong', connecting: 'bg-info', connected: 'bg-ok', listening: 'bg-ok', error: 'bg-bad' };
 
 const officialUrl: Record<PlatformId, string> = {
   feishu: 'https://open.feishu.cn',
@@ -25,15 +23,25 @@ export function BotsSection() {
   const [chosen, setChosen] = useState<PlatformId>('feishu');
 
   if (platforms.isPending) return <Skeleton />;
-  if (platforms.isError) {
+  if (platforms.isError && !platforms.data) {
     return (
-      <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void platforms.refetch()}>{t('retry')}</Button>}>
-        {platforms.error.message}
-      </EmptyState>
+      <div className="max-w-[1120px]">
+        <Panel>
+          <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void platforms.refetch()}>{t('retry')}</Button>}>
+            {platforms.error.message}
+          </EmptyState>
+        </Panel>
+      </div>
     );
   }
-  const items = platforms.data.items;
-  if (items.length === 0) return <EmptyState title={t('empty')} />;
+  const items = platforms.data!.items;
+  if (items.length === 0) {
+    return (
+      <div className="max-w-[1120px]">
+        <Panel><EmptyState compact title={t('empty')} /></Panel>
+      </div>
+    );
+  }
   const selected = items.find(item => item.platform === chosen) ?? items[0];
 
   return (
@@ -77,7 +85,7 @@ function PlatformList({ items, selected, onSelect }: { items: Platform[]; select
               >
                 <Monogram name={t(`platform.${item.platform}`)} muted={state === 'disabled'} />
                 <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium' : ''} ${state === 'disabled' ? 'text-dim' : ''}`}>{t(`platform.${item.platform}`)}</span>
-                <span aria-hidden className={`motion-base size-2 shrink-0 rounded-full transition-colors ${dotColor[state]}`} />
+                <StatusDot tone={stateTone[state]} />
                 <span className="sr-only">{t(`state.${state}`)}</span>
               </button>
             </li>
@@ -200,12 +208,11 @@ function PlatformDetail({ platform }: { platform: Platform }) {
       <div className="grid max-w-[720px] grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-5 py-4 max-sm:grid-cols-1 max-sm:gap-y-1.5">
         {chooseMode && (
           <Row label={t('field.mode')} tip={id === 'feishu' ? t('streamOfficialTip') : undefined}>
-            {fid => (
-              <ToggleChips
-                single
-                aria-labelledby={`${fid}-l`}
-                value={[mode]}
-                onChange={([value]) => set('mode', value)}
+            {() => (
+              <Segmented<BotMode>
+                value={mode}
+                onChange={value => set('mode', value)}
+                label={t('field.mode')}
                 options={[
                   { value: 'stream', label: t('mode.stream') },
                   { value: 'callback', label: t('mode.callback') },
@@ -356,20 +363,11 @@ function Row({ label, tip, children }: { label: string; tip?: string; children: 
 
 function CallbackUrl({ id, url }: { id: string; url: string }) {
   const { t } = useTranslation('imbot');
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    if (!await copyToClipboard(url)) {
-      toast({ title: t('copyFailed'), tone: 'bad' });
-      return;
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
       <Input id={id} readOnly value={url} placeholder="—" onFocus={event => event.target.select()} className="font-mono text-xs" />
       {url ? (
-        <IconButton label={t('copy')} onClick={copy}>{copied ? <Check size={15} aria-hidden className="text-ok" /> : <Copy size={15} aria-hidden />}</IconButton>
+        <CopyButton text={url} label={t('copy')} showText={false} />
       ) : (
         <InfoTip>{t('needsPublicUrl')}</InfoTip>
       )}

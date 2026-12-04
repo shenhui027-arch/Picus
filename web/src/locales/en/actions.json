@@ -436,7 +436,10 @@
     },
     "waitActive_one": "Wait for {{unit}} to become active (up to {{count}} second)",
     "waitActive_other": "Wait for {{unit}} to become active (up to {{count}} seconds)",
-    "processes": "List processes (PID, user, CPU, memory, elapsed time, name; no command-line arguments)"
+    "processes": "List processes (PID, user, CPU, memory, elapsed time, name; no command-line arguments)",
+    "configBackup": "Back up config {{path}}",
+    "configApply": "Apply config {{path}}",
+    "configRestore": "Restore config {{path}}"
   },
   "refused": {
     "actions_disabled": "this machine does not allow actions",

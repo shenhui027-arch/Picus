@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { useIsAdmin } from '../../lib/session';
-import { Button, ConfirmDialog, Drawer, EmptyState, Field, Input, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, Tooltip } from '../../ui';
+import { Button, ConfirmDialog, Drawer, EmptyState, Field, IconButton, Input, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, Tooltip } from '../../ui';
 import { useAssistantTools } from '../assistant/api';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { isValidSkillName, isValidToolName, lengthOf, limits, useSaveSkill, useSkill, type Finding, type Skill, type SkillInput } from './api';
@@ -32,7 +32,7 @@ function ToolPicker({ value, typed, error, onTypedChange, onAddTyped, onChange }
     onChange(value.includes(name) ? value.filter(item => item !== name) : [...value, name]);
   }
 
-  const chip = (active: boolean) => `motion-fast inline-flex h-7 items-center gap-1 rounded-md border px-2 font-mono text-xs transition-[background-color,border-color,color,scale] active:scale-[0.97]
+  const chip = (active: boolean) => `motion-fast inline-flex h-8 items-center gap-1 rounded-md border px-2 font-mono text-xs transition-[background-color,border-color,color,scale] active:scale-[0.97]
     ${active ? 'border-accent/70 bg-accent-soft text-accent-text' : 'border-line-strong text-muted hover:border-line-strong hover:bg-panel-2 hover:text-fg'}`;
 
   return (
@@ -52,10 +52,10 @@ function ToolPicker({ value, typed, error, onTypedChange, onAddTyped, onChange }
         {extra.map(name => (
           <span key={name} className={chip(true)}>
             {name}
-            <button type="button" aria-label={t('removeTool', { name })} onClick={() => toggle(name)} className="motion-fast -mr-0.5 rounded text-dim transition-colors hover:text-fg"><X size={13} aria-hidden /></button>
+            <IconButton tone="danger" label={t('removeTool', { name })} onClick={() => toggle(name)} className="-mr-0.5 !size-5 text-dim"><X size={13} aria-hidden /></IconButton>
           </span>
         ))}
-        <span className={`motion-fast inline-flex h-7 max-w-full items-center rounded-md border border-dashed pl-2 pr-0.5 transition-colors focus-within:border-accent-fg ${error ? 'border-bad' : 'border-line-strong'}`}>
+        <span className={`motion-fast inline-flex h-8 max-w-full items-center rounded-md border border-dashed pl-2 pr-1 transition-colors focus-within:border-accent-fg ${error ? 'border-bad' : 'border-line-strong'}`}>
           <input
             aria-label={t('typeToolLabel')} value={typed} onChange={event => onTypedChange(event.target.value)} placeholder={t('typeToolPlaceholder')}
             onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); onAddTyped(); } }}
@@ -66,9 +66,9 @@ function ToolPicker({ value, typed, error, onTypedChange, onAddTyped, onChange }
             className="w-[200px] max-w-full min-w-0 border-0 bg-transparent font-mono text-xs text-fg outline-none placeholder:font-sans placeholder:text-dim"
           />
           <Tooltip content={t('addToolLabel')}>
-            <button type="button" aria-label={t('addToolLabel')} onClick={onAddTyped} className="motion-fast inline-flex size-6 shrink-0 items-center justify-center rounded text-dim transition-colors hover:bg-panel-2 hover:text-fg">
+            <IconButton tooltip={false} label={t('addToolLabel')} onClick={onAddTyped} className="!size-6 text-dim">
               <Plus size={14} aria-hidden />
-            </button>
+            </IconButton>
           </Tooltip>
         </span>
       </div>
@@ -318,7 +318,7 @@ export function SkillEditor({ name, open, categories, onClose, onSaved }: {
   } else if (name !== undefined && existing.isError) {
     notice = (
       <EmptyState
-        tone="bad"
+        tone={missing ? 'neutral' : 'bad'}
         title={missing ? tc('drawer.notFoundTitle') : tc('list.loadFailed')}
         action={missing ? <Button size="sm" onClick={() => void navigate('/skills')}>{t('backToList')}</Button> : <Button size="sm" onClick={() => void existing.refetch()}>{tc('retry')}</Button>}
       >

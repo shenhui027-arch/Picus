@@ -124,6 +124,7 @@
     "output": "Max output {{n}} KB",
     "lastRun": "Last called {{time}}",
     "runs": "Recent calls",
+    "durationMs": "{{value}} ms",
     "runStatus": {
       "ok": "OK",
       "failed": "Failed",

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { useMe } from '../../lib/session';
 import {
-  Badge, Button, EmptyState, InfoTip, Monogram, Panel, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue, StatusDot, toast, Tooltip, useArrivals, type Tone,
+  Badge, Button, EmptyState, InfoTip, Monogram, Panel, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue, SkeletonRows, StatusDot, toast, Tooltip, useArrivals, type Tone,
 } from '../../ui';
 import { useChatModels, useProviders, useSetDefaults, type Defaults, type Provider, type Purpose } from './api';
 import { AddProviderDialog } from './dialogs';
@@ -22,6 +22,7 @@ const providerDotTone: Record<ProviderStatus, Tone> = {
 /** Settings → Models. Admins configure providers and their models; everybody else sees what can be used. */
 export function ModelsSection() {
   const me = useMe();
+  if (me.isPending) return <Skeleton />;
   if (!me.data) return null;
   return me.data.role === 'admin' ? <ProvidersView /> : <ReadOnlyView />;
 }
@@ -33,15 +34,19 @@ function ProvidersView() {
   const [adding, setAdding] = useState(false);
 
   if (providers.isPending) return <Skeleton />;
-  if (providers.isError) {
+  if (providers.isError && !providers.data) {
     return (
-      <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void providers.refetch()}>{t('retry')}</Button>}>
-        {providers.error.message}
-      </EmptyState>
+      <div className="max-w-[1120px]">
+        <Panel>
+          <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void providers.refetch()}>{t('retry')}</Button>}>
+            {providers.error.message}
+          </EmptyState>
+        </Panel>
+      </div>
     );
   }
 
-  const { items, defaults } = providers.data;
+  const { items, defaults } = providers.data!;
   const wanted = Number(params.get('provider'));
   const selected = items.find(p => p.id === wanted) ?? items[0];
   const select = (id: number | undefined) => setParams(id ? { provider: String(id) } : {}, { replace: true });
@@ -172,7 +177,7 @@ function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups
   // The closed control names the provider too: two providers can serve models of the same name.
   const chosen = groups.flatMap(g => g.models.map(m => ({ model: m, provider: g.provider }))).find(c => c.model.id === current);
   return (
-    <span className="flex min-w-0 items-center gap-2.5">
+    <span className="flex min-w-0 flex-1 items-center gap-2.5 sm:flex-initial">
       <label htmlFor={id} className="shrink-0 text-[13px] text-muted">{t(`defaults.${purpose}`)}</label>
       <Select
         value={current === null ? NONE : String(current)}
@@ -180,7 +185,7 @@ function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups
           setDefaults.mutate({ ...defaults, [purpose]: value === NONE ? null : Number(value) }, { onError: error => toast({ title: error.message, tone: 'bad' }) })
         }
       >
-        <SelectTrigger id={id} className="!w-[260px] [&>span]:min-w-0 [&>span]:truncate">
+        <SelectTrigger id={id} className="w-full max-w-[260px] sm:w-[260px] [&>span]:min-w-0 [&>span]:truncate">
           <SelectValue>
             {chosen ? (
               <span className="flex min-w-0 items-baseline gap-2">
@@ -209,14 +214,14 @@ function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups
 
 function Skeleton() {
   return (
-    <div role="status" className="flex max-w-[1120px] flex-col gap-4">
-      <div className="flex h-[54px] items-center gap-6 rounded-[10px] border border-line bg-panel px-4">
+    <div role="status" className="@container flex max-w-[1120px] flex-col gap-4">
+      <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[10px] border border-line bg-panel px-4 py-2.5">
         <span className="ui-skeleton h-3.5 w-20 rounded" />
-        <span className="ui-skeleton h-8 w-[260px] rounded-lg" />
-        <span className="ui-skeleton h-8 w-[280px] rounded-lg" />
+        <span className="ui-skeleton h-8 w-[260px] max-w-full rounded-lg" />
+        <span className="ui-skeleton h-8 w-[280px] max-w-full rounded-lg" />
       </div>
-      <div className="grid min-h-[480px] grid-cols-[232px_minmax(0,1fr)] overflow-hidden rounded-[10px] border border-line bg-panel">
-        <div className="flex flex-col gap-0.5 border-r border-line p-2">
+      <div className="grid min-h-[480px] overflow-hidden rounded-[10px] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
+        <div className="flex flex-col gap-0.5 border-b border-line p-2 @2xl:border-b-0 @2xl:border-r">
           {[70, 55, 80, 60, 45].map((w, i) => (
             <div key={i} className="flex h-10 items-center gap-2.5 px-2.5">
               <span className="ui-skeleton size-6 rounded-md" />
@@ -248,13 +253,11 @@ function ReadOnlyView() {
         actions={<span className="flex items-center gap-1.5 text-xs font-normal text-dim"><Lock size={13} aria-hidden />{t('viewer.adminOnly')}</span>}
       >
         {models.isPending ? (
-          <div role="status" className="flex flex-col gap-1 p-2">
-            {[50, 40, 60].map((w, i) => <span key={i} className="ui-skeleton m-1.5 h-4 rounded" style={{ width: `${w}%` }} />)}
-          </div>
-        ) : models.isError ? (
-          <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void models.refetch()}>{t('retry')}</Button>}>{models.error.message}</EmptyState>
+          <SkeletonRows rows={3} />
+        ) : models.isError && !models.data ? (
+          <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void models.refetch()}>{t('retry')}</Button>}>{models.error.message}</EmptyState>
         ) : items.length === 0 ? (
-          <p className="px-4 py-6 text-[13px] text-muted">{t('viewer.empty')}</p>
+          <EmptyState compact title={t('viewer.empty')} />
         ) : (
           <ul className="page-enter flex flex-col">
             {items.map(model => (

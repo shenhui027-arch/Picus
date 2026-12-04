@@ -1,6 +1,7 @@
 {
   "title": "資料來源",
   "loading": "正在讀取資料來源",
+  "empty": "還沒有資料來源",
   "failed": "資料來源讀取失敗",
   "retry": "重試",
   "columns": {

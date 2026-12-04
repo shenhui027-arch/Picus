@@ -15,7 +15,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
       <div className="auth-card grid h-[min(720px,100%)] w-[min(1200px,100%)] grid-cols-[58fr_42fr] overflow-hidden rounded-[20px] bg-panel max-[899px]:h-full max-[899px]:w-full max-[899px]:grid-cols-1 max-[899px]:rounded-none max-[899px]:bg-bg max-[899px]:shadow-none">
         <Showcase />
         <div className="flex min-w-0 flex-col overflow-y-auto px-12 pb-5 pt-9 max-[899px]:items-center max-[899px]:px-6 max-[899px]:pt-7">
-          <div className="flex w-full items-center gap-2.5 text-lg font-semibold text-white max-[899px]:max-w-[380px]">
+          <div className="flex w-full items-center gap-2.5 text-lg font-semibold text-fg max-[899px]:max-w-[380px]">
             <PicusMark size={28} />Picus
           </div>
           {/* Anchored from the top, so a message appearing in the form moves only what is below it. */}

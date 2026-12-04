@@ -3,9 +3,9 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatRecent } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
+import { useTimezone } from '../../lib/session';
 import {
-  Badge, Button, ConfirmDialog, Drawer, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, ToggleChips, useKept,
+  Badge, Button, ConfirmDialog, Drawer, Field, IconButton, InfoTip, Input, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, useKept,
 } from '../../ui';
 import {
   authTypes, savedDraft, useGrafanaCatalog, usePreviewReset, usePreviewSource, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type Source, type SourceKind, type UnboundSource,
@@ -17,7 +17,7 @@ export function SourceDrawer({ source, rebind, onClose, onUnbound }: {
   source: Source | null; rebind: boolean; onClose: () => void; onUnbound: (items: UnboundSource[]) => void;
 }) {
   const { t } = useTranslation('datasources');
-  const system = useSystemInfo();
+  const timezone = useTimezone();
   const kept = useKept(source);
   const reset = useResetSource();
   const resetPreview = usePreviewReset();
@@ -66,7 +66,7 @@ export function SourceDrawer({ source, rebind, onClose, onUnbound }: {
       meta={kept && (
         <span className="flex items-center gap-2 text-xs text-dim">
           <Badge tone={kept.origin === 'saved' ? 'accent' : 'neutral'}>{t(`origin.${kept.origin}`)}</Badge>
-          {kept.origin === 'saved' && kept.updated_at && t('origin.savedBy', { who: kept.updated_by || '—', when: formatRecent(kept.updated_at, system.data?.site.timezone) })}
+          {kept.origin === 'saved' && kept.updated_at && t('origin.savedBy', { who: kept.updated_by || '—', when: formatRecent(kept.updated_at, timezone) })}
         </span>
       )}
       actions={kept?.origin === 'saved' && (
@@ -182,11 +182,14 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
     <form onSubmit={submit} autoComplete="off" className="flex h-full flex-col">
       <fieldset disabled={busy} className="flex min-w-0 flex-1 flex-col gap-4 px-5 py-4">
         {canUseGrafana && (
-          <ToggleChips
-            single aria-label={t('via.label')} value={[via]}
-            onChange={([value]) => { setVia(value); test.reset(); save.reset(); }}
-            options={[{ value: 'direct', label: t('via.direct') }, { value: 'grafana', label: t('via.grafana') }]}
-          />
+          <div>
+            <Segmented<'direct' | 'grafana'>
+              value={via}
+              onChange={value => { setVia(value); test.reset(); save.reset(); }}
+              label={t('via.label')}
+              options={[{ value: 'direct', label: t('via.direct') }, { value: 'grafana', label: t('via.grafana') }]}
+            />
+          </div>
         )}
         {viaGrafana
           ? <GrafanaPicker key="grafana" kind={source.kind} catalog={catalog} value={draft.grafana_uid} onChange={uid => change({ grafana_uid: uid })} error={fieldError('grafana_uid')} />
