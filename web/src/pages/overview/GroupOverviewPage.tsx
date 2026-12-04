@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { canAccessItem, primaryNavItems, type NavGroupKey, type NavItem } from '../../app/nav';
 import { useNavCounts, type NavCountEntry, type NavCountState, type NavCountValues } from '../../app/navApi';
 import { useComponents, useMe, type ComponentStatus } from '../../lib/session';
-import { Ago, Button, Donut, Gauge, Page, PageHeader, Panel, WarningBanner, type ChartSegment, type Tone } from '../../ui';
+import { Ago, Button, Donut, Gauge, Page, PageHeader, WarningBanner, type ChartSegment, type Tone } from '../../ui';
 import { useSkills } from '../skills/api';
 import { useHomeAssets, useHomeChanges, type Asset, type AssetKind, type Change } from '../home/api';
 import { useAuditActionName } from '../home/parts';
@@ -332,7 +332,7 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
       <div className="flex flex-col gap-5">
         <div className={grid}>
           {loading
-            ? children.map(child => <Panel key={child.key} className="h-[156px] animate-pulse" children={null} />)
+            ? children.map(child => <div key={child.key} aria-hidden className="ui-skeleton h-[156px] rounded-[10px] border border-line" />)
             : children.map(child => (
                 <ModuleCard
                   key={child.key}

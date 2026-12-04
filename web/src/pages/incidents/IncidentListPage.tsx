@@ -203,11 +203,11 @@ export function IncidentListPage() {
           </span>
         </Td>
         <Td className={wide}>{statusCell(primary, group.status)}</Td>
-        <Td className={wide}>
+        <Td className={cx(wide, 'text-right tabular-nums')}>
           <span className="block tabular-nums">{duration}</span>
           <span className="block text-xs tabular-nums text-muted" title={formatDateTime(group.started_at, timezone)}>{t('list.startedAt', { time: formatTime(group.started_at, timezone) })}</span>
         </Td>
-        <Td className={cx(wide, !assigneeName(primary) && 'text-muted')}>{assigneeName(primary) || t('unassigned')}</Td>
+        <Td className={cx(wide, 'pl-8', !assigneeName(primary) && 'text-muted')}>{assigneeName(primary) || t('unassigned')}</Td>
       </Tr>,
     ];
     if (expanded) {
@@ -304,7 +304,7 @@ export function IncidentListPage() {
     <Tabs className="flex min-h-0 flex-col md:h-full" value={view} onValueChange={value => update({ view: value, page: '' })}>
       <PinnedPage
         scroll="card"
-        fill={(isAlerts && (alerts.data?.total ?? 0) > 0) || (view === 'incidents' && (groups.data?.total ?? 0) > 0)}
+        fill={(isAlerts && (alerts.data?.total ?? 0) > pageSize) || (view === 'incidents' && (groups.data?.total ?? 0) > pageSize)}
         scrollKey={`${view}:${page}`}
         footer={isAlerts ? alertsFooter : view === 'incidents' ? groupsFooter : undefined}
         header={(
@@ -387,7 +387,7 @@ export function IncidentListPage() {
                 <THead>
                   <Tr>
                     <Th className="max-md:w-0 max-md:whitespace-nowrap">{t('list.columns.severity')}</Th><Th className="max-md:pr-4">{t('list.columns.incident')}</Th>
-                    <Th className={wide}>{t('list.columns.status')}</Th><Th className={wide}>{t('list.columns.duration')}</Th><Th className={wide}>{t('list.columns.assignee')}</Th>
+                    <Th className={wide}>{t('list.columns.status')}</Th><Th className={cx(wide, 'text-right')}>{t('list.columns.duration')}</Th><Th className={cx(wide, 'pl-8')}>{t('list.columns.assignee')}</Th>
                   </Tr>
                 </THead>
                 <TBody>{groups.data.items.flatMap(rows)}</TBody>

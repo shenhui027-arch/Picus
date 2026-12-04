@@ -54,7 +54,7 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
       <Td><LivenessBadge liveness={item.liveness} reason={item.liveness_reason} /></Td>
       <Td className="max-w-[200px]"><Dependents items={item.dependents ?? []} traced={(item.sources ?? []).includes('traces')} /></Td>
       <Td className="max-w-[160px] truncate text-xs text-muted max-[1279px]:hidden" title={sources.join(t('topology:list.separator'))}>{sources.length ? sources.join(t('topology:list.separator')) : <span className="text-dim">{t('middleware.none')}</span>}</Td>
-      <Td className="whitespace-nowrap text-muted">
+      <Td className="whitespace-nowrap text-right tabular-nums text-muted">
         {item.last_seen_at ? (
           <span className="inline-flex items-center gap-1.5">
             <Tooltip content={siteTime(item.last_seen_at, timezone)}><span tabIndex={0} className="rounded-sm outline-offset-2">{formatAgo(item.last_seen_at, now)}</span></Tooltip>
@@ -116,11 +116,12 @@ export function MiddlewareList() {
   const showSearch = !isEmpty && !(list.isError && !data);
 
   const hasRows = Boolean(data && !(data.total === 0 && !q) && items.length > 0);
+  const hasPager = Boolean(hasRows && data && (data.total > middlewarePageSize || page > 1));
 
   return (
     <PinnedPage
       scroll="card"
-      fill={hasRows}
+      fill={hasPager}
       scrollKey={page}
       header={<>
         <ResourcesHeader />
@@ -136,7 +137,7 @@ export function MiddlewareList() {
 
         {data && list.isError && <StaleStrip onRetry={() => void list.refetch()} />}
       </>}
-      footer={hasRows && data && (data.total > middlewarePageSize || page > 1) && (
+      footer={hasPager && data && (
         <Pagination page={page} pageSize={middlewarePageSize} total={data.total} onPage={goTo} />
       )}
     >
@@ -163,7 +164,7 @@ export function MiddlewareList() {
                   <Th>{t('middleware.columns.liveness')}</Th>
                   <Th>{t('middleware.columns.dependents')}</Th>
                   <Th className="max-[1279px]:hidden">{t('middleware.columns.sources')}</Th>
-                  <Th>{t('middleware.columns.lastSeen')}</Th>
+                  <Th className="text-right">{t('middleware.columns.lastSeen')}</Th>
                 </tr>
               </THead>
               <TBody>

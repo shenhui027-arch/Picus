@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
@@ -152,7 +152,7 @@ function ServicesHealthPanel({
         </span>
       }
     >
-      <ul>
+      <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[520px]:grid-cols-[minmax(0,1fr)_auto_64px_auto_auto]">
         {sorted.map(service => {
           const nodeId = pageByIdentity.get(identityKey(service.name, service.namespace, service.environment));
           const to = nodeId ? `/services/${nodeId}` : service.status === 'down' || service.status === 'degraded' ? '/services?status=abnormal' : '/services';
@@ -164,11 +164,11 @@ function ServicesHealthPanel({
                 ? 'font-semibold text-warn'
                 : 'text-muted';
           return (
-            <li key={identityKey(service.name, service.namespace, service.environment)} className="border-t border-panel-2 first:border-t-0">
+            <li key={identityKey(service.name, service.namespace, service.environment)} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
               <Link
                 to={to}
                 data-quiet-focus
-                className="motion-fast grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)] @[520px]:grid-cols-[minmax(0,1.2fr)_auto_64px_76px_76px]"
+                className={cx(gridRow, 'motion-fast gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Dot tone={serviceStatusDotTone[service.status]} />
@@ -178,22 +178,22 @@ function ServicesHealthPanel({
                   </span>
                 </span>
 
-                <span className="justify-self-end @[520px]:justify-self-start">
+                <TagCell>
                   <StatusPill tone={serviceStatusTone[service.status]}>
                     {t(`telemetry:services.status.${service.status}`)}
                   </StatusPill>
-                </span>
+                </TagCell>
 
                 <span className="hidden @[520px]:flex @[520px]:justify-center">
                   <MiniSparkline service={service} />
                 </span>
 
                 <span className="col-span-2 flex items-center justify-between gap-3 text-xs tabular-nums @[520px]:contents">
-                  <span className={cx('whitespace-nowrap @[520px]:text-right @[520px]:text-[13px]', errClass)}>
+                  <span className={cx('whitespace-nowrap tabular-nums @[520px]:text-right @[520px]:text-[13px]', errClass)}>
                     <span className="mr-1 text-dim @[520px]:hidden">{t('common:overview.dashboard.errorRate')}</span>
                     {service.error_rate !== null ? formatPercent(service.error_rate) : '—'}
                   </span>
-                  <span className="whitespace-nowrap text-muted @[520px]:text-right">
+                  <span className="whitespace-nowrap tabular-nums text-muted @[520px]:text-right">
                     <span className="mr-1 text-dim @[520px]:hidden">{t('common:overview.dashboard.latencyP99')}</span>
                     {service.p99_seconds !== null
                       ? formatLatency(service.p99_seconds * 1000)
@@ -236,8 +236,27 @@ function nodeStatusColor(status: NodeStatus): string {
   return 'var(--color-line-strong)';
 }
 
-function truncateLabel(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+// Count CJK and full-width glyphs as 2 ASCII units so SVG node labels fit their pills.
+const wideCharRe = /[\u1100-\u115f\u2e80-\u9fff\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
+
+function charUnits(ch: string): number {
+  return wideCharRe.test(ch) ? 2 : 1;
+}
+
+function truncateLabel(text: string, maxUnits: number): string {
+  let total = 0;
+  for (const ch of text) total += charUnits(ch);
+  if (total <= maxUnits) return text;
+  const limit = Math.max(1, maxUnits - 1);
+  let used = 0;
+  let out = '';
+  for (const ch of text) {
+    const w = charUnits(ch);
+    if (used + w > limit) break;
+    out += ch;
+    used += w;
+  }
+  return `${out}…`;
 }
 
 interface TopologyLayout {
@@ -363,6 +382,7 @@ function MiniTopologyPanel({
 }) {
   const { t } = useTranslation(['common', 'topology']);
   const navigate = useNavigate();
+  const clipPrefix = useId().replace(/:/g, '');
 
   if (loading) {
     return (
@@ -400,6 +420,15 @@ function MiniTopologyPanel({
           viewBox={`0 0 ${layout.svgWidth} ${layout.svgHeight}`}
           className="my-auto block h-auto w-full select-none"
         >
+          <defs>
+            {layout.layerRows.flatMap(row =>
+              row.items.map(({ x, y, w, h, node }) => (
+                <clipPath key={node.id} id={`${clipPrefix}-${node.id}`}>
+                  <rect x={x + 16} y={y} width={Math.max(0, w - 21)} height={h} />
+                </clipPath>
+              )),
+            )}
+          </defs>
           {layout.layerRows.map((row, idx) => {
             const colors = tierTokens(layerTierTone(row.layer));
             return (
@@ -451,7 +480,7 @@ function MiniTopologyPanel({
               const warn = node.status === 'warn';
               const fill = bad ? 'var(--color-bad-soft)' : warn ? 'var(--color-warn-soft)' : 'var(--color-topo-card)';
               const stroke = bad ? 'var(--color-bad)' : warn ? 'var(--color-warn)' : 'var(--color-topo-card-line)';
-              const maxChars = Math.max(6, Math.floor((w - 22) / 6.2));
+              const maxUnits = Math.max(4, Math.floor((w - 23) / 6.4));
               return (
                 <g
                   key={node.id}
@@ -476,8 +505,9 @@ function MiniTopologyPanel({
                     fill="var(--color-fg)"
                     fontSize="10.5"
                     fontFamily="var(--font-mono)"
+                    clipPath={`url(#${clipPrefix}-${node.id})`}
                   >
-                    {truncateLabel(node.name, maxChars)}
+                    {truncateLabel(node.name, maxUnits)}
                   </text>
                 </g>
               );
