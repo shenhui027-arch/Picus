@@ -55,7 +55,7 @@ function ToolsButton({ useKnowledge, disabled }: { useKnowledge: boolean; disabl
           </button>
         </PopoverTrigger>
       </Tooltip>
-      <PopoverContent side="top" sideOffset={8} className="flex max-h-[min(420px,60vh)] w-[380px] flex-col p-0" onCloseAutoFocus={event => event.preventDefault()}>
+      <PopoverContent side="top" sideOffset={8} className="flex max-h-[min(420px,60vh)] w-[min(380px,calc(100vw-24px))] flex-col p-0" onCloseAutoFocus={event => event.preventDefault()}>
         <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
           <span className="font-medium text-fg">{t('tools.title')}</span>
           {tools.data && <span className="tabular-nums text-dim">{tools.data.items.length}</span>}
@@ -74,9 +74,11 @@ function ToolsButton({ useKnowledge, disabled }: { useKnowledge: boolean; disabl
           {tools.data?.items.map(tool => (
             <div key={tool.name} className="flex flex-col gap-0.5 rounded-md px-2 py-1.5">
               <span className="font-mono text-[12.5px] font-medium leading-[18px] text-fg">{tool.name}</span>
-              <span className="line-clamp-2 text-xs leading-[18px] text-muted" title={tool.description}>
-                {firstSentence(tool.description)}
-              </span>
+              <Tooltip content={tool.description}>
+                <span className="line-clamp-2 text-xs leading-[18px] text-muted">
+                  {firstSentence(tool.description)}
+                </span>
+              </Tooltip>
             </div>
           ))}
         </div>

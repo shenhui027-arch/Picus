@@ -83,6 +83,7 @@
     "defaultErrorHint": "Unable to read status right now",
     "states": {
       "absent": "Not connected",
+      "empty": "Empty",
       "error": "Unable to load"
     },
     "badges": {
@@ -95,6 +96,7 @@
       "abnormal": "Abnormal",
       "attention": "Needs attention",
       "unknownMajority": "Mostly unknown",
+      "partial": "Partial",
       "ready": "Connected"
     },
     "metrics": {
@@ -194,6 +196,9 @@
       "servicesTitle": "Service health",
       "allServices": "All services",
       "abnormalServices": "View abnormal",
+      "serviceCol": "Service",
+      "statusCol": "Status",
+      "trendCol": "Trend",
       "errorRate": "Error rate",
       "latencyP99": "P99",
       "topologyTitle": "Topology snapshot",

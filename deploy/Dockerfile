@@ -2,7 +2,7 @@
 # Build context is the repository root.
 
 # BEGIN EDGE
-ARG EDGE_GO_IMAGE=golang:1.24-alpine
+ARG EDGE_GO_IMAGE=golang:1.27-alpine
 ARG EDGE_BASE_IMAGE=alpine:3.21
 
 FROM --platform=$BUILDPLATFORM ${EDGE_GO_IMAGE} AS edge-build
@@ -50,7 +50,7 @@ RUN --mount=type=cache,id=picus-pnpm-store,target=/pnpm-store pnpm install --fro
 COPY web/ ./
 RUN pnpm build
 
-FROM golang:1.24-alpine AS server
+FROM golang:1.27-alpine AS server
 ARG GOPROXY=https://goproxy.cn,direct
 ARG VERSION=dev
 ARG BUILD_COMMIT

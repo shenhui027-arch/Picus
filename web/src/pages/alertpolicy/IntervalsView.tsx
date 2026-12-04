@@ -1,4 +1,4 @@
-import { CalendarClock, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
@@ -73,18 +73,20 @@ export function IntervalsView() {
     tryIntervals(first, { days: 7 }).then(setStatus, () => setStatus(null));
   }, [statusKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (all.error) return <EmptyState tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
-  if (!all.data) return <div role="status" aria-label={t('load.loading')} className="grid gap-3 p-5 md:grid-cols-2">{[0, 1].map(i => <div key={i} className="ui-skeleton h-36 rounded-xl" />)}</div>;
+  if (all.error) return <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
+  if (!all.data) return <div role="status" aria-label={t('load.loading')} className="grid gap-3 md:grid-cols-2">{[0, 1].map(i => <div key={i} className="ui-skeleton h-36 rounded-xl" />)}</div>;
   const state = new Map(status?.intervals.map(i => [i.name, i]) ?? []);
 
   return (
-    <div className="flex flex-col gap-3 p-3 md:p-5">
+    <div className="flex flex-col gap-3">
       <div className="flex items-center justify-end">
         <Tooltip content={t('readOnly')} disabled={canEdit}>
-          <span><Button size="sm" disabled={!canEdit} onClick={() => setEditing(null)}><Plus size={14} aria-hidden />{t('interval.new')}</Button></span>
+          <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none">
+            <Button size="sm" variant="primary" disabled={!canEdit} onClick={() => setEditing(null)}><Plus size={14} aria-hidden />{t('interval.new')}</Button>
+          </span>
         </Tooltip>
       </div>
-      {entries.length === 0 && <EmptyState title={t('interval.empty')} />}
+      {entries.length === 0 && <EmptyState icon={<CalendarClock size={20} />} title={t('interval.empty')} />}
       <ul className="m-0 grid list-none gap-3 p-0 md:grid-cols-2 xl:grid-cols-3">
         {entries.map((e, i) => {
           const v = e.effective;
@@ -125,7 +127,8 @@ function NextWindow({ range, zone }: { range: { start: string; end: string }; zo
   const { t } = useTranslation('alertpolicy');
   const opts = { weekday: 'short', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
   const clock = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
-  const sameDay = range.start.slice(0, 10) === range.end.slice(0, 10);
+  const dayFmt = { year: 'numeric', month: 'numeric', day: 'numeric' } as const;
+  const sameDay = formatDateTime(range.start, zone, dayFmt) === formatDateTime(range.end, zone, dayFmt);
   return (
     <span className="tabular-nums">
       {t('interval.range', {
@@ -213,7 +216,7 @@ function IntervalEditor({ open, entry, entries, canEdit, onClose }: { open: bool
         <div className="flex w-full items-center justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
           <Tooltip content={t('readOnly')} disabled={canEdit}>
-            <span><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('interval.create') : t('save')}</Button></span>
+            <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none"><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('interval.create') : t('save')}</Button></span>
           </Tooltip>
         </div>
       )}>
@@ -244,10 +247,9 @@ function IntervalEditor({ open, entry, entries, canEdit, onClose }: { open: bool
               onChange={patch => setRule(i, patch)} onRemove={() => setForm(f => ({ ...f, rules: f.rules.filter((_, n) => n !== i) }))} />
           ))}
           <div>
-            <button type="button" disabled={!canEdit} onClick={() => setForm(f => ({ ...f, rules: [...f.rules, ruleForm({ weekdays: ['monday:friday'], times: [{ start_time: '22:00', end_time: '24:00' }] })] }))}
-              className="motion-fast inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-60">
+            <Button size="sm" variant="ghost" disabled={!canEdit} onClick={() => setForm(f => ({ ...f, rules: [...f.rules, ruleForm({ weekdays: ['monday:friday'], times: [{ start_time: '22:00', end_time: '24:00' }] })] }))}>
               <Plus size={13} aria-hidden />{t('interval.addRule')}
-            </button>
+            </Button>
           </div>
         </section>
         <IssueList issues={unclaimedIssues(saver.issues, ['name', 'location'])} />
@@ -276,15 +278,18 @@ function RuleCard({ rule, index, canEdit, removable, onChange, onRemove }: {
     <div className="ui-reveal flex flex-col gap-3 rounded-lg border border-line bg-panel/40 p-3">
       <div className="flex items-center gap-2">
         <span className="text-xs font-medium text-muted">{t('interval.rule', { n: index + 1 })}</span>
-        <span className="ml-auto flex gap-1">
-          {presets.map(p => (
-            <button key={p.key} type="button" disabled={!canEdit} onClick={() => onChange({ days: p.days })}
-              className={cx('motion-fast h-6 rounded px-1.5 text-[11.5px] transition-colors disabled:opacity-60',
-                JSON.stringify(rule.days) === JSON.stringify(p.days) ? 'bg-accent-soft text-accent-text' : 'text-dim hover:bg-panel-2 hover:text-fg')}>
-              {t(`interval.preset.${p.key}`)}
-            </button>
-          ))}
-          {removable && <IconButton label={t('interval.removeRule')} disabled={!canEdit} onClick={onRemove}><Trash2 size={13} aria-hidden /></IconButton>}
+        <span className="ml-auto flex items-center gap-1">
+          {presets.map(p => {
+            const active = JSON.stringify(rule.days) === JSON.stringify(p.days);
+            return (
+              <button key={p.key} type="button" aria-pressed={active} disabled={!canEdit} onClick={() => onChange({ days: p.days })}
+                className={cx('motion-fast h-6 rounded px-1.5 text-[11.5px] transition-colors disabled:opacity-60',
+                  active ? 'bg-accent-soft text-accent-text' : 'text-dim hover:bg-panel-2 hover:text-fg')}>
+                {t(`interval.preset.${p.key}`)}
+              </button>
+            );
+          })}
+          {removable && <IconButton tone="danger" label={t('interval.removeRule')} disabled={!canEdit} onClick={onRemove}><Trash2 size={13} aria-hidden /></IconButton>}
         </span>
       </div>
       <ToggleChips aria-label={t('interval.weekdays')} disabled={!canEdit} invalid={rule.days.length === 0}
@@ -311,10 +316,9 @@ function RuleCard({ rule, index, canEdit, removable, onChange, onRemove }: {
         })}
         {!rule.allDay && (
           <div>
-            <button type="button" disabled={!canEdit} onClick={() => onChange({ ranges: [...rule.ranges, { start_time: '12:00', end_time: '13:00' }] })}
-              className="motion-fast inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-60">
+            <Button size="sm" variant="ghost" disabled={!canEdit} onClick={() => onChange({ ranges: [...rule.ranges, { start_time: '12:00', end_time: '13:00' }] })}>
               <Plus size={13} aria-hidden />{t('interval.addRange')}
-            </button>
+            </Button>
           </div>
         )}
       </div>

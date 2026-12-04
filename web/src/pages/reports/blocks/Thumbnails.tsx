@@ -396,8 +396,8 @@ function timelineTone(kind: string): string {
   if (kind === 'alert' || kind === 'first_alert' || kind === 'alert_fired' || kind === 'alert_fired_created') {
     return 'var(--color-bad)';
   }
-  if (kind === 'onset' || kind.startsWith('restart')) return 'var(--color-warn)';
-  if (kind === 'recovery' || kind === 'resolved' || kind === 'alert_recovered' || kind === 'root_cause') {
+  if (kind === 'onset' || kind === 'root_cause' || kind.startsWith('restart')) return 'var(--color-warn)';
+  if (kind === 'recovery' || kind === 'resolved' || kind === 'alert_recovered') {
     return 'var(--color-ok)';
   }
   return 'var(--color-dim)';
@@ -787,7 +787,7 @@ export function CoverPreview({
   ].filter((part, idx, arr) => Boolean(part) && arr.indexOf(part) === idx);
 
   return (
-    <div className="relative flex h-[200px] w-full flex-col p-4 text-left">
+    <div className={cx('relative flex w-full flex-col p-4 text-left', primaryVisual ? 'h-[200px]' : 'min-h-[148px] flex-1')}>
       {(eyebrowParts.length > 0 || example || partial) && (
         <div className="mb-2 flex items-center justify-between gap-2 text-[11px] leading-[16px]">
           <span className="min-w-0 truncate text-dim">{eyebrowParts.join(' · ')}</span>

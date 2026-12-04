@@ -1,6 +1,6 @@
 # Builds the demo load generator (simulated services sending traces and logs). Build context is the repository root.
 
-FROM golang:1.24-alpine AS build
+FROM golang:1.27-alpine AS build
 ARG GOPROXY=https://goproxy.cn,direct
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./

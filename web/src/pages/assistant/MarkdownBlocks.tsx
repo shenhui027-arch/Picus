@@ -1,24 +1,21 @@
-import { AlertTriangle, Check, ChevronRight, Copy } from 'lucide-react';
+import { AlertTriangle, ChevronRight } from 'lucide-react';
 import {
   Children,
   createContext,
   isValidElement,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useRef,
   useState,
   type ComponentProps,
   type ReactElement,
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { copyToClipboard } from '../../lib/clipboard';
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
-import { toast } from '../../ui';
+import { CopyButton } from '../../ui';
 import { cx } from '../../ui/cx';
 import { CitationChipGroup } from '../evidence/CitationChip';
 import type { EvidenceItem } from '../evidence/EvidenceDrawer';
@@ -256,21 +253,7 @@ function tryExtractKvCards(children: ReactNode): { label: string; value: ReactNo
 
 function CodePre({ children, ...props }: ComponentProps<'pre'>) {
   const { t } = useTranslation('assistant');
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
-
-  const copyCode = async () => {
-    const text = extractPlainText(children);
-    if (!text) return;
-    if (!await copyToClipboard(text)) {
-      toast({ title: t('common:copyFailed'), tone: 'bad' });
-      return;
-    }
-    setCopied(true);
-    window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setCopied(false), 1800);
-  };
+  const codeText = useMemo(() => extractPlainText(children), [children]);
 
   return (
     <div className="group/code relative">
@@ -280,15 +263,15 @@ function CodePre({ children, ...props }: ComponentProps<'pre'>) {
       >
         {children}
       </pre>
-      <button
-        type="button"
-        onClick={copyCode}
-        aria-label={copied ? t('message.copied') : t('message.copyCode')}
-        title={copied ? t('message.copied') : t('message.copyCode')}
-        className="motion-fast absolute right-2 top-2 grid size-6 place-items-center rounded border border-line bg-panel/90 text-dim opacity-0 transition-opacity hover:border-line-strong hover:text-fg focus-visible:opacity-100 group-hover/code:opacity-100"
-      >
-        {copied ? <Check size={12} className="text-ok" aria-hidden /> : <Copy size={12} aria-hidden />}
-      </button>
+      {codeText && (
+        <CopyButton
+          text={codeText}
+          label={t('message.copyCode')}
+          showText={false}
+          size="xs"
+          className="absolute right-2 top-2 border border-line bg-panel/90 opacity-0 focus-visible:opacity-100 group-hover/code:opacity-100"
+        />
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, StatusPill, Textarea, ToggleChips } from '../../ui';
+import { Button, Dialog, DialogContent, DialogFooter, Field, IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, StatusPill, Textarea, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatDateTime } from '../../lib/format';
 import { silencePreviewState, useCreateSilence, useSilenceLabels, useSilencePreview, type Matcher, type PreviewConfirmation } from './api';
@@ -80,6 +80,7 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
     if (!open) return;
     setConditions(seedConditions(seed));
     setDuration('2h');
+    setCustomEnd(localInput(new Date(Date.now() + 2 * 3600_000)));
     setComment('');
     setTried(false);
     setConfirmation(null);
@@ -131,13 +132,15 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
           <ul className="flex flex-col overflow-hidden rounded-lg border border-line">
             {shown.length === 0 && <li className="px-3 py-2.5 text-[13px] text-muted">{t('dialog.noConditions')}</li>}
             {shown.map(c => (
-              <li key={c.key} className="ui-reveal flex items-center gap-2 border-t border-panel-2 py-1.5 pl-3 pr-1.5 first:border-t-0">
+              <li key={c.key} className="ui-reveal flex flex-wrap items-center gap-2 border-t border-panel-2 py-1.5 pl-3 pr-1.5 first:border-t-0">
                 {c.fixed ? (
-                  <span className="w-[110px] shrink-0 truncate font-mono text-[12.5px] text-code-fg sm:w-[150px]" title={c.name}>{c.name}</span>
+                  <Tooltip content={c.name}>
+                    <span className="w-[110px] shrink-0 truncate font-mono text-[12.5px] text-code-fg sm:w-[150px]">{c.name}</span>
+                  </Tooltip>
                 ) : (
                   <div className="w-[110px] shrink-0 sm:w-[150px]">
                     <Select value={c.name || undefined} onValueChange={name => update(c.key, { name })}>
-                      <SelectTrigger aria-label={t('dialog.label')} aria-invalid={tried && !labelName.test(c.name) ? true : undefined} className="h-7 font-mono text-[12.5px]"><SelectValue placeholder={t('dialog.pickLabel')} /></SelectTrigger>
+                      <SelectTrigger aria-label={t('dialog.label')} aria-invalid={tried && !labelName.test(c.name) ? true : undefined} className="h-8 font-mono text-[12.5px]"><SelectValue placeholder={t('dialog.pickLabel')} /></SelectTrigger>
                       <SelectContent>
                         {knownNames.map(name => <SelectItem key={name} value={name}><span className="font-mono">{name}</span></SelectItem>)}
                       </SelectContent>
@@ -148,25 +151,31 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
                   single aria-label={t('dialog.operator')} value={[c.is_equal ? 'eq' : 'ne']}
                   onChange={([op]) => update(c.key, { is_equal: op === 'eq' })}
                   options={[{ value: 'eq', label: t('dialog.is') }, { value: 'ne', label: t('dialog.isNot') }]}
-                  className="shrink-0 [&>button]:h-6 [&>button]:px-2 [&>button]:text-xs"
+                  className="shrink-0 [&>button]:px-2 [&>button]:text-xs"
                 />
                 {c.fixed ? (
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]" title={c.value}>{c.value}</span>
+                  <Tooltip content={c.value}>
+                    <span className="min-w-[100px] flex-1 truncate font-mono text-[12.5px]">{c.value}</span>
+                  </Tooltip>
                 ) : (
                   <>
                     <Input
                       value={c.value} onChange={event => update(c.key, { value: event.target.value })} list={`${listId}-${c.key}`}
                       placeholder={t('dialog.value')} aria-label={t('dialog.value')} aria-invalid={tried && c.value.trim() === '' ? true : undefined}
-                      className="h-7 min-w-[120px] flex-1 font-mono text-[12.5px]"
+                      className="min-w-[120px] flex-1 font-mono text-[12.5px]"
                     />
                     <datalist id={`${listId}-${c.key}`}>
                       {(labels.data?.labels[c.name] ?? []).map(value => <option key={value} value={value} />)}
                     </datalist>
                   </>
                 )}
-                <button type="button" onClick={() => (c.fixed ? update(c.key, { on: false }) : remove(c.key))} aria-label={t('dialog.remove')} className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
+                <IconButton
+                  label={t('dialog.remove')}
+                  tone="danger"
+                  onClick={() => (c.fixed ? update(c.key, { on: false }) : remove(c.key))}
+                >
                   <X size={14} aria-hidden />
-                </button>
+                </IconButton>
               </li>
             ))}
           </ul>
@@ -174,10 +183,12 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-dim">{t('dialog.alsoMatch')}</span>
               {offered.map(c => (
-                <button key={c.key} type="button" onClick={() => update(c.key, { on: true })} title={`${c.name}=${c.value}`}
-                  className="motion-fast inline-flex max-w-[260px] items-center gap-1 truncate rounded-md border border-dashed border-line-strong px-1.5 font-mono text-[11.5px] leading-5 text-muted transition-colors hover:border-accent-fg hover:text-fg active:scale-[0.97]">
-                  <Plus size={11} aria-hidden className="shrink-0" />{c.name}<span className="text-dim">=</span><span className="truncate">{c.value}</span>
-                </button>
+                <Tooltip key={c.key} content={`${c.name}=${c.value}`}>
+                  <button type="button" onClick={() => update(c.key, { on: true })}
+                    className="motion-fast inline-flex max-w-[260px] items-center gap-1 truncate rounded-md border border-dashed border-line-strong px-1.5 font-mono text-[11.5px] leading-5 text-muted transition-colors hover:border-accent-fg hover:text-fg active:scale-[0.97]">
+                    <Plus size={11} aria-hidden className="shrink-0" />{c.name}<span className="text-dim">=</span><span className="truncate">{c.value}</span>
+                  </button>
+                </Tooltip>
               ))}
             </div>
           )}

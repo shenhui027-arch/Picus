@@ -1,8 +1,8 @@
 import { AlertTriangle, CheckCircle2, ExternalLink, FileText } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Badge, Button, buttonClass, Dialog, DialogContent, DialogFooter, Spinner } from '../../ui';
+import { Badge, BlockError, Button, buttonClass, Dialog, DialogContent, DialogFooter, Spinner } from '../../ui';
 import { cx } from '../../ui/cx';
 import { usePageTemplates } from '../reports/api';
 import { ConvertReportError, useConvertConversationReport } from './api';
@@ -49,6 +49,7 @@ function ConvertReportForm({
   const templates = usePageTemplates(true, 'assistant');
   const convert = useConvertConversationReport(conversationId);
   const [selectedKey, setSelectedKey] = useState(defaultTemplateKey ?? '');
+  const radioRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const items = templates.data?.items ?? [];
   const activeKey = items.find(tpl => tpl.key === selectedKey)?.key ?? items[0]?.key ?? '';
   const receipt = convert.data;
@@ -89,16 +90,14 @@ function ConvertReportForm({
           <span>{t('convert.loadingTemplates')}</span>
         </div>
       ) : templates.isError ? (
-        <p role="alert" className="m-0 text-xs text-bad">
-          {t('convert.templatesFailed')}
-        </p>
+        <BlockError message={t('convert.templatesFailed')} onRetry={() => void templates.refetch()} />
       ) : (
         <div
           role="radiogroup"
           aria-label={t('convert.selectTemplate')}
           className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2"
         >
-          {items.map(tpl => {
+          {items.map((tpl, idx) => {
             const active = activeKey === tpl.key;
             const name = tReports(`templates.titles.${tpl.key}`, { defaultValue: tpl.title || tpl.key });
             const summary = tReports(`templates.summaries.${tpl.key}`, { defaultValue: '' });
@@ -106,10 +105,21 @@ function ConvertReportForm({
             return (
               <button
                 key={tpl.key}
+                ref={el => {
+                  radioRefs.current[idx] = el;
+                }}
                 type="button"
                 role="radio"
                 aria-checked={active}
+                tabIndex={active ? 0 : -1}
                 onClick={() => setSelectedKey(tpl.key)}
+                onKeyDown={e => {
+                  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+                  e.preventDefault();
+                  const nextIdx = (idx + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                  setSelectedKey(items[nextIdx].key);
+                  radioRefs.current[nextIdx]?.focus();
+                }}
                 className={cx(
                   'flex flex-col gap-1 rounded-xl border p-3 text-left motion-fast transition-colors',
                   active
@@ -141,10 +151,7 @@ function ConvertReportForm({
               {issues.map((iss, idx) => (
                 <li key={`${iss.code}-${idx}`} className="flex items-start gap-1.5">
                   <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
-                  <span>
-                    <span className="font-mono">{iss.code}</span>
-                    {iss.hint ? ` — ${iss.hint}` : ''}
-                  </span>
+                  <span>{iss.hint || t('convert.issueFallback')}</span>
                 </li>
               ))}
             </ul>

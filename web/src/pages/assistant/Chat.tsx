@@ -1,12 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUpRight, Info } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUpRight, Info, MessageSquareOff } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import type { PageSubject } from '../../lib/assistantDock';
-import { useMe } from '../../lib/session';
-import { Button, buttonClass, EmptyState, Tooltip, toast } from '../../ui';
+import { useIsAdmin } from '../../lib/session';
+import { Button, buttonClass, EmptyState, SkeletonRows, Tooltip, toast } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import type { PageTemplate } from '../reports/types';
 import { Composer, type ComposerSettings } from './Composer';
@@ -137,7 +137,7 @@ interface ChatProps {
 export function Chat({ id, onOpen, variant, header, subject = null, onDismissSubject, prompt, initialTemplateKey, onTemplateConsumed, inputRef: givenInputRef }: ChatProps) {
   const client = useQueryClient();
   const { t, i18n } = useTranslation('assistant');
-  const me = useMe();
+  const isAdmin = useIsAdmin();
   const models = useChatModels();
   const detail = useConversation(id);
   const templatesQuery = usePageTemplates(true, 'assistant');
@@ -529,8 +529,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   }
 
   const panel = variant === 'panel';
-  const isAdmin = me.data?.role === 'admin';
   const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  const unavailable = id !== undefined && messages.length === 0 && (notFound || detail.isError);
   const title = detail.data?.conversation.title || t('newConversation');
   const canNew = id !== undefined || draft !== '';
   const startNew = () => {
@@ -581,9 +581,9 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
 
   let body;
   if (id !== undefined && messages.length === 0) {
-    if (detail.isPending) body = <p role="status" className="m-0 pt-10 text-[13px] text-dim">{t('page.loading')}</p>;
-    else if (notFound) body = <EmptyState title={t('page.notFound')} action={<Button onClick={startNew}>{t('newConversation')}</Button>} />;
-    else if (detail.isError) body = <EmptyState tone="bad" title={t('page.loadFailed', { error: detail.error.message })} action={<Button onClick={() => void detail.refetch()}>{t('page.retry')}</Button>} />;
+    if (detail.isPending) body = <div className="pt-8"><SkeletonRows rows={4} label={t('page.loading')} /></div>;
+    else if (notFound) body = <EmptyState icon={<MessageSquareOff size={20} />} title={t('page.notFound')} action={<Button size="sm" onClick={startNew}>{t('newConversation')}</Button>} />;
+    else if (detail.isError) body = <EmptyState tone="bad" icon={<AlertTriangle size={20} />} title={t('page.loadFailed', { error: detail.error.message })} action={<Button size="sm" onClick={() => void detail.refetch()}>{t('page.retry')}</Button>} />;
     else body = <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} centered={!panel} />;
   } else if (id === undefined && messages.length === 0) {
     // The same moment as above: the welcome does not flash back while the first message is being set up.
@@ -616,12 +616,12 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     // A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's.
     <div className="@container flex h-full flex-col">
       {header({
-        id,
+        id: unavailable ? undefined : id,
         title,
         busy: working,
         canNew,
         onNew: startNew,
-        canConvert,
+        canConvert: unavailable ? false : canConvert,
         onConvert: () => setConvertState({ open: true }),
         onBeforeDelete: () => working && stop(),
       })}
@@ -658,53 +658,55 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         </Tooltip>
       </div>
       {/* The same gutters as the messages' scroll area, so the input lines up with the text above it. */}
-      <div ref={composerRef} className={`shrink-0 ${panel ? '' : 'overflow-hidden [scrollbar-gutter:stable_both-edges]'}`}>
-        {detail.data?.conversation.role_cap === 'viewer' && (
-          <p className={`${note} flex items-center gap-1.5 pb-1.5 text-xs text-dim`}>
-            <Info size={13} aria-hidden className="shrink-0" />
-            {t('page.viewerCap')}
-          </p>
-        )}
-        {sendError && (
-          <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
-            {sendError}
-          </p>
-        )}
-        <Composer
-          variant={variant}
-          models={enabled}
-          defaultId={defaultId}
-          modelsLoading={models.isPending}
-          modelsError={models.error?.message}
-          missing={missing}
-          empty={messages.length === 0}
-          hideDisclaimer={centered}
-          onRetryModels={() => void models.refetch()}
-          isAdmin={isAdmin}
-          busy={working}
-          draft={draft}
-          onDraft={setDraft}
-          inputRef={inputRef}
-          settings={{ modelId: model?.id ?? null, reasoning, useKnowledge }}
-          onSettings={next => {
-            if (next.modelId !== undefined) setPicked(next.modelId);
-            if (next.reasoning !== undefined) setReasoningPick(next.reasoning);
-            if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
-          }}
-          subject={subject}
-          lastSubject={lastSubject}
-          onDismissSubject={onDismissSubject}
-          templates={templateItems}
-          template={selectedTemplate}
-          onTemplateChange={setSelectedTemplate}
-          usage={detail.data?.usage}
-          replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
-          onSend={() => void reply(draft.trim())}
-          onStop={stop}
-          onSteer={busy ? steer : undefined}
-        />
-        {centered && !missing && <Examples onPick={pick} className="ui-reveal mx-auto w-full max-w-[848px] px-6 pb-2 pt-5" />}
-      </div>
+      {!unavailable && (
+        <div ref={composerRef} className={`shrink-0 ${panel ? '' : 'overflow-hidden [scrollbar-gutter:stable_both-edges]'}`}>
+          {detail.data?.conversation.role_cap === 'viewer' && (
+            <p className={`${note} flex items-center gap-1.5 pb-1.5 text-xs text-dim`}>
+              <Info size={13} aria-hidden className="shrink-0" />
+              {t('page.viewerCap')}
+            </p>
+          )}
+          {sendError && (
+            <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
+              {sendError}
+            </p>
+          )}
+          <Composer
+            variant={variant}
+            models={enabled}
+            defaultId={defaultId}
+            modelsLoading={models.isPending}
+            modelsError={models.error?.message}
+            missing={missing}
+            empty={messages.length === 0}
+            hideDisclaimer={centered}
+            onRetryModels={() => void models.refetch()}
+            isAdmin={isAdmin}
+            busy={working}
+            draft={draft}
+            onDraft={setDraft}
+            inputRef={inputRef}
+            settings={{ modelId: model?.id ?? null, reasoning, useKnowledge }}
+            onSettings={next => {
+              if (next.modelId !== undefined) setPicked(next.modelId);
+              if (next.reasoning !== undefined) setReasoningPick(next.reasoning);
+              if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
+            }}
+            subject={subject}
+            lastSubject={lastSubject}
+            onDismissSubject={onDismissSubject}
+            templates={templateItems}
+            template={selectedTemplate}
+            onTemplateChange={setSelectedTemplate}
+            usage={detail.data?.usage}
+            replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
+            onSend={() => void reply(draft.trim())}
+            onStop={stop}
+            onSteer={busy ? steer : undefined}
+          />
+          {centered && !missing && <Examples onPick={pick} className="ui-reveal mx-auto w-full max-w-[848px] px-6 pb-2 pt-5" />}
+        </div>
+      )}
       {centered && (
         <div className="flex min-h-0 flex-[1.4] items-end justify-center pb-4">
           <p className="m-0 text-center text-[11px] leading-4 text-dim">{t('page.disclaimer')}</p>

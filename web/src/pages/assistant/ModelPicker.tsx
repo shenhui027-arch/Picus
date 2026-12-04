@@ -2,7 +2,7 @@ import { Check, ChevronDown, ChevronRight, Gauge, Search } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatTokens, fullTokens } from '../../lib/tokens';
-import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
+import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 import type { ModelOption } from './api';
 import type { Reasoning } from './types';
 
@@ -211,7 +211,11 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, faile
                     <span className={`min-w-0 truncate ${selected ? 'font-medium text-fg' : 'text-fg'}`}>{model.name}</span>
                     {model.id === defaultId && <span className="shrink-0 text-[11px] text-dim">{t('model.default')}</span>}
                     <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-dim">
-                      {model.context_window > 0 && <span title={t('model.window', { size: fullTokens(model.context_window) })}>{formatTokens(model.context_window)}</span>}
+                      {model.context_window > 0 && (
+                        <Tooltip content={t('model.window', { size: fullTokens(model.context_window) })}>
+                          <span>{formatTokens(model.context_window)}</span>
+                        </Tooltip>
+                      )}
                       <Check size={14} aria-hidden className={`text-accent-fg ${selected ? '' : 'invisible'}`} />
                     </span>
                   </div>

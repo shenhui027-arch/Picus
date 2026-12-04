@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BookmarkPlus,
   ChevronDown,
@@ -22,7 +23,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { useMe, useTimezone } from '../../lib/session';
+import { useIsAdmin, useTimezone } from '../../lib/session';
 import {
   Badge,
   Button,
@@ -34,6 +35,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
+  IconButton,
   Page,
   PageHeader,
   Select,
@@ -42,6 +44,7 @@ import {
   SelectTrigger,
   SelectValue,
   Spinner,
+  Tooltip,
   toast,
 } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -51,6 +54,7 @@ import {
   describeError,
   fetchVersionExport,
   forgetDeletedPage,
+  loadDeletedPages,
   rememberDeletedPage,
   useDeletePage,
   usePageDetail,
@@ -65,18 +69,18 @@ import { SaveTemplateDialog } from './SaveTemplateDialog';
 import { ShareDialog } from './ShareDialog';
 import { SubscriptionControl, SubscriptionTargetBadge } from './SubscriptionControl';
 
-function DetailSkeleton() {
+function DetailSkeleton({ label }: { label: string }) {
   return (
-    <div className="space-y-4 animate-pulse motion-reduce:animate-none">
-      <div className="h-24 rounded-[10px] border border-panel-2 bg-panel" />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div role="status" aria-label={label} className="space-y-4">
+      <div aria-hidden className="ui-skeleton h-24 rounded-[10px] border border-panel-2 bg-panel" />
+      <div aria-hidden className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-16 rounded-[10px] border border-panel-2 bg-panel" />
+          <div key={i} className="ui-skeleton h-16 rounded-[10px] border border-panel-2 bg-panel" />
         ))}
       </div>
-      <div className="grid gap-3.5 lg:grid-cols-12">
-        <div className="h-56 rounded-[10px] border border-panel-2 bg-panel lg:col-span-8" />
-        <div className="h-56 rounded-[10px] border border-panel-2 bg-panel lg:col-span-4" />
+      <div aria-hidden className="grid gap-3.5 lg:grid-cols-12">
+        <div className="ui-skeleton h-56 rounded-[10px] border border-panel-2 bg-panel lg:col-span-8" />
+        <div className="ui-skeleton h-56 rounded-[10px] border border-panel-2 bg-panel lg:col-span-4" />
       </div>
     </div>
   );
@@ -90,7 +94,7 @@ export function ReportDetailPage() {
   const timezone = useTimezone();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const me = useMe();
+  const isAdmin = useIsAdmin();
   const { id: rawId, version: rawVersion } = useParams<{ id: string; version?: string }>();
   const [searchParams] = useSearchParams();
   const printMode = searchParams.get('print') === '1';
@@ -134,6 +138,13 @@ export function ReportDetailPage() {
     }
     return list;
   }, [page, versionNum]);
+
+  const sourceSummary = useMemo(() => {
+    if (!page) return '';
+    const names = [...new Set((page.snapshot.sources ?? []).map(s => toolLabel(s.kind)).filter(Boolean))];
+    if (names.length <= 3) return names.join(' · ');
+    return `${names.slice(0, 3).join(' · ')} +${names.length - 3}`;
+  }, [page, toolLabel]);
 
   const handleVersionChange = (nextVal: string) => {
     if (!page) return;
@@ -255,7 +266,7 @@ export function ReportDetailPage() {
     if (detail.isPending) {
       return (
         <Page>
-          <DetailSkeleton />
+          <DetailSkeleton label={t('common:loading')} />
         </Page>
       );
     }
@@ -264,7 +275,11 @@ export function ReportDetailPage() {
   const is404 = detail.error instanceof ApiError && detail.error.status === 404;
   const isVersionUnavailable =
     detail.error instanceof ApiError && detail.error.code === 'pages.version_unavailable';
-  const isAdmin = me.data?.role === 'admin';
+  const isSoftDeleted =
+    is404 &&
+    !isVersionUnavailable &&
+    ((detail.error instanceof ApiError && detail.error.code === 'pages.deleted') ||
+      loadDeletedPages().some(item => item.id === pageId));
   const hasOrigin = Boolean(page?.open_path && page.open_path !== page.path);
   const isHistorical = Boolean(page && versionNum !== null && page.version < page.current_version);
   const canCompare = Boolean(page && page.current_version >= 2);
@@ -287,12 +302,6 @@ export function ReportDetailPage() {
     : page.partial
       ? t('personalTemplates.partialForbidden')
       : '';
-  const sourceSummary = useMemo(() => {
-    if (!page) return '';
-    const names = [...new Set((page.snapshot.sources ?? []).map(s => toolLabel(s.kind)).filter(Boolean))];
-    if (names.length <= 3) return names.join(' · ');
-    return `${names.slice(0, 3).join(' · ')} +${names.length - 3}`;
-  }, [page, toolLabel]);
 
   return (
     <Page className="print:block print:px-0">
@@ -314,7 +323,7 @@ export function ReportDetailPage() {
                   onValueChange={handleVersionChange}
                 >
                   <SelectTrigger
-                    className="h-7 w-auto min-w-[7.5rem] whitespace-nowrap font-mono text-xs"
+                    className="h-8 w-auto min-w-[7.5rem] whitespace-nowrap font-mono text-xs"
                     aria-label={t('detail.versionLabel')}
                   >
                     <SelectValue />
@@ -335,7 +344,7 @@ export function ReportDetailPage() {
             {page && (page.kind === 'investigation' || page.kind === 'postmortem') && hasOrigin && (
               <Link
                 to={page.open_path}
-                className={buttonClass({ variant: 'secondary', size: 'sm' })}
+                className={buttonClass({ variant: 'secondary' })}
               >
                 <ExternalLink size={13} aria-hidden />
                 <span className="hidden sm:inline">{t('detail.openIncident')}</span>
@@ -348,7 +357,6 @@ export function ReportDetailPage() {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
-                    size="sm"
                     variant="secondary"
                     disabled={exportingHtml || exportingWord}
                     aria-label={t('export.button')}
@@ -409,7 +417,7 @@ export function ReportDetailPage() {
             )}
 
             {page && (
-              <Button size="sm" variant="primary" onClick={() => setShareOpen(true)}>
+              <Button variant="primary" onClick={() => setShareOpen(true)}>
                 <Share2 size={13} aria-hidden />
                 {t('gallery.share')}
               </Button>
@@ -417,11 +425,13 @@ export function ReportDetailPage() {
 
             {page && (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="secondary" aria-label={t('detail.moreActions')} className="px-2">
-                    <MoreHorizontal size={14} aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
+                <Tooltip content={t('detail.moreActions')}>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton label={t('detail.moreActions')} tooltip={false}>
+                      <MoreHorizontal size={14} aria-hidden />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                </Tooltip>
                 <DropdownMenuContent align="end" className="w-56">
                   <DropdownMenuItem
                     disabled={!canCompare}
@@ -444,16 +454,17 @@ export function ReportDetailPage() {
                       <span>{t('share.openSource')}</span>
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem
-                    disabled={!canSaveTemplate}
-                    title={!canSaveTemplate ? saveTemplateDisabledTip : undefined}
-                    onSelect={() => {
-                      if (canSaveTemplate) setSaveTplOpen(true);
-                    }}
-                  >
-                    <BookmarkPlus size={14} aria-hidden className="text-muted" />
-                    <span>{t('personalTemplates.saveButton')}</span>
-                  </DropdownMenuItem>
+                  <Tooltip content={saveTemplateDisabledTip} disabled={canSaveTemplate || !saveTemplateDisabledTip}>
+                    <DropdownMenuItem
+                      disabled={!canSaveTemplate}
+                      onSelect={() => {
+                        if (canSaveTemplate) setSaveTplOpen(true);
+                      }}
+                    >
+                      <BookmarkPlus size={14} aria-hidden className="text-muted" />
+                      <span>{t('personalTemplates.saveButton')}</span>
+                    </DropdownMenuItem>
+                  </Tooltip>
                   {page.can_delete && (
                     <>
                       <DropdownMenuSeparator />
@@ -510,7 +521,7 @@ export function ReportDetailPage() {
               {page.mode === 'algorithm_only' && (
                 <>
                   <Badge tone="neutral">{tInvestigate('algorithmOnly')}</Badge>
-                  {me.data?.role === 'admin' && (
+                  {isAdmin && (
                     <Link to="/settings/models" className="font-medium text-accent-fg hover:underline">{tInvestigate('modelsLink')}</Link>
                   )}
                 </>
@@ -533,11 +544,12 @@ export function ReportDetailPage() {
         </div>
       </header>
       {detail.isPending ? (
-        <DetailSkeleton />
+        <DetailSkeleton label={t('common:loading')} />
       ) : detail.isError || !page ? (
         <div className="rounded-[12px] border border-line bg-panel">
           <EmptyState
             tone={is404 ? 'neutral' : 'bad'}
+            icon={is404 ? <FileText size={20} /> : <AlertTriangle size={20} />}
             title={
               isVersionUnavailable
                 ? t('detail.versionUnavailableTitle')
@@ -546,39 +558,34 @@ export function ReportDetailPage() {
                   : t('detail.loadFailed')
             }
             action={
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Link
-                  to="/reports"
-                  className={buttonClass({ variant: 'secondary', size: 'sm' })}
-                >
-                  <ArrowLeft size={13} aria-hidden />
-                  {t('detail.backToGallery')}
-                </Link>
-                {is404 && versionNum !== null && (
-                  <Link
-                    to={`/reports/${pageId}`}
-                    className={buttonClass({ variant: 'secondary', size: 'sm' })}
-                  >
-                    {t('detail.backToLatest')}
-                  </Link>
-                )}
-                {is404 && isAdmin && !isVersionUnavailable && (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={restorePage.isPending}
-                    onClick={handleRestore}
-                  >
-                    <RotateCcw size={13} aria-hidden />
-                    {t('restore.action')}
-                  </Button>
-                )}
-                {!is404 && (
-                  <Button size="sm" variant="primary" onClick={() => void detail.refetch()}>
-                    {t('gallery.retry')}
-                  </Button>
-                )}
-              </div>
+              (is404 && versionNum !== null) || (isSoftDeleted && isAdmin) || !is404 ? (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {is404 && versionNum !== null && (
+                    <Link
+                      to={`/reports/${pageId}`}
+                      className={buttonClass({ variant: 'secondary', size: 'sm' })}
+                    >
+                      {t('detail.backToLatest')}
+                    </Link>
+                  )}
+                  {isSoftDeleted && isAdmin && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={restorePage.isPending}
+                      onClick={handleRestore}
+                    >
+                      <RotateCcw size={13} aria-hidden />
+                      {t('restore.action')}
+                    </Button>
+                  )}
+                  {!is404 && (
+                    <Button size="sm" variant="primary" onClick={() => void detail.refetch()}>
+                      {t('gallery.retry')}
+                    </Button>
+                  )}
+                </div>
+              ) : undefined
             }
           >
             {isVersionUnavailable

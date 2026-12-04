@@ -352,6 +352,7 @@
     "generating": "Generating…",
     "success": "Report created. Open it now or review omitted blocks below.",
     "close": "Done",
-    "failed": "Could not generate report"
+    "failed": "Could not generate report",
+    "issueFallback": "Some content did not match the template requirements"
   }
 }

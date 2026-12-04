@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Button } from '../../ui';
+import { BlockError, Button, StatusDot, type Tone } from '../../ui';
 import { incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { Judgment, Relation } from './api';
 import { useDecideJudgment, useJudgments } from './api';
 import { InvestigateRefChips } from './EvidenceChips';
 
 const order: Relation[] = ['cause', 'symptom', 'unknown', 'unrelated'];
-const dot: Record<Relation, string> = { cause: 'bg-bad', symptom: 'bg-warn', unknown: 'bg-line-strong', unrelated: 'bg-panel-2 ring-1 ring-line-strong' };
+const relationTone: Record<Relation, Tone> = { cause: 'bad', symptom: 'warn', unknown: 'neutral', unrelated: 'neutral' };
 
 /** One judgment: the incident, why, and what a person may do about it. */
 function Row({ item, reportId, canOperate }: { item: Judgment; reportId: number; canOperate: boolean }) {
@@ -56,9 +56,7 @@ export function RelatedAlerts({ reportId, canOperate, heading }: { reportId: num
   const judgments = useJudgments(reportId, true);
   if (judgments.isError) {
     return (
-      <p role="alert" className="m-0 text-[13px] text-bad-text">
-        {t('related.loadFailed', { message: judgments.error.message })} <button type="button" className="font-semibold underline" onClick={() => void judgments.refetch()}>{t('retry')}</button>
-      </p>
+      <BlockError message={t('related.loadFailed', { message: judgments.error.message })} retryLabel={t('retry')} onRetry={() => void judgments.refetch()} className="px-0 py-2" />
     );
   }
   const items = judgments.data?.items ?? [];
@@ -73,7 +71,7 @@ export function RelatedAlerts({ reportId, canOperate, heading }: { reportId: num
           return (
             <section key={relation} aria-label={t(`related.relation.${relation}`)}>
               <h4 className="mb-0.5 flex items-center gap-1.5 text-xs font-medium text-muted">
-                <span aria-hidden className={`inline-block size-1.5 rounded-full ${dot[relation]}`} />
+                <StatusDot tone={relationTone[relation]} size="xs" />
                 {t(`related.relation.${relation}`)} <span className="text-dim">{group.length}</span>
               </h4>
               <ul className="text-[13px]">

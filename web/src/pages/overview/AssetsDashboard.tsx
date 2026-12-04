@@ -6,7 +6,7 @@ import { canVisitPath } from '../../app/nav';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { useMe, useTimezone } from '../../lib/session';
-import { Ago, gridRow, LegendItem, Meter, StackBar, StatusDot, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, Badge, BlockError, gridRow, LegendItem, Meter, StackBar, StatusDot, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { endpointText, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
 import { LivenessBadge } from '../devices/blocks';
@@ -60,12 +60,12 @@ const assetChangePrefixes = [
   'terminal.',
 ];
 
-// Severity as ink: the two worst share red, told apart by strength.
+// Match LevelBadge tones in security/parts.tsx.
 const levelInk: Record<Level, string> = {
   critical: 'var(--color-bad)',
-  high: 'color-mix(in srgb, var(--color-bad) 55%, var(--color-panel))',
-  medium: 'var(--color-warn)',
-  low: 'var(--color-info)',
+  high: 'var(--color-warn)',
+  medium: 'var(--color-info)',
+  low: 'var(--color-line-strong)',
 };
 
 function averagePercent(values: (number | null | undefined)[]): string {
@@ -77,17 +77,21 @@ function averagePercent(values: (number | null | undefined)[]): string {
 function HostsOverviewPanel({
   items,
   loading,
+  error,
+  onRetry,
   scrollHeight,
   scrollAt,
   className,
 }: {
   items: Device[];
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
   className?: string;
 }) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation(['common', 'devices']);
   const timezone = useTimezone();
 
   if (loading) {
@@ -97,10 +101,17 @@ function HostsOverviewPanel({
       </HomePanel>
     );
   }
+  if (error && items.length === 0) {
+    return (
+      <HomePanel title={t('overview.dashboard.hostsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
+        <BlockError message={t('loadFailed')} onRetry={onRetry} />
+      </HomePanel>
+    );
+  }
   if (items.length === 0) return null;
 
   const abnormal = items.filter(device => device.health !== 'ok').length;
-  const online = items.length - abnormal;
+  const online = items.filter(device => device.health !== 'offline').length;
   const sorted = [...items]
     .sort((a, b) => {
       const rank = hostHealthRank[a.health] - hostHealthRank[b.health];
@@ -123,7 +134,7 @@ function HostsOverviewPanel({
       action={
         <span className="flex items-center gap-3">
           {abnormal > 0 && (
-            <Link to="/devices?health=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad-text hover:text-bad')}>
+            <Link to="/devices?health=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
               <StatusDot tone="bad" size="xs" />
               <span>{t('overview.dashboard.abnormalHosts')}</span>
             </Link>
@@ -135,21 +146,26 @@ function HostsOverviewPanel({
         </span>
       }
     >
-      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2.5 2xl:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
+      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] 2xl:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
         {sorted.map(device => {
           const metrics = currentMetrics(device);
+          const waiting = device.health === 'offline' && device.last_seen_at === null;
           return (
             <li key={device.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
               <Link to={`/devices/hosts/${device.id}`} data-quiet-focus className={cx(gridRow, 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}>
-                <StatusDot tone={hostDotTone[device.health]} size="xs" />
+                <StatusDot tone={waiting ? 'neutral' : hostDotTone[device.health]} size="xs" />
                 <span className="flex min-w-0 items-baseline gap-2.5">
                   <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
                   {device.primary_ip && <span className="hidden shrink-0 font-mono text-xs text-dim 2xl:inline">{device.primary_ip}</span>}
                 </span>
                 <TagCell>
-                  <DeviceStatus device={device} />
+                  {device.health === 'offline' ? (
+                    <Badge tone={waiting ? 'neutral' : 'bad'}>{waiting ? t('devices:status.waiting') : t('devices:status.offline')}</Badge>
+                  ) : (
+                    <DeviceStatus device={device} />
+                  )}
                 </TagCell>
-                <span className="flex items-center gap-3">
+                <span className="hidden items-center gap-3 @[520px]:flex">
                   <Meter label={t('overview.dashboard.cpu')} value={metrics?.cpu_percent} />
                   <Meter label={t('overview.dashboard.mem')} value={metrics?.memory_percent} />
                   <Meter label={t('overview.dashboard.disk')} value={metrics?.disk_percent} />
@@ -187,6 +203,8 @@ function SecurityFindingsPanel({
   items,
   total,
   loading,
+  error,
+  onRetry,
   scrollHeight,
   scrollAt,
   className,
@@ -194,6 +212,8 @@ function SecurityFindingsPanel({
   items: Finding[];
   total: number;
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
   className?: string;
@@ -206,6 +226,13 @@ function SecurityFindingsPanel({
     return (
       <HomePanel title={t('overview.dashboard.securityFindingsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
         <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (error && items.length === 0) {
+    return (
+      <HomePanel title={t('overview.dashboard.securityFindingsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
+        <BlockError message={t('loadFailed')} onRetry={onRetry} />
       </HomePanel>
     );
   }
@@ -293,6 +320,8 @@ function MiddlewareOverviewPanel({
   items,
   total,
   loading,
+  error,
+  onRetry,
   scrollHeight,
   scrollAt,
   className,
@@ -300,6 +329,8 @@ function MiddlewareOverviewPanel({
   items: MiddlewareInstance[];
   total: number;
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
   className?: string;
@@ -310,6 +341,13 @@ function MiddlewareOverviewPanel({
     return (
       <HomePanel title={t('common:overview.dashboard.middlewareTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
         <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (error && items.length === 0) {
+    return (
+      <HomePanel title={t('common:overview.dashboard.middlewareTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
+        <BlockError message={t('common:loadFailed')} onRetry={onRetry} />
       </HomePanel>
     );
   }
@@ -469,7 +507,7 @@ export function AssetsDashboard({
   changes: Change[] | null | undefined;
 }) {
   // Every namespace the panels below use loads here, in one wait: a panel suspending on its own words can freeze a cold load.
-  useTranslation(['common', 'home', 'topology', 'security', ...allRuleNamespaces]);
+  useTranslation(['common', 'home', 'topology', 'security', 'devices', ...allRuleNamespaces]);
   const hasHosts = countItems.devices?.state === 'ok' && (countItems.devices.counts?.hosts ?? 0) > 0;
   const hasMiddleware = countItems.devices?.state === 'ok' && (countItems.devices.counts?.middleware ?? 0) > 0;
   const hasSecurity = countItems.security?.state === 'ok' && (countItems.security.counts?.total ?? 0) > 0;
@@ -501,15 +539,18 @@ export function AssetsDashboard({
 
   const hostItems = devicesQuery.data?.items ?? [];
   const hostsLoading = hasHosts && devicesQuery.isPending && !devicesQuery.data;
-  const showHosts = hostsLoading || (hasHosts && hostItems.length > 0);
+  const hostsError = hasHosts && devicesQuery.isError && !devicesQuery.data;
+  const showHosts = hostsLoading || hostsError || (hasHosts && hostItems.length > 0);
 
   const middlewareItems = middlewareQuery.data?.items ?? [];
   const middlewareLoading = hasMiddleware && middlewareQuery.isPending && !middlewareQuery.data;
-  const showMiddleware = middlewareLoading || (hasMiddleware && middlewareItems.length > 0);
+  const middlewareError = hasMiddleware && middlewareQuery.isError && !middlewareQuery.data;
+  const showMiddleware = middlewareLoading || middlewareError || (hasMiddleware && middlewareItems.length > 0);
 
   const findingItems = findingsQuery.data?.items ?? [];
   const findingsLoading = hasSecurity && findingsQuery.isPending && !findingsQuery.data;
-  const showSecurity = findingsLoading || (hasSecurity && findingItems.length > 0);
+  const findingsError = hasSecurity && findingsQuery.isError && !findingsQuery.data;
+  const showSecurity = findingsLoading || findingsError || (hasSecurity && findingItems.length > 0);
 
   const showChanges = assetChanges.length > 0;
 
@@ -527,6 +568,8 @@ export function AssetsDashboard({
           items={findingItems}
           total={findingsQuery.data?.total ?? findingItems.length}
           loading={findingsLoading}
+          error={findingsError}
+          onRetry={() => void findingsQuery.refetch()}
           scrollHeight="md"
           scrollAt={isFullRow('security') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'security' ? 'xl:col-span-2' : undefined}
@@ -536,6 +579,8 @@ export function AssetsDashboard({
         <HostsOverviewPanel
           items={hostItems}
           loading={hostsLoading}
+          error={hostsError}
+          onRetry={() => void devicesQuery.refetch()}
           scrollHeight="md"
           scrollAt={isFullRow('hosts') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'hosts' ? 'xl:col-span-2' : undefined}
@@ -546,6 +591,8 @@ export function AssetsDashboard({
           items={middlewareItems}
           total={middlewareQuery.data?.total ?? middlewareItems.length}
           loading={middlewareLoading}
+          error={middlewareError}
+          onRetry={() => void middlewareQuery.refetch()}
           scrollHeight="md"
           scrollAt={isFullRow('middleware') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'middleware' ? 'xl:col-span-2' : undefined}

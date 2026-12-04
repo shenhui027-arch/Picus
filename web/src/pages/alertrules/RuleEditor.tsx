@@ -6,7 +6,7 @@ import { ApiError } from '../../lib/api';
 import { diffValues, issueAt, useCatalogBatch, useCatalogEntry, useCatalogRestore, useCatalogSave, type CatalogIssue, type FieldChange } from '../../lib/catalog';
 import { SaveDialog } from '../../ui/catalog';
 import { formatNumber } from '../../lib/format';
-import { Button, Drawer, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, toast, ToggleChips } from '../../ui';
+import { Button, Drawer, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
 import { fetchInstant } from '../telemetry/metricsApi';
 import { layerFor, rulesDir, toInput, toValue, useRulesRefresh, type Rule, type RuleInput, type RuleValue, type SeverityLevel } from './api';
 import { useRuleFields } from './parts';
@@ -210,7 +210,11 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
         )}
         <Refusable error={field === 'name' || (tried && missing.name)} attempt={attempt}>
           <Field label={t('editor.name')} error={(tried && missing.name ? t('editor.required') : undefined) ?? errorFor('name')}>
-            {control => <Input {...control} data-autofocus autoFocus className="font-mono" value={name} spellCheck={false} disabled={nameLocked} title={nameLocked ? t('editor.nameLocked') : undefined} onChange={event => { setName(event.target.value); touch(); }} />}
+            {control => (
+              <Tooltip content={t('editor.nameLocked')} disabled={!nameLocked}>
+                <Input {...control} data-autofocus autoFocus className="font-mono" value={name} spellCheck={false} disabled={nameLocked} onChange={event => { setName(event.target.value); touch(); }} />
+              </Tooltip>
+            )}
           </Field>
         </Refusable>
 
@@ -272,7 +276,11 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
                 <Select value={severity} onValueChange={value => { setSeverity(value); touch(); }}>
                   <SelectTrigger {...control}><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {severities.map(level => <SelectItem key={level.value} value={level.value}>{`${level.incident_severity} · ${level.value}`}</SelectItem>)}
+                    {severities.map(level => (
+                      <SelectItem key={level.value} value={level.value}>
+                        {`${level.incident_severity} · ${t(`severity.${level.value}`, { defaultValue: level.value })}`}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               )}

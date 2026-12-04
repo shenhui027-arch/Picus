@@ -108,7 +108,7 @@ function RcaCandidateRow({
         {item.object ?? tInv('unknown')}
       </span>
       {item.kind && (
-        <Badge tone="neutral">{tInv(`kind.${item.kind}`, { defaultValue: staticMode ? tInv('unknown') : item.kind })}</Badge>
+        <Badge tone="neutral">{tInv(`kind.${item.kind}`, { defaultValue: item.kind })}</Badge>
       )}
       <div className="flex min-w-[100px] flex-1 items-center gap-2">
         <div className="h-2 min-w-[72px] max-w-[180px] flex-1 overflow-hidden rounded-full bg-panel-2">
@@ -237,9 +237,13 @@ function RcaCandidateRow({
       </div>
 
       {reasonParts.clean && (
-        <p className="m-0 mt-1 truncate pl-6 text-[12px] text-muted" title={reasonParts.clean}>
-          {reasonParts.clean}
-        </p>
+        staticMode ? (
+          <p className="m-0 mt-1 truncate pl-6 text-[12px] text-muted">{reasonParts.clean}</p>
+        ) : (
+          <Tooltip content={reasonParts.clean}>
+            <p className="m-0 mt-1 truncate pl-6 text-[12px] text-muted">{reasonParts.clean}</p>
+          </Tooltip>
+        )
       )}
 
       {staticMode ? detailContent : <Expand open={expanded}>{detailContent}</Expand>}
@@ -263,7 +267,15 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
       return (
         <div className="flex flex-col gap-0.5">
           <p className="m-0 text-[13px] leading-5 text-muted">{rcaVerdictText(data, tInv)}</p>
-          {note && <p className="m-0 truncate text-[12px] text-dim" title={note}>{note}</p>}
+          {note && (
+            staticMode ? (
+              <p className="m-0 truncate text-[12px] text-dim">{note}</p>
+            ) : (
+              <Tooltip content={note}>
+                <p className="m-0 truncate text-[12px] text-dim">{note}</p>
+              </Tooltip>
+            )
+          )}
         </div>
       );
     }
@@ -314,10 +326,16 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
                 <span className="w-4 shrink-0 text-[12px] tabular-nums lining-nums text-dim">{idx + 1}</span>
                 {item.level && (
                   <Badge tone={item.level === 'error' ? 'bad' : 'warn'}>
-                    {staticMode ? t(`table.values.${item.level.toLowerCase()}`, { defaultValue: t('table.values.unknown') }) : item.level}
+                    {t(`table.values.${item.level.toLowerCase()}`, { defaultValue: staticMode ? t('table.values.unknown') : item.level })}
                   </Badge>
                 )}
-                <span className="truncate font-mono text-[12px] text-fg" title={item.label}>{item.label}</span>
+                {staticMode ? (
+                  <span className="truncate font-mono text-[12px] text-fg">{item.label}</span>
+                ) : (
+                  <Tooltip content={item.label}>
+                    <span className="truncate font-mono text-[12px] text-fg">{item.label}</span>
+                  </Tooltip>
+                )}
               </span>
               <span className="shrink-0 font-semibold tabular-nums lining-nums text-fg">
                 {formatMetricValue(item.value, item.unit)}
@@ -406,9 +424,17 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
                   <time dateTime={iso} className="mt-1.5 text-[11px] tabular-nums lining-nums text-fg">
                     {staticMode ? formatAbsDateTime(event.at, timezone) : formatClock(iso, timezone)}
                   </time>
-                  <span className="mt-0.5 line-clamp-2 max-w-[120px] break-words text-[11px] leading-4 text-muted" title={label}>
-                    {label}
-                  </span>
+                  {staticMode ? (
+                    <span className="mt-0.5 line-clamp-2 max-w-[120px] break-words text-[11px] leading-4 text-muted">
+                      {label}
+                    </span>
+                  ) : (
+                    <Tooltip content={label}>
+                      <span className="mt-0.5 line-clamp-2 max-w-[120px] break-words text-[11px] leading-4 text-muted">
+                        {label}
+                      </span>
+                    </Tooltip>
+                  )}
                 </div>
               );
             })}
@@ -543,8 +569,8 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
           })}
           {[...pos.entries()].map(([id, box]) => {
             const { node } = box;
-            const kindLabel = staticMode && node.kind
-              ? tTopology(`kind.${node.kind}`, { defaultValue: t('table.values.unknown') })
+            const kindLabel = node.kind
+              ? tTopology(`kind.${node.kind}`, { defaultValue: staticMode ? t('table.values.unknown') : node.kind })
               : node.kind;
             const tierStyle = tierTokens(layerTierTone(node.kind ?? 'service'));
             const bad = node.status === 'bad' || node.status === 'down';
@@ -749,7 +775,7 @@ export function LogExcerptBlock({
               )}
               {entry.level && (
                 <Badge tone={levelTone[level] ?? 'neutral'}>
-                  {staticMode ? t(`table.values.${level}`, { defaultValue: t('table.values.unknown') }) : entry.level}
+                  {t(`table.values.${level}`, { defaultValue: staticMode ? t('table.values.unknown') : entry.level })}
                 </Badge>
               )}
               {(entry.service || entry.host) && (
