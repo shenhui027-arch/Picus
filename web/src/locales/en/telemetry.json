@@ -289,7 +289,13 @@
       "failed": "Couldn't load log volume",
       "count_one": "{{count, number}} line",
       "count_other": "{{count, number}} lines",
-      "bucket": "Errors {{error}} · Warnings {{warn}} · Other {{other}}"
+      "bucket": "Errors {{error}} · Warnings {{warn}} · Other {{other}}",
+      "levels": {
+        "error": "Errors",
+        "warn": "Warnings",
+        "other": "Other"
+      },
+      "onlyLevel": "Show only {{level}}"
     },
     "facets": {
       "label": "Fields",
