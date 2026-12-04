@@ -52,3 +52,18 @@ describe('scatterLayout', () => {
     expect(scatterLayout([], 600, 260).points).toEqual([]);
   });
 });
+
+describe('scatterLayout on spread-out durations', () => {
+  it('switches to a log axis on powers of ten and counts each slice of time in the strip', () => {
+    const layout = scatterLayout([trace('a', 1_000_000, 12), trace('b', 1_050_000, 30, 1), trace('c', 1_100_000, 2340)], 600, 260);
+    expect(layout.scale).toBe('log');
+    expect(layout.yTicks.map(tick => tick.ms)).toEqual([10, 100, 1000, 10000]);
+    const [a, b, c] = layout.points;
+    // A 12 ms and a 2.3 s trace stand far apart instead of the fast one lying on the floor.
+    expect(a.y - c.y).toBeGreaterThan((layout.plot.bottom - layout.plot.top) * 0.5);
+    expect(a.y).toBeGreaterThan(b.y);
+    expect(b.y).toBeGreaterThan(c.y);
+    expect(layout.bars.reduce((sum, bar) => sum + bar.total, 0)).toBe(3);
+    expect(layout.bars.reduce((sum, bar) => sum + bar.failed, 0)).toBe(1);
+  });
+});

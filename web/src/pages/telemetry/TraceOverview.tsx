@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Badge, Tooltip } from '../../ui';
 import { formatDuration } from './common';
-import { TraceScatter } from './TraceScatter';
+import { durationScale, TraceScatter } from './TraceScatter';
 import type { TraceSummary } from './tracesApi';
 
 /**
@@ -10,13 +10,14 @@ import type { TraceSummary } from './tracesApi';
  * figures then describe that sample only, and say so. `traces` and `truncated` must come from the
  * same search result, so a result kept on screen while the next one loads keeps its own note.
  */
-export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, onSelect, chartHeight }: {
+export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, onSelect, onBrush, chartHeight }: {
   traces: TraceSummary[];
   truncated: boolean;
   dimmed?: boolean;
   activeId?: string | null;
   onActive?: (id: string | null) => void;
   onSelect: (id: string) => void;
+  onBrush?: (start: number, end: number) => void;
   chartHeight?: number;
 }) {
   const { t } = useTranslation('telemetry');
@@ -40,12 +41,13 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
           <span>{t(truncated ? 'traces.overview.slowestInSample' : 'traces.overview.slowest')} <b className="font-semibold tabular-nums text-fg">{formatDuration(slowest)}</b></span>
         )}
         <span className="ml-auto flex items-center gap-3 text-xs text-dim">
+          {durationScale(traces) === 'log' && <span className="ui-reveal">{t('traces.overview.logScale')}</span>}
           <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-accent-fg/70" />{t('traces.filters.ok')}</span>
           <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-bad" />{t('traces.filters.error')}</span>
         </span>
       </div>
       <div className={`px-2 ${chartHeight !== undefined && chartHeight < 200 ? 'pb-1 pt-1.5' : 'pb-2 pt-3'}`}>
-        <TraceScatter traces={traces} height={chartHeight} activeId={activeId} onActive={onActive} onSelect={onSelect} />
+        <TraceScatter traces={traces} height={chartHeight} activeId={activeId} onActive={onActive} onSelect={onSelect} onBrush={onBrush} />
       </div>
     </section>
   );
