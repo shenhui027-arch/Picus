@@ -41,7 +41,7 @@ go_in_docker() {
   shift
   # The whole repository is mounted: the config tests read the shipped application.yaml files under deploy/.
   MSYS_NO_PATHCONV=1 docker run --rm --network "$GATE_NET" -e PICUS_TEST_DATABASE_URL="$TEST_DB_URL" -v "$ROOT:/repo" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
-    -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" "$@" golang:1.24-alpine sh -c "$script"
+    -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" "$@" golang:1.27-alpine sh -c "$script"
 }
 
 test_server() {

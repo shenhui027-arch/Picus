@@ -18,6 +18,6 @@ fi
 MSYS_NO_PATHCONV=1 docker run --rm --add-host=host.docker.internal:host-gateway \
   -e CHUNKEVAL_DOCS=/repo -e CHUNKEVAL_OUT=/repo/chunkeval-out.json -e CHUNKEVAL_DUMP="${CHUNKEVAL_DUMP:+/repo/chunkeval-dump.jsonl}" -e CHUNKEVAL_TOKENIZE="${CHUNKEVAL_TOKENIZE:-}" "${holdout[@]}" \
   -v "$ROOT:/repo" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build -w /repo/server \
-  -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS=-buildvcs=false golang:1.24-alpine \
+  -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS=-buildvcs=false golang:1.27-alpine \
   go test -count=1 -timeout 1h -run TestChunkIntegrity ./internal/knowledge/ 2>&1 | grep -v '^\s*chunkeval_test.go:[0-9]*: {' | tail -5
 echo "results: $ROOT/chunkeval-out.json"

@@ -284,7 +284,10 @@ func (p *parser) runWorker(ctx context.Context, filePath, format string, data []
 		p.log.Error("start parse worker", "command", p.command[0], "error", runErr)
 		return workerResponse{}, userErrorf("服务器无法启动文件解析进程，请联系管理员")
 	case memoryExceeded || runErr != nil:
-		if diagnosis := stderr.String(); memoryExceeded || strings.Contains(diagnosis, "out of memory") || strings.Contains(diagnosis, "cannot allocate memory") {
+		// A runtime that hits the allocation limit does not always report it: Go 1.27's collector can crash
+		// with SIGSEGV instead of "out of memory". A peak near the limit is the reliable sign.
+		nearLimit := peakMemory(cmd.ProcessState) >= workerMemoryLimit*7/8
+		if diagnosis := stderr.String(); memoryExceeded || nearLimit || strings.Contains(diagnosis, "out of memory") || strings.Contains(diagnosis, "cannot allocate memory") {
 			logFailure("memory limit")
 			return workerResponse{}, userErrorf("解析时内存超过上限（%d GiB），文件可能过大或结构异常", workerMemoryLimit>>30)
 		}
