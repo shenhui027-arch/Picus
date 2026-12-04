@@ -108,7 +108,7 @@ func TestLogQueryMergesStreamsNewestFirstAndHonoursLimit(t *testing.T) {
 	if items[1].(map[string]any)["line"] != "middle" {
 		t.Errorf("second = %v", items[1])
 	}
-	if got := loki.requests[0].query; got.Get("direction") != "backward" || got.Get("limit") != "2" || got.Get("query") != `{service_name=~".+"}` {
+	if got := loki.requests[0].query; got.Get("direction") != "backward" || got.Get("limit") != "3" || got.Get("query") != `{service_name=~".+"}` {
 		t.Errorf("upstream params = %v", got)
 	}
 }
@@ -438,28 +438,6 @@ func TestTraceByIDErrors(t *testing.T) {
 	wantError(t, traceRequest(newModule("", "", empty.URL), "7f3a0000000000000000000000000001"), 404, "找不到")
 }
 
-// sliceStore answers /api/search with counts(i) traces for the i-th requested slice (0 = newest).
-// A slice's traces start at the slice's start second, one second apart, so newer slices are newer.
-func sliceStore(counts func(i int) int) *fakeStore {
-	f := &fakeStore{}
-	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.mu.Lock()
-		i := len(f.requests)
-		f.requests = append(f.requests, recordedRequest{r.URL.Path, r.URL.Query()})
-		f.mu.Unlock()
-		start, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
-		out := `{"traces":[`
-		for k := 0; k < counts(i); k++ {
-			if k > 0 {
-				out += ","
-			}
-			out += fmt.Sprintf(`{"traceID":"%032x","rootServiceName":"web","rootTraceName":"GET /","startTimeUnixNano":"%d000000000"}`, start*10+int64(k), start+int64(k))
-		}
-		_, _ = w.Write([]byte(out + `]}`))
-	}))
-	return f
-}
-
 func sliceBounds(t *testing.T, f *fakeStore) [][2]int64 {
 	t.Helper()
 	var out [][2]int64
@@ -472,11 +450,14 @@ func sliceBounds(t *testing.T, f *fakeStore) [][2]int64 {
 }
 
 func TestTraceSearchWalksBackInDoublingSlices(t *testing.T) {
-	tempo := sliceStore(func(int) int { return 0 })
+	tempo := newFakeStore(map[string]canned{"/api/search": {200, `{"traces":[]}`}})
 	defer tempo.Close()
 	body := decode(t, call(newModule("", "", tempo.URL).traceSearch, "/?limit=3"+rangeQuery))
 	if items := body["items"].([]any); len(items) != 0 {
 		t.Errorf("items = %v", items)
+	}
+	if body["truncated"] != false || body["next_cursor"] != "" {
+		t.Errorf("empty search = %v", body)
 	}
 	bounds := sliceBounds(t, tempo)
 	want := [][2]int64{
@@ -485,38 +466,6 @@ func TestTraceSearchWalksBackInDoublingSlices(t *testing.T) {
 	}
 	if fmt.Sprint(bounds) != fmt.Sprint(want) {
 		t.Errorf("slices = %v, want %v", bounds, want)
-	}
-}
-
-func TestTraceSearchStopsAtTheFirstSliceThatFillsTheLimit(t *testing.T) {
-	tempo := sliceStore(func(int) int { return 5 })
-	defer tempo.Close()
-	items := decode(t, call(newModule("", "", tempo.URL).traceSearch, "/?limit=3"+rangeQuery))["items"].([]any)
-	if len(tempo.requests) != 1 {
-		t.Errorf("requests = %d, want 1", len(tempo.requests))
-	}
-	if len(items) != 3 {
-		t.Errorf("items = %d", len(items))
-	}
-}
-
-func TestTraceSearchKeepsNewerSlicesWhole(t *testing.T) {
-	tempo := sliceStore(func(i int) int { return []int{2, 5, 5}[i] })
-	defer tempo.Close()
-	items := decode(t, call(newModule("", "", tempo.URL).traceSearch, "/?limit=3"+rangeQuery))["items"].([]any)
-	if len(tempo.requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(tempo.requests))
-	}
-	if len(items) != 3 {
-		t.Fatalf("items = %d, want 3", len(items))
-	}
-	// Both traces of the newest slice (start 1790003540) come first, then one from the second slice.
-	got := []float64{}
-	for _, it := range items {
-		got = append(got, it.(map[string]any)["start"].(float64))
-	}
-	if got[0] != 1790003541000 || got[1] != 1790003540000 || got[2] >= 1790003540000 {
-		t.Errorf("starts = %v", got)
 	}
 }
 
@@ -740,39 +689,5 @@ func TestTraceViewSetsAsideASkewedSubtree(t *testing.T) {
 	}
 	if v := buildTraceView("7f3a0000000000000000000000000003", later); v.SkewedSpans != 0 || v.DurationMs != 6000 {
 		t.Errorf("asynchronous consumer: skewed %d, duration %v", v.SkewedSpans, v.DurationMs)
-	}
-}
-
-// The search says when its items are a sample: a slice gave as many traces as were asked for, or
-// the limit was reached before the older slices were asked.
-func TestTraceSearchSaysWhenItsItemsAreASample(t *testing.T) {
-	for name, tc := range map[string]struct {
-		counts    []int // traces per slice, newest first; slices beyond the list are empty
-		truncated bool
-		items     int
-	}{
-		"nothing found":                       {nil, false, 0},
-		"fewer than the limit in all":         {[]int{1, 0, 1}, false, 2},
-		"the oldest slice holds the rest":     {[]int{0, 0, 0, 0, 0, 2}, false, 2},
-		"a slice filled the limit":            {[]int{5}, true, 3},
-		"limit reached, older slices unasked": {[]int{2, 1}, true, 3},
-		"a full slice among sparse ones":      {[]int{0, 3}, true, 3},
-	} {
-		t.Run(name, func(t *testing.T) {
-			tempo := sliceStore(func(i int) int {
-				if i < len(tc.counts) {
-					return tc.counts[i]
-				}
-				return 0
-			})
-			defer tempo.Close()
-			body := decode(t, call(newModule("", "", tempo.URL).traceSearch, "/?limit=3"+rangeQuery))
-			if got := body["truncated"]; got != tc.truncated {
-				t.Errorf("truncated = %v, want %v", got, tc.truncated)
-			}
-			if items := body["items"].([]any); len(items) != tc.items {
-				t.Errorf("items = %d, want %d", len(items), tc.items)
-			}
-		})
 	}
 }

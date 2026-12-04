@@ -3,24 +3,17 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { GitCompareArrows, PanelLeftClose, PanelLeftOpen, Plus, SearchX, Waypoints, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { Badge, Button, EmptyState, FilterBox, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
-import { defaultRangeSeconds, formatDuration, formatTime, FilterSelect, GrafanaLink, parseRangeSeconds, SourceErrorState, TimeRangePicker, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { Badge, Button, EmptyState, FilterBox, IconButton, Input, PageHeader, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, FilterSelect, GrafanaLink, Pager, parseRangeSeconds, SourceErrorState, TimeRangePicker, useCursorPages, useSiteTimezone, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
 import { traceServiceScope } from './links';
 import { TraceComparePanel } from './TraceComparePanel';
 import { TraceDetailPanel } from './TraceDetail';
 import { TraceOverview } from './TraceOverview';
-import { fetchTraceServices, fetchTraceTags, fetchTraceTagValues, searchTraces, traceSearchLimit, type TraceSummary } from './tracesApi';
+import { fetchTraceServices, fetchTraceTags, fetchTraceTagValues, searchTraces, traceSearchLimit, traceSearchSizes, type TraceSummary } from './tracesApi';
 
 type TraceSort = 'priority' | 'slowest' | 'newest';
 const traceSorts: TraceSort[] = ['priority', 'slowest', 'newest'];
-
-function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
-  if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
-  const start = Number(from);
-  const end = Number(to);
-  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end ? { start, end } : undefined;
-}
 
 export function TracesPage() {
   const { t } = useTranslation('telemetry');
@@ -107,6 +100,17 @@ export function TracesPage() {
     refresh();
   }
 
+  function changeFixed(window: TimeRange) {
+    setParams(prev => {
+      const next = new URLSearchParams(prev);
+      next.set('from', String(window.start));
+      next.set('to', String(window.end));
+      next.delete('range');
+      next.delete('trace');
+      return next;
+    }, { replace: true });
+  }
+
   function changeRange(value: number) {
     setSeconds(value);
     setParams(prev => {
@@ -168,6 +172,11 @@ export function TracesPage() {
 
   const { namespace, environment } = traceServiceScope(requestedNamespace, requestedEnvironment, inspectScope ? tagsQuery.data : undefined);
   const partialScope = namespace !== requestedNamespace || environment !== requestedEnvironment;
+  const [pageSize, setPageSize] = useState(traceSearchLimit);
+  // A new search, window or page size starts from the newest page again.
+  const pages = useCursorPages(
+    JSON.stringify([range.start, range.end, service, namespace, environment, endpoint, status, minDuration, maxDuration, durationScope, tags, searchCount, pageSize]),
+  );
   const search = useQuery({
     queryKey: [
       'telemetry',
@@ -184,6 +193,8 @@ export function TracesPage() {
       durationScope,
       tags.join('\0'),
       searchCount,
+      pageSize,
+      pages.cursor,
     ],
     queryFn: () =>
       searchTraces(range, {
@@ -196,7 +207,7 @@ export function TracesPage() {
         maxDurationMs: maxDuration || undefined,
         durationScope,
         tags,
-      }),
+      }, { cursor: pages.cursor, limit: pageSize }),
     enabled: !inspectScope || !tagsQuery.isLoading,
     staleTime: 30_000,
     retry: false,
@@ -204,6 +215,10 @@ export function TracesPage() {
     placeholderData: keepPreviousData,
   });
   const refreshing = search.isPlaceholderData;
+  // Another page starts at the top of the list.
+  useEffect(() => {
+    listRef.current?.parentElement?.scrollTo({ top: 0 });
+  }, [pages.cursor]);
 
   const items = search.data?.items ?? [];
   // Read off the same result as the items: a result kept on screen while the next loads keeps its own.
@@ -408,7 +423,7 @@ export function TracesPage() {
                 </Button>
               </PopoverContent>
             </Popover>
-            <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
+            <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />
           </div>
           {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn">
             {t('scope.partial', { scope: [service, namespace, environment].filter(Boolean).join(' / ') })}
@@ -443,7 +458,6 @@ export function TracesPage() {
                 <span className="inline-flex items-center gap-1.5">
                   <span>{t('traces.list.label')}</span>
                   {search.data && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
-                  <span className="-my-1.5 -ml-1"><InfoTip>{t('traces.limitHint', { count: traceSearchLimit })}</InfoTip></span>
                 </span>
                 <div role="group" aria-label={t('traces.sort.label')} className="inline-flex items-center rounded-md border border-line bg-bg/60 p-0.5 text-[11px]">
                   {traceSorts.map(mode => (
@@ -591,6 +605,19 @@ export function TracesPage() {
                 </>
               )}
             </div>
+            {search.data && (pages.page > 0 || !!search.data.next_cursor) && (
+              <Pager
+                page={pages.page}
+                nextCursor={search.data.next_cursor ?? ''}
+                onPrev={pages.prev}
+                onNext={pages.next}
+                onFirst={pages.first}
+                size={pageSize}
+                sizes={traceSearchSizes}
+                onSize={setPageSize}
+                busy={refreshing}
+              />
+            )}
           </aside>
         )}
 

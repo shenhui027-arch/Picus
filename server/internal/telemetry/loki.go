@@ -162,16 +162,82 @@ func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		m.fail(w, r, lokiSource, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
-	defer cancel()
-	items, label, err := m.readLogItems(ctx, query, tr, limit)
+	cursor, err := readPageCursor[logCursor](r, &tr, lokiSource, query, "")
+	if err == nil && r.URL.Query().Get("cursor") != "" {
+		end := cursor.Position.EndNs
+		if end < tr.start.UnixNano() || end > tr.end.UnixNano() {
+			err = invalidCursor()
+		} else {
+			// Loki's exclusive end must include the boundary nanosecond on continuation.
+			tr.end = time.Unix(0, end).Add(time.Nanosecond)
+		}
+	}
 	if err != nil {
 		m.fail(w, r, lokiSource, err)
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	position := cursor.Position
+	fetchLimit := min(lokiPage, limit+len(position.Seen)+1)
+	items, label, err := m.readLogItems(ctx, query, tr, fetchLimit)
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	full := len(items) >= fetchLimit
+	if len(position.Seen) > 0 {
+		seen := make(map[string]int, len(position.Seen))
+		for _, key := range position.Seen {
+			seen[key]++
+		}
+		items = slices.DeleteFunc(items, func(item logItem) bool {
+			if item.ns != position.EndNs {
+				return false
+			}
+			key := logLineKey(item)
+			if seen[key] == 0 {
+				return false
+			}
+			seen[key]--
+			return true
+		})
+	}
+	if full && len(items) <= limit {
+		// The upstream limit left no room for the whole page after removing Seen.
+		// An older row proves Loki returned the whole boundary nanosecond.
+		tied := sort.Search(len(items), func(i int) bool { return items[i].ns < position.EndNs })
+		if tied == len(items) {
+			m.fail(w, r, lokiSource, &badResponseError{fmt.Errorf("Loki pagination cannot advance past timestamp %d", position.EndNs)})
+			return
+		}
+		tr.end = time.Unix(0, position.EndNs)
+		older, _, err := m.readLogItems(ctx, query, tr, limit+1-tied)
+		if err != nil {
+			m.fail(w, r, lokiSource, err)
+			return
+		}
+		items = append(items[:tied], older...)
+	}
+	next := ""
+	if len(items) > limit {
+		items = items[:limit]
+		end := items[len(items)-1].ns
+		if end != position.EndNs {
+			position = logCursor{EndNs: end}
+		}
+		for _, item := range items {
+			if item.ns == end {
+				position.Seen = append(position.Seen, logLineKey(item))
+			}
+		}
+		cursor.Position = position
+		next = encodeCursor(cursor)
+	}
 	body := list(items)
 	body["source"] = label
 	body["limit"] = limit
+	body["next_cursor"] = next
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 

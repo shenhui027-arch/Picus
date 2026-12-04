@@ -8,7 +8,7 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { useMe } from '../../lib/session';
 import { Badge, Button, ChartSkeleton, EmptyState, IconButton, InfoTip, PageHeader, Panel, PinnedPage, ToggleChips } from '../../ui';
 import { buildOverlaySeries } from './anomalyOverlay';
-import { defaultRangeSeconds, errorMessage, FilterSelect, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
+import { defaultRangeSeconds, errorMessage, FilterSelect, fixedRange, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
 import { hostMatcher, withSelector } from './links';
 import { coverageQuery, fetchHosts, panelsQuery, rangeQuery, refreshCapabilities, seriesName, type MetricPanel, type RangeSeries } from './metricsApi';
@@ -161,13 +161,6 @@ function AnomalyOverlayCard({
   );
 }
 
-function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
-  if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
-  const start = Number(from);
-  const end = Number(to);
-  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end ? { start, end } : undefined;
-}
-
 export function MetricsPage() {
   const { t } = useTranslation('telemetry');
   const queryClient = useQueryClient();
@@ -221,6 +214,15 @@ export function MetricsPage() {
       next.delete('to');
       if (value === defaultRangeSeconds) next.delete('range');
       else next.set('range', String(value));
+      return next;
+    }, { replace: true });
+  };
+  const changeFixed = (window: TimeRange) => {
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set('from', String(window.start));
+      next.set('to', String(window.end));
+      next.delete('range');
       return next;
     }, { replace: true });
   };
@@ -325,7 +327,7 @@ export function MetricsPage() {
               />
               {view === 'panels' && (
                 <>
-                  <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
+                  <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />
                   <FilterSelect
                     label={t('common.refresh')}
                     value={String(refreshSeconds)}

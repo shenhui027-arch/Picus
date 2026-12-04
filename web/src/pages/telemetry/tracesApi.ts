@@ -20,6 +20,8 @@ interface TraceSearchResult {
   total: number;
   truncated: boolean;
   query: string;
+  /** Where the next (older) page starts; '' or missing on the last page. */
+  next_cursor?: string;
 }
 
 export interface TraceSearchFilter {
@@ -108,12 +110,13 @@ export interface TraceCompareResult {
 }
 
 export const traceSearchLimit = 50;
+export const traceSearchSizes = [20, 50, 100];
 
 export function fetchTraceServices(range: TimeRange) {
   return api<{ items: string[] }>(`/telemetry/traces/services?${queryString(range)}`);
 }
 
-export function searchTraces(range: TimeRange, filter: TraceSearchFilter) {
+export function searchTraces(range: TimeRange, filter: TraceSearchFilter, page: { cursor?: string; limit?: number } = {}) {
   const qs = queryString(range, {
     service: filter.service,
     endpoint: filter.endpoint,
@@ -125,7 +128,8 @@ export function searchTraces(range: TimeRange, filter: TraceSearchFilter) {
     min_duration_ms: filter.minDurationMs,
     max_duration_ms: filter.maxDurationMs,
     duration_scope: filter.durationScope && filter.durationScope !== 'trace' ? filter.durationScope : undefined,
-    limit: traceSearchLimit,
+    limit: page.limit ?? traceSearchLimit,
+    cursor: page.cursor || undefined,
   });
   const params = new URLSearchParams(qs);
   for (const tag of filter.tags ?? []) {
