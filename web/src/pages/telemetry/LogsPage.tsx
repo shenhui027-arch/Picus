@@ -62,7 +62,10 @@ function toBuckets(volume: VolumeResult, range: TimeRange): Bucket[] {
   return buckets;
 }
 
-function VolumeSection({ query, range, runSeq }: { query: string; range: TimeRange; runSeq: number }) {
+/** The level filter the legend sets: Loki's detected_level, the label the facets count as well. */
+const levelFacet = 'detected_level';
+
+function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel }: { query: string; range: TimeRange; runSeq: number; pickedLevel?: string; onPickLevel: (level: string) => void }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const volume = useQuery({
@@ -75,9 +78,23 @@ function VolumeSection({ query, range, runSeq }: { query: string; range: TimeRan
   const stepMs = (volume.data?.step ?? 0) * 1000;
   const peak = Math.max(1, ...buckets.map(b => b.error + b.warn + b.other));
   const ticks = [0, 1, 2, 3, 4].map(i => formatTime((range.start + ((range.end - range.start) * i) / 4) * 1000, timeZone, 'minute'));
+  const totals = useMemo(
+    () => buckets.reduce((sum, b) => ({ error: sum.error + b.error, warn: sum.warn + b.warn, other: sum.other + b.other }), { error: 0, warn: 0, other: 0 }),
+    [buckets],
+  );
+
+  // Nothing counted in this window (or the store keeps no volume for it): no empty chart, and no "0" over a list
+  // that may still hold lines.
+  if (volume.isSuccess && volume.data.count === 0) return null;
+
+  const legend = [
+    { key: 'error', value: 'error', swatch: 'bg-bad', count: totals.error },
+    { key: 'warn', value: 'warn', swatch: 'bg-warn', count: totals.warn },
+    { key: 'other', value: '', swatch: 'bg-bar', count: totals.other },
+  ] as const;
 
   return (
-    <section aria-label={t('logs.volume.label')} className="shrink-0 border-b border-panel-2 px-4 pb-2.5 pt-3.5 md:pl-5 md:pr-7">
+    <section aria-label={t('logs.volume.label')} className="shrink-0 border-b border-panel-2 px-4 pb-2.5 pt-3 md:pl-5 md:pr-7">
       {volume.isError ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-bad">
           <span>{t('logs.volume.failed')}: {errorMessage(volume.error)}</span>
@@ -85,8 +102,38 @@ function VolumeSection({ query, range, runSeq }: { query: string; range: TimeRan
         </div>
       ) : (
         <>
-          <div className="flex items-baseline gap-3 text-[13px]">
+          <div className="flex min-h-6 items-center gap-3 text-[13px]">
             <span className="font-semibold tabular-nums">{volume.data ? t('logs.volume.count', { count: volume.data.count }) : '—'}</span>
+            {volume.data && (
+              <span className="ui-reveal ml-auto flex items-center gap-1 text-xs">
+                {legend.map(item => {
+                  const label = t(`logs.volume.levels.${item.key}`);
+                  const body = (
+                    <>
+                      <span aria-hidden className={`size-2 rounded-sm ${item.swatch}`} />
+                      <span>{label}</span>
+                      <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
+                    </>
+                  );
+                  if (!item.value || item.count === 0) {
+                    return <span key={item.key} className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-muted">{body}</span>;
+                  }
+                  const active = pickedLevel === item.value;
+                  return (
+                    <Tooltip key={item.key} content={active ? t('logs.facets.unpick') : t('logs.volume.onlyLevel', { level: label })}>
+                      <button
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onPickLevel(item.value)}
+                        className={`motion-fast inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors ${active ? 'bg-selected text-fg' : 'text-muted hover:bg-panel-2 hover:text-fg'}`}
+                      >
+                        {body}
+                      </button>
+                    </Tooltip>
+                  );
+                })}
+              </span>
+            )}
           </div>
           <div role="img" aria-label={t('logs.volume.chart')} className="mt-2 flex items-end gap-[3px]" style={{ height: barAreaHeight }}>
             {buckets.map(bucket => {
@@ -606,7 +653,7 @@ export function LogsPage() {
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} onExclude={exclude} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
-            <VolumeSection query={applied} range={range} runSeq={runSeq} />
+            <VolumeSection query={applied} range={range} runSeq={runSeq} pickedLevel={facetValue(applied, levelFacet, serviceLabel)} onPickLevel={level => pick(levelFacet, level)} />
             <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
             {logs.data && (pages.page > 0 || !!logs.data.next_cursor) && (
               <Pager

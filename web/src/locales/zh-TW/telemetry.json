@@ -289,7 +289,13 @@
       "failed": "日誌量載入失敗",
       "count_one": "{{count, number}} 條",
       "count_other": "{{count, number}} 條",
-      "bucket": "錯誤 {{error}} · 警告 {{warn}} · 其它 {{other}}"
+      "bucket": "錯誤 {{error}} · 警告 {{warn}} · 其它 {{other}}",
+      "levels": {
+        "error": "錯誤",
+        "warn": "警告",
+        "other": "其他"
+      },
+      "onlyLevel": "只看{{level}}日誌"
     },
     "facets": {
       "label": "欄位",
