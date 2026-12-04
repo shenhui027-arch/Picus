@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { canAccessItem, primaryNavItems, type NavGroupKey, type NavItem } from '../../app/nav';
-import { useNavCounts, type NavCountEntry } from '../../app/navApi';
+import { useNavCounts, type NavCountEntry, type NavCountState } from '../../app/navApi';
 import { useComponents, useMe, type ComponentStatus } from '../../lib/session';
 import { Ago, Button, Page, PageHeader, Panel, StatusPill, WarningBanner, buttonClass, type Tone } from '../../ui';
 import { useHomeAssets, useHomeChanges, type Asset, type AssetKind, type Change } from '../home/api';
@@ -136,10 +136,9 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
     const activeList: NavItem[] = [];
     const compactList: NavItem[] = [];
     for (const child of children) {
-      const entry = countItems[child.key];
-      if (!entry) continue;
-      const total = entry.counts?.total ?? 0;
-      if (entry.state === 'ok' && total > 0) activeList.push(child);
+      const entry = countItems[child.key] as NavCountEntry | undefined;
+      // A module the counts do not cover still gets its row, so the page never comes up blank.
+      if (entry?.state === 'ok' && (entry.counts?.total ?? 0) > 0) activeList.push(child);
       else compactList.push(child);
     }
     return { active: activeList, compact: compactList };
@@ -333,8 +332,9 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
               )}
               <Panel className="divide-y divide-panel-2 overflow-hidden">
                 {compact.map(child => {
-                  const entry = countItems[child.key];
-                  const state = entry?.state ?? 'absent';
+                  const entry = countItems[child.key] as NavCountEntry | undefined;
+                  // No count for it: unknown, or unreadable when the counts themselves failed.
+                  const state: NavCountState | 'unknown' = entry?.state ?? (countsQuery.isError ? 'error' : 'unknown');
                   const counts = entry?.counts;
                   const stateTone: Tone = state === 'error' ? 'bad' : 'neutral';
                   const stateLabel =
@@ -359,8 +359,8 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
                       ? allowSetup
                         ? t('overview.actions.connect')
                         : t('overview.actions.view')
-                      : state === 'ok'
-                        ? canConfigure && (child.key === 'workflows' || child.key === 'inspections' || child.key === 'mcp')
+                      : state === 'ok' || state === 'unknown'
+                        ? canConfigure && state === 'ok' && (child.key === 'workflows' || child.key === 'inspections' || child.key === 'mcp')
                           ? t('overview.actions.create')
                           : t('overview.actions.open')
                         : t('overview.actions.view');
@@ -383,11 +383,13 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
                           </Link>
                         </div>
                         <span className="shrink-0 sm:w-28">
-                          <StatusPill tone={stateTone}>{stateLabel}</StatusPill>
+                          {state !== 'unknown' && <StatusPill tone={stateTone}>{stateLabel}</StatusPill>}
                         </span>
                         <span className="min-w-0 flex-1 truncate text-xs text-dim">
                           {extraComponents ??
-                            (state === 'absent'
+                            (state === 'unknown'
+                              ? t(`overview.modules.${child.key}.subtitle`, { defaultValue: '' })
+                              : state === 'absent'
                               ? t(`overview.modules.${child.key}.absentHint`, { defaultValue: t('overview.defaultAbsentHint') })
                               : state === 'error'
                                 ? t('overview.defaultErrorHint')
