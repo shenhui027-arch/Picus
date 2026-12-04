@@ -359,10 +359,18 @@
       "newest": "Newest"
     },
     "views": {
-      "tree": "Tree",
+      "tree": "Timeline",
       "table": "Table",
       "stats": "Stats",
       "logs": "Logs"
+    },
+    "flame": {
+      "label": "Flame graph",
+      "whole": "Whole trace",
+      "details": "Span details",
+      "total": "Total",
+      "self": "Self",
+      "share": "{{pct}}% of trace"
     },
     "table": {
       "selfTime": "Self time"

@@ -596,7 +596,7 @@ export function TracesPage() {
 
         {/* Right: the open trace, a comparison, or the overview of what the list holds */}
         {!listAlone && (
-          <div className={`min-w-0 ${stacked ? 'shrink-0' : 'min-h-0 flex-1 overflow-y-auto'}`}>
+          <div className={`min-w-0 ${stacked ? 'shrink-0' : 'ui-scroll min-h-0 flex-1 overflow-y-auto'}`}>
             {compareTarget ? (
               <TraceComparePanel
                 service={compareTarget.service}
@@ -607,6 +607,7 @@ export function TracesPage() {
               />
             ) : selectedId ? (
               <TraceDetailPanel
+                fill
                 traceId={selectedId}
                 onClose={() => select('')}
                 onCompare={selectedSummary ? () => startCompareWith(selectedSummary) : undefined}

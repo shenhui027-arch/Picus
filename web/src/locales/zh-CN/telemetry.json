@@ -359,10 +359,18 @@
       "newest": "最新"
     },
     "views": {
-      "tree": "瀑布树",
+      "tree": "时间线",
       "table": "跨度表",
       "stats": "服务统计",
       "logs": "关联日志"
+    },
+    "flame": {
+      "label": "火焰图",
+      "whole": "整条调用链",
+      "details": "跨度详情",
+      "total": "总耗时",
+      "self": "自身",
+      "share": "占整条 {{pct}}%"
     },
     "table": {
       "selfTime": "自耗时"
