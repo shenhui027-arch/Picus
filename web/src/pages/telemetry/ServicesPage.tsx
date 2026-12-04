@@ -175,7 +175,7 @@ function Dependencies({ service }: { service: ServiceSummary }) {
 function Metric({ value, service, children }: { value: number | null; service: ServiceSummary; children: string }) {
   // A traced service can still lack a value (e.g. no latency histogram).
   if (value === null) return <Td className="text-right text-dim">—</Td>;
-  return <Td className={`text-right ${emphasis[service.status] ?? ''}`}>{children}</Td>;
+  return <Td className={`whitespace-nowrap text-right ${emphasis[service.status] ?? ''}`}>{children}</Td>;
 }
 
 function serviceStatusKey(service: ServiceSummary) {
@@ -540,7 +540,7 @@ function ServicesPage() {
             </div>
           ) : (
           <Panel className="overflow-x-auto">
-            <Table aria-label={t('services.table.label')} className="min-w-[860px] tabular-nums">
+            <Table aria-label={t('services.table.label')} className="min-w-[860px] tabular-nums [&_th]:whitespace-nowrap">
               <THead>
                 <Tr>
                   <Th className="text-left">

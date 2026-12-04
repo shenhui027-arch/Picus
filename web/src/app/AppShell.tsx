@@ -688,7 +688,8 @@ export function AppShell({ user }: { user: User }) {
             </Link>
           </div>
         )}
-        <main className={reportDetail ? 'min-w-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto'}>
+        {/* The gutter is kept, so a page that scrolls and one that does not are laid out to the same width. */}
+        <main className={reportDetail ? 'min-w-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]'}>
           <div key={section} className={reportDetail ? 'page-enter print:animate-none' : 'page-enter h-full'}>
             <ErrorBoundary resetKey={pathname}>
               <Outlet />

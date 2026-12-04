@@ -82,6 +82,14 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
   const onPageRef = useRef(onPage);
   onPageRef.current = onPage;
 
+  // The column is hidden once the panel has left. `animationend` does not come while the page is in
+  // the background (animations are paused there), so a timer a little past the animation backs it up.
+  useEffect(() => {
+    if (open || !shown) return;
+    const timer = window.setTimeout(() => setShown(false), 450);
+    return () => window.clearTimeout(timer);
+  }, [open, shown]);
+
   // A quick question's object belongs to the page it was asked on.
   useEffect(() => assistantDock.clearAsked(), [pathname]);
   useEffect(() => {
@@ -125,7 +133,7 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
   return (
     <div
       // Clips the panel while it slides; the left inset leaves room for the floating shadow.
-      className={`fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:z-auto dock:w-[440px] dock:shrink-0 dock:[clip-path:inset(0)] print:hidden ${documentScroll ? 'dock:sticky dock:top-0 dock:h-dvh dock:self-start' : 'dock:relative'} ${shown ? '' : 'invisible dock:w-0'}`}
+      className={`assistant-column fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:z-auto dock:shrink-0 dock:[clip-path:inset(0)] print:hidden ${documentScroll ? 'dock:sticky dock:top-0 dock:h-dvh dock:self-start' : 'dock:relative'} ${open ? 'dock:w-[440px]' : 'dock:w-0'} ${shown ? '' : 'invisible'}`}
     >
       <aside
         ref={asideRef}
@@ -142,7 +150,7 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
           close();
         }}
         onAnimationEnd={event => {
-          if (event.target === event.currentTarget && event.animationName.startsWith('dock-out')) setShown(false);
+          if (event.target === event.currentTarget && event.animationName.endsWith('-out')) setShown(false);
         }}
         className="assistant-dock flex h-full w-[min(440px,100vw)] flex-col border-l border-panel-2 bg-bg outline-none max-dock:shadow-2xl max-dock:shadow-black/60 dock:w-[440px]"
       >
@@ -151,7 +159,7 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
             fallback={
               <>
                 <DrawerShellHeader onClose={close} />
-                <p role="status" className="px-4 py-5 text-[13px] text-muted">{t('loading')}</p>
+                <p role="status" className="route-wait px-4 py-5 text-[13px] text-muted">{t('loading')}</p>
               </>
             }
           >

@@ -304,8 +304,11 @@ body {
 
 /* A page arriving (a route change, or lazy content replacing its placeholder), the console arriving
    after sign-in, a message appearing in a form, a form refusing what was entered, and content
-   that is still loading. Pages get `page-enter` from the shell; the rest are opt-in classes. */
-@keyframes page-enter { from { opacity: 0; transform: translateY(6px); } }
+   that is still loading. Pages get `page-enter` from the shell; the rest are opt-in classes.
+   A page only fades: shifted down, a page as tall as the window would overflow its scroll area for
+   the length of the fade and flash a scrollbar. `route-wait` is a page's loading line, shown only
+   when the code takes long enough to be worth saying so. */
+@keyframes page-enter { from { opacity: 0; } }
 @keyframes shell-enter { from { opacity: 0; } }
 @keyframes ui-reveal { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes ui-shake { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 90% { transform: translateX(1px); } }
@@ -314,7 +317,8 @@ body {
 /* Entrances fill backwards only: held after the end, their identity transform would keep the
    element a containing block, and fixed-position anchors inside (pointer menus) land off the pointer. */
 @media (prefers-reduced-motion: no-preference) {
-  .page-enter { animation: page-enter var(--motion-base) var(--ease-smooth) backwards; }
+  .page-enter { animation: page-enter var(--motion-slow) var(--ease-smooth) backwards; }
+  .route-wait { animation: ui-fade-in var(--motion-base) ease-out var(--motion-slow) backwards; }
   .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
   .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) backwards; }
   .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
@@ -323,7 +327,7 @@ body {
 
 /* A detail pane switching to another item (`ui-swap`), and a row on its way out of a list (`ui-leave`:
    take it out of the DOM on `animationend`, which still fires when motion is reduced). */
-@keyframes ui-swap { from { opacity: 0; transform: translateY(4px); } }
+@keyframes ui-swap { from { opacity: 0; } }
 @keyframes ui-leave { to { opacity: 0; transform: translateX(12px); } }
 .ui-leave { pointer-events: none; animation: ui-leave var(--motion-fast) ease-in both; }
 @media (prefers-reduced-motion: no-preference) {
@@ -555,19 +559,22 @@ body {
 .chat-fold > * { min-height: 0; overflow: hidden; opacity: 0; transition: opacity var(--motion-fast) ease; }
 .chat-fold[data-open='true'] > * { opacity: 1; transition-duration: var(--motion-base); }
 
-/* The assistant drawer (web/src/app/AssistantDrawer.tsx): floating, it slides in from the right edge
-   over the page; docked (--breakpoint-dock and up), its column is already laid out, so it only
-   settles in from a short way. Leaving is quicker than arriving; the column collapses on
-   `animationend` of the dock-out animation, which still fires when motion is reduced. */
+/* The assistant drawer (web/src/app/AssistantDrawer.tsx). Floating, it slides in from the right edge
+   over the page and slides back out the same way. Docked (--breakpoint-dock and up), its column
+   opens and closes: the width eases, the page gives way and takes the room back in step, and the
+   panel, held to the column's right edge, rides out with it. The column is hidden after the
+   dock-out animation (or a timer, for a page in the background, where animations do not run). */
 @keyframes dock-in { from { opacity: 0.5; transform: translateX(100%); } }
 @keyframes dock-out { to { opacity: 0.5; transform: translateX(100%); } }
-@keyframes dock-in-near { from { opacity: 0; transform: translateX(24px); } }
-@keyframes dock-out-near { to { opacity: 0; transform: translateX(24px); } }
+@keyframes dock-fade-in { from { opacity: 0.4; } }
+@keyframes dock-fade-out { to { opacity: 0.4; } }
 .assistant-dock[data-state='open'] { animation: dock-in var(--motion-slow) var(--ease-smooth) both; }
-.assistant-dock[data-state='closed'] { animation: dock-out var(--motion-base) ease-in both; }
+.assistant-dock[data-state='closed'] { animation: dock-out var(--motion-slow) var(--ease-smooth) both; }
 @media (width >= 1600px) {
-  .assistant-dock[data-state='open'] { animation-name: dock-in-near; }
-  .assistant-dock[data-state='closed'] { animation-name: dock-out-near; }
+  .assistant-column { transition: width var(--motion-slow) var(--ease-smooth); }
+  @starting-style { .assistant-column { width: 0; } }
+  .assistant-dock[data-state='open'] { animation-name: dock-fade-in; }
+  .assistant-dock[data-state='closed'] { animation-name: dock-fade-out; }
 }
 
 /* Terminal workspace (web/src/pages/terminal/workspace): a pane or tab arriving, and the files panel
