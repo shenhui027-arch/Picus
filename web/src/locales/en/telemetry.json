@@ -340,8 +340,6 @@
     },
     "list": {
       "label": "Trace list",
-      "show": "Show list",
-      "hide": "Hide list",
       "table": "Traces",
       "startTime": "Start time",
       "entry": "Entry point",
@@ -422,7 +420,15 @@
       "copyId": "Copy trace ID",
       "copyValue": "Copy value",
       "filterAttributes": "Filter attributes",
-      "noAttributeMatch": "No attribute matches"
+      "noAttributeMatch": "No attribute matches",
+      "backToList": "Traces",
+      "prevTrace": "Previous trace",
+      "nextTrace": "Next trace",
+      "spanSearch": "Search spans",
+      "prevMatch": "Previous match",
+      "nextMatch": "Next match",
+      "hiddenCalls_one": "{{count}} call hidden",
+      "hiddenCalls_other": "{{count}} calls hidden"
     },
     "compare": {
       "title": "Slow vs normal trace comparison",

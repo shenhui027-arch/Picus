@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { GitCompareArrows, PanelLeftClose, PanelLeftOpen, SearchX, SlidersHorizontal, Waypoints, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, GitCompareArrows, SearchX, SlidersHorizontal, Waypoints, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { Badge, Button, EmptyState, FilterBox, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
@@ -22,7 +22,8 @@ export function TracesPage() {
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
   const timeZone = useSiteTimezone();
   const [searchCount, setSearchCount] = useState(0);
-  const [listCollapsed, setListCollapsed] = useState(false);
+  // The trace last opened stays marked in the list after going back to it.
+  const [lastOpened, setLastOpened] = useState('');
   const [sortBy, setSortBy] = useState<TraceSort>('priority');
   // The trace under the pointer, in the list or in the overview: each lights the other's mark.
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -137,6 +138,7 @@ export function TracesPage() {
   function select(id: string) {
     setCompareTarget(null);
     setHoveredId(null);
+    if (id) setLastOpened(id);
     setParams(prev => {
       const next = new URLSearchParams(prev);
       if (id) next.set('trace', id);
@@ -268,9 +270,10 @@ export function TracesPage() {
   const nothingOpen = !selectedId && !compareTarget;
   // With no trace open and none to list, the list's message takes the whole width.
   const listAlone = nothingOpen && !search.isPending && sortedItems.length === 0;
-  // With nothing open, the overview spans the width over a list that does too; an open trace takes
-  // the right and the list narrows to a column beside it.
-  const stacked = nothingOpen && !listAlone;
+  // An open trace or comparison covers the whole page; the list stays laid out beneath it, so going
+  // back finds it where it was, without drawing it again.
+  const open = !nothingOpen;
+  const openIndex = selectedId && !compareTarget ? sortedItems.findIndex(item => item.trace_id === selectedId) : -1;
 
   const startCompareWith = (other: TraceSummary) => {
     if (!compareBaseline) {
@@ -296,20 +299,28 @@ export function TracesPage() {
     <PinnedPage
       flush
       scroll="none"
-      header={
+      header={open ? (
+        <div className="flex items-center gap-3 border-b border-panel-2 px-4 py-2.5 md:px-7">
+          <Button size="sm" variant="ghost" onClick={() => (compareTarget ? setCompareTarget(null) : select(''))}>
+            <ArrowLeft size={14} aria-hidden />
+            {t('traces.detail.backToList')}
+          </Button>
+          {openIndex >= 0 && (
+            <span className="ui-reveal flex items-center gap-1 text-xs text-muted">
+              <IconButton label={t('traces.detail.prevTrace')} disabled={openIndex === 0} onClick={() => select(sortedItems[openIndex - 1].trace_id)}>
+                <ChevronLeft size={15} aria-hidden />
+              </IconButton>
+              <span className="min-w-12 text-center tabular-nums">{openIndex + 1} / {sortedItems.length}</span>
+              <IconButton label={t('traces.detail.nextTrace')} disabled={openIndex === sortedItems.length - 1} onClick={() => select(sortedItems[openIndex + 1].trace_id)}>
+                <ChevronRight size={15} aria-hidden />
+              </IconButton>
+            </span>
+          )}
+        </div>
+      ) : (
         <ExploreHeader
           tab="traces"
-          links={
-            <>
-              {!nothingOpen && (
-                <Button size="sm" variant="secondary" onClick={() => setListCollapsed(c => !c)}>
-                  {listCollapsed ? <PanelLeftOpen size={14} aria-hidden /> : <PanelLeftClose size={14} aria-hidden />}
-                  {t(listCollapsed ? 'traces.list.show' : 'traces.list.hide')}
-                </Button>
-              )}
-              <GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />
-            </>
-          }
+          links={<GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />}
           query={
             <>
               <FilterSelect
@@ -451,212 +462,186 @@ export function TracesPage() {
             </div>
           )}
         </ExploreHeader>
-      }
+      )}
     >
-      <div className={`flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-4 md:overflow-hidden md:px-7 ${stacked ? '' : 'md:flex-row'}`}>
-        {/* Left trace list */}
-        {(!listCollapsed || listAlone) && (
-          <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel ${listAlone ? 'md:h-full md:flex-1' : stacked ? 'order-last md:min-h-[240px] md:flex-1 md:shrink' : 'md:h-full md:w-[340px]'}`}>
-            {!listAlone && (
-              <div className="flex items-center justify-between gap-2 border-b border-panel-2 px-3 py-2 text-xs text-dim">
-                <span className="inline-flex items-center gap-1.5">
-                  <span>{t('traces.list.label')}</span>
-                  {search.data && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
-                </span>
-                <div role="group" aria-label={t('traces.sort.label')} className="inline-flex items-center rounded-md border border-line bg-bg/60 p-0.5 text-[11px]">
-                  {traceSorts.map(mode => (
-                    <button
-                      key={mode}
-                      type="button"
-                      aria-pressed={sortBy === mode}
-                      onClick={() => setSortBy(mode)}
-                      className={`motion-fast rounded px-1.5 py-0.5 transition-colors ${
-                        sortBy === mode ? 'bg-panel-2 font-medium text-fg' : 'text-dim hover:text-fg'
-                      }`}
-                    >
-                      {t(`traces.sort.${mode}`)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {stacked && sortedItems.length > 0 && (
-              <div aria-hidden className={`hidden gap-x-4 border-b border-panel-2 px-4 py-1.5 text-[11px] font-medium text-dim md:grid ${wideCols}`}>
-                <span>{t('traces.list.entry')}</span>
-                <span>{t('traces.list.calls')}</span>
-                <span />
-                <span className="text-right">{t('traces.list.duration')}</span>
-                <span />
-              </div>
-            )}
-            <div className="ui-scroll min-h-0 flex-1 overflow-y-auto">
-              {search.isPending ? (
-                <TraceListSkeleton />
-              ) : search.isError ? (
-                <SourceErrorState error={search.error} onRetry={runSearch} />
-              ) : sortedItems.length === 0 ? (
-                filtered ? (
-                  <EmptyState
-                    icon={<SearchX size={20} strokeWidth={1.8} aria-hidden />}
-                    title={t('traces.list.noMatch')}
-                    action={<Button size="sm" onClick={clearFilters}>{t('traces.list.clearFilters')}</Button>}
-                  />
-                ) : (
-                  <EmptyState
-                    icon={<Waypoints size={20} strokeWidth={1.8} aria-hidden />}
-                    title={t(noServices ? 'traces.list.noServices' : 'traces.list.noData')}
-                    action={<Button size="sm" onClick={runSearch}>{t('common.refresh')}</Button>}
-                  />
-                )
-              ) : (
-                <>
-                <ul ref={listRef} className={`motion-base divide-y divide-panel-2 transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
-                  {sortedItems.map(trace => {
-                    const selected = trace.trace_id === selectedId && !compareTarget;
-                    const err = trace.error_count > 0;
-                    const pct = Math.min(100, Math.max(4, (trace.duration_ms / maxItemDuration) * 100));
-                    const isBase = compareBaseline?.trace_id === trace.trace_id;
-                    const called = (trace.services ?? []).filter(name => name !== trace.root_service);
-                    const root = trace.root_service || trace.root_name ? `${trace.root_service} · ${trace.root_name}` : t('traces.list.rootPending');
-                    const rowProps = {
-                      role: 'button',
-                      tabIndex: 0,
-                      onClick: () => select(trace.trace_id),
-                      onMouseEnter: () => setHoveredId(trace.trace_id),
-                      onMouseLeave: () => setHoveredId(null),
-                      onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          select(trace.trace_id);
-                        }
-                      },
-                    } as const;
-                    const state = `${selected ? 'bg-selected' : hoveredId === trace.trace_id ? 'bg-panel-2/70' : ''} ${isBase ? 'ring-1 ring-inset ring-accent-fg' : ''}`;
-                    const compare = (
-                      <Tooltip content={compareBaseline ? t('traces.compare.withThis') : t('traces.compare.pickFirst')}>
-                        <button
-                          type="button"
-                          onClick={e => {
-                            e.stopPropagation();
-                            startCompareWith(trace);
-                          }}
-                          aria-label={t('traces.compare.action')}
-                          className={`-my-1 rounded p-1 transition-opacity hover:bg-panel-2 hover:text-fg ${
-                            isBase ? 'opacity-100 text-accent-fg' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                          }`}
-                        >
-                          <GitCompareArrows size={12} aria-hidden />
-                        </button>
-                      </Tooltip>
-                    );
-                    const meta = (
-                      <>
-                        {err && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
-                        <span>{formatTime(trace.start, timeZone, 'time')}</span>
-                        <span className="font-mono">{trace.trace_id.slice(0, 8)}</span>
-                        <span className="truncate">{t('traces.detail.spans', { count: trace.span_count })}</span>
-                      </>
-                    );
-                    const bar = <div className={`h-full rounded-full ${err ? 'bg-bad' : 'bg-accent-fg/70'}`} style={{ width: `${pct}%` }} />;
-                    if (stacked) {
-                      return (
-                        <li key={trace.trace_id} aria-selected={selected}>
-                          <div {...rowProps} className={`motion-fast group relative grid cursor-pointer items-center gap-x-4 gap-y-1 px-4 py-2.5 transition-colors hover:bg-panel-2/70 ${wideCols} ${state}`}>
-                            <span className="flex min-w-0 flex-col gap-1">
-                              <span className="truncate font-mono text-xs font-semibold text-fg" title={root}>{root}</span>
-                              <span className="flex min-w-0 items-center gap-2 text-[11px] text-dim tabular-nums">{meta}</span>
-                            </span>
-                            <span className="hidden min-w-0 truncate font-mono text-[11px] text-dim md:block" title={called.join(', ')}>
-                              {called.length > 0 ? called.join(', ') : '—'}
-                            </span>
-                            <div aria-hidden className="hidden h-1.5 overflow-hidden rounded-full bg-panel-2 md:block">{bar}</div>
-                            <span className={`text-right font-mono text-xs font-semibold tabular-nums ${err ? 'text-bad' : 'text-fg'}`}>{formatDuration(trace.duration_ms)}</span>
-                            <span className="hidden justify-end md:flex">{compare}</span>
-                          </div>
-                        </li>
-                      );
-                    }
-                    return (
-                      <li key={trace.trace_id} aria-selected={selected}>
-                        <div {...rowProps} className={`motion-fast group relative cursor-pointer px-3 py-2.5 transition-colors hover:bg-panel-2/70 ${state}`}>
-                          <div className="flex items-baseline justify-between gap-2">
-                            <span className="min-w-0 truncate font-mono text-xs font-semibold text-fg" title={root}>{root}</span>
-                            <span className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${err ? 'text-bad' : 'text-fg'}`}>
-                              {formatDuration(trace.duration_ms)}
-                            </span>
-                          </div>
-                          <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-dim tabular-nums">
-                            <span className="flex min-w-0 items-center gap-2">{meta}</span>
-                            {compare}
-                          </div>
-                          {called.length > 0 && (
-                            <div className="mt-1 truncate font-mono text-[11px] text-dim" title={[trace.root_service, ...called].filter(Boolean).join(', ')}>
-                              {trace.root_service && <><span className="text-muted">{trace.root_service}</span><span aria-hidden> → </span></>}
-                              {called.join(', ')}
-                            </div>
-                          )}
-                          <div aria-hidden className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-panel-2">{bar}</div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {truncated && (
-                  <p role="note" className={`motion-base m-0 border-t border-panel-2 px-3 py-2 text-xs text-warn transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
-                    {t('traces.overview.sampleOnly', { count: sortedItems.length })}
-                  </p>
-                )}
-                </>
-              )}
-            </div>
-            {search.data && (pages.page > 0 || !!search.data.next_cursor) && (
-              <Pager
-                page={pages.page}
-                nextCursor={search.data.next_cursor ?? ''}
-                onPrev={pages.prev}
-                onNext={pages.next}
-                onFirst={pages.first}
-                size={pageSize}
-                sizes={traceSearchSizes}
-                onSize={setPageSize}
-                busy={refreshing}
-              />
-            )}
-          </aside>
-        )}
-
-        {/* Right: the open trace, a comparison, or the overview of what the list holds */}
+      {open && (
+        <div className="ui-scroll ui-reveal absolute inset-0 z-10 overflow-y-auto bg-bg px-4 pb-5 pt-4 md:px-7">
+          {compareTarget ? (
+            <TraceComparePanel
+              service={compareTarget.service}
+              endpoint={compareTarget.endpoint}
+              slowTraceId={compareTarget.slow}
+              normalTraceId={compareTarget.normal}
+              onClose={() => setCompareTarget(null)}
+            />
+          ) : (
+            <TraceDetailPanel
+              fill
+              traceId={selectedId}
+              onCompare={selectedSummary ? () => startCompareWith(selectedSummary) : undefined}
+            />
+          )}
+        </div>
+      )}
+      <div inert={open} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-4 md:overflow-hidden md:px-7">
         {!listAlone && (
-          <div className={`min-w-0 ${stacked ? 'shrink-0' : 'ui-scroll min-h-0 flex-1 overflow-y-auto'}`}>
-            {compareTarget ? (
-              <TraceComparePanel
-                service={compareTarget.service}
-                endpoint={compareTarget.endpoint}
-                slowTraceId={compareTarget.slow}
-                normalTraceId={compareTarget.normal}
-                onClose={() => setCompareTarget(null)}
-              />
-            ) : selectedId ? (
-              <TraceDetailPanel
-                fill
-                traceId={selectedId}
-                onClose={() => select('')}
-                onCompare={selectedSummary ? () => startCompareWith(selectedSummary) : undefined}
-              />
-            ) : search.isPending ? (
+          <div className="min-w-0 shrink-0">
+            {search.isPending ? (
               <Panel>
                 <div role="status" aria-label={t('traces.overview.chart')} className="flex flex-col gap-3 p-4">
                   <span className="ui-skeleton h-4 w-48 rounded" />
-                  <span className="ui-skeleton rounded-lg" style={{ height: stacked ? 130 : 260 }} />
+                  <span className="ui-skeleton rounded-lg" style={{ height: 130 }} />
                 </div>
               </Panel>
             ) : search.isError ? null : (
               <Panel>
-                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} chartHeight={stacked ? 130 : 260} />
+                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} chartHeight={130} />
               </Panel>
             )}
           </div>
         )}
+        <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel ${listAlone ? 'md:h-full md:flex-1' : 'md:min-h-[240px] md:flex-1 md:shrink'}`}>
+          {!listAlone && (
+            <div className="flex items-center justify-between gap-2 border-b border-panel-2 px-3 py-2 text-xs text-dim">
+              <span className="inline-flex items-center gap-1.5">
+                <span>{t('traces.list.label')}</span>
+                {search.data && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
+              </span>
+              <div role="group" aria-label={t('traces.sort.label')} className="inline-flex items-center rounded-md border border-line bg-bg/60 p-0.5 text-[11px]">
+                {traceSorts.map(mode => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={sortBy === mode}
+                    onClick={() => setSortBy(mode)}
+                    className={`motion-fast rounded px-1.5 py-0.5 transition-colors ${
+                      sortBy === mode ? 'bg-panel-2 font-medium text-fg' : 'text-dim hover:text-fg'
+                    }`}
+                  >
+                    {t(`traces.sort.${mode}`)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {sortedItems.length > 0 && (
+            <div aria-hidden className={`hidden gap-x-4 border-b border-panel-2 px-4 py-1.5 text-[11px] font-medium text-dim md:grid ${wideCols}`}>
+              <span>{t('traces.list.entry')}</span>
+              <span>{t('traces.list.calls')}</span>
+              <span />
+              <span className="text-right">{t('traces.list.duration')}</span>
+              <span />
+            </div>
+          )}
+          <div className="ui-scroll min-h-0 flex-1 overflow-y-auto">
+            {search.isPending ? (
+              <TraceListSkeleton />
+            ) : search.isError ? (
+              <SourceErrorState error={search.error} onRetry={runSearch} />
+            ) : sortedItems.length === 0 ? (
+              filtered ? (
+                <EmptyState
+                  icon={<SearchX size={20} strokeWidth={1.8} aria-hidden />}
+                  title={t('traces.list.noMatch')}
+                  action={<Button size="sm" onClick={clearFilters}>{t('traces.list.clearFilters')}</Button>}
+                />
+              ) : (
+                <EmptyState
+                  icon={<Waypoints size={20} strokeWidth={1.8} aria-hidden />}
+                  title={t(noServices ? 'traces.list.noServices' : 'traces.list.noData')}
+                  action={<Button size="sm" onClick={runSearch}>{t('common.refresh')}</Button>}
+                />
+              )
+            ) : (
+              <>
+              <ul ref={listRef} className={`motion-base divide-y divide-panel-2 transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
+                {sortedItems.map(trace => {
+                  const selected = trace.trace_id === (selectedId || lastOpened) && !compareTarget;
+                  const err = trace.error_count > 0;
+                  const pct = Math.min(100, Math.max(4, (trace.duration_ms / maxItemDuration) * 100));
+                  const isBase = compareBaseline?.trace_id === trace.trace_id;
+                  const called = (trace.services ?? []).filter(name => name !== trace.root_service);
+                  const root = trace.root_service || trace.root_name ? `${trace.root_service} · ${trace.root_name}` : t('traces.list.rootPending');
+                  const rowProps = {
+                    role: 'button',
+                    tabIndex: 0,
+                    onClick: () => select(trace.trace_id),
+                    onMouseEnter: () => setHoveredId(trace.trace_id),
+                    onMouseLeave: () => setHoveredId(null),
+                    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        select(trace.trace_id);
+                      }
+                    },
+                  } as const;
+                  const state = `${selected ? 'bg-selected' : hoveredId === trace.trace_id ? 'bg-panel-2/70' : ''} ${isBase ? 'ring-1 ring-inset ring-accent-fg' : ''}`;
+                  const compare = (
+                    <Tooltip content={compareBaseline ? t('traces.compare.withThis') : t('traces.compare.pickFirst')}>
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          startCompareWith(trace);
+                        }}
+                        aria-label={t('traces.compare.action')}
+                        className={`-my-1 rounded p-1 transition-opacity hover:bg-panel-2 hover:text-fg ${
+                          isBase ? 'opacity-100 text-accent-fg' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                        }`}
+                      >
+                        <GitCompareArrows size={12} aria-hidden />
+                      </button>
+                    </Tooltip>
+                  );
+                  const meta = (
+                    <>
+                      {err && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
+                      <span>{formatTime(trace.start, timeZone, 'time')}</span>
+                      <span className="font-mono">{trace.trace_id.slice(0, 8)}</span>
+                      <span className="truncate">{t('traces.detail.spans', { count: trace.span_count })}</span>
+                    </>
+                  );
+                  const bar = <div className={`h-full rounded-full ${err ? 'bg-bad' : 'bg-accent-fg/70'}`} style={{ width: `${pct}%` }} />;
+                  return (
+                    <li key={trace.trace_id} aria-selected={selected}>
+                      <div {...rowProps} className={`motion-fast group relative grid cursor-pointer items-center gap-x-4 gap-y-1 px-4 py-2.5 transition-colors hover:bg-panel-2/70 ${wideCols} ${state}`}>
+                        <span className="flex min-w-0 flex-col gap-1">
+                          <span className="truncate font-mono text-xs font-semibold text-fg" title={root}>{root}</span>
+                          <span className="flex min-w-0 items-center gap-2 text-[11px] text-dim tabular-nums">{meta}</span>
+                        </span>
+                        <span className="hidden min-w-0 truncate font-mono text-[11px] text-dim md:block" title={called.join(', ')}>
+                          {called.length > 0 ? called.join(', ') : '—'}
+                        </span>
+                        <div aria-hidden className="hidden h-1.5 overflow-hidden rounded-full bg-panel-2 md:block">{bar}</div>
+                        <span className={`text-right font-mono text-xs font-semibold tabular-nums ${err ? 'text-bad' : 'text-fg'}`}>{formatDuration(trace.duration_ms)}</span>
+                        <span className="hidden justify-end md:flex">{compare}</span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              {truncated && (
+                <p role="note" className={`motion-base m-0 border-t border-panel-2 px-3 py-2 text-xs text-warn transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
+                  {t('traces.overview.sampleOnly', { count: sortedItems.length })}
+                </p>
+              )}
+              </>
+            )}
+          </div>
+          {search.data && (pages.page > 0 || !!search.data.next_cursor) && (
+            <Pager
+              page={pages.page}
+              nextCursor={search.data.next_cursor ?? ''}
+              onPrev={pages.prev}
+              onNext={pages.next}
+              onFirst={pages.first}
+              size={pageSize}
+              sizes={traceSearchSizes}
+              onSize={setPageSize}
+              busy={refreshing}
+            />
+          )}
+        </aside>
       </div>
     </PinnedPage>
   );

@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 
@@ -217,6 +217,12 @@ export interface TraceWaterfallProps<T extends TraceWaterfallSpan = TraceWaterfa
   highlightedService?: string | null;
   /** Emphasizes spans on the critical path when enabled. */
   criticalPathIds?: ReadonlySet<string> | null;
+  /** Spans a search matched: the rest fade. Null when nothing is being searched. */
+  matchIds?: ReadonlySet<string> | null;
+  /** The match being looked at: its row is marked, scrolled to, and any collapsed caller above it opens. */
+  activeMatchId?: string | null;
+  /** Names the count of calls hidden under a collapsed span. */
+  hiddenLabel?: (count: number) => string;
   /** Currently selected span ID (when external Span Drawer is active). */
   selectedSpanId?: string | null;
   /** External selection handler; when provided, clicking a span row opens it instead of inline expand. */
@@ -239,6 +245,9 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
   maxAttributes,
   highlightedService = null,
   criticalPathIds = null,
+  matchIds = null,
+  activeMatchId = null,
+  hiddenLabel,
   selectedSpanId = null,
   onSelectSpan,
   serviceColorMap,
@@ -271,6 +280,43 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
     }
     return out;
   }, [rows, collapsedIds, flat]);
+
+  // How many calls sit under each span: what a collapsed one hides.
+  const descendants = useMemo(() => {
+    const out = new Map<string, number>();
+    const open: { id: string; depth: number; index: number }[] = [];
+    const close = (end: number) => {
+      const top = open.pop()!;
+      out.set(top.id, end - top.index - 1);
+    };
+    rows.forEach((row, index) => {
+      while (open.length > 0 && open[open.length - 1].depth >= row.depth) close(index);
+      open.push({ id: row.span.span_id, depth: row.depth, index });
+    });
+    while (open.length > 0) close(rows.length);
+    return out;
+  }, [rows]);
+
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!activeMatchId) return;
+    const at = rows.findIndex(row => row.span.span_id === activeMatchId);
+    if (at < 0) return;
+    // Open every collapsed caller above the match, then bring its row into view.
+    const callers: string[] = [];
+    let depth = rows[at].depth;
+    for (let i = at - 1; i >= 0 && depth > 0; i -= 1) {
+      if (rows[i].depth < depth) {
+        callers.push(rows[i].span.span_id);
+        depth = rows[i].depth;
+      }
+    }
+    setCollapsedIds(current => (callers.some(id => current.has(id)) ? new Set([...current].filter(id => !callers.includes(id))) : current));
+    const frame = requestAnimationFrame(() =>
+      host.current?.querySelector(`[data-span-id="${CSS.escape(activeMatchId)}"]`)?.scrollIntoView({ block: 'nearest' }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [activeMatchId, rows]);
 
   const serviceColors = useMemo(() => {
     if (serviceColorMap) return serviceColorMap;
@@ -326,7 +372,7 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
   }
 
   return (
-    <div>
+    <div ref={host}>
       {visibleRows.length > MAX_ROWS && truncatedMessage && (
         <p className="pb-2 text-xs text-warn">{truncatedMessage}</p>
       )}
@@ -358,6 +404,9 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
           const isSelected = selectedSpanId === span.span_id;
           const dimmedByService = Boolean(highlightedService && span.service !== highlightedService);
           const dimmedByCritical = Boolean(criticalPathIds && !criticalPathIds.has(span.span_id));
+          const dimmedBySearch = Boolean(matchIds && !matchIds.has(span.span_id));
+          const isActiveMatch = activeMatchId === span.span_id;
+          const hidden = isCollapsed ? descendants.get(span.span_id) ?? 0 : 0;
           const label = durationLabelPosition(left, width);
           const colorClass = serviceColors.get(span.service || 'default') ?? seriesBackgrounds[0];
           const entries = Object.entries(span.attributes ?? {});
@@ -367,13 +416,14 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
             : span.name || span.service;
 
           return (
-            <div key={key} className={cx('border-t border-panel-2', (dimmedByService || dimmedByCritical) && 'opacity-35 transition-opacity')}>
+            <div key={key} data-span-id={span.span_id} className={cx('border-t border-panel-2', (dimmedByService || dimmedByCritical || dimmedBySearch) && 'opacity-35 transition-opacity')}>
               <div
                 className={cx(
                   rowGrid,
                   'motion-fast min-h-[30px] w-full items-center rounded transition-colors hover:bg-panel-2/70',
                   span.highlight && 'bg-accent-soft/40',
                   isSelected && 'bg-selected',
+                  isActiveMatch && 'bg-accent-soft shadow-[inset_2px_0_0_var(--color-accent-fg)]',
                 )}
               >
                 <div
@@ -415,6 +465,11 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
                         <span className="truncate">{displayTitle}</span>
                       </span>
                     </Tooltip>
+                    {hidden > 0 && (
+                      <span aria-label={hiddenLabel?.(hidden)} className="ui-reveal shrink-0 rounded bg-panel-2 px-1 font-mono text-[10px] leading-4 tabular-nums text-muted">
+                        +{hidden}
+                      </span>
+                    )}
                   </button>
                 </div>
                 <button
