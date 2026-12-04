@@ -77,14 +77,11 @@
     "loadError": "Could not load overview status. Try again.",
     "defaultUnit": "items",
     "recentIssue": "Latest issue",
-    "openModule": "Open module details",
     "enter": "Open",
-    "inactiveSection": "Not connected or empty",
     "defaultAbsentHint": "This source or capability is not connected yet",
     "defaultEmptyHint": "No items recorded yet",
     "defaultErrorHint": "Unable to read status right now",
     "states": {
-      "empty": "0 items",
       "absent": "Not connected",
       "error": "Unable to load"
     },
@@ -111,99 +108,84 @@
     "actions": {
       "connect": "Connect",
       "view": "View",
-      "create": "Create",
-      "open": "Open",
-      "retry": "Retry"
+      "create": "Create"
     },
     "modules": {
       "topology": {
         "unit": "nodes",
         "subtitle": "Infrastructure and service relationships",
-        "actionHint": "Explore layered topology and traffic graph",
         "absentHint": "Connect Edge, SNMP or traces to map topology",
         "emptyHint": "No topology nodes discovered yet"
       },
       "services": {
         "unit": "services",
         "subtitle": "Request rate, error rate and trace latency",
-        "actionHint": "Inspect endpoints, errors and dependencies",
         "absentHint": "Configure Tempo traces to monitor service health",
         "emptyHint": "No services reporting traces yet"
       },
       "explore": {
         "unit": "sources",
         "subtitle": "Metrics, logs and traces in one workspace",
-        "actionHint": "Correlate across aligned time windows",
         "absentHint": "Configure Prometheus, Loki or Tempo data sources",
         "emptyHint": "No telemetry sources configured"
       },
       "devices": {
         "unit": "assets",
         "subtitle": "Managed hosts and middleware instances",
-        "actionHint": "Inspect availability and resource issues",
         "absentHint": "Install Edge or register managed hosts",
         "emptyHint": "No managed hosts or middleware yet"
       },
       "kube": {
         "unit": "clusters",
         "subtitle": "Node readiness and workload health",
-        "actionHint": "Browse pods, nodes and cluster events",
         "absentHint": "Enable Kubernetes access on an Edge agent",
         "emptyHint": "No Kubernetes clusters connected"
       },
       "security": {
         "unit": "open findings",
         "subtitle": "Host vulnerabilities and baseline posture",
-        "actionHint": "Review security findings by severity",
         "absentHint": "Host security scanning is not connected",
         "emptyHint": "No open host security risks"
       },
       "terminal": {
         "unit": "active sessions",
         "subtitle": "Approval-gated remote maintenance",
-        "actionHint": "Open live sessions or audit replays",
         "absentHint": "Connect a host with Edge to use terminals",
         "emptyHint": "No active terminal sessions right now"
       },
       "workflows": {
         "unit": "workflows",
         "subtitle": "Event-driven and scheduled automations",
-        "actionHint": "Edit steps or inspect recent runs",
         "absentHint": "Workflow automation not initialized",
         "emptyHint": "No workflows created yet"
       },
       "inspections": {
         "unit": "inspections",
         "subtitle": "Periodic health checks and runs",
-        "actionHint": "Check schedules and latest reports",
         "absentHint": "Scheduled inspections not configured",
         "emptyHint": "No inspection tasks yet"
       },
       "approvals": {
         "unit": "awaiting me",
         "subtitle": "Write operations queued for human sign-off",
-        "actionHint": "Review pending actions or your requests",
         "absentHint": "Approval workflow not enabled",
         "emptyHint": "No pending requests awaiting your review"
       },
       "skills": {
         "unit": "skills",
         "subtitle": "Built-in and custom troubleshooting playbooks",
-        "actionHint": "Browse or edit troubleshooting skills",
         "absentHint": "No skills library loaded",
         "emptyHint": "No troubleshooting skills available"
       },
       "changeSkills": {
         "unit": "drafts",
         "subtitle": "Skills distilled from changes and reviewed before publishing",
-        "actionHint": "Inspect evidence, edit plans and publish skills",
         "absentHint": "Change skill distillation is not enabled",
         "emptyHint": "No skills distilled from changes yet"
       },
       "mcp": {
         "unit": "servers",
         "subtitle": "Model Context Protocol tool integrations",
-        "actionHint": "Manage external MCP servers and tools",
         "absentHint": "No external MCP servers configured",
         "emptyHint": "No MCP servers added yet"
       }

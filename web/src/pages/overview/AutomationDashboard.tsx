@@ -346,7 +346,8 @@ export function AutomationDashboard({
   changes: Change[] | null | undefined;
   canConfigure: boolean;
 }) {
-  const { t } = useTranslation(['common', 'home', 'inspections']);
+  // Every namespace the panels below use loads here, in one wait: a panel that suspended on its own words froze the page on a cold load.
+  const { t } = useTranslation(['common', 'home', 'inspections', 'skills', 'actions', 'workflows']);
   const actionName = useActionName();
   const auditActionName = useAuditActionName();
 
