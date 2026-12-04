@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, apiError } from '../../../lib/api';
 import { fromWire, toQuery } from './rawpath';
 
@@ -103,21 +103,36 @@ const base = (id: number) => `/terminal/windows/${id}`;
 
 export const windowKey = (id: number) => ['terminal', 'window', id] as const;
 
-/** The window with its sessions and transfers; refreshed now and then so its counters and its end show up. */
+/** How the workspace reads a window: refreshed now and then so its counters and its end show up. */
+export const windowQuery = (id: number) => queryOptions({
+  queryKey: windowKey(id),
+  queryFn: () => api<WindowDetail>(base(id)),
+  retry: (count, error) => !(error instanceof ApiError && error.status > 0 && error.status < 500) && count < 2,
+  refetchInterval: query => (query.state.data?.status === 'active' ? 15_000 : false),
+});
+
+/** The window with its sessions and transfers. */
 export function useWindow(id: number) {
-  return useQuery({
-    queryKey: windowKey(id),
-    queryFn: () => api<WindowDetail>(base(id)),
-    retry: (count, error) => !(error instanceof ApiError && error.status > 0 && error.status < 500) && count < 2,
-    refetchInterval: query => (query.state.data?.status === 'active' ? 15_000 : false),
+  return useQuery(windowQuery(id));
+}
+
+/** Ends the window with the id it is called with: a workspace may hold windows of several hosts. */
+export function useEndWindow() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<TerminalWindow>(`${base(id)}/end`, { method: 'POST', body: {} }),
+    onSettled: (_data, _error, id) => client.invalidateQueries({ queryKey: windowKey(id) }),
   });
 }
 
-export function useEndWindow(id: number) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: () => api<TerminalWindow>(`${base(id)}/end`, { method: 'POST', body: {} }),
-    onSettled: () => client.invalidateQueries({ queryKey: windowKey(id) }),
+/** The windows this person may open shells in right now: what a workspace can add a host from. */
+export function useUsableWindows(enabled: boolean) {
+  return useQuery({
+    queryKey: ['terminal', 'windows', 'usable'],
+    queryFn: () => api<{ items: TerminalWindow[] }>('/terminal/windows?status=active&page=1&page_size=100'),
+    select: data => data.items.filter(item => item.can_use && item.status === 'active'),
+    enabled,
+    staleTime: 0,
   });
 }
 

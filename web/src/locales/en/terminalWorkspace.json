@@ -103,7 +103,23 @@
     "needPanes": "Broadcasting needs at least two panes",
     "rootTitle": "Broadcast input to root shells?",
     "rootText": "What you type in any pane goes to every root shell of this tab at once: one mistake runs once in each of them.",
-    "rootConfirm": "Start broadcasting"
+    "rootConfirm": "Start broadcasting",
+    "hostsTitle": "Broadcast input to several hosts?",
+    "hostsText_one": "What you type in any pane goes to this host at once; one slip runs on it too.",
+    "hostsText_other": "What you type in any pane goes to these {{count}} hosts at once; one slip runs on every one of them."
+  },
+  "hosts": {
+    "menu": "Choose host",
+    "newTabIn": "New tab on",
+    "addTitle": "Add host",
+    "add": "Add host…",
+    "newTabOn": "New tab on {{name}}",
+    "splitRightOn": "Split right onto {{name}}",
+    "endTitle": "End the window on {{name}}?",
+    "failed": "Could not add the host",
+    "none": "No other open windows",
+    "request": "Request one",
+    "shells": "{{used}}/{{max}} shells"
   },
   "tabs": {
     "label": "Tabs",

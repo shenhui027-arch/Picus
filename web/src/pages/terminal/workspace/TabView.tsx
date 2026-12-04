@@ -61,13 +61,12 @@ function DividerHandle({ divider, area, onRatio }: { divider: Divider; area: Rea
 }
 
 /** One tab's panes, laid out from its tree; every tab stays mounted so its terminals keep their size and scrollback. */
-export function TabView({ tab, active, panes, windowOver, recorded, onFocusPane, onClosePane, onToggleMaximize, onRatio }: {
+export function TabView({ tab, active, panes, info, onFocusPane, onClosePane, onToggleMaximize, onRatio }: {
   tab: Tab;
   active: boolean;
   panes: (id: string) => TerminalPane;
-  windowOver: boolean;
-  recorded: boolean;
-  /** Ends the whole window; offered once a shell has exited and the window is still open. */
+  /** What a pane shows of the window its shell is in; `host` only when the workspace holds several. */
+  info: (paneId: string) => { over: boolean; recorded: boolean; host?: string; root: boolean };
   onFocusPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
   onToggleMaximize: (paneId: string) => void;
@@ -88,7 +87,9 @@ export function TabView({ tab, active, panes, windowOver, recorded, onFocusPane,
       inert={!active || undefined}
       className={cx('motion-fast absolute inset-0 transition-[opacity,visibility]', active ? 'visible opacity-100' : 'invisible opacity-0')}
     >
-      {ids.map((id, index) => (
+      {ids.map((id, index) => {
+        const own = info(id);
+        return (
         <PaneView
           key={id}
           pane={panes(id)}
@@ -98,13 +99,16 @@ export function TabView({ tab, active, panes, windowOver, recorded, onFocusPane,
           focused={tab.focused === id}
           maximized={tab.maximized === id}
           hidden={!!tab.maximized && tab.maximized !== id}
-          windowOver={windowOver}
-          recorded={recorded}
+          windowOver={own.over}
+          recorded={own.recorded}
+          host={own.host}
+          root={own.root}
           onFocus={() => onFocusPane(id)}
           onClose={() => onClosePane(id)}
           onToggleMaximize={() => onToggleMaximize(id)}
         />
-      ))}
+        );
+      })}
       {!tab.maximized && dividers.map(divider => <DividerHandle key={divider.splitId} divider={divider} area={area} onRatio={ratio => onRatio(divider.splitId, ratio)} />)}
     </div>
   );

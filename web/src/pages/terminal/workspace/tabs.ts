@@ -4,7 +4,7 @@ export interface Tab {
   id: string;
   /** The person's own name for the tab; null shows the default. */
   title: string | null;
-  /** The tab's number in the order tabs were opened, for the default title. */
+  /** The tab's number among the tabs opened for its host, for the default title. */
   number: number;
   layout: LayoutNode;
   focused: string;
@@ -13,11 +13,10 @@ export interface Tab {
   broadcast: boolean;
 }
 
-let opened = 0;
-
-export function createTab(): Tab {
+/** A new tab of one pane; `number` is its place among the tabs opened for the same host. */
+export function createTab(number: number): Tab {
   const pane = newId('p');
-  return { id: newId('t'), title: null, number: ++opened, layout: { kind: 'pane', id: pane }, focused: pane, maximized: null, broadcast: false };
+  return { id: newId('t'), title: null, number, layout: { kind: 'pane', id: pane }, focused: pane, maximized: null, broadcast: false };
 }
 
 export function splitTab(tab: Tab, dir: 'row' | 'column', target = tab.focused): { tab: Tab; pane: string } {
