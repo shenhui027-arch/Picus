@@ -526,8 +526,10 @@ export function TracesPage() {
           )}
           {sortedItems.length > 0 && (
             <div aria-hidden className={`hidden gap-x-4 border-b border-panel-2 px-4 py-1.5 text-[11px] font-medium text-dim md:grid ${wideCols}`}>
+              <span>{t('traces.list.startTime')}</span>
               <span>{t('traces.list.entry')}</span>
               <span>{t('traces.list.calls')}</span>
+              <span className="text-right">{t('traces.list.spans')}</span>
               <span />
               <span className="text-right">{t('traces.list.duration')}</span>
               <span />
@@ -593,25 +595,19 @@ export function TracesPage() {
                       </button>
                     </Tooltip>
                   );
-                  const meta = (
-                    <>
-                      {err && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
-                      <span>{formatTime(trace.start, timeZone, 'time')}</span>
-                      <span className="font-mono">{trace.trace_id.slice(0, 8)}</span>
-                      <span className="truncate">{t('traces.detail.spans', { count: trace.span_count })}</span>
-                    </>
-                  );
                   const bar = <div className={`h-full rounded-full ${err ? 'bg-bad' : 'bg-accent-fg/70'}`} style={{ width: `${pct}%` }} />;
                   return (
                     <li key={trace.trace_id} aria-selected={selected}>
-                      <div {...rowProps} className={`motion-fast group relative grid cursor-pointer items-center gap-x-4 gap-y-1 px-4 py-2.5 transition-colors hover:bg-panel-2/70 ${wideCols} ${state}`}>
-                        <span className="flex min-w-0 flex-col gap-1">
+                      <div {...rowProps} title={trace.trace_id} className={`motion-fast group relative grid min-h-9 cursor-pointer items-center gap-x-4 px-4 py-1.5 transition-colors hover:bg-panel-2/70 ${wideCols} ${state}`}>
+                        <span className="hidden text-[11px] tabular-nums text-dim md:block">{formatTime(trace.start, timeZone, 'time')}</span>
+                        <span className="flex min-w-0 items-center gap-2">
                           <span className="truncate font-mono text-xs font-semibold text-fg" title={root}>{root}</span>
-                          <span className="flex min-w-0 items-center gap-2 text-[11px] text-dim tabular-nums">{meta}</span>
+                          {err && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
                         </span>
                         <span className="hidden min-w-0 truncate font-mono text-[11px] text-dim md:block" title={called.join(', ')}>
                           {called.length > 0 ? called.join(', ') : '—'}
                         </span>
+                        <span className="hidden text-right text-[11px] tabular-nums text-dim md:block">{trace.span_count}</span>
                         <div aria-hidden className="hidden h-1.5 overflow-hidden rounded-full bg-panel-2 md:block">{bar}</div>
                         <span className={`text-right font-mono text-xs font-semibold tabular-nums ${err ? 'text-bad' : 'text-fg'}`}>{formatDuration(trace.duration_ms)}</span>
                         <span className="hidden justify-end md:flex">{compare}</span>
@@ -648,21 +644,22 @@ export function TracesPage() {
 }
 
 /** Rows shaped like the list's own, standing in for it on first load. */
-/** The wide list's columns: entry and its facts, the services it called, the duration bar, the duration, the compare button. */
-const wideCols = 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(120px,220px)_76px_24px]';
+/** The list's columns, one row a trace: start, entry with its failures, the services it called, spans, the duration bar, the duration, the compare button. */
+const wideCols = 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[64px_minmax(0,1.3fr)_minmax(0,1fr)_48px_minmax(100px,200px)_76px_24px]';
 
 function TraceListSkeleton() {
   const { t } = useTranslation();
   return (
     <div role="status" aria-label={t('loading')} className="divide-y divide-panel-2">
-      {Array.from({ length: 8 }, (_, n) => (
-        <div key={n} className="flex flex-col gap-2 px-3 py-2.5">
-          <div className="flex items-center justify-between gap-3">
-            <span className="ui-skeleton h-3.5 rounded" style={{ width: `${42 + ((n * 19) % 30)}%` }} />
-            <span className="ui-skeleton h-3.5 w-10 rounded" />
-          </div>
-          <span className="ui-skeleton h-3 w-36 rounded" />
-          <span className="ui-skeleton h-1 rounded-full" style={{ width: `${24 + ((n * 37) % 60)}%` }} />
+      {Array.from({ length: 12 }, (_, n) => (
+        <div key={n} className={`grid min-h-9 items-center gap-x-4 px-4 py-1.5 ${wideCols}`}>
+          <span className="ui-skeleton hidden h-3 w-12 rounded md:block" />
+          <span className="ui-skeleton h-3.5 rounded" style={{ width: `${42 + ((n * 19) % 40)}%` }} />
+          <span className="ui-skeleton hidden h-3 rounded md:block" style={{ width: `${30 + ((n * 23) % 50)}%` }} />
+          <span className="ui-skeleton hidden h-3 w-6 justify-self-end rounded md:block" />
+          <span className="ui-skeleton hidden h-1.5 rounded-full md:block" style={{ width: `${24 + ((n * 37) % 60)}%` }} />
+          <span className="ui-skeleton h-3.5 w-12 justify-self-end rounded" />
+          <span className="hidden md:block" />
         </div>
       ))}
     </div>
