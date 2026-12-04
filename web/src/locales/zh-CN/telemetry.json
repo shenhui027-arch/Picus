@@ -2,10 +2,15 @@
   "common": {
     "time": "时间",
     "ranges": {
+      "m5": "最近 5 分钟",
       "m15": "最近 15 分钟",
       "h1": "最近 1 小时",
+      "h3": "最近 3 小时",
       "h6": "最近 6 小时",
-      "h24": "最近 24 小时"
+      "h12": "最近 12 小时",
+      "h24": "最近 24 小时",
+      "d2": "最近 2 天",
+      "d7": "最近 7 天"
     },
     "refresh": "刷新",
     "retry": "重试",
@@ -21,7 +26,24 @@
       "notInGrafana": "这个数据源不经 Grafana 访问"
     },
     "copied": "已复制",
-    "copyFailed": "复制失败"
+    "copyFailed": "复制失败",
+    "customRange": "指定时间段",
+    "rangeFrom": "开始",
+    "rangeTo": "结束",
+    "applyRange": "查询这段时间",
+    "rangeProblem": {
+      "invalid": "请填写完整的开始和结束时间",
+      "order": "开始时间要早于结束时间",
+      "wide": "时间段不能超过 31 天"
+    },
+    "pager": {
+      "label": "翻页",
+      "size": "每页",
+      "first": "回到第一页",
+      "prev": "上一页（较新）",
+      "next": "下一页（较早）",
+      "page": "第 {{page}} 页"
+    }
   },
   "explore": {
     "title": "数据探索",
@@ -292,14 +314,12 @@
       "shown_one": "显示最近 {{count, number}} 条",
       "shown_other": "显示最近 {{count, number}} 条",
       "limited_one": "只显示最近 {{count, number}} 条",
-      "limited_other": "只显示最近 {{count, number}} 条",
-      "limitedHint": "缩小时间范围或加过滤条件可以看到更早的"
+      "limited_other": "只显示最近 {{count, number}} 条"
     }
   },
   "traces": {
     "title": "调用链",
     "search": "搜索",
-    "limitHint": "显示最近 {{count}} 条",
     "filters": {
       "service": "服务",
       "endpoint": "端点",

@@ -1,16 +1,16 @@
-import { Fragment, startTransition, useEffect, useMemo, useState } from 'react';
+import { Fragment, startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 import { ArrowLeft, GitBranch } from 'lucide-react';
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
-import { Button, Drawer, EmptyState, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
-import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
+import { Button, Drawer, EmptyState, IconButton, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
+import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
 import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
-import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchVolume, logLimit, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
+import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchVolume, logLimit, logPageSizes, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
 import { facetValue, toggleFacet, withoutFacet } from './logqlFacets';
 
 const maxBars = 120;
@@ -18,13 +18,6 @@ const barAreaHeight = 64;
 const previewChars = 600;
 
 /** An absolute window from `?from=&to=` (Unix seconds); anything but two integers with from < to is ignored. */
-function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
-  if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
-  const start = Number(from);
-  const end = Number(to);
-  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end ? { start, end } : undefined;
-}
-
 /**
  * How many in-page query steps lie behind this history entry. Each new query or time range pushes an entry carrying
  * `{ logsDepth: depth + 1 }`; arriving from the nav or another page carries none, so that entry is depth 0.
@@ -309,8 +302,12 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
   const [expanded, setExpanded] = useState<string | null>(null);
   const [drawerTraceId, setDrawerTraceId] = useState<string | null>(null);
 
-  // A new result set invalidates the row identities, so close whatever was open.
-  useEffect(() => setExpanded(null), [logs.data]);
+  const sectionRef = useRef<HTMLElement>(null);
+  // A new result set (another page, say) invalidates the row identities: close whatever was open and start at its top.
+  useEffect(() => {
+    setExpanded(null);
+    sectionRef.current?.scrollTo({ top: 0 });
+  }, [logs.data]);
 
   let body;
   if (!logs.data) {
@@ -347,21 +344,16 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
             })}
           </tbody>
         </table>
-        <p className="flex items-center gap-1 px-4 py-1.5 text-xs text-dim md:px-5">
-          {items.length >= logLimit ? (
-            <>
-              {t('logs.table.limited', { count: logLimit })}
-              <InfoTip>{t('logs.table.limitedHint')}</InfoTip>
-            </>
-          ) : (
-            t('logs.table.shown', { count: items.length })
-          )}
-        </p>
+        <p className="px-4 py-1.5 text-xs text-dim md:px-5">{t('logs.table.shown', { count: items.length })}</p>
       </>
     );
   }
   return (
-    <section aria-label={t('logs.table.label')} className="shrink-0 overflow-x-auto md:min-h-0 md:flex-1 md:shrink md:overflow-auto">
+    <section
+      ref={sectionRef}
+      aria-label={t('logs.table.label')}
+      className={`motion-base shrink-0 overflow-x-auto transition-opacity md:min-h-0 md:flex-1 md:shrink md:overflow-auto ${logs.isPlaceholderData ? 'opacity-60' : ''}`}
+    >
       {body}
       <Drawer
         open={drawerTraceId !== null}
@@ -480,13 +472,30 @@ export function LogsPage() {
     });
   };
 
+  // An absolute window is a step too; it replaces any preset.
+  const changeFixed = (window: TimeRange) => {
+    startTransition(() => {
+      const next = new URLSearchParams(params);
+      next.set('q', applied);
+      next.set('from', String(window.start));
+      next.set('to', String(window.end));
+      next.delete('range');
+      setParams(next, { state: { logsDepth: depth + 1 } });
+    });
+  };
+
   // A facet click picks a value, swaps it for another of the same label, or clears it when picked again.
   const pick = (label: string, value: string) => run(toggleFacet(applied, label, value, serviceLabel));
 
+  const [pageSize, setPageSize] = useState(logLimit);
+  // A new query, window or page size starts from the newest lines again.
+  const pages = useCursorPages(JSON.stringify([applied, range.start, range.end, runSeq, pageSize]));
   const logs = useQuery({
-    queryKey: ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq],
-    queryFn: () => fetchLogs(applied, range),
+    queryKey: ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq, pageSize, pages.cursor],
+    queryFn: () => fetchLogs(applied, range, { cursor: pages.cursor, limit: pageSize }),
     enabled: queryReady,
+    // Turning a page keeps the current one on screen, dimmed, until the next arrives.
+    placeholderData: pages.page > 0 || pages.cursor ? keepPreviousData : undefined,
     staleTime: 30_000,
     retry: false,
   });
@@ -501,7 +510,7 @@ export function LogsPage() {
             title={t('explore.title')}
             actions={
               <>
-                <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
+                <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />
                 {queryReady && <GrafanaLink source="loki" query={applied} range={range} />}
               </>
             }
@@ -541,6 +550,19 @@ export function LogsPage() {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
             <VolumeSection query={applied} range={range} runSeq={runSeq} />
             <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
+            {logs.data && (pages.page > 0 || !!logs.data.next_cursor) && (
+              <Pager
+                page={pages.page}
+                nextCursor={logs.data.next_cursor ?? ''}
+                onPrev={pages.prev}
+                onNext={pages.next}
+                onFirst={pages.first}
+                size={pageSize}
+                sizes={logPageSizes}
+                onSize={setPageSize}
+                busy={logs.isPlaceholderData}
+              />
+            )}
           </div>
         </div>
       )}

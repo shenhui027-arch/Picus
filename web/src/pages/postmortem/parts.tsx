@@ -35,7 +35,7 @@ import {
   type TimelineItem,
   type TimelinePhase,
 } from './api';
-import { fromFieldValue, toFieldValue } from './zone';
+import { fromFieldValue, toFieldValue } from '../../lib/zone';
 
 /** Draft or confirmed. `named` says it is the postmortem's state, for places outside the postmortem (the incident list). */
 export function PostmortemBadge({ status, named }: { status: PostmortemStatus; named?: boolean }) {

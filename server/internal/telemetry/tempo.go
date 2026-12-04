@@ -111,6 +111,7 @@ type traceSummary struct {
 	SpanCount   int      `json:"span_count"`
 	ErrorCount  int      `json:"error_count"`
 	Services    []string `json:"services"`
+	startNS     int64
 }
 
 func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -118,7 +119,6 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 	tr, err := m.parseRange(r)
 	var limit int
 	var minDuration time.Duration
-	var base config.Component
 	if err == nil {
 		limit, err = parseLimit(r, defaultTraceLimit, maxTraceLimit)
 	}
@@ -132,9 +132,6 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 			err = badRequest("telemetry.invalid_min_duration", "min_duration_ms 需要是非负数")
 		}
 	}
-	if err == nil {
-		base, err = m.baseURL(tempoSource)
-	}
 	if err != nil {
 		m.fail(w, r, tempoSource, err)
 		return
@@ -144,48 +141,47 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 		m.fail(w, r, tempoSource, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
-	defer cancel()
-	// Tempo 2.7 returns the first matches it finds in a window, not the latest, so the range is
-	// walked backwards from the end in doubling slices; newer slices are exhausted before older
-	// ones are asked.
-	items := []traceSummary{}
-	seen := map[string]bool{}
-	// truncated says the items are a sample of the range, not all of it: a slice gave as many as
-	// were asked for (it may hold more), or older slices were never asked.
-	truncated := false
-	windows := searchSlices(tr)
-	for i, slice := range windows {
-		found, full, err := m.searchTraces(ctx, base, query, status, slice, limit)
-		if err != nil {
-			m.fail(w, r, tempoSource, err)
-			return
-		}
-		truncated = truncated || full
-		for _, item := range found {
-			if !seen[item.TraceID] {
-				seen[item.TraceID] = true
-				items = append(items, item)
-			}
-		}
-		if len(items) >= limit {
-			truncated = truncated || i < len(windows)-1
-			break
+	cursor, err := readPageCursor[traceCursor](r, &tr, tempoSource, query, status)
+	if err == nil && q.Get("cursor") != "" {
+		end := cursor.Position.EndSec
+		if end < tr.start.Unix() || end > tr.end.Unix() {
+			err = invalidCursor()
+		} else {
+			tr.end = time.Unix(end+1, 0)
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Start > items[j].Start })
-	if len(items) > limit {
-		items, truncated = items[:limit], true
+	if err != nil {
+		m.fail(w, r, tempoSource, err)
+		return
+	}
+	base, err := m.baseURL(tempoSource)
+	if err != nil {
+		m.fail(w, r, tempoSource, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	items, position, truncated, err := m.searchTracePage(ctx, base, query, status, tr, limit, cursor.Position)
+	if err != nil {
+		m.fail(w, r, tempoSource, err)
+		return
+	}
+	next := ""
+	if position != nil {
+		cursor.Position = *position
+		next = encodeCursor(cursor)
 	}
 	body := list(items)
 	body["truncated"] = truncated
 	body["source"] = base.Label
 	body["query"] = query
+	body["next_cursor"] = next
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
 const (
-	firstSearchSlice = 60 * time.Second
+	firstSearchSlice     = 60 * time.Second
+	maxTracePageRequests = 40
 	// Tempo reports this as rootServiceName until the root span has been received.
 	rootSpanPending = "<root span not yet received>"
 )
@@ -206,6 +202,73 @@ func searchSlices(tr timeRange) []timeRange {
 		}
 		hi = lo
 	}
+}
+
+func (m *Module) searchTracePage(ctx context.Context, base config.Component, query, status string, tr timeRange, limit int, cursor traceCursor) ([]traceSummary, *traceCursor, bool, error) {
+	tr.start = tr.start.Truncate(time.Second)
+	if tr.end.Nanosecond() != 0 {
+		tr.end = tr.end.Truncate(time.Second).Add(time.Second)
+	}
+	windows := searchSlices(tr)
+	items := make([]traceSummary, 0, limit+1)
+	seen := make(map[string]bool, len(cursor.Seen))
+	for _, id := range cursor.Seen {
+		seen[id] = true
+	}
+	truncated := false
+	for requests := 0; requests < maxTracePageRequests && len(windows) > 0 && len(items) <= limit; requests++ {
+		window := windows[0]
+		windows = windows[1:]
+		width := window.end.Unix() - window.start.Unix()
+		fetchLimit := limit + 1
+		if width == 1 {
+			// Use the same sample size when revisiting a dense second, even if the page size changes.
+			fetchLimit = maxTraceLimit + 1
+		}
+		found, full, err := m.searchTraces(ctx, base, query, status, window, fetchLimit)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if full && width > 1 {
+			// A full Tempo window may have returned arbitrary matches. Resolve the newer half first.
+			mid := time.Unix(window.start.Unix()+width/2, 0)
+			windows = append([]timeRange{{mid, window.end}, {window.start, mid}}, windows...)
+			continue
+		}
+		truncated = truncated || full
+		slices.SortStableFunc(found, func(a, b traceSummary) int { return cmp.Compare(b.startNS, a.startNS) })
+		startNS, endNS := window.start.UnixNano(), window.end.UnixNano()
+		for _, item := range found {
+			// Tempo may return traces that overlap the window. Assign each trace to its start window.
+			if item.startNS < startNS || item.startNS >= endNS || seen[item.TraceID] {
+				continue
+			}
+			seen[item.TraceID] = true
+			items = append(items, item)
+			if len(items) > limit {
+				break
+			}
+		}
+	}
+	if len(items) > limit {
+		items = items[:limit]
+		end := items[len(items)-1].startNS / int64(time.Second)
+		next := traceCursor{EndSec: end}
+		if end == cursor.EndSec {
+			next.Seen = cursor.Seen
+		}
+		for _, item := range items {
+			if item.startNS/int64(time.Second) == end {
+				next.Seen = append(next.Seen, item.TraceID)
+			}
+		}
+		return items, &next, truncated, nil
+	}
+	if len(windows) > 0 {
+		// Resume at the newest unresolved second, even if the confirmed windows yielded no items.
+		return items, &traceCursor{EndSec: windows[0].end.Unix() - 1}, true, nil
+	}
+	return items, nil, truncated, nil
 }
 
 // searchTraces runs one Tempo search over tr and returns the summaries that pass the status filter.
@@ -244,6 +307,7 @@ func (m *Module) searchTraces(ctx context.Context, base config.Component, query,
 		}
 		if ns, err := strconv.ParseInt(string(t.StartTimeUnixNano), 10, 64); err == nil {
 			item.Start = ns / 1e6
+			item.startNS = ns
 		}
 		for name, stats := range t.ServiceStats {
 			item.Services = append(item.Services, name)

@@ -15,6 +15,8 @@ export interface LogQueryResult {
   items: LogLine[];
   total: number;
   limit: number;
+  /** Where the next (older) page starts; '' or missing on the last page. */
+  next_cursor?: string;
 }
 
 export interface VolumeSeries {
@@ -37,8 +39,10 @@ interface FacetGroup {
 }
 
 export const logLimit = 200;
+export const logPageSizes = [50, 100, 200, 500];
 
-export const fetchLogs = (query: string, range: TimeRange) => api<LogQueryResult>(`/telemetry/logs/query?${queryString(range, { query, limit: logLimit })}`);
+export const fetchLogs = (query: string, range: TimeRange, page: { cursor?: string; limit?: number } = {}) =>
+  api<LogQueryResult>(`/telemetry/logs/query?${queryString(range, { query, limit: page.limit ?? logLimit, cursor: page.cursor || undefined })}`);
 export const fetchVolume = (query: string, range: TimeRange) => api<VolumeResult>(`/telemetry/logs/volume?${queryString(range, { query })}`);
 /** Where one Loki label's values are probed; `selector` limits them to the streams it matches (one service's). */
 export const logLabelPath = (label: string, range: TimeRange, selector?: string) => `/telemetry/logs/labels?${queryString(range, { label, query: selector })}`;
