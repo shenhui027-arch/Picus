@@ -708,7 +708,7 @@ export function Workspace({ window: primary, fetchedAt: primaryFetchedAt }: { wi
       });
     }
     items.push(command('newTab', { blocked: full }), command('splitRight', { blocked: full }), command('splitDown', { blocked: full }));
-    for (const scope of scopeList) {
+    for (const scope of shownScopes) {
       if (scope.win.id === win.id) continue;
       const name = hostLabel(scope.win);
       const blocked = scope.canOpen ? undefined : scope.over ? t('bar.over') : t('bar.full', { max: maxShells });
@@ -964,7 +964,8 @@ export function Workspace({ window: primary, fetchedAt: primaryFetchedAt }: { wi
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="start"
-          className="w-52"
+          // Host names make the items longer: with several hosts the menu takes the width they need.
+          className={shownScopes.length > 1 ? 'w-max max-w-80' : 'w-52'}
           onCloseAutoFocus={event => {
             event.preventDefault();
             if (skipFocusAfterMenu.current) {
@@ -1012,9 +1013,9 @@ export function Workspace({ window: primary, fetchedAt: primaryFetchedAt }: { wi
               <DropdownMenuItem disabled={!canOpen} onSelect={() => splitPane(paneMenu.tabId, paneMenu.paneId, 'column')}>
                 <Rows2 size={14} aria-hidden className="text-muted" />{tTerm('menu.splitDown')}
               </DropdownMenuItem>
-              {scopeList.filter(scope => scope.win.id !== win.id).slice(0, 4).map(scope => (
+              {shownScopes.filter(scope => scope.win.id !== win.id).slice(0, 4).map(scope => (
                 <DropdownMenuItem key={scope.win.id} disabled={!scope.canOpen} onSelect={() => splitPane(paneMenu.tabId, paneMenu.paneId, 'row', scope.win.id)}>
-                  <Server size={14} aria-hidden className="text-muted" /><span className="truncate">{t('hosts.splitRightOn', { name: hostLabel(scope.win) })}</span>
+                  <Server size={14} aria-hidden className="shrink-0 text-muted" /><span className="truncate" title={hostLabel(scope.win)}>{t('hosts.splitRightOn', { name: hostLabel(scope.win) })}</span>
                 </DropdownMenuItem>
               ))}
               <DropdownMenuItem disabled={!menuTab?.broadcast && (!menuTabMultiple || over)} onSelect={toggleBroadcast}>

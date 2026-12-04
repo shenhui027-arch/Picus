@@ -311,10 +311,12 @@ body {
 @keyframes ui-shake { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 90% { transform: translateX(1px); } }
 @keyframes ui-skeleton { 50% { opacity: 0.45; } }
 .ui-skeleton { background: var(--color-panel-2); }
+/* Entrances fill backwards only: held after the end, their identity transform would keep the
+   element a containing block, and fixed-position anchors inside (pointer menus) land off the pointer. */
 @media (prefers-reduced-motion: no-preference) {
-  .page-enter { animation: page-enter var(--motion-base) var(--ease-smooth) both; }
+  .page-enter { animation: page-enter var(--motion-base) var(--ease-smooth) backwards; }
   .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
-  .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) both; }
+  .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) backwards; }
   .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
   .ui-skeleton { animation: ui-skeleton calc(var(--motion-slow) * 4.5) ease-in-out infinite; }
 }
@@ -325,7 +327,7 @@ body {
 @keyframes ui-leave { to { opacity: 0; transform: translateX(12px); } }
 .ui-leave { pointer-events: none; animation: ui-leave var(--motion-fast) ease-in both; }
 @media (prefers-reduced-motion: no-preference) {
-  .ui-swap { animation: ui-swap var(--motion-base) var(--ease-smooth) both; }
+  .ui-swap { animation: ui-swap var(--motion-base) var(--ease-smooth) backwards; }
 }
 
 /* The sidebar (web/src/app/AppShell.tsx) and its folded rail of icons. The width eases while the
@@ -526,7 +528,7 @@ body {
 /* The quiet pulse of the writing caret and of the "thinking" dots. */
 @keyframes chat-breathe { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1); } }
 @media (prefers-reduced-motion: no-preference) {
-  .chat-enter { animation: chat-enter var(--motion-slow) var(--ease-smooth) both; }
+  .chat-enter { animation: chat-enter var(--motion-slow) var(--ease-smooth) backwards; }
   .chat-pop { animation: chat-pop var(--motion-base) var(--ease-spring) both; }
 }
 
@@ -574,8 +576,8 @@ body {
 @keyframes term-in { from { opacity: 0; transform: scale(0.985); } }
 @keyframes term-tab-in { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: no-preference) {
-  .term-in { animation: term-in var(--motion-base) var(--ease-smooth) both; }
-  .term-tab-in { animation: term-tab-in var(--motion-base) var(--ease-smooth) both; }
+  .term-in { animation: term-in var(--motion-base) var(--ease-smooth) backwards; }
+  .term-tab-in { animation: term-tab-in var(--motion-base) var(--ease-smooth) backwards; }
 }
 
 /* Home (web/src/pages/home): the dot beside "updated at" and an investigation still running breathe
