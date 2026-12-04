@@ -344,7 +344,12 @@
       "traces": "條呼叫鏈",
       "failed_one": "{{count}} 條有失敗",
       "failed_other": "{{count}} 條有失敗",
-      "slowest": "最慢"
+      "slowest": "最慢",
+      "sampleOnly": "僅展示返回的 {{count}} 條",
+      "sampleHint": "這個時間範圍裡還有更多呼叫鏈。失敗數和最慢只按返回的這些算，縮小時間範圍或加篩選可看其餘。",
+      "failedInSample_one": "樣本中 {{count}} 條有失敗",
+      "failedInSample_other": "樣本中 {{count}} 條有失敗",
+      "slowestInSample": "樣本最慢"
     },
     "sort": {
       "label": "列表排序",

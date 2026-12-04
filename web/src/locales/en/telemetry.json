@@ -344,7 +344,12 @@
       "traces": "traces",
       "failed_one": "{{count}} with failures",
       "failed_other": "{{count}} with failures",
-      "slowest": "Slowest"
+      "slowest": "Slowest",
+      "sampleOnly": "Showing only the {{count}} returned",
+      "sampleHint": "This time range holds more traces. Failures and the slowest are counted from the returned ones only; narrow the range or add filters to see the rest.",
+      "failedInSample_one": "{{count}} with failures in this sample",
+      "failedInSample_other": "{{count}} with failures in this sample",
+      "slowestInSample": "Slowest in sample"
     },
     "sort": {
       "label": "Sort traces",

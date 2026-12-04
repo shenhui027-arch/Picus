@@ -9,7 +9,7 @@ import { ExploreTabs } from './ExploreTabs';
 import { traceServiceScope } from './links';
 import { TraceComparePanel } from './TraceComparePanel';
 import { TraceDetailPanel } from './TraceDetail';
-import { TraceScatter } from './TraceScatter';
+import { TraceOverview } from './TraceOverview';
 import { fetchTraceServices, fetchTraceTags, fetchTraceTagValues, searchTraces, traceSearchLimit, type TraceSummary } from './tracesApi';
 
 type TraceSort = 'priority' | 'slowest' | 'newest';
@@ -206,6 +206,8 @@ export function TracesPage() {
   const refreshing = search.isPlaceholderData;
 
   const items = search.data?.items ?? [];
+  // Read off the same result as the items: a result kept on screen while the next loads keeps its own.
+  const truncated = search.data?.truncated ?? false;
   const sortedItems = useMemo(() => {
     const copy = [...items];
     copy.sort((a, b) => {
@@ -238,7 +240,6 @@ export function TracesPage() {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [selectedId, sortedItems]);
   const noServices = services.isSuccess && services.data.items.length === 0;
-  const failedTraces = useMemo(() => sortedItems.filter(item => item.error_count > 0).length, [sortedItems]);
   const nothingOpen = !selectedId && !compareTarget;
   // With no trace open and none to list, the list's message takes the whole width.
   const listAlone = nothingOpen && !search.isPending && sortedItems.length === 0;
@@ -478,6 +479,7 @@ export function TracesPage() {
                   />
                 )
               ) : (
+                <>
                 <ul ref={listRef} className={`motion-base divide-y divide-panel-2 transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
                   {sortedItems.map(trace => {
                     const selected = trace.trace_id === selectedId && !compareTarget;
@@ -548,6 +550,12 @@ export function TracesPage() {
                     );
                   })}
                 </ul>
+                {truncated && (
+                  <p role="note" className={`motion-base m-0 border-t border-panel-2 px-3 py-2 text-xs text-warn transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
+                    {t('traces.overview.sampleOnly', { count: sortedItems.length })}
+                  </p>
+                )}
+                </>
               )}
             </div>
           </aside>
@@ -579,20 +587,7 @@ export function TracesPage() {
               </Panel>
             ) : search.isError ? null : (
               <Panel>
-                <section aria-label={t('traces.overview.chart')} className={`motion-base ui-reveal transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-panel-2 px-4 py-2.5 text-[13px] text-muted">
-                    <span><b className="font-semibold tabular-nums text-fg">{sortedItems.length}</b> {t('traces.overview.traces')}</span>
-                    {failedTraces > 0 && <Badge tone="bad">{t('traces.overview.failed', { count: failedTraces })}</Badge>}
-                    <span>{t('traces.overview.slowest')} <b className="font-semibold tabular-nums text-fg">{formatDuration(maxItemDuration)}</b></span>
-                    <span className="ml-auto flex items-center gap-3 text-xs text-dim">
-                      <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-accent-fg/70" />{t('traces.filters.ok')}</span>
-                      <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-bad" />{t('traces.filters.error')}</span>
-                    </span>
-                  </div>
-                  <div className="px-2 pb-2 pt-3">
-                    <TraceScatter traces={sortedItems} activeId={hoveredId} onActive={setHoveredId} onSelect={select} />
-                  </div>
-                </section>
+                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} />
               </Panel>
             )}
           </div>
