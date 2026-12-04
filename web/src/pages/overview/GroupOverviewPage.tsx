@@ -1,19 +1,19 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import { ArrowRight, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
 import { canAccessItem, primaryNavItems, type NavGroupKey, type NavItem } from '../../app/nav';
 import { useNavCounts, type NavCountEntry, type NavCountState } from '../../app/navApi';
 import { useComponents, useMe, type ComponentStatus } from '../../lib/session';
-import { Ago, Button, Page, PageHeader, Panel, StatusPill, WarningBanner, type Tone } from '../../ui';
+import { Ago, Button, Page, PageHeader, Panel, WarningBanner, type Tone } from '../../ui';
 import { useHomeAssets, useHomeChanges, type Asset, type AssetKind, type Change } from '../home/api';
 import { useAuditActionName } from '../home/parts';
 import { useTimezone } from '../incidents/time';
 import { AssetsDashboard } from './AssetsDashboard';
 import { AutomationDashboard } from './AutomationDashboard';
 import { ObserveDashboard } from './ObserveDashboard';
+import { OverviewCard } from './OverviewCard';
 
 type OverviewGroup = Exclude<NavGroupKey, 'assistant'>;
 
@@ -193,49 +193,19 @@ function ModuleCard({
     `${t('overview.recentIssue')}: ${firstIssue.name}`
   ) : null;
 
-  const iconTone = !live
-    ? 'bg-panel-2/70 text-dim'
-    : badge?.tone === 'bad'
-      ? 'bg-bad-soft text-bad-text'
-      : badge?.tone === 'warn'
-        ? 'bg-warn-soft text-warn'
-        : 'bg-accent-soft text-accent-text';
-
   return (
-    <Link
+    <OverviewCard
       to={to}
-      className="group motion-fast flex min-h-[156px] min-w-0 flex-col rounded-xl border border-line bg-panel p-4 transition-[background-color,border-color,transform] hover:-translate-y-px hover:border-line-strong hover:bg-panel-2/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${iconTone}`}>
-            <item.icon size={16} strokeWidth={1.8} aria-hidden />
-          </span>
-          <span className="truncate text-sm font-semibold text-fg">{t(item.labelKey)}</span>
-        </div>
-        {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
-      </div>
-
-      <div className="my-3 flex items-baseline gap-2">
-        <span className={`text-[28px] font-semibold leading-none tabular-nums tracking-tight ${live ? 'text-fg' : 'text-dim'}`}>
-          {state === 'ok' ? total : '—'}
-        </span>
-        {state === 'ok' && (
-          <span className="text-xs text-dim">{t(`overview.modules.${item.key}.unit`, { defaultValue: t('overview.defaultUnit') })}</span>
-        )}
-      </div>
-
-      <div className="mt-auto flex flex-col gap-2 border-t border-panel-2 pt-2.5 text-xs">
-        {detail && <div className="line-clamp-2 text-muted">{detail}</div>}
-        <div className="flex items-center justify-between gap-2 text-dim">
-          <span className="min-w-0 truncate">{footer}</span>
-          <span className="motion-fast inline-flex shrink-0 items-center gap-1 font-medium text-muted group-hover:translate-x-0.5 group-hover:text-fg">
-            {action}
-            <ArrowRight size={13} aria-hidden />
-          </span>
-        </div>
-      </div>
-    </Link>
+      icon={item.icon}
+      label={t(item.labelKey)}
+      badge={badge}
+      value={state === 'ok' ? total : '—'}
+      unit={state === 'ok' ? t(`overview.modules.${item.key}.unit`, { defaultValue: t('overview.defaultUnit') }) : undefined}
+      live={live}
+      detail={detail}
+      footer={footer}
+      action={action}
+    />
   );
 }
 

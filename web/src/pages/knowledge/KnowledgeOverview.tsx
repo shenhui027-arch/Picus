@@ -1,0 +1,220 @@
+import { FileText, FolderGit2, Search, TextSearch } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link, useNavigate } from 'react-router';
+import { formatNumber } from '../../lib/format';
+import { Ago, Button, EmptyState, PageHeader, Page, Panel, StatusPill, type Tone } from '../../ui';
+import { useTimezone } from '../incidents/time';
+import { OverviewCard } from '../overview/OverviewCard';
+import { docTypes, useDocumentList, useKnowledgeStats, useRepos, useVectorIndex, type DocType, type IndexState, type RepoStatus } from './api';
+import { AttrTags, needsReview, TypeBadge, useKnowledgeAccess } from './common';
+import { ImportDialog } from './ImportDialog';
+import { KnowledgeTabs } from './KnowledgeTabs';
+
+const indexTone: Record<IndexState, Tone> = { off: 'neutral', unavailable: 'bad', building: 'info', partial: 'warn', ready: 'ok' };
+const repoTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
+// One shade per type, the same in the bar and its legend.
+const typeShade: Record<DocType, string> = { sop: 'bg-accent', runbook: 'bg-accent/70', case: 'bg-accent/45', manual: 'bg-accent/25' };
+const recentCount = 6;
+
+const percent = (ratio: number) => new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 }).format(ratio);
+
+/** The knowledge center's landing page: a way to search, the three sections as cards, and what changed lately. */
+export function KnowledgeOverview() {
+  const { t } = useTranslation(['knowledge', 'common']);
+  const navigate = useNavigate();
+  const timezone = useTimezone();
+  const { canImport } = useKnowledgeAccess();
+  const stats = useKnowledgeStats();
+  const recent = useDocumentList({ type: '', q: '', page: 1, service: '', environment: '' });
+  const repos = useRepos();
+  const index = useVectorIndex();
+  const [query, setQuery] = useState('');
+  const [importing, setImporting] = useState(false);
+
+  const s = stats.data;
+  const docs = s?.documents ?? 0;
+  const repoItems = repos.data?.items ?? [];
+  const failedRepos = repoItems.filter(repo => repo.status === 'failed').length;
+  const syncingRepos = repoItems.filter(repo => repo.status === 'syncing').length;
+  const lastSynced = repoItems.reduce<string | null>((latest, repo) => {
+    const at = 'last_synced_at' in repo ? (repo.last_synced_at as string | null) : null;
+    return at && (!latest || at > latest) ? at : latest;
+  }, null);
+  const indexState = index.data?.state;
+  const activeSpace = index.data?.spaces.find(space => space.state === 'active');
+
+  function search(event: FormEvent) {
+    event.preventDefault();
+    const q = query.trim();
+    void navigate(q ? `/knowledge?${new URLSearchParams({ tab: 'search', q })}` : '/knowledge?tab=search');
+  }
+
+  const docsBadge: { tone: Tone; label: string } | null =
+    s && s.needs_review > 0 ? { tone: 'warn', label: t('overview.needsReview', { count: s.needs_review }) } : null;
+  const indexBadge: { tone: Tone; label: string } | null = indexState
+    ? { tone: indexTone[indexState], label: indexState === 'partial' && activeSpace ? t('index.state.partial', { percent: percent(activeSpace.coverage) }) : t(`index.state.${indexState}`) }
+    : null;
+  const repoBadge: { tone: Tone; label: string } | null =
+    failedRepos > 0
+      ? { tone: 'bad', label: t('overview.reposFailed', { count: failedRepos }) }
+      : syncingRepos > 0
+        ? { tone: 'info', label: t('repos.status.syncing') }
+        : null;
+
+  return (
+    <Page>
+      <PageHeader
+        title={t('hubTitle')}
+        actions={canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
+      />
+      <KnowledgeTabs activeTab="overview" />
+
+      <form onSubmit={search} role="search" className="group relative">
+        <Search size={17} aria-hidden className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-dim transition-colors group-focus-within:text-accent-text" />
+        <input
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+          placeholder={t('overview.searchPlaceholder')}
+          aria-label={t('tabs.search')}
+          className="motion-fast h-12 w-full rounded-xl border border-line bg-panel pl-11 pr-24 text-[15px] text-fg shadow-sm transition-[border-color,box-shadow] placeholder:text-dim focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15"
+        />
+        <kbd className="pointer-events-none absolute right-4 top-1/2 hidden -translate-y-1/2 rounded border border-line px-1.5 text-[11px] text-dim sm:block">Enter</kbd>
+      </form>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {stats.isPending ? (
+          [0, 1, 2].map(key => <Panel key={key} className="h-[156px] animate-pulse" children={null} />)
+        ) : (
+          <>
+            <OverviewCard
+              to="/knowledge?tab=documents"
+              icon={FileText}
+              label={t('tabs.documents')}
+              badge={stats.isError ? { tone: 'bad', label: t('common:overview.states.error') } : docsBadge}
+              value={s ? formatNumber(docs) : '—'}
+              unit={s ? t('overview.docUnit') : undefined}
+              live={docs > 0}
+              detail={
+                !s ? t('common:overview.defaultErrorHint') : docs === 0 ? t('overview.docsEmpty') : t('overview.addedThisWeek', { count: s.added_this_week })
+              }
+              footer={s?.last_imported_at ? <>{t('list.stats.lastImported')} · <Ago at={s.last_imported_at} timezone={timezone} /></> : null}
+              action={t('common:overview.enter')}
+            />
+            <OverviewCard
+              to="/knowledge?tab=search"
+              icon={TextSearch}
+              label={t('tabs.search')}
+              badge={indexBadge}
+              value={s ? formatNumber(s.chunks) : '—'}
+              unit={s ? t('overview.chunkUnit') : undefined}
+              live={(s?.chunks ?? 0) > 0}
+              detail={
+                indexState === 'off' || !activeSpace
+                  ? t('index.off')
+                  : t('overview.semantic', { model: activeSpace.model, percent: percent(activeSpace.coverage) })
+              }
+              action={t('common:overview.enter')}
+            />
+            <OverviewCard
+              to="/knowledge?tab=repos"
+              icon={FolderGit2}
+              label={t('tabs.repos')}
+              badge={repos.isError ? { tone: 'bad', label: t('common:overview.states.error') } : repoBadge}
+              value={repos.data ? repoItems.length : '—'}
+              unit={repos.data ? t('overview.repoUnit') : undefined}
+              live={repoItems.length > 0}
+              detail={repos.data && repoItems.length === 0 ? t('repos.empty') : repoItems.map(repo => repo.name).join(' · ')}
+              footer={lastSynced ? <>{t('overview.lastSynced')} · <Ago at={lastSynced} timezone={timezone} /></> : null}
+              action={t('common:overview.enter')}
+            />
+          </>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Panel
+          className={docs > 0 || repoItems.length > 0 ? 'lg:col-span-2' : 'lg:col-span-3'}
+          title={t('overview.recent')}
+          actions={docs > 0 && <Link to="/knowledge?tab=documents" className="text-xs font-medium text-muted hover:text-fg">{t('overview.allDocs')}</Link>}
+        >
+          {recent.isPending ? (
+            <div className="flex flex-col gap-2">{[0, 1, 2, 3].map(key => <div key={key} className="h-9 animate-pulse rounded-lg bg-panel-2/60" />)}</div>
+          ) : (recent.data?.items.length ?? 0) === 0 ? (
+            <EmptyState
+              title={t('overview.docsEmpty')}
+              action={canImport ? <Button variant="primary" size="sm" onClick={() => setImporting(true)}>{t('docs.import')}</Button> : undefined}
+            />
+          ) : (
+            <ul className="-mx-2 flex flex-col">
+              {recent.data?.items.slice(0, recentCount).map(doc => (
+                <li key={doc.id}>
+                  <Link
+                    to={`/knowledge/documents/${doc.id}`}
+                    className="motion-fast flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-panel-2/60"
+                  >
+                    <TypeBadge type={doc.type} />
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-fg">{doc.title}</span>
+                    {needsReview(doc) && <StatusPill tone="warn">{t('list.stats.needsReview')}</StatusPill>}
+                    <span className="hidden md:contents"><AttrTags doc={doc} /></span>
+                    <span className="w-16 shrink-0 text-right text-xs tabular-nums text-dim"><Ago at={doc.updated_at} timezone={timezone} /></span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <div className={`min-w-0 flex-col gap-4 ${docs > 0 || repoItems.length > 0 ? 'flex' : 'hidden'}`}>
+          {docs > 0 && s && (
+            <Panel title={t('overview.composition')}>
+              <div className="flex flex-col gap-3">
+                <div className="flex h-2 overflow-hidden rounded-full bg-panel-2" aria-hidden>
+                  {docTypes.map(type => (
+                    <span key={type} className={`${typeShade[type]} h-full`} style={{ width: `${(s.by_type[type] / docs) * 100}%` }} />
+                  ))}
+                </div>
+                <ul className="-mx-2 flex flex-col">
+                  {docTypes.map(type => (
+                    <li key={type}>
+                      <Link
+                        to={`/knowledge?${new URLSearchParams({ tab: 'documents', type })}`}
+                        className="motion-fast flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-panel-2/60"
+                      >
+                        <span className={`size-2 shrink-0 rounded-full ${typeShade[type]}`} aria-hidden />
+                        <span className="flex-1 text-muted">{t(`type.${type}`)}</span>
+                        <span className="tabular-nums text-fg">{formatNumber(s.by_type[type])}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </Panel>
+          )}
+
+          {repoItems.length > 0 && (
+            <Panel title={t('tabs.repos')}>
+              <ul className="-mx-2 flex flex-col">
+                {repoItems.map(repo => (
+                  <li key={repo.id}>
+                    <Link
+                      to={`/knowledge/repos/${repo.id}/code`}
+                      className="motion-fast flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-panel-2/60"
+                    >
+                      <FolderGit2 size={14} className="shrink-0 text-dim" aria-hidden />
+                      <span className="min-w-0 flex-1 truncate text-fg">{repo.name}</span>
+                      {repo.indexed_version && <span className="font-mono text-xs text-dim">{repo.indexed_version}</span>}
+                      <StatusPill tone={repoTone[repo.status]}>{t(`repos.status.${repo.status}`)}</StatusPill>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
+        </div>
+      </div>
+
+      {importing && <ImportDialog onClose={() => setImporting(false)} />}
+    </Page>
+  );
+}

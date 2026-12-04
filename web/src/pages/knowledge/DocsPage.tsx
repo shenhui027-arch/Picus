@@ -185,7 +185,7 @@ export function DocsPage() {
             // The filters narrow a search; before one, they lead to the same documents in the list.
             <EmptyState
               title={t('docs.empty.start')}
-              action={type !== '' || attrs.service !== '' || attrs.environment !== '' ? <Link to={`/knowledge?${withParams(new URLSearchParams(), { type, service: attrs.service, environment: attrs.environment })}`} className={actionLink}>{t('docs.empty.browse')}</Link> : undefined}
+              action={type !== '' || attrs.service !== '' || attrs.environment !== '' ? <Link to={`/knowledge?${withParams(new URLSearchParams(), { tab: 'documents', type, service: attrs.service, environment: attrs.environment })}`} className={actionLink}>{t('docs.empty.browse')}</Link> : undefined}
             />
           )}
         </div>

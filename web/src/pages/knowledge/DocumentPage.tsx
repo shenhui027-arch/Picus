@@ -38,7 +38,7 @@ export function DocumentPage() {
     return section === null ? undefined : { section, ordinal: section };
   }, [section, ordinal]);
 
-  const back = <Link to="/knowledge" className={actionLink}>{t('document.backToList')}</Link>;
+  const back = <Link to="/knowledge?tab=documents" className={actionLink}>{t('document.backToList')}</Link>;
   if (!validId || (doc.error instanceof ApiError && doc.error.status === 404)) {
     return (
       <Page>
@@ -94,7 +94,7 @@ export function DocumentPage() {
       </Panel>
       <DocumentLinks key={data.id} doc={data} />
       {dialog?.id === data.id && dialog.kind === 'edit' && <AttrsDialog doc={data} onClose={() => setDialog(null)} />}
-      {dialog?.id === data.id && dialog.kind === 'delete' && <DeleteDialog doc={data} onClose={() => setDialog(null)} onDeleted={() => navigate('/knowledge')} />}
+      {dialog?.id === data.id && dialog.kind === 'delete' && <DeleteDialog doc={data} onClose={() => setDialog(null)} onDeleted={() => navigate('/knowledge?tab=documents')} />}
     </Page>
   );
 }
