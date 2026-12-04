@@ -220,7 +220,7 @@
       "timelineTitle": "Runs & inspections timeline",
       "kindWorkflow": "Workflow",
       "kindInspection": "Inspection",
-      "kindAction": "Action",
+      "kindAction": "Approval",
       "skillsTitle": "Troubleshooting skills",
       "allSkills": "All skills",
       "skillsAllCategories": "All",

@@ -281,7 +281,17 @@
       "topology_edge_create": "added topology link",
       "topology_edge_delete": "deleted topology link",
       "postmortem_create": "started incident postmortem",
-      "postmortem_confirm": "confirmed incident postmortem"
+      "postmortem_confirm": "confirmed incident postmortem",
+      "action_request": "Requested an action",
+      "action_approve": "Approved an action",
+      "action_reject": "Rejected an action",
+      "action_expire": "Action approval expired",
+      "action_dispatch": "Dispatched an action",
+      "action_result": "Action finished",
+      "action_resolve": "Confirmed an action's result",
+      "action_cancel": "Cancelled an action",
+      "action_run": "Ran an action",
+      "action_op": "Ran an action"
     },
     "configSentence": {
       "user_role": "{{actor}} changed the role of {{subject}}",

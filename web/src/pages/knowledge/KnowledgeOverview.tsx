@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Ago, Button, Donut, EmptyState, Gauge, PageHeader, Page, Panel, StatusPill, type ChartSegment, type Tone } from '../../ui';
+import { Ago, Button, Donut, EmptyState, Gauge, gridRow, PageHeader, Page, Panel, StatusPill, TagCell, type ChartSegment, type Tone } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { OverviewCard } from '../overview/OverviewCard';
 import { docTypes, useDocumentList, useKnowledgeStats, useRepos, useVectorIndex, type DocType, type IndexState, type RepoStatus } from './api';
@@ -160,18 +160,19 @@ export function KnowledgeOverview() {
               action={canImport ? <Button variant="primary" size="sm" onClick={() => setImporting(true)}>{t('docs.import')}</Button> : undefined}
             />
           ) : (
-            <ul className="-mx-2 flex flex-col">
+            <ul className="-mx-2 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
               {recent.data?.items.slice(0, recentCount).map(doc => (
-                <li key={doc.id}>
-                  <Link
-                    to={`/knowledge/documents/${doc.id}`}
-                    className="motion-fast flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-panel-2/60"
-                  >
-                    <TypeBadge type={doc.type} />
-                    <span className="min-w-0 flex-1 truncate text-[13px] text-fg">{doc.title}</span>
-                    {needsReview(doc) && <StatusPill tone="warn">{t('list.stats.needsReview')}</StatusPill>}
-                    <span className="hidden md:contents"><AttrTags doc={doc} /></span>
-                    <span className="w-16 shrink-0 text-right text-xs tabular-nums text-dim"><Ago at={doc.updated_at} timezone={timezone} /></span>
+                <li key={doc.id} className={gridRow}>
+                  <Link to={`/knowledge/documents/${doc.id}`} className={`${gridRow} motion-fast rounded-lg px-2 py-2 transition-colors hover:bg-panel-2/60`}>
+                    <TagCell>
+                      <TypeBadge type={doc.type} />
+                    </TagCell>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-[13px] text-fg">{doc.title}</span>
+                      {needsReview(doc) && <StatusPill tone="warn">{t('list.stats.needsReview')}</StatusPill>}
+                      <span className="hidden shrink-0 items-center gap-1 md:flex"><AttrTags doc={doc} /></span>
+                    </span>
+                    <span className="whitespace-nowrap text-right text-xs tabular-nums text-dim"><Ago at={doc.updated_at} timezone={timezone} /></span>
                   </Link>
                 </li>
               ))}

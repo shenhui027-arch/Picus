@@ -6,7 +6,7 @@ import { Link, useNavigate } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration, formatNumber } from '../../lib/format';
-import { Ago, Donut, LegendItem, StatusPill, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, Donut, gridRow, LegendItem, StatusPill, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useHomeIncidents, type ActiveIncident, type Change } from '../home/api';
 import { CardSummary, Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
@@ -592,24 +592,24 @@ function ObserveActivityPanel({
                 {severitySegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
               </div>
             </div>
-            <ul className="min-w-0 flex-1">
+            <ul className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto_auto] content-start gap-x-2.5">
               {activeIncidents.map(incident => {
                 const title = incidentTitle(incident, ti);
                 return (
-                  <li key={incident.id} className="border-t border-panel-2 first:border-t-0">
+                  <li key={incident.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
                     <Link
                       to={`/incidents/${incident.id}`}
                       data-quiet-focus
-                      className="motion-fast flex items-center gap-2.5 px-4 py-2 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+                      className={cx(gridRow, 'motion-fast px-4 py-2 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}
                     >
-                      <SeverityBadge severity={incident.severity} />
+                      <TagCell>
+                        <SeverityBadge severity={incident.severity} />
+                      </TagCell>
                       <Tooltip content={title}>
-                        <span className="min-w-0 flex-1 truncate font-medium text-fg">{title}</span>
+                        <span className="min-w-0 truncate font-medium text-fg">{title}</span>
                       </Tooltip>
-                      {incident.service && (
-                        <span className="max-w-[110px] shrink-0 truncate font-mono text-xs text-muted">{incident.service}</span>
-                      )}
-                      <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-dim">
+                      <span className="max-w-[140px] truncate font-mono text-xs text-muted">{incident.service}</span>
+                      <span className="whitespace-nowrap text-right text-xs tabular-nums text-dim">
                         {formatDuration(incidentDuration(incident))}
                       </span>
                     </Link>

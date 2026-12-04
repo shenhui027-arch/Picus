@@ -279,7 +279,17 @@
       "topology_edge_create": "添加了拓撲連線",
       "topology_edge_delete": "刪除了拓撲連線",
       "postmortem_create": "建立了事件復盤",
-      "postmortem_confirm": "確認了事件復盤"
+      "postmortem_confirm": "確認了事件復盤",
+      "action_request": "申請操作",
+      "action_approve": "批准操作",
+      "action_reject": "駁回操作",
+      "action_expire": "操作審批過期",
+      "action_dispatch": "下發操作",
+      "action_result": "操作完成",
+      "action_resolve": "確認操作結果",
+      "action_cancel": "取消操作",
+      "action_run": "執行操作",
+      "action_op": "執行操作"
     },
     "configSentence": {
       "user_role": "{{actor}} 修改了 {{subject}} 的角色",
