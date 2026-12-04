@@ -188,3 +188,32 @@ export function toggleFacet(query: string, label: string, value: string, streamL
   }
   return `${joinQuery({ matchers: parts.matchers, head: parts.head, stages })} | ${label}=${quoted(value)}`;
 }
+
+/** The value of a `| label!="value"` stage, or undefined when the stage is anything else. */
+function excludedStageValue(stage: string, label: string): string | undefined {
+  const m = new RegExp(`^\\|\\s*${label}\\s*!=\\s*("(?:[^"\\\\]|\\\\.)*"|\`[^\`]*\`)\\s*$`).exec(stage);
+  return m && m[1] ? decodeValue(m[1]) : undefined;
+}
+
+/** The values the query leaves out of `label`, one `| label!="value"` stage each, in the order written. */
+export function excludedValues(query: string, label: string): string[] {
+  const out: string[] = [];
+  for (const stage of splitQuery(query).stages) {
+    const value = excludedStageValue(stage, label);
+    if (value !== undefined && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+/**
+ * The query after excluding `value` from `label`, or taking the exclusion back when it is already there. Excluding
+ * the picked value drops the pick first, so the query never asks for a value and against it at once.
+ */
+export function toggleExclude(query: string, label: string, value: string, streamLabel = 'service_name'): string {
+  const parts = splitQuery(query);
+  if (excludedValues(query, label).includes(value)) {
+    return joinQuery({ ...parts, stages: parts.stages.filter(s => excludedStageValue(s, label) !== value) });
+  }
+  const base = facetValue(query, label, streamLabel) === value ? withoutFacet(query, label, streamLabel) : query;
+  return `${base} | ${label}!=${quoted(value)}`;
+}

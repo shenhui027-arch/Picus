@@ -300,7 +300,12 @@
       "fields": {
         "service_name": "服務",
         "detected_level": "級別"
-      }
+      },
+      "title": "欄位",
+      "collapse": "收起欄位欄",
+      "expand": "展開欄位欄",
+      "exclude": "隱藏 {{field}} 為 {{value}} 的日誌",
+      "unexclude": "取消排除"
     },
     "table": {
       "label": "日誌行",
