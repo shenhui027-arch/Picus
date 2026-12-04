@@ -7,8 +7,8 @@ import { copyToClipboard } from '../../lib/clipboard';
 import { formatDateTime } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import {
-  Button, ConfirmDialog, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, EmptyState, Field, Input,
-  Panel, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tr,
+  Button, ConfirmDialog, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, EmptyState, Field, InfoTip,
+  Input, Panel, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tr,
 } from '../../ui';
 import { FormError, TableSkeleton } from './parts';
 
@@ -156,8 +156,7 @@ function CreateTokenDialog({ onCreated }: { onCreated: () => void }) {
               <Input {...control} type="datetime-local" required min={localDateInput(Date.now())} max={localDateInput(Date.now() + 365 * day)} value={expires} onChange={event => setExpires(event.target.value)} />
             )}</Field>
             <fieldset className="flex flex-col gap-1.5">
-              <legend className="mb-1 text-[13px] font-medium">{t('scope')}</legend>
-              <p className="text-xs text-dim">{t('scopeHint')}</p>
+              <legend className="mb-1 inline-flex items-center gap-0.5 text-[13px] font-medium">{t('scope')}<InfoTip>{t('scopeHint')}</InfoTip></legend>
               <div className="grid grid-cols-2 gap-2">
                 {scopes.map(scope => (
                   <label key={scope} className="flex items-center gap-2 rounded-lg border border-line px-2.5 py-2 text-[13px]">

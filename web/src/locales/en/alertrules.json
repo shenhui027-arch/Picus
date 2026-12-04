@@ -301,7 +301,6 @@
   "noise": {
     "title": "Noise and mode",
     "shadow": "Shadow",
-    "shadowHint": "Alerts are only counted: no incident, no notification, no investigation",
     "shadowNote": "In shadow: evaluated and sent to Alertmanager as usual, but Picus only counts the firings. Take it live once it has proved quiet.",
     "toShadow": "Run in shadow",
     "goLive": "Take live",

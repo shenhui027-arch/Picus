@@ -6,7 +6,7 @@ import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { useLeaveGuard } from '../../lib/leave';
 import { useMe } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, EmptyState, Panel, Spinner, TagInput, Tooltip } from '../../ui';
+import { Badge, Button, ConfirmDialog, EmptyState, InfoTip, Panel, Spinner, TagInput, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import {
   useCreatePostmortem, usePostmortemStep, usePostmortemView, useReloadPostmortem, useSavePostmortem,
@@ -235,7 +235,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
         <div inert={draft.isPending} className={`min-w-0 flex-[999_1_560px] motion-base transition-opacity ${draft.isPending ? 'opacity-60' : ''}`}>
           <Panel>
             {textField('summary', t('fields.summary'), 2000)}
-            <Section title={t('fields.timeline')}>
+            <Section title={t('fields.timeline')} extra={<span className="-ml-2"><InfoTip>{t('timeline.onsetHint')}</InfoTip></span>}>
               <TimelineEditor
                 items={form.timeline} editable={editable} timezone={timezone} fresh={fresh} newKey={newKey}
                 onChange={update => setForm(current => ({ ...current, timeline: update(current.timeline) }))}

@@ -605,8 +605,8 @@ function AIForm({
             <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
               <LayoutTemplate size={14} aria-hidden className="shrink-0 text-wf-page" />
               <span>{t('ai.enablePage')}</span>
+              <span className="-my-1 -ml-1"><InfoTip>{t('ai.pageHint')}</InfoTip></span>
             </div>
-            <p className="m-0 mt-0.5 text-[11.5px] leading-4 text-dim">{t('ai.pageHint')}</p>
           </div>
           <Switch
             checked={pageEnabled}

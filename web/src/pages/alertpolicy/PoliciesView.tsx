@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, BellOff, Clock3, CornerDownRight, Forward, Plus, Re
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { issueAt, patchOver, unclaimedIssues, useCatalogBatch, useCatalogEntries, type CatalogEntry } from '../../lib/catalog';
-import { Button, Drawer, EmptyState, Field, IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, TagInput, toast, ToggleChips, Tooltip } from '../../ui';
+import { Button, Drawer, EmptyState, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, TagInput, toast, ToggleChips, Tooltip } from '../../ui';
 import { EntryMenu, IssueList, SourceBadge, TryPanel, useAppliedText, useCanEditCatalog, useEntrySave, type FieldSpec } from '../../ui/catalog';
 import { cx } from '../../ui/cx';
 import { incidentTitle } from '../incidents/parts';
@@ -420,13 +420,15 @@ function PolicyEditor({ open, entry, parent, entries, tree, channels, intervals,
           </div>
         )}
         <section className="flex flex-col gap-2">
-          <button type="button" onClick={() => setAdvanced(a => !a)} aria-expanded={advanced}
-            className="motion-fast flex items-center gap-1.5 self-start rounded text-[13px] text-muted transition-colors hover:text-fg">
-            <span className={cx('motion-fast inline-block transition-transform', advanced && 'rotate-90')} aria-hidden>›</span>{t('policy.advanced')}
-          </button>
+          <div className="flex items-center gap-0.5 self-start">
+            <button type="button" onClick={() => setAdvanced(a => !a)} aria-expanded={advanced}
+              className="motion-fast flex items-center gap-1.5 rounded text-[13px] text-muted transition-colors hover:text-fg">
+              <span className={cx('motion-fast inline-block transition-transform', advanced && 'rotate-90')} aria-hidden>›</span>{t('policy.advanced')}
+            </button>
+            <InfoTip>{t('policy.advancedHint')}</InfoTip>
+          </div>
           <div className={cx('motion-base grid transition-[grid-template-rows,opacity]', advanced ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
             <div className="flex flex-col gap-3 overflow-hidden">
-              <p className="m-0 pt-1 text-xs text-dim">{t('policy.advancedHint')}</p>
               <div className="flex items-center gap-2">
                 <span className="flex-1 text-[13px]">{t('policy.groupBy')}</span>
                 <label className="flex items-center gap-2 text-xs text-muted">
