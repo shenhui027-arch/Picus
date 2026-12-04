@@ -12,6 +12,7 @@ import { panelHeightClass, ScrollFade, type PanelHeight, type PanelHeightBreak }
 export { AskAssistant } from './AskAssistant';
 export { Badge, type Tone } from './Badge';
 export { Button, buttonClass } from './Button';
+export { ChartSkeleton } from './ChartSkeleton';
 export { ToggleChips } from './Chips';
 export { Count } from './Count';
 export { ConfirmDialog, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger } from './Dialog';
@@ -52,7 +53,7 @@ export function PageHeader({ title, description, actions, className = '' }: { ti
 
 /** The standard page body: padding and vertical rhythm under the shell. */
 export function Page({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <div className={`flex flex-col gap-4 px-4 py-5 md:px-7 ${className}`}>{children}</div>;
+  return <div className={`cascade flex flex-col gap-4 px-4 py-5 md:px-7 ${className}`}>{children}</div>;
 }
 
 /**
@@ -85,16 +86,16 @@ export function PinnedPage({ header, children, scroll = 'page', fill = false, fo
   return (
     // Positioned, so absolutely placed descendants (sr-only labels in rows) are clipped by the scroller, not spilled into the page.
     <div className="relative flex min-w-0 flex-col md:h-full md:overflow-hidden">
-      <div className={`flex shrink-0 flex-col ${flush ? '' : `gap-4 pb-4 pt-5 ${gutter}`}`}>{header}</div>
+      <div className={`cascade flex shrink-0 flex-col ${flush ? '' : `gap-4 pb-4 pt-5 ${gutter}`}`}>{header}</div>
       {scroll === 'card' ? (
-        <div className={`flex flex-col md:min-h-0 md:flex-1 ${flush ? '' : `pb-5 ${gutter}`}`}>
+        <div className={`cascade flex flex-col [--cascade-base:70ms] md:min-h-0 md:flex-1 ${flush ? '' : `pb-5 ${gutter}`}`}>
           <section className={`flex flex-col overflow-hidden rounded-[10px] border border-line bg-panel md:min-h-0 ${fill ? 'md:flex-1' : ''}`}>
             <div ref={scroller} className="relative overflow-x-auto md:min-h-0 md:flex-1 md:overflow-auto [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-[1] [&_thead]:bg-panel [&_thead]:shadow-[inset_0_-1px_0_var(--color-panel-2)]">{children}</div>
             {footer && <div className="shrink-0">{footer}</div>}
           </section>
         </div>
       ) : (
-        <div ref={scroller} className={`relative flex flex-col ${scroll === 'page' ? 'md:min-h-0 md:flex-1 md:overflow-y-auto [&>*]:shrink-0' : 'md:min-h-0 md:flex-1'} ${flush ? '' : `gap-4 pb-5 ${gutter}`}`}>{children}</div>
+        <div ref={scroller} className={`cascade relative flex flex-col [--cascade-base:70ms] ${scroll === 'page' ? 'md:min-h-0 md:flex-1 md:overflow-y-auto [&>*]:shrink-0' : 'md:min-h-0 md:flex-1'} ${flush ? '' : `gap-4 pb-5 ${gutter}`}`}>{children}</div>
       )}
     </div>
   );
@@ -121,7 +122,7 @@ export function Panel({
   return (
     <section
       className={cx(
-        'rounded-[10px] border border-line bg-panel',
+        'ui-panel rounded-[10px] border border-line bg-panel',
         scrollHeight && 'flex flex-col overflow-hidden',
         scrollHeight && panelHeightClass(scrollHeight, scrollAt),
         className,

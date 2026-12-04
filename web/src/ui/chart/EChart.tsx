@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EChartsCoreOption, EChartsType } from './echartsCore';
+import { ChartSkeleton } from '../ChartSkeleton';
 import { prefersReducedMotion } from './theme';
 
 export interface EChartProps {
@@ -21,6 +22,8 @@ export function EChart({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<EChartsType | null>(null);
   const [ready, setReady] = useState(false);
+  // The chart draws itself in on its first data; later options (a poll, a filter) update in place.
+  const drawn = useRef(false);
 
   useEffect(() => {
     const el = hostRef.current;
@@ -57,11 +60,15 @@ export function EChart({
     const chart = instanceRef.current;
     if (!chart || !ready) return;
     const reduced = prefersReducedMotion();
+    const first = !drawn.current;
+    drawn.current = true;
     chart.setOption(
       {
         animation: !reduced,
-        animationDuration: reduced ? 0 : 240,
-        animationDurationUpdate: reduced ? 0 : 180,
+        animationDuration: reduced || !first ? 0 : 640,
+        animationEasing: 'cubicOut',
+        animationDurationUpdate: reduced ? 0 : 300,
+        animationEasingUpdate: 'cubicOut',
         ...option,
       },
       { notMerge: true },
@@ -76,10 +83,7 @@ export function EChart({
       aria-label={ariaLabel}
     >
       {!ready && (
-        <div
-          aria-hidden="true"
-          className="ui-skeleton absolute inset-0 rounded-md"
-        />
+        <ChartSkeleton height={height} className="absolute inset-0" />
       )}
       <div ref={hostRef} className="h-full w-full" />
     </div>

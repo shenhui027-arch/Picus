@@ -332,7 +332,7 @@ export function TimeSeriesChart({
           ref={host}
           role="img"
           aria-label={t('metrics.chartLabel', { title, count: series.length })}
-          className={`w-full ${onZoom ? 'cursor-crosshair' : ''}`}
+          className={`chart-wipe w-full ${onZoom ? 'cursor-crosshair' : ''}`}
           style={{ height }}
         />
         {hover !== null && hoverX != null && tooltipItems.length > 0 && (

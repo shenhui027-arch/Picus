@@ -16,7 +16,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Badge, Button, Drawer, EmptyState, Input, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, ChartSkeleton, Drawer, EmptyState, Input, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import type { RuleInput } from '../alertrules/api';
 import { HomePanel } from '../home/parts';
 import { nodeHref } from './HostWorkloads';
@@ -286,7 +286,7 @@ export function ServiceLatencyGrid({
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {[0, 1, 2, 3].map(idx => (
           <Panel key={idx} title=" ">
-            <div className="p-4"><div className="ui-skeleton rounded-lg" style={{ height: chartHeight + 28 }} /></div>
+            <div className="p-4"><ChartSkeleton height={chartHeight + 28} /></div>
           </Panel>
         ))}
       </div>

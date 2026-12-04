@@ -238,7 +238,7 @@ export function LatencyHeatmap({
           setDrag(null);
         }}
       >
-        <canvas ref={canvasRef} role="img" aria-label={t('apm.charts.heatmap')} className="block h-full w-full" />
+        <canvas ref={canvasRef} role="img" aria-label={t('apm.charts.heatmap')} className="chart-wipe block h-full w-full" />
         {drag && Math.abs(drag.currentX - drag.startX) >= 6 && (
           <div
             aria-hidden

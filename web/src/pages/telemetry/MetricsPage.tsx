@@ -6,7 +6,7 @@ import { useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { useMe } from '../../lib/session';
-import { Badge, Button, EmptyState, IconButton, InfoTip, PageHeader, Panel, PinnedPage, ToggleChips } from '../../ui';
+import { Badge, Button, ChartSkeleton, EmptyState, IconButton, InfoTip, PageHeader, Panel, PinnedPage, ToggleChips } from '../../ui';
 import { buildOverlaySeries } from './anomalyOverlay';
 import { defaultRangeSeconds, errorMessage, FilterSelect, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
@@ -49,7 +49,7 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
       </div>
     );
   } else if (!result.data) {
-    body = <div className="px-4 pb-4 pt-3"><Skeleton height={chartHeight} /></div>;
+    body = <div className="px-4 pb-4 pt-3"><ChartSkeleton height={chartHeight} /></div>;
   } else if (!hasPoints) {
     body = (
       <div className="flex flex-1 items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
@@ -124,7 +124,7 @@ function AnomalyOverlayCard({
       </div>
     );
   } else if (!valueResult.data && !upperResult.data) {
-    body = <div className="px-4 pb-4 pt-3"><Skeleton height={220} /></div>;
+    body = <div className="px-4 pb-4 pt-3"><ChartSkeleton height={220} /></div>;
   } else if (!hasPoints) {
     body = (
       <div className="flex flex-1 items-center justify-center" style={{ minHeight: 268 }}>

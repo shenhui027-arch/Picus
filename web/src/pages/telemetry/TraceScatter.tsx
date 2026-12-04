@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDuration, formatTime, useSiteTimezone } from './common';
 import type { TraceSummary } from './tracesApi';
@@ -114,7 +114,8 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
             return (
               <g
                 key={id}
-                className="cursor-pointer"
+                className="scatter-in cursor-pointer"
+                style={{ '--d': `${Math.round(((point.x - layout.plot.left) / Math.max(1, layout.plot.right - layout.plot.left)) * 360)}ms` } as CSSProperties}
                 onMouseEnter={() => onActive?.(id)}
                 onMouseLeave={() => onActive?.(null)}
                 onClick={() => onSelect(id)}
