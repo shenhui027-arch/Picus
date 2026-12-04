@@ -656,6 +656,7 @@ export function DeployView({
               <span className="max-w-[160px] truncate font-mono">{summaryFocusName}</span>
             </button>
           </Tooltip>
+        ) : (
           <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
             <span aria-hidden className={healthSummary.tone === 'ok' ? 'flow-dot-ok' : 'flow-dot-unknown'} />
             <span>{t('map.summaryNoIssues')}</span>

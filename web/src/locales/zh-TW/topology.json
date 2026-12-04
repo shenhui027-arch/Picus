@@ -938,7 +938,7 @@
     "hopConnected": "連線",
     "exitPathMode": "退出路徑模式",
     "forkAfter": "分叉 {{name}} 之後：",
-    "viewPathTrace": "檢視這條路徑的 Trace",
+    "viewPathTrace": "檢視這條路徑的呼叫鏈",
     "edgeEvidence": {
       "manual": "手工宣告",
       "trace": "追蹤呼叫",

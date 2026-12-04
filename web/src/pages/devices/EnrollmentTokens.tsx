@@ -9,6 +9,9 @@ import { formatAt } from './format';
 export function EnrollmentTokens({ onRevoked }: { onRevoked?: (id: number) => void }) {
   const { t } = useTranslation('devices', { keyPrefix: 'edge.tokens' });
   const { t: td } = useTranslation('devices');
+  const tokens = usePendingTokens(true);
+  const revoke = useRevokeEnrollmentToken();
+  const [target, setTarget] = useState<PendingToken | null>(null);
   const timezone = useTimezone();
   const items = tokens.data?.items ?? [];
 

@@ -1284,7 +1284,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
       for (const m of members) {
         const live = rawCompByKey.get(m.key) ?? m;
         if (live.status === 'bad' || live.status === 'warn') badOrWarn += 1;
-        if (statusRank[live.status] > statusRank[worst]) worst = live.status;
+        if (STATUS_RANK[live.status] > STATUS_RANK[worst]) worst = live.status;
       }
       const proxyComp: MapComponent = {
         key: col.id,

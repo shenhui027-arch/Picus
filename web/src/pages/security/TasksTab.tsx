@@ -7,7 +7,7 @@ import { formatDateTime, formatNumber, formatRecent } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import {
   Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, PinnedPage, SkeletonRows, Spinner, Swap, Switch, Table, TabsContent, TBody, Td, Th, THead,
-  toast, Tooltip, Tr,
+  StatusDot, toast, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import {

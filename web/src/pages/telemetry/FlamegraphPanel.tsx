@@ -256,7 +256,7 @@ export function FlamegraphPanel({
       <div className="flex flex-wrap items-center gap-2">
         {profileTypes.length > 1 && (
           <Segmented
-            value={data.profile_type}
+            value={data.profile_type ?? ''}
             onChange={id => {
               setZoom(null);
               onProfileTypeChange(id);
