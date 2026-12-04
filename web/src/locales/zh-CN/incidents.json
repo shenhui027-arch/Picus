@@ -168,7 +168,8 @@
     "memberTotal": "含 {{count}} 条关联事件",
     "investigationStatusTip": "AI 调查状态：{{status}}",
     "alerts_one": "告警 {{count}} 条",
-    "alerts_other": "告警 {{count}} 条"
+    "alerts_other": "告警 {{count}} 条",
+    "startedAt": "{{time}} 开始"
   },
   "detail": {
     "back": "返回事件列表",

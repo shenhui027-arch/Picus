@@ -198,12 +198,15 @@ export function IncidentListPage() {
           {/* Narrow: the status, duration and assignee columns fold into a line under the title. */}
           <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 md:hidden">
             {statusCell(primary, group.status)}
-            <span className="text-xs tabular-nums text-muted">{duration}</span>
+            <span className="text-xs tabular-nums text-muted">{t('list.startedAt', { time: formatTime(group.started_at, timezone) })} · {duration}</span>
             <span className={cx('text-xs', assigneeName(primary) ? 'text-fg' : 'text-muted')}>· {assigneeName(primary) || t('unassigned')}</span>
           </span>
         </Td>
         <Td className={wide}>{statusCell(primary, group.status)}</Td>
-        <Td className={wide}>{duration}</Td>
+        <Td className={wide}>
+          <span className="block tabular-nums">{duration}</span>
+          <span className="block text-xs tabular-nums text-muted" title={formatDateTime(group.started_at, timezone)}>{t('list.startedAt', { time: formatTime(group.started_at, timezone) })}</span>
+        </Td>
         <Td className={cx(wide, !assigneeName(primary) && 'text-muted')}>{assigneeName(primary) || t('unassigned')}</Td>
       </Tr>,
     ];

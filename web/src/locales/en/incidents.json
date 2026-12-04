@@ -170,7 +170,8 @@
     "memberTotal_other": "{{count}} incidents total",
     "investigationStatusTip": "AI investigation status: {{status}}",
     "alerts_one": "{{count}} alert",
-    "alerts_other": "{{count}} alerts"
+    "alerts_other": "{{count}} alerts",
+    "startedAt": "Started {{time}}"
   },
   "detail": {
     "back": "Back to incidents",
