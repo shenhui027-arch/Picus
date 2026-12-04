@@ -1,4 +1,4 @@
-import { Plus, X } from 'lucide-react';
+import { Plus, RadioTower, X } from 'lucide-react';
 import { useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ui';
@@ -19,7 +19,7 @@ interface Drag {
   gap: number;
 }
 
-interface TabMarks { activity: boolean; ended: boolean }
+interface TabMarks { activity: boolean; ended: boolean; broadcast: boolean }
 
 function RenameField({ initial, onDone }: { initial: string; onDone: (value: string | null, byKey: boolean) => void }) {
   const { t } = useTranslation('terminalWorkspace');
@@ -176,6 +176,7 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
               ) : (
                 <span className="min-w-0 flex-1 truncate">{name}</span>
               )}
+              {mark.broadcast && <RadioTower size={12} aria-label={t('broadcast.on')} className="term-in shrink-0 text-warn" />}
               {(mark.ended || (mark.activity && !selected)) && <span className="sr-only">{t(mark.ended ? 'tabs.ended' : 'tabs.activity')}</span>}
               <button
                 type="button"

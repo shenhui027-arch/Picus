@@ -5,9 +5,12 @@ package terminal
 //
 //	[<ms>,"o","<base64 of what the terminal printed>"]
 //	[<ms>,"r","<cols>x<rows>"]
+//	[<ms>,"b","on"]
 //
 // ms is the offset from the start of the session. "o" is output exactly as it was shown, "r" a
-// window size (the first line is the opening size). Keystrokes are never recorded: what a person
+// window size (the first line is the opening size), "b" the console starting ("on") or stopping
+// ("off") to send this session what is typed in the other panes of its tab (broadcast.go). A
+// reader skips kinds it does not know. Keystrokes are never recorded: what a person
 // types can be a password the terminal does not echo. What the terminal prints can be sensitive too,
 // so the recording is only read through the module (see Module.recording), which checks who asks
 // and audits the read.

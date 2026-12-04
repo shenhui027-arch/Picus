@@ -9,13 +9,15 @@ export interface Tab {
   layout: LayoutNode;
   focused: string;
   maximized: string | null;
+  /** What is typed in one pane goes to every pane of the tab. Never on with a single pane. */
+  broadcast: boolean;
 }
 
 let opened = 0;
 
 export function createTab(): Tab {
   const pane = newId('p');
-  return { id: newId('t'), title: null, number: ++opened, layout: { kind: 'pane', id: pane }, focused: pane, maximized: null };
+  return { id: newId('t'), title: null, number: ++opened, layout: { kind: 'pane', id: pane }, focused: pane, maximized: null, broadcast: false };
 }
 
 export function splitTab(tab: Tab, dir: 'row' | 'column', target = tab.focused): { tab: Tab; pane: string } {
@@ -31,5 +33,5 @@ export function removePane(tab: Tab, pane: string): Tab | null {
   const before = paneIds(tab.layout);
   // Focus moves to the pane that was next to the closed one.
   const focused = tab.focused === pane ? ids[Math.min(before.indexOf(pane), ids.length - 1)] ?? ids[0] : tab.focused;
-  return { ...tab, layout, focused, maximized: tab.maximized === pane ? null : tab.maximized };
+  return { ...tab, layout, focused, maximized: tab.maximized === pane ? null : tab.maximized, broadcast: tab.broadcast && ids.length > 1 };
 }

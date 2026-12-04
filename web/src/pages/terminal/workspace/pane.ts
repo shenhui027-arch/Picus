@@ -30,6 +30,8 @@ interface PaneState {
   scrolledUp: boolean;
   /** Brief confirmation after copying a selection. */
   copied: boolean;
+  /** What is typed in any pane of this pane's tab is typed here too. */
+  broadcast: boolean;
   /** Hovered link coordinates and URI while hovering a terminal link. */
   linkHover: { uri: string; x: number; y: number } | null;
 }
@@ -42,6 +44,8 @@ export interface PaneHooks {
   onFocus(pane: TerminalPane): void;
   onContextMenu(pane: TerminalPane, x: number, y: number): void;
   onZoom(delta: number): void;
+  /** The person typed (or pasted) this into the pane's live shell. */
+  onInput(data: Uint8Array<ArrayBuffer>, pane: TerminalPane): void;
   /** Resolves to the edited text to paste, or null to cancel. */
   confirmPaste(text: string): Promise<string | null>;
   /** The line written into the scrollback when a new shell starts in a pane that had one. */
@@ -79,7 +83,7 @@ export class TerminalPane {
   private socket: WebSocket | null = null;
   private opened = false;
   private disposed = false;
-  private state: PaneState = { phase: 'connecting', ending: null, sessionId: null, idleTimeout: 0, lastKey: Date.now(), activity: false, scrolledUp: false, copied: false, linkHover: null };
+  private state: PaneState = { phase: 'connecting', ending: null, sessionId: null, idleTimeout: 0, lastKey: Date.now(), activity: false, scrolledUp: false, copied: false, broadcast: false, linkHover: null };
   private readonly listeners = new Set<() => void>();
   private readonly cleanups: (() => void)[] = [];
   private observer: ResizeObserver | null = null;
@@ -92,6 +96,8 @@ export class TerminalPane {
   background = false;
   /** How many shells of this pane came up; the second and later get a separator line first. */
   private shells = 0;
+  /** The panes of the tab while it broadcasts, told to the server with the mark. */
+  private broadcastPanes = 0;
 
   constructor(readonly id: string, private readonly hooks: PaneHooks, settings: TerminalSettings) {
     this.settings = settings;
@@ -126,14 +132,8 @@ export class TerminalPane {
     ));
     this.term.attachCustomKeyEventHandler(event => this.keys(event));
     const subscriptions = [
-      this.term.onData(data => {
-        this.typed();
-        this.send(encoder.encode(data));
-      }),
-      this.term.onBinary(data => {
-        this.typed();
-        this.send(Uint8Array.from(data, char => char.charCodeAt(0)));
-      }),
+      this.term.onData(data => this.input(encoder.encode(data))),
+      this.term.onBinary(data => this.input(Uint8Array.from(data, char => char.charCodeAt(0)))),
       this.term.onResize(() => {
         window.clearTimeout(this.timers.resize);
         this.timers.resize = window.setTimeout(() => this.send(JSON.stringify({ type: 'resize', cols: this.term.cols, rows: this.term.rows })), 120);
@@ -302,6 +302,8 @@ export class TerminalPane {
         this.term.options.cursorBlink = this.settings.cursorBlink;
         this.set({ phase: 'live', sessionId: frame.session_id, idleTimeout: frame.idle_timeout_seconds || 0, lastKey: Date.now() });
         this.hooks.onReady(frame.window);
+        // A shell that came up while its tab broadcasts gets the mark in its own record.
+        if (this.state.broadcast) this.send(this.broadcastMark(true));
         // The size may have changed while the shell was starting.
         this.send(JSON.stringify({ type: 'resize', cols: this.term.cols, rows: this.term.rows }));
       } else if (frame?.type === 'end') {
@@ -348,6 +350,34 @@ export class TerminalPane {
     const { idleTimeout, lastKey } = this.state;
     if (idleTimeout && idleTimeout * 1000 - (now - lastKey) <= idleWarnMs) this.set({ lastKey: now });
     else this.state.lastKey = now;
+  }
+
+  /** What the person typed here: to this pane's shell, and to the workspace, which passes it on while the tab broadcasts. */
+  private input(data: Uint8Array<ArrayBuffer>) {
+    this.typed();
+    if (this.state.phase !== 'live') return;
+    this.send(data);
+    this.hooks.onInput(data, this);
+  }
+
+  /** Input typed in another pane of a broadcasting tab. */
+  receive(data: Uint8Array<ArrayBuffer>) {
+    if (this.disposed || this.state.phase !== 'live') return;
+    this.typed();
+    this.send(data);
+  }
+
+  private broadcastMark(on: boolean) {
+    return JSON.stringify({ type: 'broadcast', on, panes: this.broadcastPanes });
+  }
+
+  /** Whether this pane's tab broadcasts, with how many panes; the change is marked in the shell's record on the server. */
+  setBroadcast(on: boolean, panes: number) {
+    if (this.disposed) return;
+    this.broadcastPanes = panes;
+    if (on === this.state.broadcast) return;
+    this.set({ broadcast: on });
+    this.send(this.broadcastMark(on));
   }
 
   private send(data: Uint8Array<ArrayBuffer> | string) {

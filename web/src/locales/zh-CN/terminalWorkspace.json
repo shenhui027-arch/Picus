@@ -54,7 +54,8 @@
     "clear": "清屏",
     "saveSelection": "存为命令片段",
     "newSnippet": "新建命令片段",
-    "snippets": "管理命令片段"
+    "snippets": "管理命令片段",
+    "broadcast": "广播输入"
   },
   "palette": {
     "title": "命令面板",
@@ -94,6 +95,15 @@
     "removed": "已删除「{{name}}」",
     "undo": "撤销",
     "full": "最多保存 {{max}} 条"
+  },
+  "broadcast": {
+    "on": "广播输入中",
+    "start": "向本标签页的全部窗格广播输入",
+    "stop": "关闭广播输入",
+    "needPanes": "广播输入需要至少两个窗格",
+    "rootTitle": "向 root 会话广播输入？",
+    "rootText": "在任一窗格输入的内容会同时发到这个标签页的每个 root shell，一次误操作会在每个 shell 上各执行一遍。",
+    "rootConfirm": "开启广播"
   },
   "tabs": {
     "label": "标签页",

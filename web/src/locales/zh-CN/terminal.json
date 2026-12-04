@@ -220,6 +220,8 @@
     "search": "查找输出",
     "skipIdle": "跳过空闲",
     "skipIdleHint": "将超过 2 秒的空闲片段压缩为 0.5 秒",
+    "broadcast": "广播输入中",
+    "broadcastHint": "这段时间的按键同时发给了同一标签页的其他 shell",
     "realDuration": "原始 {{time}}",
     "side": {
       "title": "同一时间窗",

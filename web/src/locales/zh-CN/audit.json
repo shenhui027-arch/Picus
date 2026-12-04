@@ -154,6 +154,7 @@
     "change_close": "关闭变更记录",
     "terminal_open": "打开远程终端",
     "terminal_open_failed": "远程终端打开失败",
+    "terminal_broadcast": "远程终端广播输入",
     "terminal_transfer": "终端文件传输",
     "terminal_replay": "回放终端录像",
     "terminal_recording_purge": "清理终端录像",

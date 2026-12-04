@@ -1,15 +1,4 @@
-import {
-  AlertTriangle,
-  ArrowLeft,
-  FastForward,
-  LoaderCircle,
-  PanelRight,
-  Pause,
-  Play,
-  RotateCcw,
-  Search,
-  TerminalSquare,
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeft, FastForward, LoaderCircle, PanelRight, Pause, Play, RadioTower, RotateCcw, Search, TerminalSquare } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -40,6 +29,7 @@ import {
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import {
+  isBroadcasting,
   useChangeDetail,
   useRecording,
   useSession,
@@ -241,7 +231,7 @@ function Player({
   const { t } = useTranslation('terminal', { keyPrefix: 'replay' });
   const { settings } = useTerminalSettings();
   const scheme = schemeById(settings.scheme);
-  const { header, events } = recording;
+  const { header, events, broadcasts } = recording;
   const total = Math.max(header.duration_ms, events.length ? events[events.length - 1].at : 0);
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -514,6 +504,13 @@ function Player({
             style={cssScale < 1 ? { transform: `scale(${cssScale})`, transformOrigin: 'top left' } : undefined}
           />
         </div>
+        {isBroadcasting(broadcasts, timeline.virtualToReal(virtualTime)) && (
+          <Tooltip content={t('broadcastHint')}>
+            <span role="status" tabIndex={0} className="ui-reveal absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-warn/50 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn shadow-lg shadow-black/40">
+              <RadioTower size={12} aria-hidden />{t('broadcast')}
+            </span>
+          </Tooltip>
+        )}
         {finding && (
           <FindBar
             ns="terminal"

@@ -154,6 +154,7 @@
     "change_close": "Closed change record",
     "terminal_open": "Opened terminal",
     "terminal_open_failed": "Terminal failed to open",
+    "terminal_broadcast": "Terminal input broadcast",
     "terminal_transfer": "Terminal file transfer",
     "terminal_replay": "Replayed terminal recording",
     "terminal_recording_purge": "Purged terminal recordings",

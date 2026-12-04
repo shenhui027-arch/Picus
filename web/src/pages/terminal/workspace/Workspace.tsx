@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { AArrowDown, AArrowUp, ALargeSmall, ArrowRightToLine, Bookmark, BookmarkPlus, ClipboardPaste, Columns2, Copy, Eraser, FolderTree, Maximize2, Minimize2, Palette, Plus, Rows2, Search, ShieldAlert, Unplug, X, type LucideIcon } from 'lucide-react';
+import { AArrowDown, AArrowUp, ALargeSmall, ArrowRightToLine, Bookmark, BookmarkPlus, ClipboardPaste, Columns2, Copy, Eraser, FolderTree, Maximize2, Minimize2, Palette, Plus, RadioTower, Rows2, Search, ShieldAlert, Unplug, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Switch, toast } from '../../../ui';
@@ -29,7 +29,7 @@ import { WorkspaceLeaveDialog } from './WorkspaceLeaveDialog';
 
 /** The palette's icon of a command that has one elsewhere in the workspace. */
 const commandIcons: Partial<Record<Command, LucideIcon>> = {
-  newTab: Plus, splitRight: Columns2, splitDown: Rows2, close: X, search: Search, focusNext: ArrowRightToLine, maximize: Maximize2, files: FolderTree,
+  newTab: Plus, splitRight: Columns2, splitDown: Rows2, close: X, search: Search, focusNext: ArrowRightToLine, maximize: Maximize2, files: FolderTree, broadcast: RadioTower,
   fontUp: AArrowUp, fontDown: AArrowDown, fontReset: ALargeSmall,
 };
 
@@ -149,6 +149,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const [paneMenu, setPaneMenu] = useState<{ tabId: string; paneId: string; x: number; y: number; selection: string } | null>(null);
   const [zoomSize, setZoomSize] = useState<number | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Turning broadcast on for root shells is asked first: the tab it is for.
+  const [broadcastAsk, setBroadcastAsk] = useState<string | null>(null);
   // The snippets dialog: on its list, or straight on the form with this command in it.
   const [snippetsAsk, setSnippetsAsk] = useState<{ start: { command: string } | null } | null>(null);
   const { snippets } = useSnippets();
@@ -179,6 +181,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     onFocus: (_pane: TerminalPane) => {},
     onContextMenu: (_pane: TerminalPane, _x: number, _y: number) => {},
     onZoom: (_delta: number) => {},
+    onInput: (_data: Uint8Array<ArrayBuffer>, _pane: TerminalPane) => {},
     confirmPaste: (_text: string): Promise<string | null> => Promise.resolve(null),
     onEnded: (_reason: string, _detail: string, _pane: TerminalPane) => {},
     closeExited: (_pane: TerminalPane) => {},
@@ -191,6 +194,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     onFocus: pane => live.current.onFocus(pane),
     onContextMenu: (item, x, y) => live.current.onContextMenu(item, x, y),
     onZoom: delta => live.current.onZoom(delta),
+    onInput: (data, source) => live.current.onInput(data, source),
     confirmPaste: text => live.current.confirmPaste(text),
     separator: () => t('pane.separator'),
     onEnded: (reason, detail, ended) => live.current.onEnded(reason, detail, ended),
@@ -264,12 +268,14 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     }, wait);
   };
 
-  // Background tabs mark output; the tab on screen clears its marks.
+  // Background tabs mark output; the tab on screen clears its marks. Every pane knows whether its tab broadcasts.
   useEffect(() => {
     for (const tab of state.tabs) {
-      for (const id of paneIds(tab.layout)) {
+      const ids = paneIds(tab.layout);
+      for (const id of ids) {
         const item = registry.current.get(id);
         if (!item) continue;
+        item.setBroadcast(tab.broadcast, ids.length);
         item.background = tab.id !== state.active;
         if (!item.background) item.clearActivity();
       }
@@ -415,6 +421,20 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     requestFocus(paneId);
   }
 
+  function setBroadcast(tabId: string, on: boolean) {
+    setState(current => ({ ...current, tabs: current.tabs.map(tab => (tab.id === tabId ? { ...tab, broadcast: on && paneIds(tab.layout).length > 1 } : tab)) }));
+  }
+
+  /** Broadcast for the tab on screen: off at once, on only with more than one pane, and for root shells only after a yes. */
+  function toggleBroadcast() {
+    if (!activeTab) return;
+    if (activeTab.broadcast) setBroadcast(activeTab.id, false);
+    else if (over) return;
+    else if (paneIds(activeTab.layout).length < 2) toast({ title: t('broadcast.needPanes'), tone: 'info' });
+    else if (win.root) setBroadcastAsk(activeTab.id);
+    else setBroadcast(activeTab.id, true);
+  }
+
   function stepTab(delta: number) {
     if (state.tabs.length === 0) return;
     const index = state.tabs.findIndex(tab => tab.id === state.active);
@@ -480,6 +500,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       case 'search': if (activeTab) { setFinding(true); askFind(); } break;
       case 'files': toggleFiles(); break;
       case 'palette': setPaletteOpen(true); break;
+      case 'broadcast': toggleBroadcast(); break;
       case 'fontUp': stepFontSize(1); break;
       case 'fontDown': stepFontSize(-1); break;
       case 'fontReset': update({ fontSize: defaults.fontSize }); showZoom(defaults.fontSize); break;
@@ -526,6 +547,11 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       setPaneMenu({ tabId: tab.id, paneId: item.id, x, y, selection: item.getSelection() });
     },
     onZoom: delta => stepFontSize(delta),
+    onInput: (data, source) => {
+      const tab = state.tabs.find(entry => entry.broadcast && paneIds(entry.layout).includes(source.id));
+      if (!tab) return;
+      for (const id of paneIds(tab.layout)) if (id !== source.id) registry.current.get(id)?.receive(data);
+    },
     confirmPaste: text => new Promise(resolve => setPasteAsk({ text, resolve })),
   };
 
@@ -533,7 +559,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const title = (tab: Tab) => tab.title ?? (tab.number > 1 ? `${baseTitle} (${tab.number})` : baseTitle);
   const marks = (tab: Tab) => {
     const items = paneIds(tab.layout).map(id => registry.current.get(id)?.getState());
-    return { activity: items.some(item => item?.activity), ended: items.some(item => item?.phase === 'ended') };
+    return { activity: items.some(item => item?.activity), ended: items.some(item => item?.phase === 'ended'), broadcast: tab.broadcast };
   };
 
   const docked = filesPhase === 'open';
@@ -574,6 +600,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     items.push(command('newTab', { blocked: full }), command('splitRight', { blocked: full }), command('splitDown', { blocked: full }));
     if (activeTab) items.push(command('close'), command('search'));
     if (paneCount > 1) items.push(command('focusNext'), command('maximize', activeTab?.maximized ? { title: t('cmd.restore'), icon: Minimize2 } : {}));
+    if (activeTab?.broadcast) items.push(command('broadcast', { title: t('broadcast.stop') }));
+    else if (activeTab) items.push(command('broadcast', { title: t('broadcast.start'), blocked: over ? t('bar.over') : paneCount < 2 ? t('broadcast.needPanes') : undefined }));
     if (filesAllowed) items.push(command('files', { blocked: over ? t('bar.over') : undefined }));
     if (focusedPane) {
       items.push(other('paste', t('cmd.paste'), ClipboardPaste, () => void focusedPane.pasteFromClipboard(), { blocked: noShell }));
@@ -609,6 +637,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
         onSplit={splitActive}
         onSearch={() => run('search')}
         onPalette={() => run('palette')}
+        broadcast={!!activeTab?.broadcast}
+        onBroadcast={() => run('broadcast')}
         onFiles={toggleFiles}
         onEnd={() => setEndAsk(true)}
         onPopoverClosed={focusActive}
@@ -742,6 +772,20 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
         {t('endWindow.text')}
       </ConfirmDialog>
 
+      <ConfirmDialog
+        open={!!broadcastAsk}
+        onOpenChange={open => { if (!open) { setBroadcastAsk(null); focusAfterDialog(); } }}
+        title={t('broadcast.rootTitle')}
+        confirm={t('broadcast.rootConfirm')}
+        onConfirm={() => {
+          if (broadcastAsk) setBroadcast(broadcastAsk, true);
+          setBroadcastAsk(null);
+          focusAfterDialog();
+        }}
+      >
+        {t('broadcast.rootText')}
+      </ConfirmDialog>
+
       <PasteDialog
         ask={pasteAsk}
         onNeverAsk={() => update({ confirmMultiline: false })}
@@ -820,6 +864,9 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
               </DropdownMenuItem>
               <DropdownMenuItem disabled={!canOpen} onSelect={() => splitPane(paneMenu.tabId, paneMenu.paneId, 'column')}>
                 <Rows2 size={14} aria-hidden className="text-muted" />{tTerm('menu.splitDown')}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!menuTab?.broadcast && (!menuTabMultiple || over)} onSelect={toggleBroadcast}>
+                <RadioTower size={14} aria-hidden className={menuTab?.broadcast ? 'text-warn' : 'text-muted'} />{t(menuTab?.broadcast ? 'broadcast.stop' : 'cmd.broadcast')}
               </DropdownMenuItem>
               <DropdownMenuItem disabled={!menuTabMultiple} onSelect={() => toggleMaximize(paneMenu.tabId, paneMenu.paneId)}>
                 {menuTab?.maximized === paneMenu.paneId

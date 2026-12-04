@@ -223,6 +223,8 @@
     "search": "Find in output",
     "skipIdle": "Skip idle",
     "skipIdleHint": "Compress idle gaps over 2s to 0.5s",
+    "broadcast": "Broadcasting input",
+    "broadcastHint": "Keys typed in this stretch also went to the other shells of the same tab",
     "realDuration": "Original {{time}}",
     "side": {
       "title": "Same window",

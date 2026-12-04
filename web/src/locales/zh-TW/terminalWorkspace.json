@@ -54,7 +54,8 @@
     "clear": "清屏",
     "saveSelection": "存為命令片段",
     "newSnippet": "新建命令片段",
-    "snippets": "管理命令片段"
+    "snippets": "管理命令片段",
+    "broadcast": "廣播輸入"
   },
   "palette": {
     "title": "命令面板",
@@ -94,6 +95,15 @@
     "removed": "已刪除「{{name}}」",
     "undo": "撤銷",
     "full": "最多儲存 {{max}} 條"
+  },
+  "broadcast": {
+    "on": "廣播輸入中",
+    "start": "向本標籤頁的全部窗格廣播輸入",
+    "stop": "關閉廣播輸入",
+    "needPanes": "廣播輸入需要至少兩個窗格",
+    "rootTitle": "向 root 會話廣播輸入？",
+    "rootText": "在任一窗格輸入的內容會同時發到這個標籤頁的每個 root shell，一次誤操作會在每個 shell 上各執行一遍。",
+    "rootConfirm": "開啟廣播"
   },
   "tabs": {
     "label": "標籤頁",
