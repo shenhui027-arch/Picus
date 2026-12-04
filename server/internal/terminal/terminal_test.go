@@ -52,10 +52,11 @@ type memStream struct {
 	closed chan struct{}
 	once   sync.Once
 
-	mu      sync.Mutex
-	input   []byte
-	acked   int
-	resizes [][2]int
+	mu       sync.Mutex
+	input    []byte
+	acked    int
+	ackCalls []int
+	resizes  [][2]int
 }
 
 func newMemStream() *memStream {
@@ -77,6 +78,7 @@ func (s *memStream) Ack(_ context.Context, n int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.acked += n
+	s.ackCalls = append(s.ackCalls, n)
 	return nil
 }
 
@@ -459,7 +461,7 @@ func withoutWatcher(t *testing.T) {
 var fullScope = edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Upload: true, Download: true,
 	MaxFileBytes: 1 << 20, MaxWindowBytes: 4 << 20}
 
-func newEnv(t *testing.T, opts Options) *env {
+func newEnv(t *testing.T, opts Options, logOutput ...io.Writer) *env {
 	t.Helper()
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
@@ -468,7 +470,11 @@ func newEnv(t *testing.T, opts Options) *env {
 		`TRUNCATE terminal_sessions, terminal_windows, terminal_transfers, action_requests, jobs, audit_log, sessions, users RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	w := io.Discard
+	if len(logOutput) > 0 {
+		w = logOutput[0]
+	}
+	log := slog.New(slog.NewTextHandler(w, nil))
 	scope := fullScope
 	devs := &fakeDevices{online: true, scope: &scope}
 	queue := jobs.New(testPool, log)
@@ -602,14 +608,18 @@ func (e *env) window(id int64) Window {
 }
 
 // dial opens a terminal WebSocket of a window, as a page of this server unless origin says otherwise.
-func (e *env) dial(cookie string, id int64, origin string) (*websocket.Conn, *http.Response, error) {
+func (e *env) dial(cookie string, id int64, origin string, query ...string) (*websocket.Conn, *http.Response, error) {
 	header := http.Header{"Cookie": {cookie}}
 	if origin != "" {
 		header.Set("Origin", origin)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+fmt.Sprintf("/api/v1/terminal/windows/%d/connect?cols=100&rows=30", id),
+	params := "cols=100&rows=30"
+	if len(query) > 0 {
+		params = query[0]
+	}
+	return websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+fmt.Sprintf("/api/v1/terminal/windows/%d/connect?%s", id, params),
 		&websocket.DialOptions{HTTPHeader: header})
 }
 

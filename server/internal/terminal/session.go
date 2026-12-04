@@ -88,6 +88,7 @@ type session struct {
 	tail       replay
 	held       int
 	detachedAt time.Time
+	lost       *websocket.Conn // the connection let go of last, while detached
 }
 
 type inMsg struct {
@@ -588,12 +589,28 @@ func (s *session) loop(ctx context.Context, in <-chan inMsg, out <-chan outMsg, 
 		case <-grace.C:
 			return ended{reason: reasonClientClosed, detail: detailDetached}
 		case req := <-s.ls.attach:
+			// A session that is being ended is not taken over first.
+			select {
+			case <-s.lw.ended:
+				deny(req.conn, reasonResumeGone, "")
+				return ended{reason: reasonWindowEnded, detail: s.lw.reason, by: s.lw.by}
+			case by := <-s.ls.terminate:
+				deny(req.conn, reasonResumeGone, "")
+				return ended{reason: reasonTerminated, by: by}
+			default:
+			}
 			if s.reattach(ctx, req, grace) {
 				readBrowser(req.conn)
 			}
 		case msg := <-in:
 			if msg.conn != s.conn {
-				continue // read from a connection the session has let go of
+				// Read from a connection the session has let go of. One case still counts: a write
+				// failed first and the session detached, then the read says the browser had closed
+				// on purpose. Nobody is coming back to that shell.
+				if s.conn == nil && msg.conn == s.lost && msg.err != nil && websocket.CloseStatus(msg.err) == websocket.StatusNormalClosure {
+					return ended{reason: reasonClientClosed}
+				}
+				continue
 			}
 			if msg.err != nil && s.lostNotLeft(msg.err) {
 				s.detach(grace)

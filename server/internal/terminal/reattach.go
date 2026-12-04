@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -75,10 +76,12 @@ type replay struct {
 
 // add appends output, dropping the oldest bytes beyond replayBytes.
 func (r *replay) add(p []byte) {
-	// TODO(codex): implement. p may be larger than replayBytes on its own. Do not keep a reference
-	// to p (the stream may reuse it); keep allocations bounded (no unbounded slice growth by
-	// re-slicing the front away forever).
-	_ = p
+	r.end += int64(len(p))
+	p = p[max(0, len(p)-replayBytes):]
+	if drop := len(r.buf) + len(p) - replayBytes; drop > 0 {
+		r.buf = r.buf[:copy(r.buf, r.buf[drop:])]
+	}
+	r.buf = append(r.buf, p...)
 }
 
 // from returns the output after the first `received` bytes and the offset it starts at. gap is
@@ -87,9 +90,11 @@ func (r *replay) add(p []byte) {
 // first byte. Without a gap the offset is received itself. The result is only valid until the
 // next add.
 func (r *replay) from(received int64) (tail []byte, offset int64, gap bool) {
-	// TODO(codex): implement.
-	_ = received
-	return nil, r.end, false
+	start := r.end - int64(len(r.buf))
+	if received < 0 || received < start || received > r.end {
+		return r.buf, start, true
+	}
+	return r.buf[received-start:], received, false
 }
 
 // attachReq is a browser connection asking to take a running session over.
@@ -141,7 +146,7 @@ func (s *session) detach(grace *time.Timer) {
 		return
 	}
 	_ = s.conn.CloseNow()
-	s.conn = nil
+	s.lost, s.conn = s.conn, nil
 	s.detachedAt = time.Now()
 	grace.Reset(s.m.opts.ReattachGrace)
 	s.m.log.Info("terminal browser lost, waiting", "session", s.id, "grace", s.m.opts.ReattachGrace)
@@ -173,9 +178,61 @@ func (s *session) detach(grace *time.Timer) {
 // If sending in step 2 or 3 fails, the new connection is lost too: s.detach(grace) and return
 // false (no audit row, nothing acknowledged; s.held stays).
 func (s *session) reattach(ctx context.Context, req attachReq, grace *time.Timer) bool {
-	// TODO(codex): implement as documented above.
-	_ = ctx
-	_ = grace
-	deny(req.conn, reasonResumeGone, "")
-	return false
+	replaced := s.conn != nil
+	detachedSeconds := 0
+	if replaced {
+		deny(s.conn, reasonReplaced, "")
+	} else {
+		detachedSeconds = int(time.Since(s.detachedAt).Seconds())
+	}
+	grace.Stop()
+	s.detachedAt = time.Time{}
+	s.conn, s.lost = req.conn, nil
+
+	tail, offset, gap := s.tail.from(req.received)
+	win, err := getWindow(ctx, s.m.pool, s.win.ID)
+	if err != nil {
+		win = s.win
+	}
+	ready, _ := json.Marshal(map[string]any{
+		"type": "ready", "session_id": s.id, "window": s.m.present(ctx, win, s.user),
+		"idle_timeout_seconds": int(s.m.opts.IdleTimeout.Seconds()),
+		"resume_seconds":       s.m.resumeSeconds(),
+		"resumed":              true, "offset": offset, "gap": gap,
+	})
+	if err := s.send(websocket.MessageText, ready); err != nil {
+		s.detach(grace)
+		return false
+	}
+	for rest := tail; len(rest) > 0; {
+		n := min(len(rest), replayChunk)
+		if err := s.send(websocket.MessageBinary, rest[:n]); err != nil {
+			s.detach(grace)
+			return false
+		}
+		rest = rest[n:]
+	}
+	if s.held > 0 {
+		_ = s.stream.Ack(ctx, s.held)
+		s.held = 0
+	}
+	cols, rows := clampSize(req.cols, req.rows)
+	if cols != s.cols || rows != s.rows {
+		if err := s.stream.Resize(ctx, cols, rows); err != nil {
+			s.m.log.Warn("resize resumed terminal", "session", s.id, "error", err)
+		} else {
+			s.cols, s.rows = cols, rows
+			s.rec.resize(cols, rows)
+		}
+	}
+
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
+	defer cancel()
+	if err := auth.AuditDetailIn(auditCtx, s.m.pool, s.user.Username, auditResume, target(s.id), map[string]any{
+		"window_id": s.win.ID, "device": s.win.DeviceName, "device_id": s.win.DeviceID,
+		"detached_seconds": detachedSeconds, "gap": gap, "replayed_bytes": len(tail), "replaced": replaced,
+	}); err != nil {
+		s.m.log.Error("audit terminal resume", "session", s.id, "error", err)
+	}
+	return true
 }
