@@ -67,7 +67,7 @@ const ruleNamespaces = {
   malware: 'hostRulesMalware',
 } as const;
 
-const allRuleNamespaces = [
+export const allRuleNamespaces = [
   'hostRulesSecurity',
   'hostRulesFault',
   'hostRulesAnomaly',

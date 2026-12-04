@@ -16,6 +16,7 @@ export function OverviewCard({
   detail,
   footer,
   action,
+  visual,
 }: {
   to: string;
   icon: LucideIcon;
@@ -29,6 +30,8 @@ export function OverviewCard({
   detail?: ReactNode;
   footer?: ReactNode;
   action: string;
+  /** A small chart beside the number: how the count splits, or how full something is. */
+  visual?: ReactNode;
 }) {
   const iconTone = !live
     ? 'bg-panel-2/70 text-dim'
@@ -53,9 +56,12 @@ export function OverviewCard({
         {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
       </div>
 
-      <div className="my-3 flex items-baseline gap-2">
-        <span className={`text-[28px] font-semibold leading-none tabular-nums tracking-tight ${live ? 'text-fg' : 'text-dim'}`}>{value}</span>
-        {unit && <span className="text-xs text-dim">{unit}</span>}
+      <div className="my-3 flex min-h-[52px] items-center justify-between gap-3">
+        <div className="flex items-baseline gap-2">
+          <span className={`text-[28px] font-semibold leading-none tabular-nums tracking-tight ${live ? 'text-fg' : 'text-dim'}`}>{value}</span>
+          {unit && <span className="text-xs text-dim">{unit}</span>}
+        </div>
+        {visual}
       </div>
 
       <div className="mt-auto flex flex-col gap-2 border-t border-panel-2 pt-2.5 text-xs">

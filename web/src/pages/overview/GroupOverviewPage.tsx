@@ -4,14 +4,15 @@ import { RefreshCw } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { canAccessItem, primaryNavItems, type NavGroupKey, type NavItem } from '../../app/nav';
-import { useNavCounts, type NavCountEntry, type NavCountState } from '../../app/navApi';
+import { useNavCounts, type NavCountEntry, type NavCountState, type NavCountValues } from '../../app/navApi';
 import { useComponents, useMe, type ComponentStatus } from '../../lib/session';
-import { Ago, Button, Page, PageHeader, Panel, WarningBanner, type Tone } from '../../ui';
+import { Ago, Button, Donut, Gauge, Page, PageHeader, Panel, WarningBanner, type ChartSegment, type Tone } from '../../ui';
+import { useSkills } from '../skills/api';
 import { useHomeAssets, useHomeChanges, type Asset, type AssetKind, type Change } from '../home/api';
 import { useAuditActionName } from '../home/parts';
 import { useTimezone } from '../incidents/time';
 import { AssetsDashboard } from './AssetsDashboard';
-import { AutomationDashboard } from './AutomationDashboard';
+import { AutomationDashboard, inspectionRunTone, useAutomationLists, wfDotTone } from './AutomationDashboard';
 import { ObserveDashboard } from './ObserveDashboard';
 import { OverviewCard } from './OverviewCard';
 
@@ -105,6 +106,52 @@ function setupTargetFor(key: string): string {
   return '';
 }
 
+const toneOrder: Tone[] = ['ok', 'info', 'warn', 'bad', 'neutral'];
+
+/** Latest-run outcomes counted by tone, in a fixed order so the ring reads the same every time. */
+function toneSegments(tones: Tone[], t: TFunction): ChartSegment[] {
+  return toneOrder.map(tone => ({ tone, value: tones.filter(item => item === tone).length, label: t(`overview.chart.run.${tone}`) }));
+}
+
+/** How a module's count splits, when there is something to split. */
+function moduleSegments(key: string, counts: NavCountValues, asset: Asset | undefined, runTones: Tone[] | undefined, t: TFunction): ChartSegment[] | null {
+  const total = counts.total ?? 0;
+  if (key === 'services' && total > 0) {
+    const down = counts.down ?? 0;
+    const affected = counts.affected ?? 0;
+    return [
+      { tone: 'ok', value: Math.max(0, total - down - affected), label: t('overview.chart.healthy') },
+      { tone: 'warn', value: affected, label: t('overview.chart.degraded') },
+      { tone: 'bad', value: down, label: t('overview.chart.down') },
+    ];
+  }
+  if (key === 'security' && total > 0) {
+    const high = counts.high_risk ?? 0;
+    return [
+      { tone: 'bad', value: high, label: t('overview.chart.highRisk') },
+      { tone: 'warn', value: Math.max(0, total - high), label: t('overview.chart.otherRisk') },
+    ];
+  }
+  if (asset && asset.total > 0) {
+    return [
+      { tone: 'ok', value: asset.ok, label: t('overview.chart.healthy') },
+      { tone: 'warn', value: asset.warn, label: t('overview.chart.warn') },
+      { tone: 'bad', value: asset.bad, label: t('overview.chart.bad') },
+      { tone: 'neutral', value: asset.unknown + asset.idle, label: t('overview.chart.unknown') },
+    ];
+  }
+  if (runTones && runTones.length > 0) return toneSegments(runTones, t);
+  return null;
+}
+
+/** How many of the skills are switched on, as a share. */
+function SkillsGauge() {
+  const { t } = useTranslation();
+  const items = useSkills().data?.items ?? [];
+  if (items.length === 0) return null;
+  return <Gauge ratio={items.filter(skill => skill.enabled).length / items.length} size={52} label={t('overview.chart.enabled')} />;
+}
+
 /** One module of the group as a card: its count and health when it has data, otherwise how to get it going. */
 function ModuleCard({
   item,
@@ -115,6 +162,7 @@ function ModuleCard({
   connected,
   canConfigure,
   isAdmin,
+  runTones,
 }: {
   item: NavItem;
   entry: NavCountEntry | undefined;
@@ -124,6 +172,8 @@ function ModuleCard({
   connected: string | null;
   canConfigure: boolean;
   isAdmin: boolean;
+  /** Latest-run outcomes of a module's workflows or inspection tasks. */
+  runTones?: Tone[];
 }) {
   const { t } = useTranslation();
   const auditActionName = useAuditActionName();
@@ -193,9 +243,12 @@ function ModuleCard({
     `${t('overview.recentIssue')}: ${firstIssue.name}`
   ) : null;
 
+  const segments = live ? moduleSegments(item.key, counts, asset, runTones, t) : null;
+
   return (
     <OverviewCard
       to={to}
+      visual={segments ? <Donut segments={segments} size={52} /> : live && item.key === 'skills' ? <SkillsGauge /> : null}
       icon={item.icon}
       label={t(item.labelKey)}
       badge={badge}
@@ -237,6 +290,12 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
   const canConfigure = user?.role === 'admin' || user?.role === 'operator';
   const isAdmin = user?.role === 'admin';
   const loading = countsQuery.isPending && !countsQuery.data;
+  const hasItems = (key: string) => group === 'automation' && countItems[key]?.state === 'ok' && (countItems[key]?.counts?.total ?? 0) > 0;
+  const { workflowsQuery, inspectionsQuery } = useAutomationLists(hasItems('workflows'), hasItems('inspections'));
+  const runTonesByModule: Record<string, Tone[] | undefined> = {
+    workflows: workflowsQuery.data?.items.flatMap(wf => (wf.last_run ? [wfDotTone[wf.last_run.status]] : [])),
+    inspections: inspectionsQuery.data?.items.flatMap(task => (task.last_run ? [inspectionRunTone(task.last_run)] : [])),
+  };
   const grid = `grid grid-cols-1 gap-4 sm:grid-cols-2 ${children.length === 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`;
 
   return (
@@ -285,6 +344,7 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
                   connected={activeComponentsText(componentKeysByModule[child.key], componentsQuery.data)}
                   canConfigure={canConfigure}
                   isAdmin={isAdmin}
+                  runTones={runTonesByModule[child.key]}
                 />
               ))}
         </div>

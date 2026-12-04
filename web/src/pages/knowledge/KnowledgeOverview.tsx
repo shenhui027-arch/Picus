@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Ago, Button, EmptyState, PageHeader, Page, Panel, StatusPill, type Tone } from '../../ui';
+import { Ago, Button, Donut, EmptyState, Gauge, PageHeader, Page, Panel, StatusPill, type ChartSegment, type Tone } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { OverviewCard } from '../overview/OverviewCard';
 import { docTypes, useDocumentList, useKnowledgeStats, useRepos, useVectorIndex, type DocType, type IndexState, type RepoStatus } from './api';
@@ -13,8 +13,13 @@ import { KnowledgeTabs } from './KnowledgeTabs';
 
 const indexTone: Record<IndexState, Tone> = { off: 'neutral', unavailable: 'bad', building: 'info', partial: 'warn', ready: 'ok' };
 const repoTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
-// One shade per type, the same in the bar and its legend.
-const typeShade: Record<DocType, string> = { sop: 'bg-accent', runbook: 'bg-accent/70', case: 'bg-accent/45', manual: 'bg-accent/25' };
+// One shade of the accent per type, the same in the ring and its legend.
+const typeShade: Record<DocType, string> = {
+  sop: 'var(--color-accent)',
+  runbook: 'color-mix(in srgb, var(--color-accent) 68%, var(--color-panel))',
+  case: 'color-mix(in srgb, var(--color-accent) 44%, var(--color-panel))',
+  manual: 'color-mix(in srgb, var(--color-accent) 24%, var(--color-panel))',
+};
 const recentCount = 6;
 
 const percent = (ratio: number) => new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 }).format(ratio);
@@ -43,6 +48,12 @@ export function KnowledgeOverview() {
   }, null);
   const indexState = index.data?.state;
   const activeSpace = index.data?.spaces.find(space => space.state === 'active');
+  const typeSegments: ChartSegment[] = s ? docTypes.map(type => ({ value: s.by_type[type], color: typeShade[type], label: t(`type.${type}`) })) : [];
+  const repoSegments: ChartSegment[] = (['ok', 'syncing', 'pending', 'partial', 'failed'] as RepoStatus[]).map(status => ({
+    value: repoItems.filter(repo => repo.status === status).length,
+    tone: repoTone[status],
+    label: t(`repos.status.${status}`),
+  }));
 
   function search(event: FormEvent) {
     event.preventDefault();
@@ -95,6 +106,7 @@ export function KnowledgeOverview() {
               value={s ? formatNumber(docs) : '—'}
               unit={s ? t('overview.docUnit') : undefined}
               live={docs > 0}
+              visual={docs > 0 && <Donut segments={typeSegments} size={52} />}
               detail={
                 !s ? t('common:overview.defaultErrorHint') : docs === 0 ? t('overview.docsEmpty') : t('overview.addedThisWeek', { count: s.added_this_week })
               }
@@ -109,6 +121,7 @@ export function KnowledgeOverview() {
               value={s ? formatNumber(s.chunks) : '—'}
               unit={s ? t('overview.chunkUnit') : undefined}
               live={(s?.chunks ?? 0) > 0}
+              visual={activeSpace && indexState !== 'off' && <Gauge ratio={activeSpace.coverage} tone={indexState ? indexTone[indexState] : 'accent'} size={52} label={t('tabs.search')} />}
               detail={
                 indexState === 'off' || !activeSpace
                   ? t('index.off')
@@ -124,6 +137,7 @@ export function KnowledgeOverview() {
               value={repos.data ? repoItems.length : '—'}
               unit={repos.data ? t('overview.repoUnit') : undefined}
               live={repoItems.length > 0}
+              visual={repoItems.length > 0 && <Donut segments={repoSegments} size={52} />}
               detail={repos.data && repoItems.length === 0 ? t('repos.empty') : repoItems.map(repo => repo.name).join(' · ')}
               footer={lastSynced ? <>{t('overview.lastSynced')} · <Ago at={lastSynced} timezone={timezone} /></> : null}
               action={t('common:overview.enter')}
@@ -168,22 +182,19 @@ export function KnowledgeOverview() {
         <div className={`min-w-0 flex-col gap-4 ${docs > 0 || repoItems.length > 0 ? 'flex' : 'hidden'}`}>
           {docs > 0 && s && (
             <Panel title={t('overview.composition')}>
-              <div className="flex flex-col gap-3">
-                <div className="flex h-2 overflow-hidden rounded-full bg-panel-2" aria-hidden>
-                  {docTypes.map(type => (
-                    <span key={type} className={`${typeShade[type]} h-full`} style={{ width: `${(s.by_type[type] / docs) * 100}%` }} />
-                  ))}
-                </div>
-                <ul className="-mx-2 flex flex-col">
+              <div className="flex items-center gap-5">
+                <Donut segments={typeSegments} size={104} thickness={12} center={<span className="flex flex-col items-center leading-tight"><span className="text-base">{formatNumber(docs)}</span><span className="text-[10px] font-normal text-dim">{t('overview.docUnit')}</span></span>} />
+                <ul className="-my-1 flex min-w-0 flex-1 flex-col">
                   {docTypes.map(type => (
                     <li key={type}>
                       <Link
                         to={`/knowledge?${new URLSearchParams({ tab: 'documents', type })}`}
-                        className="motion-fast flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-panel-2/60"
+                        className="motion-fast -mx-2 flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-panel-2/60"
                       >
-                        <span className={`size-2 shrink-0 rounded-full ${typeShade[type]}`} aria-hidden />
-                        <span className="flex-1 text-muted">{t(`type.${type}`)}</span>
+                        <span className="size-2 shrink-0 rounded-full" style={{ background: typeShade[type] }} aria-hidden />
+                        <span className="flex-1 truncate text-muted">{t(`type.${type}`)}</span>
                         <span className="tabular-nums text-fg">{formatNumber(s.by_type[type])}</span>
+                        <span className="w-9 text-right text-xs tabular-nums text-dim">{Math.round((s.by_type[type] / docs) * 100)}%</span>
                       </Link>
                     </li>
                   ))}
