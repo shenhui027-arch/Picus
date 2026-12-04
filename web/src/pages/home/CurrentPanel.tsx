@@ -4,13 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, Count, StatusDot, Swap, Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, Badge, BlockError, Count, StatusDot, Swap, Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useIncidentGroups, type Incident } from '../incidents/api';
 import { assigneeName, incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import { formatTime } from '../incidents/time';
 import type { ActiveIncident, FindingStatus, HomeAlert, HomeIncidents } from './api';
-import { HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
+import { HomePanel, PanelFooter, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
 
 /** Maximum active incident/alert rows shown in the home card before linking to the full list. */
 const maxVisible = 5;
@@ -18,7 +18,7 @@ const maxVisible = 5;
 const findingTone: Record<FindingStatus, Tone> = {
   queued: 'info',
   investigating: 'info',
-  awaiting_review: 'accent',
+  awaiting_review: 'warn',
   confirmed: 'ok',
   rejected: 'neutral',
   inconclusive: 'warn',
@@ -28,10 +28,10 @@ const findingTone: Record<FindingStatus, Tone> = {
 const findingText: Partial<Record<FindingStatus, string>> = {
   queued: 'text-info',
   investigating: 'text-info',
-  awaiting_review: 'text-accent-text',
+  awaiting_review: 'text-warn',
   confirmed: 'text-ok',
   inconclusive: 'text-warn',
-  failed: 'text-bad-text',
+  failed: 'text-bad',
 };
 
 /** An investigation that was never started says nothing worth a line. */
@@ -44,7 +44,7 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   if (!finding || !hasFinding(incident)) return null;
   const needsConfirm = finding.status === 'awaiting_review';
   const status = needsConfirm ? (
-    <Badge tone="accent">{t(`investigate:status.${finding.status}`)}</Badge>
+    <Badge tone="warn">{t(`investigate:status.${finding.status}`)}</Badge>
   ) : (
     <span className={cx('shrink-0 whitespace-nowrap', findingText[finding.status] ?? 'text-dim')}>
       {t(`investigate:status.${finding.status}`)}
@@ -97,8 +97,8 @@ function IncidentRow({ incident, arrived, gone, onGone }: {
           <Tooltip content={title}>
             <span className="truncate font-medium text-fg">{title}</span>
           </Tooltip>
-          <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs">
-            <span className="flex min-w-0 items-center gap-1.5">
+          <span className="flex min-w-0 items-center justify-between gap-x-2 text-xs">
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
               {incident.service && (
                 <>
                   <span className="min-w-0 truncate font-mono text-muted">{incident.service}</span>
@@ -111,10 +111,12 @@ function IncidentRow({ incident, arrived, gone, onGone }: {
                   : t('current.noFiring')}
               </span>
             </span>
-            <span className="flex min-w-0 items-center gap-1.5 text-dim">
-              <span title={assignee || t('incidents.unassigned')} className="truncate">
-                {owner}
-              </span>
+            <span className="flex shrink-0 items-center gap-1.5 text-dim">
+              <Tooltip content={assignee || t('incidents.unassigned')}>
+                <span className="max-w-[96px] truncate">
+                  {owner}
+                </span>
+              </Tooltip>
               <span aria-hidden className="shrink-0">·</span>
               <span className="shrink-0 whitespace-nowrap tabular-nums">
                 {formatDuration(incidentDuration(incident))}
@@ -318,7 +320,7 @@ export function CurrentPanel({ query, scrollHeight, scrollAt, className }: {
       action={
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           {alertTotal !== undefined && alertTotal > 0 && (
-            <Link to="/incidents?view=alerts" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-xs text-bad-text hover:text-bad')}>
+            <Link to="/incidents?view=alerts" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-xs text-bad hover:opacity-80')}>
               <StatusDot tone="bad" size="xs" />
               <span>{t('current.firingTotal', { count: alertTotal })}</span>
             </Link>
@@ -332,7 +334,7 @@ export function CurrentPanel({ query, scrollHeight, scrollAt, className }: {
       className={className}
     >
       {!ok && (data || query.isError) ? (
-        <PanelError onRetry={() => void query.refetch()} />
+        <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} />
       ) : !incidents ? (
         <SkeletonRows rows={3} lead />
       ) : (

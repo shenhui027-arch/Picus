@@ -1,15 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
-import { Copy, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Sparkles, Trash2 } from 'lucide-react';
+import { AlertTriangle, Copy, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { useCatalogRestore } from '../../lib/catalog';
-import { useMe } from '../../lib/session';
+import { useIsAdmin } from '../../lib/session';
 import { useCanEditCatalog } from '../../ui/catalog';
 import {
-  Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, PageHeader,
-  PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Spinner, Switch, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
+  Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterSelect, IconButton, Input, PageHeader,
+  PinnedPage, SearchBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Spinner, Switch, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
 import { fetchTraceServices } from '../telemetry/tracesApi';
 import { ApmAlertTemplatesDrawer } from '../devices/ServiceApmPanels';
@@ -22,9 +22,6 @@ import { RuleEditor, type EditorTarget } from './RuleEditor';
 type StateFilter = 'all' | 'firing' | 'pending' | 'inactive' | 'disabled';
 const stateFilters: StateFilter[] = ['all', 'firing', 'pending', 'inactive', 'disabled'];
 const sources: RuleSource[] = ['builtin', 'custom', 'anomaly', 'external'];
-/** Radix Select cannot hold an empty value, so "any" travels as this word. */
-const any = '__any__';
-const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:border-0';
 
 const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
@@ -72,7 +69,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const toggle = useToggleRule();
   const refresh = useRulesRefresh();
   const remove = useCatalogRestore(rulesDir);
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const canEdit = useCanEditCatalog(rulesDir);
   const canEditAnomaly = useCanEditCatalog(anomalyRulesDir);
   const [params, setParams] = useSearchParams();
@@ -186,9 +183,10 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
     </div>
   ) : undefined;
 
+  const showDelivery = Boolean(data && (data.delivery.mode === 'ruler' || data.delivery.mode === 'file' || data.delivery.mode === 'unknown'));
   const deliveryAndBanner = (
     <>
-      {data && (data.delivery.mode === 'ruler' || data.delivery.mode === 'file' || data.delivery.mode === 'unknown') && <DeliveryBar delivery={data.delivery} />}
+      {data && showDelivery && <DeliveryBar delivery={data.delivery} />}
 
       {loadError && (
         <div className="ui-reveal">
@@ -212,10 +210,13 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
 
   const filterRow = items.length > 0 && (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div className="relative w-[260px] max-w-full">
-        <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-        <Input aria-label={t('filters.search')} placeholder={t('filters.search')} className="pl-8" value={search} onChange={event => setSearch(event.target.value)} />
-      </div>
+      <SearchBox
+        value={search}
+        onChange={setSearch}
+        label={t('filters.search')}
+        placeholder={t('filters.search')}
+        className="w-[260px] max-w-full"
+      />
       <ToggleChips
         single aria-label={t('filters.state')} value={[state]} onChange={([next]) => setState(next)}
         options={stateFilters.map(value => ({
@@ -230,24 +231,27 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
           ),
         }))}
       />
-      <FilterBox label={t('filters.source')}>
-        <Select value={source || any} onValueChange={value => setSource(value === any ? '' : value)}>
-          <SelectTrigger aria-label={t('filters.source')} className={filterTrigger}><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value={any}>{t('filters.all')}</SelectItem>
-            {sources.map(value => <SelectItem key={value} value={value}>{t(`source.${value}`)}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </FilterBox>
-      <FilterBox label={t('filters.level')}>
-        <Select value={level || any} onValueChange={value => setLevel(value === any ? '' : value)}>
-          <SelectTrigger aria-label={t('filters.level')} className={filterTrigger}><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value={any}>{t('filters.all')}</SelectItem>
-            {severities.map(item => <SelectItem key={item.incident_severity} value={item.incident_severity}>{item.incident_severity} · {item.value}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </FilterBox>
+      <FilterSelect
+        label={t('filters.source')}
+        value={source}
+        onChange={setSource}
+        options={[
+          { value: '', label: t('filters.all') },
+          ...sources.map(value => ({ value, label: t(`source.${value}`) })),
+        ]}
+      />
+      <FilterSelect
+        label={t('filters.level')}
+        value={level}
+        onChange={setLevel}
+        options={[
+          { value: '', label: t('filters.all') },
+          ...severities.map(item => ({
+            value: item.incident_severity,
+            label: `${item.incident_severity} · ${t(`severity.${item.value}`, { defaultValue: item.value })}`,
+          })),
+        ]}
+      />
     </div>
   );
 
@@ -256,15 +260,15 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
       <div>
         {rules.isPending && <div role="status" aria-label={t('loading')}><SkeletonRows rows={6} /></div>}
         {rules.isError && !data && (
-          <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void rules.refetch()}>{t('retry')}</Button>}>{rules.error.message}</EmptyState>
+          <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void rules.refetch()}>{t('retry')}</Button>}>{rules.error.message}</EmptyState>
         )}
         {data && items.length === 0 && (
           <div className="page-enter">
-            <EmptyState title={t(loadError ? 'list.emptyLoadError' : 'list.empty')} action={canWrite ? <Button size="sm" onClick={create}>{t('create')}</Button> : undefined} />
+            <EmptyState icon={<AlertTriangle size={20} />} title={t(loadError ? 'list.emptyLoadError' : 'list.empty')} action={canWrite ? <Button size="sm" onClick={create}>{t('create')}</Button> : undefined} />
           </div>
         )}
         {data && items.length > 0 && shown.length === 0 && (
-          <div className="page-enter"><EmptyState title={t('list.emptyFiltered')} action={<Button size="sm" onClick={clearFilters}>{t('filters.clear')}</Button>} /></div>
+          <div className="page-enter"><EmptyState icon={<Search size={20} />} title={t('list.emptyFiltered')} action={<Button size="sm" onClick={clearFilters}>{t('filters.clear')}</Button>} /></div>
         )}
         {shown.length > 0 && (
             <Table className="min-w-[980px]">
@@ -287,7 +291,11 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
                       <Td className="max-w-[320px]">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate font-medium text-fg">{rule.name}</span>
-                          {rule.anomaly?.title && <span className="truncate text-xs text-muted" title={rule.anomaly.title}>{rule.anomaly.title}</span>}
+                          {rule.anomaly?.title && rule.anomaly.title !== rule.name && (
+                            <Tooltip content={rule.anomaly.title}>
+                              <span className="truncate text-xs text-muted">{rule.anomaly.title}</span>
+                            </Tooltip>
+                          )}
                           {rule.last_error && <EvalError error={rule.last_error} />}
                         </span>
                         {rule.anomaly ? (
@@ -394,10 +402,12 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
     return (
       <>
         <div className="flex flex-col gap-3 border-b border-panel-2 px-4 py-3.5 md:px-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 flex-[1_1_20rem]">{deliveryAndBanner}</div>
-            {actionNode}
-          </div>
+          {(showDelivery || loadError || actionNode) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-[1_1_20rem]">{deliveryAndBanner}</div>
+              {actionNode}
+            </div>
+          )}
           {filterRow}
         </div>
         {listAndDialogs}

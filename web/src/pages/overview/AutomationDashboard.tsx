@@ -7,7 +7,7 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, gridRow, Spinner, StatusDot, TagCell, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, Badge, BlockError, gridRow, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { type ActionRequest } from '../actions/api';
 import { isMcp, riskOf, RiskBadge, useActionName, useRequester } from '../actions/parts';
@@ -41,6 +41,8 @@ function PendingApprovalsPanel({
   items,
   total,
   loading,
+  error,
+  onRetry,
   scrollHeight,
   scrollAt,
   className,
@@ -48,6 +50,8 @@ function PendingApprovalsPanel({
   items: ActionRequest[];
   total: number;
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
   className?: string;
@@ -60,6 +64,13 @@ function PendingApprovalsPanel({
     return (
       <HomePanel title={t('overview.dashboard.pendingApprovalsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
         <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (error && items.length === 0) {
+    return (
+      <HomePanel title={t('overview.dashboard.pendingApprovalsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
+        <BlockError message={t('loadFailed')} onRetry={onRetry} />
       </HomePanel>
     );
   }
@@ -81,7 +92,7 @@ function PendingApprovalsPanel({
         </Link>
       }
     >
-      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-3">
+      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 @[480px]:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
         {shown.map(item => {
           const target = isMcp(item) ? [item.mcp?.server, item.mcp?.tool].filter(Boolean).join(' / ') : item.device_name;
           const remainingMs = item.expires_at ? Date.parse(item.expires_at) - now : null;
@@ -99,7 +110,7 @@ function PendingApprovalsPanel({
                   <span className="min-w-0 truncate font-medium text-fg">{actionName(item.action)}</span>
                   {target && <span className="max-w-[150px] shrink-0 truncate font-mono text-xs text-muted">{target}</span>}
                 </span>
-                <span className="max-w-[120px] truncate text-xs text-muted">{requester(item)}</span>
+                <span className="hidden max-w-[120px] truncate text-xs text-muted @[480px]:block">{requester(item)}</span>
                 <span className={cx('justify-self-end whitespace-nowrap text-xs tabular-nums text-muted', remainingMs !== null && remainingMs > 0 && remainingMs < soonMs && 'font-medium text-warn')}>
                   {remainingMs !== null && remainingMs > 0 ? t('todo.left', { ns: 'home', duration: formatDuration(remainingMs) }) : ''}
                 </span>
@@ -108,15 +119,11 @@ function PendingApprovalsPanel({
           );
         })}
       </ul>
-      {total > shown.length ? (
+      {total > shown.length && (
         <CardSummary>
           <span className="tabular-nums">{t('overview.dashboard.listTruncated', { shown: shown.length, total })}</span>
         </CardSummary>
-      ) : shown.length <= 5 ? (
-        <CardSummary>
-          <span className="tabular-nums">{t('overview.dashboard.approvalsSummary', { total })}</span>
-        </CardSummary>
-      ) : null}
+      )}
     </HomePanel>
   );
 }
@@ -135,12 +142,16 @@ interface TimelineEntry {
 function AutomationTimelinePanel({
   entries,
   loading,
+  error,
+  onRetry,
   scrollHeight,
   scrollAt,
   className,
 }: {
   entries: TimelineEntry[];
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
   className?: string;
@@ -155,11 +166,18 @@ function AutomationTimelinePanel({
       </HomePanel>
     );
   }
+  if (error && entries.length === 0) {
+    return (
+      <HomePanel title={t('overview.dashboard.timelineTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
+        <BlockError message={t('loadFailed')} onRetry={onRetry} />
+      </HomePanel>
+    );
+  }
   if (entries.length === 0) return null;
 
   return (
     <HomePanel title={t('overview.dashboard.timelineTitle')} count={entries.length} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
-      <ul className="grid grid-cols-[auto_auto_auto_minmax(0,1fr)_auto] gap-x-2.5 py-1.5">
+      <ul className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto] gap-x-2.5 py-1.5 @[520px]:grid-cols-[auto_auto_auto_minmax(0,1fr)_auto]">
         {entries.map(entry => {
           const cells = (
             <>
@@ -168,9 +186,11 @@ function AutomationTimelinePanel({
                 <span className="absolute -bottom-2 -top-2 w-px bg-line group-first:top-1/2 group-last:bottom-1/2" />
                 <StatusDot tone={entry.tone} size="xs" className="relative self-center" />
               </span>
-              <TagCell>
-                <span className="rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">{entry.kindLabel}</span>
-              </TagCell>
+              <span className="hidden @[520px]:contents">
+                <TagCell>
+                  <span className="rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">{entry.kindLabel}</span>
+                </TagCell>
+              </span>
               <span className="min-w-0 truncate text-[13px] font-medium text-fg">
                 {entry.title}
                 {entry.subject && <span className="ml-1.5 font-mono text-xs font-normal text-muted">{entry.subject}</span>}
@@ -229,6 +249,13 @@ function SkillsShowcasePanel() {
       </HomePanel>
     );
   }
+  if (skills.isError && !skills.data) {
+    return (
+      <HomePanel title={t('common:overview.dashboard.skillsTitle')}>
+        <BlockError message={t('common:loadFailed')} onRetry={() => void skills.refetch()} />
+      </HomePanel>
+    );
+  }
   if (items.length === 0) return null;
 
   const activeCategory = selectedCategory && categories.some(([cat]) => cat === selectedCategory) ? selectedCategory : '';
@@ -256,38 +283,25 @@ function SkillsShowcasePanel() {
     >
       <div className="flex flex-col">
         {categories.length >= 2 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-panel-2 px-4 py-2.5">
-            <button
-              type="button"
-              onClick={() => setSelectedCategory('')}
-              className={cx(
-                'motion-fast rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
-                activeCategory === ''
-                  ? 'border-accent bg-accent-soft text-accent-text'
-                  : 'border-line bg-bg/50 text-muted hover:border-line-strong hover:text-fg',
-              )}
-            >
-              {t('common:overview.dashboard.skillsAllCategories')}
-            </button>
-            {categories.map(([category, count]) => {
-              const selected = activeCategory === category;
-              return (
-                <button
-                  key={category}
-                  type="button"
-                  onClick={() => setSelectedCategory(selected ? '' : category)}
-                  className={cx(
-                    'motion-fast inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors',
-                    selected
-                      ? 'border-accent bg-accent-soft font-medium text-accent-text'
-                      : 'border-line bg-bg/50 text-muted hover:border-line-strong hover:text-fg',
-                  )}
-                >
-                  <span>{t(`skills:categories.${category}`, { defaultValue: category })}</span>
-                  <span className={cx('tabular-nums text-[11px]', selected ? 'text-accent-text/80' : 'text-dim')}>{count}</span>
-                </button>
-              );
-            })}
+          <div className="border-b border-panel-2 px-4 py-2.5">
+            <ToggleChips
+              single
+              aria-label={t('common:overview.dashboard.skillsTitle')}
+              value={[activeCategory]}
+              onChange={vals => setSelectedCategory(vals[0] ?? '')}
+              options={[
+                { value: '', label: t('common:overview.dashboard.skillsAllCategories') },
+                ...categories.map(([category, count]) => ({
+                  value: category,
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{t(`skills:categories.${category}`, { defaultValue: category })}</span>
+                      <span className="tabular-nums text-[11px] opacity-75">{count}</span>
+                    </span>
+                  ),
+                })),
+              ]}
+            />
           </div>
         )}
 
@@ -417,7 +431,7 @@ export function AutomationDashboard({
       const run = task.last_run;
       if (!run) continue;
       const running = inspectionActive(run);
-      const tone = inspectionRunTone(run);
+      const tone = running ? 'accent' : inspectionRunTone(run);
       list.push({
         key: `insp:${task.id}:${run.id}`,
         at: run.started_at ?? run.created_at,
@@ -426,10 +440,12 @@ export function AutomationDashboard({
         tone,
         to: `/inspections?task=${task.id}`,
         trailing: running ? (
-          <span className="inline-flex items-center gap-1.5 text-xs text-accent-fg">
-            <Spinner size={12} />
-            {t('inspections:runStatus.running')}
-          </span>
+          <Badge tone="accent">
+            <span className="inline-flex items-center gap-1">
+              <Spinner size={11} />
+              {t('inspections:runStatus.running')}
+            </span>
+          </Badge>
         ) : run.status === 'failed' ? (
           <Badge tone="bad">{t('inspections:runStatus.failed')}</Badge>
         ) : (
@@ -477,13 +493,18 @@ export function AutomationDashboard({
   }, [workflowsQuery.data?.items, inspectionsQuery.data?.items, automationChanges, t, actionName, auditActionName]);
 
   const approvalsLoading = canCheckApprovals && approvalsQuery.isPending && !approvalsQuery.data;
+  const approvalsError = canCheckApprovals && approvalsQuery.isError && !approvalsQuery.data;
   const approvalItems = approvalsQuery.data?.items ?? [];
-  const showApprovals = approvalsLoading || (canCheckApprovals && approvalItems.length > 0);
+  const showApprovals = approvalsLoading || approvalsError || (canCheckApprovals && approvalItems.length > 0);
 
   const timelineLoading =
     (hasWorkflows && workflowsQuery.isPending && !workflowsQuery.data) ||
     (hasInspections && inspectionsQuery.isPending && !inspectionsQuery.data);
-  const showTimeline = timelineLoading || timelineEntries.length > 0;
+  const timelineError =
+    timelineEntries.length === 0 &&
+    ((hasWorkflows && workflowsQuery.isError && !workflowsQuery.data) ||
+      (hasInspections && inspectionsQuery.isError && !inspectionsQuery.data));
+  const showTimeline = timelineLoading || timelineError || timelineEntries.length > 0;
 
   if (!showApprovals && !showTimeline && !showSkills) return null;
 
@@ -496,6 +517,8 @@ export function AutomationDashboard({
               items={approvalItems}
               total={approvalsQuery.data?.todo_count ?? approvalsQuery.data?.total ?? approvalItems.length}
               loading={approvalsLoading}
+              error={approvalsError}
+              onRetry={() => void approvalsQuery.refetch()}
               scrollHeight="md"
               scrollAt={showApprovals && showTimeline ? 'xl' : 'max'}
             />
@@ -504,6 +527,11 @@ export function AutomationDashboard({
             <AutomationTimelinePanel
               entries={timelineEntries}
               loading={timelineLoading}
+              error={timelineError}
+              onRetry={() => {
+                if (hasWorkflows) void workflowsQuery.refetch();
+                if (hasInspections) void inspectionsQuery.refetch();
+              }}
               scrollHeight="md"
               scrollAt={showApprovals && showTimeline ? 'xl' : 'max'}
             />

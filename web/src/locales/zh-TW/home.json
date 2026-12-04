@@ -89,6 +89,7 @@
     },
     "absent": "未接入",
     "absentLabel": "未接入",
+    "healthyPrefix": "健康",
     "idleCount": "空閒 {{count}}",
     "trafficUnknownCount": "流量未知 {{count}}",
     "none": "暫無",

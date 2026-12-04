@@ -1,7 +1,7 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Count, InfoTip, panelHeightClass, ScrollFade, Tooltip, type PanelHeight, type PanelHeightBreak } from '../../ui';
+import { Count, InfoTip, panelHeightClass, ScrollFade, Tooltip, type PanelHeight, type PanelHeightBreak } from '../../ui';
 import { cx } from '../../ui/cx';
 
 /**
@@ -85,18 +85,6 @@ export function CardSummary({ children, className }: { children: ReactNode; clas
 /** A link in a panel's title row. */
 export const panelLink = 'motion-fast rounded text-[13px] text-accent-fg transition-colors hover:text-accent-text';
 
-/** The block could not be read at all: say so, and offer to try again. */
-export function PanelError({ onRetry }: { onRetry: () => void }) {
-  const { t } = useTranslation('home');
-  return (
-    <div role="alert" className="flex items-center gap-3 px-4 py-5 text-[13px]">
-      <TriangleAlert size={15} aria-hidden className="shrink-0 text-bad" />
-      <span className="min-w-0 flex-1 text-muted">{t('loadFailed')}</span>
-      <Button size="sm" onClick={onRetry}>{t('retry')}</Button>
-    </div>
-  );
-}
-
 /** Nothing to show, and that is good news. */
 export function Quiet({ children }: { children: ReactNode }) {
   return (
@@ -156,10 +144,11 @@ export function useDepartures<T>(items: T[] | undefined, key: (item: T) => strin
 
 /** Placeholder lines in the shape of a two-line row. */
 export function SkeletonRows({ rows, lead = false }: { rows: number; lead?: boolean }) {
+  const { t } = useTranslation('common');
   return (
-    <div aria-hidden className="flex flex-col">
+    <div role="status" aria-label={t('loading')} className="flex flex-col">
       {Array.from({ length: rows }, (_, row) => (
-        <div key={row} className="flex h-[58px] items-center gap-3 border-t border-panel-2 px-4 first:border-t-0">
+        <div key={row} aria-hidden className="flex h-[58px] items-center gap-3 border-t border-panel-2 px-4 first:border-t-0">
           {lead && <span className="ui-skeleton h-5 w-7 shrink-0 rounded" />}
           <span className="flex min-w-0 flex-1 flex-col gap-2">
             <span className="ui-skeleton h-3.5 rounded" style={{ width: `${46 + ((row * 17) % 30)}%` }} />

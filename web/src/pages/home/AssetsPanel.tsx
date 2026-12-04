@@ -4,10 +4,10 @@ import { Activity, Box, ChevronRight, Cpu, Network, Server, ShipWheel, type Luci
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { StatusPill, type Tone } from '../../ui';
+import { BlockError, StatusPill, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { assetKinds, idleSplit, type Asset, type AssetHealth, type AssetKind, type HomeAssets } from './api';
-import { HealthBar, HomePanel, PanelError, SkeletonRows } from './parts';
+import { HealthBar, HomePanel, SkeletonRows } from './parts';
 
 const icons: Record<AssetKind, LucideIcon> = {
   hosts: Server,
@@ -53,7 +53,6 @@ function setup(kind: AssetKind, admin: boolean): string | null {
 }
 
 function deriveHealth(asset: Asset): AssetHealth {
-  if (asset.health) return asset.health;
   if (asset.state === 'absent') return 'absent';
   if (asset.state === 'error') return 'error';
   if (asset.total === 0) return 'empty';
@@ -62,6 +61,7 @@ function deriveHealth(asset: Asset): AssetHealth {
   if (asset.unknown > asset.total / 2) return 'unknown_majority';
   if (asset.unknown > 0) return 'unknown';
   if (asset.partial) return 'partial';
+  if (asset.health && asset.health !== 'healthy') return asset.health;
   if (asset.ok === asset.total) return 'healthy';
   return 'idle';
 }
@@ -95,7 +95,9 @@ function healthDisplay(
   switch (health) {
     case 'healthy':
       // Only complete, fully healthy data shows green normal.
-      if (asset.partial) return { tone: 'warn', label: t('assets.health.partial') };
+      if (asset.bad > 0) return { tone: 'bad', label: t('assets.health.bad', { count: Math.max(1, asset.bad) }) };
+      if (asset.warn > 0) return { tone: 'warn', label: t('assets.health.warn', { count: Math.max(1, asset.warn) }) };
+      if (asset.partial || (asset.total > 0 && asset.ok < asset.total)) return { tone: 'warn', label: t('assets.health.partial') };
       return { tone: 'ok', label: t('assets.health.healthy') };
     case 'bad':
       return { tone: 'bad', label: t('assets.health.bad', { count: Math.max(1, asset.bad) }) };
@@ -121,7 +123,7 @@ function healthDisplay(
 function IssueSummary({ asset, health, footnote }: { asset: Asset; health: AssetHealth; footnote?: string }) {
   const { t } = useTranslation('home');
   if (health === 'absent') return <span className="truncate text-dim">{t('assets.setupHint')}</span>;
-  if (health === 'error') return <span className="truncate text-bad-text">{footnote ?? t('loadFailed')}</span>;
+  if (health === 'error') return <span className="truncate text-bad">{footnote ?? t('loadFailed')}</span>;
   if (health === 'empty') return <span className="truncate text-dim">{t('assets.none')}</span>;
 
   const issues = asset.issues ?? [];
@@ -203,12 +205,15 @@ function AssetTile({
         <div className="flex min-w-0 flex-col gap-1.5 @[640px]:w-[360px] @[640px]:shrink-0">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <span className="tabular-nums text-[15px] font-semibold text-fg">
+              {asset.ok < asset.total && (
+                <span className="mr-1 text-xs font-normal text-dim">{t('assets.healthyPrefix')}</span>
+              )}
               {formatNumber(asset.ok)}
               <span className="text-xs font-normal text-dim"> / {formatNumber(asset.total)}</span>
             </span>
             <span className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
               {health === 'unknown_majority' && knownIssuesCount > 0 && (
-                <span className={asset.bad > 0 ? 'text-bad-text' : 'text-warn'}>
+                <span className={asset.bad > 0 ? 'text-bad' : 'text-warn'}>
                   {t('assets.knownIssues', { count: knownIssuesCount })}
                 </span>
               )}
@@ -243,12 +248,15 @@ function AssetTile({
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <span className="tabular-nums text-[15px] font-semibold text-fg">
+              {asset.ok < asset.total && (
+                <span className="mr-1 text-xs font-normal text-dim">{t('assets.healthyPrefix')}</span>
+              )}
               {formatNumber(asset.ok)}
               <span className="text-xs font-normal text-dim"> / {formatNumber(asset.total)}</span>
             </span>
             <span className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
               {health === 'unknown_majority' && knownIssuesCount > 0 && (
-                <span className={asset.bad > 0 ? 'text-bad-text' : 'text-warn'}>
+                <span className={asset.bad > 0 ? 'text-bad' : 'text-warn'}>
                   {t('assets.knownIssues', { count: knownIssuesCount })}
                 </span>
               )}
@@ -363,7 +371,7 @@ export function AssetsPanel({ query, admin, className }: { query: UseQueryResult
       className={className}
     >
       {query.isError && !data ? (
-        <PanelError onRetry={() => void query.refetch()} />
+        <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} />
       ) : !data ? (
         <SkeletonRows rows={3} />
       ) : (

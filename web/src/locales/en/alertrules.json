@@ -24,6 +24,12 @@
   "level": {
     "default": "No severity label; defaults to {{level}}"
   },
+  "severity": {
+    "critical": "Critical",
+    "error": "Error",
+    "warning": "Warning",
+    "info": "Info"
+  },
   "stateHint": {
     "unloaded": "Saved, but Prometheus has not loaded it yet",
     "file": "Saved; takes effect once the rule file is deployed to Prometheus and reloaded",

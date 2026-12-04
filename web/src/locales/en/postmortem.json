@@ -115,7 +115,7 @@
   "reason": {
     "rootCause": "Fill in the root cause first",
     "blankLine": "The timeline has an empty entry",
-    "blankItem": "A follow-up has an owner but no text",
+    "blankItem": "A follow-up item has no text",
     "noModel": "No model is configured, so AI can't draft",
     "reopened": "Wait until the incident is resolved again"
   },

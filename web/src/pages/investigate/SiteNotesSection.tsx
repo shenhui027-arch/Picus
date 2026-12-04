@@ -3,8 +3,8 @@ import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
 import { formatClock, formatNumber } from '../../lib/format';
-import { useMe, useTimezone } from '../../lib/session';
-import { Button, EmptyState, Panel, Textarea } from '../../ui';
+import { useIsAdmin, useMe, useTimezone } from '../../lib/session';
+import { BlockError, Button, EmptyState, Panel, SkeletonRows, Textarea } from '../../ui';
 
 interface SiteNotes {
   content: string;
@@ -105,9 +105,9 @@ function Candidates({ dirty }: { dirty: boolean }) {
   });
   if (list.isError) {
     return (
-      <p role="alert" className="m-0 border-t border-line px-4 py-3 text-[13px] text-bad">
-        {t('candidatesFailed', { message: list.error.message })} <button type="button" className="font-semibold underline" onClick={() => void list.refetch()}>{t('retry')}</button>
-      </p>
+      <div className="border-t border-line">
+        <BlockError message={t('candidatesFailed', { message: list.error.message })} retryLabel={t('retry')} onRetry={() => void list.refetch()} />
+      </div>
     );
   }
   const items = list.data?.items ?? [];
@@ -137,7 +137,7 @@ function Candidates({ dirty }: { dirty: boolean }) {
 export function SiteNotesSection() {
   const { t } = useTranslation('investigate', { keyPrefix: 'notes' });
   const me = useMe();
-  const admin = me.data?.role === 'admin';
+  const admin = useIsAdmin();
   const notes = useQuery({ queryKey: ['site-notes'], queryFn: () => api<SiteNotes>('/site-notes'), retry: false });
   const [dirty, setDirty] = useState(false);
 
@@ -146,9 +146,9 @@ export function SiteNotesSection() {
       <h2 className="text-base font-semibold leading-6">{t('title')}</h2>
       {me.data && !admin && <p className="m-0 text-[13px] text-muted">{t('adminOnly')}</p>}
       <Panel>
-        {notes.isPending && <EmptyState compact title={t('loading')} />}
+        {notes.isPending && <SkeletonRows rows={3} label={t('loading')} />}
         {notes.isError && (
-          <EmptyState tone="bad" title={t('loadFailed')} action={<Button onClick={() => void notes.refetch()}>{t('retry')}</Button>}>
+          <EmptyState compact tone="bad" title={t('loadFailed')} action={<Button size="sm" onClick={() => void notes.refetch()}>{t('retry')}</Button>}>
             {notes.error.message}
           </EmptyState>
         )}

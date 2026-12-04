@@ -27,7 +27,7 @@ export function LevelLabel({ rule }: { rule: Pick<Rule, 'severity' | 'incident_s
   const { t } = useTranslation('alertrules');
   const badge = <SeverityBadge severity={rule.incident_severity as Severity} />;
   if (rule.severity) {
-    return <span className="inline-flex items-center gap-1.5">{badge}<span className="text-muted">{rule.severity}</span></span>;
+    return <span className="inline-flex items-center gap-1.5">{badge}<span className="text-muted">{t(`severity.${rule.severity}`, { defaultValue: rule.severity })}</span></span>;
   }
   return (
     <Tooltip content={t('level.default', { level: rule.incident_severity })}>

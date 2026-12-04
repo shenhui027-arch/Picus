@@ -5,14 +5,14 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
 import { dayKey, formatDateTime } from '../../lib/format';
-import { StatusDot, Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { BlockError, StatusDot, Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { canVisitPath } from '../../app/nav';
 import { settingsSections } from '../../app/settings';
 import { useMe, useTimezone, type User } from '../../lib/session';
 import { isManagedAction, useActionName } from '../actions/parts';
 import type { Change, HomeChanges } from './api';
-import { HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useAuditActionName, useDepartures } from './parts';
+import { HomePanel, PanelFooter, panelLink, Quiet, SkeletonRows, useAuditActionName, useDepartures } from './parts';
 
 /** How many changes show before "more"; the feed holds up to 30. */
 const folded = 10;
@@ -81,7 +81,7 @@ function When({ at, timezone }: { at: string; timezone: string | undefined }) {
     : new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto', style: 'short' }).format(-days, 'day');
   return (
     <Tooltip content={formatDateTime(at, timezone)}>
-      <time dateTime={at} tabIndex={0} className={cx('relative z-10 shrink-0 truncate rounded-sm pt-px text-right text-xs tabular-nums text-dim outline-offset-2', i18n.language.startsWith('en') ? 'w-[62px]' : 'w-10')}>{text}</time>
+      <time dateTime={at} tabIndex={0} className={cx('relative z-10 shrink-0 rounded-sm pt-px text-right text-xs tabular-nums text-dim outline-offset-2', i18n.language.startsWith('en') ? 'min-w-[62px]' : 'min-w-[52px]')}>{text}</time>
     </Tooltip>
   );
 }
@@ -200,7 +200,7 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
         arrived && 'ui-reveal',
         gone && 'ui-leave',
       )}
-      onAnimationEnd={gone ? onGone : undefined}
+      onAnimationEnd={gone ? event => { if (event.target === event.currentTarget) onGone(); } : undefined}
     >
       <When at={change.at} timezone={timezone} />
       {/* The rail: a dot per change on a thin line, coloured when the change failed or is still going. */}
@@ -210,7 +210,7 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
       </span>
       <span className="line-clamp-2 min-w-0 flex-1">
         {to ? <Link to={to} data-quiet-focus className="after:absolute after:inset-0 after:content-['']">{sentence}</Link> : sentence}
-        {status && <span className={cx('ml-1.5 whitespace-nowrap text-xs', tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : 'text-info')}>{status}</span>}
+        {status && <span className={cx('ml-1.5 whitespace-nowrap text-xs', tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : tone === 'ok' ? 'text-ok' : 'text-info')}>{status}</span>}
       </span>
     </li>
   );
@@ -252,7 +252,7 @@ export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, h
     >
       {items ? (
         rows.length === 0 ? (
-          failed.length > 0 ? <PanelError onRetry={() => void query.refetch()} /> : <Quiet>{t('changes.none')}</Quiet>
+          failed.length > 0 ? <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} /> : <Quiet>{t('changes.none')}</Quiet>
         ) : (
           <div className="flex flex-1 flex-col">
             <ul className="py-1.5">
@@ -273,7 +273,7 @@ export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, h
           </div>
         )
       ) : query.isError ? (
-        <PanelError onRetry={() => void query.refetch()} />
+        <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} />
       ) : (
         <SkeletonRows rows={3} />
       )}

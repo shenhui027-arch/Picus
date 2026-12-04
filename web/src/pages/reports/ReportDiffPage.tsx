@@ -25,12 +25,14 @@ import {
   IconButton,
   Page,
   PageHeader,
+  Segmented,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
   ToggleChips,
+  Tooltip,
   type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -139,9 +141,11 @@ function DeltaPillStrip({ deltas }: { deltas: MetricDelta[] }) {
               className="flex min-w-0 flex-col gap-0.5 border-l-2 border-l-line-strong pl-2.5"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[13px] font-medium leading-5 text-muted" title={d.label}>
-                  {d.label}
-                </span>
+                <Tooltip content={d.label}>
+                  <span className="truncate text-[13px] font-medium leading-5 text-muted">
+                    {d.label}
+                  </span>
+                </Tooltip>
                 {d.deltaText && (
                   <span
                     className={cx(
@@ -964,11 +968,11 @@ function BlockDiffCard({
   );
 }
 
-function DiffSkeleton() {
+function DiffSkeleton({ label }: { label: string }) {
   return (
-    <div className="space-y-4 animate-pulse motion-reduce:animate-none">
-      <div className="h-32 rounded-lg border border-line bg-panel" />
-      <div className="h-56 rounded-lg border border-line bg-panel" />
+    <div role="status" aria-label={label} className="space-y-4">
+      <div aria-hidden className="ui-skeleton h-32 rounded-lg border border-line bg-panel" />
+      <div aria-hidden className="ui-skeleton h-56 rounded-lg border border-line bg-panel" />
     </div>
   );
 }
@@ -1185,6 +1189,7 @@ export function ReportDiffPage() {
 
               <IconButton
                 label={t('diff.swap')}
+                size="md"
                 onClick={() => setPair(toVersion, fromVersion)}
               >
                 <ArrowLeftRight size={14} aria-hidden />
@@ -1219,14 +1224,10 @@ export function ReportDiffPage() {
           )}
         </div>
 
-        <ToggleChips
-          single
-          aria-label={t('diff.viewMode')}
-          value={[viewMode]}
-          onChange={vals => {
-            const next = vals[0] as DiffViewMode | undefined;
-            if (next) setViewMode(next);
-          }}
+        <Segmented
+          label={t('diff.viewMode')}
+          value={viewMode}
+          onChange={setViewMode}
           options={[
             { value: 'side-by-side', label: t('diff.sideBySide') },
             { value: 'unified', label: t('diff.unified') },
@@ -1315,7 +1316,7 @@ export function ReportDiffPage() {
           </EmptyState>
         </div>
       ) : detail.isPending || diffQuery.isPending ? (
-        <DiffSkeleton />
+        <DiffSkeleton label={t('common:loading')} />
       ) : diffQuery.isError ? (
         <div className="rounded-lg border border-line bg-panel">
           <EmptyState

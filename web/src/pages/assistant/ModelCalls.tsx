@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fullTokens, formatTokens } from '../../lib/tokens';
-import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
+import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 import type { Step, StepUsage } from './types';
 
 /** The stop reasons this console words; any other is shown as the server named it. */
@@ -17,8 +17,10 @@ function Count({ value }: { value: number | null }) {
   const { t } = useTranslation('assistant');
   if (value === null) return <td className="px-2 py-1 text-right text-dim">{t('calls.unknown')}</td>;
   return (
-    <td className="px-2 py-1 text-right" title={fullTokens(value)}>
-      {formatTokens(value)}
+    <td className="px-2 py-1 text-right">
+      <Tooltip content={fullTokens(value)}>
+        <span tabIndex={0}>{formatTokens(value)}</span>
+      </Tooltip>
     </td>
   );
 }
@@ -75,9 +77,13 @@ export function ModelCalls({ steps, separated = false }: { steps: Step[]; separa
                 return (
                   <tr key={call.id} className="border-t border-line text-fg first:border-t-0">
                     <td className="whitespace-nowrap px-2 py-1 text-muted">{call.parent_step_id === null ? t('calls.coordinator') : call.name}</td>
-                    <td className={`whitespace-nowrap px-2 py-1 ${reason === null ? 'text-dim' : plain ? '' : 'text-warn'}`} title={usage.stop_reason_raw ?? undefined}>
-                      {reason ?? t('calls.unknown')}
-                      {usage.stop_reason_raw && <span className="ml-1.5 font-mono text-[10px] text-dim">{usage.stop_reason_raw}</span>}
+                    <td className={`whitespace-nowrap px-2 py-1 ${reason === null ? 'text-dim' : plain ? '' : 'text-warn'}`}>
+                      <Tooltip content={usage.stop_reason_raw ?? undefined} disabled={!usage.stop_reason_raw}>
+                        <span tabIndex={usage.stop_reason_raw ? 0 : undefined}>
+                          {reason ?? t('calls.unknown')}
+                          {usage.stop_reason_raw && <span className="ml-1.5 font-mono text-[10px] text-dim">{usage.stop_reason_raw}</span>}
+                        </span>
+                      </Tooltip>
                     </td>
                     {columns.map(column => (
                       <Count key={column} value={usage[column] ?? null} />

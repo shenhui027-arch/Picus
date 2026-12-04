@@ -102,7 +102,7 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onC
           hosts.warn > 0 && t('notes.load', { count: hosts.warn }),
           hosts.unknown > 0 && t('notes.unknown', { count: hosts.unknown }),
         ].filter(Boolean).join(' · '),
-        tone: 'warn' as const,
+        tone: hosts.bad > 0 ? ('bad' as const) : ('warn' as const),
       }
     : hosts?.state === 'ok' && hosts.unknown > 0
       ? { text: t('notes.unknown', { count: hosts.unknown }), tone: 'quiet' as const }
@@ -192,6 +192,7 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onC
       <Tile
         to={hostsTo} icon={Server} label={t('tiles.hosts')} value={hostValue} total={hosts?.state === 'ok' ? hosts.total : undefined}
         note={hostsNote}
+        tone={hosts?.state === 'ok' ? (hosts.bad > 0 ? 'bad' : hosts.warn > 0 ? 'warn' : 'neutral') : 'neutral'}
       />
       {last}
     </div>

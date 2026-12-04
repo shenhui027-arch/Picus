@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDuration } from '../../lib/format';
-import { useMe } from '../../lib/session';
-import { Badge, Button, Expand, Input, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import { useCanOperate } from '../../lib/session';
+import { Badge, BlockError, Button, Expand, Input, Popover, PopoverContent, PopoverTrigger, SkeletonRows, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useGroupAction, useIncidentGroups, type GroupMember, type Incident, type IncidentGroup, type Reason } from './api';
 import { useIncidentOrigin } from './origin';
@@ -59,11 +59,11 @@ function offset(group: IncidentGroup, incident: Incident): string {
 /** Why a member is in the group, in one line, with the member it relates to. */
 function Why({ group, member }: { group: IncidentGroup; member: GroupMember }) {
   const { t } = useTranslation('incidents');
+  const origin = useIncidentOrigin();
   const main = mainReason(member);
   const unknown = member.reasons.some(r => r.code === 'topology_unknown');
   if (!main) return null;
   const other = group.members.find(m => m.id === member.related_to);
-  const origin = useIncidentOrigin();
   return (
     <span className="text-muted">
       {reasonText(main, t)}
@@ -116,7 +116,7 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
 }
 
 /** Picks another going-on group to put the incident into. */
-function MoveTo({ incident, group, variant = 'ghost' }: { incident: Incident; group: IncidentGroup | null; variant?: 'ghost' | 'secondary' }) {
+function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup | null }) {
   const { t } = useTranslation('incidents');
   const [open, setOpen] = useState(false);
   const groups = useIncidentGroups({ status: 'firing,acknowledged', severity: '', page: 1 }, open);
@@ -128,7 +128,7 @@ function MoveTo({ incident, group, variant = 'ghost' }: { incident: Incident; gr
   return (
     <Popover open={open} onOpenChange={next => { action.reset(); setOpen(next); }}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant={variant}><GitMerge size={14} aria-hidden />{t('group.move')}</Button>
+        <Button size="sm" variant="ghost"><GitMerge size={14} aria-hidden />{t('group.move')}</Button>
       </PopoverTrigger>
       <PopoverContent className="w-80 p-1.5">
         {/* Any group by its number, also one not going on or not on the first page. */}
@@ -145,14 +145,11 @@ function MoveTo({ incident, group, variant = 'ghost' }: { incident: Incident; gr
             aria-invalid={typed.trim() !== '' && typedId === 0}
             className="tabular-nums"
           />
-          <Button type="submit" size="sm" disabled={typedId === 0 || action.isPending}>{t('group.moveConfirm')}</Button>
+          <Button type="submit" disabled={typedId === 0 || action.isPending}>{t('group.moveConfirm')}</Button>
         </form>
-        {groups.isPending && <div className="ui-skeleton m-1.5 h-5 rounded-md" />}
+        {groups.isPending && <SkeletonRows rows={2} />}
         {groups.isError && !groups.data && (
-          <div role="alert" className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-bad">
-            <span className="min-w-0 break-words">{groups.error.message}</span>
-            <Button size="sm" variant="ghost" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>
-          </div>
+          <BlockError message={groups.error.message} retryLabel={t('list.retry')} onRetry={() => void groups.refetch()} />
         )}
         {groups.data && choices.length === 0 && <p className="px-2 py-1.5 text-muted">{t('group.noTargets')}</p>}
         <ul className="max-h-72 overflow-y-auto">
@@ -186,9 +183,8 @@ function MoveTo({ incident, group, variant = 'ghost' }: { incident: Incident; gr
  */
 export function GroupPanel({ incident, group }: { incident: Incident; group: IncidentGroup | null }) {
   const { t } = useTranslation('incidents');
-  const me = useMe();
   const action = useGroupAction(incident.id);
-  const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
+  const canOperate = useCanOperate();
   const alone = !group || group.member_count <= 1;
   const primary = Boolean(group && incident.id === group.primary_id);
   const [open, setOpen] = useState(!primary);
@@ -235,12 +231,4 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
       {action.isError && <p role="alert" className="border-t border-panel-2 px-4 py-2 text-[13px] text-bad">{action.error.message}</p>}
     </section>
   );
-}
-
-/** For a lone incident: the one correction that makes sense, putting it into another group. */
-export function JoinGroup({ incident, group }: { incident: Incident; group: IncidentGroup | null }) {
-  const me = useMe();
-  const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
-  if (!canOperate || (group && group.member_count > 1)) return null;
-  return <MoveTo incident={incident} group={group} variant="secondary" />;
 }

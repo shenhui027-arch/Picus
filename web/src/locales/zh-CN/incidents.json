@@ -120,6 +120,7 @@
     "relatedFault": "所属故障：{{title}}",
     "viewAnalysis": "查看分析",
     "empty": "没有活动告警",
+    "emptyHint": "当前没有正在触发或观察中的告警。",
     "emptyFiltered": "这个筛选下没有活动告警",
     "showAll": "查看全部活动告警",
     "loading": "正在载入活动告警",

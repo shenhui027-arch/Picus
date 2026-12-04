@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ExternalLink,
+  FileText,
   Globe,
   Layers,
   Lock,
@@ -11,7 +13,7 @@ import {
 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useMe, useTimezone } from '../../lib/session';
+import { useIsAdmin, useTimezone } from '../../lib/session';
 import {
   Button,
   buttonClass,
@@ -22,15 +24,16 @@ import {
   Pagination,
   PinnedPage,
   SearchBox,
+  Segmented,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  StatusDot,
   Tabs,
   TabsList,
   TabsTrigger,
-  ToggleChips,
   Tooltip,
   toast,
 } from '../../ui';
@@ -98,10 +101,10 @@ function GalleryCard({
   const statusLabel = item.status ? t(`table.values.${item.status}`, { defaultValue: '' }) : '';
   const statusTone =
     item.status === 'awaiting_review' || item.status === 'draft'
-      ? 'bg-warn'
+      ? 'warn'
       : item.status === 'confirmed'
-        ? 'bg-ok'
-        : 'bg-dim';
+        ? 'ok'
+        : 'neutral';
   const related = item.related ?? [];
 
   return (
@@ -126,7 +129,7 @@ function GalleryCard({
         <div className="flex min-w-0 items-center gap-1.5">
           {statusLabel && (
             <>
-              <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', statusTone)} />
+              <StatusDot tone={statusTone} size="xs" />
               <span className="truncate text-muted">{statusLabel}</span>
               <span aria-hidden>·</span>
             </>
@@ -183,12 +186,13 @@ function GalleryCard({
   );
 }
 
-function GallerySkeleton() {
+function GallerySkeleton({ label }: { label: string }) {
   return (
-    <div aria-hidden className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
+    <div role="status" aria-label={label} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
       {Array.from({ length: 8 }).map((_, idx) => (
         <div
           key={idx}
+          aria-hidden
           className="overflow-hidden rounded-[12px] border border-line bg-panel"
         >
           <div className="flex h-[200px] flex-col gap-2.5 p-4">
@@ -210,7 +214,7 @@ export function ReportsGalleryPage() {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   const timezone = useTimezone();
-  const me = useMe();
+  const isAdmin = useIsAdmin();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const rawTab = searchParams.get('tab') as GalleryTab | null;
@@ -328,7 +332,6 @@ export function ReportsGalleryPage() {
       ? visiblePresetCount + (personalTemplates.data?.items.length ?? 0)
       : undefined;
   const hasFilters = Boolean(urlQuery || mineOnly || timeWindow !== 'all');
-  const isAdmin = me.data?.role === 'admin';
 
   const resetAllFilters = () => {
     setDraftQuery('');
@@ -369,8 +372,7 @@ export function ReportsGalleryPage() {
                   }}
                 />
                 <Button
-                  size="sm"
-                  variant="ghost"
+                  variant="secondary"
                   disabled={gallery.isFetching}
                   onClick={() => {
                     void gallery.refetch();
@@ -443,12 +445,10 @@ export function ReportsGalleryPage() {
                 </Select>
               </div>
 
-              <ToggleChips
-                single
-                aria-label={t('gallery.scopeLabel')}
-                value={[mineOnly ? 'mine' : 'everyone']}
-                onChange={vals => {
-                  const val = vals[0] ?? 'everyone';
+              <Segmented
+                label={t('gallery.scopeLabel')}
+                value={mineOnly ? 'mine' : 'everyone'}
+                onChange={val => {
                   updateParam(next => {
                     if (val === 'mine') next.set('mine', 'true');
                     else next.delete('mine');
@@ -503,11 +503,12 @@ export function ReportsGalleryPage() {
           )}
 
           {gallery.isPending ? (
-            <GallerySkeleton />
+            <GallerySkeleton label={t('common:loading')} />
           ) : gallery.isError ? (
             <div className="rounded-[12px] border border-line bg-panel">
               <EmptyState
                 tone="bad"
+                icon={<AlertTriangle size={20} />}
                 title={t('gallery.loadFailed')}
                 action={
                   <Button size="sm" variant="primary" onClick={() => void gallery.refetch()}>
@@ -521,6 +522,7 @@ export function ReportsGalleryPage() {
           ) : items.length === 0 ? (
             <div className="rounded-[12px] border border-line bg-panel">
               <EmptyState
+                icon={<FileText size={20} />}
                 title={
                   hasFilters
                     ? t('gallery.emptyFilteredTitle')
@@ -556,7 +558,7 @@ export function ReportsGalleryPage() {
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
+              <div className={cx('grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4 motion-fast transition-opacity', gallery.isPlaceholderData && 'opacity-60')}>
                 {items.map(item => (
                   <GalleryCard
                     key={item.id}

@@ -1,7 +1,7 @@
 import { BellOff } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMe } from '../../lib/session';
+import { useCanOperate } from '../../lib/session';
 import { Button, Tooltip } from '../../ui';
 import { useSilences } from './api';
 import { SilenceDialog, type SilenceSeed } from './SilenceDialog';
@@ -12,10 +12,9 @@ import { SilenceDialog, type SilenceSeed } from './SilenceDialog';
  */
 export function SilenceButton({ seed, subject }: { seed: SilenceSeed; subject?: string }) {
   const { t } = useTranslation('silences');
-  const me = useMe();
   const list = useSilences();
   const [open, setOpen] = useState(false);
-  const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
+  const canOperate = useCanOperate();
   const reason = list.data?.configured === false ? t('button.notConfigured') : !canOperate ? t('forbidden') : null;
   const button = <Button size="sm" disabled={!!reason || list.isPending} onClick={() => setOpen(true)}><BellOff size={14} aria-hidden />{t('button.label')}</Button>;
   return (

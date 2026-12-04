@@ -1,10 +1,9 @@
-import { Check, ChevronRight, CircleAlert, CircleStop, Copy, FileText, RotateCcw, TriangleAlert } from 'lucide-react';
-import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ChevronRight, CircleAlert, CircleStop, FileText, RotateCcw, TriangleAlert } from 'lucide-react';
+import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { copyToClipboard } from '../../lib/clipboard';
 import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Button, Expand, toast } from '../../ui';
+import { Button, CopyButton, Expand } from '../../ui';
 import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
 import { byMessage, type Feedback } from '../feedback/state';
@@ -139,9 +138,6 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   onReusePrompt?: (prompt: string) => void;
 }) {
   const { t } = useTranslation('assistant');
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
 
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
   const pages = message.pages ?? [];
@@ -151,17 +147,6 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   const hasContent = message.content.trim() !== '' || pages.length > 0 || Boolean(message.question);
   const isEmptyFinished = !live && message.status === 'complete' && !hasContent;
   const reuse = isEmptyFinished && previousUserPrompt && onReusePrompt ? () => onReusePrompt(previousUserPrompt) : undefined;
-
-  const copyReply = async () => {
-    if (!message.content.trim()) return;
-    if (!await copyToClipboard(message.content)) {
-      toast({ title: t('common:copyFailed'), tone: 'bad' });
-      return;
-    }
-    setCopied(true);
-    window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
-  };
 
   return (
     <AssistantStepsContext.Provider value={lookup}>
@@ -215,24 +200,25 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
             </span>
             <ModelCalls steps={message.steps ?? noSteps} separated />
             {!live && message.content.trim() !== '' && (
-              <button
-                type="button"
-                onClick={copyReply}
-                className="ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-dim motion-fast transition-colors hover:bg-panel-2 hover:text-fg"
-              >
-                {copied ? <Check size={12} aria-hidden className="text-ok" /> : <Copy size={12} aria-hidden />}
-                <span>{copied ? t('message.copied') : t('message.copy')}</span>
-              </button>
+              <CopyButton
+                text={message.content}
+                label={t('message.copy')}
+                actionText={t('message.copy')}
+                showText
+                size="xs"
+                className="ml-1"
+              />
             )}
             {!live && hasContent && conversationId !== undefined && message.id > 0 && message.model_name !== '' && onConvertMessage && (
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="ghost"
                 onClick={() => onConvertMessage(message.id)}
-                className="ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-dim motion-fast transition-colors hover:bg-panel-2 hover:text-fg"
+                className="ml-1 px-2 text-xs text-dim"
               >
                 <FileText size={12} aria-hidden />
                 <span>{t('convert.actionTurn')}</span>
-              </button>
+              </Button>
             )}
             {/* A notice the platform wrote (no model, no run) or an empty failed turn is no answer to judge. */}
             {hasContent && conversationId !== undefined && message.id > 0 && (message.run_id !== null || message.model_name !== '') && (

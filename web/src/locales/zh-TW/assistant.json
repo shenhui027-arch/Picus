@@ -48,7 +48,7 @@
     "sendFailed": "傳送失敗，請重試",
     "stopFailed": "停止失敗，請重試",
     "toBottom": "回到底部",
-    "disclaimer": "由模型生成，結論需人工確認"
+    "disclaimer": "由模型生成，結論需人工確認。"
   },
   "errors": {
     "no_stream": "伺服器沒有返回資料流",
@@ -345,6 +345,7 @@
     "generating": "生成中…",
     "success": "報告已生成，可直接開啟或檢視省略說明。",
     "close": "完成",
-    "failed": "生成報告失敗"
+    "failed": "生成報告失敗",
+    "issueFallback": "部分內容未滿足模板要求"
   }
 }

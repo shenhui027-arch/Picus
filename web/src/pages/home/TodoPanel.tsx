@@ -4,12 +4,12 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatAgo, formatDuration, formatNumber } from '../../lib/format';
-import { useArrivals, type PanelHeight, type PanelHeightBreak } from '../../ui';
+import { BlockError, useArrivals, type PanelHeight, type PanelHeightBreak } from '../../ui';
 import { cx } from '../../ui/cx';
 import { RiskBadge, useActionName } from '../actions/parts';
 import { incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { HomeTodo, TodoItem, TodoKind, TodoSourceName } from './api';
-import { HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
+import { HomePanel, PanelFooter, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
 
 /** Maximum waiting items shown in the home card before offering expansion or a full-list link. */
 const maxVisible = 5;
@@ -80,7 +80,7 @@ function Lines({ item }: { item: TodoItem }) {
       break;
     case 'inspection':
       main = <span className="truncate">{item.title}</span>;
-      sub = <span className="truncate"><span className="text-bad-text">{item.count > 0 ? t('todo.failingChecks', { count: item.count }) : t('todo.runFailed')}</span> · {formatAgo(item.at)}</span>;
+      sub = <span className="truncate"><span className="text-bad">{item.count > 0 ? t('todo.failingChecks', { count: item.count }) : t('todo.runFailed')}</span> · {formatAgo(item.at)}</span>;
       break;
   }
   return (
@@ -193,7 +193,7 @@ export function TodoPanel({ query, activeFollowup, scrollHeight, scrollAt, class
           {groups.length === 0 ? (
             // With a source unread, an empty list is not the all-clear.
             failed.length > 0 ? (
-              <PanelError onRetry={() => void query.refetch()} />
+              <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} />
             ) : (
               <div className="flex flex-1 flex-col justify-between">
                 {activeFollowup && activeFollowup.awaitingReview + activeFollowup.unassigned > 0 ? (
@@ -229,7 +229,7 @@ export function TodoPanel({ query, activeFollowup, scrollHeight, scrollAt, class
                       </h3>
                       <ul>
                         {group.rows.map(({ item, key: id, gone }) => (
-                          <li key={id} className={cx(arrived(id) && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? () => done(id) : undefined}>
+                          <li key={id} className={cx(arrived(id) && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? event => { if (event.target === event.currentTarget) done(id); } : undefined}>
                             <Link to={target(item)} data-quiet-focus className="motion-fast mx-1.5 flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]">
                               <Lines item={item} />
                             </Link>
@@ -276,7 +276,7 @@ export function TodoPanel({ query, activeFollowup, scrollHeight, scrollAt, class
           )}
         </div>
       ) : query.isError ? (
-        <PanelError onRetry={() => void query.refetch()} />
+        <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} />
       ) : (
         <SkeletonRows rows={3} />
       )}

@@ -3,7 +3,7 @@
     "label": "静默",
     "notConfigured": "没有配置 Alertmanager：静默由 Alertmanager 执行，请先在「设置 → 数据源」里配置"
   },
-  "forbidden": "只有 operator 和 admin 能创建或结束静默",
+  "forbidden": "只有运维人员和管理员可以创建或结束静默",
   "notConfigured": {
     "title": "没有配置 Alertmanager",
     "body": "静默由 Alertmanager 执行。在「设置 → 数据源」里配置 Alertmanager 后，就能在这里创建、查看和提前结束静默。",

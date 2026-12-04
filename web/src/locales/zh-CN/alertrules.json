@@ -24,6 +24,12 @@
   "level": {
     "default": "没有 severity 标签，默认归为 {{level}}"
   },
+  "severity": {
+    "critical": "严重",
+    "error": "错误",
+    "warning": "警告",
+    "info": "提示"
+  },
   "stateHint": {
     "unloaded": "已保存，但 Prometheus 尚未加载",
     "file": "已保存；下载规则文件部署到 Prometheus 并重载后生效",

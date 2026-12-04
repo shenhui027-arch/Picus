@@ -19,7 +19,17 @@ export function useAllEntries<T>(dir: string) {
   const error = list.error ?? entries.find(e => e.error)?.error ?? null;
   const ready = list.isSuccess && entries.every(e => e.isSuccess);
   const data = ready ? entries.map(e => e.data!) : undefined;
-  return { data, error, isPending: !ready && !error, refetch: () => void list.refetch() };
+  return {
+    data,
+    error,
+    isPending: !ready && !error,
+    refetch: () => {
+      void list.refetch();
+      for (const entry of entries) {
+        if (entry.error) void entry.refetch();
+      }
+    },
+  };
 }
 
 /**
