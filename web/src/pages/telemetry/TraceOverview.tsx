@@ -10,7 +10,7 @@ import type { TraceSummary } from './tracesApi';
  * figures then describe that sample only, and say so. `traces` and `truncated` must come from the
  * same search result, so a result kept on screen while the next one loads keeps its own note.
  */
-export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, onSelect, onBrush, chartHeight }: {
+export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, onSelect, onBrush, chartHeight, first }: {
   traces: TraceSummary[];
   truncated: boolean;
   dimmed?: boolean;
@@ -19,6 +19,8 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
   onSelect: (id: string) => void;
   onBrush?: (start: number, end: number) => void;
   chartHeight?: number;
+  /** The 1-based place of the first listed trace when the search has more than one page. */
+  first?: number;
 }) {
   const { t } = useTranslation('telemetry');
   const failed = traces.filter(trace => trace.error_count > 0).length;
@@ -34,7 +36,11 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
             </span>
           </Tooltip>
         ) : (
-          <span><b className="font-semibold tabular-nums text-fg">{traces.length}</b> {t('traces.overview.traces')}</span>
+          first !== undefined && traces.length > 0 ? (
+            <span><b className="font-semibold tabular-nums text-fg">{t('traces.overview.window', { from: first, to: first + traces.length - 1 })}</b> {t('traces.overview.traces')}</span>
+          ) : (
+            <span><b className="font-semibold tabular-nums text-fg">{traces.length}</b> {t('traces.overview.traces')}</span>
+          )
         )}
         {failed > 0 && <Badge tone="bad">{t(truncated ? 'traces.overview.failedInSample' : 'traces.overview.failed', { count: failed })}</Badge>}
         {traces.length > 0 && (

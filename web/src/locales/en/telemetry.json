@@ -295,7 +295,9 @@
         "warn": "Warnings",
         "other": "Other"
       },
-      "onlyLevel": "Show only {{level}}"
+      "onlyLevel": "Show only {{level}}",
+      "window": "Lines {{from, number}}–{{to, number}}",
+      "about": "about {{count, number}} in all"
     },
     "facets": {
       "label": "Fields",
@@ -379,7 +381,8 @@
       "failedInSample_one": "{{count}} with failures in this sample",
       "failedInSample_other": "{{count}} with failures in this sample",
       "slowestInSample": "Slowest in sample",
-      "logScale": "log scale"
+      "logScale": "log scale",
+      "window": "{{from, number}}–{{to, number}}"
     },
     "sort": {
       "label": "Sort traces",
