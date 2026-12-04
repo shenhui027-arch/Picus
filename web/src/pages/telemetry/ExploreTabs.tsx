@@ -71,7 +71,7 @@ export function ExploreHeader({
       <ExploreTabs activeTab={tab} />
       <div className="flex flex-col gap-2 md:flex-row md:items-start">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{query}</div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {range}
           {run}
         </div>

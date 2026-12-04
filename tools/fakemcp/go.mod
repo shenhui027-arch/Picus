@@ -1,8 +1,6 @@
 module fakemcp
 
-go 1.24.0
-
-toolchain go1.24.13
+go 1.27
 
 require github.com/modelcontextprotocol/go-sdk v1.4.0
 

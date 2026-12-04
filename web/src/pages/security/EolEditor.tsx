@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
 import { catalogKeys, fieldRule, issueAt, unclaimedIssues, useCatalogEntries, useFieldRules, type CatalogEntry } from '../../lib/catalog';
-import { Badge, Button, IconButton, Input } from '../../ui';
+import { BlockError, Badge, Button, IconButton, Input, Tooltip } from '../../ui';
 import { EntryMenu, IssueList, SourceBadge, useCanEditCatalog, useEntrySave, type FieldSpec } from '../../ui/catalog';
 import { cx } from '../../ui/cx';
 
@@ -103,7 +103,9 @@ function PlatformCard({ entry, canEdit, rules }: { entry: CatalogEntry<Platform>
             <span key={a} className="ui-reveal inline-flex items-center gap-1 rounded-md bg-panel-2 px-1.5 text-xs leading-5 text-muted">
               {a}
               {lockedAliases.has(a)
-                ? <span title={aliasRule?.note}><Lock size={10} aria-hidden className="text-dim" /></span>
+                ? (aliasRule?.note
+                    ? <Tooltip content={aliasRule.note}><span tabIndex={0} className="inline-flex rounded-sm outline-offset-2"><Lock size={10} aria-hidden className="text-dim" /></span></Tooltip>
+                    : <Lock size={10} aria-hidden className="text-dim" />)
                 : canEdit && <button type="button" aria-label={t('eol.removeAlias', { name: a })} className="text-dim hover:text-fg" onClick={() => setAliases(aliases.filter(x => x !== a))}><X size={11} aria-hidden /></button>}
             </span>
           ))}
@@ -128,10 +130,12 @@ function PlatformCard({ entry, canEdit, rules }: { entry: CatalogEntry<Platform>
             <Input type="date" value={r.date} disabled={!canEdit} aria-label={t('eol.date')}
               aria-invalid={(!!issueAt(saver.issues, `releases.${r.version}`) || (!!r.version && !/^\d{4}-\d{2}-\d{2}$/.test(r.date))) || undefined}
               onChange={e => setRows(rows.map(x => (x.key === r.key ? { ...x, date: e.target.value } : x)))}
-              className="h-7 w-36! px-2 tabular-nums [color-scheme:dark]" />
+              className="h-7 w-36! px-2 tabular-nums" />
             <Status date={r.date} />
             {canEdit && (r.locked
-              ? <span title={releaseRule?.note} className="inline-flex text-dim"><Lock size={12} aria-hidden /></span>
+              ? (releaseRule?.note
+                  ? <Tooltip content={releaseRule.note}><span tabIndex={0} className="inline-flex rounded-sm text-dim outline-offset-2"><Lock size={12} aria-hidden /></span></Tooltip>
+                  : <span className="inline-flex text-dim"><Lock size={12} aria-hidden /></span>)
               : <IconButton label={t('eol.removeRelease')} onClick={() => setRows(rows.filter(x => x.key !== r.key))}><X size={14} aria-hidden /></IconButton>)}
           </li>
         ))}
@@ -165,7 +169,7 @@ function NewPlatform({ onDone }: { onDone: () => void }) {
     <div className="ui-reveal flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line-strong px-4 py-3 text-[13px]">
       <Input value={name} placeholder={t('eol.platform')} aria-label={t('eol.platform')} onChange={e => setName(e.target.value)} className="h-7 w-32! px-2" />
       <Input value={version} placeholder={t('eol.version')} aria-label={t('eol.version')} onChange={e => setVersion(e.target.value)} className="h-7 w-24! px-2 font-mono" />
-      <Input type="date" value={date} aria-label={t('eol.date')} onChange={e => setDate(e.target.value)} className="h-7 w-36! px-2 [color-scheme:dark]" />
+      <Input type="date" value={date} aria-label={t('eol.date')} onChange={e => setDate(e.target.value)} className="h-7 w-36! px-2" />
       <Button size="sm" variant="primary" disabled={!ok || saver.saving}
         onClick={() => saver.request({ key: value.platform, value, base_version: 0, before: null, after: value })}>{t('eol.create')}</Button>
       <IssueList issues={saver.issues} />
@@ -194,6 +198,7 @@ export function EolEditor() {
   const [probe, setProbe] = useState({ platform: '', version: '' });
 
   const loaded = entries.map(q => q.data).filter((e): e is CatalogEntry<Platform> => !!e);
+  const failedEntry = entries.find(q => q.isError && !q.data);
   const target = loaded.find(e => {
     const p = probe.platform.trim().toLowerCase();
     return p && (e.key === p || (e.effective?.aliases ?? []).includes(p));
@@ -208,7 +213,13 @@ export function EolEditor() {
         {canEdit && !adding && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setAdding(true)}><Plus size={13} aria-hidden />{t('eol.addPlatform')}</Button>}
       </div>
       {adding && <NewPlatform onDone={() => setAdding(false)} />}
-      {list.isPending && <div className="ui-skeleton h-24 rounded-xl" />}
+      {list.isPending && <div role="status" aria-label={t('common:loading')} className="ui-skeleton h-24 rounded-xl" />}
+      {list.isError && !list.data && (
+        <BlockError message={list.error.message} onRetry={() => void list.refetch()} className="px-0 py-2" />
+      )}
+      {failedEntry && (
+        <BlockError message={failedEntry.error.message} onRetry={() => void failedEntry.refetch()} className="px-0 py-2" />
+      )}
       <div className="flex flex-col gap-2">
         {loaded.map(e => <PlatformCard key={e.key} entry={e} canEdit={canEdit} rules={rules} />)}
       </div>

@@ -1,7 +1,7 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { formatClock } from '../../lib/format';
-import { useComponents, useMe, useTimezone } from '../../lib/session';
+import { useComponents, useIsAdmin, useMe, useTimezone } from '../../lib/session';
 import { StatusDot, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useHomeAssets, useHomeChanges, useHomeIncidents, useHomeTodo } from './api';
@@ -33,7 +33,7 @@ function Freshness({ at, failed }: { at: number; failed: boolean }) {
         type="button" onClick={refresh} aria-label={t('refresh.now')}
         className="motion-fast inline-flex h-7 items-center gap-2 rounded-md px-2 text-xs tabular-nums text-dim transition-colors hover:bg-panel hover:text-muted"
       >
-        <span aria-hidden className={cx('size-1.5 rounded-full', failed ? 'bg-warn' : 'bg-ok', fetching && 'home-pulse')} />
+        <StatusDot tone={failed ? 'warn' : 'ok'} size="xs" pulse={fetching} />
         {at > 0 ? t('refresh.updated', { time: formatClock(at, timezone) }) : failed ? t('loadFailed') : t('refresh.loading')}
       </button>
     </Tooltip>
@@ -45,7 +45,7 @@ export function HomePage() {
   const { t } = useTranslation('home');
   const role = useMe().data?.role;
   const viewer = role === 'viewer';
-  const admin = role === 'admin';
+  const admin = useIsAdmin();
   const assets = useHomeAssets();
   const incidents = useHomeIncidents();
   const changes = useHomeChanges();
@@ -124,7 +124,7 @@ export function HomePage() {
           {situation && (
             <span
               className={cx(
-                'hidden min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium @[640px]:inline-flex',
+                'inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium',
                 situation.tone === 'bad'
                   ? 'border-bad-line bg-bad-soft text-bad-text'
                   : situation.tone === 'warn'

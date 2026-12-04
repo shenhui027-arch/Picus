@@ -1,4 +1,4 @@
-import { Plus, ShieldOff } from 'lucide-react';
+import { AlertTriangle, Plus, ShieldOff } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { issueAt, patchOver, unclaimedIssues, useCatalogBatch, type CatalogEntry } from '../../lib/catalog';
@@ -16,7 +16,8 @@ const equalHints = ['host', 'instance', 'alertname', 'service', 'namespace', 'cl
 
 /** A rule as one sentence: when these fire, the alerts like these on the same host are held back. */
 function Sentence({ rule, highlight }: { rule: Pick<InhibitEntry, 'source' | 'target' | 'equal'>; highlight?: { source?: boolean; target?: boolean } }) {
-  const { t } = useTranslation('alertpolicy');
+  const { t, i18n } = useTranslation('alertpolicy');
+  const sep = i18n.language.startsWith('en') ? ', ' : '、';
   const chips = (list: Matcher[], on?: boolean) => (list.length === 0
     ? <span className="text-dim">{t('inhibit.anyAlert')}</span>
     : list.map((m, i) => <MatcherChip key={i} matcher={m} hit={on === undefined ? undefined : on} />));
@@ -24,14 +25,15 @@ function Sentence({ rule, highlight }: { rule: Pick<InhibitEntry, 'source' | 'ta
     <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] leading-6 text-muted">
       <span>{t('inhibit.when')}</span>{chips(rule.source, highlight?.source)}<span>{t('inhibit.fires')}</span>
       <span>{t('inhibit.mutes')}</span>
-      {rule.equal?.length ? <span>{t('inhibit.sameOn', { labels: rule.equal.join('、') })}</span> : <span>{t('inhibit.anywhere')}</span>}
+      {rule.equal?.length ? <span>{t('inhibit.sameOn', { labels: rule.equal.join(sep) })}</span> : <span>{t('inhibit.anywhere')}</span>}
       {chips(rule.target, highlight?.target)}<span>{t('inhibit.alerts')}</span>
     </span>
   );
 }
 
 export function InhibitsView() {
-  const { t } = useTranslation('alertpolicy');
+  const { t, i18n } = useTranslation('alertpolicy');
+  const sep = i18n.language.startsWith('en') ? ', ' : '、';
   const all = useAllEntries<InhibitEntry>(inhibitDir);
   const canEdit = useCanEditCatalog(inhibitDir);
   const applied = useAppliedText();
@@ -41,8 +43,8 @@ export function InhibitsView() {
   const toggle = useCatalogBatch(inhibitDir, r => toast({ title: t('inhibit.toggled'), description: applied(r.apply_mode), tone: 'ok' }));
   const fields = useInhibitFields();
 
-  if (all.error) return <EmptyState tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
-  if (!all.data) return <div role="status" aria-label={t('load.loading')} className="flex flex-col gap-3 p-5">{[0, 1].map(i => <div key={i} className="ui-skeleton h-20 rounded-xl" />)}</div>;
+  if (all.error) return <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
+  if (!all.data) return <div role="status" aria-label={t('load.loading')} className="flex flex-col gap-3">{[0, 1].map(i => <div key={i} className="ui-skeleton h-20 rounded-xl" />)}</div>;
   const entries = [...all.data].sort((a, b) => a.key.localeCompare(b.key));
   const verdict = new Map(result?.rules.map(r => [r.name, r]) ?? []);
   const setEnabled = (e: Entry, enabled: boolean) => {
@@ -52,15 +54,17 @@ export function InhibitsView() {
   const candidate = draft ?? entries[0]?.effective ?? null;
 
   return (
-    <div className="grid gap-4 p-3 md:gap-5 md:p-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
       <div className="flex min-w-0 flex-col gap-3">
         <div className="flex items-center justify-end">
           <Tooltip content={t('readOnly')} disabled={canEdit}>
-            <span><Button size="sm" disabled={!canEdit} onClick={() => setEditing(null)}><Plus size={14} aria-hidden />{t('inhibit.new')}</Button></span>
+            <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none">
+              <Button size="sm" variant="primary" disabled={!canEdit} onClick={() => setEditing(null)}><Plus size={14} aria-hidden />{t('inhibit.new')}</Button>
+            </span>
           </Tooltip>
         </div>
         <IssueList issues={toggle.issues} />
-        {entries.length === 0 && <EmptyState title={t('inhibit.empty')} />}
+        {entries.length === 0 && <EmptyState icon={<ShieldOff size={20} />} title={t('inhibit.empty')} />}
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {entries.map((e, i) => {
             const v = e.effective;
@@ -74,7 +78,7 @@ export function InhibitsView() {
                   <span className="flex items-center gap-2"><span className="text-sm font-semibold">{e.key}</span><SourceBadge source={e.source} />
                     {r && <span className="ui-reveal text-xs text-muted">{t(r.inhibited ? 'inhibit.tryYes' : 'inhibit.tryNo')}</span>}</span>
                   <Sentence rule={v} highlight={r ? { source: r.source_matches, target: r.target_matches } : undefined} />
-                  {r && r.equal_mismatch.length > 0 && <span className="text-xs text-warn">{t('inhibit.mismatch', { labels: r.equal_mismatch.join('、') })}</span>}
+                  {r && r.equal_mismatch.length > 0 && <span className="text-xs text-warn">{t('inhibit.mismatch', { labels: r.equal_mismatch.join(sep) })}</span>}
                 </button>
                 <div className="flex shrink-0 items-center gap-1">
                   <Switch checked={v.enabled} disabled={!canEdit || toggle.isPending} onCheckedChange={on => setEnabled(e, on)} aria-label={t('inhibit.enabled')} />
@@ -93,14 +97,17 @@ export function InhibitsView() {
 }
 
 function useInhibitFields(): FieldSpec[] {
-  const { t } = useTranslation('alertpolicy');
-  const matchers = (v: unknown) => (Array.isArray(v) ? (v as Matcher[]).map(m => `${m.label} ${t(`op.${m.op}`)} ${m.value}`).join('；') : '');
+  const { t, i18n } = useTranslation('alertpolicy');
+  const en = i18n.language.startsWith('en');
+  const semi = en ? '; ' : '；';
+  const sep = en ? ', ' : '、';
+  const matchers = (v: unknown) => (Array.isArray(v) ? (v as Matcher[]).map(m => `${m.label} ${t(`op.${m.op}`)} ${m.value}`).join(semi) : '');
   return [
     { path: 'name', hidden: true },
     { path: 'samples', hidden: true },
     { path: 'source', label: t('inhibit.source'), format: matchers },
     { path: 'target', label: t('inhibit.target'), format: matchers },
-    { path: 'equal', label: t('inhibit.equal'), format: v => (Array.isArray(v) ? v.join('、') : String(v ?? '')) },
+    { path: 'equal', label: t('inhibit.equal'), format: v => (Array.isArray(v) ? v.join(sep) : String(v ?? '')) },
     { path: 'enabled', label: t('inhibit.enabled'), format: v => (v ? t('on') : t('off')) },
   ];
 }
@@ -147,7 +154,7 @@ function InhibitEditor({ open, entry, entries, canEdit, onDraft, onClose }: {
         <div className="flex w-full items-center justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
           <Tooltip content={t('readOnly')} disabled={canEdit}>
-            <span><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('inhibit.create') : t('save')}</Button></span>
+            <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none"><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('inhibit.create') : t('save')}</Button></span>
           </Tooltip>
         </div>
       )}>
@@ -188,7 +195,8 @@ function InhibitEditor({ open, entry, entries, canEdit, onDraft, onClose }: {
 }
 
 function InhibitTry({ candidate, pending, onResult }: { candidate: InhibitEntry; pending: boolean; onResult: (r: InhibitTryResult | null) => void }) {
-  const { t } = useTranslation('alertpolicy');
+  const { t, i18n } = useTranslation('alertpolicy');
+  const sep = i18n.language.startsWith('en') ? ', ' : '、';
   const [source, setSource] = useState<Pair[]>([['alertname', 'HostDown'], ['host', 'web-01']]);
   const [target, setTarget] = useState<Pair[]>([['alertname', 'HighLatency'], ['severity', 'warning'], ['host', 'web-01']]);
   const [result, setResult] = useState<InhibitTryResult | null>(null);
@@ -222,7 +230,7 @@ function InhibitTry({ candidate, pending, onResult }: { candidate: InhibitEntry;
       result={result && (
         <div key={inhibited.length} className="ui-reveal flex items-center gap-2 rounded-lg border border-line bg-panel/60 p-3 text-[13px]">
           <span className={cx('size-2 rounded-full', inhibited.length ? 'bg-warn' : 'bg-ok')} aria-hidden />
-          {inhibited.length ? t('inhibit.tryResultYes', { rules: inhibited.map(r => r.name).join('、') }) : t('inhibit.tryResultNo')}
+          {inhibited.length ? t('inhibit.tryResultYes', { rules: inhibited.map(r => r.name).join(sep) }) : t('inhibit.tryResultNo')}
         </div>
       )} />
   );

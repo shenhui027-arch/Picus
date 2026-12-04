@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useMe, useTimezone } from '../../lib/session';
 import {
   Badge, Button, ConfirmDialog, EmptyState, Field, InfoTip, Input, Panel,
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TBody, Td, Textarea, Th, THead, toast, Tr,
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Spinner, Switch, Table, TBody, Td, Textarea, Th, THead, toast, Tr,
 } from '../../ui';
 import { useDevices } from '../devices/api';
 import { useDeleteSnmpProfile, useDiscovery, useSaveSnmpProfile, useSnmpProfiles, type SnmpProfile, type SnmpProfileInput, type SnmpVersion } from './api';
@@ -252,8 +252,8 @@ export function DiscoverySection() {
 
       <Panel title={t('settings.profiles')} className="overflow-x-auto">
         {me.data && !isAdmin && <EmptyState compact title={t('settings.adminOnly')} />}
-        {isAdmin && profiles.isPending && <EmptyState compact title={t('settings.loading')} />}
-        {profiles.isError && (
+        {isAdmin && profiles.isPending && <EmptyState compact icon={<Spinner size={18} />} title={t('settings.loading')} />}
+        {profiles.isError && !profiles.data && (
           <EmptyState tone="bad" title={t('settings.failed')} action={<Button onClick={() => void profiles.refetch()}>{t('settings.retry')}</Button>}>{profiles.error.message}</EmptyState>
         )}
         {profiles.data && items.length === 0 && (
@@ -287,8 +287,8 @@ export function DiscoverySection() {
 
       <Panel title={t('settings.status')}>
         <div className="px-4 py-3.5">
-          {discovery.isPending && <p role="status" className="text-[13px] text-muted">{t('settings.statusLoading')}</p>}
-          {discovery.isError && (
+          {discovery.isPending && <SkeletonRows rows={3} />}
+          {discovery.isError && !discovery.data && (
             <EmptyState tone="bad" title={t('settings.statusFailed')} action={<Button onClick={() => void discovery.refetch()}>{t('settings.retry')}</Button>}>{discovery.error.message}</EmptyState>
           )}
           {discovery.data && <DiscoveryStatus discovery={discovery.data} timezone={timezone} />}

@@ -6,7 +6,7 @@ import {
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
-import { Badge, Count, Tooltip, type Tone } from '../../ui';
+import { Badge, Count, StatusDot, ToggleChips, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatSpan } from '../investigate/format';
 import {
@@ -27,13 +27,6 @@ export const scanTone: Record<DeviceScanStatus, Tone> = {
   failed: 'bad',
   offline: 'neutral',
   pending: 'neutral',
-};
-
-const levelDot: Record<Level, string> = {
-  critical: 'bg-bad',
-  high: 'bg-warn',
-  medium: 'bg-info',
-  low: 'bg-line-strong',
 };
 
 const levelValueText: Record<Level, string> = {
@@ -152,18 +145,7 @@ export function SourceLabel({ source }: { source: RuleSource }) {
 
 export function LevelBadge({ level }: { level: Level }) {
   const { t } = useTranslation('security');
-  return (
-    <Badge tone={levelTone[level]}>
-      {level === 'critical' ? (
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-bad" />
-          {t(`level.${level}`)}
-        </span>
-      ) : (
-        t(`level.${level}`)
-      )}
-    </Badge>
-  );
+  return <Badge tone={levelTone[level]}>{t(`level.${level}`)}</Badge>;
 }
 
 export function LevelCounts({ counts, onPick, active }: { counts: Counts; onPick?: (level: Level) => void; active?: Level }) {
@@ -176,7 +158,7 @@ export function LevelCounts({ counts, onPick, active }: { counts: Counts; onPick
           const zero = count === 0;
           return (
             <span key={level} className={cx('motion-fast inline-flex items-center gap-1.5 transition-opacity', zero && 'opacity-45')}>
-              <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', levelDot[level])} />
+              <StatusDot tone={levelTone[level]} size="xs" />
               <span className="text-muted">{t(`level.${level}`)}</span>
               <Count value={count} className={cx('font-semibold tabular-nums', zero ? 'text-dim' : levelValueText[level])} />
             </span>
@@ -186,34 +168,32 @@ export function LevelCounts({ counts, onPick, active }: { counts: Counts; onPick
     );
   }
   return (
-    <div role="group" aria-label={t('columns.level')} className="flex flex-wrap items-center gap-1.5">
-      {validLevels.map(level => {
+    <ToggleChips<Level>
+      aria-label={t('columns.level')}
+      value={active ? [active] : []}
+      onChange={next => {
+        const picked = next.find(value => value !== active) ?? active;
+        if (picked) onPick(picked);
+      }}
+      options={validLevels.map(level => {
         const count = counts[level];
         const isSelected = active === level;
         const zero = count === 0 && !isSelected;
-        return (
-          <button
-            key={level}
-            type="button"
-            aria-pressed={isSelected}
-            onClick={() => onPick(level)}
-            className={cx(
-              'motion-fast inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-[background-color,border-color,color,opacity,transform] active:scale-[0.97]',
-              isSelected
-                ? 'border-accent bg-accent-soft font-medium text-accent-text'
-                : cx('border-line bg-bg/60 hover:border-line-strong hover:bg-panel-2', zero && 'opacity-50 hover:opacity-80'),
-            )}
-          >
-            <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', levelDot[level])} />
-            <span className={isSelected ? 'text-accent-text' : 'text-muted'}>{t(`level.${level}`)}</span>
-            <Count
-              value={count}
-              className={cx('font-semibold tabular-nums', isSelected ? 'text-accent-text' : zero ? 'text-dim' : levelValueText[level])}
-            />
-          </button>
-        );
+        return {
+          value: level,
+          label: (
+            <span className={cx('inline-flex items-center gap-1.5', zero && 'opacity-60')}>
+              <StatusDot tone={levelTone[level]} size="xs" />
+              <span>{t(`level.${level}`)}</span>
+              <Count
+                value={count}
+                className={cx('font-semibold tabular-nums', isSelected ? 'text-accent-text' : zero ? 'text-dim' : levelValueText[level])}
+              />
+            </span>
+          ),
+        };
       })}
-    </div>
+    />
   );
 }
 

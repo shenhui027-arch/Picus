@@ -17,6 +17,7 @@ import { PageRenderContext, usePageRenderContext } from './blocks/RichText';
 import { ChartBlock, RankingBlock, SparklineBlock, TopologyBlock, LogExcerptBlock } from './blocks/VisualBlocks';
 import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
+import { kpiToneClass } from './ReportDocumentView';
 import { formatMetricValue } from './format';
 import { usePageLabels } from './labels';
 import { DECK_HEIGHT, DECK_WIDTH, type Deck, type DeckPage } from './reportDeck';
@@ -47,13 +48,6 @@ const DECK_PAGE_CSS = `
   margin: 0;
 }
 `;
-
-const kpiToneClass: Record<'ok' | 'warn' | 'bad' | 'neutral', string> = {
-  ok: 'text-ok',
-  warn: 'text-warn',
-  bad: 'text-bad',
-  neutral: 'text-fg',
-};
 
 function DeckFooter({
   reportNo,

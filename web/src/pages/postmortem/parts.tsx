@@ -14,6 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  Tooltip,
   useLeaving,
   type Tone,
 } from '../../ui';
@@ -141,7 +142,9 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
               key={item.key} {...row}
               className={cx('group flex items-start gap-2.5 border-t border-panel-2 py-1.5 first:border-t-0', fresh.has(item.key) && 'ui-reveal', row.className)}
             >
-              <time dateTime={item.at} title={formatDateTime(item.at, timezone)} className={`${timeWidth} shrink-0 pt-1.5 tabular-nums text-dim`}>{times[index]}</time>
+              <Tooltip content={formatDateTime(item.at, timezone)}>
+                <time dateTime={item.at} className={`${timeWidth} shrink-0 pt-1.5 tabular-nums text-dim`}>{times[index]}</time>
+              </Tooltip>
               {item.omitted ? (
                 <span className="min-w-0 flex-1 pt-1.5 text-dim">{t('timeline.omitted', { count: item.omitted })}</span>
               ) : editable ? (
@@ -152,7 +155,7 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
                   >
                     <SelectTrigger
                       aria-label={t('timeline.phase')}
-                      className="h-7 w-[92px] shrink-0 border-transparent bg-transparent px-2 text-xs hover:border-line-strong"
+                      className="h-8 w-[92px] shrink-0 border-transparent bg-transparent px-2 text-xs hover:border-line-strong"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -170,8 +173,8 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
                     className="flex-1 border-transparent bg-transparent hover:border-line-strong"
                   />
                   <IconButton
-                    label={t('timeline.remove')} tone="danger"
-                    className="mt-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                    label={t('timeline.remove')} size="md" tone="danger"
+                    className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
                     onClick={() => leaving.leave(item.key, () => onChange(current => current.filter(other => other.key !== item.key)))}
                   >
                     <Trash2 size={14} aria-hidden />
@@ -211,7 +214,7 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
             </SelectContent>
           </Select>
           <Input aria-label={t('timeline.newText')} placeholder={t('timeline.newText')} value={text} maxLength={500} onChange={event => setText(event.target.value)} className="min-w-[180px] flex-1" />
-          <Button type="submit" size="sm" disabled={!at || !text.trim()}><Plus size={14} aria-hidden />{t('timeline.add')}</Button>
+          <Button type="submit" disabled={!at || !text.trim()}><Plus size={14} aria-hidden />{t('timeline.add')}</Button>
         </form>
       )}
     </div>
@@ -249,13 +252,16 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
           const row = leaving.rowProps(item.key);
           const missingText = !item.text.trim() && Boolean(item.owner.trim() || item.type || item.due?.trim());
           const toggle = (
-            <button
-              type="button" aria-pressed={done} disabled={!editable} aria-label={done ? t('items.reopen') : t('items.markDone')}
+            <IconButton
+              label={done ? t('items.reopen') : t('items.markDone')}
+              aria-pressed={done}
+              disabled={!editable}
+              tooltip={editable}
               onClick={() => set(item.key, { status: done ? 'open' : 'done' })}
-              className={cx('motion-fast grid size-7 shrink-0 place-items-center rounded-md transition-[color,transform] active:scale-90 disabled:cursor-default', done ? 'text-ok' : 'text-dim hover:text-fg')}
+              className={cx(done ? 'text-ok hover:text-ok' : 'text-dim hover:text-fg', !editable && 'disabled:opacity-100')}
             >
               {done ? <CheckCircle2 key="done" size={16} aria-hidden className="chat-pop" /> : <Circle size={16} aria-hidden />}
-            </button>
+            </IconButton>
           );
           return (
             <li key={item.key} {...row} className={cx('group flex flex-wrap items-center gap-2 py-1', fresh.has(item.key) && 'ui-reveal', row.className)}>

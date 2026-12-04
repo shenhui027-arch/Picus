@@ -1,24 +1,24 @@
 import { ArrowLeft, SquareTerminal, Unplug } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 import { ApiError } from '../../../lib/api';
-import { Button, buttonClass } from '../../../ui';
+import { Button, buttonClass, EmptyState } from '../../../ui';
 import { useWindow, type WindowDetail } from './api';
 import { Workspace } from './Workspace';
 
-function Card({ icon, title, note, children }: { icon: React.ReactNode; title: string; note?: string; children?: React.ReactNode }) {
+function Card({ title, note, tone = 'neutral', action }: { title: string; note?: string; tone?: 'neutral' | 'bad'; action: ReactNode }) {
   return (
     <div className="grid h-full place-items-center p-6">
-      <section aria-label={title} className="page-enter flex w-[min(400px,100%)] flex-col gap-4 rounded-[10px] border border-line-strong bg-panel p-5 shadow-2xl shadow-black/50">
-        <div className="flex items-start gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-panel-2 text-muted">{icon}</span>
-          <div className="min-w-0">
-            <h1 className="text-[15px] font-semibold leading-6">{title}</h1>
-            {note && <p className="mt-0.5 break-words text-[13px] leading-5 text-muted">{note}</p>}
-          </div>
-        </div>
-        {children}
+      <section aria-label={title} className="page-enter w-[min(420px,100%)] rounded-[10px] border border-line-strong bg-panel shadow-2xl shadow-black/50">
+        <EmptyState
+          tone={tone}
+          icon={<Unplug size={18} aria-hidden />}
+          title={title}
+          action={action}
+        >
+          {note}
+        </EmptyState>
       </section>
     </div>
   );
@@ -39,9 +39,7 @@ function Unusable({ window: win }: { window: WindowDetail }) {
   const ended = win.status !== 'active';
   const note = ended && win.end_reason ? t(`windowEnd.${win.end_reason}`, { defaultValue: win.end_reason }) : ended ? t('state.expiredNote') : t('state.notYoursNote');
   return (
-    <Card icon={<Unplug size={18} aria-hidden />} title={t(ended ? 'state.ended' : 'state.notYours')} note={note}>
-      <div className="flex justify-end"><BackLink primary /></div>
-    </Card>
+    <Card title={t(ended ? 'state.ended' : 'state.notYours')} note={note} action={<BackLink primary />} />
   );
 }
 
@@ -72,12 +70,17 @@ export function WorkspacePage() {
     // Not there, or not for this account (a read-only one): asking again changes nothing.
     const final = status === 404 || status === 403;
     return (
-      <Card icon={<Unplug size={18} aria-hidden />} title={status === 404 ? t('state.notFound') : status === 403 ? query.error.message : t('state.failed')} note={final ? undefined : query.error?.message}>
-        <div className="flex justify-end gap-2">
-          <BackLink primary={final} />
-          {!final && <Button variant="primary" onClick={() => void query.refetch()}>{t('state.retry')}</Button>}
-        </div>
-      </Card>
+      <Card
+        tone={final ? 'neutral' : 'bad'}
+        title={status === 404 ? t('state.notFound') : status === 403 ? query.error.message : t('state.failed')}
+        note={final ? undefined : query.error?.message}
+        action={(
+          <>
+            <BackLink primary={final} />
+            {!final && <Button variant="primary" onClick={() => void query.refetch()}>{t('state.retry')}</Button>}
+          </>
+        )}
+      />
     );
   }
   const win = query.data;

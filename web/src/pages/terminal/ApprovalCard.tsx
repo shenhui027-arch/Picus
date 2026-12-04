@@ -9,7 +9,7 @@ import { cx } from '../../ui/cx';
 import type { ActionRequest, TerminalChoice } from '../actions/api';
 import type { Device } from '../devices/api';
 import { approveDurations, defaultMinutes } from './api';
-import { PrivilegeNote } from './parts';
+import { Identity, PrivilegeNote } from './parts';
 
 /** What a terminal request asks for, read from its params (all strings). */
 export function askOf(request: Pick<ActionRequest, 'params'>) {
@@ -53,33 +53,20 @@ function Host({ name, device }: { name: string; device?: Device }) {
     <div className="flex min-w-0 flex-1 items-center gap-3">
       <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-panel-2 text-muted"><Server size={16} /></span>
       <div className="min-w-0">
-        <p className="m-0 truncate font-mono text-[13px] font-semibold leading-5" title={name}>{name}</p>
-        {sub && <p className="m-0 truncate text-xs leading-4 text-muted tabular-nums" title={sub}>{sub}</p>}
+        <Tooltip content={name}>
+          <p tabIndex={0} className="m-0 truncate rounded-sm font-mono text-[13px] font-semibold leading-5 outline-offset-2">{name}</p>
+        </Tooltip>
+        {sub && (
+          <Tooltip content={sub}>
+            <p tabIndex={0} className="m-0 truncate rounded-sm text-xs leading-4 text-muted tabular-nums outline-offset-2">{sub}</p>
+          </Tooltip>
+        )}
       </div>
     </div>
   );
 }
 
-/** Who the shells run as: a red-edged `root` mark, or the system user in quiet monospace. */
-export function Identity({ root, user, demoted = false, size = 'md' }: { root: boolean; user: string; demoted?: boolean; size?: 'sm' | 'md' }) {
-  const { t } = useTranslation('terminal', { keyPrefix: 'card' });
-  const pad = size === 'sm' ? 'h-5 px-1.5 text-[11px]' : 'h-6 px-2 text-xs';
-  if (root) {
-    return (
-      <span className={cx('inline-flex shrink-0 items-center gap-1 rounded-md border border-bad-line bg-bad-soft font-mono font-semibold text-bad-text', pad)}>
-        <ShieldAlert size={size === 'sm' ? 11 : 12} aria-hidden />root
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
-      <span className={cx('inline-flex items-center gap-1 rounded-md border border-line bg-panel-2 font-mono text-muted', pad)}>
-        <UserRound size={size === 'sm' ? 11 : 12} aria-hidden />{user || '—'}
-      </span>
-      {demoted && <span className="text-xs text-dim max-sm:hidden">{t('demoted')}</span>}
-    </span>
-  );
-}
+export { Identity };
 
 function Cell({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -155,7 +142,7 @@ export function TerminalCard({ request, device, reason = true, choice, className
         <div className="overflow-hidden"><RootRisk /></div>
       </div>
       {!root && ask.privileged && <PrivilegeNote user={ask.user} groups={device?.facts.terminal?.privileged_groups} className="mx-4 mb-3 text-xs" />}
-      <dl className="m-0 grid grid-cols-3 divide-x divide-line border-t border-line">
+      <dl className="m-0 grid grid-cols-1 divide-y divide-line border-t border-line sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         <Cell label={t('requester')}>
           <span className="inline-flex min-w-0 items-center gap-1.5"><Monogram name={requester} size="sm" round /><span className="truncate">{requester}</span></span>
         </Cell>
@@ -231,7 +218,7 @@ export function TerminalChoiceFields({ state, rootBlock }: { state: ChoiceState;
       {ask.root && (
         <Row label={t('runAs')} id="choice-identity">
           <div className="flex flex-col gap-1.5">
-            <div role="radiogroup" aria-labelledby="choice-identity" className="inline-flex w-fit rounded-lg border border-line-strong bg-bg p-0.5">
+            <div role="radiogroup" aria-labelledby="choice-identity" className="inline-flex h-8 w-fit items-center rounded-lg border border-line-strong bg-bg p-0.5">
               {[{ value: true, label: rootOption, disabled: !!rootBlock }, { value: false, label: <span className="inline-flex items-center gap-1 font-mono"><UserRound size={12} aria-hidden />{ask.user}</span>, disabled: false }].map(option => {
                 const on = state.root === option.value;
                 const button = (
@@ -239,14 +226,14 @@ export function TerminalChoiceFields({ state, rootBlock }: { state: ChoiceState;
                     key={String(option.value)} type="button" role="radio" aria-checked={on} disabled={option.disabled}
                     onClick={() => state.setRoot(option.value)}
                     className={cx(
-                      'motion-fast inline-flex h-7 items-center rounded-md px-3 text-[13px] transition-[background-color,color,box-shadow] disabled:cursor-not-allowed disabled:opacity-45',
+                      'motion-fast inline-flex h-full items-center rounded-md px-3 text-[13px] transition-[background-color,color,box-shadow] disabled:cursor-not-allowed disabled:opacity-45',
                       on ? (option.value ? 'bg-bad-soft text-bad-text shadow-[inset_0_0_0_1px_var(--color-bad-line)]' : 'bg-panel-2 text-fg shadow-[inset_0_0_0_1px_var(--color-line-strong)]') : 'text-muted hover:text-fg',
                     )}
                   >
                     {option.label}
                   </button>
                 );
-                return option.disabled ? <Tooltip key="root" content={rootBlock}><span tabIndex={0} className="inline-flex rounded-md [&>button]:pointer-events-none">{button}</span></Tooltip> : button;
+                return option.disabled ? <Tooltip key="root" content={rootBlock}><span tabIndex={0} className="inline-flex h-full rounded-md [&>button]:pointer-events-none">{button}</span></Tooltip> : button;
               })}
             </div>
             {rootBlock ? <p className="m-0 text-xs leading-[18px] text-dim">{rootBlock}</p>
@@ -283,7 +270,7 @@ export function TerminalChoiceFields({ state, rootBlock }: { state: ChoiceState;
                   <input
                     type="number" min={1} max={10000} step={1} inputMode="numeric" autoFocus placeholder="1–10000" value={state.limit}
                     onChange={event => state.setLimit(event.target.value)} aria-label={t('transfers')} aria-invalid={state.limitBad}
-                    className={cx('ui-reveal h-7 w-24 rounded-md border bg-bg px-2 text-[13px] tabular-nums placeholder:text-dim', state.limitBad && state.limit ? 'border-bad' : 'border-line-strong')}
+                    className={cx('ui-reveal h-8 w-24 rounded-md border bg-bg px-2 text-[13px] tabular-nums placeholder:text-dim', state.limitBad && state.limit ? 'border-bad' : 'border-line-strong')}
                   />
                 )}
                 {state.limitBad && state.limit !== '' && <span role="alert" className="text-xs text-bad">{t('limitInvalid')}</span>}

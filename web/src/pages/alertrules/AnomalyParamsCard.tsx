@@ -14,7 +14,7 @@ import {
   type SaveResult,
 } from '../../lib/catalog';
 import { formatNumber } from '../../lib/format';
-import { useMe } from '../../lib/session';
+import { useCanOperate } from '../../lib/session';
 import {
   Badge,
   Button,
@@ -194,8 +194,7 @@ export function AnomalyParamsCard({
   const { t } = useTranslation(['alertrules', 'catalog']);
   const refresh = useRulesRefresh();
   const savedToast = useSavedToast();
-  const role = useMe().data?.role;
-  const isOperatorOrAdmin = role === 'admin' || role === 'operator';
+  const isOperatorOrAdmin = useCanOperate();
   const canEditRuleCatalog = useCanEditCatalog(anomalyRulesDir);
   const canEditProfileCatalog = useCanEditCatalog(anomalyProfilesDir);
   const canEditRule = canEdit && isOperatorOrAdmin && canEditRuleCatalog;
@@ -589,11 +588,14 @@ export function AnomalyParamsCard({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {severityOptions.map(level => (
-            <SelectItem key={level.value} value={level.value} className="text-xs">
-              {level.incident_severity ? `${level.incident_severity} · ${level.value}` : level.value}
-            </SelectItem>
-          ))}
+          {severityOptions.map(level => {
+            const label = t(`severity.${level.value}`, { defaultValue: level.value });
+            return (
+              <SelectItem key={level.value} value={level.value} className="text-xs">
+                {level.incident_severity ? `${level.incident_severity} · ${label}` : label}
+              </SelectItem>
+            );
+          })}
         </SelectContent>
       </Select>
     </FormRow>
@@ -765,7 +767,9 @@ export function AnomalyParamsCard({
                   {recordEntries.map(([part, recordName]) => (
                     <div key={part} className="flex min-w-0 items-baseline gap-2 font-mono text-xs">
                       <span className="shrink-0 text-dim">{part}</span>
-                      <span className="min-w-0 truncate text-muted" title={recordName}>{recordName}</span>
+                      <Tooltip content={recordName}>
+                        <span className="min-w-0 truncate text-muted">{recordName}</span>
+                      </Tooltip>
                     </div>
                   ))}
                 </dd>

@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { NavLink, useNavigate } from 'react-router';
-import { useMe } from '../../lib/session';
+import { useIsAdmin } from '../../lib/session';
 import { Button, Count, PageHeader } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useDevices, useMiddlewareCount } from './api';
@@ -25,7 +25,7 @@ function Tab({ to, label, count }: { to: string; label: string; count: number | 
 export function ResourcesHeader({ hideEnroll = false }: { hideEnroll?: boolean } = {}) {
   const { t } = useTranslation('devices');
   const navigate = useNavigate();
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const devices = useDevices();
   const middleware = useMiddlewareCount();
   return (

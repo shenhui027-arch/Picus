@@ -53,7 +53,17 @@
     },
     "node": "Node",
     "clearNode": "Clear node filter",
+    "clear": "Clear filters",
     "eventType": "Event type"
+  },
+  "eventType": {
+    "Warning": "Warning",
+    "Normal": "Normal"
+  },
+  "conditionStatus": {
+    "True": "True",
+    "False": "False",
+    "Unknown": "Unknown"
   },
   "columns": {
     "status": "Status",

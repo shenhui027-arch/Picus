@@ -1,13 +1,12 @@
-import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formatAgo } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
-import { Badge, Button, buttonClass, EmptyState, Input, Pagination, PinnedPage, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Badge, Button, buttonClass, EmptyState, Pagination, PinnedPage, SearchBox, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { siteTime, typeName } from '../topology/format';
 import { endpointText, middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
-import { LivenessBadge, Rows, sourceText } from './blocks';
+import { LivenessBadge, sourceText } from './blocks';
 import { ResourcesHeader } from './ResourcesHeader';
 
 const debounceMs = 300;
@@ -50,10 +49,18 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
           <Link to={hostTo} onClick={event => event.stopPropagation()} className="motion-fast block truncate font-mono text-xs text-fg transition-colors hover:text-accent-fg">{item.host.name}</Link>
         ) : <span className="text-dim">{t('middleware.none')}</span>}
       </Td>
-      <Td className="text-right font-mono text-xs">{item.port > 0 ? item.port : <span className="font-sans text-dim">{t('middleware.none')}</span>}</Td>
+      <Td className="whitespace-nowrap font-mono text-xs tabular-nums">{item.port > 0 ? item.port : <span className="font-sans text-dim">{t('middleware.none')}</span>}</Td>
       <Td><LivenessBadge liveness={item.liveness} reason={item.liveness_reason} /></Td>
       <Td className="max-w-[200px]"><Dependents items={item.dependents ?? []} traced={(item.sources ?? []).includes('traces')} /></Td>
-      <Td className="max-w-[160px] truncate text-xs text-muted max-[1279px]:hidden" title={sources.join(t('topology:list.separator'))}>{sources.length ? sources.join(t('topology:list.separator')) : <span className="text-dim">{t('middleware.none')}</span>}</Td>
+      <Td className="max-w-[160px] text-xs text-muted max-[1279px]:hidden">
+        {sources.length ? (
+          <Tooltip content={sources.join(t('topology:list.separator'))}>
+            <span tabIndex={0} className="block truncate rounded-sm outline-offset-2">{sources.join(t('topology:list.separator'))}</span>
+          </Tooltip>
+        ) : (
+          <span className="text-dim">{t('middleware.none')}</span>
+        )}
+      </Td>
       <Td className="whitespace-nowrap text-right tabular-nums text-muted">
         {item.last_seen_at ? (
           <span className="inline-flex items-center gap-1.5">
@@ -70,7 +77,7 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
 export function MiddlewareList() {
   const { t } = useTranslation(['devices', 'topology']);
   const [params, setParams] = useSearchParams();
-  const timezone = useSystemInfo().data?.site.timezone;
+  const timezone = useTimezone();
   const q = params.get('q') ?? '';
   const rawPage = Number(params.get('page'));
   const page = Number.isSafeInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
@@ -124,14 +131,17 @@ export function MiddlewareList() {
       fill={hasPager}
       scrollKey={page}
       header={<>
-        <ResourcesHeader />
+        <ResourcesHeader hideEnroll />
 
         {showSearch && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <div className="relative flex-[1_1_220px] sm:flex-[0_1_300px]">
-              <Search size={16} strokeWidth={1.8} aria-hidden className="pointer-events-none absolute left-2.5 top-2 text-muted" />
-              <Input type="search" value={draft} onChange={event => setDraft(event.target.value)} aria-label={t('middleware.searchLabel')} placeholder={t('middleware.searchPlaceholder')} className="h-[34px] pl-8 [&::-webkit-search-cancel-button]:appearance-none" />
-            </div>
+            <SearchBox
+              value={draft}
+              onChange={setDraft}
+              label={t('middleware.searchLabel')}
+              placeholder={t('middleware.searchPlaceholder')}
+              className="flex-[1_1_220px] sm:flex-[0_1_300px]"
+            />
           </div>
         )}
 
@@ -142,7 +152,7 @@ export function MiddlewareList() {
       )}
     >
       {list.isPending ? (
-        <Rows count={4} height="h-9" />
+        <SkeletonRows rows={4} />
       ) : list.isError && !data ? (
         <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: list.error.message })} action={<Button size="sm" onClick={() => void list.refetch()}>{t('list.retry')}</Button>} />
       ) : data && data.total === 0 && !q ? (
@@ -160,7 +170,7 @@ export function MiddlewareList() {
                   <Th>{t('middleware.columns.name')}</Th>
                   <Th>{t('middleware.columns.type')}</Th>
                   <Th>{t('middleware.columns.host')}</Th>
-                  <Th className="text-right">{t('middleware.columns.port')}</Th>
+                  <Th>{t('middleware.columns.port')}</Th>
                   <Th>{t('middleware.columns.liveness')}</Th>
                   <Th>{t('middleware.columns.dependents')}</Th>
                   <Th className="max-[1279px]:hidden">{t('middleware.columns.sources')}</Th>

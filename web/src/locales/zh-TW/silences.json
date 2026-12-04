@@ -3,7 +3,7 @@
     "label": "靜默",
     "notConfigured": "沒有配置 Alertmanager：靜默由 Alertmanager 執行，請先在「設定 → 資料來源」裡配置"
   },
-  "forbidden": "只有 operator 和 admin 能建立或結束靜默",
+  "forbidden": "只有維運人員和管理員可以建立或結束靜默",
   "notConfigured": {
     "title": "沒有配置 Alertmanager",
     "body": "靜默由 Alertmanager 執行。在「設定 → 資料來源」裡配置 Alertmanager 後，就能在這裡建立、檢視和提前結束靜默。",

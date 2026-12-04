@@ -48,7 +48,7 @@
     "sendFailed": "发送失败，请重试",
     "stopFailed": "停止失败，请重试",
     "toBottom": "回到底部",
-    "disclaimer": "由模型生成，结论需人工确认"
+    "disclaimer": "由模型生成，结论需人工确认。"
   },
   "errors": {
     "no_stream": "服务器没有返回数据流",
@@ -345,6 +345,7 @@
     "generating": "生成中…",
     "success": "报告已生成，可直接打开或查看省略说明。",
     "close": "完成",
-    "failed": "生成报告失败"
+    "failed": "生成报告失败",
+    "issueFallback": "部分内容未满足模板要求"
   }
 }

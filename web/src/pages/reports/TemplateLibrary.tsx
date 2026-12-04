@@ -1,9 +1,9 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Blocks, Layers, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Blocks, Layers, Sparkles } from 'lucide-react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, buttonClass, Drawer, EmptyState, SearchBox, ToggleChips } from '../../ui';
+import { Ago, Badge, Button, buttonClass, Drawer, EmptyState, SearchBox, Segmented, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { usePageTemplates, usePersonalTemplates } from './api';
 import { CoverPreview, reportCardClass } from './blocks/Thumbnails';
@@ -245,19 +245,20 @@ export function TemplateLibrary() {
 
   if (isPending) {
     return (
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
+      <div role="status" aria-label={t('common:loading')} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
         {Array.from({ length: 6 }).map((_, idx) => (
           <div
             key={idx}
-            className="animate-pulse overflow-hidden rounded-[12px] border border-line bg-panel"
+            aria-hidden
+            className="overflow-hidden rounded-[12px] border border-line bg-panel"
           >
             <div className="flex h-[200px] flex-col gap-2.5 p-4">
-              <div className="h-4 w-3/5 rounded bg-panel-2" />
-              <div className="h-3 w-4/5 rounded bg-panel-2/70" />
-              <div className="mt-auto h-12 rounded bg-panel-2/60" />
+              <div className="ui-skeleton h-4 w-3/5 rounded" />
+              <div className="ui-skeleton h-3 w-4/5 rounded" />
+              <div className="ui-skeleton mt-auto h-12 rounded" />
             </div>
             <div className="flex h-10 items-center px-4">
-              <div className="h-3 w-28 rounded bg-panel-2/80" />
+              <div className="ui-skeleton h-3 w-28 rounded" />
             </div>
           </div>
         ))}
@@ -269,6 +270,8 @@ export function TemplateLibrary() {
     return (
       <div className="rounded-[12px] border border-line bg-panel">
         <EmptyState
+          tone="bad"
+          icon={<AlertTriangle size={20} />}
           title={t('templates.loadFailed')}
           action={
             <Button size="sm" variant="primary" onClick={() => void refetch()}>
@@ -341,40 +344,29 @@ export function TemplateLibrary() {
           />
         </div>
 
-        <div
-          role="group"
-          aria-label={t('templates.previewMode')}
-          className="inline-flex items-center rounded-md border border-line bg-bg/70 p-0.5 text-[12px]"
-        >
-          <button
-            type="button"
-            onClick={() => setShowExample(true)}
-            aria-pressed={showExample}
-            className={cx(
-              'inline-flex items-center gap-1 rounded px-2.5 py-1 transition-colors',
-              showExample ? 'bg-panel-2 font-medium text-fg' : 'text-dim hover:text-fg',
-            )}
-          >
-            <Sparkles size={12} aria-hidden />
-            {t('templates.modeExample')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowExample(false)}
-            aria-pressed={!showExample}
-            className={cx(
-              'rounded px-2.5 py-1 transition-colors',
-              !showExample ? 'bg-panel-2 font-medium text-fg' : 'text-dim hover:text-fg',
-            )}
-          >
-            {t('templates.modeEmpty')}
-          </button>
-        </div>
+        <Segmented
+          label={t('templates.previewMode')}
+          value={showExample ? 'example' : 'empty'}
+          onChange={val => setShowExample(val === 'example')}
+          options={[
+            {
+              value: 'example',
+              label: (
+                <span className="inline-flex items-center gap-1">
+                  <Sparkles size={12} aria-hidden />
+                  {t('templates.modeExample')}
+                </span>
+              ),
+            },
+            { value: 'empty', label: t('templates.modeEmpty') },
+          ]}
+        />
       </div>
 
       {nothingMatched ? (
         <div className="rounded-[12px] border border-line bg-panel">
           <EmptyState
+            icon={<Layers size={20} />}
             title={t('templates.emptyTitle')}
             action={
               hasFilters ? (
@@ -594,9 +586,11 @@ export function TemplateLibrary() {
                           <td className="py-1.5 pr-3 text-fg">
                             <span>{slotLabel}</span>
                             {slot.required && (
-                              <span className="ml-1 text-bad" title={t('templates.required')}>
-                                *
-                              </span>
+                              <Tooltip content={t('templates.required')}>
+                                <span tabIndex={0} className="ml-1 text-bad">
+                                  *
+                                </span>
+                              </Tooltip>
                             )}
                           </td>
                           <td className="py-1.5 text-[12px] text-dim">

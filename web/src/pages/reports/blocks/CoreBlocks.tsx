@@ -21,6 +21,7 @@ import {
   Badge,
   buttonClass,
   CopyButton,
+  StatusDot,
   Table,
   TBody,
   Td,
@@ -210,7 +211,7 @@ export function SeriesMetricCard({
   compact?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const { sources, period, timezone, exportMeta } = usePageRenderContext();
+  const { staticMode, sources, period, timezone, exportMeta } = usePageRenderContext();
   const { resolveLabel } = usePageLabels(exportMeta?.timezone ?? timezone);
   const last = items.find(i => i.pick === 'series.last') ?? items.find(i => i.pick !== 'series.delta') ?? items[0];
   const secondary = items.filter(i => i !== last && i.pick !== 'series.delta');
@@ -257,9 +258,13 @@ export function SeriesMetricCard({
           {accentColor && (
             <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: accentColor }} />
           )}
-          <span className="truncate text-[13px] font-medium leading-5 text-muted" title={title}>
-            {title}
-          </span>
+          {staticMode ? (
+            <span className="truncate text-[13px] font-medium leading-5 text-muted">{title}</span>
+          ) : (
+            <Tooltip content={title}>
+              <span className="truncate text-[13px] font-medium leading-5 text-muted">{title}</span>
+            </Tooltip>
+          )}
         </span>
         <RefChips refs={refs} maxVisible={1} className="shrink-0" />
       </div>
@@ -406,9 +411,13 @@ export function StatsBlock({
                   : 'py-2 first:pt-0 last:pb-0',
               )}
             >
-              <dt className="min-w-0 truncate text-[13px] leading-5 text-muted" title={label}>
-                {label}
-              </dt>
+              {staticMode ? (
+                <dt className="min-w-0 truncate text-[13px] leading-5 text-muted">{label}</dt>
+              ) : (
+                <Tooltip content={label}>
+                  <dt className="min-w-0 truncate text-[13px] leading-5 text-muted">{label}</dt>
+                </Tooltip>
+              )}
               <dd className="m-0 shrink-0">
                 {clickable && onItemClick ? (
                   <button
@@ -448,7 +457,7 @@ export function StatsBlock({
       {kpiItems.length > 0 && (
         <div className={cx('grid gap-3', colsClass)}>
           {kpiItems.map((item, idx) => {
-            const { text, missing } = fieldDisplay(item, '—');
+            const { missing } = fieldDisplay(item, '—');
             const split = splitMetricValue(item.value, item.unit, '—');
             const isWarnGap = (item.pick === 'gaps' || item.pick === 'gap_count') && !missing && typeof item.value === 'number' && item.value > 0;
             const label = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
@@ -470,7 +479,6 @@ export function StatsBlock({
             const valueNode = (
               <div
                 tabIndex={!staticMode && !clickable && tip ? 0 : undefined}
-                title={!staticMode && !missing ? text : undefined}
                 className={cx('flex min-w-0 items-baseline outline-offset-2', split.unit === '%' ? 'gap-0' : 'gap-1')}
               >
                 <span
@@ -516,13 +524,19 @@ export function StatsBlock({
             const inner = (
               <>
                 <div className="flex w-full items-center justify-between gap-1.5">
-                  <span className="truncate text-[13px] font-medium leading-5 text-muted" title={label}>{label}</span>
+                  {staticMode ? (
+                    <span className="truncate text-[13px] font-medium leading-5 text-muted">{label}</span>
+                  ) : (
+                    <Tooltip content={label}>
+                      <span className="truncate text-[13px] font-medium leading-5 text-muted">{label}</span>
+                    </Tooltip>
+                  )}
                   {missing && (
                     staticMode ? (
                       <span className="shrink-0 text-[11px] text-dim">{t('blocks.missingShort')}</span>
                     ) : (
                       <Tooltip content={t('blocks.missingData')}>
-                        <span tabIndex={0} className="shrink-0 text-[11px] text-dim">{t('blocks.missingShort')}</span>
+                        <span tabIndex={clickable ? undefined : 0} className="shrink-0 text-[11px] text-dim">{t('blocks.missingShort')}</span>
                       </Tooltip>
                     )
                   )}
@@ -548,9 +562,17 @@ export function StatsBlock({
                   <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareNone')}</p>
                 )}
 
-                <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums" title={scopeLine}>
-                  {scopeLine}
-                </p>
+                {staticMode ? (
+                  <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">
+                    {scopeLine}
+                  </p>
+                ) : (
+                  <Tooltip content={scopeLine} disabled={!scopeLine}>
+                    <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">
+                      {scopeLine}
+                    </p>
+                  </Tooltip>
+                )}
               </>
             );
 
@@ -649,6 +671,7 @@ export function KvBlock({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const { staticMode } = usePageRenderContext();
   const pairs = data.pairs ?? [];
   if (pairs.length === 0) return null;
 
@@ -684,15 +707,29 @@ export function KvBlock({
                     <span className="font-semibold tabular-nums lining-nums">
                       {formatMetricValue(field.value, field.unit)}
                     </span>
-                  ) : (
-                    <span className="block truncate font-mono text-[12px] text-code-fg" title={String(field.value)}>
+                  ) : staticMode ? (
+                    <span className="block truncate font-mono text-[12px] text-code-fg">
                       {String(field.value)}
                     </span>
+                  ) : (
+                    <Tooltip content={String(field.value)}>
+                      <span className="block truncate font-mono text-[12px] text-code-fg">
+                        {String(field.value)}
+                      </span>
+                    </Tooltip>
                   )
                 ) : pair.text ? (
-                  <span className="block truncate font-mono text-[12px] text-code-fg" title={pair.text}>
-                    <InterpolatedText text={pair.text} interpolations={interpolations} at={`pairs[${idx}].text`} />
-                  </span>
+                  staticMode ? (
+                    <span className="block truncate font-mono text-[12px] text-code-fg">
+                      <InterpolatedText text={pair.text} interpolations={interpolations} at={`pairs[${idx}].text`} />
+                    </span>
+                  ) : (
+                    <Tooltip content={pair.text}>
+                      <span className="block truncate font-mono text-[12px] text-code-fg">
+                        <InterpolatedText text={pair.text} interpolations={interpolations} at={`pairs[${idx}].text`} />
+                      </span>
+                    </Tooltip>
+                  )
                 ) : (
                   <span className="text-dim">—</span>
                 )}
@@ -1151,45 +1188,45 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   );
 }
 
-const statusDotTone: Record<string, string> = {
-  pass: 'bg-ok',
-  ok: 'bg-ok',
-  healthy: 'bg-ok',
-  fixed: 'bg-ok',
-  recovered: 'bg-ok',
-  done: 'bg-ok',
-  succeeded: 'bg-ok',
-  approved: 'bg-ok',
-  completed: 'bg-ok',
-  confirmed: 'bg-ok',
-  better: 'bg-info',
-  accepted: 'bg-info',
-  warn: 'bg-warn',
-  warning: 'bg-warn',
-  degraded: 'bg-warn',
-  affected: 'bg-warn',
-  pending: 'bg-warn',
-  running: 'bg-warn',
-  draft: 'bg-warn',
-  open: 'bg-bad',
-  fail: 'bg-bad',
-  bad: 'bg-bad',
-  down: 'bg-bad',
-  unhealthy: 'bg-bad',
-  critical: 'bg-bad',
-  failed: 'bg-bad',
-  rejected: 'bg-bad',
-  expired: 'bg-bad',
-  new: 'bg-bad',
-  worse: 'bg-bad',
-  high: 'bg-bad',
-  medium: 'bg-warn',
-  low: 'bg-info',
-  nodata: 'bg-dim',
-  ignored: 'bg-dim',
-  cancelled: 'bg-dim',
-  canceled: 'bg-dim',
-  unknown: 'bg-dim',
+const statusDotTone: Record<string, Tone> = {
+  pass: 'ok',
+  ok: 'ok',
+  healthy: 'ok',
+  fixed: 'ok',
+  recovered: 'ok',
+  done: 'ok',
+  succeeded: 'ok',
+  approved: 'ok',
+  completed: 'ok',
+  confirmed: 'ok',
+  better: 'info',
+  accepted: 'info',
+  warn: 'warn',
+  warning: 'warn',
+  degraded: 'warn',
+  affected: 'warn',
+  pending: 'warn',
+  running: 'warn',
+  draft: 'warn',
+  open: 'bad',
+  fail: 'bad',
+  bad: 'bad',
+  down: 'bad',
+  unhealthy: 'bad',
+  critical: 'bad',
+  failed: 'bad',
+  rejected: 'bad',
+  expired: 'bad',
+  new: 'bad',
+  worse: 'bad',
+  high: 'bad',
+  medium: 'warn',
+  low: 'info',
+  nodata: 'neutral',
+  ignored: 'neutral',
+  cancelled: 'neutral',
+  canceled: 'neutral',
+  unknown: 'neutral',
 };
 
 const SCREEN_TABLE_ROW_CAP = 10;
@@ -1278,7 +1315,7 @@ export function TableBlock({
     if (typeof value === 'boolean') {
       return (
         <span className="inline-flex items-center gap-1.5 text-fg">
-          <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', value ? 'bg-ok' : 'bg-dim')} />
+          <StatusDot tone={value ? 'ok' : 'neutral'} size="xs" />
           <span>{value ? t('table.yes') : t('table.no')}</span>
         </span>
       );
@@ -1305,27 +1342,27 @@ export function TableBlock({
     if (isDisposal && colKey === 'kind') {
       return t(`pages.postmortem.disposalKinds.${text.toLowerCase()}`, { defaultValue: text });
     }
-    if (staticMode && colKey === 'kind') {
+    if (colKey === 'kind') {
       const kind = text.toLowerCase();
       return t(`kinds.${kind}`, {
-        defaultValue: tInvestigate(`rca.kind.${kind}`, { defaultValue: t('table.values.unknown') }),
+        defaultValue: tInvestigate(`rca.kind.${kind}`, { defaultValue: staticMode ? t('table.values.unknown') : text }),
       });
     }
-    if (staticMode && colKey === 'template') {
+    if (colKey === 'template') {
       return t(`templates.titles.${text}`, { defaultValue: text });
     }
-    if (staticMode && colKey === 'level') {
-      return t(`table.values.${text.toLowerCase()}`, { defaultValue: t('table.values.unknown') });
+    if (colKey === 'level') {
+      return t(`table.values.${text.toLowerCase()}`, { defaultValue: staticMode ? t('table.values.unknown') : text });
     }
     if (colKey === 'status' || colKey === 'previous_status' || colKey === 'change' || colKey === 'severity') {
       const lower = text.toLowerCase();
-      const fallback = staticMode
-        ? t(`doc.statuses.${lower}`, { defaultValue: t(`evidence.state.${lower}`, { defaultValue: t('table.values.unknown') }) })
-        : text;
-      const dotTone = statusDotTone[lower] ?? 'bg-dim';
+      const fallback = t(`doc.statuses.${lower}`, {
+        defaultValue: t(`evidence.state.${lower}`, { defaultValue: staticMode ? t('table.values.unknown') : text }),
+      });
+      const dotTone = statusDotTone[lower] ?? 'neutral';
       return (
         <span className="inline-flex items-center gap-1.5 text-fg">
-          <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', dotTone)} />
+          <StatusDot tone={dotTone} size="xs" />
           <span>{t(`table.values.${lower}`, { defaultValue: fallback })}</span>
         </span>
       );

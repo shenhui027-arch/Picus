@@ -1,11 +1,10 @@
-import { ArrowUpRight, Check, ChevronRight, Copy, Minus, RotateCcw, Search } from 'lucide-react';
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowUpRight, Check, ChevronRight, Minus, RotateCcw } from 'lucide-react';
+import { Fragment, useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, Button, ConfirmDialog, EmptyState, Expand, IconButton, Input, PinnedPage, SkeletonRows, Switch, Table, Tabs, TabsContent, TabsList, TabsTrigger, TBody, Td, Th,
+  Badge, Button, ConfirmDialog, CopyButton, EmptyState, Expand, IconButton, PinnedPage, SearchBox, Segmented, SkeletonRows, Switch, Table, TabsContent, TBody, Td, Th,
   THead, toast, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -82,17 +81,6 @@ function CheckBox({
 
 function RuleDetailPane({ rule, text, canEdit }: { rule: RuleItem; text: RuleText; canEdit: boolean }) {
   const { t } = useTranslation('security');
-  const [copyState, setCopyState] = useState<'idle' | 'done' | 'failed'>('idle');
-  const timer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  const copyId = async () => {
-    setCopyState(await copyToClipboard(rule.id) ? 'done' : 'failed');
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setCopyState('idle'), 2000);
-  };
-
-  const copyLabel = copyState === 'done' ? t('drawer.copied') : copyState === 'failed' ? t('drawer.copyFailed') : t('rules.copyId');
 
   return (
     <div className="flex flex-col gap-2.5 px-4 py-3.5 pl-11 text-[13px] leading-5">
@@ -121,9 +109,7 @@ function RuleDetailPane({ rule, text, canEdit }: { rule: RuleItem; text: RuleTex
         <span className="inline-flex items-center gap-1">
           <span className="text-dim">{t('rules.idLabel')}</span>
           <code className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-xs text-muted">{rule.id}</code>
-          <IconButton label={copyLabel} onClick={() => void copyId()}>
-            {copyState === 'done' ? <Check size={13} aria-hidden className="text-ok" /> : <Copy size={13} aria-hidden />}
-          </IconButton>
+          <CopyButton text={rule.id} label={t('rules.copyId')} showText={false} />
         </span>
       </div>
     </div>
@@ -261,7 +247,7 @@ function RuleRow({
           {isCovered ? (
             <Tooltip content={t('rules.coveredByTip', { rule: rule.covered_by })}>
               <Link
-                to="/alert-rules"
+                to="/incidents?view=rules"
                 onClick={stop}
                 onKeyDown={stop}
                 className="motion-fast inline-flex items-center gap-0.5 rounded bg-info-soft px-1.5 text-xs font-semibold leading-5 text-info transition-opacity hover:opacity-85"
@@ -469,16 +455,16 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
 
   const filters = (
     <div className="flex flex-wrap items-center gap-2">
-      <Tabs
+      <Segmented<'all' | Category>
+        label={t('filters.category')}
         value={category}
-        onValueChange={next => setCategory(next as 'all' | Category)}
-        className="min-w-0"
-      >
-        <TabsList aria-label={t('filters.category')}>
-          {categorySegments.map(seg => {
-            const counts = segmentCounts[seg];
-            return (
-              <TabsTrigger key={seg} value={seg}>
+        onChange={setCategory}
+        options={categorySegments.map(seg => {
+          const counts = segmentCounts[seg];
+          return {
+            value: seg,
+            label: (
+              <span className="inline-flex items-center gap-1.5">
                 <span>{t(`category.${seg}`)}</span>
                 {rules.data && (
                   <span className="text-[11px] font-normal tabular-nums text-muted">
@@ -490,23 +476,19 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
                     {t('rules.coveredCount', { count: counts.covered })}
                   </span>
                 )}
-              </TabsTrigger>
-            );
-          })}
-        </TabsList>
-      </Tabs>
+              </span>
+            ),
+          };
+        })}
+      />
 
-      <div className="relative min-w-[200px] flex-1 sm:max-w-[280px]">
-        <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-        <Input
-          type="search"
-          aria-label={t('rules.search')}
-          placeholder={t('rules.search')}
-          value={search}
-          onChange={event => setSearch(event.target.value)}
-          className="bg-panel pl-8 [&::-webkit-search-cancel-button]:appearance-none"
-        />
-      </div>
+      <SearchBox
+        value={search}
+        onChange={setSearch}
+        label={t('rules.search')}
+        placeholder={t('rules.search')}
+        className="min-w-[200px] flex-1 sm:max-w-[280px] [&_input]:bg-panel"
+      />
 
       {rules.data && (
         <span className="ml-auto flex items-center gap-2">

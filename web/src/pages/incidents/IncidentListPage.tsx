@@ -1,12 +1,12 @@
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, BellOff, CheckCircle2, ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../../lib/api';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, EmptyState, FilterBox, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger, WarningBanner, type Tone } from '../../ui';
+import { Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger, WarningBanner, type Tone } from '../../ui';
 import type { IncidentReports, ReportStatus } from '../investigate/api';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
@@ -34,11 +34,8 @@ const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed',
 const severities = ['P1', 'P2', 'P3', 'P4'];
 const apiStatus: Record<string, string> = { active: 'firing,acknowledged', all: '' };
 const defaultStatus = 'active';
-/** Radix Select cannot hold an empty value, so "any severity" is this word in the control and '' in the URL. */
-const anySeverity = 'all';
-const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:border-0';
-/** Columns that only fit a wide window; on a narrow one the title cell carries status and duration. */
-const wide = 'max-md:hidden';
+/** Columns that only fit a wide container; on a narrow one the title cell carries status and duration. */
+const wide = 'hidden @[760px]:table-cell';
 const columns = 5;
 const invBadgeTone: Partial<Record<ReportStatus, Tone>> = {
   queued: 'info',
@@ -173,8 +170,8 @@ export function IncidentListPage() {
     const duration = formatDuration(groupDuration(group));
     const out = [
       <Tr key={group.id} className={cx('motion-fast relative transition-colors hover:bg-panel-2', expanded && 'bg-panel-2/60')}>
-        <Td className="max-md:w-0 max-md:align-top"><SeverityBadge severity={group.severity} /></Td>
-        <Td className="max-md:pr-4">
+        <Td className="w-0 align-top @[760px]:w-auto @[760px]:align-middle"><SeverityBadge severity={group.severity} /></Td>
+        <Td className="pr-4 @[760px]:pr-0">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <Link to={`/incidents/${primary.id}`} state={origin} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(primary, t)}</Link>
             {many && (
@@ -197,16 +194,18 @@ export function IncidentListPage() {
             {[`#${primary.id}`, primary.object || primary.service, t('list.alerts', { count: primary.alert_count })].filter(Boolean).join(' · ')}
           </span>
           {/* Narrow: the status, duration and assignee columns fold into a line under the title. */}
-          <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 md:hidden">
+          <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 @[760px]:hidden">
             {statusCell(primary, group.status)}
             <span className="text-xs tabular-nums text-muted">{t('list.startedAt', { time: formatTime(group.started_at, timezone) })} · {duration}</span>
-            <span className={cx('text-xs', assigneeName(primary) ? 'text-fg' : 'text-muted')}>· {assigneeName(primary) || t('unassigned')}</span>
+            <span className={cx('text-xs', assigneeName(primary) ? 'text-fg' : 'text-muted')}>{assigneeName(primary) || t('unassigned')}</span>
           </span>
         </Td>
         <Td className={wide}>{statusCell(primary, group.status)}</Td>
         <Td className={cx(wide, 'text-right tabular-nums')}>
           <span className="block tabular-nums">{duration}</span>
-          <span className="block text-xs tabular-nums text-muted" title={formatDateTime(group.started_at, timezone)}>{t('list.startedAt', { time: formatTime(group.started_at, timezone) })}</span>
+          <Tooltip content={formatDateTime(group.started_at, timezone)}>
+            <span className="block text-xs tabular-nums text-muted">{t('list.startedAt', { time: formatTime(group.started_at, timezone) })}</span>
+          </Tooltip>
         </Td>
         <Td className={cx(wide, 'pl-8', !assigneeName(primary) && 'text-muted')}>{assigneeName(primary) || t('unassigned')}</Td>
       </Tr>,
@@ -214,7 +213,7 @@ export function IncidentListPage() {
     if (expanded) {
       out.push(
         <tr key={`${group.id}-members`} className="border-t border-panel-2">
-          <td colSpan={columns} className="p-0 pb-2 pl-7 max-md:pl-3">
+          <td colSpan={columns} className="p-0 pb-2 pl-3 @[760px]:pl-7">
             <GroupMembers group={group} className="border-l-2 border-line" />
           </td>
         </tr>,
@@ -230,25 +229,24 @@ export function IncidentListPage() {
     const fullLastTime = formatDateTime(alert.activity.last_triggered_at, timezone);
     return (
       <Tr key={alert.activity.id} className="motion-fast relative transition-colors hover:bg-panel-2">
-        <Td className="max-md:w-0 max-md:align-top"><SeverityBadge severity={alert.severity} /></Td>
-        <Td className="max-md:pr-4">
+        <Td className="w-0 align-top @[760px]:w-auto @[760px]:align-middle"><SeverityBadge severity={alert.severity} /></Td>
+        <Td className="pr-4 @[760px]:pr-0">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <Link to={`/incidents/${alert.id}`} state={origin} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(alert, t)}</Link>
           </span>
           <span className="block text-xs text-muted">
             {[`#${alert.id}`, alert.object || alert.service].filter(Boolean).join(' · ')}
           </span>
-          <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs md:hidden">
+          <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs @[760px]:hidden">
             {alertStatusCell(alert)}
             <span className="tabular-nums text-muted">{t('alerts.triggered', { count: alert.activity.trigger_count })}</span>
             <Tooltip content={fullLastTime}>
               <time dateTime={alert.activity.last_triggered_at} tabIndex={0} className="relative z-10 rounded-sm tabular-nums text-muted outline-offset-2">
-                · {t('alerts.lastTriggered', { time: lastTime })}
+                {t('alerts.lastTriggered', { time: lastTime })}
               </time>
             </Tooltip>
             {fault && (
               <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted">
-                <span aria-hidden className="shrink-0">·</span>
                 <Tooltip content={fault.title}>
                   <span tabIndex={0} className="relative z-10 truncate rounded-sm outline-offset-2">{t('alerts.relatedFault', { title: fault.title })}</span>
                 </Tooltip>
@@ -283,15 +281,15 @@ export function IncidentListPage() {
   };
 
   const severityFilter = (
-    <FilterBox label={t('filters.severity')}>
-      <Select value={severity || anySeverity} onValueChange={value => update({ severity: value === anySeverity ? '' : value, page: '' })}>
-        <SelectTrigger aria-label={t('filters.severity')} className={filterTrigger}><SelectValue /></SelectTrigger>
-        <SelectContent>
-          <SelectItem value={anySeverity}>{t('filters.all')}</SelectItem>
-          {severities.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}
-        </SelectContent>
-      </Select>
-    </FilterBox>
+    <FilterSelect
+      label={t('filters.severity')}
+      value={severity}
+      onChange={value => update({ severity: value, page: '' })}
+      options={[
+        { value: '', label: t('filters.all') },
+        ...severities.map(value => ({ value, label: value })),
+      ]}
+    />
   );
 
   const groupsFooter = groups.data && groups.data.total > pageSize && (
@@ -304,7 +302,7 @@ export function IncidentListPage() {
   return (
     <Tabs className="flex min-h-0 flex-col md:h-full" value={view} onValueChange={value => update({ view: value, page: '' })}>
       <PinnedPage
-        scroll="card"
+        scroll={inConfig ? 'page' : 'card'}
         fill={(isAlerts && (alerts.data?.total ?? 0) > pageSize) || (view === 'incidents' && (groups.data?.total ?? 0) > pageSize)}
         scrollKey={`${view}:${page}`}
         footer={isAlerts ? alertsFooter : view === 'incidents' ? groupsFooter : undefined}
@@ -340,14 +338,12 @@ export function IncidentListPage() {
               <div className="flex flex-wrap gap-2">{severityFilter}</div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <FilterBox label={t('filters.status')}>
-                  <Select value={status} onValueChange={value => update({ status: value, page: '' })}>
-                    <SelectTrigger aria-label={t('filters.status')} className={filterTrigger}><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {statusOptions.map(value => <SelectItem key={value} value={value}>{t(`status.${value}`)}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </FilterBox>
+                <FilterSelect
+                  label={t('filters.status')}
+                  value={status}
+                  onChange={value => update({ status: value, page: '' })}
+                  options={statusOptions.map(value => ({ value, label: t(`status.${value}`) }))}
+                />
                 {severityFilter}
                 {groups.data && (
                   <span className="ml-auto text-xs tabular-nums text-dim">
@@ -362,32 +358,25 @@ export function IncidentListPage() {
           </>
         )}
       >
-        <TabsContent value="incidents" className="page-enter pt-0">
+        <TabsContent value="incidents" className="@container page-enter pt-0">
           <>
-            {groups.isPending && (
-              <div role="status" aria-label={t('list.loading')} className="flex flex-col gap-3 px-4 py-4">
-                {[0, 1, 2].map(line => <div key={line} className="ui-skeleton h-5 rounded-md" />)}
-              </div>
-            )}
+            {groups.isPending && <SkeletonRows rows={3} label={t('list.loading')} />}
             {groups.isError && !groups.data && (
               <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>}>{groups.error.message}</EmptyState>
             )}
             {groups.isError && groups.data && (
-              <div role="alert" className="ui-reveal flex flex-wrap items-center justify-between gap-2 border-b border-panel-2 px-4 py-2 text-xs text-warn">
-                <span>{t('list.stale')}</span>
-                <Button size="sm" variant="ghost" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>
-              </div>
+              <StaleStrip message={t('list.stale')} onRetry={() => void groups.refetch()} retryLabel={t('list.retry')} className="rounded-none border-x-0 border-t-0" />
             )}
             {groups.data?.total === 0 && (
               filtered
-                ? <EmptyState title={t('list.emptyFiltered')} action={<Button size="sm" onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
-                : <EmptyState title={t('list.empty')} />
+                ? <EmptyState icon={<Search size={20} />} title={t('list.emptyFiltered')} action={<Button size="sm" onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
+                : <EmptyState icon={<CheckCircle2 size={20} />} title={t('list.empty')} />
             )}
             {groups.data && groups.data.total > 0 && (
-              <Table className="md:min-w-[640px]">
+              <Table className="@[760px]:min-w-[640px]">
                 <THead>
                   <Tr>
-                    <Th className="max-md:w-0 max-md:whitespace-nowrap">{t('list.columns.severity')}</Th><Th className="max-md:pr-4">{t('list.columns.incident')}</Th>
+                    <Th className="w-0 whitespace-nowrap @[760px]:w-auto">{t('list.columns.severity')}</Th><Th className="pr-4 @[760px]:pr-0">{t('list.columns.incident')}</Th>
                     <Th className={wide}>{t('list.columns.status')}</Th><Th className={cx(wide, 'text-right')}>{t('list.columns.duration')}</Th><Th className={cx(wide, 'pl-8')}>{t('list.columns.assignee')}</Th>
                   </Tr>
                 </THead>
@@ -396,33 +385,26 @@ export function IncidentListPage() {
             )}
           </>
         </TabsContent>
-        <TabsContent value="alerts" className="page-enter pt-0">
+        <TabsContent value="alerts" className="@container page-enter pt-0">
           <>
-            {alerts.isPending && (
-              <div role="status" aria-label={t('alerts.loading')} className="flex flex-col gap-3 px-4 py-4">
-                {[0, 1, 2].map(line => <div key={line} className="ui-skeleton h-5 rounded-md" />)}
-              </div>
-            )}
+            {alerts.isPending && <SkeletonRows rows={3} label={t('alerts.loading')} />}
             {alerts.isError && !alerts.data && (
               <EmptyState tone="bad" title={t('alerts.failed')} action={<Button size="sm" onClick={() => void alerts.refetch()}>{t('list.retry')}</Button>}>{alerts.error.message}</EmptyState>
             )}
             {alerts.isError && alerts.data && (
-              <div role="alert" className="ui-reveal flex flex-wrap items-center justify-between gap-2 border-b border-panel-2 px-4 py-2 text-xs text-warn">
-                <span>{t('list.stale')}</span>
-                <Button size="sm" variant="ghost" onClick={() => void alerts.refetch()}>{t('list.retry')}</Button>
-              </div>
+              <StaleStrip message={t('list.stale')} onRetry={() => void alerts.refetch()} retryLabel={t('list.retry')} className="rounded-none border-x-0 border-t-0" />
             )}
             {alerts.data?.total === 0 && (
               severity !== ''
-                ? <EmptyState title={t('alerts.emptyFiltered')} action={<Button size="sm" onClick={() => update({ severity: '', page: '' })}>{t('alerts.showAll')}</Button>} />
-                : <EmptyState title={t('alerts.empty')} />
+                ? <EmptyState icon={<Search size={20} />} title={t('alerts.emptyFiltered')} action={<Button size="sm" onClick={() => update({ severity: '', page: '' })}>{t('alerts.showAll')}</Button>} />
+                : <EmptyState icon={<BellOff size={20} />} title={t('alerts.empty')}>{t('alerts.emptyHint')}</EmptyState>
             )}
             {alerts.data && alerts.data.total > 0 && (
-              <Table className="md:min-w-[720px]">
+              <Table className="@[760px]:min-w-[720px]">
                 <THead>
                   <Tr>
-                    <Th className="max-md:w-0 max-md:whitespace-nowrap">{t('list.columns.severity')}</Th>
-                    <Th className="max-md:pr-4">{t('alerts.columns.title')}</Th>
+                    <Th className="w-0 whitespace-nowrap @[760px]:w-auto">{t('list.columns.severity')}</Th>
+                    <Th className="pr-4 @[760px]:pr-0">{t('alerts.columns.title')}</Th>
                     <Th className={wide}>{t('alerts.columns.triggers')}</Th>
                     <Th className={wide}>{t('alerts.columns.lastTriggered')}</Th>
                     <Th className={wide}>{t('list.columns.status')}</Th>
@@ -434,28 +416,28 @@ export function IncidentListPage() {
             )}
           </>
         </TabsContent>
-        <TabsContent value="rules" className="page-enter pt-0">
+        <TabsContent value="rules" className="page-enter !pt-0">
           {view === 'rules' && <AlertRulesSection embedded />}
         </TabsContent>
-        <TabsContent value="silences" className="page-enter pt-0">
+        <TabsContent value="silences" className="page-enter !pt-0">
           {view === 'silences' && <SilencesView />}
         </TabsContent>
-        <TabsContent value="policies" className="page-enter pt-0">
+        <TabsContent value="policies" className="page-enter !pt-0">
           {view === 'policies' && <PoliciesView />}
         </TabsContent>
-        <TabsContent value="channels" className="page-enter pt-0">
-          {view === 'channels' && <div className="p-3 md:p-5"><ChannelsSection /></div>}
+        <TabsContent value="channels" className="page-enter !pt-0">
+          {view === 'channels' && <ChannelsSection />}
         </TabsContent>
-        <TabsContent value="inhibits" className="page-enter pt-0">
+        <TabsContent value="inhibits" className="page-enter !pt-0">
           {view === 'inhibits' && <InhibitsView />}
         </TabsContent>
-        <TabsContent value="intervals" className="page-enter pt-0">
+        <TabsContent value="intervals" className="page-enter !pt-0">
           {view === 'intervals' && <IntervalsView />}
         </TabsContent>
-        <TabsContent value="fusion" className="page-enter pt-0">
+        <TabsContent value="fusion" className="page-enter !pt-0">
           {view === 'fusion' && <FusionView />}
         </TabsContent>
-        <TabsContent value="investigation" className="page-enter pt-0">
+        <TabsContent value="investigation" className="page-enter !pt-0">
           {view === 'investigation' && <ToolsetsView />}
         </TabsContent>
       </PinnedPage>

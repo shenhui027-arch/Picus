@@ -2,7 +2,7 @@ import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useTimezone } from '../../lib/session';
-import { Badge, BlockError, useArrivals } from '../../ui';
+import { Badge, BlockError, Tooltip, useArrivals } from '../../ui';
 import { cx } from '../../ui/cx';
 import { HomePanel, SkeletonRows } from '../home/parts';
 import { reasonText, siteTime } from '../topology/format';
@@ -45,9 +45,17 @@ export function HostWorkloads({ deviceId }: { deviceId: number }) {
                       <span className="truncate font-mono text-xs font-medium text-fg">{node.name}</span>
                       {why && <span className="truncate text-xs text-muted">{why}</span>}
                     </span>
-                    <span className="hidden shrink-0 text-xs text-dim sm:inline" title={seen ? t('workloads.seenAt', { time: siteTime(seen, timezone) }) : undefined}>
-                      {t(`workloads.via.${via || 'unknown'}`, { defaultValue: via })}
-                    </span>
+                    {seen ? (
+                      <Tooltip content={t('workloads.seenAt', { time: siteTime(seen, timezone) })}>
+                        <span tabIndex={0} className="hidden shrink-0 rounded-sm text-xs text-dim outline-offset-2 sm:inline">
+                          {t(`workloads.via.${via || 'unknown'}`, { defaultValue: via })}
+                        </span>
+                      </Tooltip>
+                    ) : (
+                      <span className="hidden shrink-0 text-xs text-dim sm:inline">
+                        {t(`workloads.via.${via || 'unknown'}`, { defaultValue: via })}
+                      </span>
+                    )}
                     {(stale || node.stale) && <Badge tone="warn">{t('workloads.stale')}</Badge>}
                     <NodeStatus status={node.status} />
                     <ChevronRight size={14} aria-hidden className="motion-fast shrink-0 text-dim transition-transform group-hover:translate-x-0.5" />

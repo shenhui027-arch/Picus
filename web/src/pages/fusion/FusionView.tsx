@@ -1,8 +1,8 @@
-import { GitMerge, Network, Split } from 'lucide-react';
+import { AlertTriangle, GitMerge, Network, Split } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fieldRule, useCatalogBatch, useFieldRules, type CatalogEntry, type FieldChange } from '../../lib/catalog';
-import { Button, EmptyState, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, toast, ToggleChips, Tooltip } from '../../ui';
+import { Button, EmptyState, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusDot, toast, ToggleChips, Tooltip } from '../../ui';
 import { AppendTags, EntryMenu, IssueList, SaveDialog, SourceBadge, TryPanel, useAppliedText, useCanEditCatalog, type FieldSpec } from '../../ui/catalog';
 import { cx } from '../../ui/cx';
 import type { Incident } from '../incidents/api';
@@ -106,10 +106,10 @@ export function FusionView() {
   };
 
   if (all.error) {
-    return <EmptyState tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
+    return <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
   }
   if (!entries) {
-    return <div role="status" aria-label={t('load.loading')} className="flex flex-col gap-4 p-5">{[0, 1, 2].map(i => <div key={i} className="ui-skeleton h-24 rounded-xl" />)}</div>;
+    return <div role="status" aria-label={t('load.loading')} className="flex flex-col gap-4">{[0, 1, 2].map(i => <div key={i} className="ui-skeleton h-24 rounded-xl" />)}</div>;
   }
 
   const incidents = recent.data ?? [];
@@ -120,7 +120,7 @@ export function FusionView() {
   );
 
   return (
-    <div className="grid gap-4 p-3 md:gap-5 md:p-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
       <div className="flex min-w-0 flex-col gap-4">
         {section('host_rules')}
         {section('peer_labels')}
@@ -128,7 +128,7 @@ export function FusionView() {
         <IssueList issues={batch.issues} />
         <SaveBar count={changes.length} canEdit={canEdit} onDiscard={() => { setAdded(saved); batch.reset(); }} onSave={() => { batch.reset(); setConfirming(true); }} />
       </div>
-      <FusionTry candidate={candidate} incidents={incidents} pending={changes.length > 0} />
+      <FusionTry candidate={candidate} incidents={incidents} recentPending={recent.isPending} pending={changes.length > 0} />
       <SaveDialog open={confirming} onOpenChange={setConfirming} title={t('saveTitle')} changes={changes} fields={fields} pending={batch.isPending}
         error={batch.error && !batch.issues.length ? batch.error.message : undefined} onConfirm={save} />
     </div>
@@ -142,12 +142,12 @@ export function SaveBar({ count, canEdit, onDiscard, onSave, saving, readOnly }:
     <div className={cx('motion-base grid transition-[grid-template-rows,opacity]', count > 0 ? 'grid-rows-[1fr] opacity-100' : 'pointer-events-none grid-rows-[0fr] opacity-0')} aria-hidden={count === 0}>
       <div className="overflow-hidden">
         <div className="flex items-center gap-2 rounded-xl border border-accent/40 bg-accent-soft/40 px-3.5 py-2.5">
-          <span className="size-1.5 animate-pulse rounded-full bg-accent" aria-hidden />
+          <StatusDot tone="accent" pulse size="xs" />
           <span className="text-[13px] text-fg">{t('unsaved', { count })}</span>
           <span className="ml-auto flex gap-2">
             <Button size="sm" variant="ghost" onClick={onDiscard} tabIndex={count ? 0 : -1}>{t('discard')}</Button>
             <Tooltip content={readOnly ?? t('readOnly')} disabled={canEdit}>
-              <span><Button size="sm" variant="primary" disabled={!canEdit || saving} onClick={onSave} tabIndex={count ? 0 : -1}>{t('save')}</Button></span>
+              <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none"><Button size="sm" variant="primary" disabled={!canEdit || saving} onClick={onSave} tabIndex={count ? 0 : -1}>{t('save')}</Button></span>
             </Tooltip>
           </span>
         </div>
@@ -266,7 +266,7 @@ type SideState = { mode: 'recent' | 'manual'; incident: number | null; pairs: Pa
 
 const emptySide = (incident: number | null): SideState => ({ mode: incident ? 'recent' : 'manual', incident, pairs: incident ? [] : [['', '']] });
 
-function FusionTry({ candidate, incidents, pending }: { candidate: FusionEntry; incidents: Incident[]; pending: boolean }) {
+function FusionTry({ candidate, incidents, recentPending, pending }: { candidate: FusionEntry; incidents: Incident[]; recentPending: boolean; pending: boolean }) {
   const { t } = useTranslation(['fusion', 'incidents']);
   const [sides, setSides] = useState<[SideState, SideState] | null>(null);
   const [result, setResult] = useState<FusionTryResult | null>(null);
@@ -276,9 +276,9 @@ function FusionTry({ candidate, incidents, pending }: { candidate: FusionEntry; 
 
   // Two recent alerts to start with, once they arrive; hand-typed labels when there are none.
   useEffect(() => {
-    if (sides) return;
+    if (sides || recentPending) return;
     setSides([emptySide(incidents[0]?.id ?? null), emptySide(incidents[1]?.id ?? null)]);
-  }, [incidents, sides]);
+  }, [incidents, recentPending, sides]);
 
   const sideInput = (s: SideState): FusionSide | null => {
     if (s.mode === 'recent') {

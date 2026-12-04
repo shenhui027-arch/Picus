@@ -1,10 +1,10 @@
-import { MoreHorizontal, PanelLeftClose, Pencil, Search, SquarePen, Trash2 } from 'lucide-react';
+import { MoreHorizontal, PanelLeftClose, Pencil, SquarePen, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { dayKey } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, ScrollFade, toast } from '../../ui';
+import { Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, ScrollFade, SearchBox, Tooltip, toast } from '../../ui';
 import { useConversations, useDeleteConversation, useRenameConversation } from './api';
 import type { Conversation } from './types';
 
@@ -145,16 +145,17 @@ function Row({ item, current, onDelete }: { item: Conversation; current: boolean
         setMenu(true);
       }}
     >
-      <Link
-        to={`/assistant/${item.id}`}
-        aria-current={current ? 'page' : undefined}
-        title={title}
-        className={`motion-fast flex h-8 items-center rounded-lg pl-2.5 pr-2 text-[13px] transition-[background-color,color,padding] group-hover/row:pr-8 group-focus-within/row:pr-8 ${
-          current ? 'bg-bubble font-medium text-fg' : 'text-muted hover:bg-panel hover:text-fg'
-        } ${menu ? 'bg-panel pr-8 text-fg' : ''}`}
-      >
-        <span className="min-w-0 truncate">{title}</span>
-      </Link>
+      <Tooltip content={title}>
+        <Link
+          to={`/assistant/${item.id}`}
+          aria-current={current ? 'page' : undefined}
+          className={`motion-fast flex h-8 items-center rounded-lg pl-2.5 pr-2 text-[13px] transition-[background-color,color,padding] group-hover/row:pr-8 group-focus-within/row:pr-8 ${
+            current ? 'bg-bubble font-medium text-fg' : 'text-muted hover:bg-panel hover:text-fg'
+          } ${menu ? 'bg-panel pr-8 text-fg' : ''}`}
+        >
+          <span className="min-w-0 truncate">{title}</span>
+        </Link>
+      </Tooltip>
       <DropdownMenu open={menu} onOpenChange={setMenu}>
         <DropdownMenuTrigger asChild>
           <button
@@ -268,19 +269,13 @@ export function ConversationPane({ currentId, onNew, onBeforeDelete, onDeletedCu
         </IconButton>
       </div>
       <div className="shrink-0 px-2 pb-1">
-        <label className="motion-fast flex h-8 items-center gap-2 rounded-lg border border-line bg-panel/60 px-2.5 transition-colors focus-within:border-line-strong focus-within:bg-panel">
-          <Search size={14} aria-hidden className="shrink-0 text-dim" />
-          <input
-            type="search"
-            data-quiet-focus=""
-            placeholder={t('drawer.search')}
-            aria-label={t('drawer.search')}
-            value={query}
-            onChange={event => setQuery(event.target.value)}
-            onKeyDown={event => event.key === 'Escape' && query !== '' && (event.preventDefault(), setQuery(''))}
-            className="h-full min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden"
-          />
-        </label>
+        <SearchBox
+          value={query}
+          onChange={setQuery}
+          label={t('drawer.search')}
+          placeholder={t('drawer.search')}
+          className="w-full"
+        />
       </div>
       <nav aria-label={t('drawer.recent')} className="flex min-h-0 flex-1 flex-col">
         <ScrollFade surface="sidebar" contentClassName="px-2 pb-3">

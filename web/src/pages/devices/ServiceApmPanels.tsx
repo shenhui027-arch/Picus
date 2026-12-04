@@ -10,13 +10,12 @@ import {
   BellPlus,
   ChevronRight,
   GitBranch,
-  Search,
 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Badge, Button, ChartSkeleton, Drawer, EmptyState, Input, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, BlockError, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, Panel, SearchBox, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import type { RuleInput } from '../alertrules/api';
 import { HomePanel } from '../home/parts';
 import { nodeHref } from './HostWorkloads';
@@ -282,10 +281,16 @@ export function ServiceLatencyGrid({
 
 
   if (query.isPending && !query.data) {
+    const titles = [
+      t('service.apm.charts.requests'),
+      t('service.apm.charts.percentiles'),
+      t('telemetry:apm.charts.heatmap'),
+      t('service.apm.charts.errorAndApdex'),
+    ];
     return (
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {[0, 1, 2, 3].map(idx => (
-          <Panel key={idx} title=" ">
+        {titles.map(chartTitle => (
+          <Panel key={chartTitle} title={chartTitle}>
             <div className="p-4"><ChartSkeleton height={chartHeight + 28} /></div>
           </Panel>
         ))}
@@ -405,8 +410,13 @@ export function TopEndpointsPair({
     retry: false,
   });
 
-  const renderList = (rows: ApmRedRow[], kind: 'slow' | 'err', isLoading: boolean) => {
-    if (isLoading && rows.length === 0) return <Rows count={3} height="h-7" />;
+  const renderList = (
+    query: typeof slowQuery,
+    kind: 'slow' | 'err',
+  ) => {
+    const rows = query.data?.items ?? [];
+    if (query.isPending && rows.length === 0) return <Rows count={3} height="h-7" />;
+    if (query.isError && !query.data) return <BlockError message={errorMessage(query.error)} onRetry={() => void query.refetch()} />;
     if (rows.length === 0) return <Missing className="flex-1 items-center">{t('service.apm.noEndpoints')}</Missing>;
     const maxVal = Math.max(
       ...rows.map(r => (kind === 'slow' ? r.p95_ms : r.error_rate) ?? 0),
@@ -459,17 +469,19 @@ export function TopEndpointsPair({
         title={t('service.apm.topSlow')}
         scrollHeight="sm"
         scrollAt="lg"
+        warning={slowQuery.data && slowQuery.isError ? errorMessage(slowQuery.error) : undefined}
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}
       >
-        {renderList(slowQuery.data?.items ?? [], 'slow', slowQuery.isPending)}
+        {renderList(slowQuery, 'slow')}
       </HomePanel>
       <HomePanel
         title={t('service.apm.topError')}
         scrollHeight="sm"
         scrollAt="lg"
+        warning={errQuery.data && errQuery.isError ? errorMessage(errQuery.error) : undefined}
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}
       >
-        {renderList(errQuery.data?.items ?? [], 'err', errQuery.isPending)}
+        {renderList(errQuery, 'err')}
       </HomePanel>
     </div>
   );
@@ -555,10 +567,13 @@ export function ServiceEndpointsTab({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="relative w-full max-w-xs">
-          <Search size={13} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-          <Input value={search} onChange={e => setSearch(e.target.value)} placeholder={t('service.apm.searchEndpoint')} className="h-8 pl-8 text-xs" />
-        </div>
+        <SearchBox
+          value={search}
+          onChange={setSearch}
+          label={t('service.apm.searchEndpoint')}
+          placeholder={t('service.apm.searchEndpoint')}
+          className="w-full max-w-xs"
+        />
         {query.data && (
           <span className="text-xs text-dim tabular-nums">
             {t('service.apm.showingCount', { shown: rows.length, total: query.data.total })}
@@ -638,7 +653,7 @@ export function ServiceEndpointsTab({
               </Button>
               <Link
                 to={tracesHref(selector.service, undefined, { endpoint: activeEndpoint, from: range.start, to: range.end })}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-2.5 text-xs font-medium text-fg hover:bg-panel-2"
+                className={buttonClass({ size: 'sm' })}
               >
                 <GitBranch size={13} aria-hidden />
                 {t('service.jump.traces')}
@@ -699,8 +714,9 @@ export function ServiceInstancesTab({
       ) : rows.length === 0 ? (
         <Missing>{t('service.apm.noInstances')}</Missing>
       ) : (
-        <Table>
-          <THead>
+        <div className="overflow-x-auto">
+          <Table>
+            <THead>
             <Tr>
               <Th>{t('service.apm.cols.instance')}</Th>
               <Th>{t('service.status')}</Th>
@@ -750,7 +766,8 @@ export function ServiceInstancesTab({
               );
             })}
           </TBody>
-        </Table>
+          </Table>
+        </div>
       )}
     </Panel>
   );
@@ -792,8 +809,14 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
     return map;
   }, [upstreamEdges.data]);
 
-  const renderGroup = (title: string, relations: AssetRelation[], metricsMap: Map<string, ApmRedRow>) => (
-    <HomePanel title={title} count={relations.length} scrollHeight="md" scrollAt="lg">
+  const renderGroup = (title: string, relations: AssetRelation[], metricsMap: Map<string, ApmRedRow>, edgeQuery: typeof downstreamEdges) => (
+    <HomePanel
+      title={title}
+      count={relations.length}
+      scrollHeight="md"
+      scrollAt="lg"
+      warning={edgeQuery.isError ? errorMessage(edgeQuery.error) : undefined}
+    >
       {relations.length === 0 ? (
         <Missing className="flex-1 items-center">{t('service.noDependencies')}</Missing>
       ) : (
@@ -827,8 +850,8 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {renderGroup(t('service.upstream'), service.upstream ?? [], inMap)}
-      {renderGroup(t('service.downstream'), service.downstream ?? [], outMap)}
+      {renderGroup(t('service.upstream'), service.upstream ?? [], inMap, upstreamEdges)}
+      {renderGroup(t('service.downstream'), service.downstream ?? [], outMap, downstreamEdges)}
     </div>
   );
 }
@@ -927,7 +950,7 @@ export function ApmAlertTemplatesDrawer({
                     <span className="font-mono">{tpl.threshold} {tpl.unit}</span>
                   </p>
                 </div>
-                <Button size="sm" variant="primary" onClick={() => handleUse(tpl, query.data.labels)}>
+                <Button size="sm" variant="secondary" onClick={() => handleUse(tpl, query.data.labels)}>
                   <BellPlus size={13} aria-hidden />
                   {t('service.apm.createAlert')}
                 </Button>

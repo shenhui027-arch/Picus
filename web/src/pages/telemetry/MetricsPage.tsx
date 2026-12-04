@@ -5,8 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
-import { useMe } from '../../lib/session';
-import { Badge, Button, ChartSkeleton, EmptyState, FilterSelect, IconButton, InfoTip, Panel, PinnedPage, ToggleChips } from '../../ui';
+import { useIsAdmin } from '../../lib/session';
+import { Badge, Button, ChartSkeleton, EmptyState, FilterSelect, IconButton, InfoTip, Panel, PinnedPage, Segmented, Tooltip } from '../../ui';
 import { buildOverlaySeries } from './anomalyOverlay';
 import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader } from './ExploreTabs';
@@ -42,7 +42,7 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
   const hasPoints = series.some(s => s.points.some(([, value]) => value !== null));
 
   let body;
-  if (result.isError) {
+  if (result.isError && !result.data) {
     body = (
       <div className="flex flex-1 items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
         <EmptyState compact tone="bad" title={errorMessage(result.error)} action={<Button size="sm" onClick={() => void result.refetch()}>{t('common.retry')}</Button>} />
@@ -68,7 +68,11 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
             <h2 className="truncate text-sm font-semibold leading-5">{title}</h2>
             {!onClose && <InfoTip>{query}</InfoTip>}
           </div>
-          {onClose && <p className="mt-0.5 truncate font-mono text-[11px] leading-4 text-dim" title={query}>{query}</p>}
+          {onClose && (
+            <Tooltip content={query}>
+              <p tabIndex={0} className="mt-0.5 truncate rounded-sm font-mono text-[11px] leading-4 text-dim outline-offset-2">{query}</p>
+            </Tooltip>
+          )}
         </div>
         <GrafanaLink compact source="prometheus" query={query} range={range} label={t('common.grafana.openPanel')} />
         {onClose && <IconButton label={t('metrics.queryClose')} onClick={onClose}><X size={15} aria-hidden /></IconButton>}
@@ -143,9 +147,11 @@ function AnomalyOverlayCard({
             <h2 className="truncate text-sm font-semibold leading-5">{displayTitle}</h2>
             {title && <Badge tone="info">{t('metrics.anomalyCompare')}</Badge>}
           </div>
-          <p className="mt-0.5 truncate font-mono text-[11px] leading-4 text-dim" title={`${valueQuery} · ${upperQuery}`}>
-            {valueQuery} · {upperQuery}
-          </p>
+          <Tooltip content={`${valueQuery} · ${upperQuery}`}>
+            <p tabIndex={0} className="mt-0.5 truncate rounded-sm font-mono text-[11px] leading-4 text-dim outline-offset-2">
+              {valueQuery} · {upperQuery}
+            </p>
+          </Tooltip>
         </div>
         <GrafanaLink compact source="prometheus" query={valueQuery} range={range} label={t('common.grafana.openPanel')} />
         <IconButton label={t('metrics.queryClose')} onClick={onClose}><X size={15} aria-hidden /></IconButton>
@@ -164,7 +170,7 @@ function AnomalyOverlayCard({
 export function MetricsPage() {
   const { t } = useTranslation('telemetry');
   const queryClient = useQueryClient();
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const [params, setParams] = useSearchParams();
   const fixed = useMemo(() => fixedRange(params.get('from'), params.get('to')), [params]);
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
@@ -306,11 +312,10 @@ export function MetricsPage() {
           tab="metrics"
           query={
             <>
-              <ToggleChips
-                single
-                aria-label={t('metrics.title')}
-                value={[view]}
-                onChange={([next]) => changeView(next)}
+              <Segmented<'panels' | 'dialects'>
+                label={t('metrics.title')}
+                value={view}
+                onChange={changeView}
                 options={[
                   { value: 'panels', label: t('metrics.views.panels') },
                   { value: 'dialects', label: t('metrics.views.dialects') },
@@ -329,7 +334,7 @@ export function MetricsPage() {
               <>
                 <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />
                 <FilterSelect
-                  label={t('common.refresh')}
+                  label={t('metrics.autoRefresh')}
                   value={String(refreshSeconds)}
                   onChange={value => setRefreshSeconds(Number(value))}
                   options={refreshOptions.map(option => ({ value: String(option.seconds), label: t(`metrics.refreshOptions.${option.key}`) }))}
@@ -371,7 +376,7 @@ export function MetricsPage() {
             )}
           </div>
         )}
-        {panels.isError ? (
+        {panels.isError && !panels.data ? (
           <Panel>
             <SourceErrorState error={panels.error} onRetry={() => void retryProbe()} />
           </Panel>

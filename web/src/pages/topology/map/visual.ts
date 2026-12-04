@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { MapComponent, MapLink, MapStatus } from './api';
 
 export const CARD_HEIGHT = 44;
@@ -210,7 +211,33 @@ export function edgeWidthByTraffic(
   return { width: 1.25, tone: 'normal' };
 }
 
-const HEALTH_RANK: Record<MapStatus, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 };
+export const STATUS_RANK: Record<MapStatus, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 };
+
+/** Returns the topology status dot class matching `.flow-dot-*` CSS rules. */
+export function statusDotClass(status: MapStatus): string {
+  if (status === 'bad') return 'flow-dot-bad';
+  if (status === 'warn') return 'flow-dot-warn';
+  if (status === 'ok') return 'flow-dot-ok';
+  return 'flow-dot-unknown';
+}
+
+/** Observes `<html data-theme>` for canvas libraries that need `'light' | 'dark'`. */
+export function useColorMode(): 'dark' | 'light' {
+  const read = (): 'dark' | 'light' =>
+    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light'
+      ? 'light'
+      : 'dark';
+  const [mode, setMode] = useState<'dark' | 'light'>(read);
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => setMode(read()));
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    setMode(read());
+    return () => observer.disconnect();
+  }, []);
+  return mode;
+}
 
 export interface MapHealthSummary {
   tone: MapStatus;
@@ -230,10 +257,10 @@ export function summarizeMapHealth(
   const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   const abnormalComps = components
     .filter(c => c.status === 'bad' || c.status === 'warn')
-    .sort((a, b) => HEALTH_RANK[b.status] - HEALTH_RANK[a.status] || cmp(a.name, b.name));
+    .sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || cmp(a.name, b.name));
   const abnormalLinks = links
     .filter(l => l.status === 'bad' || l.status === 'warn')
-    .sort((a, b) => HEALTH_RANK[b.status] - HEALTH_RANK[a.status] || cmp(a.from, b.from) || cmp(a.to, b.to));
+    .sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || cmp(a.from, b.from) || cmp(a.to, b.to));
 
   if (abnormalComps.length > 0 || abnormalLinks.length > 0) {
     const hasBad =

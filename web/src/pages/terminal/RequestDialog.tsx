@@ -119,7 +119,7 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
                 <Field label={t('changeTitle')} error={tried && !draft.title.trim() ? t('required') : undefined}>
                   {control => <Input {...control} maxLength={200} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} />}
                 </Field>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <Field label={t('changeComponent')}>
                     {control => <Input {...control} maxLength={100} placeholder="nginx" value={draft.component} onChange={event => setDraft({ ...draft, component: event.target.value })} />}
                   </Field>

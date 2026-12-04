@@ -1,8 +1,8 @@
-import { Plus, Search } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCatalogEntries, type CatalogEntrySummary } from '../../../lib/catalog';
-import { Button, Drawer, Input, useKept } from '../../../ui';
+import { Button, Drawer, EmptyState, SearchBox, SkeletonRows, useKept } from '../../../ui';
 import { SourceBadge, useCanEditCatalog } from '../../../ui/catalog';
 import { cx } from '../../../ui/cx';
 import { catalogEntry, useCatalog } from '../catalog';
@@ -58,15 +58,18 @@ function List({ rows, selected, onSelect, onCreate, canEdit, pending }: {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-panel-2 p-3">
-        <div className="relative min-w-0 flex-1">
-          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-          <Input aria-label={t('list.search')} value={query} onChange={e => setQuery(e.target.value)} placeholder={t('list.search')} className="pl-8" />
-        </div>
-        {canEdit && <Button size="sm" variant="primary" onClick={onCreate} aria-label={t('list.new')}><Plus size={14} aria-hidden />{t('list.newShort')}</Button>}
+        <SearchBox
+          label={t('list.search')}
+          value={query}
+          onChange={setQuery}
+          placeholder={t('list.search')}
+          className="min-w-0 flex-1"
+        />
+        {canEdit && <Button variant="primary" onClick={onCreate} aria-label={t('list.new')}><Plus size={14} aria-hidden />{t('list.newShort')}</Button>}
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
-        {pending && [0, 1, 2, 3, 4, 5].map(i => <div key={i} className="ui-skeleton mx-1 my-1.5 h-10 rounded-lg" />)}
-        {!pending && shown.length === 0 && <p className="m-0 px-3 py-6 text-[13px] text-dim">{t('list.empty')}</p>}
+        {pending && <SkeletonRows rows={6} />}
+        {!pending && shown.length === 0 && <EmptyState compact title={t('list.empty')} />}
         {groups.map(g => (
           <div key={g.kind} className="mb-2">
             <div className="flex items-center gap-2 px-2.5 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-dim">

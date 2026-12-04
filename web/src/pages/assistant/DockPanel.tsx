@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { assistantDock, useAssistantDock } from '../../lib/assistantDock';
-import { IconButton } from '../../ui';
+import { IconButton, Tooltip } from '../../ui';
 import { Chat, type ChatHeader } from './Chat';
 import { HistoryMenu } from './HistoryMenu';
 
@@ -14,9 +14,11 @@ function DockHeader({ id, title, busy, canNew, canConvert, onConvert, onNew, onO
   return (
     <header className="flex h-12 shrink-0 items-center gap-0.5 border-b border-panel-2 bg-sidebar pl-4 pr-2">
       <Sparkles size={14} aria-hidden className="mr-1.5 shrink-0 text-accent-fg" />
-      <h2 className="m-0 min-w-0 flex-1 truncate pr-2 text-sm font-semibold leading-5" title={title}>
-        {title}
-      </h2>
+      <Tooltip content={title}>
+        <h2 className="m-0 min-w-0 flex-1 truncate pr-2 text-sm font-semibold leading-5">
+          {title}
+        </h2>
+      </Tooltip>
       {canConvert && (
         <IconButton label={t('convert.actionConversation')} onClick={onConvert}>
           <FileText size={14} aria-hidden />

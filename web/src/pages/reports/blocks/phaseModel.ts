@@ -79,7 +79,7 @@ export function formatPhaseDuration(durationMs: number, isEn: boolean): string {
   if (!Number.isFinite(durationMs) || durationMs < 0) return '—';
   if (durationMs < 1000) return isEn ? '<1 s' : '<1 秒';
   const totalSec = Math.round(durationMs / 1000);
-  if (totalSec < 60) return `${totalSec} s`;
+  if (totalSec < 60) return isEn ? `${totalSec} s` : `${totalSec} 秒`;
   const totalMin = Math.floor(totalSec / 60);
   const remSec = totalSec % 60;
   if (totalMin < 60) {

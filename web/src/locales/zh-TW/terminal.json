@@ -32,8 +32,7 @@
     "end": "結束",
     "replay": "回放",
     "terminate": "強制結束",
-    "summary": "共 {{count}} 條終端時間窗",
-    "expandHint": "點選任意行展開或收起會話與檔案傳輸記錄"
+    "summary": "共 {{count}} 條終端時間窗"
   },
   "windowDetail": {
     "terminals": "終端",

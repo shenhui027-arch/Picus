@@ -1,8 +1,8 @@
 import { TriangleAlert } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
-import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
+import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 import { formatTokens, fullTokens } from '../../lib/tokens';
 import type { Usage } from './types';
 
@@ -45,6 +45,7 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
   function cancelHover() {
     clearTimeout(timer.current);
   }
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   const total = parts.reduce((sum, part) => sum + (usage?.parts?.[part.key] ?? 0), 0);
   // Against the window when it is known, otherwise as shares of what was used.
@@ -109,9 +110,9 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
             ) : t('usage.used')}
           </span>
           <span className="ml-auto tabular-nums text-muted">
-            {used > 0 ? <span title={fullTokens(used)}>{formatTokens(used)}</span> : '—'}
+            {used > 0 ? <Tooltip content={fullTokens(used)}><span tabIndex={0}>{formatTokens(used)}</span></Tooltip> : '—'}
             <span className="text-dim"> / </span>
-            {capacity > 0 ? <span title={fullTokens(capacity)}>{formatTokens(capacity)}</span> : <span className="text-dim">{t('usage.unknown')}</span>}
+            {capacity > 0 ? <Tooltip content={fullTokens(capacity)}><span tabIndex={0}>{formatTokens(capacity)}</span></Tooltip> : <span className="text-dim">{t('usage.unknown')}</span>}
           </span>
         </div>
         {reported && (
@@ -127,7 +128,9 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
                 <li key={part.key} className="flex items-center gap-2 text-xs leading-[18px]">
                   <span className={`size-2 shrink-0 rounded-sm ${part.color}`} aria-hidden />
                   <span className="text-muted">{t(`usage.parts.${part.key}`)}</span>
-                  <span className="ml-auto tabular-nums text-fg" title={fullTokens(usage!.parts![part.key])}>{t('usage.approx', { value: formatTokens(usage!.parts![part.key]) })}</span>
+                  <Tooltip content={fullTokens(usage!.parts![part.key])}>
+                    <span tabIndex={0} className="ml-auto tabular-nums text-fg">{t('usage.approx', { value: formatTokens(usage!.parts![part.key]) })}</span>
+                  </Tooltip>
                 </li>
               ))}
             </ul>
@@ -149,10 +152,10 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
           <div className="flex items-center gap-3 border-t border-line pt-2.5 text-xs leading-[18px]">
             <span className="text-dim">{t('usage.total')}</span>
             <span className="ml-auto tabular-nums text-muted">
-              {t('usage.input')} <span className="text-fg" title={fullTokens(usage.input_tokens)}>{formatTokens(usage.input_tokens)}</span>
+              {t('usage.input')} <Tooltip content={fullTokens(usage.input_tokens)}><span tabIndex={0} className="text-fg">{formatTokens(usage.input_tokens)}</span></Tooltip>
             </span>
             <span className="tabular-nums text-muted">
-              {t('usage.output')} <span className="text-fg" title={fullTokens(usage.output_tokens)}>{formatTokens(usage.output_tokens)}</span>
+              {t('usage.output')} <Tooltip content={fullTokens(usage.output_tokens)}><span tabIndex={0} className="text-fg">{formatTokens(usage.output_tokens)}</span></Tooltip>
             </span>
           </div>
         )}

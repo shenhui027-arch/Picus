@@ -9,5 +9,5 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/server:/src" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
   -w /src -e PICUS_GITFETCH_LIVE=1 -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" \
-  -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" golang:1.24-alpine \
+  -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" golang:1.27-alpine \
   go test -count=1 -v -run TestLiveServers -timeout 10m ./internal/gitfetch/

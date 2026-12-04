@@ -309,9 +309,11 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
     summary = withDuration ? t(key, { duration: seconds(elapsed!) }) : t(key);
     head = (
       <>
-        <span className={`shrink-0 ${state === 'failed' ? 'text-bad-text' : ''}`} title={withDuration ? t('activity.durationHint') : undefined}>
-          {summary}
-        </span>
+        <Tooltip content={t('activity.durationHint')} disabled={!withDuration}>
+          <span className={`shrink-0 ${state === 'failed' ? 'text-bad-text' : ''}`}>
+            {summary}
+          </span>
+        </Tooltip>
         <Counts parts={parts} />
       </>
     );

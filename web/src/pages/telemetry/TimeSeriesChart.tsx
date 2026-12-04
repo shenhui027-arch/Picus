@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
-import { formatTime, formatUnit, useSiteTimezone, type TimeRange } from './common';
+import { useTimezone } from '../../lib/session';
+import { Tooltip } from '../../ui';
+import { formatTime, formatUnit, type TimeRange } from './common';
 import { readChartTheme, seriesColor } from '../../ui/chart/theme';
 
 export interface ChartSeries {
@@ -109,7 +111,7 @@ export function TimeSeriesChart({
   onZoom?: (next: TimeRange) => void;
 }) {
   const { t, i18n } = useTranslation('telemetry');
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   const host = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
   const [hiddenIndices, setHiddenIndices] = useState<Set<number>>(() => new Set());
@@ -378,34 +380,35 @@ export function TimeSeriesChart({
             const sUnit = s.axis === 'y2' && y2Unit ? y2Unit : unit;
             return (
               <li key={`${i}-${s.name}`} className="flex min-w-0 max-w-full items-center">
-                <button
-                  type="button"
-                  onClick={e => toggleSeries(i, e)}
-                  title={series.length > 1 ? t('metrics.legendHint') : s.name}
-                  className={`flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-opacity hover:bg-panel-2 ${
-                    hidden ? 'opacity-35 line-through' : ''
-                  } ${series.length > 1 ? 'cursor-pointer' : 'cursor-default'}`}
-                >
-                  {s.dash ? (
-                    <span
-                      aria-hidden
-                      className="h-0 w-3.5 shrink-0 border-t-2 border-dashed"
-                      style={{ borderColor: swatch }}
-                    />
-                  ) : (
-                    <span
-                      aria-hidden
-                      className="h-2 w-3.5 shrink-0 rounded-sm"
-                      style={{ background: swatch }}
-                    />
-                  )}
-                  <span className="truncate" title={s.name}>{s.name}</span>
-                  {safeHover !== null && !hidden && (
-                    <span className="shrink-0 font-medium tabular-nums text-fg">
-                      {value == null ? '—' : formatUnit(value, sUnit)}
-                    </span>
-                  )}
-                </button>
+                <Tooltip content={series.length > 1 ? `${s.name} · ${t('metrics.legendHint')}` : s.name}>
+                  <button
+                    type="button"
+                    onClick={e => toggleSeries(i, e)}
+                    className={`flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-opacity hover:bg-panel-2 ${
+                      hidden ? 'opacity-35 line-through' : ''
+                    } ${series.length > 1 ? 'cursor-pointer' : 'cursor-default'}`}
+                  >
+                    {s.dash ? (
+                      <span
+                        aria-hidden
+                        className="h-0 w-3.5 shrink-0 border-t-2 border-dashed"
+                        style={{ borderColor: swatch }}
+                      />
+                    ) : (
+                      <span
+                        aria-hidden
+                        className="h-2 w-3.5 shrink-0 rounded-sm"
+                        style={{ background: swatch }}
+                      />
+                    )}
+                    <span className="truncate">{s.name}</span>
+                    {safeHover !== null && !hidden && (
+                      <span className="shrink-0 font-medium tabular-nums text-fg">
+                        {value == null ? '—' : formatUnit(value, sUnit)}
+                      </span>
+                    )}
+                  </button>
+                </Tooltip>
               </li>
             );
           })}

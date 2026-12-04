@@ -29,6 +29,7 @@ export function NodesTab({ cluster, head }: { cluster: number; head: ReactNode }
       }}
       query={nodes} page={filters.page} onPage={page => filters.set({ page: String(page) })}
       label={t('tabs.nodes')} empty={q ? t('list.noMatch') : t('nodes.empty')}
+      onClearFilters={q ? () => filters.set({ q: '' }) : undefined}
     >
       {items => (
         <Table className="min-w-[1040px]">

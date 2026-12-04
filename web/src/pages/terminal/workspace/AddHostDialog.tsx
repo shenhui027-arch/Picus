@@ -1,7 +1,7 @@
 import { ArrowUpRight, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Dialog, DialogContent, EmptyState, Spinner } from '../../../ui';
+import { Button, Dialog, DialogContent, EmptyState, SkeletonRows } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { clockText, useNow } from '../clock';
 import { maxShells, useUsableWindows, type TerminalWindow } from './api';
@@ -51,9 +51,16 @@ export function AddHostDialog({ open, attached, onOpenChange, onPick, onClosed }
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="sm" align="top" title={t('hosts.addTitle')} onCloseAutoFocus={event => { event.preventDefault(); onClosed(); }}>
         {windows.isPending ? (
-          <div className="grid place-items-center py-8"><Spinner /></div>
-        ) : windows.isError ? (
-          <EmptyState compact tone="bad" title={t('hosts.failed')}>{windows.error.message}</EmptyState>
+          <SkeletonRows rows={3} />
+        ) : windows.isError && !windows.data ? (
+          <EmptyState
+            compact
+            tone="bad"
+            title={t('hosts.failed')}
+            action={<Button size="sm" onClick={() => void windows.refetch()}>{t('files.retry')}</Button>}
+          >
+            {windows.error.message}
+          </EmptyState>
         ) : items.length === 0 ? (
           <EmptyState
             compact

@@ -1,7 +1,7 @@
 import { Pencil, Plus, ShieldAlert, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, DialogFooter, Field, IconButton, Input, Textarea } from '../../../ui';
+import { Button, Dialog, DialogContent, DialogFooter, EmptyState, Field, IconButton, Input, Textarea, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { matchDangerousPatterns } from './paste';
 import { oneLine, snippetLimits, snippetTitle, useSnippets, type Snippet } from './snippets';
@@ -92,7 +92,7 @@ export function SnippetsDialog({ open, start, canFill, onFill, onOpenChange, onC
               </div>
             )}
             {snippets.length === 0 ? (
-              <p className="m-0 py-6 text-center text-[13px] text-dim">{t('snippets.empty')}</p>
+              <EmptyState compact title={t('snippets.empty')} />
             ) : (
               <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
                 {snippets.map((snippet, index) => {
@@ -120,9 +120,19 @@ export function SnippetsDialog({ open, start, canFill, onFill, onOpenChange, onC
               </ul>
             )}
             <DialogFooter>
-              <Button variant="primary" data-autofocus autoFocus disabled={full} title={full ? t('snippets.full', { max: snippetLimits.count }) : undefined} onClick={() => setDraft({ name: '', command: '' })}>
-                <Plus size={14} aria-hidden />{t('snippets.new')}
-              </Button>
+              {full ? (
+                <Tooltip content={t('snippets.full', { max: snippetLimits.count })}>
+                  <span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">
+                    <Button variant="primary" disabled>
+                      <Plus size={14} aria-hidden />{t('snippets.new')}
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : (
+                <Button variant="primary" data-autofocus autoFocus onClick={() => setDraft({ name: '', command: '' })}>
+                  <Plus size={14} aria-hidden />{t('snippets.new')}
+                </Button>
+              )}
             </DialogFooter>
           </>
         )}

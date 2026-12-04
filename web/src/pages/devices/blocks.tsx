@@ -2,7 +2,7 @@ import { ChevronRight, CircleDashed, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Badge, Tooltip } from '../../ui';
+import { Badge, buttonClass, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { sourceName, tt, typeName } from '../topology/format';
 import { kindLayer, layerChip, statusTone } from '../topology/labels';
@@ -60,14 +60,12 @@ export function IconLink({ to, label, children }: { to: string; label: string; c
   );
 }
 
-const jumpLink = 'motion-fast inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-3 text-[13px] font-medium transition-colors';
-
 /** A way to another page; without `to` it is shown disabled with `reason` on hover, never as a link that leads nowhere. */
 export function JumpLink({ to, reason, children }: { to: string | null; reason?: string; children: ReactNode }) {
-  if (to) return <Link to={to} className={cx(jumpLink, 'bg-panel text-fg hover:bg-panel-2')}>{children}</Link>;
+  if (to) return <Link to={to} className={buttonClass()}>{children}</Link>;
   return (
     <Tooltip content={reason}>
-      <span role="link" tabIndex={0} aria-disabled="true" className={cx(jumpLink, 'cursor-not-allowed text-dim opacity-60')}>{children}</span>
+      <span role="link" tabIndex={0} aria-disabled="true" className={cx(buttonClass(), 'cursor-not-allowed border-line text-dim opacity-60 hover:bg-panel active:scale-100')}>{children}</span>
     </Tooltip>
   );
 }

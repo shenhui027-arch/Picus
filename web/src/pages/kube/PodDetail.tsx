@@ -5,7 +5,7 @@ import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatDateTime, formatNumber } from '../../lib/format';
-import { useMe, useTimezone } from '../../lib/session';
+import { useCanOperate, useTimezone } from '../../lib/session';
 import { Badge, CopyButton, IconButton, Labels, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusDot, Switch, Tabs, TabsList, TabsTrigger, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { ObjectMetrics } from '../devices/HostMetrics';
@@ -23,9 +23,9 @@ export function PodView({ cluster, namespace, name }: { cluster: number; namespa
   const pod = usePod(cluster, { namespace, name });
   const [tab, setTab] = useState<PodTab>('overview');
   // The log route wants operator; a refusal anyway (a stale role) drops the tab instead of showing an error.
-  const role = useMe().data?.role;
+  const canOperate = useCanOperate();
   const [denied, setDenied] = useState(false);
-  const canLogs = (role === 'admin' || role === 'operator') && !denied;
+  const canLogs = canOperate && !denied;
   const podTabs: PodTab[] = canLogs ? ['overview', 'metrics', 'containers', 'events', 'logs'] : ['overview', 'metrics', 'containers', 'events'];
   if (pod.isPending) return <DetailSkeleton />;
   if (pod.isError && !pod.data) return <ViewError error={pod.error} onRetry={() => void pod.refetch()} />;

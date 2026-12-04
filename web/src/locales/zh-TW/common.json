@@ -83,6 +83,7 @@
     "defaultErrorHint": "暫時無法讀取狀態，可嘗試重新整理",
     "states": {
       "absent": "未接入",
+      "empty": "暫無",
       "error": "無法讀取"
     },
     "badges": {
@@ -95,6 +96,7 @@
       "abnormal": "有故障",
       "attention": "需關注",
       "unknownMajority": "多數未知",
+      "partial": "部分未知",
       "ready": "已接入"
     },
     "metrics": {
@@ -194,6 +196,9 @@
       "servicesTitle": "服務健康",
       "allServices": "全部服務",
       "abnormalServices": "檢視異常",
+      "serviceCol": "服務",
+      "statusCol": "狀態",
+      "trendCol": "趨勢",
       "errorRate": "錯誤率",
       "latencyP99": "P99",
       "topologyTitle": "拓撲概覽",

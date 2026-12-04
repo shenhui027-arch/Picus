@@ -1,10 +1,9 @@
-import { Check, Pencil, PlugZap, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Check, Pencil, PlugZap, ShieldCheck, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, Spinner, StatusDot, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
-import { TableSkeleton } from '../settings/parts';
+import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, SkeletonRows, Spinner, StaleStrip, StatusDot, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
 import { useClusters, useDeleteCluster, useTestCluster, type Cluster, type TestResult } from './api';
 import { ClusterDialog } from './ClusterDialog';
 import { InsecureMarks, isPlainHTTP, useReasonText } from './parts';
@@ -24,6 +23,7 @@ export function ClustersSection() {
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
+      {clusters.data && clusters.isError && <StaleStrip onRetry={() => void clusters.refetch()} />}
       <Panel
         title={t('settings.title')}
         className="overflow-hidden"
@@ -34,9 +34,14 @@ export function ClustersSection() {
           </div>
         )}
       >
-        {clusters.isPending && <TableSkeleton rows={3} label={t('loading')} />}
-        {clusters.isError && (
-          <EmptyState tone="bad" title={clusters.error.message} action={<Button size="sm" onClick={() => void clusters.refetch()}>{t('retry')}</Button>} />
+        {clusters.isPending && <SkeletonRows rows={3} label={t('loading')} />}
+        {clusters.isError && !clusters.data && (
+          <EmptyState
+            tone="bad"
+            icon={<TriangleAlert size={18} strokeWidth={1.8} />}
+            title={clusters.error.message}
+            action={<Button size="sm" onClick={() => void clusters.refetch()}>{t('retry')}</Button>}
+          />
         )}
         {clusters.data && items.length === 0 && (
           <EmptyState title={t('settings.empty')} action={<Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>} />
@@ -145,13 +150,21 @@ function ClusterRow({ cluster, selected, onEdit, onRemove }: { cluster: Cluster;
             {cluster.device_name
               ? <span className="truncate">{cluster.device_name}</span>
               : <span className="text-bad-text">{t('settings.deviceGone')}</span>}
-            {cluster.api_url && <span className="truncate font-mono text-xs text-dim" title={cluster.api_url}>{cluster.api_url}</span>}
+            {cluster.api_url && (
+              <Tooltip content={<span className="break-all font-mono">{cluster.api_url}</span>}>
+                <span tabIndex={0} className="truncate font-mono text-xs text-dim outline-offset-2">{cluster.api_url}</span>
+              </Tooltip>
+            )}
             <InsecureMarks tls={!cluster.tls_verify} plain={isPlainHTTP(cluster.api_url)} />
           </span>
         ) : (
           <span className="flex min-w-0 flex-col items-start gap-0.5">
             {cluster.api_url
-              ? <span className="block max-w-full truncate font-mono text-xs text-code-fg" title={cluster.api_url}>{cluster.api_url}</span>
+              ? (
+                <Tooltip content={<span className="break-all font-mono">{cluster.api_url}</span>}>
+                  <span tabIndex={0} className="block max-w-full truncate font-mono text-xs text-code-fg outline-offset-2">{cluster.api_url}</span>
+                </Tooltip>
+              )
               : <span className="text-dim">—</span>}
             <InsecureMarks tls={!cluster.tls_verify} plain={isPlainHTTP(cluster.api_url)} />
           </span>

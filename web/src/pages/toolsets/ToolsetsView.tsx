@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { ChevronRight, Lock, Plus } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Lock, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { diffValues, fieldRule, issueAt, unclaimedIssues, useCatalogRestore, useFieldRules, type CatalogEntry, type FieldRule } from '../../lib/catalog';
@@ -50,7 +50,7 @@ export function ToolsetsView() {
   ], [t, tools.data]);
 
   if (all.error) {
-    return <EmptyState tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
+    return <EmptyState tone="bad" icon={<AlertTriangle size={20} />} title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
   }
   if (!all.data) {
     return <div role="status" aria-label={t('load.loading')} className="flex flex-col gap-3 p-5">{[0, 1, 2].map(i => <div key={i} className="ui-skeleton h-16 rounded-xl" />)}</div>;
@@ -61,13 +61,13 @@ export function ToolsetsView() {
   const shared = { fields, rules, canEdit, tools: tools.data, families, onCandidate: setCandidate };
 
   return (
-    <div className="grid gap-4 p-3 md:gap-5 md:p-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+    <div className="grid gap-4 md:gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
       <div className="flex min-w-0 flex-col gap-2.5">
         <div className="flex items-center gap-2">
           <h3 className="m-0 text-sm font-semibold">{t('title')}</h3>
           <span className="text-xs tabular-nums text-dim">{entries.length}</span>
           {canEdit && !creating && (
-            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { setCreating(true); setOpen(null); }}><Plus size={14} aria-hidden />{t('add')}</Button>
+            <Button size="sm" variant="primary" className="ml-auto" onClick={() => { setCreating(true); setOpen(null); }}><Plus size={14} aria-hidden />{t('add')}</Button>
           )}
         </div>
         {creating && <RuleCard entry={null} open existing={entries.map(e => e.key)} onToggle={() => {}} onDone={id => { setCreating(false); setOpen(id ?? null); setCandidate(null); }} {...shared} />}
@@ -149,9 +149,10 @@ function RuleCard({ entry, open, onToggle, onDone, existing, fields, rules, canE
   useEffect(() => {
     const next = dirty && key ? value : null;
     const sig = JSON.stringify(next);
-    if (sig === lastSent.current) return;
+    const prev = lastSent.current;
+    if (sig === prev) return;
     lastSent.current = sig;
-    if (next || lastSent.current !== null) onCandidate(next);
+    if (next || prev !== null) onCandidate(next);
   }, [valueKey, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const lock = (f: ListField) => fieldRule(rules, path(f))?.note;
@@ -306,7 +307,7 @@ function KindChips({ locked, value, onChange, lockNote, disabled }: { locked: st
           <button key={k} type="button" aria-pressed={on} disabled={disabled || isLocked}
             onClick={() => onChange(value.includes(k) ? value.filter(x => x !== k) : [...value, k])}
             className={cx(
-              'motion-fast inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[13px] transition-[background-color,border-color,color,transform] active:scale-[0.97]',
+              'motion-fast inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] transition-[background-color,border-color,color,transform] active:scale-[0.97]',
               on ? 'border-accent bg-accent-soft font-medium text-accent-text' : 'border-line-strong bg-bg text-muted hover:border-dim hover:text-fg',
               isLocked && 'cursor-default border-accent/50 bg-accent-soft/50 active:scale-100',
               disabled && !isLocked && 'cursor-not-allowed opacity-60',
@@ -315,7 +316,7 @@ function KindChips({ locked, value, onChange, lockNote, disabled }: { locked: st
             {t(`kinds.${k}`)}
           </button>
         );
-        return isLocked ? <Tooltip key={k} content={lockNote ?? t('locked')}><span className="inline-flex">{chip}</span></Tooltip> : chip;
+        return isLocked ? <Tooltip key={k} content={lockNote ?? t('locked')}><span tabIndex={0} className="inline-flex">{chip}</span></Tooltip> : chip;
       })}
     </div>
   );
@@ -431,7 +432,7 @@ function ToolList({ title, items, text, by, tone, more, moreCount }: {
             </span>
           </Tooltip>
         ))}
-        {more && <button type="button" onClick={more} className="motion-fast h-6 rounded-md px-2 text-xs text-accent-fg transition-colors hover:bg-panel-2">{t('try.more', { count: moreCount })}</button>}
+        {more && <Button size="sm" variant="ghost" onClick={more} className="text-xs text-accent-fg">{t('try.more', { count: moreCount })}</Button>}
       </div>
     </div>
   );

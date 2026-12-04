@@ -1,6 +1,6 @@
 import { forwardRef, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Tooltip } from '../../../ui';
+import { IconButton, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { keyLabel } from './shortcuts';
 
@@ -13,19 +13,19 @@ export function Kbd({ children }: { children: ReactNode }) {
  * A small icon button of the workspace's bars. `label` is its accessible name; the tooltip adds the
  * shortcut when there is one. It forwards its ref, so it can be a popover trigger.
  */
-export const BarButton = forwardRef<HTMLButtonElement, ComponentProps<'button'> & { label: string; shortcut?: string; active?: boolean }>(
-  function BarButton({ label, shortcut, active, className, ...props }, ref) {
+export const BarButton = forwardRef<HTMLButtonElement, ComponentProps<'button'> & { label: string; shortcut?: string; active?: boolean; tone?: 'danger' }>(
+  function BarButton({ label, shortcut, active, tone, className, ...props }, ref) {
     const button = (
-      <button
+      <IconButton
         ref={ref}
-        type="button"
-        aria-label={label}
+        label={label}
+        tooltip={false}
+        tone={tone}
         aria-keyshortcuts={shortcut ? `Alt+Shift+${shortcut}` : undefined}
         aria-pressed={active}
         {...props}
         className={cx(
-          'motion-fast grid size-7 shrink-0 place-items-center rounded-md transition-[background-color,color,transform] active:scale-95 disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-panel-2 data-[state=open]:text-fg',
-          active ? 'bg-accent-soft text-accent-text hover:bg-accent-soft' : 'text-dim hover:bg-panel-2 hover:text-fg',
+          active && 'bg-accent-soft text-accent-text hover:bg-accent-soft',
           className,
         )}
       />

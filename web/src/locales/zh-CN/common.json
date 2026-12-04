@@ -83,6 +83,7 @@
     "defaultErrorHint": "暂时无法读取状态，可尝试刷新",
     "states": {
       "absent": "未接入",
+      "empty": "暂无",
       "error": "无法读取"
     },
     "badges": {
@@ -95,6 +96,7 @@
       "abnormal": "有故障",
       "attention": "需关注",
       "unknownMajority": "多数未知",
+      "partial": "部分未知",
       "ready": "已接入"
     },
     "metrics": {
@@ -194,6 +196,9 @@
       "servicesTitle": "服务健康",
       "allServices": "全部服务",
       "abnormalServices": "查看异常",
+      "serviceCol": "服务",
+      "statusCol": "状态",
+      "trendCol": "趋势",
       "errorRate": "错误率",
       "latencyP99": "P99",
       "topologyTitle": "拓扑概览",

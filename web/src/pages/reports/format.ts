@@ -1,3 +1,4 @@
+import i18n from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { formatSpan } from '../investigate/format';
 import { pickScale, type ValueScale } from './blocks/chart/reportChartTheme';
@@ -235,7 +236,10 @@ export function formatMetricValue(
 ): string {
   if (value === null || value === undefined || value === '') return empty;
   if (typeof value === 'string') return value;
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'boolean') {
+    const isZh = (i18n.resolvedLanguage ?? i18n.language ?? '').startsWith('zh');
+    return isZh ? (value ? '是' : '否') : (value ? 'Yes' : 'No');
+  }
   if (typeof value !== 'number' || Number.isNaN(value)) return empty;
 
   const u = (unit ?? '').trim();

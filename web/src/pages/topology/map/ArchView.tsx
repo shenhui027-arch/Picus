@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { Activity, Download, Maximize2, Minus, Plus, SlidersHorizontal } from 'lucide-react';
 import {
   Button,
+  EmptyState,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -22,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
+  Tooltip,
 } from '../../../ui';
 import { codeText } from '../format';
 import type { MapStatus, MapView } from './api';
@@ -50,7 +52,7 @@ import {
   type PlacedChipRect,
 } from './archTheme';
 import { computeFitViewport } from './FlowView';
-import { estimateTextWidth, middleEllipsisToWidth, statusDotShape, summarizeMapHealth } from './visual';
+import { estimateTextWidth, middleEllipsisToWidth, statusDotClass, statusDotShape, summarizeMapHealth } from './visual';
 
 const LINKED_ROWS: readonly ArchRow[] = ['users', 'access', 'app', 'middleware', 'data'];
 const MIN_ZOOM = 0.35;
@@ -66,13 +68,6 @@ export function sliceOverflowPreview(
 ): { visible: ArchChipItem[]; remaining: number } {
   const visible = members.slice(0, limit);
   return { visible, remaining: Math.max(0, members.length - visible.length) };
-}
-
-function statusDotClass(status: MapStatus): string {
-  if (status === 'bad') return 'flow-dot-bad';
-  if (status === 'warn') return 'flow-dot-warn';
-  if (status === 'ok') return 'flow-dot-ok';
-  return 'flow-dot-unknown';
 }
 
 export function fitArchViewport(
@@ -996,7 +991,6 @@ export function ArchSvg({
 export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (nodeId: number) => void }) {
   const { t } = useTranslation('topology');
   const stageRef = useRef<HTMLDivElement>(null);
-  const legendRef = useRef<HTMLDivElement>(null);
   const statusSwitchId = useId();
   const protoSwitchId = useId();
   const overflowTooltipId = useId();
@@ -1009,7 +1003,6 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [exportOpen, setExportOpen] = useState(false);
-  const [legendOpen, setLegendOpen] = useState(false);
   const [viewport, setViewport] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [transform, setTransform] = useState<{ x: number; y: number; zoom: number }>({ x: 0, y: 0, zoom: 1 });
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
@@ -1103,23 +1096,6 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
     obs.observe(el);
     return () => obs.disconnect();
   }, []);
-
-  // Close legend popover on outside click / Escape.
-  useEffect(() => {
-    if (!legendOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (!legendRef.current?.contains(e.target as Node)) setLegendOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLegendOpen(false);
-    };
-    window.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [legendOpen]);
 
   const fitToViewport = useCallback(
     (target = arch, vp = viewport) => {
@@ -1525,22 +1501,31 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
             <span className="text-xs text-muted">{labels.orphanCount(arch.model.orphanCount)}</span>
           )}
 
-          <div className="ml-auto flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-2 text-[13px] text-fg">
-              <Switch id={statusSwitchId} checked={showStatus} onCheckedChange={setShowStatus} />
-              <label htmlFor={statusSwitchId} className="cursor-pointer select-none whitespace-nowrap">
-                {t('arch.showStatus')}
-              </label>
-            </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="secondary">
+                  <SlidersHorizontal size={13} aria-hidden />
+                  <span>{t('filter.displayOptions')}</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-56 space-y-2.5 p-3">
+                <div className="flex items-center justify-between gap-2 text-[13px] text-fg">
+                  <label htmlFor={statusSwitchId} className="cursor-pointer select-none">
+                    {t('arch.showStatus')}
+                  </label>
+                  <Switch id={statusSwitchId} checked={showStatus} onCheckedChange={setShowStatus} />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[13px] text-fg">
+                  <label htmlFor={protoSwitchId} className="cursor-pointer select-none">
+                    {t('arch.showProtocols')}
+                  </label>
+                  <Switch id={protoSwitchId} checked={showProtocols} onCheckedChange={setShowProtocols} />
+                </div>
+              </PopoverContent>
+            </Popover>
 
-            <span className="inline-flex items-center gap-2 text-[13px] text-fg">
-              <Switch id={protoSwitchId} checked={showProtocols} onCheckedChange={setShowProtocols} />
-              <label htmlFor={protoSwitchId} className="cursor-pointer select-none whitespace-nowrap">
-                {t('arch.showProtocols')}
-              </label>
-            </span>
-
-            <Button size="sm" variant="secondary" onClick={() => setExportOpen(true)}>
+            <Button variant="secondary" onClick={() => setExportOpen(true)}>
               <Download size={14} aria-hidden />
               <span>{t('arch.export')}</span>
             </Button>
@@ -1565,27 +1550,44 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
             if (sysId) toggleSystemExpand(sysId);
           }}
         >
-          <div
-            style={{
-              transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.zoom})`,
-              transformOrigin: '0 0',
-              width: arch.width,
-              height: arch.height,
-            }}
-          >
-            <ArchSvg
-              arch={arch}
-              theme="screen"
-              showStatus={showStatus}
-              showProtocols={showProtocols}
-              highlight={highlight}
-              focusedKey={focusedKey}
-              overflowTooltipId={overflowTooltipId}
-              onHover={setHoveredKey}
-              onFocusKey={setFocusedKey}
-              onSelect={handleSelectKey}
-            />
-          </div>
+          {arch.model.blocks.length === 0 && arch.model.bands.length === 0 ? (
+            <div className="flex h-full items-center justify-center p-6">
+              <EmptyState
+                title={t('arch.emptyTitle')}
+                action={
+                  selectedSystem !== 'all' ? (
+                    <Button size="sm" onClick={() => setSelectedSystem('all')}>
+                      {t('arch.showGlobal')}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {selectedSystem !== 'all' ? t('arch.emptyAppHint') : undefined}
+              </EmptyState>
+            </div>
+          ) : (
+            <div
+              style={{
+                transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.zoom})`,
+                transformOrigin: '0 0',
+                width: arch.width,
+                height: arch.height,
+              }}
+            >
+              <ArchSvg
+                arch={arch}
+                theme="screen"
+                showStatus={showStatus}
+                showProtocols={showProtocols}
+                highlight={highlight}
+                focusedKey={focusedKey}
+                overflowTooltipId={overflowTooltipId}
+                onHover={setHoveredKey}
+                onFocusKey={setFocusedKey}
+                onSelect={handleSelectKey}
+              />
+            </div>
+          )}
 
           {/* Hover / Focus Tooltip */}
           {tooltipInfo && (() => {
@@ -1709,98 +1711,97 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
 
           {/* Legend & Zoom Controls */}
           <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
-            <div ref={legendRef} className="relative">
-              <button
-                type="button"
-                aria-expanded={legendOpen}
-                onClick={() => setLegendOpen(v => !v)}
-                className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-xs transition-colors ${
-                  legendOpen ? 'bg-panel-2 text-fg' : 'bg-panel text-muted hover:text-fg'
-                }`}
-              >
-                <SlidersHorizontal size={13} aria-hidden />
-                <span>{t('legend.title')}</span>
-              </button>
-              {legendOpen && (
-                <div className="topo-fade-in absolute bottom-10 right-0 w-[256px] rounded-xl border border-line-strong bg-panel p-3 shadow-xl">
-                  <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
-                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
-                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
-                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-bad" />{t('legend.healthBad')}</span>
-                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-unknown" />{t('map.legendUnknown')}</span>
-                  </div>
-                  <div className="mb-2 h-px bg-line" />
-                  <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-muted">
-                    <li className="flex items-center gap-2.5">
-                      <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" /></svg>
-                      <span>{t('map.legendSync')}</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" strokeDasharray="8 4" /></svg>
-                      <span>{t('map.legendAsync')}</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge-weak)" strokeWidth="1.4" strokeDasharray="2 4" /></svg>
-                      <span>{t('map.legendTcp')}</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <span className="inline-flex w-[28px] justify-center font-mono text-[10px] font-semibold text-muted">×N</span>
-                      <span>{t('arch.legendInstances')}</span>
-                    </li>
-                  </ul>
-                  <div className="my-2 h-px bg-line" />
-                  <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
-                    {([
-                      ['access', 'access'],
-                      ['app', 'app'],
-                      ['mw', 'middleware'],
-                      ['data', 'data'],
-                    ] as const).map(([tone, rowKey]) => (
-                      <span key={tone} className="inline-flex items-center gap-1.5">
-                        <span
-                          aria-hidden
-                          className="size-2.5 shrink-0 rounded-[3px] border-[1.5px]"
-                          style={{
-                            borderColor: `var(--color-topo-tier-${tone}-fg)`,
-                            backgroundColor: `var(--color-topo-tier-${tone}-soft)`,
-                          }}
-                        />
-                        <span>{t(`arch.tiers.${rowKey}`)}</span>
-                      </span>
-                    ))}
-                  </div>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-2.5 text-xs text-muted transition-colors hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
+                >
+                  <SlidersHorizontal size={13} aria-hidden />
+                  <span>{t('legend.title')}</span>
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" side="top" className="w-[256px] p-3">
+                <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-bad" />{t('legend.healthBad')}</span>
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-unknown" />{t('map.legendUnknown')}</span>
                 </div>
-              )}
-            </div>
+                <div className="mb-2 h-px bg-line" />
+                <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-muted">
+                  <li className="flex items-center gap-2.5">
+                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" /></svg>
+                    <span>{t('map.legendSync')}</span>
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" strokeDasharray="8 4" /></svg>
+                    <span>{t('map.legendAsync')}</span>
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge-weak)" strokeWidth="1.4" strokeDasharray="2 4" /></svg>
+                    <span>{t('map.legendTcp')}</span>
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <span className="inline-flex w-[28px] justify-center font-mono text-[10px] font-semibold text-muted">×N</span>
+                    <span>{t('arch.legendInstances')}</span>
+                  </li>
+                </ul>
+                <div className="my-2 h-px bg-line" />
+                <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
+                  {([
+                    ['access', 'access'],
+                    ['app', 'app'],
+                    ['mw', 'middleware'],
+                    ['data', 'data'],
+                  ] as const).map(([tone, rowKey]) => (
+                    <span key={tone} className="inline-flex items-center gap-1.5">
+                      <span
+                        aria-hidden
+                        className="size-2.5 shrink-0 rounded-[3px] border-[1.5px]"
+                        style={{
+                          borderColor: `var(--color-topo-tier-${tone}-fg)`,
+                          backgroundColor: `var(--color-topo-tier-${tone}-soft)`,
+                        }}
+                      />
+                      <span>{t(`arch.tiers.${rowKey}`)}</span>
+                    </span>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
 
-            <div className="flex overflow-hidden rounded-lg border border-line-strong bg-panel">
-              <button
-                type="button"
-                aria-label={t('canvas.zoomOut')}
-                title={t('canvas.zoomOut')}
-                onClick={() => adjustZoom(1 / 1.15)}
-                className="motion-fast grid h-[30px] w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
-              >
-                <Minus size={14} aria-hidden />
-              </button>
-              <button
-                type="button"
-                aria-label={t('canvas.fit')}
-                title={t('canvas.fit')}
-                onClick={() => fitToViewport()}
-                className="motion-fast grid h-[30px] w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
-              >
-                <Maximize2 size={13} aria-hidden />
-              </button>
-              <button
-                type="button"
-                aria-label={t('canvas.zoomIn')}
-                title={t('canvas.zoomIn')}
-                onClick={() => adjustZoom(1.15)}
-                className="motion-fast grid h-[30px] w-8 place-items-center text-fg transition-colors hover:bg-panel-2"
-              >
-                <Plus size={14} aria-hidden />
-              </button>
+            <div className="flex h-8 overflow-hidden rounded-lg border border-line-strong bg-panel">
+              <Tooltip content={t('canvas.zoomOut')}>
+                <button
+                  type="button"
+                  aria-label={t('canvas.zoomOut')}
+                  onClick={() => adjustZoom(1 / 1.15)}
+                  className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
+                >
+                  <Minus size={14} aria-hidden />
+                </button>
+              </Tooltip>
+              <Tooltip content={t('canvas.fit')}>
+                <button
+                  type="button"
+                  aria-label={t('canvas.fit')}
+                  onClick={() => fitToViewport()}
+                  className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
+                >
+                  <Maximize2 size={13} aria-hidden />
+                </button>
+              </Tooltip>
+              <Tooltip content={t('canvas.zoomIn')}>
+                <button
+                  type="button"
+                  aria-label={t('canvas.zoomIn')}
+                  onClick={() => adjustZoom(1.15)}
+                  className="motion-fast grid h-full w-8 place-items-center text-fg transition-colors hover:bg-panel-2"
+                >
+                  <Plus size={14} aria-hidden />
+                </button>
+              </Tooltip>
             </div>
           </div>
         </div>

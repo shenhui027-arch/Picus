@@ -618,7 +618,7 @@ func TestPublishPageReplaysDeepSeekFailures(t *testing.T) {
 	}
 	for _, tc := range []struct{ raw, code, at string }{
 		{`{"template_key":"trend-comparison","blocks":[],"refs":["m2:E11"]}`, "schema_invalid", "blocks"},
-		{`{"template_key":"top-n-ranking","bindings":{"items":{"ref":"E3","pick":"vector.topk"}}}`, "schema_invalid", "bindings"},
+		{`{"template_key":"top-n-ranking","bindings":{"items":{"ref":"E3","pick":"vector.topk"}}}`, "schema_invalid", "bindings.items"},
 		{`{"refs":["m2:E11","E4"]}`, "ref_forbidden", "refs[1]"},
 		{`{"refs":["E3"],"conclusion":"Observed elevated latency (number_unverified)."}`, "schema_invalid", "conclusion"},
 		{`{"refs":["E3"],"points":["Observed {{E3:series.max}}"]}`, "interpolation_invalid", "header.points[0]"},

@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { StatusDot, Tooltip } from '../../ui';
 import type { Discovery, DiscoveryRun } from './api';
 import { formatAge, noteText, runErrorText, siteTime, sourceName } from './format';
 import { runOverdue } from './marks';
@@ -10,9 +11,11 @@ const quietNotes = new Set(['probe_summary', 'walk_skipped']);
 function Overdue({ intervalSeconds }: { intervalSeconds: number }) {
   const { t } = useTranslation('topology');
   return (
-    <span title={t('discovery.overdueHint', { minutes: Math.max(1, Math.round(intervalSeconds / 60)) })} className="topo-fade-in inline-flex h-[18px] shrink-0 items-center rounded border border-warn/40 bg-warn-soft px-1.5 text-[11px] font-medium leading-none text-warn">
-      {t('discovery.overdue')}
-    </span>
+    <Tooltip content={t('discovery.overdueHint', { minutes: Math.max(1, Math.round(intervalSeconds / 60)) })}>
+      <span className="topo-fade-in inline-flex h-[18px] shrink-0 items-center rounded border border-warn/40 bg-warn-soft px-1.5 text-[11px] font-medium leading-none text-warn">
+        {t('discovery.overdue')}
+      </span>
+    </Tooltip>
   );
 }
 
@@ -26,15 +29,15 @@ export function RunResult({ run, now, timezone }: { run: DiscoveryRun; now: stri
   let outcome;
   // A scope deferred before it ever finished has nothing to show but the retry note.
   if (!run.finished_at && notes.some(note => note.code === 'retry_later')) outcome = null;
-  else if (!run.finished_at) outcome = <span className="text-muted" title={title}>{age ? t('discovery.runningSince', { age }) : t('discovery.running')}</span>;
+  else if (!run.finished_at) outcome = <Tooltip content={title ?? ''} disabled={!title}><span className="text-muted">{age ? t('discovery.runningSince', { age }) : t('discovery.running')}</span></Tooltip>;
   else if (run.error) {
     outcome = (
       <span>
-        <span className="font-medium text-bad" title={title}>{t('discovery.failed', { age })}</span>
+        <Tooltip content={title ?? ''} disabled={!title}><span className="font-medium text-bad">{t('discovery.failed', { age })}</span></Tooltip>
         <span className="block break-words text-xs text-bad">{runErrorText(run.error)}</span>
       </span>
     );
-  } else outcome = <span className="text-muted" title={title}>{t('discovery.ok', { age, nodes: run.nodes, edges: run.edges })}</span>;
+  } else outcome = <Tooltip content={title ?? ''} disabled={!title}><span className="text-muted">{t('discovery.ok', { age, nodes: run.nodes, edges: run.edges })}</span></Tooltip>;
   return (
     <span>
       {outcome}
@@ -80,16 +83,19 @@ export function DiscoverySummary({ discovery, timezone }: { discovery: Discovery
         const failed = runs.filter(run => run.error);
         const latest = runs.reduce<string | null>((at, run) => (run.finished_at && (!at || run.finished_at > at) ? run.finished_at : at), null);
         const overdue = runs.some(run => runOverdue(run, source.interval_seconds, discovery.now));
-        const dot = runs.length === 0 ? 'bg-dim' : failed.length > 0 ? 'bg-bad' : overdue ? 'bg-warn' : 'bg-ok';
+        const dotTone = runs.length === 0 ? 'neutral' : failed.length > 0 ? 'bad' : overdue ? 'warn' : 'ok';
+        const latestTime = latest ? siteTime(latest, timezone) : '';
         return (
           <li key={source.source}>
             <span className="flex items-center gap-2">
-              <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+              <StatusDot tone={dotTone} size="xs" />
               <span className="min-w-0 flex-1 truncate">{sourceName(source.source)}</span>
               {overdue && <Overdue intervalSeconds={source.interval_seconds} />}
-              <span className={`shrink-0 text-xs ${failed.length > 0 ? 'text-bad' : 'text-dim'}`} title={latest ? siteTime(latest, timezone) : undefined}>
-                {runs.length === 0 ? t('discovery.neverRun') : failed.length > 0 ? t('discovery.failedCount', { count: failed.length }) : latest ? formatAge(latest, discovery.now) : discovery.running ? t('discovery.running') : t('discovery.retryLater')}
-              </span>
+              <Tooltip content={latestTime} disabled={!latestTime}>
+                <span className={`shrink-0 text-xs ${failed.length > 0 ? 'text-bad' : 'text-dim'}`}>
+                  {runs.length === 0 ? t('discovery.neverRun') : failed.length > 0 ? t('discovery.failedCount', { count: failed.length }) : latest ? formatAge(latest, discovery.now) : discovery.running ? t('discovery.running') : t('discovery.retryLater')}
+                </span>
+              </Tooltip>
             </span>
             {failed.map(run => (
               <span key={run.scope} className="block break-words pl-3.5 text-xs text-bad-text">

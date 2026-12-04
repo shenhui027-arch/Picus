@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, DialogFooter, Switch, toast } from '../../../ui';
+import { Button, Dialog, DialogContent, DialogFooter, Segmented, Switch, toast } from '../../../ui';
 import type { MapView } from './api';
 import {
   archExportPages,
@@ -80,13 +80,13 @@ export function ArchExportDialog({
   const [ratio, setRatio] = useState<'16:9' | '4:3' | 'content'>('16:9');
   const [showStatus, setShowStatus] = useState(initialStatus);
   const [expandMembers, setExpandMembers] = useState(false);
-  const [showProtocols, setShowProtocols] = useState(true);
+  const [showProtocols, setShowProtocols] = useState(initialProtocols);
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (open) {
       setShowStatus(initialStatus);
-      setShowProtocols(initialProtocols || true);
+      setShowProtocols(initialProtocols);
     }
   }, [open, initialStatus, initialProtocols]);
 
@@ -176,50 +176,51 @@ export function ArchExportDialog({
     }
   };
 
-  const segBtn = (active: boolean) =>
-    `motion-fast flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-      active
-        ? 'bg-panel-2 text-fg shadow-[inset_0_0_0_1px_var(--color-line-strong)]'
-        : 'text-muted hover:text-fg'
-    }`;
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="sm" title={t('arch.exportPanelTitle')}>
         <div className="flex flex-col gap-3.5 text-[13px]">
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-muted">{t('arch.exportFormat')}</span>
-            <div className="flex gap-1 rounded-lg border border-line bg-bg p-1">
-              {(['png', 'svg', 'drawio'] as const).map(f => (
-                <button key={f} type="button" onClick={() => setFormat(f)} className={segBtn(format === f)}>
-                  {f === 'drawio' ? 'draw.io' : f.toUpperCase()}
-                </button>
-              ))}
-            </div>
+            <Segmented<'png' | 'svg' | 'drawio'>
+              value={format}
+              onChange={setFormat}
+              label={t('arch.exportFormat')}
+              className="w-full bg-bg [&>button]:flex-1"
+              options={(['png', 'svg', 'drawio'] as const).map(f => ({
+                value: f,
+                label: f === 'drawio' ? 'draw.io' : f.toUpperCase(),
+              }))}
+            />
           </div>
 
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-muted">{t('arch.exportTheme')}</span>
-            <div className="flex gap-1 rounded-lg border border-line bg-bg p-1">
-              <button type="button" onClick={() => setTheme('light')} className={segBtn(theme === 'light')}>
-                {t('arch.exportThemeLight')}
-              </button>
-              <button type="button" onClick={() => setTheme('dark')} className={segBtn(theme === 'dark')}>
-                {t('arch.exportThemeDark')}
-              </button>
-            </div>
+            <Segmented<'light' | 'dark'>
+              value={theme}
+              onChange={setTheme}
+              label={t('arch.exportTheme')}
+              className="w-full bg-bg [&>button]:flex-1"
+              options={[
+                { value: 'light', label: t('arch.exportThemeLight') },
+                { value: 'dark', label: t('arch.exportThemeDark') },
+              ]}
+            />
           </div>
 
           {format !== 'drawio' && (
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-muted">{t('arch.exportRatio')}</span>
-              <div className="flex gap-1 rounded-lg border border-line bg-bg p-1">
-                {(['16:9', '4:3', 'content'] as const).map(r => (
-                  <button key={r} type="button" onClick={() => setRatio(r)} className={segBtn(ratio === r)}>
-                    {r === 'content' ? t('arch.exportRatioContent') : r}
-                  </button>
-                ))}
-              </div>
+              <Segmented<'16:9' | '4:3' | 'content'>
+                value={ratio}
+                onChange={setRatio}
+                label={t('arch.exportRatio')}
+                className="w-full bg-bg [&>button]:flex-1"
+                options={(['16:9', '4:3', 'content'] as const).map(r => ({
+                  value: r,
+                  label: r === 'content' ? t('arch.exportRatioContent') : r,
+                }))}
+              />
             </div>
           )}
 

@@ -1,11 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { RotateCw } from 'lucide-react';
+import { RotateCw, Server } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
-import { useCanOperate, useMe, useSystemInfo } from '../../lib/session';
+import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import { AskAssistant, Button, buttonClass, EmptyState, IconButton, Page, Panel, StaleStrip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { ChangesPanel } from '../home/ChangesPanel';
@@ -53,7 +53,7 @@ export function HostPage() {
         </Panel>
       ) : (
         <Panel>
-          <EmptyState title={t('host.notFound')} action={<Link to="/devices" className={buttonClass()}>{t('host.backToList')}</Link>} />
+          <EmptyState icon={<Server size={18} strokeWidth={1.8} />} title={t('host.notFound')} action={<Link to="/devices" className={buttonClass()}>{t('host.backToList')}</Link>} />
         </Panel>
       )}
     </Page>
@@ -64,9 +64,9 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
   const { t } = useTranslation('devices');
   const navigate = useNavigate();
   const client = useQueryClient();
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const canOperate = useCanOperate();
-  const timezone = useSystemInfo().data?.site.timezone;
+  const timezone = useTimezone();
   const { range, seconds, setSeconds, refresh } = useTimeRange();
   const [refreshing, setRefreshing] = useState(false);
   const spinTimer = useRef<number>(undefined);
@@ -127,7 +127,7 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <TimeRangePicker seconds={seconds} onChange={setSeconds} />
-            <IconButton label={t('host.refresh')} onClick={() => void handleRefresh()} className="size-8 border border-line bg-panel">
+            <IconButton size="md" label={t('host.refresh')} onClick={() => void handleRefresh()} className="border border-line bg-panel">
               <RotateCw size={15} aria-hidden className={cx(refreshing && 'animate-spin text-accent-fg')} />
             </IconButton>
             <SilenceButton seed={{ labels: { host: device.name }, picked: ['host'] }} subject={device.name} />

@@ -1,4 +1,4 @@
-import { BellOff, BookOpen, Check, ChevronLeft, ChevronRight, Copy, GitMerge, MoreHorizontal, Network } from 'lucide-react';
+import { BellOff, BookOpen, Check, ChevronLeft, ChevronRight, Copy, FileSearch, GitMerge, MoreHorizontal, Network } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../../lib/clipboard';
@@ -6,10 +6,11 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { ApiError } from '../../lib/api';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatAgo, formatDuration } from '../../lib/format';
-import { useMe, useTimezone } from '../../lib/session';
+import { useCanOperate, useMe, useTimezone } from '../../lib/session';
 import {
   AskAssistant,
   Badge,
+  BlockError,
   Button,
   ConfirmDialog,
   Dialog,
@@ -25,6 +26,7 @@ import {
   Input,
   Labels,
   Panel,
+  SkeletonRows,
   StatusPill,
   Tabs,
   TabsContent,
@@ -91,6 +93,8 @@ function identityParts(groupKey: string): string[] | null {
 function GroupKey({ value, compact = false }: { value: string; compact?: boolean }) {
   const { t } = useTranslation('incidents');
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
   if (compact) {
     const copy = async () => {
@@ -99,7 +103,8 @@ function GroupKey({ value, compact = false }: { value: string; compact?: boolean
         return;
       }
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1500);
     };
     return (
       <Tooltip content={copied ? t('detail.labels.copied') : value}>
@@ -125,9 +130,11 @@ function GroupKey({ value, compact = false }: { value: string; compact?: boolean
         {parts.map((part, index) => {
           const eq = part.indexOf('=');
           return (
-            <span key={`${index}:${part}`} className="max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11.5px] leading-5 text-code-fg" title={part}>
-              {eq > 0 ? <>{part.slice(0, eq)}<span className="text-dim">=</span>{part.slice(eq + 1)}</> : part}
-            </span>
+            <Tooltip key={`${index}:${part}`} content={part}>
+              <span className="max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11.5px] leading-5 text-code-fg">
+                {eq > 0 ? <>{part.slice(0, eq)}<span className="text-dim">=</span>{part.slice(eq + 1)}</> : part}
+              </span>
+            </Tooltip>
           );
         })}
       </span>
@@ -174,18 +181,18 @@ function RunbookLinks({ alerts }: { alerts: IncidentAlert[] }) {
   return (
     <>
       {runbooks.map(item => (
-        <a
-          key={item.url}
-          href={item.url}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="motion-fast inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-xs font-medium text-fg no-underline transition-colors hover:border-line-strong hover:text-accent-fg"
-          title={item.url}
-        >
-          <BookOpen size={12} aria-hidden className="shrink-0 text-dim" />
-          <span className="truncate">{runbooks.length > 1 && item.alert ? `${t('detail.runbook')} · ${item.alert}` : t('detail.runbook')}</span>
-          <span className="sr-only">{t('detail.newWindow')}</span>
-        </a>
+        <Tooltip key={item.url} content={item.url}>
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="motion-fast inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-xs font-medium text-fg no-underline transition-colors hover:border-line-strong hover:text-accent-fg"
+          >
+            <BookOpen size={12} aria-hidden className="shrink-0 text-dim" />
+            <span className="truncate">{runbooks.length > 1 && item.alert ? `${t('detail.runbook')} · ${item.alert}` : t('detail.runbook')}</span>
+            <span className="sr-only">{t('detail.newWindow')}</span>
+          </a>
+        </Tooltip>
       ))}
     </>
   );
@@ -302,13 +309,13 @@ function MoveGroupDialog({
             aria-invalid={typed.trim() !== '' && typedId === 0}
             className="tabular-nums"
           />
-          <Button type="submit" size="sm" variant="primary" disabled={typedId === 0 || action.isPending}>
+          <Button type="submit" variant="primary" disabled={typedId === 0 || action.isPending}>
             {t('group.moveConfirm')}
           </Button>
         </form>
-        {groups.isPending && <div className="ui-skeleton h-8 rounded-md" />}
+        {groups.isPending && <SkeletonRows rows={2} />}
         {groups.isError && !groups.data && (
-          <p role="alert" className="m-0 text-xs text-bad">{groups.error.message}</p>
+          <BlockError message={groups.error.message} onRetry={() => void groups.refetch()} />
         )}
         {groups.data && choices.length === 0 && <p className="m-0 text-xs text-muted">{t('group.noTargets')}</p>}
         <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
@@ -364,7 +371,7 @@ function HeaderActions({
   const [silenceOpen, setSilenceOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
 
-  const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
+  const canOperate = useCanOperate();
   const firingConflict = action.error instanceof ApiError && action.error.status === 409 && action.error.code === 'incidents.alerts_still_firing';
   const actionError = action.isError && !firingConflict ? action.error.message : undefined;
   const run = (input: IncidentActionInput) =>
@@ -577,7 +584,7 @@ export function IncidentDetailPage() {
         <BackLink />
         <Panel>
           {missing
-            ? <EmptyState title={t('detail.notFound')} />
+            ? <EmptyState icon={<FileSearch size={20} />} title={t('detail.notFound')} />
             : <EmptyState tone="bad" title={t('detail.failed')} action={<Button size="sm" onClick={() => void detail.refetch()}>{t('detail.retry')}</Button>}>{detail.error.message}</EmptyState>}
         </Panel>
       </div>
@@ -594,64 +601,66 @@ export function IncidentDetailPage() {
 
   return (
     <div>
-      <header className="flex flex-col gap-2.5 border-b border-panel-2 px-4 py-4 md:px-7">
-        <div><BackLink /></div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
-          <h1 className="min-w-0 flex-[1_1_280px] text-xl font-semibold leading-7">{incidentTitle(incident, t)}</h1>
-          <HeaderActions
-            key={incident.id}
-            incident={incident}
-            group={group}
-            alertRouteLabels={detail.data.alert_route?.labels}
-            subject={subject}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs leading-5">
-          <SeverityBadge severity={incident.severity} />
-          <IncidentStatusPill status={incident.status} incident={incident} />
-          <span className="font-mono text-muted">#{incident.id}</span>
-          {self && <FlappingBadge member={self} />}
-          {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
-          {incident.object ? (
-            <span
-              className="max-w-[280px] truncate rounded bg-panel-2 px-1.5 font-mono text-[11.5px] text-code-fg"
-              title={`${incident.rule} · ${incident.object}`}
-            >
-              {incident.rule} · {incident.object}
-            </span>
-          ) : (
-            incident.group_key && <GroupKey value={incident.group_key} compact />
-          )}
-          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-            {incident.service && incident.service !== incident.object && (
-              <span className="font-mono text-fg">{incident.service}</span>
-            )}
-            <Tooltip content={`${t('detail.started')} ${formatTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
-              <span tabIndex={0} className="rounded tabular-nums text-muted">
-                {recoveryUnknown ? t('detail.reconciledRecovery') : t('detail.durationChip', { duration })}
+      <Sections
+        incident={incident}
+        header={hasTabs => (
+          <header className={cx('flex flex-col gap-2.5 px-4 py-4 md:px-7', !hasTabs && 'border-b border-panel-2')}>
+            <div><BackLink /></div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+              <h1 className="min-w-0 flex-[1_1_280px] text-xl font-semibold leading-7">{incidentTitle(incident, t)}</h1>
+              <HeaderActions
+                key={incident.id}
+                incident={incident}
+                group={group}
+                alertRouteLabels={detail.data.alert_route?.labels}
+                subject={subject}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs leading-5">
+              <SeverityBadge severity={incident.severity} />
+              <IncidentStatusPill status={incident.status} incident={incident} />
+              <span className="font-mono text-muted">#{incident.id}</span>
+              {self && <FlappingBadge member={self} />}
+              {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
+              {incident.object ? (
+                <Tooltip content={`${incident.rule} · ${incident.object}`}>
+                  <span className="max-w-[280px] truncate rounded bg-panel-2 px-1.5 font-mono text-[11.5px] text-code-fg">
+                    {incident.rule} · {incident.object}
+                  </span>
+                </Tooltip>
+              ) : (
+                incident.group_key && <GroupKey value={incident.group_key} compact />
+              )}
+              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                {incident.service && incident.service !== incident.object && (
+                  <span className="font-mono text-fg">{incident.service}</span>
+                )}
+                <Tooltip content={`${t('detail.started')} ${formatTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
+                  <span tabIndex={0} className="rounded tabular-nums text-muted">
+                    {recoveryUnknown ? t('detail.reconciledRecovery') : t('detail.durationChip', { duration })}
+                  </span>
+                </Tooltip>
+                <span aria-hidden className="text-dim">·</span>
+                {incident.firing_count > 0 ? (
+                  <Badge tone="bad">
+                    {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
+                  </Badge>
+                ) : (
+                  <span className="text-dim">
+                    {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
+                  </span>
+                )}
+                <span aria-hidden className="text-dim">·</span>
+                <span className={assigneeName(incident) ? 'font-medium text-fg' : 'text-dim'}>
+                  {assigneeName(incident) ? assigneeName(incident) : t('unassigned')}
+                </span>
               </span>
-            </Tooltip>
-            <span aria-hidden className="text-dim">·</span>
-            {incident.firing_count > 0 ? (
-              <Badge tone="bad">
-                {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
-              </Badge>
-            ) : (
-              <span className="text-dim">
-                {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
-              </span>
-            )}
-            <span aria-hidden className="text-dim">·</span>
-            <span className={assigneeName(incident) ? 'font-medium text-fg' : 'text-dim'}>
-              {assigneeName(incident) ? assigneeName(incident) : t('unassigned')}
-            </span>
-          </span>
-          <RunbookLinks alerts={alerts} />
-        </div>
-        <CompactIncidentBrief incident={incident} />
-      </header>
-
-      <Sections incident={incident}>
+              <RunbookLinks alerts={alerts} />
+            </div>
+            <CompactIncidentBrief incident={incident} />
+          </header>
+        )}
+      >
         <ReportPanel incidentId={incident.id} reportId={reportId} />
         <GroupPanel incident={incident} group={group} />
         <div className="flex flex-wrap items-start gap-4">
@@ -711,7 +720,7 @@ function LabelsPanel({ groupKey, labels }: { groupKey: string; labels: [string, 
 
 const postmortemTab = 'postmortem';
 
-function Sections({ incident, children }: { incident: Incident; children: ReactNode }) {
+function Sections({ incident, header, children }: { incident: Incident; header: (hasTabs: boolean) => ReactNode; children: ReactNode }) {
   const { t } = useTranslation('postmortem');
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
@@ -723,7 +732,14 @@ function Sections({ incident, children }: { incident: Incident; children: ReactN
   const available = over || existing;
   const tab = available && params.get('tab') === postmortemTab ? postmortemTab : 'overview';
 
-  if (!available) return <div className="flex flex-col gap-4 px-4 pb-7 pt-5 md:px-7">{children}</div>;
+  if (!available) {
+    return (
+      <>
+        {header(false)}
+        <div className="flex flex-col gap-4 px-4 pb-7 pt-5 md:px-7">{children}</div>
+      </>
+    );
+  }
   const select = (value: string) => {
     const next = new URLSearchParams(params);
     if (value === postmortemTab) next.set('tab', value);
@@ -731,15 +747,18 @@ function Sections({ incident, children }: { incident: Incident; children: ReactN
     setParams(next, { replace: true, state });
   };
   return (
-    <Tabs value={tab} onValueChange={select} className="px-4 pb-7 pt-2 md:px-7">
-      <TabsList>
-        <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
-        <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status} />}</TabsTrigger>
-      </TabsList>
-      <TabsContent value="overview" className="page-enter flex flex-col gap-4">{children}</TabsContent>
-      <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
-        <PostmortemPanel incidentId={incident.id} />
-      </TabsContent>
-    </Tabs>
+    <>
+      {header(true)}
+      <Tabs value={tab} onValueChange={select} className="px-4 pb-7 pt-2 md:px-7">
+        <TabsList>
+          <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
+          <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status} />}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="overview" className="page-enter flex flex-col gap-4">{children}</TabsContent>
+        <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
+          <PostmortemPanel incidentId={incident.id} />
+        </TabsContent>
+      </Tabs>
+    </>
   );
 }
