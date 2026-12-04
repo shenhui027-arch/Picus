@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useSystemInfo } from '../../lib/session';
+import { useTimezone } from '../../lib/session';
 import { Button, ConfirmDialog, EmptyState, Panel, Table, TBody, Td, Th, THead, toast, Tr } from '../../ui';
 import { usePendingTokens, useRevokeEnrollmentToken, type PendingToken } from './api';
 import { formatAt } from './format';
@@ -9,11 +9,10 @@ import { formatAt } from './format';
 export function EnrollmentTokens({ onRevoked }: { onRevoked?: (id: number) => void }) {
   const { t } = useTranslation('devices', { keyPrefix: 'edge.tokens' });
   const { t: td } = useTranslation('devices');
-  const info = useSystemInfo();
   const tokens = usePendingTokens(true);
   const revoke = useRevokeEnrollmentToken();
   const [target, setTarget] = useState<PendingToken | null>(null);
-  const timezone = info.data?.site.timezone;
+  const timezone = useTimezone();
   const items = tokens.data?.items ?? [];
 
   if (tokens.isError && !tokens.data) {

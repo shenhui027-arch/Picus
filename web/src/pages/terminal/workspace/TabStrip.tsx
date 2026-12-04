@@ -1,7 +1,7 @@
 import { Check, ChevronDown, Plus, RadioTower, Server, X } from 'lucide-react';
 import { useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ui';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { BarButton } from './bits';
 import type { Tab } from './tabs';
@@ -140,7 +140,6 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
               aria-selected={selected}
               aria-controls={`panel-${tab.id}`}
               tabIndex={selected ? 0 : -1}
-              title={name}
               style={style}
               className={cx(
                 'term-tab-in group relative flex h-8 w-[180px] min-w-[96px] shrink cursor-default select-none items-center gap-1.5 rounded-t-md pl-2.5 pr-1 text-xs',
@@ -178,7 +177,9 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
               {editing === tab.id ? (
                 <RenameField initial={name} onDone={(value, byKey) => { setEditing(null); if (value !== null) onRename(tab.id, value.trim() || null); if (byKey) onMenuClosed(); }} />
               ) : (
-                <span className="min-w-0 flex-1 truncate">{name}</span>
+                <Tooltip content={name}>
+                  <span className="min-w-0 flex-1 truncate">{name}</span>
+                </Tooltip>
               )}
               {mark.broadcast && <RadioTower size={12} aria-label={t('broadcast.on')} className="term-in shrink-0 text-warn" />}
               {(mark.ended || (mark.activity && !selected)) && <span className="sr-only">{t(mark.ended ? 'tabs.ended' : 'tabs.activity')}</span>}
@@ -201,16 +202,17 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
         <div className="flex h-8 shrink-0 items-center pl-0.5">
           <BarButton label={t('cmd.newTab')} shortcut="T" disabled={!canOpen} onClick={onNew}><Plus size={14} aria-hidden /></BarButton>
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={t('hosts.menu')}
-                title={t('hosts.menu')}
-                className="motion-fast grid h-7 w-4 shrink-0 place-items-center rounded text-dim transition-colors hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
-              >
-                <ChevronDown size={12} aria-hidden />
-              </button>
-            </DropdownMenuTrigger>
+            <Tooltip content={t('hosts.menu')}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t('hosts.menu')}
+                  className="motion-fast grid h-7 w-4 shrink-0 place-items-center rounded text-dim transition-colors hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
+                >
+                  <ChevronDown size={12} aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+            </Tooltip>
             <DropdownMenuContent align="start" className="w-60" onCloseAutoFocus={event => { event.preventDefault(); onMenuClosed(); }}>
               <DropdownMenuLabel>{t('hosts.newTabIn')}</DropdownMenuLabel>
               {hosts.map(host => (

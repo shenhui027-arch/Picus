@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { BellPlus, ChartLine, ChevronRight, Cpu, GitBranch, RotateCcw, ScrollText, ShieldCheck, Waypoints } from 'lucide-react';
+import { BellPlus, ChartLine, ChevronRight, Cpu, GitBranch, RotateCcw, ScrollText, Server, ShieldCheck, Waypoints } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -65,7 +65,7 @@ export function ServiceDetail() {
         </div>
       ) : missing || !Number.isInteger(id) || id <= 0 ? (
         <Panel>
-          <EmptyState title={t('service.notFound')} action={<Link to="/services" className={buttonClass()}>{t('service.backToList')}</Link>} />
+          <EmptyState icon={<Server size={18} strokeWidth={1.8} />} title={t('service.notFound')} action={<Link to="/services" className={buttonClass()}>{t('service.backToList')}</Link>} />
         </Panel>
       ) : (
         <Panel>
@@ -283,13 +283,12 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
           <div className="flex flex-wrap items-center gap-2">
             <TimeRangePicker seconds={seconds} onChange={handleRangeChange} fixed={zoomRange} />
             {zoomRange && (
-              <Button size="sm" variant="secondary" onClick={() => setZoomRange(undefined)}>
+              <Button variant="secondary" onClick={() => setZoomRange(undefined)}>
                 <RotateCcw size={13} aria-hidden />
                 {t('service.apm.resetZoom')}
               </Button>
             )}
             <Button
-              size="sm"
               variant="secondary"
               onClick={() => {
                 setTemplateEndpoint(undefined);

@@ -1,11 +1,11 @@
 import { Cable, Check, Server } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Spinner, StatusDot, Textarea, toast } from '../../ui';
+import { BlockError, Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Segmented, Spinner, StatusDot, Textarea, toast } from '../../ui';
 import { cx } from '../../ui/cx';
 import { FormError, useOpenCount } from '../settings/parts';
 import { useEdgeDevices, useSaveCluster, useTestDraft, type Cluster, type ClusterMode, type Draft, type TestResult } from './api';
-import { InsecureMarks, isPlainHTTP, ReasonDetail, Segmented, useReasonText } from './parts';
+import { InsecureMarks, isPlainHTTP, ReasonDetail, useReasonText } from './parts';
 
 type Auth = 'kubeconfig' | 'token';
 
@@ -98,7 +98,7 @@ function ClusterForm({ cluster, onDone }: { cluster: Cluster | null; onDone: () 
 
       <fieldset className="flex flex-col gap-1.5">
         <legend className="mb-1.5 text-[13px] font-medium">{t('form.mode')}</legend>
-        <div role="radiogroup" aria-label={t('form.mode')} className="grid grid-cols-2 gap-2">
+        <div role="radiogroup" aria-label={t('form.mode')} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <ModeCard selected={mode === 'direct'} onSelect={() => touched(setMode)('direct')} icon={<Cable size={16} aria-hidden />} title={t('mode.direct')} text={t('form.directText')} />
           <ModeCard selected={mode === 'edge'} onSelect={() => touched(setMode)('edge')} icon={<Server size={16} aria-hidden />} title={t('mode.edge')} text={t('form.edgeText')} />
         </div>
@@ -215,11 +215,8 @@ function EdgePicker({ value, onChange }: { value: number; onChange: (id: number)
           {[0, 1].map(row => <span key={row} className="ui-skeleton h-[52px] rounded-lg" />)}
         </div>
       )}
-      {devices.isError && (
-        <div className="flex flex-col items-start gap-2">
-          <FormError message={devices.error.message} />
-          <Button size="sm" onClick={() => void devices.refetch()}>{t('retry')}</Button>
-        </div>
+      {devices.isError && !devices.data && (
+        <BlockError message={devices.error.message} onRetry={() => void devices.refetch()} className="px-0 py-2" />
       )}
       {devices.data && items.length === 0 && <p className="text-[13px] text-muted">{t('form.noEdges')}</p>}
       {items.length > 0 && (

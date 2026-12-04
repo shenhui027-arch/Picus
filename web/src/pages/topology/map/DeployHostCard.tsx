@@ -1,8 +1,9 @@
 import type { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MapStatus, MapTier } from './api';
+import { Tooltip } from '../../../ui';
+import type { MapTier } from './api';
 import { dualEdgeRuntimes, type DeployCard, type DeployChip, type DeployHostInfo } from './deployModel';
-import { statusDotShape, tierTokens, tierTone } from './visual';
+import { statusDotClass, statusDotShape, tierTokens, tierTone } from './visual';
 
 /** Compact 16px tier badge inside a 24px deployment chip (audit §3.6: tier colors <= 24px). */
 function ChipTierBadge({ tier, abbr }: { tier: MapTier; abbr: string }) {
@@ -93,24 +94,17 @@ function HostRackIcon() {
 
 function HostMetricBar({ label, value }: { label: string; value: number }) {
   const pct = Math.max(0, Math.min(100, Math.round(value)));
-  const barCls = pct >= 90 ? 'bg-bad' : pct >= 75 ? 'bg-warn' : 'bg-muted/70';
-  const textCls = pct >= 90 ? 'font-medium text-bad-text' : pct >= 75 ? 'font-medium text-warn' : 'text-muted';
+  const barCls = pct >= 90 ? 'bg-bad' : pct >= 80 ? 'bg-warn' : 'bg-muted/70';
+  const textCls = pct >= 90 ? 'font-medium text-bad-text' : pct >= 80 ? 'font-medium text-warn' : 'text-muted';
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+    <div className="flex min-w-0 flex-1 items-center gap-1">
       <span className="shrink-0 text-[11px] font-medium text-dim">{label}</span>
-      <span className="h-1 min-w-[24px] flex-1 overflow-hidden rounded-full bg-panel-2">
+      <span className="h-1 min-w-[20px] flex-1 overflow-hidden rounded-full bg-panel-2">
         <span className={`block h-full rounded-full ${barCls}`} style={{ width: `${pct}%` }} />
       </span>
       <span className={`shrink-0 font-mono text-[11px] tabular-nums ${textCls}`}>{pct}%</span>
     </div>
   );
-}
-
-function statusDotClass(status: MapStatus): string {
-  if (status === 'bad') return 'flow-dot-bad';
-  if (status === 'warn') return 'flow-dot-warn';
-  if (status === 'ok') return 'flow-dot-ok';
-  return 'flow-dot-unknown';
 }
 
 function leftHealthBarClass(host: DeployHostInfo): string {
@@ -172,6 +166,7 @@ export function DeployHostCard({
   const cardFocusCls = hostSelected ? 'deploy-card-focus' : '';
 
   const totalAbnormal = sections.reduce((sum, s) => sum + s.abnormal, 0);
+  const hasBadWorkload = (fullCard ?? card).sections.some(s => s.chips.some(c => c.status === 'bad'));
   const metrics = host.metrics;
   const hasCpu = typeof metrics?.cpu === 'number' && Number.isFinite(metrics.cpu);
   const hasMem = typeof metrics?.memory === 'number' && Number.isFinite(metrics.memory);
@@ -188,50 +183,53 @@ export function DeployHostCard({
 
       {/* Host header row */}
       <div className="flex items-center gap-2 pb-1.5 pl-4 pr-3 pt-2.5">
-        <button
-          type="button"
-          onClick={() => onSelectHost(host)}
-          aria-pressed={hostSelected}
-          title={[host.name, host.address, t(`status.${host.status}`)].filter(Boolean).join(' · ')}
-          className="motion-fast flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-panel-2/70"
-        >
-          <HostRackIcon />
-          <span className="min-w-0 truncate text-[13px] font-semibold leading-5 text-fg">{host.name}</span>
-          {host.address && host.address !== host.name && (
-            <span className="shrink-0 font-mono text-[11px] tabular-nums text-topo-sub">{host.address}</span>
-          )}
-          {!host.online && (
-            <span className="shrink-0 rounded border border-line-strong bg-panel-2 px-1.5 py-px text-[11px] leading-[14px] text-muted">
-              {t('status.offline')}
-            </span>
-          )}
-        </button>
+        <Tooltip content={t(`status.${host.status}`)}>
+          <span
+            aria-label={t(`status.${host.status}`)}
+            data-status-shape={statusDotShape(host.status)}
+            className={`shrink-0 ${statusDotClass(host.status)}`}
+          />
+        </Tooltip>
+
+        <Tooltip content={[host.name, host.address, t(`status.${host.status}`)].filter(Boolean).join(' · ')}>
+          <button
+            type="button"
+            onClick={() => onSelectHost(host)}
+            aria-pressed={hostSelected}
+            className="motion-fast flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-panel-2/70"
+          >
+            <HostRackIcon />
+            <span className="min-w-0 truncate text-[13px] font-semibold leading-5 text-fg">{host.name}</span>
+            {host.address && host.address !== host.name && (
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-topo-sub">{host.address}</span>
+            )}
+            {!host.online && (
+              <span className="shrink-0 rounded border border-line-strong bg-panel-2 px-1.5 py-px text-[11px] leading-[14px] text-muted">
+                {t('status.offline')}
+              </span>
+            )}
+          </button>
+        </Tooltip>
 
         {dualRuntimeText && (
-          <span
-            title={t('devices:edgeAgents.oneDevice', { runtimes: dualRuntimeText })}
-            className="shrink-0 whitespace-nowrap rounded border border-info/30 bg-info-soft px-1.5 py-px text-[10.5px] font-medium leading-[15px] text-info"
-          >
-            {dualRuntimeText}
-          </span>
+          <Tooltip content={t('devices:edgeAgents.oneDevice', { runtimes: dualRuntimeText })}>
+            <span
+              className="shrink-0 whitespace-nowrap rounded border border-info/30 bg-info-soft px-1.5 py-px text-[10.5px] font-medium leading-[15px] text-info"
+            >
+              {dualRuntimeText}
+            </span>
+          </Tooltip>
         )}
 
         {totalAbnormal > 0 && (
           <span
             className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums ${
-              host.status === 'bad' ? 'bg-bad-soft text-bad-text' : 'bg-warn-soft text-warn'
+              host.status === 'bad' || hasBadWorkload ? 'bg-bad-soft text-bad-text' : 'bg-warn-soft text-warn'
             }`}
           >
             {t('host.abnormal', { count: totalAbnormal })}
           </span>
         )}
-
-        <span
-          aria-label={t(`status.${host.status}`)}
-          title={t(`status.${host.status}`)}
-          data-status-shape={statusDotShape(host.status)}
-          className={`shrink-0 ${statusDotClass(host.status)}`}
-        />
       </div>
 
       {/* Optional CPU / MEM / DISK metrics row (omitted entirely when no metrics exist) */}
@@ -291,44 +289,44 @@ export function DeployHostCard({
                         : '';
 
                   return (
-                    <button
-                      key={`${chip.key}-${chip.member?.index ?? 0}`}
-                      type="button"
-                      data-deploy-chip={chip.key}
-                      data-deploy-host={host.id}
-                      aria-pressed={isSelected}
-                      title={chip.label}
-                      onClick={() => onSelectChip(chip)}
-                      onMouseEnter={event => onHoverChip({ chip, host, event })}
-                      onMouseMove={event => onHoverChip({ chip, host, event })}
-                      onMouseLeave={() => onHoverChip(null)}
-                      className={`deploy-chip ${chipStateCls} ${chipFocusCls} ${chipDimCls}`}
-                    >
-                      <ChipTierBadge tier={chip.tier} abbr={chip.abbr} />
-                      <span className="max-w-[148px] truncate text-[11.5px] font-medium text-fg">
-                        {chip.label}
-                      </span>
-                      {roleText && (
-                        <span className="shrink-0 text-[11px] text-muted">{roleText}</span>
-                      )}
-                      {chip.member && (
-                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-topo-sub">
-                          {chip.member.index}/{chip.member.total}
+                    <Tooltip key={`${chip.key}-${chip.member?.index ?? 0}`} content={chip.label}>
+                      <button
+                        type="button"
+                        data-deploy-chip={chip.key}
+                        data-deploy-host={host.id}
+                        aria-pressed={isSelected}
+                        onClick={() => onSelectChip(chip)}
+                        onMouseEnter={event => onHoverChip({ chip, host, event })}
+                        onMouseMove={event => onHoverChip({ chip, host, event })}
+                        onMouseLeave={() => onHoverChip(null)}
+                        className={`deploy-chip ${chipStateCls} ${chipFocusCls} ${chipDimCls}`}
+                      >
+                        <ChipTierBadge tier={chip.tier} abbr={chip.abbr} />
+                        <span className="max-w-[148px] truncate text-[11.5px] font-medium text-fg">
+                          {chip.label}
                         </span>
-                      )}
-                      {!chip.member && chip.count && chip.count > 1 && (
-                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-topo-sub">
-                          ×{chip.count}
-                        </span>
-                      )}
-                      {(chip.status === 'bad' || chip.status === 'warn') && (
-                        <span
-                          aria-hidden
-                          data-status-shape={statusDotShape(chip.status)}
-                          className={`shrink-0 ${chip.status === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'}`}
-                        />
-                      )}
-                    </button>
+                        {roleText && (
+                          <span className="shrink-0 text-[11px] text-muted">{roleText}</span>
+                        )}
+                        {chip.member && (
+                          <span className="shrink-0 font-mono text-[11px] tabular-nums text-topo-sub">
+                            {chip.member.index}/{chip.member.total}
+                          </span>
+                        )}
+                        {!chip.member && chip.count && chip.count > 1 && (
+                          <span className="shrink-0 font-mono text-[11px] tabular-nums text-topo-sub">
+                            ×{chip.count}
+                          </span>
+                        )}
+                        {(chip.status === 'bad' || chip.status === 'warn') && (
+                          <span
+                            aria-hidden
+                            data-status-shape={statusDotShape(chip.status)}
+                            className={`shrink-0 ${chip.status === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'}`}
+                          />
+                        )}
+                      </button>
+                    </Tooltip>
                   );
                 })}
 

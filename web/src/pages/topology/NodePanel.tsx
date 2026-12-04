@@ -7,7 +7,7 @@ import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { Plus, ScanSearch, X } from 'lucide-react';
 import { useTimezone } from '../../lib/session';
-import { Ago, AskAssistant, Badge, Button, ConfirmDialog, EmptyState, InfoTip, ScrollFade, toast } from '../../ui';
+import { Ago, AskAssistant, Badge, Button, buttonClass, ConfirmDialog, EmptyState, IconButton, InfoTip, ScrollFade, Spinner, StatusDot, toast, Tooltip } from '../../ui';
 import { useTelemetryConfig } from '../telemetry/common';
 import { metricsHref, scopedLogsHref, serverCallsQuery, serviceCallsQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
@@ -21,7 +21,6 @@ import { AddRelationButton, DeleteManualRelation, ManualPin } from './ManualRela
 import { quietTraffic } from './marks';
 import { familyFromProcess, looksLikeMainClass, openComponents, openProfiles } from './rules/api';
 
-const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
 const heading = 'flex items-center gap-1 text-[13px] font-semibold leading-5';
 const maxImpactItems = 50;
@@ -251,9 +250,19 @@ function UnrecognizedListeners({ attrs, canOperate }: { attrs: Record<string, un
           return (
             <li key={`${l.container ?? ''}/${l.process ?? ''}/${(l.ports ?? []).join(',')}`} className="group flex min-w-0 items-baseline gap-2">
               <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-                <span className="min-w-0 truncate font-mono text-xs" title={l.process}>{l.process}</span>
-                {portsText && <span className="min-w-0 max-w-[110px] shrink-0 truncate font-mono text-xs tabular-nums text-muted" title={portsText}>{portsText}</span>}
-                {l.container && <span className="min-w-0 truncate text-xs text-dim" title={l.container}>{l.container.slice(0, 12)}</span>}
+                <Tooltip content={l.process ?? ''} disabled={!l.process}>
+                  <span className="min-w-0 truncate font-mono text-xs">{l.process}</span>
+                </Tooltip>
+                {portsText && (
+                  <Tooltip content={portsText}>
+                    <span className="min-w-0 max-w-[110px] shrink-0 truncate font-mono text-xs tabular-nums text-muted">{portsText}</span>
+                  </Tooltip>
+                )}
+                {l.container && (
+                  <Tooltip content={l.container}>
+                    <span className="min-w-0 truncate text-xs text-dim">{l.container.slice(0, 12)}</span>
+                  </Tooltip>
+                )}
               </span>
               {canOperate && (
                 <button type="button" onClick={() => create(l)} aria-label={t('topoRules:node.createFor', { process: l.process })}
@@ -374,7 +383,9 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
             return (
               <div key={item.key} className={`min-w-0 rounded-lg border px-2.5 py-2 ${card}`}>
                 <dt className={`truncate text-[11px] leading-4 ${labelColor}`}>{codeText('summary', item.key)}</dt>
-                <dd className={`truncate text-sm font-semibold leading-6 tabular-nums ${item.value === null ? 'text-dim' : ''}`} title={item.value === null ? t('summary.missing') : value}>{value}</dd>
+                <Tooltip content={item.value === null ? t('summary.missing') : value}>
+                  <dd className={`truncate text-sm font-semibold leading-6 tabular-nums ${item.value === null ? 'text-dim' : ''}`}>{value}</dd>
+                </Tooltip>
               </div>
             );
           })}
@@ -409,13 +420,13 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
 
       {(detail.links.device_id !== undefined || detail.links.service || metrics || middlewarePage || kubeLink || deletable) && (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
-          {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}`} className={linkButton}>{t('panel.deviceDetail')}</Link>}
-          {middlewarePage && <Link to={middlewarePage} className={linkButton}>{t('panel.middlewareDetail')}</Link>}
-          {node.kind === 'service' && <Link to={`/services/${node.id}`} className={linkButton}>{t('panel.serviceDetail')}</Link>}
-          {metrics && <Link to={metricsHref(metrics)} className={linkButton}>{t('panel.metrics')}</Link>}
-          {detail.links.service && <Link to={scopedLogsHref({ service: detail.links.service })} className={linkButton}>{t('panel.serviceLogs')}</Link>}
-          {detail.links.service && <Link to={tracesHref(detail.links.service)} className={linkButton}>{t('panel.serviceTraces')}</Link>}
-          {kubeLink && <Link to={kubeLink} className={linkButton}>{t('panel.kubeWorkload')}</Link>}
+          {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}`} className={buttonClass()}>{t('panel.deviceDetail')}</Link>}
+          {middlewarePage && <Link to={middlewarePage} className={buttonClass()}>{t('panel.middlewareDetail')}</Link>}
+          {node.kind === 'service' && <Link to={`/services/${node.id}`} className={buttonClass()}>{t('panel.serviceDetail')}</Link>}
+          {metrics && <Link to={metricsHref(metrics)} className={buttonClass()}>{t('panel.metrics')}</Link>}
+          {detail.links.service && <Link to={scopedLogsHref({ service: detail.links.service })} className={buttonClass()}>{t('panel.serviceLogs')}</Link>}
+          {detail.links.service && <Link to={tracesHref(detail.links.service)} className={buttonClass()}>{t('panel.serviceTraces')}</Link>}
+          {kubeLink && <Link to={kubeLink} className={buttonClass()}>{t('panel.kubeWorkload')}</Link>}
           {deletable && <DeleteNode key={node.id} id={node.id} name={node.name} onDeleted={() => onSelect(null)} />}
         </div>
       )}
@@ -532,14 +543,14 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
       className={`topo-panel w-full shrink-0 border-t border-panel-2 bg-sidebar lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:flex lg:w-[340px] lg:flex-col lg:overflow-hidden lg:border-l lg:border-t-0 ${open ? 'topo-panel-open' : 'max-lg:hidden'}`}
     >
       {(shownId !== null || shownBox.length > 0) && (
-        <button type="button" aria-label={t('panel.deselect')} onClick={close} className="motion-fast absolute right-3 top-3 z-10 grid size-7 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg">
+        <IconButton size="sm" label={t('panel.deselect')} onClick={close} className="absolute right-3 top-3 z-10">
           <X size={15} aria-hidden />
-        </button>
+        </IconButton>
       )}
       <ScrollFade surface="sidebar">
         <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-3.5 px-5 py-4">
           {shownId === null && shownBox.length > 0 && <Selection nodes={shownBox} onSelect={onSelect} onClear={onClearBox} />}
-          {shownId !== null && detail.isPending && <EmptyState title={t('panel.loading')} />}
+          {shownId !== null && detail.isPending && <EmptyState icon={<Spinner size={20} />} title={t('panel.loading')} />}
           {shownId !== null && detail.isError && !detail.data && (detail.error instanceof ApiError && detail.error.status === 404 ? (
             <EmptyState title={t('panel.gone')} action={<Button onClick={() => onSelect(null)}>{t('panel.deselect')}</Button>} />
           ) : (
@@ -573,8 +584,8 @@ function PresenceLine({ node }: { node: TopoNode }) {
   );
 }
 
-const changeTone: Record<string, string> = {
-  online: 'bg-ok', pending: 'bg-info', dormant: 'bg-dim', disconnected: 'bg-warn', unknown: 'bg-dim', known_offline: 'bg-dim', removed: 'bg-bad',
+const changeTone: Record<string, 'ok' | 'info' | 'neutral' | 'warn' | 'bad'> = {
+  online: 'ok', pending: 'info', dormant: 'neutral', disconnected: 'warn', unknown: 'neutral', known_offline: 'neutral', removed: 'bad',
 };
 
 /** The node's presence over time, and its relations': the latest few, newest first. */
@@ -590,7 +601,7 @@ function Timeline({ id }: { id: number }) {
       <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs leading-5">
         {changes.slice(0, 8).map((change: PresenceChange) => (
           <li key={change.id} className="flex items-start gap-2">
-            <span aria-hidden className={`mt-[7px] size-1.5 shrink-0 rounded-full ${changeTone[change.to_state] ?? 'bg-dim'}`} />
+            <StatusDot tone={changeTone[change.to_state] ?? 'neutral'} size="xs" className="mt-[7px]" />
             <span className="min-w-0 flex-1">
               <span className="text-fg/90">{change.node_id === id ? t(`presence.change.${change.to_state}`) : t('presence.relationChange', { name: change.name, state: t(`presence.change.${change.to_state}`) })}</span>
               {change.actor && <span className="text-dim"> · {change.actor}</span>}

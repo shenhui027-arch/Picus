@@ -2,7 +2,7 @@ import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { AArrowDown, AArrowUp, ALargeSmall, ArrowRightToLine, Bookmark, BookmarkPlus, ClipboardPaste, Columns2, Copy, Eraser, FolderTree, Maximize2, Minimize2, Palette, Plus, RadioTower, Server, Rows2, Search, ShieldAlert, Unplug, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Switch, toast } from '../../../ui';
+import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Switch, toast, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { windowOverReasons } from './bits';
 import { AddHostDialog } from './AddHostDialog';
@@ -1015,7 +1015,10 @@ export function Workspace({ window: primary, fetchedAt: primaryFetchedAt }: { wi
               </DropdownMenuItem>
               {shownScopes.filter(scope => scope.win.id !== win.id).slice(0, 4).map(scope => (
                 <DropdownMenuItem key={scope.win.id} disabled={!scope.canOpen} onSelect={() => splitPane(paneMenu.tabId, paneMenu.paneId, 'row', scope.win.id)}>
-                  <Server size={14} aria-hidden className="shrink-0 text-muted" /><span className="truncate" title={hostLabel(scope.win)}>{t('hosts.splitRightOn', { name: hostLabel(scope.win) })}</span>
+                  <Server size={14} aria-hidden className="shrink-0 text-muted" />
+                  <Tooltip content={hostLabel(scope.win)}>
+                    <span className="truncate">{t('hosts.splitRightOn', { name: hostLabel(scope.win) })}</span>
+                  </Tooltip>
                 </DropdownMenuItem>
               ))}
               <DropdownMenuItem disabled={!menuTab?.broadcast && (!menuTabMultiple || over)} onSelect={toggleBroadcast}>

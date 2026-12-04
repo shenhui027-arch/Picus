@@ -35,8 +35,7 @@
     "replay": "Replay",
     "terminate": "End session",
     "summary_one": "{{count}} terminal window",
-    "summary_other": "{{count}} terminal windows",
-    "expandHint": "Click any row to view sessions and file transfers"
+    "summary_other": "{{count}} terminal windows"
   },
   "windowDetail": {
     "terminals": "Terminals",

@@ -1,4 +1,5 @@
-import type { MapComponent, MapLink, MapStatus } from './api';
+import type { MapComponent, MapLink } from './api';
+import { STATUS_RANK } from './visual';
 
 /** Path mode (§5.4): everything upstream of a component up to the entries, and everything downstream to the leaves. */
 export interface PathSelection {
@@ -183,13 +184,6 @@ export function pathCrumbs(links: MapLink[], entry: string, focus: string, chose
   });
 }
 
-const statusSeverity: Record<MapStatus, number> = {
-  unknown: 0,
-  ok: 1,
-  warn: 2,
-  bad: 3,
-};
-
 /**
  * Picks the primary entry component among candidates by highest outgoing RPS within `reachableScope`,
  * then widest downstream reach, then non-TCP outgoing evidence, then preferred keys, then key order.
@@ -292,7 +286,7 @@ export function pickDefaultIncidentFocus(
     .filter(c => c.status === 'bad' || c.status === 'warn')
     .sort(
       (a, b) =>
-        statusSeverity[b.status] - statusSeverity[a.status] ||
+        STATUS_RANK[b.status] - STATUS_RANK[a.status] ||
         compare(a.name, b.name) ||
         compare(a.key, b.key),
     );

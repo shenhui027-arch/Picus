@@ -218,6 +218,7 @@
   },
   "metrics": {
     "title": "指标",
+    "autoRefresh": "自动",
     "refreshOptions": {
       "off": "关闭",
       "s30": "每 30 秒",
@@ -344,7 +345,9 @@
       "removeTag": "移除标签 {{tag}}",
       "error": "出错",
       "ok": "正常",
-      "more": "更多过滤"
+      "more": "更多过滤",
+      "minMs": "最小 ms",
+      "maxMs": "最大 ms"
     },
     "list": {
       "label": "调用链列表",
@@ -400,7 +403,12 @@
       "share": "占整条 {{pct}}%"
     },
     "table": {
-      "selfTime": "自耗时"
+      "selfTime": "自耗时",
+      "kind": "类型"
+    },
+    "waterfall": {
+      "expand": "展开",
+      "collapse": "收起"
     },
     "stats": {
       "errors": "错误数",

@@ -21,7 +21,7 @@ import {
   measureBandItemWidth,
 } from './archTheme';
 import { layoutLayered, type LayeredLink, type LayeredNode, type LayeredResult } from './layoutLayered';
-import { CARD_HEIGHT, CARD_MAX_W, componentAbbr, estimateTextWidth, measureCardWidth, USER_H, USER_W } from './visual';
+import { CARD_HEIGHT, CARD_MAX_W, componentAbbr, estimateTextWidth, measureCardWidth, STATUS_RANK, USER_H, USER_W } from './visual';
 
 /**
  * The architecture view model (docs/设计/拓扑三视图重设计.md §5.5): a static, exportable picture of
@@ -99,7 +99,6 @@ export interface ArchBandItem {
 }
 
 const LINKED_ROWS: readonly ArchRow[] = ['users', 'access', 'app', 'middleware', 'data'];
-const STATUS_RANK: Record<MapStatus, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 };
 const EVIDENCE_RANK: Record<ArchLink['evidence'], number> = { tcp: 1, declared: 2, trace: 3, manual: 4 };
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

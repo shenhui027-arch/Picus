@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { errorText } from '../../../lib/api';
 import { issueAt, unclaimedIssues, useCatalogEntry, type CatalogEntry } from '../../../lib/catalog';
 import { useMe } from '../../../lib/session';
-import { Button, Drawer, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, InfoTip, Input, Spinner, Tooltip } from '../../../ui';
+import { BlockError, Button, Drawer, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, InfoTip, Input, Spinner, Tooltip } from '../../../ui';
 import { EntryMenu, IssueList, RestoreDialog, SourceBadge, TryPanel, useCanEditCatalog, useEntrySave, type FieldSpec } from '../../../ui/catalog';
 import { cx } from '../../../ui/cx';
 import {
@@ -226,7 +226,7 @@ export function ServiceScopeButton({ services }: { services: string[] }) {
         {entry.isPending ? (
           <div className="flex flex-col gap-3 p-5">{[0, 1].map(i => <div key={i} className="ui-skeleton h-36 rounded-xl" />)}</div>
         ) : entry.isError ? (
-          <p role="alert" className="m-0 p-5 text-[13px] text-bad">{entry.error.message}</p>
+          <BlockError message={entry.error.message} onRetry={() => void entry.refetch()} className="p-5" />
         ) : entry.data && <ScopeBody entry={entry.data} services={services} />}
       </Drawer>
     </>

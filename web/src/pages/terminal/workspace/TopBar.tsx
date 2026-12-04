@@ -1,4 +1,4 @@
-import { ArrowLeft, Cable, Columns2, FolderTree, Keyboard, MoreHorizontal, Palette, Plus, RadioTower, Rows2, Search, ShieldAlert, SquareChevronRight, Timer, Unplug } from 'lucide-react';
+import { ArrowLeft, Cable, Columns2, FolderTree, Keyboard, MoreHorizontal, Palette, Plus, RadioTower, Rows2, Search, SquareChevronRight, Timer, Unplug } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -7,7 +7,7 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMe
 import { cx } from '../../../ui/cx';
 import { useDevices } from '../../devices/api';
 import { clockText, useNow } from '../clock';
-import { privilegeText } from '../parts';
+import { Identity, privilegeText } from '../parts';
 import { maxShells, type WindowDetail } from './api';
 import { BarButton, Kbd, RecordingMark } from './bits';
 import { keyLabel } from './shortcuts';
@@ -80,22 +80,28 @@ export function TopBar({ window: win, over, shells, canOpen, filesOpen, settings
       </Tooltip>
       <span className="flex min-w-0 flex-1 items-center gap-2 pl-1 sm:flex-initial">
         <span aria-hidden className={cx('size-2 shrink-0 rounded-full motion-base transition-colors', over ? 'bg-dim' : 'bg-ok')} />
-        <span className="truncate font-mono text-xs font-medium" title={win.device_name}>{win.device_name}</span>
+        <Tooltip content={win.device_name}>
+          <span tabIndex={0} className="truncate rounded-sm font-mono text-xs font-medium outline-offset-2">{win.device_name}</span>
+        </Tooltip>
       </span>
       {win.root ? (
         <Tooltip content={t('bar.rootHint')}>
-          <span tabIndex={0} className="flex shrink-0 items-center gap-1 rounded border border-bad-line bg-bad-soft px-1.5 py-px font-mono text-[11px] font-semibold text-bad-text">
-            <ShieldAlert size={12} aria-hidden />root
+          <span tabIndex={0} className="inline-flex shrink-0 rounded-md outline-offset-2">
+            <Identity root user={win.login_user} size="sm" />
           </span>
         </Tooltip>
       ) : win.privileged ? (
         <Tooltip content={privilegeText(tWho, win.login_user, groups)}>
-          <span tabIndex={0} className="flex min-w-0 max-w-[38%] items-center gap-1 rounded border border-warn/40 bg-warn-soft px-1.5 py-px font-mono text-[11px] font-medium text-warn sm:max-w-none sm:shrink-0">
-            <ShieldAlert size={12} aria-hidden className="shrink-0" /><span className="truncate">{win.login_user}</span>
+          <span tabIndex={0} className="inline-flex min-w-0 max-w-[38%] rounded-md outline-offset-2 sm:max-w-none sm:shrink-0">
+            <Identity root={false} privileged user={win.login_user} size="sm" className="max-w-full" />
           </span>
         </Tooltip>
       ) : (
-        <span className="max-w-[38%] truncate rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] text-muted sm:max-w-none sm:shrink-0" title={`${win.login_user} · ${win.shell}`}>{win.login_user}</span>
+        <Tooltip content={`${win.login_user} · ${win.shell}`}>
+          <span tabIndex={0} className="inline-flex min-w-0 max-w-[38%] rounded-md outline-offset-2 sm:max-w-none sm:shrink-0">
+            <Identity root={false} user={win.login_user} size="sm" className="max-w-full" />
+          </span>
+        </Tooltip>
       )}
       <div className="order-last flex min-w-0 basis-full items-center gap-1 px-1 sm:contents">
         <Separator />

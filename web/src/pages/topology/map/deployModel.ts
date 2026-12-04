@@ -1,5 +1,5 @@
 import type { MapComponent, MapStatus, MapTier, MapView } from './api';
-import { componentAbbr } from './visual';
+import { componentAbbr, STATUS_RANK } from './visual';
 
 /**
  * The deployment view model (docs/设计/拓扑视觉复审.md §2.3, docs/设计/拓扑三视图重设计.md §5.6):
@@ -71,7 +71,6 @@ export interface DeployOptions {
   language: string;
 }
 
-const STATUS_RANK: Record<MapStatus, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 };
 const ABNORMAL_RANK: Record<MapStatus, number> = { bad: 2, warn: 1, ok: 0, unknown: 0 };
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

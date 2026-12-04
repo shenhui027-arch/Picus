@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { askAssistant, type PageSubject } from '../../lib/assistantDock';
+import { Tooltip } from '../../ui';
 import { useSkills } from '../skills/api';
 import { formatUnit, useTimeRange, type TimeRange } from '../telemetry/common';
 import { exactly, metricsHref, withSelector } from '../telemetry/links';
@@ -83,17 +84,18 @@ export function ComponentPack({ subtype, labels, ambiguous, subject }: { subtype
           <div className="flex flex-wrap gap-1.5">
             {usable.map(skill => {
               const title = skill.display_title || skill.title || skill.name;
+              const desc = skill.display_description || skill.description || '';
               return (
-                <button
-                  key={skill.name}
-                  type="button"
-                  title={skill.display_description || skill.description}
-                  onClick={() => askAssistant({ subject, question: t('pack.ask', { skill: title, name: subject.name }) })}
-                  className="motion-fast inline-flex h-7 items-center gap-1 rounded-lg border border-line-strong px-2.5 text-xs font-medium text-fg transition-colors hover:bg-panel-2"
-                >
-                  <Sparkles size={12} aria-hidden className="text-accent-fg" />
-                  {title}
-                </button>
+                <Tooltip key={skill.name} content={desc} disabled={!desc}>
+                  <button
+                    type="button"
+                    onClick={() => askAssistant({ subject, question: t('pack.ask', { skill: title, name: subject.name }) })}
+                    className="motion-fast inline-flex h-7 items-center gap-1 rounded-lg border border-line-strong px-2.5 text-xs font-medium text-fg transition-colors hover:bg-panel-2"
+                  >
+                    <Sparkles size={12} aria-hidden className="text-accent-fg" />
+                    {title}
+                  </button>
+                </Tooltip>
               );
             })}
           </div>

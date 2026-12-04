@@ -1,10 +1,10 @@
-import { Search, TriangleAlert } from 'lucide-react';
+import { TriangleAlert } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router';
 import { formatAgo } from '../../lib/format';
-import { useMe, useSystemInfo } from '../../lib/session';
-import { Button, EmptyState, Input, Pagination, PinnedPage, Panel, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { useIsAdmin, useTimezone } from '../../lib/session';
+import { Button, EmptyState, Pagination, PinnedPage, Panel, SearchBox, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr } from '../../ui';
 import { useDevices, type Device } from './api';
 import { DeviceDetail } from './DeviceDetail';
 import { multiAgentSegments } from './edgeAgents';
@@ -26,9 +26,9 @@ function matches(device: Device, query: string): boolean {
 }
 
 function Percent({ value }: { value: number | null | undefined }) {
-  const { t } = useTranslation('devices');
-  if (value === undefined || value === null) return <span className="text-dim">{t('values.noData')}</span>;
-  return <span className={value >= 90 ? 'font-semibold text-warn' : ''}>{Math.round(value)}%</span>;
+  if (value === undefined || value === null) return <span className="whitespace-nowrap text-dim">—</span>;
+  const cls = value >= 90 ? 'font-semibold text-bad' : value >= 80 ? 'font-semibold text-warn' : '';
+  return <span className={`whitespace-nowrap tabular-nums ${cls}`}>{Math.round(value)}%</span>;
 }
 
 /** /devices (hosts), /devices/hosts/:id, /devices/middleware and /devices/middleware/:id. */
@@ -50,8 +50,8 @@ function HostList() {
   const { t: common } = useTranslation('common');
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const me = useMe();
-  const info = useSystemInfo();
+  const isAdmin = useIsAdmin();
+  const timezone = useTimezone();
   const devices = useDevices();
   const q = params.get('q') ?? '';
   const [draft, setDraft] = useState(q);
@@ -59,8 +59,6 @@ function HostList() {
   const onlyAbnormal = params.get('health') === 'abnormal';
   const rawPage = Number(params.get('page'));
   const page = Number.isSafeInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
-  const isAdmin = me.data?.role === 'admin';
-  const timezone = info.data?.site.timezone;
   const selectedId = Number(params.get('id'));
   const listRef = useRef<HTMLElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -165,18 +163,19 @@ function HostList() {
 
       {showFilters && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="relative flex-[1_1_220px] sm:flex-[0_1_300px]">
-            <Search size={16} strokeWidth={1.8} aria-hidden className="pointer-events-none absolute left-2.5 top-2 text-muted" />
-            <Input type="search" value={draft} onChange={event => setDraft(event.target.value)} aria-label={t('filters.searchLabel')} placeholder={t('filters.searchPlaceholder')} className="h-[34px] pl-8 [&::-webkit-search-cancel-button]:appearance-none" />
-          </div>
-          <button
-            type="button"
-            aria-pressed={onlyAbnormal}
-            onClick={() => setOnlyAbnormal(!onlyAbnormal)}
-            className={`motion-fast min-h-[34px] rounded-lg border px-3 text-[13px] transition-colors ${onlyAbnormal ? 'border-accent bg-accent-soft font-semibold text-accent-text' : 'border-line-strong bg-panel font-medium text-fg hover:bg-panel-2'}`}
-          >
-            {t('filters.onlyAbnormal', { count: abnormal })}
-          </button>
+          <SearchBox
+            value={draft}
+            onChange={setDraft}
+            label={t('filters.searchLabel')}
+            placeholder={t('filters.searchPlaceholder')}
+            className="flex-[1_1_220px] sm:flex-[0_1_300px]"
+          />
+          <ToggleChips
+            aria-label={t('columns.status')}
+            options={[{ value: 'abnormal', label: t('filters.onlyAbnormal', { count: abnormal }) }]}
+            value={onlyAbnormal ? ['abnormal'] : []}
+            onChange={next => setOnlyAbnormal(next.includes('abnormal'))}
+          />
           {devices.data && <span className="ml-auto text-[13px] text-muted">{t('filters.shown', { shown: filtered.length, total: devices.data.total })}</span>}
         </div>
       )}
@@ -184,9 +183,9 @@ function HostList() {
       {devices.data && devices.isError && <StaleStrip onRetry={() => void devices.refetch()} />}
     </>}>
       {devices.isPending && (
-        <div role="status" aria-label={common('loading')} className="flex flex-col gap-2 rounded-[10px] border border-line bg-panel p-4">
-          {[0, 1, 2].map(row => <span key={row} aria-hidden className="ui-skeleton h-9 rounded-md" />)}
-        </div>
+        <Panel>
+          <SkeletonRows rows={4} label={common('loading')} />
+        </Panel>
       )}
       {devices.isError && !devices.data && (
         <Panel>
@@ -205,21 +204,21 @@ function HostList() {
         <>
           {items.some(device => device.machine_conflict) && <MachineConflictBanner />}
           <div className="flex flex-wrap items-start gap-4">
-            <section ref={listRef} aria-label={t('list.regionLabel')} className="min-w-0 flex-[999_1_520px] overflow-hidden rounded-[10px] border border-line bg-panel">
+            <section ref={listRef} aria-label={t('list.regionLabel')} className="@container min-w-0 flex-[999_1_520px] overflow-hidden rounded-[10px] border border-line bg-panel">
               {filtered.length === 0 ? (
                 <EmptyState title={t('list.noMatch')} action={<Button onClick={clearFilters}>{t('filters.clear')}</Button>} />
               ) : (
                 <>
                   <div className="overflow-x-auto">
-                    <Table aria-label={t('list.tableLabel')} className="min-w-[560px]">
+                    <Table aria-label={t('list.tableLabel')} className="min-w-[320px]">
                       <THead>
                         <tr>
-                          <Th>{t('columns.name')}</Th>
-                          <Th>{t('columns.status')}</Th>
-                          <Th className="text-right">{t('columns.cpu')}</Th>
-                          <Th className="text-right">{t('columns.memory')}</Th>
-                          <Th className="text-right">{t('columns.disk')}</Th>
-                          <Th className="text-right">{t('columns.lastSeen')}</Th>
+                          <Th className="whitespace-nowrap">{t('columns.name')}</Th>
+                          <Th className="whitespace-nowrap">{t('columns.status')}</Th>
+                          <Th className="hidden whitespace-nowrap text-right @[480px]:table-cell">{t('columns.cpu')}</Th>
+                          <Th className="hidden whitespace-nowrap text-right @[480px]:table-cell">{t('columns.memory')}</Th>
+                          <Th className="hidden whitespace-nowrap text-right @[480px]:table-cell">{t('columns.disk')}</Th>
+                          <Th className="hidden whitespace-nowrap text-right @[600px]:table-cell">{t('columns.lastSeen')}</Th>
                         </tr>
                       </THead>
                       <TBody>
@@ -259,13 +258,13 @@ function HostList() {
                                     </Tooltip>
                                   )}
                                 </div>
-                                {sub && <span className="mt-0.5 block text-xs text-muted">{sub}</span>}
+                                {sub && <span className="mt-0.5 block max-w-[260px] truncate text-xs text-muted">{sub}</span>}
                               </Td>
                               <Td><DeviceStatus device={device} /></Td>
-                              <Td className="text-right"><Percent value={metrics?.cpu_percent} /></Td>
-                              <Td className="text-right"><Percent value={metrics?.memory_percent} /></Td>
-                              <Td className="text-right"><Percent value={metrics?.disk_percent} /></Td>
-                              <Td className="whitespace-nowrap text-right tabular-nums text-muted">
+                              <Td className="hidden whitespace-nowrap text-right @[480px]:table-cell"><Percent value={metrics?.cpu_percent} /></Td>
+                              <Td className="hidden whitespace-nowrap text-right @[480px]:table-cell"><Percent value={metrics?.memory_percent} /></Td>
+                              <Td className="hidden whitespace-nowrap text-right @[480px]:table-cell"><Percent value={metrics?.disk_percent} /></Td>
+                              <Td className="hidden whitespace-nowrap text-right tabular-nums text-muted @[600px]:table-cell">
                                 {device.last_seen_at ? (
                                   <Tooltip content={formatAt(device.last_seen_at, timezone)}><span>{formatAgo(device.last_seen_at, devices.data.now)}</span></Tooltip>
                                 ) : t('values.never')}

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { errorText } from '../../../lib/api';
 import { issueAt, unclaimedIssues, validateCatalog, type CatalogEntry, type CatalogIssue } from '../../../lib/catalog';
 import { useMe } from '../../../lib/session';
-import { Badge, Button, IconButton, Input, Labels, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, Spinner, Tooltip } from '../../../ui';
+import { Badge, Button, Expand, IconButton, Input, Labels, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, Spinner, Tooltip } from '../../../ui';
 import { EntryMenu, IssueList, RestoreDialog, SourceBadge, TryPanel, useCanEditCatalog, useEntrySave, type FieldSpec } from '../../../ui/catalog';
 import { cx } from '../../../ui/cx';
 import { formatUnit } from '../common';
@@ -139,10 +139,14 @@ function SeriesList({ below, form, setForm, present, editable, issues }: {
           return (
             <li key={s.name} className={cx('group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 px-3 py-1.5 sm:grid-cols-[auto_minmax(0,1.1fr)_minmax(0,1fr)_auto]', added && 'bg-accent-soft/30', i >= 8 && 'ui-reveal')}>
               <DetectionDot state={present == null ? 'unknown' : present.has(actual) ? 'detected' : 'absent'} />
-              <span className="min-w-0 truncate font-mono text-xs text-code-fg" title={actual}>
-                {form.prefix && <span className="text-accent-text">{form.prefix}</span>}{s.name}
-              </span>
-              <span className="col-start-2 min-w-0 truncate text-xs text-muted sm:col-start-auto" title={seriesMeaning(t, s)}>{seriesMeaning(t, s)}{error && <span className="ml-2 text-bad">{error}</span>}</span>
+              <Tooltip content={actual}>
+                <span className="min-w-0 truncate font-mono text-xs text-code-fg">
+                  {form.prefix && <span className="text-accent-text">{form.prefix}</span>}{s.name}
+                </span>
+              </Tooltip>
+              <Tooltip content={seriesMeaning(t, s)}>
+                <span className="col-start-2 min-w-0 truncate text-xs text-muted sm:col-start-auto">{seriesMeaning(t, s)}{error && <span className="ml-2 text-bad">{error}</span>}</span>
+              </Tooltip>
               <span className="col-start-3 row-span-2 row-start-1 sm:col-start-auto sm:row-span-1 sm:row-start-auto">
                 {added
                   ? <IconButton label={t('dialects.series.remove', { name: s.name })} tone="danger" disabled={!editable} onClick={() => setForm({ ...form, added: form.added.filter(x => x !== s) })}><X size={13} aria-hidden /></IconButton>
@@ -226,32 +230,28 @@ function CapabilityRow({ dialect, seriesNames, c, base, form, setForm, editable,
           {modified && <Badge tone="accent">{t('dialects.capability.modified')}</Badge>}
         </span>
       </button>
-      <div className={cx('grid motion-base transition-[grid-template-rows]', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
-        <div className="min-h-0 overflow-hidden" inert={!open}>
-          {(
-            <div className="flex flex-col gap-3 px-3 pb-3 pt-0.5">
-              <PromqlInput value={query} onChange={v => setForm({ ...form, queries: { ...form.queries, [c.id]: v } })} hints={hints}
-                disabled={!editable} error={queryError} label={t('dialects.capability.query', { name: title })} />
-              {c.use !== 'rca' && (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-xs text-dim">{t('dialects.requires.label')}</span>
-                  <RequiresEditor value={requires} options={seriesNames} disabled={!editable}
-                    onChange={v => setForm({ ...form, requires: { ...form.requires, [c.id]: v } })} />
-                  {issuePaths.requires && issueAt(issues, issuePaths.requires) && <p className="m-0 text-xs text-bad">{issueAt(issues, issuePaths.requires)}</p>}
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" onClick={onTry}><FlaskConical size={13} aria-hidden />{t('dialects.try.thisOne')}</Button>
-                {modified && editable && base && (
-                  <Button size="sm" variant="ghost" onClick={() => setForm({ ...form, queries: { ...form.queries, [c.id]: base.query }, requires: { ...form.requires, [c.id]: base.requires ?? [] } })}>
-                    <RotateCcw size={13} aria-hidden />{t('dialects.capability.reset')}
-                  </Button>
-                )}
-              </div>
+      <Expand open={open}>
+        <div className="flex flex-col gap-3 px-3 pb-3 pt-0.5">
+          <PromqlInput value={query} onChange={v => setForm({ ...form, queries: { ...form.queries, [c.id]: v } })} hints={hints}
+            disabled={!editable} error={queryError} label={t('dialects.capability.query', { name: title })} />
+          {c.use !== 'rca' && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs text-dim">{t('dialects.requires.label')}</span>
+              <RequiresEditor value={requires} options={seriesNames} disabled={!editable}
+                onChange={v => setForm({ ...form, requires: { ...form.requires, [c.id]: v } })} />
+              {issuePaths.requires && issueAt(issues, issuePaths.requires) && <p className="m-0 text-xs text-bad">{issueAt(issues, issuePaths.requires)}</p>}
             </div>
           )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={onTry}><FlaskConical size={13} aria-hidden />{t('dialects.try.thisOne')}</Button>
+            {modified && editable && base && (
+              <Button size="sm" variant="ghost" onClick={() => setForm({ ...form, queries: { ...form.queries, [c.id]: base.query }, requires: { ...form.requires, [c.id]: base.requires ?? [] } })}>
+                <RotateCcw size={13} aria-hidden />{t('dialects.capability.reset')}
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      </Expand>
     </li>
   );
 }

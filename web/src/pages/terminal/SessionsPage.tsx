@@ -4,13 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { dayKey, formatClock, formatDateTime, formatDuration, formatNumber, formatRecent } from '../../lib/format';
-import { Button, buttonClass, ConfirmDialog, EmptyState, PageHeader, Pagination, PinnedPage, SkeletonRows, StatusDot, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
-import { useMe, useTimezone } from '../../lib/session';
+import { Badge, BlockError, Button, buttonClass, ConfirmDialog, EmptyState, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusDot, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
+import { useIsAdmin, useTimezone } from '../../lib/session';
 import { formatBytes } from '../devices/format';
 import { pageSize, useEndWindow, useTerminate, useWindow, useWindows, windowEnd, type TerminalSession, type TerminalWindow, type WindowFilter } from './api';
-import { Identity } from './ApprovalCard';
 import { clockText, useNow } from './clock';
-import { EndReasonBadge, NotRecorded, ScopeBadges, TransferLine, useEndDetail, WindowEndBadge } from './parts';
+import { EndReasonBadge, Identity, NotRecorded, ScopeBadges, TransferLine, useEndDetail, WindowEndBadge } from './parts';
 
 const filters: WindowFilter[] = ['all', 'active', 'ended'];
 
@@ -45,7 +44,7 @@ function SessionLine({ session, onTerminate }: { session: TerminalSession; onTer
       <span className="min-w-[6.5rem] shrink-0 whitespace-nowrap tabular-nums text-muted">{formatDuration(end - Date.parse(session.started_at))}</span>
       <span className="min-w-0 flex-1">
         {active ? (
-          <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ok"><StatusDot tone="ok" pulse />{t('status.active')}</span>
+          <Badge tone="ok"><span className="inline-flex items-center gap-1.5"><StatusDot tone="ok" size="xs" pulse />{t('status.active')}</span></Badge>
         ) : (
           <span className="inline-flex flex-wrap items-center gap-1.5"><EndReasonBadge reason={session.end_reason} />{detail && <span className="text-xs text-dim">{detail}</span>}</span>
         )}
@@ -66,10 +65,10 @@ function Detail({ id, onTerminate }: { id: number; onTerminate: (session: Termin
   const timezone = useTimezone();
   const detail = useWindow(id);
   if (detail.isPending) return <div className="px-4 py-3"><SkeletonRows rows={2} /></div>;
-  if (detail.isError) {
-    return <EmptyState tone="bad" title={t('list.detailFailed')} action={<Button size="sm" onClick={() => void detail.refetch()}>{t('retry')}</Button>}>{detail.error.message}</EmptyState>;
+  if (detail.isError && !detail.data) {
+    return <BlockError message={detail.error.message || t('list.detailFailed')} onRetry={() => void detail.refetch()} className="py-4" />;
   }
-  const { sessions, transfers } = detail.data;
+  const { sessions, transfers } = detail.data!;
   return (
     <div className="ui-reveal @container"><div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 px-4 py-3 @[1000px]:grid-cols-2">
       <section className="flex min-w-0 flex-col gap-1">
@@ -125,7 +124,7 @@ function Row({ window, open, showActions, onToggle, onEnd }: { window: TerminalW
       </Td>
       <Td className="whitespace-nowrap">
         {active ? (
-          <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ok"><StatusDot tone="ok" pulse />{t('status.active')}</span>
+          <Badge tone="ok"><span className="inline-flex items-center gap-1.5"><StatusDot tone="ok" size="xs" pulse />{t('status.active')}</span></Badge>
         ) : (
           <WindowEndBadge reason={window.end_reason} />
         )}
@@ -150,7 +149,7 @@ export function SessionsPage() {
   const page = Math.max(1, Number(params.get('page')) || 1);
   const list = useWindows(filter, page);
   // Everyone but an admin sees only the windows they asked for or approved.
-  const admin = useMe().data?.role === 'admin';
+  const admin = useIsAdmin();
   const endWindow = useEndWindow();
   const terminate = useTerminate();
   const [opened, setOpened] = useState<number | 'auto' | null>('auto');
@@ -195,7 +194,6 @@ export function SessionsPage() {
           ) : items.length > 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 px-4 py-2 text-xs text-muted">
               <span className="tabular-nums">{t('list.summary', { count: total })}</span>
-              <span className="text-dim">{t('list.expandHint')}</span>
             </div>
           ) : undefined
         }
@@ -212,6 +210,7 @@ export function SessionsPage() {
             <TabsList aria-label={t('filter.label')}>
               {filters.map(value => <TabsTrigger key={value} value={value}>{t(`filter.${value}`)}</TabsTrigger>)}
             </TabsList>
+            {list.isError && list.data && <StaleStrip onRetry={() => void list.refetch()} />}
           </>
         )}
       >
@@ -245,7 +244,7 @@ export function SessionsPage() {
                   <Fragment key={window.id}>
                     <Row window={window} open={openedId === window.id} showActions={hasRowActions} onToggle={() => setOpened(openedId === window.id ? null : window.id)} onEnd={() => setEnding({ window, open: true })} />
                     {openedId === window.id && (
-                      <tr className="border-t border-panel-2 bg-panel-2/40"><td colSpan={colCount} className="p-0"><Detail id={window.id} onTerminate={session => setTarget({ session, open: true })} /></td></tr>
+                      <tr className="border-t border-panel-2 bg-panel-2/40 shadow-[inset_3px_0_0_var(--color-accent-fg)]"><td colSpan={colCount} className="p-0"><Detail id={window.id} onTerminate={session => setTarget({ session, open: true })} /></td></tr>
                     )}
                   </Fragment>
                 ))}

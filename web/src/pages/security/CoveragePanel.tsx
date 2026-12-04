@@ -33,10 +33,10 @@ function BaselineList({ deviceId, ruleId, canOperate }: { deviceId: number; rule
       </div>
     );
   }
-  if (baseline.isError) {
+  if (baseline.isError && !baseline.data) {
     return <BlockError message={baseline.error.message} onRetry={() => void baseline.refetch()} />;
   }
-  const items = baseline.data.items ?? [];
+  const items = baseline.data?.items ?? [];
   if (items.length === 0) {
     return <p className="m-0 px-4 py-2.5 pl-9 text-xs text-dim">—</p>;
   }
@@ -157,7 +157,7 @@ function DeviceRuleRow({
           {isCovered ? (
             <Tooltip content={t('rules.coveredByTip', { rule: rule.covered_by })}>
               <Link
-                to="/alert-rules"
+                to="/incidents?view=rules"
                 onClick={stop}
                 onKeyDown={stop}
                 className="motion-fast inline-flex items-center gap-0.5 rounded bg-info-soft px-1.5 text-xs font-semibold leading-5 text-info transition-opacity hover:opacity-85"

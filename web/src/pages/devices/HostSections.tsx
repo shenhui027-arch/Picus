@@ -60,14 +60,15 @@ function UsageRow({ label, percent }: { label: string; percent: number | null })
     );
   }
   const value = Math.max(0, Math.min(100, percent));
-  const hot = percent >= 90;
+  const bad = percent >= 90;
+  const warn = percent >= 80;
   return (
     <div className="flex items-center gap-3 text-[13px]">
       <span className="w-24 shrink-0 text-muted">{label}</span>
       <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-panel-2" role="img" aria-label={t('detail.usageLabel', { label, percent: Math.round(percent) })}>
-        <div className={`motion-slow h-full origin-left rounded-full transition-transform ${hot ? 'bg-warn' : 'bg-accent'}`} style={{ transform: `scaleX(${value / 100})` }} />
+        <div className={`motion-slow h-full origin-left rounded-full transition-transform ${bad ? 'bg-bad' : warn ? 'bg-warn' : 'bg-accent'}`} style={{ transform: `scaleX(${value / 100})` }} />
       </div>
-      <span className={`w-10 shrink-0 text-right tabular-nums ${hot ? 'font-semibold text-warn' : ''}`}>{Math.round(percent)}%</span>
+      <span className={`w-10 shrink-0 text-right tabular-nums ${bad ? 'font-semibold text-bad' : warn ? 'font-semibold text-warn' : ''}`}>{Math.round(percent)}%</span>
     </div>
   );
 }

@@ -1,7 +1,7 @@
-import { Maximize2, RotateCcw, Search } from 'lucide-react';
+import { Maximize2, RotateCcw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, EmptyState, IconButton, Input, Panel, Switch } from '../../ui';
+import { Button, Dialog, DialogContent, EmptyState, IconButton, Panel, SearchBox, Segmented, Switch, Tooltip } from '../../ui';
 import type { ApmProfilesResult, ApmServiceSelector } from './apmApi';
 
 interface FlameNode {
@@ -180,22 +180,23 @@ function FlameRow({
 
   return (
     <div className="flex flex-col" style={{ width: `${Math.max(0.5, pct)}%` }}>
-      <button
-        type="button"
-        onClick={() => onSelect(node)}
-        title={`${node.name} (${pct.toFixed(1)}%)`}
-        className={`group flex h-[22px] w-full items-center truncate border border-bg/70 px-1.5 text-left font-mono text-[11px] leading-5 transition-opacity hover:brightness-110 ${
-          query && !matches ? 'opacity-35' : ''
-        }`}
-        style={{
-          background: matches
-            ? 'var(--color-warn)'
-            : `color-mix(in srgb, ${color} ${folded ? 22 : 42}%, var(--color-panel-2))`,
-          color: matches ? 'var(--color-bg)' : 'var(--color-fg)',
-        }}
-      >
-        <span className="truncate">{folded ? `⋯ ${node.name}` : node.name}</span>
-      </button>
+      <Tooltip content={`${node.name} (${pct.toFixed(1)}%)`}>
+        <button
+          type="button"
+          onClick={() => onSelect(node)}
+          className={`group flex h-[22px] w-full items-center truncate border border-bg/70 px-1.5 text-left font-mono text-[11px] leading-5 transition-opacity hover:brightness-110 ${
+            query && !matches ? 'opacity-35' : ''
+          }`}
+          style={{
+            background: matches
+              ? 'var(--color-warn)'
+              : `color-mix(in srgb, ${color} ${folded ? 22 : 42}%, var(--color-panel-2))`,
+            color: matches ? 'var(--color-bg)' : 'var(--color-fg)',
+          }}
+        >
+          <span className="truncate">{folded ? `⋯ ${node.name}` : node.name}</span>
+        </button>
+      </Tooltip>
       {visibleChildren.length > 0 && (
         <div className="flex w-full items-start">
           {visibleChildren.map(child => (
@@ -253,37 +254,33 @@ export function FlamegraphPanel({
         {data.warnings?.includes('profile_labels_unavailable') ? t('apm.warnings.profile_labels_unavailable') : t(`apm.profiling.scope.${scopeHint}`)}
       </p>}
       <div className="flex flex-wrap items-center gap-2">
-        {profileTypes.length > 1 && <div className="inline-flex flex-wrap rounded-lg border border-line bg-panel-2 p-0.5">
-          {profileTypes.map(id => (
-            <button
-              key={id}
-              type="button"
-              title={id}
-              aria-label={id}
-              aria-pressed={data.profile_type === id}
-              onClick={() => {
-                setZoom(null);
-                onProfileTypeChange(id);
-              }}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                data.profile_type === id ? 'bg-panel text-fg shadow-xs' : 'text-muted hover:text-fg'
-              }`}
-            >
-              {id.split(':').slice(0, 2).join(' · ')}
-            </button>
-          ))}
-        </div>}
+        {profileTypes.length > 1 && (
+          <Segmented
+            value={data.profile_type ?? ''}
+            onChange={id => {
+              setZoom(null);
+              onProfileTypeChange(id);
+            }}
+            label={t('apm.profiling.title')}
+            options={profileTypes.map(id => ({
+              value: id,
+              label: (
+                <Tooltip content={id}>
+                  <span>{id.split(':').slice(0, 2).join(' · ')}</span>
+                </Tooltip>
+              ),
+            }))}
+          />
+        )}
         {activeRoot && (
           <>
-            <div className="relative min-w-[200px] flex-1 max-w-xs">
-              <Search size={13} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-              <Input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder={t('apm.profiling.searchPlaceholder')}
-                className="h-8 pl-8 text-xs"
-              />
-            </div>
+            <SearchBox
+              value={search}
+              onChange={setSearch}
+              label={t('apm.profiling.searchPlaceholder')}
+              placeholder={t('apm.profiling.searchPlaceholder')}
+              className="min-w-[200px] flex-1 max-w-xs"
+            />
             <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
               <Switch checked={foldRuntime} onCheckedChange={setFoldRuntime} />
               <span>{t('apm.profiling.foldRuntime')}</span>
@@ -331,9 +328,11 @@ export function FlamegraphPanel({
                     className="pointer-events-none absolute inset-y-0 left-0 bg-accent-soft/60"
                     style={{ width: `${Math.min(100, share)}%` }}
                   />
-                  <span className="relative min-w-0 truncate font-mono text-fg" title={spot.name}>
-                    {spot.name}
-                  </span>
+                  <Tooltip content={spot.name}>
+                    <span className="relative min-w-0 truncate font-mono text-fg">
+                      {spot.name}
+                    </span>
+                  </Tooltip>
                   <span className="relative flex shrink-0 items-center gap-3 font-mono tabular-nums text-muted">
                     <span>{formatProfileValue(spot.self, data.unit)}</span>
                     <span className="w-12 text-right text-dim">{share.toFixed(1)}%</span>

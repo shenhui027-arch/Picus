@@ -218,6 +218,7 @@
   },
   "metrics": {
     "title": "指標",
+    "autoRefresh": "自動",
     "refreshOptions": {
       "off": "關閉",
       "s30": "每 30 秒",
@@ -344,7 +345,9 @@
       "removeTag": "移除標籤 {{tag}}",
       "error": "出錯",
       "ok": "正常",
-      "more": "更多過濾"
+      "more": "更多過濾",
+      "minMs": "最小 ms",
+      "maxMs": "最大 ms"
     },
     "list": {
       "label": "呼叫鏈列表",
@@ -400,7 +403,12 @@
       "share": "佔整條 {{pct}}%"
     },
     "table": {
-      "selfTime": "自耗時"
+      "selfTime": "自耗時",
+      "kind": "類型"
+    },
+    "waterfall": {
+      "expand": "展開",
+      "collapse": "收起"
     },
     "stats": {
       "errors": "錯誤數",

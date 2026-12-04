@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
-import { StatusDot, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Segmented, StatusDot, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { useEvents } from './api';
-import { Age, DebouncedSearch, ListFrame, Segmented } from './parts';
+import { Age, DebouncedSearch, ListFrame } from './parts';
 import { subjectOf, useDrawer, useFilters } from './url';
 
 const types = ['', 'Warning', 'Normal'] as const;
@@ -29,9 +29,9 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
                 label={t('filters.eventType')}
                 value={type}
                 onChange={value => filters.set({ type: value })}
-                options={types.map(value => ({ value, label: value || t('filters.all') }))}
+                options={types.map(value => ({ value, label: value ? t(`eventType.${value}`, { defaultValue: value }) : t('filters.all') }))}
               />
-              <div className="ml-auto">
+              <div className="w-full sm:ml-auto sm:w-auto">
                 <DebouncedSearch value={q} onChange={value => filters.set({ q: value })} label={t('search.label')} placeholder={t('search.events')} />
               </div>
             </div>
@@ -40,6 +40,7 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
       }}
       query={events} page={filters.page} onPage={page => filters.set({ page: String(page) })}
       label={t('tabs.events')} empty={type || q ? t('list.noMatch') : t('events.none')}
+      onClearFilters={type || q ? () => filters.set({ type: '', q: '' }) : undefined}
     >
       {items => (
         <Table className="min-w-[980px] table-fixed">
@@ -60,8 +61,9 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
               return (
                 <Tr key={`${event.namespace}/${event.object.kind}/${event.object.name}/${event.reason}/${event.last_seen ?? ''}/${index}`} onClick={open} className="motion-fast align-top transition-colors">
                   <Td>
-                    <span className={`inline-flex items-center gap-1.5 ${event.type === 'Warning' ? 'text-warn' : 'text-muted'}`}>
-                      <StatusDot tone={event.type === 'Warning' ? 'warn' : 'neutral'} />{event.type}
+                    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap ${event.type === 'Warning' ? 'text-warn' : 'text-muted'}`}>
+                      <StatusDot tone={event.type === 'Warning' ? 'warn' : 'neutral'} />
+                      {t(`eventType.${event.type}`, { defaultValue: event.type })}
                     </span>
                   </Td>
                   <Td className="truncate font-medium">{event.reason}</Td>

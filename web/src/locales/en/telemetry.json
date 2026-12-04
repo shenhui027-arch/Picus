@@ -218,6 +218,7 @@
   },
   "metrics": {
     "title": "Metrics",
+    "autoRefresh": "Auto",
     "refreshOptions": {
       "off": "Off",
       "s30": "Every 30 seconds",
@@ -344,7 +345,9 @@
       "removeTag": "Remove tag {{tag}}",
       "error": "Error",
       "ok": "OK",
-      "more": "More filters"
+      "more": "More filters",
+      "minMs": "min ms",
+      "maxMs": "max ms"
     },
     "list": {
       "label": "Trace list",
@@ -400,7 +403,12 @@
       "share": "{{pct}}% of trace"
     },
     "table": {
-      "selfTime": "Self time"
+      "selfTime": "Self time",
+      "kind": "Kind"
+    },
+    "waterfall": {
+      "expand": "Expand",
+      "collapse": "Collapse"
     },
     "stats": {
       "errors": "Errors",

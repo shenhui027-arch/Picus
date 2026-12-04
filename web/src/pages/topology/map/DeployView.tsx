@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import {
   Button,
+  EmptyState,
+  IconButton,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -31,6 +33,8 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
+  ToggleChips,
+  Tooltip,
 } from '../../../ui';
 import { useGraph } from '../api';
 import { codeText } from '../format';
@@ -52,12 +56,11 @@ import {
   type DeployChip,
   type DeployHostInfo,
 } from './deployModel';
-import { summarizeMapHealth } from './visual';
+import { STATUS_RANK, summarizeMapHealth } from './visual';
 
 type ComponentKind = MapComponent['kind'];
 
 const ALL_KINDS: ComponentKind[] = ['service', 'middleware', 'external', 'workload'];
-const STATUS_RANK: Record<MapStatus, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 };
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 function toMapStatus(raw: string | undefined): MapStatus {
@@ -83,7 +86,6 @@ export function DeployView({
   const { t, i18n } = useTranslation('topology');
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
-  const legendRef = useRef<HTMLDivElement>(null);
   const offlineSwitchId = useId();
   const abnormalSwitchId = useId();
   const hoverLinksSwitchId = useId();
@@ -95,7 +97,6 @@ export function DeployView({
   const [showHoverLinks, setShowHoverLinks] = useState(true);
   const [expandedSections, setExpandedSections] = useState<Set<string>>(() => new Set());
   const [trayOpen, setTrayOpen] = useState(false);
-  const [legendOpen, setLegendOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchActiveIdx, setSearchActiveIdx] = useState(0);
@@ -133,22 +134,6 @@ export function DeployView({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-
-  useEffect(() => {
-    if (!legendOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!legendRef.current?.contains(e.target as Node)) setLegendOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLegendOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [legendOpen]);
 
   // Build DeployHostInfo[] from graph host nodes (CPU/memory/disk metrics, IP, health) + map.hosts fallback.
   const hosts = useMemo<DeployHostInfo[]>(() => {
@@ -648,28 +633,29 @@ export function DeployView({
 
         {/* Status summary pill */}
         {(summaryFocusCompKey || healthSummary.primaryHost) && summaryFocusName ? (
-          <button
-            type="button"
-            onClick={() => {
-              if (summaryFocusCompKey) handleSelectCompKey(summaryFocusCompKey);
-              else if (healthSummary.primaryHost) handleSelectHost(healthSummary.primaryHost);
-            }}
-            title={t('summaryBar.focusRoot')}
-            className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
-              healthSummary.tone === 'bad'
-                ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
-                : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
-            }`}
-          >
-            <span aria-hidden className={healthSummary.tone === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'} />
-            <span>
-              {healthSummary.abnormalCompCount > 0
-                ? t('map.abnormalCapsule', { count: healthSummary.abnormalCompCount })
-                : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
-            </span>
-            <span className="text-dim">·</span>
-            <span className="max-w-[160px] truncate font-mono">{summaryFocusName}</span>
-          </button>
+          <Tooltip content={t('summaryBar.focusRoot')}>
+            <button
+              type="button"
+              onClick={() => {
+                if (summaryFocusCompKey) handleSelectCompKey(summaryFocusCompKey);
+                else if (healthSummary.primaryHost) handleSelectHost(healthSummary.primaryHost);
+              }}
+              className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                healthSummary.tone === 'bad'
+                  ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
+                  : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
+              }`}
+            >
+              <span aria-hidden className={healthSummary.tone === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'} />
+              <span>
+                {healthSummary.abnormalCompCount > 0
+                  ? t('map.abnormalCapsule', { count: healthSummary.abnormalCompCount })
+                  : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
+              </span>
+              <span className="text-dim">·</span>
+              <span className="max-w-[160px] truncate font-mono">{summaryFocusName}</span>
+            </button>
+          </Tooltip>
         ) : (
           <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
             <span aria-hidden className={healthSummary.tone === 'ok' ? 'flow-dot-ok' : 'flow-dot-unknown'} />
@@ -726,7 +712,7 @@ export function DeployView({
         <div className="ml-auto flex items-center gap-2">
           <Popover>
             <PopoverTrigger asChild>
-              <Button size="sm" variant="secondary">
+              <Button variant="secondary">
                 <SlidersHorizontal size={14} aria-hidden />
                 <span>{t('filter.displayOptions')}</span>
                 {displayOverrides > 0 && (
@@ -738,33 +724,18 @@ export function DeployView({
             </PopoverTrigger>
             <PopoverContent align="end" className="flex w-[248px] flex-col gap-2.5 p-3">
               <div className="text-[11px] font-medium text-dim">{t('map.kindFilter')}</div>
-              <div className="flex flex-wrap gap-1.5">
-                {ALL_KINDS.map(kind => {
-                  const active = enabledKinds.has(kind);
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => {
-                        setEnabledKinds(prev => {
-                          const next = new Set(prev);
-                          if (next.has(kind) && next.size > 1) next.delete(kind);
-                          else next.add(kind);
-                          return next;
-                        });
-                      }}
-                      className={`motion-fast rounded-md border px-2 py-0.5 text-xs transition-colors ${
-                        active
-                          ? 'border-accent bg-accent-soft text-accent-text'
-                          : 'border-line text-dim hover:border-line-strong hover:text-fg'
-                      }`}
-                    >
-                      {t(`kind.${kind}`)}
-                    </button>
-                  );
-                })}
-              </div>
+              <ToggleChips<ComponentKind>
+                size="sm"
+                aria-label={t('map.kindFilter')}
+                value={[...enabledKinds]}
+                onChange={next => {
+                  if (next.length > 0) setEnabledKinds(new Set(next));
+                }}
+                options={ALL_KINDS.map(kind => ({
+                  value: kind,
+                  label: t(`kind.${kind}`),
+                }))}
+              />
               <div className="h-px bg-line" />
               <span className="inline-flex items-center justify-between gap-2 text-[13px]">
                 <label htmlFor={offlineSwitchId} className="cursor-pointer select-none text-fg">
@@ -813,14 +784,27 @@ export function DeployView({
           className="h-full overflow-y-auto overscroll-contain px-5 pb-20 pt-5"
         >
           {displayCards.length === 0 ? (
-            <div data-deploy-backdrop="1" className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-center">
-              <p className="text-sm font-medium text-fg">{t('deploy.emptyGrid')}</p>
-              <p className="text-xs text-muted">{t('deploy.emptyGridHint')}</p>
-              {onlyAbnormal && (
-                <Button size="sm" variant="secondary" onClick={() => setOnlyAbnormal(false)}>
-                  {t('state.showAll')}
-                </Button>
-              )}
+            <div data-deploy-backdrop="1" className="flex min-h-[260px] items-center justify-center">
+              <EmptyState
+                title={t('deploy.emptyGrid')}
+                action={
+                  (onlyAbnormal || selectedSystem !== 'all' || enabledKinds.size < ALL_KINDS.length) ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setOnlyAbnormal(false);
+                        setSelectedSystem('all');
+                        setEnabledKinds(new Set(ALL_KINDS));
+                      }}
+                    >
+                      {t('state.showAll')}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {t('deploy.emptyGridHint')}
+              </EmptyState>
             </div>
           ) : (
             <div ref={gridRef} data-deploy-backdrop="1" className="relative mx-auto max-w-[1520px]">
@@ -919,7 +903,7 @@ export function DeployView({
 
         {/* Tray for offline hosts, empty hosts, and unassigned components */}
         {trayTotal > 0 && (
-          <div className="absolute bottom-4 left-4 z-20 max-w-[calc(100%-10rem)] max-sm:max-w-[calc(100%-2rem)]">
+          <div className={`absolute bottom-4 left-4 max-sm:bottom-14 max-w-[calc(100%-10rem)] max-sm:max-w-[calc(100%-2rem)] ${trayOpen ? 'z-30' : 'z-20'}`}>
             {!trayOpen ? (
               <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm">
                 <button
@@ -967,14 +951,13 @@ export function DeployView({
                     </button>
                   )}
                 </div>
-                <button
-                  type="button"
-                  aria-label={t('host.dockExpand')}
+                <IconButton
+                  size="sm"
+                  label={t('host.dockExpand')}
                   onClick={() => setTrayOpen(true)}
-                  className="motion-fast grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
                 >
                   <ChevronUp size={14} aria-hidden />
-                </button>
+                </IconButton>
               </div>
             ) : (
               <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl">
@@ -986,15 +969,14 @@ export function DeployView({
                       {trayTotal}
                     </span>
                   </div>
-                  <button
-                    type="button"
+                  <IconButton
+                    size="sm"
                     aria-expanded={true}
-                    aria-label={t('host.dockCollapse')}
+                    label={t('host.dockCollapse')}
                     onClick={() => setTrayOpen(false)}
-                    className="motion-fast grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
                   >
                     <ChevronDown size={14} aria-hidden />
-                  </button>
+                  </IconButton>
                 </div>
                 <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-2.5">
                   {trayOffline.length > 0 && (
@@ -1091,20 +1073,18 @@ export function DeployView({
         )}
 
         {/* Legend popover (bottom-right) */}
-        <div ref={legendRef} className="absolute bottom-4 right-4 z-20">
-          <button
-            type="button"
-            aria-expanded={legendOpen}
-            onClick={() => setLegendOpen(v => !v)}
-            className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-xs transition-colors ${
-              legendOpen ? 'bg-panel-2 text-fg' : 'bg-panel text-muted hover:text-fg'
-            }`}
-          >
-            <SlidersHorizontal size={13} aria-hidden />
-            <span>{t('legend.title')}</span>
-          </button>
-          {legendOpen && (
-            <div className="topo-fade-in absolute bottom-10 right-0 w-[256px] rounded-xl border border-line-strong bg-panel p-3 shadow-xl">
+        <div className="absolute bottom-4 right-4 z-20">
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-2.5 text-xs text-muted transition-colors hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
+              >
+                <SlidersHorizontal size={13} aria-hidden />
+                <span>{t('legend.title')}</span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" side="top" className="w-[256px] p-3">
               <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
@@ -1137,8 +1117,8 @@ export function DeployView({
                   </span>
                 ))}
               </div>
-            </div>
-          )}
+            </PopoverContent>
+          </Popover>
         </div>
       </div>
     </div>

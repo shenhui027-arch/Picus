@@ -46,9 +46,11 @@ export function AddRelationButton({ node, nodes, canOperate }: { node: End; node
 
 function EndChip({ end, placeholder }: { end: End | null; placeholder?: string }) {
   return (
-    <span className={`min-w-0 flex-1 truncate rounded-md border px-2 py-1 text-center font-mono text-xs leading-5 transition-colors ${end ? 'border-line-strong bg-panel-2 text-fg' : 'border-dashed border-line text-dim'}`} title={end?.name}>
-      {end ? end.name : placeholder}
-    </span>
+    <Tooltip content={end?.name ?? ''} disabled={!end?.name}>
+      <span className={`min-w-0 flex-1 truncate rounded-md border px-2 py-1 text-center font-mono text-xs leading-5 transition-colors ${end ? 'border-line-strong bg-panel-2 text-fg' : 'border-dashed border-line text-dim'}`}>
+        {end ? end.name : placeholder}
+      </span>
+    </Tooltip>
   );
 }
 

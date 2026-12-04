@@ -37,6 +37,7 @@ export function NetworkTab({ cluster, head }: { cluster: number; head: ReactNode
       <ListFrame
         query={services} page={filters.page} onPage={page => filters.set({ page: String(page) })}
         label={t('network.services')} empty={q ? t('list.noMatch') : t('network.noServices')}
+        onClearFilters={q ? () => filters.set({ q: '', ipage: '' }) : undefined}
       >
         {items => (
           <Table className="min-w-[900px]">
@@ -82,6 +83,7 @@ export function NetworkTab({ cluster, head }: { cluster: number; head: ReactNode
       <ListFrame
         query={ingresses} page={ingressPage} onPage={page => filters.set({ ipage: String(page), page: String(filters.page) })}
         label={t('network.ingresses')} empty={q ? t('list.noMatch') : t('network.noIngresses')}
+        onClearFilters={q ? () => filters.set({ q: '', ipage: '' }) : undefined}
       >
         {items => (
           <Table className="min-w-[900px]">

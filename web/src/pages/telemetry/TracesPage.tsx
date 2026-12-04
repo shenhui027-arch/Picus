@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronLeft, ChevronRight, GitCompareArrows, SearchX, SlidersHorizontal, Waypoints, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { Badge, Button, EmptyState, FilterBox, FilterSelect, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
-import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaLink, Pager, parseRangeSeconds, SourceErrorState, TimeRangePicker, useCursorPages, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { useTimezone } from '../../lib/session';
+import { Badge, Button, EmptyState, FilterBox, FilterSelect, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Segmented, Tooltip } from '../../ui';
+import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaLink, Pager, parseRangeSeconds, SourceErrorState, TimeRangePicker, useCursorPages, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader } from './ExploreTabs';
 import { traceServiceScope } from './links';
 import { TraceComparePanel } from './TraceComparePanel';
@@ -20,7 +21,7 @@ export function TracesPage() {
   const [params, setParams] = useSearchParams();
   const fixed = fixedRange(params.get('from'), params.get('to'));
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
-  const timeZone = useSiteTimezone();
+  const timeZone = useTimezone();
   const [searchCount, setSearchCount] = useState(0);
   // The trace last opened stays marked in the list after going back to it.
   const [lastOpened, setLastOpened] = useState('');
@@ -368,7 +369,7 @@ export function TracesPage() {
               </FilterBox>
               <Popover open={tagPopoverOpen} onOpenChange={setTagPopoverOpen}>
                 <PopoverTrigger asChild>
-                  <Button size="sm" variant="secondary">
+                  <Button variant="secondary">
                     <SlidersHorizontal size={13} aria-hidden />
                     {t('traces.filters.more')}
                   </Button>
@@ -386,9 +387,9 @@ export function TracesPage() {
                         <option value="trace">{t('traces.filters.scopeTrace')}</option>
                         <option value="span">{t('traces.filters.scopeSpan')}</option>
                       </select>
-                      <Input type="number" min={0} value={minDuration} onChange={e => updateFilter('min', e.target.value)} placeholder="min ms" className="h-8 min-w-0 flex-1 font-mono text-xs" />
+                      <Input type="number" min={0} value={minDuration} onChange={e => updateFilter('min', e.target.value)} placeholder={t('traces.filters.minMs')} className="h-8 min-w-0 flex-1 font-mono text-xs" />
                       <span className="text-dim">–</span>
-                      <Input type="number" min={0} value={maxDuration} onChange={e => updateFilter('max', e.target.value)} placeholder="max ms" className="h-8 min-w-0 flex-1 font-mono text-xs" />
+                      <Input type="number" min={0} value={maxDuration} onChange={e => updateFilter('max', e.target.value)} placeholder={t('traces.filters.maxMs')} className="h-8 min-w-0 flex-1 font-mono text-xs" />
                     </div>
                   </div>
                   <div className="space-y-1">
@@ -509,21 +510,13 @@ export function TracesPage() {
                 <span>{t('traces.list.label')}</span>
                 {search.data && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
               </span>
-              <div role="group" aria-label={t('traces.sort.label')} className="inline-flex items-center rounded-md border border-line bg-bg/60 p-0.5 text-[11px]">
-                {traceSorts.map(mode => (
-                  <button
-                    key={mode}
-                    type="button"
-                    aria-pressed={sortBy === mode}
-                    onClick={() => setSortBy(mode)}
-                    className={`motion-fast rounded px-1.5 py-0.5 transition-colors ${
-                      sortBy === mode ? 'bg-panel-2 font-medium text-fg' : 'text-dim hover:text-fg'
-                    }`}
-                  >
-                    {t(`traces.sort.${mode}`)}
-                  </button>
-                ))}
-              </div>
+              <Segmented
+                value={sortBy}
+                onChange={setSortBy}
+                label={t('traces.sort.label')}
+                className="h-7 bg-bg/60"
+                options={traceSorts.map(mode => ({ value: mode, label: t(`traces.sort.${mode}`) }))}
+              />
             </div>
           )}
           {sortedItems.length > 0 && (
@@ -566,19 +559,11 @@ export function TracesPage() {
                   const isBase = compareBaseline?.trace_id === trace.trace_id;
                   const called = (trace.services ?? []).filter(name => name !== trace.root_service);
                   const root = trace.root_service || trace.root_name ? `${trace.root_service} · ${trace.root_name}` : t('traces.list.rootPending');
-                  const rowProps = {
-                    role: 'button',
-                    tabIndex: 0,
+                  const rowHandlers = {
                     onClick: () => select(trace.trace_id),
                     onMouseEnter: () => setHoveredId(trace.trace_id),
                     onMouseLeave: () => setHoveredId(null),
-                    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        select(trace.trace_id);
-                      }
-                    },
-                  } as const;
+                  };
                   const state = `${selected ? 'bg-selected' : hoveredId === trace.trace_id ? 'bg-panel-2/70' : ''} ${isBase ? 'ring-1 ring-inset ring-accent-fg' : ''}`;
                   const compare = (
                     <Tooltip content={compareBaseline ? t('traces.compare.withThis') : t('traces.compare.pickFirst')}>
@@ -598,17 +583,35 @@ export function TracesPage() {
                     </Tooltip>
                   );
                   const bar = <div className={`h-full rounded-full ${err ? 'bg-bad' : 'bg-accent-fg/70'}`} style={{ width: `${pct}%` }} />;
+                  const calledCell = called.length > 0 ? (
+                    <Tooltip content={called.join(', ')}>
+                      <span className="hidden min-w-0 truncate font-mono text-[11px] text-dim md:block">
+                        {called.join(', ')}
+                      </span>
+                    </Tooltip>
+                  ) : (
+                    <span className="hidden min-w-0 truncate font-mono text-[11px] text-dim md:block">—</span>
+                  );
                   return (
                     <li key={trace.trace_id} aria-selected={selected}>
-                      <div {...rowProps} title={trace.trace_id} className={`motion-fast group relative grid min-h-9 cursor-pointer items-center gap-x-4 px-4 py-1.5 transition-colors hover:bg-panel-2/70 ${wideCols} ${state}`}>
+                      <div {...rowHandlers} className={`motion-fast group relative grid min-h-9 cursor-pointer items-center gap-x-4 px-4 py-1.5 transition-colors hover:bg-panel-2/70 ${wideCols} ${state}`}>
                         <span className="hidden text-[11px] tabular-nums text-dim md:block">{formatTime(trace.start, timeZone, 'time')}</span>
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="truncate font-mono text-xs font-semibold text-fg" title={root}>{root}</span>
+                          <Tooltip content={root}>
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                select(trace.trace_id);
+                              }}
+                              className="min-w-0 truncate text-left font-mono text-xs font-semibold text-fg transition-colors hover:text-accent-fg"
+                            >
+                              {root}
+                            </button>
+                          </Tooltip>
                           {err && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
                         </span>
-                        <span className="hidden min-w-0 truncate font-mono text-[11px] text-dim md:block" title={called.join(', ')}>
-                          {called.length > 0 ? called.join(', ') : '—'}
-                        </span>
+                        {calledCell}
                         <span className="hidden text-right text-[11px] tabular-nums text-dim md:block">{trace.span_count}</span>
                         <div aria-hidden className="hidden h-1.5 overflow-hidden rounded-full bg-panel-2 md:block">{bar}</div>
                         <span className={`text-right font-mono text-xs font-semibold tabular-nums ${err ? 'text-bad' : 'text-fg'}`}>{formatDuration(trace.duration_ms)}</span>

@@ -10,7 +10,7 @@ export function DeviceStatus({ device }: { device: Device }) {
     const readings = device.warning_codes.map(code => t(`status.readings.${code}`, { defaultValue: code }));
     return <StatusPill tone="warn">{readings.length > 0 ? t('status.warningWith', { items: readings.join(t('status.separator')) }) : t('status.warning')}</StatusPill>;
   }
-  return <StatusPill tone="neutral">{device.last_seen_at === null ? t('status.waiting') : t('status.offline')}</StatusPill>;
+  return <StatusPill tone={device.last_seen_at === null ? 'neutral' : 'bad'}>{device.last_seen_at === null ? t('status.waiting') : t('status.offline')}</StatusPill>;
 }
 
 /** The metrics to show for a device, or null when it is offline or has none: a stale value is never shown as current. */

@@ -1,4 +1,4 @@
-import { ChartLine, GitBranch, ScrollText, Waypoints } from 'lucide-react';
+import { ChartLine, Database, GitBranch, ScrollText, TriangleAlert, Waypoints } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useParams } from 'react-router';
@@ -42,11 +42,11 @@ export function MiddlewareDetail() {
         </div>
       ) : missing || !Number.isInteger(id) || id <= 0 ? (
         <Panel>
-          <EmptyState title={t('middleware.notFound')} action={<Link to="/devices/middleware" className={buttonClass()}>{t('middleware.backToList')}</Link>} />
+          <EmptyState icon={<Database size={18} strokeWidth={1.8} />} title={t('middleware.notFound')} action={<Link to="/devices/middleware" className={buttonClass()}>{t('middleware.backToList')}</Link>} />
         </Panel>
       ) : (
         <Panel>
-          <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: query.error?.message ?? '' })} action={<Button size="sm" onClick={() => void query.refetch()}>{t('list.retry')}</Button>} />
+          <EmptyState tone="bad" icon={<TriangleAlert size={18} strokeWidth={1.8} />} title={t('middleware.loadFailed', { reason: query.error?.message ?? '' })} action={<Button size="sm" onClick={() => void query.refetch()}>{t('list.retry')}</Button>} />
         </Panel>
       )}
     </Page>

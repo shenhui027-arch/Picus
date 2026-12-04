@@ -5,8 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
-import { useMe, useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, buttonClass, EmptyState, Expand, IconButton, Pagination, PinnedPage, SearchBox, StatusDot, TabsContent, Tooltip, type Tone } from '../../ui';
+import { useIsAdmin, useTimezone } from '../../lib/session';
+import { Ago, Badge, Button, buttonClass, EmptyState, Expand, IconButton, Pagination, PinnedPage, SearchBox, SkeletonRows, StatusDot, TabsContent, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { pageSize, type Condition, type KubeEvent, type Page, type Pod, type PodHealth, type Reason } from './api';
 
@@ -106,9 +106,9 @@ export function ReasonDetail({ reason }: { reason: Reason | null | undefined }) 
 }
 
 /** A view that could not be read: why, and a retry. */
-export function ViewError({ error, onRetry }: { error: Error; onRetry: () => void }) {
+export function ViewError({ error, onRetry, showSettings = true }: { error: Error; onRetry: () => void; showSettings?: boolean }) {
   const { t } = useTranslation('kube');
-  const admin = useMe().data?.role === 'admin';
+  const admin = useIsAdmin();
   const errorText = useErrorText();
   const reason = reasonOf(error);
   const detail = detailOf(reason);
@@ -120,8 +120,8 @@ export function ViewError({ error, onRetry }: { error: Error; onRetry: () => voi
         title={errorText(error)}
         action={(
           <>
-            <Button size="sm" variant="primary" onClick={onRetry}>{t('retry')}</Button>
-            {admin && (
+            <Button size="sm" onClick={onRetry}>{t('retry')}</Button>
+            {showSettings && admin && (
               <Link to="/settings/kubernetes" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
                 {t('error.checkSettings')}
               </Link>
@@ -131,25 +131,6 @@ export function ViewError({ error, onRetry }: { error: Error; onRetry: () => voi
       >
         {detail ? <div className="mt-1 text-left"><ReasonDetail reason={reason} /></div> : undefined}
       </EmptyState>
-    </div>
-  );
-}
-
-/* Lists */
-
-/** Placeholder rows in the rhythm of a table. */
-function SkeletonTable({ rows = 6, label }: { rows?: number; label: string }) {
-  return (
-    <div role="status" aria-label={label} className="flex flex-col">
-      {Array.from({ length: rows }, (_, row) => (
-        <div key={row} className="flex h-[45px] items-center gap-5 border-t border-panel-2 px-4 first:border-t-0">
-          <span className="ui-skeleton size-2 rounded-full" />
-          <span className="ui-skeleton h-3.5 rounded" style={{ width: `${16 + ((row * 7) % 11)}%` }} />
-          <span className="ui-skeleton h-3 w-20 rounded" />
-          <span className="ui-skeleton h-3 flex-1 rounded" />
-          <span className="ui-skeleton h-3 w-14 rounded" />
-        </div>
-      ))}
     </div>
   );
 }
@@ -203,11 +184,12 @@ export const isPlainHTTP = (address: string | null | undefined) => /^http:\/\//i
  * fails, one sentence when it is empty, and the rows with the pager otherwise. A refetch keeps the
  * rows on screen.
  */
-export function ListFrame<T>({ query, page, onPage, empty, label, children, pinned }: {
+export function ListFrame<T>({ query, page, onPage, empty, onClearFilters, label, children, pinned }: {
   query: UseQueryResult<Page<T>>;
   page: number;
   onPage: (page: number) => void;
-  empty: ReactNode;
+  empty: string;
+  onClearFilters?: () => void;
   label: string;
   children: (items: T[]) => ReactNode;
   /** Set when the list is the whole page: the page's header and tab, and the list becomes the pinned card with its pager at the foot. */
@@ -222,7 +204,7 @@ export function ListFrame<T>({ query, page, onPage, empty, label, children, pinn
   const pager = !!data && data.total > pageSize && <Pagination page={page} pageSize={pageSize} total={data.total} onPage={onPage} />;
   const body = (
     <>
-      {query.isPending && <SkeletonTable label={t('loading')} />}
+      {query.isPending && <SkeletonRows rows={6} label={t('loading')} />}
       {query.isError && !data && <ViewError error={query.error} onRetry={() => void query.refetch()} />}
       {data && (
         <div className={cx('motion-base transition-opacity', query.isPlaceholderData && 'opacity-60')}>
@@ -230,7 +212,11 @@ export function ListFrame<T>({ query, page, onPage, empty, label, children, pinn
           {data.missing && Object.keys(data.missing).length > 0 && <MissingNote missing={data.missing} />}
           {query.isError && <StaleNote error={query.error} className="border-b border-panel-2 px-4 py-1.5" />}
           {(data.items ?? []).length === 0 ? (
-            <p role="status" className="page-enter px-4 py-8 text-center text-[13px] text-muted">{empty}</p>
+            <EmptyState
+              compact={!pinned}
+              title={empty}
+              action={onClearFilters ? <Button size="sm" onClick={onClearFilters}>{t('filters.clear')}</Button> : undefined}
+            />
           ) : pinned ? children(data.items ?? []) : (
             <div className="overflow-x-auto">{children(data.items ?? [])}</div>
           )}
@@ -252,8 +238,6 @@ export function ListFrame<T>({ query, page, onPage, empty, label, children, pinn
     </section>
   );
 }
-
-export { Segmented } from '../../ui';
 
 /** A search box that tells the URL only after typing pauses. */
 export function DebouncedSearch({ value, onChange, label, placeholder }: { value: string; onChange: (value: string) => void; label: string; placeholder: string }) {
@@ -370,7 +354,7 @@ export function Conditions({ conditions, node = false }: { conditions: Condition
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-baseline gap-x-2">
                 <span className="font-medium">{condition.type}</span>
-                <span className="text-xs text-muted">{condition.status}</span>
+                <span className="text-xs text-muted">{t(`conditionStatus.${condition.status}`, { defaultValue: condition.status })}</span>
                 {condition.reason && <span className="font-mono text-xs text-dim">{condition.reason}</span>}
               </p>
               {condition.message && <p className="break-words text-xs text-muted">{condition.message}</p>}

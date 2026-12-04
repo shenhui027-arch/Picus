@@ -1,11 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
-import { useMe } from '../../lib/session';
+import { useIsAdmin } from '../../lib/session';
 import {
-  Button, EmptyState, IconButton, Page, PageHeader, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, StatusDot, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
+  Button, EmptyState, IconButton, Page, PageHeader, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, StaleStrip, StatusDot, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { kubeKey, useClusters, useNamespaces, useOverview, type Cluster } from './api';
@@ -51,7 +51,7 @@ function ClusterView() {
   const params = useParams();
   const [search] = useSearchParams();
   const clusters = useClusters();
-  const admin = useMe().data?.role === 'admin';
+  const admin = useIsAdmin();
   const navigate = useNavigate();
   const items = clusters.data?.items ?? [];
   const id = Number(params.cluster) || 0;
@@ -61,11 +61,18 @@ function ClusterView() {
   useEffect(() => { if (cluster) remember(cluster.id); }, [cluster]);
 
   if (clusters.isPending) return <HeaderSkeleton />;
-  if (clusters.isError) {
+  if (clusters.isError && !clusters.data) {
     return (
       <Page>
         <PageHeader title={t('title')} />
-        <Panel><EmptyState tone="bad" title={clusters.error.message} action={<Button onClick={() => void clusters.refetch()}>{t('retry')}</Button>} /></Panel>
+        <Panel>
+          <EmptyState
+            tone="bad"
+            icon={<TriangleAlert size={18} strokeWidth={1.8} />}
+            title={clusters.error.message}
+            action={<Button size="sm" onClick={() => void clusters.refetch()}>{t('retry')}</Button>}
+          />
+        </Panel>
       </Page>
     );
   }
@@ -90,10 +97,10 @@ function ClusterView() {
     const namespace = search.get('namespace');
     return <Navigate to={`/kube/${cluster.id}/overview${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''}`} replace />;
   }
-  return <ClusterPage cluster={cluster} clusters={items} tab={tab} />;
+  return <ClusterPage cluster={cluster} clusters={items} clustersError={clusters.isError} onRetryClusters={() => void clusters.refetch()} tab={tab} />;
 }
 
-function ClusterPage({ cluster, clusters, tab }: { cluster: Cluster; clusters: Cluster[]; tab: Tab }) {
+function ClusterPage({ cluster, clusters, clustersError, onRetryClusters, tab }: { cluster: Cluster; clusters: Cluster[]; clustersError: boolean; onRetryClusters: () => void; tab: Tab }) {
   const { t } = useTranslation('kube');
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
@@ -136,6 +143,7 @@ function ClusterPage({ cluster, clusters, tab }: { cluster: Cluster; clusters: C
       <TabsList aria-label={t('tabs.label')}>
         {tabs.map(value => <TabsTrigger key={value} value={value} className="motion-fast whitespace-nowrap transition-colors">{t(`tabs.${value}`)}</TabsTrigger>)}
       </TabsList>
+      {clustersError && <StaleStrip onRetry={onRetryClusters} />}
     </>
   );
 
@@ -231,7 +239,7 @@ function HeaderSkeleton() {
   const { t } = useTranslation('kube');
   return (
     <Page>
-      <PageHeader title={t('title')} actions={<span aria-hidden className="ui-skeleton h-8 w-72 rounded-lg" />} />
+      <PageHeader title={t('title')} actions={<span aria-hidden className="ui-skeleton h-8 w-72 max-w-full rounded-lg" />} />
       <div role="status" aria-label={t('loading')} className="flex flex-col gap-3">
         <span className="ui-skeleton h-[34px] w-[420px] max-w-full rounded-md" />
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

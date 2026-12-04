@@ -1,8 +1,9 @@
-import { ArrowDownToLine, ArrowUpFromLine, ShieldAlert } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, ShieldAlert, UserRound } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { formatDuration } from '../../lib/format';
 import { Badge, CopyButton, Tooltip, type Tone } from '../../ui';
+import { cx } from '../../ui/cx';
 import { formatBytes } from '../devices/format';
 import type { ActionRequest } from '../actions/api';
 import type { TerminalTransfer } from './api';
@@ -111,10 +112,12 @@ export function TransferLine({ transfer, time }: { transfer: TerminalTransfer; t
   return (
     <div tabIndex={0} className="group flex min-w-0 items-center gap-2 rounded text-[13px] leading-5 outline-offset-2">
       <Tooltip content={t(transfer.direction)}><span className="inline-flex shrink-0 text-muted"><Icon size={14} aria-label={t(transfer.direction)} /></span></Tooltip>
-      <span title={transfer.path} className="flex min-w-0 flex-1 font-mono text-xs">
-        <span className="truncate">{name.slice(0, cut)}</span>
-        <span className="shrink-0">{name.slice(cut)}</span>
-      </span>
+      <Tooltip content={transfer.path}>
+        <span tabIndex={0} className="flex min-w-0 flex-1 rounded-sm font-mono text-xs outline-offset-2">
+          <span className="truncate">{name.slice(0, cut)}</span>
+          <span className="shrink-0">{name.slice(cut)}</span>
+        </span>
+      </Tooltip>
       <span className="shrink-0 tabular-nums text-muted">{transfer.bytes > 0 ? formatBytes(transfer.bytes) : '—'}</span>
       {transfer.sha256 && (
         <span className="hidden shrink-0 items-center gap-0.5 group-focus-within:inline-flex group-hover:inline-flex">
@@ -151,6 +154,51 @@ export function PrivilegeNote({ user, groups, className = '' }: { user?: string;
     <p role="note" className={`m-0 flex items-start gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] leading-5 text-fg ${className}`}>
       <ShieldAlert size={15} aria-hidden className="mt-0.5 shrink-0 text-warn" />{privilegeText(t, user ?? '', groups)}
     </p>
+  );
+}
+
+/** Who the shells run as: a red-edged `root` mark, an amber privileged mark, or the system user in quiet monospace. */
+export function Identity({
+  root,
+  user,
+  demoted = false,
+  privileged = false,
+  size = 'md',
+  className,
+}: {
+  root: boolean;
+  user: string;
+  demoted?: boolean;
+  privileged?: boolean;
+  size?: 'sm' | 'md';
+  className?: string;
+}) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'card' });
+  const pad = size === 'sm' ? 'h-5 px-1.5 text-[11px]' : 'h-6 px-2 text-xs';
+  const iconSize = size === 'sm' ? 11 : 12;
+  if (root) {
+    return (
+      <span className={cx('inline-flex shrink-0 items-center gap-1 rounded-md border border-bad-line bg-bad-soft font-mono font-semibold text-bad-text', pad, className)}>
+        <ShieldAlert size={iconSize} aria-hidden />root
+      </span>
+    );
+  }
+  if (privileged) {
+    return (
+      <span className={cx('inline-flex min-w-0 items-center gap-1 rounded-md border border-warn/40 bg-warn-soft font-mono font-medium text-warn', pad, className)}>
+        <ShieldAlert size={iconSize} aria-hidden className="shrink-0" />
+        <span className="truncate">{user || '—'}</span>
+      </span>
+    );
+  }
+  return (
+    <span className={cx('inline-flex min-w-0 shrink-0 items-center gap-1.5', className)}>
+      <span className={cx('inline-flex min-w-0 items-center gap-1 rounded-md border border-line bg-panel-2 font-mono text-muted', pad)}>
+        <UserRound size={iconSize} aria-hidden className="shrink-0" />
+        <span className="truncate">{user || '—'}</span>
+      </span>
+      {demoted && <span className="text-xs text-dim max-sm:hidden">{t('demoted')}</span>}
+    </span>
   );
 }
 
