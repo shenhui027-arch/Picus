@@ -19,7 +19,9 @@
       "openPanel": "在 Grafana 打开这个面板",
       "notConfigured": "没有配置 Grafana 的对外地址（datasources.grafana.public_url）",
       "notInGrafana": "这个数据源不经 Grafana 访问"
-    }
+    },
+    "copied": "已复制",
+    "copyFailed": "复制失败"
   },
   "explore": {
     "title": "数据探索",
@@ -321,7 +323,6 @@
       "label": "调用链列表",
       "show": "展开列表",
       "hide": "收起列表",
-      "selectHint": "在左侧选择一条调用链查看详情",
       "table": "调用链",
       "startTime": "开始时间",
       "entry": "入口",
@@ -332,7 +333,23 @@
       "rootPending": "根跨度尚未上报",
       "noServices": "还没有服务上报调用链",
       "noServicesHint": "把应用的 OTLP 导出地址指向本平台的 OTel Collector 后，调用链会出现在这里。",
-      "noMatch": "这段时间没有符合条件的调用链"
+      "noMatch": "没有符合条件的调用链",
+      "noData": "这段时间没有调用链",
+      "clearFilters": "清除筛选",
+      "failures_one": "{{count}} 处失败",
+      "failures_other": "{{count}} 处失败"
+    },
+    "overview": {
+      "chart": "调用链耗时分布",
+      "traces": "条调用链",
+      "failed_one": "{{count}} 条有失败",
+      "failed_other": "{{count}} 条有失败",
+      "slowest": "最慢",
+      "sampleOnly": "仅展示返回的 {{count}} 条",
+      "sampleHint": "这个时间范围里还有更多调用链。失败数和最慢只按返回的这些算，缩小时间范围或加筛选可看其余。",
+      "failedInSample_one": "样本中 {{count}} 条有失败",
+      "failedInSample_other": "样本中 {{count}} 条有失败",
+      "slowestInSample": "样本最慢"
     },
     "sort": {
       "label": "列表排序",
@@ -355,7 +372,6 @@
     },
     "detail": {
       "label": "调用链详情",
-      "summary": "总耗时 {{duration}} · {{spans}} · {{services}}",
       "spans_one": "{{count}} 个跨度",
       "spans_other": "{{count}} 个跨度",
       "services_one": "{{count}} 个服务",
@@ -373,7 +389,12 @@
       "spanLogs": "该跨度关联日志",
       "noLogs": "未匹配到关联日志",
       "serviceErrorLogs_one": "同服务这段时间有 {{count}} 条错误日志",
-      "serviceErrorLogs_other": "同服务这段时间有 {{count}} 条错误日志"
+      "serviceErrorLogs_other": "同服务这段时间有 {{count}} 条错误日志",
+      "close": "关闭这条调用链",
+      "copyId": "复制 Trace ID",
+      "copyValue": "复制值",
+      "filterAttributes": "筛选属性",
+      "noAttributeMatch": "没有匹配的属性"
     },
     "compare": {
       "title": "慢/快调用链对比",

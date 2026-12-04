@@ -19,7 +19,9 @@
       "openPanel": "Open this panel in Grafana",
       "notConfigured": "Grafana's public URL isn't set (datasources.grafana.public_url)",
       "notInGrafana": "This data source isn't reached through Grafana"
-    }
+    },
+    "copied": "Copied",
+    "copyFailed": "Copy failed"
   },
   "explore": {
     "title": "Explore",
@@ -321,7 +323,6 @@
       "label": "Trace list",
       "show": "Show list",
       "hide": "Hide list",
-      "selectHint": "Pick a trace on the left to inspect its waterfall",
       "table": "Traces",
       "startTime": "Start time",
       "entry": "Entry point",
@@ -332,7 +333,23 @@
       "rootPending": "Root span not reported yet",
       "noServices": "No services have reported traces yet",
       "noServicesHint": "Point your app's OTLP exporter at the platform's OTel Collector and traces will appear here.",
-      "noMatch": "No traces match these filters in this period"
+      "noMatch": "No traces match these filters",
+      "noData": "No traces in this time range",
+      "clearFilters": "Clear filters",
+      "failures_one": "{{count}} failed span",
+      "failures_other": "{{count}} failed spans"
+    },
+    "overview": {
+      "chart": "Trace durations over time",
+      "traces": "traces",
+      "failed_one": "{{count}} with failures",
+      "failed_other": "{{count}} with failures",
+      "slowest": "Slowest",
+      "sampleOnly": "Showing only the {{count}} returned",
+      "sampleHint": "This time range holds more traces. Failures and the slowest are counted from the returned ones only; narrow the range or add filters to see the rest.",
+      "failedInSample_one": "{{count}} with failures in this sample",
+      "failedInSample_other": "{{count}} with failures in this sample",
+      "slowestInSample": "Slowest in sample"
     },
     "sort": {
       "label": "Sort traces",
@@ -355,7 +372,6 @@
     },
     "detail": {
       "label": "Trace details",
-      "summary": "Total {{duration}} · {{spans}} · {{services}}",
       "spans_one": "{{count}} span",
       "spans_other": "{{count}} spans",
       "services_one": "{{count}} service",
@@ -373,7 +389,12 @@
       "spanLogs": "Span logs",
       "noLogs": "No matching logs found",
       "serviceErrorLogs_one": "{{count}} service error log in this window",
-      "serviceErrorLogs_other": "{{count}} service error logs in this window"
+      "serviceErrorLogs_other": "{{count}} service error logs in this window",
+      "close": "Close this trace",
+      "copyId": "Copy trace ID",
+      "copyValue": "Copy value",
+      "filterAttributes": "Filter attributes",
+      "noAttributeMatch": "No attribute matches"
     },
     "compare": {
       "title": "Slow vs normal trace comparison",

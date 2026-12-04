@@ -1,0 +1,51 @@
+import { useTranslation } from 'react-i18next';
+import { Badge, Tooltip } from '../../ui';
+import { formatDuration } from './common';
+import { TraceScatter } from './TraceScatter';
+import type { TraceSummary } from './tracesApi';
+
+/**
+ * What the listed traces look like together: how many, how many failed, the slowest, and each one's
+ * duration over time. `truncated` says the search returned a part of what the time range holds: the
+ * figures then describe that sample only, and say so. `traces` and `truncated` must come from the
+ * same search result, so a result kept on screen while the next one loads keeps its own note.
+ */
+export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, onSelect }: {
+  traces: TraceSummary[];
+  truncated: boolean;
+  dimmed?: boolean;
+  activeId?: string | null;
+  onActive?: (id: string | null) => void;
+  onSelect: (id: string) => void;
+}) {
+  const { t } = useTranslation('telemetry');
+  const failed = traces.filter(trace => trace.error_count > 0).length;
+  const slowest = Math.max(0, ...traces.map(trace => trace.duration_ms));
+  return (
+    <section aria-label={t('traces.overview.chart')} className={`motion-base ui-reveal transition-opacity ${dimmed ? 'opacity-60' : ''}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-panel-2 px-4 py-2.5 text-[13px] text-muted">
+        {truncated ? (
+          <Tooltip content={t('traces.overview.sampleHint')} side="bottom">
+            <span tabIndex={0} role="note" className="inline-flex cursor-default items-center gap-1.5 rounded text-warn outline-none focus-visible:ring-2 focus-visible:ring-accent">
+              <span aria-hidden className="size-1.5 rounded-full bg-warn" />
+              {t('traces.overview.sampleOnly', { count: traces.length })}
+            </span>
+          </Tooltip>
+        ) : (
+          <span><b className="font-semibold tabular-nums text-fg">{traces.length}</b> {t('traces.overview.traces')}</span>
+        )}
+        {failed > 0 && <Badge tone="bad">{t(truncated ? 'traces.overview.failedInSample' : 'traces.overview.failed', { count: failed })}</Badge>}
+        {traces.length > 0 && (
+          <span>{t(truncated ? 'traces.overview.slowestInSample' : 'traces.overview.slowest')} <b className="font-semibold tabular-nums text-fg">{formatDuration(slowest)}</b></span>
+        )}
+        <span className="ml-auto flex items-center gap-3 text-xs text-dim">
+          <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-accent-fg/70" />{t('traces.filters.ok')}</span>
+          <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-bad" />{t('traces.filters.error')}</span>
+        </span>
+      </div>
+      <div className="px-2 pb-2 pt-3">
+        <TraceScatter traces={traces} activeId={activeId} onActive={onActive} onSelect={onSelect} />
+      </div>
+    </section>
+  );
+}

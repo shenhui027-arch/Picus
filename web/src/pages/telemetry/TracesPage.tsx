@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { GitCompareArrows, PanelLeftClose, PanelLeftOpen, Plus, X } from 'lucide-react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { GitCompareArrows, PanelLeftClose, PanelLeftOpen, Plus, SearchX, Waypoints, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { Button, EmptyState, FilterBox, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, StatusPill, Tooltip } from '../../ui';
-import { defaultRangeSeconds, formatDuration, formatTime, FilterSelect, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { Badge, Button, EmptyState, FilterBox, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import { defaultRangeSeconds, formatDuration, formatTime, FilterSelect, GrafanaLink, parseRangeSeconds, SourceErrorState, TimeRangePicker, useSiteTimezone, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
 import { traceServiceScope } from './links';
 import { TraceComparePanel } from './TraceComparePanel';
 import { TraceDetailPanel } from './TraceDetail';
+import { TraceOverview } from './TraceOverview';
 import { fetchTraceServices, fetchTraceTags, fetchTraceTagValues, searchTraces, traceSearchLimit, type TraceSummary } from './tracesApi';
 
 type TraceSort = 'priority' | 'slowest' | 'newest';
@@ -30,6 +31,8 @@ export function TracesPage() {
   const [searchCount, setSearchCount] = useState(0);
   const [listCollapsed, setListCollapsed] = useState(false);
   const [sortBy, setSortBy] = useState<TraceSort>('priority');
+  // The trace under the pointer, in the list or in the overview: each lights the other's mark.
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const service = params.get('service') ?? '';
   const requestedNamespace = params.get('namespace') ?? '';
@@ -119,11 +122,25 @@ export function TracesPage() {
 
   function select(id: string) {
     setCompareTarget(null);
+    setHoveredId(null);
     setParams(prev => {
       const next = new URLSearchParams(prev);
-      next.set('trace', id);
+      if (id) next.set('trace', id);
+      else next.delete('trace');
       return next;
     }, { replace: true });
+  }
+
+  const filtered = !!(service || endpoint || status || minDuration || maxDuration || tags.length);
+
+  function clearFilters() {
+    setEndpointDraft('');
+    setParams(prev => {
+      const next = new URLSearchParams(prev);
+      for (const key of ['service', 'namespace', 'environment', 'service_scope', 'endpoint', 'status', 'min', 'max', 'scope', 'tag', 'trace']) next.delete(key);
+      return next;
+    }, { replace: true });
+    refresh();
   }
 
   const services = useQuery({
@@ -183,9 +200,14 @@ export function TracesPage() {
     enabled: !inspectScope || !tagsQuery.isLoading,
     staleTime: 30_000,
     retry: false,
+    // A refresh or a changed filter keeps the last result on screen, dimmed, until the new one arrives.
+    placeholderData: keepPreviousData,
   });
+  const refreshing = search.isPlaceholderData;
 
   const items = search.data?.items ?? [];
+  // Read off the same result as the items: a result kept on screen while the next loads keeps its own.
+  const truncated = search.data?.truncated ?? false;
   const sortedItems = useMemo(() => {
     const copy = [...items];
     copy.sort((a, b) => {
@@ -207,7 +229,7 @@ export function TracesPage() {
     });
     return copy;
   }, [items, sortBy]);
-  const selectedId = traceParam || sortedItems[0]?.trace_id || '';
+  const selectedId = traceParam;
   const selectedSummary = useMemo(() => sortedItems.find(i => i.trace_id === selectedId) ?? null, [sortedItems, selectedId]);
   const maxItemDuration = useMemo(() => Math.max(1, ...sortedItems.map(tItem => tItem.duration_ms)), [sortedItems]);
 
@@ -218,6 +240,9 @@ export function TracesPage() {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [selectedId, sortedItems]);
   const noServices = services.isSuccess && services.data.items.length === 0;
+  const nothingOpen = !selectedId && !compareTarget;
+  // With no trace open and none to list, the list's message takes the whole width.
+  const listAlone = nothingOpen && !search.isPending && sortedItems.length === 0;
 
   const startCompareWith = (other: TraceSummary) => {
     if (!compareBaseline) {
@@ -409,64 +434,75 @@ export function TracesPage() {
     >
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto md:flex-row md:overflow-hidden">
         {/* Left trace list */}
-        {!listCollapsed && (
-          <aside className="flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel md:h-full md:w-[340px]">
-            <div className="flex items-center justify-between gap-2 border-b border-panel-2 px-3 py-2 text-xs text-dim">
-              <span className="inline-flex items-center gap-1.5">
-                <span>{t('traces.list.label')}</span>
-                {search.data && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
-              </span>
-              <div role="group" aria-label={t('traces.sort.label')} className="inline-flex items-center rounded-md border border-line bg-bg/60 p-0.5 text-[11px]">
-                {traceSorts.map(mode => (
-                  <button
-                    key={mode}
-                    type="button"
-                    aria-pressed={sortBy === mode}
-                    onClick={() => setSortBy(mode)}
-                    className={`motion-fast rounded px-1.5 py-0.5 transition-colors ${
-                      sortBy === mode ? 'bg-panel-2 font-medium text-fg' : 'text-dim hover:text-fg'
-                    }`}
-                  >
-                    {t(`traces.sort.${mode}`)}
-                  </button>
-                ))}
+        {(!listCollapsed || listAlone) && (
+          <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel md:h-full ${listAlone ? 'md:flex-1' : 'md:w-[340px]'}`}>
+            {!listAlone && (
+              <div className="flex items-center justify-between gap-2 border-b border-panel-2 px-3 py-2 text-xs text-dim">
+                <span className="inline-flex items-center gap-1.5">
+                  <span>{t('traces.list.label')}</span>
+                  {search.data && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
+                </span>
+                <div role="group" aria-label={t('traces.sort.label')} className="inline-flex items-center rounded-md border border-line bg-bg/60 p-0.5 text-[11px]">
+                  {traceSorts.map(mode => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={sortBy === mode}
+                      onClick={() => setSortBy(mode)}
+                      className={`motion-fast rounded px-1.5 py-0.5 transition-colors ${
+                        sortBy === mode ? 'bg-panel-2 font-medium text-fg' : 'text-dim hover:text-fg'
+                      }`}
+                    >
+                      {t(`traces.sort.${mode}`)}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
             <div className="ui-scroll min-h-0 flex-1 overflow-y-auto">
               {search.isPending ? (
-                <div className="p-3"><Skeleton height={220} /></div>
+                <TraceListSkeleton />
               ) : search.isError ? (
                 <SourceErrorState error={search.error} onRetry={runSearch} />
               ) : sortedItems.length === 0 ? (
-                noServices ? (
+                filtered ? (
                   <EmptyState
-                    title={t('traces.list.noServices')}
-                    action={<Button size="sm" onClick={runSearch}>{t('common.refresh')}</Button>}
+                    icon={<SearchX size={20} strokeWidth={1.8} aria-hidden />}
+                    title={t('traces.list.noMatch')}
+                    action={<Button size="sm" onClick={clearFilters}>{t('traces.list.clearFilters')}</Button>}
                   />
                 ) : (
-                  <EmptyState title={t('traces.list.noMatch')} action={<Button size="sm" onClick={runSearch}>{t('common.refresh')}</Button>} />
+                  <EmptyState
+                    icon={<Waypoints size={20} strokeWidth={1.8} aria-hidden />}
+                    title={t(noServices ? 'traces.list.noServices' : 'traces.list.noData')}
+                    action={<Button size="sm" onClick={runSearch}>{t('common.refresh')}</Button>}
+                  />
                 )
               ) : (
-                <ul ref={listRef} className="divide-y divide-panel-2">
+                <>
+                <ul ref={listRef} className={`motion-base divide-y divide-panel-2 transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
                   {sortedItems.map(trace => {
                     const selected = trace.trace_id === selectedId && !compareTarget;
                     const err = trace.error_count > 0;
                     const pct = Math.min(100, Math.max(4, (trace.duration_ms / maxItemDuration) * 100));
                     const isBase = compareBaseline?.trace_id === trace.trace_id;
+                    const called = (trace.services ?? []).filter(name => name !== trace.root_service);
                     return (
                       <li key={trace.trace_id} aria-selected={selected}>
                         <div
                           role="button"
                           tabIndex={0}
                           onClick={() => select(trace.trace_id)}
+                          onMouseEnter={() => setHoveredId(trace.trace_id)}
+                          onMouseLeave={() => setHoveredId(null)}
                           onKeyDown={e => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
                               select(trace.trace_id);
                             }
                           }}
-                          className={`group relative cursor-pointer px-3 py-2.5 transition-colors hover:bg-panel-2/70 ${
-                            selected ? 'bg-selected' : ''
+                          className={`motion-fast group relative cursor-pointer px-3 py-2.5 transition-colors hover:bg-panel-2/70 ${
+                            selected ? 'bg-selected' : hoveredId === trace.trace_id ? 'bg-panel-2/70' : ''
                           } ${isBase ? 'ring-1 ring-inset ring-accent-fg' : ''}`}
                         >
                           <div className="flex items-baseline justify-between gap-2">
@@ -478,10 +514,11 @@ export function TracesPage() {
                             </span>
                           </div>
                           <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-dim tabular-nums">
-                            <span className="flex items-center gap-1.5">
-                              <StatusPill tone={err ? 'bad' : 'ok'}>{trace.span_count}</StatusPill>
+                            <span className="flex min-w-0 items-center gap-2">
+                              {err && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
                               <span>{formatTime(trace.start, timeZone, 'time')}</span>
                               <span className="font-mono">{trace.trace_id.slice(0, 8)}</span>
+                              <span className="truncate">{t('traces.detail.spans', { count: trace.span_count })}</span>
                             </span>
                             <Tooltip content={compareBaseline ? t('traces.compare.withThis') : t('traces.compare.pickFirst')}>
                               <button
@@ -491,7 +528,7 @@ export function TracesPage() {
                                   startCompareWith(trace);
                                 }}
                                 aria-label={t('traces.compare.action')}
-                                className={`rounded p-1 transition-opacity hover:bg-panel-2 hover:text-fg ${
+                                className={`-my-1 rounded p-1 transition-opacity hover:bg-panel-2 hover:text-fg ${
                                   isBase ? 'opacity-100 text-accent-fg' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
                                 }`}
                               >
@@ -499,6 +536,12 @@ export function TracesPage() {
                               </button>
                             </Tooltip>
                           </div>
+                          {called.length > 0 && (
+                            <div className="mt-1 truncate font-mono text-[11px] text-dim" title={[trace.root_service, ...called].filter(Boolean).join(', ')}>
+                              {trace.root_service && <><span className="text-muted">{trace.root_service}</span><span aria-hidden> → </span></>}
+                              {called.join(', ')}
+                            </div>
+                          )}
                           <div aria-hidden className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-panel-2">
                             <div className={`h-full rounded-full ${err ? 'bg-bad' : 'bg-accent-fg/70'}`} style={{ width: `${pct}%` }} />
                           </div>
@@ -507,35 +550,68 @@ export function TracesPage() {
                     );
                   })}
                 </ul>
+                {truncated && (
+                  <p role="note" className={`motion-base m-0 border-t border-panel-2 px-3 py-2 text-xs text-warn transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
+                    {t('traces.overview.sampleOnly', { count: sortedItems.length })}
+                  </p>
+                )}
+                </>
               )}
             </div>
           </aside>
         )}
 
-        {/* Right full-height trace waterfall / compare */}
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          {compareTarget ? (
-            <TraceComparePanel
-              service={compareTarget.service}
-              endpoint={compareTarget.endpoint}
-              slowTraceId={compareTarget.slow}
-              normalTraceId={compareTarget.normal}
-              onClose={() => setCompareTarget(null)}
-            />
-          ) : selectedId ? (
-            <TraceDetailPanel
-              traceId={selectedId}
-              onCompare={() => {
-                if (selectedSummary) startCompareWith(selectedSummary);
-              }}
-            />
-          ) : (
-            <Panel>
-              <EmptyState title={t('traces.list.selectHint')} />
-            </Panel>
-          )}
-        </div>
+        {/* Right: the open trace, a comparison, or the overview of what the list holds */}
+        {!listAlone && (
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+            {compareTarget ? (
+              <TraceComparePanel
+                service={compareTarget.service}
+                endpoint={compareTarget.endpoint}
+                slowTraceId={compareTarget.slow}
+                normalTraceId={compareTarget.normal}
+                onClose={() => setCompareTarget(null)}
+              />
+            ) : selectedId ? (
+              <TraceDetailPanel
+                traceId={selectedId}
+                onClose={() => select('')}
+                onCompare={selectedSummary ? () => startCompareWith(selectedSummary) : undefined}
+              />
+            ) : search.isPending ? (
+              <Panel>
+                <div role="status" aria-label={t('traces.overview.chart')} className="flex flex-col gap-3 p-4">
+                  <span className="ui-skeleton h-4 w-48 rounded" />
+                  <span className="ui-skeleton h-[260px] rounded-lg" />
+                </div>
+              </Panel>
+            ) : search.isError ? null : (
+              <Panel>
+                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} />
+              </Panel>
+            )}
+          </div>
+        )}
       </div>
     </PinnedPage>
+  );
+}
+
+/** Rows shaped like the list's own, standing in for it on first load. */
+function TraceListSkeleton() {
+  const { t } = useTranslation();
+  return (
+    <div role="status" aria-label={t('loading')} className="divide-y divide-panel-2">
+      {Array.from({ length: 8 }, (_, n) => (
+        <div key={n} className="flex flex-col gap-2 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="ui-skeleton h-3.5 rounded" style={{ width: `${42 + ((n * 19) % 30)}%` }} />
+            <span className="ui-skeleton h-3.5 w-10 rounded" />
+          </div>
+          <span className="ui-skeleton h-3 w-36 rounded" />
+          <span className="ui-skeleton h-1 rounded-full" style={{ width: `${24 + ((n * 37) % 60)}%` }} />
+        </div>
+      ))}
+    </div>
   );
 }
