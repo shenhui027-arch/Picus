@@ -7,7 +7,7 @@ import { Link } from 'react-router';
 import { canAccessItem, primaryNavItems, type NavGroupKey, type NavItem } from '../../app/nav';
 import { useNavCounts, type NavCountEntry, type NavCountState } from '../../app/navApi';
 import { useComponents, useMe, type ComponentStatus } from '../../lib/session';
-import { Ago, Button, Page, PageHeader, Panel, StatusPill, WarningBanner, buttonClass, type Tone } from '../../ui';
+import { Ago, Button, Page, PageHeader, Panel, StatusPill, WarningBanner, type Tone } from '../../ui';
 import { useHomeAssets, useHomeChanges, type Asset, type AssetKind, type Change } from '../home/api';
 import { useAuditActionName } from '../home/parts';
 import { useTimezone } from '../incidents/time';
@@ -105,11 +105,143 @@ function setupTargetFor(key: string): string {
   return '';
 }
 
+/** One module of the group as a card: its count and health when it has data, otherwise how to get it going. */
+function ModuleCard({
+  item,
+  entry,
+  countsFailed,
+  asset,
+  change,
+  connected,
+  canConfigure,
+  isAdmin,
+}: {
+  item: NavItem;
+  entry: NavCountEntry | undefined;
+  countsFailed: boolean;
+  asset: Asset | undefined;
+  change: Change | undefined;
+  connected: string | null;
+  canConfigure: boolean;
+  isAdmin: boolean;
+}) {
+  const { t } = useTranslation();
+  const auditActionName = useAuditActionName();
+  const timezone = useTimezone();
+  // No count for it: unknown, or unreadable when the counts themselves failed.
+  const state: NavCountState | 'unknown' = entry?.state ?? (countsFailed ? 'error' : 'unknown');
+  const counts = entry?.counts ?? {};
+  const total = counts.total ?? 0;
+  const live = entry !== undefined && state === 'ok' && total > 0;
+
+  const badge: { tone: Tone; label: string } | null = live
+    ? moduleBadge(item, entry, asset, t)
+    : state === 'error'
+      ? { tone: 'bad', label: t('overview.states.error') }
+      : state === 'absent'
+        ? { tone: 'neutral', label: t('overview.states.absent') }
+        : null;
+
+  let detail: string;
+  if (live) {
+    detail = t(`overview.modules.${item.key}.subtitle`, { defaultValue: '' });
+    if (item.key === 'services') {
+      const parts: string[] = [];
+      if ((counts.down ?? 0) > 0) parts.push(t('overview.metrics.down', { count: counts.down ?? 0 }));
+      if ((counts.affected ?? 0) > 0) parts.push(t('overview.metrics.affected', { count: counts.affected ?? 0 }));
+      if ((counts.components ?? 0) > 0) parts.push(t('overview.metrics.components', { count: counts.components ?? 0 }));
+      if (parts.length > 0) detail = parts.join(' · ');
+    } else if (item.key === 'devices') {
+      detail = t('overview.metrics.devicesBreakdown', { hosts: counts.hosts ?? 0, middleware: counts.middleware ?? 0 });
+    } else if (item.key === 'security') {
+      detail = t('overview.metrics.securityBreakdown', { count: counts.high_risk ?? 0 });
+    } else if (item.key === 'explore' && connected) {
+      detail = connected;
+    }
+  } else if (item.key === 'services' && state === 'ok' && (counts.components ?? 0) > 0) {
+    detail = t('overview.metrics.discoveredComponents', { count: counts.components ?? 0 });
+  } else if (state === 'absent') {
+    detail = t(`overview.modules.${item.key}.absentHint`, { defaultValue: t('overview.defaultAbsentHint') });
+  } else if (state === 'error') {
+    detail = t('overview.defaultErrorHint');
+  } else if (state === 'ok') {
+    detail = t(`overview.modules.${item.key}.emptyHint`, { defaultValue: t('overview.defaultEmptyHint') });
+  } else {
+    detail = t(`overview.modules.${item.key}.subtitle`, { defaultValue: '' });
+  }
+
+  const setupPath = setupTargetFor(item.key);
+  const allowSetup = state === 'absent' && (adminSetupModules.has(item.key) ? isAdmin : canConfigure);
+  const to = allowSetup && setupPath ? setupPath : item.path;
+  const action =
+    state === 'absent'
+      ? t(allowSetup ? 'overview.actions.connect' : 'overview.actions.view')
+      : state === 'ok' && !live && canConfigure && (item.key === 'workflows' || item.key === 'inspections' || item.key === 'mcp')
+        ? t('overview.actions.create')
+        : t('overview.enter');
+
+  const firstIssue = asset?.issues?.[0];
+  const recentLabel = change ? auditActionName(change.action) || change.subject || change.action : '';
+  const footer = live && change ? (
+    <>
+      {recentLabel}
+      {change.subject && change.subject !== recentLabel ? ` · ${change.subject}` : ''}
+      {' · '}
+      <Ago at={change.at} timezone={timezone} />
+    </>
+  ) : live && firstIssue ? (
+    `${t('overview.recentIssue')}: ${firstIssue.name}`
+  ) : null;
+
+  const iconTone = !live
+    ? 'bg-panel-2/70 text-dim'
+    : badge?.tone === 'bad'
+      ? 'bg-bad-soft text-bad-text'
+      : badge?.tone === 'warn'
+        ? 'bg-warn-soft text-warn'
+        : 'bg-accent-soft text-accent-text';
+
+  return (
+    <Link
+      to={to}
+      className="group motion-fast flex min-h-[156px] min-w-0 flex-col rounded-xl border border-line bg-panel p-4 transition-[background-color,border-color,transform] hover:-translate-y-px hover:border-line-strong hover:bg-panel-2/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${iconTone}`}>
+            <item.icon size={16} strokeWidth={1.8} aria-hidden />
+          </span>
+          <span className="truncate text-sm font-semibold text-fg">{t(item.labelKey)}</span>
+        </div>
+        {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
+      </div>
+
+      <div className="my-3 flex items-baseline gap-2">
+        <span className={`text-[28px] font-semibold leading-none tabular-nums tracking-tight ${live ? 'text-fg' : 'text-dim'}`}>
+          {state === 'ok' ? total : '—'}
+        </span>
+        {state === 'ok' && (
+          <span className="text-xs text-dim">{t(`overview.modules.${item.key}.unit`, { defaultValue: t('overview.defaultUnit') })}</span>
+        )}
+      </div>
+
+      <div className="mt-auto flex flex-col gap-2 border-t border-panel-2 pt-2.5 text-xs">
+        {detail && <div className="line-clamp-2 text-muted">{detail}</div>}
+        <div className="flex items-center justify-between gap-2 text-dim">
+          <span className="min-w-0 truncate">{footer}</span>
+          <span className="motion-fast inline-flex shrink-0 items-center gap-1 font-medium text-muted group-hover:translate-x-0.5 group-hover:text-fg">
+            {action}
+            <ArrowRight size={13} aria-hidden />
+          </span>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
 export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const auditActionName = useAuditActionName();
-  const timezone = useTimezone();
   const { data: user } = useMe();
   const countsQuery = useNavCounts();
   const componentsQuery = useComponents();
@@ -132,21 +264,10 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
     return map;
   }, [assetsQuery.data?.items]);
 
-  const { active, compact } = useMemo(() => {
-    const activeList: NavItem[] = [];
-    const compactList: NavItem[] = [];
-    for (const child of children) {
-      const entry = countItems[child.key] as NavCountEntry | undefined;
-      // A module the counts do not cover still gets its row, so the page never comes up blank.
-      if (entry?.state === 'ok' && (entry.counts?.total ?? 0) > 0) activeList.push(child);
-      else compactList.push(child);
-    }
-    return { active: activeList, compact: compactList };
-  }, [children, countItems]);
-
   const canConfigure = user?.role === 'admin' || user?.role === 'operator';
   const isAdmin = user?.role === 'admin';
   const loading = countsQuery.isPending && !countsQuery.data;
+  const grid = `grid grid-cols-1 gap-4 sm:grid-cols-2 ${children.length === 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`;
 
   return (
     <Page>
@@ -179,243 +300,31 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
 
       {countsQuery.isError && <WarningBanner title={t('overview.loadError')} />}
 
-      {loading ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {children.slice(0, 3).map(child => (
-            <Panel key={child.key} className="h-36 animate-pulse" children={null} />
-          ))}
+      <div className="flex flex-col gap-5">
+        <div className={grid}>
+          {loading
+            ? children.map(child => <Panel key={child.key} className="h-[156px] animate-pulse" children={null} />)
+            : children.map(child => (
+                <ModuleCard
+                  key={child.key}
+                  item={child}
+                  entry={countItems[child.key] as NavCountEntry | undefined}
+                  countsFailed={countsQuery.isError}
+                  asset={assetKindByModule[child.key] ? assetByKind.get(assetKindByModule[child.key]) : undefined}
+                  change={latestChangeFor(child.key, changesQuery.data?.items)}
+                  connected={activeComponentsText(componentKeysByModule[child.key], componentsQuery.data)}
+                  canConfigure={canConfigure}
+                  isAdmin={isAdmin}
+                />
+              ))}
         </div>
-      ) : (
-        <div className="flex flex-col gap-5">
-          {active.length > 0 && (
-            <div className={`grid grid-cols-1 gap-4 ${active.length >= 2 ? 'md:grid-cols-2' : ''} ${active.length >= 3 ? 'xl:grid-cols-3' : ''}`}>
-              {active.map(child => {
-                const entry = countItems[child.key];
-                const counts = entry.counts ?? {};
-                const asset = assetKindByModule[child.key] ? assetByKind.get(assetKindByModule[child.key]) : undefined;
-                const badge = moduleBadge(child, entry, asset, t);
-                const recentChange = latestChangeFor(child.key, changesQuery.data?.items);
-                const connectedText = activeComponentsText(componentKeysByModule[child.key], componentsQuery.data);
-                const firstIssue = asset?.issues?.[0];
 
-                let breakdown = t(`overview.modules.${child.key}.subtitle`, { defaultValue: '' });
-                if (child.key === 'services') {
-                  const parts: string[] = [];
-                  if ((counts.down ?? 0) > 0) parts.push(t('overview.metrics.down', { count: counts.down ?? 0 }));
-                  if ((counts.affected ?? 0) > 0) parts.push(t('overview.metrics.affected', { count: counts.affected ?? 0 }));
-                  if ((counts.components ?? 0) > 0) parts.push(t('overview.metrics.components', { count: counts.components ?? 0 }));
-                  if (parts.length > 0) breakdown = parts.join(' · ');
-                } else if (child.key === 'devices') {
-                  breakdown = t('overview.metrics.devicesBreakdown', {
-                    hosts: counts.hosts ?? 0,
-                    middleware: counts.middleware ?? 0,
-                  });
-                } else if (child.key === 'security') {
-                  breakdown = t('overview.metrics.securityBreakdown', { count: counts.high_risk ?? 0 });
-                } else if (child.key === 'explore' && connectedText) {
-                  breakdown = connectedText;
-                }
-
-                const recentLabel = recentChange
-                  ? auditActionName(recentChange.action) || recentChange.subject || recentChange.action
-                  : '';
-
-                const iconTone =
-                  badge.tone === 'bad'
-                    ? 'bg-bad-soft text-bad-text'
-                    : badge.tone === 'warn'
-                      ? 'bg-warn-soft text-warn'
-                      : 'bg-panel-2 text-fg';
-
-                const singleCard = active.length === 1;
-                const footerText = recentChange ? (
-                  <>
-                    {recentLabel}
-                    {recentChange.subject && recentChange.subject !== recentLabel ? ` · ${recentChange.subject}` : ''}
-                    {' · '}
-                    <Ago at={recentChange.at} timezone={timezone} />
-                  </>
-                ) : firstIssue ? (
-                  `${t('overview.recentIssue')}: ${firstIssue.name}`
-                ) : (
-                  t(`overview.modules.${child.key}.actionHint`, { defaultValue: t('overview.openModule') })
-                );
-
-                return (
-                  <Link
-                    key={child.key}
-                    to={child.path}
-                    className={`group motion-fast flex min-w-0 flex-col justify-between rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                      singleCard ? '' : 'min-h-[148px]'
-                    }`}
-                  >
-                    {singleCard ? (
-                      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                        <div className="flex min-w-0 flex-1 flex-col gap-2">
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${iconTone}`}>
-                              <child.icon size={16} strokeWidth={1.8} aria-hidden />
-                            </span>
-                            <span className="truncate text-sm font-semibold text-fg">{t(child.labelKey)}</span>
-                            <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
-                          </div>
-                          {breakdown && <div className="truncate text-xs text-muted">{breakdown}</div>}
-                        </div>
-
-                        <div className="flex shrink-0 items-center justify-between gap-6 border-t border-panel-2 pt-3 sm:border-t-0 sm:pt-0">
-                          <div className="flex items-baseline gap-2">
-                            <span className="text-[28px] font-semibold leading-none tabular-nums tracking-tight text-fg">
-                              {counts.total ?? 0}
-                            </span>
-                            <span className="text-xs text-dim">
-                              {t(`overview.modules.${child.key}.unit`, { defaultValue: t('overview.defaultUnit') })}
-                            </span>
-                          </div>
-                          <div className="flex flex-col items-end gap-0.5 text-xs">
-                            <span className="max-w-[240px] truncate text-dim">{footerText}</span>
-                            <span className="motion-fast inline-flex shrink-0 items-center gap-1 font-medium text-muted group-hover:translate-x-0.5 group-hover:text-fg">
-                              {t('overview.enter')}
-                              <ArrowRight size={13} aria-hidden />
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${iconTone}`}>
-                              <child.icon size={16} strokeWidth={1.8} aria-hidden />
-                            </span>
-                            <span className="truncate text-sm font-semibold text-fg">{t(child.labelKey)}</span>
-                          </div>
-                          <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
-                        </div>
-
-                        <div className="my-2.5 flex items-baseline gap-2">
-                          <span className="text-[28px] font-semibold leading-none tabular-nums tracking-tight text-fg">
-                            {counts.total ?? 0}
-                          </span>
-                          <span className="text-xs text-dim">
-                            {t(`overview.modules.${child.key}.unit`, { defaultValue: t('overview.defaultUnit') })}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-col gap-2 border-t border-panel-2 pt-2.5 text-xs">
-                          {breakdown && <div className="truncate text-muted">{breakdown}</div>}
-                          <div className="flex items-center justify-between gap-2 text-dim">
-                            <span className="min-w-0 truncate">{footerText}</span>
-                            <span className="motion-fast inline-flex shrink-0 items-center gap-1 font-medium text-muted group-hover:translate-x-0.5 group-hover:text-fg">
-                              {t('overview.enter')}
-                              <ArrowRight size={13} aria-hidden />
-                            </span>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-
-          {group === 'observe' && <ObserveDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-          {group === 'assets' && <AssetsDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-          {group === 'automation' && (
-            <AutomationDashboard countItems={countItems} changes={changesQuery.data?.items} canConfigure={canConfigure} />
-          )}
-
-          {compact.length > 0 && (
-            <section aria-label={t('overview.inactiveSection')}>
-              {active.length > 0 && (
-                <h2 className="mb-2 text-xs font-medium text-dim">{t('overview.inactiveSection')}</h2>
-              )}
-              <Panel className="divide-y divide-panel-2 overflow-hidden">
-                {compact.map(child => {
-                  const entry = countItems[child.key] as NavCountEntry | undefined;
-                  // No count for it: unknown, or unreadable when the counts themselves failed.
-                  const state: NavCountState | 'unknown' = entry?.state ?? (countsQuery.isError ? 'error' : 'unknown');
-                  const counts = entry?.counts;
-                  const stateTone: Tone = state === 'error' ? 'bad' : 'neutral';
-                  const stateLabel =
-                    state === 'error'
-                      ? t('overview.states.error')
-                      : state === 'absent'
-                        ? t('overview.states.absent')
-                        : t('overview.states.empty');
-
-                  const extraComponents =
-                    child.key === 'services' && state === 'ok' && (counts?.components ?? 0) > 0
-                      ? t('overview.metrics.discoveredComponents', { count: counts?.components ?? 0 })
-                      : undefined;
-
-                  const setupPath = setupTargetFor(child.key);
-                  const allowSetup =
-                    state === 'absent' &&
-                    (!adminSetupModules.has(child.key) ? canConfigure : isAdmin);
-                  const actionHref = state === 'absent' && allowSetup && setupPath ? setupPath : child.path;
-                  const actionLabel =
-                    state === 'absent'
-                      ? allowSetup
-                        ? t('overview.actions.connect')
-                        : t('overview.actions.view')
-                      : state === 'ok' || state === 'unknown'
-                        ? canConfigure && state === 'ok' && (child.key === 'workflows' || child.key === 'inspections' || child.key === 'mcp')
-                          ? t('overview.actions.create')
-                          : t('overview.actions.open')
-                        : t('overview.actions.view');
-
-                  return (
-                    <div
-                      key={child.key}
-                      className="motion-fast flex min-h-[46px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-panel-2/35"
-                    >
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
-                        <div className="flex min-w-0 items-center gap-2.5 sm:w-48 sm:shrink-0">
-                          <span className="grid size-7 shrink-0 place-items-center rounded-md bg-panel-2/70 text-dim">
-                            <child.icon size={15} strokeWidth={1.8} aria-hidden />
-                          </span>
-                          <Link
-                            to={child.path}
-                            className="truncate text-sm font-medium text-fg hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                          >
-                            {t(child.labelKey)}
-                          </Link>
-                        </div>
-                        <span className="shrink-0 sm:w-28">
-                          {state !== 'unknown' && <StatusPill tone={stateTone}>{stateLabel}</StatusPill>}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-xs text-dim">
-                          {extraComponents ??
-                            (state === 'unknown'
-                              ? t(`overview.modules.${child.key}.subtitle`, { defaultValue: '' })
-                              : state === 'absent'
-                              ? t(`overview.modules.${child.key}.absentHint`, { defaultValue: t('overview.defaultAbsentHint') })
-                              : state === 'error'
-                                ? t('overview.defaultErrorHint')
-                                : t(`overview.modules.${child.key}.emptyHint`, { defaultValue: t('overview.defaultEmptyHint') }))}
-                        </span>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        {state === 'error' && (
-                          <Button size="sm" variant="ghost" onClick={() => void countsQuery.refetch()}>
-                            {t('overview.actions.retry')}
-                          </Button>
-                        )}
-                        <Link to={actionHref} className={buttonClass({ variant: 'ghost', size: 'sm' })}>
-                          {actionLabel}
-                          <ArrowRight size={13} aria-hidden />
-                        </Link>
-                      </div>
-                    </div>
-                  );
-                })}
-              </Panel>
-            </section>
-          )}
-        </div>
-      )}
+        {!loading && group === 'observe' && <ObserveDashboard countItems={countItems} changes={changesQuery.data?.items} />}
+        {!loading && group === 'assets' && <AssetsDashboard countItems={countItems} changes={changesQuery.data?.items} />}
+        {!loading && group === 'automation' && (
+          <AutomationDashboard countItems={countItems} changes={changesQuery.data?.items} canConfigure={canConfigure} />
+        )}
+      </div>
     </Page>
   );
 }

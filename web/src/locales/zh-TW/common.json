@@ -77,14 +77,11 @@
     "loadError": "概覽狀態讀取失敗，請稍後重試",
     "defaultUnit": "項",
     "recentIssue": "最近異常",
-    "openModule": "進入檢視詳情",
     "enter": "進入",
-    "inactiveSection": "未接入或暫無資料",
     "defaultAbsentHint": "暫未接入此資料來源或能力",
     "defaultEmptyHint": "當前還沒有相關資料",
     "defaultErrorHint": "暫時無法讀取狀態，可嘗試重新整理",
     "states": {
-      "empty": "0 項",
       "absent": "未接入",
       "error": "無法讀取"
     },
@@ -111,99 +108,84 @@
     "actions": {
       "connect": "去接入",
       "view": "檢視",
-      "create": "去建立",
-      "open": "進入",
-      "retry": "重試"
+      "create": "去建立"
     },
     "modules": {
       "topology": {
         "unit": "個節點",
         "subtitle": "基礎設施與應用拓撲關係",
-        "actionHint": "檢視分層與呼叫關係圖",
         "absentHint": "接入 Edge、SNMP 或呼叫鏈後自動生成拓撲",
         "emptyHint": "暫無已發現拓撲節點"
       },
       "services": {
         "unit": "個服務",
         "subtitle": "即時呼叫鏈與錯誤率監測",
-        "actionHint": "檢視介面延遲、錯誤率與依賴",
         "absentHint": "配置 Tempo 呼叫鏈即可觀測服務健康",
         "emptyHint": "暫無上報呼叫鏈的服務"
       },
       "explore": {
         "unit": "類資料來源",
         "subtitle": "指標 · 日誌 · 呼叫鏈統一查詢",
-        "actionHint": "關聯時間窗與主機排障",
         "absentHint": "配置 Prometheus / Loki / Tempo 資料來源",
         "emptyHint": "尚未配置可查詢資料來源"
       },
       "devices": {
         "unit": "台物件",
         "subtitle": "主機與中介軟體狀態與巡檢詳情",
-        "actionHint": "檢視線上狀態與異常告警",
         "absentHint": "安裝 Edge 或錄入納管主機與中介軟體",
         "emptyHint": "暫無已納管主機或中介軟體"
       },
       "kube": {
         "unit": "個叢集",
         "subtitle": "節點就緒率與工作負載健康",
-        "actionHint": "檢視 Pod、節點與異常事件",
         "absentHint": "在主機 Edge 接入 Kubernetes API 即可瀏覽",
         "emptyHint": "暫無已接入的 Kubernetes 叢集"
       },
       "security": {
         "unit": "條未關閉發現",
         "subtitle": "主機漏洞、配置基線與異常告警",
-        "actionHint": "按風險等級排查主機安全隱患",
         "absentHint": "主機安全掃描尚未接入資料來源",
         "emptyHint": "當前無未關閉的主機安全風險"
       },
       "terminal": {
         "unit": "個活躍視窗",
         "subtitle": "經審批門控的遠端維護終端",
-        "actionHint": "檢視當前會話與歷史審計回放",
         "absentHint": "接入主機 Edge 後可使用遠端終端",
         "emptyHint": "當前沒有進行中的遠端終端視窗"
       },
       "workflows": {
         "unit": "條工作流",
         "subtitle": "事件觸發與定時自動編排",
-        "actionHint": "編輯步驟或檢視最近執行狀態",
         "absentHint": "尚未啟用工作流引擎",
         "emptyHint": "還沒有建立工作流"
       },
       "inspections": {
         "unit": "項巡檢任務",
         "subtitle": "週期性巡檢與執行記錄",
-        "actionHint": "檢視上次巡檢結果與頻率",
         "absentHint": "尚未開啟定時巡檢任務",
         "emptyHint": "還沒有建立巡檢任務"
       },
       "approvals": {
         "unit": "項待我審批",
         "subtitle": "高風險寫操作需人工放行",
-        "actionHint": "前往處理審批或檢視申請",
         "absentHint": "暫未啟用動作審批流程",
         "emptyHint": "目前沒有待您審批的請求"
       },
       "skills": {
         "unit": "項技能",
         "subtitle": "內建與自定義的維運排查經驗",
-        "actionHint": "瀏覽、編輯排查技能與指令碼",
         "absentHint": "暫未裝載排查技能庫",
         "emptyHint": "暫無可用排查技能"
       },
       "changeSkills": {
         "unit": "份草稿",
         "subtitle": "從變更記錄提煉並稽核入庫的技能",
-        "actionHint": "檢視提煉草稿、證據對照與稽核釋出",
         "absentHint": "暫未啟用變更技能提煉",
         "emptyHint": "還沒有從變更提煉的技能"
       },
       "mcp": {
         "unit": "個外部服務",
         "subtitle": "Model Context Protocol 工具擴充套件",
-        "actionHint": "管理 MCP 工具接入與狀態",
         "absentHint": "還沒有配置外部 MCP 服務",
         "emptyHint": "還沒有新增 MCP 服務"
       }
