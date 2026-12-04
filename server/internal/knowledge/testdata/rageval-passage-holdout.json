@@ -1,0 +1,38 @@
+[
+  {"cat": "留出", "q": "现在只有一部分用户受影响，这级告警最晚多久要响应？",
+    "answer": {"doc": "samples/alert-severity-guide.md", "heading": "1. 三个级别", "lines": [15, 15]}
+  },
+  {"cat": "留出", "q": "指标已经恢复，稳定多久值班人可以把告警往下调一级？",
+    "answer": {"doc": "samples/alert-severity-guide.md", "heading": "3. 降级", "lines": [24, 24]}
+  },
+  {"cat": "留出", "q": "四季度开始网关访问日志能留几天，别的日志也要跟着缩吗？",
+    "answer": {"doc": "samples/capacity-review-2026q3.md", "heading": "1. 结论", "lines": [10, 10]}
+  },
+  {"cat": "留出", "q": "夜里线上改动等不了，联系不上服务负责人，找谁签字？第二天要补什么？",
+    "answer": {"doc": "samples/emergency-change-approval.md", "heading": "2. 审批", "lines": [16, 16]}
+  },
+  {"cat": "留出", "q": "紧急改动能由我申请再自己执行吗？试跑多久才能全量？",
+    "answer": {"doc": "samples/emergency-change-approval.md", "heading": "3. 执行", "lines": [20, 21]}
+  },
+  {"cat": "留出", "q": "Hikari 有请求一直等连接，怎么判断是应用借了没还？",
+    "answer": {"doc": "samples/hikari-pool-exhaustion.md", "heading": "1. 确认", "lines": [12, 12]}
+  },
+  {"cat": "留出", "q": "连接池刚恢复，临时调大的池子和打开的泄漏检测怎么收尾？",
+    "answer": {"doc": "samples/hikari-pool-exhaustion.md", "heading": "3. 恢复后", "lines": [22, 22]}
+  },
+  {"cat": "留出", "q": "重大故障拉会后，多久得搞清受影响范围，多久碰一次进展？",
+    "answer": {"doc": "samples/major-incident-coordination.md", "heading": "2. 节奏", "lines": [16, 17]}
+  },
+  {"cat": "留出", "q": "有批证书快过期了，多少天以内的得交接，后续谁安排续期？",
+    "answer": {"doc": "samples/oncall-handover-checklist.md", "heading": "2. 证书", "lines": [18, 18]}
+  },
+  {"cat": "留出", "q": "大促前生产冻结，想调告警阈值，需要等解冻吗？",
+    "answer": {"doc": "samples/release-freeze-policy.md", "heading": "1. 冻结范围", "lines": [12, 12]}
+  },
+  {"cat": "留出", "q": "下单超时但数据库查询不慢，应用一直拿不到连接，值班先做什么？",
+    "answer": {"doc": "samples/order-timeout-oncall.md", "heading": "2. 数据库这一层", "lines": [18, 18]}
+  },
+  {"cat": "留出", "q": "超时失败的下单请求要我现在手动重放吗，漏的单怎么补？",
+    "answer": {"doc": "samples/order-timeout-oncall.md", "heading": "3. 其它", "lines": [22, 22]}
+  }
+]

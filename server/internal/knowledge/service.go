@@ -278,6 +278,8 @@ type SearchHit struct {
 	Via               []string `json:"via"`
 	// Section is the section the shown chunk belongs to (see sectionBody).
 	Section *SectionBody `json:"section_body,omitempty"`
+	// Alternates are other matching sections of the document, when the search asked for them.
+	Alternates []Alternate `json:"alternates,omitempty"`
 }
 
 // SectionBody is a section's text put together from its chunks in order. Hit is where the shown
