@@ -65,7 +65,7 @@ export function OverviewCard({
       </div>
 
       <div className="mt-auto flex flex-col gap-2 border-t border-panel-2 pt-2.5 text-xs">
-        {detail && <div className="line-clamp-2 text-muted">{detail}</div>}
+        {detail && <div className="truncate text-muted" title={typeof detail === 'string' ? detail : undefined}>{detail}</div>}
         <div className="flex items-center justify-between gap-2 text-dim">
           <span className="min-w-0 truncate">{footer}</span>
           <span className="motion-fast inline-flex shrink-0 items-center gap-1 font-medium text-muted group-hover:translate-x-0.5 group-hover:text-fg">

@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
-import { Ago, Badge, Spinner, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, Badge, gridRow, Spinner, TagCell, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { type ActionRequest } from '../actions/api';
 import { isMcp, riskOf, RiskBadge, useActionName, useRequester } from '../actions/parts';
@@ -81,29 +81,27 @@ function PendingApprovalsPanel({
         </Link>
       }
     >
-      <ul>
+      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-3">
         {shown.map(item => {
           const target = isMcp(item) ? [item.mcp?.server, item.mcp?.tool].filter(Boolean).join(' / ') : item.device_name;
           const remainingMs = item.expires_at ? Date.parse(item.expires_at) - now : null;
           return (
-            <li key={item.id} className="border-t border-panel-2 first:border-t-0">
+            <li key={item.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
               <Link
                 to={`/approvals?id=${item.id}`}
                 data-quiet-focus
-                className="motion-fast flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+                className={cx(gridRow, 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}
               >
-                <span className="flex min-w-0 flex-1 items-center gap-2">
+                <TagCell>
                   <RiskBadge risk={riskOf(item)} />
+                </TagCell>
+                <span className="flex min-w-0 items-baseline gap-2">
                   <span className="min-w-0 truncate font-medium text-fg">{actionName(item.action)}</span>
-                  {target && <span className="max-w-[150px] truncate font-mono text-xs text-muted">{target}</span>}
+                  {target && <span className="max-w-[150px] shrink-0 truncate font-mono text-xs text-muted">{target}</span>}
                 </span>
-                <span className="flex shrink-0 items-center gap-2 text-xs text-muted">
-                  <span className="truncate">{requester(item)}</span>
-                  {remainingMs !== null && remainingMs > 0 && (
-                    <span className={cx('whitespace-nowrap tabular-nums', remainingMs < soonMs && 'font-medium text-warn')}>
-                      {formatDuration(remainingMs)}
-                    </span>
-                  )}
+                <span className="max-w-[120px] truncate text-xs text-muted">{requester(item)}</span>
+                <span className={cx('justify-self-end whitespace-nowrap text-xs tabular-nums text-muted', remainingMs !== null && remainingMs > 0 && remainingMs < soonMs && 'font-medium text-warn')}>
+                  {remainingMs !== null && remainingMs > 0 ? formatDuration(remainingMs) : ''}
                 </span>
               </Link>
             </li>
@@ -161,38 +159,38 @@ function AutomationTimelinePanel({
 
   return (
     <HomePanel title={t('overview.dashboard.timelineTitle')} count={entries.length} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
-      <ul className="py-1.5">
+      <ul className="grid grid-cols-[auto_auto_auto_minmax(0,1fr)_auto] gap-x-2.5 py-1.5">
         {entries.map(entry => {
-          const content = (
-            <span className="flex min-w-0 flex-1 items-center gap-2.5">
-              <Ago at={entry.at} timezone={timezone} className="w-16 shrink-0 truncate text-right text-xs tabular-nums text-dim" />
-              <span aria-hidden className="relative flex w-1.5 shrink-0 justify-center">
-                <span className="absolute -bottom-2.5 -top-2.5 w-px bg-line group-first:top-2.5 group-last:bottom-auto group-last:h-4" />
-                <Dot tone={entry.tone} className="relative" />
+          const cells = (
+            <>
+              <Ago at={entry.at} timezone={timezone} className="whitespace-nowrap text-right text-xs tabular-nums text-dim" />
+              <span aria-hidden className="relative flex w-1.5 justify-center self-stretch">
+                <span className="absolute -bottom-2 -top-2 w-px bg-line group-first:top-1/2 group-last:bottom-1/2" />
+                <Dot tone={entry.tone} className="relative self-center" />
               </span>
-              <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">
-                {entry.kindLabel}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
+              <TagCell>
+                <span className="rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">{entry.kindLabel}</span>
+              </TagCell>
+              <span className="min-w-0 truncate text-[13px] font-medium text-fg">
                 {entry.title}
                 {entry.subject && <span className="ml-1.5 font-mono text-xs font-normal text-muted">{entry.subject}</span>}
               </span>
-              {entry.trailing && <span className="shrink-0">{entry.trailing}</span>}
-            </span>
+              <span className="justify-self-end">{entry.trailing}</span>
+            </>
           );
 
           return (
-            <li key={entry.key} className="group">
+            <li key={entry.key} className={cx('group', gridRow)}>
               {entry.to ? (
                 <Link
                   to={entry.to}
                   data-quiet-focus
-                  className="motion-fast flex px-4 py-2 transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+                  className={cx(gridRow, 'motion-fast px-4 py-2 transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}
                 >
-                  {content}
+                  {cells}
                 </Link>
               ) : (
-                <div className="flex px-4 py-2">{content}</div>
+                <div className={cx(gridRow, 'px-4 py-2')}>{cells}</div>
               )}
             </li>
           );

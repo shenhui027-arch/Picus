@@ -279,7 +279,17 @@
       "topology_edge_create": "添加了拓扑连线",
       "topology_edge_delete": "删除了拓扑连线",
       "postmortem_create": "创建了事件复盘",
-      "postmortem_confirm": "确认了事件复盘"
+      "postmortem_confirm": "确认了事件复盘",
+      "action_request": "申请操作",
+      "action_approve": "批准操作",
+      "action_reject": "驳回操作",
+      "action_expire": "操作审批过期",
+      "action_dispatch": "下发操作",
+      "action_result": "操作完成",
+      "action_resolve": "确认操作结果",
+      "action_cancel": "取消操作",
+      "action_run": "执行操作",
+      "action_op": "执行操作"
     },
     "configSentence": {
       "user_role": "{{actor}} 修改了 {{subject}} 的角色",

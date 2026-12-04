@@ -6,7 +6,7 @@ import { canVisitPath } from '../../app/nav';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Ago, LegendItem, Meter, StackBar, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, gridRow, LegendItem, Meter, StackBar, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { endpointText, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
 import { LivenessBadge } from '../devices/blocks';
@@ -136,36 +136,27 @@ function HostsOverviewPanel({
         </span>
       }
     >
-      <ul>
+      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2.5 2xl:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
         {sorted.map(device => {
           const metrics = currentMetrics(device);
           return (
-            <li key={device.id} className="border-t border-panel-2 first:border-t-0">
-              <Link
-                to={`/devices/hosts/${device.id}`}
-                data-quiet-focus
-                className="motion-fast flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
-              >
-                <span className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <Dot tone={hostDotTone[device.health]} />
+            <li key={device.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
+              <Link to={`/devices/hosts/${device.id}`} data-quiet-focus className={cx(gridRow, 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}>
+                <Dot tone={hostDotTone[device.health]} />
+                <span className="flex min-w-0 items-baseline gap-2.5">
                   <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
-                  {device.primary_ip && (
-                    <span className="hidden shrink-0 font-mono text-xs text-dim 2xl:inline">{device.primary_ip}</span>
-                  )}
+                  {device.primary_ip && <span className="hidden shrink-0 font-mono text-xs text-dim 2xl:inline">{device.primary_ip}</span>}
+                </span>
+                <span className="flex">
                   <DeviceStatus device={device} />
                 </span>
-
-                <span className="flex shrink-0 items-center gap-3">
+                <span className="flex items-center gap-3">
                   <Meter label={t('overview.dashboard.cpu')} value={metrics?.cpu_percent} />
                   <Meter label={t('overview.dashboard.mem')} value={metrics?.memory_percent} />
                   <Meter label={t('overview.dashboard.disk')} value={metrics?.disk_percent} />
-                  {device.last_seen_at && (
-                    <Ago
-                      at={device.last_seen_at}
-                      timezone={timezone}
-                      className="hidden whitespace-nowrap text-xs tabular-nums text-dim 2xl:inline"
-                    />
-                  )}
+                </span>
+                <span className="hidden text-right 2xl:block">
+                  {device.last_seen_at && <Ago at={device.last_seen_at} timezone={timezone} className="whitespace-nowrap text-xs tabular-nums text-dim" />}
                 </span>
               </Link>
             </li>
@@ -249,20 +240,18 @@ function SecurityFindingsPanel({
           {levelSegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
         </div>
       </div>
-      <ul>
+      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5">
         {sorted.map(finding => {
           const text = ruleText(finding.rule_id, finding.category);
           return (
-            <li key={finding.id} className="border-t border-panel-2 first:border-t-0">
-              <Link
-                to={`/security?finding=${finding.id}`}
-                data-quiet-focus
-                className="motion-fast flex items-start gap-2.5 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
-              >
+            <li key={finding.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
+              <Link to={`/security?finding=${finding.id}`} data-quiet-focus className={cx(gridRow, 'items-start', 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}>
                 <span className="pt-0.5">
-                  <LevelBadge level={finding.level} />
+                  <TagCell>
+                    <LevelBadge level={finding.level} />
+                  </TagCell>
                 </span>
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0">
                   <span className="flex items-baseline gap-2">
                     <span className="min-w-0 truncate font-medium text-fg">{text.title}</span>
                     {finding.device_name && (
@@ -278,7 +267,7 @@ function SecurityFindingsPanel({
                 <Ago
                   at={finding.last_seen_at}
                   timezone={timezone}
-                  className="shrink-0 whitespace-nowrap pt-0.5 text-xs tabular-nums text-dim"
+                  className="whitespace-nowrap pt-0.5 text-right text-xs tabular-nums text-dim"
                 />
               </Link>
             </li>
@@ -354,33 +343,27 @@ function MiddlewareOverviewPanel({
         </Link>
       }
     >
-      <ul>
+      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2.5 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
         {sorted.map(item => {
           const endpoint = item.address || (item.peer_endpoints ?? []).map(endpointText)[0] || '';
           const dependents = item.dependents?.length ?? 0;
           return (
-            <li key={item.id} className="border-t border-panel-2 first:border-t-0">
-              <Link
-                to={`/devices/middleware/${item.id}`}
-                data-quiet-focus
-                className="motion-fast flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
-              >
-                <span className="flex min-w-0 flex-1 items-center gap-2">
-                  <Dot tone={livenessDotTone[item.liveness]} />
+            <li key={item.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
+              <Link to={`/devices/middleware/${item.id}`} data-quiet-focus className={cx(gridRow, 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}>
+                <Dot tone={livenessDotTone[item.liveness]} />
+                <span className="flex min-w-0 items-center gap-2">
                   <span className="min-w-0 truncate font-mono font-medium text-fg">{item.name}</span>
                   <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">
                     {typeName(item.kind, item.subtype)}
                   </span>
                 </span>
-
-                <span className="flex shrink-0 items-center gap-2.5 text-xs">
-                  {item.host?.name && <span className="max-w-[130px] truncate font-mono text-muted">{item.host.name}</span>}
-                  {!item.host?.name && endpoint && <span className="max-w-[140px] truncate font-mono text-dim">{endpoint}</span>}
-                  {dependents > 0 && (
-                    <span className="hidden text-dim sm:inline">
-                      {t('common:overview.dashboard.dependents', { count: dependents })}
-                    </span>
-                  )}
+                <span className="max-w-[140px] truncate font-mono text-xs">
+                  {item.host?.name ? <span className="text-muted">{item.host.name}</span> : <span className="text-dim">{endpoint}</span>}
+                </span>
+                <span className="hidden whitespace-nowrap text-xs text-dim sm:block">
+                  {dependents > 0 ? t('common:overview.dashboard.dependents', { count: dependents }) : ''}
+                </span>
+                <span className="justify-self-end">
                   <LivenessBadge liveness={item.liveness} reason={item.liveness_reason} />
                 </span>
               </Link>
