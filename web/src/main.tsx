@@ -1,6 +1,6 @@
 import './i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { lazy, StrictMode, Suspense } from 'react';
+import { lazy, StrictMode, Suspense, useLayoutEffect, useRef, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router';
@@ -71,7 +71,7 @@ function App() {
         {Object.entries(pages)
           .filter(([path]) => canVisit(path, user.role))
           .map(([path, Page]) => (
-            <Route key={path} path={path} element={<Suspense fallback={<p role="status" className="px-4 py-5 text-[13px] text-muted md:px-7">{t('loading')}</p>}><Page /></Suspense>} />
+            <Route key={path} path={path} element={<RoutePage page={Page} />} />
           ))}
         {allNavItems.filter(item => !isBuilt(item.path) && canVisit(item.path, user.role)).map(item => (
           <Route key={item.path} path={item.path} element={<ComingPage item={item} />} />
@@ -80,6 +80,29 @@ function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+  );
+}
+
+/** A page's loading line: it says so only when the code is slow to come, and marks that the page waited. */
+function RouteWaiting({ waited }: { waited: RefObject<boolean> }) {
+  const { t } = useTranslation();
+  useLayoutEffect(() => {
+    waited.current = true;
+  }, [waited]);
+  return <p role="status" className="route-wait px-4 py-5 text-[13px] text-muted md:px-7">{t('loading')}</p>;
+}
+
+/** A page that had to wait for its code fades in when it comes, instead of replacing the loading line at once. */
+function Arrival({ waited, children }: { waited: RefObject<boolean>; children: ReactNode }) {
+  return waited.current ? <div className="page-enter h-full print:animate-none">{children}</div> : children;
+}
+
+function RoutePage({ page: Page }: { page: ComponentType }) {
+  const waited = useRef(false);
+  return (
+    <Suspense fallback={<RouteWaiting waited={waited} />}>
+      <Arrival waited={waited}><Page /></Arrival>
+    </Suspense>
   );
 }
 
