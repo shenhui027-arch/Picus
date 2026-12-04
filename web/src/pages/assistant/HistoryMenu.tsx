@@ -2,8 +2,8 @@ import { Check, History, Search } from 'lucide-react';
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { Button, IconButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
-import { useTimezone } from '../incidents/time';
 import { useConversations } from './api';
 
 const searchFrom = 6;

@@ -17,11 +17,11 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SkeletonRows,
   Spinner,
   Textarea,
   ToggleChips,
 } from '../../ui';
-import { SkeletonRows } from '../mcp/parts';
 import type { PlanParam } from './api';
 import { shortDigest } from './model';
 import { useRunOptions, useStartChangeRun, type DeviceOption, type RunOptions } from './runsApi';

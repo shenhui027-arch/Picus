@@ -3,11 +3,10 @@ import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import {
-  Badge, Button, ConfirmDialog, Dialog, DialogContent, Field, Input, Select, SelectContent, SelectItem,
+  Badge, Button, ConfirmDialog, Dialog, DialogContent, Expand, Field, Input, Select, SelectContent, SelectItem,
   SelectTrigger, SelectValue, Spinner, Switch, Tabs, TabsList, TabsTrigger, toast,
 } from '../../ui';
 import { cx } from '../../ui/cx';
-import { Expand } from '../mcp/parts';
 import {
   categories, useDeleteTask, useOverview, useRules, useSaveTask,
   type Task, type TaskInput,

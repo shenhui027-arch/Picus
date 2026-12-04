@@ -2,10 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { ExternalLink, Globe, Lock, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   Badge,
   Button,
+  CopyButton,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -17,8 +18,6 @@ import {
 } from '../../ui';
 import { Ago } from '../../ui/Time';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
-import { CopyButton } from '../mcp/parts';
 import { describeError, useRestorePage, useUpdateVisibility, type DeletedPageMemo } from './api';
 import { usePageLabels } from './labels';
 import type { PageSummary, PageVisibility } from './types';

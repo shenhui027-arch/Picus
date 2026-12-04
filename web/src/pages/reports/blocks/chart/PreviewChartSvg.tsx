@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatClock, formatDateTime, formatNumber } from '../../../../lib/format';
-import { useTimezone } from '../../../incidents/time';
+import { useTimezone } from '../../../../lib/session';
 import { formatMetricValue, formatScaledValue, pickScale } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';

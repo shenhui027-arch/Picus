@@ -10,9 +10,9 @@ import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, type TimeRange } from '../telemetry/common';
 import { metricsHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, seriesName, type Coverage, type MetricObject, type MetricPanel, type Target } from '../telemetry/metricsApi';
-import { ChartSkeleton } from '../../ui';
+import { BlockError, ChartSkeleton } from '../../ui';
 import { TimeSeriesChart } from '../telemetry/TimeSeriesChart';
-import { BlockError, IconLink, Missing } from './blocks';
+import { IconLink, Missing } from './blocks';
 
 const chartHeight = 120;
 

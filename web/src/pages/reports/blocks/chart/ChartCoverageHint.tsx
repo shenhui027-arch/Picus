@@ -1,8 +1,8 @@
 import { Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { dayKey, formatDateTime } from '../../../../lib/format';
+import { useTimezone } from '../../../../lib/session';
 import { Badge, Popover, PopoverContent, PopoverTrigger } from '../../../../ui';
-import { useTimezone } from '../../../incidents/time';
 import type { ChartBlockData } from '../../types';
 import { usePageRenderContext } from '../RichText';
 

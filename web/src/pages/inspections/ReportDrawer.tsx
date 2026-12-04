@@ -3,16 +3,15 @@ import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime, formatRecent } from '../../lib/format';
-import { Badge, Button, ConfirmDialog, Drawer, EmptyState, Pagination, Switch, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr, type Tone } from '../../ui';
-import { useTimezone } from '../incidents/time';
+import { useTimezone } from '../../lib/session';
+import { Badge, Button, ConfirmDialog, Drawer, EmptyState, Expand, Pagination, SkeletonRows, StatusDot, Switch, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr, type Tone } from '../../ui';
 import { formatSpan } from '../investigate/format';
-import { Expand, SkeletonRows } from '../mcp/parts';
 import { usePageBySource } from '../reports/api';
 import { ScorecardBlock, StatsBlock } from '../reports/blocks/CoreBlocks';
 import { ChartBlock } from '../reports/blocks/VisualBlocks';
 import type { ChartBlockData, PageDetail, PageSummary, ScorecardBlockData, StatsBlockData } from '../reports/types';
 import { active, runsPageSize, useConvert, useRun, useRuns, type CheckStatus, type Result, type Run, type Task } from './api';
-import { CountBar, formatReading, RunButton, statusRank, StatusDot, thresholdText, useCheckName, useIntervalLabel, useReadingError, useReadingNote } from './parts';
+import { checkStatusTone, CountBar, formatReading, RunButton, statusRank, thresholdText, useCheckName, useIntervalLabel, useReadingError, useReadingNote } from './parts';
 
 const needsAction = (status: CheckStatus) => status === 'fail' || status === 'warn';
 
@@ -94,7 +93,7 @@ function Evidence({ result }: { result: Result }) {
                 <Tr key={`${reading.target}-${index}`} className="align-top">
                   <Td className="whitespace-nowrap font-mono text-fg">{reading.target || '—'}</Td>
                   <Td className="whitespace-nowrap tabular-nums">{reading.value === null && result.unit !== 'state' ? <span className="text-dim">—</span> : formatReading(t, result.unit, reading)}</Td>
-                  <Td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5"><StatusDot status={reading.status} />{t(`status.${reading.status}`)}</span></Td>
+                  <Td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5"><StatusDot tone={checkStatusTone[reading.status]} />{t(`status.${reading.status}`)}</span></Td>
                   <Td className="min-w-[160px] break-words text-muted">{reading.error ? <span className="text-bad-text">{readingError(reading.error)}</span> : note(result.check_id, reading.text)}</Td>
                 </Tr>
               ))}
@@ -122,7 +121,7 @@ function ResultRow({ result, canOperate }: { result: Result; canOperate: boolean
           className={`motion-fast flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-4 text-left transition-colors focus-visible:-outline-offset-2 ${open ? '' : 'hover:bg-panel-2/40'}`}
         >
           <ChevronRight size={14} aria-hidden className={`motion-base shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
-          <StatusDot status={result.status} />
+          <StatusDot tone={checkStatusTone[result.status]} />
           <span className="sr-only">{t(`status.${result.status}`)}</span>
           <span className="min-w-0 flex-1 truncate text-[13px]">
             <span className="font-medium">{checkName(result.check_id)}</span>
@@ -306,7 +305,7 @@ function Report({ runID, canOperate, onRun, runPending }: { runID: number; canOp
           ) : groups.map(group => (
             <section key={group.id} aria-label={group.name} className="overflow-hidden rounded-[10px] border border-line">
               <h3 className="m-0 flex items-center gap-2 border-b border-panel-2 bg-panel-2/40 px-4 py-2 text-[13px] font-semibold">
-                <StatusDot status={group.worst} />
+                <StatusDot tone={checkStatusTone[group.worst]} />
                 <span className="min-w-0 flex-1 truncate">{group.name}</span>
                 {group.offline && <Badge>{t('nodata.offline')}</Badge>}
               </h3>

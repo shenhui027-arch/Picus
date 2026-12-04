@@ -1,10 +1,10 @@
 import { BarChart3, ExternalLink, Table as TableIcon } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useTimezone } from '../../../../lib/session';
 import { IconButton, Tooltip } from '../../../../ui';
 import { cx } from '../../../../ui/cx';
 import { EChart } from '../../../../ui/chart/EChart';
-import { useTimezone } from '../../../incidents/time';
 import { formatMetricValue, formatUnitLabel } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';

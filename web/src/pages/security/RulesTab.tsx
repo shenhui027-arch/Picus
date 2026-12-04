@@ -5,12 +5,11 @@ import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, Button, ConfirmDialog, EmptyState, IconButton, Input, PinnedPage, Switch, Table, Tabs, TabsContent, TabsList, TabsTrigger, TBody, Td, Th,
+  Badge, Button, ConfirmDialog, EmptyState, Expand, IconButton, Input, PinnedPage, SkeletonRows, Switch, Table, Tabs, TabsContent, TabsList, TabsTrigger, TBody, Td, Th,
   THead, toast, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { SourceBadge, useCanEditCatalog } from '../../ui/catalog';
-import { Expand, SkeletonRows } from '../mcp/parts';
 import { categories, checksDir, ruleChanged, useResetRules, useRules, useSetRules, type Category, type RuleItem } from './api';
 import { EolEditor } from './EolEditor';
 import { RuleTuning } from './RuleTuning';

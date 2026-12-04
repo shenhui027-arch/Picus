@@ -1,12 +1,13 @@
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Tooltip, useArrivals } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { BlockError, Tooltip, useArrivals } from '../../ui';
 import { cx } from '../../ui/cx';
 import { HomePanel, Quiet, SkeletonRows } from '../home/parts';
 import { IncidentStatusPill, incidentTitle, SeverityBadge } from '../incidents/parts';
-import { formatTime, useTimezone } from '../incidents/time';
+import { formatTime } from '../incidents/time';
 import { useRelatedIncidents, type RelatedIncident } from './api';
-import { BlockError, Missing } from './blocks';
+import { Missing } from './blocks';
 
 const open = (incident: RelatedIncident) => incident.status === 'firing' || incident.status === 'acknowledged';
 

@@ -155,3 +155,19 @@ export function useSystemInfo() {
 export function usePublicInfo() {
   return useQuery({ queryKey: ['system-public'], queryFn: () => api<PublicInfo>('/system/public'), staleTime: 5 * 60_000, retry: false });
 }
+
+/** Operators and admins may perform mutating operations; viewers only read. */
+export function useCanOperate(): boolean {
+  const role = useMe().data?.role;
+  return role === 'admin' || role === 'operator';
+}
+
+/** Only admins manage platform configuration, skills, and MCP servers. */
+export function useIsAdmin(): boolean {
+  return useMe().data?.role === 'admin';
+}
+
+/** The site's time zone; times are shown in it, not in the browser's. */
+export function useTimezone(): string | undefined {
+  return useSystemInfo().data?.site.timezone;
+}

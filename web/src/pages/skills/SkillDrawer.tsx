@@ -4,12 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber, formatRecent } from '../../lib/format';
-import { useMe } from '../../lib/session';
+import { useIsAdmin, useMe, useTimezone } from '../../lib/session';
 import { Badge, Button, ConfirmDialog, Drawer, EmptyState, IconButton, Switch } from '../../ui';
-import { useTimezone } from '../incidents/time';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { downloadSkill, useSkill, useSkillAction, type Skill } from './api';
-import { FindingList, FromChangeBadge, SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
+import { FindingList, FromChangeBadge, SourceTag, StateText, ToolTags, useCategoryLabel } from './parts';
 import { SkillTools } from './SkillTools';
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {

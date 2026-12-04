@@ -6,7 +6,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { ApiError } from '../../lib/api';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatAgo, formatDuration } from '../../lib/format';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   AskAssistant,
   Badge,
@@ -21,6 +21,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
+  Expand,
   Input,
   Labels,
   Panel,
@@ -37,7 +38,6 @@ import {
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { ReportPanel } from '../investigate/ReportPanel';
-import { Expand } from '../mcp/parts';
 import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
@@ -61,7 +61,7 @@ import {
 import { FlappingBadge, GroupPanel } from './group';
 import { useIncidentOrigin } from './origin';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
-import { formatTime, useTimezone } from './time';
+import { formatTime } from './time';
 import { timelineLine } from './timeline';
 
 const kindTone: Record<TimelineEntry['kind'], Tone> = { alert: 'bad', human: 'neutral', system: 'neutral', ai: 'accent' };

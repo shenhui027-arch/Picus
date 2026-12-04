@@ -15,11 +15,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
+import { useTimezone } from '../../lib/session';
 import {
   Badge,
   Button,
   buttonClass,
   EmptyState,
+  Expand,
   IconButton,
   Page,
   PageHeader,
@@ -32,8 +34,6 @@ import {
   type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
-import { Expand } from '../mcp/parts';
 import { describeError, usePageDetail, usePageDiff } from './api';
 import { localizeSnapshotBlocks, PageBlockCard } from './blocks/PageView';
 import { PageRenderContext } from './blocks/RichText';

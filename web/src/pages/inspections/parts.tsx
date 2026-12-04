@@ -2,8 +2,8 @@ import type { TFunction } from 'i18next';
 import { LoaderCircle, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { formatClock, formatDateTime, formatNumber } from '../../lib/format';
-import { IconButton, Tooltip } from '../../ui';
-import { useTimezone } from '../incidents/time';
+import { useTimezone } from '../../lib/session';
+import { IconButton, StatusDot, Tooltip, type Tone } from '../../ui';
 import type { CheckStatus, Counts, Reading, Unit } from './api';
 
 /** The schedule presets, in minutes. */
@@ -25,10 +25,7 @@ const statusOrder: CheckStatus[] = ['fail', 'warn', 'nodata', 'pass'];
 
 const fills: Record<CheckStatus, string> = { fail: 'bg-bad', warn: 'bg-warn', nodata: 'bg-line-strong', pass: 'bg-ok' };
 const texts: Record<CheckStatus, string> = { fail: 'text-bad', warn: 'text-warn', nodata: 'text-dim', pass: 'text-ok' };
-
-export function StatusDot({ status, className = '' }: { status: CheckStatus; className?: string }) {
-  return <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${fills[status]} ${className}`} />;
-}
+export const checkStatusTone: Record<CheckStatus, Tone> = { fail: 'bad', warn: 'warn', nodata: 'neutral', pass: 'ok' };
 
 /** pass / warn / fail / nodata at a glance: a segmented bar and the non-zero counts, worst first; the full breakdown on hover. */
 export function CountBar({ counts, wide }: { counts: Counts; wide?: boolean }) {
@@ -45,7 +42,7 @@ export function CountBar({ counts, wide }: { counts: Counts; wide?: boolean }) {
         </span>
         <span className="flex items-center gap-2 text-xs font-semibold tabular-nums">
           {statusOrder.map(status => counts[status] > 0 && (
-            <span key={status} className={`inline-flex items-center gap-1 ${texts[status]}`}><StatusDot status={status} className="size-1.5" />{formatNumber(counts[status])}</span>
+            <span key={status} className={`inline-flex items-center gap-1 ${texts[status]}`}><StatusDot tone={checkStatusTone[status]} size="xs" />{formatNumber(counts[status])}</span>
           ))}
         </span>
       </span>

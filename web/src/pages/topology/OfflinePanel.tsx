@@ -3,8 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { incidentTitle } from '../incidents/parts';
 import { Link } from 'react-router';
+import { useTimezone } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, Drawer, EmptyState, Spinner, Tabs, TabsList, TabsTrigger, toast, WarningBanner } from '../../ui';
-import { useTimezone } from '../incidents/time';
 import { useConfirmOffline, useOffline, type NodeKind, type OfflineItem } from './api';
 import { listText, typeName } from './format';
 

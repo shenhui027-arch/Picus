@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { dayKey } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, ScrollFade, toast } from '../../ui';
-import { useTimezone } from '../incidents/time';
 import { useConversations, useDeleteConversation, useRenameConversation } from './api';
 import type { Conversation } from './types';
 

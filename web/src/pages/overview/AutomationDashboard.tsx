@@ -6,13 +6,13 @@ import { Link } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
-import { Ago, Badge, gridRow, Spinner, TagCell, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Ago, Badge, gridRow, Spinner, StatusDot, TagCell, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { type ActionRequest } from '../actions/api';
 import { isMcp, riskOf, RiskBadge, useActionName, useRequester } from '../actions/parts';
 import type { Change } from '../home/api';
-import { CardSummary, Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
-import { useTimezone } from '../incidents/time';
+import { CardSummary, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
 import { active as inspectionActive, type Task as InspectionTask } from '../inspections/api';
 import { CountBar } from '../inspections/parts';
 import { useSkills, type Skill } from '../skills/api';
@@ -166,7 +166,7 @@ function AutomationTimelinePanel({
               <Ago at={entry.at} timezone={timezone} className="whitespace-nowrap text-right text-xs tabular-nums text-dim" />
               <span aria-hidden className="relative flex w-1.5 justify-center self-stretch">
                 <span className="absolute -bottom-2 -top-2 w-px bg-line group-first:top-1/2 group-last:bottom-1/2" />
-                <Dot tone={entry.tone} className="relative self-center" />
+                <StatusDot tone={entry.tone} size="xs" className="relative self-center" />
               </span>
               <TagCell>
                 <span className="rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">{entry.kindLabel}</span>

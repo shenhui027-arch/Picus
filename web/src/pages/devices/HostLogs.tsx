@@ -3,12 +3,12 @@ import { ScrollText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { StatusPill, Tooltip, type Tone } from '../../ui';
+import { BlockError, StatusPill, Tooltip, type Tone } from '../../ui';
 import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, formatTime, useSiteTimezone, useTelemetryConfig, type TimeRange } from '../telemetry/common';
 import { hostLogQuery, scopedLogsHref } from '../telemetry/links';
 import { fetchLogs, fetchVolume } from '../telemetry/logsApi';
-import { BlockError, Missing, Rows } from './blocks';
+import { Missing, Rows } from './blocks';
 
 const shown = 8;
 const levelTone = (level: string): Tone => (level === 'error' ? 'bad' : level === 'warn' || level === 'warning' ? 'warn' : 'neutral');

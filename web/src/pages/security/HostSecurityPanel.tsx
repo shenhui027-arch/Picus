@@ -4,11 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Ago, Badge, Button, Drawer, IconButton, Spinner, toast, Tooltip } from '../../ui';
-import { useCanOperate } from '../actions/parts';
-import { BlockError } from '../devices/blocks';
-import { Dot, HomePanel, panelLink, Quiet, SkeletonRows } from '../home/parts';
-import { useTimezone } from '../incidents/time';
+import { useCanOperate, useTimezone } from '../../lib/session';
+import { Ago, Badge, BlockError, Button, Drawer, IconButton, Spinner, StatusDot, toast, Tooltip } from '../../ui';
+import { HomePanel, panelLink, Quiet, SkeletonRows } from '../home/parts';
 import {
   useDeviceCoverage, useFindings, useOverview, useScan,
   type LevelCounts as Counts,
@@ -153,7 +151,7 @@ export function HostSecurityPanel({ deviceId, online }: { deviceId: number; onli
                       key={item.id}
                       className="motion-fast relative flex items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-panel-2/60 has-[:focus-visible]:bg-panel-2 has-[:focus-visible]:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
                     >
-                      <Dot tone={levelTone[item.level]} />
+                      <StatusDot tone={levelTone[item.level]} size="xs" />
                       <Link
                         to={`/security?device=${deviceId}&finding=${item.id}`}
                         data-quiet-focus

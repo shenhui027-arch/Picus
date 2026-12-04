@@ -1,10 +1,4 @@
 import { formatDateTime } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
-
-/** The site's time zone; times are shown in it, not in the browser's. */
-export function useTimezone(): string | undefined {
-  return useSystemInfo().data?.site.timezone;
-}
 
 const day = { year: 'numeric', month: 'numeric', day: 'numeric' } as const;
 const clock = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;

@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   Ago,
   Badge,
@@ -25,14 +25,13 @@ import {
   EmptyState,
   Page,
   Panel,
+  SkeletonRows,
   Spinner,
   Textarea,
   Tooltip,
   toast,
 } from '../../ui';
 import { Crumbs } from '../devices/blocks';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
 import { clockText, useNow } from '../terminal/clock';
 import { shortDigest } from './model';
 import { RollbackDialog } from './RollbackDialog';

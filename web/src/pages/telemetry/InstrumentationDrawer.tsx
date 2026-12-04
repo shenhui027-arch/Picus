@@ -3,9 +3,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { copyToClipboard } from '../../lib/clipboard';
-import { Badge, Button, Drawer, EmptyState, IconButton, Segmented, ToggleChips, Tooltip } from '../../ui';
+import { Badge, Button, Drawer, EmptyState, Expand, IconButton, Segmented, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
-import { Expand } from '../mcp/parts';
 import { errorMessage } from './common';
 import {
   buildObiDockerCommand,

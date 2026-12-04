@@ -1,13 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { useMe } from '../../lib/session';
 import { Badge, Tooltip } from '../../ui';
 import type { Finding, Skill } from './api';
-
-/** Only admins change skills; everyone else reads. */
-export function useIsAdmin(): boolean {
-  const role = useMe().data?.role;
-  return role === 'admin';
-}
 
 export function SourceTag({ source }: { source: Skill['source'] }) {
   const { t } = useTranslation('skills', { keyPrefix: 'source' });

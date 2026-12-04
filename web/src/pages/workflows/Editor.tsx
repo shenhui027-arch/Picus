@@ -6,12 +6,11 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useLeaveGuard } from '../../lib/leave';
-import { useMe } from '../../lib/session';
+import { useCanOperate, useMe } from '../../lib/session';
 import {
   Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, IconButton, Spinner, Switch, toast, Tooltip, useKept,
 } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useCanOperate } from '../actions/parts';
 import {
   useCatalog, useCreateWorkflow, useSaveWorkflow, useSetEnabled, useStartRun, useVersion, useWorkflow,
   type Definition, type Issue, type Position, type Step, type StepType, type Template, type Trigger, type Workflow, type WorkflowInput,

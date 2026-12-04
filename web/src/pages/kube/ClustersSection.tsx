@@ -2,12 +2,12 @@ import { Check, Pencil, PlugZap, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, Spinner, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
-import { useTimezone } from '../incidents/time';
+import { useTimezone } from '../../lib/session';
+import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, Spinner, StatusDot, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
 import { TableSkeleton } from '../settings/parts';
 import { useClusters, useDeleteCluster, useTestCluster, type Cluster, type TestResult } from './api';
 import { ClusterDialog } from './ClusterDialog';
-import { Dot, InsecureMarks, isPlainHTTP, useReasonText } from './parts';
+import { InsecureMarks, isPlainHTTP, useReasonText } from './parts';
 import { RbacDialog } from './RbacDialog';
 
 /** Settings → Kubernetes clusters: which clusters Picus reads, how it reaches each, and whether it can. */
@@ -101,11 +101,11 @@ export function ClustersSection() {
 function ClusterStatus({ status, params }: { status: string; params?: Record<string, unknown> }) {
   const { t } = useTranslation('kube');
   const reasonText = useReasonText();
-  if (status === '') return <span className="inline-flex items-center gap-2 text-muted"><Dot tone="neutral" />{t('cluster.unchecked')}</span>;
-  if (status === 'ok') return <span className="inline-flex items-center gap-2"><Dot tone="ok" />{t('cluster.ok')}</span>;
+  if (status === '') return <span className="inline-flex items-center gap-2 text-muted"><StatusDot tone="neutral" />{t('cluster.unchecked')}</span>;
+  if (status === 'ok') return <span className="inline-flex items-center gap-2"><StatusDot tone="ok" />{t('cluster.ok')}</span>;
   const text = reasonText({ code: status, params });
   const detail = typeof params?.detail === 'string' ? params.detail : '';
-  const line = <span className="flex min-w-0 items-center gap-2 text-bad-text"><Dot tone="bad" /><span className="truncate">{text}</span></span>;
+  const line = <span className="flex min-w-0 items-center gap-2 text-bad-text"><StatusDot tone="bad" /><span className="truncate">{text}</span></span>;
   return detail
     ? <Tooltip content={<span className="break-all font-mono">{detail}</span>}><span tabIndex={0} className="flex min-w-0 rounded-sm outline-offset-2">{line}</span></Tooltip>
     : line;

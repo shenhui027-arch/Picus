@@ -3,9 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, Count, PageHeader, Tabs, TabsList, TabsTrigger, Tooltip,
+  Badge, BlockError, Count, PageHeader, Tabs, TabsList, TabsTrigger, Tooltip,
 } from '../../ui';
-import { BlockError } from '../devices/blocks';
 import { categories, useOverview, validLevels } from './api';
 import { FindingDrawer } from './FindingDrawer';
 import { FindingsTab, validStatuses } from './FindingsTab';

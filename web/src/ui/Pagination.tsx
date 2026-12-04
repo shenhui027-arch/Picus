@@ -1,6 +1,7 @@
 import type { FocusEvent, KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './Button';
+import { Input } from './Input';
 
 /**
  * The footer of a paged table: which rows are showing, and the way to the other pages. `jump` adds a
@@ -18,7 +19,7 @@ export function Pagination({ page, pageSize, total, onPage, jump }: { page: numb
       <Button size="sm" disabled={current <= 1} onClick={() => onPage(current - 1)}>{t('pagination.previous')}</Button>
       {jump && pages > 2 && (
         <span className="flex items-center gap-1 tabular-nums">
-          <input
+          <Input
             key={current}
             type="number"
             inputMode="numeric"
@@ -28,7 +29,7 @@ export function Pagination({ page, pageSize, total, onPage, jump }: { page: numb
             aria-label={t('pagination.page')}
             onBlur={event => goToTyped(event, current, pages, onPage)}
             onKeyDown={event => { if (event.key === 'Enter') goToTyped(event, current, pages, onPage); }}
-            className="h-7 w-12 rounded-md border border-line-strong bg-bg px-1.5 text-center text-[13px] text-fg motion-fast transition-colors [appearance:textfield] hover:border-dim focus-visible:border-accent-fg [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            className="!h-7 !w-12 rounded-md !px-1.5 text-center [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
           <span className="text-dim">/ {pages}</span>
         </span>

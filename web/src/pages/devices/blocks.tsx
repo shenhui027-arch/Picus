@@ -2,7 +2,7 @@ import { ChevronRight, CircleDashed, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Badge, Button, Tooltip } from '../../ui';
+import { Badge, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { sourceName, tt, typeName } from '../topology/format';
 import { kindLayer, layerChip, statusTone } from '../topology/labels';
@@ -26,30 +26,6 @@ export function Crumbs({ items }: { items: { label: string; to?: string }[] }) {
         </span>
       ))}
     </nav>
-  );
-}
-
-/** A block that could not be read: the reason, and a way to try again. */
-export function BlockError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  const { t } = useTranslation('devices');
-  return (
-    <div role="alert" className="flex items-center gap-3 px-4 py-5 text-[13px]">
-      <TriangleAlert size={15} aria-hidden className="shrink-0 text-bad" />
-      <span className="min-w-0 flex-1 break-words text-muted">{message}</span>
-      <Button size="sm" onClick={onRetry}>{t('list.retry')}</Button>
-    </div>
-  );
-}
-
-/** Shown above a list or detail page whose background refresh failed while the last answer stays on screen. */
-export function StaleStrip({ onRetry }: { onRetry?: () => void }) {
-  const { t } = useTranslation('devices');
-  return (
-    <div role="status" className="ui-reveal flex flex-wrap items-center gap-2.5 rounded-[10px] border border-warn/40 bg-warn-soft px-4 py-2 text-[13px] text-warn">
-      <TriangleAlert size={14} aria-hidden className="shrink-0" />
-      <span className="min-w-0 flex-1">{t('stale')}</span>
-      {onRetry && <Button size="sm" onClick={onRetry}>{t('list.retry')}</Button>}
-    </div>
   );
 }
 

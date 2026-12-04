@@ -3,10 +3,9 @@ import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Input, Spinner, Textarea, toast, ToggleChips, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
 import { ManagedDeliveryButton } from '../managed/ManagedDelivery';
 import {
   configFileURL, previewImport, useAmStatus, useConfirmImport, useImports, useResolveImport, useRollbackImport,

@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, InfoTip } from '../../ui';
+import { Button, CopyButton, Dialog, DialogContent, InfoTip } from '../../ui';
 import { useRbacManifest } from './api';
-import { CopyButton } from './parts';
 
 const tokenCommand = "kubectl -n picus get secret picus-reader-token -o jsonpath='{.data.token}' | base64 -d";
 
@@ -17,7 +16,7 @@ export function RbacDialog({ open, onOpenChange }: { open: boolean; onOpenChange
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-medium">{t('rbac.manifest')}</span>
             <InfoTip>{t('rbac.manifestTip')}</InfoTip>
-            <span className="ml-auto">{text && <CopyButton text={text} label={t('rbac.copyManifest')} withText />}</span>
+            <span className="ml-auto">{text && <CopyButton text={text} label={t('rbac.copyManifest')} actionText={t('rbac.copyManifest')} />}</span>
           </div>
           <div className="relative max-h-[46vh] min-h-[160px] overflow-auto rounded-lg border border-line bg-code-bg">
             {manifest.isPending && (
@@ -41,7 +40,7 @@ export function RbacDialog({ open, onOpenChange }: { open: boolean; onOpenChange
           </div>
           <div className="flex items-center gap-1 rounded-lg border border-line bg-code-bg py-1 pl-3 pr-1">
             <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs leading-7 text-code-fg">{tokenCommand}</code>
-            <CopyButton text={tokenCommand} label={t('rbac.copyCommand')} />
+            <CopyButton text={tokenCommand} label={t('rbac.copyCommand')} showText={false} />
           </div>
         </div>
       </DialogContent>

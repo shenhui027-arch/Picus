@@ -3,10 +3,9 @@ import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { ComponentStatus } from '../../lib/session';
-import { Button, Tooltip, type Tone } from '../../ui';
+import { Button, StatusDot, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { probeText } from '../settings/parts';
-import { Dot } from './parts';
 
 const tones: Record<ComponentStatus['status'], Tone> = { ok: 'ok', down: 'bad', not_configured: 'neutral' };
 
@@ -37,7 +36,7 @@ export function ComponentsStrip({ query, admin = false, id, className }: { query
                 <li key={component.name}>
                   <Tooltip content={detail}>
                     <span tabIndex={0} aria-label={`${component.name}: ${detail}`} className={cx('inline-flex items-center gap-1.5 rounded-sm outline-offset-2', component.status === 'down' ? 'font-medium text-bad-text' : component.status === 'ok' ? 'text-muted' : 'text-dim')}>
-                      <Dot tone={tones[component.status]} />
+                      <StatusDot tone={tones[component.status]} size="xs" />
                       {component.name}
                     </span>
                   </Tooltip>

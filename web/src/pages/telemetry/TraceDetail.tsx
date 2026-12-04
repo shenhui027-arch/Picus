@@ -3,9 +3,9 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, GitCompareArrows, ListTree,
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Badge, Button, Drawer, EmptyState, IconButton, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, CopyButton, Drawer, EmptyState, IconButton, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { hasEbpfInstrumentation } from './apmApi';
-import { CopyIcon, errorMessage, formatDuration, formatTime, GrafanaLink, Skeleton, SourceErrorState, useSiteTimezone, type TimeRange } from './common';
+import { errorMessage, formatDuration, formatTime, GrafanaLink, Skeleton, SourceErrorState, useSiteTimezone, type TimeRange } from './common';
 import { fetchTrace, fetchTraceLogs, type Span, type TraceDetail } from './tracesApi';
 import { TraceFlameGraph } from './TraceFlameGraph';
 import { computeCriticalPath, computeSelfTimes, seriesBackgrounds, TraceWaterfall, waterfallRows } from './TraceWaterfall';
@@ -221,7 +221,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
           <span className="flex min-w-0 flex-1 items-center gap-x-4 text-xs text-muted">
             <span className="inline-flex min-w-0 items-center gap-0.5 font-mono text-dim" title={trace.trace_id}>
               <span className="max-w-[10rem] truncate">{trace.trace_id}</span>
-              <CopyIcon text={trace.trace_id} label={t('traces.detail.copyId')} />
+              <CopyButton text={trace.trace_id} label={t('traces.detail.copyId')} showText={false} size="xs" stopPropagation />
             </span>
             <span className="shrink-0 tabular-nums">{formatTime(trace.start, timeZone, 'date')}</span>
             <span className="shrink-0">{t('traces.list.duration')} <b className="font-semibold tabular-nums text-fg">{formatDuration(trace.duration_ms)}</b></span>
@@ -639,7 +639,7 @@ function SpanAttributes({ span }: { span: Span }) {
               <dt className="break-all text-dim">{key}</dt>
               <dd className="break-all text-fg">{value}</dd>
               <span className="-my-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover/attr:opacity-100">
-                <CopyIcon text={value} label={t('traces.detail.copyValue')} />
+                <CopyButton text={value} label={t('traces.detail.copyValue')} showText={false} size="xs" stopPropagation />
               </span>
             </div>
           ))}

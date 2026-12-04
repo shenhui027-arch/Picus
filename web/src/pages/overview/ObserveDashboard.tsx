@@ -6,13 +6,13 @@ import { Link, useNavigate } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration, formatNumber } from '../../lib/format';
-import { Ago, Donut, gridRow, LegendItem, StatusPill, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Ago, Donut, gridRow, LegendItem, StatusDot, StatusPill, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useHomeIncidents, type ActiveIncident, type Change } from '../home/api';
-import { CardSummary, Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
+import { CardSummary, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
 import { incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
-import { useTimezone } from '../incidents/time';
 import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, useTimeRange } from '../telemetry/common';
 import { fetchServices, type ServiceStatus, type ServiceSummary } from '../telemetry/servicesApi';
 import { type GraphQuery, type Layer, type NodeStatus, type TopoEdge, type TopoNode } from '../topology/api';
@@ -141,7 +141,7 @@ function ServicesHealthPanel({
         <span className="flex items-center gap-3">
           {abnormalCount > 0 && (
             <Link to="/services?status=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad-text hover:text-bad')}>
-              <Dot tone="bad" />
+              <StatusDot tone="bad" size="xs" />
               <span>{t('common:overview.dashboard.abnormalServices')}</span>
             </Link>
           )}
@@ -171,7 +171,7 @@ function ServicesHealthPanel({
                 className={cx(gridRow, 'motion-fast gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <Dot tone={serviceStatusDotTone[service.status]} />
+                  <StatusDot tone={serviceStatusDotTone[service.status]} size="xs" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-mono text-[13px] font-medium text-fg">{service.name}</span>
                     {meta && <span className="block truncate text-[11px] text-dim">{meta}</span>}
@@ -662,7 +662,7 @@ function ObserveActivityPanel({
                 const label = auditActionName(change.action) ?? change.action;
                 return (
                   <li key={`${change.kind}:${change.id}:${change.action}:${change.at}`} className="flex items-center gap-2.5 px-4 py-1.5 text-xs">
-                    <Dot tone="neutral" />
+                    <StatusDot tone="neutral" size="xs" />
                     <span className="min-w-0 flex-1 truncate text-muted">
                       {label}
                       {change.subject && <span className="ml-1.5 font-mono text-fg">{change.subject}</span>}

@@ -1,13 +1,13 @@
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Badge, useArrivals } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Badge, BlockError, useArrivals } from '../../ui';
 import { cx } from '../../ui/cx';
 import { HomePanel, SkeletonRows } from '../home/parts';
 import { reasonText, siteTime } from '../topology/format';
-import { useTimezone } from '../incidents/time';
 import { useHostWorkloads, type AssetNode } from './api';
-import { BlockError, Missing, NodeStatus, TypeChip } from './blocks';
+import { Missing, NodeStatus, TypeChip } from './blocks';
 
 /** Where a node opens: a service, a middleware instance or a managed host its own page, anything else its place on the topology. */
 export function nodeHref(node: Pick<AssetNode, 'id' | 'kind' | 'device_id'>): string {

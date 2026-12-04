@@ -39,9 +39,10 @@ vi.mock('../../ui/Time', async importOriginal => ({
   Ago: ({ at }: { at: string }) => <time dateTime={at} />,
 }));
 
-vi.mock('../../ui', async importOriginal => {
-  const ui = await importOriginal<typeof import('../../ui')>();
-  return { ...ui, Button: vi.fn(ui.Button) };
+// Mock the Button module itself so library components built on it (CopyButton) are seen too.
+vi.mock('../../ui/Button', async importOriginal => {
+  const mod = await importOriginal<typeof import('../../ui/Button')>();
+  return { ...mod, Button: vi.fn(mod.Button) };
 });
 
 function render(node: ReactNode, client = new QueryClient(), path = '/') {

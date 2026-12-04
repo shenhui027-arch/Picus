@@ -1,13 +1,12 @@
 import { Radar } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   Badge, Button, ConfirmDialog, EmptyState, Field, InfoTip, Input, Panel,
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TBody, Td, Textarea, Th, THead, toast, Tr,
 } from '../../ui';
 import { useDevices } from '../devices/api';
-import { useTimezone } from '../incidents/time';
 import { useDeleteSnmpProfile, useDiscovery, useSaveSnmpProfile, useSnmpProfiles, type SnmpProfile, type SnmpProfileInput, type SnmpVersion } from './api';
 import { DiscoveryStatus, RunResult } from './DiscoveryStatus';
 import { motionMs } from './motion';

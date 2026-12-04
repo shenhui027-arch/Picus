@@ -9,11 +9,10 @@ import { useMe } from '../../lib/session';
 import { useCanEditCatalog } from '../../ui/catalog';
 import {
   Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, PageHeader,
-  PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
+  PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Spinner, Switch, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
 import { fetchTraceServices } from '../telemetry/tracesApi';
 import { ApmAlertTemplatesDrawer } from '../devices/ServiceApmPanels';
-import { SkeletonRows } from '../mcp/parts';
 import { anomalyRulesDir, deletable, isAnomaly, isUnsaved, matchesRuleSearch, ruleMetricsHref, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleInput, type RuleSource } from './api';
 import { AnomalyCategoryBadge, AnomalyFormBadge, DeliveryBar, EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';

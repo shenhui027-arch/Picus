@@ -26,8 +26,8 @@ import {
   ToggleChips,
   Tooltip,
 } from '../../ui';
+import { useTimezone } from '../../lib/session';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
 import {
   isBroadcasting,
   useChangeDetail,

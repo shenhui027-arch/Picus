@@ -27,6 +27,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Monogram,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -530,9 +531,7 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
               aria-label={t('userMenu.label')}
               className="motion-fast flex items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-lg p-1 text-left transition-colors hover:bg-panel data-[state=open]:bg-panel"
             >
-              <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-line text-[11px] font-semibold">
-                {user.username.slice(0, 2).toUpperCase()}
-              </span>
+              <Monogram name={name} round className="!size-7" />
               <span className="side-fade flex min-w-0 flex-1 flex-col leading-4">
                 <span className="truncate text-[13px] font-semibold">{name}</span>
                 <span className="truncate text-xs text-dim">{subtitle}</span>
@@ -621,7 +620,7 @@ function NarrowBar({ user }: { user: User }) {
           className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg/70 px-2.5 text-xs text-muted hover:border-line-strong hover:bg-panel hover:text-fg"
         >
           <Search size={14} aria-hidden />
-          <span className="font-mono text-[10px]">{searchShortcut}</span>
+          <span className="hidden font-mono text-[10px] sm:inline">{searchShortcut}</span>
         </button>
       </header>
       <Dialog.Portal>

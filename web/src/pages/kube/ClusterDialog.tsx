@@ -1,11 +1,11 @@
 import { Cable, Check, Server } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Spinner, Textarea, toast } from '../../ui';
+import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Spinner, StatusDot, Textarea, toast } from '../../ui';
 import { cx } from '../../ui/cx';
 import { FormError, useOpenCount } from '../settings/parts';
 import { useEdgeDevices, useSaveCluster, useTestDraft, type Cluster, type ClusterMode, type Draft, type TestResult } from './api';
-import { Dot, InsecureMarks, isPlainHTTP, ReasonDetail, Segmented, useReasonText } from './parts';
+import { InsecureMarks, isPlainHTTP, ReasonDetail, Segmented, useReasonText } from './parts';
 
 type Auth = 'kubeconfig' | 'token';
 
@@ -239,7 +239,7 @@ function EdgePicker({ value, onChange }: { value: number; onChange: (id: number)
                   selected ? 'border-accent-fg bg-accent-soft' : 'border-line-strong bg-bg hover:border-dim',
                 )}
               >
-                <Dot tone={device.status === 'online' ? 'ok' : 'neutral'} />
+                <StatusDot tone={device.status === 'online' ? 'ok' : 'neutral'} />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-[13px] font-medium">{device.name}</span>
                   {api
@@ -279,7 +279,7 @@ function TestOutcome({ pending, result, error }: { pending: boolean; result: Tes
   }
   return (
     <div role="alert" className="ui-reveal flex flex-col gap-1.5 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px]">
-      <p className="flex items-center gap-2 font-medium text-bad-text"><Dot tone="bad" />{reasonText(result.reason)}</p>
+      <p className="flex items-center gap-2 font-medium text-bad-text"><StatusDot tone="bad" />{reasonText(result.reason)}</p>
       <ReasonDetail reason={result.reason} />
     </div>
   );

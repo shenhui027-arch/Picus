@@ -1,12 +1,12 @@
 import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, Button, InfoTip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
+import { Badge, BlockError, Button, InfoTip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
 import { HomePanel } from '../home/parts';
 import { byObject, restartDays, useRestarts } from '../restarts/api';
 import { markOf, RestartMark } from '../restarts/RestartMark';
 import { useHostContainers, type ContainerPort, type HostContainers } from './api';
-import { BlockError, Missing, Rows } from './blocks';
+import { Missing, Rows } from './blocks';
 import { formatAt } from './format';
 
 const stateTone: Record<string, Tone> = { running: 'ok', restarting: 'warn', dead: 'bad' };

@@ -4,12 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock, formatDateTime } from '../../lib/format';
-import { useMe } from '../../lib/session';
-import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, InfoTip, Spinner, Swap, Textarea, toast, Tooltip } from '../../ui';
+import { useCanOperate, useMe, useTimezone } from '../../lib/session';
+import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, InfoTip, SkeletonRows, Spinner, Swap, Textarea, toast, Tooltip } from '../../ui';
 import { useDevices, type Device } from '../devices/api';
-import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
-import { SkeletonRows } from '../mcp/parts';
 import { clockText, useNow } from '../terminal/clock';
 import { askOf, TerminalCard, TerminalChoiceFields, useRootBlock, useTerminalChoice } from '../terminal/ApprovalCard';
 import { useWorkflowRun } from '../workflows/api';
@@ -17,7 +15,7 @@ import { inFlight, useApprove, useCancel, useReject, type ActionRequest } from '
 import { canApproveActionRequest } from './changeApproval';
 import { ChangeRunApprovalBlock } from './ChangeRunApprovalBlock';
 import { McpArguments, McpCallBlock } from './McpCall';
-import { endedEarly, isChangeGroup, isChangeRun, isMcp, isTerminal, onBehalfOf, riskOf, RiskBadge, SectionTitle, SourceTag, StatusBadge, StepsBlock, useActionName, useCanOperate, useRequester } from './parts';
+import { endedEarly, isChangeGroup, isChangeRun, isMcp, isTerminal, onBehalfOf, riskOf, RiskBadge, SectionTitle, SourceTag, StatusBadge, StepsBlock, useActionName, useRequester } from './parts';
 
 type StepState = 'done' | 'now' | 'bad' | 'warn' | 'stop' | 'todo';
 /** A step says what happened on one line and when (or how long) on the next. */

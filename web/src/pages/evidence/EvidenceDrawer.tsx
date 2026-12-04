@@ -4,10 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { copyToClipboard } from '../../lib/clipboard';
 import { formatClock } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { Badge, Button, Drawer, Input, Spinner, buttonClass, toast, useKept, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useToolDisplayName } from '../assistant/toolDisplay';
-import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
 import {
   extractPrimaryQuery,

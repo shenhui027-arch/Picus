@@ -2,14 +2,13 @@ import { CheckCircle2, ClipboardList } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { Ago, Button, EmptyState, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, useKept } from '../../ui';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
+import { useCanOperate, useTimezone } from '../../lib/session';
+import { Ago, Button, EmptyState, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, useKept } from '../../ui';
 import { pageSize, useApproval, useApprovals, type ActionRequest, type ApprovalType, type Scope } from './api';
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
 import { TerminalSummary } from '../terminal/parts';
-import { isChangeGroup, isMcp, isTerminal, NoApproverTag, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
+import { isChangeGroup, isMcp, isTerminal, NoApproverTag, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useParamSummary, useRequester } from './parts';
 
 const scopes: Scope[] = ['todo', 'waiting', 'mine', 'all'];
 const types: ApprovalType[] = ['all', 'action', 'managed'];

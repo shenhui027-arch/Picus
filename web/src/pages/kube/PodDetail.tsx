@@ -5,15 +5,14 @@ import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatDateTime, formatNumber } from '../../lib/format';
-import { useMe } from '../../lib/session';
-import { Badge, IconButton, Labels, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Tabs, TabsList, TabsTrigger, type Tone } from '../../ui';
+import { useMe, useTimezone } from '../../lib/session';
+import { Badge, CopyButton, IconButton, Labels, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusDot, Switch, Tabs, TabsList, TabsTrigger, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
 import { ObjectMetrics } from '../devices/HostMetrics';
 import { exactly } from '../telemetry/links';
 import { coverageQuery } from '../telemetry/metricsApi';
 import { useLogs, usePod, type Container, type PodDetail } from './api';
-import { Age, Conditions, CopyButton, DetailSkeleton, Dot, EventList, Facts, PodStatus, Ratio, Restarts, Section, StaleNote, ViewError } from './parts';
+import { Age, Conditions, DetailSkeleton, EventList, Facts, PodStatus, Ratio, Restarts, Section, StaleNote, ViewError } from './parts';
 import { Owner } from './PodsTab';
 import { subjectOf, useDrawer } from './url';
 
@@ -40,7 +39,7 @@ export function PodView({ cluster, namespace, name }: { cluster: number; namespa
         {podTabs.map(value => (
           <TabsTrigger key={value} value={value} className="motion-fast transition-colors">
             {t(`pod.tabs.${value}`)}
-            {value === 'containers' && crashed && <Dot tone="bad" className="size-1.5" />}
+            {value === 'containers' && crashed && <StatusDot tone="bad" size="xs" />}
             {value === 'events' && (data.events ?? []).length > 0 && <span className="text-xs font-normal tabular-nums text-dim">{formatNumber((data.events ?? []).length)}</span>}
           </TabsTrigger>
         ))}
@@ -131,7 +130,7 @@ function ContainerCard({ container }: { container: Container }) {
   return (
     <article className="flex flex-col gap-2.5 rounded-lg border border-line bg-bg/40 p-3.5">
       <header className="flex flex-wrap items-center gap-2">
-        <Dot tone={tone} />
+        <StatusDot tone={tone} />
         <h4 className="font-mono text-[13px] font-semibold">{container.name}</h4>
         {container.init && <Badge>{t('container.init')}</Badge>}
         <Badge tone={tone}>{container.reason || t(`container.state.${container.state || 'unknown'}`)}</Badge>
@@ -219,7 +218,7 @@ function LogsView({ cluster, pod, onDenied }: { cluster: number; pod: PodDetail;
           <IconButton label={t('logs.refresh')} onClick={() => void logs.refetch()} disabled={!container}>
             <RefreshCw size={14} aria-hidden className={cx(logs.isFetching && 'animate-spin text-accent-fg')} />
           </IconButton>
-          <CopyButton text={text} label={t('logs.copy')} disabled={text === ''} />
+          <CopyButton text={text} label={t('logs.copy')} showText={false} disabled={text === ''} />
         </div>
       </div>
       <div className="relative flex min-h-[320px] flex-1 flex-col overflow-hidden rounded-lg border border-line bg-code-bg">

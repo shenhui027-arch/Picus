@@ -4,13 +4,20 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { useMe } from '../../lib/session';
 import {
-  Badge, Button, EmptyState, InfoTip, Monogram, Panel, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue, toast, Tooltip, useArrivals,
+  Badge, Button, EmptyState, InfoTip, Monogram, Panel, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue, StatusDot, toast, Tooltip, useArrivals, type Tone,
 } from '../../ui';
 import { useChatModels, useProviders, useSetDefaults, type Defaults, type Provider, type Purpose } from './api';
 import { AddProviderDialog } from './dialogs';
 import { ProviderDetail } from './ProviderDetail';
 import { RetrievalBar } from './RetrievalBar';
-import { statusOf, StatusDot } from './parts';
+import { statusOf, type ProviderStatus } from './parts';
+
+const providerDotTone: Record<ProviderStatus, Tone> = {
+  ok: 'ok',
+  failed: 'bad',
+  untested: 'neutral',
+  disabled: 'neutral',
+};
 
 /** Settings → Models. Admins configure providers and their models; everybody else sees what can be used. */
 export function ModelsSection() {
@@ -106,7 +113,7 @@ function ProviderList({ items, selectedId, onSelect, onAdd }: { items: Provider[
                   <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium' : ''} ${provider.enabled ? '' : 'text-dim'}`}>{provider.name}</span>
                   <Tooltip content={t(`status.${status}`)} side="right">
                     <span className="-m-1.5 grid size-5 place-items-center">
-                      <StatusDot status={status} />
+                      <StatusDot tone={providerDotTone[status]} className={status === 'untested' ? 'border border-dim !bg-transparent' : undefined} />
                     </span>
                   </Tooltip>
                   <span className="sr-only">{t(`status.${status}`)}</span>

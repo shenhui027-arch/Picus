@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, Clock, Copy, ExternalLink } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, Clock, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
 import { api, ApiError } from '../../lib/api';
-import { copyToClipboard } from '../../lib/clipboard';
 import { formatDateTime } from '../../lib/format';
 import { fromFieldValue, toFieldValue } from '../../lib/zone';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { Button, buttonClass, EmptyState, FilterBox, IconButton, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../ui';
+import { Button, buttonClass, EmptyState, Input, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 
 /** What the four monitoring pages share: the time range, time and number formatting, and Grafana links. */
 
@@ -93,53 +92,6 @@ export function SourceErrorState({ error, code, title, onRetry }: { error?: unkn
 export function Skeleton({ height }: { height: number }) {
   const { t } = useTranslation();
   return <div role="status" aria-label={t('loading')} className="ui-skeleton rounded-lg" style={{ height }} />;
-}
-
-/** A small button that copies text and says so for a moment. */
-export function CopyIcon({ text, label }: { text: string; label: string }) {
-  const { t } = useTranslation('telemetry');
-  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
-  const timer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const copy = async () => {
-    setState((await copyToClipboard(text)) ? 'done' : 'failed');
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setState('idle'), 1600);
-  };
-  return (
-    <IconButton
-      label={state === 'done' ? t('common.copied') : state === 'failed' ? t('common.copyFailed') : label}
-      onClick={event => {
-        event.stopPropagation();
-        void copy();
-      }}
-      className="!size-6"
-    >
-      <span key={state} className="ui-swap grid place-items-center">
-        {state === 'done' ? <Check size={12} aria-hidden className="text-ok" /> : <Copy size={12} aria-hidden />}
-      </span>
-    </IconButton>
-  );
-}
-
-/** Radix items cannot have an empty value, so "no filter" travels as this marker. */
-const noFilter = '__all__';
-const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:border-0';
-
-/** A labelled drop-down for the filter bars, built on the shared FilterBox. An option with value '' means "no filter". */
-export function FilterSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string }[] }) {
-  return (
-    <FilterBox label={label}>
-      <Select value={value === '' ? noFilter : value} onValueChange={next => onChange(next === noFilter ? '' : next)}>
-        <SelectTrigger aria-label={label} className={filterTrigger}><SelectValue /></SelectTrigger>
-        <SelectContent>
-          {options.map(option => (
-            <SelectItem key={option.value || noFilter} value={option.value === '' ? noFilter : option.value}>{option.label}</SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </FilterBox>
-  );
 }
 
 /**

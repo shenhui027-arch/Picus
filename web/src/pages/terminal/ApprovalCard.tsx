@@ -3,11 +3,11 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDuration } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { Ago, Monogram, Swap, Switch, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import type { ActionRequest, TerminalChoice } from '../actions/api';
 import type { Device } from '../devices/api';
-import { useTimezone } from '../incidents/time';
 import { approveDurations, defaultMinutes } from './api';
 import { PrivilegeNote } from './parts';
 

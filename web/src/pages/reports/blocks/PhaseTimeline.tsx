@@ -1,8 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import { formatClock } from '../../../lib/format';
+import { useTimezone } from '../../../lib/session';
 import { Badge, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
-import { formatTime, useTimezone } from '../../incidents/time';
+import { formatTime } from '../../incidents/time';
 import { usePageLabels } from '../labels';
 import { formatAbsDateTime } from '../reportDoc';
 import type { TimelineBlockData } from '../types';

@@ -2,9 +2,8 @@ import { Check as CheckIcon } from 'lucide-react';
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, ConfirmDialog, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Tabs, TabsList, TabsTrigger, Textarea, toast } from '../../ui';
+import { Badge, Button, ConfirmDialog, Dialog, DialogContent, Expand, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Tabs, TabsList, TabsTrigger, Textarea, toast } from '../../ui';
 import { useDevices } from '../devices/api';
-import { Expand } from '../mcp/parts';
 import { useChecks, useCreateTask, useDeleteTask, useUpdateTask, type Check, type Task, type TaskInput } from './api';
 import { intervals, thresholdText, useCheckName, useIntervalLabel } from './parts';
 

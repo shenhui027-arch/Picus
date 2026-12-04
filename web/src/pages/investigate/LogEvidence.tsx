@@ -3,8 +3,8 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Tooltip, type Tone } from '../../ui';
 import { formatNumber } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import type { Step } from '../assistant/types';
-import { useTimezone } from '../incidents/time';
 import { formatWindow } from './format';
 
 interface Window { start?: string; end?: string }

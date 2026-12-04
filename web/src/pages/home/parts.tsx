@@ -1,7 +1,7 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Count, InfoTip, panelHeightClass, ScrollFade, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Button, Count, InfoTip, panelHeightClass, ScrollFade, Tooltip, type PanelHeight, type PanelHeightBreak } from '../../ui';
 import { cx } from '../../ui/cx';
 
 /**
@@ -16,12 +16,6 @@ export function useAuditActionName(): (action: string) => string | undefined {
     const words: unknown = t(key, { returnObjects: true, defaultValue: '' });
     return typeof words === 'string' && words !== '' ? words : undefined;
   };
-}
-
-const dotFills: Record<Tone, string> ={ ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-line-strong' };
-
-export function Dot({ tone, className }: { tone: Tone; className?: string }) {
-  return <span aria-hidden className={cx('inline-block size-1.5 shrink-0 rounded-full motion-base transition-colors', dotFills[tone], className)} />;
 }
 
 /** One block of the page: a title row with an optional count, a quiet warning and a link, then the content. */
