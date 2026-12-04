@@ -5,9 +5,8 @@ import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { useLeaveGuard } from '../../lib/leave';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import { Badge, Button, ConfirmDialog, EmptyState, InfoTip, Panel, Spinner, TagInput, Tooltip } from '../../ui';
-import { useTimezone } from '../incidents/time';
 import {
   useCreatePostmortem, usePostmortemStep, usePostmortemView, useReloadPostmortem, useSavePostmortem,
   type AiField, type Postmortem, type PostmortemView,

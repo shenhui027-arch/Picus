@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
+  StatusDot,
   toast,
   Tooltip,
   WarningBanner,
@@ -42,22 +43,11 @@ import {
 import { formatAt } from './format';
 import { newerRelease } from './release';
 
-const statusDotStyle: Record<AgentStatus, string> = {
-  online: 'bg-ok',
-  offline: 'bg-dim',
-  pending_approval: 'bg-warn',
-};
-
 const statusBadgeTone: Record<AgentStatus, 'ok' | 'neutral' | 'warn'> = {
   online: 'ok',
   offline: 'neutral',
   pending_approval: 'warn',
 };
-
-/** Small status dot for an individual Edge runtime segment or row. */
-export function AgentStatusDot({ status }: { status: AgentStatus }) {
-  return <span aria-hidden className={`inline-block size-1.5 shrink-0 rounded-full ${statusDotStyle[status]}`} />;
-}
 
 /** Compact pill shown next to the device name when a machine runs 2+ Edges. */
 export function MultiEdgePill({ device }: { device: Pick<Device, 'agents' | 'edge_runtimes' | 'status'> }) {
@@ -83,7 +73,7 @@ export function MultiEdgePill({ device }: { device: Pick<Device, 'agents' | 'edg
           <Fragment key={seg.key}>
             {index > 0 && <span className="text-dim">{joiner.trim()}</span>}
             <span className="inline-flex items-center gap-1 font-medium text-fg">
-              <AgentStatusDot status={seg.status} />
+              <StatusDot tone={statusBadgeTone[seg.status]} size="xs" />
               <span>{t(`edgeAgents.runtime.${seg.runtime}`)}</span>
             </span>
           </Fragment>
@@ -290,7 +280,7 @@ export function EdgeAgentsList({
             return (
               <li key={agent.id} className="flex flex-col gap-1.5 px-3 py-2.5">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <AgentStatusDot status={agentStatus(agent)} />
+                  <StatusDot tone={statusBadgeTone[agentStatus(agent)]} size="xs" />
                   <span className="text-[13px] font-medium text-fg">{t(`edgeAgents.runtime.${runtime}`)}</span>
                   <Badge tone={statusBadgeTone[agentStatus(agent)]}>{t(`edgeAgents.status.${agentStatus(agent)}`)}</Badge>
 

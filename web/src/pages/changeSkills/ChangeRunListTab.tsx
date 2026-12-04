@@ -2,11 +2,13 @@ import { Play } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { useTimezone } from '../../lib/session';
 import {
   Ago,
   Badge,
   Button,
   EmptyState,
+  SkeletonRows,
   Table,
   TBody,
   Td,
@@ -15,8 +17,6 @@ import {
   ToggleChips,
   Tr,
 } from '../../ui';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
 import { useChangeRuns, type RunStatus } from './runsApi';
 import { formatRunVersions } from './runsModel';
 import { RunStatusBadge } from './runsParts';

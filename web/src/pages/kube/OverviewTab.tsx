@@ -3,12 +3,12 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Swap, type PanelHeight, type PanelHeightBreak } from '../../ui';
+import { StatusDot, Swap, type PanelHeight, type PanelHeightBreak } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatBytes } from '../devices/format';
 import { HomePanel } from '../home/parts';
 import { useOverview, workloadKinds, type Cluster, type Overview, type Reason, type WorkloadKind } from './api';
-import { Age, Dot, PodStatus, Ratio, Restarts, StaleNote, ViewError, WorkloadStatus, useReasonText } from './parts';
+import { Age, PodStatus, Ratio, Restarts, StaleNote, ViewError, WorkloadStatus, useReasonText } from './parts';
 import { subjectOf, useDrawer } from './url';
 
 /** The resource behind each part of the overview, as `missing` names it. */
@@ -53,7 +53,7 @@ function useMissing(data: Overview) {
 const cutOf = (data: Overview, ...resources: string[]) => resources.some(resource => data.truncated?.includes(resource));
 
 function Missing({ text }: { text: string }) {
-  return <p className="flex items-start gap-1.5 text-xs leading-5 text-muted"><Dot tone="warn" className="mt-1.5" />{text}</p>;
+  return <p className="flex items-start gap-1.5 text-xs leading-5 text-muted"><StatusDot tone="warn" className="mt-1.5" />{text}</p>;
 }
 
 function Card({ label, children, sub }: { label: string; children: ReactNode; sub?: ReactNode }) {
@@ -82,14 +82,14 @@ function Stats({ data }: { data: Overview }) {
   const { nodes, pods } = data;
   const nodesCut = cutOf(data, 'nodes');
   const podsCut = cutOf(data, 'pods');
-  const partial = <span className="inline-flex items-center gap-1.5 text-warn"><Dot tone="warn" />{t('overview.partial')}</span>;
+  const partial = <span className="inline-flex items-center gap-1.5 text-warn"><StatusDot tone="warn" />{t('overview.partial')}</span>;
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <Card
         label={t('overview.nodes')}
         sub={nodes && (nodes.healthy < nodes.total
-          ? <span className="inline-flex items-center gap-1.5 text-bad"><Dot tone="bad" />{t('overview.nodesNotReady', { count: nodes.total - nodes.healthy })}</span>
-          : nodesCut ? partial : <span className="inline-flex items-center gap-1.5"><Dot tone="ok" />{t('overview.allReady')}</span>)}
+          ? <span className="inline-flex items-center gap-1.5 text-bad"><StatusDot tone="bad" />{t('overview.nodesNotReady', { count: nodes.total - nodes.healthy })}</span>
+          : nodesCut ? partial : <span className="inline-flex items-center gap-1.5"><StatusDot tone="ok" />{t('overview.allReady')}</span>)}
       >
         {nodes ? <Figure value={`${formatNumber(nodes.healthy)}/${formatNumber(nodes.total)}${nodesCut ? '+' : ''}`} /> : <Missing text={missing('nodes')} />}
       </Card>
@@ -99,8 +99,8 @@ function Stats({ data }: { data: Overview }) {
       <Card
         label={t('overview.pods')}
         sub={pods && (pods.unhealthy > 0
-          ? <span className="inline-flex items-center gap-1.5 text-warn"><Dot tone="warn" />{t('overview.podsUnhealthy', { count: pods.unhealthy })}</span>
-          : podsCut ? partial : <span className="inline-flex items-center gap-1.5"><Dot tone="ok" />{t('overview.podsFine')}</span>)}
+          ? <span className="inline-flex items-center gap-1.5 text-warn"><StatusDot tone="warn" />{t('overview.podsUnhealthy', { count: pods.unhealthy })}</span>
+          : podsCut ? partial : <span className="inline-flex items-center gap-1.5"><StatusDot tone="ok" />{t('overview.podsFine')}</span>)}
       >
         {pods ? <Figure value={`${formatNumber(pods.running)}/${formatNumber(pods.total)}${podsCut ? '+' : ''}`} unit={t('overview.running')} /> : <Missing text={missing('pods')} />}
       </Card>
@@ -175,7 +175,7 @@ function RowButton({ onClick, children }: { onClick: () => void; children: React
 }
 
 function Quiet({ children }: { children: ReactNode }) {
-  return <p className="flex flex-1 items-center gap-2 px-4 py-6 text-[13px] text-muted"><Dot tone="ok" />{children}</p>;
+  return <p className="flex flex-1 items-center gap-2 px-4 py-6 text-[13px] text-muted"><StatusDot tone="ok" />{children}</p>;
 }
 
 function UnhealthyWorkloads({ data, scrollHeight, scrollAt }: { data: Overview; scrollHeight?: PanelHeight; scrollAt?: PanelHeightBreak }) {
@@ -265,7 +265,7 @@ function Warnings({ cluster, data, scrollHeight, scrollAt }: { cluster: number; 
               const subject = subjectOf(event.object.kind, event.namespace, event.object.name);
               const body = (
                 <>
-                  <Dot tone="warn" />
+                  <StatusDot tone="warn" />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline gap-2">
                       <span className="font-medium text-warn">{event.reason}</span>

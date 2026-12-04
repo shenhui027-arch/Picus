@@ -3,9 +3,8 @@ import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
 import { formatClock, formatNumber } from '../../lib/format';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import { Button, EmptyState, Panel, Textarea } from '../../ui';
-import { useTimezone } from '../incidents/time';
 
 interface SiteNotes {
   content: string;

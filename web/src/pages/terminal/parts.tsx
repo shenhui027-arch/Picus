@@ -2,9 +2,8 @@ import { ArrowDownToLine, ArrowUpFromLine, ShieldAlert } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { formatDuration } from '../../lib/format';
-import { Badge, Tooltip, type Tone } from '../../ui';
+import { Badge, CopyButton, Tooltip, type Tone } from '../../ui';
 import { formatBytes } from '../devices/format';
-import { CopyButton } from '../mcp/parts';
 import type { ActionRequest } from '../actions/api';
 import type { TerminalTransfer } from './api';
 

@@ -5,15 +5,14 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
 import { dayKey, formatDateTime } from '../../lib/format';
-import { Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { StatusDot, Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { canVisitPath } from '../../app/nav';
 import { settingsSections } from '../../app/settings';
-import { useMe, type User } from '../../lib/session';
+import { useMe, useTimezone, type User } from '../../lib/session';
 import { isManagedAction, useActionName } from '../actions/parts';
-import { useTimezone } from '../incidents/time';
 import type { Change, HomeChanges } from './api';
-import { Dot, HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useAuditActionName, useDepartures } from './parts';
+import { HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useAuditActionName, useDepartures } from './parts';
 
 /** How many changes show before "more"; the feed holds up to 30. */
 const folded = 10;
@@ -207,7 +206,7 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
       {/* The rail: a dot per change on a thin line, coloured when the change failed or is still going. */}
       <span aria-hidden className="relative flex w-1.5 shrink-0 justify-center">
         <span className="absolute -bottom-2 -top-2 w-px bg-line group-first:top-2.5 group-last:bottom-auto group-last:h-4.5" />
-        <Dot tone={tone ?? 'neutral'} className="relative mt-[7px]" />
+        <StatusDot tone={tone ?? 'neutral'} size="xs" className="relative mt-[7px]" />
       </span>
       <span className="line-clamp-2 min-w-0 flex-1">
         {to ? <Link to={to} data-quiet-focus className="after:absolute after:inset-0 after:content-['']">{sentence}</Link> : sentence}

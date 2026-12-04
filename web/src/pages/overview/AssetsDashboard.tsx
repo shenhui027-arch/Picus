@@ -5,15 +5,14 @@ import { Link } from 'react-router';
 import { canVisitPath } from '../../app/nav';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
-import { useMe } from '../../lib/session';
-import { Ago, gridRow, LegendItem, Meter, StackBar, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { useMe, useTimezone } from '../../lib/session';
+import { Ago, gridRow, LegendItem, Meter, StackBar, StatusDot, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { endpointText, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
 import { LivenessBadge } from '../devices/blocks';
 import { currentMetrics, DeviceStatus } from '../devices/status';
 import type { Change } from '../home/api';
-import { CardSummary, Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
-import { useTimezone } from '../incidents/time';
+import { CardSummary, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
 import { type Finding, type Level } from '../security/api';
 import { allRuleNamespaces, LevelBadge, useRuleText } from '../security/parts';
 import { typeName } from '../topology/format';
@@ -125,7 +124,7 @@ function HostsOverviewPanel({
         <span className="flex items-center gap-3">
           {abnormal > 0 && (
             <Link to="/devices?health=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad-text hover:text-bad')}>
-              <Dot tone="bad" />
+              <StatusDot tone="bad" size="xs" />
               <span>{t('overview.dashboard.abnormalHosts')}</span>
             </Link>
           )}
@@ -142,7 +141,7 @@ function HostsOverviewPanel({
           return (
             <li key={device.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
               <Link to={`/devices/hosts/${device.id}`} data-quiet-focus className={cx(gridRow, 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}>
-                <Dot tone={hostDotTone[device.health]} />
+                <StatusDot tone={hostDotTone[device.health]} size="xs" />
                 <span className="flex min-w-0 items-baseline gap-2.5">
                   <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
                   {device.primary_ip && <span className="hidden shrink-0 font-mono text-xs text-dim 2xl:inline">{device.primary_ip}</span>}
@@ -170,7 +169,7 @@ function HostsOverviewPanel({
       ) : sorted.length <= 5 ? (
         <CardSummary>
           <span className="inline-flex items-center gap-1.5">
-            <Dot tone={abnormal > 0 ? 'warn' : 'ok'} />
+            <StatusDot tone={abnormal > 0 ? 'warn' : 'ok'} size="xs" />
             <span>
               {abnormal === 0
                 ? t('overview.dashboard.hostsSummaryAllOk', { total: items.length })
@@ -350,7 +349,7 @@ function MiddlewareOverviewPanel({
           return (
             <li key={item.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
               <Link to={`/devices/middleware/${item.id}`} data-quiet-focus className={cx(gridRow, 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}>
-                <Dot tone={livenessDotTone[item.liveness]} />
+                <StatusDot tone={livenessDotTone[item.liveness]} size="xs" />
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="min-w-0 truncate font-mono font-medium text-fg">{item.name}</span>
                   <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">
@@ -428,7 +427,7 @@ function AssetChangesPanel({
               <Ago at={change.at} timezone={timezone} className="w-16 shrink-0 truncate text-right text-xs tabular-nums text-dim" />
               <span aria-hidden className="relative flex w-1.5 shrink-0 justify-center">
                 <span className="absolute -bottom-2 -top-2 w-px bg-line group-first:top-2 group-last:bottom-auto group-last:h-3.5" />
-                <Dot tone={change.action === 'edge.offline' ? 'warn' : 'neutral'} className="relative" />
+                <StatusDot tone={change.action === 'edge.offline' ? 'warn' : 'neutral'} size="xs" className="relative" />
               </span>
               <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
                 <span>{label}</span>

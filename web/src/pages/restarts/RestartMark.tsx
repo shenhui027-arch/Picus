@@ -2,9 +2,9 @@ import { RotateCcw } from 'lucide-react';
 import { createContext, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatClock } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
 import { useRestartSummary, type RestartRecord } from './api';
 import { reasonText } from './RestartsPanel';
 

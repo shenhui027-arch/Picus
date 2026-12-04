@@ -4,11 +4,10 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ApiError } from '../../lib/api';
 import { formatNumber, formatRecent } from '../../lib/format';
-import { Badge, Button, Dialog, DialogContent, DialogFooter, Spinner, Switch, Table, TBody, Td, Tooltip, Tr, type Tone } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Badge, Button, Dialog, DialogContent, DialogFooter, Expand, Spinner, Switch, Table, TBody, Td, Tooltip, Tr, type Tone } from '../../ui';
 import { unreadableConnections, useDevices } from '../devices/api';
 import { ConnectionsCommands } from '../devices/ConnectionsCommands';
-import { useTimezone } from '../incidents/time';
-import { Expand } from '../mcp/parts';
 import { useSkillToolRuns, useSkillToolToggle, type Skill, type SkillTool, type SkillToolParam, type SkillToolRun } from './api';
 
 type RowError = { kind: 'changed' } | { kind: 'blocked' } | { kind: 'error'; error: ApiError };

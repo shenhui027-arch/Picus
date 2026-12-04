@@ -2,10 +2,9 @@ import { ChevronRight, KeyRound, Trash2 } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo, formatRecent } from '../../lib/format';
-import { Button, ConfirmDialog, Dialog, DialogContent, EmptyState, IconButton, Input, Tooltip } from '../../ui';
-import { useTimezone } from '../incidents/time';
+import { useTimezone } from '../../lib/session';
+import { Button, ConfirmDialog, CopyButton, Dialog, DialogContent, EmptyState, Expand, IconButton, Input, SkeletonRows, Tooltip } from '../../ui';
 import { useCreateToken, useDeleteToken, useEndpoint, useTokens, type AccessToken, type NewAccessToken } from './api';
-import { CopyButton, Expand, SkeletonRows } from './parts';
 
 function TokenRow({ token }: { token: AccessToken }) {
   const { t } = useTranslation('mcp', { keyPrefix: 'tokens' });

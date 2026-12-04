@@ -1,9 +1,10 @@
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { useTimezone } from '../../lib/session';
 import { StatusPill, type Tone } from '../../ui';
 import { useSilences } from '../silences/api';
 import type { Incident, IncidentStatus, IncidentTitle, Severity } from './api';
-import { formatTime, useTimezone } from './time';
+import { formatTime } from './time';
 
 const statusTone: Record<IncidentStatus, Tone> = { firing: 'bad', acknowledged: 'info', resolved: 'ok', closed: 'neutral' };
 const severityTone: Record<Severity, Tone> = { P1: 'bad', P2: 'bad', P3: 'warn', P4: 'neutral' };

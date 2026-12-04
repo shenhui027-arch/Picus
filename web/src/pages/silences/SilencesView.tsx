@@ -3,10 +3,9 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime } from '../../lib/format';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import { Button, buttonClass, ConfirmDialog, EmptyState, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
 import { isLive, useExpireSilence, useSilences, type Matcher, type Silence } from './api';
 import { SilenceDialog } from './SilenceDialog';
 

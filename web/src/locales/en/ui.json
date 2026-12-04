@@ -11,5 +11,7 @@
   "toast": { "close": "Dismiss", "label": "Notifications ({hotkey})" },
   "select": { "placeholder": "Select…" },
   "tags": { "remove": "Remove {{word}}" },
-  "assistant": { "ask": "Ask Picus", "askAbout": "Ask Picus about {{name}}" }
+  "assistant": { "ask": "Ask Picus", "askAbout": "Ask Picus about {{name}}" },
+  "copy": { "action": "Copy", "done": "Copied", "failed": "Copy failed. Select it manually." },
+  "stale": "This refresh failed; showing the last data that loaded. Retrying automatically"
 }

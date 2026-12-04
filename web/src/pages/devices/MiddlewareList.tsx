@@ -4,10 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formatAgo } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
-import { Badge, Button, buttonClass, EmptyState, Input, Pagination, PinnedPage, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, buttonClass, EmptyState, Input, Pagination, PinnedPage, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { siteTime, typeName } from '../topology/format';
 import { endpointText, middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
-import { LivenessBadge, Rows, sourceText, StaleStrip } from './blocks';
+import { LivenessBadge, Rows, sourceText } from './blocks';
 import { ResourcesHeader } from './ResourcesHeader';
 
 const debounceMs = 300;

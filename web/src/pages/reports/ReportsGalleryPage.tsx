@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   Button,
   buttonClass,
@@ -21,6 +21,7 @@ import {
   PageHeader,
   Pagination,
   PinnedPage,
+  SearchBox,
   Select,
   SelectContent,
   SelectItem,
@@ -35,8 +36,6 @@ import {
 } from '../../ui';
 import { Ago } from '../../ui/Time';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
-import { SearchBox } from '../mcp/parts';
 import {
   describeError,
   forgetDeletedPage,

@@ -3,11 +3,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
 import { issueAt, patchOver, unclaimedIssues, type CatalogEntry } from '../../lib/catalog';
+import { useTimezone } from '../../lib/session';
 import { Badge, Button, Drawer, EmptyState, Field, IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, TagInput, ToggleChips, Tooltip } from '../../ui';
 import { EntryMenu, IssueList, SourceBadge, TryPanel, useCanEditCatalog, useEntrySave, type FieldSpec } from '../../ui/catalog';
 import { cx } from '../../ui/cx';
 import { useAllEntries, useOnChange } from '../fusion/useEntries';
-import { useTimezone } from '../incidents/time';
 import { intervalDir, tryIntervals, type IntervalEntry, type IntervalTryResult, type TimeRange, type TimeRule } from './api';
 import { formatWeekdays, minutesOf, parseWeekdays, sameValue } from './parts';
 

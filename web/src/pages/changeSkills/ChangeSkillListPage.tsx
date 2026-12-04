@@ -2,12 +2,14 @@ import { Layers, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formatDateTime } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import {
   Ago,
   Button,
   EmptyState,
   PageHeader,
   PinnedPage,
+  SkeletonRows,
   Table,
   Tabs,
   TabsList,
@@ -19,8 +21,6 @@ import {
   ToggleChips,
   Tr,
 } from '../../ui';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
 import { useChangeSkills, type RevisionStatus } from './api';
 import { ChangeRunListTab } from './ChangeRunListTab';
 import { ExecutableBadge, FindingCountBadges, RevisionStatusBadge } from './parts';

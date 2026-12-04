@@ -4,10 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatDateTime, formatNumber } from '../../lib/format';
-import { Badge, Button, Drawer, EmptyState, Spinner, Swap, Tooltip, useKept, type Tone } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Badge, Button, Drawer, EmptyState, SkeletonRows, Spinner, Swap, Tooltip, useKept, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
 import { isRunActive, useRun, type RunDetail, type RunDevice, type RunStatus } from './api';
 import { detailText, formatActualMs, formatRunDuration, scanTone, skipReasonText, useRuleText } from './parts';
 

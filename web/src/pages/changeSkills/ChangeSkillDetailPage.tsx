@@ -6,7 +6,7 @@ import { ApiError } from '../../lib/api';
 import { copyToClipboard } from '../../lib/clipboard';
 import { formatDateTime } from '../../lib/format';
 import { useLeaveGuard } from '../../lib/leave';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   Badge,
   Ago,
@@ -15,6 +15,7 @@ import {
   EmptyState,
   Page,
   Panel,
+  SkeletonRows,
   Tabs,
   TabsContent,
   TabsList,
@@ -24,8 +25,6 @@ import {
   WarningBanner,
 } from '../../ui';
 import { Crumbs } from '../devices/blocks';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
 import { useChangeSkill, useUpdateChangeSkill, type Plan } from './api';
 import { EvidenceCompareTab } from './EvidenceCompareTab';
 import { FindingsTab } from './FindingsTab';

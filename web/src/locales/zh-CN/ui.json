@@ -11,5 +11,7 @@
   "toast": { "close": "关闭通知", "label": "通知（{hotkey}）" },
   "select": { "placeholder": "请选择" },
   "tags": { "remove": "移除 {{word}}" },
-  "assistant": { "ask": "问 Picus", "askAbout": "就 {{name}} 问 Picus" }
+  "assistant": { "ask": "问 Picus", "askAbout": "就 {{name}} 问 Picus" },
+  "copy": { "action": "复制", "done": "已复制", "failed": "复制失败，请手动选中" },
+  "stale": "这次刷新没读到，显示的是上一次的数据；会自动重试"
 }

@@ -20,6 +20,7 @@ import { dayKey, formatDateTime } from '../../../lib/format';
 import {
   Badge,
   buttonClass,
+  CopyButton,
   Table,
   TBody,
   Td,
@@ -30,7 +31,6 @@ import {
   type Tone,
 } from '../../../ui';
 import { cx } from '../../../ui/cx';
-import { CopyButton } from '../../mcp/parts';
 import {
   computeColumnPercentDigits,
   evidenceRowCount,

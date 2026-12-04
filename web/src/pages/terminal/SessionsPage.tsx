@@ -4,11 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { dayKey, formatClock, formatDateTime, formatDuration, formatNumber, formatRecent } from '../../lib/format';
-import { Button, buttonClass, ConfirmDialog, EmptyState, PageHeader, Pagination, PinnedPage, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
-import { useMe } from '../../lib/session';
+import { Button, buttonClass, ConfirmDialog, EmptyState, PageHeader, Pagination, PinnedPage, SkeletonRows, StatusDot, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
+import { useMe, useTimezone } from '../../lib/session';
 import { formatBytes } from '../devices/format';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
 import { pageSize, useEndWindow, useTerminate, useWindow, useWindows, windowEnd, type TerminalSession, type TerminalWindow, type WindowFilter } from './api';
 import { Identity } from './ApprovalCard';
 import { clockText, useNow } from './clock';
@@ -23,16 +21,6 @@ function formatWindowRange(startsAt: string, endsAt: string, timezone: string | 
     return `${startText}–${endClock}`;
   }
   return `${startText} – ${formatRecent(endsAt, timezone)}`;
-}
-
-/** A pulsing dot for a window that is running right now. */
-function LiveDot() {
-  return (
-    <span aria-hidden className="relative inline-flex size-2">
-      <span className="absolute inline-flex size-full rounded-full bg-ok opacity-60 motion-safe:animate-ping" />
-      <span className="relative inline-flex size-2 rounded-full bg-ok" />
-    </span>
-  );
 }
 
 /** The time left in an active window, counting down; amber in the last five minutes. */
@@ -57,7 +45,7 @@ function SessionLine({ session, onTerminate }: { session: TerminalSession; onTer
       <span className="min-w-[6.5rem] shrink-0 whitespace-nowrap tabular-nums text-muted">{formatDuration(end - Date.parse(session.started_at))}</span>
       <span className="min-w-0 flex-1">
         {active ? (
-          <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ok"><LiveDot />{t('status.active')}</span>
+          <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ok"><StatusDot tone="ok" pulse />{t('status.active')}</span>
         ) : (
           <span className="inline-flex flex-wrap items-center gap-1.5"><EndReasonBadge reason={session.end_reason} />{detail && <span className="text-xs text-dim">{detail}</span>}</span>
         )}
@@ -137,7 +125,7 @@ function Row({ window, open, showActions, onToggle, onEnd }: { window: TerminalW
       </Td>
       <Td className="whitespace-nowrap">
         {active ? (
-          <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ok"><LiveDot />{t('status.active')}</span>
+          <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ok"><StatusDot tone="ok" pulse />{t('status.active')}</span>
         ) : (
           <WindowEndBadge reason={window.end_reason} />
         )}

@@ -1,25 +1,16 @@
 import type { UseQueryResult } from '@tanstack/react-query';
-import { Check, ChevronRight, Copy, TriangleAlert, X } from 'lucide-react';
+import { ChevronRight, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
-import { useMe } from '../../lib/session';
-import { Ago, Badge, Button, buttonClass, EmptyState, IconButton, Pagination, PinnedPage, TabsContent, Tooltip, type Tone } from '../../ui';
+import { useMe, useTimezone } from '../../lib/session';
+import { Ago, Badge, Button, buttonClass, EmptyState, Expand, IconButton, Pagination, PinnedPage, SearchBox, StatusDot, TabsContent, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
-import { Expand, SearchBox } from '../mcp/parts';
 import { pageSize, type Condition, type KubeEvent, type Page, type Pod, type PodHealth, type Reason } from './api';
 
 /* Status colours */
-
-const dotFills: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-dim' };
-
-export function Dot({ tone, className = '' }: { tone: Tone; className?: string }) {
-  return <span aria-hidden className={cx('inline-block size-2 shrink-0 rounded-full motion-base transition-colors', dotFills[tone], className)} />;
-}
 
 const podTone: Record<PodHealth, Tone> = { ok: 'ok', done: 'neutral', warn: 'warn', error: 'bad' };
 
@@ -54,7 +45,7 @@ export function NodeStatus({ status, unschedulable }: { status: string; unschedu
   const { t } = useTranslation('kube');
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-      <Dot tone={nodeTone(status)} />
+      <StatusDot tone={nodeTone(status)} />
       <span>{t(`nodeStatus.${status}`, { defaultValue: status })}</span>
       {unschedulable && <Badge tone="warn">{t('nodes.cordoned')}</Badge>}
     </span>
@@ -335,27 +326,6 @@ export function Images({ images }: { images: string[] | null | undefined }) {
   );
 }
 
-/** Copies text, and says so for a moment. */
-export function CopyButton({ text, label, withText, disabled }: { text: string; label: string; withText?: boolean; disabled?: boolean }) {
-  const { t } = useTranslation('kube');
-  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
-  const timer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const copy = async () => {
-    setState(await copyToClipboard(text) ? 'done' : 'failed');
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setState('idle'), 1600);
-  };
-  const icon = (
-    <span key={state} className="ui-swap grid place-items-center">
-      {state === 'done' ? <Check size={14} aria-hidden className="text-ok" /> : <Copy size={14} aria-hidden />}
-    </span>
-  );
-  const name = state === 'done' ? t('copy.done') : state === 'failed' ? t('copy.failed') : label;
-  if (!withText) return <IconButton label={name} onClick={() => void copy()} disabled={disabled}>{icon}</IconButton>;
-  return <Button size="sm" onClick={() => void copy()} disabled={disabled}>{icon}{name}</Button>;
-}
-
 /* Detail blocks */
 
 /** A titled block in a drawer. */
@@ -396,7 +366,7 @@ export function Conditions({ conditions, node = false }: { conditions: Condition
         const tone = node ? conditionTone(condition) : condition.status === 'True' ? 'ok' : condition.status === 'False' ? 'neutral' : 'warn';
         return (
           <li key={condition.type} className="flex items-start gap-2.5 px-3 py-2 text-[13px] leading-5">
-            <Dot tone={tone} className="mt-1.5" />
+            <StatusDot tone={tone} className="mt-1.5" />
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-baseline gap-x-2">
                 <span className="font-medium">{condition.type}</span>
@@ -422,7 +392,7 @@ export function EventList({ events, onObject }: { events: KubeEvent[] | null | u
     <ul className="flex flex-col divide-y divide-panel-2 rounded-lg border border-panel-2">
       {list.map((event, index) => (
         <li key={`${event.reason}-${event.object.name}-${event.last_seen ?? index}-${index}`} className="flex items-start gap-2.5 px-3 py-2 text-[13px] leading-5">
-          <Dot tone={event.type === 'Warning' ? 'warn' : 'neutral'} className="mt-1.5" />
+          <StatusDot tone={event.type === 'Warning' ? 'warn' : 'neutral'} className="mt-1.5" />
           <div className="min-w-0 flex-1">
             <p className="flex flex-wrap items-baseline gap-x-2">
               <span className={cx('font-medium', event.type === 'Warning' && 'text-warn')}>{event.reason}</span>

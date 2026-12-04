@@ -2,8 +2,9 @@ import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
+import { useTimezone } from '../../lib/session';
 import { boundChat, imbotUrl, useChats, usePlatforms, type PlatformId } from '../imbot/api';
-import { formatTime, useTimezone } from '../incidents/time';
+import { formatTime } from '../incidents/time';
 import {
   Button, EmptyState, Field, InfoTip, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Switch,
   Table, TBody, Td, Th, THead, toast, Tooltip, Tr, WarningBanner, type Tone,

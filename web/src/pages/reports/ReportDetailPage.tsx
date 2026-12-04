@@ -22,7 +22,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   Badge,
   Button,
@@ -47,7 +47,6 @@ import {
 import { cx } from '../../ui/cx';
 import { Ago } from '../../ui/Time';
 import { ReportLanguageBadge } from './ReportLanguageBadge';
-import { useTimezone } from '../incidents/time';
 import {
   describeError,
   fetchVersionExport,

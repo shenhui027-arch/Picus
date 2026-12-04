@@ -2,8 +2,8 @@ import { applyNodeChanges, ReactFlowProvider, type NodeChange } from '@xyflow/re
 import { Check, ChevronDown, Eye, RotateCcw, X } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useTimezone } from '../../lib/session';
 import { Ago, Button, IconButton, Popover, PopoverContent, PopoverTrigger, Spinner, useKept } from '../../ui';
-import { useTimezone } from '../incidents/time';
 import { useVersions, type Catalog, type Definition, type Version } from './api';
 import { Canvas } from './Canvas';
 import { RefsContext, useRefGroups } from './fields';

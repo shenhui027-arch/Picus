@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { copyToClipboard } from '../../lib/clipboard';
 import { formatDateTime } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { Badge, Button, Drawer, Spinner, toast, useKept } from '../../ui';
-import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
 import { shortDigest } from './model';
 import {

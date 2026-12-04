@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock, formatDateTime } from '../../lib/format';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   Ago,
   Badge,
@@ -14,6 +14,7 @@ import {
   Pagination,
   Panel,
   PinnedPage,
+  SkeletonRows,
   Table,
   TBody,
   Td,
@@ -22,8 +23,6 @@ import {
   Tr,
 } from '../../ui';
 import { Crumbs } from '../devices/blocks';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
 import { changePageParam, changePageSize, lastChangePage, useChangeRecord, useChanges, useChangeSkills } from './api';
 import { CloseChangeTrigger } from './CloseChangeDialog';
 import { ExtractSkillTrigger } from './ExtractDialog';

@@ -2,10 +2,10 @@ import { ChevronRight, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo, formatNumber, formatRecent } from '../../lib/format';
-import { Badge, Button, ConfirmDialog, Drawer, EmptyState, IconButton, Switch, Table, TBody, Td, Th, THead, Tabs, TabsList, TabsTrigger, Tooltip, Tr } from '../../ui';
-import { useTimezone } from '../incidents/time';
+import { useTimezone } from '../../lib/session';
+import { Badge, Button, ConfirmDialog, CopyButton, Drawer, EmptyState, Expand, IconButton, SearchBox, SkeletonRows, Switch, Table, TBody, Td, Th, THead, Tabs, TabsList, TabsTrigger, Tooltip, Tr } from '../../ui';
 import { useServerTools, useUpdateTool, type McpServer, type McpTool, type ToolKind } from './api';
-import { CopyButton, Expand, SearchBox, ServerStatus, SkeletonRows, WriteCount } from './parts';
+import { ServerStatus, WriteCount } from './parts';
 import { addressOf, type ServerActions } from './server';
 import { paramsOf, summaryOf } from './text';
 

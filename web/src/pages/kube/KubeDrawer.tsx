@@ -4,9 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatDateTime, formatNumber } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { AskAssistant, Badge, Drawer, IconButton, Labels, Swap, Table, TBody, Td, Th, THead, Tr, useKept } from '../../ui';
 import { formatBytes } from '../devices/format';
-import { useTimezone } from '../incidents/time';
 import { useClusters, useIngressByName, useNode, useServiceByName, useWorkload } from './api';
 import { portText } from './NetworkTab';
 import {

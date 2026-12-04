@@ -3,10 +3,10 @@ import { Server } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useToolDisplayName } from '../assistant/toolDisplay';
-import { useTimezone } from '../incidents/time';
 import { EvidenceDrawer, type EvidenceItem } from './EvidenceDrawer';
 import { extractPrimaryQuery, extractTargetObject, firstSupportingLine } from './sourceLink';
 

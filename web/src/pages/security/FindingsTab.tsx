@@ -3,13 +3,12 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import {
   Ago, Button, EmptyState, Input, Pagination, PinnedPage, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
-  SelectTrigger, SelectValue, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr,
+  SelectTrigger, SelectValue, SkeletonRows, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
 import {
   categories, useFindings, useRules, validLevels,
   type Category, type Finding, type FindingStatus, type Level, type OverviewDevice,

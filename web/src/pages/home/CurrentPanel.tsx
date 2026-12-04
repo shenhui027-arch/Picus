@@ -3,13 +3,14 @@ import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime, formatDuration } from '../../lib/format';
-import { Ago, Badge, Count, Swap, Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Ago, Badge, Count, StatusDot, Swap, Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useIncidentGroups, type Incident } from '../incidents/api';
 import { assigneeName, incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
-import { formatTime, useTimezone } from '../incidents/time';
+import { formatTime } from '../incidents/time';
 import type { ActiveIncident, FindingStatus, HomeAlert, HomeIncidents } from './api';
-import { Dot, HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
+import { HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
 
 /** Maximum active incident/alert rows shown in the home card before linking to the full list. */
 const maxVisible = 5;
@@ -51,7 +52,7 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   );
   return (
     <Swap token={`${finding.status}:${finding.root_cause}:${finding.no_fault ?? ''}`} className="flex min-w-0 items-center gap-1.5">
-      {!needsConfirm && <Dot tone={findingTone[finding.status]} className={finding.status === 'investigating' ? 'home-pulse' : undefined} />}
+      {!needsConfirm && <StatusDot tone={findingTone[finding.status]} size="xs" pulse={finding.status === 'investigating'} />}
       {status}
       {finding.root_cause && <span className="truncate text-muted">{finding.root_cause}</span>}
       {!finding.root_cause && finding.no_fault && (
@@ -172,7 +173,7 @@ function UnmergedAlertRow({ alert, timezone, arrived, gone, onGone }: {
         <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs">
           <span className="flex min-w-0 items-center gap-1.5">
             <Swap token={firing ? 'firing' : 'resolving'} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-              <Dot tone={firing ? 'bad' : 'neutral'} />
+              <StatusDot tone={firing ? 'bad' : 'neutral'} size="xs" />
               <span className={firing ? 'text-fg' : 'text-muted'}>{statusText}</span>
             </Swap>
             <span aria-hidden className="shrink-0 text-dim">·</span>
@@ -223,7 +224,7 @@ function ResolvedIncidentRow({ incident, timezone }: { incident: Incident; timez
         data-quiet-focus
         className="motion-fast flex items-center gap-2.5 px-4 py-2 text-[13px] transition-colors hover:bg-panel-2/70 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
       >
-        <Dot tone="ok" />
+        <StatusDot tone="ok" size="xs" />
         <span className="w-7 shrink-0 rounded bg-panel-2 text-center text-[11px] font-medium leading-4 text-muted">
           {incident.severity}
         </span>
@@ -318,7 +319,7 @@ export function CurrentPanel({ query, scrollHeight, scrollAt, className }: {
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           {alertTotal !== undefined && alertTotal > 0 && (
             <Link to="/incidents?view=alerts" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-xs text-bad-text hover:text-bad')}>
-              <Dot tone="bad" />
+              <StatusDot tone="bad" size="xs" />
               <span>{t('current.firingTotal', { count: alertTotal })}</span>
             </Link>
           )}

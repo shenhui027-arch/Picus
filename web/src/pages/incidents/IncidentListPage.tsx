@@ -5,6 +5,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../../lib/api';
 import { formatDateTime, formatDuration } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { Badge, Button, EmptyState, FilterBox, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger, WarningBanner, type Tone } from '../../ui';
 import type { IncidentReports, ReportStatus } from '../investigate/api';
 import { usePostmortemStatuses } from '../postmortem/api';
@@ -14,7 +15,7 @@ import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type A
 import { FlappingBadge, groupDuration, GroupMembers } from './group';
 import { useIncidentOrigin } from './origin';
 import { assigneeName, IncidentStatusPill, IncidentSuppressionPill, incidentTitle, SeverityBadge } from './parts';
-import { formatTime, useTimezone } from './time';
+import { formatTime } from './time';
 import { AlertRulesSection } from '../alertrules/AlertRulesPage';
 import { SilencesView } from '../silences/SilencesView';
 import { FusionView } from '../fusion/FusionView';

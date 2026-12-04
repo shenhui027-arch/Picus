@@ -3,9 +3,9 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEv
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../../lib/api';
 import { formatRecent } from '../../../lib/format';
+import { useTimezone } from '../../../lib/session';
 import { Button, ConfirmDialog } from '../../../ui';
 import { cx } from '../../../ui/cx';
-import { useTimezone } from '../../incidents/time';
 import { joinPath, parentPath, reasonOf, useFiles, type FileEntry, type WindowDetail } from './api';
 import { BarButton } from './bits';
 import { displayName, displayPath, editablePath, parseTyped } from './rawpath';

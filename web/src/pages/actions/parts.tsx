@@ -1,16 +1,9 @@
 import { Bot, FileUp, Layers, Siren, User, UserX, Workflow } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMe } from '../../lib/session';
 import { Badge, Tooltip, type Tone } from '../../ui';
 import type { ActionRequest, RequestStatus, Risk, Source, Step } from './api';
 import { formatChangeSourceParts } from './changeApproval';
-
-/** Operators and admins may file and decide requests; viewers only read. */
-export function useCanOperate(): boolean {
-  const role = useMe().data?.role;
-  return role === 'admin' || role === 'operator';
-}
 
 const statusTones: Record<RequestStatus, Tone> = {
   pending: 'warn',

@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { dayKey, formatClock, formatRecent } from '../../lib/format';
-import { Badge, Button, Tooltip, useArrivals, type Tone } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Badge, BlockError, Button, Tooltip, useArrivals, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
-import { BlockError, Missing } from '../devices/blocks';
+import { Missing } from '../devices/blocks';
 import { HomePanel, Quiet, SkeletonRows } from '../home/parts';
-import { useTimezone } from '../incidents/time';
 import { restartDays, useRestarts, type Coverage, type RestartRecord, type RestartScope } from './api';
 
 type T = ReturnType<typeof useTranslation>['t'];

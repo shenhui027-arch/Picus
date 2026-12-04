@@ -1,9 +1,10 @@
 import { BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useTimezone } from '../../lib/session';
 import { Panel, StatusPill } from '../../ui';
 import { alertNote, runbooksOf } from './annotations';
 import type { Incident, IncidentAlert } from './api';
-import { formatTime, useTimezone } from './time';
+import { formatTime } from './time';
 
 const runbookLink = 'motion-fast inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-xs font-medium text-fg no-underline transition-colors hover:border-line-strong hover:text-accent-fg';
 

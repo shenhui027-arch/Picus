@@ -4,11 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
+import { useIsAdmin } from '../../lib/session';
 import { Button, ConfirmDialog, Drawer, EmptyState, Field, Input, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, Tooltip } from '../../ui';
 import { useAssistantTools } from '../assistant/api';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { isValidSkillName, isValidToolName, lengthOf, limits, useSaveSkill, useSkill, type Finding, type Skill, type SkillInput } from './api';
-import { FindingList, useIsAdmin } from './parts';
+import { FindingList } from './parts';
 
 const emptyFindings: Finding[] = [];
 

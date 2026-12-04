@@ -3,14 +3,13 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
 import { formatRecent } from '../../lib/format';
-import { useMe } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   Badge, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, Field, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch,
   Textarea, toast, Tooltip, type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
 import {
   useAddTarget, useDecide, useDeliverNow, useManaged, useRemoveTarget, useUpdateTarget,
   type Delivery, type DeliveryStatus, type ManagedCandidate, type ManagedKind, type ManagedOverview, type ManagedTarget,

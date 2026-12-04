@@ -6,17 +6,15 @@ import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
+import { useCanOperate, useTimezone } from '../../lib/session';
 import {
-  Badge, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, IconButton, Spinner,
+  Badge, BlockError, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, IconButton, SkeletonRows, Spinner,
   Swap, Textarea, toast, Tooltip, useKept, type Tone,
 } from '../../ui';
-import { useCanOperate } from '../actions/parts';
 import { useRelatedIncidents } from '../devices/api';
-import { BlockError } from '../devices/blocks';
 import { Section } from '../devices/HostSections';
 import { incidentTitle, SeverityBadge } from '../incidents/parts';
-import { formatTime, useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
+import { formatTime } from '../incidents/time';
 import {
   useFinding, useFindingAction,
   type BaselineEntry, type FindingDetail, type FindingStatus,

@@ -3,9 +3,8 @@ import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'rea
 import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../../lib/clipboard';
 import { formatRecent } from '../../lib/format';
-import { useTimezone } from '../incidents/time';
-import { Button, toast } from '../../ui';
-import { Expand } from '../mcp/parts';
+import { useTimezone } from '../../lib/session';
+import { Button, Expand, toast } from '../../ui';
 import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
 import { byMessage, type Feedback } from '../feedback/state';

@@ -2,8 +2,8 @@ import { useId, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime } from '../../../lib/format';
+import { useTimezone } from '../../../lib/session';
 import { cx } from '../../../ui/cx';
-import { useTimezone } from '../../incidents/time';
 import { formatMetricValue, splitMetricValue } from '../format';
 import { usePageLabels } from '../labels';
 import type {

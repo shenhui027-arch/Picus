@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
-import { Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { StatusDot, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { useEvents } from './api';
-import { Age, DebouncedSearch, Dot, ListFrame, Segmented } from './parts';
+import { Age, DebouncedSearch, ListFrame, Segmented } from './parts';
 import { subjectOf, useDrawer, useFilters } from './url';
 
 const types = ['', 'Warning', 'Normal'] as const;
@@ -61,7 +61,7 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
                 <Tr key={`${event.namespace}/${event.object.kind}/${event.object.name}/${event.reason}/${event.last_seen ?? ''}/${index}`} onClick={open} className="motion-fast align-top transition-colors">
                   <Td>
                     <span className={`inline-flex items-center gap-1.5 ${event.type === 'Warning' ? 'text-warn' : 'text-muted'}`}>
-                      <Dot tone={event.type === 'Warning' ? 'warn' : 'neutral'} />{event.type}
+                      <StatusDot tone={event.type === 'Warning' ? 'warn' : 'neutral'} />{event.type}
                     </span>
                   </Td>
                   <Td className="truncate font-medium">{event.reason}</Td>

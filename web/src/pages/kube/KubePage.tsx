@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMe } from '../../lib/session';
 import {
-  Button, EmptyState, IconButton, Page, PageHeader, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
+  Button, EmptyState, IconButton, Page, PageHeader, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, StatusDot, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { kubeKey, useClusters, useNamespaces, useOverview, type Cluster } from './api';
@@ -14,7 +14,7 @@ import { KubeDrawer } from './KubeDrawer';
 import { NetworkTab } from './NetworkTab';
 import { NodesTab } from './NodesTab';
 import { OverviewTab } from './OverviewTab';
-import { Dot, reasonOf, useReasonText } from './parts';
+import { reasonOf, useReasonText } from './parts';
 import { PodsTab } from './PodsTab';
 import { WorkloadsTab } from './WorkloadsTab';
 
@@ -165,7 +165,7 @@ function ClusterSwitch({ cluster, clusters, onChange }: { cluster: Cluster; clus
     return (
       <Tooltip content={statusText}>
         <span tabIndex={0} className="inline-flex h-8 items-center gap-2 whitespace-nowrap rounded-lg border border-line bg-panel px-2.5 text-[13px] font-medium outline-offset-2">
-          <Dot tone={clusterTone(cluster)} />{cluster.name}
+          <StatusDot tone={clusterTone(cluster)} />{cluster.name}
         </span>
       </Tooltip>
     );
@@ -176,7 +176,7 @@ function ClusterSwitch({ cluster, clusters, onChange }: { cluster: Cluster; clus
       <SelectContent>
         {clusters.map(item => (
           <SelectItem key={item.id} value={String(item.id)}>
-            <span className="inline-flex items-center gap-2"><Dot tone={clusterTone(item)} />{item.name}</span>
+            <span className="inline-flex items-center gap-2"><StatusDot tone={clusterTone(item)} />{item.name}</span>
           </SelectItem>
         ))}
       </SelectContent>

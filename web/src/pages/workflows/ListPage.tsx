@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { api } from '../../lib/api';
-import { useMe } from '../../lib/session';
+import { useCanOperate, useMe, useTimezone } from '../../lib/session';
 import {
   Ago,
   Badge,
@@ -15,15 +15,13 @@ import {
   PageHeader,
   Panel,
   PinnedPage,
+  SkeletonRows,
   Swap,
   Switch,
   toast,
   Tooltip,
   useLeaving,
 } from '../../ui';
-import { useCanOperate } from '../actions/parts';
-import { useTimezone } from '../incidents/time';
-import { SkeletonRows } from '../mcp/parts';
 import { useDeleteWorkflow, useSetEnabled, useWorkflows, type Definition, type Step, type Workflow } from './api';
 import { EnableDialog } from './confirm';
 import { RunStatusBadge, TypeMark, useTriggerSummary } from './parts';

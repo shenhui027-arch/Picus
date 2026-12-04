@@ -5,13 +5,11 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
+import { useCanOperate } from '../../lib/session';
 import {
-  Badge, Button, ConfirmDialog, EmptyState, IconButton, Table, TBody, Td, Th, THead, toast, Tooltip, Tr,
+  Badge, BlockError, Button, ConfirmDialog, EmptyState, Expand, IconButton, SkeletonRows, Table, TBody, Td, Th, THead, toast, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useCanOperate } from '../actions/parts';
-import { BlockError } from '../devices/blocks';
-import { Expand, SkeletonRows } from '../mcp/parts';
 import {
   categories, useBaseline, useDeleteBaseline, useDeviceCoverage,
   type BaselineEntry, type DeviceRule,

@@ -6,10 +6,10 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
-import { AskAssistant, Badge, Button, buttonClass, EmptyState, InfoTip, Page, Panel, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { AskAssistant, Badge, Button, buttonClass, EmptyState, InfoTip, Page, Panel, StaleStrip, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '../../ui';
 import { ChangesPanel } from '../home/ChangesPanel';
 import { HomePanel } from '../home/parts';
-import { useTimezone } from '../incidents/time';
 import { RestartsPanel } from '../restarts/RestartsPanel';
 import { SilenceButton } from '../silences/SilenceButton';
 import {
@@ -24,7 +24,7 @@ import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
-import { Crumbs, JumpLink, Missing, NodeStatus, Rows, sourceText, StaleStrip, TypeChip } from './blocks';
+import { Crumbs, JumpLink, Missing, NodeStatus, Rows, sourceText, TypeChip } from './blocks';
 import { nodeHref } from './HostWorkloads';
 import { RelatedIncidents } from './RelatedIncidents';
 import {

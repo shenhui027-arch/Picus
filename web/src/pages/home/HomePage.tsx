@@ -1,16 +1,14 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { formatClock } from '../../lib/format';
-import { useComponents, useMe } from '../../lib/session';
-import { Tooltip } from '../../ui';
+import { useComponents, useMe, useTimezone } from '../../lib/session';
+import { StatusDot, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useTimezone } from '../incidents/time';
 import { useHomeAssets, useHomeChanges, useHomeIncidents, useHomeTodo } from './api';
 import { AssetsPanel } from './AssetsPanel';
 import { ChangesPanel } from './ChangesPanel';
 import { ComponentsStrip } from './ComponentsStrip';
 import { CurrentPanel } from './CurrentPanel';
-import { Dot } from './parts';
 import { Tiles } from './Tiles';
 import { TodoPanel } from './TodoPanel';
 
@@ -134,7 +132,7 @@ export function HomePage() {
                     : 'border-ok-line/60 bg-ok-soft/30 text-ok',
               )}
             >
-              <Dot tone={situation.tone} />
+              <StatusDot tone={situation.tone} size="xs" />
               <span className="truncate">{situation.text}</span>
             </span>
           )}
