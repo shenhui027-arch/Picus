@@ -1,6 +1,7 @@
 {
   "title": "Data sources",
   "loading": "Loading data sources",
+  "empty": "No data sources yet",
   "failed": "Couldn't load data sources",
   "retry": "Retry",
   "columns": {

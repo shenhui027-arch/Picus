@@ -1,9 +1,9 @@
 import { ChevronRight, KeyRound, Trash2 } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatAgo, formatRecent } from '../../lib/format';
+import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Button, ConfirmDialog, CopyButton, Dialog, DialogContent, EmptyState, Expand, IconButton, Input, SkeletonRows, Tooltip } from '../../ui';
+import { Ago, Button, ConfirmDialog, CopyButton, Dialog, DialogContent, EmptyState, Expand, IconButton, Input, SkeletonRows, Tooltip } from '../../ui';
 import { useCreateToken, useDeleteToken, useEndpoint, useTokens, type AccessToken, type NewAccessToken } from './api';
 
 function TokenRow({ token }: { token: AccessToken }) {
@@ -22,9 +22,7 @@ function TokenRow({ token }: { token: AccessToken }) {
         </span>
       </span>
       {token.last_used_at ? (
-        <Tooltip content={formatRecent(token.last_used_at, timezone)}>
-          <span tabIndex={0} className="rounded-sm whitespace-nowrap text-xs tabular-nums text-muted">{t('used', { time: formatAgo(token.last_used_at) })}</span>
-        </Tooltip>
+        <Ago at={token.last_used_at} timezone={timezone} className="whitespace-nowrap text-xs tabular-nums text-muted" />
       ) : <span className="whitespace-nowrap text-xs text-dim">{t('neverUsed')}</span>}
       <IconButton tone="danger" label={t('removeNamed', { name: token.name })} onClick={() => { remove.reset(); setConfirming(true); }}><Trash2 size={15} aria-hidden /></IconButton>
       <ConfirmDialog
@@ -82,7 +80,7 @@ function Tokens() {
       {tooLong && <p role="alert" className="ui-reveal text-xs text-bad">{t('nameTooLong')}</p>}
       {create.isError && <p role="alert" className="ui-reveal text-xs text-bad">{create.error.message}</p>}
       {tokens.isPending && <SkeletonRows rows={2} />}
-      {tokens.isError && <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void tokens.refetch()}>{tc('retry')}</Button>}>{tokens.error.message}</EmptyState>}
+      {tokens.isError && !tokens.data && <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void tokens.refetch()}>{tc('retry')}</Button>}>{tokens.error.message}</EmptyState>}
       {tokens.data && tokens.data.total === 0 && <p className="text-[13px] text-dim">{t('none')}</p>}
       {tokens.data && tokens.data.total > 0 && (
         <ul className="m-0 list-none rounded-lg border border-line px-3 py-0">{tokens.data.items.map(token => <TokenRow key={token.id} token={token} />)}</ul>
@@ -106,7 +104,7 @@ export function EndpointDialog({ open, onDone }: { open: boolean; onDone: () => 
       <DialogContent size="lg" title={t('title')}>
         <div className="flex flex-col gap-5 pt-1">
           {endpoint.isPending && <SkeletonRows rows={3} />}
-          {endpoint.isError && <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void endpoint.refetch()}>{tc('retry')}</Button>}>{endpoint.error.message}</EmptyState>}
+          {endpoint.isError && !endpoint.data && <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void endpoint.refetch()}>{tc('retry')}</Button>}>{endpoint.error.message}</EmptyState>}
           {endpoint.data && (
             <>
               <div className="flex items-center gap-2">

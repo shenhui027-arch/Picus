@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, ConfirmDialog, CopyButton, EmptyState, IconButton, Spinner, Swap, toast, Tooltip, useKept } from '../../ui';
+import { Badge, Button, buttonClass, ConfirmDialog, CopyButton, EmptyState, IconButton, Page, Panel, Spinner, Swap, toast, Tooltip, useKept } from '../../ui';
 import { cx } from '../../ui/cx';
 import { PageArtifactCard } from '../assistant/PageCard';
 import type { PageReceipt } from '../assistant/types';
@@ -163,7 +163,7 @@ function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep 
             {requestID !== null && (
               <Link
                 to={`/approvals?scope=all&id=${requestID}`}
-                className="motion-fast inline-flex items-center gap-1.5 self-start rounded-lg border border-line-strong px-2.5 py-1 text-[13px] text-accent-fg transition-colors hover:bg-panel-2 hover:text-accent-text"
+                className={cx(buttonClass({ size: 'sm' }), 'self-start text-accent-fg')}
               >
                 {t('detail.approval', { id: requestID })}<ArrowUpRight size={13} aria-hidden />
               </Link>
@@ -263,17 +263,28 @@ export function RunPage() {
   if (run.isPending) {
     return <div className="grid h-full place-items-center"><Spinner size={18} /></div>;
   }
-  if (run.isError) {
+  if (run.isError && !data) {
     const missing = run.error instanceof ApiError && run.error.status === 404;
     return (
-      <div className="px-7 py-5">
-        <EmptyState
-          tone={missing ? 'neutral' : 'bad'} title={missing ? t('run.notFound') : t('run.loadFailed')}
-          action={missing ? <Button size="sm" onClick={() => navigate(`/workflows/${workflowID}`)}>{t('run.back')}</Button> : <Button size="sm" onClick={() => void run.refetch()}>{t('retry')}</Button>}
-        >
-          {missing ? undefined : run.error.message}
-        </EmptyState>
-      </div>
+      <Page>
+        <Panel>
+          <EmptyState
+            tone={missing ? 'neutral' : 'bad'} title={missing ? t('run.notFound') : t('run.loadFailed')}
+            action={
+              missing ? (
+                <Button size="sm" onClick={() => navigate(`/workflows/${workflowID}`)}>{t('run.back')}</Button>
+              ) : (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button size="sm" onClick={() => void run.refetch()}>{t('retry')}</Button>
+                  <Button size="sm" variant="ghost" onClick={() => navigate(`/workflows/${workflowID}`)}>{t('run.back')}</Button>
+                </div>
+              )
+            }
+          >
+            {missing ? undefined : run.error.message}
+          </EmptyState>
+        </Panel>
+      </Page>
     );
   }
   const r = data!;
@@ -285,7 +296,7 @@ export function RunPage() {
   return (
     <div className="flex h-full min-h-[560px] flex-col">
       <header className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-panel-2 px-5 py-2.5">
-        <IconButton label={t('run.back')} onClick={() => navigate(`/workflows/${workflowID}`)} className="size-8"><ArrowLeft size={16} aria-hidden /></IconButton>
+        <IconButton size="md" label={t('run.back')} onClick={() => navigate(`/workflows/${workflowID}`)}><ArrowLeft size={16} aria-hidden /></IconButton>
         <h1 className="m-0 truncate text-base font-semibold">{r.workflow_name}</h1>
         <span className="text-[13px] tabular-nums text-dim">{t('run.number', { id: r.id })}</span>
         <Swap token={r.status}><RunStatusBadge status={r.status} /></Swap>
@@ -300,9 +311,9 @@ export function RunPage() {
             </span>
           )}
         </span>
-        <span className="ml-auto flex items-center gap-2">
+        <span className="ml-auto flex flex-wrap items-center gap-2">
           {producedPage && (
-            <Link to={producedPage.path} className={buttonClass({ variant: 'primary', size: 'sm' })}>
+            <Link to={producedPage.path} className={buttonClass({ variant: 'primary' })}>
               <span>{t('detail.openPage', { version: producedPage.version })}</span>
               <ArrowUpRight size={13} aria-hidden />
             </Link>

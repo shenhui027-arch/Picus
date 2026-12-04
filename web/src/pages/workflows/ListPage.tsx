@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { api } from '../../lib/api';
-import { useCanOperate, useMe, useTimezone } from '../../lib/session';
+import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import {
   Ago,
   Badge,
@@ -124,9 +124,11 @@ function WorkflowCard({
       <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
-            <h2 title={workflow.name} className="min-w-0 line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-fg">
-              {workflow.name}
-            </h2>
+            <Tooltip content={workflow.name}>
+              <h2 className="min-w-0 line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-fg">
+                {workflow.name}
+              </h2>
+            </Tooltip>
             <span className="mt-0.5 shrink-0"><Badge>v{workflow.version}</Badge></span>
           </div>
           <p className="mt-1 line-clamp-2 min-h-[36px] [overflow-wrap:anywhere] text-xs leading-[18px] text-dim">
@@ -167,7 +169,7 @@ function WorkflowCard({
             {shownSteps.map(step => (
               <span key={step.id} className="inline-flex items-center gap-1">
                 <ArrowRight size={11} aria-hidden className="shrink-0 text-dim" />
-                <Tooltip content={step.name || step.type}>
+                <Tooltip content={step.name || t(`type.${step.type}`)}>
                   <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-panel-2 bg-panel px-1.5 py-0.5 text-xs text-fg">
                     <TypeMark type={step.type} size="sm" />
                     {step.name && <span className="max-w-[76px] truncate">{step.name}</span>}
@@ -213,7 +215,7 @@ export function ListPage() {
   const { t } = useTranslation('workflows');
   const navigate = useNavigate();
   const canOperate = useCanOperate();
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const list = useWorkflows();
   const remove = useDeleteWorkflow();
   const leaving = useLeaving();

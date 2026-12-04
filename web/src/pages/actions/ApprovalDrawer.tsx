@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock, formatDateTime } from '../../lib/format';
 import { useCanOperate, useMe, useTimezone } from '../../lib/session';
-import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, InfoTip, SkeletonRows, Spinner, Swap, Textarea, toast, Tooltip } from '../../ui';
+import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, InfoTip, SkeletonRows, Spinner, StatusDot, Swap, Textarea, toast, Tooltip } from '../../ui';
 import { useDevices, type Device } from '../devices/api';
 import { formatSpan } from '../investigate/format';
 import { clockText, useNow } from '../terminal/clock';
@@ -102,7 +102,7 @@ function StepIcon({ state, spinning }: { state: StepState; spinning: boolean }) 
   if (state === 'done') return <Check size={13} aria-hidden className="text-ok" />;
   if (state === 'bad') return <X size={13} aria-hidden className="text-bad" />;
   if (state === 'warn') return <CircleHelp size={13} aria-hidden className="text-warn" />;
-  return <span aria-hidden className={`size-1.5 rounded-full ${state === 'now' ? 'bg-accent-fg' : 'bg-line-strong'}`} />;
+  return <StatusDot size="xs" tone={state === 'now' ? 'accent' : 'neutral'} />;
 }
 
 function Steps({ request }: { request: ActionRequest }) {
@@ -408,7 +408,7 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
   if (request.status !== 'pending') {
     return (
       <>
-        <Swap token={request.status} className="flex h-[34px] flex-1 items-center gap-2 text-[13px]">
+        <Swap token={request.status} className="flex h-8 flex-1 items-center gap-2 text-[13px]">
           {terminal && request.status === 'approved' ? <Check size={14} aria-hidden className="text-ok" />
             : inFlight(request.status) ? <LoaderCircle size={14} aria-hidden className="animate-spin text-accent-fg" />
             : request.status === 'succeeded' ? <Check size={14} aria-hidden className="text-ok" />
@@ -681,7 +681,7 @@ export function ApprovalDrawer({ open, id, request, loading, error, onRetry, onC
           <Decisions request={request} dialog={shown} onClose={() => setDialog(dialog && { ...dialog, open: false })} />
         </>
       ) : loading ? (
-        <div role="status" aria-label={t('propose.loading')}><SkeletonRows rows={4} /></div>
+        <SkeletonRows rows={4} label={t('propose.loading')} />
       ) : error ? (
         error instanceof ApiError && error.status === 404
           ? <EmptyState title={t('errors.not_found')} />

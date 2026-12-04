@@ -154,6 +154,7 @@
     "kind": "Change type",
     "title": "Title",
     "stepTitle": "Step title",
+    "stepId": "Step ID",
     "phaseLabel": "Phase",
     "role": "Role",
     "order": "Order {{order}}",

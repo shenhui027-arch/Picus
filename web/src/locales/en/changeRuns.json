@@ -122,6 +122,7 @@
     "offline": "Offline",
     "params": "Parameters",
     "environment": "Environment",
+    "environmentPlaceholder": "e.g. prod / staging",
     "note": "Note",
     "submit": "Check prerequisites",
     "digestChanged": "The skill changed; open it again",
@@ -134,6 +135,7 @@
     "removeHost": "Remove host",
     "intRange": "Range {{min}}–{{max}}",
     "invalidInt": "Enter an integer in range",
+    "invalidEnum": "Choose an allowed value",
     "required": "Required",
     "reopen": "Reload"
   },
@@ -182,7 +184,11 @@
     "actionParams": "Action parameters",
     "configEdits": "Configuration field edits",
     "replayed": "From Edge ledger",
-    "attempts": "Attempts"
+    "attempts": "Attempts",
+    "installedVersion": "v{{version}}",
+    "packageDigest": "pkg {{digest}}",
+    "stateVersion": "Version",
+    "stateUnit": "Service unit"
   },
   "unknown": {
     "title": "Settle an unknown step",

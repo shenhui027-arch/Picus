@@ -8,6 +8,7 @@ import {
   Ago,
   Badge,
   Button,
+  buttonClass,
   EmptyState,
   Page,
   PageHeader,
@@ -33,7 +34,8 @@ function ChangeListPage() {
   const { t: tc } = useTranslation('common');
   const navigate = useNavigate();
   const timezone = useTimezone();
-  const role = useMe().data?.role;
+  const me = useMe();
+  const role = me.data?.role;
   const allowed = role === 'admin' || role === 'operator';
   const [params, setParams] = useSearchParams();
   const page = changePageParam(params.get('page'));
@@ -46,6 +48,16 @@ function ChangeListPage() {
     if (changes.page <= 1) next.delete('page');
     else next.set('page', String(changes.page));
     setParams(next);
+  }
+
+  if (me.isPending) {
+    return (
+      <Page>
+        <Panel>
+          <SkeletonRows rows={5} />
+        </Panel>
+      </Page>
+    );
   }
 
   if (!allowed) {
@@ -77,7 +89,7 @@ function ChangeListPage() {
           actions={
             <Link
               to="/change-skills"
-              className="motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2"
+              className={buttonClass()}
             >
               {t('title')}
             </Link>
@@ -178,11 +190,23 @@ function ChangeDetailPage() {
   const { t } = useTranslation(['changeSkills', 'terminal', 'common']);
   const id = Number(useParams().id);
   const timezone = useTimezone();
-  const me = useMe().data;
+  const meQuery = useMe();
+  const me = meQuery.data;
   const role = me?.role;
   const allowed = role === 'admin' || role === 'operator';
   const detailQuery = useChangeRecord(id, allowed);
   const draftsQuery = useChangeSkills({ changeId: id }, allowed && id > 0);
+
+  if (meQuery.isPending) {
+    return (
+      <Page>
+        <Crumbs items={[{ label: t('changeSkills:change.title'), to: '/changes' }, { label: `#${id}` }]} />
+        <Panel>
+          <SkeletonRows rows={5} />
+        </Panel>
+      </Page>
+    );
+  }
 
   if (!allowed) {
     return (
@@ -212,7 +236,7 @@ function ChangeDetailPage() {
         <Crumbs items={[{ label: t('changeSkills:change.title'), to: '/changes' }, { label: `#${id}` }]} />
         <Panel>
           <EmptyState
-            tone="bad"
+            tone={missing ? 'neutral' : 'bad'}
             title={missing ? t('changeSkills:change.notFound') : t('changeSkills:change.loadFailed')}
             action={
               !missing ? (

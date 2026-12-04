@@ -2,14 +2,14 @@ import { MonitorSmartphone, MoreHorizontal, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatRecent } from '../../lib/format';
-import { useMe, useSystemInfo } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import {
   Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, IconButton,
-  Monogram, Panel, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useArrivals, type Tone,
+  Monogram, Panel, SkeletonRows, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useArrivals, type Tone,
 } from '../../ui';
 import { useBindings, useUnbind, type Binding } from '../imbot/api';
 import { useUpdateUser, useUsers, type Role, type UserRow } from './api';
-import { nameOf, TableSkeleton } from './parts';
+import { nameOf } from './parts';
 import { PasswordDialog, UserDialog } from './UserDialogs';
 
 const roleTone: Record<Role, Tone> = { admin: 'accent', operator: 'info', viewer: 'neutral' };
@@ -48,9 +48,9 @@ export function UsersSection() {
         title={<>{t('title')}{users.data && <span className="ml-2 font-normal tabular-nums text-dim">{items.length}</span>}</>}
         actions={users.data && <Button variant="primary" size="sm" onClick={() => open({ kind: 'create' })}><Plus size={15} aria-hidden />{t('create.action')}</Button>}
       >
-        {users.isPending && <TableSkeleton rows={4} label={t('loading')} />}
-        {users.isError && (
-          <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void users.refetch()}>{t('retry')}</Button>}>{users.error.message}</EmptyState>
+        {users.isPending && <SkeletonRows rows={4} label={t('loading')} />}
+        {users.isError && !users.data && (
+          <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void users.refetch()}>{t('retry')}</Button>}>{users.error.message}</EmptyState>
         )}
         {users.data && bindings.isError && (
           <p role="alert" className="ui-reveal flex items-center gap-2 border-b border-panel-2 px-4 py-2 text-[13px] text-bad">
@@ -58,7 +58,8 @@ export function UsersSection() {
             <Button size="sm" variant="ghost" disabled={bindings.isFetching} onClick={() => void bindings.refetch()}>{t('retry')}</Button>
           </p>
         )}
-        {users.data && (
+        {users.data && items.length === 0 && <EmptyState compact title={t('empty')} />}
+        {users.data && items.length > 0 && (
           <Table className="page-enter min-w-[760px]">
             <THead>
               <Tr>
@@ -131,7 +132,7 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
   onAction: (kind: 'edit' | 'password' | 'disable' | 'enable') => void;
 }) {
   const { t } = useTranslation(['users', 'imbot']);
-  const timezone = useSystemInfo().data?.site.timezone;
+  const timezone = useTimezone();
   // A disabled account fades back; the menu stays at full strength so it still reads as the way back.
   const faded = `motion-base transition-opacity ${user.disabled ? 'opacity-50' : ''}`;
 
@@ -184,7 +185,9 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
         </span>
       </Td>
       <Td className={`${faded} whitespace-nowrap text-muted`}>
-        <span title={formatDateTime(user.created_at, timezone)}>{formatRecent(user.created_at, timezone)}</span>
+        <Tooltip content={formatDateTime(user.created_at, timezone)}>
+          <span tabIndex={0} className="rounded-sm">{formatRecent(user.created_at, timezone)}</span>
+        </Tooltip>
       </Td>
       <Td className="text-right">
         <DropdownMenu>
@@ -199,10 +202,10 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
               <DropdownMenuItem disabled={self} onSelect={() => onAction('password')}>{t('menu.resetPassword')}</DropdownMenuItem>
             </SelfLocked>
             <SelfLocked self={self}>
-              <DropdownMenuItem disabled={self} onSelect={() => onAction(user.disabled ? 'enable' : 'disable')}>{user.disabled ? t('menu.enable') : t('menu.disable')}</DropdownMenuItem>
+              <DropdownMenuItem disabled={self} tone={user.disabled ? undefined : 'danger'} onSelect={() => onAction(user.disabled ? 'enable' : 'disable')}>{user.disabled ? t('menu.enable') : t('menu.disable')}</DropdownMenuItem>
             </SelfLocked>
             {bindings?.map(binding => (
-              <DropdownMenuItem key={binding.id} onSelect={() => onUnbind(binding)}>{t('menu.unbindIm', { platform: t(`imbot:platform.${binding.platform}`) })}</DropdownMenuItem>
+              <DropdownMenuItem key={binding.id} tone="danger" onSelect={() => onUnbind(binding)}>{t('menu.unbindIm', { platform: t(`imbot:platform.${binding.platform}`) })}</DropdownMenuItem>
             ))}
           </DropdownMenuContent>
         </DropdownMenu>

@@ -1,11 +1,10 @@
-import { Check, Copy, ExternalLink, RotateCcw, ShieldCheck } from 'lucide-react';
+import { ExternalLink, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { copyToClipboard } from '../../lib/clipboard';
 import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, Drawer, Spinner, toast, useKept } from '../../ui';
+import { Badge, Button, buttonClass, CopyButton, Drawer, Segmented, Spinner, toast, useKept } from '../../ui';
 import { formatSpan } from '../investigate/format';
 import { shortDigest } from './model';
 import {
@@ -50,7 +49,6 @@ export function StepDrawer({
   const retry = useRetryRunStep(run.id);
   const kept = useKept(target);
   const [selectedAttemptId, setSelectedAttemptId] = useState<number | null>(null);
-  const [copiedOp, setCopiedOp] = useState(false);
 
   const activeTarget = target ?? kept;
   const attempts = activeTarget?.attempts ?? [];
@@ -75,16 +73,6 @@ export function StepDrawer({
     (run.status === 'failed' || run.status === 'paused') &&
     run.can_start;
   const canResolve = selected ? canResolveUnknownStep(run, selected, currentUsername) : false;
-
-  async function handleCopyOp(opId: string) {
-    const ok = await copyToClipboard(opId);
-    if (ok) {
-      setCopiedOp(true);
-      window.setTimeout(() => setCopiedOp(false), 1600);
-    } else {
-      toast({ title: t('common:copyFailed'), tone: 'warn' });
-    }
-  }
 
   return (
     <Drawer
@@ -131,7 +119,7 @@ export function StepDrawer({
             {selected.request_id && (
               <Link
                 to={`/approvals?id=${selected.request_id}`}
-                className="motion-fast inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2"
+                className={buttonClass()}
               >
                 <ExternalLink size={13} aria-hidden />
                 {t('changeRuns:detail.openApproval')} #{selected.request_id}
@@ -166,22 +154,17 @@ export function StepDrawer({
       {activeTarget && (
         <div className="flex flex-col gap-5 px-5 py-4 text-[13px]">
           {attempts.length > 1 && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-dim">{t('changeRuns:detail.attempts')}:</span>
-              {attempts.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSelectedAttemptId(item.id)}
-                  className={
-                    selected?.id === item.id
-                      ? 'rounded-md border border-accent bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-text'
-                      : 'rounded-md border border-line bg-bg px-2 py-0.5 text-xs text-muted hover:border-line-strong hover:text-fg'
-                  }
-                >
-                  {t('changeRuns:detail.attempt', { count: item.attempt })}
-                </button>
-              ))}
+              <Segmented
+                value={String(selected?.id ?? '')}
+                onChange={value => setSelectedAttemptId(Number(value))}
+                label={t('changeRuns:detail.attempts')}
+                options={attempts.map(item => ({
+                  value: String(item.id),
+                  label: t('changeRuns:detail.attempt', { count: item.attempt }),
+                }))}
+              />
             </div>
           )}
 
@@ -216,14 +199,7 @@ export function StepDrawer({
                   <code className="min-w-0 flex-1 truncate font-mono text-xs text-code-fg">
                     {selected.op_id}
                   </code>
-                  <button
-                    type="button"
-                    aria-label={t('changeRuns:detail.opId')}
-                    onClick={() => void handleCopyOp(selected.op_id!)}
-                    className="rounded p-1 text-dim hover:bg-panel-2 hover:text-fg"
-                  >
-                    {copiedOp ? <Check size={12} className="text-ok" aria-hidden /> : <Copy size={12} aria-hidden />}
-                  </button>
+                  <CopyButton text={selected.op_id} label={t('changeRuns:detail.opId')} showText={false} size="xs" />
                 </dd>
               </div>
             )}
@@ -355,7 +331,7 @@ export function StepDrawer({
                     <tbody className="divide-y divide-panel-2 font-mono">
                       {(receipt.before?.installed_version || receipt.after?.installed_version) && (
                         <tr>
-                          <td className="px-3 py-2 font-sans text-muted">version</td>
+                          <td className="px-3 py-2 font-sans text-muted">{t('changeRuns:detail.stateVersion')}</td>
                           <td className="px-3 py-2 text-fg">{receipt.before?.installed_version || '—'}</td>
                           <td className={stateDiff.versionChanged ? 'px-3 py-2 font-semibold text-ok' : 'px-3 py-2 text-fg'}>
                             {receipt.after?.installed_version || '—'}
@@ -364,7 +340,7 @@ export function StepDrawer({
                       )}
                       {(receipt.before?.unit_active || receipt.after?.unit_active) && (
                         <tr>
-                          <td className="px-3 py-2 font-sans text-muted">unit</td>
+                          <td className="px-3 py-2 font-sans text-muted">{t('changeRuns:detail.stateUnit')}</td>
                           <td className="px-3 py-2 text-fg">{receipt.before?.unit_active || '—'}</td>
                           <td className={stateDiff.unitChanged ? 'px-3 py-2 font-semibold text-ok' : 'px-3 py-2 text-fg'}>
                             {receipt.after?.unit_active || '—'}

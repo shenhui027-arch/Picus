@@ -2,7 +2,7 @@ import { ArrowRight, ChevronDown, Clock, FilePlus2, Play, Sparkles } from 'lucid
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
-import { useMe } from '../../lib/session';
+import { useIsAdmin } from '../../lib/session';
 import { Badge, Button, buttonClass, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Spinner, toast, Tooltip } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import { CoverPreview } from '../reports/blocks/Thumbnails';
@@ -188,7 +188,7 @@ export function PresetBriefCards({ existingWorkflows = [], onEnableExisting }: {
 }) {
   const { t, i18n } = useTranslation('workflows');
   const navigate = useNavigate();
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const templates = useLocalTemplates();
   const enable = useEnableTemplate();
   const start = useStart();

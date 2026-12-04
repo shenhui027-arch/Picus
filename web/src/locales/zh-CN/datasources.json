@@ -1,6 +1,7 @@
 {
   "title": "数据源",
   "loading": "正在读取数据源",
+  "empty": "还没有数据源",
   "failed": "数据源读取失败",
   "retry": "重试",
   "columns": {

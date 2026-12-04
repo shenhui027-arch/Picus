@@ -16,7 +16,7 @@ export function PasswordPrompt({ onSkip, required = false }: { onSkip?: () => vo
   const logout = useLogout();
   return (
     <AuthLayout>
-      <h1 className="mb-7 text-2xl font-semibold leading-8 tracking-[-0.01em] text-white">{t(required ? 'requiredTitle' : 'title')}</h1>
+      <h1 className="mb-7 text-2xl font-semibold leading-8 tracking-[-0.01em] text-fg">{t(required ? 'requiredTitle' : 'title')}</h1>
       {/* A successful change turns both flags off in the cached user, which is what leaves this page. */}
       <PasswordForm
         size="lg"

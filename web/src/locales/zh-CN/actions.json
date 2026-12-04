@@ -432,7 +432,10 @@
       "join": "；"
     },
     "waitActive": "等待 {{unit}} 进入 active（最多 {{count}} 秒）",
-    "processes": "列出进程（PID、用户、CPU、内存、运行时长、进程名；不含命令行参数）"
+    "processes": "列出进程（PID、用户、CPU、内存、运行时长、进程名；不含命令行参数）",
+    "configBackup": "备份配置 {{path}}",
+    "configApply": "写入配置 {{path}}",
+    "configRestore": "恢复配置 {{path}}"
   },
   "refused": {
     "actions_disabled": "这台机器没有开放动作",

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { useCanOperate, useTimezone } from '../../lib/session';
-import { Ago, Button, EmptyState, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, useKept } from '../../ui';
+import { Ago, Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, useKept } from '../../ui';
 import { pageSize, useApproval, useApprovals, type ActionRequest, type ApprovalType, type Scope } from './api';
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
@@ -130,26 +130,28 @@ export function ApprovalsPage() {
                 <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{proposeButton}</span></Tooltip>
               )) : undefined}
             />
-            <div className="flex flex-wrap items-center gap-2">
-              <TabsList aria-label={t('scope.label')}>
-                {scopes.map(value => (
-                  <TabsTrigger key={value} value={value}>
-                    {t(`scope.${value}`)}
-                    {(counts[value] ?? 0) > 0 && (
-                      <Swap token={String(counts[value])}><span className={`rounded-full px-1.5 text-xs font-semibold leading-[18px] tabular-nums ${value === 'todo' ? 'bg-accent-soft text-accent-text' : 'bg-panel-2 text-muted'}`}>{counts[value]}</span></Swap>
-                    )}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              <Select value={type} onValueChange={value => update({ type: value, page: null })}>
-                <SelectTrigger aria-label={t('type.label')} className="ml-auto w-auto"><SelectValue /></SelectTrigger>
-                <SelectContent>{types.map(value => <SelectItem key={value} value={value}>{t(`type.${value}`)}</SelectItem>)}</SelectContent>
-              </Select>
+            <TabsList aria-label={t('scope.label')}>
+              {scopes.map(value => (
+                <TabsTrigger key={value} value={value}>
+                  {t(`scope.${value}`)}
+                  {(counts[value] ?? 0) > 0 && (
+                    <Swap token={String(counts[value])}><Badge tone={value === 'todo' ? 'accent' : 'neutral'}>{counts[value]}</Badge></Swap>
+                  )}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <FilterSelect
+                label={t('type.label')}
+                value={type}
+                onChange={value => update({ type: value, page: null })}
+                options={types.map(value => ({ value, label: t(`type.${value}`) }))}
+              />
             </div>
           </>
         )}
       >
-        {list.isPending && <div role="status" aria-label={t('propose.loading')}><SkeletonRows rows={5} /></div>}
+        {list.isPending && <SkeletonRows rows={5} label={t('propose.loading')} />}
         {list.isError && !list.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>
         )}

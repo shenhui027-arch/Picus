@@ -11,6 +11,7 @@ import {
   DialogFooter,
   EmptyState,
   Field,
+  IconButton,
   Input,
   Select,
   SelectContent,
@@ -334,32 +335,30 @@ function StartRunForm({
                           </span>
                           {unusable && <Badge tone="bad">{t('unbindable')}</Badge>}
                           <div className="flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              aria-label={t('moveUp')}
+                            <IconButton
+                              label={t('moveUp')}
                               disabled={idx === 0}
                               onClick={() => moveHost(role.name, idx, -1)}
-                              className="motion-fast grid size-6 place-items-center rounded text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-35"
+                              className="!size-6 text-muted"
                             >
                               <ArrowUp size={12} aria-hidden />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={t('moveDown')}
+                            </IconButton>
+                            <IconButton
+                              label={t('moveDown')}
                               disabled={idx === boundIds.length - 1}
                               onClick={() => moveHost(role.name, idx, 1)}
-                              className="motion-fast grid size-6 place-items-center rounded text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-35"
+                              className="!size-6 text-muted"
                             >
                               <ArrowDown size={12} aria-hidden />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={t('removeHost')}
+                            </IconButton>
+                            <IconButton
+                              tone="danger"
+                              label={t('removeHost')}
                               onClick={() => unbindHost(role.name, id)}
-                              className="motion-fast grid size-6 place-items-center rounded text-muted transition-colors hover:bg-bad-soft hover:text-bad-text"
+                              className="!size-6 text-muted"
                             >
                               <Trash2 size={12} aria-hidden />
-                            </button>
+                            </IconButton>
                           </div>
                         </li>
                       );
@@ -422,9 +421,11 @@ function StartRunForm({
               const errCode = tried ? validation.params[param.name] : undefined;
               const errText = errCode === 'required'
                 ? t('required')
-                : errCode === 'invalid_int' || errCode === 'invalid_enum'
+                : errCode === 'invalid_int'
                   ? t('invalidInt')
-                  : undefined;
+                  : errCode === 'invalid_enum'
+                    ? t('invalidEnum')
+                    : undefined;
               return (
                 <ParamControl
                   key={param.name}
@@ -455,7 +456,7 @@ function StartRunForm({
                   startRun.reset();
                   setEnvironment(event.target.value);
                 }}
-                placeholder="prod / staging"
+                placeholder={t('environmentPlaceholder')}
               />
               {knownEnvs.length > 0 && (
                 <ToggleChips

@@ -6,7 +6,7 @@ import '@xyflow/react/dist/base.css';
 import { Maximize, Minus, Plus, X } from 'lucide-react';
 import { createContext, memo, useContext, useEffect, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Tooltip } from '../../ui';
+import { IconButton, Tooltip } from '../../ui';
 import { motionMs, viewMotion } from '../topology/motion';
 import type { Catalog, RunStep, StepStatus } from './api';
 import { NODE_W, type StepNode, type TriggerNode, type WfEdge, type WfNode } from './model';
@@ -158,12 +158,12 @@ function EdgeView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
               </span>
             )}
             {deletable && (
-              <button
-                type="button" aria-label={t('editor.deleteEdge')} onClick={() => onDeleteEdge?.(id)}
-                className="wf-edge-delete grid size-5 place-items-center rounded-full border border-line-strong bg-panel text-muted hover:border-bad-line hover:bg-bad-soft hover:text-bad-text"
+              <IconButton
+                tone="danger" label={t('editor.deleteEdge')} onClick={() => onDeleteEdge?.(id)}
+                className="wf-edge-delete !size-5 rounded-full border border-line-strong bg-panel"
               >
                 <X size={11} strokeWidth={2.5} aria-hidden />
-              </button>
+              </IconButton>
             )}
           </div>
         </EdgeLabelRenderer>
@@ -178,17 +178,16 @@ const edgeTypes = { wf: EdgeView };
 function ZoomButtons({ onFit }: { onFit: () => void }) {
   const { t } = useTranslation('workflows');
   const flow = useReactFlow();
-  const button = 'motion-fast grid size-8 place-items-center text-muted transition-colors hover:bg-panel-2 hover:text-fg';
   return (
     <div className="absolute bottom-4 left-4 z-10 flex flex-col overflow-hidden rounded-lg border border-line-strong bg-panel shadow-lg shadow-black/30">
       <Tooltip content={t('canvas.zoomIn')} side="right">
-        <button type="button" aria-label={t('canvas.zoomIn')} className={`${button} border-b border-line`} onClick={() => void flow.zoomIn(viewMotion())}><Plus size={15} aria-hidden /></button>
+        <IconButton size="md" tooltip={false} label={t('canvas.zoomIn')} className="rounded-none border-b border-line text-muted" onClick={() => void flow.zoomIn(viewMotion())}><Plus size={15} aria-hidden /></IconButton>
       </Tooltip>
       <Tooltip content={t('canvas.zoomOut')} side="right">
-        <button type="button" aria-label={t('canvas.zoomOut')} className={`${button} border-b border-line`} onClick={() => void flow.zoomOut(viewMotion())}><Minus size={15} aria-hidden /></button>
+        <IconButton size="md" tooltip={false} label={t('canvas.zoomOut')} className="rounded-none border-b border-line text-muted" onClick={() => void flow.zoomOut(viewMotion())}><Minus size={15} aria-hidden /></IconButton>
       </Tooltip>
       <Tooltip content={t('canvas.fit')} side="right">
-        <button type="button" aria-label={t('canvas.fit')} className={button} onClick={onFit}><Maximize size={14} aria-hidden /></button>
+        <IconButton size="md" tooltip={false} label={t('canvas.fit')} className="rounded-none text-muted" onClick={onFit}><Maximize size={14} aria-hidden /></IconButton>
       </Tooltip>
     </div>
   );

@@ -1,8 +1,8 @@
 import * as PopoverPrimitive from '@radix-ui/react-popover';
-import { Braces, Search } from 'lucide-react';
+import { Braces } from 'lucide-react';
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Field, InfoTip, Input, Popover, PopoverContent, Textarea, Tooltip } from '../../ui';
+import { Field, IconButton, InfoTip, Input, Popover, PopoverContent, SearchBox, Textarea, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import type { Edge, Step, Trigger } from './api';
 import { ancestorsOf, incidentFields, outputFields, refText } from './model';
@@ -57,14 +57,9 @@ function RefList({ onPick }: { onPick: (path: string) => void }) {
     .filter(group => group.paths.length > 0);
   return (
     <div className="flex max-h-[min(380px,var(--radix-popover-content-available-height))] flex-col">
-      <label className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3">
-        <Search size={13} aria-hidden className="text-dim" />
-        <span className="sr-only">{t('refs.search')}</span>
-        <input
-          autoFocus data-quiet-focus value={query} onChange={event => setQuery(event.target.value)} placeholder={t('refs.search')}
-          className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim focus-visible:outline-none"
-        />
-      </label>
+      <div className="shrink-0 border-b border-line p-2">
+        <SearchBox value={query} onChange={setQuery} label={t('refs.search')} placeholder={t('refs.search')} className="w-full" />
+      </div>
       <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
         {shown.length === 0 && <p className="m-0 px-2.5 py-2 text-[13px] text-muted">{t('refs.none')}</p>}
         {shown.map(group => (
@@ -144,12 +139,12 @@ export function RefInput({ value, onChange, control, multiline, rows = 3, mono, 
         <Popover open={open} onOpenChange={setOpen}>
           <Tooltip content={t('refs.insert')}>
             <PopoverPrimitive.Trigger asChild>
-              <button
-                type="button" aria-label={t('refs.insert')}
-                className="motion-fast absolute right-1 top-1 grid size-6 place-items-center rounded-md text-dim transition-[background-color,color,opacity] hover:bg-panel-2 hover:text-accent-fg data-[state=open]:bg-accent-soft data-[state=open]:text-accent-text"
+              <IconButton
+                tooltip={false} label={t('refs.insert')}
+                className="absolute right-1 top-1 !size-6 text-dim hover:text-accent-fg data-[state=open]:bg-accent-soft data-[state=open]:text-accent-text"
               >
                 <Braces size={14} aria-hidden />
-              </button>
+              </IconButton>
             </PopoverPrimitive.Trigger>
           </Tooltip>
           <PopoverContent

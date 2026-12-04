@@ -5,12 +5,12 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
 import { copyToClipboard } from '../../lib/clipboard';
 import { formatDateTime } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
+import { useTimezone } from '../../lib/session';
 import {
   Button, ConfirmDialog, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, EmptyState, Field, InfoTip,
-  Input, Panel, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tr,
+  Input, Panel, SkeletonRows, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tr,
 } from '../../ui';
-import { FormError, TableSkeleton } from './parts';
+import { FormError } from './parts';
 
 const scopes = ['incidents', 'reports', 'topology', 'telemetry'] as const;
 type Scope = (typeof scopes)[number];
@@ -29,7 +29,7 @@ interface TokenRow {
 
 export function APITokensSection() {
   const { t } = useTranslation('settings', { keyPrefix: 'apiTokens' });
-  const timezone = useSystemInfo().data?.site.timezone;
+  const timezone = useTimezone();
   const client = useQueryClient();
   const tokens = useQuery({ queryKey: tokensKey, queryFn: () => api<{ items: TokenRow[]; total: number }>('/api-tokens') });
   const refresh = () => void client.invalidateQueries({ queryKey: tokensKey });
@@ -40,8 +40,8 @@ export function APITokensSection() {
   });
   return (
     <Panel title={t('title')} actions={<CreateTokenDialog onCreated={refresh} />} className="max-w-[1120px]">
-      {tokens.isPending && <TableSkeleton rows={3} label={t('loading')} />}
-      {tokens.isError && (
+      {tokens.isPending && <SkeletonRows rows={3} label={t('loading')} />}
+      {tokens.isError && !tokens.data && (
         <EmptyState compact tone="bad" title={t('loadFailed')} action={<Button size="sm" onClick={() => void tokens.refetch()}>{t('retry')}</Button>}>
           {tokens.error.message}
         </EmptyState>

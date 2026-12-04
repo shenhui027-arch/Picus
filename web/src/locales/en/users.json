@@ -1,6 +1,7 @@
 {
   "title": "Users",
   "loading": "Loading users",
+  "empty": "No users yet",
   "failed": "Couldn't load users",
   "retry": "Retry",
   "bindingsFailed": "Couldn't load IM bindings",

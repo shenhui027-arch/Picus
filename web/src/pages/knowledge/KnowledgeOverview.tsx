@@ -1,18 +1,16 @@
-import { FileText, FolderGit2, Search, TextSearch } from 'lucide-react';
+import { ChevronRight, FileText, FolderGit2, Search, TextSearch } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Button, Donut, EmptyState, Gauge, gridRow, PageHeader, Page, Panel, StatusPill, TagCell, type ChartSegment, type Tone } from '../../ui';
+import { Ago, BlockError, Button, Donut, EmptyState, Gauge, gridRow, PageHeader, Page, Panel, SkeletonRows, StatusPill, TagCell, type ChartSegment, type Tone } from '../../ui';
 import { OverviewCard } from '../overview/OverviewCard';
-import { docTypes, useDocumentList, useKnowledgeStats, useRepos, useVectorIndex, type DocType, type IndexState, type RepoStatus } from './api';
-import { AttrTags, needsReview, TypeBadge, useKnowledgeAccess } from './common';
+import { docTypes, useDocumentList, useKnowledgeStats, useRepos, useVectorIndex, type DocType, type RepoStatus } from './api';
+import { AttrTags, indexTone, needsReview, repoTone, TypeBadge, useKnowledgeAccess } from './common';
 import { ImportDialog } from './ImportDialog';
 import { KnowledgeTabs } from './KnowledgeTabs';
 
-const indexTone: Record<IndexState, Tone> = { off: 'neutral', unavailable: 'bad', building: 'info', partial: 'warn', ready: 'ok' };
-const repoTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
 // One shade of the accent per type, the same in the ring and its legend.
 const typeShade: Record<DocType, string> = {
   sop: 'var(--color-accent)',
@@ -22,7 +20,7 @@ const typeShade: Record<DocType, string> = {
 };
 const recentCount = 6;
 
-const percent = (ratio: number) => new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 }).format(ratio);
+const percent = (ratio: number) => formatNumber(ratio, { style: 'percent', maximumFractionDigits: 0 });
 
 /** The knowledge center's landing page: a way to search, the three sections as cards, and what changed lately. */
 export function KnowledgeOverview() {
@@ -88,14 +86,14 @@ export function KnowledgeOverview() {
           onChange={event => setQuery(event.target.value)}
           placeholder={t('overview.searchPlaceholder')}
           aria-label={t('tabs.search')}
-          className="motion-fast h-12 w-full rounded-xl border border-line bg-panel pl-11 pr-24 text-[15px] text-fg shadow-sm transition-[border-color,box-shadow] placeholder:text-dim focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15"
+          className="motion-fast h-12 w-full rounded-xl border border-line bg-panel pl-11 pr-4 text-[15px] text-fg shadow-sm transition-[border-color,box-shadow] placeholder:text-dim focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15"
         />
-        <kbd className="pointer-events-none absolute right-4 top-1/2 hidden -translate-y-1/2 rounded border border-line px-1.5 text-[11px] text-dim sm:block">Enter</kbd>
       </form>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-3">
         {stats.isPending ? (
-          [0, 1, 2].map(key => <Panel key={key} className="h-[156px] animate-pulse" children={null} />)
+          [0, 1, 2].map(key => <Panel key={key} className="ui-skeleton h-[156px]" children={null} />)
         ) : (
           <>
             <OverviewCard
@@ -117,15 +115,17 @@ export function KnowledgeOverview() {
               to="/knowledge?tab=search"
               icon={TextSearch}
               label={t('tabs.search')}
-              badge={indexBadge}
+              badge={index.isError ? { tone: 'bad', label: t('common:overview.states.error') } : indexBadge}
               value={s ? formatNumber(s.chunks) : '—'}
               unit={s ? t('overview.chunkUnit') : undefined}
               live={(s?.chunks ?? 0) > 0}
               visual={activeSpace && indexState !== 'off' && <Gauge ratio={activeSpace.coverage} tone={indexState ? indexTone[indexState] : 'accent'} size={52} label={t('tabs.search')} />}
               detail={
-                indexState === 'off' || !activeSpace
-                  ? t('index.off')
-                  : t('overview.semantic', { model: activeSpace.model, percent: percent(activeSpace.coverage) })
+                index.isError
+                  ? t('common:overview.defaultErrorHint')
+                  : indexState === 'off' || !activeSpace
+                    ? t('index.off')
+                    : t('overview.semantic', { model: activeSpace.model, percent: percent(activeSpace.coverage) })
               }
               action={t('common:overview.enter')}
             />
@@ -144,16 +144,19 @@ export function KnowledgeOverview() {
             />
           </>
         )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Panel
           className={docs > 0 || repoItems.length > 0 ? 'lg:col-span-2' : 'lg:col-span-3'}
           title={t('overview.recent')}
-          actions={docs > 0 && <Link to="/knowledge?tab=documents" className="text-xs font-medium text-muted hover:text-fg">{t('overview.allDocs')}</Link>}
+          actions={docs > 0 && <Link to="/knowledge?tab=documents" className="inline-flex items-center gap-0.5 text-xs font-medium text-muted hover:text-fg">{t('overview.allDocs')}<ChevronRight size={13} aria-hidden /></Link>}
         >
           {recent.isPending ? (
-            <div className="flex flex-col gap-2 px-4 py-3">{[0, 1, 2, 3].map(key => <div key={key} className="ui-skeleton h-9 rounded-lg" />)}</div>
+            <SkeletonRows rows={4} />
+          ) : recent.isError && !recent.data ? (
+            <BlockError message={recent.error.message} onRetry={() => void recent.refetch()} className="m-3" />
           ) : (recent.data?.items.length ?? 0) === 0 ? (
             <EmptyState
               title={t('overview.docsEmpty')}

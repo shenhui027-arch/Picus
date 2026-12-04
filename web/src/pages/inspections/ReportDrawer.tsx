@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, Drawer, EmptyState, Expand, Pagination, SkeletonRows, StatusDot, Switch, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr, type Tone } from '../../ui';
+import { Badge, Button, buttonClass, ConfirmDialog, Drawer, EmptyState, Expand, Pagination, SkeletonRows, StaleStrip, StatusDot, Switch, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr, type Tone } from '../../ui';
 import { formatSpan } from '../investigate/format';
 import { usePageBySource } from '../reports/api';
 import { ScorecardBlock, StatsBlock } from '../reports/blocks/CoreBlocks';
@@ -248,7 +248,7 @@ function Summary({
         {pageSummary && (
           <Link
             to={pageSummary.path}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-panel px-2.5 py-1 text-xs font-medium text-accent-fg hover:border-line-strong hover:underline"
+            className={buttonClass({ size: 'sm' })}
           >
             <span>{tInsp('drawer.openReportPage')}</span>
             <ExternalLink size={12} aria-hidden />
@@ -281,14 +281,15 @@ function Report({ runID, canOperate, onRun, runPending }: { runID: number; canOp
   const switchID = useId();
   const groups = useMemo(() => groupResults(run.data?.results ?? [], onlyProblems), [run.data, onlyProblems]);
 
-  if (run.isPending) return <div role="status" aria-label={t('loading')} className="px-5 py-4"><SkeletonRows rows={6} className="rounded-[10px] border border-line" /></div>;
-  if (run.isError) {
+  if (run.isPending) return <div className="px-5 py-4"><SkeletonRows rows={6} label={t('loading')} className="rounded-[10px] border border-line" /></div>;
+  if (run.isError && !run.data) {
     return <EmptyState tone="bad" title={t('report.failed')} action={<Button size="sm" onClick={() => void run.refetch()}>{t('retry')}</Button>}>{run.error.message}</EmptyState>;
   }
-  const detail = run.data;
+  const detail = run.data!;
   const running = active(detail.run);
   return (
     <div key={detail.run.id} className={`ui-swap flex flex-col gap-4 px-5 py-4 motion-fast transition-opacity ${run.isPlaceholderData ? 'opacity-60' : ''}`}>
+      {run.isError && <StaleStrip onRetry={() => void run.refetch()} />}
       <Summary run={detail.run} results={detail.results} pageSummary={pageQuery.summary} pageDetail={pageQuery.detail} />
       {running && detail.results.length === 0 && <SkeletonRows rows={4} className="rounded-[10px] border border-line" />}
       {detail.run.status === 'failed' && (
@@ -324,26 +325,26 @@ function History({ task, page, onPage, selected, onPick }: {
   const { t } = useTranslation('inspections');
   const timezone = useTimezone();
   const runs = useRuns(task.id, page, active(task.last_run));
-  if (runs.isPending) return <div role="status" aria-label={t('loading')}><SkeletonRows rows={5} /></div>;
-  if (runs.isError) return <EmptyState tone="bad" title={t('history.failed')} action={<Button size="sm" onClick={() => void runs.refetch()}>{t('retry')}</Button>}>{runs.error.message}</EmptyState>;
-  if (runs.data.items.length === 0) return <EmptyState title={t('history.empty')} />;
+  if (runs.isPending) return <SkeletonRows rows={5} label={t('loading')} />;
+  if (runs.isError && !runs.data) return <EmptyState tone="bad" title={t('history.failed')} action={<Button size="sm" onClick={() => void runs.refetch()}>{t('retry')}</Button>}>{runs.error.message}</EmptyState>;
+  if (runs.data!.items.length === 0) return <EmptyState title={t('history.empty')} />;
   return (
     <div className={`motion-fast transition-opacity ${runs.isPlaceholderData ? 'opacity-60' : ''}`}>
       <ul className="m-0 list-none p-0">
-        {runs.data.items.map(run => {
+        {runs.data!.items.map(run => {
           const current = run.id === selected;
           return (
             <li key={run.id} className="border-b border-panel-2">
               <button
                 type="button" onClick={() => onPick(run.id)} aria-current={current || undefined}
-                className={`motion-fast relative flex w-full items-center gap-3 px-5 py-2.5 text-left text-[13px] transition-colors focus-visible:-outline-offset-2 ${current ? 'bg-selected' : 'hover:bg-panel-2/50'}`}
+                className={`motion-fast relative flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 text-left text-[13px] transition-colors focus-visible:-outline-offset-2 ${current ? 'bg-selected' : 'hover:bg-panel-2/50'}`}
               >
                 <span aria-hidden className={`motion-fast absolute inset-y-0 left-0 w-[3px] bg-accent-fg transition-opacity ${current ? 'opacity-100' : 'opacity-0'}`} />
-                <Tooltip content={formatDateTime(run.created_at, timezone)}><span className="w-28 shrink-0 tabular-nums">{formatRecent(run.started_at ?? run.created_at, timezone)}</span></Tooltip>
-                <span className="w-32 shrink-0 truncate text-xs text-dim">{run.trigger === 'manual' ? t('history.manual', { name: run.triggered_by }) : t('history.schedule')}</span>
-                <span className="min-w-0 flex-1">
-                  {run.status === 'done' ? <CountBar counts={run.counts} />
-                    : active(run) ? <span className="inline-flex items-center gap-1.5 text-xs text-accent-fg"><Spinner size={13} />{t('runStatus.running')}</span>
+                <Tooltip content={formatDateTime(run.created_at, timezone)}><span className="shrink-0 tabular-nums">{formatRecent(run.started_at ?? run.created_at, timezone)}</span></Tooltip>
+                <span className="min-w-0 max-w-36 truncate text-xs text-dim">{run.trigger === 'manual' ? t('history.manual', { name: run.triggered_by }) : t('history.schedule')}</span>
+                <span className="min-w-[140px] flex-1">
+                  {run.status === 'done' ? <CountBar counts={run.counts} interactive={false} />
+                    : active(run) ? <Badge tone="accent"><span className="inline-flex items-center gap-1"><Spinner size={11} />{t('runStatus.running')}</span></Badge>
                       : <Badge tone="bad">{t('runStatus.failed')}</Badge>}
                 </span>
                 <span className="shrink-0 text-xs tabular-nums text-dim">{run.started_at && run.finished_at ? formatSpan(Date.parse(run.finished_at) - Date.parse(run.started_at)) : ''}</span>
@@ -352,7 +353,7 @@ function History({ task, page, onPage, selected, onPick }: {
           );
         })}
       </ul>
-      {runs.data.total > runsPageSize && <Pagination page={page} pageSize={runsPageSize} total={runs.data.total} onPage={onPage} />}
+      {runs.data!.total > runsPageSize && <Pagination page={page} pageSize={runsPageSize} total={runs.data!.total} onPage={onPage} />}
     </div>
   );
 }

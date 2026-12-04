@@ -186,7 +186,22 @@
     "incompatibleQueries": "Incompatible queries",
     "pickSelector": "Selector",
     "wholeSource": "Whole source",
-    "anySource": "Any authorized query"
+    "anySource": "Any authorized query",
+    "sourceKind": {
+      "metrics": "Metrics",
+      "logs": "Logs",
+      "traces": "Traces",
+      "promql": "Metrics query",
+      "loki": "Log query",
+      "tempo": "Trace query",
+      "alerts": "Alerts",
+      "incidents": "Incidents",
+      "topology": "Topology",
+      "devices": "Devices",
+      "kube": "Kubernetes",
+      "knowledge": "Knowledge",
+      "inspection": "Inspection"
+    }
   },
   "skillGap": {
     "skill_tools": "The skill's own tools {{tools}} run on hosts and can't be called from a workflow",
@@ -199,7 +214,15 @@
     "disabled": "Disabled",
     "pickChannel": "Choose a channel",
     "noChannels": "No notification channels yet",
-    "setUp": "Set one up"
+    "setUp": "Set one up",
+    "kind": {
+      "webhook": "Webhook",
+      "feishu": "Feishu",
+      "dingtalk": "DingTalk",
+      "wecom": "WeCom",
+      "email": "Email",
+      "slack": "Slack"
+    }
   },
   "propose": {
     "action": "Action",

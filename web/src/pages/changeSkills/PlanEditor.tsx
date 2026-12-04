@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   Button,
   Field,
+  IconButton,
   Input,
   Panel,
   Select,
@@ -346,16 +347,16 @@ export function PlanEditor({
                     />
                   )}
                 </Field>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t('plan.remove')}
+                <IconButton
+                  size="md"
+                  tone="danger"
+                  label={t('plan.remove')}
                   onClick={() =>
                     update(prev => ({ ...prev, roles: prev.roles.filter((_, i) => i !== idx) }))
                   }
                 >
                   <Trash2 size={14} aria-hidden />
-                </Button>
+                </IconButton>
               </div>
             ))}
           </div>
@@ -415,10 +416,10 @@ export function PlanEditor({
                     />
                   )}
                 </Field>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t('plan.remove')}
+                <IconButton
+                  size="md"
+                  tone="danger"
+                  label={t('plan.remove')}
                   onClick={() =>
                     update(prev => ({
                       ...prev,
@@ -427,7 +428,7 @@ export function PlanEditor({
                   }
                 >
                   <Trash2 size={14} aria-hidden />
-                </Button>
+                </IconButton>
               </div>
             ))}
           </div>
@@ -533,16 +534,16 @@ export function PlanEditor({
                   />
                   {t('plan.required')}
                 </label>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t('plan.remove')}
+                <IconButton
+                  size="md"
+                  tone="danger"
+                  label={t('plan.remove')}
                   onClick={() =>
                     update(prev => ({ ...prev, params: prev.params.filter((_, i) => i !== idx) }))
                   }
                 >
                   <Trash2 size={14} aria-hidden />
-                </Button>
+                </IconButton>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_100px_100px]">
                 <Field label={t('plan.paramValues')}>
@@ -642,7 +643,7 @@ export function PlanEditor({
           {state.steps.map((step, idx) => (
             <div key={idx} className="flex flex-col gap-3 p-4">
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-[88px_150px_140px_minmax(0,1fr)_auto] sm:items-end">
-                <Field label="ID">
+                <Field label={t('plan.stepId')}>
                   {control => (
                     <Input
                       {...control}
@@ -718,16 +719,16 @@ export function PlanEditor({
                     />
                   )}
                 </Field>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t('plan.remove')}
+                <IconButton
+                  size="md"
+                  tone="danger"
+                  label={t('plan.remove')}
                   onClick={() =>
                     update(prev => ({ ...prev, steps: prev.steps.filter((_, i) => i !== idx) }))
                   }
                 >
                   <Trash2 size={14} aria-hidden />
-                </Button>
+                </IconButton>
               </div>
 
               <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
@@ -940,16 +941,16 @@ export function PlanEditor({
                   />
                 )}
               </Field>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={t('plan.remove')}
+              <IconButton
+                size="md"
+                tone="danger"
+                label={t('plan.remove')}
                 onClick={() =>
                   update(prev => ({ ...prev, rollback: prev.rollback.filter((_, i) => i !== idx) }))
                 }
               >
                 <Trash2 size={14} aria-hidden />
-              </Button>
+              </IconButton>
             </div>
           ))}
         </div>

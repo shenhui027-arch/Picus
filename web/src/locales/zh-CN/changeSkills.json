@@ -8,7 +8,7 @@
   "list": {
     "empty": "还没有从变更提炼的技能",
     "all": "全部",
-    "loadFailed": "变更技能列表加载失败",
+    "loadFailed": "变更技能列表读取失败",
     "filteredByChange": "仅看变更 #{{id}}",
     "clearFilter": "查看全部",
     "columns": {
@@ -60,7 +60,7 @@
     "sourceOutcome": "变更结果",
     "openQuestions": "待确认",
     "copyDigest": "复制摘要",
-    "loadFailed": "草稿详情加载失败",
+    "loadFailed": "草稿详情读取失败",
     "notFound": "技能草稿不存在",
     "backToList": "返回列表",
     "digestCopied": "已复制摘要",
@@ -154,6 +154,7 @@
     "kind": "变更类型",
     "title": "标题",
     "stepTitle": "步骤名称",
+    "stepId": "步骤 ID",
     "phaseLabel": "阶段",
     "role": "角色",
     "order": "顺序 {{order}}",
@@ -245,7 +246,7 @@
   "change": {
     "title": "变更记录",
     "notFound": "变更记录不存在",
-    "loadFailed": "变更记录加载失败",
+    "loadFailed": "变更记录读取失败",
     "empty": "还没有变更记录",
     "pastEnd": "这一页没有内容了",
     "lastPage": "回到最后一页（第 {{page}} 页）",

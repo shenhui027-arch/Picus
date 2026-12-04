@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatTokens, fullTokens, outputPresets, readTokens, tokenInput, tokenPresets } from '../../lib/tokens';
-import { Button, InfoTip, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '../../ui';
+import { Button, InfoTip, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Tooltip } from '../../ui';
 import { capabilities, type Capability, type InputLimitSource, type PrefixCheck, type Provider } from './api';
 
 export type ProviderStatus = 'untested' | 'ok' | 'failed' | 'disabled';
@@ -271,16 +271,17 @@ export function ContextWindowButton({ value, onSave, saving }: { value: number; 
   };
   return (
     <Popover open={open} onOpenChange={next => { setOpen(next); if (next) setText(tokenInput(value)); }}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('models.contextEdit', { value: value > 0 ? fullTokens(value) : t('edit.contextPlaceholder') })}
-          title={value > 0 ? t('models.context', { tokens: fullTokens(value) }) : undefined}
-          className={`h-7 min-w-12 shrink-0 rounded-md px-1.5 text-right text-xs tabular-nums motion-fast transition-colors hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 ${value > 0 ? 'text-muted' : 'text-warn'}`}
-        >
-          {value > 0 ? formatTokens(value) : t('models.contextUnknown')}
-        </button>
-      </PopoverTrigger>
+      <Tooltip content={value > 0 ? t('models.context', { tokens: fullTokens(value) }) : ''} disabled={value <= 0}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('models.contextEdit', { value: value > 0 ? fullTokens(value) : t('edit.contextPlaceholder') })}
+            className={`h-7 min-w-12 shrink-0 rounded-md px-1.5 text-right text-xs tabular-nums motion-fast transition-colors hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 ${value > 0 ? 'text-muted' : 'text-warn'}`}
+          >
+            {value > 0 ? formatTokens(value) : t('models.contextUnknown')}
+          </button>
+        </PopoverTrigger>
+      </Tooltip>
       <PopoverContent align="end" className="flex w-[264px] flex-col gap-2.5">
         <form onSubmit={event => { event.preventDefault(); save(); }} className="flex flex-col gap-2.5">
           <TokenField id={id} label={t('edit.context')} tip={t('edit.contextTip')} value={text} initial={value} onChange={setText} presets={tokenPresets} invalidText={t('edit.contextInvalid')} disabled={saving} autoFocus />

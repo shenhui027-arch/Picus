@@ -2,11 +2,15 @@ import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
 import { dayKey, formatDateTime } from '../../lib/format';
-import { useMe, useSystemInfo } from '../../lib/session';
-import { type DocType, type Highlights, type KnowledgeDocument } from './api';
+import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
+import { buttonClass, SkeletonRows, type Tone } from '../../ui';
+import { type DocType, type Highlights, type IndexState, type KnowledgeDocument, type RepoStatus } from './api';
 import { splitByTerms } from './termRanges';
 
-const markClass = 'rounded-[3px] bg-mark px-0.5 text-white';
+const markClass = 'rounded-[3px] bg-mark px-0.5 text-fg';
+
+export const indexTone: Record<IndexState, Tone> = { off: 'neutral', unavailable: 'bad', building: 'info', partial: 'warn', ready: 'ok' };
+export const repoTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
 
 /** A search hit inside text. */
 export function Mark({ children }: { children?: ReactNode }) {
@@ -40,7 +44,7 @@ export function TermHighlighted({ text, terms }: { text: string; terms: string[]
 
 /** Date formatters bound to the site's time zone and the chosen language. */
 export function useDateFormat() {
-  const siteZone = useSystemInfo().data?.site.timezone;
+  const siteZone = useTimezone();
   return useMemo(() => {
     const timeZone = siteZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     return {
@@ -63,9 +67,9 @@ export const needsReview = (doc: Pick<KnowledgeDocument, 'needs_review' | 'repo_
 
 /** What the signed-in user may do with documents. */
 export function useKnowledgeAccess() {
-  const role = useMe().data?.role;
-  const operator = role === 'operator' || role === 'admin';
-  return { canImport: operator, canEdit: operator, canDelete: role === 'admin', canManageRepos: role === 'admin' };
+  const operator = useCanOperate();
+  const isAdmin = useIsAdmin();
+  return { canImport: operator, canEdit: operator, canDelete: isAdmin, canManageRepos: isAdmin };
 }
 
 /**
@@ -102,13 +106,13 @@ export function withParams(current: URLSearchParams, changes: Record<string, str
 }
 
 /** A document's service and environment as quiet tags after its path line; nothing when neither is set. */
-export function AttrTags({ doc }: { doc: Pick<KnowledgeDocument, 'service' | 'environment'> }) {
+export function AttrTags({ doc, spaced = true }: { doc: Pick<KnowledgeDocument, 'service' | 'environment'>; spaced?: boolean }) {
   const { t } = useTranslation('knowledge');
   const tags = (['service', 'environment'] as const).filter(key => doc[key] !== '');
   return (
     <>
       {tags.map(key => (
-        <span key={key} className="ml-1.5 inline-block rounded bg-panel-2 px-1.5 align-top font-sans text-xs leading-[18px] text-muted">
+        <span key={key} className={`${spaced ? 'ml-1.5 ' : ''}inline-block max-w-full truncate rounded bg-panel-2 px-1.5 align-top font-sans text-xs leading-[18px] text-muted`}>
           <span className="sr-only">{t(`attrs.${key}`)} </span>
           {doc[key]}
         </span>
@@ -118,14 +122,10 @@ export function AttrTags({ doc }: { doc: Pick<KnowledgeDocument, 'service' | 'en
 }
 
 /** Class names for a link that looks like a secondary button (`<Link>` or `<a>`). */
-export const actionLink = 'motion-fast inline-flex h-8 shrink-0 items-center rounded-lg border border-line-strong px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
+export const actionLink = buttonClass();
 
 /** A stand-in for rows that are still loading; the first load of a list or panel only. */
 export function RowsSkeleton({ rows = 4 }: { rows?: number }) {
   const { t } = useTranslation('knowledge');
-  return (
-    <div role="status" aria-label={t('common:loading')} className="flex flex-col gap-3 px-4 py-4">
-      {Array.from({ length: rows }, (_, index) => <span key={index} aria-hidden className="ui-skeleton h-5 w-full rounded-md" />)}
-    </div>
-  );
+  return <SkeletonRows rows={rows} label={t('common:loading')} />;
 }

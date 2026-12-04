@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
-import { Button, InfoTip, Input } from '../../ui';
+import { BlockError, IconButton, InfoTip, SearchBox, Tooltip } from '../../ui';
 import { codeLink, useFileSymbols, useGraphLookup, type GraphSymbol, type SymbolKind } from './api';
 import { Mark, RepoReason } from './common';
 
@@ -49,9 +49,11 @@ interface CodeAt {
 function KindMark({ kind }: { kind: SymbolKind }) {
   const { t } = useTranslation('knowledge');
   return (
-    <span title={t(`symbols.kind.${kind}`)} className="grid size-4 shrink-0 place-items-center rounded bg-panel-2 font-mono text-[10px] font-semibold leading-none text-accent-fg">
-      {kindMark[kind]}
-    </span>
+    <Tooltip content={t(`symbols.kind.${kind}`)}>
+      <span className="grid size-4 shrink-0 place-items-center rounded bg-panel-2 font-mono text-[10px] font-semibold leading-none text-accent-fg">
+        {kindMark[kind]}
+      </span>
+    </Tooltip>
   );
 }
 
@@ -106,7 +108,7 @@ function Outline({ at, symbols }: { at: CodeAt; symbols: GraphSymbol[] }) {
         <h2 className="m-0 text-sm font-semibold">{t('symbols.title')}</h2>
         <span className="text-xs tabular-nums text-dim">{formatNumber(symbols.length)}</span>
       </div>
-      {symbols.length > 8 && <Input value={filter} onChange={event => setFilter(event.target.value)} placeholder={t('symbols.filter')} aria-label={t('symbols.filter')} />}
+      {symbols.length > 8 && <SearchBox value={filter} onChange={setFilter} label={t('symbols.filter')} placeholder={t('symbols.filter')} />}
       <ul className="m-0 flex list-none flex-col p-0">
         {shown.map(({ symbol: s, depth }) => (
           <li key={`${s.start_line}:${s.name}`}>
@@ -136,19 +138,13 @@ function SectionTitle({ title, count }: { title: string; count?: number }) {
 
 /** What a lookup is still doing, or why it failed, in one line with a retry. */
 function LookupState({ query, empty }: { query: { isPending: boolean; isError: boolean; error: Error | null; refetch: () => void }; empty: string | null }) {
-  const { t } = useTranslation('knowledge');
   if (query.isPending) return <PaneSkeleton />;
   // A version without a code graph is ordinary (any commit but the source's code version): a fact, not a failure.
   if (query.error instanceof ApiError && (query.error.code === 'knowledge.graph_not_built' || query.error.code === 'knowledge.graph_stale')) {
     return <p className="m-0 px-2 text-[13px] text-dim">{query.error.message}</p>;
   }
   if (query.isError) {
-    return (
-      <div className="flex items-center gap-2 px-2 text-[13px] text-bad-text">
-        <span className="min-w-0 flex-1">{query.error?.message}</span>
-        <Button size="sm" onClick={() => query.refetch()}>{t('retry')}</Button>
-      </div>
-    );
+    return <BlockError message={query.error?.message ?? ''} onRetry={() => query.refetch()} className="mx-2" />;
   }
   return empty ? <p className="m-0 px-2 text-[13px] text-dim">{empty}</p> : null;
 }
@@ -165,10 +161,10 @@ function Lookup({ at, name, onBack }: { at: CodeAt; name: string; onBack: () => 
   return (
     <div key={name} className="ui-reveal flex flex-col gap-1">
       <div className="flex items-center gap-1">
-        <button type="button" onClick={onBack} aria-label={t('symbols.back')} className="motion-fast grid size-7 shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg">
+        <IconButton label={t('symbols.back')} onClick={onBack}>
           <ChevronLeft size={16} aria-hidden />
-        </button>
-        <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold" title={name}>{name}</span>
+        </IconButton>
+        <Tooltip content={name}><span tabIndex={0} className="min-w-0 flex-1 truncate rounded-sm font-mono text-sm font-semibold">{name}</span></Tooltip>
         <InfoTip side="left">{t('symbols.byName')}</InfoTip>
       </div>
       {sourceError && <p className="m-0 px-2 text-xs text-warn"><RepoReason code={sourceError} /></p>}
@@ -182,9 +178,11 @@ function Lookup({ at, name, onBack }: { at: CodeAt; name: string; onBack: () => 
             <Link to={symbolLink(at, def.path, def.start_line, def.end_line, name)} className={`${row} flex-col items-stretch gap-0.5`}>
               <span className="flex min-w-0 items-center gap-2">
                 <KindMark kind={def.kind} />
-                <span className="min-w-0 flex-1 truncate text-left text-xs text-muted" dir="rtl" title={def.path}>
-                  <bdi>{def.path}</bdi>
-                </span>
+                <Tooltip content={def.path}>
+                  <span className="min-w-0 flex-1 truncate text-left text-xs text-muted" dir="rtl">
+                    <bdi>{def.path}</bdi>
+                  </span>
+                </Tooltip>
                 <span className="shrink-0 font-mono text-[11px] tabular-nums text-dim">L{def.start_line}</span>
               </span>
               {def.signature && (
@@ -204,15 +202,19 @@ function Lookup({ at, name, onBack }: { at: CodeAt; name: string; onBack: () => 
       <div className="flex flex-col gap-1.5">
         {files.map(file => (
           <div key={file.path} className="flex flex-col">
-            <span className="truncate px-2 text-left text-xs text-muted" dir="rtl" title={file.path}>
-              <bdi>{file.path}</bdi>
-            </span>
+            <Tooltip content={file.path}>
+              <span tabIndex={0} className="truncate rounded-sm px-2 text-left text-xs text-muted" dir="rtl">
+                <bdi>{file.path}</bdi>
+              </span>
+            </Tooltip>
             {file.lines.map(ref => (
               <Link key={ref.line} to={symbolLink(at, file.path, ref.line, ref.line, name)} className={`${row} items-baseline py-0.5`}>
                 <span className="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-dim">{ref.line}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-code-fg" title={ref.symbol || undefined}>
-                  {ref.text ? <IdentifierHighlighted text={ref.text} name={name} /> : <span className="text-dim">{ref.symbol}</span>}
-                </span>
+                <Tooltip content={ref.symbol} disabled={!ref.symbol}>
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs text-code-fg">
+                    {ref.text ? <IdentifierHighlighted text={ref.text} name={name} /> : <span className="text-dim">{ref.symbol}</span>}
+                  </span>
+                </Tooltip>
               </Link>
             ))}
           </div>

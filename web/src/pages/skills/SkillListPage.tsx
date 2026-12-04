@@ -2,8 +2,8 @@ import { ArrowDownWideNarrow } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
-import { useIsAdmin, useMe } from '../../lib/session';
-import { Badge, Button, EmptyState, PageHeader, PinnedPage, SearchBox, ToggleChips, Tooltip, useKept } from '../../ui';
+import { useCanOperate, useIsAdmin } from '../../lib/session';
+import { Badge, Button, EmptyState, PageHeader, PinnedPage, SearchBox, StaleStrip, ToggleChips, Tooltip, useKept } from '../../ui';
 import { useSkills, type Skill } from './api';
 import { FromChangeBadge, SourceTag, StateText, ToolTags, useCategoryLabel } from './parts';
 import { SkillDrawer } from './SkillDrawer';
@@ -46,12 +46,11 @@ function SkillCard({ skill, selected, canViewRevision, onOpen }: { skill: Skill;
           <SourceTag source={skill.source} />
         </div>
       </div>
-      <p
-        title={skill.display_description || skill.description}
-        className="line-clamp-2 min-h-10 text-[13px] leading-5 text-muted"
-      >
-        {skill.display_description || skill.description}
-      </p>
+      <Tooltip content={skill.display_description || skill.description} disabled={!(skill.display_description || skill.description)}>
+        <p className="line-clamp-2 min-h-10 text-[13px] leading-5 text-muted">
+          {skill.display_description || skill.description}
+        </p>
+      </Tooltip>
       <ToolTags tools={skill.tools} max={3} />
       <div className="mt-auto flex items-center gap-3 border-t border-panel-2 pt-2.5 text-xs text-dim">
         <StateText skill={skill} />
@@ -102,8 +101,7 @@ export function SkillListPage() {
   const categoryLabel = useCategoryLabel();
   const skills = useSkills();
   const isAdmin = useIsAdmin();
-  const meRole = useMe().data?.role;
-  const canViewRevision = meRole === 'admin' || meRole === 'operator';
+  const canViewRevision = useCanOperate();
   const navigate = useNavigate();
   const location = useLocation();
   const [query, setQuery] = useState('');
@@ -173,7 +171,9 @@ export function SkillListPage() {
             actions={isAdmin && (
               <>
                 <Button onClick={() => setUploading({ key: Date.now(), open: true })}>{t('upload.button')}</Button>
-                <Button variant="primary" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button>
+                {!(skills.data && items.length === 0) && (
+                  <Button variant="primary" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button>
+                )}
               </>
             )}
           />
@@ -191,14 +191,15 @@ export function SkillListPage() {
                     { value: 'user', label: t('list.chipUser', { count: userCount }) },
                   ]}
                 />
-                <Tooltip content={t('list.sortByUses')}>
-                  <button
-                    type="button" aria-pressed={byUses} onClick={() => setByUses(!byUses)} aria-label={t('list.sortByUses')}
-                    className={`motion-fast ml-auto inline-flex size-[30px] items-center justify-center rounded-lg transition-[background-color,color] ${byUses ? 'bg-accent-soft text-accent-text' : 'text-dim hover:bg-panel hover:text-fg'}`}
-                  >
-                    <ArrowDownWideNarrow size={15} aria-hidden />
-                  </button>
-                </Tooltip>
+                <Button
+                  variant="secondary"
+                  aria-pressed={byUses}
+                  onClick={() => setByUses(!byUses)}
+                  className={`ml-auto ${byUses ? 'border-accent bg-accent-soft text-accent-text hover:bg-accent-soft' : ''}`}
+                >
+                  <ArrowDownWideNarrow size={14} aria-hidden />
+                  {t('list.sortByUses')}
+                </Button>
               </div>
               {categories.length > 0 && (
                 <ToggleChips
@@ -213,14 +214,15 @@ export function SkillListPage() {
       )}
     >
       {skills.isPending && <SkeletonCards />}
-      {skills.isError && (
+      {skills.isError && !skills.data && (
         <div className="rounded-[10px] border border-line bg-panel">
           <EmptyState tone="bad" title={t('list.loadFailed')} action={<Button size="sm" onClick={() => void skills.refetch()}>{t('retry')}</Button>}>{skills.error.message}</EmptyState>
         </div>
       )}
+      {skills.isError && skills.data && <StaleStrip className="mb-3" onRetry={() => void skills.refetch()} />}
       {skills.data && items.length === 0 && (
         <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState title={t('list.emptyTitle')} action={isAdmin ? <Button size="sm" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button> : undefined} />
+          <EmptyState title={t('list.emptyTitle')} action={isAdmin ? <Button variant="primary" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button> : undefined} />
         </div>
       )}
       {items.length > 0 && (

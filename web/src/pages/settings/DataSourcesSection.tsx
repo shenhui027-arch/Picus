@@ -3,14 +3,14 @@ import { Check, Link2Off, Pencil, PlugZap, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
-import { useComponents, useSystemInfo, type ComponentStatus } from '../../lib/session';
+import { useComponents, useTimezone, type ComponentStatus } from '../../lib/session';
 import {
-  Badge, Button, EmptyState, IconButton, Panel, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, type Tone,
+  Badge, Button, EmptyState, IconButton, Panel, SkeletonRows, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, type Tone,
 } from '../../ui';
 import { savedDraft, useSources, useTestSource, type Source, type SourceKind, type UnboundSource } from './api';
 import { CapabilitiesPanel } from './CapabilitiesPanel';
 import { SourceDrawer } from './SourceDrawer';
-import { probeText, TableSkeleton } from './parts';
+import { probeText } from './parts';
 
 const statusTone: Record<ComponentStatus['status'], Tone> = { ok: 'ok', down: 'bad', not_configured: 'neutral' };
 
@@ -45,11 +45,12 @@ export function DataSourcesSection() {
         </div>
       )}
       <Panel title={t('title')} className="overflow-x-auto">
-        {sources.isPending && <TableSkeleton rows={5} label={t('loading')} />}
-        {sources.isError && (
-          <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void sources.refetch()}>{t('retry')}</Button>}>{sources.error.message}</EmptyState>
+        {sources.isPending && <SkeletonRows rows={5} label={t('loading')} />}
+        {sources.isError && !sources.data && (
+          <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void sources.refetch()}>{t('retry')}</Button>}>{sources.error.message}</EmptyState>
         )}
-        {sources.data && (
+        {sources.data && sources.data.items.length === 0 && <EmptyState compact title={t('empty')} />}
+        {sources.data && sources.data.items.length > 0 && (
           <Table className="page-enter min-w-[760px]">
             <THead>
               <Tr>
@@ -88,7 +89,7 @@ export function DataSourcesSection() {
 
 function SourceRow({ source, status, statusLoading, selected, onEdit }: { source: Source; status?: ComponentStatus; statusLoading: boolean; selected: boolean; onEdit: () => void }) {
   const { t } = useTranslation(['datasources', 'home']);
-  const system = useSystemInfo();
+  const timezone = useTimezone();
   const client = useQueryClient();
   const test = useTestSource();
   // The icon shows the outcome for a moment after a test, then goes back to the plug.
@@ -112,7 +113,7 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
     });
 
   const updated = source.origin === 'saved' && source.updated_at
-    ? t('origin.savedBy', { who: source.updated_by || '—', when: formatRecent(source.updated_at, system.data?.site.timezone) })
+    ? t('origin.savedBy', { who: source.updated_by || '—', when: formatRecent(source.updated_at, timezone) })
     : t('origin.defaultTip');
 
   return (
@@ -135,9 +136,9 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
       </Td>
       <Td className="max-w-0">
         {source.grafana_uid
-          ? <span className="flex min-w-0 items-center gap-1.5"><Badge tone="accent">Grafana</Badge><span className="truncate" title={source.grafana_name}>{source.grafana_name}</span></span>
+          ? <span className="flex min-w-0 items-center gap-1.5"><Badge tone="accent">Grafana</Badge><Tooltip content={source.grafana_name}><span tabIndex={0} className="truncate rounded-sm">{source.grafana_name}</span></Tooltip></span>
           : source.url
-            ? <span className="block truncate font-mono text-xs text-code-fg" title={source.url}>{source.url}</span>
+            ? <Tooltip content={source.url}><span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-code-fg">{source.url}</span></Tooltip>
             : <span className="text-dim">{t('notConfigured')}</span>}
       </Td>
       <Td className="text-muted">{source.grafana_uid ? '—' : t(`auth.${source.auth_type}`)}</Td>

@@ -1,8 +1,8 @@
-import { LayoutGrid, List, MoreHorizontal, Search, Trash2 } from 'lucide-react';
+import { LayoutGrid, List, MoreHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, InfoTip, Input, PageHeader, Pagination, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterSelect, IconButton, InfoTip, PageHeader, Pagination, PinnedPage, SearchBox, Segmented, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
 import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, type AttrFilter, type DocType, type KnowledgeDocument } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
@@ -14,9 +14,6 @@ import { KnowledgeTabs } from './KnowledgeTabs';
 import { PackImportDialog, PackImportWatcher } from './PackImportDialog';
 import { UnresolvedLinksDialog } from './UnresolvedLinksDialog';
 import { VectorIndexOffInline, VectorIndexPanel } from './VectorIndexPanel';
-
-/** Radix Select cannot hold an empty value, so "all types" is this stand-in. */
-const allTypes = 'all';
 
 /** The knowledge base page: compact stats summary, document cards or table. */
 export function KnowledgeListPage() {
@@ -140,26 +137,26 @@ export function KnowledgeListPage() {
       <VectorIndexPanel hideOff={!stats.isError} />
 
       <div className="flex flex-wrap items-center gap-2">
-        <FilterBox label={t('list.filter.type')}>
-          <Select
-            value={type === '' ? allTypes : type}
-            onValueChange={value => {
-              setParams(current => withParams(current, { type: value === allTypes ? '' : value }));
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label={t('list.filter.type')} className="h-6 w-auto min-w-24 border-0 bg-transparent px-1"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value={allTypes}>{t('list.filter.all')}</SelectItem>
-              {docTypes.map(value => <SelectItem key={value} value={value}>{t(`type.${value}`)}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </FilterBox>
+        <FilterSelect<DocType | ''>
+          label={t('list.filter.type')}
+          value={type}
+          onChange={value => {
+            setParams(current => withParams(current, { type: value }));
+            setPage(1);
+          }}
+          options={[
+            { value: '', label: t('list.filter.all') },
+            ...docTypes.map(value => ({ value, label: t(`type.${value}`) })),
+          ]}
+        />
         <AttrFilters value={attrs} onChange={chooseAttrs} />
-        <div className="relative min-w-[220px] flex-1 sm:max-w-[260px]">
-          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" aria-hidden />
-          <Input type="search" aria-label={t('list.filter.text')} placeholder={t('list.filter.textPlaceholder')} value={input} onChange={event => setInput(event.target.value)} className="pl-8" />
-        </div>
+        <SearchBox
+          value={input}
+          onChange={setInput}
+          label={t('list.filter.text')}
+          placeholder={t('list.filter.textPlaceholder')}
+          className="min-w-[220px] flex-1 sm:max-w-[260px]"
+        />
         <div className="ml-auto flex items-center gap-2">
           {canEdit && s && s.unresolved_links > 0 && (
             <button type="button" onClick={() => setUnresolved(true)} className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-panel hover:text-fg">
@@ -167,36 +164,41 @@ export function KnowledgeListPage() {
               <span className="tabular-nums text-dim">{formatNumber(s.unresolved_links)}</span>
             </button>
           )}
-          <div role="group" aria-label={t('list.viewMode.label')} className="inline-flex rounded-lg border border-line bg-bg p-0.5">
-            <button
-              type="button"
-              aria-pressed={viewMode === 'cards'}
-              aria-label={t('list.viewMode.cards')}
-              title={t('list.viewMode.cards')}
-              onClick={() => setViewOverride('cards')}
-              className={`grid size-7 place-items-center rounded-md motion-fast transition-colors ${viewMode === 'cards' ? 'bg-panel-2 text-fg' : 'text-dim hover:text-fg'}`}
-            >
-              <LayoutGrid size={14} aria-hidden />
-            </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === 'table'}
-              aria-label={t('list.viewMode.table')}
-              title={t('list.viewMode.table')}
-              onClick={() => setViewOverride('table')}
-              className={`grid size-7 place-items-center rounded-md motion-fast transition-colors ${viewMode === 'table' ? 'bg-panel-2 text-fg' : 'text-dim hover:text-fg'}`}
-            >
-              <List size={14} aria-hidden />
-            </button>
-          </div>
+          <Segmented<'cards' | 'table'>
+            value={viewMode}
+            onChange={setViewOverride}
+            label={t('list.viewMode.label')}
+            options={[
+              {
+                value: 'cards',
+                label: (
+                  <Tooltip content={t('list.viewMode.cards')}>
+                    <span className="inline-flex items-center" aria-label={t('list.viewMode.cards')}>
+                      <LayoutGrid size={14} aria-hidden />
+                    </span>
+                  </Tooltip>
+                ),
+              },
+              {
+                value: 'table',
+                label: (
+                  <Tooltip content={t('list.viewMode.table')}>
+                    <span className="inline-flex items-center" aria-label={t('list.viewMode.table')}>
+                      <List size={14} aria-hidden />
+                    </span>
+                  </Tooltip>
+                ),
+              },
+            ]}
+          />
         </div>
       </div>
         </>
       }
     >
       <div role="region" aria-label={t('list.listLabel')} className={`motion-base transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
-        {list.isError ? (
-          <EmptyState tone="bad" title={list.error.message} action={<Button onClick={() => list.refetch()}>{t('retry')}</Button>} />
+        {list.isError && !list.data ? (
+          <EmptyState tone="bad" title={list.error.message} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>} />
         ) : list.isPending ? (
           <RowsSkeleton />
         ) : items.length === 0 ? (
@@ -221,21 +223,21 @@ export function KnowledgeListPage() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-h-[56px] min-w-0 flex-1">
-                      <Link
-                        to={`/knowledge/documents/${doc.id}`}
-                        title={doc.title}
-                        className="line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-fg no-underline motion-fast transition-colors hover:text-accent-fg"
-                      >
-                        {doc.title}
-                      </Link>
-                      <p className="mt-1 truncate font-mono text-xs text-dim" title={doc.path}>{doc.path}</p>
+                      <Tooltip content={doc.title}>
+                        <Link
+                          to={`/knowledge/documents/${doc.id}`}
+                          className="line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-fg no-underline motion-fast transition-colors hover:text-accent-fg"
+                        >
+                          {doc.title}
+                        </Link>
+                      </Tooltip>
+                      <Tooltip content={doc.path}><p className="mt-1 truncate font-mono text-xs text-dim">{doc.path}</p></Tooltip>
                     </div>
                     <TypeBadge type={doc.type} />
                   </div>
 
                   <div className="flex min-h-[22px] flex-wrap items-center gap-1.5 text-xs text-muted">
-                    {doc.service && <span className="max-w-full truncate rounded bg-panel-2 px-1.5 py-0.5 text-muted">{doc.service}</span>}
-                    {doc.environment && <span className="max-w-full truncate rounded bg-panel-2 px-1.5 py-0.5 text-muted">{doc.environment}</span>}
+                    <AttrTags doc={doc} spaced={false} />
                     {doc.incident_id != null && (
                       <Link
                         to={doc.report_id ? `/incidents/${doc.incident_id}` : `/incidents/${doc.incident_id}?tab=postmortem`}
@@ -254,7 +256,7 @@ export function KnowledgeListPage() {
                       {doc.needs_verification && <StatusPill tone="warn">{t('attrs.needsVerification')}</StatusPill>}
                       {(() => {
                         const meta = `${doc.source || t('list.sourceImported')} · ${t('list.contentUpdated', { date: date.day(doc.updated_at) })}`;
-                        return <span className="truncate text-dim" title={meta}>{meta}</span>;
+                        return <Tooltip content={meta}><span className="truncate text-dim">{meta}</span></Tooltip>;
                       })()}
                     </div>
                     {canDelete && doc.repo_id == null && (
@@ -266,7 +268,7 @@ export function KnowledgeListPage() {
                 </article>
               ))}
             </div>
-            {total > listPageSize && <Panel>{pagination}</Panel>}
+            {total > listPageSize && <div className="overflow-hidden rounded-[10px] border border-line bg-panel [&>nav]:border-t-0">{pagination}</div>}
           </div>
         ) : (
           <Table className="min-w-[820px]">
@@ -276,7 +278,7 @@ export function KnowledgeListPage() {
                   <Th>{t('list.columns.type')}</Th>
                   <Th>{t('list.columns.source')}</Th>
                   <Th>{t('list.columns.owner')}</Th>
-                  <Th className="text-right">{t('list.columns.updated')}</Th>
+                  <Th className="pr-5 text-right">{t('list.columns.updated')}</Th>
                   <Th>{t('list.columns.status')}</Th>
                   {canDelete && <Th>{t('list.columns.actions')}</Th>}
                 </Tr>
@@ -297,7 +299,7 @@ export function KnowledgeListPage() {
                     <Td className="py-2"><TypeBadge type={doc.type} /></Td>
                     <Td className="py-2 text-muted">{doc.source || t('list.sourceImported')}</Td>
                     <Td className="py-2 text-muted">{doc.owner || '—'}</Td>
-                    <Td className="whitespace-nowrap py-2 text-right tabular-nums text-muted">{date.day(doc.updated_at)}</Td>
+                    <Td className="whitespace-nowrap py-2 pr-5 text-right tabular-nums text-muted">{date.day(doc.updated_at)}</Td>
                     <Td className="py-2">
                       <span className="flex flex-wrap items-center gap-1">
                         <StatusPill tone={needsReview(doc) ? 'warn' : 'ok'}>{needsReview(doc) ? t('list.status.needsReview') : t('list.status.indexed')}</StatusPill>

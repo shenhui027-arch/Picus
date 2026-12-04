@@ -122,6 +122,7 @@
     "offline": "离线",
     "params": "参数",
     "environment": "环境",
+    "environmentPlaceholder": "例如 prod / staging",
     "note": "说明",
     "submit": "检查前提",
     "digestChanged": "技能已更新，请重新打开",
@@ -134,6 +135,7 @@
     "removeHost": "移除主机",
     "intRange": "范围 {{min}}–{{max}}",
     "invalidInt": "请填写范围内的整数",
+    "invalidEnum": "请选择允许的值",
     "required": "必填",
     "reopen": "重新载入"
   },
@@ -182,7 +184,11 @@
     "actionParams": "动作参数",
     "configEdits": "配置字段变更",
     "replayed": "来自 Edge 账本",
-    "attempts": "尝试记录"
+    "attempts": "尝试记录",
+    "installedVersion": "版本 {{version}}",
+    "packageDigest": "包 {{digest}}",
+    "stateVersion": "版本",
+    "stateUnit": "服务单元"
   },
   "unknown": {
     "title": "核对结果未知的步骤",

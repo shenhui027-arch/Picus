@@ -1,19 +1,19 @@
 import type { TFunction } from 'i18next';
-import { Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
-import { useSystemInfo } from '../../lib/session';
+import { useTimezone } from '../../lib/session';
 import {
-  Button, Count, Drawer, EmptyState, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept,
+  Button, Count, Drawer, EmptyState, Pagination, Panel, SearchBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept,
 } from '../../ui';
+import { cx } from '../../ui/cx';
 import { auditPageSize, auditRanges, useAuditLog, type AuditRange, type AuditRow } from './api';
 
 /** Settings → audit log: who changed what, from where. Read only. */
 export function AuditSection() {
   const { t } = useTranslation('audit');
-  const timezone = useSystemInfo().data?.site.timezone;
+  const timezone = useTimezone();
   const [actor, setActor] = useState('');
   const [action, setAction] = useState('');
   const [range, setRange] = useState<AuditRange>('7d');
@@ -46,9 +46,9 @@ export function AuditSection() {
           </Select>
         </div>
 
-        {log.isPending && <SkeletonRows />}
-        {log.isError && (
-          <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void log.refetch()}>{t('retry')}</Button>}>{log.error.message}</EmptyState>
+        {log.isPending && <SkeletonRows rows={8} label={t('loading')} />}
+        {log.isError && !log.data && (
+          <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void log.refetch()}>{t('retry')}</Button>}>{log.error.message}</EmptyState>
         )}
         {log.data && total === 0 && (
           <EmptyState title={filtered ? t('emptyFiltered') : t('empty')} action={filtered ? <Button size="sm" onClick={clear}>{t('clear')}</Button> : undefined} />
@@ -101,7 +101,13 @@ function useActionName(): (action: string) => string | undefined {
 /** The action by name, its code on hover (what the filter and support go by); the code alone when it has no name. */
 function ActionName({ action }: { action: string }) {
   const name = useActionName()(action);
-  if (!name) return <span className="font-mono text-xs" title={action}>{action}</span>;
+  if (!name) {
+    return (
+      <Tooltip content={action}>
+        <span tabIndex={0} className="rounded-sm font-mono text-xs">{action}</span>
+      </Tooltip>
+    );
+  }
   return (
     <Tooltip content={<span className="font-mono">{action}</span>}>
       <span>{name}</span>
@@ -146,7 +152,11 @@ function AuditTarget({ target, showRaw = false }: { target: string; showRaw?: bo
   if (!target) return <span className="text-dim">—</span>;
   const formatted = formatAuditTarget(target, t);
   if (!formatted) {
-    return <span className="font-mono text-xs" title={target}>{target}</span>;
+    return (
+      <Tooltip content={target}>
+        <span tabIndex={0} className="rounded-sm font-mono text-xs">{target}</span>
+      </Tooltip>
+    );
   }
   const node = formatted.href ? (
     <Tooltip content={<span className="font-mono">{target}</span>}>
@@ -184,31 +194,13 @@ function PrefixInput({ label, value, onCommit, mono }: { label: string; value: s
     return () => clearTimeout(timer);
   }, [input, value]);
   return (
-    <div className="relative w-48">
-      <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-      <Input
-        type="search" aria-label={label} placeholder={label} value={input} onChange={e => setInput(e.target.value)} spellCheck={false}
-        onKeyDown={e => { if (e.key === 'Enter') onCommit(input.trim()); }}
-        className={`pl-8 ${mono ? 'font-mono' : ''}`}
-      />
-    </div>
-  );
-}
-
-function SkeletonRows() {
-  const { t } = useTranslation('audit');
-  return (
-    <div role="status" aria-label={t('loading')} className="flex flex-col">
-      {Array.from({ length: 8 }, (_, row) => (
-        <div key={row} className="flex h-10 items-center gap-6 border-t border-panel-2 px-4 first:border-t-0">
-          <span className="ui-skeleton h-3 w-[15%] rounded" />
-          <span className="ui-skeleton h-3 w-[10%] rounded" />
-          <span className="ui-skeleton h-3 w-[16%] rounded" />
-          <span className="ui-skeleton h-3 flex-1 rounded" />
-          <span className="ui-skeleton h-3 w-[10%] rounded" />
-        </div>
-      ))}
-    </div>
+    <SearchBox
+      value={input}
+      onChange={setInput}
+      label={label}
+      placeholder={label}
+      className={cx('w-48 max-w-full', mono && '[&_input]:font-mono')}
+    />
   );
 }
 

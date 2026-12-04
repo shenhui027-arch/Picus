@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
-import { Button, EmptyState, Panel } from '../../ui';
+import { Button, EmptyState, Panel, SkeletonRows } from '../../ui';
 
 /** What this installation is: product version, site name and the time zone times are shown in. */
 export function AboutSection() {
@@ -9,8 +9,8 @@ export function AboutSection() {
   const info = useSystemInfo();
   return (
     <Panel title={t('title')} className="max-w-[720px]">
-      {info.isPending && <EmptyState compact title={t('loading')} />}
-      {info.isError && (
+      {info.isPending && <SkeletonRows rows={4} label={t('loading')} />}
+      {info.isError && !info.data && (
         <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" disabled={info.isFetching} onClick={() => void info.refetch()}>{t('retry')}</Button>}>{info.error.message}</EmptyState>
       )}
       {info.data && (

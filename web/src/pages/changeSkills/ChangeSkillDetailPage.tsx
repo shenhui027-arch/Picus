@@ -1,9 +1,8 @@
-import { Archive, Check, CheckCircle2, Copy, Pencil, Play } from 'lucide-react';
+import { Archive, CheckCircle2, Pencil, Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { copyToClipboard } from '../../lib/clipboard';
 import { formatDateTime } from '../../lib/format';
 import { useLeaveGuard } from '../../lib/leave';
 import { useMe, useTimezone } from '../../lib/session';
@@ -12,6 +11,7 @@ import {
   Ago,
   Button,
   ConfirmDialog,
+  CopyButton,
   EmptyState,
   Page,
   Panel,
@@ -60,7 +60,6 @@ export function ChangeSkillDetailPage() {
   const [publishOpen, setPublishOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
-  const [copiedDigest, setCopiedDigest] = useState(false);
   // Capture the content digest seen when the reviewer opened or reloaded this draft.
   const [seenDigest, setSeenDigest] = useState<{ id: number; digest: string } | null>(null);
 
@@ -91,7 +90,7 @@ export function ChangeSkillDetailPage() {
         <Crumbs items={[{ label: t('title'), to: '/change-skills' }, { label: `#${id}` }]} />
         <Panel>
           <EmptyState
-            tone="bad"
+            tone={missing ? 'neutral' : 'bad'}
             title={missing ? t('detail.notFound') : t('detail.loadFailed')}
             action={
               missing ? (
@@ -114,17 +113,6 @@ export function ChangeSkillDetailPage() {
 
   const loadedDigest = seenDigest && seenDigest.id === draft.id ? seenDigest.digest : draft.content_digest;
   const blockReason = publishBlockReason(draft, me?.role);
-
-  async function handleCopyDigest() {
-    if (!draft) return;
-    const ok = await copyToClipboard(draft.content_digest);
-    if (ok) {
-      setCopiedDigest(true);
-      window.setTimeout(() => setCopiedDigest(false), 1800);
-    } else {
-      toast({ title: tc('copyFailed'), tone: 'warn' });
-    }
-  }
 
   function handleCancelEdit() {
     if (dirty) {
@@ -279,14 +267,7 @@ export function ChangeSkillDetailPage() {
                   {shortDigest(draft.content_digest)}
                 </code>
               </Tooltip>
-              <button
-                type="button"
-                aria-label={t('detail.copyDigest')}
-                onClick={() => void handleCopyDigest()}
-                className="rounded p-1 text-dim hover:bg-panel-2 hover:text-fg"
-              >
-                {copiedDigest ? <Check size={12} className="text-ok" aria-hidden /> : <Copy size={12} aria-hidden />}
-              </button>
+              <CopyButton text={draft.content_digest} label={t('detail.copyDigest')} showText={false} size="xs" />
             </dd>
           </div>
           <div className="min-w-0">

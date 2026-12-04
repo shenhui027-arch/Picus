@@ -29,7 +29,7 @@ export function LoginPage() {
 
   return (
     <AuthLayout>
-      <h1 className="text-2xl font-semibold leading-8 tracking-[-0.01em] text-white">{t('title')}</h1>
+      <h1 className="text-2xl font-semibold leading-8 tracking-[-0.01em] text-fg">{t('title')}</h1>
       {/* Which installation this is: people who run several sites check it before typing a password. */}
       {info.data?.site.name && <p className="mt-1 text-[13px] leading-5 text-muted">{info.data.site.name}</p>}
       <form ref={form} onSubmit={submit} className="mt-7 flex flex-col gap-4">

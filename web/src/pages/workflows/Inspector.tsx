@@ -2,8 +2,8 @@ import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronRight, LayoutTemplate
 import { Link } from 'react-router';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMe } from '../../lib/session';
-import { Badge, Expand, IconButton, InfoTip, Input, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, Switch, Textarea, TagInput, ToggleChips } from '../../ui';
+import { useIsAdmin } from '../../lib/session';
+import { Badge, Expand, IconButton, InfoTip, Input, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, Switch, Textarea, TagInput, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { RiskBadge, useActionName } from '../actions/parts';
 import { useDevices } from '../devices/api';
@@ -407,7 +407,11 @@ function PageForm({
                 const refOrphan = Boolean(currentRef && !matchedCompat);
                 const multiPick = Boolean(matchedCompat && matchedCompat.picks.length > 1);
                 const sourceHint = slot.sources
-                  .map(s => (s.kind === '*' ? tReports('templates.anyReadSource') : s.pick ? `${s.kind}:${s.pick}` : s.kind))
+                  .map(s => {
+                    if (s.kind === '*') return tReports('templates.anyReadSource');
+                    const kindLabel = t(`page.sourceKind.${s.kind}`, { defaultValue: s.kind });
+                    return s.pick ? `${kindLabel} · ${s.pick}` : kindLabel;
+                  })
                   .join(' · ');
 
                 return (
@@ -528,9 +532,11 @@ function PageForm({
                       </div>
                     )}
 
-                    <p className="m-0 truncate font-mono text-[10.5px] text-dim" title={sourceHint}>
-                      {sourceHint}
-                    </p>
+                    <Tooltip content={sourceHint}>
+                      <p className="m-0 truncate text-[11px] text-dim">
+                        {sourceHint}
+                      </p>
+                    </Tooltip>
 
                     {slotErr && (
                       <p role="alert" className="m-0 text-xs text-bad-text">
@@ -688,7 +694,7 @@ function AIForm({
 
 function NotifyForm({ step, catalog, onChange, error, disabled }: { step: StepOf<'notify'>; catalog: Catalog | undefined; onChange: (step: Step) => void; error: Errors; disabled?: boolean }) {
   const { t } = useTranslation('workflows');
-  const isAdmin = useMe().data?.role === 'admin';
+  const isAdmin = useIsAdmin();
   const set = (patch: Partial<StepOf<'notify'>['config']>) => onChange({ ...step, config: { ...step.config, ...patch } });
   const { channel_id: channelID } = step.config;
   // A channel deleted since it was picked still shows by its id, rather than as nothing chosen.
@@ -709,7 +715,7 @@ function NotifyForm({ step, catalog, onChange, error, disabled }: { step: StepOf
               {missing && <SelectItem value={String(channelID)} className="font-mono text-xs">#{channelID}</SelectItem>}
               {catalog?.channels.map(channel => (
                 <SelectItem key={channel.id} value={String(channel.id)} disabled={!channel.enabled && channel.id !== step.config.channel_id}>
-                  <span className="inline-flex items-center gap-2">{channel.name}<span className="text-xs text-dim">{channel.kind}</span>{!channel.enabled && <Badge>{t('notify.disabled')}</Badge>}</span>
+                  <span className="inline-flex items-center gap-2">{channel.name}<span className="text-xs text-dim">{t(`notify.kind.${channel.kind}`, { defaultValue: channel.kind })}</span>{!channel.enabled && <Badge>{t('notify.disabled')}</Badge>}</span>
                 </SelectItem>
               ))}
             </SelectContent>

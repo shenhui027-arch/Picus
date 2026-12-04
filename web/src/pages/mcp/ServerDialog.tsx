@@ -3,7 +3,7 @@ import { Minus, Plus } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, Dialog, DialogContent, DialogFooter, Field, IconButton, InfoTip, Input, Switch, Tabs, TabsList, TabsTrigger, Textarea } from '../../ui';
+import { Badge, Button, Dialog, DialogContent, DialogFooter, Field, IconButton, InfoTip, Input, Segmented, Switch, Textarea } from '../../ui';
 import { useConnectServer, useCreateServer, useUpdateServer, type McpServer, type Transport } from './api';
 
 interface Pair {
@@ -125,12 +125,21 @@ function TransportPicker({ value, stdioAllowed, onChange }: { value: Transport; 
     <div className="flex flex-col gap-1">
       <span className="text-[13px] font-medium">{t('dialog.transport')}</span>
       <div className="flex items-center gap-1.5">
-        <Tabs value={value} onValueChange={transport => onChange(transport as Transport)}>
-          <TabsList aria-label={t('dialog.transport')}>
-            <TabsTrigger value="http">{t('transport.http')}</TabsTrigger>
-            <TabsTrigger value="stdio" disabled={!stdioAllowed && value !== 'stdio'}>{t('transport.stdio')}</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <Segmented<Transport>
+          value={value}
+          onChange={next => {
+            if (next === 'stdio' && !stdioAllowed) return;
+            onChange(next);
+          }}
+          label={t('dialog.transport')}
+          options={[
+            { value: 'http', label: t('transport.http') },
+            {
+              value: 'stdio',
+              label: <span className={!stdioAllowed && value !== 'stdio' ? 'opacity-45' : undefined}>{t('transport.stdio')}</span>,
+            },
+          ]}
+        />
         {!stdioAllowed && <InfoTip>{t('dialog.stdioOff', { env: 'features.mcp_allow_stdio: true' })}</InfoTip>}
       </div>
     </div>

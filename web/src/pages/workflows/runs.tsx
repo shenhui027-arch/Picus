@@ -8,11 +8,11 @@ import { Ago, Badge, Button, Dialog, DialogContent, DialogFooter, Drawer, EmptyS
 import { runActive, runsPageSize, useRuns, type Run, type Trigger } from './api';
 import { Row } from './fields';
 import { limits } from './model';
+import { RunStatusBadge, triggerIcons, useElapsed, useReason } from './parts';
 
 const encoder = new TextEncoder();
 /** Length as the server counts it: bytes of UTF-8 (a Chinese character is three). */
 const bytes = (text: string) => encoder.encode(text).length;
-import { RunStatusBadge, triggerIcons, useElapsed, useReason } from './parts';
 
 /** How a run started: by hand (and by whom), by an incident, or on schedule. */
 export function TriggerTag({ run }: { run: Pick<Run, 'trigger_kind' | 'triggered_by'> }) {
@@ -47,7 +47,8 @@ export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflow
       )}
       {runs.data && items.length === 0 && <EmptyState title={t('runs.empty')} />}
       {items.length > 0 && (
-        <Table>
+        <div className="overflow-x-auto">
+          <Table>
           <THead>
             <Tr><Th>{t('runs.status')}</Th><Th>{t('runs.trigger')}</Th><Th>{t('runs.time')}</Th><Th className="text-right">{t('runs.duration')}</Th><Th className="text-right">{t('runs.version')}</Th></Tr>
           </THead>
@@ -73,6 +74,7 @@ export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflow
             ))}
           </TBody>
         </Table>
+        </div>
       )}
       {runs.data && runs.data.total > runsPageSize && <Pagination page={page} pageSize={runsPageSize} total={runs.data.total} onPage={setPage} />}
     </Drawer>

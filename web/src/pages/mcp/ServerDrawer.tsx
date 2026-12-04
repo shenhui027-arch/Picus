@@ -1,9 +1,9 @@
 import { ChevronRight, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatAgo, formatNumber, formatRecent } from '../../lib/format';
+import { formatNumber, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, CopyButton, Drawer, EmptyState, Expand, IconButton, SearchBox, SkeletonRows, Switch, Table, TBody, Td, Th, THead, Tabs, TabsList, TabsTrigger, Tooltip, Tr } from '../../ui';
+import { Ago, Badge, Button, ConfirmDialog, CopyButton, Drawer, EmptyState, Expand, IconButton, SearchBox, Segmented, SkeletonRows, Switch, Table, TBody, Td, Th, THead, ToggleChips, Tr } from '../../ui';
 import { useServerTools, useUpdateTool, type McpServer, type McpTool, type ToolKind } from './api';
 import { ServerStatus, WriteCount } from './parts';
 import { addressOf, type ServerActions } from './server';
@@ -43,16 +43,22 @@ function Params({ schema }: { schema: unknown }) {
   );
 }
 
-/** The tool's read / write marking as two tabs. */
+/** The tool's read / write marking as a segmented switch. */
 function KindPicker({ value, disabled, onPick }: { value: ToolKind; disabled: boolean; onPick: (kind: ToolKind) => void }) {
   const { t } = useTranslation('mcp', { keyPrefix: 'tool' });
   return (
-    <Tabs value={value} onValueChange={kind => onPick(kind as ToolKind)}>
-      <TabsList aria-label={t('marking')}>
-        <TabsTrigger value="read" disabled={disabled}>{t('kind.read')}</TabsTrigger>
-        <TabsTrigger value="write" disabled={disabled}>{t('kind.write')}</TabsTrigger>
-      </TabsList>
-    </Tabs>
+    <Segmented<ToolKind>
+      value={value}
+      onChange={next => {
+        if (!disabled && next !== value) onPick(next);
+      }}
+      label={t('marking')}
+      className={disabled ? 'pointer-events-none opacity-60' : undefined}
+      options={[
+        { value: 'read', label: t('kind.read') },
+        { value: 'write', label: t('kind.write') },
+      ]}
+    />
   );
 }
 
@@ -111,10 +117,10 @@ function ToolRow({ serverID, tool, expanded, onToggle }: { serverID: number; too
 
   return (
     <li ref={row} className={`motion-base border-t border-panel-2 transition-colors ${expanded ? 'bg-bg/40' : ''}`}>
-      <div className={`motion-fast flex items-center gap-3 pr-5 transition-colors ${expanded ? '' : 'hover:bg-panel-2/40'}`}>
+      <div className={`motion-fast flex flex-wrap items-center gap-x-2.5 gap-y-1.5 pr-5 transition-colors ${expanded ? '' : 'hover:bg-panel-2/40'}`}>
         <button
           type="button" aria-expanded={expanded} aria-controls={panelID} onClick={onToggle}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-2.5 pl-4 text-left focus-visible:-outline-offset-2"
+          className="flex min-w-[200px] flex-1 items-center gap-2.5 rounded-md py-2.5 pl-4 text-left focus-visible:-outline-offset-2"
         >
           <ChevronRight size={15} aria-hidden className={`motion-base shrink-0 text-dim transition-transform ${expanded ? 'rotate-90' : ''}`} />
           <span className="flex min-w-0 flex-1 flex-col">
@@ -122,10 +128,12 @@ function ToolRow({ serverID, tool, expanded, onToggle }: { serverID: number; too
             <span className={`motion-base text-xs leading-[18px] transition-colors ${expanded ? 'text-[13px] leading-5 text-fg' : 'truncate text-dim'}`}>{summaryOf(tool.description) || t('noDescription')}</span>
           </span>
         </button>
-        {tool.reconfirm && !shown.enabled && <Badge tone="bad">{t(tool.reconfirm === 'server' ? 'reconfirm.server' : nowRead ? 'reconfirm.wasWrite' : 'reconfirm.nowWrite')}</Badge>}
-        {write && <Badge tone="warn">{t('needsApproval')}</Badge>}
-        <Badge tone={write ? 'warn' : 'neutral'}>{write ? t('kind.write') : t('kind.read')}</Badge>
-        {enable}
+        <div className="flex shrink-0 flex-wrap items-center gap-2 pb-2 pl-4 sm:pb-0 sm:pl-0">
+          {tool.reconfirm && !shown.enabled && <Badge tone="bad">{t(tool.reconfirm === 'server' ? 'reconfirm.server' : nowRead ? 'reconfirm.wasWrite' : 'reconfirm.nowWrite')}</Badge>}
+          {write && <Badge tone="warn">{t('needsApproval')}</Badge>}
+          <Badge tone={write ? 'warn' : 'neutral'}>{write ? t('kind.write') : t('kind.read')}</Badge>
+          {enable}
+        </div>
       </div>
       <Expand open={expanded} id={panelID}>
         <div role="region" aria-label={t('details', { name: tool.name })} className="flex flex-col gap-4 pb-5 pl-[42px] pr-5 pt-1">
@@ -136,9 +144,7 @@ function ToolRow({ serverID, tool, expanded, onToggle }: { serverID: number; too
             <KindPicker value={shown.kind} disabled={update.isPending} onPick={pick} />
             <span>{t('sourceOf', { source: t(`source.${tool.kind_source}`) })}</span>
             {tool.last_called_at && (
-              <Tooltip content={formatRecent(tool.last_called_at, timezone)}>
-                <span tabIndex={0} className="ml-auto rounded-sm">{t('lastCall', { time: formatAgo(tool.last_called_at) })}</span>
-              </Tooltip>
+              <Ago at={tool.last_called_at} timezone={timezone} className="ml-auto whitespace-nowrap" />
             )}
           </div>
           {update.isError && !confirmingWrite && !confirmingRelabel && !confirming && (
@@ -198,18 +204,17 @@ function Tools({ server }: { server: McpServer }) {
         {filterable && (
           <div className="ml-auto flex items-center gap-2">
             <SearchBox value={query} onChange={setQuery} label={t('searchLabel')} placeholder={t('searchPlaceholder')} className="w-[180px]" />
-            <button
-              type="button" aria-pressed={onlyWrite} onClick={() => setOnlyWrite(!onlyWrite)}
-              className={`motion-fast h-8 rounded-lg border px-2.5 text-xs font-medium transition-[background-color,border-color,color]
-                ${onlyWrite ? 'border-warn/40 bg-warn-soft text-warn' : 'border-line-strong text-muted hover:text-fg'}`}
-            >
-              {t('onlyWrite')}
-            </button>
+            <ToggleChips<'write'>
+              value={onlyWrite ? ['write'] : []}
+              onChange={next => setOnlyWrite(next.includes('write'))}
+              options={[{ value: 'write', label: t('onlyWrite') }]}
+              aria-label={t('onlyWrite')}
+            />
           </div>
         )}
       </div>
       {tools.isPending && <SkeletonRows rows={4} className="border-t border-panel-2" />}
-      {tools.isError && <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void tools.refetch()}>{tc('retry')}</Button>}>{tools.error.message}</EmptyState>}
+      {tools.isError && !tools.data && <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void tools.refetch()}>{tc('retry')}</Button>}>{tools.error.message}</EmptyState>}
       {tools.data && items.length === 0 && <p className="border-t border-panel-2 px-5 py-4 text-[13px] text-muted">{t('emptyAdmin')}</p>}
       {items.length > 0 && shown.length === 0 && <p className="border-t border-panel-2 px-5 py-4 text-[13px] text-muted">{t('noMatch')}</p>}
       {shown.length > 0 && (

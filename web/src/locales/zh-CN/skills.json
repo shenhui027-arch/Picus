@@ -121,6 +121,7 @@
     "output": "输出上限 {{n}} KB",
     "lastRun": "最近调用 {{time}}",
     "runs": "最近调用",
+    "durationMs": "{{value}} 毫秒",
     "runStatus": {
       "ok": "成功",
       "failed": "失败",
