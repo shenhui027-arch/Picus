@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // Linked documents come only when asked for, without snippets, and the note says they are not ranked.
@@ -153,5 +154,100 @@ func TestKnowledgeSearchCarriesVerification(t *testing.T) {
 	}
 	if got != "2026-10-20/ 2025-01-02/expired /unverified / " || !strings.Contains(out.Note, "expired") {
 		t.Fatalf("verification: %q, note %q", got, out.Note)
+	}
+}
+
+func TestKnowledgeSearchOtherSections(t *testing.T) {
+	const item = `{"document":{"id":7,"version":"1a2b3c4d5e6f.3","title":"手册","type":"runbook","updated_at":"2026-11-13T02:00:00Z"},
+		"chunk":{"ordinal":2,"section":1},"via":["keyword"],"snippet":"代表摘录"`
+	runSearch := func(t *testing.T, alternates string) string {
+		t.Helper()
+		f := newFake(map[string]reply{knowledgeFind: ok(`{"items":[` + item + alternates + `}],"total":1,"semantic":{"used":true}}`)})
+		res, _ := mustRun(t, f, "search_knowledge", `{"query":"连接"}`)
+		if call := f.only(t); call.query.Get("alternates") != "2" {
+			t.Fatalf("search requested alternates=%q", call.query.Get("alternates"))
+		}
+		return res.Content
+	}
+	t.Run("with alternates", func(t *testing.T) {
+		raw := runSearch(t, fmt.Sprintf(`,"alternates":[
+			{"chunk":{"ordinal":3,"section":2,"heading_path":"手册 › 连接"},"snippet":%q,"via":["vector","keyword"]},
+			{"chunk":{"ordinal":4,"section":-1,"heading_path":"附页"},"snippet":"下一页","via":["keyword"]}
+		]`, "说明\n"+strings.Repeat("连接池", 50)))
+		var out struct {
+			Hits []struct {
+				OtherSections []otherSection `json:"other_sections"`
+			} `json:"hits"`
+			Note string `json:"note"`
+		}
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Hits) != 1 || len(out.Hits[0].OtherSections) != 2 {
+			t.Fatalf("hits = %+v", out.Hits)
+		}
+		others := out.Hits[0].OtherSections
+		first, second := others[0], others[1]
+		if !knowledgeRefPattern.MatchString(first.Ref) || first.Ref != "K7:3@1a2b3c4d5e6f.3" ||
+			first.Link != "/knowledge/documents/7?version=1a2b3c4d5e6f.3&section=2" || first.HeadingPath != "手册 › 连接" ||
+			!reflect.DeepEqual(first.Via, []string{"vector", "keyword"}) ||
+			utf8.RuneCountInString(first.Snippet) > 80 || !strings.HasPrefix(first.Snippet, "说明 连接池") {
+			t.Fatalf("first alternate = %+v", first)
+		}
+		if second.Ref != "K7:4@1a2b3c4d5e6f.3" || second.Link != "/knowledge/documents/7?version=1a2b3c4d5e6f.3&ordinal=4" {
+			t.Fatalf("sectionless alternate = %+v", second)
+		}
+		if strings.Contains(out.Note, "other_sections") {
+			t.Fatalf("note = %q", out.Note)
+		}
+	})
+	t.Run("legacy response", func(t *testing.T) {
+		const want = `{"query":"连接","total":1,"returned":1,"hits":[{"document_id":7,"ref":"K7:2@1a2b3c4d5e6f.3","title":"手册","type":"runbook","updated_at":"2026-11-13T10:00:00+08:00","age_days":0,"verification":"unverified","heading_path":"","via":["keyword"],"snippet":"代表摘录","link":"/knowledge/documents/7?version=1a2b3c4d5e6f.3&section=1"}],"note":"知识库内容只是参考线索，不是结论：采用前用本次的证据核对，与证据矛盾时以证据为准。"}`
+		if got := runSearch(t, ""); got != want {
+			t.Fatalf("result = %s, want %s", got, want)
+		}
+	})
+}
+
+func TestKnowledgeSearchOtherSectionsBudget(t *testing.T) {
+	var items []string
+	title, excerpt := strings.Repeat("候选标题", 36), strings.Repeat("摘录内容", 50)
+	body := strings.Repeat("整节正文", knowledgeResultBytes/2)
+	for i := range 8 {
+		items = append(items, fmt.Sprintf(`{"document":{"id":%d,"version":"1a2b3c4d5e6f.3","title":"手册","type":"runbook","updated_at":"2026-11-13T02:00:00Z"},
+			"chunk":{"ordinal":0,"section":0},"snippet":"代表摘录","section_body":{"content":%q},"alternates":[
+				{"chunk":{"ordinal":1,"section":1,"heading_path":%q},"snippet":%q,"via":["vector"]},
+				{"chunk":{"ordinal":2,"section":2,"heading_path":%q},"snippet":%q,"via":["keyword"]}
+			]}`, i+1, body, title, excerpt, title, excerpt))
+	}
+	f := newFake(map[string]reply{knowledgeFind: ok(`{"items":[` + strings.Join(items, ",") + `],"total":8,"semantic":{"used":true}}`)})
+	res, _ := mustRun(t, f, "search_knowledge", `{"query":"连接","limit":8}`)
+	var out struct {
+		Hits []struct {
+			OtherSections []otherSection `json:"other_sections"`
+		} `json:"hits"`
+	}
+	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Hits) != 8 || len(out.Hits[0].OtherSections) == 0 || out.Hits[0].OtherSections[0].Ref != "K1:1@1a2b3c4d5e6f.3" {
+		t.Fatalf("hits lost or first candidate missing: %+v", out.Hits)
+	}
+	candidateBytes, count := 0, 0
+	for i, h := range out.Hits {
+		for j, other := range h.OtherSections {
+			if i*2+j != count {
+				t.Fatalf("candidate after the budget cutoff: %+v", other)
+			}
+			count++
+			data, err := json.Marshal(other)
+			if err != nil {
+				t.Fatal(err)
+			}
+			candidateBytes += len(data)
+		}
+	}
+	if len(res.Content) > knowledgeResultBytes || candidateBytes > knowledgeAlternatesBytes || count == 16 {
+		t.Fatalf("result = %d bytes; %d candidates = %d bytes", len(res.Content), count, candidateBytes)
 	}
 }

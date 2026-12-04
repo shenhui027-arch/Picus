@@ -101,6 +101,9 @@ const devEvalTopK = 10
 //go:embed testdata/rageval-dev.json
 var devQueriesJSON []byte
 
+//go:embed testdata/rageval-passage-holdout.json
+var passageHoldoutJSON []byte
+
 func loadDevQueries(t *testing.T) []devQuery {
 	t.Helper()
 	var queries []devQuery
@@ -112,6 +115,25 @@ func loadDevQueries(t *testing.T) []devQuery {
 			normalizedHeading(a.Heading) == "" || len(a.Lines) != 2 ||
 			a.Lines[0] < 1 || a.Lines[1] < a.Lines[0]) {
 			t.Fatalf("invalid answer location for %q: %+v", q.Q, a)
+		}
+	}
+	return queries
+}
+
+func loadPassageHoldout(t *testing.T) []devQuery {
+	t.Helper()
+	var queries []devQuery
+	if err := json.Unmarshal(passageHoldoutJSON, &queries); err != nil {
+		t.Fatal(err)
+	}
+	if len(queries) != 12 {
+		t.Fatalf("passage holdout has %d questions, want 12", len(queries))
+	}
+	for _, q := range queries {
+		a := q.Answer
+		if q.Cat != "留出" || q.Q == "" || q.Topic != "" || a == nil || a.Doc == "" ||
+			normalizedHeading(a.Heading) == "" || len(a.Lines) != 2 || a.Lines[0] < 1 || a.Lines[1] < a.Lines[0] {
+			t.Fatalf("invalid passage holdout question %q: %+v", q.Q, a)
 		}
 	}
 	return queries
@@ -181,8 +203,9 @@ type evalRun struct {
 	// vector timed out, say): they came back as keyword results, and the run is not a fair one.
 	WithoutVectors int `json:"without_vectors"`
 	// Rerank is what the reranker was sent for each query and what it answered.
-	Rerank          map[string]rerankCall `json:"rerank,omitempty"`
-	CitationMetrics *CitationMetrics      `json:"citation_metrics,omitempty"`
+	Rerank                 map[string]rerankCall `json:"rerank,omitempty"`
+	CitationMetrics        *CitationMetrics      `json:"citation_metrics,omitempty"`
+	HoldoutCitationMetrics *CitationMetrics      `json:"holdout_citation_metrics,omitempty"`
 }
 
 // rerankCall is one request to the reranker: the passages in the order sent (ids into the report's
@@ -208,6 +231,9 @@ func (r *recordingReranker) Rerank(ctx context.Context, query string, documents 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.calls == nil {
+		return scores, nil
+	}
 	call := rerankCall{Scores: scores}
 	for _, doc := range documents {
 		sum := sha256.Sum256([]byte(doc))
@@ -244,7 +270,9 @@ func TestRetrievalEval(t *testing.T) {
 
 	files := devCorpus(root)
 	devQueries := loadDevQueries(t)
+	holdoutQueries := loadPassageHoldout(t)
 	lineOffsets := citationLineOffsets(t, devQueries, files)
+	holdoutOffsets := citationLineOffsets(t, holdoutQueries, files)
 	for i := 0; i < len(files); i += 10 {
 		e.upload("operator", files[i:min(i+10, len(files))], map[string]string{"type": "manual"})
 	}
@@ -254,6 +282,11 @@ func TestRetrievalEval(t *testing.T) {
 	chunks := e.count(`SELECT count(DISTINCT embed_key) FROM knowledge_chunks WHERE embed_key IS NOT NULL`)
 
 	var recorder *recordingReranker
+	search := func(params string) passageSearchResponse {
+		e.module.searchStatus.Store(nil)
+		resp, _ := e.searchPassages(params)
+		return resp
+	}
 	run := func(params string) evalRun {
 		r := evalRun{Ranks: map[string]int{}, Counts: map[string]int{}, NDCG: map[string]float64{}, Top10: map[string][]string{}}
 		citations := make(map[string][]citationHit)
@@ -262,14 +295,38 @@ func TestRetrievalEval(t *testing.T) {
 			recorder.calls = map[string]rerankCall{}
 			recorder.mu.Unlock()
 		}
-		for _, dq := range devQueries {
+		for queryIndex, dq := range devQueries {
 			gold := map[string]bool{}
 			for _, p := range devTopics[dq.Topic] {
 				gold[p] = true
 			}
+			target := fmt.Sprintf("%s&page_size=%d&wait_ms=5000%s", q(dq.Q), devEvalTopK, params)
 			start := time.Now()
-			resp := e.hybrid(fmt.Sprintf("%s&page_size=%d&wait_ms=5000%s", q(dq.Q), devEvalTopK, params))
+			resp := search(target + "&alternates=2")
 			r.Latency = append(r.Latency, time.Since(start).Milliseconds())
+			if queryIndex < 10 && recorder == nil {
+				plain := search(target)
+				same := slices.EqualFunc(resp.Items, plain.Items, func(a, b SearchHit) bool {
+					return a.Document.ID == b.Document.ID && a.Chunk.ID == b.Chunk.ID
+				})
+				brief := func(items []SearchHit) string {
+					parts := make([]string, len(items))
+					for i, item := range items {
+						parts[i] = fmt.Sprintf("%s#%d", item.Document.Path, item.Chunk.Ordinal)
+					}
+					return strings.Join(parts, " ")
+				}
+				switch {
+				case same:
+				case resp.Semantic.Used != plain.Semantic.Used || resp.Semantic.State != plain.Semantic.State || resp.Semantic.Reason != plain.Semantic.Reason:
+					// The two searches did not run the same routes (the model answered one in time and
+					// not the other), so the difference says nothing about alternates.
+					t.Logf("not comparable for %q (%s): semantic %+v with alternates, %+v without", dq.Q, params, resp.Semantic, plain.Semantic)
+				default:
+					t.Fatalf("alternates changed the document order or representative chunk for %q (%s): with [%s], without [%s], semantic %+v",
+						dq.Q, params, brief(resp.Items), brief(plain.Items), resp.Semantic)
+				}
+			}
 			r.Counts[dq.Q] = resp.Total
 			if resp.Semantic.Reranked {
 				r.Reranked++
@@ -278,11 +335,11 @@ func TestRetrievalEval(t *testing.T) {
 				r.WithoutVectors++
 			}
 			dcg, idcg := 0.0, 0.0
+			if dq.Answer != nil {
+				citations[dq.Q] = citationHits(resp.Items)
+			}
 			for i, item := range resp.Items {
 				r.Top10[dq.Q] = append(r.Top10[dq.Q], item.Document.Path)
-				if dq.Answer != nil {
-					citations[dq.Q] = append(citations[dq.Q], citationHit{doc: item.Document.Path, chunk: item.Chunk})
-				}
 				if gold[item.Document.Path] {
 					if r.Ranks[dq.Q] == 0 {
 						r.Ranks[dq.Q] = i + 1
@@ -303,8 +360,16 @@ func TestRetrievalEval(t *testing.T) {
 		if recorder != nil {
 			recorder.mu.Lock()
 			r.Rerank = recorder.calls
+			recorder.calls = nil
 			recorder.mu.Unlock()
 		}
+		holdout := make(map[string][]citationHit, len(holdoutQueries))
+		for _, dq := range holdoutQueries {
+			resp := search(fmt.Sprintf("%s&page_size=%d&wait_ms=5000&alternates=2%s", q(dq.Q), devEvalTopK, params))
+			holdout[dq.Q] = citationHits(resp.Items)
+		}
+		metrics := measureCitations(holdoutQueries, holdout, holdoutOffsets)
+		r.HoldoutCitationMetrics = &metrics
 		return r
 	}
 	runs := map[string]evalRun{"keyword": run("&semantic=false"), "hybrid": run("")}
@@ -386,6 +451,26 @@ func TestRetrievalEval(t *testing.T) {
 			fmt.Fprintf(&report, "| %s | %d | %.1f%% | %.1f%% | %.1f%% | %.1f%% |\n",
 				name, m.Annotated, m.FirstChunkHit*100, m.TopKChunkHit*100, m.RangeCovered*100, m.HeadingMatch*100)
 		}
+		fmt.Fprintln(&report, "\n含同篇候选（每篇最多 2 个）")
+		fmt.Fprintln(&report, "\n| 方法 | 标注题数 | 前 10 命中 | 完整覆盖 | 标题匹配 | 需多读一次 | 每题候选数 | 每题候选字节 |")
+		fmt.Fprintln(&report, "|---|---|---|---|---|---|---|---|")
+		for _, name := range names {
+			m := runs[name].CitationMetrics
+			a := m.WithAlternates
+			fmt.Fprintf(&report, "| %s | %d | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.2f | %.1f |\n",
+				name, m.Annotated, a.TopKChunkHit*100, a.RangeCovered*100, a.HeadingMatch*100, a.NeedsRead*100,
+				a.AlternatesPerQuery, a.BytesPerQuery)
+		}
+	}
+	fmt.Fprintln(&report, "\n留出题（12 条，未参与设计）")
+	fmt.Fprintln(&report, "\n| 方法 | 标注题数 | 代表首片命中 | 代表前 10 命中 | 代表完整覆盖 | 代表标题匹配 | 含候选前 10 命中 | 含候选完整覆盖 | 含候选标题匹配 | 需多读一次 | 每题候选数 | 每题候选字节 |")
+	fmt.Fprintln(&report, "|---|---|---|---|---|---|---|---|---|---|---|---|")
+	for _, name := range names {
+		m := runs[name].HoldoutCitationMetrics
+		a := m.WithAlternates
+		fmt.Fprintf(&report, "| %s | %d | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.2f | %.1f |\n",
+			name, m.Annotated, m.FirstChunkHit*100, m.TopKChunkHit*100, m.RangeCovered*100, m.HeadingMatch*100,
+			a.TopKChunkHit*100, a.RangeCovered*100, a.HeadingMatch*100, a.NeedsRead*100, a.AlternatesPerQuery, a.BytesPerQuery)
 	}
 	fmt.Fprintln(&report, "\n逐条名次（0 = 前 10 名里没有答案）：")
 	for _, dq := range devQueries {
@@ -400,7 +485,7 @@ func TestRetrievalEval(t *testing.T) {
 	firstPlain, firstFiltered := 0, 0
 	for _, fq := range filteredQueries {
 		rank := func(params string) int {
-			for i, item := range e.hybrid(q(fq.Q) + "&page_size=10&wait_ms=5000" + params).Items {
+			for i, item := range e.hybrid(q(fq.Q) + "&page_size=10&wait_ms=5000&alternates=2" + params).Items {
 				if item.Document.Path == fq.Want {
 					return i + 1
 				}
@@ -422,7 +507,7 @@ func TestRetrievalEval(t *testing.T) {
 	fmt.Fprintln(&report, "\n跨文档关联的查询（hybrid；答案在前 5 篇里的名次，0 = 没有；邻居 = 答案是否在带出的相邻文档里）：")
 	inTop5, withNeighbors := 0, 0
 	for _, lq := range linkedQueries {
-		rec := e.do("viewer", http.MethodGet, "/api/v1/knowledge/search?"+q(lq.Q)+"&page_size=5&wait_ms=5000&neighbors=true", nil, "")
+		rec := e.do("viewer", http.MethodGet, "/api/v1/knowledge/search?"+q(lq.Q)+"&page_size=5&wait_ms=5000&neighbors=true&alternates=2", nil, "")
 		var resp struct {
 			Items, Neighbors []struct {
 				Document struct {

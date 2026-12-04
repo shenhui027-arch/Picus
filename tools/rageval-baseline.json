@@ -7,6 +7,14 @@
     "chunks": 2200,
     "rerank": false
   },
+  "alternates_measured": {
+    "date": "2026-12-04",
+    "chunks": 2191,
+    "alternates": 2,
+    "runs": [
+      "keyword"
+    ]
+  },
   "citation_policy": {
     "mode": "informational",
     "warn_drop_percentage_points": 5
@@ -18,7 +26,30 @@
         "first_chunk_hit": 0.10344827586206896,
         "top_k_chunk_hit": 0.13793103448275862,
         "range_covered": 0.13793103448275862,
-        "heading_match": 0.13793103448275862
+        "heading_match": 0.13793103448275862,
+        "with_alternates": {
+          "top_k_chunk_hit": 0.5862068965517241,
+          "range_covered": 0.5862068965517241,
+          "heading_match": 0.5862068965517241,
+          "needs_read": 0.4482758620689655,
+          "alternates_per_query": 5.517241379310345,
+          "bytes_per_query": 1841.3103448275863
+        }
+      },
+      "holdout_citation_metrics": {
+        "annotated": 12,
+        "first_chunk_hit": 0.16666666666666666,
+        "top_k_chunk_hit": 0.16666666666666666,
+        "range_covered": 0.16666666666666666,
+        "heading_match": 0.16666666666666666,
+        "with_alternates": {
+          "top_k_chunk_hit": 0.16666666666666666,
+          "range_covered": 0.16666666666666666,
+          "heading_match": 0.16666666666666666,
+          "needs_read": 0,
+          "alternates_per_query": 0.16666666666666666,
+          "bytes_per_query": 46.583333333333336
+        }
       }
     },
     "hybrid": {
@@ -27,7 +58,30 @@
         "first_chunk_hit": 0.13793103448275862,
         "top_k_chunk_hit": 0.20689655172413793,
         "range_covered": 0.20689655172413793,
-        "heading_match": 0.20689655172413793
+        "heading_match": 0.20689655172413793,
+        "with_alternates": {
+          "top_k_chunk_hit": null,
+          "range_covered": null,
+          "heading_match": null,
+          "needs_read": null,
+          "alternates_per_query": null,
+          "bytes_per_query": null
+        }
+      },
+      "holdout_citation_metrics": {
+        "annotated": null,
+        "first_chunk_hit": null,
+        "top_k_chunk_hit": null,
+        "range_covered": null,
+        "heading_match": null,
+        "with_alternates": {
+          "top_k_chunk_hit": null,
+          "range_covered": null,
+          "heading_match": null,
+          "needs_read": null,
+          "alternates_per_query": null,
+          "bytes_per_query": null
+        }
       }
     }
   }
