@@ -301,7 +301,6 @@
   "noise": {
     "title": "噪聲與執行方式",
     "shadow": "影子執行",
-    "shadowHint": "告警只計入統計，不開事件、不通知、不觸發調查",
     "shadowNote": "影子執行中：照常計算併發給 Alertmanager，Picus 只統計觸發情況，不開事件、不通知。觀察一段時間確認不吵後再轉為正式。",
     "toShadow": "改為影子執行",
     "goLive": "轉為正式",

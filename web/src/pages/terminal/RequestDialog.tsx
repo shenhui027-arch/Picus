@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { formatDuration } from '../../lib/format';
-import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
+import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
 import { useOpenChanges } from '../changeSkills/api';
 import type { Device } from '../devices/api';
 import { defaultMinutes, durations, useRequestTerminal, type NewChange } from './api';
@@ -85,13 +85,15 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
         </div>
       )}
       <div className="flex flex-col gap-2">
-        <label className="flex items-center gap-2.5 text-[13px]">
-          <Switch checked={record} onCheckedChange={setRecord} />
-          <History size={13} aria-hidden className={record ? 'text-accent-fg' : 'text-dim'} />{t('record')}
-        </label>
+        <div className="flex items-center gap-0.5">
+          <label className="flex items-center gap-2.5 text-[13px]">
+            <Switch checked={record} onCheckedChange={setRecord} />
+            <History size={13} aria-hidden className={record ? 'text-accent-fg' : 'text-dim'} />{t('record')}
+          </label>
+          <InfoTip>{t('recordNote')}</InfoTip>
+        </div>
         {record && (
           <div className="ui-reveal flex flex-col gap-2.5 pl-[46px]">
-            <p className="m-0 text-xs leading-[18px] text-muted">{t('recordNote')}</p>
             {openChanges.length > 0 && (
               <ToggleChips
                 single aria-label={t('record')} value={[mode]}

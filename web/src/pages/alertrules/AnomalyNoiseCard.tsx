@@ -1,7 +1,7 @@
 import { Eye, EyeOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
-import { Badge, Button, Spinner, Tooltip } from '../../ui';
+import { Badge, Button, InfoTip, Spinner, Tooltip } from '../../ui';
 import type { AnomalyInfo } from './api';
 
 const dash = <span className="text-dim">—</span>;
@@ -12,7 +12,7 @@ export function ShadowBadge({ anomaly }: { anomaly?: AnomalyInfo | null }) {
   if (anomaly?.mode !== 'shadow') return null;
   const held = anomaly.shadow_isolation?.ok === false;
   return (
-    <Tooltip content={t(held ? 'noise.heldHint' : 'noise.shadowHint')}>
+    <Tooltip content={t(held ? 'noise.heldHint' : 'noise.shadowNote')}>
       <span tabIndex={0} className="inline-flex rounded">
         <Badge tone={held ? 'warn' : 'info'}>{t(held ? 'noise.held' : 'noise.shadow')}</Badge>
       </span>
@@ -22,7 +22,8 @@ export function ShadowBadge({ anomaly }: { anomaly?: AnomalyInfo | null }) {
 
 function ShadowNote({ isolation }: { isolation?: AnomalyInfo['shadow_isolation'] }) {
   const { t } = useTranslation('alertrules');
-  if (isolation?.ok !== false) return <p className="m-0 text-xs leading-5 text-muted">{t('noise.shadowNote')}</p>;
+  // What shadow running means is on the badge; only a rule whose alerts are held back gets a note of its own.
+  if (isolation?.ok !== false) return null;
   const receivers = isolation.receivers ?? [];
   return (
     <p role="status" className="m-0 rounded-md border border-warn/30 bg-warn-soft/40 px-2.5 py-2 text-xs leading-5 text-fg">
@@ -57,6 +58,7 @@ export function AnomalyNoiseCard({ anomaly, canChange, changing, onModeChange }:
     <section aria-label={t('noise.title')} className="flex flex-col gap-3 rounded-[10px] border border-line bg-bg/50 p-3.5">
       <header className="flex flex-wrap items-center gap-2">
         <h3 className="m-0 text-[13px] font-semibold text-fg">{t('noise.title')}</h3>
+        {noise && <span className="-mx-1.5"><InfoTip>{t('noise.window')}</InfoTip></span>}
         <ShadowBadge anomaly={anomaly} />
         <span className="ml-auto">
           {canChange ? button : (
@@ -89,7 +91,6 @@ export function AnomalyNoiseCard({ anomaly, canChange, changing, onModeChange }:
       ) : (
         <p className="m-0 text-xs text-dim">{t('noise.unavailable')}</p>
       )}
-      {noise && <p className="m-0 text-xs text-dim">{t('noise.window')}</p>}
     </section>
   );
 }

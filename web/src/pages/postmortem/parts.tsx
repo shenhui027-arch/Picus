@@ -214,7 +214,6 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
           <Button type="submit" size="sm" disabled={!at || !text.trim()}><Plus size={14} aria-hidden />{t('timeline.add')}</Button>
         </form>
       )}
-      <p className="m-0 mt-1.5 text-xs text-dim">{t('timeline.onsetHint')}</p>
     </div>
   );
 }
