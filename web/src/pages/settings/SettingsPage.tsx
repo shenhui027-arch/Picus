@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef } from 'react';
+import { Fragment, Suspense, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router';
 import { settingsSections } from '../../app/settings';
@@ -32,20 +32,24 @@ export function SettingsPage() {
           aria-label={t('categories')}
           className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-panel-2 py-3.5 pl-5 pr-3 max-md:w-auto max-md:flex-row max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-r-0 max-md:px-4 max-md:py-0 max-md:[scrollbar-width:none]"
         >
-          {sections.map(section => (
-            <NavLink
-              key={section.path}
-              to={`/settings/${section.path}`}
-              className={({ isActive }) => cx(
-                'motion-fast flex min-h-[34px] items-center rounded-lg px-2.5 text-sm transition-colors',
-                'max-md:shrink-0 max-md:whitespace-nowrap max-md:rounded-none max-md:border-b-2 max-md:px-3',
-                isActive
-                  ? 'bg-bubble font-medium text-fg max-md:border-accent-fg max-md:bg-transparent max-md:font-semibold max-md:text-fg'
-                  : 'text-muted hover:bg-panel hover:text-fg max-md:border-transparent max-md:hover:bg-transparent',
+          {sections.map((section, index) => (
+            <Fragment key={section.path}>
+              {section.group !== sections[index - 1]?.group && (
+                <span className={cx('px-2.5 pb-1 text-[11px] font-medium text-dim max-md:hidden', index > 0 ? 'pt-4' : 'pt-0.5')}>{t(`groups.${section.group}`)}</span>
               )}
-            >
-              {t(section.label)}
-            </NavLink>
+              <NavLink
+                to={`/settings/${section.path}`}
+                className={({ isActive }) => cx(
+                  'motion-fast flex min-h-[34px] items-center rounded-lg px-2.5 text-sm transition-colors',
+                  'max-md:shrink-0 max-md:whitespace-nowrap max-md:rounded-none max-md:border-b-2 max-md:px-3',
+                  isActive
+                    ? 'bg-bubble font-medium text-fg max-md:border-accent-fg max-md:bg-transparent max-md:font-semibold max-md:text-fg'
+                    : 'text-muted hover:bg-panel hover:text-fg max-md:border-transparent max-md:hover:bg-transparent',
+                )}
+              >
+                {t(section.label)}
+              </NavLink>
+            </Fragment>
           ))}
         </nav>
         <div className="min-w-0 flex-1 overflow-y-auto px-7 py-5">

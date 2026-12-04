@@ -77,5 +77,11 @@
     "notSet": "未设置",
     "unknown": "未知",
     "buildUnknown": "未记录"
+  },
+  "groups": {
+    "personal": "个人",
+    "ai": "AI 与调查",
+    "data": "数据接入",
+    "system": "系统"
   }
 }
