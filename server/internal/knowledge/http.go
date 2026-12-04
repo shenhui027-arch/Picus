@@ -545,6 +545,15 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 			return
 		}
 	}
+	alternates := 0
+	if value := query.Get("alternates"); value != "" {
+		var err error
+		alternates, err = strconv.Atoi(value)
+		if err != nil || alternates < 0 || alternates > maxAlternates {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_alternates", fmt.Sprintf("alternates 必须是 0 到 %d 之间的整数", maxAlternates))
+			return
+		}
+	}
 	page, pageSize, ok := paging(w, query, 10, searchPageMax)
 	if !ok {
 		return
@@ -557,6 +566,12 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 	if err := m.withSections(r.Context(), result.Items); err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
+	}
+	if alternates > 0 {
+		if err := m.withAlternates(r.Context(), query.Get("q"), q, docType, scope, semantic, waitMS, result.Items, alternates); err != nil {
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
 	}
 	// A nil pointer leaves the key out, so a search without neighbors answers exactly as before.
 	var neighbors *[]Neighbor

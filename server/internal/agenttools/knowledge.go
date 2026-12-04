@@ -20,7 +20,23 @@ const (
 	// knowledgeResultBytes is what one search result may weigh with its sections: the agent cuts a
 	// tool result at 12 KiB (agent/limits.go), and a result cut there is one the model has to page.
 	knowledgeResultBytes = 10 << 10
+	// A hit shows its document by one passage, and that passage is not always the one that
+	// answers (#636). The search is asked for knowledgeAlternates other sections per document;
+	// what the result spends on them is bounded, so they never crowd out the hits themselves.
+	knowledgeAlternates      = 2
+	maxAlternateSnippetRunes = 80
+	knowledgeAlternatesBytes = 2 << 10
 )
+
+// otherSection is another matching section of a hit's document: a passage to open with
+// read_knowledge, not text to cite from.
+type otherSection struct {
+	Ref         string   `json:"ref"`
+	HeadingPath string   `json:"heading_path"`
+	Snippet     string   `json:"snippet"`
+	Via         []string `json:"via"`
+	Link        string   `json:"link"`
+}
 
 const knowledgeSchema = `{
   "type": "object",
@@ -49,7 +65,9 @@ func (t *toolset) searchKnowledge() agent.Tool {
 	out := knowledgeTool("search_knowledge", "知识", []string{"文档搜索", "手册", "documentation", "runbook"},
 		brief("查 SOP、Runbook、历史案例或产品手册，返回命中的文档段落。", agent.RoleAssistant, agent.RoleInvestigation),
 		"找类似故障的案例和排查处置步骤。返回总命中数，以及每篇的标题、类型、来源、更新时间、章节、snippet（命中摘录）和 content（整节）。"+
-			"content 缺失、content_truncated=true 或要看相邻章节时，用 ref 调 read_knowledge。引用写成 [标题](link)，指向原文段落。incident_id 标识历史事件。"+
+			"content 缺失、content_truncated=true 或要看相邻章节时，用 ref 调 read_knowledge。"+
+			"other_sections 是同一篇里另外匹配的小节，只有摘录；代表段落答非所问时用它的 ref 调 read_knowledge。"+
+			"引用写成 [标题](link)，指向原文段落。incident_id 标识历史事件。"+
 			"note 提示仅关键词检索时，无命中可换近义词或缩短关键词。",
 		knowledgeSchema, t.runKnowledge)
 	out.Digest = digestOf(t.verdicts, digestKnowledgeSearch)
@@ -90,7 +108,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if limit < 1 || limit > maxKnowledgeLimit {
 		return agent.ToolResult{}, userError("limit 必须在 1 到 %d 之间", maxKnowledgeLimit)
 	}
-	q := url.Values{"q": {query}, "page_size": {strconv.Itoa(limit)}, "page": {"1"}, "wait_ms": {"5000"}}
+	q := url.Values{"q": {query}, "page_size": {strconv.Itoa(limit)}, "page": {"1"}, "wait_ms": {"5000"}, "alternates": {strconv.Itoa(knowledgeAlternates)}}
 	if a.Type != "" {
 		q.Set("type", a.Type)
 	}
@@ -136,6 +154,15 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 				Content   string `json:"content"`
 				Truncated bool   `json:"truncated"`
 			} `json:"section_body"`
+			Alternates []struct {
+				Chunk struct {
+					Ordinal     int    `json:"ordinal"`
+					HeadingPath string `json:"heading_path"`
+					Section     int    `json:"section"`
+				} `json:"chunk"`
+				Snippet string   `json:"snippet"`
+				Via     []string `json:"via"`
+			} `json:"alternates"`
 		} `json:"items"`
 		Total           int      `json:"total"`
 		Match           string   `json:"match"`
@@ -226,18 +253,19 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		// When someone last checked the document against reality, which a recent edit does not
 		// say: "unverified" (never), "expired" (too long ago), absent when the check is current
 		// and for cases, which are not checked this way.
-		VerifiedAt       string   `json:"verified_at,omitempty"`
-		Verification     string   `json:"verification,omitempty"`
-		IncidentID       *int64   `json:"incident_id,omitempty"`
-		Heading          string   `json:"heading,omitempty"`
-		HeadingPath      string   `json:"heading_path"`
-		Via              []string `json:"via"`
-		Snippet          string   `json:"snippet"`
-		Content          string   `json:"content,omitempty"`
-		ContentTruncated bool     `json:"content_truncated,omitempty"`
-		ReadMore         string   `json:"read_more,omitempty"`
-		MoreHits         int      `json:"more_hits_in_document,omitempty"`
-		Link             string   `json:"link"`
+		VerifiedAt       string         `json:"verified_at,omitempty"`
+		Verification     string         `json:"verification,omitempty"`
+		IncidentID       *int64         `json:"incident_id,omitempty"`
+		Heading          string         `json:"heading,omitempty"`
+		HeadingPath      string         `json:"heading_path"`
+		Via              []string       `json:"via"`
+		Snippet          string         `json:"snippet"`
+		Content          string         `json:"content,omitempty"`
+		ContentTruncated bool           `json:"content_truncated,omitempty"`
+		ReadMore         string         `json:"read_more,omitempty"`
+		MoreHits         int            `json:"more_hits_in_document,omitempty"`
+		Link             string         `json:"link"`
+		OtherSections    []otherSection `json:"other_sections,omitempty"`
 	}
 	// linked carries no snippet: a neighbour is a document to consider, not a passage that matched.
 	type linked struct {
@@ -270,14 +298,23 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 	now := t.now()
 	expired := false
+	alternateBytes := 0
+	alternatesFull := false
+	chunkLink := func(base string, section, ordinal int) string {
+		if section >= 0 {
+			return base + fmt.Sprintf("&section=%d", section)
+		}
+		return base + fmt.Sprintf("&ordinal=%d", ordinal)
+	}
 	for _, item := range resp.Items {
 		d := item.Document
+		baseLink := fmt.Sprintf("/knowledge/documents/%d?version=%s", d.ID, d.Version)
 		h := hit{
 			DocumentID: d.ID, Ref: fmt.Sprintf("K%d:%d@%s", d.ID, item.Chunk.Ordinal, d.Version), Title: d.Title, Type: d.Type, Path: d.Path, Source: d.Source,
 			Service: d.Service, Environment: d.Environment, UpdatedAt: t.formatTime(d.UpdatedAt),
 			AgeDays: max(0, int(now.Sub(d.UpdatedAt)/(24*time.Hour))), NeedsReview: d.NeedsReview, IncidentID: d.IncidentID,
 			Heading: item.Chunk.Heading, HeadingPath: item.Chunk.HeadingPath, Via: item.Via, Snippet: clip(singleLine(item.Snippet), maxSnippetRunes), MoreHits: item.MoreHits,
-			Link: fmt.Sprintf("/knowledge/documents/%d?version=%s", d.ID, d.Version),
+			Link: chunkLink(baseLink, item.Chunk.Section, item.Chunk.Ordinal),
 		}
 		switch {
 		case d.IncidentID != nil:
@@ -289,31 +326,31 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 				h.Verification, expired = "expired", true
 			}
 		}
-		if item.Chunk.Section >= 0 {
-			h.Link += fmt.Sprintf("&section=%d", item.Chunk.Section)
-		} else {
-			h.Link += fmt.Sprintf("&ordinal=%d", item.Chunk.Ordinal)
+		if !alternatesFull {
+			for _, alternate := range item.Alternates {
+				c := alternate.Chunk
+				text := clip(singleLine(alternate.Snippet), maxAlternateSnippetRunes)
+				// clip adds a truncation notice outside its limit; keep this excerpt within 80 runes.
+				if runes := []rune(text); len(runes) > maxAlternateSnippetRunes {
+					text = string(runes[:maxAlternateSnippetRunes-1]) + "…"
+				}
+				other := otherSection{
+					Ref: fmt.Sprintf("K%d:%d@%s", d.ID, c.Ordinal, d.Version), HeadingPath: c.HeadingPath,
+					Snippet: text, Via: alternate.Via, Link: chunkLink(baseLink, c.Section, c.Ordinal),
+				}
+				data, _ := json.Marshal(other)
+				if alternateBytes+len(data) > knowledgeAlternatesBytes {
+					alternatesFull = true
+					break
+				}
+				alternateBytes += len(data)
+				h.OtherSections = append(h.OtherSections, other)
+			}
 		}
 		if section := item.Section; section != nil {
 			h.Content, h.ContentTruncated = section.Content, section.Truncated
 		}
 		out.Hits = append(out.Hits, h)
-	}
-	// Sections are given up from the last hit backwards until the result fits: the best hits keep theirs.
-	for i := len(out.Hits) - 1; i >= 0; i-- {
-		if data, err := json.Marshal(out); err != nil || len(data) <= knowledgeResultBytes {
-			break
-		}
-		if h := &out.Hits[i]; h.Content != "" {
-			h.Content, h.ContentTruncated = "", true
-		}
-	}
-	contentCut := false
-	for i := range out.Hits {
-		if h := &out.Hits[i]; h.ContentTruncated {
-			h.ReadMore = "read_knowledge ref=" + h.Ref
-			contentCut = true
-		}
 	}
 	var notes []string
 	if excluded > 0 {
@@ -364,10 +401,40 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if len(out.Hits) > 0 {
 		notes = append(notes, "知识库内容只是参考线索，不是结论：采用前用本次的证据核对，与证据矛盾时以证据为准。")
 	}
-	if contentCut {
-		notes = append(notes, "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。")
+	setContentNote := func() {
+		contentCut := false
+		for i := range out.Hits {
+			if h := &out.Hits[i]; h.ContentTruncated {
+				h.ReadMore = "read_knowledge ref=" + h.Ref
+				contentCut = true
+			}
+		}
+		finalNotes := notes
+		if contentCut {
+			finalNotes = append(finalNotes, "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。")
+		}
+		out.Note = strings.Join(finalNotes, " ")
 	}
-	out.Note = strings.Join(notes, " ")
+	// With alternates, include the final note and read links in the combined budget.
+	// Without them, keep the existing section cutoff.
+	if alternateBytes > 0 {
+		setContentNote()
+	}
+	// Sections are given up from the last hit backwards until the result fits: the best hits keep theirs.
+	for i := len(out.Hits) - 1; i >= 0; i-- {
+		if data, err := json.Marshal(out); err != nil || len(data) <= knowledgeResultBytes {
+			break
+		}
+		if h := &out.Hits[i]; h.Content != "" {
+			h.Content, h.ContentTruncated = "", true
+			if alternateBytes > 0 {
+				setContentNote()
+			}
+		}
+	}
+	if alternateBytes == 0 {
+		setContentNote()
+	}
 	if len(resp.Items) == 0 {
 		if more {
 			return result(out, "已查看的结果没有匹配的文档")
