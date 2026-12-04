@@ -1,11 +1,12 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { AArrowDown, AArrowUp, ALargeSmall, ArrowRightToLine, Bookmark, BookmarkPlus, ClipboardPaste, Columns2, Copy, Eraser, FolderTree, Maximize2, Minimize2, Palette, Plus, RadioTower, Rows2, Search, ShieldAlert, Unplug, X, type LucideIcon } from 'lucide-react';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { AArrowDown, AArrowUp, ALargeSmall, ArrowRightToLine, Bookmark, BookmarkPlus, ClipboardPaste, Columns2, Copy, Eraser, FolderTree, Maximize2, Minimize2, Palette, Plus, RadioTower, Server, Rows2, Search, ShieldAlert, Unplug, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Switch, toast } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { windowOverReasons } from './bits';
-import { maxShells, useEndWindow, windowKey, type TerminalWindow, type WindowDetail } from './api';
+import { AddHostDialog } from './AddHostDialog';
+import { maxShells, useEndWindow, windowKey, windowQuery, type TerminalWindow, type WindowDetail } from './api';
 import { conflictHandler, FilesPanel } from './FilesPanel';
 import { FindBar } from './FindBar';
 import { paneIds, setRatio } from './layout';
@@ -40,6 +41,12 @@ const exitCloseDelay = 1200;
 const windowGoneReasons = new Set(['window_expired', 'window_ended', 'window_not_active']);
 
 interface State { tabs: Tab[]; active: string }
+
+/** One window of the workspace as the chrome needs it: whether it is over and how full it is. */
+interface Scope { win: WindowDetail; over: boolean; shells: number; canOpen: boolean; fetchedAt: number }
+
+/** How a window's shells are named in tabs, menus and pane headers. */
+export const hostLabel = (win: Pick<TerminalWindow, 'root' | 'login_user' | 'device_name'>) => `${win.root ? 'root' : win.login_user}@${win.device_name}`;
 
 type CloseAsk = { kind: 'pane'; tab: string; pane: string } | { kind: 'tab'; tab: string } | { kind: 'others'; tab: string };
 
@@ -123,28 +130,46 @@ function PasteDialog({ ask, onDone, onNeverAsk }: { ask: { text: string } | null
   );
 }
 
-/** The workspace of one usable window: tabs of split panes, each pane one shell, and the files panel. */
-export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fetchedAt: number }) {
+/**
+ * The workspace: tabs of split panes, each pane one shell, and the files panel. It opens on one
+ * usable window (`window`) and can take in the person's other windows, one per host. Every pane
+ * belongs to one window for life: its shell is opened through that window's approval and ends
+ * with it. The chrome (the bar, the files panel, ending a window) follows the focused pane.
+ */
+export function Workspace({ window: primary, fetchedAt: primaryFetchedAt }: { window: WindowDetail; fetchedAt: number }) {
   const { t } = useTranslation('terminalWorkspace');
   const { t: tTerm } = useTranslation('terminal', { keyPrefix: 'workspace' });
   const client = useQueryClient();
   const { settings, update, reset } = useTerminalSettings();
-  const endWindow = useEndWindow(win.id);
+  const endWindow = useEndWindow();
   const [state, setState] = useState<State>(() => {
-    const tab = createTab();
+    const tab = createTab(1);
     return { tabs: [tab], active: tab.id };
   });
+  // How many tabs each window has had, for the default titles.
+  const tabCounts = useRef(new Map<number, number>([[primary.id, 1]]));
   const [, bump] = useReducer((count: number) => count + 1, 0);
-  const [expired, setExpired] = useState(() => Date.parse(win.expires_at) <= Date.now());
-  // A shell was ended because the window is over (voided, expired on the Edge): the reason, before the window detail says so.
-  const [gone, setGone] = useState<{ reason: string; detail: string } | null>(null);
+  // Windows of other hosts taken into this workspace, in the order they were added.
+  const [extra, setExtra] = useState<number[]>([]);
+  const extras = useQueries({ queries: extra.map(id => windowQuery(id)) });
+  // The window each pane's shell belongs to; a pane that is not here belongs to the first window.
+  const owner = useRef(new Map<string, number>());
+  const windowOf = (paneId: string) => owner.current.get(paneId) ?? primary.id;
+  // Per window: its clock has run out; and a shell was ended because the window is over (voided,
+  // expired on the Edge), with the reason, before the window detail says so.
+  const [expired, setExpired] = useState<Record<number, boolean>>({});
+  const [gone, setGone] = useState<Record<number, { reason: string; detail: string }>>({});
+  const [addHost, setAddHost] = useState(false);
+  // A window that was just taken in gets its first shell once its detail is here.
+  const pendingOpen = useRef<number | null>(null);
   const [finding, setFinding] = useState(false);
   // Counts the find commands: each one (not a change of pane) puts the keyboard in the find field.
   const [findAsked, askFind] = useReducer((count: number) => count + 1, 0);
   const [findSeed, setFindSeed] = useState<{ text: string; key: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeAsk, setCloseAsk] = useState<CloseAsk | null>(null);
-  const [endAsk, setEndAsk] = useState(false);
+  // Ending a window is asked first: the window it is for.
+  const [endAsk, setEndAsk] = useState<number | null>(null);
   const [pasteAsk, setPasteAsk] = useState<{ text: string; resolve: (text: string | null) => void } | null>(null);
   const [paneMenu, setPaneMenu] = useState<{ tabId: string; paneId: string; x: number; y: number; selection: string } | null>(null);
   const [zoomSize, setZoomSize] = useState<number | null>(null);
@@ -164,78 +189,115 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  const over = win.status !== 'active' || expired || gone !== null;
   const activeTab = state.tabs.find(tab => tab.id === state.active);
   const allPanes = state.tabs.flatMap(tab => paneIds(tab.layout));
-  const activeSessions = over ? 0 : allPanes.filter(id => isRunning(registry.current.get(id))).length;
-  // Shells in other browser tabs count against the window's limit too; the server's count includes them.
-  const shells = over ? 0 : Math.max(activeSessions, win.active_sessions ?? 0);
-  const canOpen = !over && shells < maxShells;
+  const scopes = new Map<number, Scope>();
+  let activeSessions = 0;
+  for (const { win: item, fetchedAt: at } of [{ win: primary, fetchedAt: primaryFetchedAt }, ...extras.flatMap(query => (query.data ? [{ win: query.data, fetchedAt: query.dataUpdatedAt }] : []))]) {
+    const itemOver = item.status !== 'active' || (expired[item.id] ?? Date.parse(item.expires_at) <= Date.now()) || !!gone[item.id];
+    const running = itemOver ? 0 : allPanes.filter(id => windowOf(id) === item.id && isRunning(registry.current.get(id))).length;
+    activeSessions += running;
+    // Shells in other browser tabs count against the window's limit too; the server's count includes them.
+    const count = itemOver ? 0 : Math.max(running, item.active_sessions ?? 0);
+    scopes.set(item.id, { win: item, over: itemOver, shells: count, canOpen: !itemOver && count < maxShells, fetchedAt: at });
+  }
+  const scopeList = [...scopes.values()];
+  // The window the chrome speaks for: the focused pane's.
+  const current = (activeTab && scopes.get(windowOf(activeTab.focused))) || scopes.get(primary.id)!;
+  const { win, over, shells, canOpen } = current;
   const filesAllowed = win.upload || win.download;
   const scheme = schemeById(settings.scheme);
 
   // Everything a pane calls back into is read through this ref, so the panes never hold a stale closure.
   const live = useRef({
     run: (_command: Command) => {},
-    onReady: (_window: TerminalWindow | undefined) => {},
+    onReady: (_id: number, _window: TerminalWindow | undefined) => {},
     onFocus: (_pane: TerminalPane) => {},
     onContextMenu: (_pane: TerminalPane, _x: number, _y: number) => {},
     onZoom: (_delta: number) => {},
     onInput: (_data: Uint8Array<ArrayBuffer>, _pane: TerminalPane) => {},
     confirmPaste: (_text: string): Promise<string | null> => Promise.resolve(null),
-    onEnded: (_reason: string, _detail: string, _pane: TerminalPane) => {},
+    onEnded: (_id: number, _reason: string, _detail: string, _pane: TerminalPane) => {},
     closeExited: (_pane: TerminalPane) => {},
-    mayReconnect: (_reason: string): boolean => false,
+    mayReconnect: (_id: number, _reason: string): boolean => false,
   });
-  const hooks = useMemo<PaneHooks>(() => ({
-    windowId: win.id,
-    onCommand: command => live.current.run(command),
-    onReady: window => live.current.onReady(window),
-    onFocus: pane => live.current.onFocus(pane),
-    onContextMenu: (item, x, y) => live.current.onContextMenu(item, x, y),
-    onZoom: delta => live.current.onZoom(delta),
-    onInput: (data, source) => live.current.onInput(data, source),
-    confirmPaste: text => live.current.confirmPaste(text),
-    separator: () => t('pane.separator'),
-    gapNotice: () => t('pane.gap'),
-    onEnded: (reason, detail, ended) => live.current.onEnded(reason, detail, ended),
-    mayReconnect: reason => live.current.mayReconnect(reason),
-    // The server's count of shells drops once it sees the close; until then it still counts the closed pane.
-    onClosed: () => void client.invalidateQueries({ queryKey: windowKey(win.id) }),
-  }), [win.id, t, client]);
+  const text = useRef(t);
+  text.current = t;
+  // What a pane calls back into, one set per window: a pane's socket and its window's counters are that window's.
+  const hookSets = useRef(new Map<number, PaneHooks>());
+  const hooksFor = (id: number) => {
+    let hooks = hookSets.current.get(id);
+    if (!hooks) {
+      hooks = {
+        windowId: id,
+        onCommand: command => live.current.run(command),
+        onReady: window => live.current.onReady(id, window),
+        onFocus: pane => live.current.onFocus(pane),
+        onContextMenu: (item, x, y) => live.current.onContextMenu(item, x, y),
+        onZoom: delta => live.current.onZoom(delta),
+        onInput: (data, source) => live.current.onInput(data, source),
+        confirmPaste: value => live.current.confirmPaste(value),
+        separator: () => text.current('pane.separator'),
+        gapNotice: () => text.current('pane.gap'),
+        onEnded: (reason, detail, ended) => live.current.onEnded(id, reason, detail, ended),
+        mayReconnect: reason => live.current.mayReconnect(id, reason),
+        // The server's count of shells drops once it sees the close; until then it still counts the closed pane.
+        onClosed: () => void client.invalidateQueries({ queryKey: windowKey(id) }),
+      };
+      hookSets.current.set(id, hooks);
+    }
+    return hooks;
+  };
 
   const pane = (id: string) => {
     let found = registry.current.get(id);
     if (!found) {
-      found = new TerminalPane(id, hooks, settingsRef.current);
+      found = new TerminalPane(id, hooksFor(windowOf(id)), settingsRef.current);
       found.subscribe(bump);
       registry.current.set(id, found);
     }
     return found;
   };
 
-  const queue = useMemo(() => new TransferQueue(win.id, {
-    onFinished: () => {
-      void client.invalidateQueries({ queryKey: ['terminal', 'files', win.id] });
-      void client.invalidateQueries({ queryKey: windowKey(win.id) });
-    },
-    onConflict: item => conflictHandler.current?.(item),
-  }), [win.id, client]);
-  useEffect(() => { queue.setLimit(win.max_transfers ?? null, win.transfers_used ?? 0, fetchedAt); }, [queue, win.max_transfers, win.transfers_used, fetchedAt]);
+  // One transfer queue per window, made when its files panel is first shown.
+  const queues = useRef(new Map<number, TransferQueue>());
+  const queueFor = (scope: Scope) => {
+    const id = scope.win.id;
+    let queue = queues.current.get(id);
+    if (!queue) {
+      queue = new TransferQueue(id, {
+        onFinished: () => {
+          void client.invalidateQueries({ queryKey: ['terminal', 'files', id] });
+          void client.invalidateQueries({ queryKey: windowKey(id) });
+        },
+        onConflict: item => conflictHandler.current?.(item),
+      });
+      queue.setLimit(scope.win.max_transfers ?? null, scope.win.transfers_used ?? 0, scope.fetchedAt);
+      queues.current.set(id, queue);
+    }
+    return queue;
+  };
+  const limits = scopeList.map(scope => `${scope.win.id}:${scope.win.max_transfers}:${scope.win.transfers_used}:${scope.fetchedAt}`).join();
+  useEffect(() => {
+    for (const scope of scopeList) queues.current.get(scope.win.id)?.setLimit(scope.win.max_transfers ?? null, scope.win.transfers_used ?? 0, scope.fetchedAt);
+    // Keyed on `limits`: the part of the scopes this depends on.
+  }, [limits]);
 
   // Leaving the page closes every shell. Deferred a tick so React's development double run does not.
   useEffect(() => {
     window.clearTimeout(disposeTimer.current);
     const panes = registry.current;
+    const transfers = queues.current;
     return () => {
       window.clearTimeout(zoomTimer.current);
       disposeTimer.current = window.setTimeout(() => {
         panes.forEach(item => item.dispose());
         panes.clear();
-        queue.dispose();
+        transfers.forEach(item => item.dispose());
+        transfers.clear();
       }, 0);
     };
-  }, [queue]);
+  }, []);
 
   /** Puts the keyboard in a pane's terminal, unless the person is typing in a field of the workspace (a tab being renamed, the find bar). */
   function focusTerminal(id: string) {
@@ -286,23 +348,31 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   useEffect(() => { registry.current.forEach(item => item.applySettings(settings)); }, [settings]);
   useEffect(() => { setFilesWidth(settings.filesWidth); }, [settings.filesWidth]);
 
-  // The window's clock: at zero every shell shows the ended state.
+  // Each window's clock: at zero its shells show the ended state.
+  const clocks = scopeList.map(scope => `${scope.win.id}=${scope.win.expires_at}`).join();
   useEffect(() => {
-    const left = Date.parse(win.expires_at) - Date.now();
-    if (left <= 0) { setExpired(true); return; }
-    setExpired(false);
-    const timer = window.setTimeout(() => setExpired(true), Math.min(left + 250, 2 ** 31 - 1));
-    return () => window.clearTimeout(timer);
-  }, [win.expires_at]);
+    const timers = scopeList.map(({ win: item }) => {
+      const left = Date.parse(item.expires_at) - Date.now();
+      setExpired(known => (known[item.id] === left <= 0 ? known : { ...known, [item.id]: left <= 0 }));
+      return left > 0 ? window.setTimeout(() => setExpired(known => ({ ...known, [item.id]: true })), Math.min(left + 250, 2 ** 31 - 1)) : 0;
+    });
+    return () => timers.forEach(timer => window.clearTimeout(timer));
+    // Keyed on `clocks`: the part of the scopes this depends on.
+  }, [clocks]);
+  // A window that is over ends its own panes, and only those.
+  const overs = scopeList.map(scope => (scope.over ? `${scope.win.id}:${scope.win.status}:${scope.win.end_reason}:${gone[scope.win.id]?.reason ?? ''}` : '')).join();
   useEffect(() => {
-    if (!over) return;
-    const ended = win.status !== 'active';
-    // Every pane ends with the same title and reason line as the one the server told first.
-    const reason = gone ?? (ended ? { reason: 'window_ended', detail: win.end_reason } : { reason: 'window_expired', detail: '' });
-    registry.current.forEach(item => item.endLocally(reason.reason, reason.detail));
-    setFinding(false);
-    if (!ended) void client.invalidateQueries({ queryKey: windowKey(win.id) });
-  }, [over, gone, win.status, win.end_reason, win.id, client]);
+    for (const { win: item, over: itemOver } of scopeList) {
+      if (!itemOver) continue;
+      const ended = item.status !== 'active';
+      // Every pane of the window ends with the same title and reason line as the one the server told first.
+      const reason = gone[item.id] ?? (ended ? { reason: 'window_ended', detail: item.end_reason } : { reason: 'window_expired', detail: '' });
+      registry.current.forEach(entry => { if (windowOf(entry.id) === item.id) entry.endLocally(reason.reason, reason.detail); });
+      if (!ended) void client.invalidateQueries({ queryKey: windowKey(item.id) });
+    }
+    // Keyed on `overs`: the part of the scopes this depends on.
+  }, [overs, client]);
+  useEffect(() => { if (over) setFinding(false); }, [over, win.id]);
 
   // Shortcuts while the focus is outside a terminal (the tab strip, the files panel); inside one the pane handles them.
   useEffect(() => {
@@ -327,34 +397,38 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     requestFocus(tab.focused);
   }
 
-  function openTab() {
-    if (!canOpen) return;
-    const tab = createTab();
+  /** A new tab with one shell, in the window given (the current one when none is). */
+  function openTab(target = win.id) {
+    if (!scopes.get(target)?.canOpen) return;
+    const count = (tabCounts.current.get(target) ?? 0) + 1;
+    tabCounts.current.set(target, count);
+    const tab = createTab(count);
+    owner.current.set(tab.focused, target);
     setState(current => ({ tabs: [...current.tabs, tab], active: tab.id }));
     requestFocus(tab.focused);
   }
 
-  function splitPane(tabId: string, paneId: string, dir: 'row' | 'column') {
-    if (!canOpen) return;
+  /** Splits a pane; the new shell is in the same window as the pane it splits unless another is given. */
+  function splitPane(tabId: string, paneId: string, dir: 'row' | 'column', into = windowOf(paneId)) {
+    if (!scopes.get(into)?.canOpen) return;
     const target = state.tabs.find(item => item.id === tabId);
     if (!target) return;
     const { tab, pane: added } = splitTab(target, dir, paneId);
+    owner.current.set(added, into);
     setState(current => ({ ...current, tabs: current.tabs.map(item => (item.id === tab.id ? tab : item)) }));
     requestFocus(added);
   }
 
-  function splitActive(dir: 'row' | 'column') {
-    if (!canOpen || !activeTab) {
-      if (!activeTab && canOpen) openTab();
-      return;
-    }
-    splitPane(activeTab.id, activeTab.focused, dir);
+  function splitActive(dir: 'row' | 'column', into?: number) {
+    if (!activeTab) openTab(into);
+    else splitPane(activeTab.id, activeTab.focused, dir, into);
   }
 
   function dropPanes(ids: string[]) {
     ids.forEach(id => {
       registry.current.get(id)?.dispose();
       registry.current.delete(id);
+      owner.current.delete(id);
     });
   }
 
@@ -426,13 +500,17 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     setState(current => ({ ...current, tabs: current.tabs.map(tab => (tab.id === tabId ? { ...tab, broadcast: on && paneIds(tab.layout).length > 1 } : tab)) }));
   }
 
-  /** Broadcast for the tab on screen: off at once, on only with more than one pane, and for root shells only after a yes. */
+  /** The windows a tab's panes are in. */
+  const tabScopes = (tab: Tab | undefined) => (tab ? [...new Set(paneIds(tab.layout).map(windowOf))].flatMap(id => scopes.get(id) ?? []) : []);
+
+  /** Broadcast for the tab on screen: off at once, on only with more than one pane, and for root shells or several hosts only after a yes. */
   function toggleBroadcast() {
     if (!activeTab) return;
+    const into = tabScopes(activeTab);
     if (activeTab.broadcast) setBroadcast(activeTab.id, false);
-    else if (over) return;
+    else if (into.every(scope => scope.over)) return;
     else if (paneIds(activeTab.layout).length < 2) toast({ title: t('broadcast.needPanes'), tone: 'info' });
-    else if (win.root) setBroadcastAsk(activeTab.id);
+    else if (into.length > 1 || into.some(scope => scope.win.root)) setBroadcastAsk(activeTab.id);
     else setBroadcast(activeTab.id, true);
   }
 
@@ -441,6 +519,14 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     const index = state.tabs.findIndex(tab => tab.id === state.active);
     activate(state.tabs[(index + delta + state.tabs.length) % state.tabs.length].id);
   }
+
+  useEffect(() => {
+    const id = pendingOpen.current;
+    if (id === null || !scopes.has(id)) return;
+    pendingOpen.current = null;
+    if (scopes.get(id)!.canOpen) openTab(id);
+    else toast({ title: scopes.get(id)!.over ? t('bar.over') : t('bar.full', { max: maxShells }), tone: 'info' });
+  });
 
   // ---- Files panel
 
@@ -465,6 +551,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     }
   }, [filesPhase]);
   useEffect(() => { if (over && filesPhase !== 'closed') setFilesPhase(reducedMotion() ? 'closed' : 'closing'); }, [over, filesPhase]);
+  // The focus moved to a window that may not move files: its panel has nothing to show.
+  useEffect(() => { if (!filesAllowed) setFilesPhase('closed'); }, [filesAllowed]);
 
   function showZoom(size: number) {
     setZoomSize(size);
@@ -515,24 +603,24 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
 
   live.current = {
     run,
-    onReady: window => {
-      if (window) client.setQueryData<WindowDetail>(windowKey(win.id), current => (current ? { ...current, ...window } : current));
-      void client.invalidateQueries({ queryKey: windowKey(win.id) });
+    onReady: (id, window) => {
+      if (window) client.setQueryData<WindowDetail>(windowKey(id), known => (known ? { ...known, ...window } : known));
+      void client.invalidateQueries({ queryKey: windowKey(id) });
     },
-    onEnded: (reason, detail, ended) => {
-      if (windowGoneReasons.has(reason)) setGone(current => current ?? { reason, detail });
+    onEnded: (id, reason, detail, ended) => {
+      if (windowGoneReasons.has(reason)) setGone(known => (known[id] ? known : { ...known, [id]: { reason, detail } }));
       if (reason === 'exit') {
         toast({ title: t('pane.exited'), tone: 'info' });
         // Let the shell's last words be read, then close its pane; the last one stays to say what happened.
         window.setTimeout(() => live.current.closeExited(ended), exitCloseDelay);
       }
-      void client.invalidateQueries({ queryKey: windowKey(win.id) });
+      void client.invalidateQueries({ queryKey: windowKey(id) });
     },
     closeExited: exited => {
       const tab = state.tabs.find(entry => paneIds(entry.layout).includes(exited.id));
       if (tab && state.tabs.flatMap(entry => paneIds(entry.layout)).length > 1 && exited.getState().phase === 'ended') closePane(tab.id, exited.id, true);
     },
-    mayReconnect: reason => !over && !windowOverReasons.has(reason),
+    mayReconnect: (id, reason) => !!scopes.get(id) && !scopes.get(id)!.over && !windowOverReasons.has(reason),
     onFocus: item => {
       const tab = state.tabs.find(entry => paneIds(entry.layout).includes(item.id));
       if (tab && (tab.focused !== item.id || tab.id !== state.active)) {
@@ -556,8 +644,29 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     confirmPaste: text => new Promise(resolve => setPasteAsk({ text, resolve })),
   };
 
-  const baseTitle = `${win.root ? 'root' : win.login_user}@${win.device_name}`;
-  const title = (tab: Tab) => tab.title ?? (tab.number > 1 ? `${baseTitle} (${tab.number})` : baseTitle);
+  // A tab is named after the window of its first pane.
+  const title = (tab: Tab) => {
+    if (tab.title !== null) return tab.title;
+    const name = hostLabel((scopes.get(windowOf(paneIds(tab.layout)[0])) ?? current).win);
+    return tab.number > 1 ? `${name} (${tab.number})` : name;
+  };
+  // A window that is over counts as a host of the workspace only while panes of it are still shown.
+  const shownScopes = scopeList.filter(scope => !scope.over || allPanes.some(id => windowOf(id) === scope.win.id));
+  const several = shownScopes.length > 1;
+  /** Takes a window of another host into the workspace and opens a shell in it. */
+  async function attach(id: number) {
+    if (!scopes.has(id)) {
+      try {
+        await client.fetchQuery(windowQuery(id));
+      } catch (error) {
+        toast({ title: t('hosts.failed'), description: error instanceof Error ? error.message : undefined, tone: 'bad' });
+        return;
+      }
+      setExtra(known => (known.includes(id) || id === primary.id ? known : [...known, id]));
+    }
+    pendingOpen.current = id;
+    bump();
+  }
   const marks = (tab: Tab) => {
     const items = paneIds(tab.layout).map(id => registry.current.get(id)?.getState());
     return { activity: items.some(item => item?.activity), ended: items.some(item => item?.phase === 'ended'), broadcast: tab.broadcast };
@@ -599,6 +708,14 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       });
     }
     items.push(command('newTab', { blocked: full }), command('splitRight', { blocked: full }), command('splitDown', { blocked: full }));
+    for (const scope of scopeList) {
+      if (scope.win.id === win.id) continue;
+      const name = hostLabel(scope.win);
+      const blocked = scope.canOpen ? undefined : scope.over ? t('bar.over') : t('bar.full', { max: maxShells });
+      items.push(other(`newTabOn:${scope.win.id}`, t('hosts.newTabOn', { name }), Plus, () => openTab(scope.win.id), { blocked }));
+      if (activeTab) items.push(other(`splitOn:${scope.win.id}`, t('hosts.splitRightOn', { name }), Columns2, () => splitActive('row', scope.win.id), { blocked }));
+    }
+    items.push(other('addHost', t('hosts.add'), Server, () => setAddHost(true)));
     if (activeTab) items.push(command('close'), command('search'));
     if (paneCount > 1) items.push(command('focusNext'), command('maximize', activeTab?.maximized ? { title: t('cmd.restore'), icon: Minimize2 } : {}));
     if (activeTab?.broadcast) items.push(command('broadcast', { title: t('broadcast.stop') }));
@@ -616,10 +733,17 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       command('fontUp'), command('fontDown'), command('fontReset'),
       other('appearance', t('cmd.appearance'), Palette, () => setSettingsOpen(true)),
     );
-    if (win.can_end && !over) items.push(other('endWindow', t('bar.end'), Unplug, () => setEndAsk(true)));
+    if (win.can_end && !over) items.push(other('endWindow', t('bar.end'), Unplug, () => setEndAsk(win.id)));
     return items;
   }
 
+  const broadcastScopes = tabScopes(state.tabs.find(tab => tab.id === broadcastAsk));
+  const endScope = endAsk === null ? undefined : scopes.get(endAsk);
+  const paneInfo = (id: string) => {
+    const scope = scopes.get(windowOf(id)) ?? current;
+    return { over: scope.over, recorded: scope.win.recorded, host: several ? hostLabel(scope.win) : undefined, root: scope.win.root };
+  };
+  const hosts = shownScopes.map(scope => ({ id: scope.win.id, name: hostLabel(scope.win), root: scope.win.root, canOpen: scope.canOpen, current: scope.win.id === win.id }));
   const closeTitle = closeAsk?.kind === 'pane' ? t('close.paneTitle') : closeAsk?.kind === 'tab' ? t('close.tabTitle') : t('close.othersTitle');
 
   return (
@@ -634,14 +758,14 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
         onSettingsOpen={setSettingsOpen}
         settings={<SettingsPanel settings={settings} update={update} reset={reset} />}
         shortcuts={<ShortcutsPanel />}
-        onNewTab={openTab}
-        onSplit={splitActive}
+        onNewTab={() => openTab()}
+        onSplit={dir => splitActive(dir)}
         onSearch={() => run('search')}
         onPalette={() => run('palette')}
         broadcast={!!activeTab?.broadcast}
         onBroadcast={() => run('broadcast')}
         onFiles={toggleFiles}
-        onEnd={() => setEndAsk(true)}
+        onEnd={() => setEndAsk(win.id)}
         onPopoverClosed={focusActive}
       />
       <TabStrip
@@ -653,7 +777,10 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
         onActivate={activate}
         onClose={id => closeTab(id)}
         onCloseOthers={id => closeOthers(id)}
-        onDuplicate={() => openTab()}
+        onDuplicate={id => {
+          const tab = state.tabs.find(item => item.id === id);
+          openTab(tab ? windowOf(tab.focused) : undefined);
+        }}
         onRename={(id, value) => setState(current => ({ ...current, tabs: current.tabs.map(tab => (tab.id === id ? { ...tab, title: value } : tab)) }))}
         onReorder={(from, to) => setState(current => {
           const tabs = [...current.tabs];
@@ -661,7 +788,10 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
           tabs.splice(to, 0, moved);
           return { ...current, tabs };
         })}
-        onNew={openTab}
+        onNew={() => openTab()}
+        hosts={hosts}
+        onNewOn={id => openTab(id)}
+        onAddHost={() => setAddHost(true)}
         onMenuClosed={focusActive}
       />
 
@@ -673,8 +803,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
               tab={tab}
               active={tab.id === state.active}
               panes={pane}
-              windowOver={over}
-              recorded={win.recorded}
+              info={paneInfo}
               onFocusPane={id => focusPane(tab.id, id)}
               onClosePane={id => closePane(tab.id, id)}
               onToggleMaximize={id => toggleMaximize(tab.id, id)}
@@ -683,7 +812,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
           ))}
           {state.tabs.length === 0 && (
             <div className="page-enter grid h-full place-items-center">
-              <Button variant="primary" disabled={!canOpen} onClick={openTab}><Plus size={14} aria-hidden />{t('cmd.newTab')}</Button>
+              <Button variant="primary" disabled={!canOpen} onClick={() => openTab()}><Plus size={14} aria-hidden />{t('cmd.newTab')}</Button>
             </div>
           )}
           {finding && focusedPane && <FindBar pane={focusedPane} focusKey={findAsked} seed={findSeed} onClose={() => { setFinding(false); focusActive(); }} />}
@@ -734,7 +863,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
             >
               <span aria-hidden className="motion-fast absolute inset-y-0 left-[3px] w-px transition-colors group-hover:bg-accent-fg/60" />
             </div>
-            <FilesPanel window={win} queue={queue} onClose={toggleFiles} onRefreshWindow={() => void client.invalidateQueries({ queryKey: windowKey(win.id) })} />
+            <FilesPanel key={win.id} window={win} queue={queueFor(current)} onClose={toggleFiles} onRefreshWindow={() => void client.invalidateQueries({ queryKey: windowKey(win.id) })} />
           </div>
         )}
       </div>
@@ -760,13 +889,13 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       </ConfirmDialog>
 
       <ConfirmDialog
-        open={endAsk}
-        onOpenChange={open => { if (!open) { setEndAsk(false); focusAfterDialog(); } }}
-        title={t('endWindow.title')}
+        open={endAsk !== null}
+        onOpenChange={open => { if (!open) { setEndAsk(null); focusAfterDialog(); } }}
+        title={several && endScope ? t('hosts.endTitle', { name: hostLabel(endScope.win) }) : t('endWindow.title')}
         confirm={t('endWindow.confirm')}
         pending={endWindow.isPending}
-        onConfirm={() => endWindow.mutate(undefined, {
-          onSuccess: () => setEndAsk(false),
+        onConfirm={() => endAsk !== null && endWindow.mutate(endAsk, {
+          onSuccess: () => setEndAsk(null),
           onError: error => toast({ title: t('endWindow.failed'), description: error.message, tone: 'bad' }),
         })}
       >
@@ -776,7 +905,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       <ConfirmDialog
         open={!!broadcastAsk}
         onOpenChange={open => { if (!open) { setBroadcastAsk(null); focusAfterDialog(); } }}
-        title={t('broadcast.rootTitle')}
+        title={t(broadcastScopes.length > 1 ? 'broadcast.hostsTitle' : 'broadcast.rootTitle')}
         confirm={t('broadcast.rootConfirm')}
         onConfirm={() => {
           if (broadcastAsk) setBroadcast(broadcastAsk, true);
@@ -784,8 +913,25 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
           focusAfterDialog();
         }}
       >
-        {t('broadcast.rootText')}
+        {broadcastScopes.length > 1 ? (
+          <>
+            {t('broadcast.hostsText', { count: broadcastScopes.length })}
+            <span className="mt-2 flex flex-wrap gap-1.5">
+              {broadcastScopes.map(scope => (
+                <span key={scope.win.id} className={cx('rounded px-1.5 py-px font-mono text-xs', scope.win.root ? 'bg-bad-soft text-bad-text' : 'bg-panel-2 text-fg')}>{hostLabel(scope.win)}</span>
+              ))}
+            </span>
+          </>
+        ) : t('broadcast.rootText')}
       </ConfirmDialog>
+
+      <AddHostDialog
+        open={addHost}
+        attached={scopeList.map(scope => scope.win.id)}
+        onOpenChange={setAddHost}
+        onPick={id => { setAddHost(false); void attach(id); }}
+        onClosed={focusAfterDialog}
+      />
 
       <PasteDialog
         ask={pasteAsk}
@@ -866,6 +1012,11 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
               <DropdownMenuItem disabled={!canOpen} onSelect={() => splitPane(paneMenu.tabId, paneMenu.paneId, 'column')}>
                 <Rows2 size={14} aria-hidden className="text-muted" />{tTerm('menu.splitDown')}
               </DropdownMenuItem>
+              {scopeList.filter(scope => scope.win.id !== win.id).slice(0, 4).map(scope => (
+                <DropdownMenuItem key={scope.win.id} disabled={!scope.canOpen} onSelect={() => splitPane(paneMenu.tabId, paneMenu.paneId, 'row', scope.win.id)}>
+                  <Server size={14} aria-hidden className="text-muted" /><span className="truncate">{t('hosts.splitRightOn', { name: hostLabel(scope.win) })}</span>
+                </DropdownMenuItem>
+              ))}
               <DropdownMenuItem disabled={!menuTab?.broadcast && (!menuTabMultiple || over)} onSelect={toggleBroadcast}>
                 <RadioTower size={14} aria-hidden className={menuTab?.broadcast ? 'text-warn' : 'text-muted'} />{t(menuTab?.broadcast ? 'broadcast.stop' : 'cmd.broadcast')}
               </DropdownMenuItem>

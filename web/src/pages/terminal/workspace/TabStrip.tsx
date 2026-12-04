@@ -1,7 +1,7 @@
-import { Plus, RadioTower, X } from 'lucide-react';
+import { Check, ChevronDown, Plus, RadioTower, Server, X } from 'lucide-react';
 import { useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ui';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { BarButton } from './bits';
 import type { Tab } from './tabs';
@@ -49,7 +49,7 @@ function RenameField({ initial, onDone }: { initial: string; onDone: (value: str
   );
 }
 
-export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onClose, onCloseOthers, onDuplicate, onRename, onReorder, onNew, onMenuClosed }: {
+export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onClose, onCloseOthers, onDuplicate, onRename, onReorder, onNew, hosts, onNewOn, onAddHost, onMenuClosed }: {
   tabs: Tab[];
   active: string;
   title: (tab: Tab) => string;
@@ -62,6 +62,10 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
   onRename: (id: string, title: string | null) => void;
   onReorder: (from: number, to: number) => void;
   onNew: () => void;
+  /** The hosts whose windows the workspace holds; `current` is the one a plain new tab opens in. */
+  hosts: { id: number; name: string; root: boolean; canOpen: boolean; current: boolean }[];
+  onNewOn: (windowId: number) => void;
+  onAddHost: () => void;
   onMenuClosed: () => void;
 }) {
   const { t } = useTranslation('terminalWorkspace');
@@ -196,6 +200,30 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
         })}
         <div className="flex h-8 shrink-0 items-center pl-0.5">
           <BarButton label={t('cmd.newTab')} shortcut="T" disabled={!canOpen} onClick={onNew}><Plus size={14} aria-hidden /></BarButton>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={t('hosts.menu')}
+                title={t('hosts.menu')}
+                className="motion-fast grid h-7 w-4 shrink-0 place-items-center rounded text-dim transition-colors hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
+              >
+                <ChevronDown size={12} aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-60" onCloseAutoFocus={event => { event.preventDefault(); onMenuClosed(); }}>
+              <DropdownMenuLabel>{t('hosts.newTabIn')}</DropdownMenuLabel>
+              {hosts.map(host => (
+                <DropdownMenuItem key={host.id} disabled={!host.canOpen} onSelect={() => onNewOn(host.id)}>
+                  <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', host.canOpen ? 'bg-ok' : 'bg-dim')} />
+                  <span className={cx('min-w-0 flex-1 truncate font-mono text-xs', host.root && 'text-bad-text')}>{host.name}</span>
+                  {host.current && <Check size={13} aria-hidden className="shrink-0 text-muted" />}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onAddHost}><Server size={14} aria-hidden className="text-muted" />{t('hosts.add')}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 

@@ -23,7 +23,7 @@ function IdleChip({ pane }: { pane: TerminalPane }) {
   );
 }
 
-export function PaneView({ pane, box, index, multiple, focused, maximized, hidden, windowOver, recorded, onFocus, onClose, onToggleMaximize }: {
+export function PaneView({ pane, box, index, multiple, focused, maximized, hidden, windowOver, recorded, host, root, onFocus, onClose, onToggleMaximize }: {
   pane: TerminalPane;
   box: Box;
   index: number;
@@ -33,6 +33,9 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
   hidden: boolean;
   windowOver: boolean;
   recorded: boolean;
+  /** The pane's host, shown when the workspace holds shells of several hosts. */
+  host?: string;
+  root?: boolean;
   onFocus: () => void;
   onClose: () => void;
   onToggleMaximize: () => void;
@@ -56,6 +59,8 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
   const ending = ended && state.ending ? endText(state.ending) : null;
   const canReconnect = ended && !windowOver && !windowOverReasons.has(state.ending?.reason ?? '');
   const showHeader = multiple && !maximized;
+  // With other hosts in the workspace, a pane whose window is over is closed, not left for the list.
+  const elsewhere = host !== undefined;
 
   return (
     <section
@@ -72,7 +77,8 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
         >
           <span className="tabular-nums">{index}</span>
           <span aria-hidden className={cx('size-1.5 rounded-full motion-base transition-colors', state.phase === 'live' ? 'bg-ok' : connecting || reconnecting ? 'bg-warn' : 'bg-dim')} />
-          <span className="min-w-0 flex-1 truncate">{t(`pane.phase.${state.phase}`)}</span>
+          {host && <span className={cx('min-w-0 shrink truncate font-mono', root ? 'text-bad-text' : focused ? 'text-fg' : 'text-muted')} title={host}>{host}</span>}
+          <span className={cx('min-w-0 flex-1 truncate', host && 'text-dim')}>{t(`pane.phase.${state.phase}`)}</span>
           <BarButton label={t('cmd.maximize')} shortcut="Z" onClick={onToggleMaximize} className="size-5"><Maximize2 size={11} aria-hidden /></BarButton>
           <BarButton label={t('cmd.closePane')} shortcut="W" onClick={onClose} className="size-5 hover:bg-bad-soft hover:text-bad-text"><X size={12} aria-hidden /></BarButton>
         </header>
@@ -157,8 +163,8 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
                 </div>
               </div>
               <div className="flex justify-end gap-2">
-                {multiple && !windowOver && <Button size="sm" variant="ghost" onClick={onClose}>{t('pane.close')}</Button>}
-                {!canReconnect && (
+                {(windowOver ? elsewhere : multiple) && <Button size="sm" variant="ghost" onClick={onClose}>{t('pane.close')}</Button>}
+                {!canReconnect && !elsewhere && (
                   <Link to="/terminal" className="motion-fast inline-flex h-7 items-center rounded-lg border border-line-strong px-2.5 text-[13px] font-medium transition-colors hover:bg-panel-2">{t('state.back')}</Link>
                 )}
                 {canReconnect && (

@@ -103,7 +103,23 @@
     "needPanes": "廣播輸入需要至少兩個窗格",
     "rootTitle": "向 root 會話廣播輸入？",
     "rootText": "在任一窗格輸入的內容會同時發到這個標籤頁的每個 root shell，一次誤操作會在每個 shell 上各執行一遍。",
-    "rootConfirm": "開啟廣播"
+    "rootConfirm": "開啟廣播",
+    "hostsTitle": "向多台主機廣播輸入？",
+    "hostsText_one": "在任一窗格輸入的內容會同時發到這 {{count}} 台主機，一次誤操作會在每台上各執行一遍。",
+    "hostsText_other": "在任一窗格輸入的內容會同時發到這 {{count}} 台主機，一次誤操作會在每台上各執行一遍。"
+  },
+  "hosts": {
+    "menu": "選擇主機",
+    "newTabIn": "在這台主機開標籤頁",
+    "addTitle": "新增主機",
+    "add": "新增主機…",
+    "newTabOn": "在 {{name}} 開標籤頁",
+    "splitRightOn": "向右分屏到 {{name}}",
+    "endTitle": "結束 {{name}} 的視窗？",
+    "failed": "主機沒能加進來",
+    "none": "沒有別的可用視窗",
+    "request": "去申請",
+    "shells": "{{used}}/{{max}} 個 shell"
   },
   "tabs": {
     "label": "標籤頁",
