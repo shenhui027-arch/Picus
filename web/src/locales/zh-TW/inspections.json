@@ -76,6 +76,7 @@
     }
   },
   "value": {
+    "active": "執行中",
     "inactive": "未執行",
     "days": "剩 {{count}} 天",
     "expired": "已過期 {{count}} 天",

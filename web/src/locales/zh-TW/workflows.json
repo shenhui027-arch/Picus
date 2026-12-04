@@ -180,7 +180,22 @@
     "incompatibleQueries": "不相容的上游查詢",
     "pickSelector": "取值方式",
     "wholeSource": "完整來源",
-    "anySource": "任意已授權查詢"
+    "anySource": "任意已授權查詢",
+    "sourceKind": {
+      "metrics": "指標",
+      "logs": "日誌",
+      "traces": "鏈路",
+      "promql": "指標查詢",
+      "loki": "日誌查詢",
+      "tempo": "鏈路查詢",
+      "alerts": "告警",
+      "incidents": "事件",
+      "topology": "拓撲",
+      "devices": "裝置",
+      "kube": "Kubernetes",
+      "knowledge": "知識庫",
+      "inspection": "巡檢"
+    }
   },
   "skillGap": {
     "skill_tools": "技能自帶的 {{tools}} 要在主機上執行，工作流裡調用不了",
@@ -193,7 +208,15 @@
     "disabled": "已停用",
     "pickChannel": "選擇管道",
     "noChannels": "還沒有通知管道",
-    "setUp": "去設定"
+    "setUp": "去設定",
+    "kind": {
+      "webhook": "Webhook",
+      "feishu": "飛書",
+      "dingtalk": "釘釘",
+      "wecom": "企業微信",
+      "email": "郵件",
+      "slack": "Slack"
+    }
   },
   "propose": {
     "action": "動作",

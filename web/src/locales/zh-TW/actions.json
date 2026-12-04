@@ -432,7 +432,10 @@
       "join": "；"
     },
     "waitActive": "等待 {{unit}} 進入 active（最多 {{count}} 秒）",
-    "processes": "列出程序（PID、使用者、CPU、記憶體、執行時長、程序名；不含命令列引數）"
+    "processes": "列出程序（PID、使用者、CPU、記憶體、執行時長、程序名；不含命令列引數）",
+    "configBackup": "備份配置 {{path}}",
+    "configApply": "寫入配置 {{path}}",
+    "configRestore": "恢復配置 {{path}}"
   },
   "refused": {
     "actions_disabled": "這台機器沒有開放動作",

@@ -121,6 +121,7 @@
     "output": "輸出上限 {{n}} KB",
     "lastRun": "最近呼叫 {{time}}",
     "runs": "最近呼叫",
+    "durationMs": "{{value}} 毫秒",
     "runStatus": {
       "ok": "成功",
       "failed": "失敗",
