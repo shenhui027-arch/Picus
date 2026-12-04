@@ -10,13 +10,14 @@ import type { TraceSummary } from './tracesApi';
  * figures then describe that sample only, and say so. `traces` and `truncated` must come from the
  * same search result, so a result kept on screen while the next one loads keeps its own note.
  */
-export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, onSelect }: {
+export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, onSelect, chartHeight }: {
   traces: TraceSummary[];
   truncated: boolean;
   dimmed?: boolean;
   activeId?: string | null;
   onActive?: (id: string | null) => void;
   onSelect: (id: string) => void;
+  chartHeight?: number;
 }) {
   const { t } = useTranslation('telemetry');
   const failed = traces.filter(trace => trace.error_count > 0).length;
@@ -44,7 +45,7 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
         </span>
       </div>
       <div className="px-2 pb-2 pt-3">
-        <TraceScatter traces={traces} activeId={activeId} onActive={onActive} onSelect={onSelect} />
+        <TraceScatter traces={traces} height={chartHeight} activeId={activeId} onActive={onActive} onSelect={onSelect} />
       </div>
     </section>
   );

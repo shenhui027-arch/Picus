@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { GitCompareArrows, PanelLeftClose, PanelLeftOpen, Plus, SearchX, Waypoints, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -243,6 +243,9 @@ export function TracesPage() {
   const nothingOpen = !selectedId && !compareTarget;
   // With no trace open and none to list, the list's message takes the whole width.
   const listAlone = nothingOpen && !search.isPending && sortedItems.length === 0;
+  // With nothing open, the overview spans the width over a list that does too; an open trace takes
+  // the right and the list narrows to a column beside it.
+  const stacked = nothingOpen && !listAlone;
 
   const startCompareWith = (other: TraceSummary) => {
     if (!compareBaseline) {
@@ -406,7 +409,6 @@ export function TracesPage() {
               </PopoverContent>
             </Popover>
             <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
-            <InfoTip>{t('traces.limitHint', { count: traceSearchLimit })}</InfoTip>
           </div>
           {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn">
             {t('scope.partial', { scope: [service, namespace, environment].filter(Boolean).join(' / ') })}
@@ -432,15 +434,16 @@ export function TracesPage() {
         </>
       }
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto md:flex-row md:overflow-hidden">
+      <div className={`flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto md:overflow-hidden ${stacked ? '' : 'md:flex-row'}`}>
         {/* Left trace list */}
         {(!listCollapsed || listAlone) && (
-          <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel md:h-full ${listAlone ? 'md:flex-1' : 'md:w-[340px]'}`}>
+          <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel ${listAlone ? 'md:h-full md:flex-1' : stacked ? 'order-last md:min-h-[240px] md:flex-1 md:shrink' : 'md:h-full md:w-[340px]'}`}>
             {!listAlone && (
               <div className="flex items-center justify-between gap-2 border-b border-panel-2 px-3 py-2 text-xs text-dim">
                 <span className="inline-flex items-center gap-1.5">
                   <span>{t('traces.list.label')}</span>
                   {search.data && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
+                  <span className="-my-1.5 -ml-1"><InfoTip>{t('traces.limitHint', { count: traceSearchLimit })}</InfoTip></span>
                 </span>
                 <div role="group" aria-label={t('traces.sort.label')} className="inline-flex items-center rounded-md border border-line bg-bg/60 p-0.5 text-[11px]">
                   {traceSorts.map(mode => (
@@ -457,6 +460,15 @@ export function TracesPage() {
                     </button>
                   ))}
                 </div>
+              </div>
+            )}
+            {stacked && sortedItems.length > 0 && (
+              <div aria-hidden className={`hidden gap-x-4 border-b border-panel-2 px-4 py-1.5 text-[11px] font-medium text-dim md:grid ${wideCols}`}>
+                <span>{t('traces.list.entry')}</span>
+                <span>{t('traces.list.calls')}</span>
+                <span />
+                <span className="text-right">{t('traces.list.duration')}</span>
+                <span />
               </div>
             )}
             <div className="ui-scroll min-h-0 flex-1 overflow-y-auto">
@@ -487,54 +499,77 @@ export function TracesPage() {
                     const pct = Math.min(100, Math.max(4, (trace.duration_ms / maxItemDuration) * 100));
                     const isBase = compareBaseline?.trace_id === trace.trace_id;
                     const called = (trace.services ?? []).filter(name => name !== trace.root_service);
+                    const root = trace.root_service || trace.root_name ? `${trace.root_service} · ${trace.root_name}` : t('traces.list.rootPending');
+                    const rowProps = {
+                      role: 'button',
+                      tabIndex: 0,
+                      onClick: () => select(trace.trace_id),
+                      onMouseEnter: () => setHoveredId(trace.trace_id),
+                      onMouseLeave: () => setHoveredId(null),
+                      onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          select(trace.trace_id);
+                        }
+                      },
+                    } as const;
+                    const state = `${selected ? 'bg-selected' : hoveredId === trace.trace_id ? 'bg-panel-2/70' : ''} ${isBase ? 'ring-1 ring-inset ring-accent-fg' : ''}`;
+                    const compare = (
+                      <Tooltip content={compareBaseline ? t('traces.compare.withThis') : t('traces.compare.pickFirst')}>
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            startCompareWith(trace);
+                          }}
+                          aria-label={t('traces.compare.action')}
+                          className={`-my-1 rounded p-1 transition-opacity hover:bg-panel-2 hover:text-fg ${
+                            isBase ? 'opacity-100 text-accent-fg' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                          }`}
+                        >
+                          <GitCompareArrows size={12} aria-hidden />
+                        </button>
+                      </Tooltip>
+                    );
+                    const meta = (
+                      <>
+                        {err && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
+                        <span>{formatTime(trace.start, timeZone, 'time')}</span>
+                        <span className="font-mono">{trace.trace_id.slice(0, 8)}</span>
+                        <span className="truncate">{t('traces.detail.spans', { count: trace.span_count })}</span>
+                      </>
+                    );
+                    const bar = <div className={`h-full rounded-full ${err ? 'bg-bad' : 'bg-accent-fg/70'}`} style={{ width: `${pct}%` }} />;
+                    if (stacked) {
+                      return (
+                        <li key={trace.trace_id} aria-selected={selected}>
+                          <div {...rowProps} className={`motion-fast group relative grid cursor-pointer items-center gap-x-4 gap-y-1 px-4 py-2.5 transition-colors hover:bg-panel-2/70 ${wideCols} ${state}`}>
+                            <span className="flex min-w-0 flex-col gap-1">
+                              <span className="truncate font-mono text-xs font-semibold text-fg" title={root}>{root}</span>
+                              <span className="flex min-w-0 items-center gap-2 text-[11px] text-dim tabular-nums">{meta}</span>
+                            </span>
+                            <span className="hidden min-w-0 truncate font-mono text-[11px] text-dim md:block" title={called.join(', ')}>
+                              {called.length > 0 ? called.join(', ') : '—'}
+                            </span>
+                            <div aria-hidden className="hidden h-1.5 overflow-hidden rounded-full bg-panel-2 md:block">{bar}</div>
+                            <span className={`text-right font-mono text-xs font-semibold tabular-nums ${err ? 'text-bad' : 'text-fg'}`}>{formatDuration(trace.duration_ms)}</span>
+                            <span className="hidden justify-end md:flex">{compare}</span>
+                          </div>
+                        </li>
+                      );
+                    }
                     return (
                       <li key={trace.trace_id} aria-selected={selected}>
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => select(trace.trace_id)}
-                          onMouseEnter={() => setHoveredId(trace.trace_id)}
-                          onMouseLeave={() => setHoveredId(null)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              select(trace.trace_id);
-                            }
-                          }}
-                          className={`motion-fast group relative cursor-pointer px-3 py-2.5 transition-colors hover:bg-panel-2/70 ${
-                            selected ? 'bg-selected' : hoveredId === trace.trace_id ? 'bg-panel-2/70' : ''
-                          } ${isBase ? 'ring-1 ring-inset ring-accent-fg' : ''}`}
-                        >
+                        <div {...rowProps} className={`motion-fast group relative cursor-pointer px-3 py-2.5 transition-colors hover:bg-panel-2/70 ${state}`}>
                           <div className="flex items-baseline justify-between gap-2">
-                            <span className="min-w-0 truncate font-mono text-xs font-semibold text-fg" title={`${trace.root_service} · ${trace.root_name}`}>
-                              {trace.root_service || trace.root_name ? `${trace.root_service} · ${trace.root_name}` : t('traces.list.rootPending')}
-                            </span>
+                            <span className="min-w-0 truncate font-mono text-xs font-semibold text-fg" title={root}>{root}</span>
                             <span className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${err ? 'text-bad' : 'text-fg'}`}>
                               {formatDuration(trace.duration_ms)}
                             </span>
                           </div>
                           <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-dim tabular-nums">
-                            <span className="flex min-w-0 items-center gap-2">
-                              {err && <Badge tone="bad">{t('traces.list.failures', { count: trace.error_count })}</Badge>}
-                              <span>{formatTime(trace.start, timeZone, 'time')}</span>
-                              <span className="font-mono">{trace.trace_id.slice(0, 8)}</span>
-                              <span className="truncate">{t('traces.detail.spans', { count: trace.span_count })}</span>
-                            </span>
-                            <Tooltip content={compareBaseline ? t('traces.compare.withThis') : t('traces.compare.pickFirst')}>
-                              <button
-                                type="button"
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  startCompareWith(trace);
-                                }}
-                                aria-label={t('traces.compare.action')}
-                                className={`-my-1 rounded p-1 transition-opacity hover:bg-panel-2 hover:text-fg ${
-                                  isBase ? 'opacity-100 text-accent-fg' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                                }`}
-                              >
-                                <GitCompareArrows size={12} aria-hidden />
-                              </button>
-                            </Tooltip>
+                            <span className="flex min-w-0 items-center gap-2">{meta}</span>
+                            {compare}
                           </div>
                           {called.length > 0 && (
                             <div className="mt-1 truncate font-mono text-[11px] text-dim" title={[trace.root_service, ...called].filter(Boolean).join(', ')}>
@@ -542,9 +577,7 @@ export function TracesPage() {
                               {called.join(', ')}
                             </div>
                           )}
-                          <div aria-hidden className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-panel-2">
-                            <div className={`h-full rounded-full ${err ? 'bg-bad' : 'bg-accent-fg/70'}`} style={{ width: `${pct}%` }} />
-                          </div>
+                          <div aria-hidden className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-panel-2">{bar}</div>
                         </div>
                       </li>
                     );
@@ -563,7 +596,7 @@ export function TracesPage() {
 
         {/* Right: the open trace, a comparison, or the overview of what the list holds */}
         {!listAlone && (
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <div className={`min-w-0 ${stacked ? 'shrink-0' : 'min-h-0 flex-1 overflow-y-auto'}`}>
             {compareTarget ? (
               <TraceComparePanel
                 service={compareTarget.service}
@@ -582,12 +615,12 @@ export function TracesPage() {
               <Panel>
                 <div role="status" aria-label={t('traces.overview.chart')} className="flex flex-col gap-3 p-4">
                   <span className="ui-skeleton h-4 w-48 rounded" />
-                  <span className="ui-skeleton h-[260px] rounded-lg" />
+                  <span className="ui-skeleton rounded-lg" style={{ height: stacked ? 200 : 260 }} />
                 </div>
               </Panel>
             ) : search.isError ? null : (
               <Panel>
-                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} />
+                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} chartHeight={stacked ? 200 : 260} />
               </Panel>
             )}
           </div>
@@ -598,6 +631,9 @@ export function TracesPage() {
 }
 
 /** Rows shaped like the list's own, standing in for it on first load. */
+/** The wide list's columns: entry and its facts, the services it called, the duration bar, the duration, the compare button. */
+const wideCols = 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(120px,220px)_76px_24px]';
+
 function TraceListSkeleton() {
   const { t } = useTranslation();
   return (

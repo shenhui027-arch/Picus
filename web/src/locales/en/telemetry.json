@@ -326,6 +326,7 @@
       "table": "Traces",
       "startTime": "Start time",
       "entry": "Entry point",
+      "calls": "Calls",
       "status": "Status",
       "duration": "Duration",
       "spans": "Spans",

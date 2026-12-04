@@ -326,6 +326,7 @@
       "table": "呼叫鏈",
       "startTime": "開始時間",
       "entry": "入口",
+      "calls": "呼叫的服務",
       "status": "狀態",
       "duration": "耗時",
       "spans": "跨度數",

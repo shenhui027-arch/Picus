@@ -326,6 +326,7 @@
       "table": "调用链",
       "startTime": "开始时间",
       "entry": "入口",
+      "calls": "调用的服务",
       "status": "状态",
       "duration": "耗时",
       "spans": "跨度数",
