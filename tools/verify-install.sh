@@ -310,7 +310,7 @@ EOS
 in_b "su op -c '$OP backup --to /home/op/catalog-backups' && test \"\$(stat -c %U /home/op/picus/application.yaml)\" = op"
 in_b "test -f /home/op/catalog-backups/picus-backup-*/catalog.d/fusion/ui/verify-permissions.yaml"
 in_b "su op -c 'sh $PKG/install.sh upgrade --dir /home/op/picus --yes'"
-in_b "test -f /home/op/picus/backups/picus-backup-*/catalog.d/fusion/ui/verify-permissions.yaml && test \"\$(stat -c %U /home/op/picus/catalog.d/README.md)\" = op"
+in_b "test -f /home/op/picus/backups/upgrade/picus-backup-*/catalog.d/fusion/ui/verify-permissions.yaml && test \"\$(stat -c %U /home/op/picus/catalog.d/README.md)\" = op"
 in_b "su op -c 'test -r /home/op/picus/catalog.d/fusion/ui/verify-permissions.yaml'"
 in_b "su op -c '$OP uninstall --yes --purge --confirm-purge picus-lite'"
 
