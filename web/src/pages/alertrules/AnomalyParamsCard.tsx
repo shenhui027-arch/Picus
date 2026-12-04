@@ -606,12 +606,13 @@ export function AnomalyParamsCard({
       aria-readonly={canEditRule ? undefined : 'true'}
       className="flex flex-col gap-3 rounded-[10px] border border-line bg-bg/50 p-3.5"
     >
-      <header className="flex flex-wrap items-center gap-2">
-        <h3 className="m-0 text-[13px] font-semibold text-fg">{t('anomaly.params')}</h3>
-        <span className="text-xs text-muted">
+      <header className="flex items-center gap-2">
+        <h3 className="m-0 shrink-0 text-[13px] font-semibold text-fg">{t('anomaly.params')}</h3>
+        {/* A long method line wraps in its own box, so the actions stay on the title's row. */}
+        <span className="min-w-0 flex-1 text-xs text-muted">
           {t(`anomaly.method.${method}`)}
         </span>
-        <span className="ml-auto flex items-center gap-1.5">
+        <span className="flex shrink-0 items-center gap-1.5">
           {canEditRule ? (
             <>
               {!editing && (

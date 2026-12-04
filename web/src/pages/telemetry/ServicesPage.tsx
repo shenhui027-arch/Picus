@@ -587,18 +587,19 @@ function ServicesPage() {
                 {visible.map(service => (
                   <Tr key={JSON.stringify([service.environment, service.namespace, service.name])} className="group align-top">
                     <Td>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      {/* One row: a long name breaks inside its own box, so the hover-only button never takes an empty line of its own. */}
+                      <div className="flex items-center gap-1.5">
                         {pages.has(identityKey(service.name, service.namespace, service.environment)) ? (
-                          <Link to={`/services/${pages.get(identityKey(service.name, service.namespace, service.environment))}`} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
+                          <Link to={`/services/${pages.get(identityKey(service.name, service.namespace, service.environment))}`} className="min-w-0 font-mono text-[13px] font-medium text-fg [overflow-wrap:anywhere] motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
                         ) : (
-                          <Link to={tracesHref(service.name, seconds)} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
+                          <Link to={tracesHref(service.name, seconds)} className="min-w-0 font-mono text-[13px] font-medium text-fg [overflow-wrap:anywhere] motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
                         )}
                         {service.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
                         <CoverageBadges coverage={coverageMap.get(identityKey(service.name, service.namespace, service.environment))} />
                         {traceMetrics && <GrafanaLink compact source="prometheus" range={range}
                           query={serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment, false)} />}
                         {/* Beside the name, not at the row's end: the table scrolls sideways on narrow screens. */}
-                        <span className="-my-1 [@media(hover:hover)]:opacity-0 motion-fast transition-opacity [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
+                        <span className="-my-1 shrink-0 [@media(hover:hover)]:opacity-0 motion-fast transition-opacity [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
                           <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
                         </span>
                       </div>
