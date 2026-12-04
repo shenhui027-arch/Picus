@@ -7,6 +7,7 @@ import { Badge, Button, Drawer, EmptyState, IconButton, Panel, StatusPill, Table
 import { hasEbpfInstrumentation } from './apmApi';
 import { CopyIcon, errorMessage, formatDuration, formatTime, GrafanaLink, Skeleton, SourceErrorState, useSiteTimezone, type TimeRange } from './common';
 import { fetchTrace, fetchTraceLogs, type Span, type TraceDetail } from './tracesApi';
+import { TraceFlameGraph } from './TraceFlameGraph';
 import { computeCriticalPath, computeSelfTimes, seriesBackgrounds, TraceWaterfall, waterfallRows } from './TraceWaterfall';
 
 const maxRows = 500;
@@ -26,8 +27,11 @@ export function TraceDetailPanel({
   traceId,
   onCompare,
   onClose,
+  fill = false,
 }: {
   traceId: string;
+  /** Stretch to the height it is given, so a short trace still frames the whole pane. */
+  fill?: boolean;
   onCompare?: (trace: TraceDetail) => void;
   /** Closes the trace; without it the panel has no close button. */
   onClose?: () => void;
@@ -45,7 +49,7 @@ export function TraceDetailPanel({
 
   if (trace.isPending) {
     return (
-      <Panel>
+      <Panel className={fill ? 'min-h-full' : ''}>
         <section aria-label={t('traces.detail.label')}>
           <WaterfallSkeleton />
         </section>
@@ -62,8 +66,8 @@ export function TraceDetailPanel({
     );
   }
   return (
-    <div className={`motion-base transition-opacity ${trace.isPlaceholderData ? 'opacity-60' : ''}`}>
-      <TraceBody key={trace.data.trace_id} trace={trace.data} onCompare={onCompare} onClose={onClose} />
+    <div className={`motion-base flex flex-col transition-opacity ${fill ? 'min-h-full' : ''} ${trace.isPlaceholderData ? 'opacity-60' : ''}`}>
+      <TraceBody key={trace.data.trace_id} trace={trace.data} onCompare={onCompare} onClose={onClose} fill={fill} />
     </div>
   );
 }
@@ -87,7 +91,7 @@ function WaterfallSkeleton() {
   );
 }
 
-function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompare?: (trace: TraceDetail) => void; onClose?: () => void }) {
+function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDetail; onCompare?: (trace: TraceDetail) => void; onClose?: () => void; fill?: boolean }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const [view, setView] = useState<DetailTab>('tree');
@@ -179,7 +183,7 @@ function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompar
   };
 
   return (
-    <Panel>
+    <Panel className={fill ? 'flex-1' : ''}>
       <section aria-label={t('traces.detail.label')}>
         <div className="flex flex-wrap items-start gap-x-3 gap-y-2 border-b border-panel-2 px-4 py-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -298,6 +302,21 @@ function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompar
 
         {view === 'tree' && (
           <div className="overflow-x-auto px-4 pb-3.5 pt-2.5">
+            {/* Where the time went at a glance, over the calls one by one. */}
+            <div className="mb-3 border-b border-panel-2 pb-3">
+              <TraceFlameGraph
+                spans={trace.spans}
+                startTime={trace.start}
+                totalDurationMs={trace.duration_ms}
+                serviceColorMap={servicePalette.map}
+                highlightedService={highlightedService}
+                criticalPathIds={criticalIds}
+                selectedSpanId={selectedSpan?.span_id ?? null}
+                selfTimes={selfTimes}
+                formatSpanDuration={formatDuration}
+                onSelectSpan={setSelectedSpan}
+              />
+            </div>
             <TraceWaterfall
               spans={trace.spans}
               startTime={trace.start}
