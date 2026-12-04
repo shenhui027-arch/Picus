@@ -7,14 +7,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
 	"picus/internal/agent"
-	"picus/internal/agenttools"
-	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/investigate/toolsets"
 	"picus/internal/llm"
@@ -28,7 +25,7 @@ type Setup struct {
 	Incident    incidents.Incident
 	Timeline    []incidents.TimelineEntry // newest first, as the incidents API lists it
 	Alerts      []incidents.Alert         // as the incidents API lists them; their notes go into the user message
-	Context     string                    // what follows the incident in the user message: its fault group, the report followed up (group.go)
+	Context     string                    // what follows the incident in the user message: its fault group (group.go)
 	Corrections []Correction
 	// DelegateBrief is told to every specialist the run delegates to: the fault group in brief (related.go).
 	DelegateBrief  string
@@ -48,9 +45,6 @@ type Setup struct {
 	TCPPrefetch    []agent.Prefetch // live topology targets or the calls recorded for replay
 	Location       *time.Location   // the site's time zone, in which times are written for the model
 	Limits         agent.Limits
-	// Followup, for a light follow-up, is the report it starts from. The run prefetches only
-	// the concurrent alerts.
-	Followup *followupBase
 }
 
 // NewRequest is the run of an investigation: the instructions, the incident as the user message,
@@ -62,21 +56,8 @@ func NewRequest(b Setup) agent.Request {
 	}
 	var prefetch []agent.Prefetch
 	began := anchor(b.Incident, b.Timeline)
-	instructions := promptInvestigation
-	fusion := promptFusion
-	if b.Followup == nil {
-		prefetch = append(prefetch, b.TCPPrefetch...)
-		prefetch = append(prefetch, opening(b.Incident, began, b.RuleWait, b.Tools, b.Started, loc)...)
-	} else {
-		instructions = "为故障组的新增成员补记。" + promptLightFollowup
-		fusion = ""
-		b.Tools = followupTools(b.Tools)
-		b.Notes, b.DelegateBrief, b.ProposeActions = "", "", false
-		b.Limits.MaxInputTokens = min(cmp.Or(b.Limits.MaxInputTokens, 30000), 30000)
-		b.Limits.ReserveFinalTurn = true
-		b.Limits.MaxDuration = min(cmp.Or(b.Limits.MaxDuration, 90*time.Second), 90*time.Second)
-		b.Limits.MaxFinalRejections = min(cmp.Or(b.Limits.MaxFinalRejections, 2), 2)
-	}
+	prefetch = append(prefetch, b.TCPPrefetch...)
+	prefetch = append(prefetch, opening(b.Incident, began, b.RuleWait, b.Tools, b.Started, loc)...)
 	prefetch = append(prefetch, openingChanges(b.Incident, began, b.Started, b.ChangeLookback, b.Tools, loc)...)
 	// The concurrent alerts, when the run has the tool: the model starts from the whole fault (related.go).
 	if slices.ContainsFunc(b.Tools, func(t agent.Tool) bool { return t.Name == concurrentTool }) {
@@ -97,7 +78,7 @@ func NewRequest(b Setup) agent.Request {
 		Kind:           agent.KindInvestigation,
 		Role:           agent.RoleInvestigation,
 		User:           investigator,
-		Instructions:   joinNonEmpty(instructions, b.SiteNotes, proposing, b.Notes, fusion, promptCorrections),
+		Instructions:   joinNonEmpty(promptInvestigation, b.SiteNotes, proposing, b.Notes, promptFusion, promptCorrections),
 		Prefetch:       prefetch,
 		Tools:          b.Tools,
 		Final:          withRelated(final, b.Concurrent),
@@ -105,18 +86,12 @@ func NewRequest(b Setup) agent.Request {
 		AnswerLanguage: language,
 		Limits:         b.Limits,
 	}
-	if b.Followup != nil {
-		// All the few permitted tools fit in the initial prompt, without a load_tools turn.
-		req.Role, req.Resident = "", nil
-		req.NoDelegation = true
-	} else {
-		var recommended []string
-		req.Resident, recommended = toolsets.Active().Opening(b.Incident, b.Tools)
-		if len(recommended) != 0 {
-			message = joinNonEmpty(message, "本次告警可能用到的工具："+strings.Join(recommended, "、")+"。若工具表里没有，用 load_tools 一次加载所需工具。")
-		}
+	var recommended []string
+	req.Resident, recommended = toolsets.Active().Opening(b.Incident, b.Tools)
+	if len(recommended) != 0 {
+		message = joinNonEmpty(message, "本次告警可能用到的工具："+strings.Join(recommended, "、")+"。若工具表里没有，用 load_tools 一次加载所需工具。")
 	}
-	if route := b.SkillRoute; b.Followup == nil && route != nil {
+	if route := b.SkillRoute; route != nil {
 		if slices.ContainsFunc(b.Tools, func(tool agent.Tool) bool { return tool.Name == skills.LoadToolName }) {
 			req.RoutedSkills = slices.Clone(route.Skills)
 			for _, skill := range req.RoutedSkills {
@@ -144,33 +119,8 @@ func NewRequest(b Setup) agent.Request {
 		}
 	}
 	req.History = []llm.Message{{Role: llm.RoleUser, Text: message}}
-	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(instructions, proposing, fusion, promptCorrections))
+	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(promptInvestigation, proposing, promptFusion, promptCorrections))
 	return req
-}
-
-// Follow-ups can check conflicting metrics, logs, traces or runtime observations, within a
-// shared allowance even when the model requests them in parallel.
-func followupTools(tools []agent.Tool) []agent.Tool {
-	var reads atomic.Uint32
-	var out []agent.Tool
-	for _, t := range tools {
-		switch t.Name {
-		case concurrentTool, agenttools.RecentChangesName:
-			out = append(out, t)
-		case "query_promql", "query_logql", "log_overview", "log_samples", "get_trace", "query_traces", "get_tcp_info", "get_restarts", "get_disk_usage":
-			if t.Run != nil {
-				run := t.Run
-				t.Run = func(ctx context.Context, user auth.User, args json.RawMessage) (agent.ToolResult, error) {
-					if reads.Add(1) > 3 {
-						return agent.ToolResult{}, &agent.UserError{Message: "补查已取证 3 次，请记录结论和缺口"}
-					}
-					return run(ctx, user, args)
-				}
-			}
-			out = append(out, t)
-		}
-	}
-	return out
 }
 
 // Settle is the report a finished run makes, as the product would store it (before the text fields

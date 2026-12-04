@@ -10,7 +10,7 @@ func ReasonCodes() map[string][]string {
 		StatusSkipped: {"covered", "disabled", "flapping", "incident_over", "merged", "no_model", "severity_off", "storm"},
 		StatusFailed: {"cancelled", "evidence_unreadable", "incident_unreadable", "internal", "interrupted", "no_model", "run_failed",
 			agent.ErrorNoAnswer, "store_failed"},
-		StatusInconclusive: {agent.StopNoFinalAnswer, agent.StopMaxDuration, agent.StopMaxTokens, agent.StopFinalRejected, agent.StopBudget, "model_inconclusive", "no_model", "model_unavailable"},
+		StatusInconclusive: {agent.StopNoFinalAnswer, agent.StopMaxDuration, agent.StopMaxTokens, agent.StopFinalRejected, agent.StopBudget, agent.StopMaxTurns, "model_inconclusive", "no_model", "model_unavailable"},
 	}
 }
 

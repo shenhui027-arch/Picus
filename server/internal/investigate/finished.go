@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Concluded is an automatic investigation (trigger auto or followup) that ended with a conclusion:
+// Concluded is an automatic investigation that ended with a conclusion:
 // status awaiting_review (a root cause, or no fault) or inconclusive.
 type Concluded struct {
 	ReportID   int64
@@ -66,7 +66,7 @@ func (m *Module) concluded(ctx context.Context, tx pgx.Tx, reportID int64) error
 	if err != nil {
 		return err
 	}
-	if report.Trigger != "auto" && report.Trigger != triggerFollowup {
+	if report.Trigger != "auto" {
 		return nil
 	}
 	if report.Status != StatusAwaitingReview && report.Status != StatusInconclusive {

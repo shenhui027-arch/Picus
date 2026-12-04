@@ -162,7 +162,7 @@ func setup(t *testing.T, model llm.Client) {
 	}
 	testModels.set(model)
 	testModule.SetModelRetries(0, DefaultModelRetryBackoff) // retry_test.go turns retries on
-	testModule.SetGrouping(0, 0, DefaultMaxFollowups)       // group_test.go waits where it needs to
+	testModule.SetGrouping(0, 0)                            // group_test.go waits where it needs to
 	testModule.SetPersistAfter(0)                           // persist_test.go turns it on
 	testModule.noConcurrentPrefetch = true                  // related_test.go turns it on
 	testModule.limits = agent.DefaultLimits(agent.KindInvestigation)
@@ -1010,7 +1010,7 @@ func TestHourlyCapHoldsUnderConcurrentIncidents(t *testing.T) {
 	setup(t, llmtest.NewScripted())
 	// The queued ones start only after every incident was admitted: they fail on the missing incident
 	// before the model is asked, which costs nothing and would free the budget for those still waiting.
-	testModule.SetGrouping(3*time.Second, 3*time.Second, DefaultMaxFollowups)
+	testModule.SetGrouping(3*time.Second, 3*time.Second)
 	ctx := context.Background()
 	if _, err := testPool.Exec(ctx, `UPDATE investigation_settings SET max_per_hour = 2`); err != nil {
 		t.Fatal(err)

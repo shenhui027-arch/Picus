@@ -228,8 +228,10 @@ type run struct {
 	// next call is laid over it (mergeDraft), so the model resends only what it corrects.
 	draft json.RawMessage
 
-	started time.Time // when the run began: a window ending before it is history (reusable)
-	closing bool      // the run entered its closing turn (closing.go)
+	started       time.Time // when the run began: a window ending before it is history (reusable)
+	closing       bool      // the token budget started closing (closing.go)
+	steerDeadline int       // last evidence turn after a system note, zero until the first note
+	closingTurn   int       // last permitted turn once a turn limit triggers closing
 }
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
@@ -384,14 +386,19 @@ func (r *run) loop(l *loop) outcome {
 			out.text = lastText
 			return out
 		}
-		// The calls of a turn are done: what a person added meanwhile goes in before the model is asked again.
-		if n := len(l.messages); n > 0 && l.messages[n-1].Role == llm.RoleTool {
+		// The calls of a turn are done: notes added meanwhile go in before the model is asked again.
+		if n := len(l.messages); n > 0 && l.messages[n-1].Role == llm.RoleTool &&
+			(r.closingTurn == 0 || r.turns < r.closingTurn) {
 			if stop := r.steer(l); stop != nil {
 				stop.text = lastText
 				return *stop
 			}
 		}
-		if out, stopped := r.budget(l); stopped {
+		out, stopped := r.budget(l)
+		if !stopped {
+			out, stopped = r.turnBudget(l)
+		}
+		if stopped {
 			if !l.textOnly {
 				out.text = cmp.Or(out.text, lastText)
 			}
@@ -1529,6 +1536,8 @@ func (r *run) notice(l *loop, reason string) {
 	switch reason {
 	case StopBudget:
 		message = "调查的 token 预算已用完，已停止运行并保留已取得的证据。"
+	case StopMaxTurns:
+		message = "已达到调查轮数上限，已停止运行并保留已取得的证据。"
 	case StopMaxDuration:
 		message = fmt.Sprintf("已达到总时长上限（%s），运行已停止，已取得的步骤保留。", humanDuration(r.limits.MaxDuration))
 	case StopMaxTokens:

@@ -228,6 +228,7 @@
       "final_rejected",
       "max_duration",
       "max_tokens",
+      "max_turns",
       "model_inconclusive",
       "model_unavailable",
       "no_final_answer",

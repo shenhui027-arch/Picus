@@ -21,8 +21,7 @@
   "modelName": "模型 {{name}}",
   "trigger": {
     "auto": "自动",
-    "manual": "手动",
-    "followup": "补充"
+    "manual": "手动"
   },
   "latestMark": "（最新）",
   "historyCount": "历史报告 {{count}} 份",
@@ -73,8 +72,8 @@
   "group": {
     "coveredBy": "由故障组 #{{group}} 的调查覆盖，见<link>主事件 #{{incident}}</link>",
     "joinedLate": "在故障组 #{{group}} 的调查（<link>主事件 #{{incident}}</link>）开始之后才加入，那次调查没有看到它",
-    "joinedAfter_one": "这份报告之后，故障组新增了 {{count}} 个关联事件",
-    "joinedAfter_other": "这份报告之后，故障组新增了 {{count}} 个关联事件",
+    "joinedAfter_one": "调查结束后，故障组又并入 {{count}} 个事件",
+    "joinedAfter_other": "调查结束后，故障组又并入 {{count}} 个事件",
     "admitted": {
       "impact_severity": "故障组影响到入口服务（{{path}}），按影响自动调查",
       "impact_objects": "故障组涉及 {{objects}} 个不同对象，按影响范围自动调查",
@@ -254,7 +253,8 @@
       "final_rejected": "模型提交的报告多次没有通过校验，调查已停止。下面是调查中取得的依据，可以重新分析。",
       "token_budget": "调查用完了 token 预算，模型没有提交通过校验的结论。下面是调查中取得的依据，可以重新分析。",
       "model_inconclusive": "模型判断证据不足以确定根因",
-      "other": "模型没有提交结构化结论。下面是调查中取得的依据，可以重新分析。"
+      "other": "模型没有提交结构化结论。下面是调查中取得的依据，可以重新分析。",
+      "max_turns": "调查到了取证轮数上限，结案轮里模型没有提交报告。下面是调查中取得的依据，可以重新分析。"
     },
     "requeued": "（已自动重新排队 {{count}} 次）"
   },

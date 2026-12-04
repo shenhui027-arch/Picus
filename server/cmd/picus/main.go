@@ -454,7 +454,7 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetCaseStore(knowledgeModule)
 	// People's word on replies and reports: corrections of reports become cases, of replies site note candidates.
 	feedbackModule := feedback.New(pool, feedback.Deps{Conversations: assistantModule, Reports: investigateModule, Cases: knowledgeModule, Notes: siteNotesModule}, log)
-	investigateModule.SetGrouping(cfg.Investigation.ConvergenceWait, cfg.Investigation.ConvergenceWaitP1, cfg.Investigation.MaxFollowups)
+	investigateModule.SetGrouping(cfg.Investigation.ConvergenceWait, cfg.Investigation.ConvergenceWaitP1)
 	investigateModule.SetImpactObjects(cfg.Investigation.ImpactObjects)
 	investigateModule.SetImpactSeverity(cfg.Investigation.ImpactSeverity)
 	investigateModule.SetPersistAfter(cfg.Investigation.PersistAfter)

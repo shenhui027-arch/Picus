@@ -21,8 +21,7 @@
   "modelName": "模型 {{name}}",
   "trigger": {
     "auto": "自動",
-    "manual": "手動",
-    "followup": "補充"
+    "manual": "手動"
   },
   "latestMark": "（最新）",
   "historyCount": "歷史報告 {{count}} 份",
@@ -73,8 +72,8 @@
   "group": {
     "coveredBy": "由故障組 #{{group}} 的調查覆蓋，見<link>主事件 #{{incident}}</link>",
     "joinedLate": "在故障組 #{{group}} 的調查（<link>主事件 #{{incident}}</link>）開始之後才加入，那次調查沒有看到它",
-    "joinedAfter_one": "這份報告之後，故障組新增了 {{count}} 個關聯事件",
-    "joinedAfter_other": "這份報告之後，故障組新增了 {{count}} 個關聯事件",
+    "joinedAfter_one": "調查結束後，故障組又併入 {{count}} 個事件",
+    "joinedAfter_other": "調查結束後，故障組又併入 {{count}} 個事件",
     "admitted": {
       "impact_severity": "故障組影響到入口服務（{{path}}），按影響自動調查",
       "impact_objects": "故障組涉及 {{objects}} 個不同物件，按影響範圍自動調查",
@@ -254,7 +253,8 @@
       "final_rejected": "模型提交的報告多次沒有通過校驗，調查已停止。下面是調查中取得的依據，可以重新分析。",
       "token_budget": "調查用完了 token 預算，模型沒有提交通過校驗的結論。下面是調查中取得的依據，可以重新分析。",
       "model_inconclusive": "模型判斷證據不足以確定根因",
-      "other": "模型沒有提交結構化結論。下面是調查中取得的依據，可以重新分析。"
+      "other": "模型沒有提交結構化結論。下面是調查中取得的依據，可以重新分析。",
+      "max_turns": "調查到了取證輪數上限，結案輪裡模型沒有提交報告。下面是調查中取得的依據，可以重新分析。"
     },
     "requeued": "（已自動重新排隊 {{count}} 次）"
   },

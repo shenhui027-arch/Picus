@@ -1152,6 +1152,7 @@ func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 		agent.StopMaxTokens:     "模型的输出触到长度上限被截断，没能提交完整报告",
 		agent.StopFinalRejected: "模型提交的报告多次没有通过校验，调查已停止",
 		agent.StopBudget:        "调查用完了 token 预算，模型没有提交通过校验的结论",
+		agent.StopMaxTurns:      "达到调查轮数上限，模型没有提交通过校验的结论",
 	}
 	code := res.StopReason
 	if code == "" {

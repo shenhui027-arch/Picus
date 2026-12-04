@@ -280,16 +280,13 @@ type Investigation struct {
 	// investigation stops with what it has; the same report sent back twice in a row stops it at once.
 	MaxReportRejections int `yaml:"max_report_rejections"`
 	// TokenBudget is the soft budget of the input tokens of one investigation, cached input, the
-	// specialists, retries and the follow-ups of a fault group included: near it the investigation
+	// specialists and retries included: near it the investigation
 	// concludes with the evidence it has (agent.Limits.MaxInputTokens). 0: no budget.
 	TokenBudget int `yaml:"token_budget"`
 	// An automatic investigation of a fault group waits ConvergenceWait (ConvergenceWaitP1 when the
 	// group holds a P1) before it starts, so the related alerts arriving meanwhile are in it.
 	ConvergenceWait   time.Duration `yaml:"convergence_wait"`
 	ConvergenceWaitP1 time.Duration `yaml:"convergence_wait_p1"`
-	// A finished group investigation is followed up at most MaxFollowups times when related incidents
-	// join the group later (outside what it looked at, or changing the primary).
-	MaxFollowups int `yaml:"max_followups"`
 	// A fault group spanning at least ImpactObjects distinct objects is investigated automatically
 	// whatever its severity (0: severity alone decides).
 	ImpactObjects int `yaml:"impact_objects"`
@@ -534,7 +531,7 @@ func Defaults() Config {
 			TopologyChangesDays: 90, LocalAlertsDays: 90, ManagedDeliveriesDays: 180},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, ChangeLookback: 6 * time.Hour, MaxReportRejections: 5,
-			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2", PersistAfter: 15 * time.Minute},
+			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, ImpactObjects: 3, ImpactSeverity: "P2", PersistAfter: 15 * time.Minute},
 		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute, Mode: NotifyFull, Email: defaultEmailNotifications()},
 		Alerting:      defaultAlerting(),
 		Fusion: Fusion{Window: 10 * time.Minute, MaxAge: 6 * time.Hour, Hops: 2, Threshold: 50, MergeThreshold: 70,
@@ -900,7 +897,6 @@ func (c *Config) finish() error {
 		{"investigation.model_retries", c.Investigation.ModelRetries, 0, 10},
 		{"investigation.max_report_rejections", c.Investigation.MaxReportRejections, 1, 20},
 		{"investigation.token_budget", c.Investigation.TokenBudget, 0, 100000000},
-		{"investigation.max_followups", c.Investigation.MaxFollowups, 0, 10},
 		{"investigation.impact_objects", c.Investigation.ImpactObjects, 0, 100},
 		{"pages.retention_days", c.Pages.RetentionDays, 1, 3650},
 		{"pages.max_versions", c.Pages.MaxVersions, 1, 1000},

@@ -23,8 +23,7 @@
   "modelName": "Model {{name}}",
   "trigger": {
     "auto": "Auto",
-    "manual": "Manual",
-    "followup": "Follow-up"
+    "manual": "Manual"
   },
   "latestMark": " (latest)",
   "historyCount": "Report history ({{count}})",
@@ -75,8 +74,8 @@
   "group": {
     "coveredBy": "Covered by the investigation of fault group #{{group}} — see <link>primary #{{incident}}</link>",
     "joinedLate": "Joined after the investigation of fault group #{{group}} (<link>primary #{{incident}}</link>) started; that investigation did not see it",
-    "joinedAfter_one": "{{count}} related incident joined the fault group after this report",
-    "joinedAfter_other": "{{count}} related incidents joined the fault group after this report",
+    "joinedAfter_one": "{{count}} more incident joined the fault group after this investigation",
+    "joinedAfter_other": "{{count}} more incidents joined the fault group after this investigation",
     "admitted": {
       "impact_severity": "Investigated automatically: the fault group reaches an entry service ({{path}})",
       "impact_objects": "Investigated automatically: the fault group spans {{objects}} distinct objects",
@@ -260,7 +259,8 @@
       "final_rejected": "The reports the model submitted were sent back by validation too many times, so the investigation stopped. The evidence gathered is below; you can analyze again.",
       "token_budget": "The investigation used up its token budget before the model submitted a report that passed validation. The evidence gathered is below; you can analyze again.",
       "model_inconclusive": "The model judged the evidence insufficient to determine a root cause",
-      "other": "The model did not submit a structured conclusion. The evidence gathered is below; you can analyze again."
+      "other": "The model did not submit a structured conclusion. The evidence gathered is below; you can analyze again.",
+      "max_turns": "The investigation reached its turn limit and the model submitted no report in the closing turn. The evidence gathered is below; you can analyze again."
     },
     "requeued_one": " (queued again once)",
     "requeued_other": " (queued again {{count}} times)"

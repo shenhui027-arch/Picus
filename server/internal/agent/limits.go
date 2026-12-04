@@ -8,10 +8,9 @@ import (
 
 // DefaultLimits gives the limits of a run of the given kind. Chat answers a person who is waiting,
 // so it is held shorter; an investigation runs in the background and may dig further; a workflow
-// step has at most fifteen minutes. There is no cap on turns or calls: the total time is what stops
-// a run, beside the final tool sent back too often. Every tool only queries, and a query gets a minute. Tool results are kept to a dozen KB or so because local models often
-// have small context windows and a single oversized log query would otherwise crowd out everything
-// else.
+// step has at most fifteen minutes. Investigations also have a turn cap and a shorter allowance
+// after a system note. Tool calls get a minute and their results are kept small enough for local
+// models' context windows.
 func DefaultLimits(kind string) Limits {
 	if kind == KindWorkflow {
 		return Limits{
@@ -24,6 +23,8 @@ func DefaultLimits(kind string) Limits {
 	if kind == KindInvestigation {
 		return Limits{
 			MaxDuration:        15 * time.Minute,
+			MaxTurns:           60,
+			MaxTurnsPerSteer:   8,
 			MaxResultBytes:     16 << 10,
 			ToolTimeout:        toolTimeout,
 			MaxFinalRejections: DefaultFinalRejections,
@@ -64,11 +65,12 @@ func (l Limits) withDefaults(kind string) Limits {
 	}
 	return Limits{
 		MaxDuration:        pickDur(l.MaxDuration, d.MaxDuration),
+		MaxTurns:           pickInt(l.MaxTurns, d.MaxTurns),
+		MaxTurnsPerSteer:   pickInt(l.MaxTurnsPerSteer, d.MaxTurnsPerSteer),
 		MaxResultBytes:     pickInt(l.MaxResultBytes, d.MaxResultBytes),
 		ToolTimeout:        pickDur(l.ToolTimeout, d.ToolTimeout),
 		MaxFinalRejections: pickInt(l.MaxFinalRejections, d.MaxFinalRejections),
 		MaxInputTokens:     max(l.MaxInputTokens, 0),
-		ReserveFinalTurn:   l.ReserveFinalTurn,
 	}
 }
 

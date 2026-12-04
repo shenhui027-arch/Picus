@@ -3,8 +3,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"picus/internal/auth"
 	"picus/internal/llm"
@@ -95,5 +99,92 @@ func TestSystemSteeringIsData(t *testing.T) {
 	steering.AddSystem("没用上的系统信息")
 	if late := steering.Close(); len(late) != 0 {
 		t.Fatalf("late: %v", late)
+	}
+}
+
+func TestSystemSteeringKeepsWholeEventLinesWithinBudget(t *testing.T) {
+	var notes []string
+	for i := 1; i <= 20; i++ {
+		notes = append(notes, fmt.Sprintf("新并入：#%d %s", i, strings.Repeat("告警", 90)))
+	}
+	now := promptNow(time.Date(2026, 11, 13, 10, 53, 0, 0, time.UTC))
+	text := systemSteerText(notes, now)
+	message := msgSystemSteer + "\n" + now + "\n" + text
+	lines := strings.Split(text, "\n")
+	kept := len(lines) - 2
+	if utf8.RuneCountInString(message) > MaxSteerRunes || kept < 2 ||
+		!slices.Equal(lines[:kept], notes[:kept]) ||
+		lines[kept] != fmt.Sprintf("另有 %d 个", len(notes)-kept) || lines[kept+1] != systemSteerScope {
+		t.Fatalf("unexpected system message: %s", message)
+	}
+}
+
+func TestInvestigationTurnLimitsAfterSteering(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		limits       Limits
+		systemTurns  []int
+		personTurns  []int
+		finalTurn    int
+		closing      bool
+		rejectFinish bool
+	}{
+		{name: "system note allows two more evidence turns", limits: Limits{MaxTurnsPerSteer: 2}, systemTurns: []int{1}, finalTurn: 4, closing: true},
+		{name: "second batch resets the allowance", limits: Limits{MaxTurnsPerSteer: 2}, systemTurns: []int{1, 3}, finalTurn: 6, closing: true},
+		{name: "total cap reserves the last turn", limits: Limits{MaxTurns: 3}, systemTurns: []int{1, 2}, finalTurn: 3, closing: true},
+		{name: "personal note leaves the allowance unset", limits: Limits{MaxTurnsPerSteer: 2}, personTurns: []int{1}, finalTurn: 4},
+		{name: "no extra turn after closing", limits: Limits{MaxTurns: 2}, finalTurn: 2, closing: true, rejectFinish: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewMemory(nil)
+			steering := &Steering{}
+			var reads int
+			query := tool("query_promql", "viewer", nil, "")
+			query.Run = func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
+				reads++
+				if slices.Contains(tc.systemTurns, reads) {
+					steering.AddSystem(fmt.Sprintf("新并入：#%d payment-service", reads))
+				}
+				if slices.Contains(tc.personTurns, reads) {
+					steering.Add("先看缓存")
+				}
+				return ToolResult{Content: "up 1"}, nil
+			}
+			var turns []turn
+			for n := 1; n <= tc.finalTurn; n++ {
+				turns = append(turns, func(req llm.Request) (llm.Response, error) {
+					closing := slices.ContainsFunc(req.Messages, func(m llm.Message) bool {
+						return m.MidTurn && strings.Contains(m.Text, "这是最后一轮")
+					})
+					wantClosing := tc.closing && n == tc.finalTurn
+					if closing != wantClosing {
+						t.Errorf("turn %d: closing = %v, want %v", n, closing, wantClosing)
+					}
+					read := call(query.Name, `{}`)
+					if n != tc.finalTurn || tc.rejectFinish {
+						return use("", read)(req)
+					}
+					submit := call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}`)
+					if wantClosing {
+						return use("", read, submit)(req)
+					}
+					return use("", submit)(req)
+				})
+			}
+			model := script(turns...)
+			var checked [][]Step
+			res := mustRun(t, e, t.Context(), Request{Kind: KindInvestigation, Model: model, Limits: tc.limits,
+				Tools: []Tool{query}, Final: reportTool(&checked), Steering: steering})
+			if model.calls() != tc.finalTurn || reads != tc.finalTurn-1 {
+				t.Fatalf("model turns = %d, tool reads = %d; want %d and %d", model.calls(), reads, tc.finalTurn, tc.finalTurn-1)
+			}
+			if tc.rejectFinish {
+				if res.Status != StatusLimit || res.StopReason != StopMaxTurns {
+					t.Fatalf("result after last turn: %+v", res)
+				}
+			} else if res.Status != StatusCompleted || res.Final == nil {
+				t.Fatalf("no accepted final answer: %+v", res)
+			}
+		})
 	}
 }
