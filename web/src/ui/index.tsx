@@ -11,6 +11,7 @@ import { panelHeightClass, ScrollFade, type PanelHeight, type PanelHeightBreak }
 
 export { AskAssistant } from './AskAssistant';
 export { Badge, type Tone } from './Badge';
+export { Donut, Gauge, LegendItem, Meter, StackBar, toneInk, type ChartSegment } from './MiniCharts';
 export { Button, buttonClass } from './Button';
 export { ChartSkeleton } from './ChartSkeleton';
 export { ToggleChips } from './Chips';

@@ -26,7 +26,7 @@ const maxCategoryChips = 7;
 
 const automationChangePrefixes = ['workflow.', 'inspection.', 'action.', 'approval.', 'skills.', 'skill.', 'mcp.'];
 
-const wfDotTone: Record<RunStatus, Tone> = {
+export const wfDotTone: Record<RunStatus, Tone> = {
   queued: 'neutral',
   running: 'info',
   waiting: 'warn',
@@ -337,6 +337,28 @@ function SkillsShowcasePanel() {
   );
 }
 
+/** Workflows and inspection tasks with their latest runs; the cards and the timeline share one fetch. */
+export function useAutomationLists(workflows: boolean, inspections: boolean) {
+  const workflowsQuery = useQuery({
+    queryKey: ['workflows', 'list'],
+    queryFn: () => api<{ items: Workflow[]; total: number }>('/workflows'),
+    enabled: workflows,
+    refetchInterval: 15_000,
+  });
+  const inspectionsQuery = useQuery({
+    queryKey: ['inspections', 'tasks'],
+    queryFn: () => api<{ items: InspectionTask[]; total: number }>('/inspections/tasks'),
+    enabled: inspections,
+    refetchInterval: 15_000,
+  });
+  return { workflowsQuery, inspectionsQuery };
+}
+
+/** How an inspection's latest run came out, as a tone. */
+export function inspectionRunTone(run: NonNullable<InspectionTask['last_run']>): Tone {
+  return inspectionActive(run) ? 'info' : run.status === 'failed' || run.counts.fail > 0 ? 'bad' : run.counts.warn > 0 ? 'warn' : 'ok';
+}
+
 export function AutomationDashboard({
   countItems,
   changes,
@@ -364,19 +386,7 @@ export function AutomationDashboard({
     refetchInterval: 15_000,
   });
 
-  const workflowsQuery = useQuery({
-    queryKey: ['workflows', 'list'],
-    queryFn: () => api<{ items: Workflow[]; total: number }>('/workflows'),
-    enabled: hasWorkflows,
-    refetchInterval: 15_000,
-  });
-
-  const inspectionsQuery = useQuery({
-    queryKey: ['inspections', 'tasks'],
-    queryFn: () => api<{ items: InspectionTask[]; total: number }>('/inspections/tasks'),
-    enabled: hasInspections,
-    refetchInterval: 15_000,
-  });
+  const { workflowsQuery, inspectionsQuery } = useAutomationLists(hasWorkflows, hasInspections);
 
   const automationChanges = useMemo(
     () =>
@@ -409,7 +419,7 @@ export function AutomationDashboard({
       const run = task.last_run;
       if (!run) continue;
       const running = inspectionActive(run);
-      const tone: Tone = running ? 'info' : run.status === 'failed' || run.counts.fail > 0 ? 'bad' : run.counts.warn > 0 ? 'warn' : 'ok';
+      const tone = inspectionRunTone(run);
       list.push({
         key: `insp:${task.id}:${run.id}`,
         at: run.started_at ?? run.created_at,

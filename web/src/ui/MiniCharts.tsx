@@ -1,0 +1,144 @@
+import type { ReactNode } from 'react';
+import type { Tone } from './Badge';
+
+/** Tones as chart ink: a status is always drawn in its own color. */
+export const toneInk: Record<Tone, string> = {
+  ok: 'var(--color-ok)',
+  warn: 'var(--color-warn)',
+  bad: 'var(--color-bad)',
+  info: 'var(--color-info)',
+  accent: 'var(--color-accent)',
+  neutral: 'var(--color-line-strong)',
+};
+
+export interface ChartSegment {
+  value: number;
+  /** A status tone, or any CSS color for categories that carry no status. */
+  tone?: Tone;
+  color?: string;
+  label: string;
+}
+
+const inkOf = (segment: ChartSegment) => segment.color ?? toneInk[segment.tone ?? 'neutral'];
+
+/**
+ * A ring split into parts in proportion to their values; the center holds a number or nothing.
+ * Its title lists every part, so the split can be read without the colors.
+ */
+export function Donut({
+  segments,
+  size = 56,
+  thickness = 6,
+  center,
+  summary: summaryText,
+  className = '',
+}: {
+  segments: ChartSegment[];
+  size?: number;
+  thickness?: number;
+  center?: ReactNode;
+  /** Read out in place of the parts list. */
+  summary?: string;
+  className?: string;
+}) {
+  const parts = segments.filter(segment => segment.value > 0);
+  const total = parts.reduce((sum, segment) => sum + segment.value, 0);
+  const radius = (size - thickness) / 2;
+  const circumference = 2 * Math.PI * radius;
+  // A hairline gap between parts, none when one part fills the ring.
+  const gap = parts.length > 1 ? Math.min(2.5, circumference / parts.length / 4) : 0;
+  let offset = 0;
+  const summary = summaryText ?? parts.map(segment => `${segment.label} ${segment.value}`).join(' · ');
+
+  return (
+    <span className={`relative inline-grid shrink-0 place-items-center ${className}`} style={{ width: size, height: size }} role="img" aria-label={summary} title={summary}>
+      <span className="chart-ring-enter grid place-items-center">
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--color-panel-2)" strokeWidth={thickness} />
+        {total > 0 &&
+          parts.map(segment => {
+            const length = (segment.value / total) * circumference;
+            const dash = Math.max(0, length - gap);
+            const circle = (
+              <circle
+                key={segment.label}
+                cx={size / 2}
+                cy={size / 2}
+                r={radius}
+                fill="none"
+                stroke={inkOf(segment)}
+                strokeWidth={thickness}
+                strokeDasharray={`${dash} ${circumference - dash}`}
+                strokeDashoffset={-offset}
+                className="motion-chart"
+              />
+            );
+            offset += length;
+            return circle;
+          })}
+        </svg>
+      </span>
+      {center !== undefined && <span className="absolute inset-0 grid place-items-center text-[11px] font-semibold tabular-nums text-fg">{center}</span>}
+    </span>
+  );
+}
+
+/** One share of a whole as a ring, e.g. how much of the index is filled; tone follows the caller's judgement. */
+export function Gauge({ ratio, tone = 'accent', size = 56, thickness = 6, label }: { ratio: number; tone?: Tone; size?: number; thickness?: number; label: string }) {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  return (
+    <Donut
+      size={size}
+      thickness={thickness}
+      segments={[{ value: clamped, tone, label }, { value: 1 - clamped, color: 'transparent', label: 'rest' }]}
+      center={`${Math.round(clamped * 100)}%`}
+      summary={`${label} ${Math.round(clamped * 100)}%`}
+    />
+  );
+}
+
+/** Parts of a whole laid end to end in one slim bar. */
+export function StackBar({ segments, className = '' }: { segments: ChartSegment[]; className?: string }) {
+  const parts = segments.filter(segment => segment.value > 0);
+  const total = parts.reduce((sum, segment) => sum + segment.value, 0);
+  const summary = parts.map(segment => `${segment.label} ${segment.value}`).join(' · ');
+  return (
+    <span className={`chart-bar-enter flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-panel-2 ${className}`} role="img" aria-label={summary} title={summary}>
+      {total > 0 &&
+        parts.map(segment => (
+          <span key={segment.label} className="motion-chart h-full first:rounded-l-full last:rounded-r-full" style={{ width: `${(segment.value / total) * 100}%`, background: inkOf(segment) }} />
+        ))}
+    </span>
+  );
+}
+
+/** A usage percentage as a short bar with its number; warm from `warn`, red from `bad`. */
+export function Meter({ label, value, warn = 80, bad = 90 }: { label: string; value: number | null | undefined; warn?: number; bad?: number }) {
+  const missing = value === null || value === undefined || !Number.isFinite(value);
+  const pct = missing ? 0 : Math.max(0, Math.min(100, value));
+  const tone: Tone = pct >= bad ? 'bad' : pct >= warn ? 'warn' : 'ok';
+  return (
+    <span className="inline-flex w-14 flex-col gap-1" title={missing ? `${label} —` : `${label} ${Math.round(pct)}%`}>
+      <span className="flex items-baseline justify-between text-[11px] leading-none tabular-nums">
+        <span className="text-dim">{label}</span>
+        <span className={missing ? 'text-dim' : tone === 'ok' ? 'text-muted' : tone === 'warn' ? 'font-semibold text-warn' : 'font-semibold text-bad-text'}>
+          {missing ? '—' : `${Math.round(pct)}%`}
+        </span>
+      </span>
+      <span className="h-1 overflow-hidden rounded-full bg-panel-2">
+        {!missing && <span className="motion-chart chart-bar-enter block h-full rounded-full" style={{ width: `${pct}%`, background: toneInk[tone] }} />}
+      </span>
+    </span>
+  );
+}
+
+/** A legend row for a chart part: its swatch, name and count. */
+export function LegendItem({ segment }: { segment: ChartSegment }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs">
+      <span className="size-2 shrink-0 rounded-full" style={{ background: inkOf(segment) }} aria-hidden />
+      <span className="text-muted">{segment.label}</span>
+      <span className="tabular-nums text-fg">{segment.value}</span>
+    </span>
+  );
+}

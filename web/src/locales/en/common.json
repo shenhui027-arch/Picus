@@ -240,6 +240,24 @@
       "approvalsSummary": "{{total}} awaiting your approval",
       "timelineSummary": "{{count}} recent runs and actions",
       "servicesSummary": "{{ok}} healthy · {{abnormal}} abnormal · {{other}} other"
+    },
+    "chart": {
+      "healthy": "Healthy",
+      "degraded": "Affected",
+      "down": "Down",
+      "warn": "Warning",
+      "bad": "Abnormal",
+      "unknown": "Unknown or idle",
+      "highRisk": "High risk",
+      "otherRisk": "Other",
+      "run": {
+        "ok": "Succeeded",
+        "info": "Running",
+        "warn": "Warnings",
+        "bad": "Failed",
+        "neutral": "Other"
+      },
+      "enabled": "Enabled"
     }
   },
   "coming": "This page isn't built yet",

@@ -6,7 +6,7 @@ import { canVisitPath } from '../../app/nav';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Ago, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, LegendItem, Meter, StackBar, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { endpointText, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
 import { LivenessBadge } from '../devices/blocks';
@@ -15,7 +15,7 @@ import type { Change } from '../home/api';
 import { CardSummary, Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
 import { useTimezone } from '../incidents/time';
 import { type Finding, type Level } from '../security/api';
-import { LevelBadge, useRuleText } from '../security/parts';
+import { allRuleNamespaces, LevelBadge, useRuleText } from '../security/parts';
 import { typeName } from '../topology/format';
 
 const hostHealthRank: Record<Device['health'], number> = {
@@ -61,17 +61,13 @@ const assetChangePrefixes = [
   'terminal.',
 ];
 
-function MetricReadout({ label, value }: { label: string; value: number | null | undefined }) {
-  const missing = value === null || value === undefined;
-  return (
-    <span className="inline-flex items-baseline gap-1 whitespace-nowrap tabular-nums text-xs">
-      <span className="text-dim">{label}</span>
-      <span className={missing ? 'text-dim' : value >= 90 ? 'font-semibold text-warn' : 'text-muted'}>
-        {missing ? '—' : `${Math.round(value)}%`}
-      </span>
-    </span>
-  );
-}
+// Severity as ink: the two worst share red, told apart by strength.
+const levelInk: Record<Level, string> = {
+  critical: 'var(--color-bad)',
+  high: 'color-mix(in srgb, var(--color-bad) 55%, var(--color-panel))',
+  medium: 'var(--color-warn)',
+  low: 'var(--color-info)',
+};
 
 function averagePercent(values: (number | null | undefined)[]): string {
   const valid = values.filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
@@ -154,20 +150,20 @@ function HostsOverviewPanel({
                   <Dot tone={hostDotTone[device.health]} />
                   <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
                   {device.primary_ip && (
-                    <span className="hidden shrink-0 font-mono text-xs text-dim sm:inline">{device.primary_ip}</span>
+                    <span className="hidden shrink-0 font-mono text-xs text-dim 2xl:inline">{device.primary_ip}</span>
                   )}
                   <DeviceStatus device={device} />
                 </span>
 
                 <span className="flex shrink-0 items-center gap-3">
-                  <MetricReadout label={t('overview.dashboard.cpu')} value={metrics?.cpu_percent} />
-                  <MetricReadout label={t('overview.dashboard.mem')} value={metrics?.memory_percent} />
-                  <MetricReadout label={t('overview.dashboard.disk')} value={metrics?.disk_percent} />
+                  <Meter label={t('overview.dashboard.cpu')} value={metrics?.cpu_percent} />
+                  <Meter label={t('overview.dashboard.mem')} value={metrics?.memory_percent} />
+                  <Meter label={t('overview.dashboard.disk')} value={metrics?.disk_percent} />
                   {device.last_seen_at && (
                     <Ago
                       at={device.last_seen_at}
                       timezone={timezone}
-                      className="hidden whitespace-nowrap text-xs tabular-nums text-dim md:inline"
+                      className="hidden whitespace-nowrap text-xs tabular-nums text-dim 2xl:inline"
                     />
                   )}
                 </span>
@@ -212,7 +208,7 @@ function SecurityFindingsPanel({
   scrollAt?: PanelHeightBreak;
   className?: string;
 }) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation(['common', 'security']);
   const timezone = useTimezone();
   const ruleText = useRuleText();
 
@@ -227,6 +223,11 @@ function SecurityFindingsPanel({
 
   const sorted = [...items].sort((a, b) => levelRank[a.level] - levelRank[b.level]);
   const highRisk = sorted.filter(f => f.level === 'critical' || f.level === 'high').length;
+  const levelSegments: ChartSegment[] = (Object.keys(levelRank) as Level[]).map(level => ({
+    value: sorted.filter(f => f.level === level).length,
+    color: levelInk[level],
+    label: t(`security:level.${level}`),
+  }));
 
   return (
     <HomePanel
@@ -242,6 +243,12 @@ function SecurityFindingsPanel({
         </Link>
       }
     >
+      <div className="flex flex-col gap-2 border-b border-panel-2 px-4 pb-3 pt-1">
+        <StackBar segments={levelSegments} />
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {levelSegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
+        </div>
+      </div>
       <ul>
         {sorted.map(finding => {
           const text = ruleText(finding.rule_id, finding.category);
@@ -479,6 +486,8 @@ export function AssetsDashboard({
   countItems: Record<string, NavCountEntry>;
   changes: Change[] | null | undefined;
 }) {
+  // Every namespace the panels below use loads here, in one wait: a panel suspending on its own words can freeze a cold load.
+  useTranslation(['common', 'home', 'topology', 'security', ...allRuleNamespaces]);
   const hasHosts = countItems.devices?.state === 'ok' && (countItems.devices.counts?.hosts ?? 0) > 0;
   const hasMiddleware = countItems.devices?.state === 'ok' && (countItems.devices.counts?.middleware ?? 0) > 0;
   const hasSecurity = countItems.security?.state === 'ok' && (countItems.security.counts?.total ?? 0) > 0;

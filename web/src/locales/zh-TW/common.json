@@ -240,6 +240,24 @@
       "approvalsSummary": "共 {{total}} 項待您審批",
       "timelineSummary": "最近共 {{count}} 條執行與操作記錄",
       "servicesSummary": "正常 {{ok}} · 異常 {{abnormal}} · 其餘 {{other}}"
+    },
+    "chart": {
+      "healthy": "正常",
+      "degraded": "受影響",
+      "down": "故障",
+      "warn": "告警",
+      "bad": "異常",
+      "unknown": "未知或空閒",
+      "highRisk": "高危",
+      "otherRisk": "其他",
+      "run": {
+        "ok": "成功",
+        "info": "進行中",
+        "warn": "有告警",
+        "bad": "失敗",
+        "neutral": "其他"
+      },
+      "enabled": "已啟用"
     }
   },
   "coming": "這個頁面還沒有實現",

@@ -240,6 +240,24 @@
       "approvalsSummary": "共 {{total}} 项待您审批",
       "timelineSummary": "最近共 {{count}} 条运行与操作记录",
       "servicesSummary": "正常 {{ok}} · 异常 {{abnormal}} · 其余 {{other}}"
+    },
+    "chart": {
+      "healthy": "正常",
+      "degraded": "受影响",
+      "down": "故障",
+      "warn": "告警",
+      "bad": "异常",
+      "unknown": "未知或空闲",
+      "highRisk": "高危",
+      "otherRisk": "其他",
+      "run": {
+        "ok": "成功",
+        "info": "进行中",
+        "warn": "有告警",
+        "bad": "失败",
+        "neutral": "其他"
+      },
+      "enabled": "已启用"
     }
   },
   "coming": "这个页面还没有实现",

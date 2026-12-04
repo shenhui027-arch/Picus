@@ -237,6 +237,13 @@ html[data-theme='light'] {
 @utility motion-base { transition-duration: var(--motion-base); transition-timing-function: var(--ease-smooth); }
 @utility motion-slow { transition-duration: var(--motion-slow); transition-timing-function: var(--ease-smooth); }
 
+/* Small charts: a part changing size eases to its new share; a chart arriving sweeps in once. */
+.motion-chart { transition: stroke-dasharray var(--motion-slow) var(--ease-smooth), stroke-dashoffset var(--motion-slow) var(--ease-smooth), width var(--motion-slow) var(--ease-smooth); }
+.chart-ring-enter { animation: chart-ring-in 520ms var(--ease-smooth) both; }
+.chart-bar-enter { transform-origin: left center; animation: chart-bar-in 520ms var(--ease-smooth) both; }
+@keyframes chart-ring-in { from { opacity: 0; transform: rotate(-90deg) scale(0.9); } to { opacity: 1; transform: none; } }
+@keyframes chart-bar-in { from { transform: scaleX(0); } to { transform: none; } }
+
 html,
 body,
 #root {
