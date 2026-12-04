@@ -56,7 +56,7 @@ export function StaleStrip({ onRetry }: { onRetry?: () => void }) {
 /** Data that is not there, said plainly: not an error, and not good news either. */
 export function Missing({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <p role="status" className={cx('flex items-start gap-2.5 px-4 py-5 text-[13px] leading-5 text-muted', className)}>
+    <p role="status" className={cx('flex items-start gap-2.5 px-4 py-3.5 text-[13px] leading-5 text-muted', className)}>
       <CircleDashed size={15} aria-hidden className="mt-0.5 shrink-0 text-dim" />
       <span className="min-w-0 break-words">{children}</span>
     </p>

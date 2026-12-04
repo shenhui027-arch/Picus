@@ -101,7 +101,7 @@ function PendingApprovalsPanel({
                 </span>
                 <span className="max-w-[120px] truncate text-xs text-muted">{requester(item)}</span>
                 <span className={cx('justify-self-end whitespace-nowrap text-xs tabular-nums text-muted', remainingMs !== null && remainingMs > 0 && remainingMs < soonMs && 'font-medium text-warn')}>
-                  {remainingMs !== null && remainingMs > 0 ? formatDuration(remainingMs) : ''}
+                  {remainingMs !== null && remainingMs > 0 ? t('todo.left', { ns: 'home', duration: formatDuration(remainingMs) }) : ''}
                 </span>
               </Link>
             </li>

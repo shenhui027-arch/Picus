@@ -276,7 +276,7 @@ export function KnowledgeListPage() {
                   <Th>{t('list.columns.type')}</Th>
                   <Th>{t('list.columns.source')}</Th>
                   <Th>{t('list.columns.owner')}</Th>
-                  <Th>{t('list.columns.updated')}</Th>
+                  <Th className="text-right">{t('list.columns.updated')}</Th>
                   <Th>{t('list.columns.status')}</Th>
                   {canDelete && <Th>{t('list.columns.actions')}</Th>}
                 </Tr>
@@ -297,7 +297,7 @@ export function KnowledgeListPage() {
                     <Td className="py-2"><TypeBadge type={doc.type} /></Td>
                     <Td className="py-2 text-muted">{doc.source || t('list.sourceImported')}</Td>
                     <Td className="py-2 text-muted">{doc.owner || '—'}</Td>
-                    <Td className="whitespace-nowrap py-2 text-muted">{date.day(doc.updated_at)}</Td>
+                    <Td className="whitespace-nowrap py-2 text-right tabular-nums text-muted">{date.day(doc.updated_at)}</Td>
                     <Td className="py-2">
                       <span className="flex flex-wrap items-center gap-1">
                         <StatusPill tone={needsReview(doc) ? 'warn' : 'ok'}>{needsReview(doc) ? t('list.status.needsReview') : t('list.status.indexed')}</StatusPill>

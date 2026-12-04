@@ -87,7 +87,7 @@ export function BindPanel() {
   return (
     <Panel title={t('bind.title')}>
       {mine.isError ? (
-        <EmptyState tone="bad" title={t('bind.failed')} action={<Button size="sm" onClick={() => void mine.refetch()}>{t('retry')}</Button>}>{mine.error.message}</EmptyState>
+        <EmptyState compact tone="bad" title={t('bind.failed')} action={<Button size="sm" onClick={() => void mine.refetch()}>{t('retry')}</Button>}>{mine.error.message}</EmptyState>
       ) : mine.isPending ? (
         <div role="status" aria-label={t('bind.loading')} className="flex flex-col gap-2 px-4 py-3.5"><span className="ui-skeleton h-5 rounded-md" /></div>
       ) : items.length === 0 ? null : (

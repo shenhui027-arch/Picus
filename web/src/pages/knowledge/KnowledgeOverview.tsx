@@ -153,14 +153,14 @@ export function KnowledgeOverview() {
           actions={docs > 0 && <Link to="/knowledge?tab=documents" className="text-xs font-medium text-muted hover:text-fg">{t('overview.allDocs')}</Link>}
         >
           {recent.isPending ? (
-            <div className="flex flex-col gap-2">{[0, 1, 2, 3].map(key => <div key={key} className="h-9 animate-pulse rounded-lg bg-panel-2/60" />)}</div>
+            <div className="flex flex-col gap-2 px-4 py-3">{[0, 1, 2, 3].map(key => <div key={key} className="ui-skeleton h-9 rounded-lg" />)}</div>
           ) : (recent.data?.items.length ?? 0) === 0 ? (
             <EmptyState
               title={t('overview.docsEmpty')}
               action={canImport ? <Button variant="primary" size="sm" onClick={() => setImporting(true)}>{t('docs.import')}</Button> : undefined}
             />
           ) : (
-            <ul className="-mx-2 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
+            <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 px-2 py-2">
               {recent.data?.items.slice(0, recentCount).map(doc => (
                 <li key={doc.id} className={gridRow}>
                   <Link to={`/knowledge/documents/${doc.id}`} className={`${gridRow} motion-fast rounded-lg px-2 py-2 transition-colors hover:bg-panel-2/60`}>
@@ -183,7 +183,7 @@ export function KnowledgeOverview() {
         <div className={`min-w-0 flex-col gap-4 ${docs > 0 || repoItems.length > 0 ? 'flex' : 'hidden'}`}>
           {docs > 0 && s && (
             <Panel title={t('overview.composition')}>
-              <div className="flex items-center gap-5">
+              <div className="flex items-center gap-5 px-4 py-3">
                 <Donut segments={typeSegments} size={104} thickness={12} center={<span className="flex flex-col items-center leading-tight"><span className="text-base">{formatNumber(docs)}</span><span className="text-[10px] font-normal text-dim">{t('overview.docUnit')}</span></span>} />
                 <ul className="-my-1 flex min-w-0 flex-1 flex-col">
                   {docTypes.map(type => (
@@ -206,7 +206,7 @@ export function KnowledgeOverview() {
 
           {repoItems.length > 0 && (
             <Panel title={t('tabs.repos')}>
-              <ul className="-mx-2 flex flex-col">
+              <ul className="flex flex-col px-2 py-2">
                 {repoItems.map(repo => (
                   <li key={repo.id}>
                     <Link

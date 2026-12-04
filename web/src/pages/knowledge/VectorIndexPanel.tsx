@@ -45,7 +45,7 @@ function Counts({ counts }: { counts: IndexCounts }) {
     <dl className="grid grid-cols-3 gap-x-4 gap-y-2 sm:grid-cols-6">
       {countKeys.map(key => (
         <div key={key} className="min-w-0">
-          <dt className="flex items-center gap-0.5 truncate text-xs text-dim">{t(`index.counts.${key}`)}{key === 'slow' && <InfoTip>{t('index.slowTip')}</InfoTip>}</dt>
+          <dt className="flex h-5 items-center gap-0.5 truncate text-xs text-dim">{t(`index.counts.${key}`)}{key === 'slow' && <InfoTip>{t('index.slowTip')}</InfoTip>}</dt>
           <dd className={`text-base font-semibold tabular-nums ${key === 'gave_up' && counts[key] > 0 ? 'text-bad-text' : (key === 'retrying' || key === 'slow') && counts[key] > 0 ? 'text-warn' : ''}`}>{formatNumber(counts[key] ?? 0)}</dd>
         </div>
       ))}

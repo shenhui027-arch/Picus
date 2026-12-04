@@ -204,7 +204,7 @@ function WorkflowCard({
         ) : (
           <span>{t('list.neverRun')}</span>
         )}
-        <span className="text-muted group-hover:text-fg">{t('list.steps', { count: workflow.step_count })}</span>
+        {shownSteps.length > 0 && <span className="text-muted group-hover:text-fg">{t('list.steps', { count: workflow.step_count })}</span>}
       </div>
     </article>
   );
@@ -220,8 +220,10 @@ export function ListPage() {
   const remove = useDeleteWorkflow();
   const leaving = useLeaving();
   const [deleting, setDeleting] = useState<Workflow | null>(null);
-  const [presetsOpen, setPresetsOpen] = useState(true);
+  // Presets start folded once the team has workflows of its own; a click decides from then on.
+  const [presetsChoice, setPresetsOpen] = useState<boolean | null>(null);
   const items = (list.data?.items ?? []).filter(item => !leaving.isHidden(item.id));
+  const presetsOpen = presetsChoice ?? items.length === 0;
 
   // Fetch definitions for cards on screen so each renders a real trigger -> step chain preview.
   const definitions = useQueries({
@@ -309,7 +311,7 @@ export function ListPage() {
 
           {canOperate && (
             <section className="space-y-3 border-t border-panel-2 pt-4">
-              <BriefPresetHeader open={presetsOpen} onToggle={() => setPresetsOpen(v => !v)} />
+              <BriefPresetHeader open={presetsOpen} onToggle={() => setPresetsOpen(!presetsOpen)} />
               {presetsOpen && <PresetBriefCards existingWorkflows={items} onEnableExisting={confirmEnable} />}
             </section>
           )}
