@@ -220,7 +220,7 @@ function HostList() {
                           <Th className="text-right">{t('columns.cpu')}</Th>
                           <Th className="text-right">{t('columns.memory')}</Th>
                           <Th className="text-right">{t('columns.disk')}</Th>
-                          <Th>{t('columns.lastSeen')}</Th>
+                          <Th className="text-right">{t('columns.lastSeen')}</Th>
                         </tr>
                       </THead>
                       <TBody>
@@ -266,7 +266,7 @@ function HostList() {
                               <Td className="text-right"><Percent value={metrics?.cpu_percent} /></Td>
                               <Td className="text-right"><Percent value={metrics?.memory_percent} /></Td>
                               <Td className="text-right"><Percent value={metrics?.disk_percent} /></Td>
-                              <Td className="text-muted">
+                              <Td className="whitespace-nowrap text-right tabular-nums text-muted">
                                 {device.last_seen_at ? (
                                   <Tooltip content={formatAt(device.last_seen_at, timezone)}><span>{formatAgo(device.last_seen_at, devices.data.now)}</span></Tooltip>
                                 ) : t('values.never')}

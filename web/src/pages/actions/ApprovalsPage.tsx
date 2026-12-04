@@ -120,7 +120,7 @@ export function ApprovalsPage() {
     <Tabs value={scope} onValueChange={value => update({ scope: value, page: null })} className="flex min-h-0 flex-col md:h-full">
       <PinnedPage
         scroll="card"
-        fill={items.length > 0}
+        fill={total > pageSize}
         scrollKey={`${scope}:${type}:${page}`}
         footer={total > pageSize && <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />}
         header={(

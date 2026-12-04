@@ -53,10 +53,10 @@ function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected:
           {finding.device_name}
         </Link>
       </Td>
-      <Td className="w-[1%] whitespace-nowrap">
+      <Td className="w-[1%] whitespace-nowrap text-right tabular-nums">
         <Ago at={finding.first_seen_at} timezone={timezone} />
       </Td>
-      <Td className="w-[1%] whitespace-nowrap">
+      <Td className="w-[1%] whitespace-nowrap text-right tabular-nums">
         <Ago at={finding.last_seen_at} timezone={timezone} />
       </Td>
       <Td className="w-[1%] whitespace-nowrap text-right">
@@ -293,7 +293,7 @@ export function FindingsTab({
   return (
     <PinnedPage
       scroll="card"
-      fill
+      fill={total > pageSize}
       header={<>{head}{filters}</>}
       footer={total > pageSize && (
         <Pagination
@@ -335,8 +335,8 @@ export function FindingsTab({
                   <Th>{t('columns.finding')}</Th>
                   <Th>{t('columns.category')}</Th>
                   <Th>{t('columns.device')}</Th>
-                  <Th>{t('columns.firstSeen')}</Th>
-                  <Th>{t('columns.lastSeen')}</Th>
+                  <Th className="text-right">{t('columns.firstSeen')}</Th>
+                  <Th className="text-right">{t('columns.lastSeen')}</Th>
                   <Th className="text-right">{t('columns.incident')}</Th>
                 </Tr>
               </THead>

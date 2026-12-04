@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useMe } from '../../lib/session';
-import { Badge, Button, EmptyState, PageHeader, PinnedPage, Tooltip, useKept } from '../../ui';
+import { Badge, Button, EmptyState, PageHeader, PinnedPage, ToggleChips, Tooltip, useKept } from '../../ui';
 import { SearchBox } from '../mcp/parts';
 import { useSkills, type Skill } from './api';
 import { FromChangeBadge, SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
@@ -12,18 +12,6 @@ import { SkillEditor } from './SkillEditor';
 import { UploadDialog } from './UploadDialog';
 
 type Source = 'all' | 'builtin' | 'user';
-
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
-  return (
-    <button
-      type="button" aria-pressed={active} onClick={onClick}
-      className={`motion-fast h-[30px] rounded-full border px-3 text-[13px] font-medium transition-[background-color,border-color,color,scale] active:scale-[0.97]
-        ${active ? 'border-accent bg-accent-soft text-accent-text' : 'border-line-strong text-muted hover:bg-panel hover:text-fg'}`}
-    >
-      {children}
-    </button>
-  );
-}
 
 function SkillCard({ skill, selected, canViewRevision, onOpen }: { skill: Skill; selected: boolean; canViewRevision: boolean; onOpen: () => void }) {
   const { t } = useTranslation('skills', { keyPrefix: 'list' });
@@ -66,7 +54,7 @@ function SkillCard({ skill, selected, canViewRevision, onOpen }: { skill: Skill;
         {skill.display_description || skill.description}
       </p>
       <ToolTags tools={skill.tools} max={3} />
-      <div className="mt-auto flex items-center gap-3 pt-1 text-xs text-dim">
+      <div className="mt-auto flex items-center gap-3 border-t border-panel-2 pt-2.5 text-xs text-dim">
         <StateText skill={skill} />
         {revisionId > 0 && canViewRevision && (
           <Link
@@ -194,9 +182,16 @@ export function SkillListPage() {
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <SearchBox value={query} onChange={setQuery} label={t('list.searchLabel')} placeholder={t('list.searchPlaceholder')} className="w-[260px] max-w-full" />
-                <Chip active={source === 'all' && !category} onClick={() => pick('all')}>{t('list.chipAll', { count: items.length })}</Chip>
-                <Chip active={source === 'builtin' && !category} onClick={() => pick('builtin')}>{t('list.chipBuiltin', { count: builtinCount })}</Chip>
-                <Chip active={source === 'user' && !category} onClick={() => pick('user')}>{t('list.chipUser', { count: userCount })}</Chip>
+                <ToggleChips<Source>
+                  single
+                  value={category ? [] : [source]}
+                  onChange={([next]) => pick(next)}
+                  options={[
+                    { value: 'all', label: t('list.chipAll', { count: items.length }) },
+                    { value: 'builtin', label: t('list.chipBuiltin', { count: builtinCount }) },
+                    { value: 'user', label: t('list.chipUser', { count: userCount }) },
+                  ]}
+                />
                 <Tooltip content={t('list.sortByUses')}>
                   <button
                     type="button" aria-pressed={byUses} onClick={() => setByUses(!byUses)} aria-label={t('list.sortByUses')}
@@ -207,9 +202,11 @@ export function SkillListPage() {
                 </Tooltip>
               </div>
               {categories.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {categories.map(name => <Chip key={name} active={category === name} onClick={() => pick('all', category === name ? '' : name)}>{categoryLabel(name)}</Chip>)}
-                </div>
+                <ToggleChips
+                  value={category ? [category] : []}
+                  onChange={next => pick('all', next[next.length - 1] ?? '')}
+                  options={categories.map(name => ({ value: name, label: categoryLabel(name) }))}
+                />
               )}
             </div>
           )}

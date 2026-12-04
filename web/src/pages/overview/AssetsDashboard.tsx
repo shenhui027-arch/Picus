@@ -147,9 +147,9 @@ function HostsOverviewPanel({
                   <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
                   {device.primary_ip && <span className="hidden shrink-0 font-mono text-xs text-dim 2xl:inline">{device.primary_ip}</span>}
                 </span>
-                <span className="flex">
+                <TagCell>
                   <DeviceStatus device={device} />
-                </span>
+                </TagCell>
                 <span className="flex items-center gap-3">
                   <Meter label={t('overview.dashboard.cpu')} value={metrics?.cpu_percent} />
                   <Meter label={t('overview.dashboard.mem')} value={metrics?.memory_percent} />
@@ -234,7 +234,7 @@ function SecurityFindingsPanel({
         </Link>
       }
     >
-      <div className="flex flex-col gap-2 border-b border-panel-2 px-4 pb-3 pt-1">
+      <div className="flex flex-col gap-2 border-b border-panel-2 px-4 py-3">
         <StackBar segments={levelSegments} />
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {levelSegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}

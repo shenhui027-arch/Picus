@@ -196,13 +196,13 @@ export function PresetBriefCards({ existingWorkflows = [], onEnableExisting }: {
   const briefs = (templates.data?.items ?? []).filter(item => item.can_enable);
   if (templates.isPending) {
     return (
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+      <div aria-hidden className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
         {Array.from({ length: 3 }).map((_, idx) => (
-          <div key={idx} className="animate-pulse overflow-hidden rounded-xl border border-line bg-panel">
-            <div className="aspect-[16/9] bg-panel-2/60" />
+          <div key={idx} className="overflow-hidden rounded-xl border border-line bg-panel">
+            <div className="ui-skeleton aspect-[16/9]" />
             <div className="space-y-2 p-4">
-              <div className="h-4 w-1/2 rounded bg-panel-2" />
-              <div className="h-3 w-4/5 rounded bg-panel-2/70" />
+              <div className="ui-skeleton h-4 w-1/2 rounded" />
+              <div className="ui-skeleton h-3 w-4/5 rounded" />
             </div>
           </div>
         ))}

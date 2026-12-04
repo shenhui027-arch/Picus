@@ -338,7 +338,7 @@ export function MetricsPage() {
             )
           }
           run={
-            <Button variant="primary" onClick={() => (view === 'dialects' ? void retryProbe() : handleRefresh())}>
+            <Button onClick={() => (view === 'dialects' ? void retryProbe() : handleRefresh())}>
               <RefreshCw size={14} aria-hidden className={isRefreshing ? 'animate-spin' : ''} />
               {t('common.refresh')}
             </Button>

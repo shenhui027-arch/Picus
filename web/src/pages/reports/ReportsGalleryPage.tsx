@@ -186,20 +186,20 @@ function GalleryCard({
 
 function GallerySkeleton() {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
+    <div aria-hidden className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
       {Array.from({ length: 8 }).map((_, idx) => (
         <div
           key={idx}
-          className="animate-pulse overflow-hidden rounded-[12px] border border-line bg-panel motion-reduce:animate-none"
+          className="overflow-hidden rounded-[12px] border border-line bg-panel"
         >
           <div className="flex h-[200px] flex-col gap-2.5 p-4">
-            <div className="h-3 w-24 rounded bg-panel-2" />
-            <div className="h-4 w-4/5 rounded bg-panel-2" />
-            <div className="h-4 w-3/5 rounded bg-panel-2" />
-            <div className="mt-auto h-12 rounded bg-panel-2/60" />
+            <div className="ui-skeleton h-3 w-24 rounded" />
+            <div className="ui-skeleton h-4 w-4/5 rounded" />
+            <div className="ui-skeleton h-4 w-3/5 rounded" />
+            <div className="ui-skeleton mt-auto h-12 rounded" />
           </div>
           <div className="flex h-10 items-center px-4">
-            <div className="h-3 w-28 rounded bg-panel-2/80" />
+            <div className="ui-skeleton h-3 w-28 rounded" />
           </div>
         </div>
       ))}
