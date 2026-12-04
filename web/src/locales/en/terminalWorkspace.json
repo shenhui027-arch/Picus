@@ -120,15 +120,18 @@
     "label": "Pane {{index}}",
     "divider": "Resize panes",
     "opening": "Opening a shell",
+    "reconnecting": "Connection lost. Getting this shell back",
     "phase": {
       "connecting": "Connecting",
       "live": "Running",
+      "reconnecting": "Reconnecting",
       "ended": "Ended"
     },
     "idle": "Closes for inactivity in {{time}}",
     "reconnect": "Open a new shell",
     "close": "Close pane",
     "separator": "── new shell ──",
+    "gap": "── Some output from while the connection was down could not be recovered ──",
     "exited": "Terminal exited"
   },
   "close": {

@@ -135,15 +135,33 @@ export function useFiles(id: number, path: string, enabled: boolean) {
   });
 }
 
-/** The address of a new shell in the window: same origin as the console, so the session cookie authenticates it. */
-export function connectUrl(id: number, cols: number, rows: number): string {
+/**
+ * The address of a new shell in the window: same origin as the console, so the session cookie
+ * authenticates it. With `resume` it asks for a running shell back after its connection was lost:
+ * the session, and how many bytes of its output already arrived.
+ */
+export function connectUrl(id: number, cols: number, rows: number, resume?: { session: number; received: number }): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${location.host}/api/v1${base(id)}/connect?cols=${cols}&rows=${rows}`;
+  const back = resume ? `&resume=${resume.session}&received=${resume.received}` : '';
+  return `${scheme}://${location.host}/api/v1${base(id)}/connect?cols=${cols}&rows=${rows}${back}`;
 }
 
 /** The server's text frames on the socket; output and keystrokes are binary frames. */
 type ServerFrame =
-  | { type: 'ready'; session_id: number; window?: TerminalWindow; idle_timeout_seconds: number }
+  | {
+    type: 'ready';
+    session_id: number;
+    window?: TerminalWindow;
+    idle_timeout_seconds: number;
+    /** How long the server keeps the shell after the connection is lost; 0 or absent: it does not. */
+    resume_seconds?: number;
+    /** A shell that was running, taken over again; the output that was missed follows. */
+    resumed?: boolean;
+    /** Where in the shell's output what follows starts. */
+    offset?: number;
+    /** More was missed than the server kept. */
+    gap?: boolean;
+  }
   | { type: 'end'; reason: string; detail?: string };
 
 export function parseFrame(text: string): ServerFrame | null {

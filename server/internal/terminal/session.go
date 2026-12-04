@@ -81,9 +81,18 @@ type session struct {
 	broadcastMarks int
 	stream         devices.TerminalStream
 	capture        func([]byte) // nil input closes the capture and drains pending writes
+
+	// Reattaching (reattach.go). conn is nil while no browser is attached; tail is the end of the
+	// output for a browser that comes back; held counts output the Edge was not yet told about,
+	// which keeps a detached shell from running further than the tail reaches.
+	tail       replay
+	held       int
+	detachedAt time.Time
+	lost       *websocket.Conn // the connection let go of last, while detached
 }
 
 type inMsg struct {
+	conn   *websocket.Conn // the connection it was read from
 	binary bool
 	data   []byte
 	err    error
@@ -480,6 +489,7 @@ func (s *session) announce(ctx context.Context) bool {
 	ready, _ := json.Marshal(map[string]any{
 		"type": "ready", "session_id": s.id, "window": s.m.present(ctx, win, s.user),
 		"idle_timeout_seconds": int(s.m.opts.IdleTimeout.Seconds()),
+		"resume_seconds":       s.m.resumeSeconds(),
 	})
 	if err := s.send(websocket.MessageText, ready); err != nil {
 		s.stream.Close()
@@ -500,21 +510,27 @@ func (s *session) run(ctx context.Context) {
 	out := make(chan outMsg)
 	quit := make(chan struct{})
 	var readers sync.WaitGroup
-	readers.Add(2)
-	go func() {
-		defer readers.Done()
-		for {
-			typ, data, err := s.conn.Read(rctx)
-			select {
-			case in <- inMsg{binary: typ == websocket.MessageBinary, data: data, err: err}:
-			case <-quit:
-				return
+	// One reader per browser connection: the first one's, and each that takes the session over
+	// later. It is always started from this goroutine, which is also the one that waits for them.
+	readBrowser := func(conn *websocket.Conn) {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for {
+				typ, data, err := conn.Read(rctx)
+				select {
+				case in <- inMsg{conn: conn, binary: typ == websocket.MessageBinary, data: data, err: err}:
+				case <-quit:
+					return
+				}
+				if err != nil {
+					return
+				}
 			}
-			if err != nil {
-				return
-			}
-		}
-	}()
+		}()
+	}
+	readBrowser(s.conn)
+	readers.Add(1)
 	go func() {
 		defer readers.Done()
 		for {
@@ -530,7 +546,7 @@ func (s *session) run(ctx context.Context) {
 		}
 	}()
 
-	e := s.loop(sctx, in, out)
+	e := s.loop(sctx, in, out, readBrowser)
 	close(quit)
 	cancel()
 	s.stream.Close()
@@ -539,10 +555,14 @@ func (s *session) run(ctx context.Context) {
 }
 
 // loop returns how the session ended: the first of its causes to happen.
-func (s *session) loop(ctx context.Context, in <-chan inMsg, out <-chan outMsg) ended {
+func (s *session) loop(ctx context.Context, in <-chan inMsg, out <-chan outMsg, readBrowser func(*websocket.Conn)) ended {
 	m := s.m
 	expiry := time.NewTimer(time.Until(s.win.ExpiresAt))
 	defer expiry.Stop()
+	// Runs only while no browser is attached (detach starts it, reattach stops it).
+	grace := time.NewTimer(time.Hour)
+	grace.Stop()
+	defer grace.Stop()
 	idle := time.NewTimer(m.opts.IdleTimeout)
 	defer idle.Stop()
 	flush := time.NewTicker(flushEvery)
@@ -566,12 +586,41 @@ func (s *session) loop(ctx context.Context, in <-chan inMsg, out <-chan outMsg) 
 				m.log.Error("store terminal recording", "session", s.id, "error", err)
 				return ended{reason: reasonRecordingFailed}
 			}
+		case <-grace.C:
+			return ended{reason: reasonClientClosed, detail: detailDetached}
+		case req := <-s.ls.attach:
+			// A session that is being ended is not taken over first.
+			select {
+			case <-s.lw.ended:
+				deny(req.conn, reasonResumeGone, "")
+				return ended{reason: reasonWindowEnded, detail: s.lw.reason, by: s.lw.by}
+			case by := <-s.ls.terminate:
+				deny(req.conn, reasonResumeGone, "")
+				return ended{reason: reasonTerminated, by: by}
+			default:
+			}
+			if s.reattach(ctx, req, grace) {
+				readBrowser(req.conn)
+			}
 		case msg := <-in:
+			if msg.conn != s.conn {
+				// Read from a connection the session has let go of. One case still counts: a write
+				// failed first and the session detached, then the read says the browser had closed
+				// on purpose. Nobody is coming back to that shell.
+				if s.conn == nil && msg.conn == s.lost && msg.err != nil && websocket.CloseStatus(msg.err) == websocket.StatusNormalClosure {
+					return ended{reason: reasonClientClosed}
+				}
+				continue
+			}
+			if msg.err != nil && s.lostNotLeft(msg.err) {
+				s.detach(grace)
+				continue
+			}
 			if e, done := s.fromBrowser(ctx, msg, idle); done {
 				return e
 			}
 		case msg := <-out:
-			if e, done := s.fromStream(ctx, msg); done {
+			if e, done := s.fromStream(ctx, msg, grace); done {
 				return e
 			}
 		}
@@ -625,7 +674,11 @@ func (s *session) fromBrowser(ctx context.Context, msg inMsg, idle *time.Timer) 
 
 // fromStream handles output: recorded first, then shown, and only then acknowledged, so a browser
 // that reads slowly slows the Edge down instead of piling output up here.
-func (s *session) fromStream(ctx context.Context, msg outMsg) (ended, bool) {
+//
+// With no browser attached the output is still recorded and kept in the tail, but not acknowledged:
+// the Edge stops after edgeproto.TermWindow bytes, so the shell waits for the browser to come back
+// instead of running past what the tail can replay.
+func (s *session) fromStream(ctx context.Context, msg outMsg, grace *time.Timer) (ended, bool) {
 	if msg.err != nil {
 		return s.streamEnd(ctx, msg.err), true
 	}
@@ -638,12 +691,22 @@ func (s *session) fromStream(ctx context.Context, msg outMsg) (ended, bool) {
 	if s.capture != nil {
 		s.capture(msg.data)
 	}
-	if err := s.send(websocket.MessageBinary, msg.data); err != nil {
-		return ended{reason: reasonClientClosed}, true
+	s.tail.add(msg.data)
+	if s.conn != nil {
+		if err := s.send(websocket.MessageBinary, msg.data); err != nil {
+			if s.m.opts.ReattachGrace <= 0 {
+				return ended{reason: reasonClientClosed}, true
+			}
+			s.detach(grace) // a write that fails is a lost connection too
+		}
 	}
-	// An acknowledgement fails once the Edge closed the stream (the shell exited); the output it sent
-	// before that is still queued, and the next Read says how the stream ended.
-	_ = s.stream.Ack(ctx, len(msg.data))
+	if s.conn == nil {
+		s.held += len(msg.data)
+	} else {
+		// An acknowledgement fails once the Edge closed the stream (the shell exited); the output it
+		// sent before that is still queued, and the next Read says how the stream ended.
+		_ = s.stream.Ack(ctx, len(msg.data))
+	}
 	if s.rec.full() {
 		if err := s.rec.flush(ctx); err != nil {
 			s.m.log.Error("store terminal recording", "session", s.id, "error", err)
@@ -678,6 +741,9 @@ func (s *session) streamEnd(ctx context.Context, err error) ended {
 }
 
 func (s *session) send(typ websocket.MessageType, data []byte) error {
+	if s.conn == nil {
+		return errNoBrowser
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
 	return s.conn.Write(ctx, typ, data)
@@ -839,6 +905,9 @@ func finishIn(ctx context.Context, tx pgx.Tx, id, windowID, deviceID int64, devi
 
 // deny tells the browser why there is no (more) terminal, and closes the connection.
 func deny(conn *websocket.Conn, reason, detail string) {
+	if conn == nil { // the session ended with no browser attached
+		return
+	}
 	msg, _ := json.Marshal(map[string]string{"type": "end", "reason": reason, "detail": detail})
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()

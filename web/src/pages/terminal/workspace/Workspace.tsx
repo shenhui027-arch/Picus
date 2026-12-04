@@ -197,6 +197,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     onInput: (data, source) => live.current.onInput(data, source),
     confirmPaste: text => live.current.confirmPaste(text),
     separator: () => t('pane.separator'),
+    gapNotice: () => t('pane.gap'),
     onEnded: (reason, detail, ended) => live.current.onEnded(reason, detail, ended),
     mayReconnect: reason => live.current.mayReconnect(reason),
     // The server's count of shells drops once it sees the close; until then it still counts the closed pane.

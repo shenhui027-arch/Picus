@@ -155,6 +155,17 @@ func (m *Module) connect(w http.ResponseWriter, r *http.Request, user auth.User)
 		return
 	}
 	conn.SetReadLimit(readLimit)
+	// resume=<session>&received=<bytes>: take a running session over instead of starting a shell.
+	if raw := r.URL.Query().Get("resume"); raw != "" {
+		sessionID, err := strconv.ParseInt(raw, 10, 64)
+		received, err2 := strconv.ParseInt(r.URL.Query().Get("received"), 10, 64)
+		if err != nil || err2 != nil || sessionID <= 0 || received < 0 {
+			deny(conn, reasonResumeGone, "")
+			return
+		}
+		m.resume(r.Context(), conn, user, id, sessionID, received, cols, rows)
+		return
+	}
 	m.serve(r.Context(), conn, user, id, cols, rows)
 }
 

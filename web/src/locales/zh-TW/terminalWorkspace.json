@@ -120,15 +120,18 @@
     "label": "窗格 {{index}}",
     "divider": "調整窗格大小",
     "opening": "正在開啟 shell",
+    "reconnecting": "連線中斷，正在找回這個 shell",
     "phase": {
       "connecting": "連線中",
       "live": "執行中",
+      "reconnecting": "重連中",
       "ended": "已結束"
     },
     "idle": "{{time}} 後因空閒斷開",
     "reconnect": "開一個新 shell",
     "close": "關閉窗格",
     "separator": "── 新的 shell ──",
+    "gap": "── 斷線期間有一部分輸出沒能找回 ──",
     "exited": "終端已退出"
   },
   "close": {

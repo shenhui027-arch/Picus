@@ -52,6 +52,7 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
   const style: CSSProperties = { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` };
   const ended = state.phase === 'ended';
   const connecting = state.phase === 'connecting';
+  const reconnecting = state.phase === 'reconnecting';
   const ending = ended && state.ending ? endText(state.ending) : null;
   const canReconnect = ended && !windowOver && !windowOverReasons.has(state.ending?.reason ?? '');
   const showHeader = multiple && !maximized;
@@ -70,7 +71,7 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
           onDoubleClick={onToggleMaximize}
         >
           <span className="tabular-nums">{index}</span>
-          <span aria-hidden className={cx('size-1.5 rounded-full motion-base transition-colors', state.phase === 'live' ? 'bg-ok' : connecting ? 'bg-warn' : 'bg-dim')} />
+          <span aria-hidden className={cx('size-1.5 rounded-full motion-base transition-colors', state.phase === 'live' ? 'bg-ok' : connecting || reconnecting ? 'bg-warn' : 'bg-dim')} />
           <span className="min-w-0 flex-1 truncate">{t(`pane.phase.${state.phase}`)}</span>
           <BarButton label={t('cmd.maximize')} shortcut="Z" onClick={onToggleMaximize} className="size-5"><Maximize2 size={11} aria-hidden /></BarButton>
           <BarButton label={t('cmd.closePane')} shortcut="W" onClick={onClose} className="size-5 hover:bg-bad-soft hover:text-bad-text"><X size={12} aria-hidden /></BarButton>
@@ -82,7 +83,7 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
         </div>
       )}
       <div className="relative min-h-0 flex-1">
-        <div className={cx('motion-slow absolute inset-0 py-1 pl-2 transition-opacity', ended && 'opacity-35')}>
+        <div className={cx('motion-slow absolute inset-0 py-1 pl-2 transition-opacity', ended ? 'opacity-35' : reconnecting && 'opacity-60')}>
           <div ref={container} className="size-full" />
         </div>
 
@@ -94,6 +95,14 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
             <Spinner size={13} />{t('pane.opening')}<span aria-hidden className="text-line-strong">·</span><RecordingMark recorded={recorded} />
           </span>
         </div>
+
+        {reconnecting && (
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-10 grid place-items-center">
+            <span role="status" className="ui-reveal flex items-center gap-2 rounded-lg border border-warn/50 bg-panel/95 px-3 py-1.5 text-xs font-medium text-warn shadow-lg shadow-black/40">
+              <Spinner size={13} />{t('pane.reconnecting')}
+            </span>
+          </div>
+        )}
 
         {state.phase === 'live' && (
           <div className={cx('pointer-events-none absolute top-2 z-10 flex flex-col items-end gap-1', maximized ? 'right-11' : 'right-3')}>
