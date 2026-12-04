@@ -45,7 +45,16 @@
     "actions.api_token_revoke": "撤銷 API 權杖"
   },
   "devices": {
-    "service.apm.currentStatus": "目前狀態"
+    "service.apm.currentStatus": "目前狀態",
+    "containers.columns.image": "映像",
+    "detail.offlineNever": "Edge 離線，沒有當前資料。還沒有採集過資料。",
+    "edge.insecureBody": "Edge 的憑據和上報的資料會明文傳輸，同一網路裡的人可以冒充這台機器。只應在可信內網裡使用，正式使用請先設定 HTTPS。",
+    "edge.grants.actionsHint": "預設不開，Edge 唯讀。開了也只執行在平台上經另一位維運批准的動作，且只限下面列出的服務和目錄。",
+    "errors.daemonset_not_configured": "還不能產生清單：請先在 application.yaml 裡設定 server.public_url。edge.image 留空時使用發布套件推薦的 Edge 映像，只有平台套件裡沒有 Edge 版本時才需要填寫",
+    "errors.daemonset_image_invalid": "Edge 映像名（edge.image）不合法",
+    "incidents.hint.service": "按事件標籤對應到這個服務本身、它執行的主機，或它呼叫、依賴的對象。",
+    "middleware.livenessReason.listeners_missing": "Edge 上報的監聽埠裡沒有它",
+    "service.changesHint": "它執行的主機上的變更（動作、設定、終端時間窗）。"
   },
   "telemetry": {
     "apm.warnings.profile_labels_unavailable": "無法取得剖析標籤，僅按服務名稱彙總。",
@@ -248,17 +257,6 @@
     "anomaly.edit.err.signalByEmpty": "至少填寫一個物件標籤",
     "anomaly.edit.err.signalByInvalid": "標籤「{{label}}」不可用"
   },
-  "devices": {
-    "containers.columns.image": "映像",
-    "detail.offlineNever": "Edge 離線，沒有當前資料。還沒有採集過資料。",
-    "edge.insecureBody": "Edge 的憑據和上報的資料會明文傳輸，同一網路裡的人可以冒充這台機器。只應在可信內網裡使用，正式使用請先設定 HTTPS。",
-    "edge.grants.actionsHint": "預設不開，Edge 唯讀。開了也只執行在平台上經另一位維運批准的動作，且只限下面列出的服務和目錄。",
-    "errors.daemonset_not_configured": "還不能產生清單：請先在 application.yaml 裡設定 server.public_url。edge.image 留空時使用發布套件推薦的 Edge 映像，只有平台套件裡沒有 Edge 版本時才需要填寫",
-    "errors.daemonset_image_invalid": "Edge 映像名（edge.image）不合法",
-    "incidents.hint.service": "按事件標籤對應到這個服務本身、它執行的主機，或它呼叫、依賴的對象。",
-    "middleware.livenessReason.listeners_missing": "Edge 上報的監聽埠裡沒有它",
-    "service.changesHint": "它執行的主機上的變更（動作、設定、終端時間窗）。"
-  },
   "workflows": {
     "condition.right": "比較對象",
     "trigger.inputs": "輸入參數",
@@ -327,8 +325,5 @@
     "import.formats": "支援 Markdown、純文字、Word（.docx）和 PDF",
     "index.offTip": "有 GPU 的環境可以設定向量模型，加上按語意檢索",
     "index.toSettings": "設定向量模型"
-  },
-  "telemetry": {
-    "services.stats.unknown": "其中 {{count}} 個資料缺失"
   }
 }

@@ -66,10 +66,6 @@
       "trafficUnknown": "Traffic unknown",
       "unknown": "No data"
     },
-    "stats": {
-      "services": "Services",
-      "unknown": "{{count}} with no data"
-    },
     "search": {
       "label": "Search services",
       "placeholder": "Search services or systems"
@@ -88,9 +84,7 @@
     "noMatch": "No matching services",
     "clearFilters": "Clear filters",
     "noTraced": "No service sends traces yet",
-    "abnormalFilter": "Abnormal filter",
     "namespaceFilter": "Namespace filter",
-    "onlyAbnormal": "Abnormal only · {{count}}",
     "rate": "{{value}} req/s",
     "cardInstances_one": "{{count}} instance",
     "cardInstances_other": "{{count}} instances",
@@ -219,7 +213,8 @@
       "trace_metrics_stale_over": "Trace metrics haven't updated for more than {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
       "ambiguous_callers": "Some services share a name and the service-graph metrics carry no namespace or environment labels, so their callers can't be told apart and those calls are left out of the dependencies. Set dimensions and enable_client_server_prefix under service_graphs in Tempo.",
       "loki_failed": "The Loki query failed, so log-only components aren't listed: {{error}}"
-    }
+    },
+    "statusFilter": "Status filter"
   },
   "metrics": {
     "title": "Metrics",

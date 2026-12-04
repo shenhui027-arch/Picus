@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -40,8 +40,6 @@ const statusTones: Record<ServiceStatus, Tone> = {
   unknown: 'neutral',
 };
 
-/** What "abnormal only" keeps: the services that are down or degraded (the home page counts the same). */
-const abnormal = (service: ServiceSummary) => service.status === 'down' || service.status === 'degraded';
 
 // Literal class names so Tailwind can see them.
 const emphasis: Partial<Record<ServiceStatus, string>> = { down: 'font-semibold text-bad', degraded: 'font-semibold text-warn', idle: 'text-muted' };
@@ -178,8 +176,31 @@ function Metric({ value, service, children }: { value: number | null; service: S
   return <Td className={`whitespace-nowrap text-right ${emphasis[service.status] ?? ''}`}>{children}</Td>;
 }
 
-function serviceStatusKey(service: ServiceSummary) {
+function serviceStatusKey(service: ServiceSummary): StatusKey {
   return service.reason_code === 'no_recent_samples' ? 'trafficUnknown' : service.status;
+}
+
+type StatusKey = ServiceStatus | 'trafficUnknown';
+/** The status chips, worst first. */
+const statusKeys: StatusKey[] = ['down', 'degraded', 'ok', 'idle', 'trafficUnknown', 'unknown'];
+const statusDot: Record<StatusKey, string> = { down: 'bg-bad', degraded: 'bg-warn', ok: 'bg-ok', idle: 'bg-dim', trafficUnknown: 'bg-dim', unknown: 'bg-dim' };
+
+/** `?status=`: a comma list of statuses; "abnormal" (the home page's link) is down and degraded. */
+function parseStatuses(param: string | null): StatusKey[] {
+  if (!param) return [];
+  if (param === 'abnormal') return ['down', 'degraded'];
+  const asked = new Set(param.split(','));
+  return statusKeys.filter(status => asked.has(status));
+}
+
+function ChipCount({ label, count, dot }: { label: string; count: number; dot?: string }) {
+  return (
+    <>
+      {dot && <span aria-hidden className={`size-1.5 rounded-full ${dot}`} />}
+      {label}
+      <span className="tabular-nums opacity-70">{formatNumber(count)}</span>
+    </>
+  );
 }
 
 function serviceReasonKey(code: string, params: Record<string, unknown> | undefined) {
@@ -217,12 +238,14 @@ function ServicesPage() {
   const [sortKey, setSortKey] = useState<ServiceSortKey>('status');
   const [sortDesc, setSortDesc] = useState(true);
   const [openComponentsSignal, setOpenComponentsSignal] = useState(0);
-  const onlyAbnormal = params.get('status') === 'abnormal';
-  const setOnlyAbnormal = (on: boolean) => {
+  const statuses = useMemo(() => parseStatuses(params.get('status')), [params]);
+  // The components below the table follow the filter only when it asks for trouble.
+  const onlyAbnormal = statuses.length > 0 && statuses.every(status => status === 'down' || status === 'degraded');
+  const setStatuses = (value: StatusKey[]) => {
     setParams(previous => {
       const next = new URLSearchParams(previous);
-      if (on) next.set('status', 'abnormal');
-      else next.delete('status');
+      if (value.length === 0) next.delete('status');
+      else next.set('status', value.length === 2 && value.includes('down') && value.includes('degraded') ? 'abnormal' : value.join(','));
       return next;
     }, { replace: true });
   };
@@ -242,7 +265,7 @@ function ServicesPage() {
   const clearFilters = () => {
     setSearch('');
     setNamespace('');
-    setOnlyAbnormal(false);
+    setStatuses([]);
   };
 
   useAutoRefresh(refresh, refreshIntervalSeconds);
@@ -262,7 +285,7 @@ function ServicesPage() {
   }, [data, namespace]);
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    const filtered = (data?.items ?? []).filter(item => (!onlyAbnormal || abnormal(item)) && (!namespace || item.namespace === namespace) && (!needle || item.name.toLowerCase().includes(needle) || item.namespace.toLowerCase().includes(needle) || item.environment.toLowerCase().includes(needle)));
+    const filtered = (data?.items ?? []).filter(item => (statuses.length === 0 || statuses.includes(serviceStatusKey(item))) && (!namespace || item.namespace === namespace) && (!needle || item.name.toLowerCase().includes(needle) || item.namespace.toLowerCase().includes(needle) || item.environment.toLowerCase().includes(needle)));
     return [...filtered].sort((a, b) => {
       let diff = 0;
       if (sortKey === 'name') diff = a.name.localeCompare(b.name);
@@ -271,7 +294,7 @@ function ServicesPage() {
       if (diff !== 0) return sortDesc ? -diff : diff;
       return (b.rps ?? -1) - (a.rps ?? -1) || a.name.localeCompare(b.name);
     });
-  }, [data, search, namespace, onlyAbnormal, sortKey, sortDesc]);
+  }, [data, search, namespace, statuses, sortKey, sortDesc]);
 
   const toggleSort = (col: ServiceSortKey) => {
     if (sortKey === col) setSortDesc(d => !d);
@@ -300,13 +323,10 @@ function ServicesPage() {
     return map;
   }, [coverageTargets, coverageQueries]);
 
-  const count = (status: ReturnType<typeof serviceStatusKey>) => (data?.items ?? []).filter(item => serviceStatusKey(item) === status).length;
-  const unknown = count('unknown');
-  const down = count('down');
+  // The chips count within the chosen namespace, so each number is what clicking it shows.
+  const inNamespace = (data?.items ?? []).filter(item => !namespace || item.namespace === namespace);
+  const count = (status: StatusKey) => inNamespace.filter(item => serviceStatusKey(item) === status).length;
   const failedComponents = data ? data.component_counts.down + data.component_counts.partial : 0;
-  const abnormalCount = data
-    ? data.items.filter(item => (!namespace || item.namespace === namespace) && abnormal(item)).length + (namespace ? 0 : failedComponents)
-    : 0;
   const rate = (rps: number) => t('services.rate', { value: rps < 0.1 ? formatNumber(rps, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : formatNumber(rps, { maximumFractionDigits: 1 }) });
 
   const ready = !services.isError && !!data && (data.items.length > 0 || data.components.length > 0);
@@ -331,62 +351,23 @@ function ServicesPage() {
         />
           {ready && data && (
             <>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-line bg-panel px-3.5 py-2 text-xs text-muted">
-                  <span>
-                    {t('services.stats.services')}{' '}
-                    <strong className="font-semibold tabular-nums text-fg">{formatNumber(data.total)}</strong>
-                    {unknown > 0 && <span className="ml-1 text-dim">({t('services.stats.unknown', { count: unknown })})</span>}
-                  </span>
-                  <span aria-hidden className="text-line-strong">·</span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span aria-hidden className="size-1.5 rounded-full bg-ok" />
-                    {t('services.status.ok')}{' '}
-                    <strong className="font-semibold tabular-nums text-ok">{formatNumber(count('ok'))}</strong>
-                  </span>
-                  <span aria-hidden className="text-line-strong">·</span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span aria-hidden className="size-1.5 rounded-full bg-warn" />
-                    {t('services.status.degraded')}{' '}
-                    <strong className={`font-semibold tabular-nums ${count('degraded') > 0 ? 'text-warn' : 'text-fg'}`}>
-                      {formatNumber(count('degraded'))}
-                    </strong>
-                  </span>
-                  <span aria-hidden className="text-line-strong">·</span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span aria-hidden className={`size-1.5 rounded-full ${down > 0 ? 'bg-bad' : 'bg-dim'}`} />
-                    {t('services.status.down')}{' '}
-                    <strong className={`font-semibold tabular-nums ${down > 0 ? 'text-bad' : 'text-fg'}`}>
-                      {formatNumber(down)}
-                    </strong>
-                  </span>
-                  {(['idle', 'trafficUnknown'] as const).map(status => {
-                    const total = count(status);
-                    return total > 0 && (
-                      <Fragment key={status}>
-                        <span aria-hidden className="text-line-strong">·</span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <span aria-hidden className="size-1.5 rounded-full bg-dim" />
-                          {t(`services.status.${status}`)}{' '}
-                          <strong className="font-semibold tabular-nums text-muted">
-                            {formatNumber(total)}
-                          </strong>
-                        </span>
-                      </Fragment>
-                    );
-                  })}
-                </div>
-
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative min-w-0 flex-[0_1_280px]">
                     <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
                     <Input type="text" aria-label={t('services.search.label')} placeholder={t('services.search.placeholder')} value={search} onChange={event => setSearch(event.target.value)} className="pl-8" />
                   </div>
                   <ToggleChips
-                    aria-label={t('services.abnormalFilter')}
-                    value={onlyAbnormal ? ['abnormal'] : []}
-                    onChange={next => setOnlyAbnormal(next.includes('abnormal'))}
-                    options={[{ value: 'abnormal', label: t('services.onlyAbnormal', { count: abnormalCount }) }]}
+                    aria-label={t('services.statusFilter')}
+                    value={statuses.length === 0 ? ['all'] : statuses}
+                    onChange={next => setStatuses(next.includes('all') && statuses.length > 0 ? [] : next.filter((value): value is StatusKey => value !== 'all'))}
+                    options={[
+                      { value: 'all' as const, label: <ChipCount label={t('common.all')} count={inNamespace.length} /> },
+                      ...statusKeys
+                        .filter(status => count(status) > 0 || statuses.includes(status))
+                        .map(status => ({ value: status, label: <ChipCount label={t(`services.status.${status}`)} count={count(status)} dot={statusDot[status]} /> })),
+                    ]}
                   />
+                  {namespaces.length > 0 && <span aria-hidden className="mx-1 h-4 w-px bg-line-strong" />}
                   {namespaces.length > 0 && (
                     <ToggleChips
                       single

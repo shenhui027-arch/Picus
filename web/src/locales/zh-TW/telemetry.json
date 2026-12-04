@@ -66,10 +66,6 @@
       "trafficUnknown": "流量未知",
       "unknown": "資料缺失"
     },
-    "stats": {
-      "services": "服務",
-      "unknown": "其中 {{count}} 個資料缺失"
-    },
     "search": {
       "label": "搜尋服務",
       "placeholder": "搜尋服務、業務系統"
@@ -88,9 +84,7 @@
     "noMatch": "沒有符合條件的服務",
     "clearFilters": "清除篩選",
     "noTraced": "還沒有服務接入呼叫鏈",
-    "abnormalFilter": "異常篩選",
     "namespaceFilter": "名稱空間篩選",
-    "onlyAbnormal": "只看異常 · {{count}}",
     "rate": "{{value}} 次/秒",
     "cardInstances_one": "{{count}} 個實例",
     "cardInstances_other": "{{count}} 個實例",
@@ -219,7 +213,8 @@
       "trace_metrics_stale_over": "呼叫鏈指標已經超過 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
       "ambiguous_callers": "存在同名服務，而呼叫關係指標缺少名稱空間 / 環境標籤，無法區分呼叫方，這些呼叫沒有列入依賴；請在 Tempo 的 service_graphs 裡配置 dimensions 並開啟 enable_client_server_prefix",
       "loki_failed": "Loki 查詢失敗，只有日誌的元件沒有列出：{{error}}"
-    }
+    },
+    "statusFilter": "狀態篩選"
   },
   "metrics": {
     "title": "指標",
@@ -475,13 +470,13 @@
     },
     "warnings": {
       "baseline_unavailable": "無法計算歷史基線。",
-      "profile_labels_unavailable": "無法獲取剖析標籤，僅按服務名聚合。"
+      "profile_labels_unavailable": "無法取得剖析標籤，僅按服務名稱彙總。"
     },
     "profiling": {
       "scope": {
-        "service": "僅按服務名聚合",
-        "namespace": "按服務名和名稱空間聚合",
-        "environment": "按服務名和環境聚合"
+        "service": "僅按服務名稱彙總",
+        "namespace": "按服務名稱和命名空間彙總",
+        "environment": "按服務名稱和環境彙總"
       },
       "title": "持續剖析火焰圖",
       "noData": "這段時間沒有採集到剖析資料",
