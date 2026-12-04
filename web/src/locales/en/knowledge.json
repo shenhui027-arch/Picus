@@ -1,6 +1,7 @@
 {
   "hubTitle": "Knowledge center",
   "tabs": {
+    "overview": "Overview",
     "documents": "Documents",
     "search": "Search",
     "repos": "Repositories"
@@ -597,5 +598,20 @@
     "calls": "Call sites",
     "none": "Not built yet",
     "noCalls": "no call edges"
+  },
+  "overview": {
+    "searchPlaceholder": "Search runbooks, SOPs, postmortems and release notes",
+    "needsReview": "{{count, number}} to review",
+    "reposFailed": "{{count, number}} failed to sync",
+    "docUnit": "documents",
+    "chunkUnit": "passages",
+    "repoUnit": "repositories",
+    "docsEmpty": "No documents yet",
+    "addedThisWeek": "{{count, number}} added this week",
+    "semantic": "Semantic search · {{model}} · {{percent}} covered",
+    "lastSynced": "Last synced",
+    "recent": "Recently updated",
+    "allDocs": "All documents",
+    "composition": "By type"
   }
 }

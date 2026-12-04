@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { Tabs, TabsList, TabsTrigger } from '../../ui';
 import { withParams } from './common';
 
-export type KnowledgeTab = 'documents' | 'search' | 'repos';
+export type KnowledgeTab = 'overview' | 'documents' | 'search' | 'repos';
 
 export function KnowledgeTabs({ activeTab }: { activeTab: KnowledgeTab }) {
   const { t } = useTranslation('knowledge');
@@ -12,13 +12,15 @@ export function KnowledgeTabs({ activeTab }: { activeTab: KnowledgeTab }) {
 
   function switchTab(nextTab: string) {
     let next: URLSearchParams;
-    if (nextTab === 'repos') {
+    if (nextTab === 'overview') {
+      next = new URLSearchParams();
+    } else if (nextTab === 'repos') {
       next = new URLSearchParams({ tab: 'repos' });
     } else if (nextTab === 'search') {
       next = withParams(params, { tab: 'search' });
     } else {
       next = withParams(params, {
-        tab: '',
+        tab: 'documents',
         q: '',
         doc: '',
         semantic: '',
@@ -32,6 +34,7 @@ export function KnowledgeTabs({ activeTab }: { activeTab: KnowledgeTab }) {
   return (
     <Tabs value={activeTab} onValueChange={switchTab}>
       <TabsList aria-label={t('hubTitle')}>
+        <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
         <TabsTrigger value="documents">{t('tabs.documents')}</TabsTrigger>
         <TabsTrigger value="search">{t('tabs.search')}</TabsTrigger>
         <TabsTrigger value="repos">{t('tabs.repos')}</TabsTrigger>

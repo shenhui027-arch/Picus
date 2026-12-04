@@ -1,6 +1,7 @@
 {
   "hubTitle": "知識中心",
   "tabs": {
+    "overview": "總覽",
     "documents": "文件管理",
     "search": "文件檢索",
     "repos": "程式碼儲存庫"
@@ -592,5 +593,20 @@
     "calls": "呼叫點",
     "none": "尚未建圖",
     "noCalls": "無呼叫邊"
+  },
+  "overview": {
+    "searchPlaceholder": "搜尋手冊、SOP、復盤和釋出說明",
+    "needsReview": "{{count, number}} 篇待複核",
+    "reposFailed": "{{count, number}} 個同步失敗",
+    "docUnit": "篇",
+    "chunkUnit": "個片段",
+    "repoUnit": "個",
+    "docsEmpty": "還沒有文件",
+    "addedThisWeek": "本週新增 {{count, number}} 篇",
+    "semantic": "語義檢索 · {{model}} · 覆蓋 {{percent}}",
+    "lastSynced": "最近同步",
+    "recent": "最近更新",
+    "allDocs": "全部文件",
+    "composition": "文件構成"
   }
 }
