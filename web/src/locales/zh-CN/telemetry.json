@@ -344,7 +344,12 @@
       "traces": "条调用链",
       "failed_one": "{{count}} 条有失败",
       "failed_other": "{{count}} 条有失败",
-      "slowest": "最慢"
+      "slowest": "最慢",
+      "sampleOnly": "仅展示返回的 {{count}} 条",
+      "sampleHint": "这个时间范围里还有更多调用链。失败数和最慢只按返回的这些算，缩小时间范围或加筛选可看其余。",
+      "failedInSample_one": "样本中 {{count}} 条有失败",
+      "failedInSample_other": "样本中 {{count}} 条有失败",
+      "slowestInSample": "样本最慢"
     },
     "sort": {
       "label": "列表排序",

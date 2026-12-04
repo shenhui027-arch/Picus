@@ -151,12 +151,17 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 	// ones are asked.
 	items := []traceSummary{}
 	seen := map[string]bool{}
-	for _, slice := range searchSlices(tr) {
-		found, err := m.searchTraces(ctx, base, query, status, slice, limit)
+	// truncated says the items are a sample of the range, not all of it: a slice gave as many as
+	// were asked for (it may hold more), or older slices were never asked.
+	truncated := false
+	windows := searchSlices(tr)
+	for i, slice := range windows {
+		found, full, err := m.searchTraces(ctx, base, query, status, slice, limit)
 		if err != nil {
 			m.fail(w, r, tempoSource, err)
 			return
 		}
+		truncated = truncated || full
 		for _, item := range found {
 			if !seen[item.TraceID] {
 				seen[item.TraceID] = true
@@ -164,14 +169,16 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 			}
 		}
 		if len(items) >= limit {
+			truncated = truncated || i < len(windows)-1
 			break
 		}
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Start > items[j].Start })
 	if len(items) > limit {
-		items = items[:limit]
+		items, truncated = items[:limit], true
 	}
 	body := list(items)
+	body["truncated"] = truncated
 	body["source"] = base.Label
 	body["query"] = query
 	httpapi.WriteJSON(w, http.StatusOK, body)
@@ -202,7 +209,8 @@ func searchSlices(tr timeRange) []timeRange {
 }
 
 // searchTraces runs one Tempo search over tr and returns the summaries that pass the status filter.
-func (m *Module) searchTraces(ctx context.Context, base config.Component, query, status string, tr timeRange, limit int) ([]traceSummary, error) {
+// full says Tempo returned as many traces as were asked for, so tr may hold more.
+func (m *Module) searchTraces(ctx context.Context, base config.Component, query, status string, tr timeRange, limit int) (items []traceSummary, full bool, err error) {
 	start, end := unixSeconds(tr)
 	var resp struct {
 		Traces []struct {
@@ -217,13 +225,13 @@ func (m *Module) searchTraces(ctx context.Context, base config.Component, query,
 			} `json:"serviceStats"`
 		} `json:"traces"`
 	}
-	err := m.getJSON(ctx, base, "/api/search", url.Values{
+	err = m.getJSON(ctx, base, "/api/search", url.Values{
 		"q": {query}, "start": {start}, "end": {end}, "limit": {strconv.Itoa(limit)},
 	}, &resp)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	items := make([]traceSummary, 0, len(resp.Traces))
+	items = make([]traceSummary, 0, len(resp.Traces))
 	for _, t := range resp.Traces {
 		item := traceSummary{
 			// Tempo drops leading zeros from the trace ID.
@@ -249,7 +257,7 @@ func (m *Module) searchTraces(ctx context.Context, base config.Component, query,
 		}
 		items = append(items, item)
 	}
-	return items, nil
+	return items, len(resp.Traces) >= limit, nil
 }
 
 // flexStr reads a JSON string or number as its text; OTLP JSON uses both for 64-bit integers and enums.

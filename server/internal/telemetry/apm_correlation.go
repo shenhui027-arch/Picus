@@ -188,7 +188,7 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 	if q.Get("endpoint") == "" {
 		query = strings.TrimSuffix(query, " }") + " && kind = server }"
 	}
-	refs, err := m.searchTraces(ctx, base, query, "", tr, maxTraceLimit)
+	refs, _, err := m.searchTraces(ctx, base, query, "", tr, maxTraceLimit)
 	if m.failTrace(w, r, err) {
 		return
 	}

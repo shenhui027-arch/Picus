@@ -742,3 +742,37 @@ func TestTraceViewSetsAsideASkewedSubtree(t *testing.T) {
 		t.Errorf("asynchronous consumer: skewed %d, duration %v", v.SkewedSpans, v.DurationMs)
 	}
 }
+
+// The search says when its items are a sample: a slice gave as many traces as were asked for, or
+// the limit was reached before the older slices were asked.
+func TestTraceSearchSaysWhenItsItemsAreASample(t *testing.T) {
+	for name, tc := range map[string]struct {
+		counts    []int // traces per slice, newest first; slices beyond the list are empty
+		truncated bool
+		items     int
+	}{
+		"nothing found":                       {nil, false, 0},
+		"fewer than the limit in all":         {[]int{1, 0, 1}, false, 2},
+		"the oldest slice holds the rest":     {[]int{0, 0, 0, 0, 0, 2}, false, 2},
+		"a slice filled the limit":            {[]int{5}, true, 3},
+		"limit reached, older slices unasked": {[]int{2, 1}, true, 3},
+		"a full slice among sparse ones":      {[]int{0, 3}, true, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tempo := sliceStore(func(i int) int {
+				if i < len(tc.counts) {
+					return tc.counts[i]
+				}
+				return 0
+			})
+			defer tempo.Close()
+			body := decode(t, call(newModule("", "", tempo.URL).traceSearch, "/?limit=3"+rangeQuery))
+			if got := body["truncated"]; got != tc.truncated {
+				t.Errorf("truncated = %v, want %v", got, tc.truncated)
+			}
+			if items := body["items"].([]any); len(items) != tc.items {
+				t.Errorf("items = %d, want %d", len(items), tc.items)
+			}
+		})
+	}
+}
