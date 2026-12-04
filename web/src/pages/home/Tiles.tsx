@@ -53,7 +53,7 @@ function Tile({ to, onClick, icon: Icon, label, value, total, note, tone = 'neut
         ) : typeof value === 'string' ? (
           <span className="text-base font-medium leading-8 text-dim">{value}</span>
         ) : (
-          <span className="text-2xl font-semibold leading-8 tracking-tight tabular-nums">
+          <span className={cx('motion-base text-2xl font-semibold leading-8 tracking-tight tabular-nums transition-colors', value === 0 && total === undefined && 'text-dim')}>
             {value === null ? <span className="text-dim">—</span> : <Count value={value} />}
             {total !== undefined && value !== null && <span className="text-sm font-normal text-muted"> / <Count value={total} /></span>}
           </span>

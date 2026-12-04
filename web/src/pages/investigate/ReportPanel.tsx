@@ -264,7 +264,7 @@ type FrameTone = 'ok' | 'neutral' | 'warn' | 'bad';
 const frameTone: Record<ReportStatus, FrameTone> = {
   queued: 'neutral',
   investigating: 'neutral',
-  awaiting_review: 'ok',
+  awaiting_review: 'neutral',
   confirmed: 'ok',
   rejected: 'neutral',
   inconclusive: 'warn',
@@ -272,7 +272,7 @@ const frameTone: Record<ReportStatus, FrameTone> = {
   skipped: 'neutral',
 };
 const frameStyle: Record<FrameTone, { box: string; head: string; icon: string; heading: string; rule: string }> = {
-  ok: { box: 'border-ok-line bg-ok-soft/20', head: 'border-ok-line/80', icon: 'text-ok', heading: 'text-ok', rule: 'border-ok-line/60' },
+  ok: { box: 'border-ok-line bg-ok-soft/20', head: 'border-ok-line/80', icon: 'text-ok', heading: 'text-muted', rule: 'border-ok-line/60' },
   neutral: { box: 'border-line bg-panel', head: 'border-panel-2', icon: 'text-dim', heading: 'text-muted', rule: 'border-panel-2' },
   warn: { box: 'border-warn/40 bg-warn-soft/20', head: 'border-warn/35', icon: 'text-warn', heading: 'text-muted', rule: 'border-warn/35' },
   bad: { box: 'border-bad-line bg-bad-soft/40', head: 'border-bad-line', icon: 'text-bad', heading: 'text-muted', rule: 'border-bad-line' },

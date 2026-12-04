@@ -7,12 +7,29 @@ import { cx } from './cx';
 export const Select = Primitive.Root;
 
 /** The closed control. Give it the Field's `id` / aria props, like an Input. */
+/**
+ * Size and fill defaults a caller may replace. Class order does not decide which of two
+ * Tailwind utilities wins, so a default the caller overrides is left out instead.
+ */
+const triggerDefaults: [RegExp, string][] = [
+  [/^!?w-|^flex-1!?$/, 'w-full'],
+  [/^!?h-/, 'h-8'],
+  [/^!?px-/, 'px-2.5'],
+  [/^!?bg-/, 'bg-bg'],
+];
+
+export function triggerDefaultsFor(className: string | undefined) {
+  const tokens = (className ?? '').split(/\s+/).filter(Boolean);
+  return triggerDefaults.filter(([pattern]) => !tokens.some(token => pattern.test(token))).map(([, value]) => value).join(' ');
+}
+
 export function SelectTrigger({ className, children, ...props }: ComponentProps<typeof Primitive.Trigger>) {
   return (
     <Primitive.Trigger
       {...props}
       className={cx(
-        'motion-fast inline-flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg px-2.5 text-left text-[13px] text-fg transition-colors hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad data-[placeholder]:text-dim [&>span]:min-w-0 [&>span]:truncate',
+        'motion-fast inline-flex items-center justify-between gap-2 rounded-lg border border-line-strong text-left text-[13px] text-fg transition-colors hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad data-[placeholder]:text-dim [&>span]:min-w-0 [&>span]:truncate',
+        triggerDefaultsFor(className),
         className,
       )}
     >

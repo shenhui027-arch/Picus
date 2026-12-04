@@ -72,7 +72,7 @@ export function ObjectMetrics({ object, title, target, range, onRetry }: { objec
     body = <BlockError message={t('metrics.unshown.failed')} onRetry={onRetry} />;
   } else if ('unshown' in target || items.length === 0) {
     const reason = 'unshown' in target ? target.unshown : 'absent';
-    body = <Missing className="min-h-[96px]">{t(`metrics.unshown.${reason}`, { object: t(`metrics.object.${object}`) })}</Missing>;
+    body = <Missing>{t(`metrics.unshown.${reason}`, { object: t(`metrics.object.${object}`) })}</Missing>;
   } else {
     // The 1px gaps over a line-coloured ground draw the dividers between the charts.
     body = (

@@ -25,7 +25,7 @@ export function AccountSection() {
       <Panel title={t('language')}>
         <div className="px-4 py-3.5">
           <Select value={i18n.resolvedLanguage} onValueChange={code => void i18n.changeLanguage(code as Language)}>
-            <SelectTrigger aria-label={t('language')}><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label={t('language')} className="w-full max-w-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
               {languages.map(language => <SelectItem key={language.code} value={language.code}>{language.name}</SelectItem>)}
             </SelectContent>

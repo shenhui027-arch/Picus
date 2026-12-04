@@ -615,7 +615,7 @@ export function IncidentDetailPage() {
             incident.group_key && <GroupKey value={incident.group_key} compact />
           )}
           <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-            {incident.service && (
+            {incident.service && incident.service !== incident.object && (
               <span className="font-mono text-fg">{incident.service}</span>
             )}
             <Tooltip content={`${t('detail.started')} ${formatTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
