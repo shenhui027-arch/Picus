@@ -678,6 +678,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
           modelsError={models.error?.message}
           missing={missing}
           empty={messages.length === 0}
+          hideDisclaimer={centered}
           onRetryModels={() => void models.refetch()}
           isAdmin={isAdmin}
           busy={working}
@@ -704,7 +705,11 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         />
         {centered && !missing && <Examples onPick={pick} className="ui-reveal mx-auto w-full max-w-[848px] px-6 pb-2 pt-5" />}
       </div>
-      {centered && <div aria-hidden className="min-h-0 flex-[1.4]" />}
+      {centered && (
+        <div className="flex min-h-0 flex-[1.4] items-end justify-center pb-4">
+          <p className="m-0 text-center text-[11px] leading-4 text-dim">{t('page.disclaimer')}</p>
+        </div>
+      )}
       {numericConvId && (
         <ConvertReportDialog
           open={convertState.open}

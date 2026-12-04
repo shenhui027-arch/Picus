@@ -44,6 +44,7 @@ import { PostmortemPanel } from '../postmortem/PostmortemPanel';
 import { useSilences } from '../silences/api';
 import { alertSeed, SilenceDialog } from '../silences/SilenceDialog';
 import { AlertsPanel } from './AlertList';
+import { useIncidentReports } from '../investigate/api';
 import { runbooksOf } from './annotations';
 import {
   useGroupAction,
@@ -166,13 +167,36 @@ function WithReason({ reason, children }: { reason: string | null; children: Rea
 }
 
 /** Deduplicates a first line identical to the incident title and folds long descriptions past 2 lines. */
-function CompactIncidentBrief({ incident, alerts }: { incident: Incident; alerts: IncidentAlert[] }) {
+/** The alerts' runbooks as small links; they sit at the end of the header's facts line. */
+function RunbookLinks({ alerts }: { alerts: IncidentAlert[] }) {
+  const { t } = useTranslation('incidents');
+  const runbooks = runbooksOf(alerts);
+  return (
+    <>
+      {runbooks.map(item => (
+        <a
+          key={item.url}
+          href={item.url}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="motion-fast inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-xs font-medium text-fg no-underline transition-colors hover:border-line-strong hover:text-accent-fg"
+          title={item.url}
+        >
+          <BookOpen size={12} aria-hidden className="shrink-0 text-dim" />
+          <span className="truncate">{runbooks.length > 1 && item.alert ? `${t('detail.runbook')} · ${item.alert}` : t('detail.runbook')}</span>
+          <span className="sr-only">{t('detail.newWindow')}</span>
+        </a>
+      ))}
+    </>
+  );
+}
+
+function CompactIncidentBrief({ incident }: { incident: Incident }) {
   const { t } = useTranslation('incidents');
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
   const descRef = useRef<HTMLParagraphElement>(null);
 
-  const runbooks = runbooksOf(alerts);
   const titleNorm = incidentTitle(incident, t).replace(/\s+/g, ' ').trim();
   const description = useMemo(() => {
     const raw = incident.description.trim();
@@ -198,7 +222,7 @@ function CompactIncidentBrief({ incident, alerts }: { incident: Incident; alerts
     return () => observer.disconnect();
   }, [description, expanded]);
 
-  if (!description && runbooks.length === 0) return null;
+  if (!description) return null;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -224,24 +248,6 @@ function CompactIncidentBrief({ incident, alerts }: { incident: Incident; alerts
               {expanded ? t('detail.collapseBrief') : t('detail.expandBrief')}
             </button>
           )}
-        </div>
-      )}
-      {runbooks.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {runbooks.map(item => (
-            <a
-              key={item.url}
-              href={item.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="motion-fast inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-xs font-medium text-fg no-underline transition-colors hover:border-line-strong hover:text-accent-fg"
-              title={item.url}
-            >
-              <BookOpen size={12} aria-hidden className="shrink-0 text-dim" />
-              <span className="truncate">{runbooks.length > 1 && item.alert ? `${t('detail.runbook')} · ${item.alert}` : t('detail.runbook')}</span>
-              <span className="sr-only">{t('detail.newWindow')}</span>
-            </a>
-          ))}
         </div>
       )}
     </div>
@@ -392,6 +398,8 @@ function HeaderActions({
   // Primary action: Acknowledge when firing & unassigned, Resolve when active & assigned; hidden once resolved/closed.
   const isActiveIncident = incident.status === 'firing' || incident.status === 'acknowledged';
   const primaryIsAck = incident.status === 'firing' && !incident.assignee;
+  // While a root cause waits for review, confirming it is the one call to action on screen.
+  const reviewPending = useIncidentReports(incident.id).data?.report?.status === 'awaiting_review' && canOperate;
   const loneIncident = canOperate && (!group || group.member_count <= 1);
 
   return (
@@ -400,7 +408,7 @@ function HeaderActions({
         <WithReason reason={ackDisabledReason}>
           <Button
             size="sm"
-            variant="primary"
+            variant={reviewPending ? 'secondary' : 'primary'}
             disabled={!!ackDisabledReason || action.isPending}
             onClick={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}
           >
@@ -638,8 +646,9 @@ export function IncidentDetailPage() {
               {assigneeName(incident) ? assigneeName(incident) : t('unassigned')}
             </span>
           </span>
+          <RunbookLinks alerts={alerts} />
         </div>
-        <CompactIncidentBrief incident={incident} alerts={alerts} />
+        <CompactIncidentBrief incident={incident} />
       </header>
 
       <Sections incident={incident}>

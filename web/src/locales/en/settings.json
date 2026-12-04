@@ -77,5 +77,11 @@
     "notSet": "Not set",
     "unknown": "Unknown",
     "buildUnknown": "Not recorded"
+  },
+  "groups": {
+    "personal": "Personal",
+    "ai": "AI & investigation",
+    "data": "Data & discovery",
+    "system": "System"
   }
 }

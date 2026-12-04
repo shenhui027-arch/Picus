@@ -240,6 +240,7 @@ export function Composer({
   onRetryModels,
   missing,
   empty = false,
+  hideDisclaimer = false,
   isAdmin,
   busy,
   draft,
@@ -269,6 +270,8 @@ export function Composer({
   missing: boolean;
   /** Whether the conversation has no messages yet (the main stage already states why no model can answer). */
   empty?: boolean;
+  /** The page shows the model notice itself (the centred welcome puts it at the foot of the page). */
+  hideDisclaimer?: boolean;
   isAdmin: boolean;
   busy: boolean;
   draft: string;
@@ -494,7 +497,7 @@ export function Composer({
             </span>
           </div>
         </div>
-        <p className={`m-0 ${variant === 'panel' ? 'truncate pt-1.5' : 'pt-2'} text-center text-[11px] leading-4 text-dim`}>{t('page.disclaimer')}</p>
+        {!hideDisclaimer && <p className={`m-0 ${variant === 'panel' ? 'truncate pt-1.5' : 'pt-2'} text-center text-[11px] leading-4 text-dim`}>{t('page.disclaimer')}</p>}
       </div>
     </div>
   );
