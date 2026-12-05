@@ -95,6 +95,9 @@
     "exampleBadge": "示例",
     "skillsUnit": "技能",
     "skillsCount": "{{count}} 個技能",
+    "blocksCount": "{{count}} 塊",
+    "sampleWindow": "示例時窗 {{window}}",
+    "optionalSlot": "可選",
     "loadFailed": "模板列表讀取失敗",
     "emptyTitle": "沒有匹配的模板",
     "emptyHint": "更換關鍵詞或重置入口篩選再試試。",
@@ -149,7 +152,13 @@
         "cpuAlloc": "CPU 分配率",
         "memAlloc": "記憶體分配率",
         "expiring14d": "14 日內到期",
-        "expiring30d": "30 日內到期"
+        "expiring30d": "30 日內到期",
+        "openCritical": "未處置嚴重",
+        "openHigh": "未處置高危",
+        "fixedThisWeek": "本週已修復",
+        "scannedHosts": "已掃描主機",
+        "diskNetThroughput": "節點吞吐",
+        "apiP99": "介面 P99"
       },
       "objects": {
         "tradeGw": "交易閘道器",
@@ -200,7 +209,9 @@
         "authGatewayEndpoint": "認證閘道器入口",
         "extCallbackEndpoint": "外部回呼端點",
         "portalEndpoint": "控制台入口",
-        "coreService": "核心服務"
+        "coreService": "核心服務",
+        "logCollectorNode": "日誌採集節點",
+        "metricsStoreNode": "時序儲存節點"
       },
       "items": {
         "checkPrimary": "主庫連線可用性正常",
@@ -264,7 +275,15 @@
         "timelineAlert": "P99 延遲超出閾值",
         "timelineShift": "流量切換至備用池",
         "timelineRecover": "指標回落至正常區間",
-        "evidTimeoutCount": "連線超時 184 次"
+        "evidTimeoutCount": "連線超時 184 次",
+        "oomConclusion": "轉碼工作負載在 30 分鐘內觸發 3 次 OOM 重啟（退出碼 137），記憶體峰值 1022 MiB，當前已回升至 948 MiB 逼近 1024 MiB 限額。",
+        "oomEvent3rd": "三次 OOM 觸發重啟（退出碼 137）",
+        "releaseSwitch": "釋出切換",
+        "rcaSup1": "連線池活躍數 200/200，等待佇列 68",
+        "rcaSup2": "呼叫鏈賬務寫入階段耗時佔總耗時 91%",
+        "rcaSup3": "上游重試超時日誌集中出現",
+        "rcaAgainst1": "異常起點晚於賬務主庫慢查 2 分鐘",
+        "rcaAgainst2": "命中率維持 99.1%，延遲與吞吐平穩"
       },
       "monthly": {
         "rule1": "介面 P99 延遲過高",
@@ -293,6 +312,11 @@
         "actionDetect": "增加慢查詢佔比與連線池等待時長閾值告警",
         "actionDone": "梳理批處理作業與線上交易隔離規範",
         "lessonsBody": "離線批處理與線上核心庫應實現連線池隔離；跨服務降級開關需定期在低峰期演練。"
+      },
+      "chartTitles": {
+        "trend-comparison": "可用區介面 P99 延遲對比",
+        "top-n-ranking": "節點網路與磁碟吞吐 Top 7",
+        "distribution-heatmap": "請求延遲分桶分佈"
       }
     },
     "notes": {
@@ -372,6 +396,11 @@
       "cert-and-dep-expiry": "證書與依賴到期盤點：臨期清單與建議操作",
       "monthly-ops-review": "近 30 天的事件數、發現與恢復用時、問題分佈和改進措施，與之前 30 天對比",
       "incident-postmortem": "影響、階段時間線、根因與證據、已排除的假設、處置、改進措施與經驗"
+    },
+    "drawerView": "檢視方式",
+    "drawerViews": {
+      "preview": "效果預覽",
+      "structure": "結構與槽位"
     }
   },
   "detail": {

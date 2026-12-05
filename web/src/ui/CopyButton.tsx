@@ -37,7 +37,10 @@ export function CopyButton({
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function copy() {
-    setState((await copyToClipboard(text)) ? 'done' : 'failed');
+    const copied = await copyToClipboard(text);
+    // The button may unmount (or the test environment tear down) while the clipboard call is pending.
+    if (typeof window === 'undefined') return;
+    setState(copied ? 'done' : 'failed');
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setState('idle'), 2000);
   }

@@ -256,7 +256,7 @@ export interface TemplateBlock {
   fold?: boolean;
   columns?: string[];
   unit?: string;
-  slots: string[];
+  slots: string[] | null;
   optional_slots?: string[];
 }
 
