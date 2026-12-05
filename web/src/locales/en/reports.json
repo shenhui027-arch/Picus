@@ -162,7 +162,9 @@
         "scannedHosts": "Scanned hosts",
         "diskNetThroughput": "Node throughput",
         "apiP99": "API P99",
-        "errorCount": "Errored requests"
+        "errorCount": "Errored requests",
+        "diskWrite": "Disk writes",
+        "netOut": "Network out"
       },
       "objects": {
         "tradeGw": "Trade Gateway",
@@ -215,7 +217,9 @@
         "portalEndpoint": "Console Portal Endpoint",
         "coreService": "Core Service",
         "logCollectorNode": "Log Collector Node",
-        "metricsStoreNode": "Metrics Storage Node"
+        "metricsStoreNode": "Metrics Storage Node",
+        "cacheSvc": "Cache",
+        "stockDb": "Stock DB"
       },
       "items": {
         "checkPrimary": "Primary datastore reachable",
@@ -287,7 +291,19 @@
         "rcaSup2": "Ledger write span accounted for 91% of trace duration",
         "rcaSup3": "Upstream retry timeout logs clustered during spike",
         "rcaAgainst1": "Anomaly onset trailed ledger slow queries by 2 min",
-        "rcaAgainst2": "Hit ratio held at 99.1% with steady latency and throughput"
+        "rcaAgainst2": "Hit ratio held at 99.1% with steady latency and throughput",
+        "svcConclusion": "Order service errors rose to 5.6% with P99 at 890 ms; the timeouts sit in the stock service reservation call.",
+        "logConclusion": "Error logs rose to 610/min, 18× the baseline; most are a null pointer while the rule engine loads its dictionary.",
+        "traceConclusion": "One order request took 1.42 s; 1.18 s of it waited on a row lock in the stock service.",
+        "traceAction1": "Split hot SKU stock rows and cap the reservation lock wait at 200 ms",
+        "hostConclusion": "Compute host 07 crossed 95% memory and hit an OOM kill, then climbed back to 96% after the restart; CPU has headroom, so memory is the bottleneck.",
+        "osLabel": "OS",
+        "cpuCores": "CPU cores",
+        "memTotal": "Total memory",
+        "hostEvent1": "Memory usage above 95%",
+        "hostEvent2": "OOM killer ended the java process; systemd restarted it",
+        "hostEvent3": "Memory back up to 96%",
+        "hostAction1": "Set MemoryMax for order-worker and trace its off-heap growth"
       },
       "monthly": {
         "rule1": "High endpoint P99 latency",
@@ -374,7 +390,9 @@
       "security-posture": "Host security posture",
       "cert-and-dep-expiry": "Certificate & dependency expiry",
       "monthly-ops-review": "Monthly operations review",
-      "incident-postmortem": "Incident postmortem"
+      "incident-postmortem": "Incident postmortem",
+      "trace-bottleneck-diagnosis": "Slow trace and downstream bottlenecks",
+      "host-saturation-diagnosis": "Host saturation diagnosis"
     },
     "summaries": {
       "general-analysis": "Conclusion, key metrics, trend and evidence",
@@ -399,7 +417,9 @@
       "security-posture": "Host security posture: high/medium/low distribution, remediation progress, and high-risk findings",
       "cert-and-dep-expiry": "Certificate & dependency expiry inventory with suggested actions",
       "monthly-ops-review": "Incidents, detection and recovery times, hotspots and follow-up actions over 30 days, against the 30 days before",
-      "incident-postmortem": "Impact, phased timeline, root cause and evidence, ruled-out hypotheses, response, follow-ups and lessons"
+      "incident-postmortem": "Impact, phased timeline, root cause and evidence, ruled-out hypotheses, response, follow-ups and lessons",
+      "trace-bottleneck-diagnosis": "Follow one slow trace to the downstream that takes the time",
+      "host-saturation-diagnosis": "Which of CPU, memory, disk or IO runs out first"
     },
     "drawerView": "View",
     "drawerViews": {
@@ -1008,7 +1028,41 @@
       "repeatedAlertRules": "Most repeated alert rules",
       "majorIncidents": "P1/P2 incidents",
       "postmortemActions": "Actions from postmortems",
-      "latencyQuantiles": "Latency percentiles"
+      "latencyQuantiles": "Latency percentiles",
+      "impactScope": "Impact scope",
+      "incidentTimeline": "Incident timeline",
+      "impactTopology": "Affected topology",
+      "rootCauseCandidates": "Root-cause candidates",
+      "evidenceGaps": "Missing evidence",
+      "investigationProcess": "Investigation process",
+      "errorBreakdown": "Error breakdown",
+      "slowEndpoints": "Slowest endpoints",
+      "callTopology": "Call topology",
+      "slowTrace": "Slow trace",
+      "latencyDistribution": "Latency distribution",
+      "logSamples": "Log samples",
+      "memoryTrend": "Memory trend",
+      "restartTimeline": "Restart timeline",
+      "workloadInfo": "Workload details",
+      "logLevels": "Log levels",
+      "surgePatterns": "Surging log patterns",
+      "concurrentChanges": "Concurrent changes",
+      "errorRateTrend": "Error rate trend",
+      "p99Trend": "P99 latency trend",
+      "errorLogs": "Error logs",
+      "probeChecks": "Probe and dependency checks",
+      "inspectionScore": "Inspection score",
+      "checkResultMix": "Check results",
+      "sinceLastRun": "Changes since last run",
+      "checkItems": "Check items",
+      "alertCompression": "Alert compression",
+      "traceWaterfall": "Trace timing",
+      "slowDownstreams": "Slowest downstreams",
+      "latencyTrend": "Latency trend",
+      "cpuTrend": "CPU usage",
+      "diskUsageTop": "Disk usage by mount",
+      "ioNetTrend": "Disk IO and network",
+      "hostInfo": "Host details"
     },
     "metrics": {
       "latest": "Latest",
@@ -1101,7 +1155,12 @@
       "scanned": "Scanned hosts",
       "progress": "Remediation rate",
       "findings": "Baseline findings",
-      "waterline": "Current utilization"
+      "waterline": "Current utilization",
+      "trace": "Trace",
+      "cpu": "CPU usage",
+      "disk": "Disk usage",
+      "io_net": "IO and network",
+      "host": "Host"
     },
     "report": {
       "title": "Investigation report",

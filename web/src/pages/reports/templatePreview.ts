@@ -707,6 +707,13 @@ export function sampleDataForBlock(
       };
 
     /* ---------- 2. Service health & merged analysis templates ---------- */
+    case 'service-health:conclusion':
+      return {
+        tone: 'bad',
+        points: [
+          tr('templates.samples.items.svcConclusion', '下单服务错误率升至 5.6%，P99 890 ms；超时集中在库存服务的扣减接口。'),
+        ],
+      };
     case 'service-health:metrics':
       return {
         items: [
@@ -985,6 +992,13 @@ export function sampleDataForBlock(
       };
 
     /* ---------- 4. Log surge analysis (sharp sudden spike in stacked bars) ---------- */
+    case 'log-surge-analysis:conclusion':
+      return {
+        tone: 'bad',
+        points: [
+          tr('templates.samples.items.logConclusion', '错误日志升至 610 条/分，是基线的 18 倍；最多的是规则引擎字典加载空指针异常。'),
+        ],
+      };
     case 'log-surge-analysis:metrics':
       return {
         items: [
@@ -1754,6 +1768,204 @@ export function sampleDataForBlock(
       };
 
     /* ---------- 12. Chart card templates (diverging curves, throughput ranking, heatmap) ---------- */
+    /* ---------- Slow trace & downstream bottleneck ---------- */
+    case 'trace-bottleneck-diagnosis:conclusion':
+      return {
+        tone: 'bad',
+        points: [
+          tr('templates.samples.items.traceConclusion', '一次下单请求耗时 1.42 s，其中 1.18 s 停在库存服务等待行锁。'),
+        ],
+      };
+    case 'trace-bottleneck-diagnosis:metrics':
+      return {
+        items: [
+          makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 1420, 'ms', {
+            compare: makeCompare('baseline', 480, 940, 'ms', 'bad', 'up'),
+          }),
+          makeField(tr('templates.samples.metrics.p50Latency', 'P50 延迟'), 210, 'ms', {
+            compare: makeCompare('baseline', 96, 114, 'ms', 'warn', 'up'),
+          }),
+        ],
+      };
+    case 'trace-bottleneck-diagnosis:trace':
+      return {
+        duration_ms: 1420,
+        rows: [
+          { span_id: 'sp-1', service: tr('templates.samples.objects.routeEntry', '路由入口'), operation: 'POST /orders/submit', offset_ms: 0, duration_ms: 1420, status: 'ok' },
+          { span_id: 'sp-2', parent_id: 'sp-1', service: tr('templates.samples.objects.orderCore', '下单服务'), operation: 'createOrder', offset_ms: 12, duration_ms: 1396, status: 'error' },
+          { span_id: 'sp-3', parent_id: 'sp-2', service: tr('templates.samples.objects.cacheSvc', '缓存'), operation: 'GET sku:detail', offset_ms: 18, duration_ms: 6, status: 'ok' },
+          { span_id: 'sp-4', parent_id: 'sp-2', service: tr('templates.samples.objects.stockSvc', '库存服务'), operation: 'reserveStock', offset_ms: 30, duration_ms: 1182, status: 'error' },
+          { span_id: 'sp-5', parent_id: 'sp-4', service: tr('templates.samples.objects.stockDb', '库存库'), operation: 'SELECT … FOR UPDATE', offset_ms: 41, duration_ms: 1158, status: 'error' },
+          { span_id: 'sp-6', parent_id: 'sp-2', service: tr('templates.samples.objects.paySvc', '支付服务'), operation: 'prePay', offset_ms: 1220, duration_ms: 152, status: 'ok' },
+        ],
+      };
+    case 'trace-bottleneck-diagnosis:topology':
+      return {
+        center: 'order',
+        nodes: [
+          { id: 'edge', name: tr('templates.samples.objects.routeEntry', '路由入口'), status: 'ok' },
+          { id: 'order', name: tr('templates.samples.objects.orderCore', '下单服务'), status: 'warn' },
+          { id: 'stock', name: tr('templates.samples.objects.stockSvc', '库存服务'), status: 'bad' },
+          { id: 'stockdb', name: tr('templates.samples.objects.stockDb', '库存库'), status: 'bad' },
+          { id: 'pay', name: tr('templates.samples.objects.paySvc', '支付服务'), status: 'ok' },
+        ],
+        edges: [
+          { from: 'edge', to: 'order', state: 'ok' },
+          { from: 'order', to: 'stock', state: 'bad' },
+          { from: 'stock', to: 'stockdb', state: 'bad' },
+          { from: 'order', to: 'pay', state: 'ok' },
+        ],
+      };
+    case 'trace-bottleneck-diagnosis:hotspots':
+      return {
+        items: [
+          { label: `${tr('templates.samples.objects.stockSvc', '库存服务')} reserveStock`, value: 1182, unit: 'ms' },
+          { label: `${tr('templates.samples.objects.paySvc', '支付服务')} prePay`, value: 152, unit: 'ms' },
+          { label: `${tr('templates.samples.objects.cacheSvc', '缓存')} GET sku:detail`, value: 6, unit: 'ms' },
+        ],
+      };
+    case 'trace-bottleneck-diagnosis:latency':
+      return {
+        kind: 'line',
+        unit: 'ms',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), 800, 'ms'),
+        series: [
+          {
+            label: tr('templates.samples.metrics.p99Latency', 'P99 延迟'),
+            unit: 'ms',
+            points: [
+              [tsAt(0), 470], [tsAt(2), 492], [tsAt(4), 515], [tsAt(6), 760], [tsAt(8), 1180], [tsAt(10), 1420],
+              [tsAt(12), 1360], [tsAt(14), 1290], [tsAt(16), 1240], [tsAt(18), 1310], [tsAt(20), 1385],
+            ],
+          },
+          {
+            label: tr('templates.samples.metrics.p50Latency', 'P50 延迟'),
+            unit: 'ms',
+            points: [
+              [tsAt(0), 94], [tsAt(2), 98], [tsAt(4), 101], [tsAt(6), 140], [tsAt(8), 188], [tsAt(10), 210],
+              [tsAt(12), 204], [tsAt(14), 196], [tsAt(16), 190], [tsAt(18), 199], [tsAt(20), 207],
+            ],
+          },
+        ],
+      };
+    case 'trace-bottleneck-diagnosis:logs':
+      return {
+        lines: [
+          { index: 1, at: tsAt(10), level: 'ERROR', line: 'reserveStock failed: Lock wait timeout exceeded; try restarting transaction (sku=88231)' },
+          { index: 2, at: tsAt(11), level: 'WARN', line: 'slow query 1158 ms: SELECT qty FROM stock WHERE sku_id = ? FOR UPDATE' },
+        ],
+      };
+    case 'trace-bottleneck-diagnosis:actions':
+      return {
+        items: [
+          { title: tr('templates.samples.items.traceAction1', '拆分热点商品库存行，并为扣减设置 200 ms 行锁超时'), kind: 'approval' },
+        ],
+      };
+
+    /* ---------- Host saturation ---------- */
+    case 'host-saturation-diagnosis:conclusion':
+      return {
+        tone: 'bad',
+        points: [
+          tr('templates.samples.items.hostConclusion', '计算宿主机-07 内存使用率越过 95% 后触发 OOM 终止，重启后又升回 96%；CPU 仍有余量，瓶颈在内存。'),
+        ],
+      };
+    case 'host-saturation-diagnosis:metrics':
+      return {
+        items: [
+          makeField(tr('templates.samples.metrics.memoryUsage', '内存使用率'), 96.4, '%', {
+            compare: makeCompare('threshold', 90, 6.4, '%', 'bad', 'up', 'pp'),
+          }),
+          makeField(tr('templates.samples.metrics.cpuUsage', 'CPU 使用率'), 62.5, '%', {
+            compare: makeCompare('threshold', 85, -22.5, '%', 'ok', 'down', 'pp'),
+          }),
+        ],
+      };
+    case 'host-saturation-diagnosis:cpu':
+    case 'host-saturation-diagnosis:memory': {
+      const memory = blk.key === 'memory';
+      const values = memory
+        ? [71.2, 74.8, 79.5, 84.1, 88.6, 92.3, 95.1, 96.8, 62.4, 84.7, 96.4]
+        : [41.5, 44.2, 47.9, 52.6, 58.3, 63.1, 66.4, 64.8, 55.2, 60.7, 62.5];
+      return {
+        kind: 'line',
+        unit: '%',
+        scale: 'percent_fixed',
+        threshold: makeField(tr('kpiCompare.threshold', '阈值'), memory ? 90 : 85, '%'),
+        series: [
+          {
+            label: tr('templates.samples.objects.computeNode07', '计算宿主机-07'),
+            unit: '%',
+            points: values.map((v, i) => [tsAt(i * 3), v]),
+          },
+        ],
+      };
+    }
+    case 'host-saturation-diagnosis:disk':
+      return {
+        kind: 'bar',
+        orientation: 'horizontal',
+        scale: 'percent_fixed',
+        unit: '%',
+        thresholds: [
+          { value: 80, unit: '%', tone: 'warn' },
+          { value: 90, unit: '%', tone: 'bad' },
+        ],
+        categories: [
+          { label: '/data', value: 86.3, unit: '%', semantic: 'warn' },
+          { label: '/', value: 71.2, unit: '%' },
+          { label: '/var/log', value: 58.4, unit: '%' },
+          { label: '/boot', value: 31.0, unit: '%' },
+        ],
+      };
+    case 'host-saturation-diagnosis:io_net':
+      return {
+        kind: 'line',
+        unit: 'B/s',
+        series: [
+          {
+            label: tr('templates.samples.metrics.diskWrite', '磁盘写入'),
+            unit: 'B/s',
+            points: [12, 14, 13, 18, 26, 41, 58, 63, 37, 44, 52].map((v, i) => [tsAt(i * 3), v * 1024 * 1024]),
+          },
+          {
+            label: tr('templates.samples.metrics.netOut', '网络出流量'),
+            unit: 'B/s',
+            points: [22, 21, 24, 23, 25, 24, 22, 23, 21, 24, 23].map((v, i) => [tsAt(i * 3), v * 1024 * 1024]),
+          },
+        ],
+      };
+    case 'host-saturation-diagnosis:host':
+      return {
+        pairs: [
+          { key: tr('table.columns.host', '主机'), text: tr('templates.samples.objects.computeNode07', '计算宿主机-07') },
+          { key: tr('templates.samples.items.osLabel', '操作系统'), text: 'Kylin V10 SP3' },
+          { key: tr('templates.samples.items.cpuCores', 'CPU 核数'), field: makeField(tr('templates.samples.items.cpuCores', 'CPU 核数'), 16, 'count') },
+          { key: tr('templates.samples.items.memTotal', '内存总量'), field: makeField(tr('templates.samples.items.memTotal', '内存总量'), 64, 'GiB') },
+        ],
+      };
+    case 'host-saturation-diagnosis:restarts':
+      return {
+        events: [
+          { at: tsAt(18), label: tr('templates.samples.items.hostEvent1', '内存使用率超过 95%'), kind: 'alert' },
+          { at: tsAt(24), label: tr('templates.samples.items.hostEvent2', 'java 进程被 OOM Killer 终止，systemd 自动拉起'), kind: 'restart' },
+          { at: tsAt(30), label: tr('templates.samples.items.hostEvent3', '内存再次升至 96%'), kind: 'alert' },
+        ],
+      };
+    case 'host-saturation-diagnosis:logs':
+      return {
+        lines: [
+          { index: 1, at: tsAt(24), level: 'ERROR', line: 'kernel: Out of memory: Killed process 23817 (java) total-vm:18932104kB, anon-rss:15240332kB' },
+          { index: 2, at: tsAt(24), level: 'INFO', line: 'systemd[1]: order-worker.service: Scheduled restart job, restart counter is at 1.' },
+        ],
+      };
+    case 'host-saturation-diagnosis:actions':
+      return {
+        items: [
+          { title: tr('templates.samples.items.hostAction1', '为 order-worker 设置 MemoryMax，并排查堆外内存增长'), kind: 'approval' },
+        ],
+      };
+
     case 'trend-comparison:trend':
     case 'trend-comparison:chart':
       // Two regional clusters diverging during a transient spike.
@@ -2247,7 +2459,11 @@ export function buildTemplateSnapshot(
     defaultValue: t(`templates.summaries.${canonicalKey}`, { defaultValue: tpl.purpose || title }),
   });
   const coverSet = new Set(tpl.cover ?? []);
-  const blocks: ResolvedBlock[] = (tpl.blocks ?? []).map(blk => ({
+  const hasSignals = (tpl.blocks ?? []).some(blk => blk.key === 'signals');
+  const previewBlocks = (tpl.blocks ?? []).filter(
+    blk => !(canonicalKey === 'service-health' && blk.key === 'error_rate' && hasSignals),
+  );
+  const blocks: ResolvedBlock[] = previewBlocks.map(blk => ({
     key: blk.key,
     type: blk.type,
     title: blk.title_key ? t(blk.title_key, { defaultValue: blk.title }) : blk.title,

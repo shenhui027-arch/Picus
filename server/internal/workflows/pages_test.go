@@ -171,7 +171,7 @@ func TestBriefPresetsResolveFromTheirQuerySteps(t *testing.T) {
 			}
 			if preset.Key == "monthly-ops-review" {
 				i := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "compression" })
-				if i < 0 || snapshot.Blocks[i].Title != "告警压缩率" {
+				if i < 0 || snapshot.Blocks[i].TitleKey != "pages.panels.alertCompression" {
 					t.Fatal("missing alert compression ratio in monthly report")
 				}
 				pairs := snapshot.Blocks[i].Data.(map[string]any)["pairs"].([]map[string]any)

@@ -236,6 +236,18 @@ export const TEMPLATE_SECTIONS: Record<string, SectionSpec[]> = {
     { number: '1', titleKey: 'doc.sections.certExpiry', blockKeys: ['expiry', 'dependencies'] },
     { number: '2', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },
   ],
+  'trace-bottleneck-diagnosis': [
+    { number: '1', titleKey: 'doc.sections.traceAndTopology', blockKeys: ['trace', 'topology'] },
+    { number: '2', titleKey: 'doc.sections.latencyHotspots', blockKeys: ['hotspots', 'latency'] },
+    { number: '3', titleKey: 'doc.sections.logEvidence', blockKeys: ['logs'] },
+    { number: '4', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },
+  ],
+  'host-saturation-diagnosis': [
+    { number: '1', titleKey: 'doc.sections.resourceWaterline', blockKeys: ['cpu', 'memory', 'disk', 'io_net'] },
+    { number: '2', titleKey: 'doc.sections.restartRecords', blockKeys: ['host', 'restarts'] },
+    { number: '3', titleKey: 'doc.sections.logEvidence', blockKeys: ['logs'] },
+    { number: '4', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },
+  ],
   'general-analysis': [
     { number: '1', titleKey: 'doc.sections.keyFindings', blockKeys: ['main'] },
   ],

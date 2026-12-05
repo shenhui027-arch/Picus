@@ -159,7 +159,9 @@
         "scannedHosts": "已掃描主機",
         "diskNetThroughput": "節點吞吐",
         "apiP99": "介面 P99",
-        "errorCount": "錯誤請求數"
+        "errorCount": "錯誤請求數",
+        "diskWrite": "磁碟寫入",
+        "netOut": "網路出流量"
       },
       "objects": {
         "tradeGw": "交易閘道器",
@@ -212,7 +214,9 @@
         "portalEndpoint": "控制台入口",
         "coreService": "核心服務",
         "logCollectorNode": "日誌採集節點",
-        "metricsStoreNode": "時序儲存節點"
+        "metricsStoreNode": "時序儲存節點",
+        "cacheSvc": "快取",
+        "stockDb": "庫存庫"
       },
       "items": {
         "checkPrimary": "主庫連線可用性正常",
@@ -284,7 +288,19 @@
         "rcaSup2": "呼叫鏈賬務寫入階段耗時佔總耗時 91%",
         "rcaSup3": "上游重試超時日誌集中出現",
         "rcaAgainst1": "異常起點晚於賬務主庫慢查 2 分鐘",
-        "rcaAgainst2": "命中率維持 99.1%，延遲與吞吐平穩"
+        "rcaAgainst2": "命中率維持 99.1%，延遲與吞吐平穩",
+        "svcConclusion": "下單服務錯誤率升至 5.6%，P99 890 ms；超時集中在庫存服務的扣減介面。",
+        "logConclusion": "錯誤日誌升至 610 條/分，是基線的 18 倍；最多的是規則引擎字典載入空指標異常。",
+        "traceConclusion": "一次下單請求耗時 1.42 s，其中 1.18 s 停在庫存服務等待行鎖。",
+        "traceAction1": "拆分熱點商品庫存行，併為扣減設定 200 ms 行鎖超時",
+        "hostConclusion": "計算宿主機-07 記憶體使用率越過 95% 後觸發 OOM 終止，重啟後又升回 96%；CPU 仍有餘量，瓶頸在記憶體。",
+        "osLabel": "作業系統",
+        "cpuCores": "CPU 核數",
+        "memTotal": "記憶體總量",
+        "hostEvent1": "記憶體使用率超過 95%",
+        "hostEvent2": "java 程序被 OOM Killer 終止，systemd 自動拉起",
+        "hostEvent3": "記憶體再次升至 96%",
+        "hostAction1": "為 order-worker 設定 MemoryMax，並排查堆外記憶體增長"
       },
       "monthly": {
         "rule1": "介面 P99 延遲過高",
@@ -371,7 +387,9 @@
       "security-posture": "主機安全態勢與合規週報",
       "cert-and-dep-expiry": "證書到期與外部依賴巡檢",
       "monthly-ops-review": "執行月報",
-      "incident-postmortem": "事件復盤報告"
+      "incident-postmortem": "事件復盤報告",
+      "trace-bottleneck-diagnosis": "慢呼叫鏈與下游瓶頸分析",
+      "host-saturation-diagnosis": "主機資源飽和診斷"
     },
     "summaries": {
       "general-analysis": "一頁彙總結論、指標、趨勢和依據",
@@ -396,7 +414,9 @@
       "security-posture": "主機安全態勢：高/中/低危分佈、處置進度與高危檢查清單",
       "cert-and-dep-expiry": "證書與依賴到期盤點：臨期清單與建議操作",
       "monthly-ops-review": "近 30 天的事件數、發現與恢復用時、問題分佈和改進措施，與之前 30 天對比",
-      "incident-postmortem": "影響、階段時間線、根因與證據、已排除的假設、處置、改進措施與經驗"
+      "incident-postmortem": "影響、階段時間線、根因與證據、已排除的假設、處置、改進措施與經驗",
+      "trace-bottleneck-diagnosis": "沿一條慢呼叫鏈找出耗時最多的下游",
+      "host-saturation-diagnosis": "CPU、記憶體、磁碟與 IO 誰先到頂"
     },
     "drawerView": "檢視方式",
     "drawerViews": {
@@ -994,7 +1014,41 @@
       "repeatedAlertRules": "重複觸發最多的告警規則",
       "majorIncidents": "P1/P2 事件",
       "postmortemActions": "來自復盤的改進措施",
-      "latencyQuantiles": "延遲分位"
+      "latencyQuantiles": "延遲分位",
+      "impactScope": "影響範圍",
+      "incidentTimeline": "事件時間線",
+      "impactTopology": "影響拓撲",
+      "rootCauseCandidates": "候選根因",
+      "evidenceGaps": "待補證據",
+      "investigationProcess": "調查過程",
+      "errorBreakdown": "錯誤分佈",
+      "slowEndpoints": "慢介面排行",
+      "callTopology": "呼叫拓撲",
+      "slowTrace": "慢呼叫鏈",
+      "latencyDistribution": "延遲分佈",
+      "logSamples": "日誌樣本",
+      "memoryTrend": "記憶體走勢",
+      "restartTimeline": "重啟時間線",
+      "workloadInfo": "工作負載資訊",
+      "logLevels": "日誌級別分佈",
+      "surgePatterns": "突增日誌模式",
+      "concurrentChanges": "同期變更",
+      "errorRateTrend": "錯誤率走勢",
+      "p99Trend": "P99 延遲走勢",
+      "errorLogs": "錯誤日誌",
+      "probeChecks": "探針與下游驗證",
+      "inspectionScore": "巡檢評分",
+      "checkResultMix": "檢查結果分佈",
+      "sinceLastRun": "較上次變化",
+      "checkItems": "檢查項明細",
+      "alertCompression": "告警壓縮率",
+      "traceWaterfall": "呼叫鏈耗時",
+      "slowDownstreams": "下游耗時排行",
+      "latencyTrend": "延遲走勢",
+      "cpuTrend": "CPU 使用率",
+      "diskUsageTop": "磁碟水位排行",
+      "ioNetTrend": "磁碟 IO 與網路",
+      "hostInfo": "主機資訊"
     },
     "metrics": {
       "latest": "最新值",
@@ -1087,7 +1141,12 @@
       "scanned": "已掃描主機",
       "progress": "修復處置率",
       "findings": "基線檢查明細",
-      "waterline": "當前水位"
+      "waterline": "當前水位",
+      "trace": "呼叫鏈",
+      "cpu": "CPU 使用率",
+      "disk": "磁碟水位",
+      "io_net": "IO 與網路",
+      "host": "主機"
     },
     "report": {
       "title": "調查報告",
