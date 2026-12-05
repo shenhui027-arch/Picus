@@ -814,9 +814,11 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                     {cover.title}
                   </h1>
                   <div className="report-deck-cover-subtitle">
-                    <span>{cover.kind}</span>
+                    {cover.kind !== cover.title && <span>{cover.kind}</span>}
                     {cover.object && cover.object !== '—' && (
-                      <span className="report-deck-cover-object">{` · ${cover.object}`}</span>
+                      <span className="report-deck-cover-object">
+                        {cover.kind !== cover.title ? ` · ${cover.object}` : cover.object}
+                      </span>
                     )}
                   </div>
                   {(deck.footer.unconfirmed || deck.footer.notice) && (
@@ -974,16 +976,18 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
 
                   <div className={cx('report-deck-summary-evidence', hasLeadChart && 'has-lead-chart')}>
                     <div className="report-deck-summary-narrative">
-                      <div className="report-deck-callout-strip">
-                        <h3
-                          className={cx(
-                            'report-deck-conclusion',
-                            page.conclusion.length > 96 ? 'is-long' : page.conclusion.length > 44 && 'is-medium',
-                          )}
-                        >
-                          {page.conclusion}
-                        </h3>
-                      </div>
+                      {page.conclusion && (
+                        <div className="report-deck-callout-strip">
+                          <h3
+                            className={cx(
+                              'report-deck-conclusion',
+                              page.conclusion.length > 96 ? 'is-long' : page.conclusion.length > 44 && 'is-medium',
+                            )}
+                          >
+                            {page.conclusion}
+                          </h3>
+                        </div>
+                      )}
 
                       {page.points.length > 0 && (
                         <ul className="report-deck-points">

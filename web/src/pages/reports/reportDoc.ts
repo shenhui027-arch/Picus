@@ -1246,10 +1246,13 @@ export function buildReportDoc(
   });
 
   // 2. Partition blocks into summary KPIs, appendices (B/C/D), and body candidates.
-  const rawSummary = cleanReportConclusion(
+  // The template's catalog blurb ("what this report covers") is not a finding: it never stands in for a conclusion.
+  const catalogSummary = t.tr(`templates.summaries.${resolvedKey}`, undefined, '');
+  const headerSummary = cleanReportConclusion(
     t.resolveLabel(snap.header.summary_key, snap.header.summary),
     snap.warnings,
   ).trim();
+  const rawSummary = headerSummary && headerSummary !== catalogSummary ? headerSummary : '';
   const kpiBlocks: ResolvedBlock[] = [];
   const evidenceBlocks: ResolvedBlock[] = [];
   const gapBlocks: ResolvedBlock[] = [];
@@ -1440,14 +1443,8 @@ export function buildReportDoc(
       : '';
   const rawHeadline = cleanReportConclusion(snap.header.headline ?? '', snap.warnings).trim();
 
-  const coverTitleSource =
-    meaningfulHeaderTitle ||
-    rawHeadline ||
-    rawSummary ||
-    calloutPts[0] ||
-    calloutConclusion ||
-    kind;
-  const coverTitle = compressTitle(coverTitleSource, t.isEn ? 72 : 30);
+  // The cover names the report; conclusions belong on the summary page, not in the title.
+  const coverTitle = compressTitle(meaningfulHeaderTitle || kind, t.isEn ? 72 : 30);
 
   const impactKv = bodyBlocks.find(b => b.key === 'impact' && b.type === 'kv');
   const kvObject = ((impactKv?.data as KvBlockData | undefined)?.pairs ?? []).find(

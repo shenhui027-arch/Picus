@@ -602,7 +602,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
               </div>
             </div>
 
-            <div className="report-doc-kind">{doc.cover.kind}</div>
+            {doc.cover.kind !== doc.cover.title && <div className="report-doc-kind">{doc.cover.kind}</div>}
             <h1 className="report-doc-title">{doc.cover.title}</h1>
 
             {showAiBanner && (

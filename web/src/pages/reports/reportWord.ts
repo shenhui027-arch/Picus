@@ -350,7 +350,7 @@ function buildCoverElements(
     }),
   );
 
-  out.push(
+  if (doc.cover.kind !== doc.cover.title) out.push(
     new docx.Paragraph({
       spacing: { before: 40, after: 60 },
       children: [
