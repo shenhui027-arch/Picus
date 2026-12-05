@@ -626,3 +626,75 @@ func assertIssue(t *testing.T, err error, code string) {
 		t.Fatalf("error = %v, want %s", err, code)
 	}
 }
+
+func TestAlertSignalChartWhenNoRangeQueryWasCited(t *testing.T) {
+	const rule = `sum by (service, namespace) (rate(http_errors_total[5m])) / sum by (service, namespace) (rate(http_requests_total[5m])) > 0.05`
+	scope := map[string]string{"service": "order", "namespace": "prod"}
+	query, ok := AlertSignalQuery(rule, scope)
+	if !ok {
+		t.Fatal("a rule grouped by the alert's labels should pin to its firing group")
+	}
+	for range 20 {
+		if again, _ := AlertSignalQuery(rule, scope); again != query {
+			t.Fatalf("pinned query is not stable: %q vs %q", again, query)
+		}
+	}
+	if !strings.Contains(query, `namespace="prod"`) || !strings.Contains(query, `service="order"`) || strings.Contains(query, "0.05") {
+		t.Fatalf("query should be the scoped signal without the comparison: %q", query)
+	}
+	page := ReportPage{
+		ReportRef: "report:1",
+		Evidence:  []EvidenceRow{{Ref: "E1"}},
+		Threshold: &IncidentThreshold{Value: 0.05, RuleExpr: rule, Scope: scope},
+	}
+	sources := map[string]Source{
+		"report:1":              testSource("report", `{"metric_threshold":0.05}`),
+		"E1":                    testSource("query_logql", `{"query":"{service=\"order\"}"}`),
+		"prom:" + AlertChartRef: testSource("platform", fmt.Sprintf(`{"query":%q,"series":[{"samples":[[1000,0.01],[2000,0.08]]}]}`, query)),
+	}
+	snapshot, err := Resolve(FromReport(page, sources, "en", false), "en", sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range snapshot.Blocks {
+		if b.Type == "chart" {
+			data := record(mustJSON(t, b.Data))
+			if b.State != "ok" || len(list(data["series"])) == 0 || record(data["threshold"])["value"] != 0.05 {
+				t.Fatalf("alert signal chart should carry the series and the alert threshold: %+v", b)
+			}
+			return
+		}
+	}
+	t.Fatal("no chart for the alert signal")
+}
+
+func TestAlertSignalQueryRejectsRulesThatCannotBePinned(t *testing.T) {
+	for name, rule := range map[string]string{
+		"no number":        `node_load1 > node_load5`,
+		"bool comparison":  `node_load1 > bool 4`,
+		"aggregated away":  `sum(rate(http_errors_total[5m])) > 1`,
+		"not a comparison": `node_load1`,
+		"unparseable":      `node_load1 >`,
+		"empty":            ``,
+	} {
+		if q, ok := AlertSignalQuery(rule, map[string]string{"instance": "node-1"}); ok {
+			t.Errorf("%s: expected no query, got %q", name, q)
+		}
+	}
+	if q, ok := AlertSignalQuery(`4 < node_load1`, map[string]string{"instance": "node-1"}); !ok || q != `node_load1{instance="node-1"}` {
+		t.Errorf("number on the left: got %q, %v", q, ok)
+	}
+}
+
+func mustJSON(t *testing.T, v any) any {
+	t.Helper()
+	wire, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out any
+	if err := json.Unmarshal(wire, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
