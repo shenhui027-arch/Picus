@@ -23,12 +23,15 @@ import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
 import { kpiToneClass } from './ReportDocumentView';
 import { formatMetricValue, formatUnitLabel } from './format';
-import { usePageLabels } from './labels';
+import { nowrapTableColumns, usePageLabels } from './labels';
 import { DECK_LAYOUT, DECK_SLOTS } from './layoutTokens';
 import type { Deck, DeckPage } from './reportDeck';
 import { prepareDocTimelineEvents, resolveExportTimezone, type ReportAppendix, type ReportFigure, type ReportKpi } from './reportDoc';
 
 /** A short table opens its rows toward the template's table rhythm instead of hugging the panel top. */
+/** A text slide this short (visual length, CJK counts 2) reads as one statement, set large. */
+const DECK_STATEMENT_MAX = 240;
+
 function DeckKpiCard({ kpi }: { kpi: ReportKpi }) {
   const visLen = labelVisualLength(kpi.value);
   const symbol = kpiStatusSymbol(kpi.tone);
@@ -48,9 +51,10 @@ function DeckKpiCard({ kpi }: { kpi: ReportKpi }) {
   );
 }
 
+/** Short tables stretch their rows to fill the slide, leaving a tenth of the space for a row that wraps more than estimated. */
 function deckRowRhythm(rows: number, space = 320): CSSProperties | undefined {
   if (rows <= 0 || rows > 5) return undefined;
-  return { ['--deck-row-h' as string]: `${Math.min(88, Math.floor(space / rows))}px` } as CSSProperties;
+  return { ['--deck-row-h' as string]: `${Math.min(88, Math.floor((space * 0.85) / rows))}px` } as CSSProperties;
 }
 import type {
   ActionListBlockData,
@@ -81,22 +85,6 @@ const DECK_PAGE_CSS = `
   color-scheme: light;
 }
 `;
-
-const DECK_NOWRAP_COLS = new Set([
-  'at',
-  'finished_at',
-  'due',
-  'kind',
-  'type',
-  'status',
-  'previous_status',
-  'change',
-  'owner',
-  'object',
-  'severity',
-  'level',
-  'postmortem',
-]);
 
 function stripRedundantAxisUnits(data: ChartBlockData, pre?: PrerenderedChart): ChartBlockData {
   if (!pre || !data.axis_units || pre.visuals.length === 0) return data;
@@ -1179,13 +1167,8 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
 
           if (page.kind === 'table') {
             const hasMore = page.totalRows > page.shownRows;
-            const nowrapCols =
-              page.table.block.type === 'table'
-                ? ((page.table.block.data ?? {}) as TableBlockData).columns
-                    ?.map((col, cIdx) => (DECK_NOWRAP_COLS.has(col.key) ? String(cIdx + 1) : ''))
-                    .filter(Boolean)
-                    .join(' ')
-                : '';
+            const tableData = (page.table.block.data ?? {}) as TableBlockData;
+            const nowrapCols = page.table.block.type === 'table' ? nowrapTableColumns(tableData.columns, tableData.rows) : '';
 
             const renderOverflow = (shown: number, total: number, ref?: string) => (
               <span className="report-deck-overflow-note">
@@ -1239,6 +1222,12 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                       data-deck-dense={
                         page.table.block.type === 'text' &&
                         (((page.table.block.data ?? {}) as TextBlockData).body ?? '').length > 700
+                          ? ''
+                          : undefined
+                      }
+                      data-deck-statement={
+                        page.table.block.type === 'text' &&
+                        labelVisualLength(((page.table.block.data ?? {}) as TextBlockData).body ?? '') <= DECK_STATEMENT_MAX
                           ? ''
                           : undefined
                       }

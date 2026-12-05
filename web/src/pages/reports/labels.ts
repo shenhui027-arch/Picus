@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
 import { timelineLine } from '../incidents/timeline';
+import { labelVisualLength } from './blocks/chart/buildOption';
 import { draftRejectedDetail } from '../investigate/draftProblems';
 import { formatMetricValue } from './format';
 import type { EvidenceRowData, SnapshotWarning } from './types';
@@ -183,4 +184,38 @@ export function usePageLabels(timezone?: string) {
   );
 
   return { resolveLabel, resolveTimelineEvent, resolveSliceLabel };
+}
+
+/** Columns kept on one line in report tables, when every cell in them is short enough to. */
+const NOWRAP_TABLE_COLS = new Set([
+  'at',
+  'finished_at',
+  'due',
+  'kind',
+  'type',
+  'status',
+  'previous_status',
+  'change',
+  'owner',
+  'object',
+  'severity',
+  'level',
+  'postmortem',
+]);
+/** Visual length (CJK counts 2) past which a cell wraps even in a one-line column. */
+const NOWRAP_MAX_LENGTH = 24;
+
+/** 1-based indexes of the columns to keep on one line, as the space-separated data-nowrap-cols value. */
+export function nowrapTableColumns(columns: { key: string }[] | undefined, rows: Record<string, unknown>[] | undefined): string {
+  return (columns ?? [])
+    .map((col, idx) => {
+      if (!NOWRAP_TABLE_COLS.has(col.key)) return '';
+      const long = (rows ?? []).some(row => {
+        const value = row[col.key];
+        return typeof value === 'string' && labelVisualLength(value) > NOWRAP_MAX_LENGTH;
+      });
+      return long ? '' : String(idx + 1);
+    })
+    .filter(Boolean)
+    .join(' ');
 }

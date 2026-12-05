@@ -180,6 +180,9 @@ function deckRowSpace(block: ResolvedBlock, captioned: boolean): number {
 /** One rendered table line at the slide's 15px text, in visual-length units (CJK counts 2). */
 const DECK_PX_PER_CHAR = 8;
 const DECK_ROW_MIN_PX = 50;
+/** Table cells pad 20px each side; header labels measure about 14px per visual unit. */
+const DECK_CELL_PAD_PX = 40;
+const DECK_HEADER_PX_PER_UNIT = 14;
 
 function wrappedLines(text: string, widthPx: number): number {
   const perLine = Math.max(6, Math.floor((widthPx - 24) / DECK_PX_PER_CHAR));
@@ -194,9 +197,13 @@ function estimateTableRowHeightPx(
   row: Record<string, unknown>,
   cols: { key: string }[],
   formatCell: (val: unknown, colKey: string) => string,
+  headerLengths: number[] = [],
 ): number {
   const lengths = cols.map(col => labelVisualLength(formatCell(row[col.key], col.key)));
-  const natural = lengths.map(len => Math.max(len, 8) * DECK_PX_PER_CHAR + 24);
+  // A column is at least as wide as its header, which does not wrap and sets Latin wider per unit.
+  const natural = lengths.map(
+    (len, i) => Math.max(len * DECK_PX_PER_CHAR, (headerLengths[i] ?? 0) * DECK_HEADER_PX_PER_UNIT, 64) + DECK_CELL_PAD_PX,
+  );
   const usable = DECK_SLOTS.tableSummary.tableW - 44;
   if (natural.reduce((a, b) => a + b, 0) <= usable) return DECK_ROW_MIN_PX;
   const isLong = lengths.map(len => len > 14);
@@ -206,7 +213,7 @@ function estimateTableRowHeightPx(
   let maxLines = 1;
   lengths.forEach((len, i) => {
     if (!isLong[i]) return;
-    maxLines = Math.max(maxLines, Math.ceil((len * DECK_PX_PER_CHAR) / Math.max(48, (rest * len) / longTotal - 24)));
+    maxLines = Math.max(maxLines, Math.ceil((len * DECK_PX_PER_CHAR) / Math.max(48, (rest * len) / longTotal - DECK_CELL_PAD_PX)));
   });
   return Math.max(DECK_ROW_MIN_PX, 20 + maxLines * 24);
 }
@@ -588,6 +595,7 @@ interface SlicedBlockResult {
   allRowSummaries: { title: string; body: string }[];
 }
 
+const DECK_COMPARISON_CARDS = 9;
 const HERO_MAX_ITEMS = 4;
 const HERO_MAX_VALUE_LENGTH = 16;
 
@@ -701,9 +709,15 @@ function sliceRowsForDeck(
     const rows = tbl.rows ?? [];
     const isActionItems = isPostmortemActionItemsTable(block.key, cols);
     const isDisposal = isPostmortemDisposalTable(block.key, cols);
+    const headerLengths = cols.map(col =>
+      labelVisualLength(col.label || t.tr(`table.columns.${col.key}`, undefined, col.key)),
+    );
     const rowHeights = rows.slice(0, maxRows).map(row =>
-      estimateTableRowHeightPx(row, cols, (val, colKey) =>
-        formatCellSummary(val, colKey, row, t, tz, { isActionItems, isDisposal }),
+      estimateTableRowHeightPx(
+        row,
+        cols,
+        (val, colKey) => formatCellSummary(val, colKey, row, t, tz, { isActionItems, isDisposal }),
+        headerLengths,
       ),
     );
     const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
@@ -777,7 +791,8 @@ function sliceRowsForDeck(
   if (block.type === 'comparison') {
     const cmp = data as ComparisonBlockData;
     const items = cmp.items ?? [];
-    const shownRows = Math.min(items.length, maxRows);
+    // Comparison cards sit three to a row on a slide: three rows fit under a caption.
+    const shownRows = Math.min(items.length, DECK_COMPARISON_CARDS);
     const totalRows = items.length;
     const allRowSummaries = items.map(item => ({
       title: (item.label_key ? t.tr(item.label_key, undefined, item.label) : item.label) || '—',
@@ -883,7 +898,7 @@ function sliceRowsForDeck(
     const pairs = kv.pairs ?? [];
     const rowHeights = pairs.slice(0, maxRows).map(pair => {
       const valText = pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : pair.text || '';
-      return Math.max(DECK_ROW_MIN_PX, 20 + wrappedLines(valText, 440) * 24);
+      return Math.max(DECK_ROW_MIN_PX, 24 + wrappedLines(valText, 880) * 24);
     });
     const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
     const totalRows = pairs.length;
