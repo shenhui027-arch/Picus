@@ -158,7 +158,8 @@
         "fixedThisWeek": "本週已修復",
         "scannedHosts": "已掃描主機",
         "diskNetThroughput": "節點吞吐",
-        "apiP99": "介面 P99"
+        "apiP99": "介面 P99",
+        "errorCount": "錯誤請求數"
       },
       "objects": {
         "tradeGw": "交易閘道器",
@@ -651,7 +652,8 @@
   "checklist": {
     "pass": "通過",
     "fail": "未通過",
-    "unknown": "待確認"
+    "unknown": "待確認",
+    "passedSummary": "{{passed}}/{{total}} 通過"
   },
   "actions": {
     "kind": {
@@ -977,7 +979,7 @@
       "waterline": "當前水位",
       "capacityTrend": "容量趨勢",
       "comparisonEvidence": "前後依據",
-      "recentIncidents": "近期事件列表",
+      "recentIncidents": "近 7 日事件趨勢",
       "hostDiskTop": "主機磁碟排行",
       "serviceHealth": "服務健康明細",
       "hostDiskTrend": "主機磁碟走勢",
@@ -991,7 +993,8 @@
       "incidentsByService": "按服務的事件數",
       "repeatedAlertRules": "重複觸發最多的告警規則",
       "majorIncidents": "P1/P2 事件",
-      "postmortemActions": "來自復盤的改進措施"
+      "postmortemActions": "來自復盤的改進措施",
+      "latencyQuantiles": "延遲分位"
     },
     "metrics": {
       "latest": "最新值",

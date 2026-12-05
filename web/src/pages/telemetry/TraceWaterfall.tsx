@@ -353,7 +353,7 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
   const rowGrid = cx(
     'grid gap-x-3 px-1',
     compact
-      ? 'grid-cols-[185px_minmax(0,1fr)] sm:grid-cols-[200px_minmax(0,1fr)]'
+      ? 'grid-cols-[minmax(185px,42%)_minmax(0,1fr)] sm:grid-cols-[minmax(220px,38%)_minmax(0,1fr)]'
       : 'grid-cols-[220px_minmax(0,1fr)] sm:grid-cols-[300px_minmax(0,1fr)]',
   );
 

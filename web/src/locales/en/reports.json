@@ -161,7 +161,8 @@
         "fixedThisWeek": "Fixed this week",
         "scannedHosts": "Scanned hosts",
         "diskNetThroughput": "Node throughput",
-        "apiP99": "API P99"
+        "apiP99": "API P99",
+        "errorCount": "Errored requests"
       },
       "objects": {
         "tradeGw": "Trade Gateway",
@@ -655,7 +656,8 @@
   "checklist": {
     "pass": "Pass",
     "fail": "Fail",
-    "unknown": "Unverified"
+    "unknown": "Unverified",
+    "passedSummary": "{{passed}}/{{total}} passed"
   },
   "actions": {
     "kind": {
@@ -991,7 +993,7 @@
       "waterline": "Current utilization",
       "capacityTrend": "Capacity trend",
       "comparisonEvidence": "Before-and-after evidence",
-      "recentIncidents": "Recent incidents",
+      "recentIncidents": "Incidents, last 7 days",
       "hostDiskTop": "Host disk top usage",
       "serviceHealth": "Service health breakdown",
       "hostDiskTrend": "Host disk trend",
@@ -1005,7 +1007,8 @@
       "incidentsByService": "Incidents by service",
       "repeatedAlertRules": "Most repeated alert rules",
       "majorIncidents": "P1/P2 incidents",
-      "postmortemActions": "Actions from postmortems"
+      "postmortemActions": "Actions from postmortems",
+      "latencyQuantiles": "Latency percentiles"
     },
     "metrics": {
       "latest": "Latest",

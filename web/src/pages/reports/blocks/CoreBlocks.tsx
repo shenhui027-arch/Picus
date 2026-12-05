@@ -17,6 +17,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { dayKey, formatDateTime } from '../../../lib/format';
+import { useTimezone } from '../../../lib/session';
 import {
   Badge,
   buttonClass,
@@ -91,6 +92,45 @@ function compareToneClass(tone?: string): string {
   return 'text-muted';
 }
 
+function resolveEffectiveTz(exportTz?: string, pageTz?: string, siteTz?: string): string {
+  return exportTz || pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+}
+
+function formatSignedDeltaWithPp(delta: number, rawUnit: string | undefined, t: TFunction<'reports'>): string {
+  const u = (rawUnit ?? '').trim();
+  const isPct = u === 'ratio' || u === '%' || u === 'pp';
+  const val = u === 'ratio' ? delta * 100 : delta;
+  const unit = isPct ? 'pp' : u;
+  let text = formatSignedDelta(val, unit);
+  if (unit === 'pp') {
+    const ppUnit = t('kpiCompare.ppUnit');
+    if (ppUnit && ppUnit !== 'kpiCompare.ppUnit') {
+      text = text.replace(/ pp$/, ppUnit === 'pp' ? ' pp' : ` ${ppUnit}`);
+    }
+  }
+  return text;
+}
+
+function kpiValueColorClass(item: ResolvedField | undefined, missing: boolean, isWarnGap = false): string {
+  if (missing || !item) return 'text-dim';
+  if (isWarnGap) return 'text-warn';
+  if (item.compare?.tone === 'bad') return 'text-bad';
+  if (item.compare?.tone === 'ok') {
+    // Stock-risk counters (> 0) must not turn green just because they dropped vs prior/baseline; keep delta line green instead.
+    if (
+      item.polarity === 'lower_better' &&
+      typeof item.value === 'number' &&
+      item.value > 0 &&
+      item.compare.kind !== 'threshold' &&
+      item.compare.kind !== 'target'
+    ) {
+      return 'text-fg';
+    }
+    return 'text-ok';
+  }
+  return 'text-fg';
+}
+
 function formatCompareLine(
   item: ResolvedField,
   compare: ResolvedComparison,
@@ -106,13 +146,7 @@ function formatCompareLine(
     };
   }
   const deltaUnit = compare.delta_unit || compare.unit || item.unit;
-  let deltaText = formatSignedDelta(compare.delta, deltaUnit);
-  if (deltaUnit === 'pp') {
-    const ppUnit = t('kpiCompare.ppUnit');
-    if (ppUnit && ppUnit !== 'kpiCompare.ppUnit') {
-      deltaText = deltaText.replace(/ pp$/, ppUnit === 'pp' ? ' pp' : ` ${ppUnit}`);
-    }
-  }
+  const deltaText = formatSignedDeltaWithPp(compare.delta, deltaUnit, t);
   let suffix = '';
   if (
     compare.kind === 'threshold' &&
@@ -149,18 +183,15 @@ function formatKpiScopeLine(
   period: { start: string; end: string } | undefined,
   subject: ResolvedBlock['subject'] | undefined,
   timezone: string | undefined,
-  t: TFunction<'reports'>,
 ): string {
+  const periodWin = formatCompactWindow(period?.start, period?.end, timezone);
   const meta = item.ref ? sources.get(item.ref)?.meta : undefined;
   const metaWin = formatCompactWindow(meta?.window_start, meta?.window_end, timezone);
-  if (metaWin) {
+  if (metaWin && metaWin !== periodWin) {
     return meta?.step_seconds ? `${metaWin} · ${meta.step_seconds}s` : metaWin;
   }
-  const periodWin = formatCompactWindow(period?.start, period?.end, timezone);
-  if (periodWin) return periodWin;
-  if (subject?.window) return subject.window;
-  if (subject?.object) return subject.object;
-  return t('doc.kpi.compareNone');
+  if (subject?.window && subject.window !== periodWin) return subject.window;
+  return '';
 }
 
 function KpiSparkline({ points, color }: { points: [number, number | null][]; color: string }) {
@@ -212,7 +243,9 @@ export function SeriesMetricCard({
 }) {
   const { t } = useTranslation('reports');
   const { staticMode, sources, period, timezone, exportMeta } = usePageRenderContext();
-  const { resolveLabel } = usePageLabels(exportMeta?.timezone ?? timezone);
+  const siteTz = useTimezone();
+  const effectiveTz = resolveEffectiveTz(exportMeta?.timezone, timezone, siteTz);
+  const { resolveLabel } = usePageLabels(effectiveTz);
   const last = items.find(i => i.pick === 'series.last') ?? items.find(i => i.pick !== 'series.delta') ?? items[0];
   const secondary = items.filter(i => i !== last && i.pick !== 'series.delta');
   const lastMissing = !last || last.state === 'missing' || last.value === null || last.value === undefined;
@@ -236,20 +269,14 @@ export function SeriesMetricCard({
     })
     .filter((v): v is { key: string; label: string; value: string } => Boolean(v));
 
-  const valueColorClass = lastMissing
-    ? 'text-dim'
-    : last?.compare?.tone === 'bad'
-      ? 'text-bad'
-      : last?.compare?.tone === 'ok'
-        ? 'text-ok'
-        : 'text-fg';
-
-  const scopeLine = last ? formatKpiScopeLine(last, sources, period, subject, exportMeta?.timezone ?? timezone, t) : t('doc.kpi.compareNone');
+  const valueColorClass = kpiValueColorClass(last, lastMissing);
+  const scopeLine = last ? formatKpiScopeLine(last, sources, period, subject, effectiveTz) : '';
+  const hasFooter = (sparklinePoints && sparklinePoints.length >= 2) || Boolean(scopeLine);
 
   return (
     <article
       className={cx(
-        'flex h-full min-w-0 flex-col justify-between gap-2 rounded-lg border border-line bg-panel',
+        'flex h-full min-w-0 flex-col justify-start gap-2 rounded-lg border border-line bg-panel',
         compact ? 'p-3' : 'p-3.5 @[480px]/dash:p-4',
       )}
     >
@@ -299,17 +326,17 @@ export function SeriesMetricCard({
             </span>
           ))}
         </div>
-      ) : (
-        <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareNone')}</p>
-      )}
+      ) : null}
 
-      <div className="mt-auto pt-0.5">
-        {sparklinePoints && sparklinePoints.length >= 2 ? (
-          <KpiSparkline points={sparklinePoints} color={accentColor || 'var(--chart-cat-1)'} />
-        ) : (
-          <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">{scopeLine}</p>
-        )}
-      </div>
+      {hasFooter && (
+        <div className="mt-auto pt-0.5">
+          {sparklinePoints && sparklinePoints.length >= 2 ? (
+            <KpiSparkline points={sparklinePoints} color={accentColor || 'var(--chart-cat-1)'} />
+          ) : (
+            <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">{scopeLine}</p>
+          )}
+        </div>
+      )}
     </article>
   );
 }
@@ -341,7 +368,8 @@ export function StatsBlock({
 }) {
   const { t } = useTranslation('reports');
   const { staticMode, timezone, exportMeta, sources, period } = usePageRenderContext();
-  const effectiveTz = exportMeta?.timezone ?? timezone;
+  const siteTz = useTimezone();
+  const effectiveTz = resolveEffectiveTz(exportMeta?.timezone, timezone, siteTz);
   const { resolveLabel } = usePageLabels(effectiveTz);
   const rawItems = data.items ?? [];
   const items = rawItems.some(i => i.pick !== 'series.delta')
@@ -464,17 +492,9 @@ export function StatsBlock({
             const tip = item.ref ? `${item.ref}${item.pick ? ` · ${item.pick}` : ''}` : '';
             const clickable = Boolean(!staticMode && onItemClick && canClickItem?.(item));
             const compareInfo = !missing && item.compare ? formatCompareLine(item, item.compare, resolveLabel, t) : null;
-            const scopeLine = formatKpiScopeLine(item, sources, period, subject, effectiveTz, t);
+            const scopeLine = formatKpiScopeLine(item, sources, period, subject, effectiveTz);
 
-            const valueColorClass = missing
-              ? 'text-dim'
-              : isWarnGap
-                ? 'text-warn'
-                : item.compare?.tone === 'bad'
-                  ? 'text-bad'
-                  : item.compare?.tone === 'ok'
-                    ? 'text-ok'
-                    : 'text-fg';
+            const valueColorClass = kpiValueColorClass(item, missing, isWarnGap);
 
             const valueNode = (
               <div
@@ -497,7 +517,7 @@ export function StatsBlock({
             );
 
             const cellClass = cx(
-              'flex min-w-0 flex-col justify-between gap-1.5 text-left',
+              'flex min-w-0 flex-col justify-start gap-1.5 text-left',
               isStrip
                 ? cx('rounded-lg border border-line bg-panel', compact ? 'p-3' : 'p-3 @[480px]:p-4')
                 : 'border-t border-line py-2 first:border-t-0 @[520px]:border-t-0 @[520px]:py-1',
@@ -558,20 +578,20 @@ export function StatsBlock({
                   </p>
                 ) : postmortemHint ? (
                   <p className="m-0 truncate text-[12px] leading-4 text-muted">{postmortemHint}</p>
-                ) : (
-                  <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareNone')}</p>
-                )}
+                ) : null}
 
-                {staticMode ? (
-                  <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">
-                    {scopeLine}
-                  </p>
-                ) : (
-                  <Tooltip content={scopeLine} disabled={!scopeLine}>
+                {scopeLine && (
+                  staticMode ? (
                     <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">
                       {scopeLine}
                     </p>
-                  </Tooltip>
+                  ) : (
+                    <Tooltip content={scopeLine}>
+                      <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">
+                        {scopeLine}
+                      </p>
+                    </Tooltip>
+                  )
                 )}
               </>
             );
@@ -638,15 +658,19 @@ export function CalloutBlock({
               <InterpolatedText text={title} interpolations={interpolations} at="title" />
             </p>
           )}
-          {points.length > 0 && (
-            <ul className="m-0 mt-1.5 flex list-disc flex-col gap-1 pl-4 text-[13px] leading-5 text-muted">
+          {points.length === 1 ? (
+            <p className={cx('m-0 break-words text-[13px] leading-5', title ? 'mt-1.5 text-muted' : 'text-fg')}>
+              <InterpolatedText text={points[0]} interpolations={interpolations} at="points[0]" />
+            </p>
+          ) : points.length > 1 ? (
+            <ul className={cx('m-0 flex list-disc flex-col gap-1 pl-4 text-[13px] leading-5 text-muted', title && 'mt-1.5')}>
               {points.map((point, idx) => (
                 <li key={idx} className="break-words">
                   <InterpolatedText text={point} interpolations={interpolations} at={`points[${idx}]`} />
                 </li>
               ))}
             </ul>
-          )}
+          ) : null}
         </div>
         <RefChips refs={refs} className="shrink-0" />
       </div>
@@ -660,6 +684,14 @@ const agreementTone: Record<string, Tone> = {
   outside: 'warn',
   no_candidates: 'neutral',
 };
+
+function isCodeLikeValue(value: string, pick?: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || /[\u4e00-\u9fff]/.test(trimmed)) return false;
+  if (pick === 'image' || pick === 'mount' || pick === 'command' || pick === 'rule' || pick === 'id') return true;
+  if (/\s/.test(trimmed)) return false;
+  return /[/:@_\\]/.test(trimmed) || /^(?:v?\d+\.\d+[\w.-]*|[a-z0-9]+(?:[-_.][a-z0-9]+)+)$/i.test(trimmed);
+}
 
 /** Compact key-value pairs with tabular registered fields. */
 export function KvBlock({
@@ -675,11 +707,17 @@ export function KvBlock({
   const pairs = data.pairs ?? [];
   if (pairs.length === 0) return null;
 
-  const twoCol = pairs.length >= 4;
+  const isMultiCol = pairs.length >= 3;
+  const listClass = isMultiCol
+    ? cx(
+        'm-0 grid grid-cols-1 gap-x-6 gap-y-2 @[480px]:grid-cols-2 @[720px]:grid-cols-3',
+        pairs.length >= 4 && '@[920px]:grid-cols-4',
+      )
+    : 'm-0 grid max-w-[680px] grid-cols-1 gap-x-8 gap-y-2 @[480px]:grid-cols-2';
 
   return (
     <div className="@container">
-      <dl className={twoCol ? 'm-0 grid grid-cols-1 gap-x-5 gap-y-2 @[480px]:grid-cols-2' : 'm-0 flex flex-col gap-2'}>
+      <dl className={listClass}>
         {pairs.map((pair, idx) => {
           const field = pair.field;
           const pick = field?.pick ?? '';
@@ -687,17 +725,22 @@ export function KvBlock({
           const isAgreement = pick === 'agreement' && rawStr in agreementTone;
           const isMissing = field && (field.state === 'missing' || field.value === null || field.value === undefined || field.value === '');
           const pairLabel = resolveLabel(pair.label_key, pair.key);
+          const strVal = field ? String(field.value ?? '') : (pair.text ?? '');
+          const valueClass = isCodeLikeValue(strVal, pick)
+            ? 'block truncate font-mono text-[12px] text-code-fg'
+            : 'block truncate font-sans text-[13px] font-medium text-fg';
 
           return (
             <div
               key={`${pair.label_key ?? pair.key ?? idx}-${idx}`}
               className={cx(
                 'flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line pb-1.5',
-                !twoCol && 'last:border-b-0 last:pb-0',
+                !isMultiCol && 'last:border-b-0 last:pb-0',
+                isMultiCol && '@[720px]:flex-col @[720px]:items-start @[720px]:justify-start @[720px]:gap-0.5 @[720px]:border-b-0 @[720px]:pb-0',
               )}
             >
               <dt className="shrink-0 text-[13px] leading-5 text-dim">{pairLabel}</dt>
-              <dd className="m-0 min-w-0 max-w-full text-right text-[13px] leading-5 text-fg">
+              <dd className={cx('m-0 min-w-0 max-w-full text-right text-[13px] leading-5 text-fg', isMultiCol && '@[720px]:text-left')}>
                 {field ? (
                   isMissing ? (
                     <span className="text-dim">—</span>
@@ -708,24 +751,24 @@ export function KvBlock({
                       {formatMetricValue(field.value, field.unit)}
                     </span>
                   ) : staticMode ? (
-                    <span className="block truncate font-mono text-[12px] text-code-fg">
+                    <span className={valueClass}>
                       {String(field.value)}
                     </span>
                   ) : (
                     <Tooltip content={String(field.value)}>
-                      <span className="block truncate font-mono text-[12px] text-code-fg">
+                      <span className={valueClass}>
                         {String(field.value)}
                       </span>
                     </Tooltip>
                   )
                 ) : pair.text ? (
                   staticMode ? (
-                    <span className="block truncate font-mono text-[12px] text-code-fg">
+                    <span className={valueClass}>
                       <InterpolatedText text={pair.text} interpolations={interpolations} at={`pairs[${idx}].text`} />
                     </span>
                   ) : (
                     <Tooltip content={pair.text}>
-                      <span className="block truncate font-mono text-[12px] text-code-fg">
+                      <span className={valueClass}>
                         <InterpolatedText text={pair.text} interpolations={interpolations} at={`pairs[${idx}].text`} />
                       </span>
                     </Tooltip>
@@ -792,7 +835,7 @@ export function ChecklistBlock({
   );
 }
 
-/** Concise restricted-Markdown prose block; folds past 2 lines by default. */
+/** Concise restricted-Markdown prose block; folds past 4 lines by default. */
 export function TextBlock({
   data,
   refs,
@@ -806,7 +849,13 @@ export function TextBlock({
   if (!body.trim()) return null;
   return (
     <div className="flex flex-col gap-2">
-      <SafeMarkdown body={body} interpolations={interpolations} at="body" collapsible />
+      <SafeMarkdown
+        body={body}
+        interpolations={interpolations}
+        at="body"
+        collapsible
+        className="[&>.line-clamp-2]:line-clamp-4"
+      />
       <RefChips refs={refs} />
     </div>
   );
@@ -849,7 +898,7 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
                   <Arrow size={13} aria-hidden />
                   {item.change !== undefined
                     ? formatRelativePercent(item.change)
-                    : formatSignedDelta(item.delta!, item.after.unit || item.before.unit)}
+                    : formatSignedDeltaWithPp(item.delta!, item.after.unit || item.before.unit, t)}
                 </span>
               )}
             </div>
@@ -864,7 +913,7 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
             </div>
             {!missing && item.change !== undefined && (
               <span className="text-[12px] leading-4 tabular-nums lining-nums text-dim">
-                {`${t('blocks.delta')} ${formatSignedDelta(item.delta!, item.after.unit || item.before.unit)}`}
+                {`${t('blocks.delta')} ${formatSignedDeltaWithPp(item.delta!, item.after.unit || item.before.unit, t)}`}
               </span>
             )}
           </div>
@@ -929,7 +978,7 @@ export function ActionListBlock({
           );
         })}
       </ul>
-      <p className="m-0 text-[11px] leading-4 text-dim">{t('actions.advisoryNotice')}</p>
+      <p className="m-0 border-t border-line/50 pt-1.5 text-[10.5px] leading-3.5 text-dim/70">{t('actions.advisoryNotice')}</p>
     </div>
   );
 }
@@ -962,8 +1011,10 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
           ? 'text-warn'
           : 'text-bad';
 
+  const hasSummaryMeta = Boolean(cov) || deductions.length > 0;
+
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+    <div className="@container flex flex-col gap-3 @[360px]:flex-row @[360px]:items-center">
       <div className="flex items-center gap-3.5">
         <div className="relative grid size-[88px] shrink-0 place-items-center">
           <svg viewBox="0 0 88 88" className="size-full -rotate-90" aria-hidden>
@@ -1000,39 +1051,46 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
           </div>
         </div>
 
-        <div className="flex flex-col gap-1 text-[12px] leading-4">
-          {cov && (
-            <>
-              <span className="text-muted">
-                {t('scorecard.passedJudged', {
-                  passed: cov.passed ?? 0,
-                  judged: cov.judged ?? 0,
-                })}
-              </span>
-              {(cov.unknown ?? 0) > 0 && (
-                <span className="text-warn">{t('scorecard.noDataCount', { count: cov.unknown ?? 0 })}</span>
-              )}
-              {cov.devices !== undefined && cov.covered_devices !== undefined && (
-                <span className="text-dim">
-                  {t('scorecard.deviceCoverage', { covered: cov.covered_devices, total: cov.devices })}
+        {hasSummaryMeta && (
+          <div className="flex flex-col gap-1 text-[12px] leading-4">
+            {cov && (
+              <>
+                <span className="text-muted">
+                  {t('scorecard.passedJudged', {
+                    passed: cov.passed ?? 0,
+                    judged: cov.judged ?? 0,
+                  })}
                 </span>
-              )}
-            </>
-          )}
-          {deductions.length > 0 && (
-            <div className="mt-0.5 flex flex-wrap gap-1">
-              {deductions.map(item => (
-                <Badge key={item.key} tone={item.key === 'fail' ? 'bad' : 'warn'}>
-                  {t(`scorecard.dimensions.${item.key}`, { defaultValue: item.key })} · {item.count}
-                </Badge>
-              ))}
-            </div>
-          )}
-        </div>
+                {(cov.unknown ?? 0) > 0 && (
+                  <span className="text-warn">{t('scorecard.noDataCount', { count: cov.unknown ?? 0 })}</span>
+                )}
+                {cov.devices !== undefined && cov.covered_devices !== undefined && (
+                  <span className="text-dim">
+                    {t('scorecard.deviceCoverage', { covered: cov.covered_devices, total: cov.devices })}
+                  </span>
+                )}
+              </>
+            )}
+            {deductions.length > 0 && (
+              <div className="mt-0.5 flex flex-wrap gap-1">
+                {deductions.map(item => (
+                  <Badge key={item.key} tone={item.key === 'fail' ? 'bad' : 'warn'}>
+                    {t(`scorecard.dimensions.${item.key}`, { defaultValue: item.key })} · {item.count}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {dims.length > 0 && (
-        <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-2.5 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
+        <div
+          className={cx(
+            'grid min-w-0 flex-1 grid-cols-1 gap-x-4 gap-y-2 border-t border-line pt-2.5 @[320px]:grid-cols-2 @[360px]:border-l @[360px]:border-t-0 @[360px]:pl-4 @[360px]:pt-0',
+            dims.length === 3 && !hasSummaryMeta && '@[520px]:grid-cols-3',
+          )}
+        >
           {dims.map(dim => {
             const dimScore = typeof dim.score === 'number' ? Math.round(dim.score) : null;
             return (
@@ -1222,12 +1280,26 @@ const statusDotTone: Record<string, Tone> = {
   high: 'bad',
   medium: 'warn',
   low: 'info',
+  p1: 'bad',
+  p2: 'warn',
+  p3: 'info',
+  p4: 'neutral',
   nodata: 'neutral',
   ignored: 'neutral',
   cancelled: 'neutral',
   canceled: 'neutral',
   unknown: 'neutral',
 };
+
+const nonNumericTableKeys = new Set(['at', 'finished_at', 'due', 'id', 'device_id', 'rule', 'check_id']);
+
+function isNumericTableValue(val: unknown): boolean {
+  if (typeof val === 'number') return Number.isFinite(val);
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  return /^[+\-\u2212]?\d[\d,]*(?:\.\d+)?(?:\s*(?:%|pp|ms|s|min|h|B|KiB|MiB|GiB|TiB|rps|\/s|\/min|x|×))?$/i.test(trimmed);
+}
 
 const SCREEN_TABLE_ROW_CAP = 10;
 
@@ -1244,7 +1316,8 @@ export function TableBlock({
   const { t } = useTranslation('reports');
   const { t: tInvestigate } = useTranslation('investigate', { useSuspense: false });
   const { staticMode, timezone, exportMeta } = usePageRenderContext();
-  const effectiveTz = exportMeta?.timezone ?? timezone;
+  const siteTz = useTimezone();
+  const effectiveTz = resolveEffectiveTz(exportMeta?.timezone, timezone, siteTz);
   const [expanded, setExpanded] = useState(false);
   const columns = data.columns ?? [];
   const rows = data.rows ?? [];
@@ -1260,7 +1333,13 @@ export function TableBlock({
 
   const numericCols = new Set(
     columns
-      .filter(col => rows.some(row => typeof row[col.key] === 'number'))
+      .filter(col => {
+        if (nonNumericTableKeys.has(col.key)) return false;
+        const vals = rows
+          .map(r => r[col.key])
+          .filter(v => v !== null && v !== undefined && v !== '' && v !== '—' && v !== '-');
+        return vals.length > 0 && vals.every(isNumericTableValue);
+      })
       .map(col => col.key),
   );
 
@@ -1296,10 +1375,11 @@ export function TableBlock({
     if (value === null || value === undefined || value === '') {
       return <span className="text-dim">—</span>;
     }
-    if ((colKey === 'at' || (isDisposal && colKey === 'finished_at')) && (typeof value === 'number' || typeof value === 'string')) {
-      if (isDisposal || staticMode) {
-        return formatAbsDateTime(value, effectiveTz) || '—';
-      }
+    if ((colKey === 'at' || colKey === 'finished_at') && (typeof value === 'number' || typeof value === 'string')) {
+      const formatted = formatAbsDateTime(value, effectiveTz);
+      if (formatted) return formatted;
+      // An unparsable time never reaches a printed or exported page as raw text.
+      if (isDisposal || staticMode) return '—';
     }
     if (typeof value === 'number') {
       if (colKey === 'error_rate') {
@@ -1354,12 +1434,20 @@ export function TableBlock({
     if (colKey === 'level') {
       return t(`table.values.${text.toLowerCase()}`, { defaultValue: staticMode ? t('table.values.unknown') : text });
     }
-    if (colKey === 'status' || colKey === 'previous_status' || colKey === 'change' || colKey === 'severity') {
+    if (colKey === 'status' || colKey === 'previous_status' || colKey === 'change' || colKey === 'severity' || colKey === 'postmortem') {
       const lower = text.toLowerCase();
+      const dotTone = statusDotTone[lower] ?? 'neutral';
+      if (/^p[1-4]$/.test(lower)) {
+        return (
+          <span className="inline-flex items-center gap-1.5 text-fg">
+            <StatusDot tone={dotTone} size="xs" />
+            <span>{text.toUpperCase()}</span>
+          </span>
+        );
+      }
       const fallback = t(`doc.statuses.${lower}`, {
         defaultValue: t(`evidence.state.${lower}`, { defaultValue: staticMode ? t('table.values.unknown') : text }),
       });
-      const dotTone = statusDotTone[lower] ?? 'neutral';
       return (
         <span className="inline-flex items-center gap-1.5 text-fg">
           <StatusDot tone={dotTone} size="xs" />
@@ -1398,10 +1486,13 @@ export function TableBlock({
                   const isTime = col.key === 'at' || col.key === 'finished_at' || col.key === 'due';
                   const isMonoId =
                     col.key === 'device_name' ||
+                    col.key === 'device_id' ||
                     col.key === 'host' ||
                     col.key === 'service' ||
                     col.key === 'mount' ||
-                    col.key === 'id';
+                    col.key === 'rule' ||
+                    col.key === 'id' ||
+                    (col.key.endsWith('_id') && col.key !== 'check_id');
                   const rowStatus = typeof row.status === 'string' ? row.status.toLowerCase() : '';
                   const emphasizeMetric =
                     (col.key === 'p99_seconds' || col.key === 'error_rate') &&
@@ -1418,7 +1509,7 @@ export function TableBlock({
                         isNumeric
                           ? cx('text-right tabular-nums lining-nums', emphasizeMetric ? metricHighlightClass : 'text-fg')
                           : isTime
-                            ? 'text-left tabular-nums lining-nums text-muted'
+                            ? 'whitespace-nowrap text-left tabular-nums lining-nums text-muted'
                             : isMonoId
                               ? 'font-mono text-[12px] text-code-fg'
                               : 'text-muted',
@@ -1461,6 +1552,11 @@ export function blockCountLabel(block: ResolvedBlock): string | null {
     const counts = (data.counts ?? {}) as Record<string, number>;
     const abnormal = counts.abnormal ?? 0;
     return abnormal > 0 ? `${abnormal}/${data.total}` : String(data.total);
+  }
+  if (block.type === 'checklist' && Array.isArray(data.items) && data.items.length > 0) {
+    const items = data.items as { result?: string }[];
+    const passed = items.filter(i => i.result === 'pass').length;
+    return `${passed}/${items.length}`;
   }
   if (Array.isArray(data.items)) return String(data.items.length);
   if (Array.isArray(data.rows)) return String(data.rows.length);

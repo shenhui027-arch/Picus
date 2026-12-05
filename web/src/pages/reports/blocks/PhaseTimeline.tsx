@@ -3,7 +3,6 @@ import { formatClock } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
 import { Badge, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
-import { formatTime } from '../../incidents/time';
 import { usePageLabels } from '../labels';
 import { formatAbsDateTime } from '../reportDoc';
 import type { TimelineBlockData } from '../types';
@@ -61,7 +60,7 @@ export function PhaseTimeline({
   const { resolveLabel } = usePageLabels();
   const { timezone: pageTz, staticMode, exportMeta } = usePageRenderContext();
   const siteTz = useTimezone();
-  const timezone = exportMeta?.timezone || pageTz || siteTz || 'UTC';
+  const timezone = exportMeta?.timezone || pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const isStatic = Boolean(staticMode) || variant !== 'dashboard';
   const isEn = /^en\b/i.test(i18n.resolvedLanguage || i18n.language || '');
 
@@ -71,6 +70,17 @@ export function PhaseTimeline({
   }
 
   const model = buildPhaseTimeline(events, maxRows);
+  const distinctDays = new Set<string>();
+  const distinctYears = new Set<string>();
+  for (const ev of model.nodes) {
+    const abs = formatAbsDateTime(ev.at, timezone);
+    if (abs.length >= 10) {
+      distinctDays.add(abs.slice(0, 10));
+      distinctYears.add(abs.slice(0, 4));
+    }
+  }
+  const sameDay = distinctDays.size <= 1;
+  const sameYear = distinctYears.size <= 1;
 
   return (
     <div className={cx('report-phase-timeline @container flex flex-col gap-3', variant !== 'dashboard' && 'is-static')}>
@@ -145,7 +155,7 @@ export function PhaseTimeline({
           <Table className="report-phase-table text-[12px] leading-5">
             <THead className="border-b border-line-strong bg-transparent text-[12px] font-semibold text-muted">
               <Tr>
-                <Th className="w-[140px] px-2.5 py-1.5 text-left font-semibold">
+                <Th className={cx('px-2.5 py-1.5 text-left font-semibold', isStatic ? 'w-[140px]' : sameDay ? 'w-[76px]' : 'w-[120px]')}>
                   {t('pages.postmortem.columns.at')}
                 </Th>
                 <Th className="px-2.5 py-1.5 text-left font-semibold">
@@ -166,7 +176,15 @@ export function PhaseTimeline({
                 const eventText = resolvePhaseEventLabel(ev, rawLabel, key => t(key));
                 const sourceText = t(resolveEventSourceKey(ev.source));
                 const validPhase = isPostmortemPhase(ev.phase) ? ev.phase : null;
-                const timeContent = isStatic ? absTime : iso ? formatTime(iso, timezone) : '—';
+                const compactTime =
+                  absTime.length >= 16
+                    ? sameDay
+                      ? absTime.slice(11, 16)
+                      : sameYear
+                        ? absTime.slice(5, 16)
+                        : absTime
+                    : '—';
+                const timeContent = isStatic ? absTime : compactTime;
 
                 return (
                   <Tr key={`${ev.at}-${idx}`} className="border-t border-line first:border-t-0">

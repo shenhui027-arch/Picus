@@ -158,7 +158,8 @@
         "fixedThisWeek": "本周已修复",
         "scannedHosts": "已扫描主机",
         "diskNetThroughput": "节点吞吐",
-        "apiP99": "接口 P99"
+        "apiP99": "接口 P99",
+        "errorCount": "错误请求数"
       },
       "objects": {
         "tradeGw": "交易网关",
@@ -651,7 +652,8 @@
   "checklist": {
     "pass": "通过",
     "fail": "未通过",
-    "unknown": "待确认"
+    "unknown": "待确认",
+    "passedSummary": "{{passed}}/{{total}} 通过"
   },
   "actions": {
     "kind": {
@@ -977,7 +979,7 @@
       "waterline": "当前水位",
       "capacityTrend": "容量趋势",
       "comparisonEvidence": "前后依据",
-      "recentIncidents": "近期事件列表",
+      "recentIncidents": "近 7 日事件趋势",
       "hostDiskTop": "主机磁盘排行",
       "serviceHealth": "服务健康明细",
       "hostDiskTrend": "主机磁盘走势",
@@ -991,7 +993,8 @@
       "incidentsByService": "按服务的事件数",
       "repeatedAlertRules": "重复触发最多的告警规则",
       "majorIncidents": "P1/P2 事件",
-      "postmortemActions": "来自复盘的改进措施"
+      "postmortemActions": "来自复盘的改进措施",
+      "latencyQuantiles": "延迟分位"
     },
     "metrics": {
       "latest": "最新值",
