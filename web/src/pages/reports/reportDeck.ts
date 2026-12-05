@@ -1105,7 +1105,12 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
   const summaryPage: DeckPage = {
     kind: 'summary',
     rhythm: 'dense',
-    conclusion: doc.summary.conclusion,
+    // A conclusion that only repeats the report name adds nothing once points or KPIs carry the summary.
+    conclusion:
+      doc.summary.conclusion.trim() === doc.cover.title.trim() &&
+      (doc.summary.points.length > 0 || doc.summary.kpis.length > 0)
+        ? ''
+        : doc.summary.conclusion,
     points: doc.summary.points.slice(0, 2),
     impact: doc.summary.impact,
     recommendations,

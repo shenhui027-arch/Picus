@@ -281,7 +281,7 @@ describe('ReportDocumentView', () => {
     expect(html).not.toContain('<button');
   });
 
-  it('renders inconclusive cover conclusion instead of generic title and maps follow_up risk tag', () => {
+  it('titles the cover with the report name, keeps the inconclusive verdict as the conclusion, and maps follow_up risk tag', () => {
     const snap: PageSnapshot = {
       timezone: 'Asia/Shanghai',
       header: {
@@ -308,9 +308,9 @@ describe('ReportDocumentView', () => {
     };
 
     const html = renderDocHtml(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
-    expect(html).toContain('<div class="report-doc-kind">根因调查报告</div>');
-    expect(html).toContain('<h1 class="report-doc-title">未能确定根因：证据不足</h1>');
-    expect(html).not.toContain('<h1 class="report-doc-title">调查报告</h1>');
+    expect(html).not.toContain('<div class="report-doc-kind">');
+    expect(html).toContain('<h1 class="report-doc-title">根因调查报告</h1>');
+    expect(html).toContain('未能确定根因：证据不足');
     expect(html).toContain('>后续核查<');
     expect(html).not.toContain('>需工单<');
     expect(html).toContain('@page :first');

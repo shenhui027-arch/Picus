@@ -79,11 +79,9 @@ html.report-print-active body {
   /* Deck sub-slot widths & heights */
   --rpt-kpi-h: 120px;
   --rpt-kpi-evidence-h: 320px;
-  --rpt-chart-split-w: 800px;
   --rpt-insight-w: 360px;
   --rpt-strip-chart-h: 376px;
   --rpt-strip-h: 72px;
-  --rpt-table-main-w: 856px;
   --rpt-table-summary-w: 304px;
   --rpt-table-head-h: 52px;
   --rpt-table-row-h: 48px;
@@ -1591,7 +1589,7 @@ html.report-print-active body {
 }
 
 .report-deck-figure-stage.is-split {
-  grid-template-columns: var(--rpt-chart-split-w) var(--rpt-insight-w);
+  grid-template-columns: minmax(0, 1fr) var(--rpt-insight-w);
   gap: var(--rpt-s24);
 }
 
@@ -1833,7 +1831,7 @@ html.report-print-active body {
 }
 
 .report-deck-table-stage.is-summary {
-  grid-template-columns: var(--rpt-table-main-w) var(--rpt-table-summary-w);
+  grid-template-columns: minmax(0, 1fr) var(--rpt-table-summary-w);
   gap: var(--rpt-s24);
 }
 
@@ -2200,6 +2198,12 @@ html.report-print-active body {
   min-height: var(--deck-row-h);
   justify-content: center;
   border-bottom: 1px solid var(--rpt-border);
+}
+
+/* Short checklists keep the same row rhythm as short tables instead of a strip at the top. */
+.report-deck-table-body[data-deck-block='checklist'][style*='--deck-row-h'] li {
+  min-height: var(--deck-row-h);
+  align-items: center !important;
 }
 
 /* A short log excerpt reads as table rows at body size instead of a terminal strip. */

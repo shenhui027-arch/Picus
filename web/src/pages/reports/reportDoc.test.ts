@@ -491,7 +491,7 @@ describe('reportDoc', () => {
     expect(doc.sections[0].tables[0].number).toBe(1);
   });
 
-  it('derives cover title from headline/summary/conclusion instead of generic pages.report.title and preserves timestamp colons', () => {
+  it('titles the cover with the report name and carries headline/summary/inconclusive text as the conclusion, keeping timestamp colons', () => {
     const baseBlocks: PageSnapshot['blocks'] = [
       {
         type: 'callout',
@@ -521,9 +521,8 @@ describe('reportDoc', () => {
       'Asia/Shanghai',
     );
     expect(withHeadline.cover.kind).toBe('根因调查报告');
-    expect(withHeadline.cover.title).not.toBe('调查报告');
-    expect(withHeadline.cover.title).toContain('21:48–21:56');
-    expect(withHeadline.cover.title).toBe('ruoyi 在 21:48–21:56 延迟升高');
+    expect(withHeadline.cover.title).toBe('根因调查报告');
+    expect(withHeadline.summary.conclusion).toContain('ruoyi 在 21:48–21:56 延迟升高');
 
     // 2) header.summary wins over inconclusive callout when headline is absent
     const withSummary = buildReportDoc(
@@ -542,7 +541,8 @@ describe('reportDoc', () => {
       'zh-CN',
       'Asia/Shanghai',
     );
-    expect(withSummary.cover.title).toBe('ruoyi 在 19:43–19:56 出现延迟升高');
+    expect(withSummary.cover.title).toBe('根因调查报告');
+    expect(withSummary.summary.conclusion).toContain('ruoyi 在 19:43–19:56 出现延迟升高');
 
     // 3) inconclusive callout expands to cover conclusion when title/headline/summary are empty
     const inconclusiveOnly = buildReportDoc(
@@ -560,7 +560,8 @@ describe('reportDoc', () => {
       'zh-CN',
       'Asia/Shanghai',
     );
-    expect(inconclusiveOnly.cover.title).toBe('未能确定根因：证据不足');
+    expect(inconclusiveOnly.cover.title).toBe('根因调查报告');
+    expect(inconclusiveOnly.summary.conclusion).toBe('未能确定根因：证据不足');
 
     const inconclusiveEn = buildReportDoc(
       {
@@ -577,7 +578,8 @@ describe('reportDoc', () => {
       'en',
       'UTC',
     );
-    expect(inconclusiveEn.cover.title).toBe('Inconclusive: insufficient evidence');
+    expect(inconclusiveEn.cover.title).toBe('Root-Cause Investigation Report');
+    expect(inconclusiveEn.summary.conclusion).toBe('Inconclusive: insufficient evidence');
 
     // 4) falls back to report kind when no conclusion exists anywhere
     const noConclusion = buildReportDoc(
@@ -839,7 +841,7 @@ describe('reportDoc', () => {
     expect(enDoc.sections[2].tables).toHaveLength(1);
     expect(enDoc.sections[3].tables).toHaveLength(1);
     expect(enDoc.summary.kpis).toHaveLength(2);
-    expect(enDoc.cover.kind).toBe('Monthly Operations Review');
+    expect(enDoc.cover.kind).toBe('Monthly Operations Report');
     expect(enDoc.cover.reportNo).toMatch(/^MTH-/);
     expect(JSON.stringify(enDoc)).not.toMatch(/[\u4e00-\u9fff]/);
 
