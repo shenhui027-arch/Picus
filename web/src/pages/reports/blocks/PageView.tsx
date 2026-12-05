@@ -608,6 +608,17 @@ export function PageBlockCard({
   const bodyId = useId();
 
   const countLabel = blockCountLabel(block);
+  const checklistSummary = (() => {
+    if (block.type !== 'checklist') return null;
+    const items = ((block.data ?? {}) as ChecklistBlockData).items ?? [];
+    if (items.length === 0) return null;
+    const passed = items.filter(i => i.result === 'pass').length;
+    const failed = items.filter(i => i.result === 'fail').length;
+    return {
+      label: t('checklist.passedSummary', { passed, total: items.length }),
+      toneClass: failed > 0 ? 'text-bad' : passed === items.length ? 'text-ok' : 'text-dim',
+    };
+  })();
   const colClass =
     spanCols === null
       ? ''
@@ -679,7 +690,13 @@ export function PageBlockCard({
             <span className="min-w-0 flex-1 truncate text-[14px] font-semibold leading-5 text-fg">
               <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
             </span>
-            {countLabel && <span className="text-[12px] tabular-nums lining-nums text-dim">{countLabel}</span>}
+            {checklistSummary ? (
+              <span className={cx('text-[12px] font-medium tabular-nums lining-nums', checklistSummary.toneClass)}>
+                {checklistSummary.label}
+              </span>
+            ) : (
+              countLabel && <span className="text-[12px] tabular-nums lining-nums text-dim">{countLabel}</span>
+            )}
             {block.truncated && <Badge tone="neutral">{t('blocks.truncated')}</Badge>}
           </button>
           <Expand open={open} id={bodyId}>
@@ -702,7 +719,13 @@ export function PageBlockCard({
               <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
             </h2>
             {coverageHint}
-            {countLabel && <span className="text-[12px] tabular-nums lining-nums text-dim">{countLabel}</span>}
+            {checklistSummary ? (
+              <span className={cx('text-[12px] font-medium tabular-nums lining-nums', checklistSummary.toneClass)}>
+                {checklistSummary.label}
+              </span>
+            ) : (
+              countLabel && <span className="text-[12px] tabular-nums lining-nums text-dim">{countLabel}</span>
+            )}
             {block.truncated && (
               staticMode ? (
                 <Badge tone="neutral">{t('blocks.truncated')}</Badge>
@@ -728,10 +751,10 @@ export function PageBlockCard({
             ref={bodyRef}
             data-dash-body=""
             className={cx(
-              'flex-1',
+              stretch && 'flex-1',
               compact ? 'p-3' : 'p-4',
               // A small graph sits centred in a card stretched to its row instead of clinging to the top.
-              block.type === 'topology' && 'flex flex-col justify-center',
+              stretch && block.type === 'topology' && 'flex flex-col justify-center',
             )}
           >
             {/* Never stretched, so its height is the card's natural content height whatever row it sits in. */}
@@ -835,9 +858,9 @@ const legacyMetricKeys: Record<string, string> = {
   显示点数: 'shownPoints', 最大值: 'maximum',
 };
 const legacySlotLabelKeys: Record<string, string> = {
-  活跃告警: 'pages.slots.alerts',
-  未解决事件: 'pages.slots.active_incidents',
-  待审批: 'pages.slots.approvals',
+  活跃告警: 'pages.briefSlots.alerts',
+  未解决事件: 'pages.briefSlots.activeIncidents',
+  待审批: 'pages.briefSlots.approvals',
   未处理严重发现: 'pages.slots.critical',
   未处理高危发现: 'pages.slots.high',
   本周已修复高危发现: 'pages.slots.fixed',
@@ -1314,6 +1337,15 @@ export function PageView({
           ? 'bg-dim'
           : 'bg-accent-fg';
 
+  const isSingleCardMatchesHeader =
+    topStats.length === 0 &&
+    prefaceBlocks.length === 0 &&
+    packedBlocks.length === 1 &&
+    Boolean(headerTitle) &&
+    packedBlocks[0].block.title === headerTitle;
+  const previewTitle = isSingleCardMatchesHeader ? '' : headerTitle;
+  const showPreviewHeader = Boolean(eyebrow || meta || previewTitle || headerSummary);
+
   return (
     <PageRenderContext.Provider value={contextValue}>
       <div ref={rootRef} className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', className)}>
@@ -1325,27 +1357,29 @@ export function PageView({
         )}
 
         {preview ? (
-          <header className="flex flex-col gap-1.5 border-b border-line/80 pb-3">
-            {(eyebrow || meta) && (
-              <div className="flex items-center justify-between gap-2 text-[12px]">
-                <span className="flex min-w-0 items-center gap-1.5 font-medium text-accent-fg">
-                  <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', statusDot)} />
-                  <span className="truncate">{eyebrow}</span>
-                </span>
-                {meta && <span className="shrink-0 font-mono text-[11px] text-dim">{meta}</span>}
-              </div>
-            )}
-            {headerTitle && (
-              <h2 className="m-0 line-clamp-1 text-[16px] font-semibold leading-6 tracking-tight text-fg">
-                {headerTitle}
-              </h2>
-            )}
-            {headerSummary && (
-              <p className="m-0 line-clamp-2 text-[13px] leading-5 text-muted">
-                {headerSummary}
-              </p>
-            )}
-          </header>
+          showPreviewHeader ? (
+            <header className="flex flex-col gap-1.5 border-b border-line/80 pb-3">
+              {(eyebrow || meta) && (
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-accent-fg">
+                    <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', statusDot)} />
+                    <span className="truncate">{eyebrow}</span>
+                  </span>
+                  {meta && <span className="shrink-0 font-mono text-[11px] text-dim">{meta}</span>}
+                </div>
+              )}
+              {previewTitle && (
+                <h2 className="m-0 line-clamp-1 text-[16px] font-semibold leading-6 tracking-tight text-fg">
+                  {previewTitle}
+                </h2>
+              )}
+              {headerSummary && (
+                <p className="m-0 line-clamp-2 text-[13px] leading-5 text-muted">
+                  {headerSummary}
+                </p>
+              )}
+            </header>
+          ) : null
         ) : (
           showHeader &&
           hasHeaderContent && (
@@ -1590,53 +1624,77 @@ export function PageView({
           </div>
         )}
 
-        {topStats.length >= 2 && (
-          <div className="flex flex-col gap-1.5">
-            {!preview && !staticMode && (
-              <div className="flex items-center justify-end px-0.5 print:hidden" data-export-hide="">
-                <PanelMoreMenu
-                  block={topStats[0]}
-                  getPanelEl={() => topStripRef.current}
-                  title={t('blocks.defaultTitle.stats')}
-                />
-              </div>
-            )}
-            <div
-              ref={topStripRef}
-              className={cx(
-                'report-kpi-grid grid items-stretch gap-3',
-                topStats.length === 2
-                  ? 'grid-cols-2'
-                  : topStats.length === 3
-                    ? 'grid-cols-2 @[640px]/dash:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 @[640px]/dash:[&>*:last-child:nth-child(odd)]:col-span-1'
-                    : 'grid-cols-2 @[760px]/dash:grid-cols-4',
+        {topStats.length >= 2 && (() => {
+          const defaultStatsTitle = t('blocks.defaultTitle.stats');
+          let usedDefaultStatsTitle = false;
+          const resolvedTopTitles = topStats.map(block => {
+            if (block.title) {
+              if (block.title === defaultStatsTitle) usedDefaultStatsTitle = true;
+              return block.title;
+            }
+            if (block.key === 'quantiles') return t('pages.panels.latencyQuantiles');
+            const byKey =
+              t(`pages.panels.${block.key}`, { defaultValue: '' }) ||
+              t(`pages.slots.${block.key}`, { defaultValue: '' }) ||
+              t(`pages.postmortemSlots.${block.key}`, { defaultValue: '' });
+            if (byKey) return byKey;
+            if (!usedDefaultStatsTitle) {
+              usedDefaultStatsTitle = true;
+              return defaultStatsTitle;
+            }
+            const first = ((block.data ?? {}) as StatsBlockData).items?.[0];
+            const firstLabel = first ? resolveLabel(first.label_key, first.label, first.label_params) : '';
+            return firstLabel || block.key;
+          });
+          return (
+            <div className="flex flex-col gap-1.5">
+              {!preview && !staticMode && (
+                <div className="flex items-center justify-end px-0.5 print:hidden" data-export-hide="">
+                  <PanelMoreMenu
+                    block={topStats[0]}
+                    getPanelEl={() => topStripRef.current}
+                    title={defaultStatsTitle}
+                  />
+                </div>
               )}
-            >
-              {topStats.map((block, idx) => {
-                const data = (block.data ?? {}) as StatsBlockData;
-                const items = data.items ?? [];
-                const title = block.title || t('blocks.defaultTitle.stats');
-                const accent = seriesColorMap.get(title) ?? seriesColorMap.get(`#${idx}`);
-                const sparkPoints = seriesPointsMap.get(title) ?? seriesPointsMap.get(`#${idx}`);
-                if (isSeriesRollupItems(items)) {
-                  return (
-                    <SeriesMetricCard
-                      key={block.key}
-                      title={title}
-                      items={items}
-                      refs={block.refs}
-                      accentColor={accent}
-                      sparklinePoints={sparkPoints}
-                      subject={block.subject}
-                      compact={preview}
-                    />
-                  );
-                }
-                return <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} staticMode={staticMode} spanCols={null} stretch />;
-              })}
+              <div
+                ref={topStripRef}
+                className={cx(
+                  'report-kpi-grid grid items-stretch gap-3',
+                  topStats.length === 2
+                    ? 'grid-cols-2'
+                    : topStats.length === 3
+                      ? 'grid-cols-2 @[640px]/dash:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 @[640px]/dash:[&>*:last-child:nth-child(odd)]:col-span-1'
+                      : 'grid-cols-2 @[760px]/dash:grid-cols-4',
+                )}
+              >
+                {topStats.map((block, idx) => {
+                  const data = (block.data ?? {}) as StatsBlockData;
+                  const items = data.items ?? [];
+                  const title = resolvedTopTitles[idx];
+                  const accent = seriesColorMap.get(title) ?? seriesColorMap.get(`#${idx}`);
+                  const sparkPoints = seriesPointsMap.get(title) ?? seriesPointsMap.get(`#${idx}`);
+                  if (isSeriesRollupItems(items)) {
+                    return (
+                      <SeriesMetricCard
+                        key={block.key}
+                        title={title}
+                        items={items}
+                        refs={block.refs}
+                        accentColor={accent}
+                        sparklinePoints={sparkPoints}
+                        subject={block.subject}
+                        compact={preview}
+                      />
+                    );
+                  }
+                  const titledBlock = block.title ? block : { ...block, title };
+                  return <PageBlockCard key={block.key} block={titledBlock} compact={preview} preview={preview} staticMode={staticMode} spanCols={null} stretch />;
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {packedBlocks.length > 0 && (
           <div className="report-dash-grid grid grid-cols-1 items-start gap-4 @[720px]/dash:grid-cols-12">

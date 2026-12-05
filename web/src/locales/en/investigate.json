@@ -441,7 +441,8 @@
       "service": "Service",
       "datastore": "Datastore",
       "host": "Host",
-      "edge": "Edge"
+      "edge": "Edge",
+      "cache": "Cache"
     },
     "change": {
       "instances": "Instances changed",

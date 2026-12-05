@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatClock, formatDateTime, formatNumber } from '../../../../lib/format';
 import { useTimezone } from '../../../../lib/session';
@@ -9,9 +9,14 @@ import { usePageRenderContext } from '../RichText';
 import {
   inferStepMs,
   insertGapNulls,
+  isEpochMsValues,
+  isPercentWaterlineChart,
+  labelVisualLength,
   middleEllipsis,
+  resolveBarSemanticColor,
   resolveLineSeriesVisuals,
   resolveQueryWindow,
+  sortHeatmapBuckets,
   type ChartBlockDataExt,
 } from './buildOption';
 import { classifySeries, reportChartTheme, type ReportChartTheme } from './reportChartTheme';
@@ -86,6 +91,22 @@ export function PreviewChartSvg({
     const mode = staticMode ? 'print-a4' : 'screen-dark';
     const base = reportChartTheme(mode);
     return staticMode ? makeStaticCssTheme(base) : base;
+  }, [staticMode]);
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [measuredW, setMeasuredW] = useState(0);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (staticMode || !el || typeof ResizeObserver !== 'function') return;
+    const update = () => {
+      const next = Math.round(el.clientWidth);
+      if (next > 0) setMeasuredW(prev => (Math.abs(prev - next) >= 8 ? next : prev));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [staticMode]);
 
   const kind = data.kind ?? 'line';
@@ -173,8 +194,8 @@ export function PreviewChartSvg({
       }
     }
 
-    const w = 520;
-    const h = !isSinglePanel ? (compact ? 220 : 256) : staticMode ? (compact ? 168 : 204) : compact ? 156 : 188;
+    const w = !staticMode && measuredW >= 240 ? measuredW : 560;
+    const h = !isSinglePanel ? (compact ? 250 : 290) : staticMode ? (compact ? 176 : 210) : compact ? 184 : 220;
     const padL = 52;
     const padR = 14;
     const padT = 22;
@@ -192,11 +213,16 @@ export function PreviewChartSvg({
     const filled = kind === 'area';
 
     return (
-      <div className="flex flex-col gap-2">
+      <div ref={containerRef} className="flex flex-col gap-2">
         {staticMode && data.highlight?.text && (
           <p className="m-0 text-[11px] text-dim">{data.highlight.text}</p>
         )}
-        <svg viewBox={`0 0 ${w} ${h}`} className="block h-auto w-full select-none overflow-visible" {...svgAriaProps}>
+        <svg
+          viewBox={`0 0 ${w} ${h}`}
+          className="block h-auto w-full select-none overflow-visible"
+          style={{ maxHeight: !isSinglePanel ? 300 : 250 }}
+          {...svgAriaProps}
+        >
           {panels.map((axisId, pIdx) => {
             const pTop = padT + pIdx * (panelH + interGap);
             const axisUnit = data.axis_units
@@ -398,25 +424,256 @@ export function PreviewChartSvg({
   if (kind === 'bar' || kind === 'stacked_bar') {
     const rawCats = data.categories ?? [];
     if (rawCats.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-    const cats = staticMode ? rawCats : rawCats.slice(0, 6);
-    const unit = data.unit || rawCats[0]?.unit || '';
-    const isStacked = kind === 'stacked_bar' || Boolean(data.stack);
-    const seriesNames = [...new Set(cats.map(c => c.series).filter((s): s is string => Boolean(s)))];
-    const scale = pickScale(cats.map(c => c.value), unit);
 
-    if (staticMode && isStacked && seriesNames.length > 1) {
-      const grouped = new Map<string, Map<string, number>>();
-      for (const c of cats) {
-        const sName = c.series || 'value';
-        const row = grouped.get(c.label) ?? new Map<string, number>();
-        row.set(sName, (row.get(sName) ?? 0) + Math.max(0, c.value));
-        grouped.set(c.label, row);
+    const labels: string[] = [];
+    const seriesNames: string[] = [];
+    const matrix = new Map<string, Map<string, number>>();
+    const cellSemantic = new Map<string, Map<string, string>>();
+    const seriesRowSemantics = new Map<string, Set<string>>();
+
+    for (const c of rawCats) {
+      if (!labels.includes(c.label)) labels.push(c.label);
+      const sName = c.series || 'value';
+      if (!seriesNames.includes(sName)) seriesNames.push(sName);
+      const row = matrix.get(c.label) ?? new Map<string, number>();
+      row.set(sName, (row.get(sName) ?? 0) + c.value);
+      matrix.set(c.label, row);
+      if (c.semantic) {
+        const semRow = cellSemantic.get(c.label) ?? new Map<string, string>();
+        semRow.set(sName, c.semantic);
+        cellSemantic.set(c.label, semRow);
       }
-      const rows = [...grouped.entries()].map(([label, map]) => {
-        const total = [...map.values()].reduce((acc, n) => acc + n, 0);
-        return { label, map, total };
+      const semSet = seriesRowSemantics.get(sName) ?? new Set<string>();
+      semSet.add(c.semantic ?? '');
+      seriesRowSemantics.set(sName, semSet);
+    }
+
+    const seriesSemantic = new Map<string, string>();
+    if (seriesNames.length > 1) {
+      for (const [sName, semSet] of seriesRowSemantics.entries()) {
+        if (semSet.size === 1) {
+          const [only] = semSet;
+          if (only) seriesSemantic.set(sName, only);
+        }
+      }
+    }
+
+    const isStacked = kind === 'stacked_bar' || Boolean(data.stack);
+    const unit = data.unit || rawCats[0]?.unit || '';
+    const allValues: number[] = [];
+    for (const label of labels) {
+      const row = matrix.get(label);
+      if (!row) continue;
+      if (isStacked) {
+        let sum = 0;
+        for (const v of row.values()) sum += Math.max(0, v);
+        allValues.push(sum);
+      } else {
+        for (const v of row.values()) allValues.push(v);
+      }
+    }
+
+    const scale = pickScale(allValues, unit);
+    const isPercentWaterline = isPercentWaterlineChart(data, unit, allValues, isStacked, seriesNames.length);
+    const hasLongLabels = labels.some(l => labelVisualLength(l) > 12);
+    const horizontal =
+      data.orientation === 'horizontal' ||
+      (data.orientation !== 'vertical' && !isStacked && (data.palette === 'rank' || labels.length > 8 || hasLongLabels));
+
+    let catCursor = 0;
+    const seriesColors = new Map<string, string>();
+    for (const sName of seriesNames) {
+      const semColor = resolveBarSemanticColor(seriesSemantic.get(sName), rt);
+      seriesColors.set(sName, semColor ?? rt.colors.categorical[catCursor++ % rt.colors.categorical.length]);
+    }
+
+    const extraThresholds = data.thresholds ?? [];
+    const thrVal =
+      data.threshold && data.threshold.state === 'ok' && typeof data.threshold.value === 'number'
+        ? data.threshold.value
+        : null;
+    const badThreshold = extraThresholds.find(tr => tr.tone === 'bad')?.value ?? thrVal;
+    const warnThreshold = extraThresholds.find(tr => tr.tone === 'warn')?.value;
+
+    const barColorFor = (label: string, sName: string, val: number): string => {
+      const baseColor = seriesColors.get(sName) ?? rt.colors.categorical[0];
+      if (!isStacked && seriesNames.length === 1) {
+        if (badThreshold !== null && badThreshold !== undefined && val >= badThreshold) return rt.colors.bad;
+        if (warnThreshold !== undefined && val >= warnThreshold) return rt.colors.warn;
+      }
+      if (!seriesSemantic.has(sName)) {
+        const cellSem = resolveBarSemanticColor(cellSemantic.get(label)?.get(sName), rt);
+        if (cellSem) return cellSem;
+      }
+      if (isPercentWaterline) {
+        const pctVal = unit === 'ratio' ? val * 100 : val;
+        if (pctVal >= 90) return rt.colors.bad;
+        if (pctVal >= 80) return rt.colors.warn;
+      }
+      return baseColor;
+    };
+
+    const maxV = isPercentWaterline ? (unit === 'ratio' ? 1 : 100) : Math.max(1e-6, ...allValues.map(Math.abs));
+
+    if (!horizontal) {
+      const svgW = !staticMode && measuredW >= 240 ? measuredW : 560;
+      const svgH = compact ? 184 : 210;
+      const padL = 44;
+      const padR = 12;
+      const padT = scale.unit ? 22 : 12;
+      const padB = 26;
+      const innerW = Math.max(80, svgW - padL - padR);
+      const innerH = Math.max(60, svgH - padT - padB);
+      const slotW = innerW / Math.max(1, labels.length);
+      const barW = Math.max(3, Math.min(28, slotW * 0.62));
+      const step = Math.max(1, Math.ceil(labels.length / Math.max(4, Math.floor(innerW / 54))));
+
+      return (
+        <div ref={containerRef} className="flex flex-col gap-2">
+          <svg
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            className="block h-auto w-full select-none overflow-visible"
+            style={{ maxHeight: 240 }}
+            {...svgAriaProps}
+          >
+            {scale.unit && (
+              <text x={padL} y={padT - 7} textAnchor="start" fill={rt.colors.muted} fontSize={11} fontFamily={rt.fontFamily}>
+                {scale.unit}
+              </text>
+            )}
+            {[0, 0.5, 1].map((ratio, idx) => {
+              const y = padT + ratio * innerH;
+              const v = maxV * (1 - ratio);
+              return (
+                <g key={idx}>
+                  <line
+                    className="report-chart-grid"
+                    x1={padL}
+                    y1={y}
+                    x2={svgW - padR}
+                    y2={y}
+                    stroke={rt.colors.grid}
+                    strokeWidth="1"
+                  />
+                  <text x={padL - 6} y={y + 4} textAnchor="end" fill={rt.colors.muted} fontSize={11} fontFamily={rt.fontFamily}>
+                    {formatScaledValue(v, scale, false)}
+                  </text>
+                </g>
+              );
+            })}
+            {labels.map((label, li) => {
+              const row = matrix.get(label);
+              const centerX = padL + (li + 0.5) * slotW;
+              if (isStacked && seriesNames.length > 1) {
+                let cumY = padT + innerH;
+                return (
+                  <g key={`${label}-${li}`}>
+                    {seriesNames.map(sName => {
+                      const val = Math.max(0, row?.get(sName) ?? 0);
+                      if (val <= 0) return null;
+                      const bh = Math.max(1, (val / maxV) * innerH);
+                      const y = cumY - bh;
+                      cumY = y;
+                      return (
+                        <rect
+                          key={sName}
+                          x={centerX - barW / 2}
+                          y={y}
+                          width={barW}
+                          height={bh}
+                          fill={barColorFor(label, sName, val)}
+                        />
+                      );
+                    })}
+                  </g>
+                );
+              }
+              if (seriesNames.length === 1) {
+                const sName = seriesNames[0];
+                const val = row?.get(sName) ?? 0;
+                if (val <= 0) return null;
+                const bh = Math.max(2, (Math.abs(val) / maxV) * innerH);
+                const y = padT + innerH - bh;
+                return (
+                  <g key={`${label}-${li}`}>
+                    {isPercentWaterline && (
+                      <rect x={centerX - barW / 2} y={padT} width={barW} height={innerH} fill={rt.colors.grid} />
+                    )}
+                    <rect
+                      x={centerX - barW / 2}
+                      y={y}
+                      width={barW}
+                      height={bh}
+                      fill={barColorFor(label, sName, val)}
+                    />
+                  </g>
+                );
+              }
+              const subW = Math.max(2, (barW - (seriesNames.length - 1) * 1.5) / seriesNames.length);
+              const groupLeft = centerX - barW / 2;
+              return (
+                <g key={`${label}-${li}`}>
+                  {seriesNames.map((sName, si) => {
+                    const val = row?.get(sName) ?? 0;
+                    if (val <= 0) return null;
+                    const bh = Math.max(2, (Math.abs(val) / maxV) * innerH);
+                    return (
+                      <rect
+                        key={sName}
+                        x={groupLeft + si * (subW + 1.5)}
+                        y={padT + innerH - bh}
+                        width={subW}
+                        height={bh}
+                        fill={barColorFor(label, sName, val)}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })}
+            {labels.map((label, li) => {
+              const showTick = li % step === 0 || (li === labels.length - 1 && labels.length - 1 - Math.floor((labels.length - 1) / step) * step >= step * 0.6);
+              if (!showTick && !(li === labels.length - 1 && labels.length <= 4)) return null;
+              return (
+                <text
+                  key={`${label}-x-${li}`}
+                  x={padL + (li + 0.5) * slotW}
+                  y={svgH - 6}
+                  textAnchor="middle"
+                  fill={rt.colors.muted}
+                  fontSize={11}
+                  fontFamily={rt.fontFamily}
+                >
+                  {middleEllipsis(label, 12)}
+                </text>
+              );
+            })}
+          </svg>
+          {seriesNames.length > 1 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-panel-2/70 pt-2 text-[11px]">
+              {seriesNames.map(sName => (
+                <span key={sName} className="inline-flex items-center gap-1.5">
+                  <span aria-hidden className="size-2 shrink-0" style={{ background: seriesColors.get(sName) }} />
+                  <span className="text-muted">{sName}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const maxPreviewRows = 12;
+    const visibleLabels = staticMode ? labels : labels.slice(0, maxPreviewRows);
+    const hiddenCount = labels.length - visibleLabels.length;
+
+    if (isStacked && seriesNames.length > 1) {
+      const rows = visibleLabels.map(label => {
+        const rowMap = matrix.get(label) ?? new Map<string, number>();
+        const total = [...rowMap.values()].reduce((acc, n) => acc + Math.max(0, n), 0);
+        return { label, map: rowMap, total };
       });
-      const maxTotal = Math.max(1e-6, ...rows.map(r => r.total));
+      const maxTotal = Math.max(1e-6, ...allValues);
 
       return (
         <div className="flex flex-col gap-2.5">
@@ -427,7 +684,7 @@ export function PreviewChartSvg({
                   {middleEllipsis(row.label, 20)}
                 </span>
                 <div className="flex h-2.5 flex-1 overflow-hidden bg-panel-2">
-                  {seriesNames.map((sName, sIdx) => {
+                  {seriesNames.map(sName => {
                     const val = row.map.get(sName) ?? 0;
                     if (val <= 0) return null;
                     const pct = (val / maxTotal) * 100;
@@ -435,7 +692,7 @@ export function PreviewChartSvg({
                       <div
                         key={sName}
                         className="h-full"
-                        style={{ width: `${pct}%`, background: rt.colors.categorical[sIdx % rt.colors.categorical.length] }}
+                        style={{ width: `${pct}%`, background: barColorFor(row.label, sName, val) }}
                       />
                     );
                   })}
@@ -446,13 +703,16 @@ export function PreviewChartSvg({
               </div>
             ))}
           </div>
+          {hiddenCount > 0 && (
+            <p className="m-0 text-right text-[11px] tabular-nums text-dim">+{hiddenCount}</p>
+          )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-panel-2/70 pt-2 text-[11px]">
-            {seriesNames.map((sName, sIdx) => (
+            {seriesNames.map(sName => (
               <span key={sName} className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden
                   className="size-2 shrink-0"
-                  style={{ background: rt.colors.categorical[sIdx % rt.colors.categorical.length] }}
+                  style={{ background: seriesColors.get(sName) }}
                 />
                 <span className="text-muted">{sName}</span>
               </span>
@@ -462,28 +722,34 @@ export function PreviewChartSvg({
       );
     }
 
-    const maxV = data.scale === 'percent_fixed' ? 100 : Math.max(1e-6, ...cats.map(c => Math.abs(c.value)));
+    const primarySeries = seriesNames[0] ?? 'value';
     return (
       <div className="flex flex-col gap-2">
-        {cats.map((c, idx) => {
-          const pct = Math.max(data.scale === 'percent_fixed' ? 2 : 6, Math.min(100, Math.round((Math.abs(c.value) / maxV) * 100)));
+        {visibleLabels.map((label, idx) => {
+          const val = matrix.get(label)?.get(primarySeries) ?? 0;
+          const pct = val === 0 ? 0 : Math.max(2, Math.min(100, Math.round((Math.abs(val) / maxV) * 100)));
           return (
-            <div key={`${c.label}-${idx}`} className="flex items-center gap-2.5 text-xs">
-              <span className="w-32 shrink-0 truncate text-muted" title={c.label}>
-                {middleEllipsis(c.label, 20)}
+            <div key={`${label}-${idx}`} className="flex items-center gap-2.5 text-xs">
+              <span className="w-32 shrink-0 truncate text-muted" title={label}>
+                {middleEllipsis(label, 20)}
               </span>
               <div className="h-2.5 flex-1 overflow-hidden bg-panel-2">
-                <div
-                  className="h-full"
-                  style={{ width: `${pct}%`, background: rt.colors.categorical[0] }}
-                />
+                {pct > 0 && (
+                  <div
+                    className="h-full"
+                    style={{ width: `${pct}%`, background: barColorFor(label, primarySeries, val) }}
+                  />
+                )}
               </div>
               <span className="w-16 shrink-0 text-right font-semibold tabular-nums text-fg">
-                {formatScaledValue(c.value, scale, true)}
+                {formatScaledValue(val, scale, true)}
               </span>
             </div>
           );
         })}
+        {hiddenCount > 0 && (
+          <p className="m-0 text-right text-[11px] tabular-nums text-dim">+{hiddenCount}</p>
+        )}
       </div>
     );
   }
@@ -506,6 +772,8 @@ export function PreviewChartSvg({
         case 'nodata':
         case 'ignored':
           return rt.colors.neutral;
+        case 'accepted':
+          return rt.colors.categorical[0];
         default:
           return rt.colors.categorical[idx % rt.colors.categorical.length];
       }
@@ -528,33 +796,54 @@ export function PreviewChartSvg({
     }
 
     const slices = rawSlices.length <= 4 ? rawSlices : rawSlices.slice(0, 4);
+    const radius = 44;
+    const circumference = 2 * Math.PI * radius;
+    let offset = 0;
+
     return (
-      <div className="flex flex-col gap-2.5 py-1">
-        <div className="flex h-4 w-full overflow-hidden bg-panel-2">
-          {slices.map((s, idx) => {
-            const pct = (Math.max(0, s.value) / total) * 100;
-            if (pct <= 0) return null;
-            return (
-              <div
-                key={idx}
-                className="h-full"
-                style={{ width: `${pct}%`, background: colorOf(s.key, idx) }}
-              />
-            );
-          })}
+      <div className="flex flex-wrap items-center gap-5 py-1">
+        <div className="relative size-[124px] shrink-0">
+          <svg viewBox="0 0 120 120" className="size-full -rotate-90" {...svgAriaProps}>
+            <circle cx="60" cy="60" r={radius} fill="none" stroke={rt.colors.grid} strokeWidth="16" />
+            {slices.map((s, idx) => {
+              const frac = Math.max(0, s.value) / total;
+              if (frac <= 0) return null;
+              const segLen = frac * circumference;
+              const segOffset = -offset;
+              offset += segLen;
+              return (
+                <circle
+                  key={idx}
+                  cx="60"
+                  cy="60"
+                  r={radius}
+                  fill="none"
+                  stroke={colorOf(s.key, idx)}
+                  strokeWidth="16"
+                  strokeDasharray={`${segLen} ${circumference}`}
+                  strokeDashoffset={segOffset}
+                />
+              );
+            })}
+          </svg>
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span className="text-[18px] font-semibold tabular-nums text-fg">{formatNumber(total)}</span>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs">
           {slices.map((s, idx) => {
             const pct = Math.round((Math.max(0, s.value) / total) * 1000) / 10;
             return (
-              <span key={idx} className="inline-flex items-center gap-1.5">
-                <span className="size-2 shrink-0" style={{ background: colorOf(s.key, idx) }} />
-                <span className="text-muted">{resolveSliceLabel(s.key, s.label)}</span>
-                <span className="font-semibold tabular-nums text-fg">
+              <div key={idx} className="flex items-center justify-between gap-3">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <span className="size-2 shrink-0" style={{ background: colorOf(s.key, idx) }} />
+                  <span className="truncate text-muted">{resolveSliceLabel(s.key, s.label)}</span>
+                </span>
+                <span className="shrink-0 font-semibold tabular-nums text-fg">
                   {formatMetricValue(s.value, s.unit || data.unit)}
                   <span className="ml-1 font-normal text-dim">{pct}%</span>
                 </span>
-              </span>
+              </div>
             );
           })}
         </div>
@@ -607,8 +896,12 @@ export function PreviewChartSvg({
   if (kind === 'heatmap') {
     const pts = data.points ?? [];
     if (pts.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-    const xs = [...new Set(pts.map(p => String(p.x)))].slice(0, staticMode ? 24 : 12);
-    const ys = [...new Set(pts.map(p => String(p.y)))].slice(0, staticMode ? 16 : 8);
+    const rawXs = [...new Set(pts.map(p => String(p.x)))];
+    const isTimeX = Boolean(data.time_x) || isEpochMsValues(rawXs);
+    const xs = (isTimeX ? [...rawXs].sort((a, b) => Number(a) - Number(b)) : rawXs).slice(0, 24);
+    const rawYs = [...new Set(pts.map(p => String(p.y)))];
+    // SVG y grows downward, so reverse the ascending bucket order to place smallest bucket at the bottom.
+    const displayYs = [...sortHeatmapBuckets(rawYs)].reverse().slice(0, 16);
     const vals = pts.map(p => p.value).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
     const minVal = vals.length > 0 ? Math.min(...vals) : 0;
     const maxVal = Math.max(1e-6, ...(vals.length > 0 ? vals : [0]));
@@ -619,92 +912,74 @@ export function PreviewChartSvg({
       return seq[idx];
     };
 
-    if (staticMode) {
-      const spanMs = xs.length > 1 ? Math.abs(Number(xs[xs.length - 1]) - Number(xs[0])) : 3_600_000;
-      const formatX = (raw: string) =>
-        data.time_x && Number.isFinite(Number(raw)) ? formatAxisTime(Number(raw), timezone, spanMs) : raw;
-      const padL = 78;
-      const padR = 10;
-      const padT = 8;
-      const padB = 22;
-      const svgW = 460;
-      const rowH = 18;
-      const svgH = Math.max(116, padT + padB + ys.length * rowH);
-      const cw = (svgW - padL - padR) / Math.max(1, xs.length);
-      const ch = (svgH - padT - padB) / Math.max(1, ys.length);
-      return (
-        <div className="flex flex-col gap-2">
-          <svg viewBox={`0 0 ${svgW} ${svgH}`} className="block h-auto w-full" {...svgAriaProps}>
-            {ys.map((yLabel, yi) => (
-              <text
-                key={`${yLabel}-${yi}`}
-                x={padL - 6}
-                y={padT + yi * ch + ch / 2 + 3.5}
-                textAnchor="end"
-                fill={rt.colors.muted}
-                fontSize={11}
-                fontFamily={rt.fontFamily}
-              >
-                {middleEllipsis(yLabel, 12)}
-              </text>
-            ))}
-            {pts.map((p, idx) => {
-              const xi = xs.indexOf(String(p.x));
-              const yi = ys.indexOf(String(p.y));
-              if (xi < 0 || yi < 0 || typeof p.value !== 'number') return null;
-              return (
-                <rect
-                  key={idx}
-                  x={padL + xi * cw + 1}
-                  y={padT + yi * ch + 1}
-                  width={Math.max(2, cw - 2)}
-                  height={Math.max(2, ch - 2)}
-                  fill={colorFor(p.value)}
-                />
-              );
-            })}
-            {xs.length > 0 && (
-              <>
-                <text x={padL} y={svgH - 4} textAnchor="start" fill={rt.colors.muted} fontSize={11} fontFamily={rt.fontFamily}>
-                  {formatX(xs[0])}
-                </text>
-                {xs.length > 1 && (
-                  <text x={svgW - padR} y={svgH - 4} textAnchor="end" fill={rt.colors.muted} fontSize={11} fontFamily={rt.fontFamily}>
-                    {formatX(xs[xs.length - 1])}
-                  </text>
-                )}
-              </>
-            )}
-          </svg>
-          <div className="flex items-center justify-end gap-2 text-[11px] tabular-nums text-dim">
-            <span>{formatMetricValue(minVal, data.unit)}</span>
-            <span className="h-1.5 w-16" style={{ background: `linear-gradient(to right, ${seq[0]}, ${seq[seq.length - 1]})` }} />
-            <span>{formatMetricValue(maxVal, data.unit)}</span>
-          </div>
-        </div>
-      );
-    }
+    const spanMs = xs.length > 1 ? Math.abs(Number(xs[xs.length - 1]) - Number(xs[0])) : 3_600_000;
+    const formatX = (raw: string) =>
+      isTimeX && Number.isFinite(Number(raw)) ? formatAxisTime(Number(raw), timezone, spanMs) : middleEllipsis(raw, 10);
+    const padL = 74;
+    const padR = 12;
+    const padT = 8;
+    const padB = 22;
+    const svgW = !staticMode && measuredW >= 240 ? Math.max(420, measuredW) : 480;
+    const svgH = Math.max(150, Math.min(280, padT + padB + displayYs.length * 24));
+    const cw = (svgW - padL - padR) / Math.max(1, xs.length);
+    const ch = (svgH - padT - padB) / Math.max(1, displayYs.length);
+    const midIdx = xs.length >= 3 ? Math.floor((xs.length - 1) / 2) : -1;
 
-    const cw = 360 / Math.max(1, xs.length);
-    const ch = 120 / Math.max(1, ys.length);
     return (
-      <svg viewBox="0 0 360 120" className="block h-auto w-full" {...svgAriaProps}>
-        {pts.map((p, idx) => {
-          const xi = xs.indexOf(String(p.x));
-          const yi = ys.indexOf(String(p.y));
-          if (xi < 0 || yi < 0 || typeof p.value !== 'number') return null;
-          return (
-            <rect
-              key={idx}
-              x={xi * cw + 1}
-              y={yi * ch + 1}
-              width={Math.max(2, cw - 2)}
-              height={Math.max(2, ch - 2)}
-              fill={colorFor(p.value)}
-            />
-          );
-        })}
-      </svg>
+      <div ref={containerRef} className="flex flex-col gap-2">
+        <svg viewBox={`0 0 ${svgW} ${svgH}`} className="block h-auto w-full" style={{ maxHeight: 280 }} {...svgAriaProps}>
+          {displayYs.map((yLabel, yi) => (
+            <text
+              key={`${yLabel}-${yi}`}
+              x={padL - 6}
+              y={padT + yi * ch + ch / 2 + 3.5}
+              textAnchor="end"
+              fill={rt.colors.muted}
+              fontSize={11}
+              fontFamily={rt.fontFamily}
+            >
+              {middleEllipsis(yLabel, 12)}
+            </text>
+          ))}
+          {pts.map((p, idx) => {
+            const xi = xs.indexOf(String(p.x));
+            const yi = displayYs.indexOf(String(p.y));
+            if (xi < 0 || yi < 0 || typeof p.value !== 'number') return null;
+            return (
+              <rect
+                key={idx}
+                x={padL + xi * cw + 1}
+                y={padT + yi * ch + 1}
+                width={Math.max(2, cw - 2)}
+                height={Math.max(2, ch - 2)}
+                fill={colorFor(p.value)}
+              />
+            );
+          })}
+          {xs.length > 0 && (
+            <>
+              <text x={padL + cw / 2} y={svgH - 4} textAnchor="start" fill={rt.colors.muted} fontSize={11} fontFamily={rt.fontFamily}>
+                {formatX(xs[0])}
+              </text>
+              {midIdx > 0 && (
+                <text x={padL + midIdx * cw + cw / 2} y={svgH - 4} textAnchor="middle" fill={rt.colors.muted} fontSize={11} fontFamily={rt.fontFamily}>
+                  {formatX(xs[midIdx])}
+                </text>
+              )}
+              {xs.length > 1 && (
+                <text x={svgW - padR} y={svgH - 4} textAnchor="end" fill={rt.colors.muted} fontSize={11} fontFamily={rt.fontFamily}>
+                  {formatX(xs[xs.length - 1])}
+                </text>
+              )}
+            </>
+          )}
+        </svg>
+        <div className="flex items-center justify-end gap-2 text-[11px] tabular-nums text-dim">
+          <span>{formatMetricValue(minVal, data.unit)}</span>
+          <span className="h-1.5 w-20" style={{ background: `linear-gradient(to right, ${seq.join(', ')})` }} />
+          <span>{formatMetricValue(maxVal, data.unit)}</span>
+        </div>
+      </div>
     );
   }
 

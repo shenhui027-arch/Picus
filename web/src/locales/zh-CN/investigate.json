@@ -429,7 +429,8 @@
       "service": "服务",
       "datastore": "数据库",
       "host": "主机",
-      "edge": "调用边"
+      "edge": "调用边",
+      "cache": "缓存"
     },
     "change": {
       "instances": "实例数变化",

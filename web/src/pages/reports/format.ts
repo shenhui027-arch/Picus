@@ -1,6 +1,5 @@
 import i18n from '../../i18n';
 import { formatNumber } from '../../lib/format';
-import { formatSpan } from '../investigate/format';
 import { pickScale, type ValueScale } from './blocks/chart/reportChartTheme';
 import type { EvidenceRowData, Interpolation } from './types';
 
@@ -212,12 +211,28 @@ export function computeColumnPercentDigits(values: number[], isRatio: boolean): 
   return digits;
 }
 
+function formatDurationSpan(ms: number): string {
+  const sign = ms < 0 ? MINUS : '';
+  const seconds = Math.round(Math.abs(ms) / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const remSec = seconds % 60;
+  if (minutes < 60) {
+    return `${sign}${remSec === 0 ? i18n.t('duration.minutes', { minutes }) : i18n.t('duration.minutesSeconds', { minutes, seconds: remSec })}`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const remMin = minutes % 60;
+  return `${sign}${remMin === 0 ? i18n.t('duration.hours', { hours }) : i18n.t('duration.hoursMinutes', { hours, minutes: remMin })}`;
+}
+
 function formatPercentCore(pct: number, fixedDigits?: number): string {
   if (Math.abs(pct) < 1e-12) return '0%';
   if (fixedDigits !== undefined) {
     return `${withMinus(formatNumber(pct, { minimumFractionDigits: fixedDigits, maximumFractionDigits: fixedDigits }))}%`;
   }
   const abs = Math.abs(pct);
+  if (abs >= 99 && abs < 100) {
+    return `${withMinus(formatNumber(pct, { maximumFractionDigits: 2 }))}%`;
+  }
   if (abs >= 10) {
     return `${withMinus(formatNumber(pct, { maximumFractionDigits: 1 }))}%`;
   }
@@ -253,7 +268,7 @@ export function formatMetricValue(
       const sec = value / 1000;
       return `${withMinus(formatNumber(sec, { maximumFractionDigits: Math.abs(sec) < 10 ? 2 : 1 }))} s`;
     }
-    return formatSpan(value);
+    return formatDurationSpan(value);
   }
   if (u === 's') {
     const abs = Math.abs(value);
@@ -264,7 +279,7 @@ export function formatMetricValue(
     if (abs < 60) {
       return `${withMinus(formatNumber(value, { maximumFractionDigits: abs < 10 ? 2 : 1 }))} s`;
     }
-    return formatSpan(value * 1000);
+    return formatDurationSpan(value * 1000);
   }
   if (u === 'min') {
     return `${withMinus(formatNumber(value, { maximumFractionDigits: 1, useGrouping: Math.abs(value) >= 10_000 }))} min`;

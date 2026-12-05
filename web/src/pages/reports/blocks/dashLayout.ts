@@ -1,7 +1,9 @@
+import { labelVisualLength } from './chart/buildOption';
 import { hasPhaseTimeline } from './phaseModel';
 import type {
   ActionListBlockData,
   BlockWidth,
+  ChartBlockData,
   ChecklistBlockData,
   KvBlockData,
   RankingBlockData,
@@ -87,7 +89,13 @@ export function topologyShape(data: TopologyBlockData): TopologyShape {
   const nodes = data.nodes ?? [];
   const edges = data.edges ?? [];
   const column = new Map<string, number>();
-  if (nodes.length > 0) column.set(String(data.center ?? nodes[0].id), 0);
+  if (nodes.length > 0) {
+    const centerNode =
+      nodes.find(n => String(n.id) === String(data.center)) ??
+      nodes.find(n => data.center !== undefined && n.name === data.center) ??
+      nodes[0];
+    column.set(String(centerNode.id), 0);
+  }
   for (let pass = 0; pass < nodes.length; pass += 1) {
     let placed = false;
     for (const edge of edges) {
@@ -167,6 +175,57 @@ function isRcaRanking(data: RankingBlockData): boolean {
   return data.verdict !== undefined || (data.items ?? []).some(item => 'ranks' in item || 'object' in item);
 }
 
+function estimateChartBodyHeight(chart: ChartBlockData): number {
+  const kind = chart.kind ?? 'line';
+  switch (kind) {
+    case 'gauge':
+    case 'progress':
+      return 96;
+    case 'pie':
+    case 'donut': {
+      const slices = chart.slices ?? [];
+      const positive = slices.filter(s => s.value > 0).length;
+      const count = positive > 0 ? positive : slices.length;
+      // Up to four slices render as one 100% proportion bar with direct labels.
+      if (count <= 4) return 100;
+      return Math.max(176, Math.min(5, count) * 32 + 24);
+    }
+    case 'bar':
+    case 'stacked_bar': {
+      const cats = chart.categories ?? [];
+      const labels = [...new Set(cats.map(c => c.label))];
+      const rows = labels.length;
+      const isStacked = kind === 'stacked_bar' || Boolean(chart.stack);
+      const hasLongLabels = labels.some(l => labelVisualLength(l) > 12);
+      const horizontal =
+        chart.orientation === 'horizontal' ||
+        (chart.orientation !== 'vertical' && !isStacked && (chart.palette === 'rank' || rows > 8 || hasLongLabels));
+      if (horizontal) {
+        return Math.max(108, Math.min(380, rows * 30 + 36));
+      }
+      return 220;
+    }
+    case 'heatmap': {
+      const ys = new Set((chart.points ?? []).map(p => String(p.y)));
+      return Math.max(200, Math.min(360, ys.size * 28 + 72));
+    }
+    case 'line':
+    case 'area': {
+      const series = chart.series ?? [];
+      const isDualAxis = Boolean(
+        chart.axis_units && series.some(s => s.axis === 1) && series.some(s => (s.axis ?? 0) === 0),
+      );
+      return isDualAxis ? 300 : 220;
+    }
+    case 'scatter':
+      return 220;
+    case 'sankey':
+      return Math.max(200, Math.min(380, (chart.nodes?.length ?? chart.links?.length ?? 5) * 24 + 40));
+    default:
+      return 220;
+  }
+}
+
 /** Approximate body height in px at a column span, or null when the block's height is not modelled. */
 export function estimateBodyHeight(block: ResolvedBlock, span: number, containerWidth = DEFAULT_WIDTH): number | null {
   const width = bodyWidthAt(span, containerWidth);
@@ -217,7 +276,7 @@ export function estimateBodyHeight(block: ResolvedBlock, span: number, container
     case 'stats':
       return ((data as StatsBlockData).items?.length ?? 0) * 37;
     case 'chart':
-      return 300;
+      return estimateChartBodyHeight(data as ChartBlockData);
     case 'sparkline':
       return 96;
     default:
@@ -385,16 +444,21 @@ export function packDashboardBlocks(
   const packed: PackedBlock[] = [];
   const used = new Set<number>();
   let gridRow = 1;
+  const height = (block: ResolvedBlock, span: number) => cardHeight(block, span, metrics);
   const emitRow = (row: ResolvedBlock[], spans: number[]) => {
+    const heights = row.length > 1 ? row.map((b, idx) => height(b, spans[idx] ?? 12)) : [];
+    const allKnown = heights.length > 1 && heights.every((h): h is number => h !== null);
+    const tallest = allKnown ? Math.max(...(heights as number[])) : 0;
+    const canStretch =
+      allKnown && (heights as number[]).every(h => tallest - h <= Math.min(48, tallest * 0.2));
     let col = 1;
     row.forEach((block, idx) => {
       const span = spans[idx] ?? 12;
-      packed.push({ block, span, stretch: row.length > 1, row: gridRow, col, rowSpan: 1 });
+      packed.push({ block, span, stretch: canStretch, row: gridRow, col, rowSpan: 1 });
       col += span;
     });
     gridRow += 1;
   };
-  const height = (block: ResolvedBlock, span: number) => cardHeight(block, span, metrics);
 
   for (let i = 0; i < open.length; i += 1) {
     if (used.has(i)) continue;
@@ -408,11 +472,39 @@ export function packDashboardBlocks(
       let end = i;
       while (end < open.length && !used.has(end) && isChart(open[end]) && !isEmpty(open[end])) end += 1;
       if (end - i >= 2) {
-        let cursor = i;
-        for (const spans of chartRunRows(end - i)) {
-          emitRow(open.slice(cursor, cursor + spans.length), spans);
-          cursor += spans.length;
+        const run = open.slice(i, end);
+        let cursor = 0;
+        let fallbackStart = 0;
+        const flushFallback = (upTo: number) => {
+          const count = upTo - fallbackStart;
+          if (count <= 0) return;
+          for (const spans of chartRunRows(count)) {
+            emitRow(run.slice(fallbackStart, fallbackStart + spans.length), spans);
+            fallbackStart += spans.length;
+          }
+        };
+        while (cursor < run.length) {
+          const curCols = templateCols(run[cursor]);
+          if (curCols === 12) {
+            flushFallback(cursor);
+            emitRow([run[cursor]], [12]);
+            cursor += 1;
+            fallbackStart = cursor;
+            continue;
+          }
+          if (cursor + 1 < run.length) {
+            const nxtCols = templateCols(run[cursor + 1]);
+            if (curCols + nxtCols === 12) {
+              flushFallback(cursor);
+              emitRow([run[cursor], run[cursor + 1]], [curCols, nxtCols]);
+              cursor += 2;
+              fallbackStart = cursor;
+              continue;
+            }
+          }
+          cursor += 1;
         }
+        flushFallback(run.length);
         for (let k = i; k < end; k += 1) used.add(k);
         continue;
       }

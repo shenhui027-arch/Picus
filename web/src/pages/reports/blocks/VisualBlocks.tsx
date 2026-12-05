@@ -2,11 +2,10 @@ import { ChevronRight, ExternalLink, Search } from 'lucide-react';
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatClock } from '../../../lib/format';
+import { dayKey, formatClock, formatDateTime } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
 import { Badge, CopyButton, Expand, Tooltip, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
-import { formatTime } from '../../incidents/time';
 import { formatSpan } from '../../investigate/format';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
@@ -75,8 +74,10 @@ function RcaCandidateRow({
   const { timezone: pageTz, staticMode } = usePageRenderContext();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
+  const hasRanks =
+    (item.coverage ?? 0) > 0 ||
+    Boolean(item.ranks && Object.values(item.ranks).some(v => typeof v === 'number' && v > 0));
   const [open, setOpen] = useState(item.status === 'adopted');
-  const expanded = Boolean(staticMode) || open;
   const neutral = new Set(item.neutral_signals ?? []);
   const barVal = typeof item.bar === 'number' && item.bar > 0 ? item.bar : null;
   const barPct = barVal !== null && maxBar > 0 ? Math.max(8, Math.round((barVal / maxBar) * 100)) : 0;
@@ -100,6 +101,8 @@ function RcaCandidateRow({
   const firstFailure = item.first_failure?.service
     ? `${item.first_failure.service}${item.first_failure.operation ? ` · ${item.first_failure.operation}` : ''}${item.first_failure.peer ? ` → ${item.first_failure.peer}` : ''}`
     : null;
+  const hasDetails = hasRanks || Boolean(firstFailure || onsetStr) || supports.length + against.length > 0;
+  const expanded = hasDetails && (Boolean(staticMode) || open);
 
   const headerInner = (
     <>
@@ -128,33 +131,35 @@ function RcaCandidateRow({
             <div className="h-full w-full border border-dashed border-line-strong/60 bg-transparent" />
           )}
         </div>
-        <div className="hidden items-center gap-1 sm:flex" aria-hidden>
-          {rcaDims.map(dim => {
-            const rank = item.ranks?.[dim];
-            const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
-            const dotEl = (
-              <span
-                key={dim}
-                className={cx(
-                  'size-1.5 rounded-full',
-                  known ? (item.status === 'adopted' ? 'bg-ok' : 'bg-accent-fg') : 'bg-line-strong',
-                )}
-              />
-            );
-            if (staticMode) return dotEl;
-            return (
-              <Tooltip
-                key={dim}
-                content={`${tInv(`signal.${dim}`)}: ${known ? `#${rank}` : tInv('unknown')}`}
-              >
-                {dotEl}
-              </Tooltip>
-            );
-          })}
-        </div>
+        {hasRanks && (
+          <div className="hidden items-center gap-1 sm:flex" aria-hidden>
+            {rcaDims.map(dim => {
+              const rank = item.ranks?.[dim];
+              const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
+              const dotEl = (
+                <span
+                  key={dim}
+                  className={cx(
+                    'size-1.5 rounded-full',
+                    known ? (item.status === 'adopted' ? 'bg-ok' : 'bg-accent-fg') : 'bg-line-strong',
+                  )}
+                />
+              );
+              if (staticMode) return dotEl;
+              return (
+                <Tooltip
+                  key={dim}
+                  content={`${tInv(`signal.${dim}`)}: ${known ? `#${rank}` : tInv('unknown')}`}
+                >
+                  {dotEl}
+                </Tooltip>
+              );
+            })}
+          </div>
+        )}
       </div>
       <Badge tone={statusTone}>{statusLabel}</Badge>
-      {!staticMode && (
+      {!staticMode && hasDetails && (
         <ChevronRight
           size={14}
           aria-hidden
@@ -164,25 +169,27 @@ function RcaCandidateRow({
     </>
   );
 
-  const detailContent = (
+  const detailContent = hasDetails ? (
     <div className="mt-2 flex flex-col gap-2 border-t border-line pt-2 pl-6 text-[12px]">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
-        <span className="text-[11px] tabular-nums lining-nums text-dim">
-          {t('ranking.coverage', { count: item.coverage ?? 0, total: 5 })}
-        </span>
-        {rcaDims.map(dim => {
-          const rank = item.ranks?.[dim];
-          const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
-          return (
-            <span key={dim} className="inline-flex items-center gap-1">
-              <span className="text-dim">{tInv(`signal.${dim}`)}</span>
-              <span className={cx('tabular-nums lining-nums', known ? 'font-semibold text-fg' : 'text-dim')}>
-                {known ? `#${rank}` : tInv('unknown')}
+      {hasRanks && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
+          <span className="text-[11px] tabular-nums lining-nums text-dim">
+            {t('ranking.coverage', { count: item.coverage ?? 0, total: 5 })}
+          </span>
+          {rcaDims.map(dim => {
+            const rank = item.ranks?.[dim];
+            const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
+            return (
+              <span key={dim} className="inline-flex items-center gap-1">
+                <span className="text-dim">{tInv(`signal.${dim}`)}</span>
+                <span className={cx('tabular-nums lining-nums', known ? 'font-semibold text-fg' : 'text-dim')}>
+                  {known ? `#${rank}` : tInv('unknown')}
+                </span>
               </span>
-            </span>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
       {(firstFailure || onsetStr) && (
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted">
           {firstFailure && (
@@ -214,12 +221,12 @@ function RcaCandidateRow({
         </ul>
       )}
     </div>
-  );
+  ) : null;
 
   return (
     <li className="py-2.5 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        {staticMode ? (
+        {staticMode || !hasDetails ? (
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 text-left">
             {headerInner}
           </div>
@@ -246,9 +253,49 @@ function RcaCandidateRow({
         )
       )}
 
-      {staticMode ? detailContent : <Expand open={expanded}>{detailContent}</Expand>}
+      {detailContent && (staticMode ? detailContent : <Expand open={expanded}>{detailContent}</Expand>)}
     </li>
   );
+}
+
+type ValueRankingItemExt = ValueRankingItem & { semantic?: string; threshold?: number };
+
+function rankingLevelBadgeTone(level?: string): Tone {
+  switch ((level ?? '').toLowerCase()) {
+    case 'error':
+    case 'fatal':
+    case 'critical':
+      return 'bad';
+    case 'warn':
+    case 'warning':
+      return 'warn';
+    case 'info':
+      return 'info';
+    default:
+      return 'neutral';
+  }
+}
+
+function rankingBarClass(item: ValueRankingItemExt, isWaterline: boolean): string {
+  const sem = (item.semantic ?? '').toLowerCase();
+  if (sem === 'error' || sem === 'bad') return 'bg-bad';
+  if (sem === 'warn' || sem === 'warning') return 'bg-warn';
+  if (sem === 'ok') return 'bg-ok';
+
+  const lvl = (item.level ?? '').toLowerCase();
+  if (lvl === 'error' || lvl === 'fatal' || lvl === 'critical' || lvl === 'bad' || lvl === 'high') return 'bg-bad';
+  if (lvl === 'warn' || lvl === 'warning' || lvl === 'medium') return 'bg-warn';
+  if (lvl === 'ok' || lvl === 'pass') return 'bg-ok';
+
+  if (typeof item.threshold === 'number' && item.value >= item.threshold) return 'bg-bad';
+
+  if (isWaterline) {
+    const pctVal = item.unit === 'ratio' ? item.value * 100 : item.value;
+    if (pctVal >= 90) return 'bg-bad';
+    if (pctVal >= 80) return 'bg-warn';
+    return 'bg-series-1';
+  }
+  return 'bg-series-1';
 }
 
 /** RCA 5-dimension ranking or generic metric/log ranking with horizontal bars. */
@@ -309,23 +356,30 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
     );
   }
 
-  const items = (data.items ?? []) as ValueRankingItem[];
+  const items = (data.items ?? []) as ValueRankingItemExt[];
   if (items.length === 0) {
     return <p className="m-0 text-[13px] text-dim">{t('blocks.missingData')}</p>;
   }
-  const maxVal = Math.max(1e-9, ...items.map(item => Math.abs(item.value || 0)));
+  const pctUnits = items.every(i => i.unit === '%' || i.unit === 'ratio');
+  const pctVals = items.map(i => (i.unit === 'ratio' ? i.value * 100 : i.value)).filter(Number.isFinite);
+  const isPercentWaterline =
+    pctUnits && pctVals.length > 0 && Math.min(...pctVals) >= 0 && Math.max(...pctVals) <= 100 && Math.max(...pctVals) >= 25;
+  const maxVal = isPercentWaterline
+    ? (items[0]?.unit === 'ratio' ? 1 : 100)
+    : Math.max(1e-9, ...items.map(item => Math.abs(item.value || 0)));
 
   return (
     <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
       {items.map((item, idx) => {
-        const pct = Math.max(4, Math.min(100, Math.round((Math.abs(item.value) / maxVal) * 100)));
+        const pct = item.value === 0 ? 0 : Math.max(2, Math.min(100, Math.round((Math.abs(item.value) / maxVal) * 100)));
+        const barColor = rankingBarClass(item, isPercentWaterline);
         return (
           <li key={`${item.label}-${idx}`} className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2 text-[13px] leading-5">
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="w-4 shrink-0 text-[12px] tabular-nums lining-nums text-dim">{idx + 1}</span>
                 {item.level && (
-                  <Badge tone={item.level === 'error' ? 'bad' : 'warn'}>
+                  <Badge tone={rankingLevelBadgeTone(item.level)}>
                     {t(`table.values.${item.level.toLowerCase()}`, { defaultValue: staticMode ? t('table.values.unknown') : item.level })}
                   </Badge>
                 )}
@@ -342,7 +396,7 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
               </span>
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-panel-2">
-              <div className="h-full rounded-full bg-accent-fg" style={{ width: `${pct}%` }} />
+              {pct > 0 && <div className={cx('h-full rounded-full', barColor)} style={{ width: `${pct}%` }} />}
             </div>
           </li>
         );
@@ -380,7 +434,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const { resolveTimelineEvent } = usePageLabels();
   const { timezone: pageTz, staticMode } = usePageRenderContext();
   const siteTz = useTimezone();
-  const timezone = pageTz || siteTz;
+  const timezone = pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [showAll, setShowAll] = useState(false);
   const events = data.events ?? [];
   if (events.length === 0) {
@@ -389,6 +443,23 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   if (hasPhaseTimeline(events)) {
     return <PhaseTimeline data={data} variant="dashboard" />;
   }
+
+  const distinctDays = new Set<string>();
+  const distinctYears = new Set<string>();
+  for (const ev of events) {
+    const abs = formatAbsDateTime(ev.at, timezone);
+    if (abs.length >= 10) {
+      distinctDays.add(abs.slice(0, 10));
+      distinctYears.add(abs.slice(0, 4));
+    }
+  }
+  const sameDay = distinctDays.size <= 1;
+  const sameYear = distinctYears.size <= 1;
+  const formatEventTime = (at: number): string => {
+    const abs = formatAbsDateTime(at, timezone);
+    if (abs.length < 16) return '—';
+    return sameDay ? abs.slice(11, 16) : sameYear ? abs.slice(5, 16) : abs;
+  };
 
   const useHorizontal = events.length <= TIMELINE_RAIL_MAX;
   const showHoriz = events.length >= 5 ? 'hidden @[560px]:block' : 'hidden @[460px]:block';
@@ -421,16 +492,16 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
                       {dot}
                     </Tooltip>
                   )}
-                  <time dateTime={iso} className="mt-1.5 text-[11px] tabular-nums lining-nums text-fg">
-                    {staticMode ? formatAbsDateTime(event.at, timezone) : formatClock(iso, timezone)}
+                  <time dateTime={iso} className="mt-1.5 whitespace-nowrap text-[11px] tabular-nums lining-nums text-fg">
+                    {formatEventTime(event.at)}
                   </time>
                   {staticMode ? (
-                    <span className="mt-0.5 line-clamp-2 max-w-[120px] break-words text-[11px] leading-4 text-muted">
+                    <span className="mt-0.5 line-clamp-2 max-w-[160px] break-words text-[11px] leading-4 text-muted">
                       {label}
                     </span>
                   ) : (
                     <Tooltip content={label}>
-                      <span className="mt-0.5 line-clamp-2 max-w-[120px] break-words text-[11px] leading-4 text-muted">
+                      <span className="mt-0.5 line-clamp-2 max-w-[160px] break-words text-[11px] leading-4 text-muted">
                         {label}
                       </span>
                     </Tooltip>
@@ -455,8 +526,14 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
           const iso = new Date(event.at).toISOString();
           const label = resolveTimelineEvent(event, eventFallback);
           const timeEl = (
-            <time dateTime={iso} className="w-16 shrink-0 tabular-nums lining-nums text-dim">
-              {staticMode ? formatAbsDateTime(event.at, timezone) : formatTime(iso, timezone)}
+            <time
+              dateTime={iso}
+              className={cx(
+                'shrink-0 whitespace-nowrap tabular-nums lining-nums text-dim',
+                sameDay ? 'min-w-[44px]' : 'min-w-[88px]',
+              )}
+            >
+              {formatEventTime(event.at)}
             </time>
           );
           return (
@@ -495,8 +572,14 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   );
 }
 
-function clipText(s: string, max: number): string {
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+function clipTopologyLabel(text: string, maxPx: number): string {
+  let px = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const w = text.charCodeAt(i) > 0x2e7f ? 10 : 6;
+    if (px + w > maxPx - 6) return `${text.slice(0, Math.max(1, i))}…`;
+    px += w;
+  }
+  return text;
 }
 
 /** Pure SVG 1–2 hop mini topology graph reusing the console's tier tokens. */
@@ -588,7 +671,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
                   ? 'var(--color-warn)'
                   : 'var(--color-topo-card-line)';
             const dotColor = bad ? 'var(--color-bad)' : warn ? 'var(--color-warn)' : 'var(--color-ok)';
-            const isCenter = id === data.center;
+            const isCenter = id === String(data.center) || (Boolean(data.center) && node.name === data.center);
             return (
               <g key={id}>
                 <title>{`${node.name}${kindLabel ? ` (${kindLabel})` : ''}`}</title>
@@ -619,7 +702,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
                   fontSize="10.5"
                   fontWeight={isCenter ? 600 : 400}
                 >
-                  {clipText(node.name, Math.max(6, Math.floor((box.w - 34) / 6.2)))}
+                  {clipTopologyLabel(node.name, box.w - 34)}
                 </text>
                 <circle cx={box.x + box.w - 9} cy={box.y + box.h / 2} r={3} fill={dotColor} />
               </g>
@@ -857,7 +940,7 @@ function LineOrAreaChart({
   const { t } = useTranslation('reports');
   const { timezone: pageTz } = usePageRenderContext();
   const siteTz = useTimezone();
-  const timezone = pageTz || siteTz;
+  const timezone = pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const gradId = useId();
   const series = data.series ?? [];
   const allPoints = series.flatMap(s => s.points);
@@ -880,8 +963,8 @@ function LineOrAreaChart({
   const minV = rawMinV > 0 && rawMinV < rawMaxV * 0.25 ? 0 : rawMinV;
   const maxV = rawMaxV === minV ? minV + 1 : rawMaxV;
 
-  const w = 480;
-  const h = compact ? 116 : 156;
+  const w = 640;
+  const h = compact ? 116 : 148;
   const padX = 8;
   const padY = 12;
   const paths = buildLinePaths(series, minT, maxT, minV, maxV, w, h, padX, padY);
@@ -892,6 +975,10 @@ function LineOrAreaChart({
   const spanT = Math.max(1, maxT - minT);
   const xOf = (ts: number) => padX + ((ts - minT) / spanT) * (w - padX * 2);
   const yOf = (val: number) => padY + (1 - (val - minV) / Math.max(1e-9, maxV - minV)) * (h - padY * 2);
+  const sameDay = dayKey(minT, timezone) === dayKey(maxT, timezone);
+  const timeFmt: Intl.DateTimeFormatOptions = sameDay
+    ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+    : { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 
   return (
     <div className="flex flex-col gap-2">
@@ -922,7 +1009,14 @@ function LineOrAreaChart({
         )}
       </div>
 
-      <svg viewBox={`0 0 ${w} ${h}`} className="block h-auto w-full overflow-visible" role="img" aria-label={t('chart.seriesAria')}>
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        preserveAspectRatio="none"
+        style={{ height: h }}
+        className="block w-full overflow-visible"
+        role="img"
+        aria-label={t('chart.seriesAria')}
+      >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={seriesStrokes[0]} stopOpacity="0.22" />
@@ -931,7 +1025,19 @@ function LineOrAreaChart({
         </defs>
         {[0, 0.5, 1].map(ratio => {
           const y = padY + ratio * (h - padY * 2);
-          return <line key={ratio} className="report-chart-grid" x1={padX} y1={y} x2={w - padX} y2={y} stroke="var(--color-panel-2)" strokeWidth="1" />;
+          return (
+            <line
+              key={ratio}
+              className="report-chart-grid"
+              x1={padX}
+              y1={y}
+              x2={w - padX}
+              y2={y}
+              stroke="var(--color-panel-2)"
+              strokeWidth="1"
+              vectorEffect="non-scaling-stroke"
+            />
+          );
         })}
         {hlStart !== undefined && hlEnd !== undefined && (
           <rect
@@ -952,6 +1058,7 @@ function LineOrAreaChart({
             stroke="var(--color-warn)"
             strokeDasharray="3 3"
             strokeWidth="1.2"
+            vectorEffect="non-scaling-stroke"
           />
         )}
         {thresholdVal !== null && (
@@ -963,6 +1070,7 @@ function LineOrAreaChart({
             stroke="var(--color-bad)"
             strokeDasharray="4 3"
             strokeWidth="1.2"
+            vectorEffect="non-scaling-stroke"
           />
         )}
         {(filled || series.length === 1) && paths[0]?.areaD && (
@@ -977,16 +1085,17 @@ function LineOrAreaChart({
             strokeWidth="1.8"
             strokeLinejoin="round"
             strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
           />
         ))}
       </svg>
 
       <div className="flex items-center justify-between text-[11px] tabular-nums lining-nums text-dim">
-        <span>{formatTime(new Date(minT).toISOString(), timezone)}</span>
+        <span>{formatDateTime(minT, timezone, timeFmt)}</span>
         <span>
           {formatMetricValue(minV, unit)} – {formatMetricValue(maxV, unit)}
         </span>
-        <span>{formatTime(new Date(maxT).toISOString(), timezone)}</span>
+        <span>{formatDateTime(maxT, timezone, timeFmt)}</span>
       </div>
     </div>
   );

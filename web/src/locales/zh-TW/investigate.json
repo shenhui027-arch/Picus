@@ -429,7 +429,8 @@
       "service": "服務",
       "datastore": "資料庫",
       "host": "主機",
-      "edge": "呼叫邊"
+      "edge": "呼叫邊",
+      "cache": "快取"
     },
     "change": {
       "instances": "實例數變化",

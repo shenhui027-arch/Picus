@@ -103,6 +103,81 @@ function safeRichText(raw: string): string {
   return raw.replace(/\{([^}|]+)\|/g, '($1|');
 }
 
+/** Visual length of a label where CJK glyphs count as ~1.8 Latin characters. */
+export function labelVisualLength(text: string): number {
+  let len = 0;
+  for (const ch of text) len += ch.charCodeAt(0) > 0x2e7f ? 1.8 : 1;
+  return len;
+}
+
+/** True when all axis strings look like Unix epoch millisecond timestamps. */
+export function isEpochMsValues(xs: readonly string[]): boolean {
+  return (
+    xs.length > 0 &&
+    xs.every(raw => {
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 1e11 && n <= 1e14;
+    })
+  );
+}
+
+const bucketUnitScale: Record<string, number> = {
+  us: 1e-3,
+  µs: 1e-3,
+  μs: 1e-3,
+  ms: 1,
+  s: 1e3,
+  m: 60e3,
+  min: 60e3,
+  h: 3600e3,
+  b: 1,
+  kb: 1e3,
+  kib: 1024,
+  mb: 1e6,
+  mib: 1024 ** 2,
+  gb: 1e9,
+  gib: 1024 ** 3,
+  '%': 1,
+};
+
+/** Parses histogram/latency bucket labels (e.g. "20ms", "≤ 0.5", "1s+", "≤ +Inf") into numeric order. */
+export function parseBucketOrder(raw: string): number | null {
+  const cleaned = raw.replace(/^[\s≤<>=~]+/, '').trim();
+  if (!cleaned) return null;
+  if (/^\+?inf(?:inity)?$/i.test(cleaned)) return Infinity;
+  const match = /^([+\-]?\d+(?:\.\d+)?)\s*(us|µs|μs|ms|s|min|m|h|b|kb|kib|mb|mib|gb|gib|%)?\+?$/i.exec(cleaned);
+  if (!match) return null;
+  const num = Number(match[1]);
+  if (!Number.isFinite(num)) return null;
+  const mult = match[2] ? (bucketUnitScale[match[2].toLowerCase()] ?? 1) : 1;
+  return num * mult;
+}
+
+/** Sorts heatmap Y buckets ascending (lowest bucket at index 0 / bottom) when all labels parse numerically. */
+export function sortHeatmapBuckets(raw: string[]): string[] {
+  if (raw.length < 2) return raw;
+  const parsed = raw.map(label => ({ label, order: parseBucketOrder(label) }));
+  if (parsed.some(item => item.order === null)) return raw;
+  return parsed.sort((a, b) => a.order! - b.order!).map(item => item.label);
+}
+
+/** True when a single-series bar chart represents a 0-100% capacity/waterline metric. */
+export function isPercentWaterlineChart(
+  data: ChartBlockData,
+  unit: string,
+  values: number[],
+  stacked: boolean,
+  seriesCount: number,
+): boolean {
+  if (stacked || seriesCount !== 1) return false;
+  if (data.scale === 'percent_fixed' || data.palette === 'capacity') {
+    return unit === '%' || unit === 'ratio' || data.scale === 'percent_fixed';
+  }
+  if (unit !== '%' && unit !== 'ratio') return false;
+  const pcts = values.filter(Number.isFinite).map(v => (unit === 'ratio' ? v * 100 : v));
+  return pcts.length > 0 && Math.min(...pcts) >= 0 && Math.max(...pcts) <= 100 && Math.max(...pcts) >= 25;
+}
+
 /** Middle-truncates long identifiers (hostnames, mount paths) while preserving both prefix and suffix. */
 export function middleEllipsis(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
@@ -309,12 +384,16 @@ function computeNiceAxisMin(
   return Math.max(0, minV - pad);
 }
 
-function resolveBarSemanticColor(semantic: string | undefined, rt: ReportChartTheme): string | null {
+export function resolveBarSemanticColor(semantic: string | undefined, rt: ReportChartTheme): string | null {
   switch (semantic) {
     case 'error':
+    case 'bad':
       return rt.colors.bad;
     case 'warn':
+    case 'warning':
       return rt.colors.warn;
+    case 'ok':
+      return rt.colors.ok;
     default:
       return null;
   }
@@ -643,8 +722,8 @@ function buildLineOrAreaOption(
   }
 
   const totalHeight = isSinglePanel
-    ? (compact ? 200 : 260) + (showBottomLegend ? 28 : 0)
-    : (compact ? 280 : 340) + (showBottomLegend ? 28 : 0);
+    ? (compact ? 200 : 236) + (showBottomLegend ? 28 : 0)
+    : (compact ? 260 : 300) + (showBottomLegend ? 28 : 0);
 
   const rightPad = useEndLabel ? (isSlide ? 140 : 112) : rt.grid.right;
   const grids = isSinglePanel
@@ -652,7 +731,7 @@ function buildLineOrAreaOption(
         {
           top: 28,
           right: rightPad,
-          bottom: showBottomLegend ? 54 : rt.grid.bottom,
+          bottom: showBottomLegend ? 50 : 24,
           left: isSlide ? 12 : rt.grid.left,
           outerBoundsMode: 'same',
           outerBoundsContain: 'axisLabel',
@@ -1069,7 +1148,8 @@ function buildBarOption(
   const labels: string[] = [];
   const labelKeys = new Map<string, string>();
   const seriesNames: string[] = [];
-  const seriesSemantic = new Map<string, string>();
+  const cellSemantic = new Map<string, Map<string, string>>();
+  const seriesRowSemantics = new Map<string, Set<string>>();
   const matrix = new Map<string, Map<string, number>>();
   const allValues: number[] = [];
 
@@ -1078,11 +1158,27 @@ function buildBarOption(
     if (r.key) labelKeys.set(r.label, r.key);
     const sName = r.series || 'value';
     if (!seriesNames.includes(sName)) seriesNames.push(sName);
-    if (r.semantic && !seriesSemantic.has(sName)) seriesSemantic.set(sName, r.semantic);
+    if (r.semantic) {
+      const semRow = cellSemantic.get(r.label) ?? new Map<string, string>();
+      semRow.set(sName, r.semantic);
+      cellSemantic.set(r.label, semRow);
+    }
+    const semSet = seriesRowSemantics.get(sName) ?? new Set<string>();
+    semSet.add(r.semantic ?? '');
+    seriesRowSemantics.set(sName, semSet);
     const g = matrix.get(r.label) ?? new Map<string, number>();
     const nextVal = (g.get(sName) ?? 0) + r.value;
     g.set(sName, nextVal);
     matrix.set(r.label, g);
+  }
+  const seriesSemantic = new Map<string, string>();
+  if (seriesNames.length > 1) {
+    for (const [sName, semSet] of seriesRowSemantics.entries()) {
+      if (semSet.size === 1) {
+        const [only] = semSet;
+        if (only) seriesSemantic.set(sName, only);
+      }
+    }
   }
   for (const g of matrix.values()) {
     if (stacked) {
@@ -1096,13 +1192,15 @@ function buildBarOption(
 
   const unit = data.unit || rows[0]?.unit || '';
   const scale = pickScale(allValues, unit);
+  const hasLongLabels = labels.some(l => labelVisualLength(l) > 12);
   const horizontal =
     data.orientation === 'horizontal' ||
-    (data.orientation !== 'vertical' && !stacked && (data.palette === 'rank' || labels.length > 8));
+    (data.orientation !== 'vertical' && !stacked && (data.palette === 'rank' || labels.length > 8 || hasLongLabels));
+  const rotateLabels = !horizontal && labels.length >= 4 && labels.some(l => labelVisualLength(l) > 10);
   const highlightIds = new Set(data.highlight?.ids ?? []);
   const thresholdVal = resolveThreshold(data);
   const showLegend = seriesNames.length > 1;
-  const isPercentFixed = data.scale === 'percent_fixed' && !stacked;
+  const isPercentFixed = isPercentWaterlineChart(data, unit, allValues, stacked, seriesNames.length);
   const directLabeledSingle = !stacked && seriesNames.length === 1;
 
   const catAxis = {
@@ -1115,8 +1213,10 @@ function buildBarOption(
       color: rt.colors.text,
       fontFamily: rt.fontFamily,
       fontSize: rt.fontSize.label,
-      formatter: (val: string) => safeRichText(middleEllipsis(val, horizontal ? 28 : 16)),
-      hideOverlap: !horizontal,
+      rotate: rotateLabels ? 30 : 0,
+      interval: rotateLabels && labels.length <= 12 ? 0 : undefined,
+      formatter: (val: string) => safeRichText(middleEllipsis(val, horizontal ? 28 : rotateLabels ? 18 : 16)),
+      hideOverlap: !horizontal && !rotateLabels,
     },
   };
 
@@ -1181,9 +1281,10 @@ function buildBarOption(
   const badThreshold = extraThresholds.find(t => t.tone === 'bad')?.value ?? thresholdVal;
   const warnThreshold = extraThresholds.find(t => t.tone === 'warn')?.value;
 
+  let catCursor = 0;
   const echartsSeries = seriesNames.map((sName, idx) => {
     const semColor = resolveBarSemanticColor(seriesSemantic.get(sName), rt);
-    const baseColor = semColor ?? rt.colors.categorical[idx % rt.colors.categorical.length];
+    const baseColor = semColor ?? rt.colors.categorical[catCursor++ % rt.colors.categorical.length];
     return {
       name: sName,
       type: 'bar' as const,
@@ -1235,11 +1336,17 @@ function buildBarOption(
           if (warnThreshold !== undefined && v >= warnThreshold) {
             return { value: v, itemStyle: { color: rt.colors.warn, borderRadius: 0 } };
           }
-          if (isPercentFixed && extraThresholds.length > 0) {
-            const pctVal = unit === 'ratio' ? v * 100 : v;
-            if (pctVal >= 90) return { value: v, itemStyle: { color: rt.colors.bad, borderRadius: 0 } };
-            if (pctVal >= 80) return { value: v, itemStyle: { color: rt.colors.warn, borderRadius: 0 } };
+        }
+        if (!seriesSemantic.has(sName)) {
+          const cellSemColor = resolveBarSemanticColor(cellSemantic.get(label)?.get(sName), rt);
+          if (cellSemColor) {
+            return { value: v, itemStyle: { color: cellSemColor, borderRadius: 0 } };
           }
+        }
+        if (directLabeledSingle && isPercentFixed) {
+          const pctVal = unit === 'ratio' ? v * 100 : v;
+          if (pctVal >= 90) return { value: v, itemStyle: { color: rt.colors.bad, borderRadius: 0 } };
+          if (pctVal >= 80) return { value: v, itemStyle: { color: rt.colors.warn, borderRadius: 0 } };
         }
         return v;
       }),
@@ -1247,10 +1354,8 @@ function buildBarOption(
   });
 
   const dynHeight = horizontal
-    ? Math.max(compact ? 180 : 216, Math.min(380, labels.length * 30 + (showLegend ? 56 : 32)))
-    : compact
-      ? 200
-      : 240;
+    ? Math.max(108, Math.min(380, labels.length * 30 + (showLegend ? 52 : 28)))
+    : (compact ? 196 : 220) + (rotateLabels ? 20 : 0);
 
   return {
     needsSankey: false,
@@ -1292,7 +1397,7 @@ function buildBarOption(
       grid: {
         top: !directLabeledSingle && scale.unit ? 26 : directLabeledSingle && !horizontal ? 24 : 12,
         right: horizontal && directLabeledSingle ? (isSlide ? 84 : 72) : rt.grid.right,
-        bottom: showLegend ? 40 : 18,
+        bottom: showLegend ? 36 : horizontal ? 8 : rotateLabels ? 36 : 18,
         left: isSlide ? 12 : rt.grid.left,
         outerBoundsMode: 'same',
         outerBoundsContain: 'axisLabel',
@@ -1506,19 +1611,22 @@ function buildHeatmapOption(
   const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
   const { timezone, compact } = opts;
 
-  const xs: string[] = [];
-  const ys: string[] = [];
+  const rawXs: string[] = [];
+  const rawYs: string[] = [];
   for (const p of pts) {
     const xKey = String(p.x);
     const yKey = String(p.y);
-    if (!xs.includes(xKey)) xs.push(xKey);
-    if (!ys.includes(yKey)) ys.push(yKey);
+    if (!rawXs.includes(xKey)) rawXs.push(xKey);
+    if (!rawYs.includes(yKey)) rawYs.push(yKey);
   }
+  const isTimeX = Boolean(data.time_x) || isEpochMsValues(rawXs);
+  const xs = isTimeX ? [...rawXs].sort((a, b) => Number(a) - Number(b)) : rawXs;
+  const sortedYs = sortHeatmapBuckets(rawYs);
   const xIndex = new Map(xs.map((x, idx) => [x, idx]));
-  const yIndex = new Map(ys.map((y, idx) => [y, idx]));
+  const yIndex = new Map(sortedYs.map((y, idx) => [y, idx]));
   const spanMs = xs.length > 1 ? Math.abs(Number(xs[xs.length - 1]) - Number(xs[0])) : 0;
   const formatX = (value: string) =>
-    data.time_x && Number.isFinite(Number(value))
+    isTimeX && Number.isFinite(Number(value))
       ? formatTimePoint(Number(value), timezone, spanMs || 3_600_000)
       : value;
 
@@ -1537,8 +1645,8 @@ function buildHeatmapOption(
 
   return {
     needsSankey: false,
-    height: Math.max(compact ? 190 : 228, Math.min(360, ys.length * 26 + 70)),
-    summaryText: `${xs.length} × ${ys.length} heatmap`,
+    height: Math.max(compact ? 184 : 200, Math.min(360, sortedYs.length * 28 + 72)),
+    summaryText: `${xs.length} × ${sortedYs.length} heatmap`,
     option: {
       animation: isStatic ? false : undefined,
       tooltip: isStatic
@@ -1550,7 +1658,7 @@ function buildHeatmapOption(
               const item = raw as { value?: [number, number, number] };
               const [xi, yi, val] = item.value ?? [0, 0, 0];
               const formatted = formatScaledValue(val, scale, true);
-              return `${safeRichText(formatX(xs[xi] ?? ''))} · ${safeRichText(ys[yi] ?? '')}\n${safeRichText(formatted)}`;
+              return `${safeRichText(formatX(xs[xi] ?? ''))} · ${safeRichText(sortedYs[yi] ?? '')}\n${safeRichText(formatted)}`;
             },
           },
       grid: {
@@ -1571,7 +1679,7 @@ function buildHeatmapOption(
       },
       yAxis: {
         type: 'category',
-        data: ys,
+        data: sortedYs,
         axisLine: { lineStyle: { color: rt.colors.axis } },
         axisTick: { show: false },
         splitArea: { show: false },
@@ -1686,7 +1794,7 @@ function buildGaugeOption(
 
   return {
     needsSankey: false,
-    height: opts.compact ? 96 : 112,
+    height: opts.compact ? 88 : 96,
     summaryText: formattedVal,
     option: {
       animation: isStatic ? false : undefined,
@@ -1697,7 +1805,7 @@ function buildGaugeOption(
             trigger: 'item',
             formatter: () => safeRichText(formattedVal),
           },
-      grid: { top: 22, right: isSlide ? 96 : 84, bottom: 26, left: 10 },
+      grid: { top: 18, right: isSlide ? 96 : 84, bottom: 22, left: 10 },
       xAxis: {
         type: 'value',
         min: 0,

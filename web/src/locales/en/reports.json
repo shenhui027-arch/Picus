@@ -625,7 +625,8 @@
   "checklist": {
     "pass": "Pass",
     "fail": "Fail",
-    "unknown": "Unverified"
+    "unknown": "Unverified",
+    "passedSummary": "{{passed}}/{{total}} passed"
   },
   "actions": {
     "kind": {
@@ -975,7 +976,8 @@
       "incidentsByService": "Incidents by service",
       "repeatedAlertRules": "Most repeated alert rules",
       "majorIncidents": "P1/P2 incidents",
-      "postmortemActions": "Actions from postmortems"
+      "postmortemActions": "Actions from postmortems",
+      "latencyQuantiles": "Latency percentiles"
     },
     "metrics": {
       "latest": "Latest",

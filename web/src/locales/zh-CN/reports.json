@@ -622,7 +622,8 @@
   "checklist": {
     "pass": "通过",
     "fail": "未通过",
-    "unknown": "待确认"
+    "unknown": "待确认",
+    "passedSummary": "{{passed}}/{{total}} 通过"
   },
   "actions": {
     "kind": {
@@ -962,7 +963,8 @@
       "incidentsByService": "按服务的事件数",
       "repeatedAlertRules": "重复触发最多的告警规则",
       "majorIncidents": "P1/P2 事件",
-      "postmortemActions": "来自复盘的改进措施"
+      "postmortemActions": "来自复盘的改进措施",
+      "latencyQuantiles": "延迟分位"
     },
     "metrics": {
       "latest": "最新值",

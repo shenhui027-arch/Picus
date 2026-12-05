@@ -234,7 +234,7 @@ export default function ChartBlock({
             <p className="m-0 text-xs text-dim">{degraded.headline}</p>
           )}
           {showInteractiveLegend && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-panel-2/70 pt-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-panel-2/70 pt-2 text-xs">
               {lineVisuals.map(vis => {
                 const isHidden = hiddenSeries.has(vis.name);
                 const unitTag = data.axis_units ? formatUnitLabel(vis.unit) : '';
