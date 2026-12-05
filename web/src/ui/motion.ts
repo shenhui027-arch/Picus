@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type AnimationEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type AnimationEvent, type CSSProperties, type RefObject } from 'react';
 
 /**
  * Ids that showed up after the list first rendered: those rows animate in, the ones that were
@@ -46,4 +46,87 @@ export function useLeaving() {
           }
         : {},
   };
+}
+
+type IndicatorBox = { left: number; top: number; width: number; height: number };
+
+const sameBox = (a: IndicatorBox, b: IndicatorBox) =>
+  a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
+
+/** Where each named strip's marker was when it went away, so a strip the page rebuilds picks up from there. */
+const lastPlaces = new Map<string, { box: IndicatorBox; at: number }>();
+const CARRY_OVER_MS = 1500;
+
+/**
+ * Where the selected item of a strip sits (`selector` finds it inside `container`), for a marker that
+ * slides from the old choice to the new one. The first placement lands without moving; later ones
+ * travel. A strip with a `name` that the page rebuilds on a switch (a tab kept in the address) starts
+ * from where its previous copy left the marker. It follows the item as the strip resizes or loads its
+ * font. `container` must be the marker's positioned parent.
+ */
+export function useActiveIndicator(container: RefObject<HTMLElement | null>, selector: string, name?: string) {
+  const [box, setBox] = useState<IndicatorBox | null>(null);
+  const placed = useRef(false);
+  const current = useRef<IndicatorBox | null>(null);
+
+  useLayoutEffect(() => {
+    const el = container.current;
+    if (!el) return;
+    let first = true;
+    let frame = 0;
+    const measure = () => {
+      const active = el.querySelector<HTMLElement>(selector);
+      const next = active
+        ? { left: active.offsetLeft, top: active.offsetTop, width: active.offsetWidth, height: active.offsetHeight }
+        : null;
+      if (first) {
+        first = false;
+        const before = name ? lastPlaces.get(name) : undefined;
+        if (before && next && performance.now() - before.at < CARRY_OVER_MS && !sameBox(before.box, next)) {
+          current.current = before.box;
+          setBox(before.box);
+          frame = requestAnimationFrame(() => {
+            frame = requestAnimationFrame(() => {
+              placed.current = true;
+              current.current = next;
+              setBox(next);
+            });
+          });
+          return;
+        }
+      }
+      current.current = next;
+      setBox(prev => (prev && next && sameBox(prev, next) ? prev : next));
+    };
+    measure();
+    const mutations = new MutationObserver(measure);
+    mutations.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state', 'aria-checked'] });
+    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    sizes?.observe(el);
+    for (const child of Array.from(el.children)) sizes?.observe(child);
+    let live = true;
+    void document.fonts?.ready.then(() => { if (live) measure(); });
+    return () => {
+      live = false;
+      cancelAnimationFrame(frame);
+      mutations.disconnect();
+      sizes?.disconnect();
+      if (name && current.current) lastPlaces.set(name, { box: current.current, at: performance.now() });
+    };
+  }, [container, selector, name]);
+
+  const animate = placed.current;
+  useEffect(() => {
+    if (box) placed.current = true;
+  }, [box]);
+
+  const style: CSSProperties | undefined = box
+    ? { transform: `translate(${box.left}px, ${box.top}px)`, width: box.width, height: box.height }
+    : undefined;
+  return { box, style, animate };
+}
+
+/** `relative` unless the caller already positions the strip (a sticky tab bar): the marker needs a positioned parent. */
+export function anchorFor(className?: string): string {
+  return /(^|\s)(sticky|absolute|fixed|relative)(\s|$)/.test(className ?? '') ? '' : 'relative';
 }
