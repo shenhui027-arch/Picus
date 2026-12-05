@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
+import { Badge, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { formatMetricValue, splitMetricValue } from '../format';
 import { usePageLabels } from '../labels';
@@ -747,6 +748,23 @@ function MosaicStackedBar({ data }: { data: ChartBlockData }) {
   );
 }
 
+function aggregateBarCategories(categories: ChartBlockData['categories']) {
+  const rows = categories ?? [];
+  const order: string[] = [];
+  const byLabel = new Map<string, { label: string; value: number; unit?: string; semantic?: string }>();
+  for (const c of rows) {
+    const existing = byLabel.get(c.label);
+    if (existing) {
+      existing.value += c.value;
+      if (!existing.semantic && c.semantic) existing.semantic = c.semantic;
+    } else {
+      order.push(c.label);
+      byLabel.set(c.label, { label: c.label, value: c.value, unit: c.unit, semantic: c.semantic });
+    }
+  }
+  return order.map(lbl => byLabel.get(lbl)!);
+}
+
 function MosaicBars({
   data,
   showText,
@@ -756,11 +774,11 @@ function MosaicBars({
   showText: boolean;
   maxRows?: number;
 }) {
-  const rows = data.categories ?? [];
+  const rows = aggregateBarCategories(data.categories);
   if (rows.length === 0) return null;
 
   if (data.orientation === 'vertical') {
-    const shown = rows.slice(-10);
+    const shown = rows.slice(-12);
     const maxVal = Math.max(1e-9, ...shown.map(r => Math.abs(r.value)));
     return (
       <div className="flex h-full items-end gap-1 pt-1" aria-hidden="true">
@@ -1449,17 +1467,25 @@ function CoverSpark({ data }: { data: ChartBlockDataExt }) {
         ))}
       </svg>
       <div className="flex min-w-0 items-center gap-3 text-[11px] leading-[16px]">
-        {paths.slice(0, 2).map((p, idx) => (
-          <span key={idx} className="flex min-w-0 items-center gap-1.5">
-            <span aria-hidden className="h-[2px] w-2.5 shrink-0 rounded-full" style={{ background: p.color }} />
-            <span className="truncate text-dim">{p.visual?.name}</span>
-            {p.visual?.lastValue !== null && p.visual?.lastValue !== undefined && (
-              <span className="shrink-0 font-medium tabular-nums lining-nums text-fg">
-                {formatMetricValue(p.visual.lastValue, p.visual.unit)}
-              </span>
-            )}
-          </span>
-        ))}
+        {paths.slice(0, 2).map((p, idx) => {
+          const seriesName = p.visual?.name ?? '';
+          const valText =
+            p.visual?.lastValue !== null && p.visual?.lastValue !== undefined
+              ? formatMetricValue(p.visual.lastValue, p.visual.unit)
+              : '';
+          const fullTitle = valText ? `${seriesName} ${valText}` : seriesName;
+          return (
+            <span key={idx} className="flex min-w-0 items-center gap-1.5" title={fullTitle || undefined}>
+              <span aria-hidden className="h-[2px] w-2.5 shrink-0 rounded-full" style={{ background: p.color }} />
+              <span className="min-w-0 truncate text-dim" title={seriesName || undefined}>{seriesName}</span>
+              {valText && (
+                <span className="shrink-0 font-medium tabular-nums lining-nums text-fg">
+                  {valText}
+                </span>
+              )}
+            </span>
+          );
+        })}
       </div>
     </div>
   );
@@ -1606,7 +1632,18 @@ function CoverStats({ data }: { data: StatsBlockData }) {
     <div className="grid auto-cols-fr grid-flow-col gap-4">
       {items.map((item, idx) => {
         const split = splitMetricValue(item.value, item.unit);
-        const tone = item.compare?.tone === 'bad' ? 'text-bad' : item.compare?.tone === 'ok' ? 'text-ok' : 'text-fg';
+        // Stock risk guard: lower_better with positive value never turns the headline figure green.
+        const stockRisk =
+          item.polarity === 'lower_better' &&
+          typeof item.value === 'number' &&
+          item.value > 0 &&
+          item.compare?.tone === 'ok';
+        const tone =
+          item.compare?.tone === 'bad'
+            ? 'text-bad'
+            : !stockRisk && item.compare?.tone === 'ok'
+              ? 'text-ok'
+              : 'text-fg';
         return (
           <div key={idx} className="min-w-0">
             <div className={cx('flex items-baseline gap-0.5 truncate tabular-nums lining-nums', tone)}>
@@ -1700,8 +1737,47 @@ function CoverMiniVisual({ block }: { block: AnyBlock }) {
     const raw = data as ChartBlockData;
     const kind = block.type === 'sparkline' ? 'line' : resolveChartKind(block, raw);
     if (kind === 'line' || kind === 'area') return <CoverSpark data={raw} />;
-    if (kind === 'bar' || kind === 'stacked_bar') {
-      const rows = [...(raw.categories ?? [])]
+    if (kind === 'stacked_bar' || Boolean(raw.stack)) {
+      const uniqueLabels: string[] = [];
+      for (const c of raw.categories ?? []) {
+        if (!uniqueLabels.includes(c.label)) uniqueLabels.push(c.label);
+      }
+      return (
+        <div className="flex flex-col gap-1">
+          <div className="h-[44px]">
+            <MosaicStackedBar data={raw} />
+          </div>
+          {uniqueLabels.length >= 2 && (
+            <div className="flex items-center justify-between gap-2 text-[10px] leading-[14px] tabular-nums lining-nums text-dim">
+              <span className="truncate">{uniqueLabels[0]}</span>
+              <span className="truncate">{uniqueLabels[uniqueLabels.length - 1]}</span>
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (kind === 'bar') {
+      const isTimeOrderedBar =
+        raw.orientation === 'vertical' ||
+        Boolean(raw.time_x) ||
+        (raw.orientation !== 'horizontal' && raw.palette !== 'rank' && (raw.categories ?? []).some(c => typeof c.at === 'number'));
+      if (isTimeOrderedBar) {
+        const aggregated = aggregateBarCategories(raw.categories);
+        return (
+          <div className="flex flex-col gap-1">
+            <div className="h-[44px]">
+              <MosaicBars data={{ ...raw, orientation: 'vertical' }} showText={false} />
+            </div>
+            {aggregated.length >= 2 && (
+              <div className="flex items-center justify-between gap-2 text-[10px] leading-[14px] tabular-nums lining-nums text-dim">
+                <span className="truncate">{aggregated[0].label}</span>
+                <span className="truncate">{aggregated[aggregated.length - 1].label}</span>
+              </div>
+            )}
+          </div>
+        );
+      }
+      const rows = aggregateBarCategories(raw.categories)
         .sort((a, b) => b.value - a.value)
         .slice(0, 3)
         .map(c => ({ label: c.label, value: c.value, display: formatMetricValue(c.value, c.unit || raw.unit) }));
@@ -1714,6 +1790,13 @@ function CoverMiniVisual({ block }: { block: AnyBlock }) {
       return <CoverSegments parts={parts} />;
     }
     if ((kind === 'gauge' || kind === 'progress') && raw.field) return <CoverMeter field={raw.field} />;
+    if (kind === 'heatmap') {
+      return (
+        <div className="h-[60px]">
+          <MosaicHeatmap data={raw} />
+        </div>
+      );
+    }
     return (
       <div className="max-h-[76px] overflow-hidden">
         <PreviewChartSvg data={{ ...raw, kind }} compact />
@@ -1869,7 +1952,7 @@ export const reportCardClass = cx(
 
 /** Secondary actions stay out of the way until the card is hovered or focused; always shown on touch. */
 export const cardActionsClass = cx(
-  'flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity motion-fast',
+  'flex shrink-0 items-center gap-1.5 opacity-0 transition-opacity motion-fast sm:gap-0.5',
   'group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
 );
 
@@ -1958,24 +2041,40 @@ export function CoverPreview({
   // Investigation reports often repeat the headline as the summary; show it once.
   const headlineNote = note && note.trim() !== resolvedTitle.trim() ? note : '';
 
+  const trimmedTitle = resolvedTitle.trim();
+  const trimmedObject = (object ?? '').trim();
+  const kindLabel = kind ? t(`kinds.${kind}`, { defaultValue: '' }).trim() : '';
+  const trimmedTemplate = (templateLabel ?? '').trim();
   const eyebrowParts = [
-    kind ? t(`kinds.${kind}`, { defaultValue: '' }) : '',
-    templateLabel && templateLabel !== resolvedTitle ? templateLabel : '',
-    object && object !== resolvedTitle ? object : '',
+    trimmedObject && trimmedObject !== trimmedTitle ? trimmedObject : '',
+    kindLabel && kindLabel !== trimmedTitle ? kindLabel : '',
+    trimmedTemplate && trimmedTemplate !== trimmedTitle ? trimmedTemplate : '',
   ].filter((part, idx, arr) => Boolean(part) && arr.indexOf(part) === idx);
+  const hasLeadingObject = Boolean(trimmedObject && eyebrowParts[0] === trimmedObject);
 
   return (
     <div className={cx('relative flex w-full flex-col p-4 text-left', primaryVisual ? 'h-[200px]' : 'min-h-[148px] flex-1')}>
       {(eyebrowParts.length > 0 || example || partial) && (
         <div className="mb-2 flex items-center justify-between gap-2 text-[11px] leading-[16px]">
-          <span className="min-w-0 truncate text-dim">{eyebrowParts.join(' · ')}</span>
+          <span className="min-w-0 truncate text-dim" title={eyebrowParts.join(' · ') || undefined}>
+            {hasLeadingObject ? (
+              <>
+                <span className="font-medium text-muted">{eyebrowParts[0]}</span>
+                {eyebrowParts.length > 1 && ` · ${eyebrowParts.slice(1).join(' · ')}`}
+              </>
+            ) : (
+              eyebrowParts.join(' · ')
+            )}
+          </span>
           {(example || partial) && (
             <span className="flex shrink-0 items-center gap-1.5">
               {example && <span className="text-dim">{t('templates.exampleBadge')}</span>}
               {partial && (
-                <span className="rounded bg-warn-soft px-1.5 py-px font-medium text-warn">
-                  {t('gallery.partialBadge')}
-                </span>
+                <Tooltip content={t('detail.partialNotice')}>
+                  <span tabIndex={0} className="relative z-10 inline-flex shrink-0 rounded outline-offset-2">
+                    <Badge tone="warn">{t('gallery.partialBadge')}</Badge>
+                  </span>
+                </Tooltip>
               )}
             </span>
           )}

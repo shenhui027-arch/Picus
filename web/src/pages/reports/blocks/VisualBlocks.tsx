@@ -71,9 +71,9 @@ function RcaCandidateRow({
 }) {
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
-  const { timezone: pageTz, staticMode } = usePageRenderContext();
+  const { timezone: pageTz, staticMode, exportMeta } = usePageRenderContext();
   const siteTz = useTimezone();
-  const timezone = pageTz || siteTz;
+  const timezone = exportMeta?.timezone || pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const hasRanks =
     (item.coverage ?? 0) > 0 ||
     Boolean(item.ranks && Object.values(item.ranks).some(v => typeof v === 'number' && v > 0));
@@ -95,9 +95,11 @@ function RcaCandidateRow({
   const mergedRefs = [...new Set([...(item.refs ?? []), ...reasonParts.refs])];
   const supports = (item.supports ?? []).map(asSupport);
   const against = (item.against ?? []).map(asSupport);
-  const onsetStr = item.onset?.start && !Number.isNaN(Date.parse(item.onset.start))
-    ? formatClock(item.onset.start, timezone)
+  const onsetValid = Boolean(item.onset?.start && !Number.isNaN(Date.parse(item.onset.start)));
+  const onsetStr = onsetValid
+    ? formatDateTime(item.onset!.start!, timezone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     : item.onset?.start;
+  const onsetFull = onsetValid ? formatClock(item.onset!.start!, timezone, true) : undefined;
   const firstFailure = item.first_failure?.service
     ? `${item.first_failure.service}${item.first_failure.operation ? ` · ${item.first_failure.operation}` : ''}${item.first_failure.peer ? ` → ${item.first_failure.peer}` : ''}`
     : null;
@@ -198,7 +200,7 @@ function RcaCandidateRow({
             </span>
           )}
           {onsetStr && (
-            <span>
+            <span title={onsetFull}>
               {tInv('onset')} <span className="font-mono text-code-fg">{onsetStr}</span>
             </span>
           )}
@@ -432,9 +434,9 @@ function eventDotClass(kind: string): string {
 export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
-  const { timezone: pageTz, staticMode } = usePageRenderContext();
+  const { timezone: pageTz, staticMode, exportMeta } = usePageRenderContext();
   const siteTz = useTimezone();
-  const timezone = pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const timezone = exportMeta?.timezone || pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [showAll, setShowAll] = useState(false);
   const events = data.events ?? [];
   if (events.length === 0) {
@@ -492,7 +494,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
                       {dot}
                     </Tooltip>
                   )}
-                  <time dateTime={iso} className="mt-1.5 whitespace-nowrap text-[11px] tabular-nums lining-nums text-fg">
+                  <time dateTime={iso} title={fullClock} className="mt-1.5 whitespace-nowrap text-[11px] tabular-nums lining-nums text-fg">
                     {formatEventTime(event.at)}
                   </time>
                   {staticMode ? (
@@ -528,6 +530,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
           const timeEl = (
             <time
               dateTime={iso}
+              title={formatClock(iso, timezone, true)}
               className={cx(
                 'shrink-0 whitespace-nowrap tabular-nums lining-nums text-dim',
                 sameDay ? 'min-w-[44px]' : 'min-w-[88px]',
@@ -780,17 +783,19 @@ export function WaterfallBlock({
       )}
 
       <div className="overflow-x-auto print:overflow-visible">
-        <TraceWaterfall
-          spans={spans}
-          startTime={baseStart}
-          totalDurationMs={totalDuration}
-          flat={isRanges}
-          compact
-          maxAttributes={8}
-          operationHeader={t('waterfall.operation')}
-          formatSpanDuration={(ms) => formatMetricValue(ms, 'ms')}
-          emptyDetailsLabel={t('waterfall.durationLabel', { value: '' }).trim()}
-        />
+        <div className={cx(!staticMode && 'min-w-[460px] print:min-w-0')}>
+          <TraceWaterfall
+            spans={spans}
+            startTime={baseStart}
+            totalDurationMs={totalDuration}
+            flat={isRanges}
+            compact
+            maxAttributes={8}
+            operationHeader={t('waterfall.operation')}
+            formatSpanDuration={(ms) => formatMetricValue(ms, 'ms')}
+            emptyDetailsLabel={t('waterfall.durationLabel', { value: '' }).trim()}
+          />
+        </div>
       </div>
 
       {(truncated || (typeof data.total === 'number' && data.total > rows.length)) && (
@@ -833,9 +838,9 @@ export function LogExcerptBlock({
   truncated?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const { timezone: pageTz, staticMode } = usePageRenderContext();
+  const { timezone: pageTz, staticMode, exportMeta } = usePageRenderContext();
   const siteTz = useTimezone();
-  const timezone = pageTz || siteTz;
+  const timezone = exportMeta?.timezone || pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const lines = data.lines ?? [];
   if (lines.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
@@ -1175,10 +1180,12 @@ function StaticChartView({
   blockKey?: string;
   compact?: boolean;
 }) {
+  const { i18n } = useTranslation('reports');
   const { resolveSliceLabel } = usePageLabels();
   const { prerenderedCharts, exportTheme = 'light', timezone: pageTz } = usePageRenderContext();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
+  const language = i18n.resolvedLanguage || i18n.language;
 
   const pre = blockKey ? prerenderedCharts?.get(blockKey) : undefined;
   const [asyncChart, setAsyncChart] = useState<PrerenderedChart | null>(null);
@@ -1193,6 +1200,7 @@ function StaticChartView({
           width: 720,
           compact,
           timezone,
+          language,
           resolveSliceLabel,
         }),
       )
@@ -1205,7 +1213,7 @@ function StaticChartView({
     return () => {
       cancelled = true;
     };
-  }, [pre, data, exportTheme, compact, timezone, resolveSliceLabel]);
+  }, [pre, data, exportTheme, compact, timezone, language, resolveSliceLabel]);
 
   const rendered = pre ?? asyncChart;
   if (!rendered) {

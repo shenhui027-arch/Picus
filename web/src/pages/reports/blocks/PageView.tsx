@@ -1156,7 +1156,7 @@ export function PageView({
     let extraRefs: string[] = [];
     let merged = false;
     let detail: { body: string; interpolations?: Interpolation[] } | null = null;
-    const filtered: ResolvedBlock[] = [];
+    const afterCalloutMerge: ResolvedBlock[] = [];
 
     for (const block of blocks ?? []) {
       if (!merged && summaryTrimmed && block.type === 'callout' && !block.fold) {
@@ -1179,7 +1179,14 @@ export function PageView({
           continue;
         }
       }
-      if (!preview && !detail && block.key === 'context' && block.type === 'text') {
+      afterCalloutMerge.push(block);
+    }
+
+    // Keep conclusion callout -> KPI -> context reading order when an unmerged callout remains in the body.
+    const hasBodyCallout = afterCalloutMerge.some(b => b.type === 'callout' && !b.fold && b.state !== 'missing');
+    const filtered: ResolvedBlock[] = [];
+    for (const block of afterCalloutMerge) {
+      if (!preview && !hasBodyCallout && !detail && block.key === 'context' && block.type === 'text') {
         const textData = (block.data ?? {}) as TextBlockData;
         const textBody = textData.body ?? '';
         if (textBody.trim() && textBody.trim() !== summaryTrimmed) {
@@ -1302,17 +1309,33 @@ export function PageView({
   const observeDash = dash.observe;
   useEffect(() => observeDash(), [observeDash, packedSignature]);
   useDashGlide(rootRef, dash.explicit, packedSignature);
-  const hasHeaderContent = Boolean(
-    headerTitle ||
-      headerSummary ||
-      headerPoints.length > 0 ||
-      promotedDetail ||
-      keyEvidenceRows.length > 0 ||
-      keyCheckItems.length > 0 ||
-      header.verdict ||
-      (header.badges?.length ?? 0) > 0 ||
-      (!hideTitle && conclusionRefs.length > 0),
+  const pageTitleTrimmed = (exportMeta?.reportTitle ?? '').trim();
+  const summaryDuplicatesPageTitle = Boolean(
+    pageTitleTrimmed &&
+      headerSummary.trim() === pageTitleTrimmed &&
+      (!headerTitle || headerTitle.trim() === pageTitleTrimmed),
   );
+  const skipDuplicateHeader =
+    summaryDuplicatesPageTitle &&
+    headerPoints.length === 0 &&
+    !header.verdict &&
+    !promotedDetail &&
+    keyEvidenceRows.length === 0 &&
+    keyCheckItems.length === 0 &&
+    (header.badges?.length ?? 0) === 0;
+  const hasHeaderContent =
+    !skipDuplicateHeader &&
+    Boolean(
+      headerTitle ||
+        headerSummary ||
+        headerPoints.length > 0 ||
+        promotedDetail ||
+        keyEvidenceRows.length > 0 ||
+        keyCheckItems.length > 0 ||
+        header.verdict ||
+        (header.badges?.length ?? 0) > 0 ||
+        (!hideTitle && conclusionRefs.length > 0),
+    );
 
   const verdictBadgeTone =
     header.verdict === 'root_cause'
@@ -1565,16 +1588,19 @@ export function PageView({
               const interactive = !preview && !staticMode;
               // A plain band carries its own actions at the end, so no empty toolbar row sits above it.
               const inlineActions = !showEyebrow && isPlainStatsBand(data);
+              const hasValidRefs = (b.refs ?? []).some(ref => ref && !ref.startsWith('workflow_step:'));
+              const showTopBar = !inlineActions && (showEyebrow || hasValidRefs);
+              const floatingMenu = !inlineActions && !showTopBar && interactive;
               return (
                 <>
-                  {!inlineActions && (showEyebrow || interactive) && (
+                  {showTopBar && (
                     <div className="flex items-center justify-between gap-2 px-0.5">
                       <span className="truncate text-[13px] font-medium text-muted">
                         {showEyebrow ? rawTitle : ''}
                         <RefChips refs={b.refs} />
                       </span>
                       <div className="flex items-center gap-1.5">
-                        {!preview && !staticMode && (
+                        {interactive && (
                           <PanelMoreMenu
                             block={b}
                             getPanelEl={() => topStripRef.current}
@@ -1584,39 +1610,53 @@ export function PageView({
                       </div>
                     </div>
                   )}
-                  <div ref={topStripRef}>
-                    <StatsBlock
-                      data={data}
-                      subject={b.subject}
-                      variant="strip"
-                      compact={preview}
-                      trailing={
-                        inlineActions && (interactive || (b.refs?.length ?? 0) > 0) ? (
-                          <span className="flex shrink-0 items-center gap-1.5">
-                            <RefChips refs={b.refs} />
-                            {interactive && (
-                              <PanelMoreMenu block={b} getPanelEl={() => topStripRef.current} title={exportTitle} />
-                            )}
-                          </span>
-                        ) : undefined
-                      }
-                      canClickItem={
-                        !preview && !staticMode
-                          ? item => {
-                              const key = targetKeysByPick[item.pick];
-                              return Boolean(key && presentBlockKeys.has(key));
-                            }
-                          : undefined
-                      }
-                      onItemClick={
-                        !preview && !staticMode
-                          ? item => {
-                              const key = targetKeysByPick[item.pick];
-                              if (key) focusBlock(key);
-                            }
-                          : undefined
-                      }
-                    />
+                  <div className="group/kpi relative">
+                    {floatingMenu && (
+                      <div
+                        data-export-hide=""
+                        className="absolute right-1.5 top-1.5 z-10 rounded-md bg-panel/90 opacity-0 backdrop-blur-xs transition-opacity motion-fast group-hover/kpi:opacity-100 group-focus-within/kpi:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100 print:hidden"
+                      >
+                        <PanelMoreMenu
+                          block={b}
+                          getPanelEl={() => topStripRef.current}
+                          title={exportTitle}
+                        />
+                      </div>
+                    )}
+                    <div ref={topStripRef}>
+                      <StatsBlock
+                        data={data}
+                        subject={b.subject}
+                        variant="strip"
+                        compact={preview}
+                        trailing={
+                          inlineActions && (interactive || (b.refs?.length ?? 0) > 0) ? (
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              <RefChips refs={b.refs} />
+                              {interactive && (
+                                <PanelMoreMenu block={b} getPanelEl={() => topStripRef.current} title={exportTitle} />
+                              )}
+                            </span>
+                          ) : undefined
+                        }
+                        canClickItem={
+                          !preview && !staticMode
+                            ? item => {
+                                const key = targetKeysByPick[item.pick];
+                                return Boolean(key && presentBlockKeys.has(key));
+                              }
+                            : undefined
+                        }
+                        onItemClick={
+                          !preview && !staticMode
+                            ? item => {
+                                const key = targetKeysByPick[item.pick];
+                                if (key) focusBlock(key);
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
                   </div>
                 </>
               );
@@ -1646,10 +1686,14 @@ export function PageView({
             const firstLabel = first ? resolveLabel(first.label_key, first.label, first.label_params) : '';
             return firstLabel || block.key;
           });
+          const hasOwnCardMenu = topStats.some(b => !isSeriesRollupItems(((b.data ?? {}) as StatsBlockData).items ?? []));
           return (
-            <div className="flex flex-col gap-1.5">
-              {!preview && !staticMode && (
-                <div className="flex items-center justify-end px-0.5 print:hidden" data-export-hide="">
+            <div className="group/kpi relative">
+              {!hasOwnCardMenu && !preview && !staticMode && (
+                <div
+                  data-export-hide=""
+                  className="absolute right-1.5 top-1.5 z-10 rounded-md bg-panel/90 opacity-0 backdrop-blur-xs transition-opacity motion-fast group-hover/kpi:opacity-100 group-focus-within/kpi:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100 print:hidden"
+                >
                   <PanelMoreMenu
                     block={topStats[0]}
                     getPanelEl={() => topStripRef.current}
@@ -1662,7 +1706,7 @@ export function PageView({
                 className={cx(
                   'report-kpi-grid grid items-stretch gap-3',
                   topStats.length === 2
-                    ? 'grid-cols-2'
+                    ? 'grid-cols-1 @[560px]/dash:grid-cols-2'
                     : topStats.length === 3
                       ? 'grid-cols-2 @[640px]/dash:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 @[640px]/dash:[&>*:last-child:nth-child(odd)]:col-span-1'
                       : 'grid-cols-2 @[760px]/dash:grid-cols-4',
