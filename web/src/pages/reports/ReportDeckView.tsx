@@ -912,7 +912,9 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                   </h2>
                   {page.nextStep && (
                     <div className="report-deck-closing-next">
-                      <span className="report-deck-closing-label">{t('deck.closingNextSteps')}</span>
+                      <span className="report-deck-closing-label">
+                        {page.nextStepKind === 'impact' ? t('doc.summary.impact') : t('deck.closingNextSteps')}
+                      </span>
                       <span className="report-deck-closing-text">{page.nextStep}</span>
                     </div>
                   )}
@@ -941,7 +943,10 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
               >
                 <div className={cx('report-deck-summary-stack', hasKpis && 'has-kpis')}>
                   {hasKpis && (
-                    <div className="report-deck-kpi-row">
+                    <div
+                      className="report-deck-kpi-row"
+                      style={{ gridTemplateColumns: `repeat(${Math.min(4, page.kpis.length)}, minmax(0, 1fr))` }}
+                    >
                       {page.kpis.map((kpi, kIdx) => {
                         const visLen = labelVisualLength(kpi.value);
                         const symbol = kpiStatusSymbol(kpi.tone);
