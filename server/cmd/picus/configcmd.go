@@ -37,6 +37,9 @@ func configCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	for _, key := range cfg.Retired {
+		fmt.Fprintf(stderr, "提示：配置项 %s 已不再使用，已忽略，可从 %s 删除\n", key, *path)
+	}
 	switch {
 	case sub == "check" && flags.NArg() == 0:
 		fmt.Fprintln(stdout, "配置有效")

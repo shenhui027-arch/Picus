@@ -164,6 +164,24 @@ func TestUnknownKeyNamesItsPath(t *testing.T) {
 	}
 }
 
+// A key the previous release shipped in its template and this one dropped does not stop an upgrade:
+// it is ignored and named, while a key that never existed is still an error.
+func TestRetiredKeyIsIgnoredAndNamed(t *testing.T) {
+	cfg, err := Parse([]byte("investigation:\n  # 调查结束后又有关联事件加入……\n  max_followups: 2\n  model_retries: 3\n"))
+	if err != nil {
+		t.Fatalf("a retired key stopped the configuration: %v", err)
+	}
+	if len(cfg.Retired) != 1 || cfg.Retired[0] != "investigation.max_followups" {
+		t.Fatalf("retired = %v", cfg.Retired)
+	}
+	if cfg.Investigation.ModelRetries != 3 {
+		t.Fatalf("the keys beside the retired one were lost: %+v", cfg.Investigation)
+	}
+	if _, err := Parse([]byte("investigation:\n  max_followup: 2\n")); err == nil || !strings.Contains(err.Error(), "未知的配置项 investigation.max_followup") {
+		t.Fatalf("a misspelt key must stay an error: %v", err)
+	}
+}
+
 func TestBadValuesNameTheirPath(t *testing.T) {
 	for _, tc := range []struct{ yaml, want string }{
 		{"database:\n  port: 70000\n", "database.port 应在 1–65535 之间"},
