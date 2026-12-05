@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronLeft, ChevronRight, GitCompareArrows, SearchX, SlidersHorizontal, Waypoints, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, GitCompareArrows, SlidersHorizontal, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, EmptyState, FilterBox, FilterSelect, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Segmented, Tooltip } from '../../ui';
+import { Badge, Button, FilterBox, FilterSelect, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Segmented, Tooltip } from '../../ui';
 import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaLink, Pager, parseRangeSeconds, SourceErrorState, TimeRangePicker, useCursorPages, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader } from './ExploreTabs';
 import { traceServiceScope } from './links';
 import { TraceComparePanel } from './TraceComparePanel';
+import { TraceListEmpty } from './TraceListEmpty';
 import { TraceDetailPanel } from './TraceDetail';
 import { TraceOverview } from './TraceOverview';
 import { fetchTraceServices, fetchTraceTags, fetchTraceTagValues, searchTraces, traceSearchLimit, traceSearchSizes, type TraceSummary } from './tracesApi';
@@ -536,19 +537,15 @@ export function TracesPage() {
             ) : search.isError ? (
               <SourceErrorState error={search.error} onRetry={runSearch} />
             ) : sortedItems.length === 0 ? (
-              filtered ? (
-                <EmptyState
-                  icon={<SearchX size={20} strokeWidth={1.8} aria-hidden />}
-                  title={t('traces.list.noMatch')}
-                  action={<Button size="sm" onClick={clearFilters}>{t('traces.list.clearFilters')}</Button>}
-                />
-              ) : (
-                <EmptyState
-                  icon={<Waypoints size={20} strokeWidth={1.8} aria-hidden />}
-                  title={t(noServices ? 'traces.list.noServices' : 'traces.list.noData')}
-                  action={<Button size="sm" onClick={runSearch}>{t('common.refresh')}</Button>}
-                />
-              )
+              <TraceListEmpty
+                truncated={truncated}
+                nextCursor={search.data?.next_cursor ?? ''}
+                filtered={filtered}
+                noServices={noServices}
+                onNext={pages.next}
+                onClearFilters={clearFilters}
+                onRefresh={runSearch}
+              />
             ) : (
               <>
               <ul ref={listRef} className={`motion-base divide-y divide-panel-2 transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
