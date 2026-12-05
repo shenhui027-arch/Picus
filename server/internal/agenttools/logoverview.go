@@ -581,15 +581,17 @@ type logRouteOverview struct {
 		Singles       []logRouteSample `json:"singles"`
 	} `json:"unmerged"`
 	Scan struct {
-		Queries                int              `json:"queries"`
-		LinesRead              int              `json:"lines_read"`
-		SevereComplete         bool             `json:"severe_complete"`
-		OtherSampled           bool             `json:"other_sampled"`
-		BaselineSevereComplete bool             `json:"baseline_severe_complete"`
-		BaselineOtherSampled   bool             `json:"baseline_other_sampled"`
-		Peeled                 []logRoutePeeled `json:"peeled"`
-		LimitsHit              []string         `json:"limits_hit"`
-		Failed                 []struct {
+		Queries                   int              `json:"queries"`
+		LinesRead                 int              `json:"lines_read"`
+		SevereComplete            bool             `json:"severe_complete"`
+		OtherSampled              bool             `json:"other_sampled"`
+		BaselineSevereComplete    bool             `json:"baseline_severe_complete"`
+		BaselineOtherSampled      bool             `json:"baseline_other_sampled"`
+		OtherRareComplete         bool             `json:"other_rare_complete"`
+		BaselineOtherRareComplete bool             `json:"baseline_other_rare_complete"`
+		Peeled                    []logRoutePeeled `json:"peeled"`
+		LimitsHit                 []string         `json:"limits_hit"`
+		Failed                    []struct {
 			Query string `json:"query"`
 			Error string `json:"error"`
 		} `json:"failed"`
@@ -1025,11 +1027,18 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	}
 	out.Scan.FailedQueries = len(resp.Scan.Failed)
 	out.BlindSpots = append(out.BlindSpots, "只看了日志；指标、调用链、变更记录没有包含在这份概览里。")
+	// "flood_estimated": the flooding templates are estimated from a sample, every other line was read.
 	if resp.Scan.OtherSampled {
 		out.Scan.OtherLevels = "sampled_estimate"
+		if resp.Scan.OtherRareComplete {
+			out.Scan.OtherLevels = "flood_estimated"
+		}
 	}
 	if resp.Scan.BaselineOtherSampled {
 		out.Scan.BaselineOtherLevels = "sampled_estimate"
+		if resp.Scan.BaselineOtherRareComplete {
+			out.Scan.BaselineOtherLevels = "flood_estimated"
+		}
 	}
 	if !resp.Scan.SevereComplete {
 		out.Scan.WarnPlus = "incomplete"
@@ -1061,8 +1070,15 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		out.Scan.BaselineWarnPlus = "incomplete"
 		out.BlindSpots = append(out.BlindSpots, "基线里 warn 及以上的日志没有读全，所以「新出现」的判断不可靠：标成 unseen 的模板只能说明基线里没读到，不能说明它以前没有。")
 	}
-	if resp.Scan.OtherSampled || resp.Scan.BaselineOtherSampled {
-		out.BlindSpots = append(out.BlindSpots, "info 及以下级别是抽样估算（故障窗或基线），行数少的模板可能没有采到；这类模板在基线里没采到时标成 unseen 而不是 new。")
+	faultRareMissed := resp.Scan.OtherSampled && !resp.Scan.OtherRareComplete
+	baselineRareMissed := resp.Scan.BaselineOtherSampled && !resp.Scan.BaselineOtherRareComplete
+	switch {
+	case faultRareMissed:
+		out.BlindSpots = append(out.BlindSpots, "故障窗里 info 及以下级别只抽样，少见的行可能没有采到：概览里没有某行不能说明故障窗里没有它，要确认就用 query_logql 按关键字精确查。")
+	case baselineRareMissed:
+		out.BlindSpots = append(out.BlindSpots, "基线里 info 及以下级别只抽样，行数少的模板可能没有采到；这类模板标成 unseen 而不是 new。")
+	case resp.Scan.OtherSampled || resp.Scan.BaselineOtherSampled:
+		out.BlindSpots = append(out.BlindSpots, "info 及以下级别的刷屏模板是抽样估算，其余的行已全部读取，只出现一次的行也在概览里。")
 	}
 	switch {
 	case peeledPartial:

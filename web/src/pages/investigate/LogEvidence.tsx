@@ -147,7 +147,7 @@ function Overview({ data }: { data: OverviewData }) {
         {span && <span>{t('faultWindow')} <span className="font-mono text-code-fg">{span}</span></span>}
         <span>{t('baselines', { count: data.baseline_windows?.length ?? 0 })}</span>
         {scan?.warn_plus && <Badge tone={scan.warn_plus === 'complete' ? 'ok' : 'warn'}>{t(`warnPlus.${scan.warn_plus}`, { defaultValue: scan.warn_plus })}</Badge>}
-        {scan?.other_levels && <Badge tone={scan.other_levels === 'exact' ? 'ok' : 'warn'}>{t(`otherLevels.${scan.other_levels}`, { defaultValue: scan.other_levels })}</Badge>}
+        {scan?.other_levels && <Badge tone={scan.other_levels === 'sampled_estimate' ? 'warn' : 'ok'}>{t(`otherLevels.${scan.other_levels}`, { defaultValue: scan.other_levels })}</Badge>}
       </p>
       {(templates.length > 0 || unmerged.length > 0) && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">

@@ -391,7 +391,8 @@
     },
     "otherLevels": {
       "exact": "Other levels exact",
-      "sampled_estimate": "Other levels sampled"
+      "sampled_estimate": "Other levels sampled",
+      "flood_estimated": "Other levels: floods estimated, rest read"
     },
     "lines_one": "{{mark}}{{lines}} line / baseline {{baseline}}",
     "lines_other": "{{mark}}{{lines}} lines / baseline {{baseline}}"

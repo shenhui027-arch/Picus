@@ -28,7 +28,7 @@ type Line struct {
 
 // Scenario is one labelled fault.
 type Scenario struct {
-	Name string // "s1" … "s19"
+	Name string // "s1" … "s20"
 	Kind string // what it exercises, in Chinese, for the report
 	Note string
 
@@ -60,7 +60,7 @@ type Scenario struct {
 
 // Names lists the scenarios in order.
 func Names() []string {
-	return []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17", "s18", "s19"}
+	return []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17", "s18", "s19", "s20"}
 }
 
 // Build anchors a scenario to end; s16 keeps older logs for a delayed investigation.
