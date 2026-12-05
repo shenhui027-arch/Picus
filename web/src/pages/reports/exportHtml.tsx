@@ -5,6 +5,7 @@ import { I18nextProvider } from 'react-i18next';
 import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
 import { localizeSnapshotBlocks } from './blocks/PageView';
+import { loadReportI18n } from './documentI18n';
 import exportStylesCss from './exportStyles.css?raw';
 import { formatReportLabelParams } from './labels';
 import { DECK_CHART_SIZES, resolveA4ChartSize } from './layoutTokens';
@@ -172,14 +173,14 @@ export async function downloadOfflineHtml(
   queryClient: QueryClient,
   opts?: { theme?: 'light' | 'dark'; layout?: 'document' | 'slides' },
 ): Promise<void> {
-  await i18n.loadNamespaces(['reports', 'investigate', 'incidents', 'toolsets', 'topology', 'common']);
-
   const layout = opts?.layout ?? 'document';
   const lang = data.language || i18n.resolvedLanguage || 'zh-CN';
+  // The file keeps the report's language, whatever the console shows.
+  const docI18n = await loadReportI18n(lang);
   const siteTz = queryClient.getQueryData<{ site?: { timezone?: string } }>(['system-info'])?.site?.timezone;
   const effectiveTz = resolveExportTimezone(data.timezone, data.snapshot.timezone, siteTz);
-  const tReports = i18n.getFixedT(lang, 'reports');
-  const tInv = i18n.getFixedT(lang, 'investigate');
+  const tReports = docI18n.getFixedT(lang, 'reports');
+  const tInv = docI18n.getFixedT(lang, 'investigate');
   const resolveLabel = (key?: string, fallback?: string, params?: Record<string, unknown>) => {
     if (!key) return fallback ?? '';
     if (key.startsWith('investigate.systemGaps.')) {
@@ -232,7 +233,7 @@ export async function downloadOfflineHtml(
   try {
     flushSync(() => {
       root.render(
-        <I18nextProvider i18n={i18n}>
+        <I18nextProvider i18n={docI18n}>
           <QueryClientProvider client={queryClient}>
             <TooltipProvider>
               <ReportExportDocument

@@ -278,6 +278,22 @@ describe('reportWord', () => {
     expect(footerTexts).toContain('NUMPAGES');
   });
 
+  it('prints the series table under a time-series figure, as the A4 view does', async () => {
+    const doc = buildReportDoc(makeMinimalSnapshot('zh-CN'), 'general-analysis', 'zh-CN', 'Asia/Shanghai');
+    const blob = await buildReportDocx(doc, {
+      language: 'zh-CN',
+      timezone: 'Asia/Shanghai',
+      renderFigure: async () => ({
+        png: new Blob([TINY_PNG_BYTES], { type: 'image/png' }),
+        legend: [{ name: 'haproxy → mysql', last: '165 ms', peak: '3.42 s', avg: '1.22 s' }],
+      }),
+    });
+    const documentXml = new TextDecoder().decode((await unpackDocxEntries(blob)).get('word/document.xml'));
+    for (const text of ['序列', '当前', '峰值', '均值', '165 ms', '3.42 s', '1.22 s']) {
+      expect(documentXml).toContain(text);
+    }
+  });
+
   it('produces English .docx cleanly without Chinese text when renderFigure returns null', async () => {
     const doc = buildReportDoc(makeMinimalSnapshot('en'), 'general-analysis', 'en', 'UTC');
     const blob = await buildReportDocx(doc, {

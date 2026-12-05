@@ -11,6 +11,7 @@ import { describeError, useVersionExport } from './api';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { downloadOfflineHtml } from './exportHtml';
+import { useReportI18n } from './documentI18n';
 import { usePageLabels } from './labels';
 import { checkReportLayout, type LayoutIssue } from './layoutCheck';
 import { DECK_CHART_SIZES, DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
@@ -46,10 +47,16 @@ export function ReportPrintView({
   initialLayout?: 'slides' | 'document';
 }) {
   const { t, i18n } = useTranslation('reports');
-  const { resolveLabel, resolveSliceLabel } = usePageLabels();
+  const { resolveLabel } = usePageLabels();
   const siteTz = useTimezone();
   const queryClient = useQueryClient();
   const exportQuery = useVersionExport(pageId, version);
+  // The document keeps the report's language; the toolbar around it follows the console.
+  const docI18n = useReportI18n(
+    exportQuery.data ? exportQuery.data.language || i18n.resolvedLanguage || i18n.language || 'zh-CN' : undefined,
+  );
+  const docLabels = usePageLabels(undefined, docI18n ?? undefined);
+  const { t: tDoc } = useTranslation('reports', { i18n: docI18n ?? undefined });
   const [layout, setLayout] = useState<'slides' | 'document'>(initialLayout);
   const [downloadingHtml, setDownloadingHtml] = useState(false);
   const [downloadingWord, setDownloadingWord] = useState(false);
@@ -107,7 +114,7 @@ export function ReportPrintView({
   }, [effectiveTz, exportDoc, lang, layout]);
 
   useEffect(() => {
-    if (!exportData) {
+    if (!exportData || !docI18n) {
       setPrerenderedCharts(undefined);
       return;
     }
@@ -116,8 +123,8 @@ export function ReportPrintView({
     const localized = localizeSnapshotBlocks(
       exportData.snapshot.blocks ?? [],
       exportData.snapshot.warnings,
-      resolveLabel,
-      t,
+      docLabels.resolveLabel,
+      tDoc,
     );
     const chartMode = layout === 'slides' ? 'slide-16x9' : 'print-a4';
     const a4Paired = layout !== 'slides' && exportDoc ? a4PairedFigureKeys(exportDoc) : undefined;
@@ -128,7 +135,7 @@ export function ReportPrintView({
           mode: chartMode,
           timezone: effectiveTz,
           language: lang,
-          resolveSliceLabel,
+          resolveSliceLabel: docLabels.resolveSliceLabel,
           extraCharts: layout === 'slides' ? deckChartSizing.extraCharts : undefined,
           sizeForBlock: block =>
             layout === 'slides'
@@ -148,7 +155,7 @@ export function ReportPrintView({
     return () => {
       cancelled = true;
     };
-  }, [deckChartSizing, effectiveTz, exportData, exportDoc, lang, layout, resolveLabel, resolveSliceLabel, t]);
+  }, [deckChartSizing, docI18n, docLabels.resolveLabel, docLabels.resolveSliceLabel, effectiveTz, exportData, exportDoc, lang, layout, tDoc]);
 
   const handleDownloadHtml = async () => {
     if (!exportQuery.data || downloadingHtml) return;
@@ -378,7 +385,8 @@ export function ReportPrintView({
               </EmptyState>
             </div>
           ) : (
-            <ReportExportDocument
+            docI18n && <ReportExportDocument
+              i18n={docI18n}
               data={exportQuery.data}
               layout={layout}
               theme="light"
