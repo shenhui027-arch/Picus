@@ -75,6 +75,34 @@ func TestActionRequestOpIDUpgrade(t *testing.T) {
 	}
 }
 
+// Reports of the retired follow-up investigations stay readable as system-started ones.
+func TestFollowupTriggerUpgrade(t *testing.T) {
+	const beforeTriggers = 20261206100000
+	const withTriggers = 20261206110000
+	ctx := t.Context()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, beforeTriggers); err != nil {
+		t.Fatal(err)
+	}
+	var incident int64
+	if err := db.QueryRowContext(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, rule)
+		VALUES ('followup-upgrade', 'Follow-up upgrade', 'P3', 'resolved', now(), now(), 'followup-upgrade') RETURNING id`).Scan(&incident); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status) VALUES
+		($1, 'auto', 'confirmed'), ($1, 'followup', 'confirmed'), ($1, 'manual', 'confirmed')`, incident); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, withTriggers); err != nil {
+		t.Fatal(err)
+	}
+	var auto, manual, total int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE trigger = 'auto'), count(*) FILTER (WHERE trigger = 'manual'), count(*)
+		FROM investigation_reports`).Scan(&auto, &manual, &total); err != nil || auto != 2 || manual != 1 || total != 3 {
+		t.Fatalf("triggers after upgrade: %d auto, %d manual, %d total, %v", auto, manual, total, err)
+	}
+}
+
 // The baseline seeds a fresh database, runs once, and refuses rollback.
 func TestBaseline(t *testing.T) {
 	ctx := context.Background()
