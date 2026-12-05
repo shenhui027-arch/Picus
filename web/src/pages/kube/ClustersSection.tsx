@@ -110,7 +110,7 @@ function ClusterStatus({ status, params }: { status: string; params?: Record<str
   if (status === 'ok') return <span className="inline-flex items-center gap-2"><StatusDot tone="ok" />{t('cluster.ok')}</span>;
   const text = reasonText({ code: status, params });
   const detail = typeof params?.detail === 'string' ? params.detail : '';
-  const line = <span className="flex min-w-0 items-center gap-2 text-bad-text"><StatusDot tone="bad" /><span className="truncate">{text}</span></span>;
+  const line = <span className="flex min-w-0 items-start gap-2 text-bad-text"><StatusDot tone="bad" className="mt-1.5" /><span className="break-words">{text}</span></span>;
   return detail
     ? <Tooltip content={<span className="break-all font-mono">{detail}</span>}><span tabIndex={0} className="flex min-w-0 rounded-sm outline-offset-2">{line}</span></Tooltip>
     : line;
@@ -142,9 +142,9 @@ function ClusterRow({ cluster, selected, onEdit, onRemove }: { cluster: Cluster;
   const edge = cluster.mode === 'edge';
   return (
     <Tr selected={selected} className="motion-fast transition-colors">
-      <Td className="font-semibold">{cluster.name}</Td>
+      <Td className="min-w-[160px] break-words font-semibold">{cluster.name}</Td>
       <Td><Badge tone={edge ? 'info' : 'neutral'}>{t(`mode.${cluster.mode}`)}</Badge></Td>
-      <Td className="max-w-[260px]">
+      <Td className="max-w-[220px]">
         {edge ? (
           <span className="flex min-w-0 flex-col">
             {cluster.device_name
@@ -171,7 +171,7 @@ function ClusterRow({ cluster, selected, onEdit, onRemove }: { cluster: Cluster;
         )}
       </Td>
       <Td className="whitespace-nowrap font-mono text-xs text-muted">{cluster.version || <span className="font-sans text-dim">—</span>}</Td>
-      <Td className="max-w-[280px]">
+      <Td className="max-w-[180px]">
         <span key={cluster.status} className="ui-swap flex min-w-0"><ClusterStatus status={cluster.status} params={cluster.status_params} /></span>
       </Td>
       <Td className="whitespace-nowrap text-muted">{cluster.checked_at ? formatRecent(cluster.checked_at, timezone) : <span className="text-dim">—</span>}</Td>
