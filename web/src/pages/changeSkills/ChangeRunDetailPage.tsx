@@ -374,7 +374,7 @@ export function ChangeRunDetailPage() {
                 {matrix.columns.map(col => (
                   <th key={col.key} className="border-l border-panel-2 px-3 py-2 font-medium">
                     <span className="block truncate">{col.title || t(`changeRuns:phase.${col.phase}`)}</span>
-                    {col.action && <code className="font-mono text-[11px] text-dim">{col.action}</code>}
+                    {col.action && col.action !== col.title && <code className="font-mono text-[11px] text-dim">{col.action}</code>}
                   </th>
                 ))}
               </tr>
