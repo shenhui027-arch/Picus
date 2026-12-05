@@ -95,6 +95,9 @@
     "exampleBadge": "示例",
     "skillsUnit": "技能",
     "skillsCount": "{{count}} 个技能",
+    "blocksCount": "{{count}} 块",
+    "sampleWindow": "示例时窗 {{window}}",
+    "optionalSlot": "可选",
     "loadFailed": "模板列表读取失败",
     "emptyTitle": "没有匹配的模板",
     "emptyHint": "更换关键词或重置入口筛选再试试。",
@@ -149,7 +152,13 @@
         "cpuAlloc": "CPU 分配率",
         "memAlloc": "内存分配率",
         "expiring14d": "14 日内到期",
-        "expiring30d": "30 日内到期"
+        "expiring30d": "30 日内到期",
+        "openCritical": "未处置严重",
+        "openHigh": "未处置高危",
+        "fixedThisWeek": "本周已修复",
+        "scannedHosts": "已扫描主机",
+        "diskNetThroughput": "节点吞吐",
+        "apiP99": "接口 P99"
       },
       "objects": {
         "tradeGw": "交易网关",
@@ -200,7 +209,9 @@
         "authGatewayEndpoint": "认证网关入口",
         "extCallbackEndpoint": "外部回调端点",
         "portalEndpoint": "控制台入口",
-        "coreService": "核心服务"
+        "coreService": "核心服务",
+        "logCollectorNode": "日志采集节点",
+        "metricsStoreNode": "时序存储节点"
       },
       "items": {
         "checkPrimary": "主库连接可用性正常",
@@ -264,7 +275,15 @@
         "timelineAlert": "P99 延迟超出阈值",
         "timelineShift": "流量切换至备用池",
         "timelineRecover": "指标回落至正常区间",
-        "evidTimeoutCount": "连接超时 184 次"
+        "evidTimeoutCount": "连接超时 184 次",
+        "oomConclusion": "转码工作负载在 30 分钟内触发 3 次 OOM 重启（退出码 137），内存峰值 1022 MiB，当前已回升至 948 MiB 逼近 1024 MiB 限额。",
+        "oomEvent3rd": "三次 OOM 触发重启（退出码 137）",
+        "releaseSwitch": "发布切换",
+        "rcaSup1": "连接池活跃数 200/200，等待队列 68",
+        "rcaSup2": "调用链账务写入阶段耗时占总耗时 91%",
+        "rcaSup3": "上游重试超时日志集中出现",
+        "rcaAgainst1": "异常起点晚于账务主库慢查 2 分钟",
+        "rcaAgainst2": "命中率维持 99.1%，延迟与吞吐平稳"
       },
       "monthly": {
         "rule1": "接口 P99 延迟过高",
@@ -293,6 +312,11 @@
         "actionDetect": "增加慢查询占比与连接池等待时长阈值告警",
         "actionDone": "梳理批处理作业与在线交易隔离规范",
         "lessonsBody": "离线批处理与在线核心库应实现连接池隔离；跨服务降级开关需定期在低峰期演练。"
+      },
+      "chartTitles": {
+        "trend-comparison": "可用区接口 P99 延迟对比",
+        "top-n-ranking": "节点网络与磁盘吞吐 Top 7",
+        "distribution-heatmap": "请求延迟分桶分布"
       }
     },
     "notes": {
@@ -372,6 +396,11 @@
       "cert-and-dep-expiry": "证书与依赖到期盘点：临期清单与建议操作",
       "monthly-ops-review": "近 30 天的事件数、发现与恢复用时、问题分布和改进措施，与之前 30 天对比",
       "incident-postmortem": "影响、阶段时间线、根因与证据、已排除的假设、处置、改进措施与经验"
+    },
+    "drawerView": "查看方式",
+    "drawerViews": {
+      "preview": "效果预览",
+      "structure": "结构与槽位"
     }
   },
   "detail": {

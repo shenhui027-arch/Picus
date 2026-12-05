@@ -2,13 +2,20 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, ArrowUpRight, Blocks, Layers, Sparkles } from 'lucide-react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Ago, Badge, Button, buttonClass, Drawer, EmptyState, SearchBox, Segmented, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { usePageTemplates, usePersonalTemplates } from './api';
+import { PageView } from './blocks/PageView';
 import { CoverPreview, reportCardClass } from './blocks/Thumbnails';
 import { usePageLabels } from './labels';
-import { buildTemplateSnapshot, resolvePersonalTemplate, templateDisplayTitle } from './templatePreview';
+import {
+  buildTemplateSnapshot,
+  canonicalTemplateKey,
+  resolvePersonalTemplate,
+  templateDisplayTitle,
+} from './templatePreview';
 import type {
   BlockWidth,
   PageTemplate,
@@ -41,16 +48,22 @@ const widthColSpan: Record<BlockWidth, string> = {
 function TemplateCard({
   tpl,
   showExample,
+  timezone,
   onSelect,
 }: {
   tpl: PageTemplate;
   showExample: boolean;
+  timezone: string | undefined;
   onSelect: () => void;
 }) {
   const { t } = useTranslation('reports');
-  const snapshot = useMemo(() => buildTemplateSnapshot(tpl, showExample, t), [tpl, showExample, t]);
+  const snapshot = useMemo(
+    () => buildTemplateSnapshot(tpl, showExample, t, { timezone }),
+    [tpl, showExample, t, timezone],
+  );
   const title = t(`templates.titles.${tpl.key}`, { defaultValue: tpl.title });
   const facts = [
+    t('templates.blocksCount', { count: tpl.blocks.length }),
     ...(tpl.entrypoints ?? []).slice(0, 2).map(ep => t(`templates.entrypoints.${ep}`, { defaultValue: ep })),
     ...(tpl.skills && tpl.skills.length > 0 ? [t('templates.skillsCount', { count: tpl.skills.length })] : []),
   ];
@@ -60,6 +73,7 @@ function TemplateCard({
       <button type="button" onClick={onSelect} className="report-card-hit w-full text-left focus-visible:outline-none">
         <CoverPreview
           snapshot={snapshot}
+          template={tpl}
           title={title}
           summary={t(`templates.summaries.${tpl.key}`, { defaultValue: tpl.purpose || title })}
         />
@@ -105,9 +119,10 @@ function PersonalTemplateCard({
             title: personal.name,
             summary: baseTitle,
             sampleKey: personal.template_key,
+            timezone,
           })
         : undefined,
-    [resolved, showExample, t, personal.name, personal.template_key, baseTitle],
+    [resolved, showExample, t, personal.name, personal.template_key, baseTitle, timezone],
   );
   const boundCount = Object.keys(personal.bindings ?? {}).length;
 
@@ -121,6 +136,7 @@ function PersonalTemplateCard({
       >
         <CoverPreview
           snapshot={snapshot}
+          template={resolved ?? undefined}
           title={personal.name}
           summary={baseTitle}
           templateLabel={t('personalTemplates.badge')}
@@ -157,6 +173,15 @@ export function TemplateLibrary() {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [showExample, setShowExample] = useState(true);
   const [selected, setSelected] = useState<SelectedTemplateEntry | null>(null);
+  const [drawerView, setDrawerView] = useState<'preview' | 'structure'>('preview');
+  const [hoveredBlockKey, setHoveredBlockKey] = useState<string | null>(null);
+  const [hoveredSlotKey, setHoveredSlotKey] = useState<string | null>(null);
+
+  const openTemplate = (entry: SelectedTemplateEntry) => {
+    setHoveredBlockKey(null);
+    setHoveredSlotKey(null);
+    setSelected(entry);
+  };
 
   const allItems = data?.items ?? [];
   const items = useMemo(() => allItems.filter(tpl => !tpl.hidden), [allItems]);
@@ -223,15 +248,75 @@ export function TemplateLibrary() {
             title: selected.kind === 'personal' ? selected.personal.name : undefined,
             summary: selected.kind === 'personal' ? selected.baseTitle : undefined,
             sampleKey: selected.sampleKey,
+            timezone,
           })
         : undefined,
-    [selected, showExample, t],
+    [selected, showExample, t, timezone],
   );
   const selectedTitle = selected
     ? selected.kind === 'personal'
       ? selected.personal.name
       : t(`templates.titles.${selected.template.key}`, { defaultValue: selected.template.title })
     : '';
+  const selectedCanonicalKey = selected ? canonicalTemplateKey(selected.sampleKey) : '';
+  const selectedSummary = selected
+    ? selected.kind === 'personal'
+      ? selected.baseTitle
+      : t(`templates.summaries.${selected.sampleKey}`, {
+          defaultValue: t(`templates.summaries.${selectedCanonicalKey}`, {
+            defaultValue: selected.template.purpose || selectedTitle,
+          }),
+        })
+    : '';
+  const isSingleChartTemplate = Boolean(
+    selected &&
+      (selected.template.category === 'chart' ||
+        (selected.template.blocks.length === 1 && selected.template.blocks[0].type === 'chart')),
+  );
+
+  // Single-chart templates show the template name in the drawer header, so give the lone card its metric subtitle.
+  const drawerPreviewSnapshot = useMemo(() => {
+    if (!selectedSnapshot) return undefined;
+    if (!isSingleChartTemplate || selectedSnapshot.blocks.length !== 1) return selectedSnapshot;
+    const chartTitle = showExample
+      ? t(`templates.samples.chartTitles.${selectedCanonicalKey}`, { defaultValue: selectedSummary })
+      : selectedSummary;
+    const [only] = selectedSnapshot.blocks;
+    return {
+      ...selectedSnapshot,
+      blocks: [{ ...only, title: chartTitle, title_key: undefined }],
+    };
+  }, [selectedSnapshot, isSingleChartTemplate, showExample, t, selectedCanonicalKey, selectedSummary]);
+
+  const sampleWindowLabel = useMemo(() => {
+    const period = selectedSnapshot?.header.period;
+    if (!showExample || !period) return '';
+    const tz = selectedSnapshot?.timezone || timezone;
+    const startMs = Date.parse(period.start);
+    const endMs = Date.parse(period.end);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return '';
+    const sameDay =
+      formatDateTime(startMs, tz, { year: 'numeric', month: '2-digit', day: '2-digit' }) ===
+      formatDateTime(endMs, tz, { year: 'numeric', month: '2-digit', day: '2-digit' });
+    const fullOpts: Intl.DateTimeFormatOptions = {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    };
+    const endOpts: Intl.DateTimeFormatOptions = sameDay
+      ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+      : fullOpts;
+    return `${formatDateTime(startMs, tz, fullOpts)}–${formatDateTime(endMs, tz, endOpts)}`;
+  }, [selectedSnapshot, showExample, timezone]);
+
+  const hoveredBlock = useMemo(
+    () => (selected && hoveredBlockKey ? selected.template.blocks.find(b => b.key === hoveredBlockKey) : undefined),
+    [selected, hoveredBlockKey],
+  );
+  const hoveredBlockRequiredSlots = useMemo(() => new Set(hoveredBlock?.slots ?? []), [hoveredBlock]);
+  const hoveredBlockOptionalSlots = useMemo(() => new Set(hoveredBlock?.optional_slots ?? []), [hoveredBlock]);
 
   const selectedSlotLabelMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -252,13 +337,13 @@ export function TemplateLibrary() {
             aria-hidden
             className="overflow-hidden rounded-[12px] border border-line bg-panel"
           >
-            <div className="flex h-[200px] flex-col gap-2.5 p-4">
-              <div className="ui-skeleton h-4 w-3/5 rounded" />
+            <div className="flex flex-col gap-2.5 p-3.5">
+              <div className="ui-skeleton h-[132px] w-full rounded-lg" />
+              <div className="ui-skeleton mt-0.5 h-4 w-2/5 rounded" />
               <div className="ui-skeleton h-3 w-4/5 rounded" />
-              <div className="ui-skeleton mt-auto h-12 rounded" />
             </div>
             <div className="flex h-10 items-center px-4">
-              <div className="ui-skeleton h-3 w-28 rounded" />
+              <div className="ui-skeleton h-3 w-32 rounded" />
             </div>
           </div>
         ))}
@@ -417,7 +502,7 @@ export function TemplateLibrary() {
                       timezone={timezone}
                       onSelect={() => {
                         if (resolved) {
-                          setSelected({
+                          openTemplate({
                             kind: 'personal',
                             personal,
                             template: resolved,
@@ -448,7 +533,8 @@ export function TemplateLibrary() {
                         key={tpl.key}
                         tpl={tpl}
                         showExample={showExample}
-                        onSelect={() => setSelected({ kind: 'preset', template: tpl, sampleKey: tpl.key })}
+                        timezone={timezone}
+                        onSelect={() => openTemplate({ kind: 'preset', template: tpl, sampleKey: tpl.key })}
                       />
                     ))}
                   </div>
@@ -461,59 +547,125 @@ export function TemplateLibrary() {
 
       <Drawer
         open={selected !== null}
-        onClose={() => setSelected(null)}
+        onClose={() => {
+          setSelected(null);
+          setHoveredBlockKey(null);
+          setHoveredSlotKey(null);
+        }}
         title={selectedTitle}
-        meta={selected ? `v${selected.template.version}` : undefined}
-        width="w-[min(720px,100vw)]"
+        width="w-[min(1120px,100vw)]"
+        actions={
+          selected && (
+            <Segmented
+              value={drawerView}
+              onChange={setDrawerView}
+              label={t('templates.drawerView')}
+              options={[
+                { value: 'preview', label: t('templates.drawerViews.preview') },
+                { value: 'structure', label: t('templates.drawerViews.structure') },
+              ]}
+            />
+          )
+        }
+        footer={
+          selected && (selected.template.assistant_eligible || (selected.template.entrypoints ?? []).includes('inspection')) ? (
+        <div className="flex w-full flex-wrap items-center justify-end gap-2">
+          {(selected.template.entrypoints ?? []).includes('inspection') && (
+            <Link
+              to="/inspections"
+              className={buttonClass({ variant: 'secondary', size: 'sm' })}
+            >
+              {t('templates.openInspections')}
+              <ArrowUpRight size={13} aria-hidden />
+            </Link>
+          )}
+          {selected.template.assistant_eligible && (
+            <Link
+              to={`/assistant?template=${encodeURIComponent(selected.template.key)}`}
+              className={buttonClass({ variant: 'primary', size: 'sm' })}
+            >
+              {t('templates.useInAssistant')}
+              <ArrowUpRight size={13} aria-hidden />
+            </Link>
+          )}
+        </div>
+          ) : undefined
+        }
       >
-        {selected && (
-          <div className="space-y-5">
-            <div className="overflow-hidden rounded-[12px] border border-line bg-panel">
-              <CoverPreview
-                snapshot={selectedSnapshot}
-                title={selectedTitle}
-                summary={
-                  selected.kind === 'personal'
-                    ? selected.baseTitle
-                    : t(`templates.summaries.${selected.sampleKey}`, { defaultValue: selected.template.purpose || selectedTitle })
-                }
-                templateLabel={
-                  selected.kind === 'personal'
+        {selected && drawerView === 'preview' && drawerPreviewSnapshot && (
+          <div className="bg-bg">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel/60 px-6 py-2.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px]">
+                <Badge tone="neutral">
+                  {selected.kind === 'personal'
                     ? t('personalTemplates.badge')
                     : t(`templates.categories.${resolveTemplateCategory(selected.template)}`, {
                         defaultValue: t('personalTemplates.presetBadge'),
-                      })
-                }
-                example={showExample && selected.template.example}
+                      })}
+                </Badge>
+                <span className="tabular-nums text-dim">
+                  {t('templates.blocksCount', { count: selected.template.blocks.length })}
+                </span>
+                {sampleWindowLabel && (
+                  <span className="truncate font-mono text-[11px] text-dim">
+                    {t('templates.sampleWindow', { window: sampleWindowLabel })}
+                  </span>
+                )}
+              </div>
+              <Segmented
+                label={t('templates.previewMode')}
+                value={showExample ? 'example' : 'empty'}
+                onChange={val => setShowExample(val === 'example')}
+                options={[
+                  {
+                    value: 'example',
+                    label: (
+                      <span className="inline-flex items-center gap-1">
+                        <Sparkles size={12} aria-hidden />
+                        {t('templates.modeExample')}
+                      </span>
+                    ),
+                  },
+                  { value: 'empty', label: t('templates.modeEmpty') },
+                ]}
               />
             </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {selected.kind === 'personal' ? (
-                <>
-                  <Badge tone="accent">{t('personalTemplates.badge')}</Badge>
-                  <Badge tone="neutral">{t('personalTemplates.baseTemplate', { name: selected.baseTitle })}</Badge>
-                  <span className="text-[12px] text-dim">
-                    <Ago at={selected.personal.created_at} timezone={timezone} />
-                  </span>
-                </>
-              ) : (
-                <Badge tone="neutral">
-                  {t(`templates.categories.${resolveTemplateCategory(selected.template)}`, {
-                    defaultValue: t('personalTemplates.presetBadge'),
-                  })}
-                </Badge>
-              )}
-              {(selected.template.entrypoints ?? []).map(ep => (
-                <Badge key={ep} tone="neutral">
-                  {t(`templates.entrypoints.${ep}`, { defaultValue: ep })}
-                </Badge>
-              ))}
-              {(selected.template.skills ?? []).map(sk => (
-                <Badge key={sk} tone="accent">
-                  {sk}
-                </Badge>
-              ))}
+            <div className="px-6 py-5">
+              <PageView snapshot={drawerPreviewSnapshot} showHeader={!isSingleChartTemplate} hideTitle />
+            </div>
+          </div>
+        )}
+        {selected && drawerView === 'structure' && (
+          <div className="space-y-5 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
+              <p className="m-0 min-w-0 flex-1 text-[13px] leading-5 text-muted">{selectedSummary}</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selected.kind === 'personal' ? (
+                  <>
+                    <Badge tone="accent">{t('personalTemplates.badge')}</Badge>
+                    <Badge tone="neutral">{t('personalTemplates.baseTemplate', { name: selected.baseTitle })}</Badge>
+                    <span className="text-[12px] text-dim">
+                      <Ago at={selected.personal.created_at} timezone={timezone} />
+                    </span>
+                  </>
+                ) : (
+                  <Badge tone="neutral">
+                    {t(`templates.categories.${resolveTemplateCategory(selected.template)}`, {
+                      defaultValue: t('personalTemplates.presetBadge'),
+                    })}
+                  </Badge>
+                )}
+                {(selected.template.entrypoints ?? []).map(ep => (
+                  <Badge key={ep} tone="neutral">
+                    {t(`templates.entrypoints.${ep}`, { defaultValue: ep })}
+                  </Badge>
+                ))}
+                {(selected.template.skills ?? []).map(sk => (
+                  <Badge key={sk} tone="accent">
+                    {sk}
+                  </Badge>
+                ))}
+              </div>
             </div>
 
             <section className="space-y-2">
@@ -524,21 +676,33 @@ export function TemplateLibrary() {
               <div className="grid grid-cols-12 gap-2">
                 {selected.template.blocks.map(blk => {
                   const blkTitle = blk.title_key
-                    ? t(blk.title_key, { defaultValue: blk.title || '' })
-                    : (blk.title || t(`blocks.defaultTitle.${blk.type}`, { defaultValue: '' }));
+                    ? resolveLabel(blk.title_key, blk.title)
+                    : (blk.title || t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type }));
                   const typeLabel = blk.kind
                     ? t(`chart.kinds.${blk.kind}`, {
                         defaultValue: t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type }),
                       })
                     : t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type });
-                  const slotLabels = blk.slots
-                    .map(sKey => selectedSlotLabelMap.get(sKey))
-                    .filter((v): v is string => Boolean(v));
+                  const blockSlotKeys = [...(blk.slots ?? []), ...(blk.optional_slots ?? [])];
+                  const isSelfHovered = hoveredBlockKey === blk.key;
+                  const isLinkedFromSlot = hoveredSlotKey !== null && blockSlotKeys.includes(hoveredSlotKey);
+                  const isActive = isSelfHovered || isLinkedFromSlot;
+                  const isDimmed = (hoveredBlockKey !== null || hoveredSlotKey !== null) && !isActive;
                   return (
                     <div
                       key={blk.key}
+                      tabIndex={0}
+                      onMouseEnter={() => setHoveredBlockKey(blk.key)}
+                      onMouseLeave={() => setHoveredBlockKey(cur => (cur === blk.key ? null : cur))}
+                      onFocus={() => setHoveredBlockKey(blk.key)}
+                      onBlur={() => setHoveredBlockKey(cur => (cur === blk.key ? null : cur))}
                       className={cx(
-                        'rounded-md border border-line bg-bg/70 p-2.5',
+                        'motion-fast cursor-default rounded-md border p-2.5 transition-[border-color,background-color,opacity,box-shadow] focus-visible:outline-none',
+                        blk.fold && 'border-dashed',
+                        isActive
+                          ? 'border-accent-fg bg-accent-soft/60 shadow-[inset_0_0_0_1px_var(--color-accent-fg)]'
+                          : 'border-line bg-bg/70 hover:border-line-strong',
+                        isDimmed && 'opacity-45',
                         widthColSpan[blk.width] ?? 'col-span-12',
                       )}
                     >
@@ -549,8 +713,27 @@ export function TemplateLibrary() {
                           {blk.fold && <Badge tone="warn">{t('templates.foldedBadge')}</Badge>}
                         </div>
                       </div>
-                      {slotLabels.length > 0 && (
-                        <p className="m-0 mt-1 text-[11px] text-dim">{slotLabels.join(' · ')}</p>
+                      {blockSlotKeys.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {blockSlotKeys.map(sKey => {
+                            const label = selectedSlotLabelMap.get(sKey);
+                            if (!label) return null;
+                            const slotMatched = hoveredSlotKey === sKey;
+                            return (
+                              <span
+                                key={sKey}
+                                className={cx(
+                                  'rounded px-1.5 py-px text-[10px] leading-4',
+                                  slotMatched
+                                    ? 'bg-accent text-on-accent font-medium'
+                                    : 'bg-panel-2/80 text-dim',
+                                )}
+                              >
+                                {label}
+                              </span>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
                   );
@@ -563,17 +746,12 @@ export function TemplateLibrary() {
                 <Blocks size={13} aria-hidden />
                 {t('templates.slotsTitle', { count: selected.template.slots.length })}
               </h3>
-              {selected.template.notes && (
-                <p className="text-[12px] leading-[18px] text-muted">
-                  {t(`templates.notes.${selected.sampleKey}`, { defaultValue: selected.template.notes })}
-                </p>
-              )}
               <div className="overflow-hidden border-y border-line-strong">
                 <table className="w-full text-left text-[12px]">
                   <thead className="border-b border-line-strong text-[11px] text-dim">
                     <tr>
-                      <th className="py-1.5 pr-3 font-medium">{t('templates.slotLabel')}</th>
-                      <th className="py-1.5 font-medium">{t('templates.slotSources')}</th>
+                      <th className="py-1.5 pl-2 pr-3 font-medium">{t('templates.slotLabel')}</th>
+                      <th className="py-1.5 pr-2 font-medium">{t('templates.slotSources')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -581,9 +759,28 @@ export function TemplateLibrary() {
                       const lockedBinding =
                         selected.kind === 'personal' ? selected.personal.bindings?.[slot.key] : undefined;
                       const slotLabel = resolveLabel(slot.label_key, slot.label ?? '');
+                      const isSelfHovered = hoveredSlotKey === slot.key;
+                      const isRequiredByHoveredBlock = hoveredBlockRequiredSlots.has(slot.key);
+                      const isOptionalByHoveredBlock = hoveredBlockOptionalSlots.has(slot.key);
+                      const isHighlighted = isSelfHovered || isRequiredByHoveredBlock || isOptionalByHoveredBlock;
+                      const isDimmed = (hoveredBlockKey !== null || hoveredSlotKey !== null) && !isHighlighted;
                       return (
-                        <tr key={slot.key}>
-                          <td className="py-1.5 pr-3 text-fg">
+                        <tr
+                          key={slot.key}
+                          tabIndex={0}
+                          onMouseEnter={() => setHoveredSlotKey(slot.key)}
+                          onMouseLeave={() => setHoveredSlotKey(cur => (cur === slot.key ? null : cur))}
+                          onFocus={() => setHoveredSlotKey(slot.key)}
+                          onBlur={() => setHoveredSlotKey(cur => (cur === slot.key ? null : cur))}
+                          className={cx(
+                            'motion-fast transition-[background-color,opacity] focus-visible:outline-none',
+                            isHighlighted
+                              ? 'bg-accent-soft/55 shadow-[inset_2px_0_0_var(--color-accent-fg)]'
+                              : 'hover:bg-panel-2/40',
+                            isDimmed && 'opacity-45',
+                          )}
+                        >
+                          <td className="py-1.5 pl-2 pr-3 text-fg">
                             <span>{slotLabel}</span>
                             {slot.required && (
                               <Tooltip content={t('templates.required')}>
@@ -592,8 +789,13 @@ export function TemplateLibrary() {
                                 </span>
                               </Tooltip>
                             )}
+                            {isOptionalByHoveredBlock && !isRequiredByHoveredBlock && (
+                              <span className="ml-1.5 rounded bg-panel-2 px-1 py-px text-[10px] text-dim">
+                                {t('templates.optionalSlot')}
+                              </span>
+                            )}
                           </td>
-                          <td className="py-1.5 text-[12px] text-dim">
+                          <td className="py-1.5 pr-2 text-[12px] text-dim">
                             {lockedBinding ? (
                               <span className="inline-flex items-center gap-1.5 text-accent-fg">
                                 <span>
@@ -602,13 +804,16 @@ export function TemplateLibrary() {
                                 <Badge tone="accent">{t('personalTemplates.lockedSource')}</Badge>
                               </span>
                             ) : (
-                              slot.sources
-                                .map(s =>
-                                  s.kind === '*'
-                                    ? t('templates.anyReadSource')
-                                    : t(`evidence.tools.${s.kind}`, { defaultValue: s.kind }),
-                                )
-                                .join(' · ')
+                              // One label per source kind: several picks from the same tool read as one source.
+                              [
+                                ...new Set(
+                                  slot.sources.map(s =>
+                                    s.kind === '*'
+                                      ? t('templates.anyReadSource')
+                                      : t(`evidence.tools.${s.kind}`, { defaultValue: s.kind }),
+                                  ),
+                                ),
+                              ].join(' · ')
                             )}
                           </td>
                         </tr>
@@ -619,26 +824,6 @@ export function TemplateLibrary() {
               </div>
             </section>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
-              {(selected.template.entrypoints ?? []).includes('inspection') && (
-                <Link
-                  to="/inspections"
-                  className={buttonClass({ variant: 'secondary', size: 'sm' })}
-                >
-                  {t('templates.openInspections')}
-                  <ArrowUpRight size={13} aria-hidden />
-                </Link>
-              )}
-              {selected.template.assistant_eligible && (
-                <Link
-                  to={`/assistant?template=${encodeURIComponent(selected.template.key)}`}
-                  className={buttonClass({ variant: 'primary', size: 'sm' })}
-                >
-                  {t('templates.useInAssistant')}
-                  <ArrowUpRight size={13} aria-hidden />
-                </Link>
-              )}
-            </div>
           </div>
         )}
       </Drawer>
