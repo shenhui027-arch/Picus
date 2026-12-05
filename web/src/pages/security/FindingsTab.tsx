@@ -38,7 +38,7 @@ function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected:
       </Td>
       <Td className="w-full min-w-[220px] max-w-0">
         <span className="block truncate font-medium text-fg">{title}</span>
-        <span className="block truncate font-mono text-xs text-muted">{finding.summary}</span>
+        <span className="block truncate text-xs text-muted">{finding.summary}</span>
       </Td>
       <Td className="w-[1%] whitespace-nowrap">
         <CategoryLabel category={finding.category} />

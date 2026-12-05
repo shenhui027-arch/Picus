@@ -173,7 +173,7 @@ function Body({ detail }: { detail: FindingDetail }) {
   return (
     <div key={detail.id} className="ui-swap flex flex-col gap-3.5 px-5 py-4">
       <Section title={t('drawer.object')}>
-        <p className="m-0 break-all font-mono text-xs leading-5 text-fg">{detail.summary}</p>
+        <p className="m-0 break-words text-[13px] leading-5 text-fg">{detail.summary}</p>
         {detail.item_key && detail.item_key !== detail.summary && (
           <div className="flex items-baseline gap-2 text-xs">
             <span className="shrink-0 text-dim">{t('drawer.itemKey')}</span>

@@ -53,9 +53,9 @@ function Row({ task, selected, canOperate, running, onOpen, onRun, onEdit }: {
         </span>
       </Td>
       <Td className="whitespace-nowrap text-muted">{interval(task.interval_minutes)}</Td>
-      <Td className="whitespace-nowrap text-right">{last ? <Ago at={last.started_at ?? last.created_at} timezone={timezone} /> : <span className="text-dim">—</span>}</Td>
+      <Td className="whitespace-nowrap text-muted">{last ? <Ago at={last.started_at ?? last.created_at} timezone={timezone} /> : <span className="text-dim">—</span>}</Td>
       <Td className="whitespace-nowrap"><LastResult task={task} /></Td>
-      <Td className="whitespace-nowrap text-right">
+      <Td className="whitespace-nowrap">
         {task.enabled && task.next_run_at ? (
           <Tooltip content={formatDateTime(task.next_run_at, timezone)}><span tabIndex={0} className="rounded-sm tabular-nums text-muted">{formatRecent(task.next_run_at, timezone)}</span></Tooltip>
         ) : <span className="text-dim">—</span>}
@@ -135,7 +135,7 @@ export function InspectionsPage() {
             <Table className="min-w-[860px]">
               <THead>
                 <Tr>
-                  <Th>{t('list.task')}</Th><Th>{t('list.interval')}</Th><Th className="text-right">{t('list.lastRun')}</Th><Th>{t('list.result')}</Th><Th className="text-right">{t('list.nextRun')}</Th>
+                  <Th>{t('list.task')}</Th><Th>{t('list.interval')}</Th><Th>{t('list.lastRun')}</Th><Th>{t('list.result')}</Th><Th>{t('list.nextRun')}</Th>
                   <Th>{t('list.enabled')}</Th><Th className="text-right">{t('list.actions')}</Th>
                 </Tr>
               </THead>
