@@ -201,7 +201,8 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	}
 	if i := slices.IndexFunc(reports, groupReport.active); i >= 0 {
 		active := reports[i]
-		if active.Status == StatusInvestigating && active.IncidentID != inc.ID {
+		// The investigated incident itself coming back is a new episode the run has not seen either.
+		if active.Status == StatusInvestigating && (active.IncidentID != inc.ID || change.Kind == incidents.ChangeReopened) {
 			return m.queue.InsertTx(ctx, tx, groupNoteArgs{ReportID: active.ID, IncidentID: inc.ID, Reopened: change.Kind == incidents.ChangeReopened}, insertOpts)
 		}
 		// A member that does not flap ends the wait for the flapping ones to recover.
@@ -413,13 +414,32 @@ func repoint(ctx context.Context, db llm.Querier, r Report, primaryID int64) err
 }
 
 // addSystemSteer queues what the system learned for the run of the report.
-func (m *Module) addSystemSteer(reportID int64, note string) {
+func (m *Module) addSystemSteer(reportID int64, note string, incidentID int64, episode time.Time) {
 	m.mu.Lock()
 	s := m.steering[reportID]
+	if s != nil {
+		s.noted = append(s.noted, notedEpisode{line: note, incidentID: incidentID, episode: episode})
+	}
 	m.mu.Unlock()
 	if s != nil {
 		s.steering.AddSystem(note)
 	}
+}
+
+// notedEpisode is one line a system note passed to a run: which incident it was about and the start of
+// the episode it described, so a run's coverage can tell the episodes of one incident apart.
+type notedEpisode struct {
+	line       string
+	incidentID int64
+	episode    time.Time
+}
+
+// episodeOf is the start of a member's current episode (its first, when it never came back).
+func episodeOf(gm incidents.GroupMember) time.Time {
+	if gm.EpisodeStartedAt != nil {
+		return *gm.EpisodeStartedAt
+	}
+	return gm.StartedAt
 }
 
 // joinedNote tells a running investigation about an incident that joined (or came back to) its group.
@@ -555,11 +575,23 @@ const paramInvestigationPrimary = "investigation_primary"
 
 // seenMembers lists the members a run was told about: the group in its first message (listed or not:
 // the model could look up the rest), and every incident a system note passed to it while it ran.
-func seenMembers(d incidentDetail, steps []agent.Step, run *concurrentRun, final json.RawMessage) []int64 {
+// episodes holds, for the members whose episodes it knows, the start of the latest episode the run was
+// told about: the one in its first message, or a later one a note it took described.
+func seenMembers(d incidentDetail, steps []agent.Step, run *concurrentRun, final json.RawMessage, noted []notedEpisode) (members []int64, episodes map[int64]time.Time) {
 	seen := map[int64]bool{d.Incident.ID: true}
+	episodes = map[int64]time.Time{}
+	know := func(id int64, at time.Time) {
+		if at.IsZero() {
+			return
+		}
+		if known, ok := episodes[id]; !ok || at.After(known) {
+			episodes[id] = at
+		}
+	}
 	if d.Group != nil {
 		for _, gm := range d.Group.Members {
 			seen[gm.ID] = true
+			know(gm.ID, episodeOf(gm))
 		}
 	}
 	if run != nil {
@@ -589,13 +621,52 @@ func seenMembers(d incidentDetail, steps []agent.Step, run *concurrentRun, final
 		for _, id := range joinedNoteIDs(s.Text) {
 			seen[id] = true
 		}
+		for _, n := range noted {
+			if strings.Contains(s.Text, n.line) {
+				know(n.incidentID, n.episode)
+			}
+		}
 	}
-	out := make([]int64, 0, len(seen))
+	members = make([]int64, 0, len(seen))
 	for id := range seen {
-		out = append(out, id)
+		members = append(members, id)
 	}
-	slices.Sort(out)
+	slices.Sort(members)
+	return members, episodes
+}
+
+// paramSeenEpisodes is the reason param of a finished report giving, by incident ID, the start of the
+// latest episode of that member its run was told about (RFC 3339). An episode starting later came back
+// after the run had looked: it is not covered by the report.
+const paramSeenEpisodes = "seen_episodes"
+
+// episodesParam is episodes as stored in paramSeenEpisodes.
+func episodesParam(episodes map[int64]time.Time) map[string]string {
+	out := make(map[string]string, len(episodes))
+	for id, at := range episodes {
+		out[strconv.FormatInt(id, 10)] = at.UTC().Format(time.RFC3339Nano)
+	}
 	return out
+}
+
+// seenEpisodesOf reads paramSeenEpisodes back; ok is false for a report that did not record it.
+func seenEpisodesOf(r Report) (map[int64]time.Time, bool) {
+	raw, ok := r.ReasonParams[paramSeenEpisodes].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	out := map[int64]time.Time{}
+	for key, v := range raw {
+		id, err := strconv.ParseInt(key, 10, 64)
+		s, isText := v.(string)
+		if err != nil || !isText {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339Nano, s); err == nil {
+			out[id] = at
+		}
+	}
+	return out, true
 }
 
 var noteIDs = regexp.MustCompile(`(?m)^(?:新并入|重新触发)：#(\d+) `)
@@ -630,13 +701,28 @@ func seenOf(r Report) (map[int64]bool, bool) {
 // the member among those it was told about, or it started after the member joined and kept no record
 // of who it saw (for example, when it failed before its steps were read).
 func looked(r Report, gm incidents.GroupMember) bool {
+	ok, _ := lookedEpisode(r, gm)
+	return ok
+}
+
+// lookedEpisode is looked, and also says when the report saw the member but not its current episode:
+// the member came back after the run was told about it.
+func lookedEpisode(r Report, gm incidents.GroupMember) (looked, recurred bool) {
 	if r.Status == StatusQueued || r.Status == StatusInvestigating {
-		return true
+		return true, false
 	}
 	if seen, ok := seenOf(r); ok {
-		return seen[gm.ID]
+		if !seen[gm.ID] {
+			return false, false
+		}
+		if episodes, ok := seenEpisodesOf(r); ok {
+			if at, known := episodes[gm.ID]; known && episodeOf(gm).After(at) {
+				return false, true
+			}
+		}
+		return true, false
 	}
-	return r.StartedAt != nil && !r.StartedAt.Before(gm.JoinedAt)
+	return r.StartedAt != nil && !r.StartedAt.Before(gm.JoinedAt), false
 }
 
 // superseded says whether an earlier investigation of the group is waiting, running, or finished
@@ -671,6 +757,9 @@ type coverage struct {
 	JoinedLate *coveredBy `json:"joined_late"`
 	// JoinedAfter counts the members the shown report did not look at.
 	JoinedAfter int `json:"joined_after"`
+	// RecurredAfter counts the members the shown report looked at that came back since (the
+	// investigated incident included): their new episode is not covered by it.
+	RecurredAfter int `json:"recurred_after"`
 }
 
 type coveredBy struct {
@@ -685,7 +774,7 @@ func (m *Module) coverageOf(ctx context.Context, incidentID int64, own *Report) 
 		return nil, nil
 	}
 	g, err := m.incidents.GroupOf(ctx, incidentID)
-	if err != nil || g == nil || g.MemberCount <= 1 {
+	if err != nil || g == nil {
 		return nil, err
 	}
 	c := &coverage{GroupID: g.ID}
@@ -716,10 +805,17 @@ func (m *Module) coverageOf(ctx context.Context, incidentID int64, own *Report) 
 	}
 	if own != nil && own.FinishedAt != nil && c.CoveredBy == nil && c.JoinedLate == nil {
 		for _, gm := range g.Members {
-			if !looked(*own, gm) {
+			switch saw, recurred := lookedEpisode(*own, gm); {
+			case recurred:
+				c.RecurredAfter++
+			case !saw:
 				c.JoinedAfter++
 			}
 		}
+	}
+	// An incident alone in its group has nothing to show unless it came back after its report.
+	if g.MemberCount <= 1 && c.RecurredAfter == 0 {
+		return nil, nil
 	}
 	return c, nil
 }

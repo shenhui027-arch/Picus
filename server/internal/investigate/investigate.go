@@ -471,6 +471,7 @@ type steerSession struct {
 	steering *agent.Steering
 	snapshot []SteerNote // nil until the opening read completes
 	notes    []SteerNote // buffered while snapshot is nil, delivered thereafter
+	noted    []notedEpisode // the system notes about group members, with the episode each described
 }
 
 // openSteering starts taking clues for the report while its run goes.
@@ -857,7 +858,13 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		if suggestOnly {
 			finalForSeen = nil
 		}
-		seen := seenMembers(detail, steps, run, finalForSeen)
+		var noted []notedEpisode
+		if session != nil {
+			m.mu.Lock()
+			noted = slices.Clone(session.noted)
+			m.mu.Unlock()
+		}
+		seen, seenEpisodes := seenMembers(detail, steps, run, finalForSeen, noted)
 		if res.Final != nil {
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 			unaccounted, unaccountedOutside, written := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly)
@@ -875,6 +882,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			}
 		}
 		f.reasonParams = withParam(f.reasonParams, paramSeen, seen)
+		f.reasonParams = withParam(f.reasonParams, paramSeenEpisodes, episodesParam(seenEpisodes))
 		if detail.Group != nil {
 			f.reasonParams = withParam(f.reasonParams, paramInvestigationPrimary, detail.Group.PrimaryID)
 		}

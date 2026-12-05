@@ -553,7 +553,7 @@ func TestSeenMembersAndLooked(t *testing.T) {
 		{Kind: agent.StepModel},
 		{Kind: agent.StepSteer, Name: agent.SteerSystemName, Text: "新并入：#11 未送达（10:55 起）"},
 	}
-	seen := seenMembers(incidentDetail{Incident: incidents.Incident{ID: 1}, Group: g}, steps, nil, nil)
+	seen, _ := seenMembers(incidentDetail{Incident: incidents.Incident{ID: 1}, Group: g}, steps, nil, nil, nil)
 	if fmt.Sprint(seen) != "[1 2 7]" {
 		t.Fatalf("seen: %v", seen)
 	}
@@ -700,5 +700,113 @@ func TestReportEndsOnTheGroupsPrimary(t *testing.T) {
 	r := settled(t, b)
 	if investigated, _ := r.ReasonParams["investigated"].(float64); int64(investigated) != a {
 		t.Fatalf("report: %+v", r)
+	}
+}
+
+// The investigated incident coming back while its run goes is passed on as a new episode, and the
+// report records that episode as seen; a run that never took the note leaves it uncovered (#663).
+func TestOwnRecurrenceDuringTheInvestigationIsPassedOn(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	defer free()
+	var mu sync.Mutex
+	var second string
+	setup(t, llmtest.NewFunc(func(n int, req llm.Request) llmtest.Step {
+		if n == 0 {
+			close(started)
+			<-release
+			return call("query_promql", map[string]any{})
+		}
+		mu.Lock()
+		if second == "" {
+			second = lastMessage(req)
+		}
+		mu.Unlock()
+		return gapsOnly("api")
+	}))
+	service := unique("checkout")
+	start := time.Now().Add(-5 * time.Minute)
+	a := alert(t, "ErrorRate", start, false, "service", service, "severity", "critical")
+	select {
+	case <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the investigation did not start")
+	}
+	alert(t, "ErrorRate", start, true, "service", service, "severity", "critical")
+	if got := alert(t, "ErrorRate", start.Add(2*time.Minute), false, "service", service, "severity", "critical"); got != a {
+		t.Fatalf("the recurrence opened incident %d, want reopening of %d", got, a)
+	}
+	reports := groupReportsOf(t, a)
+	if len(reports) != 1 {
+		t.Fatalf("reports: %+v", reports)
+	}
+	waitForGroupNotes(t, reports[0].ID)
+	free()
+	report := settled(t, a)
+	mu.Lock()
+	text := second
+	mu.Unlock()
+	if !strings.Contains(text, fmt.Sprintf("重新触发：#%d ", a)) {
+		t.Fatalf("the recurrence was not passed on: %s", text)
+	}
+	g, err := testModule.incidents.GroupOf(t.Context(), a)
+	if err != nil || g == nil || member(g, a) == nil {
+		t.Fatalf("group of %d: %+v, %v", a, g, err)
+	}
+	if saw, recurred := lookedEpisode(report, *member(g, a)); !saw || recurred {
+		t.Fatalf("the report should cover the episode it was told about: saw %v, recurred %v, params %v", saw, recurred, report.ReasonParams)
+	}
+}
+
+func TestSeenEpisodesTellRecurrencesApart(t *testing.T) {
+	first := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	again := first.Add(10 * time.Minute)
+	g := &incidents.Group{ID: 1, PrimaryID: 1, MemberCount: 2, Members: []incidents.GroupMember{
+		{Incident: incidents.Incident{ID: 1, StartedAt: first}},
+		{Incident: incidents.Incident{ID: 2, StartedAt: first}},
+	}}
+	taken := "重新触发：#2 磁盘告警（10:10 起）"
+	steps := []agent.Step{
+		{Kind: agent.StepSteer, Name: agent.SteerSystemName, Text: taken},
+		{Kind: agent.StepModel},
+	}
+	noted := []notedEpisode{
+		{line: taken, incidentID: 2, episode: again},
+		{line: "重新触发：#1 未送达（10:20 起）", incidentID: 1, episode: again.Add(10 * time.Minute)},
+	}
+	_, episodes := seenMembers(incidentDetail{Incident: incidents.Incident{ID: 1}, Group: g}, steps, nil, nil, noted)
+	if !episodes[1].Equal(first) || !episodes[2].Equal(again) {
+		t.Fatalf("episodes: %v", episodes)
+	}
+	// Stored and read back as JSON.
+	raw, err := json.Marshal(map[string]any{paramSeen: []int64{1, 2}, paramSeenEpisodes: episodesParam(episodes)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var params map[string]any
+	if err := json.Unmarshal(raw, &params); err != nil {
+		t.Fatal(err)
+	}
+	r := Report{Status: StatusAwaitingReview, ReasonParams: params}
+	later := again.Add(20 * time.Minute)
+	cases := []struct {
+		name           string
+		gm             incidents.GroupMember
+		saw, recurred bool
+	}{
+		{"same episode", incidents.GroupMember{Incident: incidents.Incident{ID: 2, StartedAt: first}, EpisodeStartedAt: &again}, true, false},
+		{"came back after the run", incidents.GroupMember{Incident: incidents.Incident{ID: 1, StartedAt: first}, EpisodeStartedAt: &later}, false, true},
+		{"never seen", incidents.GroupMember{Incident: incidents.Incident{ID: 3, StartedAt: first}}, false, false},
+	}
+	for _, c := range cases {
+		if saw, recurred := lookedEpisode(r, c.gm); saw != c.saw || recurred != c.recurred {
+			t.Errorf("%s: saw %v recurred %v", c.name, saw, recurred)
+		}
+	}
+	// A report from before episodes were recorded keeps judging by member alone.
+	old := Report{Status: StatusAwaitingReview, ReasonParams: map[string]any{paramSeen: []any{1.0}}}
+	if saw, recurred := lookedEpisode(old, cases[1].gm); !saw || recurred {
+		t.Fatal("a report without episodes should count the member as seen")
 	}
 }

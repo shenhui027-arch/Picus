@@ -801,7 +801,7 @@ function shortHeadline(text: string, maxRunes = 40): string {
   return `${chars.slice(0, maxRunes - 1).join('')}…`;
 }
 
-function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0 }: { report: Report; history: HistoryEntry[]; auto: AutoState; incidentId: string | number; onPick: (id: number | null) => void; joinedAfter?: number }) {
+function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0, recurredAfter = 0 }: { report: Report; history: HistoryEntry[]; auto: AutoState; incidentId: string | number; onPick: (id: number | null) => void; joinedAfter?: number; recurredAfter?: number }) {
   const { t } = useTranslation('investigate');
   const { t: tReports } = useTranslation('reports');
   const { t: tEvidence } = useTranslation('evidence', { useSuspense: false });
@@ -1154,9 +1154,14 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 : t(report.reason_code === 'converging' ? 'convergingNote' : 'queuedNote')}
             </p>
           )}
-          {joinedAfter > 0 && !active && (
+          {(joinedAfter > 0 || recurredAfter > 0) && !active && (
             <div className="ui-reveal flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2">
-              <p className="m-0 min-w-0 flex-1 text-[13px] leading-5 text-fg">{t('group.joinedAfter', { count: joinedAfter })}</p>
+              <p className="m-0 min-w-0 flex-1 text-[13px] leading-5 text-fg">
+                {[
+                  recurredAfter > 0 && t('group.recurredAfter', { count: recurredAfter }),
+                  joinedAfter > 0 && t('group.joinedAfter', { count: joinedAfter }),
+                ].filter(Boolean).join('；')}
+              </p>
               <RunButton report={report} incidentId={incidentId} canOperate={canOperate} label={t('rerun')} onStarted={() => onPick(null)} />
             </div>
           )}
@@ -1543,5 +1548,5 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
       </NeutralBox>
     );
   }
-  return <ReportView key={report.id} report={report} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} joinedAfter={group?.joined_after ?? 0} />;
+  return <ReportView key={report.id} report={report} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} joinedAfter={group?.joined_after ?? 0} recurredAfter={group?.recurred_after ?? 0} />;
 }
