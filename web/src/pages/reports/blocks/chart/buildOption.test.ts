@@ -484,3 +484,26 @@ it('keeps below-threshold lines in series color, handles all-over-threshold with
     yAxis: { type: 'value' },
   });
 });
+
+it('switches a narrow chart to horizontal bars and legend-named lines', () => {
+  const theme = readChartTheme();
+  const base = { resolveSliceLabel: () => '' };
+  const bars: ChartBlockData = {
+    kind: 'bar',
+    categories: ['gateway', 'checkout', 'payment', 'inventory', 'notify'].map((label, i) => ({ label, unit: 'count', value: i + 1 })),
+  };
+  const wide = compileChartOption(bars, theme, base)?.option as { xAxis: { type: string } };
+  const narrow = compileChartOption(bars, theme, { ...base, narrow: true })?.option as { xAxis: { type: string } };
+  expect(wide.xAxis.type).toBe('category');
+  expect(narrow.xAxis.type).toBe('value');
+
+  const start = 1763956800000;
+  const line: ChartBlockData = {
+    kind: 'line',
+    series: [
+      { label: 'p99', unit: 'ms', points: Array.from({ length: 12 }, (_, i) => [start + i * 60_000, 100 + i] as [number, number]) },
+    ],
+  };
+  expect(compileChartOption(line, theme, base)?.usesEndLabel).toBe(true);
+  expect(compileChartOption(line, theme, { ...base, narrow: true })?.usesEndLabel).toBe(false);
+});

@@ -86,9 +86,14 @@ export interface ChartCompileLabels {
   other?: string;
 }
 
+/** Below this container width a chart switches to its narrow tier. */
+export const NARROW_CHART_WIDTH = 360;
+
 export interface CompileChartOpts {
   timezone?: string;
   compact?: boolean;
+  /** The chart's container is under NARROW_CHART_WIDTH: thin the axes and let labels fit instead of rotating. */
+  narrow?: boolean;
   resolveSliceLabel: (key?: string, fallback?: string) => string;
   hiddenSeries?: ReadonlySet<string>;
   externalLegend?: boolean;
@@ -536,7 +541,7 @@ function buildLineOrAreaOption(
   const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
   const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
   const isSlide = rt.mode === 'slide-16x9';
-  const { timezone, compact, hiddenSeries, externalLegend, showPeakMarker = true, labels } = opts;
+  const { timezone, compact, narrow, hiddenSeries, externalLegend, showPeakMarker = true, labels } = opts;
 
   const series = data.series ?? [];
   const visuals = resolveLineSeriesVisuals(data, rt, rt.mode);
@@ -668,7 +673,8 @@ function buildLineOrAreaOption(
   }
 
   const primaryScale = scaleByAxis.get(panelAxes[0])!;
-  const useEndLabel = !allSparseSingle && rt.line.endLabel && series.length <= 4;
+  // End labels need 112px+ of right gutter; a narrow chart names its series in the legend instead.
+  const useEndLabel = !narrow && !allSparseSingle && rt.line.endLabel && series.length <= 4;
   const showBottomLegend = !allSparseSingle && !useEndLabel && !externalLegend && series.length > 1;
   const selected: Record<string, boolean> = {};
   if (hiddenSeries && hiddenSeries.size > 0) {
@@ -771,7 +777,7 @@ function buildLineOrAreaOption(
       min: winStart,
       max: winEnd,
       boundaryGap: false,
-      splitNumber: isSlide ? 5 : 6,
+      splitNumber: narrow ? 3 : isSlide ? 5 : 6,
       minInterval: spanMs > 5 * 60_000 && spanMs <= 24 * 3_600_000 ? 60_000 : undefined,
       axisLine: { show: true, lineStyle: { color: rt.colors.axis, width: isSlide ? 1.5 : 1 } },
       axisTick: { show: isBottom, length: isSlide ? 6 : 4, lineStyle: { color: rt.colors.axis } },
@@ -822,7 +828,7 @@ function buildLineOrAreaOption(
         fontSize: rt.fontSize.tick,
         align: 'left' as const,
       },
-      splitNumber: rt.axis.tickCount,
+      splitNumber: narrow ? 3 : rt.axis.tickCount,
       minInterval: valueAxisInterval(axisUnit),
       axisLine: { show: false },
       axisTick: { show: false },
@@ -1155,7 +1161,7 @@ function buildBarOption(
   const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
   const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
   const isSlide = rt.mode === 'slide-16x9';
-  const { compact, labels: compileLabels } = opts;
+  const { compact, narrow, labels: compileLabels } = opts;
 
   const labels: string[] = [];
   const labelKeys = new Map<string, string>();
@@ -1207,8 +1213,13 @@ function buildBarOption(
   const hasLongLabels = labels.some(l => labelVisualLength(l) > 12);
   const horizontal =
     data.orientation === 'horizontal' ||
-    (data.orientation !== 'vertical' && !stacked && (data.palette === 'rank' || labels.length > 8 || hasLongLabels));
-  const rotateLabels = !horizontal && labels.length >= 4 && labels.some(l => labelVisualLength(l) > 10);
+    (data.orientation !== 'vertical' &&
+      !stacked &&
+      (data.palette === 'rank' ||
+        labels.length > (narrow ? 4 : 8) ||
+        hasLongLabels ||
+        (narrow && labels.some(l => labelVisualLength(l) > 8))));
+  const rotateLabels = !narrow && !horizontal && labels.length >= 4 && labels.some(l => labelVisualLength(l) > 10);
   const highlightIds = new Set(data.highlight?.ids ?? []);
   const thresholdVal = resolveThreshold(data);
   const showLegend = seriesNames.length > 1;
