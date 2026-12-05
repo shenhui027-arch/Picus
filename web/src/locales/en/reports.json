@@ -374,6 +374,11 @@
       "cert-and-dep-expiry": "Certificate & dependency expiry inventory with suggested actions",
       "monthly-ops-review": "Incidents, detection and recovery times, hotspots and follow-up actions over 30 days, against the 30 days before",
       "incident-postmortem": "Impact, phased timeline, root cause and evidence, ruled-out hypotheses, response, follow-ups and lessons"
+    },
+    "drawerView": "View",
+    "drawerViews": {
+      "preview": "Preview",
+      "structure": "Structure"
     }
   },
   "detail": {

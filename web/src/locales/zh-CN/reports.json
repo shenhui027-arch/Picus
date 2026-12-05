@@ -372,6 +372,11 @@
       "cert-and-dep-expiry": "证书与依赖到期盘点：临期清单与建议操作",
       "monthly-ops-review": "近 30 天的事件数、发现与恢复用时、问题分布和改进措施，与之前 30 天对比",
       "incident-postmortem": "影响、阶段时间线、根因与证据、已排除的假设、处置、改进措施与经验"
+    },
+    "drawerView": "查看方式",
+    "drawerViews": {
+      "preview": "效果预览",
+      "structure": "结构与槽位"
     }
   },
   "detail": {

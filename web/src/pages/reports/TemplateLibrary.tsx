@@ -6,6 +6,7 @@ import { useTimezone } from '../../lib/session';
 import { Ago, Badge, Button, buttonClass, Drawer, EmptyState, SearchBox, Segmented, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { usePageTemplates, usePersonalTemplates } from './api';
+import { PageView } from './blocks/PageView';
 import { CoverPreview, reportCardClass } from './blocks/Thumbnails';
 import { usePageLabels } from './labels';
 import { buildTemplateSnapshot, resolvePersonalTemplate, templateDisplayTitle } from './templatePreview';
@@ -157,6 +158,7 @@ export function TemplateLibrary() {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [showExample, setShowExample] = useState(true);
   const [selected, setSelected] = useState<SelectedTemplateEntry | null>(null);
+  const [drawerView, setDrawerView] = useState<'preview' | 'structure'>('preview');
 
   const allItems = data?.items ?? [];
   const items = useMemo(() => allItems.filter(tpl => !tpl.hidden), [allItems]);
@@ -463,11 +465,52 @@ export function TemplateLibrary() {
         open={selected !== null}
         onClose={() => setSelected(null)}
         title={selectedTitle}
-        meta={selected ? `v${selected.template.version}` : undefined}
-        width="w-[min(720px,100vw)]"
+        width="w-[min(1120px,100vw)]"
+        actions={
+          selected && (
+            <Segmented
+              value={drawerView}
+              onChange={setDrawerView}
+              label={t('templates.drawerView')}
+              options={[
+                { value: 'preview', label: t('templates.drawerViews.preview') },
+                { value: 'structure', label: t('templates.drawerViews.structure') },
+              ]}
+            />
+          )
+        }
+        footer={
+          selected && (selected.template.assistant_eligible || (selected.template.entrypoints ?? []).includes('inspection')) ? (
+        <div className="flex w-full flex-wrap items-center justify-end gap-2">
+          {(selected.template.entrypoints ?? []).includes('inspection') && (
+            <Link
+              to="/inspections"
+              className={buttonClass({ variant: 'secondary', size: 'sm' })}
+            >
+              {t('templates.openInspections')}
+              <ArrowUpRight size={13} aria-hidden />
+            </Link>
+          )}
+          {selected.template.assistant_eligible && (
+            <Link
+              to={`/assistant?template=${encodeURIComponent(selected.template.key)}`}
+              className={buttonClass({ variant: 'primary', size: 'sm' })}
+            >
+              {t('templates.useInAssistant')}
+              <ArrowUpRight size={13} aria-hidden />
+            </Link>
+          )}
+        </div>
+          ) : undefined
+        }
       >
-        {selected && (
-          <div className="space-y-5">
+        {selected && drawerView === 'preview' && selectedSnapshot && (
+          <div className="bg-bg px-6 py-5">
+            <PageView snapshot={selectedSnapshot} preview />
+          </div>
+        )}
+        {selected && drawerView === 'structure' && (
+          <div className="space-y-5 p-5">
             <div className="overflow-hidden rounded-[12px] border border-line bg-panel">
               <CoverPreview
                 snapshot={selectedSnapshot}
@@ -531,7 +574,7 @@ export function TemplateLibrary() {
                         defaultValue: t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type }),
                       })
                     : t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type });
-                  const slotLabels = blk.slots
+                  const slotLabels = (blk.slots ?? [])
                     .map(sKey => selectedSlotLabelMap.get(sKey))
                     .filter((v): v is string => Boolean(v));
                   return (
@@ -619,26 +662,6 @@ export function TemplateLibrary() {
               </div>
             </section>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
-              {(selected.template.entrypoints ?? []).includes('inspection') && (
-                <Link
-                  to="/inspections"
-                  className={buttonClass({ variant: 'secondary', size: 'sm' })}
-                >
-                  {t('templates.openInspections')}
-                  <ArrowUpRight size={13} aria-hidden />
-                </Link>
-              )}
-              {selected.template.assistant_eligible && (
-                <Link
-                  to={`/assistant?template=${encodeURIComponent(selected.template.key)}`}
-                  className={buttonClass({ variant: 'primary', size: 'sm' })}
-                >
-                  {t('templates.useInAssistant')}
-                  <ArrowUpRight size={13} aria-hidden />
-                </Link>
-              )}
-            </div>
           </div>
         )}
       </Drawer>
