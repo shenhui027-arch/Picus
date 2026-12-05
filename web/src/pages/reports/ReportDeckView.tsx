@@ -1182,8 +1182,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
               </span>
             );
 
-            const allowHorizontalTimeline =
-              page.table.block.type === 'timeline' && !page.aside && !page.paired;
+            const allowHorizontalTimeline = page.table.block.type === 'timeline';
 
             return (
               <DeckContentShell
@@ -1234,46 +1233,6 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                     )}
                   </div>
 
-                  {page.layout === 'paired' && page.paired && (
-                    <div className="report-deck-panel report-deck-table-main">
-                      <div className="report-deck-table-caption">
-                        {page.paired.table.number > 0 && (
-                          <span className="report-deck-fig-num">
-                            {t('doc.table.prefix', { number: page.paired.table.number })}
-                          </span>
-                        )}
-                        <span>{page.paired.title}</span>
-                      </div>
-
-                      <div
-                        className="report-deck-table-body"
-                        data-deck-block={page.paired.table.block.type}
-                        style={deckRowRhythm(page.paired.shownRows)}
-                      >
-                        <DeckBlockBody block={page.paired.table.block} />
-                      </div>
-
-                      {(page.paired.totalRows > page.paired.shownRows || page.paired.table.source) && (
-                        <div className="report-deck-table-meta">
-                          {page.paired.totalRows > page.paired.shownRows &&
-                            renderOverflow(page.paired.shownRows, page.paired.totalRows, page.paired.appendixRef)}
-                          {page.paired.table.source && (
-                            <span className="report-deck-source">{page.paired.table.source}</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {page.layout === 'aside' && page.aside && (
-                    <aside className="report-deck-panel report-deck-aside" data-deck-block={page.aside.block.type}>
-                      {page.aside.title && page.aside.title !== page.title && (
-                        <h3 className="report-deck-notes-title">{page.aside.title}</h3>
-                      )}
-                      <DeckBlockBody block={page.aside.block} />
-                    </aside>
-                  )}
-
                   {page.layout === 'summary' && (
                     <aside className="report-deck-panel report-deck-summary-panel" aria-label={t('deck.summaryPanelTitle')}>
                       <h3 className="report-deck-notes-title">{t('deck.summaryPanelTitle')}</h3>
@@ -1297,6 +1256,59 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                       )}
                     </aside>
                   )}
+                </div>
+              </DeckContentShell>
+            );
+          }
+
+          if (page.kind === 'board') {
+            const rows = Math.max(...page.cells.map(cell => cell.row + cell.rowSpan - 1));
+            return (
+              <DeckContentShell
+                kind="board"
+                rhythm={page.rhythm}
+                pageNumber={pageNumber}
+                totalPages={totalPages}
+                title={page.title}
+                sectionTag={page.section}
+                leftMeta={deckHeaderLabel}
+                footer={deck.footer}
+              >
+                <div
+                  className="report-deck-board"
+                  style={{ gridTemplateRows: `repeat(${rows}, auto)` }}
+                >
+                  {page.cells.map(cell => {
+                    const number = cell.figure?.number ?? cell.table?.number ?? 0;
+                    const prefix = cell.figure ? 'doc.figure.prefix' : 'doc.table.prefix';
+                    const source = cell.figure?.source ?? cell.table?.source ?? cell.source;
+                    return (
+                      <section
+                        key={cell.block.key}
+                        className="report-deck-panel report-deck-board-cell"
+                        data-deck-block={cell.block.type}
+                        style={{
+                          gridColumn: `${cell.col} / span ${cell.span}`,
+                          gridRow: `${cell.row} / span ${cell.rowSpan}`,
+                        }}
+                      >
+                        {(number > 0 || cell.title) && (
+                          <div className="report-deck-table-caption">
+                            {number > 0 && <span className="report-deck-fig-num">{t(prefix, { number })}</span>}
+                            {cell.title && <span>{cell.title}</span>}
+                          </div>
+                        )}
+                        {cell.figure ? (
+                          <DeckFigureCanvas fig={cell.figure} compact />
+                        ) : (
+                          <div className="report-deck-table-body" data-deck-block={cell.block.type}>
+                            <DeckBlockBody block={cell.block} />
+                          </div>
+                        )}
+                        {source && <div className="report-deck-source">{source}</div>}
+                      </section>
+                    );
+                  })}
                 </div>
               </DeckContentShell>
             );

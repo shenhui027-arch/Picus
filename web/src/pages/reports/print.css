@@ -1735,8 +1735,7 @@ html.report-print-active body {
 
 /* Right Insight / Summary Panels (360px or 304px) */
 .report-deck-notes,
-.report-deck-summary-panel,
-.report-deck-aside {
+.report-deck-summary-panel {
   display: flex;
   flex-direction: column;
   gap: var(--rpt-s16);
@@ -1822,7 +1821,7 @@ html.report-print-active body {
   flex-shrink: 0;
 }
 
-/* 09 Table, Paired, Aside & Timeline Slides */
+/* 09 Table & Timeline Slides */
 .report-deck-table-stage {
   height: 100%;
   display: grid;
@@ -1833,15 +1832,43 @@ html.report-print-active body {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.report-deck-table-stage.is-summary,
-.report-deck-table-stage.is-aside {
+.report-deck-table-stage.is-summary {
   grid-template-columns: var(--rpt-table-main-w) var(--rpt-table-summary-w);
   gap: var(--rpt-s24);
 }
 
-.report-deck-table-stage.is-paired {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--rpt-s32);
+/* Board slides: small blocks packed on the 12-column grid (deckBoard.ts) */
+.report-deck-board {
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  align-content: start;
+  gap: var(--rpt-s24);
+  min-height: 0;
+}
+
+.report-deck-board-cell {
+  padding: var(--rpt-deck-media-pad);
+  display: flex;
+  flex-direction: column;
+  gap: var(--rpt-s12);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.report-deck-board-cell > .report-deck-table-body {
+  flex: 0 0 auto;
+}
+
+/* Plot area matches BOARD_CHART_HEIGHT (deckBoard.ts) plus the canvas inset. */
+.report-deck-board-cell > .report-deck-figure-canvas {
+  flex: 0 0 auto;
+  height: 232px;
+}
+
+.report-deck-board-cell > .report-deck-source {
+  margin-top: auto;
 }
 
 .report-deck-table-main {
@@ -1872,8 +1899,7 @@ html.report-print-active body {
 
 /* Strip web card chrome on slide tables & blocks */
 .report-deck .report-deck-table-body:not([data-deck-block='callout']) > div,
-.report-deck .report-deck-figure-canvas > div > div,
-.report-deck .report-deck-aside:not([data-deck-block='callout']) > div {
+.report-deck .report-deck-figure-canvas > div > div {
   border-color: transparent !important;
   background: transparent !important;
   border-radius: 0 !important;
@@ -2623,4 +2649,10 @@ html.report-print-active body {
     stroke-dasharray: none;
     vector-effect: non-scaling-stroke;
   }
+}
+
+/* Key-value pairs on a slide read at the slide body size, not the web card size. */
+.report-deck .report-deck-table-body[data-deck-block='kv'] :is(dt, dd) {
+  font-size: 15px;
+  line-height: var(--rpt-s24);
 }

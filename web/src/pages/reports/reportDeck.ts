@@ -32,6 +32,7 @@ import { labelVisualLength } from './blocks/chart/buildOption';
 import { hasPhaseTimeline, resolveEventSourceKey, resolvePhaseEventLabel } from './blocks/phaseModel';
 import { isActionItemOverdue, isPostmortemActionItemsTable, isPostmortemDisposalTable } from './blocks/postmortemTables';
 import { DECK_CHART_SIZES, DECK_LAYOUT, DECK_SLOTS, isCompactChartBlock } from './layoutTokens';
+import { BOARD_CHART_HEIGHT, BOARD_SMALL_BODY, boardCellWidth, deckBodyHeight, packBoards, type BoardItem, type DeckBoardCell } from './deckBoard';
 
 /**
  * The 16:9 deck (1280 × 720, based on report_core grid):
@@ -51,7 +52,7 @@ export const DECK_LOG_LINES = DECK_SLOTS.log.maxLinesPerSlide;
 
 export type DeckRhythm = 'anchor' | 'dense';
 export type DeckFigureLayout = 'full' | 'split' | 'bottom-strip' | 'pair';
-export type DeckTableLayout = 'summary' | 'paired' | 'aside' | 'full';
+export type DeckTableLayout = 'summary' | 'full';
 
 export type DeckPage =
   | { kind: 'cover'; rhythm: 'anchor'; cover: ReportCover }
@@ -94,16 +95,14 @@ export type DeckPage =
       totalRows: number;
       appendixRef?: string;
       summaryNotes?: string[];
-      /** A short companion block from the same section, set beside the main one (856 + 304). */
-      aside?: { title: string; block: ResolvedBlock };
-      /** A second short table/ranking/waterfall block paired side by side (576 + 576). */
-      paired?: {
-        title: string;
-        table: ReportTable;
-        shownRows: number;
-        totalRows: number;
-        appendixRef?: string;
-      };
+    }
+  | {
+      /** Several small blocks of one section packed onto one slide (see deckBoard.ts). */
+      kind: 'board';
+      rhythm: 'dense';
+      title: string;
+      section: string;
+      cells: DeckBoardCell[];
     }
   | {
       kind: 'log';
@@ -905,13 +904,7 @@ function selectSummaryLeadFigure(doc: ReportDoc): ReportFigure | undefined {
   return undefined;
 }
 
-const ASIDE_TYPES = new Set(['kv', 'stats', 'callout']);
-const ASIDE_HOST_TYPES = new Set(['timeline', 'ranking', 'checklist', 'action_list', 'text', 'waterfall']);
-const PAIRABLE_SHORT_TYPES = new Set(['table', 'ranking', 'waterfall', 'comparison', 'checklist', 'action_list']);
 const FULL_ONLY_TABLE_TYPES = new Set(['timeline', 'text', 'scorecard']);
-const ASIDE_MAX_ROWS = 5;
-const SHORT_MERGE_MAX_ROWS = 4;
-const SHORT_MERGE_COMBINED_MAX = 7;
 const SECTION_DIVIDER_MIN_AVG_PAGES = 3;
 
 /** Text lines an appendix page holds at 13px, and what a second appendix's heading and table head cost. */
@@ -927,6 +920,112 @@ function appendixLines(items: ReportAppendix['items']): number {
 }
 
 /** Computes chart SSR render dimensions for every chart in a Deck (single source of truth for print & HTML export). */
+/** The blocks a slide would contribute to a board, or null when the slide keeps its own page. */
+function boardItemsOf(page: DeckPage): BoardItem[] | null {
+  const small = (block: ResolvedBlock) => {
+    const h = deckBodyHeight(block, 12);
+    return h !== null && h <= BOARD_SMALL_BODY;
+  };
+  if (page.kind === 'board') {
+    return page.cells.map(({ block, title, figure, table, source }) => ({
+      block,
+      title,
+      ...(figure ? { figure } : {}),
+      ...(table ? { table } : {}),
+      ...(source ? { source } : {}),
+    }));
+  }
+  if (page.kind === 'table') {
+    if (page.appendixRef || page.shownRows < page.totalRows || !small(page.table.block)) return null;
+    return [
+      {
+        block: page.table.block,
+        title: page.table.caption || page.title,
+        ...(page.table.number > 0 ? { table: page.table } : {}),
+        ...(page.table.source ? { source: page.table.source } : {}),
+      },
+    ];
+  }
+  if (page.kind === 'figure') {
+    if (page.figures.length !== 1 || !isCompactChartBlock(page.figures[0].block)) return null;
+    const fig = page.figures[0];
+    return [{ block: fig.block, title: fig.caption || page.title, figure: fig, source: fig.source }];
+  }
+  if (page.kind === 'log') {
+    if (page.part || !small(page.block)) return null;
+    return [{ block: page.block, title: page.title, ...(page.source ? { source: page.source } : {}) }];
+  }
+  return null;
+}
+
+/** Replaces runs of near-empty slides with board slides; slides that cannot share keep their own page. */
+function consolidateBoards(pages: DeckPage[], title: string, section: string): DeckPage[] {
+  const out: DeckPage[] = [];
+  let run: { page: DeckPage; items: BoardItem[] }[] = [];
+  const flush = () => {
+    if (run.length < 2) {
+      out.push(...run.map(entry => entry.page));
+      run = [];
+      return;
+    }
+    const owner = new Map<string, DeckPage>();
+    for (const entry of run) for (const item of entry.items) owner.set(item.block.key, entry.page);
+    for (const result of packBoards(run.flatMap(entry => entry.items))) {
+      if (Array.isArray(result)) {
+        out.push({ kind: 'board', rhythm: 'dense', title, section, cells: result });
+      } else {
+        out.push(owner.get(result.block.key)!);
+      }
+    }
+    run = [];
+  };
+  for (const page of pages) {
+    const items = boardItemsOf(page);
+    if (items) run.push({ page, items });
+    else {
+      flush();
+      out.push(page);
+    }
+  }
+  flush();
+  return out;
+}
+
+/**
+ * Folds a section that is a single small slide into the previous section's last slide when the two fit
+ * on one board; the folded section keeps its agenda entry (pointing at the shared slide) and no pages.
+ */
+function mergeShortSections(sections: { title: string; pages: DeckPage[] }[]): void {
+  const folded = new Set<DeckPage>();
+  for (let i = 1; i < sections.length; i += 1) {
+    const sec = sections[i];
+    if (sec.pages.length !== 1) continue;
+    let prevIdx = i - 1;
+    while (prevIdx >= 0 && sections[prevIdx].pages.length === 0) prevIdx -= 1;
+    if (prevIdx < 0) continue;
+    const prev = sections[prevIdx];
+    const last = prev.pages[prev.pages.length - 1];
+    if (folded.has(last)) continue;
+    const lastItems = boardItemsOf(last);
+    const ownItems = boardItemsOf(sec.pages[0]);
+    if (!lastItems || !ownItems) continue;
+    const packed = packBoards([...lastItems, ...ownItems]);
+    if (packed.length !== 1 || !Array.isArray(packed[0])) continue;
+    const lastTitle = last.kind === 'board' || last.kind === 'table' || last.kind === 'figure' || last.kind === 'log' ? last.title : prev.title;
+    const lastSection = last.kind === 'board' || last.kind === 'table' || last.kind === 'figure' || last.kind === 'log' ? last.section : prev.title;
+    const board: DeckPage = {
+      kind: 'board',
+      rhythm: 'dense',
+      title: `${lastTitle} · ${sec.title}`,
+      section: lastSection,
+      cells: packed[0],
+    };
+    folded.add(board);
+    prev.pages[prev.pages.length - 1] = board;
+    sec.pages = [];
+  }
+}
+
 export function computeDeckChartSizing(deck: Deck): {
   sizeByKey: Map<string, { width: number; height?: number }>;
   extraCharts: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[];
@@ -943,6 +1042,14 @@ export function computeDeckChartSizing(deck: Deck): {
         height: DECK_CHART_SIZES.summaryLead.height,
         compact: true,
       });
+    }
+    if (page.kind === 'board') {
+      for (const cell of page.cells) {
+        if (cell.block.type !== 'chart') continue;
+        // Cell width minus the 20px media inset on each side; compact charts keep their natural height.
+        sizeByKey.set(cell.block.key, { width: boardCellWidth(cell.span) - 40, height: BOARD_CHART_HEIGHT });
+      }
+      continue;
     }
     if (page.kind !== 'figure') continue;
     const baseSize =
@@ -1235,52 +1342,9 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
       });
     }
 
-    // d) Merge short companion blocks (kv/stats/callout) into preceding host as aside (856 + 304).
-    for (let i = secPages.length - 1; i > 0; i -= 1) {
-      const small = secPages[i];
-      const host = secPages[i - 1];
-      if (small.kind !== 'table' || host.kind !== 'table' || host.aside || host.paired || small.aside || small.paired) {
-        continue;
-      }
-      if (!ASIDE_TYPES.has(small.table.block.type) || small.totalRows > ASIDE_MAX_ROWS) continue;
-      if (!ASIDE_HOST_TYPES.has(host.table.block.type)) continue;
-      host.aside = { title: small.table.block.title || small.title, block: small.table.block };
-      host.layout = 'aside';
-      secPages.splice(i, 1);
-    }
-
-    // e) Merge adjacent short tables/rankings/waterfalls/checklists in the same section so no half-empty slide remains.
-    // Forward pass so the first two short blocks in reading order share a page.
-    for (let i = 1; i < secPages.length; i += 1) {
-      const second = secPages[i];
-      const first = secPages[i - 1];
-      if (second.kind !== 'table' || first.kind !== 'table') continue;
-      if (first.aside || first.paired || second.aside || second.paired) continue;
-      const firstType = first.table.block.type;
-      const secondType = second.table.block.type;
-      if (!PAIRABLE_SHORT_TYPES.has(firstType) || !PAIRABLE_SHORT_TYPES.has(secondType)) continue;
-      if (first.shownRows > SHORT_MERGE_MAX_ROWS || second.shownRows > SHORT_MERGE_MAX_ROWS) continue;
-      if (first.shownRows + second.shownRows > SHORT_MERGE_COMBINED_MAX) continue;
-
-      // Only a checklist fits the 304px aside; action items need a full column.
-      if (secondType === 'checklist' && ASIDE_HOST_TYPES.has(firstType)) {
-        first.aside = { title: second.table.block.title || second.title, block: second.table.block };
-        first.layout = 'aside';
-      } else {
-        first.paired = {
-          title: second.table.caption || second.title,
-          table: second.table,
-          shownRows: second.shownRows,
-          totalRows: second.totalRows,
-          ...(second.appendixRef ? { appendixRef: second.appendixRef } : {}),
-        };
-        first.layout = 'paired';
-        if (normTitle(first.title) !== normTitle(section.title) && section.title) {
-          first.title = section.title;
-        }
-      }
-      secPages.splice(i, 1);
-    }
+    // d) Small blocks that would each leave a near-empty slide share board slides.
+    const consolidated = consolidateBoards(secPages, section.title || sectionLabel, sectionLabel);
+    secPages.splice(0, secPages.length, ...consolidated);
 
     if (secPages.length > 0) {
       builtSections.push({
@@ -1297,7 +1361,14 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
   // Divider pages only pay off when chapters are long; short chapters rely on the agenda and running header.
   const useSectionDividers = shouldUseSectionDividers(builtSections.map(sec => sec.pages.length));
 
+  // Without dividers, a one-slide section whose content is small shares a board with the previous slide.
+  if (!useSectionDividers) mergeShortSections(builtSections);
+
   for (const sec of builtSections) {
+    if (sec.pages.length === 0) {
+      sectionStarts.push({ number: sec.number, title: sec.title, contentIndex: Math.max(0, contentPages.length - 1) });
+      continue;
+    }
     const startIdx = contentPages.length;
     if (useSectionDividers) {
       contentPages.push({
