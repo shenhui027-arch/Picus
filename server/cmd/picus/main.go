@@ -167,6 +167,9 @@ func run(log *slog.Logger, path string) error {
 	if err != nil {
 		return err
 	}
+	for _, key := range cfg.Retired {
+		log.Warn("配置项已不再使用，已忽略", "key", key, "config", path)
+	}
 	// Built-in catalogs plus the site's catalog.d: one bad file stops the start, naming file and field.
 	warnings, err := catalog.ActivateWithWarnings(cfg.Catalog.Dir)
 	if err != nil {

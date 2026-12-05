@@ -32,6 +32,10 @@ import (
 const DefaultPath = "/etc/picus/application.yaml"
 
 type Config struct {
+	// Retired lists the keys of the file that an earlier version read and this one no longer does. They
+	// are ignored, so a configuration written for the previous version still loads after an upgrade.
+	Retired []string `yaml:"-"`
+
 	Server      Server      `yaml:"server"`
 	Database    Database    `yaml:"database"`
 	Security    Security    `yaml:"security"`
@@ -585,8 +589,9 @@ func Parse(data []byte) (Config, error) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return cfg, fmt.Errorf("不是有效的 YAML：%w", err)
 	}
+	var retired []string
 	if len(doc.Content) > 0 {
-		if err := checkNode(doc.Content[0], reflect.TypeOf(cfg), ""); err != nil {
+		if err := checkNode(doc.Content[0], reflect.TypeOf(cfg), "", &retired); err != nil {
 			return cfg, err
 		}
 		// checkNode may have normalised values; decode what it left.
@@ -600,17 +605,24 @@ func Parse(data []byte) (Config, error) {
 			return cfg, err
 		}
 	}
+	cfg.Retired = retired
 	if err := cfg.finish(); err != nil {
 		return cfg, err
 	}
 	return cfg, nil
 }
 
+// retiredKeys are keys earlier releases shipped in their template that this one no longer reads. Keep a
+// key here for as long as an installation may still carry it; a key that never shipped stays unknown.
+var retiredKeys = map[string]bool{
+	"investigation.max_followups": true, // follow-up investigations after the end: replaced by live notes
+}
+
 var durationType = reflect.TypeOf(time.Duration(0))
 
 // checkNode walks the document against the struct, so an unknown key or a value of the wrong type is
 // reported with its full path, which the decoder's own errors do not give.
-func checkNode(n *yaml.Node, t reflect.Type, path string) error {
+func checkNode(n *yaml.Node, t reflect.Type, path string, retired *[]string) error {
 	if t.Kind() == reflect.Slice {
 		if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
 			return nil
@@ -622,7 +634,7 @@ func checkNode(n *yaml.Node, t reflect.Type, path string) error {
 			if path == "skills.user_dirs" && item.Tag == "!!null" {
 				return fmt.Errorf("%s[%d] 应为非空的绝对路径（第 %d 行）", path, i, item.Line)
 			}
-			if err := checkNode(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i)); err != nil {
+			if err := checkNode(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i), retired); err != nil {
 				return err
 			}
 		}
@@ -664,6 +676,7 @@ func checkNode(n *yaml.Node, t reflect.Type, path string) error {
 			fields[name] = t.Field(i).Type
 		}
 	}
+	kept := n.Content[:0:0]
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		key := n.Content[i].Value
 		p := key
@@ -671,13 +684,19 @@ func checkNode(n *yaml.Node, t reflect.Type, path string) error {
 			p = path + "." + key
 		}
 		ft, ok := fields[key]
+		if !ok && retiredKeys[p] {
+			*retired = append(*retired, p)
+			continue
+		}
 		if !ok {
 			return fmt.Errorf("未知的配置项 %s（第 %d 行）", p, n.Content[i].Line)
 		}
-		if err := checkNode(n.Content[i+1], ft, p); err != nil {
+		if err := checkNode(n.Content[i+1], ft, p, retired); err != nil {
 			return err
 		}
+		kept = append(kept, n.Content[i], n.Content[i+1])
 	}
+	n.Content = kept
 	return nil
 }
 
