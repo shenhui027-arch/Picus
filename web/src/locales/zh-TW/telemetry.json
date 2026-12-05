@@ -364,6 +364,10 @@
       "noServicesHint": "把應用的 OTLP 匯出地址指向本平台的 OTel Collector 後，呼叫鏈會出現在這裡。",
       "noMatch": "沒有符合條件的呼叫鏈",
       "noData": "這段時間沒有呼叫鏈",
+      "partialEmpty": "已檢查的這部分沒有匹配",
+      "partialEmptyMore": "這段時間裡還有更早的呼叫鏈沒查到，可以繼續往下查。",
+      "partialEmptyStopped": "這部分沒有匹配，但這段時間沒有查完。縮小時間範圍或加篩選後再查。",
+      "checkEarlier": "繼續查更早的",
       "clearFilters": "清除篩選",
       "failures_one": "{{count}} 處失敗",
       "failures_other": "{{count}} 處失敗"

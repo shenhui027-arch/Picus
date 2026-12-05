@@ -364,6 +364,10 @@
       "noServicesHint": "把应用的 OTLP 导出地址指向本平台的 OTel Collector 后，调用链会出现在这里。",
       "noMatch": "没有符合条件的调用链",
       "noData": "这段时间没有调用链",
+      "partialEmpty": "已检查的这部分没有匹配",
+      "partialEmptyMore": "这段时间里还有更早的调用链没查到，可以继续往下查。",
+      "partialEmptyStopped": "这部分没有匹配，但这段时间没有查完。缩小时间范围或加筛选后再查。",
+      "checkEarlier": "继续查更早的",
       "clearFilters": "清除筛选",
       "failures_one": "{{count}} 处失败",
       "failures_other": "{{count}} 处失败"

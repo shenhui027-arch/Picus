@@ -364,6 +364,10 @@
       "noServicesHint": "Point your app's OTLP exporter at the platform's OTel Collector and traces will appear here.",
       "noMatch": "No traces match these filters",
       "noData": "No traces in this time range",
+      "partialEmpty": "Nothing matched in the part checked so far",
+      "partialEmptyMore": "Earlier traces in this time range have not been checked yet. Continue to check them.",
+      "partialEmptyStopped": "Nothing matched in this part, but the time range was not fully checked. Narrow the range or add filters and search again.",
+      "checkEarlier": "Check earlier traces",
       "clearFilters": "Clear filters",
       "failures_one": "{{count}} failed span",
       "failures_other": "{{count}} failed spans"
