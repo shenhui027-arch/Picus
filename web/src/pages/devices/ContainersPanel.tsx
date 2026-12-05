@@ -84,8 +84,8 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
         </tr>
       </THead>
       <TBody>
-        {items.map(item => (
-          <Tr key={item.id}>
+        {items.map((item, index) => (
+          <Tr key={item.id} className={index >= previewRows ? 'ui-reveal' : undefined}>
             <Td className="max-w-[180px]">
               <span className="flex min-w-0 items-center gap-1.5">
                 <Tooltip content={item.container_id}>

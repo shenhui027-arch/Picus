@@ -2,7 +2,7 @@ import { ChevronRight, Lock, Plus, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fieldRule, issueAt, issuesOf, patchOver, unclaimedIssues, useCatalogRestore, useFieldRules, type CatalogEntry } from '../../lib/catalog';
-import { Button, EmptyState, IconButton, Input, Panel, Segmented, SkeletonRows, StatusDot, Switch, Textarea, ToggleChips, Tooltip } from '../../ui';
+import { Button, EmptyState, Expand, IconButton, Input, Panel, Segmented, SkeletonRows, StatusDot, Switch, Textarea, ToggleChips, Tooltip } from '../../ui';
 import { EntryMenu, IssueList, SourceBadge, TryPanel, useCanEditCatalog, useEntrySave, useSavedToast, type FieldSpec } from '../../ui/catalog';
 import { cx } from '../../ui/cx';
 import { SaveBar } from '../fusion/FusionView';
@@ -237,9 +237,8 @@ function PatternRow({ entry, open, onToggle, onDone, existing, fields, canEdit }
         {entry && <SourceBadge source={entry.source} />}
         {entry && <EntryMenu dir={redactionDir} entry={entry} title={entry.key} fields={fields} />}
       </div>
-      <div className={cx('motion-base grid transition-[grid-template-rows]', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')} inert={!open}>
-        <div className="min-h-0 overflow-hidden">
-          {open && (
+      {/* The form stays mounted once opened, so closing folds it away instead of emptying the row first. */}
+      <Expand open={open}>
             <PatternForm
               entry={entry} name={name} onName={setName} nameError={issueAt(saver.issues, 'name') ?? nameError}
               regex={regex} onRegex={setRegex} scope={scope} onScope={setScope} scopeError={scopeError}
@@ -267,9 +266,7 @@ function PatternRow({ entry, open, onToggle, onDone, existing, fields, canEdit }
                 </>
               )}
             />
-          )}
-        </div>
-      </div>
+      </Expand>
       {saver.dialog}
     </div>
   );
