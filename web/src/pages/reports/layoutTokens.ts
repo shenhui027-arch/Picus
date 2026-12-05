@@ -126,7 +126,7 @@ export const DECK_SLOTS = {
     horizontalMax: 6,
   },
   log: {
-    maxLinesPerSlide: 18,
+    maxLinesPerSlide: 17,
     fontSize: 13,
     lineHeight: 20,
     pad: REPORT_SPACE.s20,

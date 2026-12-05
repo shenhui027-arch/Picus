@@ -93,6 +93,10 @@ export type DeckPage =
       table: ReportTable;
       shownRows: number;
       totalRows: number;
+      /** Height the rows were budgeted against; short tables stretch their rows to fill it. */
+      rowSpace?: number;
+      /** A few short facts or before/after pairs, shown as large cards instead of a near-empty table. */
+      kpis?: ReportKpi[];
       appendixRef?: string;
       summaryNotes?: string[];
     }
@@ -143,29 +147,6 @@ export interface Deck {
   timezone?: string;
 }
 
-const DECK_SHORT_TABLE_COLS = new Set([
-  'at',
-  'finished_at',
-  'due',
-  'kind',
-  'type',
-  'status',
-  'previous_status',
-  'change',
-  'owner',
-  'object',
-  'severity',
-  'level',
-  'postmortem',
-  'service',
-  'error_rate',
-  'p99_seconds',
-  'duration_minutes',
-  'value',
-  'count',
-  'usage',
-]);
-
 function estimateSlideRowLimit(rowHeightsPx: number[], maxRows: number, budgetPx = 384): number {
   const cap = Math.min(maxRows, rowHeightsPx.length);
   if (cap <= 0) return 0;
@@ -180,23 +161,54 @@ function estimateSlideRowLimit(rowHeightsPx: number[], maxRows: number, budgetPx
   return count;
 }
 
+/** Usable height of a table slide's body: the 464px field less panel padding and the overflow note. */
+const DECK_TABLE_BODY_PX = 384;
+/** Height left for rows under the column header, and under a numbered caption when there is one. */
+function deckRowBudget(hasHeader: boolean, captioned: boolean): number {
+  return DECK_TABLE_BODY_PX - (hasHeader ? DECK_SLOTS.tableSummary.headH : 0) - (captioned ? 36 : 0);
+}
+const HEADED_DECK_TYPES = new Set(['table', 'ranking', 'timeline', 'action_list', 'waterfall']);
+
+/** Row height available to a block on a table slide, after its header, caption, phase strip or advisory note. */
+function deckRowSpace(block: ResolvedBlock, captioned: boolean): number {
+  let space = deckRowBudget(HEADED_DECK_TYPES.has(block.type), captioned);
+  if (block.type === 'timeline' && hasPhaseTimeline(((block.data ?? {}) as TimelineBlockData).events ?? [])) space -= 100; // phase strip and its footnote
+  if (block.type === 'action_list') space -= 28;
+  return space;
+}
+
+/** One rendered table line at the slide's 15px text, in visual-length units (CJK counts 2). */
+const DECK_PX_PER_CHAR = 8;
+const DECK_ROW_MIN_PX = 50;
+
+function wrappedLines(text: string, widthPx: number): number {
+  const perLine = Math.max(6, Math.floor((widthPx - 24) / DECK_PX_PER_CHAR));
+  return Math.max(1, Math.ceil(labelVisualLength(text) / perLine));
+}
+
+/**
+ * Rows wrap where the browser narrows a column: short cells keep their natural width and the long
+ * ones share what is left in proportion to their length.
+ */
 function estimateTableRowHeightPx(
   row: Record<string, unknown>,
   cols: { key: string }[],
   formatCell: (val: unknown, colKey: string) => string,
 ): number {
-  const shortCount = cols.filter(c => DECK_SHORT_TABLE_COLS.has(c.key)).length;
-  const wideCount = Math.max(1, cols.length - shortCount);
-  const widePx = Math.max(160, (DECK_SLOTS.tableSummary.tableW - 40 - shortCount * 104) / wideCount);
+  const lengths = cols.map(col => labelVisualLength(formatCell(row[col.key], col.key)));
+  const natural = lengths.map(len => Math.max(len, 8) * DECK_PX_PER_CHAR + 24);
+  const usable = DECK_SLOTS.tableSummary.tableW - 44;
+  if (natural.reduce((a, b) => a + b, 0) <= usable) return DECK_ROW_MIN_PX;
+  const isLong = lengths.map(len => len > 14);
+  const fixed = natural.reduce((sum, w, i) => (isLong[i] ? sum : sum + w), 0);
+  const longTotal = lengths.reduce((sum, len, i) => (isLong[i] ? sum + len : sum), 0) || 1;
+  const rest = Math.max(120, usable - fixed);
   let maxLines = 1;
-  for (const col of cols) {
-    if (DECK_SHORT_TABLE_COLS.has(col.key)) continue;
-    const text = formatCell(row[col.key], col.key);
-    const charsPerLine = Math.max(12, Math.floor((widePx - 24) / 8.5));
-    const lines = Math.max(1, Math.ceil(labelVisualLength(text) / charsPerLine));
-    if (lines > maxLines) maxLines = lines;
-  }
-  return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + maxLines * 24);
+  lengths.forEach((len, i) => {
+    if (!isLong[i]) return;
+    maxLines = Math.max(maxLines, Math.ceil((len * DECK_PX_PER_CHAR) / Math.max(48, (rest * len) / longTotal - 24)));
+  });
+  return Math.max(DECK_ROW_MIN_PX, 20 + maxLines * 24);
 }
 
 function splitTextForDeck(rawBody: string, maxLines = 14, charsPerLine = 54): string[] {
@@ -254,13 +266,16 @@ function splitLogExcerptForDeck(
   let cur: NonNullable<LogExcerptBlockData['lines']> = [];
   let usedLines = 0;
 
-  for (const entry of lines) {
+  const estLinesOf = (entry: NonNullable<LogExcerptBlockData['lines']>[number]): number => {
     const prefixLen =
       (entry.at !== undefined ? 18 : 0) +
       (entry.level ? 8 : 0) +
       (entry.service || entry.host ? labelVisualLength(entry.service || entry.host || '') + 2 : 0);
     const bodyChars = Math.max(40, 108 - prefixLen);
-    const estLines = Math.max(1, Math.ceil(labelVisualLength(entry.line ?? '') / bodyChars));
+    return Math.max(1, Math.ceil(labelVisualLength(entry.line ?? '') / bodyChars));
+  };
+  for (const entry of lines) {
+    const estLines = estLinesOf(entry);
 
     if (cur.length > 0 && usedLines + estLines > maxVisualLines) {
       chunks.push(cur);
@@ -272,6 +287,29 @@ function splitLogExcerptForDeck(
     }
   }
   if (cur.length > 0) chunks.push(cur);
+
+  // Even the chunks out so a continuation slide is not a near-empty tail.
+  if (chunks.length > 1) {
+    const total = chunks.reduce((sum, c) => sum + (c ?? []).reduce((n, e) => n + estLinesOf(e), 0), 0);
+    const target = Math.ceil(total / chunks.length);
+    const even: LogExcerptBlockData['lines'][] = [];
+    let part: NonNullable<LogExcerptBlockData['lines']> = [];
+    let used = 0;
+    for (const entry of lines) {
+      const est = estLinesOf(entry);
+      if (part.length > 0 && used + est > target && even.length < chunks.length - 1) {
+        even.push(part);
+        part = [];
+        used = 0;
+      }
+      part.push(entry);
+      used += est;
+    }
+    if (part.length > 0) even.push(part);
+    if (even.length === chunks.length && even.every(c => (c ?? []).reduce((n, e) => n + estLinesOf(e), 0) <= maxVisualLines)) {
+      chunks.splice(0, chunks.length, ...even);
+    }
+  }
 
   return chunks.map(chunkLines => ({
     ...block,
@@ -543,9 +581,54 @@ function deriveTableSummaryNotes(
 
 interface SlicedBlockResult {
   block: ResolvedBlock;
+  /** Height the rows were budgeted against (see deckRowSpace). */
+  rowSpace?: number;
   shownRows: number;
   totalRows: number;
   allRowSummaries: { title: string; body: string }[];
+}
+
+const HERO_MAX_ITEMS = 4;
+const HERO_MAX_VALUE_LENGTH = 16;
+
+function signedPercent(change: number): string {
+  const pct = Math.abs(change * 100).toFixed(1).replace(/\.0$/, '');
+  return `${change > 0 ? '+' : change < 0 ? '\u2212' : ''}${pct}%`;
+}
+
+/**
+ * A slide holding only a few short key-value facts or before/after pairs reads as an empty table;
+ * as large cards it fills the slide the way a KPI row does.
+ */
+function heroKpisFor(block: ResolvedBlock, t: ReturnType<typeof createReportTranslator>): ReportKpi[] | undefined {
+  if (block.type === 'comparison') {
+    const items = ((block.data ?? {}) as ComparisonBlockData).items ?? [];
+    if (items.length === 0 || items.length > HERO_MAX_ITEMS) return undefined;
+    return items.map(item => {
+      const before = formatDocMetric(item.before?.value, item.before?.unit, t.isEn);
+      const tone = item.tone === 'ok' || item.tone === 'bad' ? item.tone : 'neutral';
+      return {
+        label: (item.label_key ? t.tr(item.label_key, undefined, item.label) : item.label) || '—',
+        value: formatDocMetric(item.after?.value, item.after?.unit, t.isEn),
+        compare: [`${t.tr('doc.table.before')} ${before}`, item.change !== undefined ? signedPercent(item.change) : '']
+          .filter(Boolean)
+          .join(' · '),
+        tone,
+      };
+    });
+  }
+  if (block.type === 'kv') {
+    const pairs = ((block.data ?? {}) as KvBlockData).pairs ?? [];
+    if (pairs.length === 0 || pairs.length > HERO_MAX_ITEMS) return undefined;
+    const kpis = pairs.map(pair => ({
+      label: (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '—',
+      value: pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : pair.text || '—',
+      compare: '',
+      tone: 'neutral' as const,
+    }));
+    return kpis.every(kpi => labelVisualLength(kpi.value) <= HERO_MAX_VALUE_LENGTH) ? kpis : undefined;
+  }
+  return undefined;
 }
 
 function formatCellSummary(
@@ -597,6 +680,18 @@ function sliceBlockForDeck(
   maxRows: number,
   t: ReturnType<typeof createReportTranslator>,
   tz: string,
+  captioned = false,
+): SlicedBlockResult {
+  const sliced = sliceRowsForDeck(block, maxRows, t, tz, deckRowSpace(block, captioned));
+  return { ...sliced, rowSpace: deckRowSpace(block, captioned) };
+}
+
+function sliceRowsForDeck(
+  block: ResolvedBlock,
+  maxRows: number,
+  t: ReturnType<typeof createReportTranslator>,
+  tz: string,
+  rowSpace: number,
 ): SlicedBlockResult {
   const data = block.data ?? {};
 
@@ -611,7 +706,7 @@ function sliceBlockForDeck(
         formatCellSummary(val, colKey, row, t, tz, { isActionItems, isDisposal }),
       ),
     );
-    const shownRows = estimateSlideRowLimit(rowHeights, maxRows);
+    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
     const totalRows = Math.max(rows.length, typeof tbl.total === 'number' ? tbl.total : 0);
     const allRowSummaries = rows.map((row, idx) => {
       const firstKey = cols[0]?.key;
@@ -642,13 +737,14 @@ function sliceBlockForDeck(
     const items = rank.items ?? [];
     const rowHeights = items.slice(0, maxRows).map(item => {
       if ('object' in item || 'ranks' in item) {
-        const reason = (item as RcaCandidateItem).reason ?? '';
-        const lines = Math.max(1, Math.ceil(labelVisualLength(reason) / 54));
-        return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + lines * 24);
+        const cand = item as RcaCandidateItem;
+        // Object, status and reason columns split the table roughly 1 : 1 : 2.
+        const lines = Math.max(wrappedLines(cand.object ?? '', 216), wrappedLines(cand.reason ?? '', 400));
+        return Math.max(DECK_ROW_MIN_PX, 20 + lines * 24);
       }
-      return DECK_SLOTS.tableSummary.rowMinH;
+      return Math.max(DECK_ROW_MIN_PX, 20 + wrappedLines((item as ValueRankingItem).label ?? '', 560) * 24);
     });
-    const shownRows = estimateSlideRowLimit(rowHeights, maxRows);
+    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
     const totalRows = Math.max(items.length, typeof rank.total === 'number' ? rank.total : 0);
     const allRowSummaries = items.map(item => {
       if ('object' in item || 'ranks' in item) {
@@ -701,10 +797,10 @@ function sliceBlockForDeck(
     const phased = hasPhaseTimeline(events);
     const rowHeights = events.slice(0, maxRows).map(ev => {
       const rawLabel = (ev.label_key ? t.tr(ev.label_key, ev.label_params, ev.label) : ev.label) ?? '';
-      const lines = Math.max(1, Math.ceil(labelVisualLength(rawLabel) / 72));
-      return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + lines * 24);
+      return Math.max(DECK_ROW_MIN_PX, 20 + wrappedLines(rawLabel, 760) * 24);
     });
-    const shownRows = phased ? Math.min(events.length, maxRows) : estimateSlideRowLimit(rowHeights, maxRows);
+    // A phased timeline draws its phase strip above the rows.
+    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
     const totalRows = Math.max(events.length + (tl.omitted ?? 0), typeof tl.total === 'number' ? tl.total : 0);
     const allRowSummaries = events.map(ev => {
       const rawLabel = ev.label_key ? t.tr(ev.label_key, ev.label_params, ev.label) : ev.label;
@@ -740,10 +836,9 @@ function sliceBlockForDeck(
     const items = cl.items ?? [];
     const rowHeights = items.slice(0, maxRows).map(item => {
       const txt = (item.label_key ? t.tr(item.label_key, item.label_params, item.text) : item.text) ?? '';
-      const lines = Math.max(1, Math.ceil(labelVisualLength(txt) / 56));
-      return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + lines * 24);
+      return Math.max(DECK_ROW_MIN_PX, 20 + wrappedLines(txt, 760) * 24);
     });
-    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, 384);
+    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
     const totalRows = items.length;
     const allRowSummaries = items.map(item => {
       const res = item.result === 'pass' || item.result === 'fail' ? item.result : 'unknown';
@@ -764,10 +859,9 @@ function sliceBlockForDeck(
     const al = data as ActionListBlockData;
     const items = al.items ?? [];
     const rowHeights = items.slice(0, maxRows).map(item => {
-      const lines = Math.max(1, Math.ceil(labelVisualLength(item.title ?? '') / 52));
-      return Math.max(DECK_SLOTS.actions.rowH, 20 + lines * 24);
+      return Math.max(64, 40 + wrappedLines(item.title ?? '', 760) * 24);
     });
-    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, 384);
+    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
     const totalRows = items.length;
     const allRowSummaries = items.map(item => {
       const kind = item.kind === 'read_only' || item.kind === 'approval' ? item.kind : 'manual';
@@ -789,10 +883,9 @@ function sliceBlockForDeck(
     const pairs = kv.pairs ?? [];
     const rowHeights = pairs.slice(0, maxRows).map(pair => {
       const valText = pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : pair.text || '';
-      const lines = Math.max(1, Math.ceil(labelVisualLength(valText) / 52));
-      return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + lines * 24);
+      return Math.max(DECK_ROW_MIN_PX, 20 + wrappedLines(valText, 440) * 24);
     });
-    const shownRows = estimateSlideRowLimit(rowHeights, maxRows);
+    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
     const totalRows = pairs.length;
     const allRowSummaries = pairs.map(pair => ({
       title: (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '—',
@@ -809,7 +902,11 @@ function sliceBlockForDeck(
   if (block.type === 'waterfall') {
     const wf = data as WaterfallBlockData;
     const rows = wf.rows ?? [];
-    const shownRows = Math.min(rows.length, maxRows);
+    const rowHeights = rows.slice(0, maxRows).map(row => {
+      const name = [row.service, row.operation || row.label].filter(Boolean).join(' · ');
+      return Math.max(DECK_ROW_MIN_PX, 20 + wrappedLines(name, 540) * 24);
+    });
+    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
     const totalRows = Math.max(rows.length, typeof wf.total === 'number' ? wf.total : 0);
     const allRowSummaries = rows.map(row => ({
       title: [row.service, row.operation || row.label].filter(Boolean).join(' · ') || String(row.id ?? 'span'),
@@ -1201,7 +1298,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
 
     // b) Tables: capped by estimated wrapped rows (max 8); full list goes to appendix.
     for (const tbl of section.tables) {
-      const sliced = sliceBlockForDeck(tbl.block, DECK_TABLE_ROWS, t, tz);
+      const sliced = sliceBlockForDeck(tbl.block, DECK_TABLE_ROWS, t, tz, tbl.number > 0);
       if (sliced.shownRows === 0) continue;
 
       let appendixRef: string | undefined;
@@ -1227,16 +1324,19 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
           : tbl.caption || section.title;
 
       const slicedTable: ReportTable = { ...tbl, block: sliced.block };
-      const tableNotes = deriveTableSummaryNotes(slicedTable, title, section.lead, sliced.totalRows, t);
+      const heroKpis = heroKpisFor(sliced.block, t);
+      const tableNotes = heroKpis ? [] : deriveTableSummaryNotes(slicedTable, title, section.lead, sliced.totalRows, t);
       secPages.push({
         kind: 'table',
         rhythm: 'dense',
         layout: tableNotes.length > 0 ? 'summary' : 'full',
+        ...(heroKpis ? { kpis: heroKpis } : {}),
         title,
         section: sectionLabel,
         table: slicedTable,
         shownRows: sliced.shownRows,
         totalRows: sliced.totalRows,
+        rowSpace: sliced.rowSpace,
         ...(tableNotes.length > 0 ? { summaryNotes: tableNotes } : {}),
         ...(appendixRef ? { appendixRef } : {}),
       });
@@ -1328,7 +1428,8 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
           : block.title || section.title;
 
       const slicedTable: ReportTable = { number: 0, caption, block: sliced.block };
-      const blockNotes = FULL_ONLY_TABLE_TYPES.has(block.type)
+      const heroKpis = heroKpisFor(sliced.block, t);
+      const blockNotes = FULL_ONLY_TABLE_TYPES.has(block.type) || heroKpis
         ? []
         : deriveTableSummaryNotes(slicedTable, title, section.lead, sliced.totalRows, t);
       const layout: DeckTableLayout = blockNotes.length > 0 ? 'summary' : 'full';
@@ -1337,11 +1438,13 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
         kind: 'table',
         rhythm: 'dense',
         layout,
+        ...(heroKpis ? { kpis: heroKpis } : {}),
         title,
         section: sectionLabel,
         table: slicedTable,
         shownRows: sliced.shownRows,
         totalRows: sliced.totalRows,
+        rowSpace: sliced.rowSpace,
         ...(layout === 'summary' ? { summaryNotes: blockNotes } : {}),
         ...(appendixRef ? { appendixRef } : {}),
       });

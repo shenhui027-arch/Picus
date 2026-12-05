@@ -140,14 +140,15 @@ it.each([
   const slides = render(<ReportExportDocument data={data} templateKey="incident-postmortem" layout="slides" />);
   for (const html of [editor, render(<PageView snapshot={data.snapshot} />), document, slides]) {
     expect(html).toContain('Reviewed episode');
-    expect(html).toMatch(new RegExp(`Episode count</dt><dd[^>]*>(?:<span[^>]*>)?${number}<`));
+    // The deck shows these few facts as large cards; the other views keep the key-value list.
+    expect(html).toMatch(new RegExp(`Episode count(?:</dt><dd[^>]*>(?:<span[^>]*>)?|</div><div class="report-deck-kpi-value[^"]*">)${number}<`));
     expect(html).toContain('First alert to final recovery');
     expect(html).toContain('Episode time to detect');
     expect(html).toContain('Episode time to recover');
     if (recover !== null) expect(html).toMatch(/>5(?: min|<\/span>)/);
     if (detect !== null) expect(html).toMatch(/>3(?: min|<\/span>)/);
     if (number === 2 && span !== null) expect(html).toContain('45 min');
-    if (span === null) expect(html).toMatch(/First alert to final recovery<\/dt><dd[^>]*><span[^>]*>(—|No reliable time point)/);
+    if (span === null) expect(html).toMatch(/First alert to final recovery(?:<\/dt><dd[^>]*><span[^>]*>|<\/div><div class="report-deck-kpi-value[^"]*">)(—|No reliable time point)/);
     if (recover === null) expect(html).toContain('No reliable time point');
   }
   if (span === 2700) {
@@ -440,7 +441,7 @@ it('embeds the rendered chart in script-free offline HTML with the light present
   expect(html).not.toMatch(/<script\b/i);
 });
 
-it('keeps the first eight legacy table rows on one 16:9 slide and puts the full table in the appendix', () => {
+it('keeps the legacy table rows that fit one 16:9 slide and puts the full table in the appendix', () => {
   const services = Array.from({ length: 17 }, (_, index) => `checkout-${String(index + 1).padStart(2, '0')}`);
   const regions = services.map(service => service.replace('checkout', 'zone'));
   const data: VersionExport = {
@@ -465,9 +466,10 @@ it('keeps the first eight legacy table rows on one 16:9 slide and puts the full 
   expect(html).toContain('--deck-scale:0.75');
   expect(pages[0][3]).not.toContain('<table');
   const table = pages[2][3];
-  expect(table).toContain('Showing 8 of 17 rows · Full list in Appendix B');
+  // One-line rows under a header and a numbered caption: five fit the slide body.
+  expect(table).toContain('Showing 5 of 17 rows · Full list in Appendix B');
   expect(pages.map(([, , , page]) => [...page.matchAll(/>(checkout-\d{2})<\//g)].map(([, service]) => service)))
-    .toEqual([[], [], services.slice(0, 8), services.slice(0, 8), services.slice(8, 16), services.slice(16), []]);
+    .toEqual([[], [], services.slice(0, 5), services.slice(0, 8), services.slice(8, 16), services.slice(16), []]);
   const appendices = pages.slice(3, -1).map(([, , , page]) => page);
   for (const appendix of appendices) {
     expect(appendix).toContain('>Appendix B<');

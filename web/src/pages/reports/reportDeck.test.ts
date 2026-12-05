@@ -179,7 +179,7 @@ describe('reportDeck (buildDeck)', () => {
     expect(deck.footer.unconfirmed).toBe(true);
   });
 
-  it('caps table pages at 8 rows without splitting into multiple slides and sends the full list to appendix', () => {
+  it('caps table pages at the rows that fit one slide and sends the full list to appendix', () => {
     const rows = Array.from({ length: 12 }, (_, idx) => ({
       service: `svc-${idx + 1}`,
       status: idx < 2 ? 'degraded' : 'healthy',
@@ -209,11 +209,13 @@ describe('reportDeck (buildDeck)', () => {
     const tablePages = deck.pages.filter(p => p.kind === 'table');
     expect(tablePages).toHaveLength(1);
     if (tablePages[0].kind === 'table') {
-      expect(tablePages[0].shownRows).toBe(DECK_TABLE_ROWS);
+      // One-line rows of about 50px under the column header and the numbered caption: five fit.
+      expect(tablePages[0].shownRows).toBe(5);
+      expect(tablePages[0].shownRows).toBeLessThanOrEqual(DECK_TABLE_ROWS);
       expect(tablePages[0].totalRows).toBe(12);
       expect(tablePages[0].appendixRef).toBe('附录 B');
       const slicedRows = (tablePages[0].table.block.data as { rows?: unknown[] }).rows ?? [];
-      expect(slicedRows).toHaveLength(8);
+      expect(slicedRows).toHaveLength(5);
     }
 
     const appBPages = deck.pages.filter(

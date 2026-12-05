@@ -1876,6 +1876,50 @@ html.report-print-active body {
   gap: var(--rpt-s12);
 }
 
+/* A few short facts or before/after pairs: large cards centred in the slide body, no panel around them. */
+.report-deck-table-main.is-hero {
+  background: none;
+  border: 0;
+  padding: 0;
+  justify-content: center;
+  gap: var(--rpt-s24);
+}
+
+.report-deck-hero-kpis {
+  height: 232px;
+}
+
+.report-deck-hero-kpis .report-deck-kpi {
+  height: 100%;
+  padding: var(--rpt-s32);
+  justify-content: center;
+  gap: var(--rpt-s16);
+}
+
+.report-deck-hero-kpis .report-deck-kpi-label {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.report-deck-hero-kpis .report-deck-kpi-value {
+  font-size: 48px;
+  line-height: 56px;
+}
+
+.report-deck-hero-kpis .report-deck-kpi-value.is-long {
+  font-size: 36px;
+  line-height: 44px;
+}
+
+.report-deck-hero-kpis .report-deck-kpi-value.is-xlong {
+  font-size: 28px;
+  line-height: 36px;
+}
+
+.report-deck-hero-kpis .report-deck-kpi-compare {
+  font-size: 15px;
+}
+
 .report-deck-table-caption {
   display: flex;
   align-items: baseline;
@@ -1982,6 +2026,7 @@ html.report-print-active body {
 .report-deck tbody td.text-right,
 .report-deck tbody td.report-deck-num-col {
   text-align: right;
+  white-space: nowrap;
   padding-right: var(--rpt-s20);
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums lining-nums;
