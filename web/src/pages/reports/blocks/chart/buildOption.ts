@@ -725,7 +725,19 @@ function buildLineOrAreaOption(
     ? (compact ? 200 : 236) + (showBottomLegend ? 28 : 0)
     : (compact ? 260 : 300) + (showBottomLegend ? 28 : 0);
 
-  const rightPad = useEndLabel ? (isSlide ? 140 : 112) : rt.grid.right;
+  // Reserve room for the longest end label so names and values are never clipped at the right edge.
+  const endLabelWidth = useEndLabel
+    ? Math.max(
+        0,
+        ...visuals.map(v => {
+          const name = middleEllipsis(v.name, 14);
+          const scale = scaleByAxis.get((v.axis ?? 0) as 0 | 1) ?? primaryScale;
+          const text = v.lastValue === null ? name : `${name} ${formatScaledValue(v.lastValue, scale, true)}`;
+          return Math.ceil(labelVisualLength(text) * rt.fontSize.label * 0.6) + 14;
+        }),
+      )
+    : 0;
+  const rightPad = useEndLabel ? Math.min(220, Math.max(isSlide ? 140 : 112, endLabelWidth)) : rt.grid.right;
   const grids = isSinglePanel
     ? [
         {
@@ -1246,6 +1258,8 @@ function buildBarOption(
 
   const extraThresholds = data.thresholds ?? [];
   const thresholdLines: Record<string, unknown>[] = [];
+  // Labels on a vertical threshold line sit upright above it instead of turning with the line.
+  const thresholdLabelPosition = horizontal ? ('start' as const) : ('insideEndTop' as const);
   if (thresholdVal !== null) {
     const thrColor = rt.colors.warn;
     thresholdLines.push({
@@ -1257,7 +1271,7 @@ function buildBarOption(
         color: thrColor,
         fontFamily: rt.fontFamily,
         fontSize: rt.fontSize.annotation,
-        position: 'insideEndTop' as const,
+        position: thresholdLabelPosition,
       },
     });
   } else if (extraThresholds.length > 0) {
@@ -1272,7 +1286,7 @@ function buildBarOption(
           color: thrColor,
           fontFamily: rt.fontFamily,
           fontSize: rt.fontSize.annotation,
-          position: 'insideEndTop' as const,
+          position: thresholdLabelPosition,
         },
       });
     }
@@ -1395,7 +1409,8 @@ function buildBarOption(
           }
         : undefined,
       grid: {
-        top: !directLabeledSingle && scale.unit ? 26 : directLabeledSingle && !horizontal ? 24 : 12,
+        // Threshold labels sit above vertical threshold lines, so horizontal bars keep room for them.
+        top: horizontal && thresholdLines.length > 0 ? 24 : !directLabeledSingle && scale.unit ? 26 : directLabeledSingle && !horizontal ? 24 : 12,
         right: horizontal && directLabeledSingle ? (isSlide ? 84 : 72) : rt.grid.right,
         bottom: showLegend ? 36 : horizontal ? 8 : rotateLabels ? 36 : 18,
         left: isSlide ? 12 : rt.grid.left,

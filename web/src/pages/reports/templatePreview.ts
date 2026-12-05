@@ -717,11 +717,9 @@ export function sampleDataForBlock(
           makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.056, 'ratio', {
             compare: makeCompare('threshold', 0.02, 3.6, 'ratio', 'bad', 'up', 'pp'),
           }),
-          makeField(tr('templates.samples.metrics.p95Latency', 'P95 延迟'), 385, 'ms', {
-            compare: makeCompare('baseline', 165, 220, 'ms', 'bad'),
-          }),
-          makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 890, 'ms', {
-            compare: makeCompare('threshold', 500, 390, 'ms', 'bad'),
+          // Latency quantiles live in their own block; this one keeps the request and error side.
+          makeField(tr('templates.samples.metrics.errorCount', '错误请求数'), 364, 'count', {
+            polarity: 'lower_better',
           }),
         ],
       };

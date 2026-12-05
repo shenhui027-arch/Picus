@@ -446,11 +446,8 @@ export function packDashboardBlocks(
   let gridRow = 1;
   const height = (block: ResolvedBlock, span: number) => cardHeight(block, span, metrics);
   const emitRow = (row: ResolvedBlock[], spans: number[]) => {
-    const heights = row.length > 1 ? row.map((b, idx) => height(b, spans[idx] ?? 12)) : [];
-    const allKnown = heights.length > 1 && heights.every((h): h is number => h !== null);
-    const tallest = allKnown ? Math.max(...(heights as number[])) : 0;
-    const canStretch =
-      allKnown && (heights as number[]).every(h => tallest - h <= Math.min(48, tallest * 0.2));
+    // Cards sharing a row always end on one baseline; the packing above keeps rows balanced.
+    const canStretch = row.length > 1;
     let col = 1;
     row.forEach((block, idx) => {
       const span = spans[idx] ?? 12;

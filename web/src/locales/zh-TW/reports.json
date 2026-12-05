@@ -158,7 +158,8 @@
         "fixedThisWeek": "本週已修復",
         "scannedHosts": "已掃描主機",
         "diskNetThroughput": "節點吞吐",
-        "apiP99": "介面 P99"
+        "apiP99": "介面 P99",
+        "errorCount": "錯誤請求數"
       },
       "objects": {
         "tradeGw": "交易閘道器",
@@ -978,7 +979,7 @@
       "waterline": "當前水位",
       "capacityTrend": "容量趨勢",
       "comparisonEvidence": "前後依據",
-      "recentIncidents": "近期事件列表",
+      "recentIncidents": "近 7 日事件趨勢",
       "hostDiskTop": "主機磁碟排行",
       "serviceHealth": "服務健康明細",
       "hostDiskTrend": "主機磁碟走勢",
