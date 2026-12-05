@@ -26,6 +26,7 @@ import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
 import { formatMetricValue, formatUnitLabel } from './format';
 import { usePageLabels } from './labels';
+import { A4_LAYOUT } from './layoutTokens';
 import {
   prepareDocTimelineEvents,
   resolveExportTimezone,
@@ -75,22 +76,22 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
   return `
 @page {
   size: A4 portrait;
-  margin: 22mm 18mm 20mm 18mm;
+  margin: ${A4_LAYOUT.marginTopMm}mm ${A4_LAYOUT.marginXMm}mm ${A4_LAYOUT.marginBottomMm}mm ${A4_LAYOUT.marginXMm}mm;
   background: #ffffff;
   color-scheme: light;
   @top-left {
     content: "${shortTitle}";
     font-family: var(--font-sans);
-    font-size: 8pt;
-    color: #475569;
-    border-bottom: 0.5pt solid #E8EDF3;
+    font-size: ${A4_LAYOUT.runningPt}pt;
+    color: #64748B;
+    border-bottom: 0.5pt solid #E2E8F0;
     padding-bottom: 4pt;
     margin-bottom: 6pt;
     vertical-align: bottom;
   }
   @top-center {
     content: "";
-    border-bottom: 0.5pt solid #E8EDF3;
+    border-bottom: 0.5pt solid #E2E8F0;
     padding-bottom: 4pt;
     margin-bottom: 6pt;
     vertical-align: bottom;
@@ -98,9 +99,9 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
   @top-right {
     content: "${headerRight}";
     font-family: var(--font-sans);
-    font-size: 8pt;
-    color: #475569;
-    border-bottom: 0.5pt solid #E8EDF3;
+    font-size: ${A4_LAYOUT.runningPt}pt;
+    color: #64748B;
+    border-bottom: 0.5pt solid #E2E8F0;
     padding-bottom: 4pt;
     margin-bottom: 6pt;
     vertical-align: bottom;
@@ -108,34 +109,34 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
   @bottom-left {
     content: "${footerLeft}";
     font-family: var(--font-sans);
-    font-size: 8pt;
-    color: #475569;
-    border-top: 0.5pt solid #E8EDF3;
+    font-size: ${A4_LAYOUT.runningPt}pt;
+    color: #64748B;
+    border-top: 0.5pt solid #E2E8F0;
     padding-top: 4pt;
     vertical-align: top;
   }
   @bottom-center {
     content: "${footerMid}";
     font-family: var(--font-sans);
-    font-size: 8pt;
-    color: #475569;
-    border-top: 0.5pt solid #E8EDF3;
+    font-size: ${A4_LAYOUT.runningPt}pt;
+    color: #64748B;
+    border-top: 0.5pt solid #E2E8F0;
     padding-top: 4pt;
     vertical-align: top;
   }
   @bottom-right {
     content: ${pageExpr};
     font-family: var(--font-sans);
-    font-size: 8pt;
-    color: #475569;
-    border-top: 0.5pt solid #E8EDF3;
+    font-size: ${A4_LAYOUT.runningPt}pt;
+    color: #64748B;
+    border-top: 0.5pt solid #E2E8F0;
     padding-top: 4pt;
     vertical-align: top;
   }
 }
 
 @page :first {
-  margin: 20mm 18mm 20mm 18mm;
+  margin: ${A4_LAYOUT.coverMarginTopMm}mm ${A4_LAYOUT.marginXMm}mm ${A4_LAYOUT.marginBottomMm}mm ${A4_LAYOUT.marginXMm}mm;
   background: #ffffff;
   color-scheme: light;
   @top-left { content: none; border: none; }
@@ -144,7 +145,7 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
 }
 
 @page cover {
-  margin: 20mm 18mm 20mm 18mm;
+  margin: ${A4_LAYOUT.coverMarginTopMm}mm ${A4_LAYOUT.marginXMm}mm ${A4_LAYOUT.marginBottomMm}mm ${A4_LAYOUT.marginXMm}mm;
   background: #ffffff;
   color-scheme: light;
   @top-left { content: none; border: none; }
@@ -406,6 +407,23 @@ function DocumentBlock({ block }: { block: ResolvedBlock }) {
       {block.type === 'ranking' && <RankingBlock data={data as RankingBlockData} />}
     </div>
   );
+}
+
+/** Keys of half-width figures that actually share an A4 row; a lone half figure renders full width. */
+export function a4PairedFigureKeys(doc: ReportDoc): Set<string> {
+  const keys = new Set<string>();
+  for (const section of doc.sections) {
+    if (section.items && section.items.length > 0) {
+      for (const node of groupSectionItems(section.items)) {
+        if (node.kind === 'figurePair') node.figures.forEach(fig => keys.add(fig.block.key));
+      }
+    } else {
+      for (const group of groupSectionFigures(section.figures)) {
+        if (group.length === 2) group.forEach(fig => keys.add(fig.block.key));
+      }
+    }
+  }
+  return keys;
 }
 
 function groupSectionFigures(figures: ReportFigure[]): ReportFigure[][] {

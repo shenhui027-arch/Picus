@@ -460,15 +460,15 @@ it('keeps the first eight legacy table rows on one 16:9 slide and puts the full 
   const html = render(<ReportExportDocument data={data} layout="slides" slideScale={0.75} />);
   const pages = [...html.matchAll(/<section\b[^>]*data-slide-kind="([^"]+)"[^>]*data-slide-number="(\d+)"[^>]*>([\s\S]*?)<\/section>/g)];
 
-  expect(pages.map(([, kind]) => kind)).toEqual(['cover', 'summary', 'table', 'appendix', 'appendix', 'appendix']);
+  expect(pages.map(([, kind]) => kind)).toEqual(['cover', 'summary', 'table', 'appendix', 'appendix', 'appendix', 'closing']);
   expect(html).toContain('1280px 720px');
   expect(html).toContain('--deck-scale:0.75');
   expect(pages[0][3]).not.toContain('<table');
   const table = pages[2][3];
   expect(table).toContain('Showing 8 of 17 rows · Full list in Appendix B');
   expect(pages.map(([, , , page]) => [...page.matchAll(/>(checkout-\d{2})<\//g)].map(([, service]) => service)))
-    .toEqual([[], [], services.slice(0, 8), services.slice(0, 8), services.slice(8, 16), services.slice(16)]);
-  const appendices = pages.slice(3).map(([, , , page]) => page);
+    .toEqual([[], [], services.slice(0, 8), services.slice(0, 8), services.slice(8, 16), services.slice(16), []]);
+  const appendices = pages.slice(3, -1).map(([, , , page]) => page);
   for (const appendix of appendices) {
     expect(appendix).toContain('>Appendix B<');
   }
@@ -476,7 +476,7 @@ it('keeps the first eight legacy table rows on one 16:9 slide and puts the full 
     .toEqual(regions);
   for (const [index, [, , pageNumber, page]] of pages.entries()) {
     expect(pageNumber).toBe(String(index + 1));
-    if (index > 0) expect(page).toContain(`>RPT-7 · ${pageNumber} / ${pages.length}<`);
+    if (index > 0 && index < pages.length - 1) expect(page).toContain(`>RPT-7 · ${pageNumber} / ${pages.length}<`);
   }
 });
 

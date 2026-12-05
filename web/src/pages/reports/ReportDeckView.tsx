@@ -1,10 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
 import { cx } from '../../ui/cx';
 import { rcaVerdictText } from '../investigate/rcaVerdict';
+import { layerTierTone, tierTokens } from '../topology/map/visual';
 import {
-  ActionListBlock,
   CalloutBlock,
   ChecklistBlock,
   ComparisonBlock,
@@ -14,17 +14,25 @@ import {
   TableBlock,
   TextBlock,
 } from './blocks/CoreBlocks';
+import { topologyShape } from './blocks/dashLayout';
 import { PageRenderContext, usePageRenderContext } from './blocks/RichText';
 import { labelVisualLength } from './blocks/chart/buildOption';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
-import { ChartBlock, RankingBlock, SparklineBlock, TopologyBlock, LogExcerptBlock } from './blocks/VisualBlocks';
+import { ChartBlock, LogExcerptBlock, RankingBlock, SparklineBlock } from './blocks/VisualBlocks';
 import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
 import { kpiToneClass } from './ReportDocumentView';
 import { formatMetricValue, formatUnitLabel } from './format';
 import { usePageLabels } from './labels';
-import { DECK_HEIGHT, DECK_WIDTH, type Deck, type DeckPage } from './reportDeck';
+import { DECK_LAYOUT, DECK_SLOTS } from './layoutTokens';
+import type { Deck, DeckPage } from './reportDeck';
 import { prepareDocTimelineEvents, resolveExportTimezone, type ReportAppendix, type ReportFigure } from './reportDoc';
+
+/** A short table opens its rows toward the template's table rhythm instead of hugging the panel top. */
+function deckRowRhythm(rows: number): CSSProperties | undefined {
+  if (rows <= 0 || rows > 5) return undefined;
+  return { ['--deck-row-h' as string]: `${Math.min(88, Math.floor(320 / rows))}px` } as CSSProperties;
+}
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -42,12 +50,13 @@ import type {
   TextBlockData,
   TimelineBlockData,
   TopologyBlockData,
+  TopologyNodeCard,
   WaterfallBlockData,
 } from './types';
 
 const DECK_PAGE_CSS = `
 @page {
-  size: ${DECK_WIDTH}px ${DECK_HEIGHT}px;
+  size: ${DECK_LAYOUT.width}px ${DECK_LAYOUT.height}px;
   margin: 0;
   background: #ffffff;
   color-scheme: light;
@@ -81,6 +90,26 @@ function stripRedundantAxisUnits(data: ChartBlockData, pre?: PrerenderedChart): 
   return allHaveUnit ? { ...data, axis_units: undefined } : data;
 }
 
+function kpiStatusSymbol(tone: 'ok' | 'warn' | 'bad' | 'neutral'): string {
+  switch (tone) {
+    case 'ok':
+      return '●';
+    case 'warn':
+      return '▲';
+    case 'bad':
+      return '■';
+    default:
+      return '';
+  }
+}
+
+function riskToneClass(risk: string): string {
+  if (risk === 'immediate' || risk === 'approval') return 'is-bad';
+  if (risk === 'ticket' || risk === 'follow_up') return 'is-warn';
+  if (risk === 'read_only' || risk === 'prevent') return 'is-ok';
+  return 'is-neutral';
+}
+
 function DeckFooter({
   reportNo,
   unconfirmed,
@@ -99,9 +128,7 @@ function DeckFooter({
   return (
     <footer className="report-deck-footer">
       <div className="report-deck-footer-left">
-        {tagText && (
-          <span className="report-deck-ai-tag">{tagText}</span>
-        )}
+        {tagText && <span className="report-deck-ai-tag">{tagText}</span>}
       </div>
       <div className="report-deck-footer-right">
         <span className="report-deck-page-meta">{`${reportNo} · ${pageNumber} / ${totalPages}`}</span>
@@ -110,20 +137,249 @@ function DeckFooter({
   );
 }
 
-function DeckFigureCanvas({ fig, compact }: { fig: ReportFigure; compact?: boolean }) {
+function DeckContentShell({
+  kind,
+  rhythm,
+  pageNumber,
+  totalPages,
+  title,
+  sectionTag,
+  leftMeta,
+  footer,
+  children,
+}: {
+  kind: DeckPage['kind'];
+  rhythm: DeckPage['rhythm'];
+  pageNumber: number;
+  totalPages: number;
+  title: ReactNode;
+  sectionTag?: string;
+  leftMeta?: string;
+  footer: Deck['footer'];
+  children: ReactNode;
+}) {
+  return (
+    <section
+      className={cx('report-deck-slide', `report-deck-slide-${kind}`)}
+      data-slide-kind={kind}
+      data-slide-rhythm={rhythm}
+      data-slide-number={pageNumber}
+    >
+      <div className="report-deck-topbar">
+        <span className="report-deck-topbar-brand">{leftMeta || 'PICUS'}</span>
+        {sectionTag && <span className="report-deck-section-tag">{sectionTag}</span>}
+      </div>
+
+      <header className="report-deck-title-slot">
+        <h2 className="report-deck-title">{title}</h2>
+      </header>
+
+      <div className="report-deck-body">{children}</div>
+
+      <DeckFooter
+        reportNo={footer.reportNo}
+        unconfirmed={footer.unconfirmed}
+        notice={footer.notice}
+        pageNumber={pageNumber}
+        totalPages={totalPages}
+      />
+    </section>
+  );
+}
+
+function clipTopoLabel(text: string, maxPx: number): string {
+  let px = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const w = text.charCodeAt(i) > 0x2e7f ? 11 : 6.5;
+    if (px + w > maxPx - 8) return `${text.slice(0, Math.max(1, i))}…`;
+    px += w;
+  }
+  return text;
+}
+
+/** High-legibility presentation topology renderer filling >= 55% of the slide panel. */
+function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
+  const { t } = useTranslation('reports');
+  const nodes = data.nodes ?? [];
+  const edges = data.edges ?? [];
+  if (nodes.length === 0) {
+    return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
+  }
+
+  const { hops, byHop, maxRows } = topologyShape(data);
+  const colW = 240;
+  const cardW = 196;
+  const cardH = 48;
+  const rowH = maxRows >= 4 ? 66 : 78;
+  const padX = 24;
+  const padY = 24;
+  const svgW = Math.max(640, hops.length * colW + padX * 2);
+  const svgH = Math.max(220, padY * 2 + maxRows * rowH);
+
+  const pos = new Map<string, { x: number; y: number; w: number; h: number; node: TopologyNodeCard }>();
+  hops.forEach((hop, colIdx) => {
+    const list = byHop.get(hop)!;
+    const totalH = list.length * rowH;
+    const startY = (svgH - totalH) / 2 + (rowH - cardH) / 2;
+    list.forEach((node, rowIdx) => {
+      const id = String(node.id);
+      const x = padX + colIdx * colW + (colW - cardW) / 2;
+      const y = startY + rowIdx * rowH;
+      pos.set(id, { x, y, w: cardW, h: cardH, node });
+    });
+  });
+
+  return (
+    <div className="report-deck-topology-stage">
+      <svg
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        role="img"
+        aria-label={t('topology.aria')}
+        className="report-deck-topology-svg"
+        preserveAspectRatio="xMidYMid meet"
+      >
+        <defs>
+          <marker id="deck-topo-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B" />
+          </marker>
+          <marker id="deck-topo-arrow-bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#C62828" />
+          </marker>
+          <marker id="deck-topo-arrow-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309" />
+          </marker>
+        </defs>
+
+        {edges.map((edge, idx) => {
+          const from = pos.get(edge.from);
+          const to = pos.get(edge.to);
+          if (!from || !to) return null;
+          const forward = from.x <= to.x;
+          const x1 = forward ? from.x + from.w : from.x;
+          const y1 = from.y + from.h / 2;
+          const x2 = forward ? to.x : to.x + to.w;
+          const y2 = to.y + to.h / 2;
+          const d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
+          const isBad = edge.state === 'bad';
+          const isWarn = edge.state === 'warn';
+          const stroke = isBad ? '#C62828' : isWarn ? '#B45309' : '#64748B';
+          const marker = isBad
+            ? 'url(#deck-topo-arrow-bad)'
+            : isWarn
+              ? 'url(#deck-topo-arrow-warn)'
+              : 'url(#deck-topo-arrow)';
+          return (
+            <path
+              key={`${edge.from}-${edge.to}-${idx}`}
+              d={d}
+              fill="none"
+              stroke={stroke}
+              strokeWidth={isBad ? 2.4 : 1.75}
+              strokeDasharray={isWarn ? '6 4' : undefined}
+              markerEnd={marker}
+            />
+          );
+        })}
+
+        {[...pos.entries()].map(([id, box]) => {
+          const { node } = box;
+          const tierStyle = tierTokens(layerTierTone(node.kind ?? 'service'));
+          const bad = node.status === 'bad' || node.status === 'down';
+          const warn = node.status === 'warn' || node.status === 'degraded';
+          const fill = bad ? '#FDECEC' : warn ? '#FEF5E0' : '#FFFFFF';
+          const stroke = bad ? '#C62828' : node.highlight ? '#4F46E5' : warn ? '#B45309' : '#CBD5E1';
+          const dotColor = bad ? '#C62828' : warn ? '#B45309' : '#0B7A53';
+          const statusGlyph = bad ? '✕' : warn ? '▲' : '●';
+          const isCenter = id === String(data.center) || (Boolean(data.center) && node.name === data.center);
+          return (
+            <g key={id}>
+              <rect
+                x={box.x}
+                y={box.y}
+                width={box.w}
+                height={box.h}
+                rx={8}
+                fill={fill}
+                stroke={stroke}
+                strokeWidth={isCenter || node.highlight || bad ? 2 : 1.25}
+              />
+              <rect
+                x={box.x + 12}
+                y={box.y + (box.h - 14) / 2}
+                width={14}
+                height={14}
+                rx={3}
+                fill={tierStyle.soft}
+                stroke={tierStyle.fg}
+                strokeWidth={1.25}
+              />
+              <text
+                x={box.x + 34}
+                y={box.y + box.h / 2 + 5}
+                fill="#1E293B"
+                fontSize="14"
+                fontWeight={isCenter || bad ? 600 : 500}
+              >
+                {clipTopoLabel(node.name, box.w - 64)}
+              </text>
+              <text
+                x={box.x + box.w - 14}
+                y={box.y + box.h / 2 + 4.5}
+                textAnchor="end"
+                fill={dotColor}
+                fontSize="12"
+                fontWeight={700}
+              >
+                {statusGlyph}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+
+      <div className="report-deck-topology-legend">
+        <span className="report-deck-topo-leg-item">
+          <span className="report-deck-topo-glyph is-ok" aria-hidden>●</span>
+          <span>{t('deck.topologyLegendNormal')}</span>
+        </span>
+        <span className="report-deck-topo-leg-item">
+          <span className="report-deck-topo-glyph is-warn" aria-hidden>▲</span>
+          <span>{t('deck.topologyLegendWarn')}</span>
+        </span>
+        <span className="report-deck-topo-leg-item">
+          <span className="report-deck-topo-glyph is-bad" aria-hidden>✕</span>
+          <span>{t('deck.topologyLegendBad')}</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function DeckFigureCanvas({
+  fig,
+  compact,
+  overrideKey,
+  hideLegend,
+}: {
+  fig: ReportFigure;
+  compact?: boolean;
+  overrideKey?: string;
+  hideLegend?: boolean;
+}) {
   const { prerenderedCharts } = usePageRenderContext();
   const { block } = fig;
+  const chartKey = overrideKey ?? block.key;
   const chartData =
     block.type === 'chart'
-      ? stripRedundantAxisUnits((block.data ?? {}) as ChartBlockData, prerenderedCharts?.get(block.key))
+      ? stripRedundantAxisUnits((block.data ?? {}) as ChartBlockData, prerenderedCharts?.get(chartKey))
       : undefined;
 
   return (
-    <div className="report-deck-figure-canvas">
+    <div className={cx('report-deck-figure-canvas', hideLegend && 'is-legend-hidden')}>
       {block.type === 'chart' && chartData && (
         <ChartBlock
           data={chartData}
-          blockKey={block.key}
+          blockKey={chartKey}
           compact={compact}
           hideToolbar
           staticMode
@@ -133,7 +389,7 @@ function DeckFigureCanvas({ fig, compact }: { fig: ReportFigure; compact?: boole
         <SparklineBlock data={(block.data ?? {}) as ChartBlockData} compact={compact} />
       )}
       {block.type === 'topology' && (
-        <TopologyBlock data={(block.data ?? {}) as TopologyBlockData} />
+        <DeckTopologyCanvas data={(block.data ?? {}) as TopologyBlockData} />
       )}
     </div>
   );
@@ -172,7 +428,9 @@ function DeckWaterfallTable({ data }: { data: WaterfallBlockData }) {
             <tr key={`${row.span_id ?? row.id ?? idx}`}>
               <td>
                 <div className="report-deck-wf-row">
-                  <span className={cx('report-deck-wf-name', isBad && 'text-bad')}>{name}</span>
+                  <span className={cx('report-deck-wf-name', isBad && 'text-bad')}>
+                    {isBad ? `✕ ${name}` : name}
+                  </span>
                   <span className="report-deck-wf-track" aria-hidden>
                     <span
                       className={cx('report-deck-wf-bar', isBad && 'is-bad')}
@@ -190,7 +448,27 @@ function DeckWaterfallTable({ data }: { data: WaterfallBlockData }) {
   );
 }
 
-function DeckTimelineTable({ data }: { data: TimelineBlockData }) {
+function timelineNodeTone(kind: string): 'is-bad' | 'is-warn' | 'is-ok' | 'is-accent' {
+  switch (kind) {
+    case 'first_alert':
+    case 'alert':
+    case 'alert_fired':
+    case 'alert_fired_created':
+      return 'is-bad';
+    case 'onset':
+    case 'root_cause':
+    case 'restart':
+      return 'is-warn';
+    case 'recovery':
+    case 'resolved':
+    case 'alert_recovered':
+      return 'is-ok';
+    default:
+      return 'is-accent';
+  }
+}
+
+function DeckTimelineBlock({ data, allowHorizontal }: { data: TimelineBlockData; allowHorizontal: boolean }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
   const { timezone } = usePageRenderContext();
@@ -212,6 +490,37 @@ function DeckTimelineTable({ data }: { data: TimelineBlockData }) {
   }));
   const { sameDay, date, rows } = prepareDocTimelineEvents(resolved, effectiveTz);
 
+  if (allowHorizontal && rows.length <= DECK_SLOTS.timeline.horizontalMax) {
+    const first = rows[0];
+    const last = rows[rows.length - 1];
+    const summaryText = sameDay && date
+      ? `${date} · ${first.time} – ${last.time} (${effectiveTz})`
+      : `${first.time} – ${last.time} (${effectiveTz})`;
+
+    return (
+      <div className="report-deck-timeline-h">
+        <div className="report-deck-timeline-track">
+          <div className="report-deck-timeline-axis" aria-hidden />
+          {rows.map((row, idx) => (
+            <div key={`${row.at}-${idx}`} className="report-deck-timeline-step">
+              <div className="report-deck-timeline-time-h">{row.time}</div>
+              <div className={cx('report-deck-timeline-node', timelineNodeTone(row.kind))} aria-hidden />
+              <div className="report-deck-timeline-step-label">
+                <span>{row.label}</span>
+                {row.count > 1 && (
+                  <span className="report-deck-timeline-count">
+                    {t('doc.timeline.repeatCount', { count: row.count })}
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="report-deck-timeline-bar">{summaryText}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="report-deck-timeline-wrap">
       {sameDay && date && <div className="report-deck-timeline-date">{date}</div>}
@@ -225,7 +534,7 @@ function DeckTimelineTable({ data }: { data: TimelineBlockData }) {
         <tbody>
           {rows.map((row, idx) => (
             <tr key={`${row.at}-${idx}`}>
-              <td className="report-deck-time-col">{row.time}</td>
+              <td className="report-deck-time-col report-deck-mono">{row.time}</td>
               <td>
                 <span>{row.label}</span>
                 {row.count > 1 && (
@@ -285,7 +594,51 @@ function DeckRcaRankingTable({ data }: { data: RankingBlockData }) {
   );
 }
 
-function DeckBlockBody({ block }: { block: ResolvedBlock }) {
+function DeckActionListTable({ data }: { data: ActionListBlockData }) {
+  const { t } = useTranslation('reports');
+  const items = data.items ?? [];
+  if (items.length === 0) {
+    return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
+  }
+
+  return (
+    <div className="report-deck-actions-table-wrap">
+      <table className="report-deck-table">
+        <thead>
+          <tr>
+            <th className="report-deck-id-col">{t('deck.actionColIndex')}</th>
+            <th className="report-deck-status-col">{t('deck.actionColKind')}</th>
+            <th>{t('deck.actionColText')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item, idx) => {
+            const kind = item.kind === 'read_only' || item.kind === 'approval' ? item.kind : 'manual';
+            const dotTone = kind === 'read_only' ? 'is-ok' : kind === 'approval' ? 'is-warn' : 'is-neutral';
+            return (
+              <tr key={idx}>
+                <td className="report-deck-id-col">{idx + 1}</td>
+                <td className="report-deck-status-col">
+                  <span className="report-deck-status-cell">
+                    <span aria-hidden className={cx('report-deck-status-dot', dotTone)} />
+                    <span>{t(`actions.kind.${kind}`)}</span>
+                  </span>
+                </td>
+                <td>
+                  <div className="report-deck-action-cell-title">{item.title}</div>
+                  {item.command && <code className="report-deck-query">{item.command}</code>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="report-deck-advisory-note">{t('actions.advisoryNotice')}</p>
+    </div>
+  );
+}
+
+function DeckBlockBody({ block, allowHorizontalTimeline = false }: { block: ResolvedBlock; allowHorizontalTimeline?: boolean }) {
   const data = block.data ?? {};
 
   if (block.type === 'table') {
@@ -302,7 +655,7 @@ function DeckBlockBody({ block }: { block: ResolvedBlock }) {
     return isRca ? <DeckRcaRankingTable data={rankData} /> : <RankingBlock data={rankData} />;
   }
   if (block.type === 'timeline') {
-    return <DeckTimelineTable data={data as TimelineBlockData} />;
+    return <DeckTimelineBlock data={data as TimelineBlockData} allowHorizontal={allowHorizontalTimeline} />;
   }
   if (block.type === 'waterfall') {
     return <DeckWaterfallTable data={data as WaterfallBlockData} />;
@@ -311,7 +664,7 @@ function DeckBlockBody({ block }: { block: ResolvedBlock }) {
     return <ChecklistBlock data={data as ChecklistBlockData} interpolations={block.interpolations} />;
   }
   if (block.type === 'action_list') {
-    return <ActionListBlock data={data as ActionListBlockData} interpolations={block.interpolations} />;
+    return <DeckActionListTable data={data as ActionListBlockData} />;
   }
   if (block.type === 'kv') {
     return <KvBlock data={data as KvBlockData} interpolations={block.interpolations} />;
@@ -408,9 +761,7 @@ function DeckAppendixTable({ appendix, items }: { appendix: ReportAppendix; item
 }
 
 /**
- * Renders a Deck as fixed 1280 × 720 pages (§6.3 wireframes): print/PDF one page per sheet, and
- * the same markup in the offline HTML. Charts render through the existing chart blocks with the
- * slide-16x9 chart theme; no buttons or relative times.
+ * Renders a Deck as fixed 1280 × 720 pages following report_core coordinates & rhythm.
  */
 export function ReportDeckView({ deck }: { deck: Deck }) {
   const { t } = useTranslation('reports');
@@ -430,6 +781,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
   );
 
   const totalPages = deck.pages.length;
+  const deckHeaderLabel = deck.pages[0]?.kind === 'cover' ? deck.pages[0].cover.kind : 'PICUS';
 
   return (
     <PageRenderContext.Provider value={staticCtx}>
@@ -444,34 +796,34 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
             return (
               <section
                 key={`slide-${pageNumber}`}
-                className="report-deck-slide report-deck-slide-cover"
+                className="report-deck-slide report-deck-slide-cover report-deck-slide-dark"
                 data-slide-kind="cover"
+                data-slide-rhythm={page.rhythm}
                 data-slide-number={pageNumber}
               >
                 <div className="report-deck-cover-top">
-                  <div className="report-deck-brand">
-                    <span className="report-deck-brand-stripe" aria-hidden />
-                    <span className="report-deck-brand-name">PICUS</span>
-                  </div>
+                  <span className="report-deck-brand-name">PICUS</span>
                   <span className="report-deck-cover-status">
                     {`${cover.classification} · ${cover.status}`}
                   </span>
                 </div>
 
                 <div className="report-deck-cover-hero">
-                  <div className="report-deck-cover-accent" aria-hidden />
-                  <div className="report-deck-cover-main">
-                    <div className="report-deck-cover-kind">{cover.kind}</div>
-                    <h1 className="report-deck-cover-title">{cover.title}</h1>
+                  <div className="report-deck-accent-bar" aria-hidden />
+                  <h1 className={cx('report-deck-cover-title', cover.title.length > 26 && 'is-compact')}>
+                    {cover.title}
+                  </h1>
+                  <div className="report-deck-cover-subtitle">
+                    <span>{cover.kind}</span>
                     {cover.object && cover.object !== '—' && (
-                      <div className="report-deck-cover-object">{cover.object}</div>
-                    )}
-                    {(deck.footer.unconfirmed || deck.footer.notice) && (
-                      <div className="report-deck-ai-banner">
-                        {deck.footer.notice || t('doc.cover.aiUnconfirmed')}
-                      </div>
+                      <span className="report-deck-cover-object">{` · ${cover.object}`}</span>
                     )}
                   </div>
+                  {(deck.footer.unconfirmed || deck.footer.notice) && (
+                    <div className="report-deck-ai-banner is-dark">
+                      {deck.footer.notice || t('doc.cover.aiUnconfirmed')}
+                    </div>
+                  )}
                 </div>
 
                 <dl className="report-deck-cover-meta">
@@ -522,69 +874,77 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
             );
           }
 
-          if (page.kind === 'summary') {
-            const hasKpis = page.kpis.length > 0;
+          if (page.kind === 'section') {
+            const numDisplay = /^\d+$/.test(page.number.trim())
+              ? page.number.trim().padStart(2, '0')
+              : page.number;
             return (
               <section
                 key={`slide-${pageNumber}`}
-                className="report-deck-slide report-deck-slide-summary"
-                data-slide-kind="summary"
+                className="report-deck-slide report-deck-slide-section report-deck-slide-dark"
+                data-slide-kind="section"
+                data-slide-rhythm={page.rhythm}
                 data-slide-number={pageNumber}
               >
-                <header className="report-deck-header">
-                  <span className="report-deck-eyebrow">{t('doc.summary.title')}</span>
-                </header>
+                <div className="report-deck-section-num">{numDisplay}</div>
+                <div className="report-deck-section-rule" aria-hidden />
+                <h2 className="report-deck-section-title">{page.title}</h2>
+                {page.description && (
+                  <p className="report-deck-section-desc">{page.description}</p>
+                )}
+              </section>
+            );
+          }
 
-                <div className={cx('report-deck-summary-grid', hasKpis && 'has-kpis')}>
-                  <div className="report-deck-summary-narrative">
-                    <h2
-                      className={cx(
-                        'report-deck-conclusion',
-                        page.conclusion.length > 96 ? 'is-long' : page.conclusion.length > 44 && 'is-medium',
-                      )}
-                    >
-                      {page.conclusion}
-                    </h2>
-
-                    {page.points.length > 0 && (
-                      <ul className="report-deck-points">
-                        {page.points.map((pt, pIdx) => (
-                          <li key={pIdx}>
-                            <span>{pt.text}</span>
-                            {pt.ref && <sup className="report-deck-ref">{pt.ref}</sup>}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-
-                    <div className="report-deck-summary-rows">
-                      <div className="report-deck-summary-row">
-                        <span className="report-deck-row-label">{t('doc.summary.impact')}</span>
-                        <span className="report-deck-row-val">{page.impact}</span>
-                      </div>
-                      {!page.hasClosingActions && (
-                        <div className="report-deck-summary-row">
-                          <span className="report-deck-row-label">{t('doc.summary.recommendations')}</span>
-                          <div className="report-deck-row-val">
-                            {page.recommendations.length > 0 ? (
-                              <ol className="report-deck-recommendations">
-                                {page.recommendations.map((rec, rIdx) => (
-                                  <li key={rIdx}>{rec}</li>
-                                ))}
-                              </ol>
-                            ) : (
-                              <span>{t('doc.summary.noActionNeeded')}</span>
-                            )}
-                          </div>
-                        </div>
-                      )}
+          if (page.kind === 'closing') {
+            return (
+              <section
+                key={`slide-${pageNumber}`}
+                className="report-deck-slide report-deck-slide-closing report-deck-slide-dark"
+                data-slide-kind="closing"
+                data-slide-rhythm={page.rhythm}
+                data-slide-number={pageNumber}
+              >
+                <div className="report-deck-closing-hero">
+                  <div className="report-deck-accent-bar" aria-hidden />
+                  <h2 className={cx('report-deck-closing-title', page.title.length > 44 && 'is-compact')}>
+                    {page.title}
+                  </h2>
+                  {page.nextStep && (
+                    <div className="report-deck-closing-next">
+                      <span className="report-deck-closing-label">{t('deck.closingNextSteps')}</span>
+                      <span className="report-deck-closing-text">{page.nextStep}</span>
                     </div>
-                  </div>
+                  )}
+                </div>
 
+                <div className="report-deck-closing-footer">
+                  <span>{page.meta}</span>
+                  {page.notice && <span className="report-deck-closing-notice">{page.notice}</span>}
+                </div>
+              </section>
+            );
+          }
+
+          if (page.kind === 'summary') {
+            const hasKpis = page.kpis.length > 0;
+            const hasLeadChart = Boolean(page.leadFigure);
+            return (
+              <DeckContentShell
+                kind="summary"
+                rhythm={page.rhythm}
+                pageNumber={pageNumber}
+                totalPages={totalPages}
+                title={t('doc.summary.title')}
+                leftMeta={deckHeaderLabel}
+                footer={deck.footer}
+              >
+                <div className={cx('report-deck-summary-stack', hasKpis && 'has-kpis')}>
                   {hasKpis && (
-                    <div className={cx('report-deck-kpi-grid', page.kpis.length <= 2 && 'is-single-col')}>
+                    <div className="report-deck-kpi-row">
                       {page.kpis.map((kpi, kIdx) => {
                         const visLen = labelVisualLength(kpi.value);
+                        const symbol = kpiStatusSymbol(kpi.tone);
                         return (
                           <div key={kIdx} className="report-deck-kpi">
                             <div className="report-deck-kpi-label">{kpi.label}</div>
@@ -597,85 +957,134 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                             >
                               {kpi.value}
                             </div>
-                            <div className="report-deck-kpi-compare">{kpi.compare}</div>
+                            <div className={cx('report-deck-kpi-compare', kpi.tone !== 'neutral' && kpiToneClass[kpi.tone])}>
+                              {symbol && <span className="report-deck-kpi-symbol" aria-hidden>{symbol}</span>}
+                              <span>{kpi.compare}</span>
+                            </div>
                           </div>
                         );
                       })}
                     </div>
                   )}
-                </div>
 
-                <DeckFooter
-                  reportNo={deck.footer.reportNo}
-                  unconfirmed={deck.footer.unconfirmed}
-                  notice={deck.footer.notice}
-                  pageNumber={pageNumber}
-                  totalPages={totalPages}
-                />
-              </section>
+                  <div className={cx('report-deck-summary-evidence', hasLeadChart && 'has-lead-chart')}>
+                    <div className="report-deck-summary-narrative">
+                      <div className="report-deck-callout-strip">
+                        <h3
+                          className={cx(
+                            'report-deck-conclusion',
+                            page.conclusion.length > 96 ? 'is-long' : page.conclusion.length > 44 && 'is-medium',
+                          )}
+                        >
+                          {page.conclusion}
+                        </h3>
+                      </div>
+
+                      {page.points.length > 0 && (
+                        <ul className="report-deck-points">
+                          {page.points.map((pt, pIdx) => (
+                            <li key={pIdx}>
+                              <span>{pt.text}</span>
+                              {pt.ref && <sup className="report-deck-ref">{pt.ref}</sup>}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      <div className="report-deck-summary-rows">
+                        <div className="report-deck-summary-row">
+                          <span className="report-deck-row-label">{t('doc.summary.impact')}</span>
+                          <span className="report-deck-row-val">{page.impact}</span>
+                        </div>
+                        {!page.hasClosingActions && (
+                          <div className="report-deck-summary-row">
+                            <span className="report-deck-row-label">{t('doc.summary.recommendations')}</span>
+                            <div className="report-deck-row-val">
+                              {page.recommendations.length > 0 ? (
+                                <ol className="report-deck-recommendations">
+                                  {page.recommendations.map((rec, rIdx) => (
+                                    <li key={rIdx}>{rec}</li>
+                                  ))}
+                                </ol>
+                              ) : (
+                                <span>{t('doc.summary.noActionNeeded')}</span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {page.leadFigure && (
+                      <div className="report-deck-summary-chart">
+                        <div className="report-deck-summary-chart-cap">
+                          <span className="report-deck-fig-num">
+                            {t('doc.figure.prefix', { number: page.leadFigure.number })}
+                          </span>
+                          <span>{page.leadFigure.caption}</span>
+                        </div>
+                        <DeckFigureCanvas
+                          fig={page.leadFigure}
+                          compact
+                          overrideKey={`summary-lead:${page.leadFigure.block.key}`}
+                          hideLegend
+                        />
+                        <div className="report-deck-source">{page.leadFigure.source}</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </DeckContentShell>
             );
           }
 
           if (page.kind === 'agenda') {
+            const isTwoCol = page.items.length > 6;
+            const rowsPerCol = isTwoCol ? Math.ceil(page.items.length / 2) : page.items.length;
             return (
-              <section
-                key={`slide-${pageNumber}`}
-                className="report-deck-slide report-deck-slide-agenda"
-                data-slide-kind="agenda"
-                data-slide-number={pageNumber}
+              <DeckContentShell
+                kind="agenda"
+                rhythm={page.rhythm}
+                pageNumber={pageNumber}
+                totalPages={totalPages}
+                title={t('deck.agendaTitle')}
+                leftMeta={deckHeaderLabel}
+                footer={deck.footer}
               >
-                <header className="report-deck-header">
-                  <h2 className="report-deck-title">{t('deck.agendaTitle')}</h2>
-                </header>
-
-                <div className="report-deck-body">
-                  <ol
-                    className={cx('report-deck-agenda-list', page.items.length > 6 && 'is-two-col')}
-                    style={{ gridTemplateRows: `repeat(${page.items.length > 6 ? Math.ceil(page.items.length / 2) : page.items.length}, auto)` }}
-                  >
-                    {page.items.map(item => (
-                      <li key={`${item.number}-${item.page}`} className="report-deck-agenda-item">
-                        <span className="report-deck-agenda-num">{item.number}</span>
-                        <span className="report-deck-agenda-title">{item.title}</span>
-                        <span className="report-deck-agenda-leader" aria-hidden />
-                        <span className="report-deck-agenda-page">{`${item.page} / ${totalPages}`}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-
-                <DeckFooter
-                  reportNo={deck.footer.reportNo}
-                  unconfirmed={deck.footer.unconfirmed}
-                  notice={deck.footer.notice}
-                  pageNumber={pageNumber}
-                  totalPages={totalPages}
-                />
-              </section>
+                <ol
+                  className={cx('report-deck-agenda-list', isTwoCol && 'is-two-col')}
+                  style={{ gridTemplateRows: `repeat(${rowsPerCol}, minmax(0, 1fr))` }}
+                >
+                  {page.items.map(item => (
+                    <li key={`${item.number}-${item.page}`} className="report-deck-agenda-item">
+                      <span className="report-deck-agenda-num">{item.number}</span>
+                      <span className="report-deck-agenda-title">{item.title}</span>
+                      <span className="report-deck-agenda-leader" aria-hidden />
+                      <span className="report-deck-agenda-page">{`${item.page} / ${totalPages}`}</span>
+                    </li>
+                  ))}
+                </ol>
+              </DeckContentShell>
             );
           }
 
           if (page.kind === 'figure') {
-            const isPair = page.figures.length === 2;
             const single = page.figures[0];
-            const hasNotes = !isPair && page.notes.length > 0;
-
             return (
-              <section
-                key={`slide-${pageNumber}`}
-                className="report-deck-slide report-deck-slide-figure"
-                data-slide-kind="figure"
-                data-slide-number={pageNumber}
+              <DeckContentShell
+                kind="figure"
+                rhythm={page.rhythm}
+                pageNumber={pageNumber}
+                totalPages={totalPages}
+                title={page.title}
+                sectionTag={page.section}
+                leftMeta={deckHeaderLabel}
+                footer={deck.footer}
               >
-                <header className="report-deck-header">
-                  <h2 className="report-deck-title">{page.title}</h2>
-                  <span className="report-deck-section-tag">{page.section}</span>
-                </header>
-
-                <div className="report-deck-body report-deck-figure-grid">
-                  {isPair ? (
+                <div className={cx('report-deck-figure-stage', `is-${page.layout}`)} data-figure-layout={page.layout}>
+                  {page.layout === 'pair' ? (
                     page.figures.map(fig => (
-                      <figure key={fig.number} className="report-deck-figure is-pair" data-figure-number={fig.number}>
+                      <figure key={fig.number} className="report-deck-panel report-deck-figure is-pair" data-figure-number={fig.number}>
                         <figcaption className="report-deck-fig-cap">
                           <div className="report-deck-fig-cap-title">
                             <span className="report-deck-fig-num">{t('doc.figure.prefix', { number: fig.number })}</span>
@@ -687,47 +1096,66 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                         <div className="report-deck-source">{fig.source}</div>
                       </figure>
                     ))
-                  ) : single ? (
+                  ) : single && page.layout === 'split' ? (
                     <>
-                      <figure
-                        className={cx('report-deck-figure', hasNotes ? 'is-main' : 'is-full')}
-                        data-figure-number={single.number}
-                      >
+                      <figure className="report-deck-panel report-deck-figure is-split-main" data-figure-number={single.number}>
                         <div className="report-deck-fig-cap">
                           <div className="report-deck-fig-cap-title">
                             <span className="report-deck-fig-num">{t('doc.figure.prefix', { number: single.number })}</span>
                             {single.caption.trim() !== page.title.trim() && <span>{single.caption}</span>}
-                            {single.subcaption && (
-                              <span className="report-deck-fig-sub-inline">{single.subcaption}</span>
-                            )}
+                            {single.subcaption && <span className="report-deck-fig-sub-inline">{single.subcaption}</span>}
                           </div>
                         </div>
                         <DeckFigureCanvas fig={single} />
-                        <div className="report-deck-source">{single.source}</div>
                       </figure>
 
-                      {hasNotes && (
-                        <aside className="report-deck-notes" aria-label={t('deck.readingNotes')}>
-                          <h3 className="report-deck-notes-title">{t('deck.readingNotes')}</h3>
+                      <aside className="report-deck-panel report-deck-notes" aria-label={t('deck.readingNotes')}>
+                        <h3 className="report-deck-notes-title">{t('deck.readingNotes')}</h3>
+                        <p className="report-deck-insight-lead">{page.notes[0]}</p>
+                        {page.notes.length > 1 && (
                           <ul className="report-deck-notes-list">
-                            {page.notes.map((note, nIdx) => (
+                            {page.notes.slice(1).map((note, nIdx) => (
                               <li key={nIdx}>{note}</li>
                             ))}
                           </ul>
-                        </aside>
-                      )}
+                        )}
+                        <div className="report-deck-source report-deck-insight-source">{single.source}</div>
+                      </aside>
                     </>
+                  ) : single && page.layout === 'bottom-strip' ? (
+                    <>
+                      <figure className="report-deck-panel report-deck-figure is-strip-main" data-figure-number={single.number}>
+                        <div className="report-deck-fig-cap">
+                          <div className="report-deck-fig-cap-title">
+                            <span className="report-deck-fig-num">{t('doc.figure.prefix', { number: single.number })}</span>
+                            {single.caption.trim() !== page.title.trim() && <span>{single.caption}</span>}
+                            {single.subcaption && <span className="report-deck-fig-sub-inline">{single.subcaption}</span>}
+                          </div>
+                          <div className="report-deck-source">{single.source}</div>
+                        </div>
+                        <DeckFigureCanvas fig={single} />
+                      </figure>
+
+                      <div className="report-deck-bottom-strip">
+                        <span className="report-deck-strip-label">{t('deck.readingNotes')}</span>
+                        <span className="report-deck-strip-text">{page.notes.join(' · ')}</span>
+                      </div>
+                    </>
+                  ) : single ? (
+                    <figure className="report-deck-panel report-deck-figure is-full" data-figure-number={single.number}>
+                      <div className="report-deck-fig-cap">
+                        <div className="report-deck-fig-cap-title">
+                          <span className="report-deck-fig-num">{t('doc.figure.prefix', { number: single.number })}</span>
+                          {single.caption.trim() !== page.title.trim() && <span>{single.caption}</span>}
+                          {single.subcaption && <span className="report-deck-fig-sub-inline">{single.subcaption}</span>}
+                        </div>
+                      </div>
+                      <DeckFigureCanvas fig={single} />
+                      <div className="report-deck-source">{single.source}</div>
+                    </figure>
                   ) : null}
                 </div>
-
-                <DeckFooter
-                  reportNo={deck.footer.reportNo}
-                  unconfirmed={deck.footer.unconfirmed}
-                  notice={deck.footer.notice}
-                  pageNumber={pageNumber}
-                  totalPages={totalPages}
-                />
-              </section>
+              </DeckContentShell>
             );
           }
 
@@ -740,121 +1168,205 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                     .filter(Boolean)
                     .join(' ')
                 : '';
-            return (
-              <section
-                key={`slide-${pageNumber}`}
-                className="report-deck-slide report-deck-slide-table"
-                data-slide-kind="table"
-                data-slide-number={pageNumber}
-              >
-                <header className="report-deck-header">
-                  <h2 className="report-deck-title">{page.title}</h2>
-                  <span className="report-deck-section-tag">{page.section}</span>
-                </header>
 
-                <div className={cx('report-deck-body report-deck-table-wrap', page.aside && 'has-aside')}>
-                  {page.aside && (
-                    <aside className="report-deck-aside" data-deck-block={page.aside.block.type}>
+            const renderOverflow = (shown: number, total: number, ref?: string) => (
+              <span className="report-deck-overflow-note">
+                {ref
+                  ? t('deck.fullListInAppendix', { shown, total, appendix: ref })
+                  : t('deck.fullListInAppendixGeneric', { shown, total })}
+              </span>
+            );
+
+            const allowHorizontalTimeline =
+              page.table.block.type === 'timeline' && !page.aside && !page.paired;
+
+            return (
+              <DeckContentShell
+                kind="table"
+                rhythm={page.rhythm}
+                pageNumber={pageNumber}
+                totalPages={totalPages}
+                title={page.title}
+                sectionTag={page.section}
+                leftMeta={deckHeaderLabel}
+                footer={deck.footer}
+              >
+                <div
+                  className={cx('report-deck-table-stage', `is-${page.layout}`)}
+                  data-table-layout={page.layout}
+                >
+                  <div className="report-deck-panel report-deck-table-main">
+                    {page.table.number > 0 && (
+                      <div className="report-deck-table-caption">
+                        <span className="report-deck-fig-num">{t('doc.table.prefix', { number: page.table.number })}</span>
+                        {page.table.caption.trim() !== page.title.trim() && <span>{page.table.caption}</span>}
+                      </div>
+                    )}
+
+                    <div
+                      className="report-deck-table-body"
+                      data-deck-block={page.table.block.type}
+                      style={deckRowRhythm(page.shownRows)}
+                      data-nowrap-cols={nowrapCols || undefined}
+                      data-deck-dense={
+                        page.table.block.type === 'text' &&
+                        (((page.table.block.data ?? {}) as TextBlockData).body ?? '').length > 700
+                          ? ''
+                          : undefined
+                      }
+                    >
+                      <DeckBlockBody
+                        block={page.table.block}
+                        allowHorizontalTimeline={allowHorizontalTimeline}
+                      />
+                    </div>
+
+                    {page.layout !== 'summary' && (hasMore || page.table.source) && (
+                      <div className="report-deck-table-meta">
+                        {hasMore && renderOverflow(page.shownRows, page.totalRows, page.appendixRef)}
+                        {page.table.source && <span className="report-deck-source">{page.table.source}</span>}
+                      </div>
+                    )}
+                  </div>
+
+                  {page.layout === 'paired' && page.paired && (
+                    <div className="report-deck-panel report-deck-table-main">
+                      <div className="report-deck-table-caption">
+                        {page.paired.table.number > 0 && (
+                          <span className="report-deck-fig-num">
+                            {t('doc.table.prefix', { number: page.paired.table.number })}
+                          </span>
+                        )}
+                        <span>{page.paired.title}</span>
+                      </div>
+
+                      <div
+                        className="report-deck-table-body"
+                        data-deck-block={page.paired.table.block.type}
+                        style={deckRowRhythm(page.paired.shownRows)}
+                      >
+                        <DeckBlockBody block={page.paired.table.block} />
+                      </div>
+
+                      {(page.paired.totalRows > page.paired.shownRows || page.paired.table.source) && (
+                        <div className="report-deck-table-meta">
+                          {page.paired.totalRows > page.paired.shownRows &&
+                            renderOverflow(page.paired.shownRows, page.paired.totalRows, page.paired.appendixRef)}
+                          {page.paired.table.source && (
+                            <span className="report-deck-source">{page.paired.table.source}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {page.layout === 'aside' && page.aside && (
+                    <aside className="report-deck-panel report-deck-aside" data-deck-block={page.aside.block.type}>
                       {page.aside.title && page.aside.title !== page.title && (
                         <h3 className="report-deck-notes-title">{page.aside.title}</h3>
                       )}
                       <DeckBlockBody block={page.aside.block} />
                     </aside>
                   )}
-                  {page.table.number > 0 && (
-                    <div className="report-deck-table-caption">
-                      <span className="report-deck-fig-num">{t('doc.table.prefix', { number: page.table.number })}</span>
-                      {page.table.caption.trim() !== page.title.trim() && <span>{page.table.caption}</span>}
-                    </div>
-                  )}
 
-                  <div
-                    className="report-deck-table-body"
-                    data-deck-block={page.table.block.type}
-                    data-nowrap-cols={nowrapCols || undefined}
-                    data-deck-dense={
-                      page.table.block.type === 'text' &&
-                      (((page.table.block.data ?? {}) as TextBlockData).body ?? '').length > 700
-                        ? ''
-                        : undefined
-                    }
-                  >
-                    <DeckBlockBody block={page.table.block} />
-                  </div>
-
-                  {(hasMore || page.table.source) && (
-                    <div className="report-deck-table-meta">
-                      {hasMore && (
-                        <span className="report-deck-overflow-note">
-                          {page.appendixRef
-                            ? t('deck.fullListInAppendix', {
-                                shown: page.shownRows,
-                                total: page.totalRows,
-                                appendix: page.appendixRef,
-                              })
-                            : t('deck.fullListInAppendixGeneric', {
-                                shown: page.shownRows,
-                                total: page.totalRows,
-                              })}
-                        </span>
+                  {page.layout === 'summary' && (
+                    <aside className="report-deck-panel report-deck-summary-panel" aria-label={t('deck.summaryPanelTitle')}>
+                      <h3 className="report-deck-notes-title">{t('deck.summaryPanelTitle')}</h3>
+                      {page.summaryNotes && page.summaryNotes.length > 0 && (
+                        <>
+                          <p className="report-deck-insight-lead">{page.summaryNotes[0]}</p>
+                          {page.summaryNotes.length > 1 && (
+                            <ul className="report-deck-notes-list">
+                              {page.summaryNotes.slice(1).map((note, nIdx) => (
+                                <li key={nIdx}>{note}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </>
                       )}
-                      {page.table.source && (
-                        <span className="report-deck-source">{page.table.source}</span>
+                      {(hasMore || page.table.source) && (
+                        <div className="report-deck-insight-footer">
+                          {hasMore && renderOverflow(page.shownRows, page.totalRows, page.appendixRef)}
+                          {page.table.source && <div className="report-deck-source">{page.table.source}</div>}
+                        </div>
                       )}
-                    </div>
+                    </aside>
                   )}
                 </div>
+              </DeckContentShell>
+            );
+          }
 
-                <DeckFooter
-                  reportNo={deck.footer.reportNo}
-                  unconfirmed={deck.footer.unconfirmed}
-                  notice={deck.footer.notice}
-                  pageNumber={pageNumber}
-                  totalPages={totalPages}
-                />
-              </section>
+          if (page.kind === 'log') {
+            const sectionLabel = page.part && page.part.total > 1
+              ? `${page.section} · ${page.part.index} / ${page.part.total}`
+              : page.section;
+            return (
+              <DeckContentShell
+                kind="log"
+                rhythm={page.rhythm}
+                pageNumber={pageNumber}
+                totalPages={totalPages}
+                title={page.title}
+                sectionTag={sectionLabel}
+                leftMeta={deckHeaderLabel}
+                footer={deck.footer}
+              >
+                <div className="report-deck-log-panel">
+                  <div
+                    className="report-deck-log-body"
+                    data-deck-block="log_excerpt"
+                    style={deckRowRhythm((((page.block.data ?? {}) as LogExcerptBlockData).lines ?? []).length)}
+                  >
+                    <LogExcerptBlock data={(page.block.data ?? {}) as LogExcerptBlockData} />
+                  </div>
+                  {page.source && <div className="report-deck-source">{page.source}</div>}
+                </div>
+              </DeckContentShell>
             );
           }
 
           if (page.kind === 'actions') {
             return (
-              <section
-                key={`slide-${pageNumber}`}
-                className="report-deck-slide report-deck-slide-actions"
-                data-slide-kind="actions"
-                data-slide-number={pageNumber}
+              <DeckContentShell
+                kind="actions"
+                rhythm={page.rhythm}
+                pageNumber={pageNumber}
+                totalPages={totalPages}
+                title={page.title}
+                leftMeta={deckHeaderLabel}
+                footer={deck.footer}
               >
-                <header className="report-deck-header">
-                  <h2 className="report-deck-title">{page.title}</h2>
-                </header>
-
-                <div className="report-deck-body">
-                  <ol className="report-deck-actions-list">
-                    {page.items.map((rec, aIdx) => (
-                      <li key={aIdx} className="report-deck-action-item">
-                        <span className="report-deck-action-num">{aIdx + 1}</span>
-                        <div className="report-deck-action-content">
-                          <div className="report-deck-action-text">{rec.text}</div>
-                          <div className="report-deck-action-meta">
-                            <span className="report-deck-risk-tag">{t(`doc.summary.risk.${rec.risk}`)}</span>
-                            {(rec.owner || rec.due) && (
-                              <span>{[rec.owner, rec.due].filter(Boolean).join(' · ')}</span>
-                            )}
-                          </div>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
+                <div className="report-deck-panel report-deck-actions-panel">
+                  <table className="report-deck-table report-deck-actions-table">
+                    <thead>
+                      <tr>
+                        <th className="report-deck-id-col">{t('deck.actionColIndex')}</th>
+                        <th>{t('deck.actionColText')}</th>
+                        <th className="report-deck-status-col">{t('deck.actionColKind')}</th>
+                        <th className="report-deck-owner-col">{t('deck.actionColOwner')}</th>
+                        <th className="report-deck-due-col">{t('deck.actionColDue')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {page.items.map((rec, aIdx) => (
+                        <tr key={aIdx}>
+                          <td className="report-deck-id-col">{aIdx + 1}</td>
+                          <td className="report-deck-action-cell-title">{rec.text}</td>
+                          <td className="report-deck-status-col">
+                            <span className="report-deck-status-cell">
+                              <span aria-hidden className={cx('report-deck-status-dot', riskToneClass(rec.risk))} />
+                              <span>{t(`doc.summary.risk.${rec.risk}`)}</span>
+                            </span>
+                          </td>
+                          <td className="report-deck-owner-col">{rec.owner || '—'}</td>
+                          <td className="report-deck-due-col report-deck-mono">{rec.due || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-
-                <DeckFooter
-                  reportNo={deck.footer.reportNo}
-                  unconfirmed={deck.footer.unconfirmed}
-                  notice={deck.footer.notice}
-                  pageNumber={pageNumber}
-                  totalPages={totalPages}
-                />
-              </section>
+              </DeckContentShell>
             );
           }
 
@@ -869,25 +1381,24 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
           const totalParts = sameAppPages.length;
 
           return (
-            <section
-              key={`slide-${pageNumber}`}
-              className="report-deck-slide report-deck-slide-appendix"
-              data-slide-kind="appendix"
-              data-slide-number={pageNumber}
-            >
-              <header className="report-deck-header">
-                <h2 className="report-deck-title">
+            <DeckContentShell
+              kind="appendix"
+              rhythm={page.rhythm}
+              pageNumber={pageNumber}
+              totalPages={totalPages}
+              title={
+                <>
                   <span className="report-deck-appendix-prefix">
                     {t('doc.appendix.prefix', { letter: page.appendix.letter })}
                   </span>
                   <span>{page.appendix.title}</span>
-                </h2>
-                {totalParts > 1 && (
-                  <span className="report-deck-section-tag">{`${partIndex} / ${totalParts}`}</span>
-                )}
-              </header>
-
-              <div className="report-deck-body report-deck-appendix-body">
+                </>
+              }
+              sectionTag={totalParts > 1 ? `${partIndex} / ${totalParts}` : undefined}
+              leftMeta={deckHeaderLabel}
+              footer={deck.footer}
+            >
+              <div className="report-deck-appendix-body">
                 {page.appendix.letter === 'A' && page.items.some(item => item.query) && page.items.some(item => !item.query) && (
                   <p className="report-deck-appendix-note">{t('doc.appendix.noQueryNote')}</p>
                 )}
@@ -904,15 +1415,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                   </section>
                 ))}
               </div>
-
-              <DeckFooter
-                reportNo={deck.footer.reportNo}
-                unconfirmed={deck.footer.unconfirmed}
-                notice={deck.footer.notice}
-                pageNumber={pageNumber}
-                totalPages={totalPages}
-              />
-            </section>
+            </DeckContentShell>
           );
         })}
       </div>

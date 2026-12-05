@@ -4,6 +4,7 @@ import { useTimezone } from '../../lib/session';
 import { PageRenderContext, type RefSourceMeta } from './blocks/RichText';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { buildDeck, DECK_HEIGHT, DECK_WIDTH } from './reportDeck';
+import { DECK_LAYOUT } from './layoutTokens';
 import { ReportDeckView } from './ReportDeckView';
 import { buildVersionExportDoc, resolveExportTimezone } from './reportDoc';
 import { ReportDocumentView } from './ReportDocumentView';
@@ -70,7 +71,7 @@ export function ReportExportDocument({
   if (layout === 'slides' && deck) {
     const scale = slideScale ?? 1;
     const isScaled = scale < 0.999;
-    const slideGap = 24;
+    const slideGap = DECK_LAYOUT.slideGap;
     const slideCount = deck.pages.length;
     const unscaledHeight = slideCount * DECK_HEIGHT + Math.max(0, slideCount - 1) * slideGap;
     return (

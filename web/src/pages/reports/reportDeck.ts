@@ -17,68 +17,123 @@ import type {
   ValueRankingItem,
   WaterfallBlockData,
 } from './types';
-import type { ReportAppendix, ReportCover, ReportDoc, ReportFigure, ReportKpi, ReportPoint, ReportSummary, ReportTable } from './reportDoc';
+import type {
+  ReportAppendix,
+  ReportCover,
+  ReportDoc,
+  ReportFigure,
+  ReportKpi,
+  ReportPoint,
+  ReportSummary,
+  ReportTable,
+} from './reportDoc';
 import { createReportTranslator, formatAbsDateTime, formatDocMetric, resolveExportTimezone } from './reportDoc';
 import { labelVisualLength } from './blocks/chart/buildOption';
 import { hasPhaseTimeline, resolveEventSourceKey, resolvePhaseEventLabel } from './blocks/phaseModel';
 import { isActionItemOverdue, isPostmortemActionItemsTable, isPostmortemDisposalTable } from './blocks/postmortemTables';
+import { DECK_CHART_SIZES, DECK_LAYOUT, DECK_SLOTS, isCompactChartBlock } from './layoutTokens';
 
 /**
- * The 16:9 deck (docs/设计/报告体系重设计.md §6.3): pages cut from the ReportDoc, section by
- * section, one argument per page. Fixed layouts: cover, summary, agenda, figure, table, appendix.
- * Page titles are assertions (section title or figure takeaway); never two block names joined.
- * At most two content blocks on a page: a short block (a few key-values, a callout) sits beside
- * the section's main block instead of taking a page to itself. Tables ≤ 8 rows (the rest goes to
- * the appendix, not to further pages); short appendices share a page; an agenda page after the
- * summary when the deck has ≥ 8 pages. KPIs without a value stay off the summary page.
- * Page: 1280 × 720 logical pixels.
+ * The 16:9 deck (1280 × 720, based on report_core grid):
+ * - Anchor slides (dark #1E293B, no running header/footer): cover, section, closing; agenda (light, hairline rows).
+ * - Dense content slides: fixed shell (header y=64, title y=88..144, body y=176..640, footer y=664..720).
+ * - Automatic layout adaptation:
+ *   - figure: 2 narrow -> pair (576+576); <= 2 notes -> bottom-strip (1184×376 + 1184×72); >= 3 notes -> split (800+360); 0 notes -> full (1184×464).
+ *   - table/ranking/waterfall/checklist/action_list: merges short adjacent blocks (paired 576+576 or aside 856+304),
+ *     or pairs standalone tables with a 304px summary panel (856+304); timeline/text/scorecard use full 1184×464.
+ *   - log_excerpt: splits into <= 18-line continuation slides (kind: 'log').
  */
 
-export const DECK_WIDTH = 1280;
-export const DECK_HEIGHT = 720;
+export const DECK_WIDTH = DECK_LAYOUT.width;
+export const DECK_HEIGHT = DECK_LAYOUT.height;
 export const DECK_TABLE_ROWS = 8;
+export const DECK_LOG_LINES = DECK_SLOTS.log.maxLinesPerSlide;
+
+export type DeckRhythm = 'anchor' | 'dense';
+export type DeckFigureLayout = 'full' | 'split' | 'bottom-strip' | 'pair';
+export type DeckTableLayout = 'summary' | 'paired' | 'aside' | 'full';
 
 export type DeckPage =
-  | { kind: 'cover'; cover: ReportCover }
+  | { kind: 'cover'; rhythm: 'anchor'; cover: ReportCover }
   | {
       kind: 'summary';
+      rhythm: 'dense';
       conclusion: string;
       points: ReportPoint[];
       impact: string;
       recommendations: string[];
       hasClosingActions?: boolean;
       kpis: ReportKpi[];
+      leadFigure?: ReportFigure;
     }
-  | { kind: 'agenda'; items: { number: string; title: string; page: number }[] }
+  | { kind: 'agenda'; rhythm: 'anchor'; items: { number: string; title: string; page: number }[] }
+  | {
+      kind: 'section';
+      rhythm: 'anchor';
+      number: string;
+      title: string;
+      description?: string;
+    }
   | {
       kind: 'figure';
-      title: string; // assertion
-      section: string; // "1 影响", small, top right
-      figures: ReportFigure[]; // one, or two side by side (6 + 6 columns)
-      notes: string[]; // ≤ 3 reading notes beside a single figure (8 + 4 columns)
+      rhythm: 'dense';
+      layout: DeckFigureLayout;
+      title: string;
+      section: string;
+      figures: ReportFigure[];
+      notes: string[];
     }
   | {
       kind: 'table';
+      rhythm: 'dense';
+      layout: DeckTableLayout;
       title: string;
       section: string;
       table: ReportTable;
       shownRows: number;
       totalRows: number;
       appendixRef?: string;
-      /** A short companion block from the same section, set beside the main one (8 + 4 columns). */
+      summaryNotes?: string[];
+      /** A short companion block from the same section, set beside the main one (856 + 304). */
       aside?: { title: string; block: ResolvedBlock };
+      /** A second short table/ranking/waterfall block paired side by side (576 + 576). */
+      paired?: {
+        title: string;
+        table: ReportTable;
+        shownRows: number;
+        totalRows: number;
+        appendixRef?: string;
+      };
+    }
+  | {
+      kind: 'log';
+      rhythm: 'dense';
+      title: string;
+      section: string;
+      block: ResolvedBlock;
+      source?: string;
+      part?: { index: number; total: number };
     }
   | {
       kind: 'actions';
+      rhythm: 'dense';
       title: string;
       items: ReportSummary['recommendations'];
     }
   | {
       kind: 'appendix';
+      rhythm: 'dense';
       appendix: ReportAppendix;
-      items: ReportAppendix['items']; // split across pages when long
-      /** Short appendices that follow and fit on the same page. */
+      items: ReportAppendix['items'];
       more?: { appendix: ReportAppendix; items: ReportAppendix['items'] }[];
+    }
+  | {
+      kind: 'closing';
+      rhythm: 'anchor';
+      title: string;
+      nextStep?: string;
+      meta: string;
+      notice?: string;
     };
 
 export interface Deck {
@@ -111,7 +166,7 @@ const DECK_SHORT_TABLE_COLS = new Set([
   'usage',
 ]);
 
-function estimateSlideRowLimit(rowHeightsPx: number[], maxRows: number, budgetPx = 390): number {
+function estimateSlideRowLimit(rowHeightsPx: number[], maxRows: number, budgetPx = 384): number {
   const cap = Math.min(maxRows, rowHeightsPx.length);
   if (cap <= 0) return 0;
   let used = 0;
@@ -132,7 +187,7 @@ function estimateTableRowHeightPx(
 ): number {
   const shortCount = cols.filter(c => DECK_SHORT_TABLE_COLS.has(c.key)).length;
   const wideCount = Math.max(1, cols.length - shortCount);
-  const widePx = Math.max(180, (1168 - shortCount * 120) / wideCount);
+  const widePx = Math.max(160, (DECK_SLOTS.tableSummary.tableW - 40 - shortCount * 104) / wideCount);
   let maxLines = 1;
   for (const col of cols) {
     if (DECK_SHORT_TABLE_COLS.has(col.key)) continue;
@@ -141,7 +196,7 @@ function estimateTableRowHeightPx(
     const lines = Math.max(1, Math.ceil(labelVisualLength(text) / charsPerLine));
     if (lines > maxLines) maxLines = lines;
   }
-  return Math.max(40, 16 + maxLines * 22);
+  return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + maxLines * 24);
 }
 
 function splitTextForDeck(rawBody: string, maxLines = 14, charsPerLine = 54): string[] {
@@ -155,7 +210,6 @@ function splitTextForDeck(rawBody: string, maxLines = 14, charsPerLine = 54): st
       paragraphs.push(para);
       continue;
     }
-    // Split oversized single paragraph along sentence boundaries when possible.
     const sentences = para.split(/(?<=[。；;！？.!?])\s*/).filter(Boolean);
     let buf = '';
     for (const sent of sentences) {
@@ -188,13 +242,61 @@ function splitTextForDeck(rawBody: string, maxLines = 14, charsPerLine = 54): st
   return chunks;
 }
 
+function splitLogExcerptForDeck(
+  block: ResolvedBlock,
+  maxVisualLines = DECK_LOG_LINES,
+): ResolvedBlock[] {
+  const log = (block.data ?? {}) as LogExcerptBlockData;
+  const lines = log.lines ?? [];
+  if (lines.length === 0) return [];
+
+  const chunks: LogExcerptBlockData['lines'][] = [];
+  let cur: NonNullable<LogExcerptBlockData['lines']> = [];
+  let usedLines = 0;
+
+  for (const entry of lines) {
+    const prefixLen =
+      (entry.at !== undefined ? 18 : 0) +
+      (entry.level ? 8 : 0) +
+      (entry.service || entry.host ? labelVisualLength(entry.service || entry.host || '') + 2 : 0);
+    const bodyChars = Math.max(40, 108 - prefixLen);
+    const estLines = Math.max(1, Math.ceil(labelVisualLength(entry.line ?? '') / bodyChars));
+
+    if (cur.length > 0 && usedLines + estLines > maxVisualLines) {
+      chunks.push(cur);
+      cur = [entry];
+      usedLines = estLines;
+    } else {
+      cur.push(entry);
+      usedLines += estLines;
+    }
+  }
+  if (cur.length > 0) chunks.push(cur);
+
+  return chunks.map(chunkLines => ({
+    ...block,
+    truncated: false,
+    data: { ...log, lines: chunkLines, total: undefined },
+  }));
+}
+
 function normTitle(text: string): string {
   return text.replace(/[。.;；!！\s]+/g, ' ').trim().toLowerCase();
 }
 
-function pushNote(notes: string[], candidate: string, pageTitle: string) {
+function actionsCoveredBySummary(block: ResolvedBlock, recommendations: string[]): boolean {
+  const items = ((block.data ?? {}) as ActionListBlockData).items ?? [];
+  if (items.length === 0 || items.some(item => item.command)) return false;
+  const recs = recommendations.map(normTitle);
+  return items.every(item => {
+    const title = normTitle(item.title ?? '');
+    return title !== '' && recs.some(rec => rec.includes(title));
+  });
+}
+
+function pushNote(notes: string[], candidate: string, pageTitle: string, limit = 3) {
   const clean = candidate.replace(/\s+/g, ' ').trim();
-  if (!clean || notes.length >= 3) return;
+  if (!clean || notes.length >= limit) return;
   const norm = normTitle(clean);
   if (norm === normTitle(pageTitle)) return;
   if (notes.some(n => normTitle(n) === norm)) return;
@@ -336,6 +438,101 @@ function deriveFigureNotes(
   return { notes: notes.slice(0, 3), usedLead };
 }
 
+function deriveTableSummaryNotes(
+  table: ReportTable,
+  pageTitle: string,
+  sectionLead: string[],
+  totalRows: number,
+  t: ReturnType<typeof createReportTranslator>,
+): string[] {
+  const notes: string[] = [];
+  const block = table.block;
+
+  if (block.takeaway) {
+    pushNote(notes, block.takeaway, pageTitle, 3);
+  } else if (table.caption && normTitle(table.caption) !== normTitle(pageTitle)) {
+    pushNote(notes, table.caption, pageTitle, 3);
+  }
+  for (const line of sectionLead) {
+    pushNote(notes, line, pageTitle, 3);
+  }
+
+  if (block.type === 'ranking') {
+    const rank = (block.data ?? {}) as RankingBlockData;
+    const items = rank.items ?? [];
+    if (items.length > 0) {
+      const first = items[0];
+      if ('object' in first || 'ranks' in first) {
+        const adopted = (items as RcaCandidateItem[]).filter(i => i.status === 'adopted');
+        if (adopted.length > 0) {
+          pushNote(
+            notes,
+            `${adopted[0].object || t.tr('blocks.unknown')}${adopted[0].reason ? ` · ${adopted[0].reason}` : ''}`,
+            pageTitle,
+            3,
+          );
+        }
+      } else {
+        const valItems = items as ValueRankingItem[];
+        const top = valItems.reduce((a, b) => (b.value > a.value ? b : a), valItems[0]);
+        pushNote(
+          notes,
+          t.tr('deck.tableTopItem', {
+            name: top.label,
+            value: formatDocMetric(top.value, top.unit, t.isEn),
+          }),
+          pageTitle,
+          3,
+        );
+      }
+    }
+  } else if (block.type === 'waterfall') {
+    const wf = (block.data ?? {}) as WaterfallBlockData;
+    const rows = wf.rows ?? [];
+    if (rows.length > 0) {
+      const slow = rows.reduce((a, b) => (b.duration_ms > a.duration_ms ? b : a), rows[0]);
+      const name = [slow.service, slow.operation || slow.label].filter(Boolean).join(' · ') || String(slow.id ?? 'span');
+      pushNote(
+        notes,
+        t.tr('deck.tableTopItem', {
+          name,
+          value: formatDocMetric(slow.duration_ms, 'ms', t.isEn),
+        }),
+        pageTitle,
+        3,
+      );
+      const badCount = rows.filter(r => r.status === 'error' || r.status === 'bad').length;
+      if (badCount > 0) {
+        pushNote(notes, t.tr('deck.tableAbnormalCount', { count: badCount }), pageTitle, 3);
+      }
+    }
+  } else if (block.type === 'table') {
+    const tbl = (block.data ?? {}) as TableBlockData;
+    const rows = tbl.rows ?? [];
+    const badRows = rows.filter(r => {
+      const st = String(r.status ?? r.severity ?? '').toLowerCase();
+      return ['degraded', 'down', 'unhealthy', 'fail', 'bad', 'open', 'error', 'critical', 'p1', 'p2'].includes(st);
+    }).length;
+    if (badRows > 0) {
+      pushNote(notes, t.tr('deck.tableAbnormalCount', { count: badRows }), pageTitle, 3);
+    }
+  } else if (block.type === 'checklist') {
+    const cl = (block.data ?? {}) as ChecklistBlockData;
+    const items = cl.items ?? [];
+    const passed = items.filter(i => i.result === 'pass').length;
+    const failed = items.filter(i => i.result === 'fail').length;
+    pushNote(notes, t.tr('checklist.passedSummary', { passed, total: items.length }), pageTitle, 3);
+    if (failed > 0) {
+      pushNote(notes, t.tr('deck.tableAbnormalCount', { count: failed }), pageTitle, 3);
+    }
+  }
+
+  if (totalRows > 0) {
+    pushNote(notes, t.tr('deck.tableRowsCount', { count: totalRows }), pageTitle, 3);
+  }
+  return notes;
+}
+
 interface SlicedBlockResult {
   block: ResolvedBlock;
   shownRows: number;
@@ -438,10 +635,10 @@ function sliceBlockForDeck(
     const rowHeights = items.slice(0, maxRows).map(item => {
       if ('object' in item || 'ranks' in item) {
         const reason = (item as RcaCandidateItem).reason ?? '';
-        const lines = Math.max(1, Math.ceil(labelVisualLength(reason) / 68));
-        return Math.max(40, 16 + lines * 22);
+        const lines = Math.max(1, Math.ceil(labelVisualLength(reason) / 54));
+        return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + lines * 24);
       }
-      return 40;
+      return DECK_SLOTS.tableSummary.rowMinH;
     });
     const shownRows = estimateSlideRowLimit(rowHeights, maxRows);
     const totalRows = Math.max(items.length, typeof rank.total === 'number' ? rank.total : 0);
@@ -496,8 +693,8 @@ function sliceBlockForDeck(
     const phased = hasPhaseTimeline(events);
     const rowHeights = events.slice(0, maxRows).map(ev => {
       const rawLabel = (ev.label_key ? t.tr(ev.label_key, ev.label_params, ev.label) : ev.label) ?? '';
-      const lines = Math.max(1, Math.ceil(labelVisualLength(rawLabel) / 76));
-      return Math.max(40, 16 + lines * 22);
+      const lines = Math.max(1, Math.ceil(labelVisualLength(rawLabel) / 72));
+      return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + lines * 24);
     });
     const shownRows = phased ? Math.min(events.length, maxRows) : estimateSlideRowLimit(rowHeights, maxRows);
     const totalRows = Math.max(events.length + (tl.omitted ?? 0), typeof tl.total === 'number' ? tl.total : 0);
@@ -520,7 +717,6 @@ function sliceBlockForDeck(
       block: {
         ...block,
         truncated: false,
-        // Keep all phased events so PhaseTimeline calculates accurate 6-phase spans while capping table rows.
         data: phased
           ? { ...tl, total: undefined }
           : { ...tl, events: events.slice(0, shownRows), omitted: undefined, total: undefined },
@@ -536,10 +732,10 @@ function sliceBlockForDeck(
     const items = cl.items ?? [];
     const rowHeights = items.slice(0, maxRows).map(item => {
       const txt = (item.label_key ? t.tr(item.label_key, item.label_params, item.text) : item.text) ?? '';
-      const lines = Math.max(1, Math.ceil(labelVisualLength(txt) / 64));
-      return Math.max(50, 24 + lines * 26);
+      const lines = Math.max(1, Math.ceil(labelVisualLength(txt) / 56));
+      return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + lines * 24);
     });
-    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, 410);
+    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, 384);
     const totalRows = items.length;
     const allRowSummaries = items.map(item => {
       const res = item.result === 'pass' || item.result === 'fail' ? item.result : 'unknown';
@@ -560,10 +756,10 @@ function sliceBlockForDeck(
     const al = data as ActionListBlockData;
     const items = al.items ?? [];
     const rowHeights = items.slice(0, maxRows).map(item => {
-      const lines = Math.max(1, Math.ceil(labelVisualLength(item.title ?? '') / 58));
-      return Math.max(50, 24 + lines * 26);
+      const lines = Math.max(1, Math.ceil(labelVisualLength(item.title ?? '') / 52));
+      return Math.max(DECK_SLOTS.actions.rowH, 20 + lines * 24);
     });
-    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, 390);
+    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, 384);
     const totalRows = items.length;
     const allRowSummaries = items.map(item => {
       const kind = item.kind === 'read_only' || item.kind === 'approval' ? item.kind : 'manual';
@@ -585,8 +781,8 @@ function sliceBlockForDeck(
     const pairs = kv.pairs ?? [];
     const rowHeights = pairs.slice(0, maxRows).map(pair => {
       const valText = pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : pair.text || '';
-      const lines = Math.max(1, Math.ceil(labelVisualLength(valText) / 56));
-      return Math.max(40, 16 + lines * 22);
+      const lines = Math.max(1, Math.ceil(labelVisualLength(valText) / 52));
+      return Math.max(DECK_SLOTS.tableSummary.rowMinH, 20 + lines * 24);
     });
     const shownRows = estimateSlideRowLimit(rowHeights, maxRows);
     const totalRows = pairs.length;
@@ -626,16 +822,8 @@ function sliceBlockForDeck(
   if (block.type === 'log_excerpt') {
     const log = data as LogExcerptBlockData;
     const lines = log.lines ?? [];
-    const rowHeights = lines.slice(0, maxRows).map(entry => {
-      const wrapped = Math.max(1, Math.ceil(labelVisualLength(entry.line ?? '') / 76));
-      return Math.max(32, 10 + wrapped * 22);
-    });
-    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, 410);
+    const shownRows = Math.min(lines.length, DECK_LOG_LINES);
     const totalRows = Math.max(lines.length, typeof log.total === 'number' ? log.total : 0);
-    const allRowSummaries = lines.map(entry => ({
-      title: [entry.level, entry.service || entry.host].filter(Boolean).join(' · ') || `#${entry.index}`,
-      body: entry.line || '—',
-    }));
     return {
       block: {
         ...block,
@@ -644,7 +832,7 @@ function sliceBlockForDeck(
       },
       shownRows,
       totalRows,
-      allRowSummaries,
+      allRowSummaries: [],
     };
   }
 
@@ -685,13 +873,38 @@ function sliceBlockForDeck(
     return { block: { ...block, truncated: false }, shownRows: count, totalRows: count, allRowSummaries: [] };
   }
 
-  // scorecard or other single-panel block
   return { block: { ...block, truncated: false }, shownRows: 1, totalRows: 1, allRowSummaries: [] };
 }
 
+function selectSummaryLeadFigure(doc: ReportDoc): ReportFigure | undefined {
+  for (const sec of doc.sections) {
+    for (const fig of sec.figures) {
+      if (fig.block.type === 'chart' && fig.block.data) {
+        const ch = fig.block.data as ChartBlockData;
+        const kind = ch.kind ?? 'line';
+        if ((kind === 'line' || kind === 'area') && (ch.series?.length ?? 0) > 0) {
+          return fig;
+        }
+      }
+    }
+  }
+  for (const sec of doc.sections) {
+    for (const fig of sec.figures) {
+      if (fig.block.type === 'sparkline') return fig;
+    }
+  }
+  return undefined;
+}
+
 const ASIDE_TYPES = new Set(['kv', 'stats', 'callout']);
-const ASIDE_HOST_TYPES = new Set(['timeline', 'ranking', 'checklist', 'action_list', 'text', 'log_excerpt', 'waterfall']);
+const ASIDE_HOST_TYPES = new Set(['timeline', 'ranking', 'checklist', 'action_list', 'text', 'waterfall']);
+const PAIRABLE_SHORT_TYPES = new Set(['table', 'ranking', 'waterfall', 'comparison', 'checklist', 'action_list']);
+const FULL_ONLY_TABLE_TYPES = new Set(['timeline', 'text', 'scorecard']);
 const ASIDE_MAX_ROWS = 5;
+const SHORT_MERGE_MAX_ROWS = 4;
+const SHORT_MERGE_COMBINED_MAX = 7;
+const SECTION_DIVIDER_MIN_AVG_PAGES = 3;
+
 /** Text lines an appendix page holds at 13px, and what a second appendix's heading and table head cost. */
 const APPENDIX_PAGE_LINES = 20;
 const APPENDIX_HEADING_LINES = 3;
@@ -702,6 +915,44 @@ function appendixLines(items: ReportAppendix['items']): number {
     (sum, item) => sum + Math.max(1, Math.ceil((item.body ?? '').length / APPENDIX_CHARS_PER_LINE)) + 0.5,
     0,
   );
+}
+
+/** Computes chart SSR render dimensions for every chart in a Deck (single source of truth for print & HTML export). */
+export function computeDeckChartSizing(deck: Deck): {
+  sizeByKey: Map<string, { width: number; height?: number }>;
+  extraCharts: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[];
+} {
+  const sizeByKey = new Map<string, { width: number; height?: number }>();
+  const extraCharts: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[] = [];
+
+  for (const page of deck.pages) {
+    if (page.kind === 'summary' && page.leadFigure && page.leadFigure.block.type === 'chart') {
+      extraCharts.push({
+        key: `summary-lead:${page.leadFigure.block.key}`,
+        block: page.leadFigure.block,
+        width: DECK_CHART_SIZES.summaryLead.width,
+        height: DECK_CHART_SIZES.summaryLead.height,
+        compact: true,
+      });
+    }
+    if (page.kind !== 'figure') continue;
+    const baseSize =
+      page.layout === 'pair'
+        ? DECK_CHART_SIZES.pair
+        : page.layout === 'split'
+          ? DECK_CHART_SIZES.split
+          : page.layout === 'bottom-strip'
+            ? DECK_CHART_SIZES.bottomStrip
+            : DECK_CHART_SIZES.full;
+    for (const fig of page.figures) {
+      if (fig.block.type !== 'chart') continue;
+      sizeByKey.set(
+        fig.block.key,
+        isCompactChartBlock(fig.block) ? { width: baseSize.width } : baseSize,
+      );
+    }
+  }
+  return { sizeByKey, extraCharts };
 }
 
 /** Cuts the document into pages. Pure. */
@@ -715,13 +966,14 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
     ...(doc.meta.footerNotice ? { notice: doc.meta.footerNotice } : {}),
   };
 
-  // 1. Cover: title + metadata only (no KPIs, no conclusion card).
+  // 1. Cover (anchor: dark, title + metadata only).
   const coverPage: DeckPage = {
     kind: 'cover',
+    rhythm: 'anchor',
     cover: doc.cover,
   };
 
-  // 2. Executive Summary: conclusion + <=2 points + impact + <=2 inline recommendations (more -> closing slide) + <=4 KPIs.
+  // 2. Executive Summary / KPI Row (4 KPIs 278×120 + 1184×320 evidence panel with lead trend figure).
   const hasExtraActions = doc.summary.recommendations.length > 2;
   const recommendations = hasExtraActions
     ? []
@@ -733,14 +985,17 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
       });
 
   const noReliableTime = t.tr('pages.postmortem.noReliableTime');
+  const leadFigure = selectSummaryLeadFigure(doc);
   const summaryPage: DeckPage = {
     kind: 'summary',
+    rhythm: 'dense',
     conclusion: doc.summary.conclusion,
     points: doc.summary.points.slice(0, 2),
     impact: doc.summary.impact,
     recommendations,
     ...(hasExtraActions ? { hasClosingActions: true } : {}),
     kpis: doc.summary.kpis.filter(kpi => kpi.value !== '—' || kpi.compare === noReliableTime).slice(0, 4),
+    ...(leadFigure ? { leadFigure } : {}),
   };
 
   // Determine overflow appendix letter for tables with > 8 rows.
@@ -752,10 +1007,6 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
   const overflowTableItems: ReportAppendix['items'] = [];
   let overflowSeq = 0;
 
-  // 3. Content slides: section by section, one argument per page, <= 2 blocks per page.
-  const contentPages: DeckPage[] = [];
-  const sectionStarts: { number: string; title: string; contentIndex: number }[] = [];
-
   const existingTableAppendixRef = (): string | undefined => {
     const appC = doc.appendices.find(a => a.letter === 'C');
     if (appC) return t.tr('doc.appendix.prefix', { letter: 'C' });
@@ -764,13 +1015,22 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
     return undefined;
   };
 
+  // 3. Build content slides per section first, then prepend section dividers when >= 2 non-empty sections.
+  interface SectionBuild {
+    number: string;
+    title: string;
+    description?: string;
+    pages: DeckPage[];
+  }
+  const builtSections: SectionBuild[] = [];
+
   for (const section of doc.sections) {
     const sectionLabel = `${section.number} ${section.title}`;
-    const startIdx = contentPages.length;
+    const secPages: DeckPage[] = [];
     let leadUsed = false;
     const consumedBlockKeys = new Set<string>();
 
-    // a) Figures: pair adjacent narrow figures (6+6, 0 notes) or render 1 figure + <=3 notes.
+    // a) Figures: pair adjacent narrow figures (576+576, 0 notes); single figure chooses full / bottom-strip / split.
     for (let i = 0; i < section.figures.length; i += 1) {
       const cur = section.figures[i];
       const next = section.figures[i + 1];
@@ -778,8 +1038,10 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
 
       if (next && isNarrow(cur) && isNarrow(next)) {
         const title = section.title || cur.caption;
-        contentPages.push({
+        secPages.push({
           kind: 'figure',
+          rhythm: 'dense',
+          layout: 'pair',
           title,
           section: sectionLabel,
           figures: [cur, next],
@@ -798,8 +1060,16 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
           t,
         );
         leadUsed = derived.usedLead;
-        contentPages.push({
+        const layout: DeckFigureLayout =
+          derived.notes.length === 0
+            ? 'full'
+            : derived.notes.length <= 2
+              ? 'bottom-strip'
+              : 'split';
+        secPages.push({
           kind: 'figure',
+          rhythm: 'dense',
+          layout,
           title,
           section: sectionLabel,
           figures: [cur],
@@ -808,7 +1078,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
       }
     }
 
-    // b) Tables: capped by estimated wrapped rows (max 8); full list goes to appendix (never split across multiple table slides).
+    // b) Tables: capped by estimated wrapped rows (max 8); full list goes to appendix.
     for (const tbl of section.tables) {
       const sliced = sliceBlockForDeck(tbl.block, DECK_TABLE_ROWS, t, tz);
       if (sliced.shownRows === 0) continue;
@@ -835,13 +1105,17 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
           ? section.title
           : tbl.caption || section.title;
 
-      contentPages.push({
+      const slicedTable: ReportTable = { ...tbl, block: sliced.block };
+      secPages.push({
         kind: 'table',
+        rhythm: 'dense',
+        layout: 'summary',
         title,
         section: sectionLabel,
-        table: { ...tbl, block: sliced.block },
+        table: slicedTable,
         shownRows: sliced.shownRows,
         totalRows: sliced.totalRows,
+        summaryNotes: deriveTableSummaryNotes(slicedTable, title, section.lead, sliced.totalRows, t),
         ...(appendixRef ? { appendixRef } : {}),
       });
     }
@@ -857,13 +1131,15 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
         const caption = block.takeaway || block.title || section.title;
         const baseTitle = block.takeaway
           ? block.takeaway
-          : contentPages.length === startIdx && remainingBlocks.length === 1
+          : secPages.length === 0 && remainingBlocks.length === 1
             ? section.title
             : block.title || section.title;
         chunks.forEach((chunk, cIdx) => {
           const title = chunks.length > 1 ? `${baseTitle} (${cIdx + 1}/${chunks.length})` : baseTitle;
-          contentPages.push({
+          secPages.push({
             kind: 'table',
+            rhythm: 'dense',
+            layout: 'full',
             title,
             section: sectionLabel,
             table: {
@@ -875,6 +1151,31 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
             totalRows: 1,
           });
         });
+        continue;
+      }
+
+      if (block.type === 'log_excerpt') {
+        const logChunks = splitLogExcerptForDeck(block, DECK_LOG_LINES);
+        if (logChunks.length === 0) continue;
+        const baseTitle = block.takeaway || block.title || section.title;
+        const totalParts = logChunks.length;
+        logChunks.forEach((chunkBlock, idx) => {
+          const partIndex = idx + 1;
+          const title = idx > 0 ? `${baseTitle}${t.tr('deck.continuedSuffix')}` : baseTitle;
+          secPages.push({
+            kind: 'log',
+            rhythm: 'dense',
+            title,
+            section: sectionLabel,
+            block: chunkBlock,
+            ...(totalParts > 1 ? { part: { index: partIndex, total: totalParts } } : {}),
+          });
+        });
+        continue;
+      }
+
+      // Action items the summary and closing pages already state in full would only repeat on a near-empty page.
+      if (block.type === 'action_list' && !hasExtraActions && actionsCoveredBySummary(block, doc.summary.recommendations.map(rec => rec.text))) {
         continue;
       }
 
@@ -900,43 +1201,110 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
       const caption = block.takeaway || block.title || section.title;
       const title = block.takeaway
         ? block.takeaway
-        : contentPages.length === startIdx && remainingBlocks.length === 1
+        : secPages.length === 0 && remainingBlocks.length === 1
           ? section.title
           : block.title || section.title;
 
-      contentPages.push({
+      const slicedTable: ReportTable = { number: 0, caption, block: sliced.block };
+      const layout: DeckTableLayout = FULL_ONLY_TABLE_TYPES.has(block.type) ? 'full' : 'summary';
+
+      secPages.push({
         kind: 'table',
+        rhythm: 'dense',
+        layout,
         title,
         section: sectionLabel,
-        table: {
-          number: 0,
-          caption,
-          block: sliced.block,
-        },
+        table: slicedTable,
         shownRows: sliced.shownRows,
         totalRows: sliced.totalRows,
+        ...(layout === 'summary'
+          ? { summaryNotes: deriveTableSummaryNotes(slicedTable, title, section.lead, sliced.totalRows, t) }
+          : {}),
         ...(appendixRef ? { appendixRef } : {}),
       });
     }
 
-    // d) A short block right after a list-like page joins it as an aside instead of standing alone.
-    for (let i = contentPages.length - 1; i > startIdx; i -= 1) {
-      const small = contentPages[i];
-      const host = contentPages[i - 1];
-      if (small.kind !== 'table' || host.kind !== 'table' || host.aside || small.aside) continue;
+    // d) Merge short companion blocks (kv/stats/callout) into preceding host as aside (856 + 304).
+    for (let i = secPages.length - 1; i > 0; i -= 1) {
+      const small = secPages[i];
+      const host = secPages[i - 1];
+      if (small.kind !== 'table' || host.kind !== 'table' || host.aside || host.paired || small.aside || small.paired) {
+        continue;
+      }
       if (!ASIDE_TYPES.has(small.table.block.type) || small.totalRows > ASIDE_MAX_ROWS) continue;
       if (!ASIDE_HOST_TYPES.has(host.table.block.type)) continue;
       host.aside = { title: small.table.block.title || small.title, block: small.table.block };
-      contentPages.splice(i, 1);
+      host.layout = 'aside';
+      secPages.splice(i, 1);
     }
 
-    if (contentPages.length > startIdx) {
-      sectionStarts.push({
+    // e) Merge adjacent short tables/rankings/waterfalls/checklists in the same section so no half-empty slide remains.
+    // Forward pass so the first two short blocks in reading order share a page.
+    for (let i = 1; i < secPages.length; i += 1) {
+      const second = secPages[i];
+      const first = secPages[i - 1];
+      if (second.kind !== 'table' || first.kind !== 'table') continue;
+      if (first.aside || first.paired || second.aside || second.paired) continue;
+      const firstType = first.table.block.type;
+      const secondType = second.table.block.type;
+      if (!PAIRABLE_SHORT_TYPES.has(firstType) || !PAIRABLE_SHORT_TYPES.has(secondType)) continue;
+      if (first.shownRows > SHORT_MERGE_MAX_ROWS || second.shownRows > SHORT_MERGE_MAX_ROWS) continue;
+      if (first.shownRows + second.shownRows > SHORT_MERGE_COMBINED_MAX) continue;
+
+      // Only a checklist fits the 304px aside; action items need a full column.
+      if (secondType === 'checklist' && ASIDE_HOST_TYPES.has(firstType)) {
+        first.aside = { title: second.table.block.title || second.title, block: second.table.block };
+        first.layout = 'aside';
+      } else {
+        first.paired = {
+          title: second.table.caption || second.title,
+          table: second.table,
+          shownRows: second.shownRows,
+          totalRows: second.totalRows,
+          ...(second.appendixRef ? { appendixRef: second.appendixRef } : {}),
+        };
+        first.layout = 'paired';
+        if (normTitle(first.title) !== normTitle(section.title) && section.title) {
+          first.title = section.title;
+        }
+      }
+      secPages.splice(i, 1);
+    }
+
+    if (secPages.length > 0) {
+      builtSections.push({
         number: section.number,
         title: section.title,
-        contentIndex: startIdx,
+        description: section.lead[0],
+        pages: secPages,
       });
     }
+  }
+
+  const contentPages: DeckPage[] = [];
+  const sectionStarts: { number: string; title: string; contentIndex: number }[] = [];
+  // Divider pages only pay off when chapters are long; short chapters rely on the agenda and running header.
+  const builtPageCount = builtSections.reduce((sum, sec) => sum + sec.pages.length, 0);
+  const useSectionDividers =
+    builtSections.length >= 2 && builtPageCount / builtSections.length >= SECTION_DIVIDER_MIN_AVG_PAGES;
+
+  for (const sec of builtSections) {
+    const startIdx = contentPages.length;
+    if (useSectionDividers) {
+      contentPages.push({
+        kind: 'section',
+        rhythm: 'anchor',
+        number: sec.number,
+        title: sec.title,
+        ...(sec.description ? { description: sec.description } : {}),
+      });
+    }
+    contentPages.push(...sec.pages);
+    sectionStarts.push({
+      number: sec.number,
+      title: sec.title,
+      contentIndex: startIdx,
+    });
   }
 
   if (hasExtraActions) {
@@ -944,6 +1312,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
     const actionsTitle = t.tr('deck.actionsTitle');
     contentPages.push({
       kind: 'actions',
+      rhythm: 'dense',
       title: actionsTitle,
       items: doc.summary.recommendations,
     });
@@ -991,8 +1360,6 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
       title: app.title,
       appendixPageIndex: appendixPages.length,
     });
-    // A short appendix moves onto the previous appendix page while the page's estimated text
-    // lines stay within what a slide body holds.
     const prev = appendixPages[appendixPages.length - 1];
     if (prev && prev.kind === 'appendix' && chunkSize === DECK_TABLE_ROWS && app.items.length < DECK_TABLE_ROWS) {
       const prevCompact = !(prev.appendix.letter === 'A' && prev.items.some(item => Boolean(item.query)));
@@ -1008,14 +1375,29 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
     for (let i = 0; i < app.items.length; i += chunkSize) {
       appendixPages.push({
         kind: 'appendix',
+        rhythm: 'dense',
         appendix: app,
         items: app.items.slice(i, i + chunkSize),
       });
     }
   }
 
-  // 5. Insert Agenda after summary when total pages >= 8.
-  const withoutAgenda: DeckPage[] = [coverPage, summaryPage, ...contentPages, ...appendixPages];
+  // 5. Closing slide (anchor: dark, substantive conclusion + next step).
+  const firstRec = doc.summary.recommendations[0];
+  const closingNextStep = firstRec
+    ? `${firstRec.text}${firstRec.owner ? ` · ${firstRec.owner}` : ''}${firstRec.due ? ` · ${firstRec.due}` : ''}`
+    : doc.summary.impact;
+  const closingPage: DeckPage = {
+    kind: 'closing',
+    rhythm: 'anchor',
+    title: doc.summary.conclusion || doc.cover.title,
+    ...(closingNextStep ? { nextStep: closingNextStep } : {}),
+    meta: `${doc.cover.reportNo} · ${doc.cover.version} · ${doc.cover.timestamp.value}`,
+    ...(footer.notice ? { notice: footer.notice } : {}),
+  };
+
+  // 6. Insert Agenda after summary when total pages >= 8.
+  const withoutAgenda: DeckPage[] = [coverPage, summaryPage, ...contentPages, ...appendixPages, closingPage];
   if (withoutAgenda.length >= 8) {
     const contentOffset = 4; // 1=cover, 2=summary, 3=agenda, 4=first content page
     const agendaItems: { number: string; title: string; page: number }[] = sectionStarts.map(sec => ({
@@ -1043,7 +1425,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
     }
 
     return {
-      pages: [coverPage, summaryPage, { kind: 'agenda', items: agendaItems }, ...contentPages, ...appendixPages],
+      pages: [coverPage, summaryPage, { kind: 'agenda', rhythm: 'anchor', items: agendaItems }, ...contentPages, ...appendixPages, closingPage],
       footer,
       timezone: tz,
     };
