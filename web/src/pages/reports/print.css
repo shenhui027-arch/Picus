@@ -2228,7 +2228,7 @@ html.report-print-active body {
 }
 
 .report-deck-log-body {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-height: 0;
   overflow: hidden;
 }
@@ -2655,4 +2655,22 @@ html.report-print-active body {
 .report-deck .report-deck-table-body[data-deck-block='kv'] :is(dt, dd) {
   font-size: 15px;
   line-height: var(--rpt-s24);
+}
+
+/* Pre-export layout check: briefly outlines the element a toolbar click jumped to (screen only). */
+@media screen {
+  .report-layout-flag {
+    outline: 2px solid var(--rpt-warn, #b45309);
+    outline-offset: 4px;
+    animation: report-layout-flag 1.8s ease-out forwards;
+  }
+}
+
+@keyframes report-layout-flag {
+  0%, 60% { outline-color: var(--rpt-warn, #b45309); }
+  100% { outline-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .report-layout-flag { animation: none; }
 }
