@@ -170,7 +170,7 @@ func TestRetiredKeyIsIgnoredAndNamed(t *testing.T) {
 	cfg, err := Parse([]byte("investigation:
   # 调查结束后又有关联事件加入……
   max_followups: 2
-  max_concurrent: 3
+  model_retries: 3
 "))
 	if err != nil {
 		t.Fatalf("a retired key stopped the configuration: %v", err)
