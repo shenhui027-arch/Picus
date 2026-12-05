@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useTimezone } from '../../lib/session';
 import { cx } from '../../ui/cx';
 import { rcaVerdictText } from '../investigate/rcaVerdict';
 import {
@@ -14,14 +15,16 @@ import {
   TextBlock,
 } from './blocks/CoreBlocks';
 import { PageRenderContext, usePageRenderContext } from './blocks/RichText';
+import { labelVisualLength } from './blocks/chart/buildOption';
+import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { ChartBlock, RankingBlock, SparklineBlock, TopologyBlock, LogExcerptBlock } from './blocks/VisualBlocks';
 import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
 import { kpiToneClass } from './ReportDocumentView';
-import { formatMetricValue } from './format';
+import { formatMetricValue, formatUnitLabel } from './format';
 import { usePageLabels } from './labels';
 import { DECK_HEIGHT, DECK_WIDTH, type Deck, type DeckPage } from './reportDeck';
-import { prepareDocTimelineEvents, type ReportAppendix, type ReportFigure } from './reportDoc';
+import { prepareDocTimelineEvents, resolveExportTimezone, type ReportAppendix, type ReportFigure } from './reportDoc';
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -46,8 +49,37 @@ const DECK_PAGE_CSS = `
 @page {
   size: ${DECK_WIDTH}px ${DECK_HEIGHT}px;
   margin: 0;
+  background: #ffffff;
+  color-scheme: light;
 }
 `;
+
+const DECK_NOWRAP_COLS = new Set([
+  'at',
+  'finished_at',
+  'due',
+  'kind',
+  'type',
+  'status',
+  'previous_status',
+  'change',
+  'owner',
+  'object',
+  'severity',
+  'level',
+  'postmortem',
+]);
+
+function stripRedundantAxisUnits(data: ChartBlockData, pre?: PrerenderedChart): ChartBlockData {
+  if (!pre || !data.axis_units || pre.visuals.length === 0) return data;
+  const allHaveUnit = pre.visuals.every(vis => {
+    const unitTag = formatUnitLabel(vis.unit);
+    if (!unitTag) return true;
+    const name = vis.name.trim();
+    return name.endsWith(`(${unitTag})`) || name.endsWith(`（${unitTag}）`);
+  });
+  return allHaveUnit ? { ...data, axis_units: undefined } : data;
+}
 
 function DeckFooter({
   reportNo,
@@ -79,12 +111,18 @@ function DeckFooter({
 }
 
 function DeckFigureCanvas({ fig, compact }: { fig: ReportFigure; compact?: boolean }) {
+  const { prerenderedCharts } = usePageRenderContext();
   const { block } = fig;
+  const chartData =
+    block.type === 'chart'
+      ? stripRedundantAxisUnits((block.data ?? {}) as ChartBlockData, prerenderedCharts?.get(block.key))
+      : undefined;
+
   return (
     <div className="report-deck-figure-canvas">
-      {block.type === 'chart' && (
+      {block.type === 'chart' && chartData && (
         <ChartBlock
-          data={(block.data ?? {}) as ChartBlockData}
+          data={chartData}
           blockKey={block.key}
           compact={compact}
           hideToolbar
@@ -156,6 +194,8 @@ function DeckTimelineTable({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
   const { timezone } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const effectiveTz = resolveExportTimezone(timezone, siteTz);
   const events = data.events ?? [];
   if (events.length === 0) {
     return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
@@ -170,7 +210,7 @@ function DeckTimelineTable({ data }: { data: TimelineBlockData }) {
     label: resolveTimelineEvent(ev, fallback),
     ref: ev.ref,
   }));
-  const { sameDay, date, rows } = prepareDocTimelineEvents(resolved, timezone || 'UTC');
+  const { sameDay, date, rows } = prepareDocTimelineEvents(resolved, effectiveTz);
 
   return (
     <div className="report-deck-timeline-wrap">
@@ -375,15 +415,18 @@ function DeckAppendixTable({ appendix, items }: { appendix: ReportAppendix; item
 export function ReportDeckView({ deck }: { deck: Deck }) {
   const { t } = useTranslation('reports');
   const parentCtx = usePageRenderContext();
+  const siteTz = useTimezone();
+  const effectiveTz = resolveExportTimezone(parentCtx.timezone, deck.timezone, siteTz);
 
   const staticCtx = useMemo(
     () => ({
       ...parentCtx,
+      timezone: effectiveTz,
       staticMode: true,
       exportTheme: 'light' as const,
       onInspectRef: undefined,
     }),
-    [parentCtx],
+    [effectiveTz, parentCtx],
   );
 
   const totalPages = deck.pages.length;
@@ -475,15 +518,6 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                     )}
                   </div>
                 </dl>
-                {(cover.review === 'draft' || Boolean(deck.footer.notice)) && (
-                  <DeckFooter
-                    reportNo={deck.footer.reportNo}
-                    unconfirmed={deck.footer.unconfirmed}
-                    notice={deck.footer.notice}
-                    pageNumber={pageNumber}
-                    totalPages={totalPages}
-                  />
-                )}
               </section>
             );
           }
@@ -528,40 +562,45 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                         <span className="report-deck-row-label">{t('doc.summary.impact')}</span>
                         <span className="report-deck-row-val">{page.impact}</span>
                       </div>
-                      <div className="report-deck-summary-row">
-                        <span className="report-deck-row-label">{t('doc.summary.recommendations')}</span>
-                        <div className="report-deck-row-val">
-                          {page.recommendations.length > 0 ? (
-                            <ol className="report-deck-recommendations">
-                              {page.recommendations.map((rec, rIdx) => (
-                                <li key={rIdx}>{rec}</li>
-                              ))}
-                            </ol>
-                          ) : (
-                            <span>{t('doc.summary.noActionNeeded')}</span>
-                          )}
+                      {!page.hasClosingActions && (
+                        <div className="report-deck-summary-row">
+                          <span className="report-deck-row-label">{t('doc.summary.recommendations')}</span>
+                          <div className="report-deck-row-val">
+                            {page.recommendations.length > 0 ? (
+                              <ol className="report-deck-recommendations">
+                                {page.recommendations.map((rec, rIdx) => (
+                                  <li key={rIdx}>{rec}</li>
+                                ))}
+                              </ol>
+                            ) : (
+                              <span>{t('doc.summary.noActionNeeded')}</span>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
                   </div>
 
                   {hasKpis && (
                     <div className={cx('report-deck-kpi-grid', page.kpis.length <= 2 && 'is-single-col')}>
-                      {page.kpis.map((kpi, kIdx) => (
-                        <div key={kIdx} className="report-deck-kpi">
-                          <div className="report-deck-kpi-label">{kpi.label}</div>
-                          <div
-                            className={cx(
-                              'report-deck-kpi-value',
-                              kpiToneClass[kpi.tone],
-                              kpi.value.length > 8 && 'is-long',
-                            )}
-                          >
-                            {kpi.value}
+                      {page.kpis.map((kpi, kIdx) => {
+                        const visLen = labelVisualLength(kpi.value);
+                        return (
+                          <div key={kIdx} className="report-deck-kpi">
+                            <div className="report-deck-kpi-label">{kpi.label}</div>
+                            <div
+                              className={cx(
+                                'report-deck-kpi-value',
+                                kpiToneClass[kpi.tone],
+                                visLen > 13 ? 'is-xlong' : visLen > 9 && 'is-long',
+                              )}
+                            >
+                              {kpi.value}
+                            </div>
+                            <div className="report-deck-kpi-compare">{kpi.compare}</div>
                           </div>
-                          <div className="report-deck-kpi-compare">{kpi.compare}</div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -599,7 +638,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                         <span className="report-deck-agenda-num">{item.number}</span>
                         <span className="report-deck-agenda-title">{item.title}</span>
                         <span className="report-deck-agenda-leader" aria-hidden />
-                        <span className="report-deck-agenda-page">{String(item.page).padStart(2, '0')}</span>
+                        <span className="report-deck-agenda-page">{`${item.page} / ${totalPages}`}</span>
                       </li>
                     ))}
                   </ol>
@@ -640,7 +679,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                         <figcaption className="report-deck-fig-cap">
                           <div className="report-deck-fig-cap-title">
                             <span className="report-deck-fig-num">{t('doc.figure.prefix', { number: fig.number })}</span>
-                            <span>{fig.caption}</span>
+                            {fig.caption.trim() !== page.title.trim() && <span>{fig.caption}</span>}
                           </div>
                           {fig.subcaption && <div className="report-deck-fig-sub">{fig.subcaption}</div>}
                         </figcaption>
@@ -657,7 +696,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                         <div className="report-deck-fig-cap">
                           <div className="report-deck-fig-cap-title">
                             <span className="report-deck-fig-num">{t('doc.figure.prefix', { number: single.number })}</span>
-                            {single.caption !== page.title && <span>{single.caption}</span>}
+                            {single.caption.trim() !== page.title.trim() && <span>{single.caption}</span>}
                             {single.subcaption && (
                               <span className="report-deck-fig-sub-inline">{single.subcaption}</span>
                             )}
@@ -694,6 +733,13 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
 
           if (page.kind === 'table') {
             const hasMore = page.totalRows > page.shownRows;
+            const nowrapCols =
+              page.table.block.type === 'table'
+                ? ((page.table.block.data ?? {}) as TableBlockData).columns
+                    ?.map((col, cIdx) => (DECK_NOWRAP_COLS.has(col.key) ? String(cIdx + 1) : ''))
+                    .filter(Boolean)
+                    .join(' ')
+                : '';
             return (
               <section
                 key={`slide-${pageNumber}`}
@@ -708,7 +754,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
 
                 <div className={cx('report-deck-body report-deck-table-wrap', page.aside && 'has-aside')}>
                   {page.aside && (
-                    <aside className="report-deck-aside">
+                    <aside className="report-deck-aside" data-deck-block={page.aside.block.type}>
                       {page.aside.title && page.aside.title !== page.title && (
                         <h3 className="report-deck-notes-title">{page.aside.title}</h3>
                       )}
@@ -718,13 +764,14 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                   {page.table.number > 0 && (
                     <div className="report-deck-table-caption">
                       <span className="report-deck-fig-num">{t('doc.table.prefix', { number: page.table.number })}</span>
-                      <span>{page.table.caption}</span>
+                      {page.table.caption.trim() !== page.title.trim() && <span>{page.table.caption}</span>}
                     </div>
                   )}
 
                   <div
                     className="report-deck-table-body"
                     data-deck-block={page.table.block.type}
+                    data-nowrap-cols={nowrapCols || undefined}
                     data-deck-dense={
                       page.table.block.type === 'text' &&
                       (((page.table.block.data ?? {}) as TextBlockData).body ?? '').length > 700
@@ -756,6 +803,48 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                       )}
                     </div>
                   )}
+                </div>
+
+                <DeckFooter
+                  reportNo={deck.footer.reportNo}
+                  unconfirmed={deck.footer.unconfirmed}
+                  notice={deck.footer.notice}
+                  pageNumber={pageNumber}
+                  totalPages={totalPages}
+                />
+              </section>
+            );
+          }
+
+          if (page.kind === 'actions') {
+            return (
+              <section
+                key={`slide-${pageNumber}`}
+                className="report-deck-slide report-deck-slide-actions"
+                data-slide-kind="actions"
+                data-slide-number={pageNumber}
+              >
+                <header className="report-deck-header">
+                  <h2 className="report-deck-title">{page.title}</h2>
+                </header>
+
+                <div className="report-deck-body">
+                  <ol className="report-deck-actions-list">
+                    {page.items.map((rec, aIdx) => (
+                      <li key={aIdx} className="report-deck-action-item">
+                        <span className="report-deck-action-num">{aIdx + 1}</span>
+                        <div className="report-deck-action-content">
+                          <div className="report-deck-action-text">{rec.text}</div>
+                          <div className="report-deck-action-meta">
+                            <span className="report-deck-risk-tag">{t(`doc.summary.risk.${rec.risk}`)}</span>
+                            {(rec.owner || rec.due) && (
+                              <span>{[rec.owner, rec.due].filter(Boolean).join(' · ')}</span>
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
                 </div>
 
                 <DeckFooter

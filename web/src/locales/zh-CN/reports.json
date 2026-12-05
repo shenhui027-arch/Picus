@@ -571,6 +571,8 @@
     "wordDownloaded": "Word 报告已开始下载",
     "exportFailed": "导出报告失败",
     "printTitle": "PDF 打印预览",
+    "docPreviewTitle": "A4 文档预览",
+    "slidesPreviewTitle": "16:9 演示预览",
     "printAction": "打印 / 另存为 PDF",
     "printHint": "打印时选择「另存为 PDF」、开启「背景图形」并关闭浏览器自带页眉页脚；页码需 Chromium 131+",
     "backToReport": "返回报告",
@@ -1529,6 +1531,7 @@
   },
   "deck": {
     "agendaTitle": "议程",
+    "actionsTitle": "后续行动与建议",
     "appendixShort": "附录",
     "appendixFullTables": "完整明细表",
     "readingNotes": "读图要点",

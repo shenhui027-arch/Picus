@@ -571,6 +571,8 @@
     "wordDownloaded": "Word 報告已開始下載",
     "exportFailed": "匯出報告失敗",
     "printTitle": "PDF 列印預覽",
+    "docPreviewTitle": "A4 文件預覽",
+    "slidesPreviewTitle": "16:9 演示預覽",
     "printAction": "列印 / 另存為 PDF",
     "printHint": "列印時選擇「另存為 PDF」、開啟「背景圖形」並關閉瀏覽器自帶頁首頁尾；頁碼需 Chromium 131+",
     "backToReport": "返回報告",
@@ -1529,6 +1531,7 @@
   },
   "deck": {
     "agendaTitle": "議程",
+    "actionsTitle": "後續行動與建議",
     "appendixShort": "附錄",
     "appendixFullTables": "完整明細表",
     "readingNotes": "讀圖要點",
