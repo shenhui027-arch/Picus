@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ExternalLink,
@@ -100,7 +100,7 @@ function GalleryCard({
       : t('share.visibility.private');
   const statusLabel = item.status ? t(`table.values.${item.status}`, { defaultValue: '' }) : '';
   const statusTone =
-    item.status === 'awaiting_review' || item.status === 'draft'
+    item.status === 'awaiting_review'
       ? 'warn'
       : item.status === 'confirmed'
         ? 'ok'
@@ -144,14 +144,17 @@ function GalleryCard({
             <Ago at={item.updated_at} timezone={timezone} />
           </span>
           {related.map(rel => (
-            <Link
-              key={`${rel.kind}-${rel.page_id}`}
-              to={`/reports/${rel.page_id}`}
-              className="truncate font-medium text-accent-fg hover:underline"
-            >
-              {t(rel.kind === 'investigation' ? 'doc.cover.relatedInvestigation' : 'doc.cover.relatedPostmortem')}
-            </Link>
+            <Fragment key={`${rel.kind}-${rel.page_id}`}>
+              <span aria-hidden>·</span>
+              <Link
+                to={`/reports/${rel.page_id}`}
+                className="truncate font-medium text-accent-fg hover:underline"
+              >
+                {t(rel.kind === 'investigation' ? 'doc.cover.relatedInvestigation' : 'doc.cover.relatedPostmortem')}
+              </Link>
+            </Fragment>
           ))}
+          <span aria-hidden>·</span>
           <Tooltip content={visLabel}>
             <span className="inline-flex shrink-0 items-center" aria-label={visLabel}>
               {item.visibility === 'platform' ? <Globe size={12} aria-hidden /> : <Lock size={12} aria-hidden />}
@@ -166,17 +169,17 @@ function GalleryCard({
               <Link
                 to={item.open_path}
                 aria-label={t('gallery.openOrigin')}
-                className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+                className="inline-flex size-8 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-panel-2 hover:text-fg sm:size-7"
               >
                 <ExternalLink size={14} aria-hidden />
               </Link>
             </Tooltip>
           )}
-          <IconButton label={t('gallery.share')} onClick={() => onShare(item)}>
+          <IconButton label={t('gallery.share')} size="md" className="sm:size-7" onClick={() => onShare(item)}>
             <Share2 size={14} aria-hidden />
           </IconButton>
           {item.can_delete && (
-            <IconButton label={t('gallery.delete')} tone="danger" onClick={() => onDelete(item)}>
+            <IconButton label={t('gallery.delete')} size="md" className="sm:size-7" tone="danger" onClick={() => onDelete(item)}>
               <Trash2 size={14} aria-hidden />
             </IconButton>
           )}
@@ -393,15 +396,20 @@ export function ReportsGalleryPage() {
           <Tabs value={activeTab} onValueChange={handleTabChange}>
             <TabsList className="w-full">
               {tabItems.map(tab => (
-                <TabsTrigger key={tab.value} value={tab.value} className="shrink-0 gap-1.5">
-                  {tab.value === 'templates' && <Layers size={13} aria-hidden />}
-                  <span>{tab.label}</span>
-                  {typeof tab.count === 'number' && (
-                    <span className="rounded-full bg-panel-2 px-1.5 py-px text-[11px] tabular-nums lining-nums text-muted">
-                      {tab.count}
-                    </span>
+                <Fragment key={tab.value}>
+                  {tab.value === 'templates' && (
+                    <span aria-hidden className="mx-1 my-auto h-4 w-px shrink-0 bg-line md:ml-auto" />
                   )}
-                </TabsTrigger>
+                  <TabsTrigger value={tab.value} className="shrink-0 gap-1.5">
+                    {tab.value === 'templates' && <Layers size={13} aria-hidden />}
+                    <span>{tab.label}</span>
+                    {typeof tab.count === 'number' && (
+                      <span className="rounded-full bg-panel-2 px-1.5 py-px text-[11px] tabular-nums lining-nums text-muted">
+                        {tab.count}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                </Fragment>
               ))}
             </TabsList>
           </Tabs>
@@ -422,44 +430,47 @@ export function ReportsGalleryPage() {
                 className="w-full sm:w-64"
               />
 
-              <div className="w-full shrink-0 sm:w-36">
-                <Select
-                  value={timeWindow}
-                  onValueChange={val => {
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <div className="min-w-0 flex-1 sm:w-36 sm:flex-none">
+                  <Select
+                    value={timeWindow}
+                    onValueChange={val => {
+                      updateParam(next => {
+                        if (val === 'all') next.delete('window');
+                        else next.set('window', val);
+                        next.delete('page');
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="h-8 text-xs" aria-label={t('gallery.timeWindowLabel')}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">{t('gallery.window.all')}</SelectItem>
+                      <SelectItem value="24h">{t('gallery.window.24h')}</SelectItem>
+                      <SelectItem value="7d">{t('gallery.window.7d')}</SelectItem>
+                      <SelectItem value="30d">{t('gallery.window.30d')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <Segmented
+                  className="shrink-0"
+                  label={t('gallery.scopeLabel')}
+                  value={mineOnly ? 'mine' : 'everyone'}
+                  onChange={val => {
                     updateParam(next => {
-                      if (val === 'all') next.delete('window');
-                      else next.set('window', val);
+                      if (val === 'mine') next.set('mine', 'true');
+                      else next.delete('mine');
                       next.delete('page');
                     });
                   }}
-                >
-                  <SelectTrigger className="h-8 text-xs" aria-label={t('gallery.timeWindowLabel')}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">{t('gallery.window.all')}</SelectItem>
-                    <SelectItem value="24h">{t('gallery.window.24h')}</SelectItem>
-                    <SelectItem value="7d">{t('gallery.window.7d')}</SelectItem>
-                    <SelectItem value="30d">{t('gallery.window.30d')}</SelectItem>
-                  </SelectContent>
-                </Select>
+                  options={[
+                    { value: 'everyone', label: t('gallery.scope.all') },
+                    { value: 'mine', label: t('gallery.scope.mine') },
+                  ]}
+                />
               </div>
-
-              <Segmented
-                label={t('gallery.scopeLabel')}
-                value={mineOnly ? 'mine' : 'everyone'}
-                onChange={val => {
-                  updateParam(next => {
-                    if (val === 'mine') next.set('mine', 'true');
-                    else next.delete('mine');
-                    next.delete('page');
-                  });
-                }}
-                options={[
-                  { value: 'everyone', label: t('gallery.scope.all') },
-                  { value: 'mine', label: t('gallery.scope.mine') },
-                ]}
-              />
 
               {hasFilters && (
                 <Button size="sm" variant="ghost" onClick={resetAllFilters}>

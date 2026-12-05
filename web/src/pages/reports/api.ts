@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { ApiError, api } from '../../lib/api';
 import type {
   GalleryResult,
   PageDetail,
@@ -200,7 +200,11 @@ export function forgetDeletedPage(id: number): DeletedPageMemo[] {
 
 /** Extracts a localized user-facing message from an API or network error. */
 export function describeError(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  // A bare 404 carries the server's English "not found"; the caller's sentence says more.
+  if (error instanceof ApiError && error.status === 404 && !error.code) return fallback;
+  if (!(error instanceof Error)) return fallback;
+  const message = error.message?.trim();
+  return message && !/^not found$/i.test(message) ? message : fallback;
 }
 
 export function usePageDiff(

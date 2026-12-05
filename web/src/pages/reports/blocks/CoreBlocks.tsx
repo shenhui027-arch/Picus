@@ -296,10 +296,10 @@ export function SeriesMetricCard({
         <RefChips refs={refs} maxVisible={1} className="shrink-0" />
       </div>
 
-      <div className={cx('flex min-w-0 items-baseline', split.unit === '%' ? 'gap-0' : 'gap-1')}>
+      <div className={cx('flex min-w-0 flex-wrap items-baseline gap-y-0.5', split.unit === '%' ? 'gap-0' : 'gap-1')}>
         <span
           className={cx(
-            'truncate font-semibold tracking-tight tabular-nums lining-nums',
+            'font-semibold tracking-tight tabular-nums lining-nums',
             compact ? 'text-[22px] leading-7' : 'text-[22px] leading-7 @[480px]/dash:text-[28px] @[480px]/dash:leading-8',
             valueColorClass,
           )}
@@ -314,9 +314,17 @@ export function SeriesMetricCard({
       {lastMissing ? (
         <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareMissing')}</p>
       ) : compareInfo ? (
-        <p className={cx('m-0 truncate text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
-          {compareInfo.text}
-        </p>
+        staticMode ? (
+          <p className={cx('m-0 line-clamp-2 break-words text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
+            {compareInfo.text}
+          </p>
+        ) : (
+          <Tooltip content={compareInfo.text}>
+            <p className={cx('m-0 line-clamp-2 break-words text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
+              {compareInfo.text}
+            </p>
+          </Tooltip>
+        )
       ) : secondaryEntries.length > 0 ? (
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[12px] leading-4 tabular-nums lining-nums">
           {secondaryEntries.map(entry => (
@@ -399,10 +407,10 @@ export function StatsBlock({
     kpiItems.length === 1
       ? 'grid-cols-1'
       : kpiItems.length === 2
-        ? 'grid-cols-2'
+        ? 'grid-cols-1 @[300px]:grid-cols-2'
         : kpiItems.length === 3
-          ? 'grid-cols-2 @[520px]:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 @[520px]:[&>*:last-child:nth-child(odd)]:col-span-1'
-          : 'grid-cols-2 @[640px]:grid-cols-4';
+          ? 'grid-cols-1 @[300px]:grid-cols-2 @[520px]:grid-cols-3 @[300px]:[&>*:last-child:nth-child(odd)]:col-span-2 @[520px]:[&>*:last-child:nth-child(odd)]:col-span-1'
+          : 'grid-cols-1 @[300px]:grid-cols-2 @[640px]:grid-cols-4';
 
   const renderKvFallback = (entries: ResolvedField[]) => {
     // Up to four figures read as one band: label and value sit together and the group keeps to the left,
@@ -499,11 +507,11 @@ export function StatsBlock({
             const valueNode = (
               <div
                 tabIndex={!staticMode && !clickable && tip ? 0 : undefined}
-                className={cx('flex min-w-0 items-baseline outline-offset-2', split.unit === '%' ? 'gap-0' : 'gap-1')}
+                className={cx('flex min-w-0 flex-wrap items-baseline gap-y-0.5 outline-offset-2', split.unit === '%' ? 'gap-0' : 'gap-1')}
               >
                 <span
                   className={cx(
-                    'truncate font-semibold tracking-tight tabular-nums lining-nums',
+                    'font-semibold tracking-tight tabular-nums lining-nums',
                     compact ? 'text-[22px] leading-7' : 'text-[22px] leading-7 @[480px]:text-[28px] @[480px]:leading-8',
                     valueColorClass,
                   )}
@@ -573,9 +581,17 @@ export function StatsBlock({
                 {missing ? (
                   <p className="m-0 truncate text-[12px] leading-4 text-dim">{missingHint}</p>
                 ) : compareInfo ? (
-                  <p className={cx('m-0 truncate text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
-                    {compareInfo.text}
-                  </p>
+                  staticMode ? (
+                    <p className={cx('m-0 line-clamp-2 break-words text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
+                      {compareInfo.text}
+                    </p>
+                  ) : (
+                    <Tooltip content={compareInfo.text}>
+                      <p className={cx('m-0 line-clamp-2 break-words text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
+                        {compareInfo.text}
+                      </p>
+                    </Tooltip>
+                  )
                 ) : postmortemHint ? (
                   <p className="m-0 truncate text-[12px] leading-4 text-muted">{postmortemHint}</p>
                 ) : null}
@@ -713,7 +729,7 @@ export function KvBlock({
         'm-0 grid grid-cols-1 gap-x-6 gap-y-2 @[480px]:grid-cols-2 @[720px]:grid-cols-3',
         pairs.length >= 4 && '@[920px]:grid-cols-4',
       )
-    : 'm-0 grid max-w-[680px] grid-cols-1 gap-x-8 gap-y-2 @[480px]:grid-cols-2';
+    : 'm-0 flex flex-col gap-y-2 @[360px]:flex-row @[360px]:flex-wrap @[360px]:items-baseline @[360px]:gap-x-10';
 
   return (
     <div className="@container">
@@ -734,13 +750,14 @@ export function KvBlock({
             <div
               key={`${pair.label_key ?? pair.key ?? idx}-${idx}`}
               className={cx(
-                'flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line pb-1.5',
-                !isMultiCol && 'last:border-b-0 last:pb-0',
-                isMultiCol && '@[720px]:flex-col @[720px]:items-start @[720px]:justify-start @[720px]:gap-0.5 @[720px]:border-b-0 @[720px]:pb-0',
+                'flex min-w-0 flex-wrap gap-y-1 border-b border-line pb-1.5',
+                isMultiCol
+                  ? 'items-center justify-between gap-x-3 @[720px]:flex-col @[720px]:items-start @[720px]:justify-start @[720px]:gap-0.5 @[720px]:border-b-0 @[720px]:pb-0'
+                  : 'items-baseline justify-between gap-x-3 last:border-b-0 last:pb-0 @[360px]:justify-start @[360px]:gap-x-2.5 @[360px]:border-b-0 @[360px]:pb-0',
               )}
             >
               <dt className="shrink-0 text-[13px] leading-5 text-dim">{pairLabel}</dt>
-              <dd className={cx('m-0 min-w-0 max-w-full text-right text-[13px] leading-5 text-fg', isMultiCol && '@[720px]:text-left')}>
+              <dd className={cx('m-0 min-w-0 max-w-full text-right text-[13px] leading-5 text-fg', isMultiCol ? '@[720px]:text-left' : '@[360px]:text-left')}>
                 {field ? (
                   isMissing ? (
                     <span className="text-dim">—</span>
@@ -1014,8 +1031,8 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
   const hasSummaryMeta = Boolean(cov) || deductions.length > 0;
 
   return (
-    <div className="@container flex flex-col gap-3 @[360px]:flex-row @[360px]:items-center">
-      <div className="flex items-center gap-3.5">
+    <div className="@container/scorecard flex flex-col gap-3 @[540px]/scorecard:flex-row @[540px]/scorecard:items-center">
+      <div className="flex min-w-0 items-center gap-3.5 @[540px]/scorecard:shrink-0">
         <div className="relative grid size-[88px] shrink-0 place-items-center">
           <svg viewBox="0 0 88 88" className="size-full -rotate-90" aria-hidden>
             <circle
@@ -1052,7 +1069,7 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
         </div>
 
         {hasSummaryMeta && (
-          <div className="flex flex-col gap-1 text-[12px] leading-4">
+          <div className="flex min-w-0 flex-col gap-1 text-[12px] leading-4">
             {cov && (
               <>
                 <span className="text-muted">
@@ -1075,7 +1092,10 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
               <div className="mt-0.5 flex flex-wrap gap-1">
                 {deductions.map(item => (
                   <Badge key={item.key} tone={item.key === 'fail' ? 'bad' : 'warn'}>
-                    {t(`scorecard.dimensions.${item.key}`, { defaultValue: item.key })} · {item.count}
+                    {t(`scorecard.dimensions.${item.key}`, {
+                      count: item.count,
+                      defaultValue: `${item.key} · ${item.count}`,
+                    })}
                   </Badge>
                 ))}
               </div>
@@ -1085,34 +1105,36 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
       </div>
 
       {dims.length > 0 && (
-        <div
-          className={cx(
-            'grid min-w-0 flex-1 grid-cols-1 gap-x-4 gap-y-2 border-t border-line pt-2.5 @[320px]:grid-cols-2 @[360px]:border-l @[360px]:border-t-0 @[360px]:pl-4 @[360px]:pt-0',
-            dims.length === 3 && !hasSummaryMeta && '@[520px]:grid-cols-3',
-          )}
-        >
-          {dims.map(dim => {
-            const dimScore = typeof dim.score === 'number' ? Math.round(dim.score) : null;
-            return (
-              <div key={dim.key} className="flex flex-col gap-1 py-1">
-                <div className="flex items-center justify-between gap-1 text-[12px] leading-4">
-                  <span className="truncate text-muted">{t(`scorecard.dimensions.${dim.key}`, { defaultValue: dim.key })}</span>
-                  <span className="font-semibold tabular-nums lining-nums text-fg">
-                    {dimScore === null ? '—' : `${dimScore}%`}
-                  </span>
+        <div className="@container/dims min-w-0 flex-1 border-t border-line pt-2.5 @[540px]/scorecard:border-l @[540px]/scorecard:border-t-0 @[540px]/scorecard:pl-4 @[540px]/scorecard:pt-0">
+          <div
+            className={cx(
+              'grid grid-cols-1 gap-x-4 gap-y-2 @[260px]/dims:grid-cols-2',
+              dims.length === 3 && !hasSummaryMeta && '@[420px]/dims:grid-cols-3',
+            )}
+          >
+            {dims.map(dim => {
+              const dimScore = typeof dim.score === 'number' ? Math.round(dim.score) : null;
+              return (
+                <div key={dim.key} className="flex min-w-0 flex-col gap-1 py-1">
+                  <div className="flex min-w-0 items-center justify-between gap-1 text-[12px] leading-4">
+                    <span className="min-w-0 truncate text-muted">{t(`scorecard.dimensions.${dim.key}`, { defaultValue: dim.key })}</span>
+                    <span className="shrink-0 font-semibold tabular-nums lining-nums text-fg">
+                      {dimScore === null ? '—' : `${dimScore}%`}
+                    </span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-panel-2">
+                    <div
+                      className={cx(
+                        'h-full rounded-full',
+                        dimScore === null ? 'bg-line-strong' : dimScore >= 85 ? 'bg-ok' : dimScore >= 60 ? 'bg-warn' : 'bg-bad',
+                      )}
+                      style={{ width: `${dimScore ?? 0}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-panel-2">
-                  <div
-                    className={cx(
-                      'h-full rounded-full',
-                      dimScore === null ? 'bg-line-strong' : dimScore >= 85 ? 'bg-ok' : dimScore >= 60 ? 'bg-warn' : 'bg-bad',
-                    )}
-                    style={{ width: `${dimScore ?? 0}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
@@ -1292,6 +1314,22 @@ const statusDotTone: Record<string, Tone> = {
 };
 
 const nonNumericTableKeys = new Set(['at', 'finished_at', 'due', 'id', 'device_id', 'rule', 'check_id']);
+const nowrapTableCols = new Set([
+  'type',
+  'kind',
+  'owner',
+  'status',
+  'previous_status',
+  'change',
+  'at',
+  'finished_at',
+  'due',
+  'severity',
+  'level',
+  'postmortem',
+  'object',
+]);
+const wideTextTableCols = new Set(['title', 'text', 'root_cause', 'finding', 'summary', 'description', 'incident']);
 
 function isNumericTableValue(val: unknown): boolean {
   if (typeof val === 'number') return Number.isFinite(val);
@@ -1470,7 +1508,11 @@ export function TableBlock({
               {columns.map(col => (
                 <Th
                   key={col.key}
-                  className={cx('px-3 py-2 font-semibold', numericCols.has(col.key) ? 'text-right' : 'text-left')}
+                  className={cx(
+                    'px-3 py-2 font-semibold',
+                    !staticMode && 'whitespace-nowrap',
+                    numericCols.has(col.key) ? 'text-right' : 'text-left',
+                  )}
                 >
                   {columnTitle(col)}
                 </Th>
@@ -1484,6 +1526,8 @@ export function TableBlock({
                   const val = row[col.key];
                   const isNumeric = numericCols.has(col.key);
                   const isTime = col.key === 'at' || col.key === 'finished_at' || col.key === 'due';
+                  const isNowrap = nowrapTableCols.has(col.key);
+                  const isWideText = wideTextTableCols.has(col.key);
                   const isMonoId =
                     col.key === 'device_name' ||
                     col.key === 'device_id' ||
@@ -1506,12 +1550,14 @@ export function TableBlock({
                       key={col.key}
                       className={cx(
                         'h-9 px-3 py-2',
+                        !staticMode && isNowrap && 'whitespace-nowrap',
+                        !staticMode && isWideText && 'min-w-[160px]',
                         isNumeric
-                          ? cx('text-right tabular-nums lining-nums', emphasizeMetric ? metricHighlightClass : 'text-fg')
+                          ? cx('whitespace-nowrap text-right tabular-nums lining-nums', emphasizeMetric ? metricHighlightClass : 'text-fg')
                           : isTime
                             ? 'whitespace-nowrap text-left tabular-nums lining-nums text-muted'
                             : isMonoId
-                              ? 'font-mono text-[12px] text-code-fg'
+                              ? 'whitespace-nowrap font-mono text-[12px] text-code-fg'
                               : 'text-muted',
                       )}
                     >

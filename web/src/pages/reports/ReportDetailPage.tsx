@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -46,6 +46,7 @@ import {
   Spinner,
   Tooltip,
   toast,
+  type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { Ago } from '../../ui/Time';
@@ -120,6 +121,26 @@ export function ReportDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [exportingHtml, setExportingHtml] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
+  const titleRef = useRef<HTMLElement | null>(null);
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    setScrolled(false);
+  }, [pageId, versionNum]);
+
+  useEffect(() => {
+    const el = titleRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry) return;
+        setScrolled(!entry.isIntersecting && entry.boundingClientRect.bottom <= 56);
+      },
+      { threshold: 0, rootMargin: '-48px 0px 0px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [pageId, versionNum, detail.isPending]);
 
   const page = detail.data;
   const pageTitle = page
@@ -291,11 +312,41 @@ export function ReportDetailPage() {
   const hasTitleInterp = Boolean(
     page?.snapshot.header.interpolations?.some(item => item.at === 'header.title'),
   );
-  const hideSnapshotTitle = Boolean(page && snapHeaderTitle === pageTitle && !hasTitleInterp);
+  const hideSnapshotTitle = Boolean(page && snapHeaderTitle.trim() === pageTitle.trim() && !hasTitleInterp);
+  const kindLabel = page ? t(`kinds.${page.kind}`, { defaultValue: page.kind }) : '';
   const templateLabel = page
     ? resolveLabel(page.template_title_key, page.template_title) ||
       (page.template_key ? t(`templates.titles.${page.template_key}`, { defaultValue: '' }) : '')
     : '';
+  const showTemplateBadge = Boolean(
+    templateLabel &&
+      templateLabel.trim() !== kindLabel.trim() &&
+      templateLabel.trim() !== pageTitle.trim(),
+  );
+  const statusBadge = useMemo<{ label: string; tone: Tone } | null>(() => {
+    if (!page) return null;
+    if (page.snapshot.header.review === 'draft') {
+      return { label: t('doc.cover.review.draft'), tone: 'neutral' };
+    }
+    if (page.snapshot.header.review === 'confirmed') {
+      return { label: t('doc.cover.review.confirmed'), tone: 'ok' };
+    }
+    const raw = (page.status ?? '').trim().toLowerCase();
+    if (!raw) return null;
+    const label =
+      t(`table.values.${raw}`, { defaultValue: '' }) ||
+      t(`doc.statuses.${raw}`, { defaultValue: '' });
+    if (!label) return null;
+    const tone: Tone =
+      raw === 'confirmed' || raw === 'done' || raw === 'completed' || raw === 'passed' || raw === 'resolved'
+        ? 'ok'
+        : raw === 'awaiting_review' || raw === 'inconclusive' || raw === 'partial'
+          ? 'warn'
+          : raw === 'rejected' || raw === 'failed'
+            ? 'bad'
+            : 'neutral';
+    return { label, tone };
+  }, [page, t]);
   const canSaveTemplate = Boolean(page && page.template_key && !page.partial);
   const saveTemplateDisabledTip = !page?.template_key
     ? t('personalTemplates.noBaseTemplate')
@@ -305,243 +356,262 @@ export function ReportDetailPage() {
 
   return (
     <Page className="print:block print:px-0">
-      <header className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+      <div
+        className={cx(
+          'sticky top-0 z-20 -mx-4 -mt-5 -mb-2 flex flex-wrap items-center justify-between gap-2 px-4 transition-[background-color,border-color,padding] motion-fast md:-mx-7 md:px-7 print:hidden',
+          scrolled
+            ? 'border-b border-line bg-bg/92 py-2 backdrop-blur-md'
+            : 'border-b border-transparent bg-bg/80 pb-1 pt-4',
+        )}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <Link
             to="/reports"
-            className="motion-fast inline-flex items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
+            aria-label={t('detail.backToGallery')}
+            className="motion-fast inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
           >
             <ArrowLeft size={13} aria-hidden />
-            <span>{t('detail.backToGallery')}</span>
+            {/* Narrow screens keep the arrow only; the action buttons need the row. */}
+            <span className="hidden sm:inline">{t('detail.backToGallery')}</span>
           </Link>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {page && versionOptions.length > 0 && (
-              <div className="shrink-0">
-                <Select
-                  value={String(page.version)}
-                  onValueChange={handleVersionChange}
-                >
-                  <SelectTrigger
-                    className="h-8 w-auto min-w-[7.5rem] whitespace-nowrap font-mono text-xs"
-                    aria-label={t('detail.versionLabel')}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {versionOptions.map(v => (
-                      <SelectItem key={v} value={String(v)}>
-                        {v === page.current_version
-                          ? t('detail.versionLatest', { version: v })
-                          : `v${v}`}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            {page && (page.kind === 'investigation' || page.kind === 'postmortem') && hasOrigin && (
-              <Link
-                to={page.open_path}
-                className={buttonClass({ variant: 'secondary' })}
-              >
-                <ExternalLink size={13} aria-hidden />
-                <span className="hidden sm:inline">{t('detail.openIncident')}</span>
-              </Link>
-            )}
-
-            {page && <SubscriptionControl pageId={page.id} briefSeries={page.brief_series} />}
-
-            {page && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="secondary"
-                    disabled={exportingHtml || exportingWord}
-                    aria-label={t('export.button')}
-                  >
-                    {exportingHtml || exportingWord ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
-                    <span className="hidden md:inline">{t('export.button')}</span>
-                    <ChevronDown size={12} aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-72">
-                  <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
-                    <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=document`}>
-                      <Printer size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
-                      <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                        <span className="font-medium">{t('export.pdfDoc')}</span>
-                        <span className="text-[11px] text-dim">{t('export.pdfDocHint')}</span>
-                      </div>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className="items-start gap-2.5 py-2"
-                    disabled={exportingWord}
-                    onSelect={() => void handleDownloadWord()}
-                  >
-                    <FileText size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
-                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                      <span className="font-medium">{t('export.word')}</span>
-                      <span className="text-[11px] text-dim">{t('export.wordHint')}</span>
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
-                    <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=slides`}>
-                      <Presentation size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
-                      <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                        <span>{t('export.pdfSlides')}</span>
-                        <span className="text-[11px] text-dim">{t('export.pdfSlidesHint')}</span>
-                      </div>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    className="items-start gap-2.5 py-2"
-                    disabled={exportingHtml}
-                    onSelect={() => void handleDownloadHtml()}
-                  >
-                    <FileCode size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
-                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                      <span>{t('export.html')}</span>
-                      <span className="text-[11px] text-dim">{t('export.htmlLightHint')}</span>
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <p className="m-0 px-2.5 py-1.5 text-[11px] leading-4 text-dim">
-                    {t('export.panelTip')}
-                  </p>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-
-            {page && (
-              <Button variant="primary" onClick={() => setShareOpen(true)}>
-                <Share2 size={13} aria-hidden />
-                {t('gallery.share')}
-              </Button>
-            )}
-
-            {page && (
-              <DropdownMenu>
-                <Tooltip content={t('detail.moreActions')}>
-                  <DropdownMenuTrigger asChild>
-                    <IconButton label={t('detail.moreActions')} tooltip={false}>
-                      <MoreHorizontal size={14} aria-hidden />
-                    </IconButton>
-                  </DropdownMenuTrigger>
-                </Tooltip>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuItem
-                    disabled={!canCompare}
-                    onSelect={() => {
-                      if (canCompare) navigate(`/reports/${page.id}/diff?from=${compareFrom}&to=${compareTo}`);
-                    }}
-                  >
-                    <GitCompare size={14} aria-hidden className="text-muted" />
-                    <span>{t('diff.compareButton')}</span>
-                  </DropdownMenuItem>
-                  {page.brief_series && (
-                    <DropdownMenuItem onSelect={() => navigate(`/reports/${page.id}/diff?previous=1`)}>
-                      <GitCompare size={14} aria-hidden className="text-muted" />
-                      <span>{t('diff.comparePreviousIssue')}</span>
-                    </DropdownMenuItem>
-                  )}
-                  {hasOrigin && (
-                    <DropdownMenuItem onSelect={() => navigate(page.open_path)}>
-                      <ExternalLink size={14} aria-hidden className="text-muted" />
-                      <span>{t('share.openSource')}</span>
-                    </DropdownMenuItem>
-                  )}
-                  <Tooltip content={saveTemplateDisabledTip} disabled={canSaveTemplate || !saveTemplateDisabledTip}>
-                    <DropdownMenuItem
-                      disabled={!canSaveTemplate}
-                      onSelect={() => {
-                        if (canSaveTemplate) setSaveTplOpen(true);
-                      }}
-                    >
-                      <BookmarkPlus size={14} aria-hidden className="text-muted" />
-                      <span>{t('personalTemplates.saveButton')}</span>
-                    </DropdownMenuItem>
-                  </Tooltip>
-                  {page.can_delete && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        className="text-bad-text focus:text-bad-text"
-                        onSelect={() => setDeleteOpen(true)}
-                      >
-                        <Trash2 size={14} aria-hidden />
-                        <span>{t('gallery.delete')}</span>
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
-        </div>
-
-        <div className="min-w-0">
-          <h1
-            className={cx(
-              'm-0 [overflow-wrap:anywhere] text-[22px] font-semibold leading-[30px] tracking-tight text-fg',
-              page?.kind === 'investigation' && 'line-clamp-2 print:line-clamp-none',
-            )}
-            title={page?.kind === 'investigation' ? pageTitle : undefined}
-          >
-            {pageTitle}
-          </h1>
-          {page && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-              {templateLabel && <Badge tone="accent">{templateLabel}</Badge>}
-              <Badge tone="neutral">
-                {t(`kinds.${page.kind}`, { defaultValue: page.kind })}
-              </Badge>
-              {page.snapshot.header.review === 'draft' && (
-                <Badge tone="warn">{t('doc.cover.review.draft')}</Badge>
-              )}
-              {page.snapshot.header.review === 'confirmed' && (
-                <Badge tone="ok">{t('doc.cover.review.confirmed')}</Badge>
-              )}
-              {(page.snapshot.header.related ?? []).map(rel => (
-                <Link
-                  key={`${rel.kind}-${rel.page_id}`}
-                  to={`/reports/${rel.page_id}`}
-                  className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline"
-                >
-                  <ExternalLink size={12} aria-hidden />
-                  <span>
-                    {t(rel.kind === 'investigation' ? 'doc.cover.relatedInvestigation' : 'doc.cover.relatedPostmortem')}
-                  </span>
-                </Link>
-              ))}
-              <ReportLanguageBadge language={page.language} variant="detail" />
-              {page.mode === 'algorithm_only' && (
-                <>
-                  <Badge tone="neutral">{tInvestigate('algorithmOnly')}</Badge>
-                  {isAdmin && (
-                    <Link to="/settings/models" className="font-medium text-accent-fg hover:underline">{tInvestigate('modelsLink')}</Link>
-                  )}
-                </>
-              )}
-              <span data-export-hide="" className="inline-flex items-center gap-1 text-dim print:hidden">
-                {page.visibility === 'platform' ? (
-                  <Globe size={12} aria-hidden />
-                ) : (
-                  <Lock size={12} aria-hidden />
-                )}
-                {t(`share.visibility.${page.visibility}`)}
+          {scrolled && page && (
+            <>
+              <span aria-hidden className="h-3.5 w-px shrink-0 bg-line" />
+              <span className="min-w-0 truncate text-[13px] font-semibold text-fg" title={pageTitle}>
+                {pageTitle}
               </span>
-              <span data-export-hide="" className="inline-flex items-center gap-1.5 whitespace-nowrap text-dim print:hidden">
-                <span aria-hidden>·</span>
-                <Ago at={page.published_at || page.updated_at} timezone={timezone} />
-              </span>
-              <SubscriptionTargetBadge pageId={page.id} />
-            </div>
+            </>
           )}
         </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {page && versionOptions.length > 0 && (
+            <div className="shrink-0">
+              <Select
+                value={String(page.version)}
+                onValueChange={handleVersionChange}
+              >
+                <SelectTrigger
+                  className={cx(
+                    'w-auto min-w-[7.5rem] whitespace-nowrap font-mono text-xs',
+                    scrolled ? 'h-7' : 'h-8',
+                  )}
+                  aria-label={t('detail.versionLabel')}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {versionOptions.map(v => (
+                    <SelectItem key={v} value={String(v)}>
+                      {v === page.current_version
+                        ? t('detail.versionLatest', { version: v })
+                        : `v${v}`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {page && (page.kind === 'investigation' || page.kind === 'postmortem') && hasOrigin && (
+            <Link
+              to={page.open_path}
+              className={buttonClass({ variant: 'secondary', size: scrolled ? 'sm' : 'md' })}
+            >
+              <ExternalLink size={13} aria-hidden />
+              <span className="hidden sm:inline">{t('detail.openIncident')}</span>
+            </Link>
+          )}
+
+          {page && <SubscriptionControl pageId={page.id} briefSeries={page.brief_series} />}
+
+          {page && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size={scrolled ? 'sm' : 'md'}
+                  variant="secondary"
+                  disabled={exportingHtml || exportingWord}
+                  aria-label={t('export.button')}
+                >
+                  {exportingHtml || exportingWord ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
+                  <span className="hidden md:inline">{t('export.button')}</span>
+                  <ChevronDown size={12} aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-72">
+                <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
+                  <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=document`}>
+                    <Printer size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
+                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                      <span className="font-medium">{t('export.pdfDoc')}</span>
+                      <span className="text-[11px] text-dim">{t('export.pdfDocHint')}</span>
+                    </div>
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="items-start gap-2.5 py-2"
+                  disabled={exportingWord}
+                  onSelect={() => void handleDownloadWord()}
+                >
+                  <FileText size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
+                  <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                    <span className="font-medium">{t('export.word')}</span>
+                    <span className="text-[11px] text-dim">{t('export.wordHint')}</span>
+                  </div>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
+                  <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=slides`}>
+                    <Presentation size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                      <span>{t('export.pdfSlides')}</span>
+                      <span className="text-[11px] text-dim">{t('export.pdfSlidesHint')}</span>
+                    </div>
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="items-start gap-2.5 py-2"
+                  disabled={exportingHtml}
+                  onSelect={() => void handleDownloadHtml()}
+                >
+                  <FileCode size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+                  <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                    <span>{t('export.html')}</span>
+                    <span className="text-[11px] text-dim">{t('export.htmlLightHint')}</span>
+                  </div>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <p className="m-0 px-2.5 py-1.5 text-[11px] leading-4 text-dim">
+                  {t('export.panelTip')}
+                </p>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
+          {page && (
+            <Button size={scrolled ? 'sm' : 'md'} variant="primary" onClick={() => setShareOpen(true)}>
+              <Share2 size={13} aria-hidden />
+              {t('gallery.share')}
+            </Button>
+          )}
+
+          {page && (
+            <DropdownMenu>
+              <Tooltip content={t('detail.moreActions')}>
+                <DropdownMenuTrigger asChild>
+                  <IconButton label={t('detail.moreActions')} tooltip={false}>
+                    <MoreHorizontal size={14} aria-hidden />
+                  </IconButton>
+                </DropdownMenuTrigger>
+              </Tooltip>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem
+                  disabled={!canCompare}
+                  onSelect={() => {
+                    if (canCompare) navigate(`/reports/${page.id}/diff?from=${compareFrom}&to=${compareTo}`);
+                  }}
+                >
+                  <GitCompare size={14} aria-hidden className="text-muted" />
+                  <span>{t('diff.compareButton')}</span>
+                </DropdownMenuItem>
+                {page.brief_series && (
+                  <DropdownMenuItem onSelect={() => navigate(`/reports/${page.id}/diff?previous=1`)}>
+                    <GitCompare size={14} aria-hidden className="text-muted" />
+                    <span>{t('diff.comparePreviousIssue')}</span>
+                  </DropdownMenuItem>
+                )}
+                {hasOrigin && (
+                  <DropdownMenuItem onSelect={() => navigate(page.open_path)}>
+                    <ExternalLink size={14} aria-hidden className="text-muted" />
+                    <span>{t('share.openSource')}</span>
+                  </DropdownMenuItem>
+                )}
+                <Tooltip content={saveTemplateDisabledTip} disabled={canSaveTemplate || !saveTemplateDisabledTip}>
+                  <DropdownMenuItem
+                    disabled={!canSaveTemplate}
+                    onSelect={() => {
+                      if (canSaveTemplate) setSaveTplOpen(true);
+                    }}
+                  >
+                    <BookmarkPlus size={14} aria-hidden className="text-muted" />
+                    <span>{t('personalTemplates.saveButton')}</span>
+                  </DropdownMenuItem>
+                </Tooltip>
+                {page.can_delete && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-bad-text focus:text-bad-text"
+                      onSelect={() => setDeleteOpen(true)}
+                    >
+                      <Trash2 size={14} aria-hidden />
+                      <span>{t('gallery.delete')}</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      </div>
+
+      <header ref={titleRef} className="min-w-0">
+        <h1
+          className={cx(
+            'm-0 [overflow-wrap:anywhere] text-[22px] font-semibold leading-[30px] tracking-tight text-fg',
+            page?.kind === 'investigation' && 'line-clamp-2 print:line-clamp-none',
+          )}
+          title={page?.kind === 'investigation' ? pageTitle : undefined}
+        >
+          {pageTitle}
+        </h1>
+        {page && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+            {showTemplateBadge && <Badge tone="accent">{templateLabel}</Badge>}
+            <Badge tone="neutral">{kindLabel}</Badge>
+            {page.object?.trim() && (
+              <Badge tone="neutral">
+                <span className="font-mono text-fg">{page.object.trim()}</span>
+              </Badge>
+            )}
+            {statusBadge && <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>}
+            {(page.snapshot.header.related ?? []).map(rel => (
+              <Link
+                key={`${rel.kind}-${rel.page_id}`}
+                to={`/reports/${rel.page_id}`}
+                className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline"
+              >
+                <ExternalLink size={12} aria-hidden />
+                <span>
+                  {t(rel.kind === 'investigation' ? 'doc.cover.relatedInvestigation' : 'doc.cover.relatedPostmortem')}
+                </span>
+              </Link>
+            ))}
+            <ReportLanguageBadge language={page.language} variant="detail" />
+            {page.mode === 'algorithm_only' && (
+              <>
+                <Badge tone="neutral">{tInvestigate('algorithmOnly')}</Badge>
+                {isAdmin && (
+                  <Link to="/settings/models" className="font-medium text-accent-fg hover:underline">{tInvestigate('modelsLink')}</Link>
+                )}
+              </>
+            )}
+            <span data-export-hide="" className="inline-flex items-center gap-1 text-dim print:hidden">
+              {page.visibility === 'platform' ? (
+                <Globe size={12} aria-hidden />
+              ) : (
+                <Lock size={12} aria-hidden />
+              )}
+              {t(`share.visibility.${page.visibility}`)}
+            </span>
+            <span data-export-hide="" className="inline-flex items-center gap-1.5 whitespace-nowrap text-dim print:hidden">
+              <span aria-hidden>·</span>
+              <Ago at={page.published_at || page.updated_at} timezone={timezone} />
+            </span>
+            <SubscriptionTargetBadge pageId={page.id} />
+          </div>
+        )}
       </header>
       {detail.isPending ? (
         <DetailSkeleton label={t('common:loading')} />

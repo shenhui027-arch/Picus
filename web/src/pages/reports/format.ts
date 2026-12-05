@@ -282,7 +282,12 @@ export function formatMetricValue(
     return formatDurationSpan(value * 1000);
   }
   if (u === 'min') {
-    return `${withMinus(formatNumber(value, { maximumFractionDigits: 1, useGrouping: Math.abs(value) >= 10_000 }))} min`;
+    if (Math.abs(value) >= 60) {
+      return formatDurationSpan(value * 60_000);
+    }
+    const isZh = (i18n.resolvedLanguage ?? i18n.language ?? '').startsWith('zh');
+    const num = withMinus(formatNumber(value, { maximumFractionDigits: 1, useGrouping: Math.abs(value) >= 10_000 }));
+    return `${num} ${isZh ? '分钟' : 'min'}`;
   }
   if (u === 'bytes' || u === 'B') {
     return formatBytes(value);

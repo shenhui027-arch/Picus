@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { formatClock } from '../../../lib/format';
+import { formatClock, formatDateTime } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
 import { Badge, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
@@ -96,13 +96,15 @@ export function PhaseTimeline({
         {model.segments.map(seg => {
           const phaseLabel = t(`pages.postmortem.phases.${seg.phase}`);
           let metricText: string;
+          let metricTitle: string | undefined;
           if (!seg.present) {
             metricText = t('pages.postmortem.phaseMissing');
           } else if (seg.durationMs !== null) {
             metricText = formatPhaseDuration(seg.durationMs, isEn);
           } else if (seg.firstAt !== null) {
             const iso = new Date(seg.firstAt).toISOString();
-            metricText = formatClock(iso, timezone);
+            metricText = formatDateTime(iso, timezone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+            metricTitle = formatClock(iso, timezone, true);
           } else {
             metricText = t('pages.postmortem.phaseMissing');
           }
@@ -112,10 +114,7 @@ export function PhaseTimeline({
               key={seg.phase}
               data-phase={seg.phase}
               data-missing={seg.present ? 'false' : 'true'}
-              className={cx(
-                'report-phase-seg flex min-w-0 flex-col gap-1 border-t pt-2',
-                seg.present ? 'border-line-strong' : 'border-dashed border-line',
-              )}
+              className="report-phase-seg flex min-w-0 flex-col gap-1"
             >
               <div
                 aria-hidden
@@ -141,7 +140,7 @@ export function PhaseTimeline({
                   'report-phase-dur truncate text-[12px] leading-4 tabular-nums lining-nums',
                   seg.present ? 'text-muted' : 'text-dim',
                 )}
-                title={metricText}
+                title={metricTitle ?? metricText}
               >
                 {metricText}
               </span>
@@ -191,10 +190,10 @@ export function PhaseTimeline({
                     <Td className="px-2.5 py-1.5 whitespace-nowrap tabular-nums lining-nums text-muted">
                       {!isStatic && iso ? (
                         <Tooltip content={formatClock(iso, timezone, true)}>
-                          <time dateTime={iso}>{timeContent}</time>
+                          <time dateTime={iso} title={formatClock(iso, timezone, true)}>{timeContent}</time>
                         </Tooltip>
                       ) : (
-                        <time dateTime={iso || undefined}>{timeContent}</time>
+                        <time dateTime={iso || undefined} title={iso ? formatClock(iso, timezone, true) : undefined}>{timeContent}</time>
                       )}
                     </Td>
                     <Td className="px-2.5 py-1.5 text-fg">
