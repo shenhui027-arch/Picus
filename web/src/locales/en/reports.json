@@ -1583,5 +1583,12 @@
     "noteTopCategory": "{{name}} led at {{value}} ({{count}} total)",
     "noteTopologySummary": "{{nodes}} nodes, {{edges}} links",
     "noteAbnormalNodes": "Abnormal nodes: {{nodes}}"
+  },
+  "fillCharts": {
+    "button": "Fill in metric charts",
+    "added": "Metric charts added",
+    "nothing": "No metric charts to add",
+    "queryFailed": "Metric queries failed ({{count}}). Try again later.",
+    "failed": "Could not fill in metric charts"
   }
 }

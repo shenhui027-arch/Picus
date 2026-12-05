@@ -1567,5 +1567,12 @@
     "noteTopCategory": "{{name}}最高（{{value}}），共 {{count}} 项",
     "noteTopologySummary": "涉及 {{nodes}} 个节点、{{edges}} 条调用关系",
     "noteAbnormalNodes": "异常节点：{{nodes}}"
+  },
+  "fillCharts": {
+    "button": "补全指标图",
+    "added": "已补上指标图",
+    "nothing": "没有可补的指标图",
+    "queryFailed": "指标查询失败（{{count}} 条），稍后再试",
+    "failed": "补全指标图失败"
   }
 }

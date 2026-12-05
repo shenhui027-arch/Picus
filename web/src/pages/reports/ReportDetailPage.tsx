@@ -12,6 +12,7 @@ import {
   GitCompare,
   Globe,
   History,
+  LineChart,
   Lock,
   MoreHorizontal,
   Presentation,
@@ -58,6 +59,7 @@ import {
   loadDeletedPages,
   rememberDeletedPage,
   useDeletePage,
+  useFillReportCharts,
   usePageDetail,
   useRestorePage,
 } from './api';
@@ -115,6 +117,7 @@ export function ReportDetailPage() {
   const detail = usePageDetail(pageId, versionNum);
   const deletePage = useDeletePage();
   const restorePage = useRestorePage();
+  const fillCharts = useFillReportCharts();
 
   const [shareOpen, setShareOpen] = useState(false);
   const [saveTplOpen, setSaveTplOpen] = useState(false);
@@ -193,6 +196,25 @@ export function ReportDetailPage() {
       },
       onError: err => {
         toast({ title: describeError(err, t('gallery.deleteFailed')), tone: 'bad' });
+      },
+    });
+  };
+
+  const handleFillCharts = () => {
+    if (!page || fillCharts.isPending) return;
+    fillCharts.mutate(page.source_id, {
+      onSuccess: result => {
+        if (result.published) {
+          toast({ title: t('fillCharts.added'), tone: 'ok' });
+          void detail.refetch();
+        } else if (result.reason === 'requery_failed') {
+          toast({ title: t('fillCharts.queryFailed', { count: result.failed_queries ?? 0 }), tone: 'bad' });
+        } else {
+          toast({ title: t('fillCharts.nothing') });
+        }
+      },
+      onError: err => {
+        toast({ title: describeError(err, t('fillCharts.failed')), tone: 'bad' });
       },
     });
   };
@@ -538,6 +560,12 @@ export function ReportDetailPage() {
                     <span>{t('personalTemplates.saveButton')}</span>
                   </DropdownMenuItem>
                 </Tooltip>
+                {isAdmin && page.kind === 'investigation' && page.source_type === 'report' && (
+                  <DropdownMenuItem disabled={fillCharts.isPending} onSelect={handleFillCharts}>
+                    {fillCharts.isPending ? <Spinner size={12} /> : <LineChart size={14} aria-hidden className="text-muted" />}
+                    <span>{t('fillCharts.button')}</span>
+                  </DropdownMenuItem>
+                )}
                 {page.can_delete && (
                   <>
                     <DropdownMenuSeparator />

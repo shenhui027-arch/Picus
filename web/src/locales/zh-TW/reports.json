@@ -1567,5 +1567,12 @@
     "noteTopCategory": "{{name}}最高（{{value}}），共 {{count}} 項",
     "noteTopologySummary": "涉及 {{nodes}} 個節點、{{edges}} 條呼叫關係",
     "noteAbnormalNodes": "異常節點：{{nodes}}"
+  },
+  "fillCharts": {
+    "button": "補全指標圖",
+    "added": "已補上指標圖",
+    "nothing": "沒有可補的指標圖",
+    "queryFailed": "指標查詢失敗（{{count}} 條），稍後再試",
+    "failed": "補全指標圖失敗"
   }
 }
