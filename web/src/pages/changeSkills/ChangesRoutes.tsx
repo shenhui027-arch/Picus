@@ -135,12 +135,12 @@ function ChangeListPage() {
             <Tr>
               <Th>{t('plan.title')}</Th>
               {/* Short columns keep one line; the title takes what is left and wraps. */}
-              <Th className="whitespace-nowrap">{t('list.columns.component')}</Th>
-              <Th className="whitespace-nowrap">{t('plan.versionPairs')}</Th>
-              <Th className="whitespace-nowrap">{t('change.createdBy')}</Th>
-              <Th className="whitespace-nowrap">{t('list.columns.status')}</Th>
-              <Th className="whitespace-nowrap">{t('detail.sourceOutcome')}</Th>
-              <Th className="whitespace-nowrap text-right">{t('list.columns.updated')}</Th>
+              <Th>{t('list.columns.component')}</Th>
+              <Th>{t('plan.versionPairs')}</Th>
+              <Th>{t('change.createdBy')}</Th>
+              <Th>{t('list.columns.status')}</Th>
+              <Th>{t('detail.sourceOutcome')}</Th>
+              <Th className="text-right">{t('list.columns.updated')}</Th>
             </Tr>
           </THead>
           <TBody>

@@ -575,14 +575,14 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
                         onChange={toggleSelectVisible}
                       />
                     </Th>
-                    <Th className="whitespace-nowrap">{t('rules.columns.enabled')}</Th>
-                    <Th className="whitespace-nowrap">{t('rules.columns.level')}</Th>
+                    <Th>{t('rules.columns.enabled')}</Th>
+                    <Th>{t('rules.columns.level')}</Th>
                     <Th>{t('rules.columns.rule')}</Th>
-                    <Th className="whitespace-nowrap">{t('rules.columns.category')}</Th>
-                    <Th className="whitespace-nowrap">{t('rules.columns.source')}</Th>
-                    <Th className="whitespace-nowrap">{t('rules.columns.cost')}</Th>
-                    <Th className="whitespace-nowrap">{t('rules.columns.coverage')}</Th>
-                    <Th className="whitespace-nowrap text-right">{t('rules.columns.open')}</Th>
+                    <Th>{t('rules.columns.category')}</Th>
+                    <Th>{t('rules.columns.source')}</Th>
+                    <Th>{t('rules.columns.cost')}</Th>
+                    <Th>{t('rules.columns.coverage')}</Th>
+                    <Th className="text-right">{t('rules.columns.open')}</Th>
                   </Tr>
                 </THead>
                 <TBody>

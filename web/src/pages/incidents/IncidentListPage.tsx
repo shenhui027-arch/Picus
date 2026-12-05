@@ -376,7 +376,7 @@ export function IncidentListPage() {
               <Table className="@[760px]:min-w-[640px]">
                 <THead>
                   <Tr>
-                    <Th className="w-0 whitespace-nowrap @[760px]:w-auto">{t('list.columns.severity')}</Th><Th className="pr-4 @[760px]:pr-0">{t('list.columns.incident')}</Th>
+                    <Th className="w-0 @[760px]:w-auto">{t('list.columns.severity')}</Th><Th className="pr-4 @[760px]:pr-0">{t('list.columns.incident')}</Th>
                     <Th className={wide}>{t('list.columns.status')}</Th><Th className={cx(wide, 'text-right')}>{t('list.columns.duration')}</Th><Th className={cx(wide, 'pl-8')}>{t('list.columns.assignee')}</Th>
                   </Tr>
                 </THead>
@@ -403,7 +403,7 @@ export function IncidentListPage() {
               <Table className="@[760px]:min-w-[720px]">
                 <THead>
                   <Tr>
-                    <Th className="w-0 whitespace-nowrap @[760px]:w-auto">{t('list.columns.severity')}</Th>
+                    <Th className="w-0 @[760px]:w-auto">{t('list.columns.severity')}</Th>
                     <Th className="pr-4 @[760px]:pr-0">{t('alerts.columns.title')}</Th>
                     <Th className={wide}>{t('alerts.columns.triggers')}</Th>
                     <Th className={wide}>{t('alerts.columns.lastTriggered')}</Th>

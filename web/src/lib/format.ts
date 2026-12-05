@@ -35,7 +35,10 @@ function numberFormat(locale: string, options?: Intl.NumberFormatOptions): Intl.
 
 /** Formats a moment in the site's time zone (not the browser's), in the language the user picked. */
 export function formatDateTime(value: string | number | Date, timeZone: string | undefined, options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'medium' }): string {
-  return dateFormat(i18n.language, { ...options, timeZone }).format(new Date(value));
+  const date = new Date(value);
+  // A missing or malformed time shows a dash rather than taking the page down.
+  if (Number.isNaN(date.getTime())) return '—';
+  return dateFormat(i18n.language, { ...options, timeZone }).format(date);
 }
 
 /** "3 分钟", "2 小时 14 分", "1 天 3 小时": how long something has been going on, to the precision a person cares about. */
@@ -63,7 +66,9 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions):
 
 /** The calendar day of a moment in the site's time zone, as "2026-11-13"; for comparing days, not for showing. */
 export function dayKey(value: string | number | Date, timeZone: string | undefined): string {
-  return dateFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return dateFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
 
 /** The time of day for today, the date and time for another day this year, with the year before that. */
