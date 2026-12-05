@@ -575,6 +575,15 @@
     "slidesPreviewTitle": "16:9 演示预览",
     "printAction": "打印 / 另存为 PDF",
     "printHint": "打印时选择「另存为 PDF」、开启「背景图形」并关闭浏览器自带页眉页脚；页码需 Chromium 131+",
+    "layoutCheck": {
+      "button": "排版 {{count}} 处",
+      "next": "点击依次定位",
+      "clipped": "内容被裁切",
+      "footer": "内容压到页脚",
+      "outside": "内容超出版心",
+      "sparse": "页面大半留空",
+      "onPage": "第 {{page}} 页：{{issue}}"
+    },
     "backToReport": "返回报告",
     "versionLabel": "版本",
     "exportedAtLabel": "导出时间",

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FileCode, FileText, Printer } from 'lucide-react';
+import { ArrowLeft, FileCode, FileText, Printer, Ruler } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -12,6 +12,7 @@ import { localizeSnapshotBlocks } from './blocks/PageView';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { downloadOfflineHtml } from './exportHtml';
 import { usePageLabels } from './labels';
+import { checkReportLayout, type LayoutIssue } from './layoutCheck';
 import { DECK_CHART_SIZES, DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
 import { buildDeck, computeDeckChartSizing } from './reportDeck';
 import { buildVersionExportDoc, resolveExportTimezone } from './reportDoc';
@@ -56,6 +57,8 @@ export function ReportPrintView({
   const [renderingCharts, setRenderingCharts] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [slideScale, setSlideScale] = useState(1);
+  const [layoutIssues, setLayoutIssues] = useState<LayoutIssue[]>([]);
+  const issueCursor = useRef(0);
 
   useEffect(() => {
     document.documentElement.classList.add('report-print-active');
@@ -183,6 +186,44 @@ export function ReportPrintView({
   const isVersionUnavailable =
     exportQuery.error instanceof ApiError && exportQuery.error.code === 'pages.version_unavailable';
   const is404 = exportQuery.error instanceof ApiError && exportQuery.error.status === 404;
+  // Measure the preview once charts are placed and fonts loaded; re-run when the layout or scale changes.
+  useEffect(() => {
+    const stage = stageRef.current;
+    setLayoutIssues([]);
+    issueCursor.current = 0;
+    if (!stage || !prerenderedCharts || renderingCharts) return;
+    let cancelled = false;
+    let frame = 0;
+    void document.fonts.ready.then(() => {
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          if (!cancelled) setLayoutIssues(checkReportLayout(stage, layout));
+        });
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [layout, prerenderedCharts, renderingCharts, slideScale]);
+
+  const describeIssue = (issue: LayoutIssue) => {
+    const text = t(`export.layoutCheck.${issue.kind}`);
+    return issue.page ? t('export.layoutCheck.onPage', { page: issue.page, issue: text }) : text;
+  };
+
+  const showNextIssue = () => {
+    if (layoutIssues.length === 0) return;
+    const issue = layoutIssues[issueCursor.current % layoutIssues.length];
+    issueCursor.current += 1;
+    const target = issue.target as HTMLElement;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.classList.remove('report-layout-flag');
+    void target.offsetWidth;
+    target.classList.add('report-layout-flag');
+    window.setTimeout(() => target.classList.remove('report-layout-flag'), 1800);
+  };
+
   const isAlreadyLatest =
     !isVersionUnavailable &&
     (backTo === `/reports/${pageId}` ||
@@ -217,6 +258,23 @@ export function ReportPrintView({
 
           {!hasError && (
             <div className="flex flex-wrap items-center gap-2">
+              {layoutIssues.length > 0 && (
+                <Tooltip
+                  content={
+                    <div className="flex flex-col gap-0.5">
+                      {layoutIssues.slice(0, 8).map((issue, idx) => (
+                        <span key={idx}>{describeIssue(issue)}</span>
+                      ))}
+                      <span className="mt-1 text-dim">{t('export.layoutCheck.next')}</span>
+                    </div>
+                  }
+                >
+                  <Button variant="ghost" onClick={showNextIssue} className="text-warn">
+                    <Ruler size={13} aria-hidden />
+                    <span>{t('export.layoutCheck.button', { count: layoutIssues.length })}</span>
+                  </Button>
+                </Tooltip>
+              )}
               <Segmented
                 label={t('export.layoutLabel')}
                 value={layout}
