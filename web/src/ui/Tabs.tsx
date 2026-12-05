@@ -1,13 +1,15 @@
 import * as Primitive from '@radix-ui/react-tabs';
 import { forwardRef, useCallback, useEffect, useRef, useState, type ComponentProps, type CSSProperties } from 'react';
 import { cx } from './cx';
+import { anchorFor, useActiveIndicator } from './motion';
 
 export const Tabs = Primitive.Root;
 
 /** Underlined tabs, the same look as the device-type strip on the list pages, with edge fade masks on horizontal overflow. */
 export const TabsList = forwardRef<HTMLDivElement, ComponentProps<typeof Primitive.List>>(
-  function TabsList({ className, style, onScroll, ...props }, forwardedRef) {
+  function TabsList({ className, style, onScroll, children, ...props }, forwardedRef) {
     const innerRef = useRef<HTMLDivElement | null>(null);
+    const indicator = useActiveIndicator(innerRef, '[role="tab"][data-state="active"]', props['aria-label']);
     const [fadeEdges, setFadeEdges] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
 
     const updateFade = useCallback(() => {
@@ -57,8 +59,21 @@ export const TabsList = forwardRef<HTMLDivElement, ComponentProps<typeof Primiti
           onScroll?.(event);
         }}
         style={mergedStyle}
-        className={cx('flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
-      />
+        className={cx(anchorFor(className), 'flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
+      >
+        {children}
+        {/* The underline slides from the old tab to the new one instead of jumping. */}
+        {indicator.box && (
+          <span
+            aria-hidden
+            className={cx(
+              'pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-accent-fg',
+              indicator.animate && 'motion-base transition-[transform,width]',
+            )}
+            style={{ transform: `translateX(${indicator.box.left}px)`, width: indicator.box.width }}
+          />
+        )}
+      </Primitive.List>
     );
   },
 );
@@ -68,7 +83,7 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof Primi
     <Primitive.Trigger
       {...props}
       className={cx(
-        'motion-fast inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md border-b-2 border-transparent px-3 text-muted transition-colors hover:text-fg focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60 data-[state=active]:border-accent-fg data-[state=active]:font-semibold data-[state=active]:text-fg',
+        'motion-fast inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md border-b-2 border-transparent px-3 text-muted transition-colors hover:text-fg focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60 data-[state=active]:font-semibold data-[state=active]:text-fg',
         className,
       )}
     />
