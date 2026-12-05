@@ -204,15 +204,15 @@ function ProfileRow({ profile, now, isAdmin, onEdit }: { profile: SnmpProfile; n
   const targets = profile.targets ?? [];
   return (
     <Tr>
-      <Td className="whitespace-nowrap align-top font-semibold">{profile.name}</Td>
+      <Td className="min-w-[160px] max-w-[260px] break-words align-top font-semibold">{profile.name}</Td>
       <Td className="whitespace-nowrap align-top">{profile.edge_device_name || <span className="text-bad">{t('settings.edgeGone')}</span>}</Td>
-      <Td className="max-w-[220px] break-all align-top font-mono text-xs leading-5">
+      <Td className="whitespace-nowrap align-top font-mono text-xs leading-5">
         {targets.slice(0, 3).map(target => <span key={target} className="block">{target}</span>)}
         {targets.length > 3 && <span className="block text-dim">{t('settings.moreTargets', { count: targets.length })}</span>}
       </Td>
       <Td className="whitespace-nowrap align-top">{t('settings.version', { version: profile.version })}</Td>
       <Td className="align-top"><Badge tone={profile.enabled ? 'ok' : 'neutral'}>{t(profile.enabled ? 'settings.enabled' : 'settings.disabled')}</Badge></Td>
-      <Td className="max-w-[300px] align-top">
+      <Td className="min-w-[200px] max-w-[300px] align-top">
         {/* Until the server clock arrives, ages are measured against the browser's. */}
         {profile.last_run ? <RunResult run={profile.last_run} now={now ?? new Date().toISOString()} timezone={timezone} /> : <span className="text-muted">{t('discovery.neverRun')}</span>}
       </Td>
