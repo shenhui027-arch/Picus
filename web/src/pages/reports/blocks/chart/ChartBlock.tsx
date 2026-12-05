@@ -1,5 +1,5 @@
 import { BarChart3, ExternalLink, Table as TableIcon } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../../../lib/session';
 import { IconButton, Tooltip } from '../../../../ui';
@@ -11,6 +11,7 @@ import type { ChartBlockData } from '../../types';
 import { usePageRenderContext } from '../RichText';
 import {
   compileChartOption,
+  NARROW_CHART_WIDTH,
   resolveLineSeriesVisuals,
   safeExploreUrl,
   type ChartCompileLabels,
@@ -71,6 +72,21 @@ function FlatMiniSparkline({
   );
 }
 
+/** Whether the element is laid out narrower than NARROW_CHART_WIDTH; follows resizes. */
+function useNarrowWidth(ref: RefObject<HTMLElement | null>): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = (width: number) => setNarrow(width > 0 && width < NARROW_CHART_WIDTH);
+    update(el.getBoundingClientRect().width);
+    const observer = new ResizeObserver(entries => update(entries[0]?.contentRect.width ?? 0));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return narrow;
+}
+
 /** Lazy-loaded full-size ECharts chart renderer with end labels / interactive legend and table toggle. */
 export default function ChartBlock({
   data,
@@ -93,6 +109,7 @@ export default function ChartBlock({
   const [localTable, setLocalTable] = useState(false);
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const narrow = useNarrowWidth(hostRef);
 
   const showTable = viewMode ? viewMode === 'table' : localTable;
   const toggleTable = () => {
@@ -135,14 +152,15 @@ export default function ChartBlock({
     const option = compileChartOption(data, rt, {
       mode,
       timezone,
-      compact,
+      compact: compact || narrow,
+      narrow,
       resolveSliceLabel,
       hiddenSeries,
       externalLegend: isTimeSeries,
       labels: compileLabels,
     });
     return { compiled: option, lineVisuals: visuals, theme: rt };
-  }, [compact, compileLabels, data, hiddenSeries, isTimeSeries, resolveSliceLabel, timezone]);
+  }, [compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, resolveSliceLabel, timezone]);
 
   if (!compiled) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;

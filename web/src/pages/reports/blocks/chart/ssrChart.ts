@@ -4,6 +4,7 @@ import { createReportTranslator } from '../../reportDoc';
 import type { ChartBlockData, ResolvedBlock } from '../../types';
 import {
   compileChartOption,
+  NARROW_CHART_WIDTH,
   resolveLineSeriesVisuals,
   type ChartDegradedInfo,
   type LineSeriesVisual,
@@ -177,6 +178,7 @@ export async function renderSingleChartSvg(
     mode,
     timezone: opts.timezone,
     compact: opts.compact,
+    narrow: opts.width < NARROW_CHART_WIDTH,
     resolveSliceLabel: opts.resolveSliceLabel,
     externalLegend: isTimeSeries,
     exportMode: true,
