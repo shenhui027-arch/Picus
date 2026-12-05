@@ -64,7 +64,7 @@ func (w groupNoteWorker) Work(ctx context.Context, job *jobs.Job[groupNoteArgs])
 	if job.Args.Reopened {
 		kind = incidents.ChangeReopened
 	}
-	w.m.addSystemSteer(job.Args.ReportID, joinedNote(group, *gm, kind, w.m.loc))
+	w.m.addSystemSteer(job.Args.ReportID, joinedNote(group, *gm, kind, w.m.loc), gm.ID, episodeOf(*gm))
 	return nil
 }
 

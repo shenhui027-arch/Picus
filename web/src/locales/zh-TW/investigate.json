@@ -74,6 +74,8 @@
     "joinedLate": "在故障組 #{{group}} 的調查（<link>主事件 #{{incident}}</link>）開始之後才加入，那次調查沒有看到它",
     "joinedAfter_one": "調查結束後，故障組又併入 {{count}} 個事件",
     "joinedAfter_other": "調查結束後，故障組又併入 {{count}} 個事件",
+    "recurredAfter_one": "調查結束後，有 {{count}} 個事件又復發，本報告沒有覆蓋",
+    "recurredAfter_other": "調查結束後，有 {{count}} 個事件又復發，本報告沒有覆蓋",
     "admitted": {
       "impact_severity": "故障組影響到入口服務（{{path}}），按影響自動調查",
       "impact_objects": "故障組涉及 {{objects}} 個不同物件，按影響範圍自動調查",

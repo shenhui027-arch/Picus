@@ -150,6 +150,8 @@ interface GroupCoverage {
   joined_late: { report_id: number; incident_id: number; status: ReportStatus } | null;
   /** Members that joined the group after the shown report finished. */
   joined_after: number;
+  /** Members this report looked at that came back since: their new episode is not covered. */
+  recurred_after?: number;
 }
 
 export interface IncidentReports {
