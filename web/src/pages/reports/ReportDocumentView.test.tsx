@@ -167,9 +167,10 @@ describe('ReportDocumentView', () => {
     expect(html).toContain('report-doc-appendix');
     expect(html).toContain('report-doc-query');
 
-    // CSS paged media rules & page numbers
+    // CSS paged media rules & page numbers (§13.3 80/1240 -> 13.5mm side margin)
     expect(html).toContain('@page');
     expect(html).toContain('@page cover');
+    expect(html).toContain('24mm 13.5mm 18mm 13.5mm');
     expect(html).toContain('counter(page)');
     expect(html).toContain('counter(pages)');
 

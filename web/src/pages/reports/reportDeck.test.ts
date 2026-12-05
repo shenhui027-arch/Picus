@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildDeck, DECK_TABLE_ROWS } from './reportDeck';
+import { A4_LAYOUT, DECK_LAYOUT, DECK_SLOTS, REPORT_SPACE } from './layoutTokens';
+import { buildDeck, DECK_LOG_LINES, DECK_TABLE_ROWS } from './reportDeck';
 import { buildReportDoc } from './reportDoc';
 import type { PageSnapshot } from './types';
 
@@ -101,7 +102,7 @@ function contentBlockCount(page: ReturnType<typeof buildDeck>['pages'][number]):
     return page.figures.length + (page.notes.length > 0 ? 1 : 0);
   }
   if (page.kind === 'table') {
-    return 1;
+    return 1 + (page.aside ? 1 : 0) + (page.paired ? 1 : 0);
   }
   return 1;
 }
@@ -147,15 +148,16 @@ describe('reportDeck (buildDeck)', () => {
 
     // Page 1: Cover only (no KPIs, no conclusion, no points)
     expect(deck.pages[0].kind).toBe('cover');
-    expect(Object.keys(deck.pages[0])).toEqual(['kind', 'cover']);
+    expect(Object.keys(deck.pages[0])).toEqual(['kind', 'rhythm', 'cover']);
 
-    // Page 2: Summary holds conclusion, points, impact, recommendations, and KPIs
+    // Page 2: Summary holds conclusion, points, impact, recommendations, KPIs, and leadFigure
     expect(deck.pages[1].kind).toBe('summary');
     if (deck.pages[1].kind === 'summary') {
       expect(deck.pages[1].kpis.length).toBeGreaterThan(0);
       expect(deck.pages[1].conclusion).toContain('7.8 s');
       expect(deck.pages[1].points.length).toBe(2);
       expect(deck.pages[1].recommendations.length).toBe(2);
+      expect(deck.pages[1].leadFigure).toBeDefined();
     }
 
     // Content block count <= 2 on every page; paired figures have 0 notes
@@ -249,6 +251,8 @@ describe('reportDeck (buildDeck)', () => {
     const largeSnap = makeBaseSnapshot({
       blocks: [
         makeChart('signals', '错误率保持 0%'),
+        makeChart('qps', '请求量平稳在 1.2k rps'),
+        makeChart('quantiles', 'P99 在 17:27 升到 890 ms'),
         makeChart('error_rate', '接口 5xx 集中在支付路径'),
         makeChart('hotspots', '下游 mysql 占总耗时 72%'),
         makeChart('distribution', 'P99 长尾集中在 200–400 ms'),
@@ -281,6 +285,9 @@ describe('reportDeck (buildDeck)', () => {
 
     expect(largeDeck.pages.length).toBeGreaterThanOrEqual(8);
     expect(largeDeck.pages[2].kind).toBe('agenda');
+    // Chapters average under three pages, so the agenda and running header carry navigation: no divider pages.
+    expect(largeDeck.pages.some(p => p.kind === 'section')).toBe(false);
+    expect(largeDeck.pages[largeDeck.pages.length - 1].kind).toBe('closing');
     if (largeDeck.pages[2].kind === 'agenda') {
       expect(largeDeck.pages[2].items.length).toBeGreaterThanOrEqual(5);
       for (const item of largeDeck.pages[2].items) {
@@ -419,6 +426,187 @@ describe('reportDeck (buildDeck)', () => {
       expect(summary.kpis).toHaveLength(2);
       expect(summary.kpis[1].value).toBe('—');
       expect(summary.kpis[1].compare).toBe('缺少可靠的时间点');
+    }
+  });
+
+  it('enforces layout token arithmetic invariants for 16:9 deck and A4 document', () => {
+    expect(Object.values(REPORT_SPACE)).toEqual([8, 12, 16, 20, 24, 32, 48, 64]);
+    expect(
+      DECK_LAYOUT.headerHeight +
+        DECK_LAYOUT.headerToTitleGap +
+        DECK_LAYOUT.titleHeight +
+        DECK_LAYOUT.titleToBodyGap +
+        DECK_LAYOUT.bodyHeight +
+        DECK_LAYOUT.bodyToFooterGap +
+        DECK_LAYOUT.footerHeight,
+    ).toBe(DECK_LAYOUT.height);
+    expect(DECK_LAYOUT.marginX * 2 + DECK_LAYOUT.contentWidth).toBe(DECK_LAYOUT.width);
+    expect(4 * DECK_SLOTS.kpiCard.width + 3 * DECK_SLOTS.kpiCard.gap).toBe(DECK_LAYOUT.contentWidth);
+    expect(DECK_SLOTS.kpiCard.height + DECK_SLOTS.kpiEvidence.gapTop + DECK_SLOTS.kpiEvidence.height).toBe(DECK_LAYOUT.bodyHeight);
+    expect(DECK_SLOTS.chartInsight.chartW + DECK_SLOTS.chartInsight.gap + DECK_SLOTS.chartInsight.insightW).toBe(DECK_LAYOUT.contentWidth);
+    expect(DECK_SLOTS.tableSummary.tableW + DECK_SLOTS.tableSummary.gap + DECK_SLOTS.tableSummary.summaryW).toBe(DECK_LAYOUT.contentWidth);
+    expect(2 * DECK_SLOTS.twoCol.width + DECK_SLOTS.twoCol.gap).toBe(DECK_LAYOUT.contentWidth);
+    expect(A4_LAYOUT.marginXMm).toBeCloseTo((A4_LAYOUT.marginPx / A4_LAYOUT.canvasWidthPx) * A4_LAYOUT.pageWidthMm, 0);
+  });
+
+  it('uses bottom-strip for figures with <= 2 notes and split for >= 3 notes', () => {
+    const t0 = Date.parse('2026-11-25T13:45:00Z');
+    const t1 = Date.parse('2026-11-25T13:55:00Z');
+    // 1-2 notes (peak+latest only) -> bottom-strip
+    const twoNoteSnap = makeBaseSnapshot({
+      blocks: [
+        {
+          type: 'chart',
+          key: 'main',
+          title: '请求速率',
+          width: 'full',
+          state: 'ok',
+          refs: ['E1'],
+          data: {
+            kind: 'line',
+            unit: 'rps',
+            series: [{ label: 'QPS', unit: 'rps', points: [[t0, 100], [t1, 200]] }],
+          },
+        },
+      ],
+    });
+    const twoNoteDeck = buildDeck(buildReportDoc(twoNoteSnap, 'general-analysis', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
+    const twoNoteFig = twoNoteDeck.pages.find(p => p.kind === 'figure');
+    expect(twoNoteFig?.kind).toBe('figure');
+    if (twoNoteFig?.kind === 'figure') {
+      expect(twoNoteFig.notes.length).toBeLessThanOrEqual(2);
+      expect(twoNoteFig.layout).toBe('bottom-strip');
+    }
+
+    // >= 3 notes (threshold + 2 series or highlight + threshold + series) -> split (800 + 360)
+    const threeNoteSnap = makeBaseSnapshot({
+      blocks: [
+        {
+          type: 'chart',
+          key: 'main',
+          title: '下单服务延迟与错误率',
+          width: 'full',
+          state: 'ok',
+          refs: ['E1'],
+          data: {
+            kind: 'line',
+            unit: '%',
+            threshold: { ref: 'E1', pick: 'thr', value: 2, unit: '%', state: 'ok' },
+            series: [
+              { label: '错误率', unit: '%', points: [[t0, 0.4], [t1, 5.6]] },
+              { label: 'P99 延迟', unit: 'ms', points: [[t0, 120], [t1, 890]] },
+            ],
+          },
+        },
+      ],
+    });
+    const threeNoteDeck = buildDeck(buildReportDoc(threeNoteSnap, 'general-analysis', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
+    const threeNoteFig = threeNoteDeck.pages.find(p => p.kind === 'figure');
+    expect(threeNoteFig?.kind).toBe('figure');
+    if (threeNoteFig?.kind === 'figure') {
+      expect(threeNoteFig.notes.length).toBe(3);
+      expect(threeNoteFig.layout).toBe('split');
+    }
+  });
+
+  it('merges adjacent short ranking and waterfall blocks in the same section into a paired slide and gives standalone short tables a summary panel', () => {
+    const snap = makeBaseSnapshot({
+      blocks: [
+        {
+          type: 'ranking',
+          key: 'hotspots',
+          title: '慢接口排行',
+          width: 'full',
+          state: 'ok',
+          data: {
+            items: [
+              { label: 'POST /orders/submit', value: 890, unit: 'ms' },
+              { label: 'POST /inventory/lock', value: 520, unit: 'ms' },
+              { label: 'GET /orders/detail', value: 96, unit: 'ms' },
+            ],
+          },
+        },
+        {
+          type: 'waterfall',
+          key: 'trace',
+          title: '慢调用链',
+          width: 'full',
+          state: 'ok',
+          data: {
+            duration_ms: 890,
+            rows: [
+              { id: '1', service: 'gateway', operation: 'POST /orders/submit', offset_ms: 0, duration_ms: 890 },
+              { id: '2', service: 'order', operation: 'createOrder', offset_ms: 20, duration_ms: 842, status: 'bad' },
+              { id: '3', service: 'stock', operation: 'reserveStock', offset_ms: 40, duration_ms: 785, status: 'bad' },
+            ],
+          },
+        },
+      ],
+    });
+    const pairedDeck = buildDeck(buildReportDoc(snap, 'latency-degradation', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
+    const tablePages = pairedDeck.pages.filter(p => p.kind === 'table');
+    expect(tablePages).toHaveLength(1);
+    if (tablePages[0].kind === 'table') {
+      expect(tablePages[0].layout).toBe('paired');
+      expect(tablePages[0].paired?.table.block.key).toBe('trace');
+    }
+
+    // Standalone short table -> layout 'summary' with summaryNotes (856 + 304)
+    const singleSnap = makeBaseSnapshot({
+      blocks: [
+        {
+          type: 'table',
+          key: 'services',
+          title: '受影响服务',
+          width: 'full',
+          state: 'ok',
+          data: {
+            columns: [{ key: 'service' }, { key: 'status' }, { key: 'p99_seconds' }],
+            rows: [
+              { service: 'orders', status: 'degraded', p99_seconds: 0.89 },
+              { service: 'stock', status: 'healthy', p99_seconds: 0.12 },
+            ],
+          },
+        },
+      ],
+    });
+    const singleDeck = buildDeck(buildReportDoc(singleSnap, 'daily-health-brief', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
+    const singleTbl = singleDeck.pages.find(p => p.kind === 'table');
+    expect(singleTbl?.kind).toBe('table');
+    if (singleTbl?.kind === 'table') {
+      expect(singleTbl.layout).toBe('summary');
+      expect(singleTbl.summaryNotes?.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('splits log_excerpt blocks into continuation slides of at most 18 lines', () => {
+    const lines = Array.from({ length: 25 }, (_, i) => ({
+      index: i + 1,
+      level: 'error',
+      service: 'order',
+      line: `timeout waiting for lock #${i + 1}`,
+    }));
+    const snap = makeBaseSnapshot({
+      blocks: [
+        {
+          type: 'log_excerpt',
+          key: 'logs',
+          title: '错误日志样本',
+          width: 'full',
+          state: 'ok',
+          data: { lines },
+        },
+      ],
+    });
+    const deck = buildDeck(buildReportDoc(snap, 'service-health', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
+    const logPages = deck.pages.filter((p): p is Extract<typeof p, { kind: 'log' }> => p.kind === 'log');
+    expect(logPages).toHaveLength(2);
+    expect(logPages[0].part).toEqual({ index: 1, total: 2 });
+    expect(logPages[1].part).toEqual({ index: 2, total: 2 });
+    expect(logPages[1].title).toContain('（续）');
+    for (const lp of logPages) {
+      const chunkLines = ((lp.block.data as { lines?: unknown[] }).lines ?? []);
+      expect(chunkLines.length).toBeLessThanOrEqual(DECK_LOG_LINES);
     }
   });
 });

@@ -4,14 +4,14 @@
 html[data-theme='light'],
 :root {
   --color-bg: #ffffff;
-  --color-sidebar: #f6f8fb;
+  --color-sidebar: #f8fafc;
   --color-panel: #ffffff;
-  --color-panel-2: #f6f8fb;
-  --color-line: #e8edf3;
+  --color-panel-2: #f8fafc;
+  --color-line: #e2e8f0;
   --color-line-strong: #cbd5e1;
-  --color-fg: #0f172a;
+  --color-fg: #1e293b;
   --color-muted: #475569;
-  --color-dim: #475569;
+  --color-dim: #64748b;
   --color-accent: #4f46e5;
   --color-accent-fg: #4f46e5;
   --color-accent-soft: #eef2ff;
@@ -28,28 +28,28 @@ html[data-theme='light'],
   --color-info: #1d4ed8;
   --color-info-soft: #eaf1fe;
   --color-selected: #eef2ff;
-  --color-code-bg: #f6f8fb;
+  --color-code-bg: #f1f5f9;
   --color-code-fg: #1e293b;
   --color-mark: #fef08a;
   --color-bar: #64748b;
-  --color-series-1: #2f6fde;
-  --color-series-2: #0e9aa7;
-  --color-series-3: #7a5af8;
-  --color-series-4: #c2409a;
-  --color-series-5: #5b6b8c;
-  --color-series-6: #9aa4b2;
-  --chart-cat-1: #2f6fde;
-  --chart-cat-2: #0e9aa7;
-  --chart-cat-3: #7a5af8;
-  --chart-cat-4: #c2409a;
-  --chart-cat-5: #5b6b8c;
-  --chart-neutral: #9aa4b2;
-  --chart-grid: #e8edf3;
-  --chart-seq-1: #eef4fe;
-  --chart-seq-2: #a9c6f8;
-  --chart-seq-3: #789ff0;
-  --chart-seq-4: #2a59c4;
-  --chart-seq-5: #173b8f;
+  --color-series-1: #4f46e5;
+  --color-series-2: #818cf8;
+  --color-series-3: #475569;
+  --color-series-4: #94a3b8;
+  --color-series-5: #312e81;
+  --color-series-6: #cbd5e1;
+  --chart-cat-1: #4f46e5;
+  --chart-cat-2: #818cf8;
+  --chart-cat-3: #475569;
+  --chart-cat-4: #94a3b8;
+  --chart-cat-5: #312e81;
+  --chart-neutral: #94a3b8;
+  --chart-grid: #e2e8f0;
+  --chart-seq-1: #eef2ff;
+  --chart-seq-2: #c7d2fe;
+  --chart-seq-3: #818cf8;
+  --chart-seq-4: #4f46e5;
+  --chart-seq-5: #312e81;
   --color-topo-frame: #f4f6fa;
   --color-topo-frame-line: #d9e0ea;
   --color-topo-card: #ffffff;
@@ -95,7 +95,7 @@ html,
 body {
   height: auto;
   margin: 0;
-  background: #f6f8fb;
+  background: #f8fafc;
   color: var(--color-fg);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -115,10 +115,10 @@ body {
 .report-export-page {
   max-width: 210mm;
   margin: 24px auto;
-  padding: 20mm 18mm;
+  padding: 14mm 13.5mm;
   background: #ffffff;
-  color: #0f172a;
-  border: 1px solid #e8edf3;
+  color: #1e293b;
+  border: 1px solid #e2e8f0;
   box-shadow: 0 8px 32px rgba(15, 23, 42, 0.08);
 }
 
@@ -126,7 +126,7 @@ body {
   max-width: none;
   margin: 0;
   padding: 24px 0;
-  background: #f6f8fb;
+  background: #f8fafc;
   border: 0;
   box-shadow: none;
 }

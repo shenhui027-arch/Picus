@@ -196,13 +196,17 @@ describe('ReportDeckView', () => {
     expect(html).toContain('@page');
     expect(html).toContain('1280px 720px');
 
-    // All 6 slide layouts present
+    // All core slide layouts + section dividers + closing present
     expect(html).toContain('data-slide-kind="cover"');
     expect(html).toContain('data-slide-kind="summary"');
     expect(html).toContain('data-slide-kind="agenda"');
+    expect(html).not.toContain('data-slide-kind="section"');
     expect(html).toContain('data-slide-kind="figure"');
     expect(html).toContain('data-slide-kind="table"');
     expect(html).toContain('data-slide-kind="appendix"');
+    expect(html).toContain('data-slide-kind="closing"');
+    expect(html).toContain('data-slide-rhythm="anchor"');
+    expect(html).toContain('data-slide-rhythm="dense"');
 
     // Cover has no KPI strip inside cover slide
     const coverSection = html.split('data-slide-kind="summary"')[0];
@@ -216,6 +220,10 @@ describe('ReportDeckView', () => {
     expect(summarySection).toContain('report-deck-conclusion');
     expect(summarySection).toContain('INC-84');
 
+    // Bottom conclusion strip when figure has <= 2 notes (never empty side column)
+    expect(html).toContain('data-figure-layout="bottom-strip"');
+    expect(html).toContain('report-deck-bottom-strip');
+
     // Figure source appears under figure, not in footer
     expect(html).toContain('report-deck-source');
     expect(html).toContain('来源：Prometheus');
@@ -225,7 +233,7 @@ describe('ReportDeckView', () => {
     expect(tableSection).toContain('仅展示前 8 / 10 行');
     expect(tableSection).toContain('完整列表见附录');
     expect(tableSection).not.toContain('svc-9');
-    expect(html).toContain('svc-9');
+    expect(html.split('data-slide-kind="appendix"').slice(1).join('')).toContain('svc-9');
 
     // Appendix prefix in appendix title
     expect(html).toContain('附录 A');
@@ -301,5 +309,37 @@ describe('ReportDeckView', () => {
     expect(html).toContain('RPT-12');
     expect(html).not.toMatch(/[\u4e00-\u9fff]/);
     expect(html).not.toContain('<button');
+  });
+
+  it('renders tabular actions slide and horizontal timeline for <= 6 events', () => {
+    const t0 = Date.parse('2026-11-25T13:45:00Z');
+    const snap = sampleSnapshot();
+    snap.header = {
+      ...snap.header,
+      recommendations: [
+        { text: '清理规则', kind: 'approval', owner: 'oncall', due: '2026-12-01' },
+        { text: '扩容连接池', kind: 'immediate', owner: 'dba' },
+        { text: '补充演练', kind: 'prevent', owner: 'sre' },
+      ],
+    } as PageSnapshot['header'];
+    snap.blocks.push({
+      type: 'timeline',
+      key: 'timeline',
+      title: '关键时间线',
+      width: 'full',
+      state: 'ok',
+      data: {
+        events: [
+          { at: t0, kind: 'onset', label: '延迟升高' },
+          { at: t0 + 120_000, kind: 'alert_fired', label: '告警触发' },
+          { at: t0 + 300_000, kind: 'recovery', label: '恢复正常' },
+        ],
+      },
+    });
+    const html = renderDeckHtml(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
+    expect(html).toContain('data-slide-kind="actions"');
+    expect(html).toContain('report-deck-actions-table');
+    expect(html).toContain('report-deck-timeline-h');
+    expect(html).toContain('data-slide-kind="closing"');
   });
 });

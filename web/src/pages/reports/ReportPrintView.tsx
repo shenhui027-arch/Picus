@@ -12,8 +12,10 @@ import { localizeSnapshotBlocks } from './blocks/PageView';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { downloadOfflineHtml } from './exportHtml';
 import { usePageLabels } from './labels';
-import { buildDeck } from './reportDeck';
+import { DECK_CHART_SIZES, DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
+import { buildDeck, computeDeckChartSizing } from './reportDeck';
 import { buildVersionExportDoc, resolveExportTimezone } from './reportDoc';
+import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
 import type { PageDetail } from './types';
 
@@ -70,7 +72,7 @@ export function ReportPrintView({
     }
     const update = () => {
       const avail = el.clientWidth;
-      if (avail > 0) setSlideScale(Math.min(1, avail / 1280));
+      if (avail > 0) setSlideScale(Math.min(1, avail / DECK_LAYOUT.width));
     };
     update();
     if (typeof ResizeObserver === 'undefined') return;
@@ -90,25 +92,15 @@ export function ReportPrintView({
     [exportData, lang, siteTz],
   );
 
-  const deckChartSizes = useMemo(() => {
-    const sizes = new Map<string, { width: number; height?: number }>();
-    if (!exportDoc || layout !== 'slides') return sizes;
-    const deck = buildDeck(exportDoc, lang, effectiveTz);
-    for (const page of deck.pages) {
-      if (page.kind !== 'figure') continue;
-      const isPair = page.figures.length >= 2;
-      const size = isPair
-        ? { width: 556, height: 310 }
-        : page.notes.length > 0
-          ? { width: 760, height: 360 }
-          : { width: 1120, height: 380 };
-      for (const fig of page.figures) {
-        if (fig.block.type === 'chart') {
-          sizes.set(fig.block.key, size);
-        }
-      }
+  const deckChartSizing = useMemo(() => {
+    if (!exportDoc || layout !== 'slides') {
+      return {
+        sizeByKey: new Map<string, { width: number; height?: number }>(),
+        extraCharts: [] as ReturnType<typeof computeDeckChartSizing>['extraCharts'],
+      };
     }
-    return sizes;
+    const deck = buildDeck(exportDoc, lang, effectiveTz);
+    return computeDeckChartSizing(deck);
   }, [effectiveTz, exportDoc, lang, layout]);
 
   useEffect(() => {
@@ -125,6 +117,7 @@ export function ReportPrintView({
       t,
     );
     const chartMode = layout === 'slides' ? 'slide-16x9' : 'print-a4';
+    const a4Paired = layout !== 'slides' && exportDoc ? a4PairedFigureKeys(exportDoc) : undefined;
     void import('./blocks/chart/ssrChart')
       .then(({ prerenderSnapshotCharts }) =>
         prerenderSnapshotCharts(localized, {
@@ -133,12 +126,11 @@ export function ReportPrintView({
           timezone: effectiveTz,
           language: lang,
           resolveSliceLabel,
+          extraCharts: layout === 'slides' ? deckChartSizing.extraCharts : undefined,
           sizeForBlock: block =>
             layout === 'slides'
-              ? deckChartSizes.get(block.key) ?? { width: 1120, height: 380 }
-              : block.width === 'half'
-                ? { width: 320, height: 196 }
-                : { width: 660, height: 250 },
+              ? deckChartSizing.sizeByKey.get(block.key) ?? DECK_CHART_SIZES.full
+              : resolveA4ChartSize(block, a4Paired),
         }),
       )
       .then(map => {
@@ -153,7 +145,7 @@ export function ReportPrintView({
     return () => {
       cancelled = true;
     };
-  }, [deckChartSizes, effectiveTz, exportData, lang, layout, resolveLabel, resolveSliceLabel, t]);
+  }, [deckChartSizing, effectiveTz, exportData, exportDoc, lang, layout, resolveLabel, resolveSliceLabel, t]);
 
   const handleDownloadHtml = async () => {
     if (!exportQuery.data || downloadingHtml) return;
@@ -278,7 +270,7 @@ export function ReportPrintView({
               ? 'max-w-[560px]'
               : layout === 'slides'
                 ? 'max-w-[1280px]'
-                : 'report-theme-light max-w-[210mm] rounded-[4px] border border-line bg-white px-7 py-8 shadow-2xl shadow-black/25 sm:px-12 sm:py-10',
+                : 'report-theme-light max-w-[210mm] rounded-[4px] border border-line bg-white px-[13.5mm] py-[14mm] shadow-2xl shadow-black/25',
           )}
         >
           {exportQuery.isPending ? (

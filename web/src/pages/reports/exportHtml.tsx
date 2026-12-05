@@ -7,9 +7,11 @@ import { TooltipProvider } from '../../ui';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import exportStylesCss from './exportStyles.css?raw';
 import { formatReportLabelParams } from './labels';
+import { DECK_CHART_SIZES, resolveA4ChartSize } from './layoutTokens';
 import printCss from './print.css?raw';
-import { buildDeck } from './reportDeck';
+import { buildDeck, computeDeckChartSizing } from './reportDeck';
 import { buildVersionExportDoc, resolveExportTimezone, type ReportDoc } from './reportDoc';
+import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
 import type { VersionExport } from './types';
 
@@ -203,24 +205,14 @@ export async function downloadOfflineHtml(
     tReports,
   );
   const doc = buildVersionExportDoc(data, lang, undefined, siteTz);
-  const chartSizes = new Map<string, { width: number; height?: number }>();
-  if (layout === 'slides') {
-    const deck = buildDeck(doc, lang, effectiveTz);
-    for (const page of deck.pages) {
-      if (page.kind !== 'figure') continue;
-      const isPair = page.figures.length >= 2;
-      const size = isPair
-        ? { width: 556, height: 310 }
-        : page.notes.length > 0
-          ? { width: 760, height: 360 }
-          : { width: 1120, height: 380 };
-      for (const fig of page.figures) {
-        if (fig.block.type === 'chart') {
-          chartSizes.set(fig.block.key, size);
-        }
-      }
-    }
-  }
+  const deckChartSizing =
+    layout === 'slides'
+      ? computeDeckChartSizing(buildDeck(doc, lang, effectiveTz))
+      : {
+          sizeByKey: new Map<string, { width: number; height?: number }>(),
+          extraCharts: [] as ReturnType<typeof computeDeckChartSizing>['extraCharts'],
+        };
+  const a4Paired = layout === 'slides' ? undefined : a4PairedFigureKeys(doc);
   const { prerenderSnapshotCharts } = await import('./blocks/chart/ssrChart');
   const prerenderedCharts = await prerenderSnapshotCharts(localized, {
     theme: 'light',
@@ -228,12 +220,11 @@ export async function downloadOfflineHtml(
     timezone: effectiveTz,
     language: lang,
     resolveSliceLabel,
+    extraCharts: layout === 'slides' ? deckChartSizing.extraCharts : undefined,
     sizeForBlock: block =>
       layout === 'slides'
-        ? chartSizes.get(block.key) ?? { width: 1120, height: 380 }
-        : block.width === 'half'
-          ? { width: 320, height: 196 }
-          : { width: 660, height: 250 },
+        ? deckChartSizing.sizeByKey.get(block.key) ?? DECK_CHART_SIZES.full
+        : resolveA4ChartSize(block, a4Paired),
   });
 
   const host = document.createElement('div');
