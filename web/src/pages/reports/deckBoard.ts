@@ -44,7 +44,7 @@ const LOG_LINE = 24;
 const LOG_MAX_LINES = 6;
 /** Plot height of a compact chart (pie, donut, short bar) in a board cell. */
 export const BOARD_CHART_HEIGHT = 200;
-const TIMELINE_EVENT = 56;
+const TIMELINE_EVENT = 52;
 const TIMELINE_MAX_EVENTS = 5;
 
 const BOARD_TYPES = new Set([
@@ -78,7 +78,8 @@ export function deckBodyHeight(block: ResolvedBlock, span: number): number | nul
     }
     case 'timeline': {
       const events = (data as TimelineBlockData).events?.length ?? 0;
-      return events === 0 || events > TIMELINE_MAX_EVENTS ? null : 24 + events * TIMELINE_EVENT;
+      // Header row and the date line above it, then one row per event.
+      return events === 0 || events > TIMELINE_MAX_EVENTS ? null : 64 + events * TIMELINE_EVENT;
     }
     case 'scorecard':
       return 180;

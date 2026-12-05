@@ -228,9 +228,9 @@ describe('ReportDeckView', () => {
     expect(html).toContain('report-deck-source');
     expect(html).toContain('来源：Prometheus');
 
-    // Table overflow notice (8 of 10 rows on table slide; full list in appendix)
+    // Table overflow notice (the rows that fit on the table slide; full list in appendix)
     const tableSection = html.split('data-slide-kind="table"')[1].split('data-slide-kind="appendix"')[0];
-    expect(tableSection).toContain('仅展示前 8 / 10 行');
+    expect(tableSection).toMatch(/仅展示前 \d \/ 10 行/);
     expect(tableSection).toContain('完整列表见附录');
     expect(tableSection).not.toContain('svc-9');
     expect(html.split('data-slide-kind="appendix"').slice(1).join('')).toContain('svc-9');

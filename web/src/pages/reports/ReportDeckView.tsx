@@ -26,12 +26,31 @@ import { formatMetricValue, formatUnitLabel } from './format';
 import { usePageLabels } from './labels';
 import { DECK_LAYOUT, DECK_SLOTS } from './layoutTokens';
 import type { Deck, DeckPage } from './reportDeck';
-import { prepareDocTimelineEvents, resolveExportTimezone, type ReportAppendix, type ReportFigure } from './reportDoc';
+import { prepareDocTimelineEvents, resolveExportTimezone, type ReportAppendix, type ReportFigure, type ReportKpi } from './reportDoc';
 
 /** A short table opens its rows toward the template's table rhythm instead of hugging the panel top. */
-function deckRowRhythm(rows: number): CSSProperties | undefined {
+function DeckKpiCard({ kpi }: { kpi: ReportKpi }) {
+  const visLen = labelVisualLength(kpi.value);
+  const symbol = kpiStatusSymbol(kpi.tone);
+  return (
+    <div className="report-deck-kpi">
+      <div className="report-deck-kpi-label">{kpi.label}</div>
+      <div className={cx('report-deck-kpi-value', kpiToneClass[kpi.tone], visLen > 13 ? 'is-xlong' : visLen > 9 && 'is-long')}>
+        {kpi.value}
+      </div>
+      {kpi.compare && (
+        <div className={cx('report-deck-kpi-compare', kpi.tone !== 'neutral' && kpiToneClass[kpi.tone])}>
+          {symbol && <span className="report-deck-kpi-symbol" aria-hidden>{symbol}</span>}
+          <span>{kpi.compare}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function deckRowRhythm(rows: number, space = 320): CSSProperties | undefined {
   if (rows <= 0 || rows > 5) return undefined;
-  return { ['--deck-row-h' as string]: `${Math.min(88, Math.floor(320 / rows))}px` } as CSSProperties;
+  return { ['--deck-row-h' as string]: `${Math.min(88, Math.floor(space / rows))}px` } as CSSProperties;
 }
 import type {
   ActionListBlockData,
@@ -468,7 +487,7 @@ function timelineNodeTone(kind: string): 'is-bad' | 'is-warn' | 'is-ok' | 'is-ac
   }
 }
 
-function DeckTimelineBlock({ data, allowHorizontal }: { data: TimelineBlockData; allowHorizontal: boolean }) {
+function DeckTimelineBlock({ data, allowHorizontal, rowLimit = 8 }: { data: TimelineBlockData; allowHorizontal: boolean; rowLimit?: number }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
   const { timezone } = usePageRenderContext();
@@ -479,7 +498,7 @@ function DeckTimelineBlock({ data, allowHorizontal }: { data: TimelineBlockData;
     return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
   }
   if (hasPhaseTimeline(events)) {
-    return <PhaseTimeline data={data} variant="deck" maxRows={8} />;
+    return <PhaseTimeline data={data} variant="deck" maxRows={rowLimit} />;
   }
   const fallback = t('table.values.unknown');
   const resolved = events.map(ev => ({
@@ -638,7 +657,16 @@ function DeckActionListTable({ data }: { data: ActionListBlockData }) {
   );
 }
 
-function DeckBlockBody({ block, allowHorizontalTimeline = false }: { block: ResolvedBlock; allowHorizontalTimeline?: boolean }) {
+function DeckBlockBody({
+  block,
+  allowHorizontalTimeline = false,
+  rowLimit,
+}: {
+  block: ResolvedBlock;
+  allowHorizontalTimeline?: boolean;
+  /** Rows the deck budgeted for a phased timeline, which keeps all events to draw its phase strip. */
+  rowLimit?: number;
+}) {
   const data = block.data ?? {};
 
   if (block.type === 'table') {
@@ -655,7 +683,7 @@ function DeckBlockBody({ block, allowHorizontalTimeline = false }: { block: Reso
     return isRca ? <DeckRcaRankingTable data={rankData} /> : <RankingBlock data={rankData} />;
   }
   if (block.type === 'timeline') {
-    return <DeckTimelineBlock data={data as TimelineBlockData} allowHorizontal={allowHorizontalTimeline} />;
+    return <DeckTimelineBlock data={data as TimelineBlockData} allowHorizontal={allowHorizontalTimeline} rowLimit={rowLimit} />;
   }
   if (block.type === 'waterfall') {
     return <DeckWaterfallTable data={data as WaterfallBlockData} />;
@@ -949,28 +977,9 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                       className="report-deck-kpi-row"
                       style={{ gridTemplateColumns: `repeat(${Math.min(4, page.kpis.length)}, minmax(0, 1fr))` }}
                     >
-                      {page.kpis.map((kpi, kIdx) => {
-                        const visLen = labelVisualLength(kpi.value);
-                        const symbol = kpiStatusSymbol(kpi.tone);
-                        return (
-                          <div key={kIdx} className="report-deck-kpi">
-                            <div className="report-deck-kpi-label">{kpi.label}</div>
-                            <div
-                              className={cx(
-                                'report-deck-kpi-value',
-                                kpiToneClass[kpi.tone],
-                                visLen > 13 ? 'is-xlong' : visLen > 9 && 'is-long',
-                              )}
-                            >
-                              {kpi.value}
-                            </div>
-                            <div className={cx('report-deck-kpi-compare', kpi.tone !== 'neutral' && kpiToneClass[kpi.tone])}>
-                              {symbol && <span className="report-deck-kpi-symbol" aria-hidden>{symbol}</span>}
-                              <span>{kpi.compare}</span>
-                            </div>
-                          </div>
-                        );
-                      })}
+                      {page.kpis.map((kpi, kIdx) => (
+                        <DeckKpiCard key={kIdx} kpi={kpi} />
+                      ))}
                     </div>
                   )}
 
@@ -1203,7 +1212,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                   className={cx('report-deck-table-stage', `is-${page.layout}`)}
                   data-table-layout={page.layout}
                 >
-                  <div className="report-deck-panel report-deck-table-main">
+                  <div className={cx('report-deck-panel report-deck-table-main', page.kpis && page.kpis.length > 0 && 'is-hero')}>
                     {page.table.number > 0 && (
                       <div className="report-deck-table-caption">
                         <span className="report-deck-fig-num">{t('doc.table.prefix', { number: page.table.number })}</span>
@@ -1211,10 +1220,21 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                       </div>
                     )}
 
+                    {page.kpis && page.kpis.length > 0 ? (
+                      <div
+                        className="report-deck-kpi-row report-deck-hero-kpis"
+                        data-deck-block={page.table.block.type}
+                        style={{ gridTemplateColumns: `repeat(${page.kpis.length}, minmax(0, 1fr))` }}
+                      >
+                        {page.kpis.map((kpi, kIdx) => (
+                          <DeckKpiCard key={kIdx} kpi={kpi} />
+                        ))}
+                      </div>
+                    ) : (
                     <div
                       className="report-deck-table-body"
                       data-deck-block={page.table.block.type}
-                      style={deckRowRhythm(page.shownRows)}
+                      style={deckRowRhythm(page.shownRows, page.rowSpace)}
                       data-nowrap-cols={nowrapCols || undefined}
                       data-deck-dense={
                         page.table.block.type === 'text' &&
@@ -1226,8 +1246,10 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                       <DeckBlockBody
                         block={page.table.block}
                         allowHorizontalTimeline={allowHorizontalTimeline}
+                        rowLimit={page.shownRows}
                       />
                     </div>
+                    )}
 
                     {page.layout !== 'summary' && (hasMore || page.table.source) && (
                       <div className="report-deck-table-meta">
