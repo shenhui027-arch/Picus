@@ -469,8 +469,8 @@ func (m *Module) follow(reportID int64, e agent.Event, end bool) {
 // steerSession tracks the opening clues and the live clues in delivery order.
 type steerSession struct {
 	steering *agent.Steering
-	snapshot []SteerNote // nil until the opening read completes
-	notes    []SteerNote // buffered while snapshot is nil, delivered thereafter
+	snapshot []SteerNote    // nil until the opening read completes
+	notes    []SteerNote    // buffered while snapshot is nil, delivered thereafter
 	noted    []notedEpisode // the system notes about group members, with the episode each described
 }
 

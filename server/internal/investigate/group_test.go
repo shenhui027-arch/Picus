@@ -791,8 +791,8 @@ func TestSeenEpisodesTellRecurrencesApart(t *testing.T) {
 	r := Report{Status: StatusAwaitingReview, ReasonParams: params}
 	later := again.Add(20 * time.Minute)
 	cases := []struct {
-		name           string
-		gm             incidents.GroupMember
+		name          string
+		gm            incidents.GroupMember
 		saw, recurred bool
 	}{
 		{"same episode", incidents.GroupMember{Incident: incidents.Incident{ID: 2, StartedAt: first}, EpisodeStartedAt: &again}, true, false},
