@@ -73,6 +73,8 @@ func build(name string, end time.Time) Scenario {
 		services = g.noisyRoot(true)
 	case "s19":
 		services = g.quietChange()
+	case "s20":
+		services = g.roleChange()
 	default:
 		panic("logeval: unknown scenario " + name)
 	}
@@ -968,6 +970,36 @@ func (g *scenarioWriter) quietChange() []string {
 	})
 	g.burst(30, g.s.FaultAt.Add(35*time.Second), g.s.End, "storefront", "checkout-timeout", "warn", func(t time.Time) string {
 		return stamp(t) + " POST /api/checkout upstream timed out after 15s"
+	})
+	return services
+}
+
+// roleChange: a cache's clients flood the logs with hundreds of thousands of retries, while the
+// cause is one info line among the cache's own busy info stream: it stepped down to a replica.
+func (g *scenarioWriter) roleChange() []string {
+	services := []string{"order-svc", "cache-svc"}
+	g.meta("重试洪流里的一行角色切换", "客户端几十万行写失败重试；根因只是缓存自己 info 流里的一行主从角色切换", "order-svc", "cache-svc", "role changed: master -> replica", "role-change")
+	g.burst(400*30, g.s.Start, g.s.End, "cache-svc", "accepted", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s * Accepted connection from %s:%d", stamp(t), g.ip(), g.n(30000, 65000))
+	})
+	g.burst(60*30, g.s.Start, g.s.End, "cache-svc", "closed", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s * Client closed connection id=%d", stamp(t), g.n(1, 999999))
+	})
+	g.burst(2*30, g.s.Start, g.s.End, "cache-svc", "bgsave", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s * Background saving terminated with success, %d keys", stamp(t), g.n(10000, 99999))
+	})
+	g.burst(300*30, g.s.Start, g.s.End, "order-svc", "order-ok", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s INFO order %d placed in %dms", stamp(t), g.n(1, 999999), g.n(5, 90))
+	})
+	t := g.s.FaultAt
+	g.add(t, "cache-svc", "role-change", "info", stamp(t)+" * role changed: master -> replica, replicating from 10.20.3.7:6379")
+	// Every write after the switch is retried until it gives up; the flood dwarfs everything else.
+	count := 300000 - len(g.s.Lines) - 400
+	g.burst(count, t.Add(time.Second), g.s.End, "order-svc", "retry", "warn", func(t time.Time) string {
+		return fmt.Sprintf("%s WARN cache write failed, retrying (attempt %d): READONLY You can't write against a read only replica", stamp(t), g.n(1, 20))
+	})
+	g.burst(400, t.Add(time.Minute), g.s.End, "order-svc", "gave-up", "error", func(t time.Time) string {
+		return fmt.Sprintf("%s ERROR order %d failed: cache write retries exhausted", stamp(t), g.n(1, 999999))
 	})
 	return services
 }

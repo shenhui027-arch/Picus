@@ -127,17 +127,21 @@ type overviewUnmerged struct {
 }
 
 type overviewScan struct {
-	Queries                int              `json:"queries"`
-	LinesRead              int              `json:"lines_read"`
-	SevereComplete         bool             `json:"severe_complete"`
-	OtherSampled           bool             `json:"other_sampled"`
-	BaselineSevereComplete bool             `json:"baseline_severe_complete"`
-	BaselineOtherSampled   bool             `json:"baseline_other_sampled"`
-	Peeled                 []overviewPeeled `json:"peeled"`
-	LimitsHit              []string         `json:"limits_hit"`
-	Failed                 []overviewFailed `json:"failed"`
-	FaultSevereComplete    bool             `json:"fault_severe_complete"`
-	Gaps                   []overviewGap    `json:"gaps"`
+	Queries                int  `json:"queries"`
+	LinesRead              int  `json:"lines_read"`
+	SevereComplete         bool `json:"severe_complete"`
+	OtherSampled           bool `json:"other_sampled"`
+	BaselineSevereComplete bool `json:"baseline_severe_complete"`
+	BaselineOtherSampled   bool `json:"baseline_other_sampled"`
+	// The sampled info-and-below classes of a window had every line outside their flooding
+	// templates read whole, so a one-off line was not left to the sample.
+	OtherRareComplete         bool             `json:"other_rare_complete"`
+	BaselineOtherRareComplete bool             `json:"baseline_other_rare_complete"`
+	Peeled                    []overviewPeeled `json:"peeled"`
+	LimitsHit                 []string         `json:"limits_hit"`
+	Failed                    []overviewFailed `json:"failed"`
+	FaultSevereComplete       bool             `json:"fault_severe_complete"`
+	Gaps                      []overviewGap    `json:"gaps"`
 }
 
 type overviewGap struct {
@@ -582,7 +586,9 @@ type overviewFetch struct {
 	peeled   []overviewPeeled
 	complete bool
 	sampled  bool
-	missing  []timeRange
+	// rareComplete: the class was sampled, but every line outside its flooding templates was read.
+	rareComplete bool
+	missing      []timeRange
 }
 
 func overviewEntries(lines []lokiLine, job overviewJob, weight float64) []logpattern.Entry {
@@ -773,80 +779,30 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 		lines, physical, complete, missing := overviewSampleSlices(ctx, m, b, job, n, sampleBudget/n)
 		result.sampled = true
 		result.complete, result.missing = complete, missing
-		if physical > 0 {
-			result.entries = overviewEntries(lines, job, float64(job.count)/float64(physical))
+		if physical == 0 {
+			return result
 		}
+		if complete {
+			if entries, ok := overviewRareRest(ctx, m, b, selector, job, lines, physical); ok {
+				result.entries, result.rareComplete = entries, true
+				return result
+			}
+		}
+		result.entries = overviewEntries(lines, job, float64(job.count)/float64(physical))
 		return result
 	}
 	n := max(1, min(maxPeelSlices, int(math.Ceil(job.span.end.Sub(job.span.start).Minutes()))))
 	sample, _, complete, missing := overviewSampleSlices(ctx, m, b, job, n, peelSliceLines)
 	result.complete, result.missing = complete, missing
-	miner := logpattern.NewMiner()
-	owners := make([]*logpattern.Template, len(sample))
-	for i, entry := range overviewEntries(sample, job, 1) {
-		owners[i] = miner.Add(entry)
-	}
-	templates := miner.Templates()
-	sort.SliceStable(templates, func(i, j int) bool {
-		a, c := templates[i], templates[j]
-		if a.Seen[job.window] != c.Seen[job.window] {
-			return a.Seen[job.window] > c.Seen[job.window]
-		}
-		return a.ID() < c.ID()
-	})
-	anchors := make(map[string][]string)
-	anchorCount := 0
-	covered := make([]bool, len(sample))
-	coveredCount := 0
-	for _, template := range templates {
-		if anchorCount >= maxPeeled || float64(coveredCount) >= peelCoverage*float64(len(sample)) {
-			break
-		}
-		anchor := template.Anchor()
-		if template.Service == "" || anchor == "" || float64(template.Seen[job.window]) < 0.05*float64(len(sample)) {
-			continue
-		}
-		newLines := 0
-		for i, line := range sample {
-			if !covered[i] && line.labels[serviceLabel] == template.Service && strings.Contains(line.line, anchor) {
-				newLines++
-			}
-		}
-		if newLines == 0 {
-			continue
-		}
-		anchors[template.Service] = append(anchors[template.Service], anchor)
-		anchorCount++
-		for i, line := range sample {
-			if !covered[i] && line.labels[serviceLabel] == template.Service && strings.Contains(line.line, anchor) {
-				covered[i] = true
-				coveredCount++
-			}
-		}
-	}
+	anchors, owners := overviewPeelAnchors(sample, job)
 	if len(anchors) == 0 {
 		result.entries = overviewEdges(ctx, m, b, job.query, job)
 		result.complete = false
 		result.missing = append(result.missing, job.span)
 		return result
 	}
-	services := make([]string, 0, len(anchors))
-	for service := range anchors {
-		services = append(services, service)
-	}
-	sort.Strings(services)
-	servicePatterns := make([]string, 0, len(services))
-	restQueries := make([]string, 0, len(services)+1)
-	for _, service := range services {
-		narrowed := overviewServiceSelector(selector, serviceLabel, service)
-		classQuery := narrowed + job.class.pipeline
-		restQueries = append(restQueries, overviewFilters(narrowed, classQuery, anchors[service], ""))
-		servicePatterns = append(servicePatterns, regexp.QuoteMeta(service))
-	}
-	// Other services must keep every phrase, including phrases that flood a peeled service.
-	otherSelector := overviewSelectorMatcher(selector, serviceLabel+"!~"+strconv.Quote(strings.Join(servicePatterns, "|")))
-	restQueries = append(restQueries, otherSelector+job.class.pipeline)
-	for _, restQuery := range restQueries {
+	services := overviewAnchorServices(anchors)
+	for _, restQuery := range overviewRestQueries(selector, job, anchors) {
 		restCount, err := b.count(ctx, m, restQuery, job.span)
 		if err != nil {
 			result.complete = false
@@ -981,6 +937,133 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 		}
 	}
 	return result
+}
+
+// overviewPeelAnchors picks the phrases of the templates that flood a sample, a few per service,
+// until they cover most of it. owners maps each sample line to its template.
+func overviewPeelAnchors(sample []lokiLine, job overviewJob) (map[string][]string, []*logpattern.Template) {
+	serviceLabel := job.serviceLabel
+	miner := logpattern.NewMiner()
+	owners := make([]*logpattern.Template, len(sample))
+	for i, entry := range overviewEntries(sample, job, 1) {
+		owners[i] = miner.Add(entry)
+	}
+	templates := miner.Templates()
+	sort.SliceStable(templates, func(i, j int) bool {
+		a, c := templates[i], templates[j]
+		if a.Seen[job.window] != c.Seen[job.window] {
+			return a.Seen[job.window] > c.Seen[job.window]
+		}
+		return a.ID() < c.ID()
+	})
+	anchors := make(map[string][]string)
+	anchorCount := 0
+	covered := make([]bool, len(sample))
+	coveredCount := 0
+	for _, template := range templates {
+		if anchorCount >= maxPeeled || float64(coveredCount) >= peelCoverage*float64(len(sample)) {
+			break
+		}
+		anchor := template.Anchor()
+		if template.Service == "" || anchor == "" || float64(template.Seen[job.window]) < 0.05*float64(len(sample)) {
+			continue
+		}
+		newLines := 0
+		for i, line := range sample {
+			if !covered[i] && line.labels[serviceLabel] == template.Service && strings.Contains(line.line, anchor) {
+				newLines++
+			}
+		}
+		if newLines == 0 {
+			continue
+		}
+		anchors[template.Service] = append(anchors[template.Service], anchor)
+		anchorCount++
+		for i, line := range sample {
+			if !covered[i] && line.labels[serviceLabel] == template.Service && strings.Contains(line.line, anchor) {
+				covered[i] = true
+				coveredCount++
+			}
+		}
+	}
+	return anchors, owners
+}
+
+func overviewAnchorServices(anchors map[string][]string) []string {
+	services := make([]string, 0, len(anchors))
+	for service := range anchors {
+		services = append(services, service)
+	}
+	sort.Strings(services)
+	return services
+}
+
+// overviewRestQueries select the lines of a class that none of the anchors match: one query per
+// anchored service, and one for every other service, which keeps all of its lines.
+func overviewRestQueries(selector string, job overviewJob, anchors map[string][]string) []string {
+	services := overviewAnchorServices(anchors)
+	servicePatterns := make([]string, 0, len(services))
+	restQueries := make([]string, 0, len(services)+1)
+	for _, service := range services {
+		narrowed := overviewServiceSelector(selector, job.serviceLabel, service)
+		classQuery := narrowed + job.class.pipeline
+		restQueries = append(restQueries, overviewFilters(narrowed, classQuery, anchors[service], ""))
+		servicePatterns = append(servicePatterns, regexp.QuoteMeta(service))
+	}
+	// Other services must keep every phrase, including phrases that flood a peeled service.
+	otherSelector := overviewSelectorMatcher(selector, job.serviceLabel+"!~"+strconv.Quote(strings.Join(servicePatterns, "|")))
+	return append(restQueries, otherSelector+job.class.pipeline)
+}
+
+// overviewRareRest keeps a one-off line of a sampled class: the templates that flood the sample
+// stay estimated from it, and every other line of the class is read whole. ok is false when the
+// rest is too large to read, or a read fails; the caller then keeps the plain sample.
+func overviewRareRest(ctx context.Context, m *Module, b *lokiBudget, selector string, job overviewJob, sample []lokiLine, physical int) ([]logpattern.Entry, bool) {
+	anchors, _ := overviewPeelAnchors(sample, job)
+	if len(anchors) == 0 {
+		return nil, false
+	}
+	queries := overviewRestQueries(selector, job, anchors)
+	counts := make([]int64, len(queries))
+	var restTotal int64
+	for i, query := range queries {
+		count, err := b.count(ctx, m, query, job.span)
+		if err != nil {
+			return nil, false
+		}
+		counts[i] = count
+		restTotal += count
+		if restTotal > lowFullCap {
+			return nil, false
+		}
+	}
+	var entries []logpattern.Entry
+	for i, query := range queries {
+		if counts[i] == 0 {
+			continue
+		}
+		// One line of headroom: a read that stops at its cap cannot prove it reached the end.
+		lines, all, err := b.all(ctx, m, query, job.span, lowFullCap+1)
+		if err != nil || !all {
+			return nil, false
+		}
+		entries = append(entries, overviewEntries(lines, job, 1)...)
+	}
+	// The rest was read whole, so only the anchored lines of the sample stand for the others.
+	var flood []lokiLine
+	for _, line := range sample {
+		for _, anchor := range anchors[line.labels[job.serviceLabel]] {
+			if strings.Contains(line.line, anchor) {
+				flood = append(flood, line)
+				break
+			}
+		}
+	}
+	if floodTotal := job.count - restTotal; floodTotal > 0 && len(flood) > 0 {
+		floodPhysical := float64(len(flood)) * float64(physical) / float64(len(sample))
+		entries = append(entries, overviewEntries(flood, job, float64(floodTotal)/floodPhysical)...)
+	}
+	return entries, true
 }
 
 func overviewLevelFilter(levels map[string]bool) string {
@@ -1164,6 +1247,7 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 	severeComplete, otherSampled := true, false
 	baselineSevereComplete, baselineOtherSampled := true, false
 	faultSevereComplete, faultOtherSampled := true, false
+	faultOtherRare, baselineOtherRare := true, true
 	for i, result := range fetched {
 		entries = append(entries, result.entries...)
 		peeled = append(peeled, result.peeled...)
@@ -1180,9 +1264,11 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 			otherSampled = otherSampled || sampled
 			if jobs[i].window == logpattern.Baseline {
 				baselineOtherSampled = baselineOtherSampled || sampled
+				baselineOtherRare = baselineOtherRare && (!sampled || result.rareComplete)
 			}
 			if jobs[i].window == logpattern.Fault {
 				faultOtherSampled = faultOtherSampled || sampled
+				faultOtherRare = faultOtherRare && (!sampled || result.rareComplete)
 			}
 		}
 		if result.complete {
@@ -1304,6 +1390,7 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 	body.Scan.OtherSampled = otherSampled
 	body.Scan.BaselineSevereComplete = baselineSevereComplete
 	body.Scan.BaselineOtherSampled = baselineOtherSampled
+	body.Scan.OtherRareComplete, body.Scan.BaselineOtherRareComplete = faultOtherRare, baselineOtherRare
 	body.Scan.Peeled = peeled
 	body.Scan.FaultSevereComplete = faultSevereComplete
 	body.Scan.Gaps = gaps

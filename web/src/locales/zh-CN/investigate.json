@@ -383,7 +383,8 @@
     },
     "otherLevels": {
       "exact": "其他级别精确",
-      "sampled_estimate": "其他级别抽样估算"
+      "sampled_estimate": "其他级别抽样估算",
+      "flood_estimated": "其他级别刷屏模板估算、其余读全"
     },
     "lines_other": "{{mark}}{{lines}} 行 / 基线 {{baseline}}"
   },
