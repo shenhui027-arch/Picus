@@ -662,6 +662,9 @@ func TestAlertSignalChartWhenNoRangeQueryWasCited(t *testing.T) {
 			if b.State != "ok" || len(list(data["series"])) == 0 || record(data["threshold"])["value"] != 0.05 {
 				t.Fatalf("alert signal chart should carry the series and the alert threshold: %+v", b)
 			}
+			if text := str(record(data["highlight"])["text"]); !strings.HasPrefix(text, "Alert metric for context, not investigation evidence") {
+				t.Fatalf("alert signal chart should say it is context, not evidence: %q", text)
+			}
 			return
 		}
 	}

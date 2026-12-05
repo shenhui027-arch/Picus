@@ -185,6 +185,11 @@ func reportChartMetadata(block Block, resolved *ResolvedBlock, language string) 
 	if summary.Total > 0 {
 		data["coverage"] = summary
 	}
+	if block.Ref == "prom:"+AlertChartRef {
+		// Drawn from the alert rule, not from anything the investigation queried.
+		addChartNotice(data, reportText(language, "告警指标，仅作背景，不是调查证据",
+			"告警指標，僅作背景，不是調查證據", "Alert metric for context, not investigation evidence"))
+	}
 	if block.TitleKey != "templates.titles.error-latency-dual-axis" || block.SecondaryRef != nil {
 		return
 	}
@@ -194,12 +199,16 @@ func reportChartMetadata(block Block, resolved *ResolvedBlock, language string) 
 		resolved.Title = reportText(language, "延迟", "延遲", "Latency")
 	}
 	resolved.TitleKey = ""
+	addChartNotice(data, missingChartSignal(str(data["unit"]), language))
+}
+
+// addChartNotice puts a notice at the start of the chart caption.
+func addChartNotice(data map[string]any, notice string) {
 	highlight := record(data["highlight"])
 	if highlight == nil {
 		highlight = map[string]any{}
 		data["highlight"] = highlight
 	}
-	notice := missingChartSignal(str(data["unit"]), language)
 	highlight["text"] = strings.Join(appendRef([]string{notice}, str(highlight["text"])), " · ")
 }
 
