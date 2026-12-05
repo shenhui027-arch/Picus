@@ -1,10 +1,11 @@
 import { useMemo, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useTimezone } from '../../lib/session';
 import { PageRenderContext, type RefSourceMeta } from './blocks/RichText';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
-import { buildDeck } from './reportDeck';
+import { buildDeck, DECK_HEIGHT, DECK_WIDTH } from './reportDeck';
 import { ReportDeckView } from './ReportDeckView';
-import { buildVersionExportDoc } from './reportDoc';
+import { buildVersionExportDoc, resolveExportTimezone } from './reportDoc';
 import { ReportDocumentView } from './ReportDocumentView';
 import type { EvidenceBlockData, VersionExport } from './types';
 
@@ -25,8 +26,10 @@ export function ReportExportDocument({
 }) {
   void theme;
   const { i18n } = useTranslation('reports');
+  const siteTz = useTimezone();
 
   const lang = data.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
+  const effectiveTz = resolveExportTimezone(data.timezone, data.snapshot.timezone, siteTz);
 
   const renderContextValue = useMemo(() => {
     const sources = new Map<string, RefSourceMeta>();
@@ -47,32 +50,39 @@ export function ReportExportDocument({
     }
     return {
       sources,
-      timezone: data.timezone,
+      timezone: effectiveTz,
       staticMode: true,
       exportTheme: 'light' as const,
       prerenderedCharts,
     };
-  }, [data.snapshot.blocks, data.snapshot.sources, data.timezone, prerenderedCharts]);
+  }, [data.snapshot.blocks, data.snapshot.sources, effectiveTz, prerenderedCharts]);
 
   const reportDoc = useMemo(
-    () => buildVersionExportDoc(data, lang, templateKey),
-    [data, lang, templateKey],
+    () => buildVersionExportDoc(data, lang, templateKey, siteTz),
+    [data, lang, siteTz, templateKey],
   );
 
   const deck = useMemo(
-    () => (layout === 'slides' ? buildDeck(reportDoc, lang, data.timezone) : null),
-    [data.timezone, lang, layout, reportDoc],
+    () => (layout === 'slides' ? buildDeck(reportDoc, lang, effectiveTz) : null),
+    [effectiveTz, lang, layout, reportDoc],
   );
 
   if (layout === 'slides' && deck) {
     const scale = slideScale ?? 1;
     const isScaled = scale < 0.999;
+    const slideGap = 24;
+    const slideCount = deck.pages.length;
+    const unscaledHeight = slideCount * DECK_HEIGHT + Math.max(0, slideCount - 1) * slideGap;
     return (
       <PageRenderContext.Provider value={renderContextValue}>
         {isScaled ? (
           <div
             className="report-deck-scale-wrap is-scaled"
-            style={{ '--deck-scale': scale } as CSSProperties}
+            style={{
+              '--deck-scale': scale,
+              width: `${Math.round(DECK_WIDTH * scale)}px`,
+              height: `${Math.ceil(unscaledHeight * scale)}px`,
+            } as CSSProperties}
           >
             <ReportDeckView deck={deck} />
           </div>

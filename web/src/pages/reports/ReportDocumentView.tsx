@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useTimezone } from '../../lib/session';
 import { cx } from '../../ui/cx';
 import {
   ActionListBlock,
@@ -13,6 +14,7 @@ import {
   TextBlock,
 } from './blocks/CoreBlocks';
 import { PageRenderContext, usePageRenderContext } from './blocks/RichText';
+import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import {
   ChartBlock,
   LogExcerptBlock,
@@ -22,9 +24,17 @@ import {
 } from './blocks/VisualBlocks';
 import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
-import { formatMetricValue } from './format';
+import { formatMetricValue, formatUnitLabel } from './format';
 import { usePageLabels } from './labels';
-import { prepareDocTimelineEvents, type ReportDoc, type ReportFigure, type ReportSection, type ReportTable } from './reportDoc';
+import {
+  prepareDocTimelineEvents,
+  resolveExportTimezone,
+  type ReportDoc,
+  type ReportFigure,
+  type ReportSection,
+  type ReportSectionItem,
+  type ReportTable,
+} from './reportDoc';
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -56,7 +66,8 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
   const shortTitle = escapeCssString(doc.meta.header.split(' · ')[0] || doc.cover.title);
   const headerRight = escapeCssString(`${doc.cover.classification} · ${doc.cover.status}`);
   const footerLeft = escapeCssString(`Picus · ${doc.cover.reportNo} · ${doc.cover.version}`);
-  const footerMid = escapeCssString(doc.meta.footer.split(' · ').slice(3).join(' · '));
+  // Labelled time only; the AI notice already sits on the cover.
+  const footerMid = escapeCssString(doc.meta.footer.split(' · ')[3] ?? doc.cover.timestamp.value);
   const pageExpr = isEn
     ? '"Page " counter(page) " / " counter(pages)'
     : '"第 " counter(page) " / " counter(pages) " 页"';
@@ -65,11 +76,20 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
 @page {
   size: A4 portrait;
   margin: 22mm 18mm 20mm 18mm;
+  background: #ffffff;
+  color-scheme: light;
   @top-left {
     content: "${shortTitle}";
     font-family: var(--font-sans);
     font-size: 8pt;
-    color: #64748B;
+    color: #475569;
+    border-bottom: 0.5pt solid #E8EDF3;
+    padding-bottom: 4pt;
+    margin-bottom: 6pt;
+    vertical-align: bottom;
+  }
+  @top-center {
+    content: "";
     border-bottom: 0.5pt solid #E8EDF3;
     padding-bottom: 4pt;
     margin-bottom: 6pt;
@@ -79,7 +99,7 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
     content: "${headerRight}";
     font-family: var(--font-sans);
     font-size: 8pt;
-    color: #64748B;
+    color: #475569;
     border-bottom: 0.5pt solid #E8EDF3;
     padding-bottom: 4pt;
     margin-bottom: 6pt;
@@ -89,7 +109,7 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
     content: "${footerLeft}";
     font-family: var(--font-sans);
     font-size: 8pt;
-    color: #64748B;
+    color: #475569;
     border-top: 0.5pt solid #E8EDF3;
     padding-top: 4pt;
     vertical-align: top;
@@ -98,7 +118,7 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
     content: "${footerMid}";
     font-family: var(--font-sans);
     font-size: 8pt;
-    color: #64748B;
+    color: #475569;
     border-top: 0.5pt solid #E8EDF3;
     padding-top: 4pt;
     vertical-align: top;
@@ -116,13 +136,19 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
 
 @page :first {
   margin: 20mm 18mm 20mm 18mm;
+  background: #ffffff;
+  color-scheme: light;
   @top-left { content: none; border: none; }
+  @top-center { content: none; border: none; }
   @top-right { content: none; border: none; }
 }
 
 @page cover {
   margin: 20mm 18mm 20mm 18mm;
+  background: #ffffff;
+  color-scheme: light;
   @top-left { content: none; border: none; }
+  @top-center { content: none; border: none; }
   @top-right { content: none; border: none; }
 }
 `;
@@ -179,9 +205,41 @@ function StaticWaterfallList({ data }: { data: WaterfallBlockData }) {
   );
 }
 
+const DOC_NOWRAP_COLS = new Set([
+  'at',
+  'finished_at',
+  'due',
+  'kind',
+  'type',
+  'status',
+  'previous_status',
+  'change',
+  'owner',
+  'object',
+  'severity',
+  'level',
+  'postmortem',
+]);
+
+function stripRedundantAxisUnits(data: ChartBlockData, pre?: PrerenderedChart): ChartBlockData {
+  if (!pre || !data.axis_units || pre.visuals.length === 0) return data;
+  const allHaveUnit = pre.visuals.every(vis => {
+    const unitTag = formatUnitLabel(vis.unit);
+    if (!unitTag) return true;
+    const name = vis.name.trim();
+    return name.endsWith(`(${unitTag})`) || name.endsWith(`（${unitTag}）`);
+  });
+  return allHaveUnit ? { ...data, axis_units: undefined } : data;
+}
+
 function DocumentFigure({ fig, isPair }: { fig: ReportFigure; isPair?: boolean }) {
   const { t } = useTranslation('reports');
+  const { prerenderedCharts } = usePageRenderContext();
   const { block } = fig;
+  const chartData =
+    block.type === 'chart'
+      ? stripRedundantAxisUnits((block.data ?? {}) as ChartBlockData, prerenderedCharts?.get(block.key))
+      : undefined;
 
   return (
     <figure className={cx('report-doc-figure', isPair && 'is-half')} data-figure-number={fig.number}>
@@ -194,9 +252,9 @@ function DocumentFigure({ fig, isPair }: { fig: ReportFigure; isPair?: boolean }
       </figcaption>
 
       <div className="report-doc-figure-canvas">
-        {block.type === 'chart' && (
+        {block.type === 'chart' && chartData && (
           <ChartBlock
-            data={(block.data ?? {}) as ChartBlockData}
+            data={chartData}
             blockKey={block.key}
             compact={isPair}
             hideToolbar
@@ -219,14 +277,21 @@ function DocumentFigure({ fig, isPair }: { fig: ReportFigure; isPair?: boolean }
 function DocumentTable({ tbl }: { tbl: ReportTable }) {
   const { t } = useTranslation('reports');
   const { block } = tbl;
+  const nowrapCols =
+    block.type === 'table'
+      ? ((block.data ?? {}) as TableBlockData).columns
+          ?.map((col, idx) => (DOC_NOWRAP_COLS.has(col.key) ? String(idx + 1) : ''))
+          .filter(Boolean)
+          .join(' ')
+      : '';
 
   return (
-    <div className="report-doc-table-wrap" data-table-number={tbl.number}>
+    <div className="report-doc-table-wrap" data-table-number={tbl.number} data-block-type={block.type}>
       <div className="report-doc-table-caption">
         <span className="report-doc-caption-num">{t('doc.table.prefix', { number: tbl.number })}</span>
         <span>{tbl.caption}</span>
       </div>
-      <div className="report-doc-table-body">
+      <div className="report-doc-table-body" data-nowrap-cols={nowrapCols || undefined}>
         {block.type === 'table' && (
           <TableBlock data={(block.data ?? {}) as TableBlockData} blockKey={block.key} truncated={block.truncated} />
         )}
@@ -269,6 +334,8 @@ function DocumentTimeline({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
   const { timezone } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const effectiveTz = resolveExportTimezone(timezone, siteTz);
   const events = data.events ?? [];
   if (events.length === 0) {
     return <p className="report-doc-muted">{t('blocks.missingData')}</p>;
@@ -284,7 +351,7 @@ function DocumentTimeline({ data }: { data: TimelineBlockData }) {
     label: resolveTimelineEvent(ev, fallback),
     ref: ev.ref,
   }));
-  const { sameDay, date, rows } = prepareDocTimelineEvents(resolved, timezone || 'UTC');
+  const { sameDay, date, rows } = prepareDocTimelineEvents(resolved, effectiveTz);
 
   return (
     <div className="report-doc-timeline-wrap">
@@ -356,8 +423,39 @@ function groupSectionFigures(figures: ReportFigure[]): ReportFigure[][] {
   return groups;
 }
 
+type SectionRenderNode =
+  | { kind: 'figurePair'; figures: [ReportFigure, ReportFigure] }
+  | { kind: 'figure'; figure: ReportFigure }
+  | { kind: 'table'; table: ReportTable }
+  | { kind: 'block'; block: ResolvedBlock };
+
+function groupSectionItems(items: ReportSectionItem[]): SectionRenderNode[] {
+  const nodes: SectionRenderNode[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const cur = items[i];
+    const next = items[i + 1];
+    if (
+      cur.kind === 'figure' &&
+      next?.kind === 'figure' &&
+      cur.figure.block.width === 'half' &&
+      next.figure.block.width === 'half'
+    ) {
+      nodes.push({ kind: 'figurePair', figures: [cur.figure, next.figure] });
+      i += 1;
+    } else if (cur.kind === 'figure') {
+      nodes.push({ kind: 'figure', figure: cur.figure });
+    } else if (cur.kind === 'table') {
+      nodes.push({ kind: 'table', table: cur.table });
+    } else {
+      nodes.push({ kind: 'block', block: cur.block });
+    }
+  }
+  return nodes;
+}
+
 function DocumentSection({ section }: { section: ReportSection }) {
-  const figGroups = groupSectionFigures(section.figures);
+  const orderedNodes = section.items && section.items.length > 0 ? groupSectionItems(section.items) : null;
+  const figGroups = orderedNodes ? null : groupSectionFigures(section.figures);
   return (
     <section id={`sec-${section.number}`} className="report-doc-section" data-section-number={section.number}>
       <h2 className="report-doc-section-title">
@@ -373,24 +471,46 @@ function DocumentSection({ section }: { section: ReportSection }) {
         </div>
       )}
 
-      {figGroups.map((pair, idx) =>
-        pair.length === 2 ? (
-          <div key={`pair-${idx}`} className="report-doc-figure-pair">
-            <DocumentFigure fig={pair[0]} isPair />
-            <DocumentFigure fig={pair[1]} isPair />
-          </div>
-        ) : (
-          <DocumentFigure key={`fig-${pair[0].number}`} fig={pair[0]} />
-        ),
+      {orderedNodes ? (
+        orderedNodes.map((node, idx) => {
+          if (node.kind === 'figurePair') {
+            return (
+              <div key={`pair-${idx}`} className="report-doc-figure-pair">
+                <DocumentFigure fig={node.figures[0]} isPair />
+                <DocumentFigure fig={node.figures[1]} isPair />
+              </div>
+            );
+          }
+          if (node.kind === 'figure') {
+            return <DocumentFigure key={`fig-${node.figure.number}`} fig={node.figure} />;
+          }
+          if (node.kind === 'table') {
+            return <DocumentTable key={`tbl-${node.table.number}`} tbl={node.table} />;
+          }
+          return <DocumentBlock key={node.block.key} block={node.block} />;
+        })
+      ) : (
+        <>
+          {figGroups!.map((pair, idx) =>
+            pair.length === 2 ? (
+              <div key={`pair-${idx}`} className="report-doc-figure-pair">
+                <DocumentFigure fig={pair[0]} isPair />
+                <DocumentFigure fig={pair[1]} isPair />
+              </div>
+            ) : (
+              <DocumentFigure key={`fig-${pair[0].number}`} fig={pair[0]} />
+            ),
+          )}
+
+          {section.tables.map(tbl => (
+            <DocumentTable key={`tbl-${tbl.number}`} tbl={tbl} />
+          ))}
+
+          {section.blocks.map(block => (
+            <DocumentBlock key={block.key} block={block} />
+          ))}
+        </>
       )}
-
-      {section.tables.map(tbl => (
-        <DocumentTable key={`tbl-${tbl.number}`} tbl={tbl} />
-      ))}
-
-      {section.blocks.map(block => (
-        <DocumentBlock key={block.key} block={block} />
-      ))}
     </section>
   );
 }
@@ -411,15 +531,18 @@ export const kpiToneClass: Record<'ok' | 'warn' | 'bad' | 'neutral', string> = {
 export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
   const { t, i18n } = useTranslation('reports');
   const parentCtx = usePageRenderContext();
+  const siteTz = useTimezone();
+  const effectiveTz = resolveExportTimezone(parentCtx.timezone, doc.meta.timezone, siteTz);
 
   const staticCtx = useMemo(
     () => ({
       ...parentCtx,
+      timezone: effectiveTz,
       staticMode: true,
       exportTheme: 'light' as const,
       onInspectRef: undefined,
     }),
-    [parentCtx],
+    [effectiveTz, parentCtx],
   );
 
   const isEn =
@@ -449,8 +572,8 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
         </header>
         <footer className="report-doc-running-footer">{doc.meta.footer}</footer>
 
-        <div className={cx('report-doc-first-page', isLongDoc && 'report-doc-split-cover')}>
-          <header className={cx('report-doc-cover', isLongDoc && 'report-doc-cover-break')}>
+        <div className={cx('report-doc-first-page', isLongDoc && 'report-doc-cover-break')}>
+          <header className="report-doc-cover">
             <div className="report-doc-cover-bar">
               <div className="report-doc-brand">
                 <span className="report-doc-brand-stripe" aria-hidden />
@@ -587,7 +710,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
               </div>
             )}
 
-            {doc.sections.length >= 4 && (
+            {doc.sections.length >= 3 && (
               <nav className="report-doc-toc" aria-label={t('doc.summary.toc')}>
                 <span className="report-doc-toc-label">{t('doc.summary.toc')}</span>
                 <ol className="report-doc-toc-list">

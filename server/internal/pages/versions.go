@@ -274,7 +274,9 @@ type versionExport struct {
 	Language    string    `json:"language"`
 	Status      string    `json:"status"`
 	Object      string    `json:"object,omitempty"`
-	Snapshot    Snapshot  `json:"snapshot"`
+	// TemplateKey lets the document and deck pick their sections without guessing from block keys.
+	TemplateKey string   `json:"template_key,omitempty"`
+	Snapshot    Snapshot `json:"snapshot"`
 }
 
 func (s *Service) exportVersion(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -311,6 +313,6 @@ func makeVersionExport(page pageDetail, now time.Time, siteZone string) versionE
 	}
 	return versionExport{
 		ID: page.ID, Version: page.Version, PublishedAt: page.PublishedAt, ExportedAt: now,
-		Timezone: snapshot.Timezone, Language: page.Language, Status: page.Status, Object: page.Object, Snapshot: snapshot,
+		Timezone: snapshot.Timezone, Language: page.Language, Status: page.Status, Object: page.Object, TemplateKey: MigrateTemplateKey(page.TemplateKey), Snapshot: snapshot,
 	}
 }

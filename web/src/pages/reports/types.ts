@@ -698,5 +698,7 @@ export interface VersionExport {
   language: string;
   status: string;
   object?: string;
+  /** Current (migrated) template key; absent for pages published without a template. */
+  template_key?: string;
   snapshot: PageSnapshot;
 }

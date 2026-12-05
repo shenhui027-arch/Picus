@@ -11,7 +11,7 @@ html[data-theme='light'],
   --color-line-strong: #cbd5e1;
   --color-fg: #0f172a;
   --color-muted: #475569;
-  --color-dim: #64748b;
+  --color-dim: #475569;
   --color-accent: #4f46e5;
   --color-accent-fg: #4f46e5;
   --color-accent-soft: #eef2ff;
@@ -148,9 +148,16 @@ body {
 }
 
 @media print {
+  @page {
+    background: #ffffff;
+    color-scheme: light;
+  }
+
+  :root,
   html,
   body {
-    background: #ffffff;
+    color-scheme: light !important;
+    background: #ffffff !important;
   }
 
   .report-export-page {

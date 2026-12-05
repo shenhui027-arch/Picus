@@ -83,6 +83,11 @@ export interface ReportKpi {
   tone: 'ok' | 'warn' | 'bad' | 'neutral';
 }
 
+export type ReportSectionItem =
+  | { kind: 'figure'; figure: ReportFigure }
+  | { kind: 'table'; table: ReportTable }
+  | { kind: 'block'; block: ResolvedBlock };
+
 export interface ReportSection {
   number: string; // "1", "1.1"
   title: string; // an assertion, not a noun
@@ -90,6 +95,7 @@ export interface ReportSection {
   figures: ReportFigure[];
   tables: ReportTable[];
   blocks: ResolvedBlock[]; // other blocks rendered as is (text, lists, evidence rows)
+  items?: ReportSectionItem[];
 }
 
 export interface ReportFigure {
@@ -118,6 +124,7 @@ export interface ReportMeta {
   footer: string;
   aiUnconfirmed: boolean;
   footerNotice?: string;
+  timezone?: string;
   figures: { number: number; caption: string }[];
   tables: { number: number; caption: string }[];
 }
@@ -157,9 +164,9 @@ export const TEMPLATE_SECTIONS: Record<string, SectionSpec[]> = {
     { number: '4', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },
   ],
   'service-health': [
-    { number: '1', titleKey: 'doc.sections.errorSignals', blockKeys: ['signals', 'error_rate'] },
+    { number: '1', titleKey: 'doc.sections.requestsErrorsLatency', blockKeys: ['quantiles', 'qps', 'signals', 'error_rate'] },
     { number: '2', titleKey: 'doc.sections.errorDistribution', blockKeys: ['error_groups'] },
-    { number: '3', titleKey: 'doc.sections.latencyHotspots', blockKeys: ['hotspots', 'topology', 'trace'] },
+    { number: '3', titleKey: 'doc.sections.latencyHotspots', blockKeys: ['hotspots', 'topology', 'trace', 'actions'] },
     { number: '4', titleKey: 'doc.sections.latencyDistribution', blockKeys: ['distribution'] },
     { number: '5', titleKey: 'doc.sections.logEvidence', blockKeys: ['logs'] },
   ],
@@ -433,7 +440,7 @@ function formatDurationSec(seconds: number, isEn: boolean, isTraditional = false
   return remMins > 0 ? `${sign}${hours} ${hour} ${remMins} 分` : `${sign}${hours} ${hour}`;
 }
 
-function formatDocMetric(value: unknown, unit: string | undefined, isEn: boolean, empty = '—'): string {
+export function formatDocMetric(value: unknown, unit: string | undefined, isEn: boolean, empty = '—'): string {
   if (value === null || value === undefined || value === '') return empty;
   if (typeof value === 'string') return value;
   if (typeof value === 'boolean') return isEn ? (value ? 'Yes' : 'No') : value ? '是' : '否';
@@ -487,14 +494,27 @@ function formatDocMetric(value: unknown, unit: string | undefined, isEn: boolean
   return u ? `${num} ${u}` : num;
 }
 
-function safeTimezone(tz: string | undefined): string {
-  const candidate = (tz || '').trim() || 'UTC';
-  try {
-    new Intl.DateTimeFormat('en-CA', { timeZone: candidate });
-    return candidate;
-  } catch {
-    return 'UTC';
+/** Resolves the effective timezone for exports: export tz -> snapshot tz -> site tz -> browser local tz -> 'UTC'. */
+export function resolveExportTimezone(
+  exportTz?: string,
+  snapshotTz?: string,
+  siteTz?: string,
+): string {
+  const browserTz =
+    typeof Intl !== 'undefined'
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone
+      : undefined;
+  for (const raw of [exportTz, snapshotTz, siteTz, browserTz, 'UTC']) {
+    const candidate = (raw ?? '').trim();
+    if (!candidate) continue;
+    try {
+      new Intl.DateTimeFormat('en-CA', { timeZone: candidate });
+      return candidate;
+    } catch {
+      // Fall through to next candidate.
+    }
   }
+  return 'UTC';
 }
 
 function dateParts(input: string | number | Date, tz: string): { date: string; time: string; compactDate: string } | null {
@@ -541,7 +561,7 @@ export function referenceTopologyLabel(
   for (const ref of block.refs ?? []) {
     const meta = sourceMeta(ref);
     if (meta?.kind !== 'reference') continue;
-    const tz = safeTimezone(timezone);
+    const tz = resolveExportTimezone(timezone);
     const captured = formatAbsDateTime(meta.captured_at, tz);
     const note = tr('topology.referenceNote');
     return {
@@ -575,7 +595,7 @@ export function prepareDocTimelineEvents(
   events: { at: number; kind: string; label: string; ref?: string }[],
   timezone: string,
 ): { sameDay: boolean; date?: string; rows: DocTimelineRow[] } {
-  const tz = safeTimezone(timezone);
+  const tz = resolveExportTimezone(timezone);
   const parsed = events.map(ev => ({
     ev,
     parts: dateParts(ev.at, tz),
@@ -730,6 +750,8 @@ function inferTemplateKey(snapshot: PageSnapshotExt, explicitKey: string): strin
   if (keys.has('candidates') || keys.has('verification') || snapshot.header.verdict !== undefined) {
     return 'rca-investigation';
   }
+  // service-error-spike, latency-degradation and the dual-axis card were merged into service-health.
+  if (keys.has('signals') || keys.has('quantiles') || keys.has('qps')) return 'service-health';
   if (keys.has('error_groups') || (keys.has('error_rate') && keys.has('trace'))) return 'service-error-spike';
   if (keys.has('quantiles') || keys.has('distribution')) return 'latency-degradation';
   if (keys.has('signals')) return 'error-latency-dual-axis';
@@ -865,7 +887,6 @@ function buildFigureSubcaption(block: ResolvedBlock, tz: string): string | undef
     if (window) parts.push(`${window.start}–${window.end}`);
   } else if (block.type === 'chart' || block.type === 'sparkline') {
     const chart = (block.data ?? {}) as ChartBlockDataExt;
-    if (chart.unit) parts.push(chart.unit);
     if (chart.window) {
       const p = formatPeriodPair(new Date(chart.window[0]).toISOString(), new Date(chart.window[1]).toISOString(), tz);
       if (p) parts.push(`${p.start}–${p.end}`);
@@ -1036,7 +1057,18 @@ function buildKpis(
           compare = `${cmpLabel} ${formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn)}`;
         }
         const resolvedTone = item.compare.tone;
-        tone = resolvedTone === 'bad' || resolvedTone === 'ok' || resolvedTone === 'warn' ? resolvedTone : 'neutral';
+        if (
+          resolvedTone === 'ok' &&
+          item.polarity === 'lower_better' &&
+          typeof item.value === 'number' &&
+          item.value > 0 &&
+          item.compare.kind !== 'threshold' &&
+          item.compare.kind !== 'target'
+        ) {
+          tone = 'neutral';
+        } else {
+          tone = resolvedTone === 'bad' || resolvedTone === 'ok' || resolvedTone === 'warn' ? resolvedTone : 'neutral';
+        }
       } else if (item.pick === 'detect_seconds') {
         compare = t.tr('pages.postmortem.detectHint');
       } else if (item.pick === 'recover_seconds') {
@@ -1139,9 +1171,14 @@ function formatEvidenceFindingPure(
 
 /* ---------- Main pure builder ---------- */
 
-export function buildVersionExportDoc(data: VersionExport, language: string, templateKey?: string): ReportDoc {
+export function buildVersionExportDoc(
+  data: VersionExport,
+  language: string,
+  templateKey?: string,
+  siteTimezone?: string,
+): ReportDoc {
   const { snapshot, id, status, object, version } = data;
-  const resolvedKey = templateKey || inferTemplateKey(snapshot, '');
+  const resolvedKey = inferTemplateKey(snapshot, templateKey || data.template_key || '');
   const prefix =
     resolvedKey === 'incident-postmortem' ? 'PM' : resolvedKey === 'rca-investigation' ? 'INC' : 'RPT';
   const enrichedSnapshot: PageSnapshotExt = {
@@ -1158,7 +1195,7 @@ export function buildVersionExportDoc(data: VersionExport, language: string, tem
     enrichedSnapshot,
     resolvedKey,
     language,
-    data.timezone || snapshot.timezone || 'UTC',
+    resolveExportTimezone(data.timezone, snapshot.timezone, siteTimezone),
     data.published_at,
   );
 }
@@ -1172,7 +1209,7 @@ export function buildReportDoc(
   publishedAt?: string,
 ): ReportDoc {
   const snap = snapshot as PageSnapshotExt;
-  const tz = safeTimezone(timezone || snap.timezone);
+  const tz = resolveExportTimezone(timezone, snap.timezone);
   const t = createTranslator(language, tz);
   const resolvedKey = inferTemplateKey(snap, templateKey);
 
@@ -1305,6 +1342,7 @@ export function buildReportDoc(
     const figures: ReportFigure[] = [];
     const tables: ReportTable[] = [];
     const otherBlocks: ResolvedBlock[] = [];
+    const items: ReportSectionItem[] = [];
     const lead: string[] = [];
 
     for (const block of group.blocks) {
@@ -1314,7 +1352,9 @@ export function buildReportDoc(
         const caption = reference?.title ?? deriveFigureCaption(block, t, tz);
         const subcaption = reference?.note ?? buildFigureSubcaption(block, tz);
         const source = buildSourceLine(block.refs, sourceRefToEntry, t, tz);
-        figures.push({ number: figSeq, caption, subcaption, source, block });
+        const figure: ReportFigure = { number: figSeq, caption, subcaption, source, block };
+        figures.push(figure);
+        items.push({ kind: 'figure', figure });
         metaFigures.push({ number: figSeq, caption });
       } else if (isTableBlock(block)) {
         tblSeq += 1;
@@ -1322,10 +1362,13 @@ export function buildReportDoc(
           ? stripTrailingPunct(block.takeaway)
           : block.title || t.tr('doc.table.defaultCaption');
         const source = (block.refs?.length ?? 0) > 0 ? buildSourceLine(block.refs, sourceRefToEntry, t, tz) : undefined;
-        tables.push({ number: tblSeq, caption, source, block });
+        const table: ReportTable = { number: tblSeq, caption, source, block };
+        tables.push(table);
+        items.push({ kind: 'table', table });
         metaTables.push({ number: tblSeq, caption });
       } else {
         otherBlocks.push(block);
+        items.push({ kind: 'block', block });
       }
     }
 
@@ -1348,6 +1391,7 @@ export function buildReportDoc(
       figures,
       tables,
       blocks: otherBlocks,
+      items,
     };
   });
 
@@ -1687,6 +1731,7 @@ export function buildReportDoc(
     footer: footerParts.join(' · '),
     aiUnconfirmed: isAiUnconfirmed,
     ...(footerNotice ? { footerNotice } : {}),
+    timezone: tz,
     figures: metaFigures,
     tables: metaTables,
   };

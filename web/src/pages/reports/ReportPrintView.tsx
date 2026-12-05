@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
+import { useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, EmptyState, Segmented, Spinner, Tooltip, toast } from '../../ui';
 import { cx } from '../../ui/cx';
 import { describeError, useVersionExport } from './api';
@@ -12,8 +13,9 @@ import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { downloadOfflineHtml } from './exportHtml';
 import { usePageLabels } from './labels';
 import { buildDeck } from './reportDeck';
-import { buildVersionExportDoc } from './reportDoc';
+import { buildVersionExportDoc, resolveExportTimezone } from './reportDoc';
 import { ReportExportDocument } from './ReportExportDocument';
+import type { PageDetail } from './types';
 
 function PrintSkeleton({ label }: { label: string }) {
   return (
@@ -42,6 +44,7 @@ export function ReportPrintView({
 }) {
   const { t, i18n } = useTranslation('reports');
   const { resolveLabel, resolveSliceLabel } = usePageLabels();
+  const siteTz = useTimezone();
   const queryClient = useQueryClient();
   const exportQuery = useVersionExport(pageId, version);
   const [layout, setLayout] = useState<'slides' | 'document'>(initialLayout);
@@ -51,6 +54,13 @@ export function ReportPrintView({
   const [renderingCharts, setRenderingCharts] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [slideScale, setSlideScale] = useState(1);
+
+  useEffect(() => {
+    document.documentElement.classList.add('report-print-active');
+    return () => {
+      document.documentElement.classList.remove('report-print-active');
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const el = stageRef.current;
@@ -70,12 +80,20 @@ export function ReportPrintView({
   }, [layout]);
 
   const exportData = exportQuery.data;
+  const lang = exportData?.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
+  const effectiveTz = exportData
+    ? resolveExportTimezone(exportData.timezone, exportData.snapshot.timezone, siteTz)
+    : siteTz;
+
+  const exportDoc = useMemo(
+    () => (exportData ? buildVersionExportDoc(exportData, lang, undefined, siteTz) : null),
+    [exportData, lang, siteTz],
+  );
+
   const deckChartSizes = useMemo(() => {
     const sizes = new Map<string, { width: number; height?: number }>();
-    if (!exportData || layout !== 'slides') return sizes;
-    const lang = exportData.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
-    const doc = buildVersionExportDoc(exportData, lang);
-    const deck = buildDeck(doc, lang, exportData.timezone);
+    if (!exportDoc || layout !== 'slides') return sizes;
+    const deck = buildDeck(exportDoc, lang, effectiveTz);
     for (const page of deck.pages) {
       if (page.kind !== 'figure') continue;
       const isPair = page.figures.length >= 2;
@@ -91,7 +109,7 @@ export function ReportPrintView({
       }
     }
     return sizes;
-  }, [exportData, i18n.language, i18n.resolvedLanguage, layout]);
+  }, [effectiveTz, exportDoc, lang, layout]);
 
   useEffect(() => {
     if (!exportData) {
@@ -112,8 +130,8 @@ export function ReportPrintView({
         prerenderSnapshotCharts(localized, {
           theme: 'light',
           mode: chartMode,
-          timezone: exportData.timezone,
-          language: exportData.language || i18n.resolvedLanguage || i18n.language,
+          timezone: effectiveTz,
+          language: lang,
           resolveSliceLabel,
           sizeForBlock: block =>
             layout === 'slides'
@@ -135,13 +153,13 @@ export function ReportPrintView({
     return () => {
       cancelled = true;
     };
-  }, [deckChartSizes, exportData, i18n.language, i18n.resolvedLanguage, layout, resolveLabel, resolveSliceLabel, t]);
+  }, [deckChartSizes, effectiveTz, exportData, lang, layout, resolveLabel, resolveSliceLabel, t]);
 
   const handleDownloadHtml = async () => {
     if (!exportQuery.data || downloadingHtml) return;
     setDownloadingHtml(true);
     try {
-      await downloadOfflineHtml(exportQuery.data, queryClient, { theme: 'light', layout: 'document' });
+      await downloadOfflineHtml(exportQuery.data, queryClient, { theme: 'light', layout });
       toast({ title: t('export.htmlDownloaded'), tone: 'ok' });
     } catch (err) {
       toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
@@ -166,67 +184,88 @@ export function ReportPrintView({
     }
   };
 
+  const cachedDetail =
+    queryClient.getQueryData<PageDetail>(['pages', 'detail', pageId, version]) ??
+    queryClient.getQueryData<PageDetail>(['pages', 'detail', pageId, 'current']);
+  const hasError = !exportQuery.isPending && (exportQuery.isError || !exportQuery.data);
   const isVersionUnavailable =
     exportQuery.error instanceof ApiError && exportQuery.error.code === 'pages.version_unavailable';
   const is404 = exportQuery.error instanceof ApiError && exportQuery.error.status === 404;
+  const isAlreadyLatest =
+    !isVersionUnavailable &&
+    (backTo === `/reports/${pageId}` ||
+      (cachedDetail ? version >= cachedDetail.current_version : version <= 1));
+  const reportTitle =
+    exportDoc?.cover.title ||
+    (cachedDetail ? resolveLabel(cachedDetail.title_key, cachedDetail.title) : '');
 
   return (
-    <div className="report-print-overlay fixed inset-0 z-40 overflow-y-auto bg-bg print:static print:inset-auto print:z-auto print:overflow-visible print:bg-white">
+    <div
+      className="report-print-overlay report-theme-light fixed inset-0 z-40 overflow-y-auto bg-white print:static print:inset-auto print:z-auto print:overflow-visible print:bg-white"
+      style={{ colorScheme: 'light' }}
+    >
 
       <div className="sticky top-0 z-10 border-b border-line bg-panel/95 px-4 py-2.5 backdrop-blur md:px-7 print:hidden">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
             <Link to={backTo} className={buttonClass({ variant: 'ghost', size: 'sm' })}>
               <ArrowLeft size={13} aria-hidden />
               <span>{t('export.backToReport')}</span>
             </Link>
             <Badge tone="neutral">{`v${version}`}</Badge>
-            <span className="hidden text-xs font-medium text-muted sm:inline">
-              {t('export.printTitle')}
+            {reportTitle && (
+              <span className="hidden max-w-[260px] truncate text-xs font-semibold text-fg sm:inline" title={reportTitle}>
+                {reportTitle}
+              </span>
+            )}
+            <span className="hidden text-xs font-medium text-muted md:inline">
+              {layout === 'slides' ? t('export.slidesPreviewTitle') : t('export.docPreviewTitle')}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented
-              label={t('export.layoutLabel')}
-              value={layout}
-              onChange={setLayout}
-              options={[
-                { value: 'document', label: t('export.layoutDocument') },
-                { value: 'slides', label: t('export.layoutSlides') },
-              ]}
-            />
-            <Tooltip content={t('export.wordHint')}>
-              <Button
-                variant="secondary"
-                disabled={!exportQuery.data || downloadingWord}
-                onClick={() => void handleDownloadWord()}
-              >
-                {downloadingWord ? <Spinner size={12} /> : <FileText size={13} aria-hidden />}
-                <span>{t('export.word')}</span>
-              </Button>
-            </Tooltip>
-            <Tooltip content={t('export.htmlLightHint')}>
-              <Button
-                variant="secondary"
-                disabled={!exportQuery.data || downloadingHtml}
-                onClick={() => void handleDownloadHtml()}
-              >
-                {downloadingHtml ? <Spinner size={12} /> : <FileCode size={13} aria-hidden />}
-                <span>{t('export.html')}</span>
-              </Button>
-            </Tooltip>
-            <Tooltip content={t('export.printHint')}>
-              <Button
-                variant="primary"
-                disabled={!exportQuery.data || renderingCharts}
-                onClick={() => window.print()}
-              >
-                {renderingCharts ? <Spinner size={12} /> : <Printer size={13} aria-hidden />}
-                <span>{t('export.printAction')}</span>
-              </Button>
-            </Tooltip>
-          </div>
+          {!hasError && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented
+                label={t('export.layoutLabel')}
+                value={layout}
+                onChange={setLayout}
+                options={[
+                  { value: 'document', label: t('export.layoutDocument') },
+                  { value: 'slides', label: t('export.layoutSlides') },
+                ]}
+              />
+              <Tooltip content={t('export.wordHint')}>
+                <Button
+                  variant="secondary"
+                  disabled={!exportQuery.data || downloadingWord}
+                  onClick={() => void handleDownloadWord()}
+                >
+                  {downloadingWord ? <Spinner size={12} /> : <FileText size={13} aria-hidden />}
+                  <span>{t('export.word')}</span>
+                </Button>
+              </Tooltip>
+              <Tooltip content={t('export.htmlLightHint')}>
+                <Button
+                  variant="secondary"
+                  disabled={!exportQuery.data || downloadingHtml}
+                  onClick={() => void handleDownloadHtml()}
+                >
+                  {downloadingHtml ? <Spinner size={12} /> : <FileCode size={13} aria-hidden />}
+                  <span>{t('export.html')}</span>
+                </Button>
+              </Tooltip>
+              <Tooltip content={t('export.printHint')}>
+                <Button
+                  variant="primary"
+                  disabled={!exportQuery.data || renderingCharts}
+                  onClick={() => window.print()}
+                >
+                  {renderingCharts ? <Spinner size={12} /> : <Printer size={13} aria-hidden />}
+                  <span>{t('export.printAction')}</span>
+                </Button>
+              </Tooltip>
+            </div>
+          )}
         </div>
       </div>
 
@@ -235,40 +274,59 @@ export function ReportPrintView({
           ref={stageRef}
           className={cx(
             'report-print-sheet mx-auto print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none',
-            layout === 'slides'
-              ? 'max-w-[1280px]'
-              : 'report-theme-light max-w-[210mm] rounded-[4px] border border-line bg-white px-7 py-8 shadow-2xl shadow-black/25 sm:px-12 sm:py-10',
+            hasError
+              ? 'max-w-[560px]'
+              : layout === 'slides'
+                ? 'max-w-[1280px]'
+                : 'report-theme-light max-w-[210mm] rounded-[4px] border border-line bg-white px-7 py-8 shadow-2xl shadow-black/25 sm:px-12 sm:py-10',
           )}
         >
           {exportQuery.isPending ? (
             <PrintSkeleton label={t('common:loading')} />
-          ) : exportQuery.isError || !exportQuery.data ? (
-            <EmptyState
-              tone={is404 ? 'neutral' : 'bad'}
-              title={
-                isVersionUnavailable
-                  ? t('detail.versionUnavailableTitle')
+          ) : hasError || !exportQuery.data ? (
+            <div className="mx-auto max-w-[560px] rounded-[12px] border border-line bg-panel px-6 py-8 shadow-sm">
+              <EmptyState
+                tone={is404 ? 'neutral' : 'bad'}
+                title={
+                  isVersionUnavailable
+                    ? t('detail.versionUnavailableTitle')
+                    : is404
+                      ? t('detail.notFoundTitle')
+                      : t('export.loadFailed')
+                }
+                action={
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {isAlreadyLatest ? (
+                      <>
+                        <Link to={backTo} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                          {t('export.backToReport')}
+                        </Link>
+                        {is404 && (
+                          <Link to="/reports" className={buttonClass({ variant: 'ghost', size: 'sm' })}>
+                            {t('detail.backToGallery')}
+                          </Link>
+                        )}
+                      </>
+                    ) : (
+                      <Link to={`/reports/${pageId}`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                        {t('detail.backToLatest')}
+                      </Link>
+                    )}
+                    {!is404 && (
+                      <Button size="sm" variant="primary" onClick={() => void exportQuery.refetch()}>
+                        {t('gallery.retry')}
+                      </Button>
+                    )}
+                  </div>
+                }
+              >
+                {isVersionUnavailable
+                  ? t('detail.versionUnavailableHint')
                   : is404
-                    ? t('detail.notFoundTitle')
-                    : t('export.loadFailed')
-              }
-              action={
-                <div className="flex flex-wrap items-center gap-2">
-                  <Link to={`/reports/${pageId}`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
-                    {t('detail.backToLatest')}
-                  </Link>
-                  {!is404 && (
-                    <Button size="sm" variant="primary" onClick={() => void exportQuery.refetch()}>
-                      {t('gallery.retry')}
-                    </Button>
-                  )}
-                </div>
-              }
-            >
-              {isVersionUnavailable
-                ? t('detail.versionUnavailableHint')
-                : describeError(exportQuery.error, t('detail.notFoundHint'))}
-            </EmptyState>
+                    ? t('detail.notFoundHint')
+                    : describeError(exportQuery.error, t('gallery.loadFailedHint'))}
+              </EmptyState>
+            </div>
           ) : (
             <ReportExportDocument
               data={exportQuery.data}

@@ -1,4 +1,5 @@
 import { renderChartToSvgString } from '../../../../ui/chart/echartsCore';
+import { formatUnitLabel } from '../../format';
 import { createReportTranslator } from '../../reportDoc';
 import type { ChartBlockData, ResolvedBlock } from '../../types';
 import {
@@ -27,7 +28,31 @@ function escapeXml(raw: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function normalizeSvgViewport(svg: string, width: number, height: number): string {
+function dedupeVisualUnitLabels(
+  visuals: LineSeriesVisual[],
+  axisUnits?: [string, string],
+): LineSeriesVisual[] {
+  if (!axisUnits || visuals.length === 0) return visuals;
+  const stripped = visuals.map(vis => {
+    const unitTag = formatUnitLabel(vis.unit);
+    if (!unitTag) return vis.name;
+    const trimmed = vis.name.trim();
+    for (const suffix of [`(${unitTag})`, `（${unitTag}）`]) {
+      if (trimmed.endsWith(suffix)) {
+        const base = trimmed.slice(0, -suffix.length).trim();
+        if (base) return base;
+      }
+    }
+    return vis.name;
+  });
+  // Only strip when resulting names remain unique (StaticSeriesLegend keys rows on vis.name).
+  if (new Set(stripped).size === stripped.length) {
+    return visuals.map((vis, idx) => ({ ...vis, name: stripped[idx] }));
+  }
+  return visuals;
+}
+
+function normalizeSvgViewport(svg: string, width: number, height: number, isSlide = false): string {
   const stripped = svg.replace(/^\s*<\?xml[^>]*\?>\s*/i, '').trim();
   if (!stripped.startsWith('<svg')) return stripped;
   const openEnd = stripped.indexOf('>');
@@ -39,12 +64,19 @@ function normalizeSvgViewport(svg: string, width: number, height: number): strin
   if (!/\bpreserveAspectRatio=/i.test(openTag)) {
     openTag += ' preserveAspectRatio="xMidYMid meet"';
   }
+  const sizeDecl = isSlide
+    ? 'display:block;width:100%;max-height:100%;'
+    : 'display:block;width:100%;height:auto;';
   if (/\bstyle="[^"]*"/i.test(openTag)) {
     openTag = openTag.replace(/\bstyle="([^"]*)"/i, (_, existing: string) => {
-      return `style="${existing};display:block;width:100%;height:auto;"`;
+      const cleaned = existing
+        .replace(/(?:^|;)\s*(?:width|height)\s*:[^;]*/gi, '')
+        .replace(/^[\s;]+|[\s;]+$/g, '');
+      const prefix = cleaned ? `${cleaned};` : '';
+      return `style="${prefix}${sizeDecl}"`;
     });
   } else {
-    openTag += ' style="display:block;width:100%;height:auto;"';
+    openTag += ` style="${sizeDecl}"`;
   }
   return openTag + stripped.slice(openEnd);
 }
@@ -138,7 +170,9 @@ export async function renderSingleChartSvg(
   const chartTheme = reportChartTheme(mode);
   const kind = data.kind ?? 'line';
   const isTimeSeries = kind === 'line' || kind === 'area';
-  const visuals = isTimeSeries ? resolveLineSeriesVisuals(data, chartTheme, mode) : [];
+  const visuals = isTimeSeries
+    ? dedupeVisualUnitLabels(resolveLineSeriesVisuals(data, chartTheme, mode), data.axis_units)
+    : [];
   const compiled = compileChartOption(data, chartTheme, {
     mode,
     timezone: opts.timezone,
@@ -169,7 +203,7 @@ export async function renderSingleChartSvg(
   const height = Math.max(96, Math.round(opts.height ?? compiled.height));
   const rawSvg = await renderChartToSvgString(compiled.option, width, height, compiled.needsSankey);
   return {
-    svg: normalizeSvgViewport(rawSvg, width, height),
+    svg: normalizeSvgViewport(rawSvg, width, height, mode === 'slide-16x9'),
     width,
     height,
     visuals,

@@ -575,6 +575,8 @@
     "wordDownloaded": "Word report download started",
     "exportFailed": "Could not export report",
     "printTitle": "PDF Print Preview",
+    "docPreviewTitle": "A4 Document Preview",
+    "slidesPreviewTitle": "16:9 Slides Preview",
     "printAction": "Print / Save as PDF",
     "printHint": "Select \"Save as PDF\", enable Background graphics, and disable browser headers/footers; page numbers require Chromium 131+",
     "backToReport": "Back to report",
@@ -1545,6 +1547,7 @@
   },
   "deck": {
     "agendaTitle": "Agenda",
+    "actionsTitle": "Recommended Actions",
     "appendixShort": "App.",
     "appendixFullTables": "Full Data Tables",
     "readingNotes": "Key takeaways",

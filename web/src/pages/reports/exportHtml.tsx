@@ -9,7 +9,7 @@ import exportStylesCss from './exportStyles.css?raw';
 import { formatReportLabelParams } from './labels';
 import printCss from './print.css?raw';
 import { buildDeck } from './reportDeck';
-import { buildVersionExportDoc, type ReportDoc } from './reportDoc';
+import { buildVersionExportDoc, resolveExportTimezone, type ReportDoc } from './reportDoc';
 import { ReportExportDocument } from './ReportExportDocument';
 import type { VersionExport } from './types';
 
@@ -174,6 +174,8 @@ export async function downloadOfflineHtml(
 
   const layout = opts?.layout ?? 'document';
   const lang = data.language || i18n.resolvedLanguage || 'zh-CN';
+  const siteTz = queryClient.getQueryData<{ site?: { timezone?: string } }>(['system-info'])?.site?.timezone;
+  const effectiveTz = resolveExportTimezone(data.timezone, data.snapshot.timezone, siteTz);
   const tReports = i18n.getFixedT(lang, 'reports');
   const tInv = i18n.getFixedT(lang, 'investigate');
   const resolveLabel = (key?: string, fallback?: string, params?: Record<string, unknown>) => {
@@ -182,7 +184,7 @@ export async function downloadOfflineHtml(
       const code = key.slice('investigate.systemGaps.'.length);
       return tInv(`systemGaps.${code}`, { ...(params ?? {}), defaultValue: fallback || code });
     }
-    return tReports(key, { ...formatReportLabelParams(key, params, data.timezone), defaultValue: fallback || key });
+    return tReports(key, { ...formatReportLabelParams(key, params, effectiveTz), defaultValue: fallback || key });
   };
   const resolveSliceLabel = (key?: string, label?: string) => {
     if (key === 'pass' || key === 'warn' || key === 'fail' || key === 'nodata') {
@@ -200,10 +202,10 @@ export async function downloadOfflineHtml(
     resolveLabel,
     tReports,
   );
-  const doc = buildVersionExportDoc(data, lang);
+  const doc = buildVersionExportDoc(data, lang, undefined, siteTz);
   const chartSizes = new Map<string, { width: number; height?: number }>();
   if (layout === 'slides') {
-    const deck = buildDeck(doc, lang, data.timezone);
+    const deck = buildDeck(doc, lang, effectiveTz);
     for (const page of deck.pages) {
       if (page.kind !== 'figure') continue;
       const isPair = page.figures.length >= 2;
@@ -223,7 +225,7 @@ export async function downloadOfflineHtml(
   const prerenderedCharts = await prerenderSnapshotCharts(localized, {
     theme: 'light',
     mode: layout === 'slides' ? 'slide-16x9' : 'print-a4',
-    timezone: data.timezone,
+    timezone: effectiveTz,
     language: lang,
     resolveSliceLabel,
     sizeForBlock: block =>
