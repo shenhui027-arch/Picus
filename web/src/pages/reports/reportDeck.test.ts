@@ -101,8 +101,8 @@ function contentBlockCount(page: ReturnType<typeof buildDeck>['pages'][number]):
   if (page.kind === 'figure') {
     return page.figures.length + (page.notes.length > 0 ? 1 : 0);
   }
-  if (page.kind === 'table') {
-    return 1 + (page.aside ? 1 : 0) + (page.paired ? 1 : 0);
+  if (page.kind === 'board') {
+    return page.cells.length;
   }
   return 1;
 }
@@ -343,7 +343,7 @@ describe('reportDeck (buildDeck)', () => {
     expect(deck.footer.unconfirmed).toBe(false);
     expect(deck.footer.reportNo).toBe('RPT-12');
   });
-  it('sets a short key-value block beside the timeline instead of giving it a page', () => {
+  it('puts a short timeline and key-value block on one board slide instead of a page each', () => {
     const t0 = Date.parse('2026-11-25T13:48:00Z');
     const snap = makeBaseSnapshot({
       blocks: [
@@ -358,9 +358,12 @@ describe('reportDeck (buildDeck)', () => {
       ],
     });
     const deck = buildDeck(buildReportDoc(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
-    const tables = deck.pages.filter(page => page.kind === 'table');
-    expect(tables.map(page => page.table.block.key)).toEqual(['timeline']);
-    expect(tables[0].aside?.block.key).toBe('impact');
+    expect(deck.pages.filter(page => page.kind === 'table')).toHaveLength(0);
+    const boards = deck.pages.filter(page => page.kind === 'board');
+    expect(boards).toHaveLength(1);
+    if (boards[0].kind === 'board') {
+      expect(boards[0].cells.map(cell => cell.block.key)).toEqual(['timeline', 'impact']);
+    }
   });
 
   it('keeps KPIs without a value off the summary page', () => {
@@ -509,7 +512,7 @@ describe('reportDeck (buildDeck)', () => {
     }
   });
 
-  it('merges adjacent short ranking and waterfall blocks in the same section into a paired slide and gives standalone short tables a summary panel', () => {
+  it('packs adjacent short ranking and waterfall blocks in the same section onto a board slide and gives standalone short tables a summary panel', () => {
     const snap = makeBaseSnapshot({
       blocks: [
         {
@@ -544,11 +547,11 @@ describe('reportDeck (buildDeck)', () => {
       ],
     });
     const pairedDeck = buildDeck(buildReportDoc(snap, 'latency-degradation', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
-    const tablePages = pairedDeck.pages.filter(p => p.kind === 'table');
-    expect(tablePages).toHaveLength(1);
-    if (tablePages[0].kind === 'table') {
-      expect(tablePages[0].layout).toBe('paired');
-      expect(tablePages[0].paired?.table.block.key).toBe('trace');
+    expect(pairedDeck.pages.filter(p => p.kind === 'table')).toHaveLength(0);
+    const boardPages = pairedDeck.pages.filter(p => p.kind === 'board');
+    expect(boardPages).toHaveLength(1);
+    if (boardPages[0].kind === 'board') {
+      expect(boardPages[0].cells.map(cell => cell.block.key)).toEqual(['hotspots', 'trace']);
     }
 
     // Standalone short table -> layout 'summary' with summaryNotes (856 + 304)
