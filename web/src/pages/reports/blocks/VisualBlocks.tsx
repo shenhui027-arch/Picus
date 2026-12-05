@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink, Search } from 'lucide-react';
-import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { dayKey, formatClock, formatDateTime } from '../../../lib/format';
@@ -586,37 +586,84 @@ function clipTopologyLabel(text: string, maxPx: number): string {
 }
 
 /** Pure SVG 1–2 hop mini topology graph reusing the console's tier tokens. */
+/** Below this share of its natural width a left-to-right path is redrawn top to bottom. */
+const TOPOLOGY_MIN_SCALE = 0.85;
+const TOPOLOGY_SLOT_W = 148;
+const TOPOLOGY_VERTICAL_GAP = 52;
+const TOPOLOGY_VERTICAL_PAD = 12;
+
 export function TopologyBlock({ data }: { data: TopologyBlockData }) {
   const { t } = useTranslation('reports');
   const { t: tTopology } = useTranslation('topology', { useSuspense: false });
   const { staticMode } = usePageRenderContext();
   const nodes = data.nodes ?? [];
   const edges = data.edges ?? [];
+  const { hops, byHop, width: wideW, height: wideH, rowHeight: rowH, maxScale } = topologyShape(data);
+
+  // In a narrow rail a path of three or more hops would shrink its names past reading; there it runs
+  // top to bottom instead. Exports keep the left-to-right drawing they were laid out for.
+  const frame = useRef<HTMLDivElement | null>(null);
+  const [vertical, setVertical] = useState(false);
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!el || staticMode || hops.length < 3) {
+      setVertical(false);
+      return;
+    }
+    const measure = () => setVertical(el.clientWidth - 16 < wideW * TOPOLOGY_MIN_SCALE);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [staticMode, hops.length, wideW]);
+
   if (nodes.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
 
-  const { hops, byHop, width: svgW, height: svgH, rowHeight: rowH, maxScale } = topologyShape(data);
-  const colW = svgW / Math.max(1, hops.length);
-  const cardW = Math.min(124, Math.max(88, colW - 22));
   const cardH = 28;
-
   const pos = new Map<string, { x: number; y: number; w: number; h: number; node: TopologyNodeCard }>();
-  hops.forEach((hop, colIdx) => {
-    const list = byHop.get(hop)!;
-    const totalH = list.length * rowH;
-    const startY = (svgH - totalH) / 2 + (rowH - cardH) / 2;
-    list.forEach((node, rowIdx) => {
-      const id = String(node.id);
-      const x = colIdx * colW + (colW - cardW) / 2;
-      const y = startY + rowIdx * rowH;
-      pos.set(id, { x, y, w: cardW, h: cardH, node });
+  let svgW = wideW;
+  let svgH = wideH;
+  if (vertical) {
+    const slotW = TOPOLOGY_SLOT_W;
+    const cardW = slotW - 24;
+    const widest = Math.max(2, ...hops.map(hop => byHop.get(hop)!.length));
+    svgW = widest * slotW;
+    svgH = TOPOLOGY_VERTICAL_PAD * 2 + (hops.length - 1) * TOPOLOGY_VERTICAL_GAP + cardH;
+    hops.forEach((hop, rowIdx) => {
+      const list = byHop.get(hop)!;
+      const startX = (svgW - list.length * slotW) / 2;
+      list.forEach((node, colIdx) => {
+        pos.set(String(node.id), {
+          x: startX + colIdx * slotW + (slotW - cardW) / 2,
+          y: TOPOLOGY_VERTICAL_PAD + rowIdx * TOPOLOGY_VERTICAL_GAP,
+          w: cardW,
+          h: cardH,
+          node,
+        });
+      });
     });
-  });
+  } else {
+    const colW = svgW / Math.max(1, hops.length);
+    const cardW = Math.min(124, Math.max(88, colW - 22));
+    hops.forEach((hop, colIdx) => {
+      const list = byHop.get(hop)!;
+      const totalH = list.length * rowH;
+      const startY = (svgH - totalH) / 2 + (rowH - cardH) / 2;
+      list.forEach((node, rowIdx) => {
+        const id = String(node.id);
+        const x = colIdx * colW + (colW - cardW) / 2;
+        const y = startY + rowIdx * rowH;
+        pos.set(id, { x, y, w: cardW, h: cardH, node });
+      });
+    });
+  }
 
   return (
     <div className="flex h-full flex-col gap-2">
-      <div className="flex flex-1 items-center justify-center rounded-lg border border-panel-2 bg-bg/50 p-2">
+      <div ref={frame} className="flex flex-1 items-center justify-center rounded-lg border border-panel-2 bg-bg/50 p-2">
         {/* Drawn near its natural size: a two-node path stays a short band instead of being blown up to the card width. */}
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
@@ -629,13 +676,23 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
             const from = pos.get(edge.from);
             const to = pos.get(edge.to);
             if (!from || !to) return null;
-            // Leave from the side that faces the target, whichever way the columns fell.
-            const forward = from.x <= to.x;
-            const x1 = forward ? from.x + from.w : from.x;
-            const y1 = from.y + from.h / 2;
-            const x2 = forward ? to.x : to.x + to.w;
-            const y2 = to.y + to.h / 2;
-            const d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
+            // Leave from the side that faces the target, whichever way the columns (or rows) fell.
+            let d: string;
+            if (vertical) {
+              const down = from.y <= to.y;
+              const x1 = from.x + from.w / 2;
+              const y1 = down ? from.y + from.h : from.y;
+              const x2 = to.x + to.w / 2;
+              const y2 = down ? to.y : to.y + to.h;
+              d = `M${x1} ${y1} C${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}`;
+            } else {
+              const forward = from.x <= to.x;
+              const x1 = forward ? from.x + from.w : from.x;
+              const y1 = from.y + from.h / 2;
+              const x2 = forward ? to.x : to.x + to.w;
+              const y2 = to.y + to.h / 2;
+              d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
+            }
             const stroke =
               edge.state === 'bad'
                 ? 'var(--color-bad)'
