@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { A4_LAYOUT, DECK_LAYOUT, DECK_SLOTS, REPORT_SPACE } from './layoutTokens';
-import { buildDeck, DECK_LOG_LINES, DECK_TABLE_ROWS } from './reportDeck';
+import { actionsCoveredBySummary, buildDeck, DECK_LOG_LINES, DECK_TABLE_ROWS, shouldUseSectionDividers } from './reportDeck';
 import { buildReportDoc } from './reportDoc';
 import type { PageSnapshot } from './types';
 
@@ -608,5 +608,43 @@ describe('reportDeck (buildDeck)', () => {
       const chunkLines = ((lp.block.data as { lines?: unknown[] }).lines ?? []);
       expect(chunkLines.length).toBeLessThanOrEqual(DECK_LOG_LINES);
     }
+  });
+
+  it('inserts chapter dividers only for several chapters averaging three pages or more', () => {
+    expect(shouldUseSectionDividers([])).toBe(false);
+    expect(shouldUseSectionDividers([9])).toBe(false);
+    expect(shouldUseSectionDividers([2, 1, 3, 1, 1])).toBe(false);
+    expect(shouldUseSectionDividers([3, 3])).toBe(true);
+    expect(shouldUseSectionDividers([5, 1, 3])).toBe(true);
+  });
+
+  it('drops an action list page only when the summary already states every item', () => {
+    const block = (items: { kind: string; title: string; command?: string }[]) => ({
+      type: 'action_list' as const,
+      key: 'actions',
+      title: '建议动作',
+      width: 'full' as const,
+      state: 'ok' as const,
+      data: { items },
+    });
+    const recs = ['核查库存服务锁竞争与下游超时配置（只读）'];
+    expect(actionsCoveredBySummary(block([{ kind: 'read_only', title: '核查库存服务锁竞争与下游超时配置' }]), recs)).toBe(true);
+    expect(
+      actionsCoveredBySummary(
+        block([
+          { kind: 'read_only', title: '核查库存服务锁竞争与下游超时配置' },
+          { kind: 'manual', title: '扩容库存服务' },
+        ]),
+        recs,
+      ),
+    ).toBe(false);
+    // A command is detail the summary does not carry.
+    expect(
+      actionsCoveredBySummary(
+        block([{ kind: 'read_only', title: '核查库存服务锁竞争与下游超时配置', command: 'kubectl top pod' }]),
+        recs,
+      ),
+    ).toBe(false);
+    expect(actionsCoveredBySummary(block([]), recs)).toBe(false);
   });
 });

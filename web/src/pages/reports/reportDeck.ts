@@ -132,6 +132,7 @@ export type DeckPage =
       rhythm: 'anchor';
       title: string;
       nextStep?: string;
+      nextStepKind?: 'recommendation' | 'impact';
       meta: string;
       notice?: string;
     };
@@ -284,7 +285,14 @@ function normTitle(text: string): string {
   return text.replace(/[。.;；!！\s]+/g, ' ').trim().toLowerCase();
 }
 
-function actionsCoveredBySummary(block: ResolvedBlock, recommendations: string[]): boolean {
+/** Divider pages only pay off when there are several chapters averaging at least three pages each. */
+export function shouldUseSectionDividers(pagesPerSection: number[]): boolean {
+  if (pagesPerSection.length < 2) return false;
+  const total = pagesPerSection.reduce((sum, n) => sum + n, 0);
+  return total / pagesPerSection.length >= SECTION_DIVIDER_MIN_AVG_PAGES;
+}
+
+export function actionsCoveredBySummary(block: ResolvedBlock, recommendations: string[]): boolean {
   const items = ((block.data ?? {}) as ActionListBlockData).items ?? [];
   if (items.length === 0 || items.some(item => item.command)) return false;
   const recs = recommendations.map(normTitle);
@@ -450,8 +458,6 @@ function deriveTableSummaryNotes(
 
   if (block.takeaway) {
     pushNote(notes, block.takeaway, pageTitle, 3);
-  } else if (table.caption && normTitle(table.caption) !== normTitle(pageTitle)) {
-    pushNote(notes, table.caption, pageTitle, 3);
   }
   for (const line of sectionLead) {
     pushNote(notes, line, pageTitle, 3);
@@ -513,7 +519,8 @@ function deriveTableSummaryNotes(
       const st = String(r.status ?? r.severity ?? '').toLowerCase();
       return ['degraded', 'down', 'unhealthy', 'fail', 'bad', 'open', 'error', 'critical', 'p1', 'p2'].includes(st);
     }).length;
-    if (badRows > 0) {
+    // Every row abnormal (a P1/P2 list) restates the row count; only a subset is a finding.
+    if (badRows > 0 && badRows < rows.length) {
       pushNote(notes, t.tr('deck.tableAbnormalCount', { count: badRows }), pageTitle, 3);
     }
   } else if (block.type === 'checklist') {
@@ -527,6 +534,8 @@ function deriveTableSummaryNotes(
     }
   }
 
+  // A row count alone is no summary: without a finding the table takes the full width.
+  if (notes.length === 0) return notes;
   if (totalRows > 0) {
     pushNote(notes, t.tr('deck.tableRowsCount', { count: totalRows }), pageTitle, 3);
   }
@@ -1106,16 +1115,17 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
           : tbl.caption || section.title;
 
       const slicedTable: ReportTable = { ...tbl, block: sliced.block };
+      const tableNotes = deriveTableSummaryNotes(slicedTable, title, section.lead, sliced.totalRows, t);
       secPages.push({
         kind: 'table',
         rhythm: 'dense',
-        layout: 'summary',
+        layout: tableNotes.length > 0 ? 'summary' : 'full',
         title,
         section: sectionLabel,
         table: slicedTable,
         shownRows: sliced.shownRows,
         totalRows: sliced.totalRows,
-        summaryNotes: deriveTableSummaryNotes(slicedTable, title, section.lead, sliced.totalRows, t),
+        ...(tableNotes.length > 0 ? { summaryNotes: tableNotes } : {}),
         ...(appendixRef ? { appendixRef } : {}),
       });
     }
@@ -1206,7 +1216,10 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
           : block.title || section.title;
 
       const slicedTable: ReportTable = { number: 0, caption, block: sliced.block };
-      const layout: DeckTableLayout = FULL_ONLY_TABLE_TYPES.has(block.type) ? 'full' : 'summary';
+      const blockNotes = FULL_ONLY_TABLE_TYPES.has(block.type)
+        ? []
+        : deriveTableSummaryNotes(slicedTable, title, section.lead, sliced.totalRows, t);
+      const layout: DeckTableLayout = blockNotes.length > 0 ? 'summary' : 'full';
 
       secPages.push({
         kind: 'table',
@@ -1217,9 +1230,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
         table: slicedTable,
         shownRows: sliced.shownRows,
         totalRows: sliced.totalRows,
-        ...(layout === 'summary'
-          ? { summaryNotes: deriveTableSummaryNotes(slicedTable, title, section.lead, sliced.totalRows, t) }
-          : {}),
+        ...(layout === 'summary' ? { summaryNotes: blockNotes } : {}),
         ...(appendixRef ? { appendixRef } : {}),
       });
     }
@@ -1284,9 +1295,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
   const contentPages: DeckPage[] = [];
   const sectionStarts: { number: string; title: string; contentIndex: number }[] = [];
   // Divider pages only pay off when chapters are long; short chapters rely on the agenda and running header.
-  const builtPageCount = builtSections.reduce((sum, sec) => sum + sec.pages.length, 0);
-  const useSectionDividers =
-    builtSections.length >= 2 && builtPageCount / builtSections.length >= SECTION_DIVIDER_MIN_AVG_PAGES;
+  const useSectionDividers = shouldUseSectionDividers(builtSections.map(sec => sec.pages.length));
 
   for (const sec of builtSections) {
     const startIdx = contentPages.length;
@@ -1391,7 +1400,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
     kind: 'closing',
     rhythm: 'anchor',
     title: doc.summary.conclusion || doc.cover.title,
-    ...(closingNextStep ? { nextStep: closingNextStep } : {}),
+    ...(closingNextStep ? { nextStep: closingNextStep, nextStepKind: firstRec ? 'recommendation' : 'impact' } : {}),
     meta: `${doc.cover.reportNo} · ${doc.cover.version} · ${doc.cover.timestamp.value}`,
     ...(footer.notice ? { notice: footer.notice } : {}),
   };
