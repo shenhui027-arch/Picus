@@ -134,12 +134,13 @@ function ChangeListPage() {
           <THead>
             <Tr>
               <Th>{t('plan.title')}</Th>
-              <Th>{t('list.columns.component')}</Th>
-              <Th>{t('plan.versionPairs')}</Th>
-              <Th>{t('change.createdBy')}</Th>
-              <Th>{t('list.columns.status')}</Th>
-              <Th>{t('detail.sourceOutcome')}</Th>
-              <Th className="text-right">{t('list.columns.updated')}</Th>
+              {/* Short columns keep one line; the title takes what is left and wraps. */}
+              <Th className="whitespace-nowrap">{t('list.columns.component')}</Th>
+              <Th className="whitespace-nowrap">{t('plan.versionPairs')}</Th>
+              <Th className="whitespace-nowrap">{t('change.createdBy')}</Th>
+              <Th className="whitespace-nowrap">{t('list.columns.status')}</Th>
+              <Th className="whitespace-nowrap">{t('detail.sourceOutcome')}</Th>
+              <Th className="whitespace-nowrap text-right">{t('list.columns.updated')}</Th>
             </Tr>
           </THead>
           <TBody>
@@ -149,8 +150,8 @@ function ChangeListPage() {
                 onClick={() => void navigate(`/changes/${item.id}`)}
                 className="motion-fast h-[56px] transition-colors"
               >
-                <Td>
-                  <span className="font-medium text-fg">{item.title}</span>
+                <Td className="min-w-[240px]">
+                  <span className="break-words font-medium text-fg">{item.title}</span>
                   <span className="block text-xs text-dim">
                     {t('change.stats', {
                       hosts: item.host_count,
@@ -159,13 +160,13 @@ function ChangeListPage() {
                     })}
                   </span>
                 </Td>
-                <Td className="font-mono text-xs">{item.component || '—'}</Td>
-                <Td className="font-mono text-xs text-muted">
+                <Td className="whitespace-nowrap font-mono text-xs">{item.component || '—'}</Td>
+                <Td className="whitespace-nowrap font-mono text-xs text-muted">
                   {item.from_version || item.to_version
                     ? `${item.from_version || '?'} → ${item.to_version || '?'}`
                     : '—'}
                 </Td>
-                <Td>{item.created_by || '—'}</Td>
+                <Td className="whitespace-nowrap">{item.created_by || '—'}</Td>
                 <Td>
                   <Badge tone={item.status === 'closed' ? 'neutral' : 'info'}>
                     {t(`change.status.${item.status}`)}
@@ -174,7 +175,7 @@ function ChangeListPage() {
                 <Td>
                   <OutcomeBadge outcome={item.outcome} />
                 </Td>
-                <Td className="text-right">
+                <Td className="whitespace-nowrap text-right">
                   <Ago at={item.closed_at || item.created_at} timezone={timezone} />
                 </Td>
               </Tr>
