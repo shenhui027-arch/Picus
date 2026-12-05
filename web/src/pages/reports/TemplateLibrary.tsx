@@ -804,13 +804,16 @@ export function TemplateLibrary() {
                                 <Badge tone="accent">{t('personalTemplates.lockedSource')}</Badge>
                               </span>
                             ) : (
-                              slot.sources
-                                .map(s =>
-                                  s.kind === '*'
-                                    ? t('templates.anyReadSource')
-                                    : t(`evidence.tools.${s.kind}`, { defaultValue: s.kind }),
-                                )
-                                .join(' · ')
+                              // One label per source kind: several picks from the same tool read as one source.
+                              [
+                                ...new Set(
+                                  slot.sources.map(s =>
+                                    s.kind === '*'
+                                      ? t('templates.anyReadSource')
+                                      : t(`evidence.tools.${s.kind}`, { defaultValue: s.kind }),
+                                  ),
+                                ),
+                              ].join(' · ')
                             )}
                           </td>
                         </tr>
