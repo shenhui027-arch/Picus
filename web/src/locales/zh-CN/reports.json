@@ -159,7 +159,9 @@
         "scannedHosts": "已扫描主机",
         "diskNetThroughput": "节点吞吐",
         "apiP99": "接口 P99",
-        "errorCount": "错误请求数"
+        "errorCount": "错误请求数",
+        "diskWrite": "磁盘写入",
+        "netOut": "网络出流量"
       },
       "objects": {
         "tradeGw": "交易网关",
@@ -212,7 +214,9 @@
         "portalEndpoint": "控制台入口",
         "coreService": "核心服务",
         "logCollectorNode": "日志采集节点",
-        "metricsStoreNode": "时序存储节点"
+        "metricsStoreNode": "时序存储节点",
+        "cacheSvc": "缓存",
+        "stockDb": "库存库"
       },
       "items": {
         "checkPrimary": "主库连接可用性正常",
@@ -284,7 +288,19 @@
         "rcaSup2": "调用链账务写入阶段耗时占总耗时 91%",
         "rcaSup3": "上游重试超时日志集中出现",
         "rcaAgainst1": "异常起点晚于账务主库慢查 2 分钟",
-        "rcaAgainst2": "命中率维持 99.1%，延迟与吞吐平稳"
+        "rcaAgainst2": "命中率维持 99.1%，延迟与吞吐平稳",
+        "svcConclusion": "下单服务错误率升至 5.6%，P99 890 ms；超时集中在库存服务的扣减接口。",
+        "logConclusion": "错误日志升至 610 条/分，是基线的 18 倍；最多的是规则引擎字典加载空指针异常。",
+        "traceConclusion": "一次下单请求耗时 1.42 s，其中 1.18 s 停在库存服务等待行锁。",
+        "traceAction1": "拆分热点商品库存行，并为扣减设置 200 ms 行锁超时",
+        "hostConclusion": "计算宿主机-07 内存使用率越过 95% 后触发 OOM 终止，重启后又升回 96%；CPU 仍有余量，瓶颈在内存。",
+        "osLabel": "操作系统",
+        "cpuCores": "CPU 核数",
+        "memTotal": "内存总量",
+        "hostEvent1": "内存使用率超过 95%",
+        "hostEvent2": "java 进程被 OOM Killer 终止，systemd 自动拉起",
+        "hostEvent3": "内存再次升至 96%",
+        "hostAction1": "为 order-worker 设置 MemoryMax，并排查堆外内存增长"
       },
       "monthly": {
         "rule1": "接口 P99 延迟过高",
@@ -371,7 +387,9 @@
       "security-posture": "主机安全态势与合规周报",
       "cert-and-dep-expiry": "证书到期与外部依赖巡检",
       "monthly-ops-review": "运行月报",
-      "incident-postmortem": "事件复盘报告"
+      "incident-postmortem": "事件复盘报告",
+      "trace-bottleneck-diagnosis": "慢调用链与下游瓶颈分析",
+      "host-saturation-diagnosis": "主机资源饱和诊断"
     },
     "summaries": {
       "general-analysis": "一页汇总结论、指标、趋势和依据",
@@ -396,7 +414,9 @@
       "security-posture": "主机安全态势：高/中/低危分布、处置进度与高危检查清单",
       "cert-and-dep-expiry": "证书与依赖到期盘点：临期清单与建议操作",
       "monthly-ops-review": "近 30 天的事件数、发现与恢复用时、问题分布和改进措施，与之前 30 天对比",
-      "incident-postmortem": "影响、阶段时间线、根因与证据、已排除的假设、处置、改进措施与经验"
+      "incident-postmortem": "影响、阶段时间线、根因与证据、已排除的假设、处置、改进措施与经验",
+      "trace-bottleneck-diagnosis": "沿一条慢调用链找出耗时最多的下游",
+      "host-saturation-diagnosis": "CPU、内存、磁盘与 IO 谁先到顶"
     },
     "drawerView": "查看方式",
     "drawerViews": {
@@ -994,7 +1014,41 @@
       "repeatedAlertRules": "重复触发最多的告警规则",
       "majorIncidents": "P1/P2 事件",
       "postmortemActions": "来自复盘的改进措施",
-      "latencyQuantiles": "延迟分位"
+      "latencyQuantiles": "延迟分位",
+      "impactScope": "影响范围",
+      "incidentTimeline": "事件时间线",
+      "impactTopology": "影响拓扑",
+      "rootCauseCandidates": "候选根因",
+      "evidenceGaps": "待补证据",
+      "investigationProcess": "调查过程",
+      "errorBreakdown": "错误分布",
+      "slowEndpoints": "慢接口排行",
+      "callTopology": "调用拓扑",
+      "slowTrace": "慢调用链",
+      "latencyDistribution": "延迟分布",
+      "logSamples": "日志样本",
+      "memoryTrend": "内存走势",
+      "restartTimeline": "重启时间线",
+      "workloadInfo": "工作负载信息",
+      "logLevels": "日志级别分布",
+      "surgePatterns": "突增日志模式",
+      "concurrentChanges": "同期变更",
+      "errorRateTrend": "错误率走势",
+      "p99Trend": "P99 延迟走势",
+      "errorLogs": "错误日志",
+      "probeChecks": "探针与下游验证",
+      "inspectionScore": "巡检评分",
+      "checkResultMix": "检查结果分布",
+      "sinceLastRun": "较上次变化",
+      "checkItems": "检查项明细",
+      "alertCompression": "告警压缩率",
+      "traceWaterfall": "调用链耗时",
+      "slowDownstreams": "下游耗时排行",
+      "latencyTrend": "延迟走势",
+      "cpuTrend": "CPU 使用率",
+      "diskUsageTop": "磁盘水位排行",
+      "ioNetTrend": "磁盘 IO 与网络",
+      "hostInfo": "主机信息"
     },
     "metrics": {
       "latest": "最新值",
@@ -1087,7 +1141,12 @@
       "scanned": "已扫描主机",
       "progress": "修复处置率",
       "findings": "基线检查明细",
-      "waterline": "当前水位"
+      "waterline": "当前水位",
+      "trace": "调用链",
+      "cpu": "CPU 使用率",
+      "disk": "磁盘水位",
+      "io_net": "IO 与网络",
+      "host": "主机"
     },
     "report": {
       "title": "调查报告",

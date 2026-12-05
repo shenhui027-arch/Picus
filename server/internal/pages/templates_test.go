@@ -86,21 +86,23 @@ func TestDraftPublishesSummaryAndModelTakeaway(t *testing.T) {
 
 func TestPresetLayouts(t *testing.T) {
 	want := map[string][]string{
-		"general-analysis":     {"callout", "stats", "chart/line", "evidence"},
-		"trend-comparison":     {"chart/line"},
-		"top-n-ranking":        {"chart/bar"},
-		"distribution-heatmap": {"chart/heatmap"},
-		"rca-investigation":    {"callout", "stats", "ranking", "timeline", "topology", "kv", "checklist", "evidence", "text", "checklist", "action_list", "stats"},
-		"incident-postmortem":  {"callout", "stats", "chart/line", "kv", "timeline", "text", "topology", "evidence", "ranking", "checklist", "table", "table", "text", "checklist", "stats"},
-		"service-health":       {"stats", "stats", "chart/line", "chart/line", "chart/line", "chart/bar", "topology", "waterfall", "ranking", "chart/heatmap", "log_excerpt", "action_list"},
-		"pod-oom-restart":      {"callout", "stats", "sparkline", "timeline", "kv", "action_list"},
-		"log-surge-analysis":   {"stats", "chart/stacked_bar", "ranking", "log_excerpt", "timeline"},
-		"daily-health-brief":   {"stats", "chart/bar", "chart/bar", "table"},
-		"scheduled-inspection": {"scorecard", "stats", "chart/donut", "table", "checklist"},
-		"post-release-verify":  {"callout", "comparison", "sparkline", "sparkline", "log_excerpt", "checklist", "evidence"},
-		"capacity-forecast":    {"chart/line", "chart/line", "chart/bar", "chart/bar", "chart/gauge", "chart/area"},
-		"security-posture":     {"stats", "chart/donut", "table"},
-		"monthly-ops-review":   {"stats", "kv", "chart/stacked_bar", "chart/bar", "chart/bar", "table", "table"},
+		"general-analysis":           {"callout", "stats", "chart/line", "evidence"},
+		"trend-comparison":           {"chart/line"},
+		"top-n-ranking":              {"chart/bar"},
+		"distribution-heatmap":       {"chart/heatmap"},
+		"rca-investigation":          {"callout", "stats", "ranking", "timeline", "topology", "kv", "checklist", "evidence", "text", "checklist", "action_list", "stats"},
+		"incident-postmortem":        {"callout", "stats", "chart/line", "kv", "timeline", "text", "topology", "evidence", "ranking", "checklist", "table", "table", "text", "checklist", "stats"},
+		"service-health":             {"callout", "stats", "stats", "chart/line", "chart/line", "chart/line", "chart/bar", "ranking", "topology", "waterfall", "chart/heatmap", "log_excerpt", "action_list"},
+		"pod-oom-restart":            {"callout", "stats", "sparkline", "timeline", "kv", "action_list"},
+		"log-surge-analysis":         {"callout", "stats", "chart/stacked_bar", "ranking", "log_excerpt", "timeline"},
+		"daily-health-brief":         {"stats", "chart/bar", "chart/bar", "table"},
+		"scheduled-inspection":       {"scorecard", "stats", "chart/donut", "table", "checklist"},
+		"post-release-verify":        {"callout", "comparison", "sparkline", "sparkline", "log_excerpt", "checklist", "evidence"},
+		"capacity-forecast":          {"chart/bar", "chart/bar", "chart/line", "chart/line", "chart/gauge", "chart/area"},
+		"security-posture":           {"stats", "chart/donut", "table"},
+		"monthly-ops-review":         {"stats", "kv", "chart/stacked_bar", "chart/bar", "chart/bar", "table", "table"},
+		"trace-bottleneck-diagnosis": {"callout", "stats", "waterfall", "topology", "ranking", "chart/line", "log_excerpt", "action_list"},
+		"host-saturation-diagnosis":  {"callout", "stats", "chart/line", "chart/line", "chart/bar", "chart/line", "kv", "timeline", "log_excerpt", "action_list"},
 	}
 	for _, preset := range Templates() {
 		expected, exists := want[preset.Key]
@@ -432,5 +434,27 @@ func TestTemplateBinding(t *testing.T) {
 	original, _ := Template("scheduled-inspection")
 	if original.Blocks[0].Slots[0] != "run" {
 		t.Fatal("editing a returned template changed the registry")
+	}
+}
+
+func TestDiagnosisTemplatesRequireTheirCoreSlots(t *testing.T) {
+	for key, required := range map[string][]string{
+		"trace-bottleneck-diagnosis": {"trace"},
+		"host-saturation-diagnosis":  {"cpu", "memory"},
+	} {
+		tpl, ok := Template(key)
+		if !ok || !tpl.AssistantEligible || !strings.Contains(DraftTemplateCatalog(), key+" ") {
+			t.Fatalf("%s is not offered to the assistant", key)
+		}
+		_, issues := tpl.Bind(map[string]TemplateBinding{}, map[string]Source{}, false)
+		var codes []string
+		for _, issue := range issues {
+			if issue.Code == "template_slot_required" {
+				codes = append(codes, strings.TrimPrefix(issue.At, "bindings."))
+			}
+		}
+		if !slices.Equal(codes, required) {
+			t.Errorf("%s: required gaps %v, want %v", key, codes, required)
+		}
 	}
 }

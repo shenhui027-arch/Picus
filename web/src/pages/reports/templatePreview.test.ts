@@ -30,6 +30,50 @@ function blk(
 
 const VISIBLE_TEMPLATES: PageTemplate[] = [
   {
+    key: 'trace-bottleneck-diagnosis',
+    version: 1,
+    title: '慢调用链与下游瓶颈分析',
+    category: 'analysis',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['trace', 'hotspots', 'latency'],
+    example: true,
+    blocks: [
+      blk('conclusion', 'callout'),
+      blk('metrics', 'stats'),
+      blk('trace', 'waterfall'),
+      blk('topology', 'topology'),
+      blk('hotspots', 'ranking'),
+      blk('latency', 'chart', 'line'),
+      blk('logs', 'log_excerpt'),
+      blk('actions', 'action_list'),
+    ],
+  },
+  {
+    key: 'host-saturation-diagnosis',
+    version: 1,
+    title: '主机资源饱和诊断',
+    category: 'analysis',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['metrics', 'cpu', 'memory', 'disk'],
+    example: true,
+    blocks: [
+      blk('conclusion', 'callout'),
+      blk('metrics', 'stats'),
+      blk('cpu', 'chart', 'line'),
+      blk('memory', 'chart', 'line'),
+      blk('disk', 'chart', 'bar'),
+      blk('io_net', 'chart', 'line'),
+      blk('host', 'kv'),
+      blk('restarts', 'timeline'),
+      blk('logs', 'log_excerpt'),
+      blk('actions', 'action_list'),
+    ],
+  },
+  {
     key: 'incident-postmortem',
     version: 1,
     title: '事件复盘报告',
@@ -93,6 +137,7 @@ const VISIBLE_TEMPLATES: PageTemplate[] = [
     cover: ['signals', 'error_rate', 'qps'],
     example: true,
     blocks: [
+      blk('conclusion', 'callout'),
       blk('metrics', 'stats'),
       blk('quantiles', 'stats'),
       blk('qps', 'chart', 'line'),
@@ -314,7 +359,9 @@ describe('templatePreview', () => {
 
     for (const tpl of VISIBLE_TEMPLATES) {
       const snap = buildTemplateSnapshot(tpl, true, tMock);
-      expect(snap.blocks).toHaveLength(tpl.blocks.length);
+      // service-health's error-rate chart only stands in for a missing dual-axis chart.
+      const shown = tpl.blocks.filter(b => !(tpl.key === 'service-health' && b.key === 'error_rate'));
+      expect(snap.blocks).toHaveLength(shown.length);
 
       for (const block of snap.blocks) {
         expect(block.data).not.toBeNull();
