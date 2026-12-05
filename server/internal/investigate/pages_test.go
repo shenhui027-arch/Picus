@@ -1047,7 +1047,7 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 		report.Evidence = append(report.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
 	}
 	slices.Reverse(steps)
-	charts, failed := m.reportChartSources(context.Background(), report, steps, nil)
+	charts, failed := m.reportChartSources(context.Background(), report, steps, nil, "")
 	if len(calls) != 3 || failed != 1 || len(charts) != 1 || charts["prom:E5"].MinRole != "viewer" ||
 		charts["prom:E5"].Meta.Datasource != sources.Source("Prometheus").Label {
 		t.Fatalf("Prometheus calls = %d, failed = %d, chart sources = %v", len(calls), failed, charts)
@@ -1141,7 +1141,7 @@ func TestReportPageQueriesFaultWindowBeforeBaseline(t *testing.T) {
 			for _, ref := range tc.refs {
 				r.Evidence = append(r.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
 			}
-			sources, failed := m.reportChartSources(context.Background(), r, steps, nil)
+			sources, failed := m.reportChartSources(context.Background(), r, steps, nil, "")
 			if !slices.Equal(calls, tc.wantCalls) || len(sources) != tc.wantCharts || failed != 0 {
 				t.Fatalf("requests = %v, wanted %v, usable sources = %d, failed = %d", calls, tc.wantCalls, len(sources), failed)
 			}
@@ -1454,5 +1454,60 @@ func assertRepublish(t *testing.T, path string, published bool, failed int) {
 	}
 	if response.Published == nil || *response.Published != published || response.Reason != reason || response.FailedQueries != failed {
 		t.Fatalf("republish response = %s, want published=%t reason=%q failed_queries=%d", raw, published, reason, failed)
+	}
+}
+
+func TestReportChartsFallBackToTheAlertSignal(t *testing.T) {
+	start := time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
+	end := start.Add(2 * time.Hour)
+	rule := reportPageRule{name: "HighErrorRate", expr: `sum by (service) (rate(http_errors_total[5m])) > 3`}
+	signal := reportAlertSignal(rule, map[string]string{"alertname": "HighErrorRate", "service": "checkout", "severity": "P2"})
+	if signal != `sum by (service) (rate(http_errors_total{service="checkout"}[5m]))` {
+		t.Fatalf("alert signal = %q", signal)
+	}
+	if got := reportAlertSignal(rule, map[string]string{"alertname": "OtherRule", "service": "checkout"}); got != "" {
+		t.Fatalf("another rule's labels must not pick this rule: %q", got)
+	}
+	calls := make(chan url.Values, 4)
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_ = req.ParseForm()
+		calls <- req.Form
+		points := make([][2]any, 120)
+		for i := range points {
+			points[i] = [2]any{start.Unix() + int64(i)*60, fmt.Sprint(i % 7)}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix",
+			"result": []any{map[string]any{"metric": map[string]string{"service": "checkout"}, "values": points}}}})
+	}))
+	t.Cleanup(prom.Close)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := config.Config{Components: []config.Component{{Name: "Prometheus", URL: prom.URL}}}
+	sources := datasources.New(nil, nil, cfg, log)
+	metrics := telemetry.New(cfg, log)
+	metrics.UseSources(sources)
+	m := Module{api: httpapi.ReadOnly(metrics), pageSources: sources, log: log}
+	report := Report{ID: 7, IncidentID: 1, WindowStart: &start, WindowEnd: &end,
+		Evidence: []Evidence{{Ref: "E1", Tool: "query_logql"}}}
+
+	charts, failed := m.reportChartSources(context.Background(), report, nil, nil, signal)
+	chart := charts["prom:"+pages.AlertChartRef]
+	if failed != 0 || len(charts) != 1 || chart.Meta == nil || chart.Meta.Query != signal || chart.MinRole != "viewer" {
+		t.Fatalf("alert signal chart = %+v, failed = %d", charts, failed)
+	}
+	if params := <-calls; params.Get("query") != signal || params.Get("step") != "60" ||
+		params.Get("start") != fmt.Sprint(start.Unix()) || params.Get("end") != fmt.Sprint(end.Unix()) {
+		t.Fatalf("unexpected alert signal request: %v", params)
+	}
+	if again, _ := m.reportChartSources(context.Background(), Report{ID: 7, Evidence: report.Evidence}, nil, nil, signal); len(again) != 0 {
+		t.Fatalf("without a report window there is nothing to chart: %v", again)
+	}
+}
+
+func TestReportAlertChartStep(t *testing.T) {
+	for window, want := range map[time.Duration]int{10 * time.Minute: 15, 30 * time.Minute: 15, 2 * time.Hour: 60, 6 * time.Hour: 180, 40 * time.Minute: 30} {
+		if got := reportAlertChartStep(window); got != want {
+			t.Errorf("step(%s) = %d, want %d", window, got, want)
+		}
 	}
 }

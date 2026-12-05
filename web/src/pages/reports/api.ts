@@ -272,3 +272,21 @@ export function useVersionExport(id: number | null, version: number | null, enab
     retry: false,
   });
 }
+
+export interface FillChartsResult {
+  published: boolean;
+  reason?: 'no_new_charts' | 'requery_failed';
+  failed_queries?: number;
+}
+
+/** Admin: re-queries an investigation report's missing metric charts and publishes them on the current version. */
+export function useFillReportCharts() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (reportId: number) =>
+      api<FillChartsResult>(`/investigations/${reportId}/republish`, { method: 'POST', body: {} }),
+    onSuccess: result => {
+      if (result.published) void client.invalidateQueries({ queryKey: ['pages'] });
+    },
+  });
+}

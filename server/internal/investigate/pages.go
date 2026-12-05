@@ -225,7 +225,8 @@ func reportChartPeriod(r Report) *pages.Period {
 }
 
 // reportChartSources reads the same telemetry endpoint as query_promql, before taking publication locks.
-func (m *Module) reportChartSources(ctx context.Context, report Report, steps []agent.Step, frozen map[string]pages.Source) (map[string]pages.Source, int) {
+// alertSignal, when set, is charted only if no cited range query is: see pages.AlertChartRef.
+func (m *Module) reportChartSources(ctx context.Context, report Report, steps []agent.Step, frozen map[string]pages.Source, alertSignal string) (map[string]pages.Source, int) {
 	if m.api == nil || len(frozen) >= pages.ReportChartLimit {
 		return nil, 0
 	}
@@ -285,6 +286,14 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 		queued[key] = true
 		overlaps := report.WindowStart != nil && report.WindowEnd != nil && key.Overlaps(*report.WindowStart, *report.WindowEnd)
 		candidates = append(candidates, candidate{ref, source.MinRole, key, overlaps})
+	}
+	alertRef := "prom:" + pages.AlertChartRef
+	if len(candidates) == 0 && len(frozen) == 0 && alertSignal != "" && report.WindowStart != nil && report.WindowEnd != nil &&
+		report.WindowStart.Before(*report.WindowEnd) {
+		key := (pages.SourceMeta{Datasource: sourceLabel, Query: alertSignal,
+			WindowStart: report.WindowStart.UTC().Format(time.RFC3339Nano), WindowEnd: report.WindowEnd.UTC().Format(time.RFC3339Nano),
+			StepSeconds: reportAlertChartStep(report.WindowEnd.Sub(*report.WindowStart))}).ReportChartQuery()
+		candidates = append(candidates, candidate{alertRef, "viewer", key, true})
 	}
 	slices.SortStableFunc(candidates, func(a, b candidate) int {
 		if a.overlaps == b.overlaps {
@@ -463,33 +472,65 @@ func reportAlertThreshold(alert reportAlertValue, rule reportPageRule) *pages.In
 	}
 	name, unit := reportAlertMetric(alert.Annotations)
 	threshold := &pages.IncidentThreshold{Metric: name, Unit: unit, Value: value}
-	if rule.name != "" && rule.expr != "" && alert.Rule == rule.name {
-		if masked, _ := redact.String(rule.expr); masked != rule.expr {
-			return threshold
-		}
-		scope := make(map[string]string)
-		hasObject := false
-		for key, val := range alert.Labels {
-			if val == "" || key == "alertname" || key == "severity" || key == "__name__" {
-				continue
-			}
-			object := incidents.IsObjectLabel(key)
-			// Rule-added routing labels are not selectors on the measured series.
-			if !object && !incidents.IsScopeLabel(key) && string(rule.labels[model.LabelName(key)]) == val {
-				continue
-			}
-			label := key + "=" + strconv.Quote(val)
-			if masked, _ := redact.String(label); masked != label {
-				return threshold
-			}
-			scope[key] = val
-			hasObject = hasObject || object
-		}
-		if hasObject {
+	if alert.Rule == rule.name {
+		if scope := reportAlertScope(alert.Labels, rule); scope != nil {
 			threshold.RuleExpr, threshold.Scope = rule.expr, scope
 		}
 	}
 	return threshold
+}
+
+// reportAlertScope is the alert's group as selectors on the measured series: its object and scope
+// labels, without the labels the rule itself adds. It is nil when the rule or a label would be
+// redacted, or no label names an object.
+func reportAlertScope(alertLabels map[string]string, rule reportPageRule) map[string]string {
+	if rule.name == "" || rule.expr == "" {
+		return nil
+	}
+	if masked, _ := redact.String(rule.expr); masked != rule.expr {
+		return nil
+	}
+	scope := make(map[string]string)
+	hasObject := false
+	for key, val := range alertLabels {
+		if val == "" || key == "alertname" || key == "severity" || key == "__name__" {
+			continue
+		}
+		object := incidents.IsObjectLabel(key)
+		// Rule-added routing labels are not selectors on the measured series.
+		if !object && !incidents.IsScopeLabel(key) && string(rule.labels[model.LabelName(key)]) == val {
+			continue
+		}
+		label := key + "=" + strconv.Quote(val)
+		if masked, _ := redact.String(label); masked != label {
+			return nil
+		}
+		scope[key] = val
+		hasObject = hasObject || object
+	}
+	if !hasObject {
+		return nil
+	}
+	return scope
+}
+
+// reportAlertSignal is the query for the alert's own signal over its firing group, or "" when the
+// rule is unknown or cannot be pinned to the group.
+func reportAlertSignal(rule reportPageRule, alertLabels map[string]string) string {
+	if alertLabels["alertname"] != rule.name {
+		return ""
+	}
+	query, ok := pages.AlertSignalQuery(rule.expr, reportAlertScope(alertLabels, rule))
+	if !ok {
+		return ""
+	}
+	return query
+}
+
+// reportAlertChartStep keeps the alert signal near 120 points, on a 15 s grid.
+func reportAlertChartStep(window time.Duration) int {
+	step := int(window.Seconds()) / 120
+	return max(15, (step+14)/15*15)
 }
 
 func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage, peakIsWindowMaximum bool, loadTopology func() pages.Source, chartSources map[string]pages.Source) (pages.Document, pages.Snapshot, error) {
@@ -934,7 +975,7 @@ func (m *Module) storedPageInputs(ctx context.Context, r Report) (reportPageInpu
 	if err != nil {
 		return reportPageInputs{}, err
 	}
-	charts, _ := m.reportChartSources(ctx, r, steps, nil)
+	charts, _ := m.reportChartSources(ctx, r, steps, nil, "")
 	return reportPageInputs{steps: steps, charts: charts, visuals: m.reportPageVisuals(ctx, r, charts)}, nil
 }
 
@@ -981,7 +1022,11 @@ func (m *Module) republish(w http.ResponseWriter, req *http.Request, user auth.U
 			return err
 		}
 		var charts map[string]pages.Source
-		charts, failedQueries = m.reportChartSources(ctx, report, steps, frozen)
+		var alertSignal string
+		if t := current.ReportThreshold; t != nil {
+			alertSignal, _ = pages.AlertSignalQuery(t.RuleExpr, t.Scope)
+		}
+		charts, failedQueries = m.reportChartSources(ctx, report, steps, frozen, alertSignal)
 		if len(charts) == 0 {
 			return nil
 		}

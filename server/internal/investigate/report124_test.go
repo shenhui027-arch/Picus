@@ -191,7 +191,7 @@ func TestRepublishReport124RequeriesDigestedPrometheusEvidence(t *testing.T) {
 		}
 	}
 
-	charts, failed := m.reportChartSources(ctx, report, steps, initial.ReportChartSources())
+	charts, failed := m.reportChartSources(ctx, report, steps, initial.ReportChartSources(), "")
 	checkCalls(wantRefs)
 	if len(charts) != len(wantRefs) || failed != 0 {
 		t.Fatalf("got %d chart sources and %d failed queries, want %d sources and no failures", len(charts), failed, len(wantRefs))
@@ -207,7 +207,7 @@ func TestRepublishReport124RequeriesDigestedPrometheusEvidence(t *testing.T) {
 			if added, err := previous.AddReportCharts(p, map[string]pages.Source{"prom:E15": charts["prom:E15"]}); err != nil || !added {
 				t.Fatalf("seed frozen E15: added=%t, err=%v", added, err)
 			}
-			additions, failed = m.reportChartSources(ctx, report, steps, previous.ReportChartSources())
+			additions, failed = m.reportChartSources(ctx, report, steps, previous.ReportChartSources(), "")
 			checkCalls(wantRefs[1:])
 			if failed != 0 || len(additions) != 2 {
 				t.Fatalf("requery with frozen E15: %d additions, %d failures", len(additions), failed)

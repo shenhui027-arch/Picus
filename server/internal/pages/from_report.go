@@ -80,6 +80,45 @@ func literalReportTitle(title string) string {
 	return strings.NewReplacer("{{", "｛｛", "}}", "｝｝").Replace(title)
 }
 
+// AlertChartRef names the chart source of the alert's own signal ("prom:" + AlertChartRef), drawn
+// when the investigation cited no range query so the report still shows the metric that fired.
+const AlertChartRef = "alert-signal"
+
+// AlertSignalQuery turns an alert rule into the query for its firing group: the measured vector
+// with the threshold comparison removed and the group's labels pinned. matchesChart accepts it, so
+// the chart carries the alert threshold. ok is false when the rule cannot be pinned safely.
+func AlertSignalQuery(ruleExpr string, scope map[string]string) (string, bool) {
+	if ruleExpr == "" || len(scope) == 0 {
+		return "", false
+	}
+	rule, err := parser.ParseExpr(ruleExpr)
+	if err != nil {
+		return "", false
+	}
+	comparison, ok := unwrapPromQL(rule).(*parser.BinaryExpr)
+	if !ok || !comparison.Op.IsComparisonOperator() || comparison.ReturnBool {
+		return "", false
+	}
+	var signal parser.Expr
+	switch {
+	case isPromNumberLiteral(comparison.RHS):
+		signal = comparison.LHS
+	case isPromNumberLiteral(comparison.LHS):
+		signal = comparison.RHS
+	default:
+		return "", false
+	}
+	if signal.Type() != parser.ValueTypeVector || !scopeReportSignal(signal, scope, true) {
+		return "", false
+	}
+	return unwrapPromQL(signal).String(), true
+}
+
+func isPromNumberLiteral(expr parser.Expr) bool {
+	_, ok := unwrapPromQL(expr).(*parser.NumberLiteral)
+	return ok
+}
+
 // ReportChartLimit is how many metric charts a report shows: enough for the signal that fired and
 // the one or two that explain it, few enough to stay on the first screen.
 const ReportChartLimit = 3
@@ -185,7 +224,9 @@ func reportMetricCharts(r ReportPage, sources, frozen map[string]Source, lang st
 			seen[source.Meta.ReportChartQuery()] = true
 		}
 	}
-	for _, row := range r.Evidence {
+	// The alert's own signal comes last: it is only fetched when no cited range query was.
+	rows := append(slices.Clone(r.Evidence), EvidenceRow{Ref: AlertChartRef})
+	for _, row := range rows {
 		ref := "prom:" + row.Ref
 		source := sources[ref]
 		if frozen[ref].Ref != "" || frozen[row.Ref].Ref != "" || source.Kind != "platform" {
@@ -481,7 +522,9 @@ func scopeReportSignal(expr parser.Expr, scope map[string]string, specialize boo
 			slices.Sort(n.Grouping)
 		case *parser.VectorSelector:
 			found = true
-			for key, value := range scope {
+			// Sorted, so the pinned matchers print the same way each time and expressions compare equal.
+			for _, key := range slices.Sorted(maps.Keys(scope)) {
+				value := scope[key]
 				pinned := false
 				for _, matcher := range n.LabelMatchers {
 					if matcher.Name != key {
