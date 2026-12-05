@@ -538,6 +538,32 @@ html.report-print-active body {
   page-break-after: avoid;
 }
 
+/* A short text slide is one statement: large type, centred in the panel, at a readable measure. */
+.report-deck .report-deck-table-body[data-deck-statement] {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--rpt-s48);
+}
+
+.report-deck .report-deck-table-body[data-deck-block='text'][data-deck-statement] .text-\[13px\] {
+  font-size: 28px !important;
+  line-height: 44px !important;
+  font-weight: 500;
+  max-width: 960px;
+}
+
+/* A scorecard alone on a slide is drawn larger and centred instead of hugging the top. */
+.report-deck .report-deck-table-body[data-deck-block='scorecard'] {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.report-deck .report-deck-table-body[data-deck-block='scorecard'] > * {
+  zoom: 1.35;
+}
+
 .report-doc-block-title {
   margin: 0 0 var(--rpt-a4-cap-gap);
   font-size: var(--rpt-a4-h3-pt);
@@ -2698,6 +2724,43 @@ html.report-print-active body {
     stroke-dasharray: none;
     vector-effect: non-scaling-stroke;
   }
+}
+
+/* On a slide, key-value pairs are one row each (label column, wrapping value), so long values are
+   not cut off and the rows the deck budgets for are the rows it draws. */
+.report-deck .report-deck-table-body[data-deck-block='kv'] dl {
+  grid-template-columns: minmax(0, 1fr) !important;
+  row-gap: 0 !important;
+}
+
+.report-deck .report-deck-table-body[data-deck-block='kv'] dl > div {
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: var(--rpt-s24) !important;
+  min-height: var(--deck-row-h, 48px);
+  padding: var(--rpt-s12) 0 !important;
+  border-bottom: 1px solid var(--rpt-border) !important;
+}
+
+.report-deck .report-deck-table-body[data-deck-block='kv'] dt {
+  flex: 0 0 200px;
+}
+
+.report-deck .report-deck-table-body[data-deck-block='kv'] dd {
+  flex: 1 1 auto;
+  text-align: left !important;
+}
+
+.report-deck .report-deck-table-body[data-deck-block='kv'] dd span {
+  font-size: inherit;
+}
+
+.report-deck .report-deck-table-body[data-deck-block='kv'] dd .truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 /* Key-value pairs on a slide read at the slide body size, not the web card size. */

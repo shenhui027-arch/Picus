@@ -25,7 +25,7 @@ import {
 import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
 import { formatMetricValue, formatUnitLabel } from './format';
-import { usePageLabels } from './labels';
+import { nowrapTableColumns, usePageLabels } from './labels';
 import { A4_LAYOUT } from './layoutTokens';
 import {
   prepareDocTimelineEvents,
@@ -206,22 +206,6 @@ function StaticWaterfallList({ data }: { data: WaterfallBlockData }) {
   );
 }
 
-const DOC_NOWRAP_COLS = new Set([
-  'at',
-  'finished_at',
-  'due',
-  'kind',
-  'type',
-  'status',
-  'previous_status',
-  'change',
-  'owner',
-  'object',
-  'severity',
-  'level',
-  'postmortem',
-]);
-
 function stripRedundantAxisUnits(data: ChartBlockData, pre?: PrerenderedChart): ChartBlockData {
   if (!pre || !data.axis_units || pre.visuals.length === 0) return data;
   const allHaveUnit = pre.visuals.every(vis => {
@@ -280,10 +264,7 @@ function DocumentTable({ tbl }: { tbl: ReportTable }) {
   const { block } = tbl;
   const nowrapCols =
     block.type === 'table'
-      ? ((block.data ?? {}) as TableBlockData).columns
-          ?.map((col, idx) => (DOC_NOWRAP_COLS.has(col.key) ? String(idx + 1) : ''))
-          .filter(Boolean)
-          .join(' ')
+      ? nowrapTableColumns(((block.data ?? {}) as TableBlockData).columns, ((block.data ?? {}) as TableBlockData).rows)
       : '';
 
   return (

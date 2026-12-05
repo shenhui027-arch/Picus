@@ -52,6 +52,7 @@ import {
   POSTMORTEM_KPI_PICKS,
   POSTMORTEM_TIMING_PICKS,
 } from './postmortemTables';
+import { labelVisualLength } from './chart/buildOption';
 import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
 import type {
   ActionListBlockData,
@@ -1342,6 +1343,9 @@ function isNumericTableValue(val: unknown): boolean {
 const SCREEN_TABLE_ROW_CAP = 10;
 
 /** Compact §3.5 table: borderless outer wrap, strong header/footer rule, unified column unit, dot+text status, 10-row screen cap. */
+/** Identifiers up to this visual length (CJK counts 2) stay on one line in a table cell. */
+const MONO_ID_NOWRAP_MAX = 32;
+
 export function TableBlock({
   data,
   blockKey,
@@ -1557,7 +1561,11 @@ export function TableBlock({
                           : isTime
                             ? 'whitespace-nowrap text-left tabular-nums lining-nums text-muted'
                             : isMonoId
-                              ? 'whitespace-nowrap font-mono text-[12px] text-code-fg'
+                              ? cx(
+                                  // A long identifier wraps rather than pushing the table past the page.
+                                  !(typeof val === 'string' && labelVisualLength(val) > MONO_ID_NOWRAP_MAX) && 'whitespace-nowrap',
+                                  'font-mono text-[12px] text-code-fg',
+                                )
                               : 'text-muted',
                       )}
                     >

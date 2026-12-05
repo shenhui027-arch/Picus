@@ -44,6 +44,17 @@ function contentBottom(body: Element): number {
   return bottom;
 }
 
+/** Lowest drawn content in a stretched panel: its leaf elements, not the stretched boxes around them. */
+function leafBottom(panel: Element): number {
+  let bottom = panel.getBoundingClientRect().top;
+  for (const el of Array.from(panel.querySelectorAll('*'))) {
+    if (el.childElementCount > 0) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.height > 0) bottom = Math.max(bottom, rect.bottom);
+  }
+  return bottom;
+}
+
 /** Height actually used by a stretched grid/flex container: the lowest descendant panel, not the container box. */
 function contentHeight(el: Element): number {
   const top = el.getBoundingClientRect().top;
@@ -51,9 +62,8 @@ function contentHeight(el: Element): number {
   if (panels.length === 0) return el.getBoundingClientRect().height;
   let bottom = top;
   for (const panel of Array.from(panels)) {
-    const inner = panel.querySelector('tbody, ol, ul, dl, svg, .report-deck-figure-canvas');
-    const rect = (inner ?? panel).getBoundingClientRect();
-    bottom = Math.max(bottom, rect.bottom);
+    const inner = panel.querySelector('tbody, ol, ul, dl, .report-deck-figure-canvas');
+    bottom = Math.max(bottom, inner ? inner.getBoundingClientRect().bottom : leafBottom(panel));
   }
   return bottom - top;
 }
@@ -81,7 +91,8 @@ function checkSlide(slide: Element, page: number, issues: LayoutIssue[]): void {
   });
   if (outside) issues.push({ kind: 'outside', page, target: outside });
 
-  if (kind !== 'summary' && kind !== 'actions') {
+  // An appendix is a reference list: its length follows the data, so a short one is not a layout fault.
+  if (kind !== 'summary' && kind !== 'actions' && kind !== 'appendix') {
     const used = contentBottom(body) - bodyRect.top;
     if (used < bodyRect.height * SPARSE_RATIO) issues.push({ kind: 'sparse', page, target: slide });
   }
