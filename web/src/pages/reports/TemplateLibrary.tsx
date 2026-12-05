@@ -506,7 +506,7 @@ export function TemplateLibrary() {
       >
         {selected && drawerView === 'preview' && selectedSnapshot && (
           <div className="bg-bg px-6 py-5">
-            <PageView snapshot={selectedSnapshot} preview />
+            <PageView snapshot={selectedSnapshot} hideTitle />
           </div>
         )}
         {selected && drawerView === 'structure' && (
