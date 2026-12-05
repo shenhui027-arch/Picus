@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Button, EmptyState, Page, PageHeader, Panel } from '../../ui';
+import { Button, EmptyState, Expand, Page, PageHeader, Panel } from '../../ui';
 import { codeLink, shortCommit, useCodeFile, useCodeTree, useRepos } from './api';
 import { CodeView, parseLines } from './CodeView';
 import { actionLink, RowsSkeleton } from './common';
@@ -68,7 +68,7 @@ function TreeFolder({ repo, rev, path, name, current, depth }: { repo: number; r
         <Folder size={14} aria-hidden className="shrink-0 text-dim" />
         <span className="truncate">{name}</span>
       </button>
-      {open && <TreeDir repo={repo} rev={rev} dir={path} current={current} depth={depth + 1} />}
+      <Expand open={open}><TreeDir repo={repo} rev={rev} dir={path} current={current} depth={depth + 1} /></Expand>
     </li>
   );
 }

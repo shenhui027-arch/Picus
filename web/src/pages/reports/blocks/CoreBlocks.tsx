@@ -22,6 +22,7 @@ import {
   Badge,
   buttonClass,
   CopyButton,
+  Expand,
   StatusDot,
   Table,
   TBody,
@@ -1212,11 +1213,18 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
           </button>
         )}
       </div>
-      {(showStaticSummary || open) && row.summary && (
+      {row.summary && (showStaticSummary ? (
         <pre className="m-0 mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-code-bg px-2.5 py-2 font-mono text-[12px] leading-4 text-code-fg print:max-h-none">
           {row.summary}
         </pre>
-      )}
+      ) : !staticMode && (
+        // On screen the detail opens and closes in place instead of popping in.
+        <Expand open={open}>
+          <pre className="m-0 mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-code-bg px-2.5 py-2 font-mono text-[12px] leading-4 text-code-fg print:max-h-none">
+            {row.summary}
+          </pre>
+        </Expand>
+      ))}
     </li>
   );
 }

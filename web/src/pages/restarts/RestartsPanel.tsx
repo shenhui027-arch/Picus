@@ -147,7 +147,7 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
         ) : (
           <div className="flex flex-col pb-1.5 pt-1">
             <ol aria-label={t('title')}>
-              {shown.map(record => <Row key={record.id} record={record} arrived={arrived(record.id)} timezone={timezone} />)}
+              {shown.map((record, index) => <Row key={record.id} record={record} arrived={arrived(record.id) || index >= previewRows} timezone={timezone} />)}
             </ol>
             {data.total > items.length && <p className="px-4 pt-1 text-xs text-dim">{t('capped', { count: items.length, total: data.total })}</p>}
             {items.length > previewRows && (
