@@ -720,6 +720,7 @@ export function sampleDataForBlock(
           // Latency quantiles live in their own block; this one keeps the request and error side.
           makeField(tr('templates.samples.metrics.errorCount', '错误请求数'), 364, 'count', {
             polarity: 'lower_better',
+            compare: makeCompare('baseline', 40, 324, 'count', 'bad', 'up'),
           }),
         ],
       };
