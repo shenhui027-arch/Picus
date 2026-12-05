@@ -274,8 +274,8 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
             <Table className="min-w-[980px]">
               <THead>
                 <Tr>
-                  <Th className="w-[1%] whitespace-nowrap">{t('columns.state')}</Th><Th>{t('columns.name')}</Th><Th>{t('columns.expr')}</Th><Th className="whitespace-nowrap">{t('columns.for')}</Th>
-                  <Th className="whitespace-nowrap">{t('columns.level')}</Th><Th className="whitespace-nowrap">{t('columns.source')}</Th><Th className="w-[1%]"><span className="sr-only">{t('columns.actions')}</span></Th>
+                  <Th className="w-[1%]">{t('columns.state')}</Th><Th>{t('columns.name')}</Th><Th>{t('columns.expr')}</Th><Th>{t('columns.for')}</Th>
+                  <Th>{t('columns.level')}</Th><Th>{t('columns.source')}</Th><Th className="w-[1%]"><span className="sr-only">{t('columns.actions')}</span></Th>
                 </Tr>
               </THead>
               <TBody>

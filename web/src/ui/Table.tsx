@@ -48,7 +48,7 @@ export function Tr({ selected, className, onClick, onKeyDown, tabIndex, ...props
 }
 
 export function Th({ className, ...props }: ComponentProps<'th'>) {
-  return <th scope="col" {...props} className={cx('px-2 py-2.5 font-medium first:pl-4 last:pr-4', className)} />;
+  return <th scope="col" {...props} className={cx('whitespace-nowrap px-2 py-2.5 font-medium first:pl-4 last:pr-4', className)} />;
 }
 
 export function Td({ className, ...props }: ComponentProps<'td'>) {

@@ -213,12 +213,12 @@ function HostList() {
                     <Table aria-label={t('list.tableLabel')} className="min-w-[320px]">
                       <THead>
                         <tr>
-                          <Th className="whitespace-nowrap">{t('columns.name')}</Th>
-                          <Th className="whitespace-nowrap">{t('columns.status')}</Th>
-                          <Th className="hidden whitespace-nowrap text-right @[480px]:table-cell">{t('columns.cpu')}</Th>
-                          <Th className="hidden whitespace-nowrap text-right @[480px]:table-cell">{t('columns.memory')}</Th>
-                          <Th className="hidden whitespace-nowrap text-right @[480px]:table-cell">{t('columns.disk')}</Th>
-                          <Th className="hidden whitespace-nowrap text-right @[600px]:table-cell">{t('columns.lastSeen')}</Th>
+                          <Th>{t('columns.name')}</Th>
+                          <Th>{t('columns.status')}</Th>
+                          <Th className="hidden text-right @[480px]:table-cell">{t('columns.cpu')}</Th>
+                          <Th className="hidden text-right @[480px]:table-cell">{t('columns.memory')}</Th>
+                          <Th className="hidden text-right @[480px]:table-cell">{t('columns.disk')}</Th>
+                          <Th className="hidden text-right @[600px]:table-cell">{t('columns.lastSeen')}</Th>
                         </tr>
                       </THead>
                       <TBody>
