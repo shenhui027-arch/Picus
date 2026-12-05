@@ -97,6 +97,10 @@
     "skillsUnit": "skills",
     "skillsCount_one": "{{count}} skill",
     "skillsCount_other": "{{count}} skills",
+    "blocksCount_one": "{{count}} block",
+    "blocksCount_other": "{{count}} blocks",
+    "sampleWindow": "Sample window {{window}}",
+    "optionalSlot": "Optional",
     "loadFailed": "Could not load templates",
     "emptyTitle": "No matching templates",
     "emptyHint": "Try another search query or reset entrypoint filters.",
@@ -151,7 +155,13 @@
         "cpuAlloc": "CPU allocation",
         "memAlloc": "Memory allocation",
         "expiring14d": "Expiring in 14d",
-        "expiring30d": "Expiring in 30d"
+        "expiring30d": "Expiring in 30d",
+        "openCritical": "Open critical",
+        "openHigh": "Open high",
+        "fixedThisWeek": "Fixed this week",
+        "scannedHosts": "Scanned hosts",
+        "diskNetThroughput": "Node throughput",
+        "apiP99": "API P99"
       },
       "objects": {
         "tradeGw": "Trade Gateway",
@@ -202,7 +212,9 @@
         "authGatewayEndpoint": "Auth Gateway Endpoint",
         "extCallbackEndpoint": "External Callback Endpoint",
         "portalEndpoint": "Console Portal Endpoint",
-        "coreService": "Core Service"
+        "coreService": "Core Service",
+        "logCollectorNode": "Log Collector Node",
+        "metricsStoreNode": "Metrics Storage Node"
       },
       "items": {
         "checkPrimary": "Primary datastore reachable",
@@ -266,7 +278,15 @@
         "timelineAlert": "P99 latency breached threshold",
         "timelineShift": "Traffic shifted to standby pool",
         "timelineRecover": "Metrics returned to normal range",
-        "evidTimeoutCount": "184 connection timeouts"
+        "evidTimeoutCount": "184 connection timeouts",
+        "oomConclusion": "Transcode Workload hit 3 OOM kills (exit 137) within 30 min, peaking at 1,022 MiB and climbing back to 948 MiB near its 1,024 MiB limit.",
+        "oomEvent3rd": "Third OOM kill triggered restart (exit 137)",
+        "releaseSwitch": "Release switch",
+        "rcaSup1": "Active pool connections 200/200 with 68 waiting",
+        "rcaSup2": "Ledger write span accounted for 91% of trace duration",
+        "rcaSup3": "Upstream retry timeout logs clustered during spike",
+        "rcaAgainst1": "Anomaly onset trailed ledger slow queries by 2 min",
+        "rcaAgainst2": "Hit ratio held at 99.1% with steady latency and throughput"
       },
       "monthly": {
         "rule1": "High endpoint P99 latency",
@@ -295,6 +315,11 @@
         "actionDetect": "Add threshold alerts for slow query ratio and pool wait duration",
         "actionDone": "Document connection pool isolation standard between batch jobs and online traffic",
         "lessonsBody": "Offline batch workloads should isolate pools from online core stores; cross-service circuit breakers must be drilled regularly off-peak."
+      },
+      "chartTitles": {
+        "trend-comparison": "Regional API P99 latency comparison",
+        "top-n-ranking": "Top 7 nodes by network & disk throughput",
+        "distribution-heatmap": "Request latency bucket distribution"
       }
     },
     "notes": {

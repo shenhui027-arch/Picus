@@ -10,9 +10,101 @@ import type {
   TemplateSlot,
 } from './types';
 
+const DEFAULT_SAMPLE_TZ = 'Asia/Shanghai';
 const SAMPLE_BASE_TS = 1763975700000;
 const tsAt = (idx: number) => SAMPLE_BASE_TS + idx * 60_000;
 const dayTsAt = (idx: number) => SAMPLE_BASE_TS + idx * 86_400_000;
+const halfDayTsAt = (idx: number) => SAMPLE_BASE_TS + idx * 43_200_000;
+
+function futureYmd(daysFromNow: number): string {
+  const dt = new Date(Date.now() + daysFromNow * 86_400_000);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatClockInTz(tsMs: number, timezone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(tsMs));
+  } catch {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'UTC',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(tsMs));
+  }
+}
+
+function buildLatencyHeatmapPoints(variant: 'service' | 'standalone') {
+  // Ordered low-to-high so lower latency buckets sit at the bottom of the Y axis.
+  const buckets = ['20ms', '50ms', '150ms', '500ms', '1s+'] as const;
+  const profiles: readonly (readonly [number, number, number, number, number])[] =
+    variant === 'service'
+      ? [
+          [78, 34, 10, 3, 0],
+          [72, 39, 13, 4, 1],
+          [54, 48, 26, 11, 3],
+          [26, 42, 52, 34, 14],
+          [14, 31, 58, 66, 29],
+          [18, 36, 54, 59, 24],
+          [32, 46, 41, 28, 9],
+          [51, 44, 24, 11, 3],
+          [68, 37, 14, 5, 1],
+          [75, 32, 11, 3, 0],
+        ]
+      : [
+          [84, 31, 9, 2, 0],
+          [76, 36, 14, 4, 1],
+          [52, 49, 28, 12, 3],
+          [22, 38, 56, 38, 16],
+          [12, 28, 59, 68, 33],
+          [16, 34, 53, 61, 26],
+          [29, 45, 43, 27, 10],
+          [49, 46, 25, 10, 2],
+          [66, 39, 15, 4, 1],
+          [79, 33, 10, 2, 0],
+        ];
+  const points: { x: number; y: string; value: number }[] = [];
+  for (let col = 0; col < profiles.length; col += 1) {
+    const x = tsAt(col * 3);
+    const counts = profiles[col];
+    for (let b = 0; b < buckets.length; b += 1) {
+      points.push({ x, y: buckets[b], value: counts[b] });
+    }
+  }
+  return points;
+}
+
+function samplePeriodForTemplate(canonicalKey: string): { start: string; end: string } {
+  if (canonicalKey === 'monthly-ops-review') {
+    return { start: '2026-10-27T00:00:00.000Z', end: '2026-11-25T23:59:59.000Z' };
+  }
+  if (
+    canonicalKey === 'capacity-forecast' ||
+    canonicalKey === 'capacity-waterline' ||
+    canonicalKey === 'daily-health-brief' ||
+    canonicalKey === 'security-posture'
+  ) {
+    return { start: new Date(dayTsAt(0)).toISOString(), end: new Date(dayTsAt(6)).toISOString() };
+  }
+  if (canonicalKey === 'incident-postmortem' || canonicalKey === 'rca-investigation') {
+    return { start: new Date(tsAt(0)).toISOString(), end: new Date(tsAt(14)).toISOString() };
+  }
+  if (canonicalKey === 'pod-oom-restart') {
+    return { start: new Date(tsAt(0)).toISOString(), end: new Date(tsAt(30)).toISOString() };
+  }
+  if (canonicalKey === 'log-surge-analysis') {
+    return { start: new Date(tsAt(0)).toISOString(), end: new Date(tsAt(35)).toISOString() };
+  }
+  return { start: new Date(tsAt(0)).toISOString(), end: new Date(tsAt(24)).toISOString() };
+}
 
 const MERGED_TEMPLATE_KEY_MAP: Record<string, string> = {
   'service-error-spike': 'service-health',
@@ -130,7 +222,12 @@ function buildMonthlyTrendCategories() {
   return categories;
 }
 
-export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunction<'reports'>): unknown {
+export function sampleDataForBlock(
+  tplKey: string,
+  blk: TemplateBlock,
+  t?: TFunction<'reports'>,
+  timezone: string = DEFAULT_SAMPLE_TZ,
+): unknown {
   const tr = (key: string, fallback: string) => (t ? t(key, { defaultValue: fallback }) : fallback);
 
   // Legacy dual-axis artifact alias keeps dual-axis payload for backward-compatible preview tests.
@@ -147,9 +244,15 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
           semantic: 'error',
           points: [
             [tsAt(0), 0.002],
-            [tsAt(5), 0.004],
+            [tsAt(2), 0.002],
+            [tsAt(4), 0.003],
+            [tsAt(6), 0.011],
+            [tsAt(8), 0.032],
             [tsAt(10), 0.056],
-            [tsAt(15), 0.038],
+            [tsAt(12), 0.049],
+            [tsAt(14), 0.038],
+            [tsAt(16), 0.024],
+            [tsAt(18), 0.014],
             [tsAt(20), 0.009],
           ],
         },
@@ -159,9 +262,15 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
           axis: 1,
           points: [
             [tsAt(0), 95],
-            [tsAt(5), 140],
+            [tsAt(2), 108],
+            [tsAt(4), 132],
+            [tsAt(6), 240],
+            [tsAt(8), 520],
             [tsAt(10), 890],
-            [tsAt(15), 540],
+            [tsAt(12), 760],
+            [tsAt(14), 540],
+            [tsAt(16), 340],
+            [tsAt(18), 220],
             [tsAt(20), 175],
           ],
         },
@@ -176,7 +285,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     /* ---------- 1. Incident templates ---------- */
     case 'incident-postmortem:summary':
       return {
-        tone: 'info',
+        tone: 'bad',
         points: [
           tr('templates.samples.items.rcaPoint1', '账务主库连接池耗尽，引发结算核心超时并拖慢交易网关（P99 升至 3.42 s）。'),
         ],
@@ -194,8 +303,8 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             state: 'ok',
           },
           {
-            label: tr('pages.postmortem.peak', '峰值'),
-            label_key: 'pages.postmortem.peak',
+            label: tr('templates.samples.metrics.p99Peak', 'P99 峰值'),
+            label_key: 'templates.samples.metrics.p99Peak',
             ref: 'postmortem:sample',
             pick: 'metric_peak',
             value: 3.42,
@@ -240,14 +349,36 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             points: k.endsWith('2')
               ? [
                   [tsAt(0), 0.002],
+                  [tsAt(1), 0.008],
+                  [tsAt(2), 0.024],
+                  [tsAt(3), 0.048],
                   [tsAt(4), 0.068],
+                  [tsAt(5), 0.061],
+                  [tsAt(6), 0.052],
+                  [tsAt(7), 0.043],
+                  [tsAt(8), 0.031],
                   [tsAt(9), 0.018],
+                  [tsAt(10), 0.011],
+                  [tsAt(11), 0.007],
+                  [tsAt(12), 0.005],
+                  [tsAt(13), 0.004],
                   [tsAt(14), 0.003],
                 ]
               : [
                   [tsAt(0), 140],
+                  [tsAt(1), 420],
+                  [tsAt(2), 1180],
+                  [tsAt(3), 2460],
                   [tsAt(4), 3420],
+                  [tsAt(5), 3120],
+                  [tsAt(6), 2680],
+                  [tsAt(7), 1940],
+                  [tsAt(8), 1120],
                   [tsAt(9), 620],
+                  [tsAt(10), 390],
+                  [tsAt(11), 280],
+                  [tsAt(12), 215],
+                  [tsAt(13), 178],
                   [tsAt(14), 165],
                 ],
           },
@@ -282,7 +413,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       };
     case 'incident-postmortem:topology':
       return {
-        center: tr('templates.samples.objects.settleCore', '结算核心'),
+        center: 'settle',
         nodes: [
           { id: 'gw', name: tr('templates.samples.objects.tradeGw', '交易网关'), kind: 'service', status: 'warn' },
           { id: 'settle', name: tr('templates.samples.objects.settleCore', '结算核心'), kind: 'service', status: 'bad', highlight: true },
@@ -309,15 +440,32 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
           {
             object: `${tr('templates.samples.objects.ledgerDb', '账务主库')} · ${tr('templates.samples.items.connPool', '连接池')}`,
             kind: 'datastore',
+            coverage: 5,
+            ranks: { strength: 1, trace: 1, order: 1, change: 1, log: 2 },
             bar: 0.91,
             status: 'adopted',
+            onset: { start: new Date(tsAt(0)).toISOString(), metric: 'db_pool_wait' },
+            first_failure: {
+              service: tr('templates.samples.objects.settleCore', '结算核心'),
+              operation: 'writeLedger',
+              peer: tr('templates.samples.objects.ledgerDb', '账务主库'),
+            },
+            supports: [
+              { signal: 'strength', text: tr('templates.samples.items.rcaSup1', '连接池活跃数 200/200，等待队列 68') },
+              { signal: 'trace', text: tr('templates.samples.items.rcaSup2', '调用链账务写入阶段耗时占总耗时 91%') },
+            ],
             reason: tr('templates.samples.items.reasonLockWait', '锁等待队列积压'),
           },
           {
             object: `${tr('templates.samples.objects.reconCache', '对账缓存')} · ${tr('templates.samples.items.clusterLabel', '集群')}`,
             kind: 'cache',
+            coverage: 4,
+            ranks: { strength: 3, trace: 3, order: 3, log: 3 },
             bar: 0.14,
             status: 'excluded',
+            against: [
+              { signal: 'strength', text: tr('templates.samples.items.rcaAgainst2', '命中率维持 99.1%，延迟与吞吐平稳') },
+            ],
             reason: tr('templates.samples.items.reasonCacheNormal', '命中率与延迟平稳'),
           },
         ],
@@ -372,21 +520,21 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             text: tr('templates.samples.monthly.act1Text', '为下游访问链路补充连接池上限告警与熔断降级'),
             type: 'prevent',
             owner: tr('templates.samples.monthly.act1Owner', '值班研发'),
-            due: '2026-11-10',
+            due: futureYmd(7),
             status: 'open',
           },
           {
             text: tr('templates.samples.postmortem.actionDetect', '增加慢查询占比与连接池等待时长阈值告警'),
             type: 'detect',
             owner: tr('templates.samples.monthly.act2Owner', '平台运维'),
-            due: '2027-01-15',
+            due: futureYmd(21),
             status: 'open',
           },
           {
             text: tr('templates.samples.postmortem.actionDone', '梳理批处理作业与在线交易隔离规范'),
             type: '',
             owner: tr('templates.samples.monthly.act3Owner', '基础设施组'),
-            due: '2026-11-20',
+            due: futureYmd(-3),
             status: 'done',
           },
         ],
@@ -422,18 +570,14 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'rca-investigation:metrics':
       return {
         items: [
-          makeField(tr('templates.samples.metrics.incidentDuration', '事件时长'), 14, 'min', {
-            compare: makeCompare('previous', 8, 6, 'min', 'bad'),
-          }),
+          makeField(tr('templates.samples.metrics.incidentDuration', '事件时长'), 14, 'min'),
           makeField(tr('templates.samples.metrics.p99Peak', 'P99 峰值'), 3420, 'ms', {
             compare: makeCompare('threshold', 500, 2920, 'ms', 'bad'),
           }),
           makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.068, 'ratio', {
-            compare: makeCompare('threshold', 0.01, 0.058, 'ratio', 'bad'),
+            compare: makeCompare('threshold', 0.01, 5.8, 'ratio', 'bad', 'up', 'pp'),
           }),
-          makeField(tr('templates.samples.metrics.affectedServices', '受影响服务'), 3, undefined, {
-            compare: makeCompare('baseline', 1, 2, undefined, 'bad'),
-          }),
+          makeField(tr('templates.samples.metrics.affectedServices', '受影响服务'), 3, undefined),
         ],
       };
     case 'rca-investigation:candidates':
@@ -442,22 +586,48 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
           {
             object: `${tr('templates.samples.objects.ledgerDb', '账务主库')} · ${tr('templates.samples.items.connPool', '连接池')}`,
             kind: 'datastore',
+            coverage: 5,
+            ranks: { strength: 1, trace: 1, order: 1, change: 1, log: 2 },
             bar: 0.91,
             status: 'adopted',
+            onset: { start: new Date(tsAt(0)).toISOString(), metric: 'db_pool_wait' },
+            first_failure: {
+              service: tr('templates.samples.objects.settleCore', '结算核心'),
+              operation: 'writeLedger',
+              peer: tr('templates.samples.objects.ledgerDb', '账务主库'),
+            },
+            supports: [
+              { signal: 'strength', text: tr('templates.samples.items.rcaSup1', '连接池活跃数 200/200，等待队列 68') },
+              { signal: 'trace', text: tr('templates.samples.items.rcaSup2', '调用链账务写入阶段耗时占总耗时 91%') },
+            ],
             reason: tr('templates.samples.items.reasonLockWait', '锁等待队列积压'),
           },
           {
             object: `${tr('templates.samples.objects.settleCore', '结算核心')} · ${tr('templates.samples.items.workerThread', '工作线程')}`,
             kind: 'service',
+            coverage: 5,
+            ranks: { strength: 2, trace: 2, order: 2, change: 2, log: 1 },
             bar: 0.47,
             status: 'undecided',
+            onset: { start: new Date(tsAt(2)).toISOString(), metric: 'rpc_timeout_ratio' },
+            supports: [
+              { signal: 'log', text: tr('templates.samples.items.rcaSup3', '上游重试超时日志集中出现') },
+            ],
+            against: [
+              { signal: 'order', text: tr('templates.samples.items.rcaAgainst1', '异常起点晚于账务主库慢查 2 分钟') },
+            ],
             reason: tr('templates.samples.items.reasonRetryStorm', '上游重试放大'),
           },
           {
             object: `${tr('templates.samples.objects.reconCache', '对账缓存')} · ${tr('templates.samples.items.clusterLabel', '集群')}`,
             kind: 'cache',
+            coverage: 4,
+            ranks: { strength: 3, trace: 3, order: 3, log: 3 },
             bar: 0.14,
             status: 'excluded',
+            against: [
+              { signal: 'strength', text: tr('templates.samples.items.rcaAgainst2', '命中率维持 99.1%，延迟与吞吐平稳') },
+            ],
             reason: tr('templates.samples.items.reasonCacheNormal', '命中率与延迟平稳'),
           },
         ],
@@ -473,7 +643,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       };
     case 'rca-investigation:topology':
       return {
-        center: tr('templates.samples.objects.settleCore', '结算核心'),
+        center: 'settle',
         nodes: [
           { id: 'gw', name: tr('templates.samples.objects.tradeGw', '交易网关'), kind: 'service', status: 'warn' },
           { id: 'settle', name: tr('templates.samples.objects.settleCore', '结算核心'), kind: 'service', status: 'bad', highlight: true },
@@ -545,7 +715,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             compare: makeCompare('baseline', 1480, 440, 'rps', 'ok'),
           }),
           makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.056, 'ratio', {
-            compare: makeCompare('threshold', 0.02, 0.036, 'ratio', 'bad'),
+            compare: makeCompare('threshold', 0.02, 3.6, 'ratio', 'bad', 'up', 'pp'),
           }),
           makeField(tr('templates.samples.metrics.p95Latency', 'P95 延迟'), 385, 'ms', {
             compare: makeCompare('baseline', 165, 220, 'ms', 'bad'),
@@ -582,11 +752,17 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             semantic: 'error',
             points: [
               [tsAt(0), 0.002],
+              [tsAt(2), 0.002],
               [tsAt(4), 0.003],
+              [tsAt(6), 0.008],
               [tsAt(8), 0.018],
+              [tsAt(10), 0.039],
               [tsAt(12), 0.056],
+              [tsAt(14), 0.049],
               [tsAt(16), 0.041],
+              [tsAt(18), 0.026],
               [tsAt(20), 0.014],
+              [tsAt(22), 0.007],
               [tsAt(24), 0.004],
             ],
           },
@@ -596,11 +772,17 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             axis: 1,
             points: [
               [tsAt(0), 95],
+              [tsAt(2), 104],
               [tsAt(4), 118],
+              [tsAt(6), 210],
               [tsAt(8), 360],
+              [tsAt(10), 640],
               [tsAt(12), 890],
+              [tsAt(14), 760],
               [tsAt(16), 620],
+              [tsAt(18), 410],
               [tsAt(20), 240],
+              [tsAt(22), 165],
               [tsAt(24), 130],
             ],
           },
@@ -618,11 +800,17 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             semantic: 'error',
             points: [
               [tsAt(0), 0.002],
+              [tsAt(2), 0.002],
               [tsAt(4), 0.003],
+              [tsAt(6), 0.008],
               [tsAt(8), 0.018],
+              [tsAt(10), 0.039],
               [tsAt(12), 0.056],
+              [tsAt(14), 0.049],
               [tsAt(16), 0.041],
+              [tsAt(18), 0.026],
               [tsAt(20), 0.014],
+              [tsAt(22), 0.007],
               [tsAt(24), 0.004],
             ],
           },
@@ -639,11 +827,17 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             unit: 'rps',
             points: [
               [tsAt(0), 860],
+              [tsAt(2), 885],
               [tsAt(4), 910],
+              [tsAt(6), 1140],
               [tsAt(8), 1480],
+              [tsAt(10), 1740],
               [tsAt(12), 1920],
+              [tsAt(14), 1810],
               [tsAt(16), 1650],
+              [tsAt(18), 1460],
               [tsAt(20), 1310],
+              [tsAt(22), 1230],
               [tsAt(24), 1180],
             ],
           },
@@ -670,7 +864,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       };
     case 'service-health:topology':
       return {
-        center: tr('templates.samples.objects.orderCore', '下单服务'),
+        center: 'order',
         nodes: [
           { id: 'edge', name: tr('templates.samples.objects.routeEntry', '路由入口'), status: 'ok' },
           { id: 'order', name: tr('templates.samples.objects.orderCore', '下单服务'), status: 'warn' },
@@ -685,26 +879,17 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       return {
         duration_ms: 890,
         rows: [
-          { service: tr('templates.samples.objects.routeEntry', '路由入口'), operation: 'POST /orders/submit', offset_ms: 0, duration_ms: 890, status: 'ok' },
-          { service: tr('templates.samples.objects.orderCore', '下单服务'), operation: 'createOrder', offset_ms: 14, duration_ms: 842, status: 'error' },
-          { service: tr('templates.samples.objects.stockSvc', '库存服务'), operation: 'reserveStock', offset_ms: 32, duration_ms: 785, status: 'error' },
+          { span_id: 'sp-1', service: tr('templates.samples.objects.routeEntry', '路由入口'), operation: 'POST /orders/submit', offset_ms: 0, duration_ms: 890, status: 'ok' },
+          { span_id: 'sp-2', parent_id: 'sp-1', service: tr('templates.samples.objects.orderCore', '下单服务'), operation: 'createOrder', offset_ms: 14, duration_ms: 842, status: 'error' },
+          { span_id: 'sp-3', parent_id: 'sp-2', service: tr('templates.samples.objects.stockSvc', '库存服务'), operation: 'reserveStock', offset_ms: 32, duration_ms: 785, status: 'error' },
         ],
       };
     case 'service-health:distribution':
       return {
         kind: 'heatmap',
         unit: 'count',
-        points: [
-          { x: tsAt(0), y: '20ms', value: 64 },
-          { x: tsAt(0), y: '100ms', value: 22 },
-          { x: tsAt(0), y: '500ms', value: 4 },
-          { x: tsAt(8), y: '100ms', value: 38 },
-          { x: tsAt(8), y: '500ms', value: 51 },
-          { x: tsAt(8), y: '1s', value: 27 },
-          { x: tsAt(16), y: '20ms', value: 52 },
-          { x: tsAt(16), y: '100ms', value: 29 },
-          { x: tsAt(16), y: '500ms', value: 9 },
-        ],
+        time_x: true,
+        points: buildLatencyHeatmapPoints('service'),
       };
     case 'service-health:logs':
       return {
@@ -721,14 +906,24 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       };
 
     /* ---------- 3. Pod OOM & restart review (sawtooth climb & drop) ---------- */
+    case 'pod-oom-restart:conclusion':
+      return {
+        tone: 'bad',
+        points: [
+          tr(
+            'templates.samples.items.oomConclusion',
+            '转码工作负载在 30 分钟内触发 3 次 OOM 重启（退出码 137），内存峰值 1022 MiB，当前已回升至 948 MiB 逼近 1024 MiB 限额。',
+          ),
+        ],
+      };
     case 'pod-oom-restart:metrics':
       return {
         items: [
           makeField(tr('templates.samples.metrics.memoryPeak', '内存峰值'), 1022, 'MiB', {
-            compare: makeCompare('threshold', 1024, -2, 'MiB', 'bad'),
+            compare: makeCompare('baseline', 680, 342, 'MiB', 'bad', 'up'),
           }),
-          makeField(tr('templates.samples.metrics.restarts', '重启次数'), 4, 'count', {
-            compare: makeCompare('threshold', 0, 4, 'count', 'bad'),
+          makeField(tr('templates.samples.metrics.restarts', '重启次数'), 3, 'count', {
+            compare: makeCompare('threshold', 0, 3, 'count', 'bad'),
           }),
           makeField(tr('templates.samples.metrics.oomKills', 'OOM 次数'), 3, 'count', {
             compare: makeCompare('previous', 0, 3, 'count', 'bad'),
@@ -736,7 +931,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
         ],
       };
     case 'pod-oom-restart:memory':
-      // Sawtooth climb-to-limit & sudden drop on each OOM kill restart.
+      // Sawtooth climb-to-limit & sudden drop on each of the 3 OOM kill restarts.
       return {
         kind: 'line',
         unit: 'MiB',
@@ -747,16 +942,21 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             unit: 'MiB',
             points: [
               [tsAt(0), 410],
-              [tsAt(3), 620],
-              [tsAt(6), 845],
-              [tsAt(9), 1018],
-              [tsAt(10), 290],
-              [tsAt(13), 560],
-              [tsAt(16), 830],
-              [tsAt(19), 1022],
-              [tsAt(20), 310],
-              [tsAt(23), 690],
-              [tsAt(26), 948],
+              [tsAt(2), 620],
+              [tsAt(4), 845],
+              [tsAt(6), 1018],
+              [tsAt(7), 290],
+              [tsAt(9), 560],
+              [tsAt(11), 810],
+              [tsAt(13), 1020],
+              [tsAt(14), 305],
+              [tsAt(16), 540],
+              [tsAt(18), 830],
+              [tsAt(20), 1022],
+              [tsAt(21), 310],
+              [tsAt(24), 590],
+              [tsAt(27), 785],
+              [tsAt(30), 948],
             ],
           },
         ],
@@ -764,9 +964,10 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'pod-oom-restart:timeline':
       return {
         events: [
-          { at: tsAt(9), label: tr('templates.samples.items.oomEvent1', '内存超限触发重启（退出码 137）'), kind: 'restart' },
-          { at: tsAt(19), label: tr('templates.samples.items.oomEvent2', '二次 OOM 被内核终止（退出码 137）'), kind: 'restart' },
-          { at: tsAt(26), label: tr('templates.samples.items.oomEvent3', '当前常驻内存升至 948 MiB，逼近限额'), kind: 'alert' },
+          { at: tsAt(6), label: tr('templates.samples.items.oomEvent1', '内存超限触发重启（退出码 137）'), kind: 'restart' },
+          { at: tsAt(13), label: tr('templates.samples.items.oomEvent2', '二次 OOM 被内核终止（退出码 137）'), kind: 'restart' },
+          { at: tsAt(20), label: tr('templates.samples.items.oomEvent3rd', '三次 OOM 触发重启（退出码 137）'), kind: 'restart' },
+          { at: tsAt(30), label: tr('templates.samples.items.oomEvent3', '当前常驻内存升至 948 MiB，逼近限额'), kind: 'alert' },
         ],
       };
     case 'pod-oom-restart:identity':
@@ -792,46 +993,39 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             compare: makeCompare('baseline', 34, 576, '/min', 'bad'),
           }),
           makeField(tr('templates.samples.metrics.errorShare', '异常日志占比'), 0.314, 'ratio', {
-            compare: makeCompare('threshold', 0.05, 0.264, 'ratio', 'bad'),
+            compare: makeCompare('threshold', 0.05, 26.4, 'ratio', 'bad', 'up', 'pp'),
           }),
           makeField(tr('templates.samples.metrics.newPatterns', '新增异常模式'), 5, 'count', {
             compare: makeCompare('previous', 0, 5, 'count', 'bad'),
           }),
         ],
       };
-    case 'log-surge-analysis:levels':
-      // Calm baseline followed by a sudden 18x error surge, then gradual decay after rollback.
+    case 'log-surge-analysis:levels': {
+      // 5-minute buckets aligned with changes timeline; peak ERROR 3050 / 5min = 610 /min vs baseline ~34 /min.
+      const buckets: readonly [number, number, number, number][] = [
+        [tsAt(0), 2880, 175, 165],
+        [tsAt(5), 2960, 190, 175],
+        [tsAt(10), 2910, 185, 170],
+        [tsAt(15), 3100, 620, 2100],
+        [tsAt(20), 3050, 760, 3050],
+        [tsAt(25), 2980, 640, 2700],
+        [tsAt(30), 2920, 320, 1150],
+        [tsAt(35), 2860, 190, 340],
+      ];
       return {
         kind: 'stacked_bar',
         orientation: 'vertical',
         unit: 'count',
-        categories: [
-          { label: '14:00', series: 'INFO', value: 180, unit: 'count' },
-          { label: '14:00', series: 'WARN', value: 24, unit: 'count', semantic: 'warn' },
-          { label: '14:00', series: 'ERROR', value: 8, unit: 'count', semantic: 'error' },
-          { label: '14:05', series: 'INFO', value: 195, unit: 'count' },
-          { label: '14:05', series: 'WARN', value: 28, unit: 'count', semantic: 'warn' },
-          { label: '14:05', series: 'ERROR', value: 11, unit: 'count', semantic: 'error' },
-          { label: '14:10', series: 'INFO', value: 188, unit: 'count' },
-          { label: '14:10', series: 'WARN', value: 26, unit: 'count', semantic: 'warn' },
-          { label: '14:10', series: 'ERROR', value: 9, unit: 'count', semantic: 'error' },
-          { label: '14:15', series: 'INFO', value: 210, unit: 'count' },
-          { label: '14:15', series: 'WARN', value: 110, unit: 'count', semantic: 'warn' },
-          { label: '14:15', series: 'ERROR', value: 420, unit: 'count', semantic: 'error' },
-          { label: '14:20', series: 'INFO', value: 205, unit: 'count' },
-          { label: '14:20', series: 'WARN', value: 145, unit: 'count', semantic: 'warn' },
-          { label: '14:20', series: 'ERROR', value: 610, unit: 'count', semantic: 'error' },
-          { label: '14:25', series: 'INFO', value: 198, unit: 'count' },
-          { label: '14:25', series: 'WARN', value: 118, unit: 'count', semantic: 'warn' },
-          { label: '14:25', series: 'ERROR', value: 540, unit: 'count', semantic: 'error' },
-          { label: '14:30', series: 'INFO', value: 192, unit: 'count' },
-          { label: '14:30', series: 'WARN', value: 64, unit: 'count', semantic: 'warn' },
-          { label: '14:30', series: 'ERROR', value: 290, unit: 'count', semantic: 'error' },
-          { label: '14:35', series: 'INFO', value: 186, unit: 'count' },
-          { label: '14:35', series: 'WARN', value: 32, unit: 'count', semantic: 'warn' },
-          { label: '14:35', series: 'ERROR', value: 95, unit: 'count', semantic: 'error' },
-        ],
+        categories: buckets.flatMap(([ts, info, warn, err]) => {
+          const label = formatClockInTz(ts, timezone);
+          return [
+            { label, at: ts, series: 'INFO', value: info, unit: 'count' },
+            { label, at: ts, series: 'WARN', value: warn, unit: 'count', semantic: 'warn' as const },
+            { label, at: ts, series: 'ERROR', value: err, unit: 'count', semantic: 'error' as const },
+          ];
+        }),
       };
+    }
     case 'log-surge-analysis:patterns':
       return {
         items: [
@@ -873,6 +1067,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             before: makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.0245, 'ratio'),
             after: makeField(tr('templates.samples.metrics.errorRate', '错误率'), 0.0035, 'ratio'),
             delta: -0.021,
+            change: -0.857,
             tone: 'ok',
             state: 'ok',
           },
@@ -882,6 +1077,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             before: makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 352, 'ms'),
             after: makeField(tr('templates.samples.metrics.p99Latency', 'P99 延迟'), 152, 'ms'),
             delta: -200,
+            change: -0.568,
             tone: 'ok',
             state: 'ok',
           },
@@ -891,53 +1087,64 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             before: makeField(tr('templates.samples.metrics.requestRate', '请求速率'), 2140, 'rps'),
             after: makeField(tr('templates.samples.metrics.requestRate', '请求速率'), 2290, 'rps'),
             delta: 150,
+            change: 0.07,
             tone: 'ok',
             state: 'ok',
           },
         ],
       };
     case 'post-release-verify:error_rate':
-      // Step-down transition after deployment.
+      // Step-down transition after deployment ending at 0.35% (0.0035).
       return {
         kind: 'line',
         unit: 'ratio',
         threshold: makeField(tr('kpiCompare.threshold', '阈值'), 0.01, 'ratio'),
+        highlight: { start: tsAt(10), text: tr('templates.samples.items.releaseSwitch', '发布切换') },
         series: [
           {
             label: `${tr('templates.samples.objects.searchSvc', '检索推荐服务')} · ${tr('templates.samples.metrics.errorRate', '错误率')}`,
             unit: 'ratio',
             points: [
-              [tsAt(0), 0.024],
-              [tsAt(3), 0.026],
-              [tsAt(6), 0.023],
-              [tsAt(9), 0.025],
-              [tsAt(12), 0.005],
-              [tsAt(15), 0.004],
-              [tsAt(18), 0.003],
-              [tsAt(21), 0.003],
+              [tsAt(0), 0.0245],
+              [tsAt(2), 0.0252],
+              [tsAt(4), 0.0238],
+              [tsAt(6), 0.0255],
+              [tsAt(8), 0.0242],
+              [tsAt(10), 0.014],
+              [tsAt(12), 0.0052],
+              [tsAt(14), 0.0044],
+              [tsAt(16), 0.0039],
+              [tsAt(18), 0.0036],
+              [tsAt(20), 0.0035],
+              [tsAt(22), 0.0035],
             ],
           },
         ],
       };
     case 'post-release-verify:p99':
-      // Step-down latency drop after release.
+      // Step-down latency drop after release ending at 152 ms.
       return {
         kind: 'line',
         unit: 'ms',
         threshold: makeField(tr('kpiCompare.threshold', '阈值'), 250, 'ms'),
+        highlight: { start: tsAt(10), text: tr('templates.samples.items.releaseSwitch', '发布切换') },
         series: [
           {
             label: `${tr('templates.samples.objects.searchSvc', '检索推荐服务')} · P99`,
             unit: 'ms',
             points: [
-              [tsAt(0), 340],
-              [tsAt(3), 355],
-              [tsAt(6), 348],
-              [tsAt(9), 362],
+              [tsAt(0), 344],
+              [tsAt(2), 355],
+              [tsAt(4), 348],
+              [tsAt(6), 362],
+              [tsAt(8), 351],
+              [tsAt(10), 236],
               [tsAt(12), 168],
-              [tsAt(15), 155],
+              [tsAt(14), 159],
+              [tsAt(16), 154],
               [tsAt(18), 149],
-              [tsAt(21), 152],
+              [tsAt(20), 151],
+              [tsAt(22), 152],
             ],
           },
         ],
@@ -988,24 +1195,29 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
         ],
       };
     case 'general-analysis:main':
-      // Smooth periodic traffic-driven latency wave staying below threshold.
+      // Smooth traffic-driven P95 wave: peak 312 ms, latest 238 ms matching KPI card.
       return {
         kind: 'line',
         unit: 'ms',
         threshold: makeField(tr('kpiCompare.threshold', '阈值'), 350, 'ms'),
         series: [
           {
-            label: tr('templates.samples.objects.pushSvc', '消息推送服务'),
+            label: `${tr('templates.samples.objects.pushSvc', '消息推送服务')} · P95`,
             unit: 'ms',
             points: [
               [tsAt(0), 142],
-              [tsAt(3), 168],
-              [tsAt(6), 224],
-              [tsAt(9), 312],
-              [tsAt(12), 295],
-              [tsAt(15), 238],
-              [tsAt(18), 184],
-              [tsAt(21), 156],
+              [tsAt(2), 156],
+              [tsAt(4), 178],
+              [tsAt(6), 214],
+              [tsAt(8), 262],
+              [tsAt(10), 296],
+              [tsAt(12), 312],
+              [tsAt(14), 304],
+              [tsAt(16), 289],
+              [tsAt(18), 271],
+              [tsAt(20), 258],
+              [tsAt(22), 246],
+              [tsAt(24), 238],
             ],
           },
         ],
@@ -1036,6 +1248,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'daily-health-brief:incidents':
       return {
         kind: 'bar',
+        orientation: 'vertical',
         unit: 'count',
         categories: [
           { label: '11-19', value: 2, unit: 'count' },
@@ -1051,7 +1264,12 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       return {
         kind: 'bar',
         orientation: 'horizontal',
+        scale: 'percent_fixed',
         unit: '%',
+        thresholds: [
+          { value: 80, unit: '%', tone: 'warn' },
+          { value: 90, unit: '%', tone: 'bad' },
+        ],
         categories: [
           { label: `${tr('templates.samples.objects.eastStorage01', '华东存储节点-01')} /data`, value: 84.6, unit: '%', semantic: 'warn' },
           { label: `${tr('templates.samples.objects.northCompute04', '华北计算节点-04')} /var`, value: 76.2, unit: '%' },
@@ -1101,6 +1319,17 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'scheduled-inspection:score':
       return {
         score: 93.4,
+        coverage: {
+          passed: 54,
+          judged: 60,
+          unknown: 1,
+          covered_devices: 29,
+          devices: 29,
+        },
+        deductions: [
+          { key: 'fail', count: 2 },
+          { key: 'warn', count: 4 },
+        ],
         dimensions: [
           { key: 'hosts', passed: 27, judged: 29, unknown: 0, score: 93.1 },
           { key: 'services', passed: 16, judged: 16, unknown: 0, score: 100 },
@@ -1169,26 +1398,38 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             label: tr('templates.samples.objects.primaryVolA', '主库存储卷-甲'),
             unit: '%',
             points: [
-              [dayTsAt(0), 74.2],
-              [dayTsAt(1), 76.5],
-              [dayTsAt(2), 78.9],
-              [dayTsAt(3), 81.1],
-              [dayTsAt(4), 83.4],
-              [dayTsAt(5), 85.8],
-              [dayTsAt(6), 88.1],
+              [halfDayTsAt(0), 74.2],
+              [halfDayTsAt(1), 75.4],
+              [halfDayTsAt(2), 76.5],
+              [halfDayTsAt(3), 77.7],
+              [halfDayTsAt(4), 78.9],
+              [halfDayTsAt(5), 80.0],
+              [halfDayTsAt(6), 81.1],
+              [halfDayTsAt(7), 82.3],
+              [halfDayTsAt(8), 83.4],
+              [halfDayTsAt(9), 84.6],
+              [halfDayTsAt(10), 85.8],
+              [halfDayTsAt(11), 87.0],
+              [halfDayTsAt(12), 88.1],
             ],
           },
           {
             label: tr('templates.samples.objects.archiveVolB', '日志归档卷-乙'),
             unit: '%',
             points: [
-              [dayTsAt(0), 58.0],
-              [dayTsAt(1), 59.6],
-              [dayTsAt(2), 61.2],
-              [dayTsAt(3), 62.5],
-              [dayTsAt(4), 64.1],
-              [dayTsAt(5), 65.8],
-              [dayTsAt(6), 67.3],
+              [halfDayTsAt(0), 58.0],
+              [halfDayTsAt(1), 58.8],
+              [halfDayTsAt(2), 59.6],
+              [halfDayTsAt(3), 60.4],
+              [halfDayTsAt(4), 61.2],
+              [halfDayTsAt(5), 61.9],
+              [halfDayTsAt(6), 62.5],
+              [halfDayTsAt(7), 63.3],
+              [halfDayTsAt(8), 64.1],
+              [halfDayTsAt(9), 65.0],
+              [halfDayTsAt(10), 65.8],
+              [halfDayTsAt(11), 66.6],
+              [halfDayTsAt(12), 67.3],
             ],
           },
         ],
@@ -1203,26 +1444,38 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             label: tr('templates.samples.objects.reportComputeSvc', '报表计算服务'),
             unit: '%',
             points: [
-              [dayTsAt(0), 61.4],
-              [dayTsAt(1), 63.8],
-              [dayTsAt(2), 66.2],
-              [dayTsAt(3), 68.5],
-              [dayTsAt(4), 70.9],
-              [dayTsAt(5), 73.1],
-              [dayTsAt(6), 75.4],
+              [halfDayTsAt(0), 61.4],
+              [halfDayTsAt(1), 62.9],
+              [halfDayTsAt(2), 64.5],
+              [halfDayTsAt(3), 66.0],
+              [halfDayTsAt(4), 67.6],
+              [halfDayTsAt(5), 69.1],
+              [halfDayTsAt(6), 70.6],
+              [halfDayTsAt(7), 72.1],
+              [halfDayTsAt(8), 73.6],
+              [halfDayTsAt(9), 75.1],
+              [halfDayTsAt(10), 76.5],
+              [halfDayTsAt(11), 78.0],
+              [halfDayTsAt(12), 79.4],
             ],
           },
           {
             label: tr('templates.samples.objects.streamAggSvc', '流式聚合服务'),
             unit: '%',
             points: [
-              [dayTsAt(0), 48.2],
-              [dayTsAt(1), 49.5],
-              [dayTsAt(2), 51.0],
-              [dayTsAt(3), 52.8],
-              [dayTsAt(4), 54.3],
-              [dayTsAt(5), 55.9],
-              [dayTsAt(6), 57.6],
+              [halfDayTsAt(0), 48.2],
+              [halfDayTsAt(1), 48.8],
+              [halfDayTsAt(2), 49.4],
+              [halfDayTsAt(3), 50.0],
+              [halfDayTsAt(4), 50.5],
+              [halfDayTsAt(5), 51.1],
+              [halfDayTsAt(6), 51.6],
+              [halfDayTsAt(7), 52.2],
+              [halfDayTsAt(8), 52.7],
+              [halfDayTsAt(9), 53.3],
+              [halfDayTsAt(10), 53.8],
+              [halfDayTsAt(11), 54.3],
+              [halfDayTsAt(12), 54.8],
             ],
           },
         ],
@@ -1231,7 +1484,12 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       return {
         kind: 'bar',
         orientation: 'horizontal',
+        scale: 'percent_fixed',
         unit: '%',
+        thresholds: [
+          { value: 80, unit: '%', tone: 'warn' },
+          { value: 90, unit: '%', tone: 'bad' },
+        ],
         categories: [
           { label: tr('templates.samples.objects.primaryVolA', '主库存储卷-甲'), value: 88.1, unit: '%', semantic: 'error' },
           { label: tr('templates.samples.objects.reportComputeSvc', '报表计算服务'), value: 79.4, unit: '%', semantic: 'warn' },
@@ -1243,7 +1501,12 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       return {
         kind: 'bar',
         orientation: 'horizontal',
+        scale: 'percent_fixed',
         unit: '%',
+        thresholds: [
+          { value: 80, unit: '%', tone: 'warn' },
+          { value: 90, unit: '%', tone: 'bad' },
+        ],
         categories: [
           { label: tr('templates.samples.objects.primaryVolA', '主库存储卷-甲'), value: 97.6, unit: '%', semantic: 'error' },
           { label: tr('templates.samples.objects.reportComputeSvc', '报表计算服务'), value: 89.2, unit: '%', semantic: 'warn' },
@@ -1268,11 +1531,19 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             label: tr('templates.samples.objects.primaryVolA', '主库存储卷-甲'),
             unit: '%',
             points: [
-              [dayTsAt(0), 71.5],
-              [dayTsAt(2), 75.2],
-              [dayTsAt(4), 79.4],
-              [dayTsAt(6), 83.8],
-              [dayTsAt(8), 88.1],
+              [halfDayTsAt(0), 74.2],
+              [halfDayTsAt(1), 75.4],
+              [halfDayTsAt(2), 76.5],
+              [halfDayTsAt(3), 77.7],
+              [halfDayTsAt(4), 78.9],
+              [halfDayTsAt(5), 80.0],
+              [halfDayTsAt(6), 81.1],
+              [halfDayTsAt(7), 82.3],
+              [halfDayTsAt(8), 83.4],
+              [halfDayTsAt(9), 84.6],
+              [halfDayTsAt(10), 85.8],
+              [halfDayTsAt(11), 87.0],
+              [halfDayTsAt(12), 88.1],
             ],
           },
         ],
@@ -1282,17 +1553,17 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
     case 'security-posture:severity':
       return {
         items: [
-          makeField(tr('pages.slots.critical', '严重告警'), 2, 'count', {
+          makeField(tr('templates.samples.metrics.openCritical', '未处置严重'), 2, 'count', {
             compare: makeCompare('previous', 4, -2, 'count', 'ok', 'down'),
           }),
-          makeField(tr('pages.slots.high', '高危基线'), 7, 'count', {
+          makeField(tr('templates.samples.metrics.openHigh', '未处置高危'), 7, 'count', {
             compare: makeCompare('previous', 12, -5, 'count', 'ok', 'down'),
           }),
-          makeField(tr('pages.slots.fixed', '近 7 天已修复'), 19, 'count', {
+          makeField(tr('templates.samples.metrics.fixedThisWeek', '本周已修复'), 19, 'count', {
             polarity: 'higher_better',
             compare: makeCompare('previous', 11, 8, 'count', 'ok', 'up'),
           }),
-          makeField(tr('pages.slots.scanned', '已扫描主机'), 36, 'count', {
+          makeField(tr('templates.samples.metrics.scannedHosts', '已扫描主机'), 36, 'count', {
             polarity: 'higher_better',
             compare: makeCompare('previous', 36, 0, 'count', 'info', 'flat'),
           }),
@@ -1363,6 +1634,24 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             polarity: 'higher_better',
             compare: makeCompare('previous', 74, 8, '%', 'ok', 'up', 'pp'),
           }),
+        ],
+      };
+    case 'monthly-ops-review:compression':
+      return {
+        pairs: [
+          {
+            label_key: 'diff.currentIssue',
+            field: makeField(tr('diff.currentIssue', '本期'), 92.4, '%', {
+              polarity: 'higher_better',
+              compare: makeCompare('previous', 88.1, 4.3, '%', 'ok', 'up', 'pp'),
+            }),
+          },
+          {
+            label_key: 'diff.previousIssue',
+            field: makeField(tr('diff.previousIssue', '上一期'), 88.1, '%', {
+              polarity: 'higher_better',
+            }),
+          },
         ],
       };
     case 'monthly-ops-review:trend':
@@ -1474,71 +1763,70 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
         unit: 'ms',
         series: [
           {
-            label: tr('templates.samples.objects.eastAz', '华东可用区'),
+            label: `${tr('templates.samples.objects.eastAz', '华东可用区')} · ${tr('templates.samples.metrics.apiP99', '接口 P99')}`,
             unit: 'ms',
             points: [
               [tsAt(0), 32],
+              [tsAt(2), 34],
               [tsAt(4), 36],
+              [tsAt(6), 38],
               [tsAt(8), 41],
+              [tsAt(10), 56],
               [tsAt(12), 78],
+              [tsAt(14), 91],
               [tsAt(16), 96],
+              [tsAt(18), 90],
               [tsAt(20), 84],
+              [tsAt(22), 71],
               [tsAt(24), 62],
             ],
           },
           {
-            label: tr('templates.samples.objects.southAz', '华南可用区'),
+            label: `${tr('templates.samples.objects.southAz', '华南可用区')} · ${tr('templates.samples.metrics.apiP99', '接口 P99')}`,
             unit: 'ms',
             points: [
               [tsAt(0), 29],
+              [tsAt(2), 30],
               [tsAt(4), 31],
+              [tsAt(6), 32],
               [tsAt(8), 33],
+              [tsAt(10), 34],
               [tsAt(12), 35],
+              [tsAt(14), 37],
               [tsAt(16), 38],
+              [tsAt(18), 37],
               [tsAt(20), 36],
+              [tsAt(22), 35],
               [tsAt(24), 34],
             ],
           },
         ],
       };
     case 'top-n-ranking:ranking':
-    case 'top-n-ranking:chart':
-      // Distinct unit (MiB/s) and distinct node names.
+    case 'top-n-ranking:chart': {
+      const metricSeries = tr('templates.samples.metrics.diskNetThroughput', '节点吞吐');
       return {
         kind: 'bar',
         orientation: 'horizontal',
         unit: 'MiB/s',
         categories: [
-          { label: tr('templates.samples.objects.cdnNode', '内容分发节点'), value: 486, unit: 'MiB/s', semantic: 'error' },
-          { label: tr('templates.samples.objects.mediaNode', '媒体处理节点'), value: 342, unit: 'MiB/s', semantic: 'warn' },
-          { label: tr('templates.samples.objects.syncNode', '数据同步节点'), value: 218, unit: 'MiB/s' },
-          { label: tr('templates.samples.objects.searchNode', '搜索索引节点'), value: 129, unit: 'MiB/s' },
-          { label: tr('templates.samples.objects.backupXferNode', '备份传输节点'), value: 74, unit: 'MiB/s' },
+          { label: tr('templates.samples.objects.cdnNode', '内容分发节点'), series: metricSeries, value: 486, unit: 'MiB/s', semantic: 'error' },
+          { label: tr('templates.samples.objects.mediaNode', '媒体处理节点'), series: metricSeries, value: 342, unit: 'MiB/s', semantic: 'warn' },
+          { label: tr('templates.samples.objects.logCollectorNode', '日志采集节点'), series: metricSeries, value: 265, unit: 'MiB/s', semantic: 'warn' },
+          { label: tr('templates.samples.objects.syncNode', '数据同步节点'), series: metricSeries, value: 218, unit: 'MiB/s' },
+          { label: tr('templates.samples.objects.metricsStoreNode', '时序存储节点'), series: metricSeries, value: 164, unit: 'MiB/s' },
+          { label: tr('templates.samples.objects.searchNode', '搜索索引节点'), series: metricSeries, value: 129, unit: 'MiB/s' },
+          { label: tr('templates.samples.objects.backupXferNode', '备份传输节点'), series: metricSeries, value: 74, unit: 'MiB/s' },
         ],
       };
+    }
     case 'distribution-heatmap:heatmap':
     case 'distribution-heatmap:chart':
       return {
         kind: 'heatmap',
         unit: 'count',
-        points: [
-          { x: tsAt(0), y: '20ms', value: 84 },
-          { x: tsAt(0), y: '80ms', value: 31 },
-          { x: tsAt(0), y: '250ms', value: 7 },
-          { x: tsAt(0), y: '800ms', value: 1 },
-          { x: tsAt(5), y: '20ms', value: 46 },
-          { x: tsAt(5), y: '80ms', value: 58 },
-          { x: tsAt(5), y: '250ms', value: 39 },
-          { x: tsAt(5), y: '800ms', value: 14 },
-          { x: tsAt(10), y: '20ms', value: 19 },
-          { x: tsAt(10), y: '80ms', value: 44 },
-          { x: tsAt(10), y: '250ms', value: 68 },
-          { x: tsAt(10), y: '800ms', value: 33 },
-          { x: tsAt(15), y: '20ms', value: 54 },
-          { x: tsAt(15), y: '80ms', value: 49 },
-          { x: tsAt(15), y: '250ms', value: 22 },
-          { x: tsAt(15), y: '800ms', value: 5 },
-        ],
+        time_x: true,
+        points: buildLatencyHeatmapPoints('standalone'),
       };
 
     /* ---------- 13. Hidden templates (kept coherent if previewed directly) ---------- */
@@ -1621,9 +1909,15 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             unit: 'ms',
             points: [
               [tsAt(0), 4.1],
-              [tsAt(5), 4.4],
+              [tsAt(2), 4.2],
+              [tsAt(4), 4.3],
+              [tsAt(6), 4.5],
+              [tsAt(8), 4.7],
               [tsAt(10), 4.9],
-              [tsAt(15), 4.5],
+              [tsAt(12), 4.8],
+              [tsAt(14), 4.6],
+              [tsAt(16), 4.5],
+              [tsAt(18), 4.6],
               [tsAt(20), 4.6],
             ],
           },
@@ -1699,9 +1993,15 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             unit: 'ms',
             points: [
               [tsAt(0), 115],
-              [tsAt(5), 142],
+              [tsAt(2), 124],
+              [tsAt(4), 136],
+              [tsAt(6), 158],
+              [tsAt(8), 212],
               [tsAt(10), 268],
-              [tsAt(15), 210],
+              [tsAt(12), 245],
+              [tsAt(14), 220],
+              [tsAt(16), 196],
+              [tsAt(18), 168],
               [tsAt(20), 148],
             ],
           },
@@ -1750,9 +2050,15 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
               unit: '%',
               points: [
                 [tsAt(0), 32],
-                [tsAt(5), 44],
+                [tsAt(2), 35],
+                [tsAt(4), 41],
+                [tsAt(6), 49],
+                [tsAt(8), 58],
                 [tsAt(10), 68],
-                [tsAt(15), 56],
+                [tsAt(12), 64],
+                [tsAt(14), 58],
+                [tsAt(16), 52],
+                [tsAt(18), 46],
                 [tsAt(20), 42],
               ],
             },
@@ -1769,9 +2075,15 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
             unit: 'ms',
             points: [
               [tsAt(0), 120],
-              [tsAt(5), 145],
+              [tsAt(2), 128],
+              [tsAt(4), 139],
+              [tsAt(6), 168],
+              [tsAt(8), 264],
               [tsAt(10), 380],
-              [tsAt(15), 260],
+              [tsAt(12), 340],
+              [tsAt(14), 285],
+              [tsAt(16), 235],
+              [tsAt(18), 202],
               [tsAt(20), 180],
             ],
           },
@@ -1796,6 +2108,7 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
       };
     case 'topology':
       return {
+        center: 'ord',
         nodes: [
           { id: 'gw', name: tr('templates.samples.objects.gwSvc', '网关服务'), status: 'ok' },
           { id: 'ord', name: tr('templates.samples.objects.orderCore', '订单服务'), status: 'warn' },
@@ -1923,10 +2236,11 @@ export function buildTemplateSnapshot(
   tpl: PageTemplate,
   showExample: boolean,
   t: TFunction<'reports'>,
-  options?: { title?: string; summary?: string; sampleKey?: string },
+  options?: { title?: string; summary?: string; sampleKey?: string; timezone?: string },
 ): PageSnapshot {
   const sampleKey = options?.sampleKey ?? tpl.key;
   const canonicalKey = canonicalTemplateKey(sampleKey);
+  const effectiveTz = options?.timezone || DEFAULT_SAMPLE_TZ;
   const title = options?.title ?? t(`templates.titles.${sampleKey}`, {
     defaultValue: t(`templates.titles.${canonicalKey}`, { defaultValue: tpl.title }),
   });
@@ -1942,14 +2256,16 @@ export function buildTemplateSnapshot(
     width: blk.width,
     fold: blk.fold,
     cover: coverSet.has(blk.key),
-    data: showExample ? sampleDataForBlock(sampleKey, blk, t) : undefined,
+    data: showExample ? sampleDataForBlock(sampleKey, blk, t, effectiveTz) : undefined,
     state: showExample ? 'ok' : 'missing',
   }));
 
   return {
+    timezone: effectiveTz,
     header: {
       title,
       summary,
+      period: showExample ? samplePeriodForTemplate(canonicalKey) : undefined,
     },
     blocks,
     sources: [],

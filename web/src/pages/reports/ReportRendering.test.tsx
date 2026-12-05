@@ -548,8 +548,8 @@ it('renders the dual-axis template as a labeled two-color SVG example', () => {
   expect(html).toContain('Error rate and latency');
   expect(html).toContain(i18n.t('reports:templates.exampleBadge'));
 
-  // The cover draws both series as bare lines, each in its own colour and each inside the canvas.
-  const svg = html.match(/<svg\b[^>]*viewBox="0 0 280 (\d+)"[^>]*>[\s\S]*?<\/svg>/);
+  // The cover mosaic draws both series as bare lines, each in its own colour and each inside the canvas.
+  const svg = html.match(/<svg\b[^>]*viewBox="0 0 180 (\d+)"[^>]*>[\s\S]*?<\/svg>/);
   const height = Number(svg?.[1]);
   const series = [...(svg?.[0] ?? '').matchAll(/<path\b[^>]*\bd="([^"]+)"[^>]*fill="none"[^>]*stroke="([^"]+)"/g)];
   expect(series.map(([, , color]) => color)).toEqual(['var(--chart-cat-1)', 'var(--chart-cat-2)']);
