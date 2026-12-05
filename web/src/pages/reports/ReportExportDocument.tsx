@@ -1,5 +1,7 @@
 import { useMemo, type CSSProperties } from 'react';
-import { useTranslation } from 'react-i18next';
+import type { i18n as i18nInstance } from 'i18next';
+import type { ReactNode } from 'react';
+import { I18nextProvider, useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
 import { PageRenderContext, type RefSourceMeta } from './blocks/RichText';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
@@ -17,7 +19,10 @@ export function ReportExportDocument({
   templateKey,
   prerenderedCharts,
   slideScale,
+  i18n: documentI18n,
 }: {
+  /** The report's own translator: the document renders in the report's language, not the console's. */
+  i18n?: i18nInstance;
   data: VersionExport;
   layout?: 'slides' | 'document';
   theme?: 'light' | 'dark';
@@ -68,13 +73,16 @@ export function ReportExportDocument({
     [effectiveTz, lang, layout, reportDoc],
   );
 
+  const inLanguage = (node: ReactNode) =>
+    documentI18n ? <I18nextProvider i18n={documentI18n}>{node}</I18nextProvider> : node;
+
   if (layout === 'slides' && deck) {
     const scale = slideScale ?? 1;
     const isScaled = scale < 0.999;
     const slideGap = DECK_LAYOUT.slideGap;
     const slideCount = deck.pages.length;
     const unscaledHeight = slideCount * DECK_HEIGHT + Math.max(0, slideCount - 1) * slideGap;
-    return (
+    return inLanguage(
       <PageRenderContext.Provider value={renderContextValue}>
         {isScaled ? (
           <div
@@ -94,9 +102,9 @@ export function ReportExportDocument({
     );
   }
 
-  return (
+  return inLanguage(
     <PageRenderContext.Provider value={renderContextValue}>
       <ReportDocumentView doc={reportDoc} />
-    </PageRenderContext.Provider>
+    </PageRenderContext.Provider>,
   );
 }

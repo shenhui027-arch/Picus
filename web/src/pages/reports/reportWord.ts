@@ -5,6 +5,7 @@ import {
   formatMetricValue,
   formatRelativePercent,
   formatSignedDelta,
+  formatUnitLabel,
   parseSafeInlineMarkdown,
 } from './format';
 import {
@@ -70,7 +71,21 @@ export interface WordExportOptions {
    * Returns null when the figure cannot be rasterised; the exporter then writes the
    * figure title and takeaway only.
    */
-  renderFigure: (figureId: string, widthPx: number) => Promise<Blob | null>;
+  renderFigure: (figureId: string, widthPx: number) => Promise<Blob | RenderedFigure | null>;
+}
+
+/** One series row under a time-series figure, as the A4 view shows it: values already formatted. */
+export interface FigureLegendRow {
+  name: string;
+  last: string;
+  peak: string;
+  avg: string;
+}
+
+/** A rasterised figure with the series table that the A4 view prints under it. */
+export interface RenderedFigure {
+  png: Blob;
+  legend?: FigureLegendRow[];
 }
 
 const BODY_FONT = { ascii: 'Calibri', hAnsi: 'Calibri', eastAsia: '等线', cs: 'Calibri' } as const;
@@ -1487,7 +1502,7 @@ async function buildSectionElements(
   }
 
   for (const fig of section.figures) {
-    out.push(...(await buildFigureElements(docx, fig, tr, options)));
+    out.push(...(await buildFigureElements(docx, fig, tr, options, contentWidthTwips)));
   }
 
   for (const tbl of section.tables) {
@@ -1550,6 +1565,7 @@ async function buildFigureElements(
   fig: ReportFigure,
   tr: ReturnType<typeof createReportTranslator>['tr'],
   options: WordExportOptions,
+  contentWidthTwips: number,
 ): Promise<DocxFileChild[]> {
   const out: DocxFileChild[] = [];
   const figureId = fig.block.key || `figure-${fig.number}`;
@@ -1586,8 +1602,14 @@ async function buildFigureElements(
   }
 
   let pngBlob: Blob | null = null;
+  let legend: FigureLegendRow[] = [];
   try {
-    pngBlob = await options.renderFigure(figureId, FIGURE_RASTER_WIDTH_PX);
+    const rendered = await options.renderFigure(figureId, FIGURE_RASTER_WIDTH_PX);
+    if (rendered instanceof Blob) pngBlob = rendered;
+    else if (rendered) {
+      pngBlob = rendered.png;
+      legend = rendered.legend ?? [];
+    }
   } catch {
     pngBlob = null;
   }
@@ -1614,6 +1636,22 @@ async function buildFigureElements(
         ],
       }),
     );
+    if (legend.length > 0) {
+      out.push(
+        buildStyledTable(docx, {
+          headers: [tr('chart.legend.series'), tr('chart.legend.last'), tr('chart.legend.peak'), tr('chart.legend.avg')],
+          rows: legend.map(row => [
+            { text: row.name, color: INK_70 },
+            { text: row.last, bold: true, color: INK_100 },
+            { text: row.peak, color: INK_70 },
+            { text: row.avg, color: INK_70 },
+          ]),
+          rightAlignCols: new Set([1, 2, 3]),
+          colRatios: [0.46, 0.18, 0.18, 0.18],
+          contentWidthTwips,
+        }),
+      );
+    }
   }
 
   out.push(
@@ -1917,7 +1955,7 @@ export async function downloadReportWord(
     return label || '—';
   };
 
-  const renderFigure = async (figureId: string, widthPx: number): Promise<Blob | null> => {
+  const renderFigure = async (figureId: string, widthPx: number): Promise<RenderedFigure | null> => {
     const fig = figureMap.get(figureId);
     if (!fig) return null;
     try {
@@ -1938,13 +1976,29 @@ export async function downloadReportWord(
           resolveSliceLabel,
         });
         if (!rendered) return null;
-        return await svgToPngBlob(rendered.svg, rendered.width, rendered.height, 2);
+        const png = await svgToPngBlob(rendered.svg, rendered.width, rendered.height, 2);
+        const chart = (fig.block.data ?? {}) as ChartBlockData;
+        const timeSeries = rendered.kind === 'line' || rendered.kind === 'area';
+        // The A4 view prints the series table under every time-series chart; Word carries the same values.
+        const legend = timeSeries
+          ? rendered.visuals.map(vis => {
+              const unitTag = chart.axis_units ? formatUnitLabel(vis.unit) : '';
+              const value = (v: number | null) => (v === null ? '—' : formatMetricValue(v, vis.unit));
+              return {
+                name: unitTag ? `${vis.name} (${unitTag})` : vis.name,
+                last: value(vis.lastValue),
+                peak: value(vis.maxValue),
+                avg: value(vis.avgValue),
+              };
+            })
+          : [];
+        return { png, legend };
       }
 
       if (fig.block.type === 'topology') {
         const topoSvg = renderTopologyToSvg((fig.block.data ?? {}) as TopologyBlockData, logicalW);
         if (!topoSvg) return null;
-        return await svgToPngBlob(topoSvg.svg, topoSvg.width, topoSvg.height, 2);
+        return { png: await svgToPngBlob(topoSvg.svg, topoSvg.width, topoSvg.height, 2) };
       }
     } catch {
       return null;

@@ -15,7 +15,7 @@ const siteLanguage = typeof document === 'undefined' ? undefined : document.docu
 const fallback: Language = languages.find(language => language.code === siteLanguage)?.code ?? 'zh-CN';
 
 /** Loads one namespace of one language on demand; Vite splits every locale file into its own chunk. */
-const backend: BackendModule = {
+export const backend: BackendModule = {
   type: 'backend',
   init() {},
   read(language, namespace, callback) {
@@ -75,6 +75,35 @@ i18n
   .then(() => {
     syncDocumentLang(i18n.language);
   });
+
+const documentInstances = new Map<string, Promise<typeof i18n>>();
+
+/**
+ * A translator fixed to one language, for a document that keeps its own language whatever the
+ * console shows (a report's PDF, offline page and Word file). It shares the locale loader but has
+ * no language detector, so it never changes or saves the console's choice.
+ */
+export function loadDocumentI18n(language: string, namespaces: readonly string[]): Promise<typeof i18n> {
+  const code = toSupported(language);
+  let ready = documentInstances.get(code);
+  if (!ready) {
+    const instance = i18n.createInstance();
+    ready = instance
+      .use(backend)
+      .init({
+        lng: code,
+        supportedLngs: languages.map(item => item.code),
+        fallbackLng: fallback,
+        load: 'currentOnly',
+        ns: ['common', 'errors'],
+        defaultNS: 'common',
+        interpolation: { escapeValue: false },
+      })
+      .then(() => instance);
+    documentInstances.set(code, ready);
+  }
+  return ready.then(instance => instance.loadNamespaces([...namespaces]).then(() => instance));
+}
 
 export { i18n };
 export default i18n;
