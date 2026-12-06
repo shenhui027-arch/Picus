@@ -496,6 +496,22 @@ func (s *store) unplacedServices(ctx context.Context) ([]discover.UnplacedServic
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[discover.UnplacedService])
 }
 
+// knownServices are the services known by an identity of their own: seen in the traces, or placed
+// by an Edge from an OpenTelemetry identity or a picus.service label.
+func (s *store) knownServices(ctx context.Context) ([]discover.KnownService, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT n.name, COALESCE(n.attrs->>'namespace', ''), COALESCE(n.attrs->>'environment', '')
+		  FROM topology_nodes n
+		 WHERE n.kind = 'service'
+		   AND (n.attrs->>'identity_source' IN ('otel', 'declared')
+		        OR EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'traces'))
+		 ORDER BY n.id`)
+	if err != nil {
+		return nil, fmt.Errorf("load known services: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[discover.KnownService])
+}
+
 // knownContainers includes containers from unavailable Edges because their names are still ambiguous.
 func (s *store) knownContainers(ctx context.Context) ([]discover.KnownContainer, error) {
 	rows, err := s.pool.Query(ctx, `

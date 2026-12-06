@@ -114,3 +114,105 @@ func identitySource(s *edgeproto.ServiceIdentity) string {
 	}
 	return "otel"
 }
+
+// KnownService is a service known by an identity of its own: from the traces, a process's
+// OpenTelemetry identity or a picus.service label.
+type KnownService struct {
+	Name, Namespace, Environment string
+}
+
+// AlignInferred moves the services an observation inferred (AttrIdentitySource "label", "jvm" or
+// "systemd") onto the known service they are: an inferred service whose key no known service has,
+// while exactly one known service has its name and that one has no namespace, takes that service's
+// key. The inferred namespace then only says which application it belongs to (the belongs_to edge
+// stays); the node no longer sets namespace, environment or identity source, which are the known
+// service's. A name known in several namespaces, or in one other than none, is left alone, as is a
+// move onto a key another node of the observation has or several inferred services would take.
+// The host's listener entries follow the move.
+func AlignInferred(o Observation, known []KnownService) Observation {
+	keys := map[string]bool{}
+	byName := map[string][]KnownService{}
+	for _, s := range known {
+		keys[ServiceKey(s.Namespace, s.Environment, s.Name)] = true
+		byName[s.Name] = append(byName[s.Name], s)
+	}
+	taken := map[string]int{}
+	for _, n := range o.Nodes {
+		if n.Kind == KindService {
+			taken[n.Key]++
+		}
+	}
+	moves := map[int]string{}
+	targets := map[string]int{}
+	for i, n := range o.Nodes {
+		source, _ := n.Attrs[AttrIdentitySource].(string)
+		if n.Kind != KindService || !inferredSource(source) || keys[n.Key] {
+			continue
+		}
+		candidates := byName[n.Name]
+		if len(candidates) != 1 || candidates[0].Namespace != "" {
+			continue
+		}
+		target := ServiceKey("", candidates[0].Environment, n.Name)
+		if target == n.Key || taken[target] > 0 {
+			continue
+		}
+		moves[i] = target
+		targets[target]++
+	}
+	if len(moves) == 0 {
+		return o
+	}
+	renamed := map[string]string{}
+	nodes := make([]Node, len(o.Nodes))
+	copy(nodes, o.Nodes)
+	for i, target := range moves {
+		if targets[target] > 1 {
+			continue
+		}
+		n := nodes[i]
+		renamed[n.Key] = target
+		attrs := make(map[string]any, len(n.Attrs))
+		for k, v := range n.Attrs {
+			if k != AttrNamespace && k != AttrEnvironment && k != AttrIdentitySource {
+				attrs[k] = v
+			}
+		}
+		n.Key, n.Attrs = target, attrs
+		nodes[i] = n
+	}
+	for i, n := range nodes {
+		listeners, ok := n.Attrs["listeners"].([]map[string]any)
+		if n.Kind != KindHost || !ok {
+			continue
+		}
+		moved := make([]map[string]any, len(listeners))
+		for j, l := range listeners {
+			moved[j] = l
+			if key, _ := l[AttrListenerService].(string); renamed[key] != "" {
+				entry := make(map[string]any, len(l))
+				for k, v := range l {
+					entry[k] = v
+				}
+				entry[AttrListenerService] = renamed[key]
+				moved[j] = entry
+			}
+		}
+		attrs := make(map[string]any, len(n.Attrs))
+		for k, v := range n.Attrs {
+			attrs[k] = v
+		}
+		attrs["listeners"] = moved
+		nodes[i].Attrs = attrs
+	}
+	o.Nodes = nodes
+	return o
+}
+
+func inferredSource(source string) bool {
+	switch source {
+	case edgeproto.IdentitySourceLabel, edgeproto.IdentitySourceJVM, edgeproto.IdentitySourceSystemd:
+		return true
+	}
+	return false
+}

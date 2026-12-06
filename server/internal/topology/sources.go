@@ -628,6 +628,11 @@ func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cl
 			services = append(services, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
 		}
 	}
+	// Optional: without them inferred services keep the keys they were inferred with.
+	strong, err := m.store.knownServices(ctx)
+	if err != nil && ctx.Err() == nil {
+		m.log.Warn("load known services for inferred identities", "error", err)
+	}
 	sem := make(chan struct{}, edgeConcurrency)
 	var wg sync.WaitGroup
 	var linksMu sync.Mutex
@@ -651,7 +656,7 @@ func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cl
 				}
 				capHost(&seen)
 				host := managedHost(d)
-				obs := discover.FromHost(host, seen, services)
+				obs := discover.AlignInferred(discover.FromHost(host, seen, services), strong)
 				result, res, err := m.applyObservation(ctx, obs)
 				if err != nil {
 					return result, err

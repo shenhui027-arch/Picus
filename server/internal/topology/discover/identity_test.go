@@ -152,3 +152,61 @@ func TestInferredServices(t *testing.T) {
 		}
 	}
 }
+
+// An inferred service whose key nothing else has moves onto the one known service of its name
+// without a namespace; its namespace still names its application.
+func TestAlignInferred(t *testing.T) {
+	host := linkHost(104, "h104", "192.168.10.104/24")
+	compose := func(service string) map[string]string {
+		return map[string]string{edgeproto.LabelComposeProject: "shop", edgeproto.LabelComposeService: service}
+	}
+	seen := edgeproto.HostObservation{
+		Listeners: []edgeproto.Listener{
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 8080, PID: 30, Process: "report.jar",
+				Service: &edgeproto.ServiceIdentity{Name: "report", Source: edgeproto.IdentitySourceJVM}},
+		},
+		Containers: []edgeproto.Container{
+			{ID: ctID('o'), Name: "shop-order-1", Image: "shop/order:1", State: "running", Labels: compose("order")},
+			{ID: ctID('p'), Name: "shop-pay-1", Image: "shop/pay:1", State: "running", Labels: compose("pay")},
+			{ID: ctID('c'), Name: "shop-cart-1", Image: "shop/cart:1", State: "running", Labels: compose("cart")},
+			{ID: ctID('s'), Name: "shop-stock-1", Image: "shop/stock:1", State: "running", Labels: compose("stock")},
+		},
+	}
+	known := []KnownService{
+		{Name: "order"},                              // traced without a namespace: the inferred one joins it
+		{Name: "pay"}, {Name: "pay", Namespace: "x"}, // known in two namespaces: left alone
+		{Name: "cart", Namespace: "shop"},     // the same key: nothing to move
+		{Name: "stock", Namespace: "other"},   // another namespace only: left alone
+		{Name: "report", Environment: "prod"}, // a host JVM, traced with an environment
+	}
+	o := derive(t, func() Observation { return AlignInferred(FromHost(host, seen, nil), known) })
+	order := byKey(t, o, KindService, ServiceKey("", "", "order"))
+	if _, set := order.Attrs[AttrNamespace]; set || order.Attrs[AttrIdentitySource] != nil {
+		t.Errorf("order keeps the inferred attributes: %+v", order)
+	}
+	edges := map[string]bool{}
+	for _, e := range o.Edges {
+		edges[e.From+" "+string(e.Relation)+" "+e.To] = true
+	}
+	if !edges[order.Ref+" belongs_to app:"+joinKey("", "shop")] || !edges[order.Ref+" runs_on ct:"+ctID('o')] {
+		t.Errorf("order lost its application or container: %v", edges)
+	}
+	for _, key := range []string{ServiceKey("shop", "", "pay"), ServiceKey("shop", "", "cart"), ServiceKey("shop", "", "stock")} {
+		byKey(t, o, KindService, key)
+	}
+	byKey(t, o, KindService, ServiceKey("", "prod", "report"))
+	listeners, _ := byKey(t, o, KindHost, DeviceKey(104)).Attrs["listeners"].([]map[string]any)
+	if len(listeners) != 1 || listeners[0][AttrListenerService] != ServiceKey("", "prod", "report") {
+		t.Errorf("listeners = %+v", listeners)
+	}
+	// FromHost's own result is not changed underneath.
+	plain := FromHost(host, seen, nil)
+	byKey(t, plain, KindService, ServiceKey("shop", "", "order"))
+
+	// Two inferred services that would take one key stay apart.
+	seen.Containers = append(seen.Containers, edgeproto.Container{ID: ctID('q'), Name: "web-order-1", Image: "web/order:1", State: "running",
+		Labels: map[string]string{edgeproto.LabelComposeProject: "web", edgeproto.LabelComposeService: "order"}})
+	o = derive(t, func() Observation { return AlignInferred(FromHost(host, seen, nil), known) })
+	byKey(t, o, KindService, ServiceKey("shop", "", "order"))
+	byKey(t, o, KindService, ServiceKey("web", "", "order"))
+}

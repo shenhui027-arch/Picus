@@ -130,3 +130,36 @@ func TestInferredServiceIdentities(t *testing.T) {
 		t.Errorf("container without a JVM: %+v", got)
 	}
 }
+
+// OpenTelemetry's Java agent also takes its identity from JVM system properties, which win over
+// the environment variables and over anything inferred; program arguments are not properties.
+func TestJVMOpenTelemetryProperties(t *testing.T) {
+	p := newFakeProc(hostNS)
+	p.files["50/cmdline"] = "java\x00-Dotel.service.name=orders\x00-Dotel.resource.attributes=service.namespace=shop,deployment.environment=prod\x00" +
+		"-Dspring.application.name=other\x00-Ddb.password=secret\x00-jar\x00order-1.0.jar\x00"
+	p.files["51/environ"] = "OTEL_SERVICE_NAME=from-env\x00OTEL_RESOURCE_ATTRIBUTES=service.namespace=env-ns\x00"
+	p.files["51/cmdline"] = "/usr/bin/java\x00-Dotel.resource.attributes=service.name=prop,service.namespace=prop-ns\x00-cp\x00lib/*\x00com.example.Main\x00"
+	p.files["52/cmdline"] = "java\x00-jar\x00billing-2.0.jar\x00-Dotel.service.name=not-a-property\x00"
+	p.files["53/cmdline"] = "java\x00-Dotel.resource.attributes=service.name=attr%20name\x00-jar\x00a.jar\x00"
+	p.deny["53/environ"] = true
+	p.files["54/cmdline"] = "node\x00-Dotel.service.name=x\x00server.js\x00"
+	ids := newServiceIdentities(p)
+	for pid, want := range map[int32]*edgeproto.ServiceIdentity{
+		50: {Name: "orders", Namespace: "shop", Environment: "prod"},
+		51: {Name: "from-env", Namespace: "prop-ns"},
+		52: {Name: "billing", Source: edgeproto.IdentitySourceJVM},
+		53: {Name: "attr name"},
+		54: nil,
+	} {
+		got := ids.listener(pid)
+		if (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%d: %+v, want %+v", pid, got, want)
+		}
+	}
+	if ids.denied == nil {
+		t.Error("an unreadable environment is not reported")
+	}
+	if p.reads["50/cmdline"] != 1 {
+		t.Errorf("cmdline read %d times", p.reads["50/cmdline"])
+	}
+}

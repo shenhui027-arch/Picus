@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 
 	"picus/internal/edgeproto"
@@ -16,6 +17,11 @@ import (
 // unread, and nothing of the file is logged, kept or reported beyond the parsed identity. Reading
 // another user's environ takes the same CAP_SYS_PTRACE as resolving its sockets; a process that
 // cannot be read or has gone is skipped.
+//
+// A JVM may be given its identity as system properties instead, as OpenTelemetry's Java agent
+// reads them: -Dotel.service.name and -Dotel.resource.attributes among the JVM's options, each
+// taking precedence over its environment variable. Only those two options are taken from the
+// command line.
 
 const (
 	// environLimit is how much of one environ file is read; entries past it are not seen.
@@ -31,6 +37,8 @@ type serviceIdentities struct {
 	cache map[int32]*edgeproto.ServiceIdentity
 	// inferredCache holds the identities inferred for processes without one (inferidentity.go).
 	inferredCache map[inferredKey]*edgeproto.ServiceIdentity
+	// cmdlines are the command lines read so far, nil for one that could not be read.
+	cmdlines map[int32][]string
 	// denied is the first permission error: those processes are missing an identity.
 	denied error
 }
@@ -39,8 +47,9 @@ func newServiceIdentities(proc procReader) *serviceIdentities {
 	return &serviceIdentities{proc: proc, cache: map[int32]*edgeproto.ServiceIdentity{}}
 }
 
-// of is the identity of pid, nil when it has none, pid is 0, or its environ cannot be read.
-// A permission error is remembered in denied; any other error (the process has exited) is not.
+// of is the identity of pid, nil when it has none, pid is 0, or neither its environ nor its JVM
+// options name one. A permission error on environ is remembered in denied; any other error (the
+// process has exited) is not.
 func (s *serviceIdentities) of(pid int32) *edgeproto.ServiceIdentity {
 	if pid <= 0 {
 		return nil
@@ -48,15 +57,75 @@ func (s *serviceIdentities) of(pid int32) *edgeproto.ServiceIdentity {
 	if identity, ok := s.cache[pid]; ok {
 		return identity
 	}
-	var identity *edgeproto.ServiceIdentity
+	var name, attrs string
 	environ, err := s.proc.ReadFile(pidPath(pid, "environ"), environLimit)
 	if err == nil {
-		identity = parseServiceIdentity(environ)
+		name, attrs = environOTel(environ)
 	} else if s.denied == nil && errors.Is(err, os.ErrPermission) {
 		s.denied = err
 	}
+	if propName, propAttrs, ok := jvmOTel(s.args(pid)); ok {
+		if propName != "" {
+			name = propName
+		}
+		if propAttrs != nil {
+			attrs = *propAttrs
+		}
+	}
+	identity := identityFrom(name, attrs)
 	s.cache[pid] = identity
 	return identity
+}
+
+// args is pid's command line, read once; nil when it cannot be read.
+func (s *serviceIdentities) args(pid int32) []string {
+	if args, ok := s.cmdlines[pid]; ok {
+		return args
+	}
+	if s.cmdlines == nil {
+		s.cmdlines = map[int32][]string{}
+	}
+	var args []string
+	if cmdline, err := s.proc.ReadFile(pidPath(pid, "cmdline"), cmdlineLimit); err == nil {
+		args = splitCmdline(cmdline)
+	}
+	s.cmdlines[pid] = args
+	return args
+}
+
+// jvmOTel is the OpenTelemetry identity among a java command line's JVM options (before its main
+// class or jar): otel.service.name, blank when unset or blank, and otel.resource.attributes, nil
+// when unset. ok is false for no java command line.
+func jvmOTel(args []string) (name string, attrs *string, ok bool) {
+	if len(args) == 0 || path.Base(args[0]) != "java" {
+		return "", nil, false
+	}
+	for _, a := range jvmOptions(args) {
+		if value, found := strings.CutPrefix(a, "-Dotel.service.name="); found {
+			name = strings.TrimSpace(value)
+		} else if value, found := strings.CutPrefix(a, "-Dotel.resource.attributes="); found {
+			attrs = &value
+		}
+	}
+	return name, attrs, true
+}
+
+// jvmOptions are a java command line's options to the JVM: the arguments before the main class,
+// -jar, -m or --module; what follows are the program's own.
+func jvmOptions(args []string) []string {
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-jar" || a == "-m" || a == "--module" || strings.HasPrefix(a, "--module="):
+			return args[1:i]
+		case javaValueOptions[a]:
+			i++
+		case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "@"):
+		default:
+			return args[1:i]
+		}
+	}
+	return args[min(1, len(args)):]
 }
 
 // listener is the identity of a listening process: its OpenTelemetry one, else one inferred
@@ -97,9 +166,14 @@ func (s *serviceIdentities) container(members []int32) *edgeproto.ServiceIdentit
 // (the first wins over the second) are kept. No name means nil, whatever else is set. Each
 // field is cut to edgeproto.MaxContainerString bytes on a UTF-8 boundary (capContainerString).
 func parseServiceIdentity(environ []byte) *edgeproto.ServiceIdentity {
+	return identityFrom(environOTel(environ))
+}
+
+// environOTel are the values of OTEL_SERVICE_NAME (trimmed) and OTEL_RESOURCE_ATTRIBUTES in an
+// environ file; the rest of it is skipped.
+func environOTel(environ []byte) (name, attrs string) {
 	namePrefix := []byte("OTEL_SERVICE_NAME=")
 	attrsPrefix := []byte("OTEL_RESOURCE_ATTRIBUTES=")
-	var name, attrs string
 	entries := bytes.Split(environ, []byte{0})
 	for _, entry := range entries[:len(entries)-1] {
 		switch {
@@ -109,6 +183,12 @@ func parseServiceIdentity(environ []byte) *edgeproto.ServiceIdentity {
 			attrs = string(entry[len(attrsPrefix):])
 		}
 	}
+	return name, attrs
+}
+
+// identityFrom is the identity a service name and resource attributes give, as parseServiceIdentity
+// describes it.
+func identityFrom(name, attrs string) *edgeproto.ServiceIdentity {
 	var attrName, namespace, environment, legacyEnvironment string
 	for _, attr := range strings.Split(attrs, ",") {
 		key, value, ok := strings.Cut(attr, "=")

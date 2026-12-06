@@ -78,10 +78,7 @@ func (s *serviceIdentities) inferred(pid int32, systemd bool) *edgeproto.Service
 	if identity, ok := s.inferredCache[k]; ok {
 		return identity
 	}
-	var args []string
-	if cmdline, err := s.proc.ReadFile(pidPath(pid, "cmdline"), cmdlineLimit); err == nil {
-		args = splitCmdline(cmdline)
-	}
+	args := s.args(pid)
 	var unit string
 	if systemd {
 		if cgroup, err := s.proc.ReadFile(pidPath(pid, "cgroup"), cgroupLimit); err == nil {
