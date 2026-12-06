@@ -439,6 +439,28 @@ func TestHostFailureTakesItsServicesAlong(t *testing.T) {
 	}
 }
 
+// A host alert that starts well after a fault on that host began cannot have caused it, so the
+// shared host alone does not pull it into that fault's group; within the window it still joins.
+func TestLateHostAlertStaysOutOfAFaultUnderWay(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		at     time.Duration
+		joined bool
+	}{{"late", 28 * time.Minute, false}, {"early", 5 * time.Minute, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			e.service.UseTopology(topoOf(link(LinkRunsOn, "cache", "node-1")).hosts("node-1"))
+			e.mustSend(firing("CacheDown", "fp1", t0, "instance", "cache:6379", "severity", "critical"))
+			e.mustSend(firing("CacheSlow", "fp2", t0.Add(tc.at-3*time.Minute), "instance", "cache:6379", "severity", "warning"))
+			e.mustSend(firing("NodeDown", "fp3", t0.Add(tc.at), "instance", "node-1:9100", "severity", "warning"))
+			cache, node := e.incidentOf("CacheDown", "cache:6379"), e.incidentOf("NodeDown", "node-1:9100")
+			if joined := cache.GroupID == node.GroupID; joined != tc.joined {
+				t.Fatalf("joined %v, cache %d, node %d", joined, cache.GroupID, node.GroupID)
+			}
+		})
+	}
+}
+
 // F-06: the database alert is placed by its host. Sharing that host only shows weak evidence
 // in concurrent alerts, so it is kept out of the application's group.
 func TestComponentSharingAHostAppearsOutsideTheGroup(t *testing.T) {

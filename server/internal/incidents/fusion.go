@@ -414,6 +414,9 @@ func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map
 		if rel.score < f.cfg.Threshold {
 			continue
 		}
+		if f.lateHostCause(inc, c, rel, groupStart[c.GroupID]) {
+			continue
+		}
 		next := choice{groupID: c.GroupID, relatedTo: c.ID, rel: rel}
 		if endedGroups[c.GroupID] {
 			if rel.delayedCall && (ended.groupID == 0 || better(next, ended, groupStart)) {
@@ -439,6 +442,21 @@ func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map
 		return 1
 	})
 	return out
+}
+
+// lateHostCause reports a host alert tied to another object's fault only by sharing its host
+// that starts more than one window after that fault's group began: the host cannot have caused
+// a fault already under way, so the host tie alone does not pull it in.
+func (f fuser) lateHostCause(inc, c *fusionItem, rel relation, start time.Time) bool {
+	if start.IsZero() || len(rel.reasons) == 0 || !f.hostFault(inc) || f.hostFault(c) {
+		return false
+	}
+	switch rel.reasons[0].Code {
+	case LinkRunsOn, LinkCoLocated, LinkSameNode:
+	default:
+		return false
+	}
+	return inc.StartedAt.Sub(start) > f.cfg.Window
 }
 
 func better(a, b choice, groupStart map[int64]time.Time) bool {
