@@ -355,7 +355,7 @@ func executeConfigChange(ctx context.Context, scope actioncatalog.Scope, action 
 		}
 		if !state.AlreadyAt {
 			if err := replaceChangeFile(f.dir, f.file, content, f.info.SHA256, f.info.Mode, f.info.UID, f.info.GID); err != nil {
-				return changeHelperResponse{ExitCode: exitCannotRun, Reason: "config_write_failed"}
+				return configWriteFailed(err)
 			}
 		}
 		output = strings.Join(slices.Sorted(maps.Keys(fields)), ",")
@@ -408,7 +408,7 @@ func executeConfigChange(ctx context.Context, scope actioncatalog.Scope, action 
 		for i, saved := range point.Files {
 			f := open[saved.Path]
 			if err := replaceChangeFile(f.dir, f.file, contents[i], f.info.SHA256, saved.Mode, saved.UID, saved.GID); err != nil {
-				return changeHelperResponse{ExitCode: exitCannotRun, Reason: "config_write_failed"}
+				return configWriteFailed(err)
 			}
 		}
 		output = point.ID
@@ -917,4 +917,10 @@ func editNginxFields(content []byte, fields map[string]string) ([]byte, string) 
 	}
 	result.Write(content[tail:])
 	return result.Bytes(), ""
+}
+
+// configWriteFailed reports a write that failed after every check passed; the output says which call
+// failed, so the operator does not have to trace the helper to find out.
+func configWriteFailed(err error) changeHelperResponse {
+	return changeHelperResponse{ExitCode: exitCannotRun, Reason: "config_write_failed", Output: err.Error()}
 }

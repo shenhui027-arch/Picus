@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -161,21 +162,49 @@ func replaceChangeFile(dir, original *os.File, content []byte, expected string, 
 	return dir.Sync()
 }
 
-func preserveChangeLabel(original, target int) error {
-	const attribute = "security.selinux"
-	n, err := unix.Fgetxattr(original, attribute, nil)
+const selinuxLabel = "security.selinux"
+
+// The xattr calls, replaced in tests: no test host has a mount that labels every file alike.
+var (
+	changeGetxattr = unix.Fgetxattr
+	changeSetxattr = unix.Fsetxattr
+)
+
+// readChangeLabel returns a file's SELinux label, nil when its file system keeps none.
+func readChangeLabel(fd int) ([]byte, error) {
+	n, err := changeGetxattr(fd, selinuxLabel, nil)
 	switch {
 	case errors.Is(err, unix.ENODATA), errors.Is(err, unix.ENOTSUP):
-		return nil
+		return nil, nil
 	case err != nil:
-		return err
+		return nil, err
 	case n > 64<<10:
-		return fmt.Errorf("SELinux label is too large: %d", n)
+		return nil, fmt.Errorf("SELinux label is too large: %d", n)
 	}
 	label := make([]byte, n)
-	n, err = unix.Fgetxattr(original, attribute, label)
+	n, err = changeGetxattr(fd, selinuxLabel, label)
 	if err != nil {
+		return nil, err
+	}
+	return label[:n], nil
+}
+
+func preserveChangeLabel(original, target int) error {
+	label, err := readChangeLabel(original)
+	if err != nil || label == nil {
 		return err
 	}
-	return unix.Fsetxattr(target, attribute, label[:n], 0)
+	err = changeSetxattr(target, selinuxLabel, label, 0)
+	if errors.Is(err, unix.ENOTSUP) {
+		// A mount with one SELinux context for all its files (context= on NFS or tmpfs, a container's
+		// overlay) reports that label but refuses to set any: the new file carries it already.
+		if current, readErr := readChangeLabel(target); readErr == nil &&
+			bytes.Equal(bytes.TrimRight(current, "\x00"), bytes.TrimRight(label, "\x00")) {
+			return nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("set SELinux label: %w", err)
+	}
+	return nil
 }
