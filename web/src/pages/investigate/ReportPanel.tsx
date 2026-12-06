@@ -115,6 +115,8 @@ function admittedNote(report: Report, t: TFunction<'investigate'>): string {
       return t('group.admitted.impact_objects', { objects: params.objects });
     case 'persist_after':
       return t('group.admitted.persist_after', { incident: params.persisted, minutes: params.persist_minutes });
+    case 'escalated':
+      return t('group.admitted.escalated', { report: params.escalated_from, incident: params.escalated_by });
   }
   return '';
 }

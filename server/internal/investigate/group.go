@@ -1,11 +1,13 @@
 package investigate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -56,6 +58,11 @@ const (
 	admittedImpact   = "impact_severity"
 	admittedObjects  = "impact_objects"
 	admittedPersist  = "persist_after"
+	// admittedEscalated: a member more severe than any the group's finished investigation covered
+	// joined afterwards; paramEscalatedFrom is that investigation, paramEscalatedBy the member.
+	admittedEscalated  = "escalated"
+	paramEscalatedFrom = "escalated_from"
+	paramEscalatedBy   = "escalated_by"
 )
 
 // SetGrouping sets the convergence waits. Call it before the queue starts.
@@ -213,11 +220,17 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 		}
 		return nil
 	}
-	// An arrival in an already investigated group stays outside that report's coverage.
-	// A reopened incident in a group that had ended starts a new fault episode.
+	// An arrival in an already investigated group stays outside that report's coverage, unless the
+	// fault escalated: it is more severe than every member that report covered, which is investigated
+	// again. A reopened incident in a group that had ended starts a new fault episode.
+	var extra map[string]any
 	if slices.ContainsFunc(reports, func(r groupReport) bool { return r.Status != StatusSkipped }) &&
 		(change.Kind != incidents.ChangeReopened || othersGoingOn(group, inc.ID)) {
-		return nil
+		from, ok := escalated(group, reports, inc)
+		if !ok {
+			return nil
+		}
+		extra = map[string]any{paramAdmitted: admittedEscalated, paramEscalatedFrom: from, paramEscalatedBy: inc.ID}
 	}
 	gm := member(group, inc.ID)
 	if gm == nil {
@@ -230,7 +243,31 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	if gm.EpisodeStartedAt != nil {
 		episodeStart = *gm.EpisodeStartedAt
 	}
-	return m.admit(ctx, tx, group, inc.ID, episodeStart)
+	return m.admit(ctx, tx, group, inc.ID, episodeStart, extra)
+}
+
+// escalated reports whether inc, going on, is more severe than every member the group's latest
+// finished investigation covered (those that had joined by the time it finished), and which
+// investigation that was.
+func escalated(g *incidents.Group, reports []groupReport, inc incidents.Incident) (int64, bool) {
+	if inc.Status != incidents.StatusFiring && inc.Status != incidents.StatusAcknowledged {
+		return 0, false
+	}
+	i := slices.IndexFunc(reports, func(r groupReport) bool { return r.Status != StatusSkipped && r.FinishedAt != nil })
+	if i < 0 {
+		return 0, false
+	}
+	last := reports[i]
+	covered := ""
+	for _, gm := range g.Members {
+		if gm.ID == inc.ID || gm.JoinedAt.After(*last.FinishedAt) {
+			continue
+		}
+		if covered == "" || gm.Severity < covered {
+			covered = gm.Severity
+		}
+	}
+	return last.ID, covered != "" && inc.Severity < covered
 }
 
 // allFlapping says whether every member of the group flaps: it is investigated only once its round
@@ -274,7 +311,8 @@ func (m *Module) effectiveSeverity(g *incidents.Group) string {
 }
 
 // admit queues an automatic investigation or records why the trigger's episode was skipped.
-func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger int64, episodeStart time.Time) error {
+// extra, when set, says why a group already investigated is admitted again (admittedEscalated).
+func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, trigger int64, episodeStart time.Time, extra map[string]any) error {
 	settings, err := loadSettings(ctx, tx)
 	if err != nil {
 		return err
@@ -335,6 +373,7 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 			params[paramAdmitted] = admittedObjects
 			params[paramObjects] = objectCount(group)
 		}
+		maps.Copy(params, extra)
 		_, err = m.queueGroup(ctx, tx, group, trigger, params, earliest)
 		return err
 	}
@@ -849,4 +888,32 @@ func objectCount(group *incidents.Group) int {
 // (latency, backlog, host load) are often one real fault.
 func (m *Module) wide(group *incidents.Group) bool {
 	return m.impactObjects > 0 && objectCount(group) >= m.impactObjects
+}
+
+// escalationNote tells a run admitted because the fault escalated what the group's earlier
+// investigation concluded and which member it did not cover, so it explains the escalation rather
+// than repeating that conclusion. Empty for any other run or when the earlier report cannot be read.
+func (m *Module) escalationNote(ctx context.Context, reportID int64, d incidentDetail) string {
+	report, err := getReport(ctx, m.pool, reportID)
+	if err != nil || report.ReasonParams[paramAdmitted] != admittedEscalated {
+		return ""
+	}
+	fromID, _ := report.ReasonParams[paramEscalatedFrom].(float64)
+	byID, _ := report.ReasonParams[paramEscalatedBy].(float64)
+	earlier, err := getReport(ctx, m.pool, int64(fromID))
+	if err != nil {
+		m.log.Warn("read earlier investigation for escalation", "report", reportID, "earlier", int64(fromID), "error", err)
+		return ""
+	}
+	conclusion := cmp.Or(strings.TrimSpace(earlier.RootCause), strings.TrimSpace(earlier.NoFault), "没有结论")
+	by := fmt.Sprintf("#%d", int64(byID))
+	if d.Group != nil {
+		if gm := member(d.Group, int64(byID)); gm != nil {
+			by = memberLine(d.Group, *gm, m.loc)
+		}
+	}
+	return fmt.Sprintf("本组的上一次调查（#%d）已经结束，结论是：%s\n"+
+		"那次调查结束后，组里并入了比它覆盖的事件都更严重的事件：%s\n"+
+		"故障在升级。这次要查清升级的原因和过程（例如更多节点失效、失去多数、影响扩大），不要只复述上一次的结论。",
+		earlier.ID, conclusion, by)
 }

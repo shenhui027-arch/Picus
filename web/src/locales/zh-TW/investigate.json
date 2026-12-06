@@ -79,7 +79,8 @@
     "admitted": {
       "impact_severity": "故障組影響到入口服務（{{path}}），按影響自動調查",
       "impact_objects": "故障組涉及 {{objects}} 個不同物件，按影響範圍自動調查",
-      "persist_after": "低級別事件 #{{incident}} 持續 {{minutes}} 分鐘未恢復，按故障組自動調查"
+      "persist_after": "低級別事件 #{{incident}} 持續 {{minutes}} 分鐘未恢復，按故障組自動調查",
+      "escalated": "調查 #{{report}} 結束後併入了更嚴重的事件 #{{incident}}，故障升級，自動補查"
     }
   },
   "retryNote": {
