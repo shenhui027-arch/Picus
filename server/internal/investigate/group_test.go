@@ -880,4 +880,13 @@ func TestEscalatedNeedsMoreSevereOrANewObjectAtTheTop(t *testing.T) {
 			}
 		})
 	}
+	// Once every covered member ended, a new object is a late symptom, not a spread.
+	ended := slices.Clone(g.Members)
+	for i := range ended {
+		ended[i].Status = incidents.StatusResolved
+	}
+	late := member(3, "P1", "instance", "caller", time.Minute)
+	if _, got := escalated(&incidents.Group{Members: append(ended, late)}, reports, late.Incident); got {
+		t.Fatal("a late symptom after the fault ended escalated it")
+	}
 }

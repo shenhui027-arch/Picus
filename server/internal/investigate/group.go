@@ -249,8 +249,9 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 // escalated reports whether inc, going on, escalates the fault past the group's latest finished
 // investigation, and which investigation that was. It does when it is more severe than every
 // member that investigation covered (those that had joined by the time it finished), or as severe
-// as the most severe of them but about an object none of them is: the fault spread, as when a
-// second node of a quorum goes down.
+// as the most severe of them but about an object none of them is while one of them still goes on:
+// the fault spread, as when a second node of a quorum goes down. A member arriving after the covered
+// ones all ended is a late symptom, as a caller's delayed alert, not a spread.
 func escalated(g *incidents.Group, reports []groupReport, inc incidents.Incident) (int64, bool) {
 	if inc.Status != incidents.StatusFiring && inc.Status != incidents.StatusAcknowledged {
 		return 0, false
@@ -262,6 +263,7 @@ func escalated(g *incidents.Group, reports []groupReport, inc incidents.Incident
 	last := reports[i]
 	covered := ""
 	objects := map[[2]string]bool{}
+	goingOn := false
 	for _, gm := range g.Members {
 		if gm.ID == inc.ID || gm.JoinedAt.After(*last.FinishedAt) {
 			continue
@@ -270,12 +272,13 @@ func escalated(g *incidents.Group, reports []groupReport, inc incidents.Incident
 			covered = gm.Severity
 		}
 		objects[[2]string{gm.ObjectKind, gm.Object}] = true
+		goingOn = goingOn || gm.Status == incidents.StatusFiring || gm.Status == incidents.StatusAcknowledged
 	}
 	if covered == "" {
 		return 0, false
 	}
-	newObject := inc.Object != "" && !objects[[2]string{inc.ObjectKind, inc.Object}]
-	return last.ID, inc.Severity < covered || inc.Severity == covered && newObject
+	spread := goingOn && inc.Object != "" && !objects[[2]string{inc.ObjectKind, inc.Object}]
+	return last.ID, inc.Severity < covered || inc.Severity == covered && spread
 }
 
 // allFlapping says whether every member of the group flaps: it is investigated only once its round
