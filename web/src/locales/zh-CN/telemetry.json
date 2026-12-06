@@ -122,19 +122,11 @@
       }
     },
     "components": {
-      "title": "待接入调用链",
       "label": "发现的组件",
-      "counts": {
-        "abnormal": "异常",
-        "middleware": "中间件",
-        "observability": "观测与平台",
-        "system": "系统进程"
-      },
       "groups": {
         "abnormal": "存活异常",
         "application": "待接入调用链",
         "middleware": "中间件",
-        "middlewareHint": "经指标与调用方观测",
         "observability": "观测与平台组件",
         "system": "系统进程"
       },
@@ -155,8 +147,6 @@
         "container": "容器",
         "host": "主机进程"
       },
-      "showRest": "展开其余 {{count}} 个组件",
-      "collapseRest": "只看前 10 个",
       "noMatch": "没有符合条件的组件",
       "alert_one": "{{count}} 个组件存活检查失败",
       "alert_other": "{{count}} 个组件存活检查失败",
@@ -166,22 +156,14 @@
       "monitors": "监控 {{name}}",
       "monitorsHint": "它采集或管理这个实例，本身不是该实例",
       "logs": "看日志",
-      "metrics": "看抓取指标"
+      "metrics": "看抓取指标",
+      "filter": "筛选组件"
     },
     "instancesHint": "实例数来自调用链上报的 service.instance.id",
     "sparkline": {
       "empty": "没有趋势数据",
       "label": "{{name}} 错误率趋势",
       "peak": "峰值 {{val}}"
-    },
-    "sort": {
-      "label": "排序",
-      "status": "按状态",
-      "name": "按名称",
-      "rps": "按请求量",
-      "errorRate": "按错误率",
-      "p99": "按 P99",
-      "instances": "按实例数"
     },
     "dependencies": {
       "none": "无下游",
@@ -215,7 +197,16 @@
       "loki_failed": "Loki 查询失败，只有日志的组件没有列出：{{error}}",
       "history_unreadable": "读不到 {{days}} 天内更早的调用链指标，只列出当前时间范围里有请求的服务，之前出现过、现在没有请求的服务可能没有列出：{{error}}"
     },
-    "statusFilter": "状态筛选"
+    "statusFilter": "状态筛选",
+    "stats": {
+      "label": "服务概况",
+      "services": "调用链服务",
+      "requests": "总请求量",
+      "errorRate": "整体错误率",
+      "p99": "最高 P99 延迟",
+      "most": "最多：{{name}}",
+      "highest": "最高：{{name}} {{value}}"
+    }
   },
   "metrics": {
     "title": "指标",
