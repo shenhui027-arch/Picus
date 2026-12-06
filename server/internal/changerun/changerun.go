@@ -139,6 +139,7 @@ const (
 	ReasonSelfApproval      = "self_approval"      // the requester tried to decide (API refusal)
 	ReasonNotEligible       = "not_eligible"       // group approval asked before 3 counted successes
 	ReasonNothingToGroup    = "nothing_to_group"   // every write step needs its own approval
+	ReasonNothingWritten    = "nothing_written"    // no forward step may have changed a host: nothing to undo
 )
 
 // ReasonCodes lists the run and step reasons displayed by the console.
@@ -150,7 +151,7 @@ func ReasonCodes() []string {
 		ReasonApprovalCancelled, ReasonBindingMismatch, ReasonDigestChanged, ReasonEdgeRefused, ReasonStepFailed,
 		ReasonVerifyFailed, ReasonNoAnswer, ReasonRunExpired, ReasonRollbackManual,
 		ReasonBackupMissing, ReasonBackupExpired, ReasonBackupMismatch, ReasonExternalChange,
-		ReasonSelfApproval, ReasonNotEligible, ReasonNothingToGroup,
+		ReasonSelfApproval, ReasonNotEligible, ReasonNothingToGroup, ReasonNothingWritten,
 	}
 }
 
@@ -236,6 +237,7 @@ var (
 	ErrState          = errors.New("the run or step is not in a state that allows this")
 	ErrNotEligible    = errors.New("group approval is not open for this scope")
 	ErrNothingToGroup = errors.New("every write step of this run needs its own approval")
+	ErrNothingWritten = errors.New("no step of this run changed a host, so there is nothing to roll back")
 	ErrNotRequester   = errors.New("only the requester, an admin or the approver may do this")
 	ErrResolution     = errors.New("the resolution contradicts the Edge's record")
 )

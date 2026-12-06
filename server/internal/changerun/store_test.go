@@ -1301,3 +1301,21 @@ func TestAuditChain(t *testing.T) {
 		t.Fatal("approval survived the audit transaction rollback")
 	}
 }
+
+// A run stopped before any write has nothing to undo: the detail says so instead of a bare state error.
+func TestRollbackOfRunThatWroteNothing(t *testing.T) {
+	e := newChangeRunEnv(t, true)
+	run := e.start()
+	if run.Status != RunReady {
+		t.Fatalf("precheck: %+v", run.Precheck)
+	}
+	_, err := e.m.Cancel(t.Context(), e.requester, run.ID, "not today")
+	e.check(err)
+	got := e.get(run.ID)
+	if got.Status != RunCancelled || got.CanRollback || got.RollbackUnavailableReason != ReasonNothingWritten {
+		t.Fatalf("status=%s, can_rollback=%t, reason=%q", got.Status, got.CanRollback, got.RollbackUnavailableReason)
+	}
+	if _, err := e.m.PlanRollback(t.Context(), e.requester, run.ID, "undo"); !errors.Is(err, ErrNothingWritten) {
+		t.Fatalf("plan rollback: %v", err)
+	}
+}

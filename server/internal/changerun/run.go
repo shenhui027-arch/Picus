@@ -212,6 +212,9 @@ func (m *Module) Get(ctx context.Context, user auth.User, id int64) (Run, error)
 				steps, _, _, reason := planRollback(run, now)
 				run.CanRollback = len(steps) > 0 && reason == ""
 				run.RollbackUnavailableReason = reason
+				if reason == "" && len(steps) == 0 {
+					run.RollbackUnavailableReason = ReasonNothingWritten
+				}
 			}
 		}
 		run.CanRequestGroup = run.Status == RunReady && run.Mode == ModeStepwise && run.GroupRequestID == nil &&

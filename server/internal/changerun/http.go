@@ -423,6 +423,7 @@ var changeRunAPIErrors = []struct {
 	{ErrState, 409, "state", "当前运行状态不允许此操作", ""},
 	{ErrNotEligible, 409, "not_eligible", "此范围还没有三次有效成功", ""},
 	{ErrNothingToGroup, 409, "nothing_to_group", "所有写步骤均须单独审批", ""},
+	{ErrNothingWritten, 409, "nothing_written", "这次运行没有改动过主机，不需要回滚", ""},
 	{ErrNotRequester, 403, "not_requester", "当前用户无权执行此操作", ""},
 	{errSelfResolve, 403, "self_resolve", "发起人不能核对自己运行的未知步骤", ""},
 	{ErrResolution, 409, "resolution", "核对结果与 Edge 记录矛盾", ""},

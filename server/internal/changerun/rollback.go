@@ -62,7 +62,7 @@ func (m *Module) PlanRollback(ctx context.Context, user auth.User, runID int64, 
 			return m.stopRollback(ctx, tx, run, blockedStep, reason, "")
 		}
 		if len(steps) == 0 {
-			return ErrState
+			return ErrNothingWritten
 		}
 		if err := closePending(ctx, tx, run, user.Username, StepSkipped, ReasonApprovalCancelled); err != nil {
 			return err

@@ -66,7 +66,8 @@
     "external_change": "The state on the host was changed outside the run",
     "self_approval": "The requester cannot approve their own run",
     "not_eligible": "This scope has fewer than 3 counted successes",
-    "nothing_to_group": "Every write step needs its own approval"
+    "nothing_to_group": "Every write step needs its own approval",
+    "nothing_written": "This run changed nothing on any host, so there is nothing to roll back"
   },
   "mode": {
     "stepwise": "Step by step",
