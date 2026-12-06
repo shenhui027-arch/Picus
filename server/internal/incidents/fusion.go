@@ -153,6 +153,8 @@ type fuser struct {
 	cfg   config.Fusion
 	view  TopologyView // nil: the topology could not be read
 	rules *fusionRules
+	// delays is each rule's pending duration; nil places every alert at its startsAt.
+	delays map[string]time.Duration
 }
 
 func (f fuser) catalog() *fusionRules {
@@ -242,7 +244,8 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		}
 		return false
 	}
-	gap := a.StartedAt.Sub(b.StartedAt).Abs()
+	// Closeness is between the events themselves, not between when their rules let them fire.
+	gap := f.eventAt(a).Sub(f.eventAt(b)).Abs()
 	far := gap > f.cfg.Window
 	weigh := func(score int) int {
 		if far {
@@ -414,6 +417,9 @@ func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map
 		if rel.score < f.cfg.Threshold {
 			continue
 		}
+		if f.outOfTime(inc, c, rel) {
+			continue
+		}
 		next := choice{groupID: c.GroupID, relatedTo: c.ID, rel: rel}
 		if endedGroups[c.GroupID] {
 			if rel.delayedCall && (ended.groupID == 0 || better(next, ended, groupStart)) {
@@ -441,6 +447,22 @@ func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map
 	return out
 }
 
+// outOfTime reports a host alert tied to c only through sharing its host whose event does not fit
+// c's: a cause cannot begin after what it caused, beyond causeLag for sampling, and a host
+// condition that began more than one window before c was there already. A later dependency still
+// joins c's fault, it only cannot be its primary (see primary).
+func (f fuser) outOfTime(inc, c *fusionItem, rel relation) bool {
+	if len(rel.reasons) == 0 || !f.hostFault(inc) || f.hostFault(c) {
+		return false
+	}
+	switch rel.reasons[0].Code {
+	case LinkRunsOn, LinkCoLocated, LinkSameNode:
+		at, effect := f.eventAt(inc), f.eventAt(c)
+		return at.After(effect.Add(causeLag)) || at.Before(effect.Add(-f.cfg.Window))
+	}
+	return false
+}
+
 func better(a, b choice, groupStart map[int64]time.Time) bool {
 	if a.rel.score != b.rel.score {
 		return a.rel.score > b.rel.score
@@ -454,8 +476,9 @@ func better(a, b choice, groupStart map[int64]time.Time) bool {
 	return a.relatedTo < b.relatedTo
 }
 
-// causeLag is how much later than what depends on it an object may start alerting and still count
-// as the cause: alert rules wait for their condition to hold a while, and not all for as long.
+// causeLag is how much later than what depends on it an object's event may begin and still count
+// as the cause. Events are placed before their rules' pending durations, so this only covers
+// scrape and evaluation intervals and the look-back of the expressions.
 const causeLag = 2 * time.Minute
 
 // maxPairwise is the most members a group may have for its primary to be chosen by how they depend
@@ -473,6 +496,7 @@ const maxPairwise = 50
 // P1 member depends on it along eligible links. A vote counts only when the dependency starts no
 // more than causeLag after its dependent.
 // A member that points at nothing can lead only when no member points at anything.
+// A member whose event began more than causeLag after the earliest one cannot lead.
 // A flapping member is the primary only when every eligible member flaps.
 func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	cause := map[int64]int{}
@@ -490,11 +514,11 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 				}
 				switch rel.toward {
 				case 1: // a depends on b
-					if !b.StartedAt.After(a.StartedAt.Add(causeLag)) {
+					if !f.eventAt(b).After(f.eventAt(a).Add(causeLag)) {
 						vote(b, a)
 					}
 				case -1:
-					if !a.StartedAt.After(b.StartedAt.Add(causeLag)) {
+					if !f.eventAt(a).After(f.eventAt(b).Add(causeLag)) {
 						vote(a, b)
 					}
 				}
@@ -522,9 +546,13 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	if len(pool) == 0 {
 		pool = slices.Clone(located)
 	}
+	// The cause cannot begin after the fault: a member whose event began more than causeLag after the
+	// earliest one is a later development, never the primary.
+	first := f.eventAt(slices.MinFunc(pool, func(a, b *fusionItem) int { return f.eventAt(a).Compare(f.eventAt(b)) }))
+	pool = slices.DeleteFunc(pool, func(m *fusionItem) bool { return f.eventAt(m).After(first.Add(causeLag)) })
 	slices.SortStableFunc(pool, func(a, b *fusionItem) int {
 		return cmp.Or(cmp.Compare(effective[a.ID], effective[b.ID]), cmp.Compare(cause[b.ID], cause[a.ID]),
-			cmp.Compare(a.Severity, b.Severity), a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.ID, b.ID))
+			cmp.Compare(a.Severity, b.Severity), f.eventAt(a).Compare(f.eventAt(b)), cmp.Compare(a.ID, b.ID))
 	})
 	top := pool[0]
 	switch {

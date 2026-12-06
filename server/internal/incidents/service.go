@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,7 +20,9 @@ type Service struct {
 	pool               *pgxpool.Pool
 	cfg                config.Config
 	fusion             config.Fusion
-	topology           Topology // nil: relations in the topology are unknown
+	topology           Topology   // nil: relations in the topology are unknown
+	alertRules         AlertRules // nil: alerts are placed at their startsAt
+	delays             atomic.Pointer[ruleDelays]
 	log                *slog.Logger
 	hooks              []Hook
 	regroupHooks       []Hook

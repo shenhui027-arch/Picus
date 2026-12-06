@@ -274,6 +274,7 @@ func run(log *slog.Logger, path string) error {
 	alertPusher := alertpush.New(pool, amClient, incidentService, cfg.Alerting, cfg.Server.PublicURL, log)
 	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)
 	telemetryModule.UseSources(sources)
+	incidentService.UseAlertRules(telemetryModule)
 	telemetryModule.EnableCatalogTry()
 	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, amClient, cfg, log)
 	alertRulesModule.UseSources(sources)

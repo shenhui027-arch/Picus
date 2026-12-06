@@ -49,7 +49,7 @@ type NewIncident struct {
 // code and parameters, or a TimelineCreated entry if no code was supplied.
 func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident, error) {
 	// The caller already holds a connection: leave topology relations unknown.
-	f := fuser{cfg: s.fusion}
+	f := fuser{cfg: s.fusion, delays: s.cachedRuleDelays()}
 	// The same lock ingestGroup takes, so an alert and an Open for one key cannot both create it.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, in.GroupKey); err != nil {
 		return Incident{}, fmt.Errorf("lock group key: %w", err)

@@ -439,6 +439,74 @@ func TestHostFailureTakesItsServicesAlong(t *testing.T) {
 	}
 }
 
+// A cause cannot begin after what it caused. Events are placed before their rules' pending
+// durations: a host alert that fired late but whose condition began with the fault still joins,
+// one whose condition began well after it or long before it does not.
+func TestHostAlertJoinsByItsEventTime(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fires   time.Duration // when NodeDown fires
+		pending time.Duration // NodeDown's rule `for`
+		joined  bool
+	}{
+		{"on time", time.Minute, 0, true},
+		{"late", 28 * time.Minute, 0, false},
+		{"late firing, early event", 6 * time.Minute, 5 * time.Minute, true},
+		{"there long before", time.Minute, time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			e.service.UseRuleDelays(map[string]time.Duration{"NodeDown": tc.pending})
+			e.service.UseTopology(topoOf(link(LinkRunsOn, "cache", "node-1")).hosts("node-1"))
+			e.mustSend(firing("CacheDown", "fp1", t0, "instance", "cache:6379", "severity", "critical"))
+			if tc.fires > 10*time.Minute { // keep the group active near the host alert
+				e.mustSend(firing("CacheSlow", "fp2", t0.Add(tc.fires-3*time.Minute), "instance", "cache:6379", "severity", "warning"))
+			}
+			e.mustSend(firing("NodeDown", "fp3", t0.Add(tc.fires), "instance", "node-1:9100", "severity", "warning"))
+			cache, node := e.incidentOf("CacheDown", "cache:6379"), e.incidentOf("NodeDown", "node-1:9100")
+			if joined := cache.GroupID == node.GroupID; joined != tc.joined {
+				t.Fatalf("joined %v, cache %d, node %d", joined, cache.GroupID, node.GroupID)
+			}
+		})
+	}
+}
+
+// A dependency whose event begins well after its caller's still belongs to the caller's fault, but
+// it did not cause it, so it does not lead the group.
+func TestLateDependencyJoinsButDoesNotLead(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.service.UseTopology(topoOf(link(LinkCalls, "frontend", "orders")))
+	e.mustSend(firing("Latency", "fp1", t0, "service", "frontend", "severity", "warning"))
+	e.mustSend(firing("Latency", "fp2", t0.Add(4*time.Minute), "service", "orders", "severity", "critical"))
+	front, orders := e.incidentOf("Latency", "frontend"), e.incidentOf("Latency", "orders")
+	g := e.group(front.ID)
+	if orders.GroupID != front.GroupID || g.PrimaryID != front.ID {
+		t.Fatalf("frontend %d, orders %d, group %+v", front.GroupID, orders.GroupID, g)
+	}
+}
+
+// A member whose event began after the group's fault did is not its primary, whatever its
+// severity; one that only fired later, after its rule's pending duration, still can be.
+func TestPrimaryIsAmongTheEarliestEvents(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pending time.Duration // CacheDown's rule `for`
+		down    bool          // CacheDown leads
+	}{{"later event", 0, false}, {"pending only", 15 * time.Minute, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			e.service.UseRuleDelays(map[string]time.Duration{"CacheDown": tc.pending})
+			e.mustSend(firing("CacheSlow", "fp1", t0, "instance", "cache:6379", "severity", "warning"))
+			e.mustSend(firing("CacheDown", "fp2", t0.Add(15*time.Minute), "instance", "cache:6379", "severity", "critical"))
+			slow, down := e.incidentOf("CacheSlow", "cache:6379"), e.incidentOf("CacheDown", "cache:6379")
+			g := e.group(slow.ID)
+			if down.GroupID != slow.GroupID || (g.PrimaryID == down.ID) != tc.down {
+				t.Fatalf("slow %d, down %d, group %+v", slow.GroupID, down.GroupID, g)
+			}
+		})
+	}
+}
+
 // F-06: the database alert is placed by its host. Sharing that host only shows weak evidence
 // in concurrent alerts, so it is kept out of the application's group.
 func TestComponentSharingAHostAppearsOutsideTheGroup(t *testing.T) {
