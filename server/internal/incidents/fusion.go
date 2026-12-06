@@ -447,23 +447,17 @@ func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map
 	return out
 }
 
-// outOfTime reports an alert that would be the cause of c, its dependency or its host, but whose
-// event does not fit c's: a cause cannot begin after what it caused, beyond causeLag for sampling.
-// A host condition that began more than one window before c was there already and is not tied to
-// it by the host alone.
+// outOfTime reports a host alert tied to c only through sharing its host whose event does not fit
+// c's: a cause cannot begin after what it caused, beyond causeLag for sampling, and a host
+// condition that began more than one window before c was there already. A later dependency still
+// joins c's fault, it only cannot be its primary (see primary).
 func (f fuser) outOfTime(inc, c *fusionItem, rel relation) bool {
-	if len(rel.reasons) == 0 {
-		return false
-	}
-	at, effect := f.eventAt(inc), f.eventAt(c)
-	if rel.toward == -1 { // c depends on inc
-		return at.After(effect.Add(causeLag))
-	}
-	if !f.hostFault(inc) || f.hostFault(c) {
+	if len(rel.reasons) == 0 || !f.hostFault(inc) || f.hostFault(c) {
 		return false
 	}
 	switch rel.reasons[0].Code {
 	case LinkRunsOn, LinkCoLocated, LinkSameNode:
+		at, effect := f.eventAt(inc), f.eventAt(c)
 		return at.After(effect.Add(causeLag)) || at.Before(effect.Add(-f.cfg.Window))
 	}
 	return false

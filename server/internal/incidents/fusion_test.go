@@ -471,16 +471,17 @@ func TestHostAlertJoinsByItsEventTime(t *testing.T) {
 	}
 }
 
-// A dependency whose event begins well after its caller's did not cause the caller's fault.
-func TestLateDependencyStaysOutOfItsCallersFault(t *testing.T) {
+// A dependency whose event begins well after its caller's still belongs to the caller's fault, but
+// it did not cause it, so it does not lead the group.
+func TestLateDependencyJoinsButDoesNotLead(t *testing.T) {
 	e := newEnv(t, testToken)
 	e.service.UseTopology(topoOf(link(LinkCalls, "frontend", "orders")))
-	e.mustSend(firing("ErrorRate", "fp1", t0, "service", "frontend", "severity", "critical"))
-	e.mustSend(firing("Latency", "fp2", t0.Add(13*time.Minute), "service", "frontend", "severity", "warning"))
-	e.mustSend(firing("Latency", "fp3", t0.Add(16*time.Minute), "service", "orders", "severity", "warning"))
-	front, orders := e.incidentOf("ErrorRate", "frontend"), e.incidentOf("Latency", "orders")
-	if front.GroupID == orders.GroupID {
-		t.Fatalf("frontend %d, orders %d", front.GroupID, orders.GroupID)
+	e.mustSend(firing("Latency", "fp1", t0, "service", "frontend", "severity", "warning"))
+	e.mustSend(firing("Latency", "fp2", t0.Add(4*time.Minute), "service", "orders", "severity", "critical"))
+	front, orders := e.incidentOf("Latency", "frontend"), e.incidentOf("Latency", "orders")
+	g := e.group(front.ID)
+	if orders.GroupID != front.GroupID || g.PrimaryID != front.ID {
+		t.Fatalf("frontend %d, orders %d, group %+v", front.GroupID, orders.GroupID, g)
 	}
 }
 
