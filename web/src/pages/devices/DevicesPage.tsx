@@ -25,10 +25,20 @@ function matches(device: Device, query: string): boolean {
   return haystack.includes(query.toLowerCase());
 }
 
+/** A usage reading with a short bar, so a column of hosts can be compared at a glance. */
 function Percent({ value }: { value: number | null | undefined }) {
   if (value === undefined || value === null) return <span className="whitespace-nowrap text-dim">—</span>;
+  const pct = Math.max(0, Math.min(100, value));
   const cls = value >= 90 ? 'font-semibold text-bad' : value >= 80 ? 'font-semibold text-warn' : '';
-  return <span className={`whitespace-nowrap tabular-nums ${cls}`}>{Math.round(value)}%</span>;
+  const fill = value >= 90 ? 'bg-bad' : value >= 80 ? 'bg-warn' : 'bg-accent-fg/70';
+  return (
+    <span className="inline-flex items-center justify-end gap-2">
+      <span aria-hidden className="h-1 w-14 overflow-hidden rounded-full bg-panel-2">
+        <span className={`motion-chart block h-full rounded-full ${fill}`} style={{ width: `${pct}%` }} />
+      </span>
+      <span className={`w-9 whitespace-nowrap text-right tabular-nums ${cls}`}>{Math.round(value)}%</span>
+    </span>
+  );
 }
 
 /** /devices (hosts), /devices/hosts/:id, /devices/middleware and /devices/middleware/:id. */

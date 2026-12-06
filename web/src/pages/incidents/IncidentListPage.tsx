@@ -69,9 +69,13 @@ export function IncidentListPage() {
   const severity = severities.find(value => value === params.get('severity')) ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
   const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page }, view === 'incidents');
+  // Nothing in progress under the default view: the most recent incidents fill the page instead of an empty box.
+  const calm = view === 'incidents' && status === defaultStatus && severity === '' && page === 1 && groups.data?.total === 0;
+  const recent = useIncidentGroups({ status: apiStatus.all, severity: '', page: 1 }, calm);
+  const listed = calm ? recent.data : groups.data;
   const primaryIds = useMemo(
-    () => (view === 'incidents' ? (groups.data?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []) : []),
-    [view, groups.data],
+    () => (view === 'incidents' ? (listed?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []) : []),
+    [view, listed],
   );
   const postmortems = usePostmortemStatuses(primaryIds);
   const invQueries = useQueries({
@@ -367,7 +371,30 @@ export function IncidentListPage() {
             {groups.isError && groups.data && (
               <StaleStrip message={t('list.stale')} onRetry={() => void groups.refetch()} retryLabel={t('list.retry')} className="rounded-none border-x-0 border-t-0" />
             )}
-            {groups.data?.total === 0 && (
+            {calm && (
+              <>
+                <p className="m-0 flex items-center gap-2 border-b border-panel-2 px-4 py-3 text-[13px] text-muted">
+                  <CheckCircle2 size={15} aria-hidden className="text-ok" />
+                  {t('list.calm')}
+                  {(recent.data?.total ?? 0) > 0 && (
+                    <Button size="sm" variant="ghost" className="ml-auto" onClick={() => update({ status: 'all', page: '' })}>{t('list.showAll')}</Button>
+                  )}
+                </p>
+                {recent.data?.total === 0 && <EmptyState icon={<CheckCircle2 size={20} />} title={t('list.empty')} />}
+                {recent.data && recent.data.total > 0 && (
+                  <Table className="@[760px]:min-w-[640px]" aria-label={t('list.recent')}>
+                    <THead>
+                      <Tr>
+                        <Th className="w-0 @[760px]:w-auto">{t('list.columns.severity')}</Th><Th className="pr-4 @[760px]:pr-0">{t('list.recent')}</Th>
+                        <Th className={wide}>{t('list.columns.status')}</Th><Th className={cx(wide, 'text-right')}>{t('list.columns.duration')}</Th><Th className={cx(wide, 'pl-8')}>{t('list.columns.assignee')}</Th>
+                      </Tr>
+                    </THead>
+                    <TBody>{recent.data.items.flatMap(rows)}</TBody>
+                  </Table>
+                )}
+              </>
+            )}
+            {!calm && groups.data?.total === 0 && (
               filtered
                 ? <EmptyState icon={<Search size={20} />} title={t('list.emptyFiltered')} action={<Button size="sm" onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
                 : <EmptyState icon={<CheckCircle2 size={20} />} title={t('list.empty')} />

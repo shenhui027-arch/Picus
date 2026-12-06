@@ -175,7 +175,9 @@
     "investigationStatusTip": "AI investigation status: {{status}}",
     "alerts_one": "{{count}} alert",
     "alerts_other": "{{count}} alerts",
-    "startedAt": "Started {{time}}"
+    "startedAt": "Started {{time}}",
+    "calm": "Nothing in progress",
+    "recent": "Recent incidents"
   },
   "detail": {
     "back": "Back to incidents",

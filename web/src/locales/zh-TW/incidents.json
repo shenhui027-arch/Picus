@@ -173,7 +173,9 @@
     "investigationStatusTip": "AI 調查狀態：{{status}}",
     "alerts_one": "告警 {{count}} 條",
     "alerts_other": "告警 {{count}} 條",
-    "startedAt": "{{time}} 開始"
+    "startedAt": "{{time}} 開始",
+    "calm": "沒有處理中的事件",
+    "recent": "最近的事件"
   },
   "detail": {
     "back": "返回事件列表",
