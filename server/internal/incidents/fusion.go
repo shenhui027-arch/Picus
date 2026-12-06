@@ -447,18 +447,17 @@ func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map
 	return out
 }
 
-// outOfTime reports a host alert tied to c only through sharing its host whose event does not fit
-// c's: a cause cannot begin after what it caused, beyond causeLag for sampling, and a host
-// condition that began more than one window before c was there already. A later dependency still
-// joins c's fault, it only cannot be its primary (see primary).
+// outOfTime reports a host alert tied to c only through sharing its host whose condition already
+// held more than one window before c's: a host condition that was there long before is not this
+// fault by the host alone. An alert only bounds when its anomaly began (no later than its event),
+// so a later alert is never ruled out as a cause.
 func (f fuser) outOfTime(inc, c *fusionItem, rel relation) bool {
 	if len(rel.reasons) == 0 || !f.hostFault(inc) || f.hostFault(c) {
 		return false
 	}
 	switch rel.reasons[0].Code {
 	case LinkRunsOn, LinkCoLocated, LinkSameNode:
-		at, effect := f.eventAt(inc), f.eventAt(c)
-		return at.After(effect.Add(causeLag)) || at.Before(effect.Add(-f.cfg.Window))
+		return f.eventAt(inc).Before(f.eventAt(c).Add(-f.cfg.Window))
 	}
 	return false
 }
@@ -476,9 +475,8 @@ func better(a, b choice, groupStart map[int64]time.Time) bool {
 	return a.relatedTo < b.relatedTo
 }
 
-// causeLag is how much later than what depends on it an object's event may begin and still count
-// as the cause. Events are placed before their rules' pending durations, so this only covers
-// scrape and evaluation intervals and the look-back of the expressions.
+// causeLag is how much later than what depends on it an object's event may begin and still get its
+// vote as the cause: alerts only bound when an anomaly began, and expressions react at different speeds.
 const causeLag = 2 * time.Minute
 
 // maxPairwise is the most members a group may have for its primary to be chosen by how they depend
@@ -496,7 +494,6 @@ const maxPairwise = 50
 // P1 member depends on it along eligible links. A vote counts only when the dependency starts no
 // more than causeLag after its dependent.
 // A member that points at nothing can lead only when no member points at anything.
-// A member whose event began more than causeLag after the earliest one cannot lead.
 // A flapping member is the primary only when every eligible member flaps.
 func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	cause := map[int64]int{}
@@ -546,10 +543,6 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	if len(pool) == 0 {
 		pool = slices.Clone(located)
 	}
-	// The cause cannot begin after the fault: a member whose event began more than causeLag after the
-	// earliest one is a later development, never the primary.
-	first := f.eventAt(slices.MinFunc(pool, func(a, b *fusionItem) int { return f.eventAt(a).Compare(f.eventAt(b)) }))
-	pool = slices.DeleteFunc(pool, func(m *fusionItem) bool { return f.eventAt(m).After(first.Add(causeLag)) })
 	slices.SortStableFunc(pool, func(a, b *fusionItem) int {
 		return cmp.Or(cmp.Compare(effective[a.ID], effective[b.ID]), cmp.Compare(cause[b.ID], cause[a.ID]),
 			cmp.Compare(a.Severity, b.Severity), f.eventAt(a).Compare(f.eventAt(b)), cmp.Compare(a.ID, b.ID))
