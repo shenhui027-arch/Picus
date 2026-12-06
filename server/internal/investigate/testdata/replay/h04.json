@@ -803,7 +803,7 @@
         "primary": "zk-down-node-1"
       }
     ],
-    "auto": 1,
+    "auto": 2,
     "skipped": []
   }
 }
