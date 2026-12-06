@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../lib/api';
 
 /** Mirrors server/internal/topology/topomap.go (GET /api/v1/topology/map). */
@@ -28,6 +28,8 @@ export interface MapComponent {
   node_ids: number[];
   status: MapStatus;
   reason?: { code: string; params?: Record<string, unknown> } | null;
+  /** Hand corrections applied to this component. */
+  overrides?: OverrideAction[];
 }
 
 export interface MapLink {
@@ -56,6 +58,8 @@ export interface MapView {
   orphans: MapOrphan[];
   coverage: { with_health: number; total: number };
   hosts: { id: number; name: string }[];
+  /** Corrections whose component is no longer on the map. */
+  stale_overrides?: number[];
 }
 
 /** The component map, refreshed every 30 seconds; the previous map stays while the next loads. */
@@ -65,5 +69,82 @@ export function useTopologyMap(app: number | null) {
     queryFn: () => api<MapView>(`/topology/map${app ? `?app=${app}` : ''}`),
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** A hand correction of the map (server/internal/topology overrides). */
+export type OverrideAction = 'rename' | 'hide' | 'merge_into' | 'set_system';
+
+export interface TopologyOverride {
+  id: number;
+  component_key: string;
+  action: OverrideAction;
+  value: string;
+  created_by?: string;
+  created_at: string;
+}
+
+const overridesKey = ['topology', 'overrides'];
+
+export function useTopologyOverrides(enabled = true) {
+  return useQuery({
+    queryKey: overridesKey,
+    queryFn: () => api<{ items: TopologyOverride[] }>('/topology/overrides'),
+    select: data => data.items,
+    enabled,
+  });
+}
+
+/** Saves a correction (one per component and action) and refreshes the map it changes. */
+export function useSaveOverride() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { component_key: string; action: OverrideAction; value: string }) =>
+      api<TopologyOverride>('/topology/overrides', { method: 'POST', body: input }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['topology'] }),
+  });
+}
+
+export function useDeleteOverride() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<void>(`/topology/overrides/${id}`, { method: 'DELETE' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['topology'] }),
+  });
+}
+
+/**
+ * A saved arrangement of one canvas: per component its column (x, the layered rank) and its
+ * place within that column (y, ascending top to bottom).
+ */
+export type LayoutPositions = Record<string, { x: number; y: number }>;
+
+const layoutKey = (scope: string) => ['topology-layout', scope];
+
+export function useTopologyLayout(scope: string) {
+  return useQuery({
+    queryKey: layoutKey(scope),
+    queryFn: () => api<{ scope: string; positions: LayoutPositions | null }>(`/topology/layouts/${encodeURIComponent(scope)}`),
+    select: data => data.positions ?? {},
+    staleTime: Infinity,
+  });
+}
+
+export function useSaveLayout(scope: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (positions: LayoutPositions) =>
+      api<unknown>(`/topology/layouts/${encodeURIComponent(scope)}`, { method: 'PUT', body: { positions } }),
+    onMutate: positions => {
+      client.setQueryData(layoutKey(scope), { scope, positions });
+    },
+  });
+}
+
+export function useResetLayout(scope: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<void>(`/topology/layouts/${encodeURIComponent(scope)}`, { method: 'DELETE' }),
+    onSuccess: () => client.setQueryData(layoutKey(scope), { scope, positions: {} }),
   });
 }

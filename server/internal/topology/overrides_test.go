@@ -168,6 +168,23 @@ func TestOverrideSetSystemAndRename(t *testing.T) {
 	}
 }
 
+func TestOverrideSetSystemJoinsExistingName(t *testing.T) {
+	g := overrideFixture()
+	before := buildMap(g, nil)
+	derived := before.Systems[0]
+	view := buildMapWith(g, nil, "", []mapOverride{
+		{ID: 1, ComponentKey: "service://audit", Action: OverrideSetSystem, Value: "审计"},
+		{ID: 2, ComponentKey: "service://web-b", Action: OverrideSetSystem, Value: derived.Name},
+	})
+	if len(view.Systems) != 2 {
+		t.Fatalf("systems = %+v", view.Systems)
+	}
+	webB := mapComponent(t, view, "service://web-b")
+	if !slices.Equal(webB.SystemIDs, []string{derived.ID}) {
+		t.Fatalf("web-b joined %v, want the existing %s", webB.SystemIDs, derived.ID)
+	}
+}
+
 func TestNormalizeOverride(t *testing.T) {
 	merges := map[string]string{"service://b": "service://c"}
 	long := strings.Repeat("名", 81)

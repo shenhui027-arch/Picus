@@ -994,5 +994,37 @@
     "offFlow": "事件 #{{id}} 匹配到{{kind}} {{name}}，鏈路圖中沒有對應元件",
     "offFlowUnnamed": "事件 #{{id}} 匹配到的節點在鏈路圖中沒有對應元件",
     "openDeploy": "在部署檢視查看"
+  },
+  "edit": {
+    "enter": "編輯拓撲",
+    "done": "完成",
+    "panel": "拓撲修正",
+    "title": "手工調整",
+    "none": "還沒有手工調整",
+    "dragHint": "拖動卡片調整位置，拖進其他應用即歸入該應用",
+    "resetLayout": "重置佈局",
+    "undo": "撤銷",
+    "stale": "元件已不在圖上",
+    "failed": "儲存失敗",
+    "name": "名稱",
+    "system": "所屬應用",
+    "systemPlaceholder": "選擇或輸入應用名",
+    "save": "儲存",
+    "mergeInto": "合併到",
+    "mergePlaceholder": "選擇同類元件",
+    "merge": "合併",
+    "hide": "隱藏",
+    "applied": "已做的調整",
+    "instances": "{{count}} 個實例",
+    "renamed": "已改名",
+    "moved": "已歸入 {{name}}",
+    "merged": "已合併到 {{name}}",
+    "hidden": "已隱藏 {{name}}",
+    "action": {
+      "rename": "改名為 {{value}}",
+      "hide": "已隱藏",
+      "merge_into": "合併到 {{value}}",
+      "set_system": "歸入 {{value}}"
+    }
   }
 }

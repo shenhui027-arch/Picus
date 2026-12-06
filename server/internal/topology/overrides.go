@@ -256,8 +256,15 @@ func (o *mapOverrides) systems(components map[string]*MapComponent, links []MapL
 	if len(moved) == 0 {
 		return systems
 	}
+	// A name the map already has joins that system; any other name makes a manual one.
+	existing := map[string]string{}
+	for _, s := range systems {
+		if _, taken := existing[s.Name]; !taken {
+			existing[s.Name] = s.ID
+		}
+	}
 	for name, keys := range members {
-		id := manualSystemPrefix + name
+		id := cmp.Or(existing[name], manualSystemPrefix+name)
 		for _, key := range keys {
 			components[key].SystemIDs = []string{id}
 		}
@@ -273,6 +280,9 @@ func (o *mapOverrides) systems(components map[string]*MapComponent, links []MapL
 	}
 	systems = slices.DeleteFunc(systems, func(s MapSystem) bool { return s.Derived && !used[s.ID] })
 	for _, name := range slices.Sorted(maps.Keys(members)) {
+		if existing[name] != "" {
+			continue
+		}
 		keys := members[name]
 		id := manualSystemPrefix + name
 		inGroup := map[string]bool{}

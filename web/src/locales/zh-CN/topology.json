@@ -994,5 +994,37 @@
     "offFlow": "事件 #{{id}} 匹配到{{kind}} {{name}}，链路图中没有对应组件",
     "offFlowUnnamed": "事件 #{{id}} 匹配到的节点在链路图中没有对应组件",
     "openDeploy": "在部署视图查看"
+  },
+  "edit": {
+    "enter": "编辑拓扑",
+    "done": "完成",
+    "panel": "拓扑修正",
+    "title": "手工调整",
+    "none": "还没有手工调整",
+    "dragHint": "拖动卡片调整位置，拖进其他应用即归入该应用",
+    "resetLayout": "重置布局",
+    "undo": "撤销",
+    "stale": "组件已不在图上",
+    "failed": "保存失败",
+    "name": "名称",
+    "system": "所属应用",
+    "systemPlaceholder": "选择或输入应用名",
+    "save": "保存",
+    "mergeInto": "合并到",
+    "mergePlaceholder": "选择同类组件",
+    "merge": "合并",
+    "hide": "隐藏",
+    "applied": "已做的调整",
+    "instances": "{{count}} 个实例",
+    "renamed": "已改名",
+    "moved": "已归入 {{name}}",
+    "merged": "已合并到 {{name}}",
+    "hidden": "已隐藏 {{name}}",
+    "action": {
+      "rename": "改名为 {{value}}",
+      "hide": "已隐藏",
+      "merge_into": "合并到 {{value}}",
+      "set_system": "归入 {{value}}"
+    }
   }
 }
