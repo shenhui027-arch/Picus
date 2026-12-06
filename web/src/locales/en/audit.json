@@ -83,6 +83,8 @@
     "topology_node_delete": "Deleted topology node",
     "topology_edge_create": "Added topology link",
     "topology_edge_delete": "Deleted topology link",
+    "topology_override_save": "Saved topology correction",
+    "topology_override_delete": "Undid topology correction",
     "postmortem_create": "Started postmortem",
     "postmortem_confirm": "Confirmed postmortem",
     "postmortem_draft": "Drafted postmortem",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { ArrowRight, ScanSearch } from 'lucide-react';
+import { ArrowRight, PencilRuler, ScanSearch } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import { Button, EmptyState, Popover, PopoverContent, PopoverTrigger, Segmented, Spinner, toast, Tooltip, WarningBanner } from '../../ui';
@@ -13,7 +13,8 @@ import { ComponentsDrawer } from './rules/ComponentsDrawer';
 import { ProfilesDrawer } from './rules/VendorProfiles';
 import { DiscoveryOverview, NodePanel } from './NodePanel';
 import { OfflinePanel } from './OfflinePanel';
-import { useTopologyMap, type MapView } from './map/api';
+import { useSaveOverride, useTopologyMap, type MapView } from './map/api';
+import { EditPanel } from './EditPanel';
 import { ArchView } from './map/ArchView';
 import { DeployView } from './map/DeployView';
 import { FlowView } from './map/FlowView';
@@ -120,14 +121,27 @@ function FlowViewPane({
   autoFocus,
   onSelect,
   onClearApp,
+  editing,
+  onEditComponent,
 }: {
   app: number | null;
   incidentNodes?: readonly number[];
   autoFocus: boolean;
   onSelect: (id: number | null) => void;
   onClearApp: () => void;
+  editing: boolean;
+  onEditComponent: (key: string) => void;
 }) {
   const { t } = useTranslation('topology');
+  const saveOverride = useSaveOverride();
+  const assignSystem = (key: string, systemName: string) =>
+    saveOverride.mutate(
+      { component_key: key, action: 'set_system', value: systemName },
+      {
+        onSuccess: () => toast({ title: t('edit.moved', { name: systemName }), tone: 'ok' }),
+        onError: error => toast({ title: t('edit.failed'), description: error.message, tone: 'bad' }),
+      },
+    );
   const mapQuery = useTopologyMap(null);
   const scopedMap = useMemo(() => scopeMapByApp(mapQuery.data, app), [mapQuery.data, app]);
 
@@ -157,7 +171,15 @@ function FlowViewPane({
         )}
         {scopedMap && hasContent && (
           <div className="topo-fade-in absolute inset-0">
-            <FlowView map={scopedMap} incidentNodes={incidentNodes} autoFocus={autoFocus} onSelectNode={id => onSelect(id)} />
+            <FlowView
+              map={scopedMap}
+              incidentNodes={incidentNodes}
+              autoFocus={autoFocus}
+              onSelectNode={id => onSelect(id)}
+              editing={editing}
+              onEditComponent={onEditComponent}
+              onAssignSystem={assignSystem}
+            />
           </div>
         )}
       </div>
@@ -410,6 +432,9 @@ export function TopologyPage() {
   };
 
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editKey, setEditKey] = useState<string | null>(null);
+  const editMap = useTopologyMap(null);
   const setMode = (value: PageViewMode) => {
     try {
       localStorage.setItem('picus:topo:view', value);
@@ -494,7 +519,20 @@ export function TopologyPage() {
               </span>
             )}
             <Button onClick={() => openComponents()}><ScanSearch size={15} aria-hidden />{t('topoRules:entry')}</Button>
-            {canOperate && <Button variant="primary" onClick={() => setCreating(true)}>{t('page.newNode')}</Button>}
+            {canOperate && resolvedView === 'flow' && (
+              <Button
+                aria-pressed={editing}
+                variant={editing ? 'primary' : undefined}
+                onClick={() => {
+                  setEditing(!editing);
+                  setEditKey(null);
+                  handleSelectFromMap(null);
+                }}
+              >
+                <PencilRuler size={15} aria-hidden />{t(editing ? 'edit.done' : 'edit.enter')}
+              </Button>
+            )}
+            {canOperate && !editing && <Button variant="primary" onClick={() => setCreating(true)}>{t('page.newNode')}</Button>}
           </div>
         </div>
       </header>
@@ -539,6 +577,8 @@ export function TopologyPage() {
             autoFocus={!incident && shownAll === null}
             onSelect={handleSelectFromMap}
             onClearApp={clearApp}
+            editing={editing}
+            onEditComponent={setEditKey}
           />
         ) : (
           <DeployViewPane
@@ -550,6 +590,18 @@ export function TopologyPage() {
           />
         )}
 
+        {editing && resolvedView === 'flow' ? (
+          <EditPanel
+            map={editMap.data}
+            selectedKey={editKey}
+            nodes={data?.nodes ?? noNodes}
+            onDeselect={() => setEditKey(null)}
+            onClose={() => {
+              setEditing(false);
+              setEditKey(null);
+            }}
+          />
+        ) : (
         <NodePanel
           selectedId={selectedId}
           impact={impact}
@@ -560,6 +612,7 @@ export function TopologyPage() {
           onSelect={handleSelectFromMap}
           onLocate={id => handleSelectFromMap(id)}
         />
+        )}
       </div>
 
       <ComponentsDrawer />

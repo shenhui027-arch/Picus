@@ -83,6 +83,8 @@
     "topology_node_delete": "刪除拓撲節點",
     "topology_edge_create": "新增拓撲連線",
     "topology_edge_delete": "刪除拓撲連線",
+    "topology_override_save": "儲存拓撲手工調整",
+    "topology_override_delete": "撤銷拓撲手工調整",
     "postmortem_create": "建立事件復盤",
     "postmortem_confirm": "確認事件復盤",
     "postmortem_draft": "生成復盤草稿",

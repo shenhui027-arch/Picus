@@ -59,6 +59,8 @@ import {
   Tooltip,
 } from '../../../ui';
 import { useHomeIncidents } from '../../home/api';
+import { useResetLayout, useSaveLayout, useTopologyLayout } from './api';
+import { dropIntoOrder, flowLayoutScope, laneAt, layoutHints, positionsFromOrder } from './flowEdit';
 import { tracesHref } from '../../telemetry/links';
 import { codeText, formatCompactMs, formatCompactRps } from '../format';
 import { motionMs, viewMotion } from '../motion';
@@ -605,9 +607,11 @@ export function buildFlowLayout(
   options: {
     collapsedSystems: ReadonlySet<string>;
     orderMemory?: Map<number, string[]>;
+    /** Columns the user placed components in (edit mode); they win over call depth. */
+    rankHints?: ReadonlyMap<string, number>;
   },
 ) {
-  const { collapsedSystems, orderMemory } = options;
+  const { collapsedSystems, orderMemory, rankHints } = options;
   const layeredNodes: LayeredNode[] = [];
   const layeredLinks: LayeredLink[] = [];
   const userNodes: { id: string; entryKey: string; groupKey: string }[] = [];
@@ -656,7 +660,9 @@ export function buildFlowLayout(
         m.tier !== 'access' &&
         (m.tier === 'data' || m.kind === 'middleware') &&
         (structure.outDegree.get(m.key) ?? 0) === 0;
-      const r = isLeafStore ? Math.max(rawRanks.get(m.key) ?? 0, maxServiceRank + 1) : (rawRanks.get(m.key) ?? 0);
+      const hinted = rankHints?.get(m.key);
+      const auto = isLeafStore ? Math.max(rawRanks.get(m.key) ?? 0, maxServiceRank + 1) : (rawRanks.get(m.key) ?? 0);
+      const r = hinted !== undefined && hinted >= 0 ? hinted : auto;
       laneMaxRank = Math.max(laneMaxRank, r);
       globalMaxRank = Math.max(globalMaxRank, r);
       const w = measureCardWidth(m.name, { isEntry: m.role === 'entry' });
@@ -883,6 +889,11 @@ interface FlowViewProps {
   onSelectNode: (nodeId: number) => void;
   incidentNodes?: readonly number[];
   autoFocus?: boolean;
+  /** Edit mode: cards can be dragged and a click opens the correction panel instead of the node. */
+  editing?: boolean;
+  onEditComponent?: (key: string) => void;
+  /** A card dropped into another system's lane. */
+  onAssignSystem?: (key: string, systemName: string) => void;
 }
 
 export function FlowView(props: FlowViewProps) {
@@ -893,7 +904,7 @@ export function FlowView(props: FlowViewProps) {
   );
 }
 
-function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: FlowViewProps) {
+function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, editing = false, onEditComponent, onAssignSystem }: FlowViewProps) {
   const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowCanvasNode, FlowCanvasEdge>();
   const colorMode = useColorMode();
@@ -986,15 +997,44 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
   const scopeKey = `${selectedSystem}|${[...collapsedSystems].sort(compare).join(',')}`;
   const orderMemoryRef = useRef(new Map<string, Map<number, string[]>>());
 
+  // The arrangement saved for this system filter, if the user made one.
+  const layoutScope = flowLayoutScope(selectedSystem);
+  const savedLayout = useTopologyLayout(layoutScope);
+  const saveLayout = useSaveLayout(layoutScope);
+  const resetLayout = useResetLayout(layoutScope);
+  const hints = useMemo(() => layoutHints(savedLayout.data), [savedLayout.data]);
+
   // 2. Compute stable layered geometry from `stableStructure`.
   const layoutPlan = useMemo(() => {
     const plan = buildFlowLayout(stableStructure, {
       collapsedSystems,
-      orderMemory: orderMemoryRef.current.get(scopeKey),
+      orderMemory: hints.memory.size > 0 ? hints.memory : orderMemoryRef.current.get(scopeKey),
+      rankHints: hints.ranks,
     });
     orderMemoryRef.current.set(scopeKey, plan.result.order);
     return plan;
-  }, [stableStructure, collapsedSystems, scopeKey]);
+  }, [stableStructure, collapsedSystems, scopeKey, hints]);
+
+  // Dragging in edit mode: the card follows the pointer; on release it takes a column and a place.
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
+  const dropCard = (key: string, position: { x: number; y: number }) => {
+    setDrag(null);
+    const box = layoutPlan.result.nodes.get(key);
+    if (!box) return;
+    const center = { x: position.x + box.w / 2, y: position.y + box.h / 2 };
+    const comp = rawCompByKey.get(key);
+    const lane = laneAt(layoutPlan.result.groups, center);
+    const meta = lane ? layoutPlan.laneGroupMeta.get(lane) : undefined;
+    if (meta && comp && !meta.members.some(m => m.key === key) && onAssignSystem) {
+      onAssignSystem(key, meta.sys.name);
+      return;
+    }
+    const movable = (k: string) => stableStructure.connectedComps.some(c => c.key === k);
+    const order = new Map<number, string[]>();
+    for (const [rank, keys] of layoutPlan.result.order) order.set(rank, keys.filter(movable));
+    const next = dropIntoOrder(order, layoutPlan.result.nodes, key, center);
+    saveLayout.mutate(positionsFromOrder(next, movable));
+  };
 
   // Trigger smooth relayout transition when geometry changes after first mount.
   const prevLayoutRef = useRef(layoutPlan.result);
@@ -1585,6 +1625,15 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
   }, [hovered, pathSelection, flowEdges, layoutPlan]);
 
   // Actions passed through context so component nodes remain memoized.
+  const canvasNodes = useMemo(() => {
+    if (!editing) return flowNodes;
+    return flowNodes.map(n => {
+      if (n.type !== 'component' || n.id.startsWith('collapsed:')) return { ...n, draggable: false };
+      if (drag?.id === n.id) return { ...n, position: { x: drag.x, y: drag.y }, zIndex: 50, className: 'topo-dragging' };
+      return n;
+    });
+  }, [editing, flowNodes, drag]);
+
   const handleSelectKey = useCallback((key: string) => {
     if (key.startsWith('collapsed:')) {
       const sysId = key.slice('collapsed:'.length);
@@ -1598,11 +1647,15 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
     }
     setFocusKey(key);
     setForkChoices(new Map());
+    if (editing && onEditComponent) {
+      onEditComponent(key);
+      return;
+    }
     const comp = rawCompByKey.get(key);
     if (comp && comp.node_ids.length > 0) {
       onSelectNode(comp.node_ids[0]);
     }
-  }, [rawCompByKey, onSelectNode, fitScope]);
+  }, [rawCompByKey, onSelectNode, fitScope, editing, onEditComponent]);
 
   const handleToggleCollapse = useCallback((systemId: string) => {
     manualCollapseScopeRef.current = fitScope;
@@ -2052,15 +2105,37 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true }: F
             </div>
           )}
 
+          {editing && (
+            <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
+              <div className="topo-edit-bar pointer-events-auto flex items-center gap-2 rounded-full border border-accent/40 bg-panel/95 py-1 pl-3 pr-1 text-xs shadow-lg backdrop-blur">
+                <span className="font-medium text-accent">{t('edit.dragHint')}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={Object.keys(savedLayout.data ?? {}).length === 0 || resetLayout.isPending}
+                  onClick={() => resetLayout.mutate()}
+                >
+                  {t('edit.resetLayout')}
+                </Button>
+              </div>
+            </div>
+          )}
+
           <ReactFlow<FlowCanvasNode, FlowCanvasEdge>
-            nodes={flowNodes}
+            nodes={canvasNodes}
             edges={flowEdges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             colorMode={colorMode}
             minZoom={0.25}
             maxZoom={2}
-            nodesDraggable={false}
+            nodesDraggable={editing}
+            onNodeDrag={(_, node) => {
+              if (editing && node.type === 'component' && !node.id.startsWith('collapsed:')) setDrag({ id: node.id, ...node.position });
+            }}
+            onNodeDragStop={(_, node) => {
+              if (editing && node.type === 'component' && !node.id.startsWith('collapsed:')) dropCard(node.id, node.position);
+            }}
             nodesConnectable={false}
             nodesFocusable={false}
             edgesFocusable={false}

@@ -1016,5 +1016,38 @@
     "offFlow": "Incident #{{id}} matched {{name}} ({{kind}}), which has no component in the flow view",
     "offFlowUnnamed": "Incident #{{id}} matched only nodes that have no component in the flow view",
     "openDeploy": "View in deployment"
+  },
+  "edit": {
+    "enter": "Edit topology",
+    "done": "Done",
+    "panel": "Topology corrections",
+    "title": "Manual corrections",
+    "none": "No manual corrections yet",
+    "dragHint": "Drag cards to rearrange; drop into another application to move it there",
+    "resetLayout": "Reset layout",
+    "undo": "Undo",
+    "stale": "No longer on the map",
+    "failed": "Could not save",
+    "name": "Name",
+    "system": "Application",
+    "systemPlaceholder": "Pick or type an application",
+    "save": "Save",
+    "mergeInto": "Merge into",
+    "mergePlaceholder": "Pick a component of the same kind",
+    "merge": "Merge",
+    "hide": "Hide",
+    "applied": "Corrections",
+    "instances_one": "{{count}} instance",
+    "instances_other": "{{count}} instances",
+    "renamed": "Renamed",
+    "moved": "Moved to {{name}}",
+    "merged": "Merged into {{name}}",
+    "hidden": "Hid {{name}}",
+    "action": {
+      "rename": "Renamed to {{value}}",
+      "hide": "Hidden",
+      "merge_into": "Merged into {{value}}",
+      "set_system": "Moved to {{value}}"
+    }
   }
 }
