@@ -365,12 +365,12 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 // RemoveFromGroupIn removes an incident from its group in the caller's transaction. It does not read the
 // topology (the caller holds a connection): the new primaries are chosen by severity and time.
 func (s *Service) RemoveFromGroupIn(ctx context.Context, tx pgx.Tx, incidentID, expectedGroup int64, user auth.User) error {
-	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion}, incidentID, "remove", 0, expectedGroup, user)
+	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion, delays: s.cachedRuleDelays()}, incidentID, "remove", 0, expectedGroup, user)
 }
 
 // MoveToGroupIn moves an incident to another group in the caller's transaction.
 func (s *Service) MoveToGroupIn(ctx context.Context, tx pgx.Tx, incidentID, groupID, expectedGroup int64, user auth.User) error {
-	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion}, incidentID, "move", groupID, expectedGroup, user)
+	return s.regroupIn(ctx, tx, fuser{cfg: s.fusion, delays: s.cachedRuleDelays()}, incidentID, "move", groupID, expectedGroup, user)
 }
 
 // GroupByID returns a fault group by its id with all its members; nil when it no longer exists.

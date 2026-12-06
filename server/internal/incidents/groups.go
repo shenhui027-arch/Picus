@@ -159,7 +159,7 @@ func (s *Service) loadFlapping(ctx context.Context, q db, keys []string) (map[st
 // fuser reads the topology once for a round of fusion; an unreadable topology leaves relations unknown.
 // Call it before taking the fault groups' lock: it may read the database on a connection of its own.
 func (s *Service) fuser(ctx context.Context) fuser {
-	f := fuser{cfg: s.fusion}
+	f := fuser{cfg: s.fusion, delays: s.ruleDelays(ctx)}
 	if s.topology == nil {
 		return f
 	}
