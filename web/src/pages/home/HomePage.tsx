@@ -50,6 +50,7 @@ export function HomePage() {
   const incidents = useHomeIncidents();
   const changes = useHomeChanges();
   const todo = useHomeTodo(!viewer);
+  const todoEmpty = !!todo.data && (todo.data.items ?? []).length === 0 && !(todo.data.sources ?? []).some(source => source.state === 'error');
   const components = useComponents();
 
   const blocks = viewer ? [assets, incidents, changes] : [assets, incidents, changes, todo];
@@ -146,6 +147,7 @@ export function HomePage() {
           onTodo={() => scrollTo('home-todo')} onComponents={() => scrollTo('home-components')}
         />
 
+        {/* An empty to-do list is already the tile's 0; its column goes to the current issues. */}
         {/* Primary/secondary 12-column grid on desktop (5:4:3), two columns on medium viewports, single column on phones. */}
         <div
           className={cx(
@@ -157,9 +159,9 @@ export function HomePage() {
             query={incidents}
             scrollHeight="lg"
             scrollAt="cq-md"
-            className={viewer ? '@[680px]:col-span-7' : '@[1100px]:col-span-5'}
+            className={viewer ? '@[680px]:col-span-7' : todoEmpty ? '@[680px]:col-span-2 @[1100px]:col-span-9' : '@[1100px]:col-span-5'}
           />
-          {!viewer && (
+          {!viewer && !todoEmpty && (
             <TodoPanel
               id="home-todo"
               query={todo}

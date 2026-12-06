@@ -61,6 +61,24 @@ function translucentFill(color: string, alpha = 0.14): string {
 }
 
 /**
+ * A range query returns no samples at all while a target was down or the store was offline, so
+ * the line would bridge the hole with a straight segment. A stamp with every series null, one
+ * step after the last sample before a hole wider than three steps, breaks it as a gap instead.
+ */
+export function withGapMarkers(xs: number[]): number[] {
+  if (xs.length < 3) return xs;
+  const deltas = xs.slice(1).map((x, i) => x - xs[i]).sort((a, b) => a - b);
+  const step = deltas[Math.floor(deltas.length / 2)];
+  if (!(step > 0)) return xs;
+  const out: number[] = [xs[0]];
+  for (let i = 1; i < xs.length; i++) {
+    if (xs[i] - xs[i - 1] > step * 3) out.push(xs[i - 1] + step);
+    out.push(xs[i]);
+  }
+  return out;
+}
+
+/**
  * uPlot wants one shared x column. Series may be sampled at slightly different instants, so take
  * the union of all timestamps (in seconds, which is what uPlot's time scale expects) and leave
  * null where a series has no sample.
@@ -68,7 +86,7 @@ function translucentFill(color: string, alpha = 0.14): string {
 function align(series: ChartSeries[]): (number | null)[][] {
   const stamps = new Set<number>();
   for (const s of series) for (const [ms] of s.points) stamps.add(ms / 1000);
-  const xs = [...stamps].sort((a, b) => a - b);
+  const xs = withGapMarkers([...stamps].sort((a, b) => a - b));
   const index = new Map(xs.map((x, i) => [x, i]));
   const columns = series.map(s => {
     const column = new Array<number | null>(xs.length).fill(null);

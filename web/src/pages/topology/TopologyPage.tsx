@@ -524,7 +524,7 @@ export function TopologyPage() {
         />
       )}
 
-      <div className="relative flex flex-1 flex-col lg:min-h-0 lg:flex-row">
+      <div className="relative flex flex-1 flex-col lg:min-h-0 lg:flex-row lg:overflow-x-clip">
         {resolvedView === 'arch' ? (
           <ArchViewPane
             app={app}
