@@ -461,6 +461,31 @@ func TestLateHostAlertStaysOutOfAFaultUnderWay(t *testing.T) {
 	}
 }
 
+// A dependency that starts alerting long after its caller's fault began did not cause it.
+func TestLateDependencyStaysOutOfItsCallersFault(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.service.UseTopology(topoOf(link(LinkCalls, "frontend", "orders")))
+	e.mustSend(firing("ErrorRate", "fp1", t0, "service", "frontend", "severity", "critical"))
+	e.mustSend(firing("Latency", "fp2", t0.Add(13*time.Minute), "service", "frontend", "severity", "warning"))
+	e.mustSend(firing("Latency", "fp3", t0.Add(15*time.Minute), "service", "orders", "severity", "warning"))
+	front, orders := e.incidentOf("ErrorRate", "frontend"), e.incidentOf("Latency", "orders")
+	if front.GroupID == orders.GroupID {
+		t.Fatalf("frontend %d, orders %d", front.GroupID, orders.GroupID)
+	}
+}
+
+// A member that began well after the group did is not its primary, whatever its severity.
+func TestLateSevereMemberDoesNotLead(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("CacheSlow", "fp1", t0, "instance", "cache:6379", "severity", "warning"))
+	e.mustSend(firing("CacheDown", "fp2", t0.Add(15*time.Minute), "instance", "cache:6379", "severity", "critical"))
+	slow, down := e.incidentOf("CacheSlow", "cache:6379"), e.incidentOf("CacheDown", "cache:6379")
+	g := e.group(slow.ID)
+	if down.GroupID != slow.GroupID || g.PrimaryID != slow.ID {
+		t.Fatalf("slow %d, down %d, group %+v", slow.GroupID, down.GroupID, g)
+	}
+}
+
 // F-06: the database alert is placed by its host. Sharing that host only shows weak evidence
 // in concurrent alerts, so it is kept out of the application's group.
 func TestComponentSharingAHostAppearsOutsideTheGroup(t *testing.T) {

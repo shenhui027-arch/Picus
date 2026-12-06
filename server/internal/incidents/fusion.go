@@ -414,7 +414,7 @@ func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map
 		if rel.score < f.cfg.Threshold {
 			continue
 		}
-		if f.lateHostCause(inc, c, rel, groupStart[c.GroupID]) {
+		if f.lateCause(inc, c, rel, groupStart[c.GroupID]) {
 			continue
 		}
 		next := choice{groupID: c.GroupID, relatedTo: c.ID, rel: rel}
@@ -444,19 +444,24 @@ func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map
 	return out
 }
 
-// lateHostCause reports a host alert tied to another object's fault only by sharing its host
-// that starts more than one window after that fault's group began: the host cannot have caused
-// a fault already under way, so the host tie alone does not pull it in.
-func (f fuser) lateHostCause(inc, c *fusionItem, rel relation, start time.Time) bool {
-	if start.IsZero() || len(rel.reasons) == 0 || !f.hostFault(inc) || f.hostFault(c) {
+// lateCause reports an alert that would be the cause of c, its dependency or its host, but starts
+// more than one window after c's group began. A cause cannot start after the fault it caused, so
+// that tie alone does not pull it into the group.
+func (f fuser) lateCause(inc, c *fusionItem, rel relation, start time.Time) bool {
+	if start.IsZero() || len(rel.reasons) == 0 || !inc.StartedAt.After(start.Add(f.cfg.Window)) {
+		return false
+	}
+	if rel.toward == -1 { // c depends on inc
+		return true
+	}
+	if !f.hostFault(inc) || f.hostFault(c) {
 		return false
 	}
 	switch rel.reasons[0].Code {
 	case LinkRunsOn, LinkCoLocated, LinkSameNode:
-	default:
-		return false
+		return true
 	}
-	return inc.StartedAt.Sub(start) > f.cfg.Window
+	return false
 }
 
 func better(a, b choice, groupStart map[int64]time.Time) bool {
@@ -491,6 +496,7 @@ const maxPairwise = 50
 // P1 member depends on it along eligible links. A vote counts only when the dependency starts no
 // more than causeLag after its dependent.
 // A member that points at nothing can lead only when no member points at anything.
+// A member that started more than one window after the earliest one cannot lead.
 // A flapping member is the primary only when every eligible member flaps.
 func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	cause := map[int64]int{}
@@ -540,6 +546,10 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	if len(pool) == 0 {
 		pool = slices.Clone(located)
 	}
+	// The cause cannot start after the fault: a member that began more than one window after the
+	// earliest one is a later development, never the primary.
+	first := slices.MinFunc(pool, func(a, b *fusionItem) int { return a.StartedAt.Compare(b.StartedAt) }).StartedAt
+	pool = slices.DeleteFunc(pool, func(m *fusionItem) bool { return m.StartedAt.After(first.Add(f.cfg.Window)) })
 	slices.SortStableFunc(pool, func(a, b *fusionItem) int {
 		return cmp.Or(cmp.Compare(effective[a.ID], effective[b.ID]), cmp.Compare(cause[b.ID], cause[a.ID]),
 			cmp.Compare(a.Severity, b.Severity), a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.ID, b.ID))
