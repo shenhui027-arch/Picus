@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -7,12 +7,13 @@ import { errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { AskAssistant, Badge, Button, EmptyState, InfoTip, PageHeader, Panel, PinnedPage, SearchBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
+import { AskAssistant, Badge, Button, EmptyState, InfoTip, PageHeader, Panel, PinnedPage, SearchBox, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation, type ApmCoverage } from './apmApi';
 import { defaultRangeSeconds, formatDuration, formatPercent, formatTime, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
 import { serviceCallsQuery, tracesHref } from './links';
 import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
-import { componentsAnchor, ServiceComponents } from './ServiceComponents';
+import { ServiceComponents } from './ServiceComponents';
+import { InstrumentationButton } from './InstrumentationDrawer';
 import { useServiceEntries } from '../devices/api';
 import { ServiceDetail } from '../devices/ServiceDetail';
 import { ServiceScopeButton } from './scope/ScopeDrawer';
@@ -227,6 +228,59 @@ function warningValues(params: Record<string, unknown> | null | undefined) {
 type ServiceSortKey = 'status' | 'name' | 'rps' | 'error_rate' | 'p99_seconds' | 'instances';
 const statusSeverity: Record<ServiceStatus, number> = { down: 4, degraded: 3, unknown: 2, ok: 1, idle: 0 };
 
+function StatCell({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: 'bad' | 'warn' }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 px-3 py-2.5">
+      <span className="truncate text-xs text-muted">{label}</span>
+      <span className={`truncate text-xl font-semibold leading-7 tabular-nums ${tone === 'bad' ? 'text-bad-text' : tone === 'warn' ? 'text-warn' : 'text-fg'}`}>{value}</span>
+      <span className="block truncate text-[11px] leading-4 text-dim">{sub ?? ' '}</span>
+    </div>
+  );
+}
+
+/** The traced services at a glance: how many and how they are, total traffic, overall error rate, the slowest. */
+function ServiceStats({ items, rate }: { items: ServiceSummary[]; rate: (rps: number) => string }) {
+  const { t } = useTranslation('telemetry');
+  const busy = items.filter(item => item.rps !== null && item.rps > 0);
+  const totalRps = busy.reduce((sum, item) => sum + (item.rps ?? 0), 0);
+  const failing = busy.reduce((sum, item) => sum + (item.rps ?? 0) * (item.error_rate ?? 0), 0);
+  const errorRate = totalRps > 0 ? failing / totalRps : null;
+  const top = (key: 'rps' | 'error_rate' | 'p99_seconds') => items.reduce<ServiceSummary | null>((best, item) => (item[key] ?? 0) > (best?.[key] ?? 0) ? item : best, null);
+  const busiest = top('rps');
+  const worst = top('error_rate');
+  const slowest = top('p99_seconds');
+  const byStatus = statusKeys.map(status => ({ status, count: items.filter(item => serviceStatusKey(item) === status).length })).filter(entry => entry.count > 0);
+  const down = items.filter(item => item.status === 'down').length;
+  const degraded = items.filter(item => item.status === 'degraded').length;
+  return (
+    <section aria-label={t('services.stats.label')} className="grid grid-cols-2 divide-line overflow-hidden rounded-[10px] border border-line bg-panel sm:grid-cols-4 sm:divide-x">
+      <StatCell
+        label={t('services.stats.services')}
+        value={formatNumber(items.length)}
+        tone={down > 0 ? 'bad' : degraded > 0 ? 'warn' : undefined}
+        sub={byStatus.length > 0 && (
+          <span className="flex items-center gap-2">
+            {byStatus.map(({ status, count }) => (
+              <span key={status} className="inline-flex items-center gap-1">
+                <span aria-hidden className={`size-1.5 rounded-full ${statusDot[status]}`} />
+                {t(`services.status.${status}`)} <span className="tabular-nums">{count}</span>
+              </span>
+            ))}
+          </span>
+        )}
+      />
+      <StatCell label={t('services.stats.requests')} value={busy.length > 0 ? rate(totalRps) : '—'} sub={busiest?.rps ? t('services.stats.most', { name: busiest.name }) : undefined} />
+      <StatCell
+        label={t('services.stats.errorRate')}
+        value={errorRate === null ? '—' : formatPercent(errorRate)}
+        tone={errorRate !== null && errorRate >= 0.05 ? 'bad' : errorRate !== null && errorRate >= 0.01 ? 'warn' : undefined}
+        sub={worst?.error_rate ? t('services.stats.highest', { name: worst.name, value: formatPercent(worst.error_rate) }) : undefined}
+      />
+      <StatCell label={t('services.stats.p99')} value={slowest?.p99_seconds ? formatDuration(slowest.p99_seconds * 1000) : '—'} sub={slowest?.p99_seconds ? slowest.name : undefined} />
+    </section>
+  );
+}
+
 function ServicesPage() {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
@@ -238,7 +292,6 @@ function ServicesPage() {
   const [namespace, setNamespace] = useState('');
   const [sortKey, setSortKey] = useState<ServiceSortKey>('status');
   const [sortDesc, setSortDesc] = useState(true);
-  const [openComponentsSignal, setOpenComponentsSignal] = useState(0);
   const statuses = useMemo(() => parseStatuses(params.get('status')), [params]);
   // The components below the table follow the filter only when it asks for trouble.
   const onlyAbnormal = statuses.length > 0 && statuses.every(status => status === 'down' || status === 'degraded');
@@ -327,7 +380,6 @@ function ServicesPage() {
   // The chips count within the chosen namespace, so each number is what clicking it shows.
   const inNamespace = (data?.items ?? []).filter(item => !namespace || item.namespace === namespace);
   const count = (status: StatusKey) => inNamespace.filter(item => serviceStatusKey(item) === status).length;
-  const failedComponents = data ? data.component_counts.down + data.component_counts.partial : 0;
   const rate = (rps: number) => t('services.rate', { value: rps < 0.1 ? formatNumber(rps, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : formatNumber(rps, { maximumFractionDigits: 1 }) });
 
   const ready = !!data && (data.items.length > 0 || data.components.length > 0);
@@ -386,22 +438,7 @@ function ServicesPage() {
                       options={['', ...namespaces].map(name => ({ value: name, label: name || t('common.all') }))}
                     />
                   )}
-                  {data.items.length < 6 && (
-                    <Select value={sortKey} onValueChange={v => { setSortKey(v as ServiceSortKey); setSortDesc(v !== 'name'); }}>
-                      <SelectTrigger aria-label={t('services.sort.label')} className="h-8 !w-auto min-w-[130px] border-line bg-panel text-xs">
-                        <span className="text-dim">{t('services.sort.label')}: </span>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="status">{t('services.sort.status')}</SelectItem>
-                        <SelectItem value="rps">{t('services.sort.rps')}</SelectItem>
-                        <SelectItem value="error_rate">{t('services.sort.errorRate')}</SelectItem>
-                        <SelectItem value="p99_seconds">{t('services.sort.p99')}</SelectItem>
-                        <SelectItem value="instances">{t('services.sort.instances')}</SelectItem>
-                        <SelectItem value="name">{t('services.sort.name')}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  )}
+                  <span className="ml-auto"><InstrumentationButton /></span>
                 </div>
             </>
           )}
@@ -424,21 +461,12 @@ function ServicesPage() {
         <>
           {services.isError && <StaleStrip onRetry={manualRefresh} />}
 
-          {failedComponents > 0 && !namespace && (
-            <button
-              type="button"
-              onClick={() => {
-                setOpenComponentsSignal(n => n + 1);
-                const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-                document.getElementById(componentsAnchor)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-              }}
-              className="motion-fast group flex items-center gap-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-left text-[13px] text-bad-text transition-[filter] hover:brightness-125"
-            >
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-bad" />
-              <span className="min-w-0 flex-1">{t('services.components.alert', { count: failedComponents })}</span>
-              <ArrowDown size={14} aria-hidden className="motion-fast shrink-0 transition-transform group-hover:translate-y-0.5" />
-            </button>
-          )}
+          <div className={`grid gap-3 ${data.components.length > 0 && !namespace ? 'xl:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]' : ''}`}>
+            <ServiceStats items={inNamespace} rate={rate} />
+            {data.components.length > 0 && !namespace && (
+              <ServiceComponents items={data.components} counts={data.component_counts} search={search} onlyAbnormal={onlyAbnormal} seconds={seconds} />
+            )}
+          </div>
 
           {data.warnings.length > 0 && (
             <div role="status" className="rounded-lg border border-line px-3 py-2 text-xs leading-5 text-warn">
@@ -457,77 +485,6 @@ function ServicesPage() {
             <Panel>
               <EmptyState title={t('services.noMatch')} action={<Button size="sm" onClick={clearFilters}>{t('services.clearFilters')}</Button>} />
             </Panel>
-          ) : data.items.length < 6 ? (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {visible.map(service => {
-                const detailId = pages.get(identityKey(service.name, service.namespace, service.environment));
-                const href = detailId !== undefined ? `/services/${detailId}` : tracesHref(service.name, seconds);
-                const meta = [service.namespace, service.environment].filter(Boolean).join(' · ');
-                return (
-                  <article
-                    key={JSON.stringify([service.environment, service.namespace, service.name])}
-                    className="group motion-fast flex min-h-[216px] min-w-0 flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Link to={href} className="truncate font-mono text-sm font-semibold text-fg motion-fast transition-colors hover:text-accent-fg">
-                            {service.name}
-                          </Link>
-                          {service.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
-                          <CoverageBadges coverage={coverageMap.get(identityKey(service.name, service.namespace, service.environment))} />
-                        </div>
-                        {meta && <p className="mt-0.5 truncate text-xs text-dim">{meta}</p>}
-                      </div>
-                      <StatusPill tone={statusTones[service.status]}>{t(`services.status.${serviceStatusKey(service)}`)}</StatusPill>
-                    </div>
-
-                    {service.reason_code && (
-                      <p className="line-clamp-2 [overflow-wrap:anywhere] text-xs text-muted">
-                        {t(`services.reasons.${serviceReasonKey(service.reason_code, service.reason_params)}`, { ...reasonValues(service.reason_params, timeZone), defaultValue: service.reason_code })}
-                      </p>
-                    )}
-
-                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-bg/50 px-3 py-2 tabular-nums">
-                      <div>
-                        <span className="block text-[11px] text-dim">{t('services.table.requests')}</span>
-                        <span className={`text-[13px] font-medium ${service.rps === null ? 'text-dim' : emphasis[service.status] ?? 'text-fg'}`}>
-                          {service.rps === null ? '—' : rate(service.rps)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-[11px] text-dim">{t('services.table.errorRate')}</span>
-                        <span className={`text-[13px] font-medium ${service.error_rate === null ? 'text-dim' : emphasis[service.status] ?? 'text-fg'}`}>
-                          {service.error_rate === null ? '—' : formatPercent(service.error_rate)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-[11px] text-dim">{t('services.table.p99')}</span>
-                        <span className={`text-[13px] font-medium ${service.p99_seconds === null ? 'text-dim' : emphasis[service.status] ?? 'text-fg'}`}>
-                          {service.p99_seconds === null ? '—' : formatDuration(service.p99_seconds * 1000)}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <Sparkline service={service} />
-                      <span className="flex items-center gap-1.5 text-xs text-muted tabular-nums">
-                        {service.instances !== null && (
-                          <span>{t('services.cardInstances', { count: service.instances })}</span>
-                        )}
-                        {traceMetrics && <GrafanaLink compact source="prometheus" range={range}
-                          query={serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment, false)} />}
-                        <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
-                      </span>
-                    </div>
-
-                    <div className="mt-auto border-t border-panel-2 pt-2 text-xs text-muted">
-                      <Dependencies service={service} />
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
           ) : (
           <Panel className="overflow-x-auto">
             <Table aria-label={t('services.table.label')} className="min-w-[860px] tabular-nums [&_th]:whitespace-nowrap">
@@ -618,9 +575,6 @@ function ServicesPage() {
           </Panel>
           )}
 
-          {data.components.length > 0 && !namespace && (
-            <ServiceComponents items={data.components} counts={data.component_counts} search={search} onlyAbnormal={onlyAbnormal} seconds={seconds} openSignal={openComponentsSignal} />
-          )}
         </>
       )}
     </PinnedPage>

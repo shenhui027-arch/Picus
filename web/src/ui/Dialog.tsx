@@ -10,7 +10,7 @@ export const Dialog = Primitive.Root;
 export const DialogTrigger = Primitive.Trigger;
 export const DialogClose = Primitive.Close;
 
-const widths = { sm: 'max-w-[400px]', md: 'max-w-[480px]', lg: 'max-w-[640px]' };
+const widths = { sm: 'max-w-[400px]', md: 'max-w-[480px]', lg: 'max-w-[640px]', xl: 'max-w-[1040px]' };
 
 /** The modal: dimmed backdrop, title, optional description and a close button. Buttons go in a `DialogFooter`. */
 /** `align="top"` pins the dialog near the top for a form that grows as it is filled, so it does not re-center and jump. */

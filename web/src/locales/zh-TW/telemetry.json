@@ -122,19 +122,11 @@
       }
     },
     "components": {
-      "title": "待接入呼叫鏈",
       "label": "發現的元件",
-      "counts": {
-        "abnormal": "異常",
-        "middleware": "中介軟體",
-        "observability": "觀測與平台",
-        "system": "系統程序"
-      },
       "groups": {
         "abnormal": "存活異常",
         "application": "待接入呼叫鏈",
         "middleware": "中介軟體",
-        "middlewareHint": "經指標與呼叫方觀測",
         "observability": "觀測與平台元件",
         "system": "系統程序"
       },
@@ -155,8 +147,6 @@
         "container": "容器",
         "host": "主機程序"
       },
-      "showRest": "展開其餘 {{count}} 個元件",
-      "collapseRest": "只看前 10 個",
       "noMatch": "沒有符合條件的元件",
       "alert_one": "{{count}} 個元件存活檢查失敗",
       "alert_other": "{{count}} 個元件存活檢查失敗",
@@ -166,22 +156,14 @@
       "monitors": "監控 {{name}}",
       "monitorsHint": "它採集或管理這個實例，本身不是該實例",
       "logs": "看日誌",
-      "metrics": "看抓取指標"
+      "metrics": "看抓取指標",
+      "filter": "篩選元件"
     },
     "instancesHint": "實例數來自呼叫鏈上報的 service.instance.id",
     "sparkline": {
       "empty": "沒有趨勢資料",
       "label": "{{name}} 錯誤率趨勢",
       "peak": "峰值 {{val}}"
-    },
-    "sort": {
-      "label": "排序",
-      "status": "按狀態",
-      "name": "按名稱",
-      "rps": "按請求量",
-      "errorRate": "按錯誤率",
-      "p99": "按 P99",
-      "instances": "按實例數"
     },
     "dependencies": {
       "none": "無下游",
@@ -215,7 +197,16 @@
       "loki_failed": "Loki 查詢失敗，只有日誌的元件沒有列出：{{error}}",
       "history_unreadable": "讀不到 {{days}} 天內更早的呼叫鏈指標，只列出當前時間範圍裡有請求的服務，之前出現過、現在沒有請求的服務可能沒有列出：{{error}}"
     },
-    "statusFilter": "狀態篩選"
+    "statusFilter": "狀態篩選",
+    "stats": {
+      "label": "服務概況",
+      "services": "呼叫鏈服務",
+      "requests": "總請求量",
+      "errorRate": "整體錯誤率",
+      "p99": "最高 P99 延遲",
+      "most": "最多：{{name}}",
+      "highest": "最高：{{name}} {{value}}"
+    }
   },
   "metrics": {
     "title": "指標",

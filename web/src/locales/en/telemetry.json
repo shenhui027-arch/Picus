@@ -122,19 +122,11 @@
       }
     },
     "components": {
-      "title": "Needs tracing",
       "label": "Discovered components",
-      "counts": {
-        "abnormal": "Failing",
-        "middleware": "Middleware",
-        "observability": "Observability",
-        "system": "System"
-      },
       "groups": {
         "abnormal": "Failing liveness",
         "application": "Needs tracing",
         "middleware": "Middleware",
-        "middlewareHint": "observed via metrics & callers",
         "observability": "Observability & platform",
         "system": "System processes"
       },
@@ -155,8 +147,6 @@
         "container": "Container",
         "host": "Host process"
       },
-      "showRest": "Show {{count}} more",
-      "collapseRest": "Show first 10",
       "noMatch": "No matching components",
       "alert_one": "{{count}} component is failing its liveness check",
       "alert_other": "{{count}} components are failing their liveness checks",
@@ -166,22 +156,14 @@
       "monitors": "Monitors {{name}}",
       "monitorsHint": "Collects or manages this; it is not the instance",
       "logs": "Logs",
-      "metrics": "Scrape metrics"
+      "metrics": "Scrape metrics",
+      "filter": "Filter components"
     },
     "instancesHint": "Instance count comes from the service.instance.id reported with traces",
     "sparkline": {
       "empty": "No trend data",
       "label": "{{name}} error rate trend",
       "peak": "peak {{val}}"
-    },
-    "sort": {
-      "label": "Sort",
-      "status": "Status",
-      "name": "Name",
-      "rps": "Requests",
-      "errorRate": "Error rate",
-      "p99": "P99 latency",
-      "instances": "Instances"
     },
     "dependencies": {
       "none": "No downstream",
@@ -215,7 +197,16 @@
       "loki_failed": "The Loki query failed, so log-only components aren't listed: {{error}}",
       "history_unreadable": "Older span metrics (up to {{days}} days back) couldn't be read, so only services with requests in this range are listed; services seen earlier but quiet now may be missing: {{error}}"
     },
-    "statusFilter": "Status filter"
+    "statusFilter": "Status filter",
+    "stats": {
+      "label": "Service overview",
+      "services": "Traced services",
+      "requests": "Total requests",
+      "errorRate": "Overall error rate",
+      "p99": "Highest P99",
+      "most": "Most: {{name}}",
+      "highest": "Highest: {{name}} {{value}}"
+    }
   },
   "metrics": {
     "title": "Metrics",
