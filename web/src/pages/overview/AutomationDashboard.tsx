@@ -225,7 +225,8 @@ function AutomationTimelinePanel({
   );
 }
 
-function SkillsShowcasePanel() {
+/** fill: share the one-screen overview's height with the panels above and scroll inside. */
+function SkillsShowcasePanel({ fill = false }: { fill?: boolean }) {
   const { t } = useTranslation(['common', 'skills']);
   const skills = useSkills();
   const [selectedCategory, setSelectedCategory] = useState<string>('');
@@ -269,6 +270,7 @@ function SkillsShowcasePanel() {
     <HomePanel
       title={t('common:overview.dashboard.skillsTitle')}
       count={items.length}
+      scrollHeight={fill ? 'fill' : undefined}
       action={
         <span className="flex items-center gap-3">
           <span className="hidden text-xs tabular-nums text-dim sm:inline">
@@ -509,9 +511,9 @@ export function AutomationDashboard({
   if (!showApprovals && !showTimeline && !showSkills) return null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 xl:h-full xl:min-h-[320px]">
       {(showApprovals || showTimeline) && (
-        <div className={cx('grid grid-cols-1 gap-4', showApprovals && showTimeline && 'xl:grid-cols-2')}>
+        <div className={cx('grid grid-cols-1 gap-4 xl:min-h-0 xl:flex-1 xl:grid-rows-[minmax(0,1fr)]', showApprovals && showTimeline && 'xl:grid-cols-2')}>
           {showApprovals && (
             <PendingApprovalsPanel
               items={approvalItems}
@@ -519,7 +521,7 @@ export function AutomationDashboard({
               loading={approvalsLoading}
               error={approvalsError}
               onRetry={() => void approvalsQuery.refetch()}
-              scrollHeight="md"
+              scrollHeight="fill"
               scrollAt={showApprovals && showTimeline ? 'xl' : 'max'}
             />
           )}
@@ -532,13 +534,17 @@ export function AutomationDashboard({
                 if (hasWorkflows) void workflowsQuery.refetch();
                 if (hasInspections) void inspectionsQuery.refetch();
               }}
-              scrollHeight="md"
+              scrollHeight="fill"
               scrollAt={showApprovals && showTimeline ? 'xl' : 'max'}
             />
           )}
         </div>
       )}
-      {showSkills && <SkillsShowcasePanel />}
+      {showSkills && (
+        <div className={cx('flex min-w-0 flex-col', (showApprovals || showTimeline) && 'xl:min-h-0 xl:flex-1')}>
+          <SkillsShowcasePanel fill={showApprovals || showTimeline} />
+        </div>
+      )}
     </div>
   );
 }

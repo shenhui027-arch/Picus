@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { canAccessItem, primaryNavItems, type NavGroupKey, type NavItem } from '../../app/nav';
 import { useNavCounts, type NavCountEntry, type NavCountState, type NavCountValues } from '../../app/navApi';
 import { useCanOperate, useComponents, useIsAdmin, useMe, useTimezone, type ComponentStatus } from '../../lib/session';
-import { Ago, Button, Donut, Gauge, Page, PageHeader, WarningBanner, type ChartSegment, type Tone } from '../../ui';
+import { Ago, Button, Donut, Gauge, PageHeader, PinnedPage, WarningBanner, type ChartSegment, type Tone } from '../../ui';
 import { useSkills } from '../skills/api';
 import { useHomeAssets, useHomeChanges, type Asset, type AssetKind, type Change } from '../home/api';
 import { useAuditActionName } from '../home/parts';
@@ -299,10 +299,16 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
     workflows: workflowsQuery.data?.items.flatMap(wf => (wf.last_run ? [wfDotTone[wf.last_run.status]] : [])),
     inspections: inspectionsQuery.data?.items.flatMap(task => (task.last_run ? [inspectionRunTone(task.last_run)] : [])),
   };
-  const grid = `grid grid-cols-1 gap-4 sm:grid-cols-2 ${children.length === 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`;
+  // One row of module cards on a wide screen, so the dashboard below keeps most of the height.
+  const columns: Record<number, string> = { 4: 'xl:grid-cols-4', 5: 'xl:grid-cols-5' };
+  const grid = `grid grid-cols-1 gap-4 sm:grid-cols-2 ${columns[children.length] ?? 'xl:grid-cols-3'}`;
 
+  // One screen on a wide display: the module cards keep their height, the dashboard takes the rest and its panels
+  // scroll inside. Narrower screens scroll the page as before.
   return (
-    <Page>
+    <PinnedPage
+      header={
+        <>
       <PageHeader
         title={t(`nav.${group}`)}
         actions={
@@ -330,10 +336,10 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
           </Button>
         }
       />
-
-      {countsQuery.isError && <WarningBanner title={t('overview.loadError')} />}
-
-      <div className="flex flex-col gap-5">
+          {countsQuery.isError && <WarningBanner title={t('overview.loadError')} />}
+        </>
+      }
+    >
         <div className={grid}>
           {loading
             ? children.map(child => <div key={child.key} aria-hidden className="ui-skeleton h-[156px] rounded-[10px] border border-line" />)
@@ -353,12 +359,15 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
               ))}
         </div>
 
-        {!loading && group === 'observe' && <ObserveDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-        {!loading && group === 'assets' && <AssetsDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-        {!loading && group === 'automation' && (
-          <AutomationDashboard countItems={countItems} changes={changesQuery.data?.items} canConfigure={canConfigure} />
+        {!loading && (
+          <div className="flex min-w-0 flex-col xl:min-h-0 xl:flex-1">
+            {group === 'observe' && <ObserveDashboard countItems={countItems} changes={changesQuery.data?.items} />}
+            {group === 'assets' && <AssetsDashboard countItems={countItems} changes={changesQuery.data?.items} />}
+            {group === 'automation' && (
+              <AutomationDashboard countItems={countItems} changes={changesQuery.data?.items} canConfigure={canConfigure} />
+            )}
+          </div>
         )}
-      </div>
-    </Page>
+    </PinnedPage>
   );
 }

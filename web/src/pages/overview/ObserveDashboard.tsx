@@ -784,9 +784,9 @@ export function ObserveDashboard({
 
   if (showServices && showTopology) {
     return (
-      <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-          <div className="min-w-0">
+      <div className="flex flex-col gap-4 xl:h-full xl:min-h-[320px]">
+        <div className="grid grid-cols-1 gap-4 xl:min-h-0 xl:flex-[3] xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)]">
+          <div className="min-w-0 xl:min-h-0">
             <ServicesHealthPanel
               items={serviceItems}
               total={servicesQuery.data?.total ?? serviceItems.length}
@@ -794,30 +794,29 @@ export function ObserveDashboard({
               error={servicesError}
               onRetry={() => void servicesQuery.refetch()}
               pageByIdentity={pageByIdentity}
-              scrollHeight="lg"
-              scrollAt="xl"
+              scrollHeight="fill"
             />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 xl:min-h-0">
             <MiniTopologyPanel
               layout={topoLayout}
               loading={topoLoading}
               error={topoError}
               onRetry={() => void graphQuery.refetch()}
-              scrollHeight="lg"
-              scrollAt="xl"
+              scrollHeight="fill"
             />
           </div>
         </div>
         {showActivity && (
-          <ObserveActivityPanel
-            activeIncidents={activeIncidents}
-            observeChanges={observeChanges}
-            error={activityError}
-            onRetry={() => void incidentsQuery.refetch()}
-            scrollHeight="sm"
-            scrollAt="max"
-          />
+          <div className="flex min-w-0 flex-col xl:min-h-0 xl:flex-[2]">
+            <ObserveActivityPanel
+              activeIncidents={activeIncidents}
+              observeChanges={observeChanges}
+              error={activityError}
+              onRetry={() => void incidentsQuery.refetch()}
+              scrollHeight="fill"
+            />
+          </div>
         )}
       </div>
     );
@@ -825,7 +824,7 @@ export function ObserveDashboard({
 
   if ((showServices || showTopology) && showActivity) {
     return (
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:h-full xl:min-h-[320px] xl:grid-cols-2 xl:grid-rows-[minmax(0,1fr)]">
         {showServices && (
           <ServicesHealthPanel
             items={serviceItems}
@@ -834,8 +833,7 @@ export function ObserveDashboard({
             error={servicesError}
             onRetry={() => void servicesQuery.refetch()}
             pageByIdentity={pageByIdentity}
-            scrollHeight="md"
-            scrollAt="xl"
+            scrollHeight="fill"
           />
         )}
         {showTopology && (
@@ -844,8 +842,7 @@ export function ObserveDashboard({
             loading={topoLoading}
             error={topoError}
             onRetry={() => void graphQuery.refetch()}
-            scrollHeight="md"
-            scrollAt="xl"
+            scrollHeight="fill"
           />
         )}
         <ObserveActivityPanel
@@ -853,15 +850,14 @@ export function ObserveDashboard({
           observeChanges={observeChanges}
           error={activityError}
           onRetry={() => void incidentsQuery.refetch()}
-          scrollHeight="md"
-          scrollAt="xl"
+          scrollHeight="fill"
         />
       </div>
     );
   }
 
   return (
-    <div className="min-w-0">
+    <div className="flex min-w-0 flex-col gap-4 xl:h-full xl:min-h-[320px] xl:[&>*]:min-h-0 xl:[&>*]:flex-1">
       {showServices && (
         <ServicesHealthPanel
           items={serviceItems}
@@ -870,8 +866,7 @@ export function ObserveDashboard({
           error={servicesError}
           onRetry={() => void servicesQuery.refetch()}
           pageByIdentity={pageByIdentity}
-          scrollHeight="lg"
-          scrollAt="max"
+          scrollHeight="fill"
         />
       )}
       {showTopology && (
@@ -880,8 +875,7 @@ export function ObserveDashboard({
           loading={topoLoading}
           error={topoError}
           onRetry={() => void graphQuery.refetch()}
-          scrollHeight="lg"
-          scrollAt="max"
+          scrollHeight="fill"
         />
       )}
       {showActivity && (
@@ -890,8 +884,7 @@ export function ObserveDashboard({
           observeChanges={observeChanges}
           error={activityError}
           onRetry={() => void incidentsQuery.refetch()}
-          scrollHeight="sm"
-          scrollAt="max"
+          scrollHeight="fill"
         />
       )}
     </div>

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { cx } from './cx';
 
-export type PanelHeight = 'xs' | 'sm' | 'md' | 'lg';
+/** `fill`: on a wide screen the panel takes its cell's height (a one-screen overview); below that it is capped like `md`. */
+export type PanelHeight = 'xs' | 'sm' | 'md' | 'lg' | 'fill';
 export type PanelHeightBreak = 'always' | 'sm' | 'md' | 'lg' | 'xl' | 'cq-md' | 'cq-lg' | 'max';
 
-const heightClasses: Record<PanelHeight, Record<PanelHeightBreak, string>> = {
+const heightClasses: Record<Exclude<PanelHeight, 'fill'>, Record<PanelHeightBreak, string>> = {
   xs: {
     always: 'h-[240px]',
     sm: 'max-h-[240px] sm:h-[240px]',
@@ -49,6 +50,7 @@ const heightClasses: Record<PanelHeight, Record<PanelHeightBreak, string>> = {
 
 /** Returns static Tailwind classes for a fixed-height or max-height scrollable panel tier. */
 export function panelHeightClass(height: PanelHeight, at: PanelHeightBreak = 'always'): string {
+  if (height === 'fill') return 'max-h-[360px] xl:h-full xl:max-h-none';
   return heightClasses[height][at];
 }
 
