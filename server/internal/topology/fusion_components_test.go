@@ -143,6 +143,13 @@ func TestFusionLocatePrefersTheOnlineDuplicate(t *testing.T) {
 		t.Errorf("component %v without an instance, want none", got)
 	}
 
+	// A disconnected copy not seen for a while is left over; the alert is about the current one.
+	g.nodes[3].stale = true
+	if got := newFusionView(g, nil).Component([]int64{1, 2}, "mysql", "192.0.2.2:9104"); !slices.Equal(got, []int64{4}) {
+		t.Errorf("component %v beside a stale copy, want the current instance", got)
+	}
+	g.nodes[3].stale = false
+
 	g.nodes[3].presence.State = presenceOnline
 	both := newFusionView(g, nil)
 	if got := both.Component([]int64{1, 2}, "mysql", "hadoop102:3306"); got != nil {

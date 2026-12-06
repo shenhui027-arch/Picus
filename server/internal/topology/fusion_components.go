@@ -73,6 +73,14 @@ func (v *fusionView) component(hosts []int64, family, instance string) []int64 {
 	if len(candidates) == 1 {
 		return candidates
 	}
+	// A disconnected node not seen for a while is a copy left over beside the current one (the same
+	// component discovered again under a new name), not one that just went down: it is out of the running.
+	if current := slices.DeleteFunc(slices.Clone(candidates), func(id int64) bool {
+		n := v.g.nodes[id]
+		return n.stale && n.presence.State != presenceOnline
+	}); len(current) == 1 && len(matching) == 0 {
+		return current
+	}
 	// Several instances matching the alert's instance are copies of one (a machine whose old node
 	// stayed beside the new one): the online one is it. Several candidates and no instance to tell
 	// them apart stay unknown, as the alert may well be about the one that is down.
