@@ -480,6 +480,20 @@ func TestLaterDependencyJoinsItsCallersFault(t *testing.T) {
 	}
 }
 
+// F-05: a backlog the anomaly rule pack reports names its component, not a service; it is the same
+// fault as the exporter's alert on that service's consumer group.
+func TestAnomalyBacklogJoinsTheServicesAlert(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("AnomalyKafkaConsumerLag", "fp1", t0, "component", "kafka", "consumergroup", "fraud-detection",
+		"topic", "orders", "picus_rule_pack", "anomaly", "severity", "warning"))
+	e.mustSend(firing("KafkaConsumerLagHigh", "fp2", t0.Add(90*time.Second), "service", "kafka", "consumergroup", "fraud-detection",
+		"topic", "orders", "severity", "warning"))
+	items := e.all()
+	if len(items) != 2 || items[0].GroupID != items[1].GroupID {
+		t.Fatalf("incidents: %+v", items)
+	}
+}
+
 // F-06: the database alert is placed by its host. Sharing that host only shows weak evidence
 // in concurrent alerts, so it is kept out of the application's group.
 func TestComponentSharingAHostAppearsOutsideTheGroup(t *testing.T) {
