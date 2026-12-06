@@ -107,7 +107,15 @@ func (m *Module) Call(ctx context.Context, deviceID int64, method string, params
 	if err != nil {
 		return nil, err
 	}
-	return m.hub.call(ctx, agentID, method, params)
+	raw, err := m.hub.call(ctx, agentID, method, params)
+	// The container may run under the other Edge's runtime (Docker beside a cluster's containerd).
+	// The Edge refuses before running anything, so asking the other one is safe.
+	if containerNotFound(err) && hintOf(method, params).Container != "" {
+		if other := m.otherContainerAgent(ctx, deviceID, agentID); other != 0 {
+			return m.hub.call(ctx, other, method, params)
+		}
+	}
+	return raw, err
 }
 
 // Link returns the negotiation result of the device's host layer Edge, after hello.

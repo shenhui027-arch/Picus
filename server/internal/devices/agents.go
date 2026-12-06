@@ -438,8 +438,8 @@ func (m *Module) agentFor(ctx context.Context, deviceID int64, method string, pa
 }
 
 // observe answers topology.observe for a device. When the device's containers are routed to
-// another agent than its host collection, both are asked and the containers section of the
-// cluster agent's answer replaces the host agent's.
+// another agent than its host collection, both are asked and their containers sections are joined
+// (mergeContainers): the two Edges may watch different runtimes of the machine.
 func (m *Module) observe(ctx context.Context, deviceID int64) (json.RawMessage, error) {
 	byDevice, err := m.store.agentsOf(ctx, deviceID)
 	if err != nil {
@@ -490,32 +490,7 @@ func (m *Module) observe(ctx context.Context, deviceID int64) (json.RawMessage, 
 	}
 	const section = "containers"
 	answer := <-cluster
-	if obs.Missing == nil {
-		obs.Missing = make(map[string]string)
-	}
-	if answer.err != nil {
-		obs.Missing[section] = edgeproto.MissingReadFailed + ": " + answer.err.Error()
-	} else {
-		obs.Containers = answer.observation.Containers
-		delete(obs.Missing, section)
-		if why, ok := answer.observation.Missing[section]; ok {
-			obs.Missing[section] = why
-		}
-		delete(obs.Truncated, section)
-		if n := answer.observation.Truncated[section]; n > 0 {
-			if obs.Truncated == nil {
-				obs.Truncated = make(map[string]int)
-			}
-			obs.Truncated[section] = n
-		}
-		delete(obs.Incomplete, section)
-		if why, ok := answer.observation.Incomplete[section]; ok {
-			if obs.Incomplete == nil {
-				obs.Incomplete = make(map[string]string)
-			}
-			obs.Incomplete[section] = why
-		}
-	}
+	mergeContainers(&obs, answer.observation, answer.err)
 	raw, err = json.Marshal(obs)
 	if err != nil || len(raw) <= edgeproto.MaxObservationBytes {
 		return raw, err
@@ -544,6 +519,121 @@ func (m *Module) observe(ctx context.Context, deviceID int64) (json.RawMessage, 
 		return nil, fmt.Errorf("merged topology observation exceeds %d bytes", edgeproto.MaxObservationBytes)
 	}
 	return best, nil
+}
+
+// mergeContainers folds the cluster agent's containers section into the host agent's observation
+// obs. The two Edges may watch different runtimes of one machine (Docker for the host Edge, the
+// cluster's containerd for the DaemonSet), so the lists are joined: the cluster agent's containers
+// first, then the host agent's ones it did not report (by id). The host agent's own containers only
+// count when it collected them (no Missing reason). clusterErr is the cluster agent's call error.
+func mergeContainers(obs *edgeproto.HostObservation, cluster edgeproto.HostObservation, clusterErr error) {
+	const section = "containers"
+	_, hostMissing := obs.Missing[section]
+	var hostList []edgeproto.Container
+	hostCut, hostIncomplete := 0, ""
+	if !hostMissing {
+		hostList, hostCut, hostIncomplete = obs.Containers, obs.Truncated[section], obs.Incomplete[section]
+	}
+	setMissing := func(why string) {
+		if obs.Missing == nil {
+			obs.Missing = make(map[string]string)
+		}
+		obs.Missing[section] = why
+	}
+	setIncomplete := func(why string) {
+		if why == "" {
+			delete(obs.Incomplete, section)
+			return
+		}
+		if obs.Incomplete == nil {
+			obs.Incomplete = make(map[string]string)
+		}
+		obs.Incomplete[section] = why
+	}
+	setTruncated := func(n int) {
+		delete(obs.Truncated, section)
+		if n > 0 {
+			if obs.Truncated == nil {
+				obs.Truncated = make(map[string]int)
+			}
+			obs.Truncated[section] = n
+		}
+	}
+	if clusterErr != nil {
+		why := edgeproto.MissingReadFailed + ": " + clusterErr.Error()
+		if hostMissing {
+			setMissing(why)
+		} else {
+			setIncomplete(why)
+		}
+		return
+	}
+	clusterWhy, clusterMissing := cluster.Missing[section]
+	if clusterMissing && hostMissing {
+		obs.Containers = nil
+		setMissing(clusterWhy)
+		setTruncated(0)
+		setIncomplete("")
+		return
+	}
+	delete(obs.Missing, section)
+	var merged []edgeproto.Container
+	seen := map[string]bool{}
+	if !clusterMissing {
+		merged = append(merged, cluster.Containers...)
+		for _, c := range cluster.Containers {
+			seen[c.ID] = true
+		}
+	}
+	for _, c := range hostList {
+		if c.ID == "" || !seen[c.ID] {
+			merged = append(merged, c)
+		}
+	}
+	if merged == nil {
+		merged = []edgeproto.Container{}
+	}
+	obs.Containers = merged
+	cut, incomplete := hostCut, hostIncomplete
+	if !clusterMissing {
+		cut += cluster.Truncated[section]
+		incomplete = cmp.Or(cluster.Incomplete[section], hostIncomplete)
+	}
+	setTruncated(cut)
+	setIncomplete(incomplete)
+}
+
+// containerNotFound reports whether err is an Edge saying a container named in a request is not
+// one of its runtime's.
+func containerNotFound(err error) bool {
+	var edgeErr *EdgeError
+	return errors.As(err, &edgeErr) && edgeErr.Code == edgeproto.ReasonNotApplicable && edgeErr.Message == "container_not_found"
+}
+
+// otherContainerAgent is another live agent of the device that collects containers, for a
+// container the capability's owner does not have (two Edges watching different runtimes); 0 when
+// there is none.
+func (m *Module) otherContainerAgent(ctx context.Context, deviceID, tried int64) int64 {
+	byDevice, err := m.store.agentsOf(ctx, deviceID)
+	if err != nil {
+		return 0
+	}
+	agents := byDevice[deviceID]
+	ids := make([]int64, 0, len(agents))
+	for _, a := range agents {
+		ids = append(ids, a.ID)
+	}
+	live := m.hub.liveAgents(ids)
+	var best agentRow
+	for _, a := range agents {
+		if a.ID == tried || a.PendingReplacement || !live[a.ID] || a.Facts.Containers == nil || !a.Facts.Containers.Enabled {
+			continue
+		}
+		if best.ID == 0 || newerAgent(a, best) {
+			best = a
+		}
+	}
+	return best.ID
 }
 
 // agentsOf returns the agents of the given devices, keyed by device.
