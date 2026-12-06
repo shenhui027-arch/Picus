@@ -347,6 +347,7 @@
       "downstream_down",
       "error_rate",
       "metrics_stale",
+      "no_inbound_requests",
       "no_recent_samples",
       "no_requests",
       "service_offline",
