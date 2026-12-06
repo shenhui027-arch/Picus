@@ -324,7 +324,6 @@ func TestStructuredReportChecksAndHeadline(t *testing.T) {
 		{"unknown verification citation", strings.Replace(valid, `"refs":["E2"]`, `"refs":["E9"]`, 1), "有效引用"},
 		{"candidate alone cannot hold", strings.Replace(valid, `"refs":["E2"]`, `"refs":["E1"]`, 1), "观测依据"},
 		{"unregistered selector", strings.Replace(valid, "E2:value", "E2:arbitrary", 1), "interpolation_invalid"},
-		{"headline length", strings.Replace(valid, "连接数达 {{E2:value}}", strings.Repeat("长", 41), 1), "最多 40 字"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := check(json.RawMessage(tc.raw), steps); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -1508,6 +1507,20 @@ func TestReportAlertChartStep(t *testing.T) {
 	for window, want := range map[time.Duration]int{10 * time.Minute: 15, 30 * time.Minute: 15, 2 * time.Hour: 60, 6 * time.Hour: 180, 40 * time.Minute: 30} {
 		if got := reportAlertChartStep(window); got != want {
 			t.Errorf("step(%s) = %d, want %d", window, got, want)
+		}
+	}
+}
+
+// A headline over the limit is shortened, at a clause break when one fits, never inside a reference.
+func TestLongHeadlineIsShortened(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"连接数达 {{E2:value}}", "连接数达 {{E2:value}}"},
+		{"hadoop103 的 kafka broker 被停止，__consumer_offsets 分区 ISR 降至 1", "hadoop103 的 kafka broker 被停止"},
+		{strings.Repeat("长", 45), strings.Repeat("长", 39) + "…"},
+		{strings.Repeat("长", 36) + "{{E2:value}}", strings.Repeat("长", 36) + "…"},
+	} {
+		if got := shortHeadline(tc.in); got != tc.want {
+			t.Errorf("shortHeadline(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

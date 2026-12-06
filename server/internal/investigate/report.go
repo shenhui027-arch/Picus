@@ -283,7 +283,7 @@ const submitDescription = `提交本次事件调查的结构化结论，调查�
 - no_fault：conclusion 为 no_fault 时必填，一句话写明为什么不是故障、属于哪种情况。这时 candidate 留空串、不写 root_cause；依据至少一条来自指标、日志、调用链等工具；有排第一的候选时要在 ruled_out 里排除它并带引用号。没查到问题、工具失败或数据缺失都不是 no_fault，提交 inconclusive。
 - root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。对象的补充说明（上下游、告警对象等）也写在这里。
 - candidate：选中的候选编号，只写编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。给了 candidate 时，报告的对象由平台按该候选填写。
-- headline：页首结论，最多 40 字。数字可用 {{E5:series.max}} 或 {{E5:value}} 引用已在 evidence 或 refutation_checks 声明的单序列、单值结果，由平台回填。
+- headline：页首结论，最多 40 字，超出会被截短。数字可用 {{E5:series.max}} 或 {{E5:value}} 引用已在 evidence 或 refutation_checks 声明的单序列、单值结果，由平台回填。
 - refutation_checks：为推翻排第一的候选查了什么、结果如何。最多 5 条，每条 check 最多 40 字；result 写 held（仍成立）、refuted（已推翻）或 inconclusive（未能判断）；refs 写本次成功调用的引用号，前两种须有支持判定的依据。最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 且 conclusion 为 root_cause 时，至少写一条。基线不足的线索查不清时填 inconclusive，根因须引用独立观测。
 - ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]；candidate 只写编号，必须来自最后一次成功的 get_rca_candidates 结果。
 - object：根因对象名。没有 candidate 时填写；给了 candidate 时由平台按候选填写。
@@ -1115,7 +1115,7 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 		agreement:        cmp.agreement,
 		topObject:        cmp.topObject,
 		refutation:       in.Refutation,
-		headline:         strings.TrimSpace(in.Headline),
+		headline:         shortHeadline(strings.TrimSpace(in.Headline)),
 		refutationChecks: in.RefutationChecks,
 		ruledOut:         append([]RuledOut{}, in.RuledOut...),
 		object:           in.Object,

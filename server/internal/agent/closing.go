@@ -58,6 +58,12 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 	// A specialist may have reached the threshold before the coordinator's next turn.
 	const closingPrompt = "closing_prompt"
 	if used >= limit && l.final != nil {
+		// A draft the final tool's check rejected is a conclusion one correction away: it gets one
+		// more turn, in which only the final tool and read_result run.
+		if r.draft != nil && !r.draftGrace {
+			r.draftGrace = true
+			return outcome{}, false
+		}
 		r.notice(l, StopBudget)
 		return outcome{status: StatusLimit, stop: StopBudget}, true
 	}

@@ -227,6 +227,8 @@ type run struct {
 	// draft is the last call of the final tool sent back, when its arguments were a JSON object: the
 	// next call is laid over it (mergeDraft), so the model resends only what it corrects.
 	draft json.RawMessage
+	// draftGrace: the run already had its one turn past the budget to correct a rejected draft.
+	draftGrace bool
 
 	started       time.Time // when the run began: a window ending before it is history (reusable)
 	closing       bool      // the token budget started closing (closing.go)

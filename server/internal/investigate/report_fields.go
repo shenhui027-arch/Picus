@@ -19,9 +19,6 @@ func checksRefute(checks []RefutationCheck, candidate comparison, steps map[stri
 
 func checkPageFields(args json.RawMessage, steps []agent.Step) error {
 	in, _ := decodeSubmission(args)
-	if utf8.RuneCountInString(in.Headline) > 40 {
-		return fmt.Errorf("headline：最多 40 字")
-	}
 	if len(in.RefutationChecks) > 5 {
 		return fmt.Errorf("refutation_checks：最多 5 条核验")
 	}
@@ -265,4 +262,35 @@ func evidenceCountState(code string) string {
 	default:
 		return "unknown"
 	}
+}
+
+// maxHeadline is how long a headline may be; a longer one is shortened, never sent back: a run
+// out of budget must not lose its conclusion over the length of its title.
+const maxHeadline = 40
+
+// shortHeadline cuts a headline over maxHeadline runes at the last clause break that fits, else at
+// the limit with an ellipsis, never inside a {{...}} reference.
+func shortHeadline(h string) string {
+	runes := []rune(h)
+	if len(runes) <= maxHeadline {
+		return h
+	}
+	inRef := func(i int) bool { // whether a cut before runes[i] falls inside {{...}}
+		before := string(runes[:i])
+		if strings.HasSuffix(before, "{") {
+			return true
+		}
+		open := strings.LastIndex(before, "{{")
+		return open >= 0 && !strings.Contains(before[open:], "}}")
+	}
+	for i := maxHeadline; i > maxHeadline/2; i-- {
+		if strings.ContainsRune("，,；;：:、。（(", runes[i-1]) && !inRef(i) {
+			return strings.TrimRight(string(runes[:i-1]), " ")
+		}
+	}
+	cut := maxHeadline - 1
+	for cut > 0 && inRef(cut) {
+		cut--
+	}
+	return strings.TrimRight(string(runes[:cut]), " ") + "…"
 }
