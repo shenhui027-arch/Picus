@@ -766,3 +766,30 @@ func TestTopologyMapHTTP(t *testing.T) {
 		t.Fatalf("missing app response %d: %+v", code, body)
 	}
 }
+
+// Services an Edge inferred without OpenTelemetry are service components like traced ones and
+// group into the application their namespace names.
+func TestMapInferredServicesFormSystem(t *testing.T) {
+	f := newFixture()
+	for id, name := range map[int64]string{1: "order", 2: "web"} {
+		attrs := mapFixtureNode(f, id, MapKindService, name, "", 0)
+		attrs[discover.AttrNamespace], attrs[discover.AttrIdentitySource] = "shop", "label"
+	}
+	mapFixtureNode(f, 3, MapKindService, "report", "", 0)[discover.AttrIdentitySource] = "systemd"
+	f.node(4, string(discover.KindApplication), "shop", 0)
+	f.edge(1, 1, 4, relationBelongsTo, map[string]any{"via": "label"}, 0)
+	f.edge(2, 2, 4, relationBelongsTo, map[string]any{"via": "label"}, 0)
+
+	view := buildMap(build(f.snap, staleAfter, true, false), nil)
+	if len(view.Systems) != 1 || view.Systems[0].ID != "app:4" || view.Systems[0].Name != "shop" {
+		t.Fatalf("systems = %+v", view.Systems)
+	}
+	for _, key := range []string{"service:shop//order", "service:shop//web"} {
+		if c := mapComponent(t, view, key); c.Kind != MapKindService || !slices.Equal(c.SystemIDs, []string{"app:4"}) {
+			t.Errorf("%s = %+v", key, c)
+		}
+	}
+	if c := mapComponent(t, view, "service://report"); c.Kind != MapKindService || len(c.SystemIDs) != 0 {
+		t.Errorf("report = %+v", c)
+	}
+}

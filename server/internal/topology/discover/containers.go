@@ -38,12 +38,14 @@ func ContainersState(seen edgeproto.HostObservation) (state, reason, detail stri
 
 // hostContainers makes a node for each container the Edge listed, running on the host, and ties
 // the traced services whose host.name names one of those containers (see ContainerNames) to it and
-// to the host. It records the collection state on the host either way.
-func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, services []ServiceHost) {
+// to the host. It records the collection state on the host either way, and returns the ids of the
+// containers a traced service was tied to.
+func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, services []ServiceHost) map[string]bool {
+	traced := map[string]bool{}
 	state, reason, detail := ContainersState(seen)
 	if state != ContainersCollected {
 		self.Attrs[AttrContainers] = map[string]any{"state": state, "reason": reason, "detail": detail}
-		return
+		return traced
 	}
 	self.Attrs[AttrContainers] = map[string]any{"state": state, "count": len(seen.Containers), "dropped": seen.Truncated["containers"]}
 
@@ -91,6 +93,7 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 		for _, c := range seen.Containers {
 			if c.ID != "" && NewContainerNames([]string{c.ID}, []string{c.Pod, c.Hostname}).Has(h.Host) {
 				refs = append(refs, "ct:"+c.ID)
+				traced[c.ID] = true
 			}
 		}
 		if len(refs) == 0 {
@@ -105,6 +108,7 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 		}
 		b.edge(svc, self.Ref, RunsOn, map[string]any{"via": "container", "host_name": h.Host})
 	}
+	return traced
 }
 
 // identityRunsOn ties services to where they run by what the processes say of themselves, which
@@ -119,22 +123,40 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 //   - a container labelled picus.depends_on=<a>,<b>: depends_on edges (via "declared") from its
 //     service (else the container) to svc:<ServiceKey(namespace, environment, target)>, namespace
 //     and environment those of its service; at most 16 targets, blank ones skipped;
+//   - a container without either, whose labels name a service (labelIdentity), or whose processes
+//     an identity is inferred for (a JVM's): the same, via "label" or the inferred identity's
+//     source; not for a container that is a component (notServices) or that a traced service was
+//     tied to by its host name (traced), which already says what runs there;
 //   - a host process holding a listener with an identity (Listener.Service, Listener.Container
-//     empty): its service runs_on the host (via "otel", with the process name in the detail).
+//     empty): its service runs_on the host (via "otel", or the inferred identity's source, with
+//     the process name in the detail); an inferred identity not for a component process.
 //
-// Service nodes are weak, as hostContainers makes them; declared edges never replace observed
-// ones, they are edges of their own.
-func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation) {
+// Service nodes are weak, as hostContainers makes them, and record how they are known in
+// AttrIdentitySource; a service with a namespace belongs_to the application of that namespace.
+// Declared edges never replace observed ones, they are edges of their own.
+func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation, traced map[string]bool, components notServices) {
+	service := func(name, ns, env, source string) string {
+		key := ServiceKey(ns, env, name)
+		ref := "svc:" + key
+		b.node(Node{Ref: ref, Kind: KindService, Key: key, Name: name, Weak: true,
+			Attrs: map[string]any{AttrNamespace: ns, AttrEnvironment: env, AttrIdentitySource: source}})
+		if ns != "" {
+			appKey := joinKey(env, ns)
+			appRef := "app:" + appKey
+			b.node(Node{Ref: appRef, Kind: KindApplication, Key: appKey, Name: ns, Weak: true,
+				Attrs: map[string]any{AttrNamespace: ns, AttrEnvironment: env}})
+			b.edge(ref, appRef, BelongsTo, map[string]any{"via": source})
+		}
+		return ref
+	}
 	for _, l := range seen.Listeners {
-		if l.Container != "" || l.Service == nil || l.Service.Name == "" || InfrastructureProcess(l.Process) {
+		if l.Container != "" || l.Service == nil || l.Service.Name == "" || InfrastructureProcess(l.Process) ||
+			l.Service.Inferred() && components.pids[l.PID] {
 			continue
 		}
-		name, ns, env := l.Service.Name, l.Service.Namespace, l.Service.Environment
-		key := ServiceKey(ns, env, name)
-		svc := "svc:" + key
-		b.node(Node{Ref: svc, Kind: KindService, Key: key, Name: name, Weak: true,
-			Attrs: map[string]any{AttrNamespace: ns, AttrEnvironment: env}})
-		if edge := b.edge(svc, self.Ref, RunsOn, map[string]any{"via": "otel", "process": l.Process}); edge != nil {
+		via := identitySource(l.Service)
+		svc := service(l.Service.Name, l.Service.Namespace, l.Service.Environment, via)
+		if edge := b.edge(svc, self.Ref, RunsOn, map[string]any{"via": via, "process": l.Process}); edge != nil {
 			processes, _ := edge.Detail[AttrServiceProcesses].([]string)
 			if l.Process != "" && !slices.Contains(processes, l.Process) {
 				edge.Detail[AttrServiceProcesses] = append(processes, l.Process)
@@ -157,7 +179,7 @@ func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation) {
 		}
 		declared := strings.TrimSpace(c.Labels["picus.service"])
 		name, ns, env, via := declared, "", "", "declared"
-		if identity := c.Service; identity != nil && identity.Name != "" {
+		if identity := c.Service; identity != nil && identity.Name != "" && !identity.Inferred() {
 			name, ns, env, via = identity.Name, identity.Namespace, identity.Environment, "otel"
 			if declared != "" && declared != name {
 				container := c.Name
@@ -166,14 +188,19 @@ func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation) {
 				}
 				b.note("declared_conflict", map[string]any{"container": container, "declared": declared, "observed": name})
 			}
+		} else if declared == "" && !components.containers[c.ID] && !traced[c.ID] {
+			identity := labelIdentity(c)
+			if identity == nil && c.Service.Inferred() && c.Service.Name != "" {
+				identity = c.Service
+			}
+			if identity != nil {
+				name, ns, env, via = identity.Name, identity.Namespace, identity.Environment, identitySource(identity)
+			}
 		}
 
 		from := ct
 		if name != "" {
-			key := ServiceKey(ns, env, name)
-			from = "svc:" + key
-			b.node(Node{Ref: from, Kind: KindService, Key: key, Name: name, Weak: true,
-				Attrs: map[string]any{AttrNamespace: ns, AttrEnvironment: env}})
+			from = service(name, ns, env, via)
 			b.edge(from, ct, RunsOn, map[string]any{"via": via})
 			b.edge(from, self.Ref, RunsOn, map[string]any{"via": "container"})
 		}

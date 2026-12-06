@@ -245,13 +245,14 @@ func capContainerString(s string) string {
 	return s[:end]
 }
 
-// picusLabels are the labels whose key starts with "picus.", nil when there are none. Caps are
+// keptLabels are the labels edgeproto.KeepContainerLabel keeps (picus.* and the Compose and
+// Kubernetes naming conventions), nil when there are none; a later map wins. Caps are
 // capContainers' job.
-func picusLabels(labels ...map[string]string) map[string]string {
+func keptLabels(labels ...map[string]string) map[string]string {
 	var out map[string]string
 	for _, source := range labels {
 		for key, value := range source {
-			if !strings.HasPrefix(key, "picus.") {
+			if !edgeproto.KeepContainerLabel(key) {
 				continue
 			}
 			if out == nil {

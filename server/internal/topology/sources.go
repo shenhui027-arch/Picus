@@ -628,6 +628,11 @@ func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cl
 			services = append(services, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
 		}
 	}
+	// Optional: without them inferred services keep the keys they were inferred with.
+	strong, err := m.store.knownServices(ctx)
+	if err != nil && ctx.Err() == nil {
+		m.log.Warn("load known services for inferred identities", "error", err)
+	}
 	sem := make(chan struct{}, edgeConcurrency)
 	var wg sync.WaitGroup
 	var linksMu sync.Mutex
@@ -651,7 +656,7 @@ func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cl
 				}
 				capHost(&seen)
 				host := managedHost(d)
-				obs := discover.FromHost(host, seen, services)
+				obs := discover.AlignInferred(discover.FromHost(host, seen, services), strong)
 				result, res, err := m.applyObservation(ctx, obs)
 				if err != nil {
 					return result, err
@@ -947,6 +952,7 @@ func capHost(seen *edgeproto.HostObservation) {
 			service.Name = capString(service.Name, edgeproto.MaxContainerString)
 			service.Namespace = capString(service.Namespace, edgeproto.MaxContainerString)
 			service.Environment = capString(service.Environment, edgeproto.MaxContainerString)
+			service.Source = capString(service.Source, 32)
 		}
 	}
 	for i := range seen.Connections {
@@ -958,6 +964,7 @@ func capHost(seen *edgeproto.HostObservation) {
 			service.Name = capString(service.Name, edgeproto.MaxContainerString)
 			service.Namespace = capString(service.Namespace, edgeproto.MaxContainerString)
 			service.Environment = capString(service.Environment, edgeproto.MaxContainerString)
+			service.Source = capString(service.Source, 32)
 		}
 	}
 	containers := seen.Containers[:0]
@@ -988,7 +995,7 @@ func capHost(seen *edgeproto.HostObservation) {
 		if len(c.Labels) > 0 {
 			keys := make([]string, 0, len(c.Labels))
 			for key := range c.Labels {
-				if strings.HasPrefix(key, "picus.") {
+				if edgeproto.KeepContainerLabel(key) {
 					keys = append(keys, key)
 				}
 			}
@@ -1007,6 +1014,7 @@ func capHost(seen *edgeproto.HostObservation) {
 			service.Name = capString(service.Name, edgeproto.MaxContainerString)
 			service.Namespace = capString(service.Namespace, edgeproto.MaxContainerString)
 			service.Environment = capString(service.Environment, edgeproto.MaxContainerString)
+			service.Source = capString(service.Source, 32)
 		}
 		switch c.State {
 		case "running", "created", "exited", "paused", "restarting", "dead", "unknown":

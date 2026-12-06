@@ -67,8 +67,9 @@ func FromContainerNames(hosts []HostLinks, known []KnownContainer, services []Un
 					addName(id, alias)
 				}
 			}
-			// An explicit identity still counts for uniqueness because DNS can resolve to it.
-			if _, declared := c.Labels["picus.service"]; c.Service == nil && !declared {
+			// An explicit identity still counts for uniqueness because DNS can resolve to it. An
+			// inferred one is no evidence against what the traces name.
+			if _, declared := c.Labels["picus.service"]; (c.Service == nil || c.Service.Inferred()) && !declared {
 				eligible[id] = candidate{host: h.Host, name: c.Name}
 			}
 		}

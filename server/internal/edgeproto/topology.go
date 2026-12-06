@@ -1,6 +1,9 @@
 package edgeproto
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Topology discovery rides on request / response: the server asks, the Edge answers. Nothing
 // here is pushed by the Edge. The Edge buffers recent RTT minutes in memory for the next poll.
@@ -53,10 +56,10 @@ const (
 	MaxContainers      = 500 // running ones are kept first
 	MaxContainerPorts  = 16  // per container
 	MaxContainerString = 255 // bytes of a container's name, image, pod and namespace
-	// Per container: networks, aliases per network and picus.* labels kept.
+	// Per container: networks, aliases per network and labels kept (KeepContainerLabel).
 	MaxContainerNetworks = 8
 	MaxContainerAliases  = 8
-	MaxContainerLabels   = 16
+	MaxContainerLabels   = 24
 	// MaxConnectionsBytes bounds the encoded connections section; the least busy entries are
 	// dropped from the end until it fits, and counted in Truncated["connections"].
 	MaxConnectionsBytes = 320 << 10
@@ -115,13 +118,52 @@ type TCPRTTMinute struct {
 	RTTUS      map[string]uint32 `json:"rtt_us"`
 }
 
-// ServiceIdentity is the OpenTelemetry identity a process gives itself through its environment:
-// OTEL_SERVICE_NAME, else service.name in OTEL_RESOURCE_ATTRIBUTES. Only those two variables are
-// looked at; nothing else of the environment is kept, logged or reported.
+// ServiceIdentity is the identity of the service a process runs.
+//
+// With Source empty it is the OpenTelemetry identity the process gives itself through its
+// environment: OTEL_SERVICE_NAME, else service.name in OTEL_RESOURCE_ATTRIBUTES. Only those two
+// variables are looked at; nothing else of the environment is kept, logged or reported.
+//
+// Otherwise it is inferred, weaker, for a process without one (IdentitySource*): only Name is set,
+// and an inferred identity never stands in for an OpenTelemetry one.
 type ServiceIdentity struct {
 	Name        string `json:"name"`                  // service.name
 	Namespace   string `json:"namespace,omitempty"`   // service.namespace
 	Environment string `json:"environment,omitempty"` // deployment.environment.name, else deployment.environment
+	Source      string `json:"source,omitempty"`      // "" for OpenTelemetry, else an IdentitySource*
+}
+
+// Where an inferred identity comes from.
+const (
+	IdentitySourceOTel    = ""        // the process's OpenTelemetry environment
+	IdentitySourceSystemd = "systemd" // the systemd unit the process runs in, without ".service"
+	IdentitySourceJVM     = "jvm"     // spring.application.name on a JVM's command line, else its jar's name without version
+	IdentitySourceLabel   = "label"   // the container's Compose or Kubernetes labels (derived by the server)
+)
+
+// Inferred says the identity is not the process's own OpenTelemetry one.
+func (s *ServiceIdentity) Inferred() bool { return s != nil && s.Source != IdentitySourceOTel }
+
+// Container labels kept besides picus.*: the common conventions naming what a container runs.
+const (
+	LabelComposeProject = "com.docker.compose.project"
+	LabelComposeService = "com.docker.compose.service"
+	LabelKubeName       = "app.kubernetes.io/name"
+	LabelKubePartOf     = "app.kubernetes.io/part-of"
+	LabelKubeInstance   = "app.kubernetes.io/instance"
+	LabelKubeComponent  = "app.kubernetes.io/component"
+	LabelApp            = "app"
+)
+
+// KeepContainerLabel says whether a container label is reported: a picus.* one or one of the
+// conventional labels above. Nothing else of a container's labels leaves the machine.
+func KeepContainerLabel(key string) bool {
+	switch key {
+	case LabelComposeProject, LabelComposeService, LabelKubeName, LabelKubePartOf, LabelKubeInstance,
+		LabelKubeComponent, LabelApp:
+		return true
+	}
+	return strings.HasPrefix(key, "picus.")
 }
 
 // Listener is a socket accepting connections. PID is 0 and Process empty when the Edge may not
@@ -139,8 +181,8 @@ type Listener struct {
 	// NetScope is the network namespace the socket is in: NetScopeHost, or "netns:<inode>" for a
 	// namespace of its own, which every container in it shares (the containers of one pod).
 	NetScope string `json:"net_scope,omitempty"`
-	// Service is the OpenTelemetry identity of the process holding the socket; nil when it has none
-	// or it could not be read.
+	// Service is the OpenTelemetry identity of the process holding the socket, else one inferred
+	// from its systemd unit or JVM command line; nil when it has none or it could not be read.
 	Service *ServiceIdentity `json:"service,omitempty"`
 }
 
@@ -202,9 +244,10 @@ type Container struct {
 	// NetScope is the network namespace the container's processes are in, as in Listener; empty
 	// for the host's, or when none of its processes could be inspected.
 	NetScope string `json:"net_scope,omitempty"`
-	// Labels are the container's labels (for CRI also its pod's) whose key starts with "picus.".
+	// Labels are the container's labels (for CRI also its pod's) that KeepContainerLabel keeps.
 	Labels map[string]string `json:"labels,omitempty"`
-	// Service is the OpenTelemetry identity of the container's processes.
+	// Service is the OpenTelemetry identity of the container's processes, else one inferred from
+	// a JVM's command line among them.
 	Service *ServiceIdentity `json:"service,omitempty"`
 }
 

@@ -89,7 +89,7 @@ func TestCollectContainers(t *testing.T) {
 		{Name: "shop_default", IP: "172.21.0.4", Aliases: []string{"web", "web-1"}},
 	}
 	if web.NetworkMode != "shop_default" || !reflect.DeepEqual(web.Networks, wantNetworks) ||
-		!reflect.DeepEqual(web.Labels, map[string]string{"picus.service": "shop-web", "picus.depends_on": "api,redis"}) ||
+		!reflect.DeepEqual(web.Labels, map[string]string{"picus.service": "shop-web", "picus.depends_on": "api,redis", "com.docker.compose.service": "web"}) ||
 		web.NetScope != "netns:42" || web.Service == nil || web.Service.Name != "web" {
 		t.Errorf("web network and identity = %+v", web)
 	}
@@ -143,7 +143,7 @@ func TestCollectContainers(t *testing.T) {
 	w := kept[0]
 	if len(w.NetworkMode) > edgeproto.MaxContainerString || len(w.Networks) != edgeproto.MaxContainerNetworks ||
 		len(w.Networks[0].Aliases) != edgeproto.MaxContainerAliases || len(w.Networks[0].Aliases[0]) > edgeproto.MaxContainerString ||
-		len(w.Labels) != edgeproto.MaxContainerLabels || len(w.Labels["picus.k00"]) > edgeproto.MaxContainerString || w.Labels["picus.k20"] != "" {
+		len(w.Labels) != edgeproto.MaxContainerLabels || len(w.Labels["picus.k00"]) > edgeproto.MaxContainerString || w.Labels[fmt.Sprintf("picus.k%02d", edgeproto.MaxContainerLabels)] != "" {
 		t.Errorf("caps of the network facts: mode %d, networks %d, aliases %d, labels %d",
 			len(w.NetworkMode), len(w.Networks), len(w.Networks[0].Aliases), len(w.Labels))
 	}
