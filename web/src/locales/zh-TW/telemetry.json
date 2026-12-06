@@ -187,7 +187,8 @@
       "error_rate": "錯誤率 {{percent}}%",
       "slow_p99": "P99 延遲 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
-      "metrics_stale": "呼叫鏈指標缺失或已停止更新"
+      "metrics_stale": "呼叫鏈指標缺失或已停止更新",
+      "no_inbound_requests": "只發出呼叫，沒有收到請求"
     },
     "warnings": {
       "no_trace_metrics": "還沒有呼叫鏈指標：Prometheus 中還沒有可用的 span 指標，或還沒有服務上報呼叫鏈",

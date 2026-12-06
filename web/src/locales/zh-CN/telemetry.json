@@ -187,7 +187,8 @@
       "error_rate": "错误率 {{percent}}%",
       "slow_p99": "P99 延迟 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
-      "metrics_stale": "调用链指标缺失或已停止更新"
+      "metrics_stale": "调用链指标缺失或已停止更新",
+      "no_inbound_requests": "只发出调用，没有收到请求"
     },
     "warnings": {
       "no_trace_metrics": "还没有调用链指标：Prometheus 中还没有可用的 span 指标，或还没有服务上报调用链",

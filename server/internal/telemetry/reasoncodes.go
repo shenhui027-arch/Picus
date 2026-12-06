@@ -13,7 +13,7 @@ import (
 // ReasonCodes lists the reason codes of services, components and page warnings, for checking
 // that the console words each one.
 func ReasonCodes() (services, components, warnings []string) {
-	return []string{"metrics_stale", "error_rate", "no_requests", "no_recent_samples", "service_offline", "slow_p99", "downstream_down"},
+	return []string{"metrics_stale", "error_rate", "no_requests", "no_recent_samples", "no_inbound_requests", "service_offline", "slow_p99", "downstream_down"},
 		[]string{"liveness_up", "liveness_partial", "liveness_down", "logs_only", "liveness_process_seen"},
 		[]string{"no_trace_metrics", "trace_metrics_stale", "ambiguous_callers", "loki_failed", "history_unreadable"}
 }
@@ -70,6 +70,8 @@ func ReasonText(code string, params map[string]any) string {
 			}
 		}
 		return "下游 " + strings.Join(names, "、") + " 故障"
+	case "no_inbound_requests":
+		return "只发出调用，没有收到请求"
 	case "no_requests", "no_recent_samples", "trace_metrics_stale":
 		minutes, hasMinutes := 0, true
 		switch value := params["minutes"].(type) {

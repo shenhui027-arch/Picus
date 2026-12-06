@@ -187,7 +187,8 @@
       "error_rate": "Error rate {{percent}}%",
       "slow_p99": "P99 latency {{seconds}} s",
       "downstream_down": "Downstream {{names}} down",
-      "metrics_stale": "Trace metrics missing or no longer updating"
+      "metrics_stale": "Trace metrics missing or no longer updating",
+      "no_inbound_requests": "Only makes calls; receives no requests"
     },
     "warnings": {
       "no_trace_metrics": "No trace metrics yet: Prometheus has no usable span metrics, or no service has sent traces.",

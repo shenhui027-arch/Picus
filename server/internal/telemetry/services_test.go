@@ -591,7 +591,7 @@ func historicalTraceFixture(t *testing.T, name string, scrapes ...string) http.H
 		}
 		w.Header().Set("Content-Type", "application/json")
 		// This service has samples two hours before the requested end, outside the one-hour range.
-		if !strings.Contains(q, "[3600s])) or 0 * ") || !strings.HasSuffix(q, "[604800s]))") {
+		if !strings.Contains(q, "[3600s])) or 0 * (") || !strings.HasSuffix(q, "[604800s])))") {
 			t.Errorf("discovery query = %s", q)
 			_, _ = w.Write([]byte(promVector()))
 			return
@@ -626,6 +626,36 @@ func TestServicesKeepHistoricalTracesAsIdle(t *testing.T) {
 	if err != nil || len(states) != 2 || states[0].Name != name || states[0].Status != statusIdle || !states[0].HistoricalOnly ||
 		states[1].Name != name || states[1].Source != evidenceScrape || states[1].Status != statusUntraced {
 		t.Errorf("exported services = %+v, err = %v", states, err)
+	}
+}
+
+// A service that only calls others is traced all the same: listed as idle, not as a component.
+func TestServicesListCallersWithoutInboundSpansAsIdle(t *testing.T) {
+	const name = "load-generator"
+	fallback := upOnly()
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		q := r.Form.Get("query")
+		if !strings.HasPrefix(q, "group by (service, service_namespace, deployment_environment)") {
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		if !strings.Contains(q, "[3600s])) or 0.5 * group by") {
+			t.Errorf("discovery query = %s", q)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(promVector(promSample(outboundOnly, "service", name, "service_namespace", "shop", "deployment_environment", "prod"))))
+	}))
+	t.Cleanup(prom.Close)
+	loki := lokiStreamsFixture(t, nil, nil)
+	t.Cleanup(loki.Close)
+	out := getServices(t, newModule(prom.URL, loki.URL, ""))
+	item := out.byName()[name]
+	if out.Total != 1 || item.Source != "traces" || item.Status != statusIdle || item.ReasonCode != "no_inbound_requests" || item.RPS != nil {
+		t.Errorf("total = %d, service = %+v", out.Total, item)
+	}
+	if len(out.Components) != 0 {
+		t.Errorf("components = %+v", out.Components)
 	}
 }
 

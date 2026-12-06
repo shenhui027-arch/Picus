@@ -46,6 +46,9 @@ const (
 	statusUntraced = "untraced"
 )
 
+// outboundOnly marks, in the discovery query, a service seen in the range only through the calls it makes.
+const outboundOnly = 0.5
+
 // traceInboundKinds restricts span metrics to spans a service handles.
 const traceInboundKinds = `span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER|SERVER|CONSUMER|Server|Consumer|server|consumer"`
 
@@ -317,7 +320,12 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	lookback := max(seconds, int(knownLookback.Seconds()))
 	discover := func(seconds int) func(traceMetrics) string {
 		return func(trace traceMetrics) string {
-			return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, k, seconds)
+			seen := func(selector string) string {
+				return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, selector, seconds)
+			}
+			// A service that only calls others (a job, a load generator) has no inbound spans but is
+			// still traced: it is listed with outboundOnly as its value instead of falling to a component.
+			return fmt.Sprintf(`%s or %g * %s`, seen(k), outboundOnly, seen(""))
 		}
 	}
 	discovered := func(v model.Vector) {
@@ -340,7 +348,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		window := discover(seconds)
 		if lookback > seconds {
 			// Zero identifies services found only in the extended lookback.
-			withHistory := func(trace traceMetrics) string { return window(trace) + " or 0 * " + discover(lookback)(trace) }
+			withHistory := func(trace traceMetrics) string { return window(trace) + " or 0 * (" + discover(lookback)(trace) + ")" }
 			vector, _, err := spanVector(withHistory, false)
 			if err == nil {
 				discovered(vector)
@@ -477,9 +485,13 @@ func trendPoints(trace traceMetrics, ratios model.Matrix) map[serviceIdentity][]
 func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem, []cause) {
 	warnings := []cause{}
 	traced := map[serviceIdentity]bool{} // value: seen in the selected range or the rate window
+	callerOnly := map[serviceIdentity]bool{}
 	for _, s := range data.all {
 		if id := data.trace.identity(s.Metric); id.name != "" {
 			traced[id] = s.Value != 0
+			if s.Value == outboundOnly {
+				callerOnly[id] = true
+			}
 		}
 	}
 	for id := range data.rps {
@@ -529,6 +541,11 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 				reason.Params = map[string]any{"since": offline.DownSince.UTC().Format(time.RFC3339)}
 			}
 			own[id] = verdict{rps: rps, status: statusDown, reason: reason}
+			continue
+		}
+		// Inbound freshness says nothing about a service that only calls others.
+		if !usableRate && callerOnly[id] {
+			own[id] = verdict{status: statusIdle, reason: cause{Code: "no_inbound_requests"}}
 			continue
 		}
 		if recent && pipelineStale.Code != "" {
