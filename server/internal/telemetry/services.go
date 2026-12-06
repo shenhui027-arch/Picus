@@ -202,6 +202,7 @@ type fetched struct {
 	streams         []map[string]string // label sets of the log streams with a service label
 	streamsErr      error
 	liveness        map[ServiceID]Liveness
+	historyErr      error // non-nil: services seen only before the window could not be read
 }
 
 func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -260,26 +261,34 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			return err
 		})
 	}
+	// spanVector runs a span-metrics query in the detected dialect and merges the second dialect when
+	// one is present. ok is false when an optional query was skipped.
+	spanVector := func(query func(traceMetrics) string, optional bool) (model.Vector, bool, error) {
+		vector, warnings, err := m.instantVector(ctx, prom, query(trace), tr.end)
+		if optional && (err != nil || len(warnings) > 0) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if alt := dialects.alt; alt != nil {
+			other, warnings, err := m.instantVector(ctx, prom, query(*alt), tr.end)
+			if !optional && err != nil {
+				return nil, false, err
+			}
+			if err == nil && (!optional || len(warnings) == 0) {
+				vector = trace.mergeVectors(vector, *alt, other)
+			}
+		}
+		return vector, true, nil
+	}
 	spanInstant := func(query func(traceMetrics) string, handle func(model.Vector), optional bool) {
 		group.Go(func() error {
-			vector, warnings, err := m.instantVector(ctx, prom, query(trace), tr.end)
-			if optional && (err != nil || len(warnings) > 0) {
-				return nil
+			vector, ok, err := spanVector(query, optional)
+			if ok {
+				handle(vector)
 			}
-			if err != nil {
-				return err
-			}
-			if alt := dialects.alt; alt != nil {
-				other, warnings, err := m.instantVector(ctx, prom, query(*alt), tr.end)
-				if !optional && err != nil {
-					return err
-				}
-				if err == nil && (!optional || len(warnings) == 0) {
-					vector = trace.mergeVectors(vector, *alt, other)
-				}
-			}
-			handle(vector)
-			return nil
+			return err
 		})
 	}
 	byService := func(into *map[serviceIdentity]float64) func(model.Vector) {
@@ -306,17 +315,12 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}
 	seconds := tr.seconds()
 	lookback := max(seconds, int(knownLookback.Seconds()))
-	spanInstant(func(trace traceMetrics) string {
-		discover := func(seconds int) string {
+	discover := func(seconds int) func(traceMetrics) string {
+		return func(trace traceMetrics) string {
 			return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, k, seconds)
 		}
-		discovery := discover(seconds)
-		if lookback > seconds {
-			// Zero identifies services found only in the extended lookback.
-			discovery += " or 0 * " + discover(lookback)
-		}
-		return discovery
-	}, func(v model.Vector) {
+	}
+	discovered := func(v model.Vector) {
 		data.all = v
 		if m.liveness == nil || len(v) == 0 {
 			return
@@ -331,7 +335,30 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		if len(keys) > 0 {
 			data.liveness = m.liveness(ctx, keys)
 		}
-	}, false)
+	}
+	group.Go(func() error {
+		window := discover(seconds)
+		if lookback > seconds {
+			// Zero identifies services found only in the extended lookback.
+			withHistory := func(trace traceMetrics) string { return window(trace) + " or 0 * " + discover(lookback)(trace) }
+			vector, _, err := spanVector(withHistory, false)
+			if err == nil {
+				discovered(vector)
+				return nil
+			}
+			if ctx.Err() != nil {
+				return err
+			}
+			// Older blocks can fail to read while the window itself is fine: list what the window
+			// shows and warn that services seen only earlier may be missing.
+			data.historyErr = err
+		}
+		vector, _, err := spanVector(window, false)
+		if err == nil {
+			discovered(vector)
+		}
+		return err
+	})
 	spanInstant(func(trace traceMetrics) string {
 		return fmt.Sprintf(`max by (%s) (timestamp(%s{%s}))`, trace.serviceDims(), trace.span.requests, k)
 	}, byService(&data.lastSample), false)
@@ -523,6 +550,13 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		warnings = append(warnings, cause{Code: "no_trace_metrics"})
 	} else if pipelineStale.Code != "" {
 		warnings = append(warnings, pipelineStale)
+	}
+	if data.historyErr != nil {
+		_, code, message, params := m.classify(prometheusSource, data.historyErr)
+		m.log.Warn("telemetry could not read service history", "error", data.historyErr)
+		warnings = append(warnings, cause{Code: "history_unreadable", Params: map[string]any{
+			"days": int(knownLookback / (24 * time.Hour)), "error_code": code, "error_params": params, "error": message,
+		}})
 	}
 
 	// Labeled ends require an exact match; old generators can use names only when unique.

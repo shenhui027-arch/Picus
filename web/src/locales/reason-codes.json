@@ -354,6 +354,7 @@
     ],
     "services.warnings": [
       "ambiguous_callers",
+      "history_unreadable",
       "loki_failed",
       "no_trace_metrics",
       "trace_metrics_stale"

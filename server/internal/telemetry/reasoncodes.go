@@ -15,7 +15,7 @@ import (
 func ReasonCodes() (services, components, warnings []string) {
 	return []string{"metrics_stale", "error_rate", "no_requests", "no_recent_samples", "service_offline", "slow_p99", "downstream_down"},
 		[]string{"liveness_up", "liveness_partial", "liveness_down", "logs_only", "liveness_process_seen"},
-		[]string{"no_trace_metrics", "trace_metrics_stale", "ambiguous_callers", "loki_failed"}
+		[]string{"no_trace_metrics", "trace_metrics_stale", "ambiguous_callers", "loki_failed", "history_unreadable"}
 }
 
 // CapabilityCodes lists the reason codes of the capability probe, for checking that
@@ -101,6 +101,9 @@ func ReasonText(code string, params map[string]any) string {
 	case "loki_failed":
 		message, _ := params["error"].(string)
 		return "Loki 查询失败，只有日志的组件没有列出：" + message
+	case "history_unreadable":
+		message, _ := params["error"].(string)
+		return fmt.Sprintf("读不到 %v 天内更早的调用链指标，只列出当前时间范围里有请求的服务，之前出现过、现在没有请求的服务可能没有列出：", params["days"]) + message
 	case "liveness_up":
 		return "只有存活检查：存活"
 	case "liveness_partial":

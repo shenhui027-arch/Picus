@@ -212,7 +212,8 @@
       "trace_metrics_stale": "呼叫鏈指標已經 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
       "trace_metrics_stale_over": "呼叫鏈指標已經超過 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
       "ambiguous_callers": "存在同名服務，而呼叫關係指標缺少名稱空間 / 環境標籤，無法區分呼叫方，這些呼叫沒有列入依賴；請在 Tempo 的 service_graphs 裡配置 dimensions 並開啟 enable_client_server_prefix",
-      "loki_failed": "Loki 查詢失敗，只有日誌的元件沒有列出：{{error}}"
+      "loki_failed": "Loki 查詢失敗，只有日誌的元件沒有列出：{{error}}",
+      "history_unreadable": "讀不到 {{days}} 天內更早的呼叫鏈指標，只列出當前時間範圍裡有請求的服務，之前出現過、現在沒有請求的服務可能沒有列出：{{error}}"
     },
     "statusFilter": "狀態篩選"
   },

@@ -212,7 +212,8 @@
       "trace_metrics_stale": "Trace metrics haven't updated for {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
       "trace_metrics_stale_over": "Trace metrics haven't updated for more than {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
       "ambiguous_callers": "Some services share a name and the service-graph metrics carry no namespace or environment labels, so their callers can't be told apart and those calls are left out of the dependencies. Set dimensions and enable_client_server_prefix under service_graphs in Tempo.",
-      "loki_failed": "The Loki query failed, so log-only components aren't listed: {{error}}"
+      "loki_failed": "The Loki query failed, so log-only components aren't listed: {{error}}",
+      "history_unreadable": "Older span metrics (up to {{days}} days back) couldn't be read, so only services with requests in this range are listed; services seen earlier but quiet now may be missing: {{error}}"
     },
     "statusFilter": "Status filter"
   },

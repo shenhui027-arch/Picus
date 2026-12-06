@@ -212,7 +212,8 @@
       "trace_metrics_stale": "调用链指标已经 {{minutes}} 分钟没有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知",
       "trace_metrics_stale_over": "调用链指标已经超过 {{minutes}} 分钟没有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知",
       "ambiguous_callers": "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix",
-      "loki_failed": "Loki 查询失败，只有日志的组件没有列出：{{error}}"
+      "loki_failed": "Loki 查询失败，只有日志的组件没有列出：{{error}}",
+      "history_unreadable": "读不到 {{days}} 天内更早的调用链指标，只列出当前时间范围里有请求的服务，之前出现过、现在没有请求的服务可能没有列出：{{error}}"
     },
     "statusFilter": "状态筛选"
   },
