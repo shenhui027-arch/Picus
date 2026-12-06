@@ -112,11 +112,10 @@ func (a webhookAlert) name() string {
 	return "告警"
 }
 
+// service of the alert: its service label, else its job, else the component family an alert of the
+// anomaly rule pack names (a backlog of a Kafka consumer group is about the kafka service).
 func (a webhookAlert) service() string {
-	if service := a.Labels["service"]; service != "" {
-		return service
-	}
-	return a.Labels["job"]
+	return cmp.Or(a.Labels["service"], a.Labels["job"], a.Labels["component"])
 }
 
 // title of the incident the alert opens. An incident about one object takes the alert's own
