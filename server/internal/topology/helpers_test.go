@@ -184,7 +184,8 @@ func setup(t *testing.T) *env {
 		for _, sql := range []string{
 			`DELETE FROM topology_nodes`, `DELETE FROM topology_runs`, `DELETE FROM topology_presence`,
 			`DELETE FROM topology_presence_changes`, `DELETE FROM topology_removals`,
-			`DELETE FROM topology_snmp_profiles`, `DELETE FROM audit_log WHERE action LIKE 'topology.%'`,
+			`DELETE FROM topology_snmp_profiles`, `DELETE FROM topology_overrides`, `DELETE FROM topology_layouts`,
+			`DELETE FROM audit_log WHERE action LIKE 'topology.%'`,
 			`DELETE FROM users WHERE username LIKE 'topotest-%'`,
 			`DELETE FROM devices WHERE name LIKE 'topotest-device-%'`,
 		} {

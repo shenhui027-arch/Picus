@@ -32,6 +32,8 @@ type MapView struct {
 	Orphans    []MapOrphan    `json:"orphans"`  // components with no map link
 	Coverage   MapCoverage    `json:"coverage"` // components with health data / all
 	Hosts      []MapHost      `json:"hosts"`    // a fixed order for the deployment view
+	// StaleOverrides are the ids of manual overrides (overrides.go) whose component is gone.
+	StaleOverrides []int64 `json:"stale_overrides,omitempty"`
 }
 
 // MapSystem is a business system: an application node, or derived (B4) from an entry service and
@@ -77,6 +79,7 @@ type MapComponent struct {
 	NodeIDs   []int64  `json:"node_ids"`
 	Status    string   `json:"status"` // ok | warn | bad | unknown
 	Reason    *reason  `json:"reason,omitempty"`
+	Overrides []string `json:"overrides,omitempty"` // manual override actions that changed it
 	orphan    string
 }
 
@@ -138,8 +141,13 @@ func (m *Module) mapHandler(w http.ResponseWriter, r *http.Request, _ auth.User)
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	overrides, err := m.store.overrides(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	app := r.URL.Query().Get("app")
-	view := buildMapFor(g, nil, app)
+	view := buildMapWith(g, nil, app, overrides)
 	if app != "" && len(view.Systems) == 0 {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.app_not_found", "应用不存在")
 		return
@@ -159,13 +167,22 @@ func (m *Module) mapHandler(w http.ResponseWriter, r *http.Request, _ auth.User)
 //  5. depth: longest path from entries after breaking cycles deterministically;
 //  6. orphans and coverage; hosts in name order.
 //
+// buildMapWith also applies people's overrides (overrides.go): merges and hides right after step 1,
+// manual systems after step 3 and before the app filter, renames last.
+//
 // Output order is deterministic (sorted keys) so the console layout is stable.
 func buildMap(g *graph, keep keepSet) MapView {
 	return buildMapFor(g, keep, "")
 }
 
 func buildMapFor(g *graph, keep keepSet, app string) MapView {
+	return buildMapWith(g, keep, app, nil)
+}
+
+func buildMapWith(g *graph, keep keepSet, app string, overrides []mapOverride) MapView {
+	manual := newMapOverrides(overrides)
 	components, keys := mapComponents(g, keep)
+	manual.fold(components, keys)
 	routes := mapTraffic(g, keep, components, keys)
 	links := mapLinks(g, components, keys, routes)
 	systems := mapSystems(g, keep, components, keys, links)
@@ -184,6 +201,9 @@ func buildMapFor(g *graph, keep keepSet, app string) MapView {
 			systems[i].EntryIDs = slices.Compact(systems[i].EntryIDs)
 		}
 	}
+	systems = manual.systems(components, links, systems)
+	manual.names(components)
+	stale := manual.stale()
 	selected := func(key string) bool { return slices.Contains(components[key].SystemIDs, app) }
 	if app != "" {
 		links = slices.DeleteFunc(links, func(link MapLink) bool { return !selected(link.From) || !selected(link.To) })
@@ -204,6 +224,7 @@ func buildMapFor(g *graph, keep keepSet, app string) MapView {
 	}
 	mapSummary(g, keep, app != "", &view)
 	view.Links = mapCandidateLinks(g, components, keys, links)
+	view.StaleOverrides = stale
 	return view
 }
 
