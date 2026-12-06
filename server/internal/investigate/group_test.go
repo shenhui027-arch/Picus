@@ -373,6 +373,44 @@ func TestLateGroupMembersOnlyAffectCoverage(t *testing.T) {
 	}
 }
 
+// A more severe member joining after the group's investigation finished means the fault escalated:
+// the group is investigated again, told what the earlier investigation concluded.
+func TestEscalationAfterTheReportIsInvestigatedAgain(t *testing.T) {
+	var mu sync.Mutex
+	var messages []string
+	setup(t, llmtest.NewFunc(func(_ int, req llm.Request) llmtest.Step {
+		mu.Lock()
+		messages = append(messages, req.Messages[0].Text)
+		mu.Unlock()
+		return gapsOnly("node")
+	}))
+	host := unique("node")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "DiskErrors", now, false, "host", host, "severity", "error")
+	first := settled(t, a)
+	if first.Status == StatusSkipped {
+		t.Fatalf("first: %+v", first)
+	}
+	// As severe as what was covered: outside the report's coverage only.
+	b := alert(t, "HighLoad", now.Add(time.Second), false, "host", host, "severity", "error")
+	if reports := groupReportsOf(t, a, b); len(reports) != 1 {
+		t.Fatalf("reports after an equal arrival: %+v", reports)
+	}
+	c := alert(t, "HostDown", now.Add(2*time.Second), false, "host", host, "severity", "critical")
+	waitUntil(t, "a second report", func() bool { return len(groupReportsOf(t, a, b, c)) == 2 })
+	reports := groupReportsOf(t, a, b, c)
+	again := settled(t, reports[0].IncidentID)
+	if again.ID == first.ID || again.ReasonParams[paramAdmitted] != admittedEscalated ||
+		again.ReasonParams[paramEscalatedFrom] != float64(first.ID) || again.ReasonParams[paramEscalatedBy] != float64(c) {
+		t.Fatalf("again: %+v", again)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if last := messages[len(messages)-1]; !strings.Contains(last, fmt.Sprintf("本组的上一次调查（#%d）", first.ID)) {
+		t.Fatalf("second investigation was not told the earlier one:\n%s", last)
+	}
+}
+
 // A reopened incident is investigated again, and only this episode is told: the earlier fault's
 // timeline stays out of it.
 func TestReopenedIncidentIsInvestigatedAgain(t *testing.T) {

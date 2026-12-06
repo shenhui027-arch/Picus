@@ -721,6 +721,9 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 
 	// The fault group and its concurrent alerts give the model the opening context.
 	groupText := groupMessage(detail, m.loc)
+	if note := m.escalationNote(ctx, reportID, detail); note != "" {
+		groupText = joinNonEmpty(groupText, note)
+	}
 	var corrections []Correction
 	if !noModel {
 		corrections, err = m.corrections(ctx, incidentID, detail.Group, true)

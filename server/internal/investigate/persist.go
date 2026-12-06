@@ -41,7 +41,7 @@ const (
 )
 
 // triggerParams keep how a report was admitted.
-var triggerParams = []string{paramAdmitted, paramImpact, paramObjects, paramPersisted, paramPersistMinutes}
+var triggerParams = []string{paramAdmitted, paramImpact, paramObjects, paramPersisted, paramPersistMinutes, paramEscalatedFrom, paramEscalatedBy}
 
 func init() {
 	incidents.RegisterTimelineLine(TimelineInvestigationPersisted, func(params map[string]any) string {
