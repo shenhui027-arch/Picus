@@ -17,11 +17,12 @@ import (
 	_ "picus/internal/inspections"
 	_ "picus/internal/investigate"
 	_ "picus/internal/restarts"
+	_ "picus/internal/sourcewatch"
 )
 
 func TestModuleTimelineCodes(t *testing.T) {
 	want := map[string]string{}
-	for _, dir := range []string{".", "../hostsec", "../inspections", "../investigate", "../restarts"} {
+	for _, dir := range []string{".", "../hostsec", "../inspections", "../investigate", "../restarts", "../sourcewatch"} {
 		codes := timelineLiteralCodes(t, dir)
 		if len(codes) == 0 {
 			t.Errorf("%s: found no Timeline string constants", dir)

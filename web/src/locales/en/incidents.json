@@ -6,6 +6,9 @@
   "hostSecurity": {
     "title": "{{check}} ({{host}})"
   },
+  "datasource": {
+    "down": "Data source {{name}} unavailable"
+  },
   "restart": {
     "single": "{{name}} restarted unexpectedly",
     "loop": "{{name}} is in a crash loop",
@@ -243,6 +246,8 @@
         "restart_recovered": "The object is running again, incident resolved automatically",
         "restart_deleted": "The object was deleted, incident resolved automatically",
         "restart_stable": "The object has run stably for {{duration}}, incident resolved automatically",
+        "datasource_down": "Data source {{name}} has failed every probe for {{minutes}} min",
+        "datasource_recovered": "The data source answers again; the incident resolved itself",
         "inspection_result": "Inspection task \"{{task}}\": {{device}} {{check}} {{status}}",
         "alert_routed": "Routed back by Alertmanager",
         "alert_direct": "Raised without Alertmanager ({{reason}})",

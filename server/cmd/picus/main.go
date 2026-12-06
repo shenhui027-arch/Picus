@@ -64,6 +64,7 @@ import (
 	"picus/internal/silences"
 	"picus/internal/sitenotes"
 	"picus/internal/skills"
+	"picus/internal/sourcewatch"
 	"picus/internal/store"
 	"picus/internal/telemetry"
 	"picus/internal/terminal"
@@ -615,6 +616,8 @@ func run(log *slog.Logger, path string) error {
 		}
 	}()
 	go alertPusher.Run(ctx)
+	// A data source that stays unreachable opens an incident: investigations cannot read it meanwhile.
+	go sourcewatch.New(pool, sources, incidentService, log).Run(ctx)
 	go incidentService.Reconcile(ctx, amClient.ActiveFingerprints)
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()

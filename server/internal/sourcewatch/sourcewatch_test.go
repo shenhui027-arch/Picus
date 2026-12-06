@@ -1,0 +1,170 @@
+package sourcewatch
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/testdb"
+)
+
+var testPool *pgxpool.Pool
+
+func TestMain(m *testing.M) {
+	db := testdb.New("sourcewatch")
+	defer db.Close()
+	testPool = db.Open()
+	m.Run()
+}
+
+type fixed []config.Component
+
+func (f fixed) Components() []config.Component { return f }
+
+// watch runs rounds on a clock the test moves; down says whether Loki fails its probe.
+type watch struct {
+	m    *Module
+	at   time.Time
+	down bool
+}
+
+func setup(t *testing.T) *watch {
+	t.Helper()
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	if _, err := testPool.Exec(context.Background(), `TRUNCATE incidents CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	incs := incidents.New(testPool, auth.NewService(testPool), config.Defaults(), log)
+	sources := fixed{{Name: "Loki", Role: "日志", URL: "http://loki:3100"}, {Name: "Tempo", Role: "调用链", URL: "http://tempo:3200"}, {Name: "Grafana"}}
+	w := &watch{at: time.Date(2026, 12, 6, 8, 0, 0, 0, time.UTC)}
+	w.m = New(testPool, sources, incs, log)
+	w.m.now = func() time.Time { return w.at }
+	w.m.probe = func(_ context.Context, c config.Component) httpapi.ComponentStatus {
+		if c.URL == "" {
+			t.Errorf("probed %s, which has no address", c.Name)
+		}
+		if c.Name == "Loki" && w.down {
+			return httpapi.ComponentStatus{Name: c.Name, Status: "down", Detail: "没有响应", Code: "no_response"}
+		}
+		return httpapi.ComponentStatus{Name: c.Name, Status: "ok", Code: "ready"}
+	}
+	return w
+}
+
+func (w *watch) round(t *testing.T) {
+	t.Helper()
+	if err := w.m.Round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	w.at = w.at.Add(Interval)
+}
+
+type row struct {
+	key, status, service, title string
+}
+
+func incidentRows(t *testing.T) []row {
+	t.Helper()
+	rows, err := testPool.Query(context.Background(), `SELECT group_key, status, service, title FROM incidents ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.key, &r.status, &r.service, &r.title); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func TestOutageOpensOneIncidentAndRecoveryResolvesIt(t *testing.T) {
+	w := setup(t)
+	w.down = true
+	for range 3 { // failures at 0, 1 and 2 minutes: not yet RaiseAfter
+		w.round(t)
+	}
+	if got := incidentRows(t); len(got) != 0 {
+		t.Fatalf("raised before %v: %+v", RaiseAfter, got)
+	}
+	for range 3 { // at 3 minutes it opens; later rounds keep it as it is
+		w.round(t)
+	}
+	got := incidentRows(t)
+	if len(got) != 1 || got[0].key != "datasource:loki:1796544000" || got[0].status != incidents.StatusFiring ||
+		got[0].service != "loki" || got[0].title != "数据源 Loki 不可用" {
+		t.Fatalf("incidents = %+v", got)
+	}
+
+	w.down = false
+	w.round(t) // one good probe is not yet a recovery
+	if got := incidentRows(t); got[0].status != incidents.StatusFiring {
+		t.Fatalf("resolved after one good probe: %+v", got)
+	}
+	w.round(t)
+	if got := incidentRows(t); len(got) != 1 || got[0].status != incidents.StatusResolved {
+		t.Fatalf("incidents after recovery = %+v", got)
+	}
+
+	// The next outage is an incident of its own, not a line on the resolved one.
+	w.down = true
+	for range 4 {
+		w.round(t)
+	}
+	if got := incidentRows(t); len(got) != 2 || got[1].status != incidents.StatusFiring || got[1].key == got[0].key {
+		t.Fatalf("incidents after a second outage = %+v", got)
+	}
+}
+
+func TestManualResolveDuringOutageIsLeftAlone(t *testing.T) {
+	w := setup(t)
+	w.down = true
+	for range 4 {
+		w.round(t)
+	}
+	if _, err := testPool.Exec(context.Background(), `UPDATE incidents SET status = 'resolved'`); err != nil {
+		t.Fatal(err)
+	}
+	var before int
+	_ = testPool.QueryRow(context.Background(), `SELECT count(*) FROM incident_timeline`).Scan(&before)
+	for range 3 {
+		w.round(t)
+	}
+	var after int
+	_ = testPool.QueryRow(context.Background(), `SELECT count(*) FROM incident_timeline`).Scan(&after)
+	if got := incidentRows(t); len(got) != 1 || after != before {
+		t.Fatalf("incidents = %+v, timeline lines %d -> %d", got, before, after)
+	}
+}
+
+func TestOpenIncidentFromBeforeARestartIsResolved(t *testing.T) {
+	w := setup(t)
+	w.down = true
+	for range 4 {
+		w.round(t)
+	}
+	// Picus restarts: the module starts again with no memory of the outage.
+	w.m = New(testPool, w.m.sources, w.m.incidents, w.m.log)
+	w.m.now = func() time.Time { return w.at }
+	w.m.probe = func(_ context.Context, c config.Component) httpapi.ComponentStatus {
+		return httpapi.ComponentStatus{Name: c.Name, Status: "ok", Code: "ready"}
+	}
+	w.round(t)
+	w.round(t)
+	if got := incidentRows(t); len(got) != 1 || got[0].status != incidents.StatusResolved {
+		t.Fatalf("incidents = %+v", got)
+	}
+}
