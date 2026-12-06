@@ -629,6 +629,37 @@ func TestServicesKeepHistoricalTracesAsIdle(t *testing.T) {
 	}
 }
 
+func TestServicesSurviveUnreadableHistory(t *testing.T) {
+	const name = "checkout"
+	fallback := upOnly()
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		q := r.Form.Get("query")
+		if !strings.HasPrefix(q, "group by (service, service_namespace, deployment_environment)") {
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		// A corrupt old block fails the lookback query; the window alone still reads.
+		if strings.Contains(q, "[604800s]") {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"status":"error","errorType":"execution","error":"checksum mismatch"}`))
+			return
+		}
+		_, _ = w.Write([]byte(promVector(promSample(1, "service", name, "service_namespace", "shop", "deployment_environment", "prod"))))
+	}))
+	t.Cleanup(prom.Close)
+	loki := lokiStreamsFixture(t, nil, nil)
+	t.Cleanup(loki.Close)
+	out := getServices(t, newModule(prom.URL, loki.URL, ""))
+	if out.Total != 1 || out.byName()[name].Name != name {
+		t.Fatalf("services = %+v", out)
+	}
+	if !strings.Contains(fmt.Sprint(out.Warnings), "读不到 7 天内更早的调用链指标，只列出当前时间范围里有请求的服务") {
+		t.Errorf("warnings = %v", out.Warnings)
+	}
+}
+
 func TestHistoricalTraceDeduplicatesHealthyScrape(t *testing.T) {
 	const name = "checkout"
 	prom := httptest.NewServer(historicalTraceFixture(t, name, promSample(1, "job", name, "instance", "host-b:8080", "deployment_environment", "prod")))
