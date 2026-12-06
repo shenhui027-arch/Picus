@@ -29,6 +29,8 @@ const (
 type serviceIdentities struct {
 	proc  procReader
 	cache map[int32]*edgeproto.ServiceIdentity
+	// inferredCache holds the identities inferred for processes without one (inferidentity.go).
+	inferredCache map[inferredKey]*edgeproto.ServiceIdentity
 	// denied is the first permission error: those processes are missing an identity.
 	denied error
 }
@@ -57,11 +59,27 @@ func (s *serviceIdentities) of(pid int32) *edgeproto.ServiceIdentity {
 	return identity
 }
 
+// listener is the identity of a listening process: its OpenTelemetry one, else one inferred
+// from its systemd unit or JVM command line.
+func (s *serviceIdentities) listener(pid int32) *edgeproto.ServiceIdentity {
+	if identity := s.of(pid); identity != nil {
+		return identity
+	}
+	return s.inferred(pid, true)
+}
+
 // container is the identity of the first of members (lowest pid first, at most
-// containerIdentityProcesses of them) that has one.
+// containerIdentityProcesses of them) that has one; failing that, the first one inferred from a
+// JVM command line among them (a container's processes run in no systemd unit of their own).
 func (s *serviceIdentities) container(members []int32) *edgeproto.ServiceIdentity {
-	for _, pid := range members[:min(len(members), containerIdentityProcesses)] {
+	members = members[:min(len(members), containerIdentityProcesses)]
+	for _, pid := range members {
 		if identity := s.of(pid); identity != nil {
+			return identity
+		}
+	}
+	for _, pid := range members {
+		if identity := s.inferred(pid, false); identity != nil {
 			return identity
 		}
 	}

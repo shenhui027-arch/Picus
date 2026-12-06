@@ -947,6 +947,7 @@ func capHost(seen *edgeproto.HostObservation) {
 			service.Name = capString(service.Name, edgeproto.MaxContainerString)
 			service.Namespace = capString(service.Namespace, edgeproto.MaxContainerString)
 			service.Environment = capString(service.Environment, edgeproto.MaxContainerString)
+			service.Source = capString(service.Source, 32)
 		}
 	}
 	for i := range seen.Connections {
@@ -958,6 +959,7 @@ func capHost(seen *edgeproto.HostObservation) {
 			service.Name = capString(service.Name, edgeproto.MaxContainerString)
 			service.Namespace = capString(service.Namespace, edgeproto.MaxContainerString)
 			service.Environment = capString(service.Environment, edgeproto.MaxContainerString)
+			service.Source = capString(service.Source, 32)
 		}
 	}
 	containers := seen.Containers[:0]
@@ -988,7 +990,7 @@ func capHost(seen *edgeproto.HostObservation) {
 		if len(c.Labels) > 0 {
 			keys := make([]string, 0, len(c.Labels))
 			for key := range c.Labels {
-				if strings.HasPrefix(key, "picus.") {
+				if edgeproto.KeepContainerLabel(key) {
 					keys = append(keys, key)
 				}
 			}
@@ -1007,6 +1009,7 @@ func capHost(seen *edgeproto.HostObservation) {
 			service.Name = capString(service.Name, edgeproto.MaxContainerString)
 			service.Namespace = capString(service.Namespace, edgeproto.MaxContainerString)
 			service.Environment = capString(service.Environment, edgeproto.MaxContainerString)
+			service.Source = capString(service.Source, 32)
 		}
 		switch c.State {
 		case "running", "created", "exited", "paused", "restarting", "dead", "unknown":

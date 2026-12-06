@@ -226,6 +226,11 @@ const (
 	AttrServiceProcesses    = "service_processes"
 	AttrListenersTruncated  = "listeners_truncated" // bool: the listening sockets were capped
 
+	// AttrIdentitySource is how an Edge knows a service it places: "otel" (the process's own
+	// OpenTelemetry identity), "declared" (a picus.service label), or inferred: "label" (Compose or
+	// Kubernetes labels), "jvm" or "systemd" (edgeproto.IdentitySource*).
+	AttrIdentitySource = "identity_source"
+
 	// On a host running an Edge: {"state": Containers*, then "count" and "dropped" when collected,
 	// "reason" and "detail" otherwise}.
 	AttrContainers = "containers"

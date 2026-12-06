@@ -151,7 +151,7 @@ func (c *collector) sockets(ctx context.Context) {
 	}
 	listeners, dropped := capList(listeners, edgeproto.MaxListeners)
 	for i := range listeners {
-		listeners[i].Service = c.ids.of(listeners[i].PID)
+		listeners[i].Service = c.ids.listener(listeners[i].PID)
 	}
 	c.obs.Listeners = listeners
 	c.truncated("listeners", hostDropped+dropped)

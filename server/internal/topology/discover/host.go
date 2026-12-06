@@ -32,8 +32,7 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 	b := newBuilder(SourceEdge, host.Name)
 	const selfRef = "self"
 	self := b.node(ManagedHostNode(selfRef, host))
-	hostContainers(b, self, seen, services)
-	identityRunsOn(b, self, seen)
+	traced := hostContainers(b, self, seen, services)
 
 	own := map[netip.Addr]bool{}
 	var bridged []netip.Prefix
@@ -76,7 +75,10 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 		}
 	}
 
-	hostListeners(b, host, self, seen, own)
+	containers := observedContainers(seen)
+	groups := recognizeListeners(b, seen, containers, own)
+	identityRunsOn(b, self, seen, traced, findNotServices(catalog.Active(), groups, containers))
+	hostListeners(b, host, self, seen, containers, groups)
 
 	// Connections, folded per (initiator, acceptor) pair of machines.
 	public := map[netip.Addr]bool{}
@@ -156,15 +158,12 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 	return b.finish()
 }
 
-// hostListeners identifies processes before projecting their published sockets onto the host.
-func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.HostObservation, own map[netip.Addr]bool) {
-	self.Attrs[AttrListenersMissing] = seen.Listeners == nil
-	self.Attrs[AttrListenersTruncated] = seen.Truncated["listeners"] > 0
-	self.Attrs[AttrListenersIncomplete] = seen.Incomplete["listeners"] != ""
+// recognizeListeners groups the listening sockets by process and recognizes each process; nil
+// when the sockets could not be read.
+func recognizeListeners(b *builder, seen edgeproto.HostObservation, containers map[string]edgeproto.Container, own map[netip.Addr]bool) []listenerGroup {
 	if seen.Listeners == nil {
-		return // retain the previous facts when the sockets could not be read
+		return nil
 	}
-	containers := observedContainers(seen)
 	groups := listenerGroups(seen, containers)
 	c := catalog.Active()
 	for i := range groups {
@@ -186,7 +185,18 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 		}
 	}
 	recognizeExportedProcesses(groups, seen.Connections, containers, own)
+	return groups
+}
 
+// hostListeners projects the recognized listening processes' published sockets onto the host.
+func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.HostObservation, containers map[string]edgeproto.Container, groups []listenerGroup) {
+	self.Attrs[AttrListenersMissing] = seen.Listeners == nil
+	self.Attrs[AttrListenersTruncated] = seen.Truncated["listeners"] > 0
+	self.Attrs[AttrListenersIncomplete] = seen.Incomplete["listeners"] != ""
+	if seen.Listeners == nil {
+		return // retain the previous facts when the sockets could not be read
+	}
+	c := catalog.Active()
 	withDefault := map[string]map[string]bool{}
 	for _, g := range groups {
 		if g.rec.Role != RoleMiddleware || !slices.ContainsFunc(g.ports, func(p int) bool { return c.DefaultPort(g.rec.Subtype, p) }) {
@@ -264,7 +274,7 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 	attr := make([]map[string]any, 0, len(ls))
 	for _, l := range ls {
 		entry := map[string]any{"protocol": l.Protocol, "address": l.Address, "port": int(l.Port), "process": l.Process}
-		if identity := l.Service; identity != nil && identity.Name != "" {
+		if identity := l.Service; identity != nil && identity.Name != "" && !(identity.Inferred() && componentRole(l.rec)) {
 			entry[AttrListenerService] = ServiceKey(identity.Namespace, identity.Environment, identity.Name)
 		}
 		if l.Container != "" {
