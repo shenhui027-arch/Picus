@@ -78,6 +78,7 @@ type groupReport struct {
 	CreatedAt  time.Time
 	FinishedAt *time.Time
 	GroupID    int64
+	Object     string // what the report concluded is at fault; "" without a root cause
 }
 
 func (r groupReport) active() bool {
@@ -88,7 +89,7 @@ func (r groupReport) active() bool {
 // they were queued for; reports with no group or a deleted group follow their incident's current
 // group only if created at or after it started. A zero groupID looks up reports by incident only.
 func groupReports(ctx context.Context, db llm.Querier, groupID int64, incidentIDs []int64) ([]groupReport, error) {
-	rows, err := db.Query(ctx, `SELECT id, incident_id, status, created_at, finished_at, group_id FROM investigation_reports
+	rows, err := db.Query(ctx, `SELECT id, incident_id, status, created_at, finished_at, group_id, COALESCE(object, '') FROM investigation_reports
 		WHERE trigger = 'auto' AND CASE WHEN $2::bigint = 0 THEN incident_id = ANY($1)
 		ELSE group_id = $2 OR (incident_id IN (SELECT m.incident_id FROM fault_group_members m WHERE m.group_id = $2)
 			AND (group_id = 0 OR NOT EXISTS (SELECT 1 FROM fault_groups g WHERE g.id = investigation_reports.group_id))
@@ -247,11 +248,12 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 }
 
 // escalated reports whether inc, going on, escalates the fault past the group's latest finished
-// investigation, and which investigation that was. It does when it is more severe than every
-// member that investigation covered (those that had joined by the time it finished), or as severe
-// as the most severe of them but about an object none of them is while one of them still goes on:
-// the fault spread, as when a second node of a quorum goes down. A member arriving after the covered
-// ones all ended is a late symptom, as a caller's delayed alert, not a spread.
+// investigation, and which investigation that was. Only a member that investigation did not cover
+// (it joined after it finished) can: one more severe than every member it covered, or one as severe
+// as the most severe of them on another instance of a component it covered while one of them still
+// goes on, the fault spreading as when a second node of a quorum goes down. Callers and callees
+// alerting in turn are the fault's propagation, not a spread, and the object the report already
+// named as the cause is explained.
 func escalated(g *incidents.Group, reports []groupReport, inc incidents.Incident) (int64, bool) {
 	if inc.Status != incidents.StatusFiring && inc.Status != incidents.StatusAcknowledged {
 		return 0, false
@@ -263,22 +265,35 @@ func escalated(g *incidents.Group, reports []groupReport, inc incidents.Incident
 	last := reports[i]
 	covered := ""
 	objects := map[[2]string]bool{}
+	services := map[string]bool{}
 	goingOn := false
 	for _, gm := range g.Members {
-		if gm.ID == inc.ID || gm.JoinedAt.After(*last.FinishedAt) {
+		if gm.JoinedAt.After(*last.FinishedAt) {
 			continue
+		}
+		if gm.ID == inc.ID {
+			return 0, false // it was covered: coming back is the same fault
 		}
 		if covered == "" || gm.Severity < covered {
 			covered = gm.Severity
 		}
 		objects[[2]string{gm.ObjectKind, gm.Object}] = true
+		if svc := strings.ToLower(strings.TrimSpace(gm.Service)); svc != "" {
+			services[svc] = true
+		}
 		goingOn = goingOn || gm.Status == incidents.StatusFiring || gm.Status == incidents.StatusAcknowledged
 	}
 	if covered == "" {
 		return 0, false
 	}
-	spread := goingOn && inc.Object != "" && !objects[[2]string{inc.ObjectKind, inc.Object}]
-	return last.ID, inc.Severity < covered || inc.Severity == covered && spread
+	if inc.Severity < covered {
+		return last.ID, true
+	}
+	explained := last.Object != "" && (sameObject(last.Object, inc.Object) ||
+		strings.HasPrefix(strings.ToLower(last.Object), strings.ToLower(inc.Object)+"@"))
+	spread := inc.Severity == covered && goingOn && inc.Object != "" && !explained &&
+		!objects[[2]string{inc.ObjectKind, inc.Object}] && services[strings.ToLower(strings.TrimSpace(inc.Service))]
+	return last.ID, spread
 }
 
 // allFlapping says whether every member of the group flaps: it is investigated only once its round

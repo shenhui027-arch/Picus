@@ -850,42 +850,49 @@ func TestSeenEpisodesTellRecurrencesApart(t *testing.T) {
 }
 
 // The fault escalates past a finished investigation with a more severe member, or one as severe as
-// the worst it covered but on an object it did not cover; not with anything else.
-func TestEscalatedNeedsMoreSevereOrANewObjectAtTheTop(t *testing.T) {
+// the worst it covered on another instance of a covered component while the fault goes on; not with
+// a caller or callee alerting in turn, the cause the report named, or a covered member coming back.
+func TestEscalatedNeedsMoreSevereOrAPeerAtTheTop(t *testing.T) {
 	finished := time.Date(2026, 12, 6, 13, 10, 0, 0, time.UTC)
-	member := func(id int64, severity, kind, object string, joined time.Duration) incidents.GroupMember {
-		return incidents.GroupMember{Incident: incidents.Incident{ID: id, Severity: severity, ObjectKind: kind, Object: object,
-			Status: incidents.StatusFiring}, JoinedAt: finished.Add(joined)}
+	member := func(id int64, severity, service, object string, joined time.Duration) incidents.GroupMember {
+		return incidents.GroupMember{Incident: incidents.Incident{ID: id, Severity: severity, Service: service,
+			ObjectKind: "instance", Object: object, Status: incidents.StatusFiring}, JoinedAt: finished.Add(joined)}
 	}
-	g := &incidents.Group{Members: []incidents.GroupMember{
-		member(1, "P1", "instance", "zookeeper@node-1", -time.Minute),
-		member(2, "P2", "instance", "zookeeper@node-2", -time.Minute),
-	}}
-	reports := []groupReport{{ID: 9, Status: StatusAwaitingReview, FinishedAt: &finished}}
+	covered := []incidents.GroupMember{
+		member(1, "P1", "zookeeper", "zookeeper@node-1", -time.Minute),
+		member(2, "P2", "kafka", "kafka@node-2", -time.Minute),
+	}
+	reports := []groupReport{{ID: 9, Status: StatusAwaitingReview, FinishedAt: &finished, Object: "cart@node-1:7070"}}
 	for _, tc := range []struct {
 		name string
 		inc  incidents.GroupMember
 		want bool
 	}{
-		{"as severe, new object", member(3, "P1", "instance", "zookeeper@node-3", time.Minute), true},
-		{"as severe, covered object", member(3, "P1", "instance", "zookeeper@node-1", time.Minute), false},
-		{"less severe, new object", member(3, "P2", "instance", "zookeeper@node-3", time.Minute), false},
-		{"as severe, object unknown", member(3, "P1", "", "", time.Minute), false},
+		{"more severe", member(3, "P0", "frontend", "frontend", time.Minute), true},
+		{"as severe, a peer", member(3, "P1", "zookeeper", "zookeeper@node-3", time.Minute), true},
+		{"as severe, another service", member(3, "P1", "checkout", "checkout", time.Minute), false},
+		{"as severe, the named cause", member(3, "P1", "cart", "cart", time.Minute), false},
+		{"as severe, covered object", member(3, "P1", "zookeeper", "zookeeper@node-1", time.Minute), false},
+		{"less severe, a peer", member(3, "P2", "zookeeper", "zookeeper@node-3", time.Minute), false},
+		{"covered member coming back", member(1, "P1", "zookeeper", "zookeeper@node-1", -time.Minute), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			members := append(slices.Clone(g.Members), tc.inc)
+			members := slices.Clone(covered)
+			if tc.inc.ID != 1 {
+				members = append(members, tc.inc)
+			}
 			from, got := escalated(&incidents.Group{Members: members}, reports, tc.inc.Incident)
 			if got != tc.want || got && from != 9 {
 				t.Fatalf("escalated = %d, %v; want %v", from, got, tc.want)
 			}
 		})
 	}
-	// Once every covered member ended, a new object is a late symptom, not a spread.
-	ended := slices.Clone(g.Members)
+	// Once every covered member ended, a peer is a late symptom, not a spread.
+	ended := slices.Clone(covered)
 	for i := range ended {
 		ended[i].Status = incidents.StatusResolved
 	}
-	late := member(3, "P1", "instance", "caller", time.Minute)
+	late := member(3, "P1", "zookeeper", "zookeeper@node-3", time.Minute)
 	if _, got := escalated(&incidents.Group{Members: append(ended, late)}, reports, late.Incident); got {
 		t.Fatal("a late symptom after the fault ended escalated it")
 	}
