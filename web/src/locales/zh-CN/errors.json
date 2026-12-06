@@ -363,7 +363,8 @@
     "not_requester": "只有发起人或管理员可以操作",
     "self_resolve": "发起人不能核对自己运行的未知结果",
     "resolution": "与 Edge 的执行记录矛盾",
-    "edge_unreachable": "没能查询主机的 Edge"
+    "edge_unreachable": "没能查询主机的 Edge",
+    "nothing_written": "这次运行没有改动过主机，不需要回滚"
   },
   "telemetry": {
     "selector_required": "日志流选择器格式不正确",

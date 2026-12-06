@@ -66,7 +66,8 @@
     "external_change": "主機上的狀態被外部改動過",
     "self_approval": "發起人不能審批自己的執行",
     "not_eligible": "同一受審範圍還沒有 3 次有效成功",
-    "nothing_to_group": "所有寫步驟都需逐台逐步審批"
+    "nothing_to_group": "所有寫步驟都需逐台逐步審批",
+    "nothing_written": "這次執行沒有改動過主機，不需要回滾"
   },
   "mode": {
     "stepwise": "逐步審批",

@@ -363,7 +363,8 @@
     "not_requester": "Only the requester or an admin can do this",
     "self_resolve": "The requester cannot settle an unknown step of their own run",
     "resolution": "This contradicts the Edge's record",
-    "edge_unreachable": "The host's Edge could not be asked"
+    "edge_unreachable": "The host's Edge could not be asked",
+    "nothing_written": "This run changed nothing on any host, so there is nothing to roll back"
   },
   "telemetry": {
     "selector_required": "Invalid log stream selector",
