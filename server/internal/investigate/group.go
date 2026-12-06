@@ -246,9 +246,11 @@ func (m *Module) onGroupChange(ctx context.Context, tx pgx.Tx, change incidents.
 	return m.admit(ctx, tx, group, inc.ID, episodeStart, extra)
 }
 
-// escalated reports whether inc, going on, is more severe than every member the group's latest
-// finished investigation covered (those that had joined by the time it finished), and which
-// investigation that was.
+// escalated reports whether inc, going on, escalates the fault past the group's latest finished
+// investigation, and which investigation that was. It does when it is more severe than every
+// member that investigation covered (those that had joined by the time it finished), or as severe
+// as the most severe of them but about an object none of them is: the fault spread, as when a
+// second node of a quorum goes down.
 func escalated(g *incidents.Group, reports []groupReport, inc incidents.Incident) (int64, bool) {
 	if inc.Status != incidents.StatusFiring && inc.Status != incidents.StatusAcknowledged {
 		return 0, false
@@ -259,6 +261,7 @@ func escalated(g *incidents.Group, reports []groupReport, inc incidents.Incident
 	}
 	last := reports[i]
 	covered := ""
+	objects := map[[2]string]bool{}
 	for _, gm := range g.Members {
 		if gm.ID == inc.ID || gm.JoinedAt.After(*last.FinishedAt) {
 			continue
@@ -266,8 +269,13 @@ func escalated(g *incidents.Group, reports []groupReport, inc incidents.Incident
 		if covered == "" || gm.Severity < covered {
 			covered = gm.Severity
 		}
+		objects[[2]string{gm.ObjectKind, gm.Object}] = true
 	}
-	return last.ID, covered != "" && inc.Severity < covered
+	if covered == "" {
+		return 0, false
+	}
+	newObject := inc.Object != "" && !objects[[2]string{inc.ObjectKind, inc.Object}]
+	return last.ID, inc.Severity < covered || inc.Severity == covered && newObject
 }
 
 // allFlapping says whether every member of the group flaps: it is investigated only once its round
@@ -913,7 +921,7 @@ func (m *Module) escalationNote(ctx context.Context, reportID int64, d incidentD
 		}
 	}
 	return fmt.Sprintf("本组的上一次调查（#%d）已经结束，结论是：%s\n"+
-		"那次调查结束后，组里并入了比它覆盖的事件都更严重的事件：%s\n"+
+		"那次调查结束后，故障升级或扩散，组里并入了它没有覆盖的事件：%s\n"+
 		"故障在升级。这次要查清升级的原因和过程（例如更多节点失效、失去多数、影响扩大），不要只复述上一次的结论。",
 		earlier.ID, conclusion, by)
 }

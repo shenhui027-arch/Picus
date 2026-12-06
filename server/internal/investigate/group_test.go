@@ -848,3 +848,36 @@ func TestSeenEpisodesTellRecurrencesApart(t *testing.T) {
 		t.Fatal("a report without episodes should count the member as seen")
 	}
 }
+
+// The fault escalates past a finished investigation with a more severe member, or one as severe as
+// the worst it covered but on an object it did not cover; not with anything else.
+func TestEscalatedNeedsMoreSevereOrANewObjectAtTheTop(t *testing.T) {
+	finished := time.Date(2026, 12, 6, 13, 10, 0, 0, time.UTC)
+	member := func(id int64, severity, kind, object string, joined time.Duration) incidents.GroupMember {
+		return incidents.GroupMember{Incident: incidents.Incident{ID: id, Severity: severity, ObjectKind: kind, Object: object,
+			Status: incidents.StatusFiring}, JoinedAt: finished.Add(joined)}
+	}
+	g := &incidents.Group{Members: []incidents.GroupMember{
+		member(1, "P1", "instance", "zookeeper@node-1", -time.Minute),
+		member(2, "P2", "instance", "zookeeper@node-2", -time.Minute),
+	}}
+	reports := []groupReport{{ID: 9, Status: StatusAwaitingReview, FinishedAt: &finished}}
+	for _, tc := range []struct {
+		name string
+		inc  incidents.GroupMember
+		want bool
+	}{
+		{"as severe, new object", member(3, "P1", "instance", "zookeeper@node-3", time.Minute), true},
+		{"as severe, covered object", member(3, "P1", "instance", "zookeeper@node-1", time.Minute), false},
+		{"less severe, new object", member(3, "P2", "instance", "zookeeper@node-3", time.Minute), false},
+		{"as severe, object unknown", member(3, "P1", "", "", time.Minute), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			members := append(slices.Clone(g.Members), tc.inc)
+			from, got := escalated(&incidents.Group{Members: members}, reports, tc.inc.Incident)
+			if got != tc.want || got && from != 9 {
+				t.Fatalf("escalated = %d, %v; want %v", from, got, tc.want)
+			}
+		})
+	}
+}
