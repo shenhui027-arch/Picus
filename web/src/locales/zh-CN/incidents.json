@@ -6,6 +6,9 @@
   "hostSecurity": {
     "title": "{{check}}（{{host}}）"
   },
+  "datasource": {
+    "down": "数据源 {{name}} 不可用"
+  },
   "restart": {
     "single": "{{name}} 异常重启",
     "loop": "{{name}} 崩溃循环",
@@ -240,6 +243,8 @@
         "restart_recovered": "对象已恢复运行，事件自动恢复",
         "restart_deleted": "对象已被删除，事件自动恢复",
         "restart_stable": "对象已连续稳定运行 {{duration}}，事件自动恢复",
+        "datasource_down": "数据源 {{name}} 已连续 {{minutes}} 分钟探测失败",
+        "datasource_recovered": "数据源已恢复响应，事件自动恢复",
         "inspection_result": "巡检任务「{{task}}」：{{device}} {{check}} {{status}}",
         "alert_routed": "经 Alertmanager 路由送达",
         "alert_direct": "未经 Alertmanager，直接生成（{{reason}}）",

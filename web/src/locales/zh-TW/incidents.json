@@ -6,6 +6,9 @@
   "hostSecurity": {
     "title": "{{check}}（{{host}}）"
   },
+  "datasource": {
+    "down": "資料來源 {{name}} 不可用"
+  },
   "restart": {
     "single": "{{name}} 異常重啟",
     "loop": "{{name}} 崩潰迴圈",
@@ -240,6 +243,8 @@
         "restart_recovered": "物件已恢復執行，事件自動恢復",
         "restart_deleted": "物件已被刪除，事件自動恢復",
         "restart_stable": "物件已連續穩定執行 {{duration}}，事件自動恢復",
+        "datasource_down": "資料來源 {{name}} 已連續 {{minutes}} 分鐘探測失敗",
+        "datasource_recovered": "資料來源已恢復響應，事件自動恢復",
         "inspection_result": "巡檢任務「{{task}}」：{{device}} {{check}} {{status}}",
         "alert_routed": "經 Alertmanager 路由送達",
         "alert_direct": "未經 Alertmanager，直接生成（{{reason}}）",
