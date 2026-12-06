@@ -116,6 +116,29 @@ func TestTokenAndTurnClosingPromptsAreEachSentOnce(t *testing.T) {
 	}
 }
 
+// A draft sent back when the budget is spent gets one more turn to be corrected: the conclusion is
+// not lost over a fixable field.
+func TestRejectedDraftGetsOneTurnPastTheBudget(t *testing.T) {
+	var checked [][]Step
+	spend := func(n int, r turn) turn {
+		return func(req llm.Request) (llm.Response, error) {
+			resp, err := r(req)
+			resp.Usage.InputTokens = n
+			return resp, err
+		}
+	}
+	model := script(
+		spend(500, use("", call("query_promql", `{}`))),
+		spend(600, use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E9"]}`))),
+		spend(700, use("", call("submit_report", `{"evidence":["E1"]}`))),
+	)
+	res := mustRun(t, NewMemory(nil), t.Context(), Request{Model: model, Limits: Limits{MaxInputTokens: 1000},
+		Tools: []Tool{tool("query_promql", "viewer", nil, "disk 100%")}, Final: reportTool(&checked)})
+	if res.Status != StatusCompleted || !strings.Contains(string(res.Final), `"root_cause":"磁盘满"`) || model.calls() != 3 {
+		t.Fatalf("result %+v after %d turns", res, model.calls())
+	}
+}
+
 // After a report is sent back, the model resends only what it corrects; the rest stays.
 func TestCorrectionIsLaidOverTheDraft(t *testing.T) {
 	e := newEngine(t)
