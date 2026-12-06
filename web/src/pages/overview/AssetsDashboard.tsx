@@ -562,7 +562,13 @@ export function AssetsDashboard({
   const isFullRow = (key: string) => panelCount === 1 || (spanLast && lastPanelKey === key);
 
   return (
-    <div className={cx('grid grid-cols-1 gap-4', panelCount > 1 && 'xl:grid-cols-2')}>
+    <div
+      className={cx(
+        'grid grid-cols-1 gap-4 xl:h-full xl:min-h-[320px]',
+        panelCount > 1 && 'xl:grid-cols-2',
+        panelCount > 2 ? 'xl:grid-rows-[repeat(2,minmax(0,1fr))]' : 'xl:grid-rows-[minmax(0,1fr)]',
+      )}
+    >
       {showSecurity && (
         <SecurityFindingsPanel
           items={findingItems}
@@ -570,7 +576,7 @@ export function AssetsDashboard({
           loading={findingsLoading}
           error={findingsError}
           onRetry={() => void findingsQuery.refetch()}
-          scrollHeight="md"
+          scrollHeight="fill"
           scrollAt={isFullRow('security') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'security' ? 'xl:col-span-2' : undefined}
         />
@@ -581,7 +587,7 @@ export function AssetsDashboard({
           loading={hostsLoading}
           error={hostsError}
           onRetry={() => void devicesQuery.refetch()}
-          scrollHeight="md"
+          scrollHeight="fill"
           scrollAt={isFullRow('hosts') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'hosts' ? 'xl:col-span-2' : undefined}
         />
@@ -593,7 +599,7 @@ export function AssetsDashboard({
           loading={middlewareLoading}
           error={middlewareError}
           onRetry={() => void middlewareQuery.refetch()}
-          scrollHeight="md"
+          scrollHeight="fill"
           scrollAt={isFullRow('middleware') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'middleware' ? 'xl:col-span-2' : undefined}
         />
@@ -601,7 +607,7 @@ export function AssetsDashboard({
       {showChanges && (
         <AssetChangesPanel
           changes={assetChanges}
-          scrollHeight="md"
+          scrollHeight="fill"
           scrollAt={isFullRow('changes') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'changes' ? 'xl:col-span-2' : undefined}
         />
