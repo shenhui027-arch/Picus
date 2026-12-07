@@ -66,8 +66,18 @@ func newFakeAM(t *testing.T) *fakeAM {
 				return
 			}
 			f.posts++
+			// Like Alertmanager: the valid alerts are taken, and any invalid one fails the post.
+			var invalid []string
 			for _, a := range posted {
+				if !a.EndsAt.IsZero() && a.EndsAt.Before(a.StartsAt) {
+					invalid = append(invalid, "start time must be before end time")
+					continue
+				}
 				f.alerts[incidents.Fingerprint(a.Labels)] = a
+			}
+			if len(invalid) > 0 {
+				http.Error(w, strings.Join(invalid, "; "), http.StatusBadRequest)
+				return
 			}
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/alerts":
 			var out []map[string]any
@@ -335,6 +345,30 @@ func TestLocalAlertIsRoutedBackOnce(t *testing.T) {
 	e.round()
 	if e.am.posts != posts {
 		t.Fatal("a done alert was posted again")
+	}
+}
+
+// An incident that started by a host clock running ahead of ours can end, by ours, before it started.
+// Its end is still posted (no earlier than its start) and the alert is done, not posted again forever.
+func TestEndBeforeStartIsStillPosted(t *testing.T) {
+	e := newEnv(t)
+	inc := e.open("hostsec:7:ssh_root_login")
+	e.round()
+	e.deliver(e.am, "firing")
+	e.resolve(inc.ID)
+	if _, err := e.pool.Exec(context.Background(), `UPDATE local_alerts SET starts_at = ends_at + interval '20 seconds'`); err != nil {
+		t.Fatal(err)
+	}
+	e.round()
+	var done bool
+	var pushError string
+	if err := e.pool.QueryRow(context.Background(), `SELECT done, push_error FROM local_alerts`).Scan(&done, &pushError); err != nil || !done || pushError != "" {
+		t.Fatalf("done = %v, push error %q, %v", done, pushError, err)
+	}
+	for _, am := range []*fakeAM{e.am, e.peer} {
+		if a := am.held()[0]; a.EndsAt.Before(a.StartsAt) || a.EndsAt.After(time.Now().Add(time.Minute)) {
+			t.Fatalf("posted end %s for start %s", a.EndsAt, a.StartsAt)
+		}
 	}
 }
 

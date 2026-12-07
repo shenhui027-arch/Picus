@@ -340,7 +340,10 @@ func (m *Module) Round(ctx context.Context) error {
 				Labels: alert.Labels, Annotations: alert.Annotations, StartsAt: alert.StartsAt, EndsAt: firingUntil,
 			}
 			if alert.EndsAt != nil && alert.RouteState != incidents.RoutePending {
-				post.EndsAt = *alert.EndsAt
+				// An incident can start by the clock of the host it came from, a little ahead of ours, and end
+				// by ours a moment later. Alertmanager refuses an end before the start, and answers the whole
+				// post with an error, so the end goes no earlier than the start.
+				post.EndsAt = maxTime(*alert.EndsAt, alert.StartsAt)
 			}
 			if m.publicURL != "" {
 				post.GeneratorURL = strings.TrimRight(m.publicURL, "/") + "/incidents/" + strconv.FormatInt(alert.IncidentID, 10)
@@ -382,4 +385,11 @@ func (m *Module) Round(ctx context.Context) error {
 		return nil
 	}
 	return m.routeCheck(ctx, now)
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return b
+	}
+	return a
 }
