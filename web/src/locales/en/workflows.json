@@ -353,6 +353,7 @@
     "step_failed": "Step “{{step}}” failed",
     "step_unknown": "The outcome of step “{{step}}” is unknown",
     "upstream": "Not run: an earlier step did not succeed",
+    "upstream_failed": "Step “{{step}}” failed, so the data the page needs ({{binding}}) was not available",
     "branch": "Not run: the condition took the other branch",
     "run_ended": "Not run: the run had already ended",
     "timeout": "Timed out",

@@ -389,3 +389,43 @@ func TestBriefPresetPublicationAndRetry(t *testing.T) {
 		})
 	}
 }
+
+// A page whose data comes from a step that failed says which step, not that a reference is missing.
+func TestPageAfterAFailedStepNamesTheStep(t *testing.T) {
+	ctx := context.Background()
+	alerts := 1
+	e := newEnvWith(t, func(e *env, d *Deps) {
+		d.Tools = briefTestTools(t, &alerts)
+		d.Pages = pages.New(testPool, e.log, 180, 20)
+	})
+	const key = "daily-health-brief"
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/workflows/templates/"+key+"/enable?lang=en", nil)
+	req.SetPathValue("key", key)
+	response := httptest.NewRecorder()
+	e.m.enableTemplateHTTP(response, req, adminUser)
+	var w Workflow
+	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &w) != nil {
+		t.Fatalf("enable: %d %s", response.Code, response.Body)
+	}
+	run := e.runManually(w)
+	e.start(run.ID, RunSucceeded)
+	// The services query failed this time: no output, and the page runs again on what is left.
+	if _, err := testPool.Exec(ctx, `UPDATE workflow_run_steps
+		SET status = CASE step_id WHEN 'services' THEN 'failed' WHEN 'page' THEN 'running' ELSE status END,
+		    output = CASE WHEN step_id = 'services' THEN NULL ELSE output END
+		WHERE run_id = $1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE workflow_runs SET status = 'running', finished_at = NULL WHERE id = $1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := runSteps(ctx, testPool, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := *w.Definition
+	result := e.m.execute(ctx, run, def, def.Steps[len(def.Steps)-1], steps)
+	if result.reasonCode != "upstream_failed" || result.reasonParams["step"] != "services" || result.reasonParams["binding"] == "" {
+		t.Fatalf("page after a failed step: %+v", result)
+	}
+}

@@ -520,6 +520,13 @@ func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step
 			return badInput(err)
 		}
 		result = m.runPage(stepCtx, run, step.ID, cfg, m.pageSources(run, def, step.ID, steps), true)
+		// A page bound to the output of a step that failed cannot be made: say which step, not that a
+		// reference is missing.
+		if result.reasonCode == "page_invalid" {
+			if binding, from := failedBinding(cfg.Bindings, steps); from != "" {
+				result = failed("upstream_failed", map[string]any{"step": from, "binding": binding})
+			}
+		}
 	case StepAI:
 		var cfg AIConfig
 		if err := decodeConfig(raw, &cfg); err != nil {

@@ -345,6 +345,7 @@
     "step_failed": "步骤「{{step}}」失败",
     "step_unknown": "步骤「{{step}}」结果未知",
     "upstream": "前面的步骤没有成功，未运行",
+    "upstream_failed": "步骤「{{step}}」失败，生成页面需要的数据（{{binding}}）没有拿到",
     "branch": "条件走了另一条分支，未运行",
     "run_ended": "运行已结束，未运行",
     "timeout": "超时",
