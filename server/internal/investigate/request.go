@@ -43,8 +43,11 @@ type Setup struct {
 	RuleWait       time.Duration
 	ChangeLookback time.Duration
 	TCPPrefetch    []agent.Prefetch // live topology targets or the calls recorded for replay
-	Location       *time.Location   // the site's time zone, in which times are written for the model
-	Limits         agent.Limits
+	// ConsumerCheck adds the consumer group check (consumers.go) to the opening of a live run; a
+	// replay answers only the calls it recorded.
+	ConsumerCheck bool
+	Location      *time.Location // the site's time zone, in which times are written for the model
+	Limits        agent.Limits
 }
 
 // NewRequest is the run of an investigation: the instructions, the incident as the user message,
@@ -58,6 +61,13 @@ func NewRequest(b Setup) agent.Request {
 	began := anchor(b.Incident, b.Timeline)
 	prefetch = append(prefetch, b.TCPPrefetch...)
 	prefetch = append(prefetch, opening(b.Incident, began, b.RuleWait, b.Tools, b.Started, loc)...)
+	if b.ConsumerCheck {
+		start, end := openingWindow(b.Incident, began, b.RuleWait, b.Started)
+		window := map[string]any{"start": start.In(loc).Format(time.RFC3339), "end": end.In(loc).Format(time.RFC3339)}
+		if p := consumerPrefetch(b.Tools, window); p != nil {
+			prefetch = append(prefetch, *p)
+		}
+	}
 	prefetch = append(prefetch, openingChanges(b.Incident, began, b.Started, b.ChangeLookback, b.Tools, loc)...)
 	// The concurrent alerts, when the run has the tool: the model starts from the whole fault (related.go).
 	if slices.ContainsFunc(b.Tools, func(t agent.Tool) bool { return t.Name == concurrentTool }) {

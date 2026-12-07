@@ -165,6 +165,7 @@ func setup(t *testing.T, model llm.Client) {
 	testModule.SetGrouping(0, 0)                            // group_test.go waits where it needs to
 	testModule.SetPersistAfter(0)                           // persist_test.go turns it on
 	testModule.noConcurrentPrefetch = true                  // related_test.go turns it on
+	testModule.noConsumerCheck = true
 	testModule.limits = agent.DefaultLimits(agent.KindInvestigation)
 	testModule.toolbox = agent.Toolbox{fakeTools}
 	testModule.proposals = nil
