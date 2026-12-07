@@ -102,6 +102,9 @@ type Module struct {
 	// noConcurrentPrefetch leaves the concurrent alerts tool (and so its prefetch) out of the run;
 	// only tests written before that prefetch set it.
 	noConcurrentPrefetch bool
+	// noConsumerCheck leaves the consumer group check out of the opening; tests whose scripted models
+	// cite evidence by number turn it off.
+	noConsumerCheck bool
 
 	mu      sync.Mutex
 	running int            // investigations running in this process; the deployment is a single process
@@ -780,7 +783,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		tcpPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query, transportFaultStart(detail, time.Duration(rule.Duration*float64(time.Second))))
 	}
 	setup := Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, Corrections: corrections, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes, SkillRoute: &skillRoute, ProposeActions: proposing,
-		Language: language, Started: started, RuleWait: time.Duration(rule.Duration * float64(time.Second)), ChangeLookback: m.changeLookback, TCPPrefetch: tcpPrefetch, Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run}
+		Language: language, Started: started, RuleWait: time.Duration(rule.Duration * float64(time.Second)), ChangeLookback: m.changeLookback, TCPPrefetch: tcpPrefetch, ConsumerCheck: !m.noConsumerCheck, Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run}
 	var req agent.Request
 	if noModel {
 		req = algorithmRequest(setup)

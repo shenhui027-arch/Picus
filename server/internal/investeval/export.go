@@ -203,7 +203,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 			c.Targets = append(c.Targets, agent.Target{Labels: labels})
 		}
 		// The calls the system made itself come first, before any model step.
-		if beforeModel && step.ParentStepID == nil && (step.Name == investigate.TransportCheckName || slices.Contains(prefetchTools, step.Name)) {
+		if beforeModel && step.ParentStepID == nil && (step.Name == investigate.TransportCheckName || step.Name == investigate.ConsumerCheckName || slices.Contains(prefetchTools, step.Name)) {
 			c.Prefetch = true
 		}
 		body := stripHeader(step.Result)
