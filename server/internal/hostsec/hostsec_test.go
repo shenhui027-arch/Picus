@@ -500,6 +500,48 @@ func TestRecurrenceOpensANewIncident(t *testing.T) {
 	}
 }
 
+// A process the kernel killed for memory is something that happened: its incident ends once it has
+// not happened again for a while, though the finding stays open while the logs still show it. When
+// it happens again, that is a new incident.
+func TestOccurrenceIncidentEndsWhenQuiet(t *testing.T) {
+	e := setup(t)
+	oom := func(ago time.Duration) edgeproto.SecurityCheck {
+		return edgeproto.SecurityCheck{ID: hostrules.OOMKill, State: edgeproto.SecurityOK, Source: "journalctl", Items: []edgeproto.SecurityItem{{
+			Key: "tail", Summary: "tail: 1", Evidence: []string{"kernel: Out of memory: Killed process 11420 (tail)"},
+			Attrs: map[string]string{"count": "1", "latest": time.Now().UTC().Add(-ago).Format(time.RFC3339)},
+		}}}
+	}
+	e.scanRules(t, []string{hostrules.OOMKill}, oom(2*time.Minute))
+	first := e.findings(t, "open")[0]
+	if inc := e.incident(t, first.IncidentID); inc.Status != incidents.StatusFiring {
+		t.Fatalf("fresh kill: incident %s", inc.Status)
+	}
+	e.scanRules(t, []string{hostrules.OOMKill}, oom(occurrenceQuiet+5*time.Minute))
+	open := e.findings(t, "open")
+	if len(open) != 1 {
+		t.Fatalf("the finding should stay open while the logs show it: %+v", open)
+	}
+	if inc := e.incident(t, first.IncidentID); inc.Status != incidents.StatusResolved {
+		t.Fatalf("quiet kill: incident %s", inc.Status)
+	}
+	e.scanRules(t, []string{hostrules.OOMKill}, oom(occurrenceQuiet+10*time.Minute))
+	if inc := e.incident(t, first.IncidentID); inc.Status != incidents.StatusResolved {
+		t.Fatalf("still quiet: incident %s", inc.Status)
+	}
+	// Time passes: the incident ended an hour ago, and the kernel kills it again a minute ago.
+	if _, err := testPool.Exec(context.Background(), `UPDATE incidents SET resolved_at = now() - interval '1 hour' WHERE id = $1`, *first.IncidentID); err != nil {
+		t.Fatal(err)
+	}
+	e.scanRules(t, []string{hostrules.OOMKill}, oom(time.Minute))
+	again := e.findings(t, "open")[0]
+	if again.IncidentID == nil || *again.IncidentID == *first.IncidentID {
+		t.Fatalf("a new kill joined the ended incident: %+v", again)
+	}
+	if inc := e.incident(t, again.IncidentID); inc.Status != incidents.StatusFiring {
+		t.Fatalf("new kill: incident %s", inc.Status)
+	}
+}
+
 // The scheduled task runs when it is due, once, and moves its next run on.
 func TestTickRunsDueTasks(t *testing.T) {
 	e := setup(t)

@@ -206,30 +206,58 @@ func (m *Module) applyCheck(ctx context.Context, tx pgx.Tx, runID int64, d devic
 	return true, nil
 }
 
+// occurrenceQuiet is how long an occurrence finding (one the logs date, such as a process the kernel
+// killed for memory) keeps its incident going after it last happened. The finding itself stays open
+// while the Edge still sees the occurrence in the logs it reads.
+const occurrenceQuiet = 30 * time.Minute
+
+// lastOccurred is when an occurrence finding last happened, from the time its item carries; false
+// for a finding that is a standing state rather than something that happened.
+func lastOccurred(attrs map[string]string) (time.Time, bool) {
+	for _, name := range []string{"latest", "last"} {
+		if at, err := time.Parse(time.RFC3339, attrs[name]); err == nil {
+			return at, true
+		}
+	}
+	return time.Time{}, false
+}
+
 // syncIncident links new findings to the device and rule's incident, or resolves it when no open finding qualifies.
+// An occurrence that has not happened again for occurrenceQuiet no longer qualifies; one that happens
+// after its incident was resolved is new again.
 func (m *Module) syncIncident(ctx context.Context, tx pgx.Tx, d devices.Device, rule hostrules.Rule) error {
 	type sighting struct {
 		id         int64
 		level      string
 		itemKey    string
 		incidentID *int64
+		attrs      map[string]string
+		active     bool
+		resolvedAt *time.Time
 	}
-	rows, err := tx.Query(ctx, `SELECT id, level, item_key, incident_id FROM host_security_findings
-		WHERE device_id = $1 AND rule_id = $2 AND status = 'open'
-		ORDER BY array_position($3::text[], level), id`, d.ID, rule.ID, hostrules.LevelOrder)
+	now := time.Now().UTC()
+	rows, err := tx.Query(ctx, `SELECT f.id, f.level, f.item_key, f.incident_id, f.attrs,
+			COALESCE(i.status IN ('firing', 'acknowledged'), false), i.resolved_at
+		FROM host_security_findings f LEFT JOIN incidents i ON i.id = f.incident_id
+		WHERE f.device_id = $1 AND f.rule_id = $2 AND f.status = 'open'
+		ORDER BY array_position($3::text[], f.level), f.id`, d.ID, rule.ID, hostrules.LevelOrder)
 	if err != nil {
 		return err
 	}
 	var f sighting
 	var fresh []sighting
 	var highest, severity string
-	if _, err := pgx.ForEachRow(rows, []any{&f.id, &f.level, &f.itemKey, &f.incidentID}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&f.id, &f.level, &f.itemKey, &f.incidentID, &f.attrs, &f.active, &f.resolvedAt}, func() error {
 		s := m.opts.Config.Incident.Severity(f.level)
+		last, occurrence := lastOccurred(f.attrs)
+		if occurrence && now.Sub(last) > occurrenceQuiet {
+			return nil
+		}
 		if s != "" {
 			if highest == "" {
 				highest, severity = f.level, s
 			}
-			if f.incidentID == nil {
+			if f.incidentID == nil || (occurrence && !f.active && f.resolvedAt != nil && last.After(*f.resolvedAt)) {
 				f.itemKey = strings.ToValidUTF8(f.itemKey[:min(len(f.itemKey), 120)], "")
 				fresh = append(fresh, f)
 			}
