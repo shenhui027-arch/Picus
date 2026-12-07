@@ -245,3 +245,20 @@ func (m *Module) workflowPageTool(ctx context.Context, run Run, node string, cfg
 		},
 	}
 }
+
+// failedBinding is the first binding, by name, whose data comes from a step of the run that failed
+// or whose result is unknown, with that step; empty when there is none.
+func failedBinding(bindings map[string]pages.TemplateBinding, steps []RunStep) (string, string) {
+	for _, name := range slices.Sorted(maps.Keys(bindings)) {
+		from, ok := strings.CutPrefix(bindings[name].Ref, workflowStepRef)
+		if !ok {
+			continue
+		}
+		for _, step := range steps {
+			if step.StepID == from && (step.Status == StepFailed || step.Status == StepUnknown) {
+				return name, from
+			}
+		}
+	}
+	return "", ""
+}
