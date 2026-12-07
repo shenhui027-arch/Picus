@@ -51,7 +51,7 @@ func consumerPrefetch(tools []agent.Tool, window map[string]any) *agent.Prefetch
 			out.Summary = "没有消费组掉光成员"
 			return out, nil
 		}
-		out.Content = "以下 Kafka 消费组在故障窗口内一度没有任何成员，序列是它们在无成员期间各主题的积压（条）：消费方离开后积压的增长就是下游受影响的范围，报告里应交代。\n" + out.Content
+		out.Content = "以下 Kafka 消费组在故障窗口内一度没有任何成员，序列是它们在无成员期间各主题的积压（条）：只有无成员的时刻才有点，序列开始之前没有点是因为那时还有成员，不是数据缺失。消费方离开后积压的增长就是下游受影响的范围，报告里应交代。\n" + out.Content
 		return out, nil
 	}
 	raw, _ := json.Marshal(window)
