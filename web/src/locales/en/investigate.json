@@ -235,6 +235,7 @@
       "storm": "The hourly limit for automatic investigations was reached, so none was started. You can still choose Investigate.",
       "flapping": "This alert keeps firing and clearing on its own, so it is not investigated automatically when it is alone. You can still choose Investigate.",
       "incident_over": "The incident was already resolved or closed, so nothing was investigated. You can still choose Analyze again.",
+      "recent_no_fault": "This alert was investigated {{minutes}} min ago and found to reflect no fault (report #{{report}}), so it was not investigated again automatically. You can still choose Investigate.",
       "incident_over_group": "Every incident in the fault group was already resolved or closed, so nothing was investigated. You can still choose Analyze again.",
       "merged": "Two fault groups were merged; covered by an earlier investigation in the group.",
       "covered": "Added to a fault group and covered by that group's investigation."

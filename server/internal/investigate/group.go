@@ -349,6 +349,14 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 	severity := activeSeverity(group)
 	admittedBySeverity := slices.Contains(settings.Severities, severity)
 	admittedByImpact := !admittedBySeverity && slices.Contains(settings.Severities, m.effectiveSeverity(group))
+	// The same alert back on its own soon after an investigation found it reflects no fault: the
+	// answer would be the same. An escalation, or other members going on, is investigated as usual.
+	var noFault *noFaultReport
+	if settings.Enabled && extra == nil && !othersGoingOn(group, trigger) {
+		if noFault, err = recentNoFault(ctx, tx, trigger); err != nil {
+			return err
+		}
+	}
 	switch {
 	case !settings.Enabled:
 		code, reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
@@ -371,6 +379,12 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 			encoded, _ := json.Marshal(map[string]any{"variant": variant, paramPersistMinutes: minutes})
 			skipParams = string(encoded)
 		}
+	case noFault != nil:
+		minutes := max(int(time.Since(noFault.finishedAt)/time.Minute), 1)
+		code = "recent_no_fault"
+		reason = fmt.Sprintf("这条告警 %d 分钟前刚调查过，结论是没有故障（报告 #%d），所以这次没有自动调查。需要时可以点「发起调查」", minutes, noFault.id)
+		encoded, _ := json.Marshal(map[string]any{"report": noFault.id, "minutes": minutes})
+		skipParams = string(encoded)
 	default:
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
 			return err
@@ -411,6 +425,32 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 		                        OR reason_params->>'episode_started_at' IS NULL AND created_at >= $2))`,
 		trigger, episodeStart, code, reason, m.language, episode, skipParams)
 	return err
+}
+
+// noFaultQuiet is how long an investigation that found an alert reflects no fault keeps the same
+// alert, back on its own, from being investigated automatically again.
+const noFaultQuiet = 2 * time.Hour
+
+type noFaultReport struct {
+	id         int64
+	finishedAt time.Time
+}
+
+// recentNoFault is the latest report on the incident, finished within noFaultQuiet, that concluded no
+// fault and was not rejected; nil when there is none.
+func recentNoFault(ctx context.Context, tx pgx.Tx, incidentID int64) (*noFaultReport, error) {
+	var r noFaultReport
+	err := tx.QueryRow(ctx, `SELECT id, finished_at FROM investigation_reports
+		WHERE incident_id = $1 AND no_fault <> '' AND status IN ('awaiting_review', 'confirmed')
+		  AND finished_at > now() - make_interval(secs => $2)
+		ORDER BY finished_at DESC LIMIT 1`, incidentID, noFaultQuiet.Seconds()).Scan(&r.id, &r.finishedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
 }
 
 // wait is how long the group's investigation waits for related alerts.

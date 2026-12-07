@@ -244,6 +244,7 @@
       "incident_over",
       "merged",
       "no_model",
+      "recent_no_fault",
       "severity_off",
       "storm"
     ],
