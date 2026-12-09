@@ -172,12 +172,13 @@ func TestAlignInferred(t *testing.T) {
 			{ID: ctID('s'), Name: "shop-stock-1", Image: "shop/stock:1", State: "running", Labels: compose("stock")},
 		},
 	}
+	here := []string{DeviceKey(104)}
 	known := []KnownService{
-		{Name: "order"},                              // traced without a namespace: the inferred one joins it
-		{Name: "pay"}, {Name: "pay", Namespace: "x"}, // known in two namespaces: left alone
-		{Name: "cart", Namespace: "shop"},     // the same key: nothing to move
-		{Name: "stock", Namespace: "other"},   // another namespace only: left alone
-		{Name: "report", Environment: "prod"}, // a host JVM, traced with an environment
+		{Name: "order", HostKeys: here},                              // traced without a namespace on this host: the inferred one joins it
+		{Name: "pay", HostKeys: here}, {Name: "pay", Namespace: "x"}, // known in two namespaces: left alone
+		{Name: "cart", Namespace: "shop", HostKeys: here},                   // the same key: nothing to move
+		{Name: "stock", Namespace: "other", HostKeys: here},                 // another namespace only: left alone
+		{Name: "report", Environment: "prod", HostNames: []string{"H104."}}, // a host JVM, traced on this host by name
 	}
 	o := derive(t, func() Observation { return AlignInferred(FromHost(host, seen, nil), known) })
 	order := byKey(t, o, KindService, ServiceKey("", "", "order"))
@@ -209,4 +210,50 @@ func TestAlignInferred(t *testing.T) {
 	o = derive(t, func() Observation { return AlignInferred(FromHost(host, seen, nil), known) })
 	byKey(t, o, KindService, ServiceKey("shop", "", "order"))
 	byKey(t, o, KindService, ServiceKey("web", "", "order"))
+}
+
+// A traced service of the same name that runs only on another host, or nowhere known, is not the
+// inferred one: a bare name cannot tell a sandbox copy from production (#722).
+func TestAlignInferredNeedsTheSameHost(t *testing.T) {
+	host := linkHost(105, "h105", "192.168.10.105/24")
+	seen := edgeproto.HostObservation{
+		Listeners: []edgeproto.Listener{{Protocol: "tcp", Address: "0.0.0.0", Port: 9000, PID: 40, Process: "orders",
+			Service: &edgeproto.ServiceIdentity{Name: "orders", Source: edgeproto.IdentitySourceSystemd}}},
+	}
+	inferred := FromHost(host, seen, nil)
+	var key string
+	for _, n := range inferred.Nodes {
+		if n.Kind == KindService && n.Name == "orders" {
+			key = n.Key
+		}
+	}
+	if key == "" {
+		t.Fatal("no inferred orders service")
+	}
+	prod := ServiceKey("", "prod", "orders")
+	for name, k := range map[string]KnownService{
+		"another host": {Name: "orders", Environment: "prod", HostKeys: []string{DeviceKey(104)}, HostNames: []string{"h104"}},
+		"nowhere":      {Name: "orders", Environment: "prod"},
+	} {
+		o := derive(t, func() Observation { return AlignInferred(FromHost(host, seen, nil), []KnownService{k}) })
+		byKey(t, o, KindService, key)
+		for _, n := range o.Nodes {
+			if n.Key == prod {
+				t.Errorf("%s: the inferred service was moved onto %s", name, prod)
+			}
+		}
+		listeners, _ := byKey(t, o, KindHost, DeviceKey(105)).Attrs["listeners"].([]map[string]any)
+		if len(listeners) != 1 || listeners[0][AttrListenerService] != key {
+			t.Errorf("%s: listeners = %+v", name, listeners)
+		}
+	}
+	// Placed on this host, by node or by traced host name, it is the same service.
+	for name, k := range map[string]KnownService{
+		"host node": {Name: "orders", Environment: "prod", HostKeys: []string{DeviceKey(105)}},
+		"host name": {Name: "orders", Environment: "prod", HostNames: []string{"h105.corp.example"}},
+	} {
+		o := derive(t, func() Observation { return AlignInferred(FromHost(host, seen, nil), []KnownService{k}) })
+		byKey(t, o, KindService, prod)
+		_ = name
+	}
 }

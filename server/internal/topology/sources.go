@@ -633,6 +633,13 @@ func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cl
 	if err != nil && ctx.Err() == nil {
 		m.log.Warn("load known services for inferred identities", "error", err)
 	}
+	for i, k := range strong {
+		for _, h := range services {
+			if h.Service == k.Name && h.Namespace == k.Namespace && h.Environment == k.Environment {
+				strong[i].HostNames = append(strong[i].HostNames, h.Host)
+			}
+		}
+	}
 	sem := make(chan struct{}, edgeConcurrency)
 	var wg sync.WaitGroup
 	var linksMu sync.Mutex
