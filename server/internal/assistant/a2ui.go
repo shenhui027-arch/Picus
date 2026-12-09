@@ -42,7 +42,10 @@ const promptA2UI = "## 界面块（A2UI）\n" +
 	"- 组件：Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，Divider，Text{text,variant:body|caption}（text 可用简单 Markdown），" +
 	"Table{columns:[..],rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，" +
 	"Button{child,variant:primary|default|borderless,action}，TextField{label,value}，CheckBox{label,value}，ChoicePicker{label,options:[{label,value}],value,variant:mutuallyExclusive|multipleSelection}，" +
-	"Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}。tone 取 good|warn|bad|neutral。\n" +
+	"Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}，Modal{trigger,content}（trigger 是一个 Button，点它只弹出 content，不回传），" +
+	"Icon{name:check|close|error|warning|info|help|refresh|search|settings|lock|person|home|folder|mail|star|…}，Image/Video/AudioPlayer{url}（url 只能是站内路径 /…）。tone 取 good|warn|bad|neutral。\n" +
+	"- 图表 Chart{kind,title?,unit?（%、ms、s、bytes 等）} 加一种数据：query（PromQL）+range:15m|1h|6h|24h|7d+legend?（如 \"{{instance}}\"），界面实时查询；或 items:[{label,value,series?}]；或 value（0–100）。" +
+	"kind：line|area 只用 query；bar|stacked_bar|pie|donut 用 items 或 query（取各序列最新值）；gauge|progress 用 value 或 query。趋势一律用 query，不要把数据点抄进来。\n" +
 	`- 输入组件的 value 写 {"@path":"/字段"}，初值放进 {"updateDataModel":{"surfaceId":"s1","value":{..}}}；按钮的 action 写 {"event":{"name":"动作名","userMessage":"按钮做什么","context":{"键":{"@path":"/字段"}}}}。` + "\n" +
 	"- 用户点了按钮，下一条消息是 ```a2ui-action 块，含 name 和 context，据此继续。按钮只表达用户的选择，改动仍要走原有的审批工具。\n" +
 	"- 只放已查到的真实数据，不要编造；一个回答最多两个界面块。"
@@ -72,6 +75,12 @@ var a2uiCatalog = map[string]a2uiComponent{
 	"ChoicePicker":  {required: []string{"options", "value"}},
 	"Slider":        {required: []string{"value", "max"}},
 	"DateTimeInput": {required: []string{"value"}},
+	"Modal":         {required: []string{"trigger", "content"}, child: []string{"trigger", "content"}},
+	"Icon":          {required: []string{"name"}},
+	"Image":         {required: []string{"url"}},
+	"Video":         {required: []string{"url"}},
+	"AudioPlayer":   {required: []string{"url"}},
+	"Chart":         {required: []string{"kind"}},
 	"Table":         {required: []string{"columns", "rows"}},
 	"Stat":          {required: []string{"label", "value"}},
 	"Badge":         {required: []string{"text"}},
@@ -280,7 +289,88 @@ func checkA2UIComponent(c map[string]json.RawMessage) (string, error) {
 			return id, fmt.Errorf("%s: a button action must be an event with a name", id)
 		}
 	}
+	switch name {
+	case "Image", "Video", "AudioPlayer":
+		var url string
+		if json.Unmarshal(c["url"], &url) != nil || !a2uiMediaURL(url, name == "Image") {
+			return id, fmt.Errorf("%s: %s url must be a path on this site", id, name)
+		}
+	case "Chart":
+		if err := checkA2UIChart(c); err != nil {
+			return id, fmt.Errorf("%s: %w", id, err)
+		}
+	}
 	return id, nil
+}
+
+// a2uiMediaURL allows media from the console's own site only: a path such as /api/v1/…, or for an
+// image an embedded picture. A reply never makes the browser fetch from elsewhere.
+func a2uiMediaURL(url string, image bool) bool {
+	if strings.HasPrefix(url, "/") && !strings.HasPrefix(url, "//") && !strings.ContainsAny(url, "\\ \t\r\n") {
+		return true
+	}
+	if !image {
+		return false
+	}
+	for _, kind := range []string{"png", "jpeg", "gif", "webp"} {
+		if strings.HasPrefix(url, "data:image/"+kind+";base64,") {
+			return true
+		}
+	}
+	return false
+}
+
+// a2uiChartRanges are the windows a Chart query may cover.
+var a2uiChartRanges = []string{"15m", "1h", "6h", "24h", "7d"}
+
+// checkA2UIChart checks that a Chart's kind is known and that it has data the kind can show: a
+// query, items, or a value.
+func checkA2UIChart(c map[string]json.RawMessage) error {
+	var chart struct {
+		Kind  string `json:"kind"`
+		Query string `json:"query"`
+		Range string `json:"range"`
+		Items []struct {
+			Label string          `json:"label"`
+			Value json.RawMessage `json:"value"`
+		} `json:"items"`
+		Value *float64 `json:"value"`
+	}
+	if err := json.Unmarshal(mustJSON(c), &chart); err != nil {
+		return fmt.Errorf("chart: %w", err)
+	}
+	hasQuery := strings.TrimSpace(chart.Query) != ""
+	if chart.Range != "" && !slices.Contains(a2uiChartRanges, chart.Range) {
+		return fmt.Errorf("chart range %q", chart.Range)
+	}
+	for _, item := range chart.Items {
+		var v float64
+		if item.Label == "" || json.Unmarshal(item.Value, &v) != nil {
+			return fmt.Errorf("chart items need a label and a number")
+		}
+	}
+	switch chart.Kind {
+	case "line", "area":
+		if !hasQuery {
+			return fmt.Errorf("a %s chart needs a query", chart.Kind)
+		}
+	case "bar", "stacked_bar", "pie", "donut":
+		if !hasQuery && len(chart.Items) == 0 {
+			return fmt.Errorf("a %s chart needs a query or items", chart.Kind)
+		}
+	case "gauge", "progress":
+		if !hasQuery && chart.Value == nil {
+			return fmt.Errorf("a %s chart needs a query or a value", chart.Kind)
+		}
+	default:
+		return fmt.Errorf("chart kind %q", chart.Kind)
+	}
+	return nil
+}
+
+func mustJSON(c map[string]json.RawMessage) []byte {
+	data, _ := json.Marshal(c)
+	return data
 }
 
 // a2uiChildren lists the ids component c refers to as children.
@@ -431,6 +521,8 @@ func a2uiComponentText(c map[string]json.RawMessage) string {
 	switch name {
 	case "Text", "Badge":
 		return str("text")
+	case "Chart":
+		return str("title")
 	case "Stat":
 		label, value := str("label"), str("value")
 		if label == "" || value == "" {

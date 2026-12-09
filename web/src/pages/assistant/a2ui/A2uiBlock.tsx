@@ -8,7 +8,7 @@ import remarkGfm from 'remark-gfm';
 import { A2uiPlaceholder } from './A2uiPlaceholder';
 import { assistantCatalog } from './catalog';
 import { useA2uiReply } from './context';
-import { actionMessage, blockText, componentNames, parseBlock } from './format';
+import { actionMessage, blockText, componentNames, mediaAllowed, modalTriggers, parseBlock } from './format';
 
 /** `Text` Markdown: inline formatting and short lists, in the reply's type. */
 function TextMarkdown({ markdown }: MarkdownComponentProps) {
@@ -64,10 +64,12 @@ export default function A2uiBlock({ source }: { source: string }) {
     const messages = parseBlock(source);
     if (!messages) return null;
     // The processor skips a component it does not know; the reader gets the block's text instead.
-    if (componentNames(messages).some(name => !assistantCatalog.components.has(name))) return 'failed' as const;
+    if (componentNames(messages).some(name => !assistantCatalog.components.has(name)) || !mediaAllowed(messages)) return 'failed' as const;
+    const triggers = modalTriggers(messages);
     const processor: MessageProcessor<ReactCatalogComponent> = new MessageProcessor([assistantCatalog], action => {
       const send = onActionRef.current;
-      if (!send) return;
+      // A button that opens a modal only opens it.
+      if (!send || triggers.has(`${action.surfaceId}/${action.sourceComponentId}`)) return;
       const surface = processor.model.surfacesMap.get(action.surfaceId);
       send(actionMessage({ name: action.name, label: actionLabel(surface, action), context: action.context }));
     });

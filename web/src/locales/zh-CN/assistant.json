@@ -351,6 +351,8 @@
   "a2ui": {
     "building": "正在生成界面…",
     "failed": "这部分界面无法显示",
-    "action": "界面操作"
+    "action": "界面操作",
+    "chartFailed": "图表查询失败：{{error}}",
+    "chartEmpty": "这段时间没有数据"
   }
 }

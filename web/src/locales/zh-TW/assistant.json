@@ -351,6 +351,8 @@
   "a2ui": {
     "building": "正在生成介面…",
     "failed": "這部分介面無法顯示",
-    "action": "介面操作"
+    "action": "介面操作",
+    "chartFailed": "圖表查詢失敗：{{error}}",
+    "chartEmpty": "這段時間沒有資料"
   }
 }

@@ -131,3 +131,33 @@ export function componentNames(messages: readonly A2uiMessage[]): string[] {
   }
   return [...names];
 }
+
+/** Media must come from the console's own site: a path such as /api/v1/…, or for an image an embedded picture. */
+export function mediaAllowed(messages: readonly A2uiMessage[]): boolean {
+  for (const message of messages) {
+    const update = message.updateComponents;
+    if (!isObject(update) || !Array.isArray(update.components)) continue;
+    for (const c of update.components) {
+      if (!isObject(c) || !['Image', 'Video', 'AudioPlayer'].includes(String(c.component))) continue;
+      const url = c.url;
+      if (typeof url !== 'string') return false;
+      const sitePath = url.startsWith('/') && !url.startsWith('//') && !/[\s\\]/.test(url);
+      const picture = c.component === 'Image' && /^data:image\/(?:png|jpeg|gif|webp);base64,/.test(url);
+      if (!sitePath && !picture) return false;
+    }
+  }
+  return true;
+}
+
+/** The components that open a modal, as `surfaceId/id`: clicking one opens the modal and sends nothing. */
+export function modalTriggers(messages: readonly A2uiMessage[]): Set<string> {
+  const out = new Set<string>();
+  for (const message of messages) {
+    const update = message.updateComponents;
+    if (!isObject(update) || !Array.isArray(update.components)) continue;
+    for (const c of update.components) {
+      if (isObject(c) && c.component === 'Modal' && typeof c.trigger === 'string') out.add(`${String(update.surfaceId)}/${c.trigger}`);
+    }
+  }
+  return out;
+}
