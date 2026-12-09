@@ -4,7 +4,12 @@ import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
 import { CommonSchemas } from '@a2ui/web_core/v1_0';
 import { z } from 'zod';
 import { Badge as UiBadge, type Tone as UiTone } from '../../../ui/Badge';
+import type { ReactNode } from 'react';
 import { chartKinds, chartRanges, ChartView } from './ChartView';
+import { DiagramView, TopologyView } from './diagrams';
+import { BarList as BarListView, Sparkline as SparklineView } from './figures';
+import { IncidentCardView, TimelineView } from './incidents';
+import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
 import { IconView } from './icons';
 import components from './components.json';
 import { catalogId } from './format';
@@ -12,7 +17,9 @@ import { catalogId } from './format';
 /**
  * The console's A2UI catalog: all of the basic catalog's components (styled through their CSS variables,
  * see `.picus-a2ui` in styles.css), with Icon drawn from the console's own icons, and Picus's own for what
- * operations answers are made of: Table, Stat, Badge, KeyValue and Chart. Media must come from the
+ * operations answers are made of: Table, Stat, Badge, KeyValue, Chart, Sparkline and BarList for figures,
+ * Grid, Section, Callout, Summary, CodeBlock and Steps for layout, Topology (live) and Diagram (drawn) for
+ * pictures of a system, and Timeline and IncidentCard for incidents. Media must come from the
  * console's own site (checked before rendering, see format.ts), and the openUrl function is left out: a
  * button only reports an event.
  */
@@ -22,7 +29,7 @@ type Tone = z.infer<typeof tones>;
 
 const uiTone = (tone: Tone): UiTone => (tone === 'good' ? 'ok' : tone === 'warn' ? 'warn' : tone === 'bad' ? 'bad' : 'neutral');
 
-const toneText: Record<NonNullable<Tone>, string> = { good: 'text-ok', warn: 'text-warn', bad: 'text-bad', neutral: 'text-fg' };
+const toneDot: Record<NonNullable<Tone>, string> = { good: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', neutral: 'bg-line-strong' };
 
 const display = (value: unknown): string => {
   if (value === null || value === undefined) return '';
@@ -78,14 +85,18 @@ const StatApi = {
   }),
 };
 
+// The figure itself stays in the text color; its tone is a dot by the label, so a row of figures reads calmly.
 const Stat = createComponentImplementation(StatApi, ({ props }) => (
-  <div className="flex min-w-[8rem] flex-[1_1_8rem] flex-col gap-0.5 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2">
-    <span className="truncate text-xs text-muted">{props.label}</span>
-    <span className={`font-mono text-xl font-semibold leading-7 tabular-nums ${toneText[props.tone ?? 'neutral']}`}>
-      {display(props.value)}
-      {props.unit && <span className="ml-0.5 text-[13px] font-normal text-muted">{props.unit}</span>}
+  <div data-tile className="flex min-w-[7.5rem] flex-[1_1_8rem] flex-col gap-0.5 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2">
+    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+      {props.tone && props.tone !== 'neutral' && <span className={`size-1.5 shrink-0 rounded-full ${toneDot[props.tone]}`} aria-hidden />}
+      <span className="truncate">{props.label}</span>
     </span>
-    {props.hint && <span className="text-xs leading-4 text-dim">{props.hint}</span>}
+    <span className="text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg">
+      {display(props.value)}
+      {props.unit && <span className="ml-0.5 text-[13px] font-normal tracking-normal text-muted">{props.unit}</span>}
+    </span>
+    <span className="min-h-4 text-xs leading-4 text-dim">{props.hint}</span>
   </div>
 ));
 
@@ -121,6 +132,14 @@ const IconApi = {
 
 const Icon = createComponentImplementation(IconApi, ({ props }) => <IconView name={props.name} />);
 
+const range = z.enum(Object.keys(chartRanges) as [keyof typeof chartRanges, ...(keyof typeof chartRanges)[]]).optional();
+const xy = z.union([z.string(), z.number()]);
+
+/** The children a child list resolved to, drawn. */
+type Kid = string | { id: string; basePath?: string };
+const drawKids = (kids: unknown, buildChild: (id: string, basePath?: string) => ReactNode): ReactNode[] =>
+  (Array.isArray(kids) ? (kids as Kid[]) : []).map(kid => (typeof kid === 'string' ? buildChild(kid) : buildChild(kid.id, kid.basePath)));
+
 const ChartApi = {
   name: 'Chart',
   schema: z.object({
@@ -128,16 +147,151 @@ const ChartApi = {
     title: CommonSchemas.DynamicString.optional(),
     unit: z.string().optional(),
     query: z.string().optional(),
-    range: z.enum(Object.keys(chartRanges) as [keyof typeof chartRanges, ...(keyof typeof chartRanges)[]]).optional(),
+    range,
     legend: z.string().optional(),
     items: z.array(z.object({ label: z.string(), value: z.number(), series: z.string().optional() })).optional(),
     value: z.number().optional(),
+    points: z.array(z.object({ x: xy, y: xy, value: z.number().optional(), series: z.string().optional(), label: z.string().optional() })).optional(),
+    links: z.array(z.object({ from: z.string(), to: z.string(), value: z.number() })).optional(),
   }),
 };
 
 const Chart = createComponentImplementation(ChartApi, ({ props }) => <ChartView {...props} />);
 
-const own: ReactCatalogComponent[] = [Table, Stat, Badge, KeyValue, Icon, Chart];
+const SparklineApi = {
+  name: 'Sparkline',
+  schema: z.object({
+    label: CommonSchemas.DynamicString.optional(),
+    query: z.string().optional(),
+    range,
+    values: z.array(z.number()).optional(),
+    unit: z.string().optional(),
+    tone: tones,
+  }),
+};
+
+const Sparkline = createComponentImplementation(SparklineApi, ({ props }) => <SparklineView {...props} />);
+
+const BarListApi = {
+  name: 'BarList',
+  schema: z.object({
+    title: CommonSchemas.DynamicString.optional(),
+    unit: z.string().optional(),
+    items: z.array(z.object({ label: z.string(), value: z.number(), hint: z.string().optional(), tone: tones })).optional(),
+    query: z.string().optional(),
+    legend: z.string().optional(),
+    limit: z.number().optional(),
+    max: z.number().optional(),
+    tone: tones,
+  }),
+};
+
+const BarList = createComponentImplementation(BarListApi, ({ props }) => <BarListView {...props} />);
+
+const layoutTones = z.enum(['info', 'good', 'warn', 'bad', 'neutral']).optional();
+
+const GridApi = {
+  name: 'Grid',
+  schema: z.object({ children: CommonSchemas.ChildList, columns: z.number().optional() }),
+};
+
+const Grid = createComponentImplementation(GridApi, ({ props, buildChild }) => <GridView columns={props.columns} kids={drawKids(props.children, buildChild)} />);
+
+const SectionApi = {
+  name: 'Section',
+  schema: z.object({
+    title: CommonSchemas.DynamicString,
+    subtitle: CommonSchemas.DynamicString.optional(),
+    icon: z.string().optional(),
+    children: CommonSchemas.ChildList,
+  }),
+};
+
+const Section = createComponentImplementation(SectionApi, ({ props, buildChild }) => (
+  <SectionView title={props.title} subtitle={props.subtitle} icon={props.icon} kids={drawKids(props.children, buildChild)} />
+));
+
+const CalloutApi = {
+  name: 'Callout',
+  schema: z.object({ text: CommonSchemas.DynamicString, title: CommonSchemas.DynamicString.optional(), tone: layoutTones }),
+};
+
+const Callout = createComponentImplementation(CalloutApi, ({ props }) => <CalloutView text={props.text} title={props.title} tone={props.tone} />);
+
+const SummaryApi = {
+  name: 'Summary',
+  schema: z.object({
+    title: CommonSchemas.DynamicString,
+    text: CommonSchemas.DynamicString.optional(),
+    status: CommonSchemas.DynamicString.optional(),
+    tone: layoutTones,
+    children: CommonSchemas.ChildList.optional(),
+  }),
+};
+
+const Summary = createComponentImplementation(SummaryApi, ({ props, buildChild }) => (
+  <SummaryView title={props.title} text={props.text} status={props.status} tone={props.tone} kids={drawKids(props.children, buildChild)} />
+));
+
+const CodeBlockApi = {
+  name: 'CodeBlock',
+  schema: z.object({ code: CommonSchemas.DynamicString, language: z.string().optional(), title: CommonSchemas.DynamicString.optional() }),
+};
+
+const CodeBlock = createComponentImplementation(CodeBlockApi, ({ props }) => <CodeView code={props.code} language={props.language} title={props.title} />);
+
+const StepsApi = {
+  name: 'Steps',
+  schema: z.object({
+    items: z.array(z.object({ title: z.string(), detail: z.string().optional(), state: z.enum(['done', 'current', 'pending', 'failed']).optional() })),
+  }),
+};
+
+const Steps = createComponentImplementation(StepsApi, ({ props }) => <StepsView items={props.items} />);
+
+const graphStatus = z.enum(['ok', 'warn', 'bad', 'unknown']).optional();
+
+const TopologyApi = {
+  name: 'Topology',
+  schema: z.object({ focus: z.string().optional(), depth: z.number().optional(), title: z.string().optional() }),
+};
+
+const Topology = createComponentImplementation(TopologyApi, ({ props }) => <TopologyView focus={props.focus} depth={props.depth} title={props.title} />);
+
+const DiagramApi = {
+  name: 'Diagram',
+  schema: z.object({
+    title: z.string().optional(),
+    direction: z.enum(['LR', 'TB']).optional(),
+    nodes: z.array(z.object({ id: z.string(), label: z.string(), kind: z.string().optional(), sub: z.string().optional(), group: z.string().optional(), status: graphStatus })),
+    edges: z.array(z.object({ from: z.string(), to: z.string(), label: z.string().optional(), dashed: z.boolean().optional(), status: graphStatus })),
+  }),
+};
+
+const Diagram = createComponentImplementation(DiagramApi, ({ props }) => <DiagramView {...props} />);
+
+const TimelineApi = {
+  name: 'Timeline',
+  schema: z.object({
+    title: z.string().optional(),
+    incident: z.number().optional(),
+    limit: z.number().optional(),
+    items: z.array(z.object({ time: z.string(), title: z.string(), detail: z.string().optional(), tone: layoutTones })).optional(),
+  }),
+};
+
+const Timeline = createComponentImplementation(TimelineApi, ({ props }) => <TimelineView {...props} />);
+
+const IncidentCardApi = {
+  name: 'IncidentCard',
+  schema: z.object({ incident: z.number() }),
+};
+
+const IncidentCard = createComponentImplementation(IncidentCardApi, ({ props }) => <IncidentCardView incident={props.incident} />);
+
+const own: ReactCatalogComponent[] = [
+  Table, Stat, Badge, KeyValue, Icon, Chart, Sparkline, BarList, Grid, Section, Callout, Summary, CodeBlock, Steps, Topology, Diagram, Timeline, IncidentCard,
+];
 const ownNames = new Set(own.map(c => c.name));
 const names = new Set(components.components);
 const basic = [...basicCatalog.components.values()].filter(c => names.has(c.name) && !ownNames.has(c.name));

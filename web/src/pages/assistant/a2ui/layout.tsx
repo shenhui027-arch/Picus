@@ -1,0 +1,201 @@
+import { Check, CircleAlert, CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react';
+import type { CSSProperties, ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { CopyButton } from '../../../ui/CopyButton';
+import { highlight, type TokenKind } from './highlight';
+import { IconView } from './icons';
+import { TextMarkdown } from './markdown';
+
+/**
+ * Layout of an interface: grids, titled sections, callouts, a headline, code and steps. The model picks
+ * them and fills in the words; spacing, type and color are decided here, so every answer is laid out
+ * the same way.
+ */
+
+export type LayoutTone = 'info' | 'good' | 'warn' | 'bad' | 'neutral';
+
+const toneStyle: Record<LayoutTone, { ink: string; soft: string; edge: string; Icon: typeof Info }> = {
+  info: { ink: 'text-info', soft: 'bg-info-soft', edge: 'var(--color-info)', Icon: Info },
+  good: { ink: 'text-ok', soft: 'bg-ok-soft', edge: 'var(--color-ok)', Icon: CircleCheck },
+  warn: { ink: 'text-warn', soft: 'bg-warn-soft', edge: 'var(--color-warn)', Icon: TriangleAlert },
+  bad: { ink: 'text-bad', soft: 'bg-bad-soft', edge: 'var(--color-bad)', Icon: CircleX },
+  neutral: { ink: 'text-muted', soft: 'bg-panel-2/60', edge: 'var(--color-line-strong)', Icon: CircleAlert },
+};
+
+/**
+ * Columns that fill the width: as many as `columns` while each stays at least `min` wide, fewer on a
+ * narrow screen, one on a phone.
+ */
+export function GridView({ columns = 2, kids }: { columns?: number; kids: ReactNode[] }) {
+  const n = Math.min(Math.max(Math.round(columns), 1), 4);
+  // Three or four columns hold figures, which stay legible narrower; one or two hold charts.
+  const least = n >= 3 ? '8.5rem' : '13rem';
+  const style = {
+    '--picus-cols': `repeat(auto-fit, minmax(min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n}))), 1fr))`,
+  } as CSSProperties;
+  // On a phone a grid of figures becomes one column of wide rows rather than leaving a cell alone.
+  return (
+    <div className="@container">
+      <div className="picus-a2ui-grid grid gap-3 [grid-template-columns:var(--picus-cols)] @max-[30rem]:grid-cols-1" style={style}>
+        {kids}
+      </div>
+    </div>
+  );
+}
+
+/** A titled part of an interface. */
+export function SectionView({ title, subtitle, icon, kids }: { title: string; subtitle?: string; icon?: string; kids: ReactNode[] }) {
+  return (
+    <section className="flex flex-col gap-3 pt-1">
+      <header className="flex min-w-0 items-center gap-2">
+        {icon && (
+          <span className="flex w-5 shrink-0 justify-center text-accent-fg">
+            <IconView name={icon} size={16} inherit />
+          </span>
+        )}
+        <h3 className="m-0 shrink-0 text-sm font-semibold text-fg">{title}</h3>
+        {subtitle && <span className="min-w-0 shrink truncate text-xs text-dim">{subtitle}</span>}
+        <span className="h-px min-w-4 flex-1 bg-line" aria-hidden />
+      </header>
+      <div className="flex flex-col gap-3">{kids}</div>
+    </section>
+  );
+}
+
+/** A note set apart: a finding, a caution, a risk. */
+export function CalloutView({ tone = 'info', title, text }: { tone?: LayoutTone; title?: string; text: string }) {
+  const style = toneStyle[tone];
+  return (
+    <div
+      className={`flex gap-2.5 rounded-lg border border-l-[3px] border-panel-2 px-3 py-2.5 text-[13px] leading-5 ${style.soft}`}
+      style={{ borderLeftColor: style.edge, background: `color-mix(in oklab, ${style.edge} 7%, transparent)` }}
+    >
+      <style.Icon size={16} aria-hidden className={`mt-0.5 shrink-0 ${style.ink}`} />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        {title && <span className="font-semibold text-fg">{title}</span>}
+        <div className="text-fg/90">
+          <TextMarkdown markdown={text} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The headline of an answer: what is going on in one line, its status, and the figures under it. */
+export function SummaryView({ title, text, tone = 'neutral', status, kids }: { title: string; text?: string; tone?: LayoutTone; status?: string; kids: ReactNode[] }) {
+  const style = toneStyle[tone];
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-start gap-3">
+        <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${style.soft} ${style.ink}`}>
+          <style.Icon size={18} aria-hidden />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="m-0 text-base font-semibold leading-6 text-fg">{title}</h2>
+            {status && <span className={`rounded-full px-2 py-px text-[11px] font-medium ${style.soft} ${style.ink}`}>{status}</span>}
+          </div>
+          {text && (
+            <div className="text-[13px] leading-5 text-muted">
+              <TextMarkdown markdown={text} />
+            </div>
+          )}
+        </div>
+      </div>
+      {/* The figures under a headline form one strip, divided by hairlines however they wrap. */}
+      {kids.length > 0 && <div className="picus-a2ui-strip grid gap-px overflow-hidden rounded-xl border border-panel-2 bg-bg/30">{kids}</div>}
+    </div>
+  );
+}
+
+const tokenClass: Record<TokenKind, string> = {
+  keyword: 'text-accent-fg',
+  string: 'text-ok',
+  number: 'text-warn',
+  comment: 'italic text-dim',
+};
+
+/** A command, a configuration or a log excerpt, to read and copy. */
+export function CodeView({ code, language, title }: { code: string; language?: string; title?: string }) {
+  const { t } = useTranslation('assistant');
+  return (
+    <figure className="m-0 overflow-hidden rounded-xl border border-panel-2 bg-code-bg">
+      <figcaption className="flex h-9 items-center gap-2 border-b border-panel-2 pl-3 pr-1.5">
+        <span className="min-w-0 flex-1 truncate text-xs text-muted">{title}</span>
+        {language && <span className="shrink-0 font-mono text-[11px] uppercase text-dim">{language}</span>}
+        <CopyButton text={code} label={t('a2ui.copyCode')} showText={false} size="sm" />
+      </figcaption>
+      {/* A long line scrolls sideways; the fade at the right edge says there is more. */}
+      <div className="relative">
+        <pre className="m-0 max-h-80 overflow-auto px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">
+          <code>
+            {highlight(code, language).map((token, index) =>
+              token.kind ? (
+                <span key={index} className={tokenClass[token.kind]}>
+                  {token.text}
+                </span>
+              ) : (
+                token.text
+              ),
+            )}
+          </code>
+        </pre>
+        <span className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-code-bg to-transparent" aria-hidden />
+      </div>
+    </figure>
+  );
+}
+
+export type StepState = 'done' | 'current' | 'pending' | 'failed';
+
+export interface StepItem {
+  title: string;
+  detail?: string;
+  state?: StepState;
+}
+
+const stepMark: Record<StepState, ReactNode> = {
+  done: (
+    <span className="flex size-5 items-center justify-center rounded-full bg-ok-soft text-ok">
+      <Check size={12} strokeWidth={3} aria-hidden />
+    </span>
+  ),
+  current: (
+    <span className="flex size-5 items-center justify-center rounded-full bg-accent-soft ring-[3px] ring-accent/15">
+      <span className="picus-a2ui-current size-2 rounded-full bg-accent-fg" />
+    </span>
+  ),
+  pending: (
+    <span className="flex size-5 items-center justify-center">
+      <span className="size-3 rounded-full border-2 border-line-strong" />
+    </span>
+  ),
+  failed: (
+    <span className="flex size-5 items-center justify-center rounded-full bg-bad-soft text-bad">
+      <X size={12} strokeWidth={3} aria-hidden />
+    </span>
+  ),
+};
+
+/** A procedure and how far it has got. */
+export function StepsView({ items }: { items: StepItem[] }) {
+  return (
+    <ol className="m-0 flex list-none flex-col p-0">
+      {items.map((item, index) => {
+        const state = item.state ?? 'pending';
+        return (
+          <li key={index} className="relative flex gap-2.5 pb-3 last:pb-0">
+            {index < items.length - 1 && (
+              <span className={`absolute bottom-0 left-[9.25px] top-6 w-[1.5px] rounded-full ${state === 'done' ? 'bg-ok/45' : 'bg-line-strong'}`} aria-hidden />
+            )}
+            <span className="relative mt-px flex shrink-0">{stepMark[state]}</span>
+            <div className="flex min-w-0 flex-col gap-0.5 pt-px">
+              <span className={`text-[13px] leading-5 ${state === 'pending' ? 'text-muted' : 'font-medium text-fg'} ${state === 'failed' ? 'text-bad-text' : ''}`}>{item.title}</span>
+              {item.detail && <span className="text-xs leading-5 text-muted">{item.detail}</span>}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

@@ -57,6 +57,11 @@ describe('uiText', () => {
       { id: 'c', component: 'Chart', kind: 'line', title: 'CPU', query: 'up' },
       { id: 'b', component: 'Button', child: 'root', action: { event: { name: 'go' } } },
     ] })).toBe('磁盘告警\n\n使用率: 93%\n\n- 主机: db-1\n\na\tb\n1\tx\n\nCPU');
+    expect(uiText({ components: [
+      { id: 'root', component: 'Summary', title: '连接池将满', text: '慢查询堆积' },
+      { id: 's', component: 'Steps', items: [{ title: '定位' }, { title: '扩容' }] },
+      { id: 'b', component: 'BarList', unit: '%', items: [{ label: 'web-1', value: 80 }] },
+    ] })).toBe('连接池将满：慢查询堆积\n\n- 定位\n- 扩容\n\n- web-1: 80%');
   });
 });
 

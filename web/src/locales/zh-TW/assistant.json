@@ -353,6 +353,22 @@
     "failed": "這部分介面無法顯示",
     "action": "介面操作",
     "chartFailed": "圖表查詢失敗：{{error}}",
-    "chartEmpty": "這段時間沒有資料"
+    "chartEmpty": "這段時間沒有資料",
+    "copyCode": "複製程式碼",
+    "topology": "服務拓撲",
+    "topologyAround": "{{name}} 的上下游",
+    "topologyFailed": "拓撲讀取失敗：{{error}}",
+    "topologyMissing": "拓撲裡沒有找到「{{name}}」",
+    "openTopology": "在拓撲頁檢視",
+    "live": "即時",
+    "sketch": "示意",
+    "incidentFailed": "事件 #{{id}} 讀取失敗：{{error}}",
+    "incidentMissing": "沒有找到事件 #{{id}}",
+    "incident": {
+      "service": "服務",
+      "duration": "持續",
+      "alerts": "告警",
+      "assignee": "處理人"
+    }
   }
 }

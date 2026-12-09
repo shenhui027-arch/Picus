@@ -2,13 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChartSkeleton } from '../../../ui/ChartSkeleton';
-import type { ChartBlockData, ChartKind, ResolvedField } from '../../reports/types';
+import type { ChartBlockData, ChartKind, ChartPoint, ChartSankeyLink, ResolvedField } from '../../reports/types';
 import { rangeQuery, seriesName, type RangeSeries } from '../../telemetry/metricsApi';
 
 // The report pages' chart renderer: the same ECharts look, legend and table toggle.
 const ChartBlock = lazy(() => import('../../reports/blocks/chart/ChartBlock'));
 
-export const chartKinds = ['line', 'area', 'bar', 'stacked_bar', 'pie', 'donut', 'gauge', 'progress'] as const;
+export const chartKinds = ['line', 'area', 'bar', 'stacked_bar', 'pie', 'donut', 'gauge', 'progress', 'heatmap', 'scatter', 'sankey'] as const;
 export const chartRanges = { '15m': 15 * 60, '1h': 60 * 60, '6h': 6 * 60 * 60, '24h': 24 * 60 * 60, '7d': 7 * 24 * 60 * 60 } as const;
 
 export interface ChartItem {
@@ -26,6 +26,51 @@ export interface ChartProps {
   legend?: string;
   items?: ChartItem[];
   value?: number;
+  points?: ChartPoint[];
+  links?: ChartSankeyLink[];
+}
+
+/** The window a component's query covers, fixed when it is first drawn. */
+export function useWindow(range: keyof typeof chartRanges | undefined) {
+  const [span] = useState(() => {
+    const end = Math.floor(Date.now() / 1000);
+    return { start: end - chartRanges[range ?? '1h'], end };
+  });
+  return span;
+}
+
+/** The series a component's PromQL query returns over its window; the numbers come from the metrics source, never from the model. */
+export function useSeries(query: string | undefined, range: keyof typeof chartRanges | undefined, enabled = true) {
+  const span = useWindow(range);
+  const q = query?.trim() ?? '';
+  return useQuery({ ...rangeQuery(q, span), enabled: enabled && q !== '' });
+}
+
+/** Heatmap columns a query is averaged into, at most; each is a whole number of clock minutes. */
+const heatColumns = 18;
+const heatSteps = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440].map(m => m * 60_000);
+
+/** One row per series, the window cut into columns, each cell the mean of its samples. */
+function heatPoints(named: { name: string; points: [number, number | null][] }[]): ChartPoint[] {
+  const times = named.flatMap(s => s.points.map(p => p[0]));
+  if (times.length === 0) return [];
+  const span = Math.max(...times) - Math.min(...times);
+  const width = heatSteps.find(step => span / step <= heatColumns) ?? heatSteps[heatSteps.length - 1];
+  // Columns start on the clock (on the hour for hour-wide ones), so the axis reads 20:00, 22:00.
+  const start = Math.floor(Math.min(...times) / width) * width;
+  const last = Math.floor((Math.max(...times) - start) / width);
+  return named.flatMap(s => {
+    const cells = new Map<number, { sum: number; n: number }>();
+    for (const [t, v] of s.points) {
+      if (v === null) continue;
+      const column = Math.min(last, Math.floor((t - start) / width));
+      const cell = cells.get(column) ?? { sum: 0, n: 0 };
+      cell.sum += v;
+      cell.n += 1;
+      cells.set(column, cell);
+    }
+    return [...cells].sort((a, b) => a[0] - b[0]).map(([column, cell]) => ({ x: Math.round(start + column * width), y: s.name, value: cell.sum / cell.n }));
+  });
 }
 
 const maxSeries = 8;
@@ -40,7 +85,7 @@ function reportUnit(unit: string | undefined, gauge: boolean): string | undefine
   return unit?.trim();
 }
 
-const lastValue = (points: [number, number | null][]): number | null => {
+export const lastValue = (points: [number, number | null][]): number | null => {
   for (let i = points.length - 1; i >= 0; i -= 1) if (points[i][1] !== null) return points[i][1];
   return null;
 };
@@ -50,6 +95,13 @@ export function chartData(props: ChartProps, series: RangeSeries[] | null): Char
   const { kind } = props;
   const unit = reportUnit(props.unit, kind === 'gauge' || kind === 'progress');
   const named = (series ?? []).slice(0, maxSeries).map(s => ({ name: seriesName(props.legend ?? '', s.labels), points: s.points }));
+  if (kind === 'scatter') return props.points?.length ? { kind, unit, points: props.points } : null;
+  if (kind === 'sankey') return props.links?.length ? { kind, unit, links: props.links } : null;
+  if (kind === 'heatmap') {
+    if (props.points?.length) return { kind, unit, points: props.points };
+    const points = heatPoints(named);
+    return points.length ? { kind, unit, time_x: true, points } : null;
+  }
   if (kind === 'line' || kind === 'area') {
     if (named.length === 0) return null;
     return { kind, unit, time_x: true, series: named.map(s => ({ label: s.name, points: s.points, unit })) };
@@ -74,13 +126,9 @@ export function chartData(props: ChartProps, series: RangeSeries[] | null): Char
 /** A chart in an interface block. With a query it reads the metrics source itself, so the numbers are never the model's. */
 export function ChartView(props: ChartProps) {
   const { t } = useTranslation('assistant');
-  const [range] = useState(() => {
-    const end = Math.floor(Date.now() / 1000);
-    return { start: end - chartRanges[props.range ?? '1h'], end };
-  });
-  const query = props.query?.trim() ?? '';
-  const live = query !== '' && !(props.items?.length || (props.value !== undefined && (props.kind === 'gauge' || props.kind === 'progress')));
-  const result = useQuery({ ...rangeQuery(query, range), enabled: live });
+  const own = Boolean(props.items?.length || props.points?.length || props.links?.length || (props.value !== undefined && (props.kind === 'gauge' || props.kind === 'progress')));
+  const live = (props.query?.trim() ?? '') !== '' && !own;
+  const result = useSeries(props.query, props.range, live);
 
   let body;
   if (live && result.isPending) body = <ChartSkeleton height={180} />;

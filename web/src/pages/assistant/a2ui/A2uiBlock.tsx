@@ -1,24 +1,12 @@
-import { A2uiSurface, MarkdownComponentContext, type MarkdownComponentProps, type ReactCatalogComponent } from '@a2ui/react';
+import { A2uiSurface, MarkdownComponentContext, type ReactCatalogComponent } from '@a2ui/react';
 import { MessageProcessor, type ActionPayload, type ProcessableMessagePayload, type SurfaceModel } from '@a2ui/web_core';
 import { TriangleAlert } from 'lucide-react';
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { assistantCatalog } from './catalog';
 import { useA2uiReply } from './context';
+import { TextMarkdown } from './markdown';
 import { actionMessage, componentNames, mediaAllowed, modalTriggers, surfaceMessages, uiText, type UiArgs } from './format';
-
-/** `Text` Markdown: inline formatting and short lists, in the reply's type. */
-function TextMarkdown({ markdown }: MarkdownComponentProps) {
-  return (
-    <div className="picus-a2ui-md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img', 'a']} unwrapDisallowed>
-        {markdown}
-      </ReactMarkdown>
-    </div>
-  );
-}
 
 /** What a button says it does: its event's userMessage, else the text on it, else the event name. */
 function actionLabel(surface: SurfaceModel<ReactCatalogComponent> | undefined, action: ActionPayload): string {

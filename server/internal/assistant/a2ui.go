@@ -38,17 +38,22 @@ const (
 
 // showUIDescription tells the model what the tool shows and how. It is the tool's declaration, the
 // same on every turn, so it stays in the cached prefix.
-const showUIDescription = "在控制台用卡片、表格、指标、图表、按钮或小表单展示结果，代替大段文字或 Markdown 表格。界面显示在你这一轮文字回答的后面；调用成功后再用一两句话给出结论，不要重复界面里的数字。简单的回答不要用；每轮最多 3 次。\n" +
-	"- components：组件平铺列出，id 唯一，入口组件的 id 是 root，用 child/children 引用其他组件的 id。\n" +
-	"- 布局：Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，Modal{trigger,content}（trigger 是一个 Button，点它只弹出 content，不回传），Divider。\n" +
-	"- 内容：Text{text,variant:body|caption}（text 可用简单 Markdown），Table{columns:[..],rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，" +
-	"Icon{name:check|close|error|warning|info|help|refresh|search|settings|lock|person|home|folder|mail|star|…}，Image/Video/AudioPlayer{url}（url 只能是站内路径 /…）。tone 取 good|warn|bad|neutral。\n" +
-	"- 图表 Chart{kind,title?,unit?（%、ms、s、bytes 等）} 加一种数据：query（PromQL）+range:15m|1h|6h|24h|7d+legend?（如 \"{{instance}}\"），界面实时查询；或 items:[{label,value,series?}]；或 value（0–100）。" +
-	"kind：line|area 只用 query；bar|stacked_bar|pie|donut 用 items 或 query（取各序列最新值）；gauge|progress 用 value 或 query。趋势一律用 query，不要把数据点抄进来。\n" +
-	"- 输入：Button{child,variant:primary|default|borderless,action}，TextField{label,value}，CheckBox{label,value}，ChoicePicker{label,options:[{label,value}],value,variant:mutuallyExclusive|multipleSelection}，Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}。" +
-	`输入组件的 value 写 {"@path":"/字段"}，初值放进 data；按钮的 action 写 {"event":{"name":"动作名","userMessage":"按钮做什么","context":{"键":{"@path":"/字段"}}}}。` + "\n" +
-	"- 用户点了按钮，下一条消息是 ```a2ui-action 块，含 name 和 context，据此继续。按钮只表达用户的选择，改动仍要走原有的审批工具。\n" +
-	"- 只放已查到的真实数据，不要编造。"
+const showUIDescription = "在控制台用卡片、表格、指标、图表、按钮或小表单展示结果，代替大段文字或 Markdown 表格。界面接在你这一轮文字回答后面；调用成功后用一两句话给结论，不要重复界面里的数字。简单回答不用；每轮最多 3 次。\n" +
+	"- components 平铺列出，id 唯一，入口 id 为 root，用 child/children 引用其他 id。只放已查到的真实数据。\n" +
+	"- 排版：根用 Card；先 Summary 讲结论，指标放进 Grid，内容多用 Section 分区或 Tabs，风险用 Callout。少而精。\n" +
+	"- 布局：Summary{title,text?,status?,tone?,children?}，Grid{children,columns?:1–4}，Section{title,subtitle?,icon?,children}，Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，Modal{trigger,content}（trigger 是 Button，只弹出不回传），Divider。\n" +
+	"- 内容：Text{text,variant?:body|caption}（简单 Markdown），Callout{text,title?,tone?}，Table{columns,rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，CodeBlock{code,language?,title?}，" +
+	"Steps{items:[{title,detail?,state?:done|current|pending|failed}]}，Icon{name:check|warning|error|info|search|settings|…}，Image/Video/AudioPlayer{url}（只能站内路径 /…）。tone：good|warn|bad|neutral，Summary/Callout 另有 info。\n" +
+	"- 实时数据用 query（PromQL）+range?:15m|1h|6h|24h|7d+legend?（如 \"{{instance}}\"），界面自己查，不要把数据点抄进来。\n" +
+	"- Chart{kind,title?,unit?}：line|area 用 query；bar|stacked_bar|pie|donut 用 query（各序列最新值）或 items:[{label,value,series?}]；gauge|progress 用 query 或 value；" +
+	"heatmap 用 query（每序列一行）或 points:[{x,y,value}]；scatter 用 points:[{x,y,series?}]；sankey 用 links:[{from,to,value}]。\n" +
+	"- Sparkline{label?,query,unit?,tone?}：最新值加小趋势线。BarList{title?,unit?,query 或 items:[{label,value,hint?}],limit?}：排行。\n" +
+	"- 系统图：讲依赖、影响面优先用 Topology{focus:服务名,depth?:1–3}（实测拓扑，界面实时读）；讲方案或推测的链路才用 Diagram{title?,direction?:LR|TB,nodes:[{id,label,kind?,sub?,group?,status?:ok|warn|bad}],edges:[{from,to,label?,dashed?}]}，" +
+	"kind：service|gateway|database|cache|queue|storage|host|user|client|external|cloud|function|network，group 是分层（如 接入层/应用层/数据层），按首次出现自上而下排。\n" +
+	"- 事件：IncidentCard{incident:事件号}；Timeline{incident:事件号,limit?} 读事件自身的经过，或 Timeline{items:[{time,title,detail?,tone?}]} 列你查到的事。\n" +
+	"- 输入：Button{child,variant?:primary|borderless,action}，TextField/CheckBox{label,value}，ChoicePicker{label,options:[{label,value}],value,variant?:mutuallyExclusive|multipleSelection}，Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}。" +
+	`value 写 {"@path":"/字段"}，初值放 data；action 写 {"event":{"name":..,"userMessage":"按钮做什么","context":{"键":{"@path":"/字段"}}}}。` +
+	"用户点按钮后，下一条消息是 ```a2ui-action 块（name、context）。按钮只表达选择，改动仍走审批工具。"
 
 const showUISchema = `{
   "type": "object",
@@ -99,7 +104,31 @@ var a2uiCatalog = map[string]a2uiComponent{
 	"Stat":          {required: []string{"label", "value"}},
 	"Badge":         {required: []string{"text"}},
 	"KeyValue":      {required: []string{"items"}},
+	"Sparkline":     {},
+	"BarList":       {},
+	"Grid":          {required: []string{"children"}, children: true},
+	"Section":       {required: []string{"title", "children"}, children: true},
+	"Callout":       {required: []string{"text"}},
+	"Summary":       {required: []string{"title"}, children: true},
+	"CodeBlock":     {required: []string{"code"}},
+	"Steps":         {required: []string{"items"}},
+	"Topology":      {},
+	"Diagram":       {required: []string{"nodes", "edges"}},
+	"Timeline":      {},
+	"IncidentCard":  {required: []string{"incident"}},
 }
+
+// a2uiDiagramKinds are the parts a Diagram draws, each with its own icon in the console.
+var a2uiDiagramKinds = []string{"service", "gateway", "database", "cache", "queue", "storage", "host", "user", "client", "external", "cloud", "function", "network"}
+
+// a2uiMaxDiagramNodes bounds a drawn diagram; a bigger system belongs on the topology page.
+const a2uiMaxDiagramNodes = 30
+
+// a2uiTones are the tones a component may take: the figures' four, and info as well for the notes.
+var (
+	a2uiTones     = []string{"good", "warn", "bad", "neutral"}
+	a2uiNoteTones = []string{"info", "good", "warn", "bad", "neutral"}
+)
 
 // showUIArgs are the arguments of show_ui: one interface.
 type showUIArgs struct {
@@ -187,6 +216,37 @@ func checkA2UIComponent(c map[string]json.RawMessage) (string, error) {
 		if err := checkA2UIChart(c); err != nil {
 			return id, fmt.Errorf("%s：%w", id, err)
 		}
+	case "Sparkline", "BarList":
+		if err := checkA2UIFigure(name, c); err != nil {
+			return id, fmt.Errorf("%s：%w", id, err)
+		}
+	case "Topology", "Diagram", "Timeline", "IncidentCard":
+		if err := checkA2UIPicture(name, c); err != nil {
+			return id, fmt.Errorf("%s：%w", id, err)
+		}
+	case "Steps":
+		var steps []struct {
+			Title string `json:"title"`
+			State string `json:"state"`
+		}
+		if json.Unmarshal(c["items"], &steps) != nil || len(steps) == 0 {
+			return id, fmt.Errorf("%s：Steps 的 items 是 [{title,detail?,state?}] 的列表", id)
+		}
+		for _, step := range steps {
+			if step.Title == "" || (step.State != "" && !slices.Contains([]string{"done", "current", "pending", "failed"}, step.State)) {
+				return id, fmt.Errorf("%s：Steps 每项要有 title，state 只能是 done|current|pending|failed", id)
+			}
+		}
+	}
+	if raw, ok := c["tone"]; ok {
+		allowed := a2uiTones
+		if name == "Summary" || name == "Callout" {
+			allowed = a2uiNoteTones
+		}
+		var tone string
+		if json.Unmarshal(raw, &tone) != nil || !slices.Contains(allowed, tone) {
+			return id, fmt.Errorf("%s：tone 只能是 %s", id, strings.Join(allowed, "|"))
+		}
 	}
 	return id, nil
 }
@@ -208,6 +268,109 @@ func a2uiMediaURL(url string, image bool) bool {
 	return false
 }
 
+// checkA2UIPicture checks the components that picture a system or an incident: a topology's depth, a
+// diagram's parts and arrows, and the incident a card or timeline reads.
+func checkA2UIPicture(name string, c map[string]json.RawMessage) error {
+	data, _ := json.Marshal(c)
+	var pic struct {
+		Depth    *int `json:"depth"`
+		Incident *int `json:"incident"`
+		Nodes    []struct {
+			ID    string `json:"id"`
+			Label string `json:"label"`
+			Kind  string `json:"kind"`
+		} `json:"nodes"`
+		Edges []struct {
+			From string `json:"from"`
+			To   string `json:"to"`
+		} `json:"edges"`
+		Items []struct {
+			Time  string `json:"time"`
+			Title string `json:"title"`
+			Tone  string `json:"tone"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(data, &pic); err != nil {
+		return fmt.Errorf("%s 的属性类型不对：%v", name, err)
+	}
+	switch name {
+	case "Topology":
+		if pic.Depth != nil && (*pic.Depth < 1 || *pic.Depth > 3) {
+			return errors.New("Topology 的 depth 只能是 1–3")
+		}
+	case "Diagram":
+		if len(pic.Nodes) == 0 || len(pic.Nodes) > a2uiMaxDiagramNodes {
+			return fmt.Errorf("Diagram 要有 1–%d 个 nodes；更大的系统用 Topology", a2uiMaxDiagramNodes)
+		}
+		ids := map[string]bool{}
+		for _, n := range pic.Nodes {
+			if n.ID == "" || n.Label == "" || ids[n.ID] {
+				return errors.New("Diagram 的 nodes 每项要有唯一的 id 和 label")
+			}
+			if n.Kind != "" && !slices.Contains(a2uiDiagramKinds, n.Kind) {
+				return fmt.Errorf("Diagram 节点 %s 的 kind 只能是 %s", n.ID, strings.Join(a2uiDiagramKinds, "|"))
+			}
+			ids[n.ID] = true
+		}
+		for _, e := range pic.Edges {
+			if !ids[e.From] || !ids[e.To] {
+				return fmt.Errorf("Diagram 的连线 %s→%s 指向了不存在的节点", e.From, e.To)
+			}
+		}
+	case "Timeline":
+		if pic.Incident == nil && len(pic.Items) == 0 {
+			return errors.New("Timeline 要有 incident（事件号）或 items")
+		}
+		if pic.Incident != nil && *pic.Incident <= 0 {
+			return errors.New("Timeline 的 incident 是事件号（正整数）")
+		}
+		for _, item := range pic.Items {
+			if item.Time == "" || item.Title == "" || (item.Tone != "" && !slices.Contains(a2uiNoteTones, item.Tone)) {
+				return fmt.Errorf("Timeline 的 items 每项要有 time 和 title，tone 只能是 %s", strings.Join(a2uiNoteTones, "|"))
+			}
+		}
+	case "IncidentCard":
+		if pic.Incident == nil || *pic.Incident <= 0 {
+			return errors.New("IncidentCard 的 incident 是事件号（正整数）")
+		}
+	}
+	return nil
+}
+
+// checkA2UIFigure checks that a Sparkline or BarList has its data: a query, or values / items of its own.
+func checkA2UIFigure(name string, c map[string]json.RawMessage) error {
+	data, _ := json.Marshal(c)
+	var fig struct {
+		Query  string    `json:"query"`
+		Range  string    `json:"range"`
+		Values []float64 `json:"values"`
+		Items  []struct {
+			Label string          `json:"label"`
+			Value json.RawMessage `json:"value"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(data, &fig); err != nil {
+		return fmt.Errorf("%s 的属性类型不对：%v", name, err)
+	}
+	if fig.Range != "" && !slices.Contains(a2uiChartRanges, fig.Range) {
+		return fmt.Errorf("%s 的 range 只能是 %s", name, strings.Join(a2uiChartRanges, "|"))
+	}
+	for _, item := range fig.Items {
+		var v float64
+		if item.Label == "" || json.Unmarshal(item.Value, &v) != nil {
+			return fmt.Errorf("%s 的 items 每项要有 label 和数值 value", name)
+		}
+	}
+	hasQuery := strings.TrimSpace(fig.Query) != ""
+	if name == "Sparkline" && !hasQuery && len(fig.Values) < 2 {
+		return errors.New("Sparkline 要有 query（PromQL），或至少两个数的 values")
+	}
+	if name == "BarList" && !hasQuery && len(fig.Items) == 0 {
+		return errors.New("BarList 要有 query 或 items")
+	}
+	return nil
+}
+
 // a2uiChartRanges are the windows a Chart query may cover.
 var a2uiChartRanges = []string{"15m", "1h", "6h", "24h", "7d"}
 
@@ -223,7 +386,16 @@ func checkA2UIChart(c map[string]json.RawMessage) error {
 			Label string          `json:"label"`
 			Value json.RawMessage `json:"value"`
 		} `json:"items"`
-		Value *float64 `json:"value"`
+		Value  *float64 `json:"value"`
+		Points []struct {
+			X json.RawMessage `json:"x"`
+			Y json.RawMessage `json:"y"`
+		} `json:"points"`
+		Links []struct {
+			From  string          `json:"from"`
+			To    string          `json:"to"`
+			Value json.RawMessage `json:"value"`
+		} `json:"links"`
 	}
 	if err := json.Unmarshal(data, &chart); err != nil {
 		return fmt.Errorf("Chart 的属性类型不对：%v", err)
@@ -238,7 +410,30 @@ func checkA2UIChart(c map[string]json.RawMessage) error {
 			return errors.New("Chart 的 items 每项要有 label 和数值 value")
 		}
 	}
+	for _, p := range chart.Points {
+		if len(p.X) == 0 || len(p.Y) == 0 {
+			return errors.New("Chart 的 points 每项要有 x 和 y")
+		}
+	}
+	for _, l := range chart.Links {
+		var v float64
+		if l.From == "" || l.To == "" || json.Unmarshal(l.Value, &v) != nil {
+			return errors.New("Chart 的 links 每项要有 from、to 和数值 value")
+		}
+	}
 	switch chart.Kind {
+	case "heatmap":
+		if !hasQuery && len(chart.Points) == 0 {
+			return errors.New("heatmap 图要有 query 或 points")
+		}
+	case "scatter":
+		if len(chart.Points) == 0 {
+			return errors.New("scatter 图要有 points")
+		}
+	case "sankey":
+		if len(chart.Links) == 0 {
+			return errors.New("sankey 图要有 links")
+		}
 	case "line", "area":
 		if !hasQuery {
 			return fmt.Errorf("%s 图只能用 query（PromQL）取数", chart.Kind)
@@ -252,7 +447,7 @@ func checkA2UIChart(c map[string]json.RawMessage) error {
 			return fmt.Errorf("%s 图要有 query 或 value", chart.Kind)
 		}
 	default:
-		return fmt.Errorf("Chart 的 kind 只能是 line|area|bar|stacked_bar|pie|donut|gauge|progress，收到 %q", chart.Kind)
+		return fmt.Errorf("Chart 的 kind 只能是 line|area|bar|stacked_bar|pie|donut|gauge|progress|heatmap|scatter|sankey，收到 %q", chart.Kind)
 	}
 	return nil
 }
@@ -270,8 +465,7 @@ func a2uiChildren(c map[string]json.RawMessage) ([]string, error) {
 		}
 		ids = append(ids, id)
 	}
-	if def.children {
-		raw := bytes.TrimSpace(c["children"])
+	if raw := bytes.TrimSpace(c["children"]); def.children && len(raw) > 0 {
 		if bytes.HasPrefix(raw, []byte("{")) {
 			var template struct {
 				ComponentID string `json:"componentId"`
