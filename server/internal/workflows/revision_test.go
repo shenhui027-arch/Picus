@@ -127,6 +127,10 @@ func (fakeIncidents) Incident(_ context.Context, id int64) (incidents.Incident, 
 	return incidents.Incident{ID: id}, nil
 }
 
+func (fakeIncidents) OnHost(context.Context, string, time.Time) ([]incidents.Incident, error) {
+	return nil, nil
+}
+
 type realEnv struct {
 	*env
 	handler http.Handler

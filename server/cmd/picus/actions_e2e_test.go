@@ -56,6 +56,10 @@ func (noIncidents) Incident(context.Context, int64) (incidents.Incident, error) 
 	return incidents.Incident{}, incidents.ErrNotFound
 }
 
+func (noIncidents) OnHost(context.Context, string, time.Time) ([]incidents.Incident, error) {
+	return nil, nil
+}
+
 // actionsWorld is a server wired as in main for conversations that propose actions: the assistant
 // with propose_action and get_action_status (conversationActionTools), results told back to the
 // conversation (wireActionResults), the approvals API, and a job queue that runs approved requests.

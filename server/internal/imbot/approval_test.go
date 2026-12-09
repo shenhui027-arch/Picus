@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -40,6 +41,10 @@ type noIncidents struct{}
 
 func (noIncidents) Incident(context.Context, int64) (incidents.Incident, error) {
 	return incidents.Incident{}, incidents.ErrNotFound
+}
+
+func (noIncidents) OnHost(context.Context, string, time.Time) ([]incidents.Incident, error) {
+	return nil, nil
 }
 func (noIncidents) Act(context.Context, int64, string, auth.User) error { return incidents.ErrNotFound }
 
