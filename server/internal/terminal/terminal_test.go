@@ -442,6 +442,10 @@ func (noIncidents) Incident(context.Context, int64) (incidents.Incident, error) 
 	return incidents.Incident{}, incidents.ErrNotFound
 }
 
+func (noIncidents) OnHost(context.Context, string, time.Time) ([]incidents.Incident, error) {
+	return nil, nil
+}
+
 type env struct {
 	t       *testing.T
 	m       *Module

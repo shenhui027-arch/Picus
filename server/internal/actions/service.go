@@ -67,6 +67,7 @@ type Devices interface {
 // Incidents is what this module needs of the incidents module; *incidents.Service satisfies it.
 type Incidents interface {
 	Incident(ctx context.Context, id int64) (incidents.Incident, error)
+	OnHost(ctx context.Context, host string, since time.Time) ([]incidents.Incident, error)
 }
 
 // Module serves /api/v1/actions and /api/v1/approvals and runs approved requests.
@@ -229,6 +230,38 @@ func (m *Module) ProposeFromAI(ctx context.Context, p Proposal, o Origin) (req R
 	return m.propose(ctx, p, who, "ai", &o)
 }
 
+// recentlyEnded is how long after an incident on a host ended a request from a conversation about that
+// host is still taken to be its handling.
+const recentlyEnded = 30 * time.Minute
+
+// incidentOnDevice is the incident a conversation's request on the device is most likely handling,
+// when the model did not name one: the only incident on the host still going on, or, when none is,
+// the only one that ended within recentlyEnded. Several candidates leave the request unlinked: a
+// wrong link would put the action in the wrong postmortem.
+func (m *Module) incidentOnDevice(ctx context.Context, host string) (int64, bool) {
+	if host == "" || m.incs == nil {
+		return 0, false
+	}
+	found, err := m.incs.OnHost(ctx, host, time.Now().Add(-recentlyEnded))
+	if err != nil {
+		m.log.Warn("look for the incident a conversation request handles", "device", host, "error", err)
+		return 0, false
+	}
+	var open []incidents.Incident
+	for _, inc := range found {
+		if inc.Status == incidents.StatusFiring || inc.Status == incidents.StatusAcknowledged {
+			open = append(open, inc)
+		}
+	}
+	if len(open) > 0 {
+		found = open
+	}
+	if len(found) != 1 {
+		return 0, false
+	}
+	return found[0].ID, true
+}
+
 // ProposeFromWorkflow files a candidate for approval on behalf of the run's requester.
 // An identical pending request is reused only for the same run, step, requester and version author.
 // The request expires no later than the step deadline. Neither person may decide it unless
@@ -355,6 +388,11 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 			return Request{}, false, fmt.Errorf("look up incident: %w", err)
 		}
 		incidentID = &p.IncidentID
+	}
+	if incidentID == nil && origin != nil && origin.Kind == OriginConversation {
+		if id, ok := m.incidentOnDevice(ctx, device.Name); ok {
+			incidentID = &id
+		}
 	}
 	if source == "" {
 		source = "manual"

@@ -73,13 +73,17 @@ func (f *fakeDevices) callCount() int {
 }
 
 // fakeIncidents has one incident, 9.
-type fakeIncidents struct{}
+type fakeIncidents struct{ onHost []incidents.Incident }
 
 func (fakeIncidents) Incident(_ context.Context, id int64) (incidents.Incident, error) {
 	if id != 9 {
 		return incidents.Incident{}, incidents.ErrNotFound
 	}
 	return incidents.Incident{ID: 9}, nil
+}
+
+func (f fakeIncidents) OnHost(context.Context, string, time.Time) ([]incidents.Incident, error) {
+	return f.onHost, nil
 }
 
 type testEnv struct {

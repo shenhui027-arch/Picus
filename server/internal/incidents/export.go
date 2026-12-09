@@ -196,3 +196,20 @@ type IncidentRef struct {
 func (s *Service) OpenByAlertName(ctx context.Context) (map[string][]IncidentRef, error) {
 	return openByAlertName(ctx, s.pool)
 }
+
+// OnHost lists the incidents about a host that are still going on or ended at or after since,
+// newest first, at most 20: those whose object is the host or whose alert labels name it.
+func (s *Service) OnHost(ctx context.Context, host string, since time.Time) ([]Incident, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+incidentColumns+` FROM incidents i
+		WHERE ((i.object_kind = 'host' AND lower(i.object) = lower($1)) OR lower(i.labels->>'host') = lower($1))
+		  AND (i.status IN ('firing', 'acknowledged') OR i.resolved_at >= $2)
+		ORDER BY i.id DESC LIMIT 20`, host, since)
+	if err != nil {
+		return nil, fmt.Errorf("list incidents on host: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Incident, error) { return scanIncident(row) })
+	if err != nil {
+		return nil, fmt.Errorf("list incidents on host: %w", err)
+	}
+	return found, nil
+}
