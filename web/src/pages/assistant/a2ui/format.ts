@@ -74,7 +74,23 @@ export function uiText(args: UiArgs): string {
         if (cell(c.text)) lines.push(cell(c.text));
         break;
       case 'Chart':
+      case 'Diagram':
+      case 'Section':
         if (cell(c.title)) lines.push(cell(c.title));
+        break;
+      case 'Summary':
+      case 'Callout':
+        lines.push([cell(c.title), cell(c.text)].filter(Boolean).join('：'));
+        break;
+      case 'CodeBlock':
+        lines.push(cell(c.code));
+        break;
+      case 'Steps':
+      case 'Timeline':
+        if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${[cell(item.time), cell(item.title)].filter(Boolean).join(' ')}`).join('\n'));
+        break;
+      case 'BarList':
+        if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${cell(item.label)}: ${cell(item.value)}${cell(c.unit)}`).join('\n'));
         break;
       case 'Stat':
         if (cell(c.label) && cell(c.value)) lines.push(`${cell(c.label)}: ${cell(c.value)}${cell(c.unit)}`);

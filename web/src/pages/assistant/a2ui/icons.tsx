@@ -26,15 +26,16 @@ const toneClass: Record<string, string> = {
 };
 
 /** An icon by its catalog name, or a single SVG path (the catalog's `{svgPath}` form). */
-export function IconView({ name }: { name: string | { svgPath: string } | undefined }) {
+/** An icon by its A2UI name; `inherit` takes the surrounding color instead of the icon's own tone. */
+export function IconView({ name, size = 16, inherit = false }: { name: string | { svgPath: string } | undefined; size?: number; inherit?: boolean }) {
   if (typeof name === 'object' && name !== null) {
     return (
-      <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden className="inline-block shrink-0 align-[-3px]" fill="currentColor">
+      <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="inline-block shrink-0 align-[-3px]" fill="currentColor">
         <path d={name.svgPath} />
       </svg>
     );
   }
   const Glyph = name ? icons[name] : undefined;
   if (!Glyph) return null;
-  return <Glyph size={16} aria-hidden className={`inline-block shrink-0 align-[-3px] ${toneClass[name ?? ''] ?? 'text-muted'}`} />;
+  return <Glyph size={size} aria-hidden className={`inline-block shrink-0 align-[-3px] ${inherit ? '' : (toneClass[name ?? ''] ?? 'text-muted')}`} />;
 }

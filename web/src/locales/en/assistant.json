@@ -360,6 +360,22 @@
     "failed": "This part of the view could not be shown",
     "action": "Action in the view",
     "chartFailed": "The chart query failed: {{error}}",
-    "chartEmpty": "No data in this period"
+    "chartEmpty": "No data in this period",
+    "copyCode": "Copy code",
+    "topology": "Service topology",
+    "topologyAround": "Around {{name}}",
+    "topologyFailed": "Could not read the topology: {{error}}",
+    "topologyMissing": "“{{name}}” is not on the topology",
+    "openTopology": "Open in topology",
+    "live": "Live",
+    "sketch": "Sketch",
+    "incidentFailed": "Could not read incident #{{id}}: {{error}}",
+    "incidentMissing": "Incident #{{id}} was not found",
+    "incident": {
+      "service": "Service",
+      "duration": "Duration",
+      "alerts": "Alerts",
+      "assignee": "Assignee"
+    }
   }
 }

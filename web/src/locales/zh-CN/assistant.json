@@ -353,6 +353,22 @@
     "failed": "这部分界面无法显示",
     "action": "界面操作",
     "chartFailed": "图表查询失败：{{error}}",
-    "chartEmpty": "这段时间没有数据"
+    "chartEmpty": "这段时间没有数据",
+    "copyCode": "复制代码",
+    "topology": "服务拓扑",
+    "topologyAround": "{{name}} 的上下游",
+    "topologyFailed": "拓扑读取失败：{{error}}",
+    "topologyMissing": "拓扑里没有找到「{{name}}」",
+    "openTopology": "在拓扑页查看",
+    "live": "实时",
+    "sketch": "示意",
+    "incidentFailed": "事件 #{{id}} 读取失败：{{error}}",
+    "incidentMissing": "没有找到事件 #{{id}}",
+    "incident": {
+      "service": "服务",
+      "duration": "持续",
+      "alerts": "告警",
+      "assignee": "处理人"
+    }
   }
 }

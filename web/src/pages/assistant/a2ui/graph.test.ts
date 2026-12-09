@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import type { MapView } from '../../topology/map/api';
+import { topologySlice } from './diagrams';
+import { barRows, sparkPath } from './figures';
+import { graphRanks } from './graph';
+
+describe('graphRanks', () => {
+  it('ranks along the links and survives a cycle', () => {
+    const ranks = graphRanks(['gw', 'api', 'db', 'cache'], [
+      { from: 'gw', to: 'api' }, { from: 'api', to: 'db' }, { from: 'api', to: 'cache' }, { from: 'db', to: 'api' },
+    ]);
+    expect(Object.fromEntries(ranks)).toEqual({ gw: 0, api: 1, db: 2, cache: 2 });
+  });
+});
+
+const comp = (key: string) => ({ key, name: key, kind: 'service', family: '', abbr: '', tier: 'app', role: '', system_ids: [], depth: 0, instances: 1, topology: '', host_ids: [], node_ids: [1], status: 'ok' }) as unknown as MapView['components'][number];
+const link = (from: string, to: string) => ({ from, to, mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: [] }) as MapView['links'][number];
+
+describe('topologySlice', () => {
+  const map = { systems: [], components: ['gw', 'api', 'db', 'far'].map(comp), links: [link('gw', 'api'), link('api', 'db'), link('db', 'far')], orphans: [], coverage: { with_health: 0, total: 0 }, hosts: [] } as MapView;
+  it('takes the neighbours of the focus within depth, both ways', () => {
+    expect(topologySlice(map, 'API', 1)!.components.map(c => c.key)).toEqual(['gw', 'api', 'db']);
+    expect(topologySlice(map, 'api', 2)!.components.map(c => c.key)).toEqual(['gw', 'api', 'db', 'far']);
+    expect(topologySlice(map, 'api', 1)!.links).toHaveLength(2);
+  });
+  it('says when the focus is not on the map', () => {
+    expect(topologySlice(map, 'nope')).toBeNull();
+  });
+});
+
+describe('figures', () => {
+  it('ranks bar rows largest first, capped', () => {
+    expect(barRows({ items: [{ label: 'a', value: 1 }, { label: 'b', value: 3 }], limit: 1 }, null)).toEqual([{ label: 'b', value: 3 }]);
+  });
+  it('draws a sparkline only from two points', () => {
+    expect(sparkPath([1], 100, 40)).toBeNull();
+    expect(sparkPath([1, 2], 100, 40)!.line.startsWith('M0.0,')).toBe(true);
+  });
+});

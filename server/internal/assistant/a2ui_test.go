@@ -49,6 +49,16 @@ func TestShowUIAccepts(t *testing.T) {
 		`{"id":"root","component":"Chart","kind":"donut","items":[{"label":"ok","value":7}]}`,
 		`{"id":"root","component":"Image","url":"data:image/png;base64,iVBORw0KGgo="}`,
 		`{"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},{"id":"row","component":"Text","text":"x"}`,
+		`{"id":"root","component":"Chart","kind":"heatmap","query":"rate(x[5m])"}`,
+		`{"id":"root","component":"Chart","kind":"scatter","points":[{"x":1,"y":2,"series":"a"}]}`,
+		`{"id":"root","component":"Chart","kind":"sankey","links":[{"from":"gw","to":"api","value":12}]}`,
+		`{"id":"root","component":"Summary","title":"x","tone":"info","children":["s"]},{"id":"s","component":"Sparkline","query":"up","range":"6h","tone":"warn"}`,
+		`{"id":"root","component":"Summary","title":"只有结论"}`,
+		`{"id":"root","component":"Grid","columns":3,"children":["b"]},{"id":"b","component":"BarList","items":[{"label":"web-1","value":3}]}`,
+		`{"id":"root","component":"Topology","focus":"order-api","depth":2}`,
+		`{"id":"root","component":"Diagram","direction":"LR","nodes":[{"id":"gw","label":"网关","kind":"gateway","group":"接入"},{"id":"db","label":"订单库","kind":"database","status":"bad"}],"edges":[{"from":"gw","to":"db","label":"SQL","dashed":true}]}`,
+		`{"id":"root","component":"Column","children":["ic","tl","tl2"]},{"id":"ic","component":"IncidentCard","incident":42},{"id":"tl","component":"Timeline","incident":42,"limit":8},{"id":"tl2","component":"Timeline","items":[{"time":"10:02","title":"连接数到上限","tone":"bad"}]}`,
+		`{"id":"root","component":"Section","title":"t","icon":"info","children":["c","k","st"]},{"id":"c","component":"Callout","text":"注意","tone":"bad"},{"id":"k","component":"CodeBlock","code":"df -h"},{"id":"st","component":"Steps","items":[{"title":"a","state":"done"},{"title":"b"}]}`,
 	} {
 		if _, err := runShowUI(t, &showing{}, `{"components":[`+chart+`]}`); err != nil {
 			t.Errorf("%s: %v", chart, err)
@@ -76,6 +86,24 @@ func TestShowUISendsProblemsBack(t *testing.T) {
 		"gauge without data": {comps(`{"id":"root","component":"Chart","kind":"gauge"}`), "query 或 value"},
 		"chart range":        {comps(`{"id":"root","component":"Chart","kind":"line","query":"up","range":"3h"}`), "range 只能是"},
 		"chart item value":   {comps(`{"id":"root","component":"Chart","kind":"bar","items":[{"label":"a","value":"x"}]}`), "数值 value"},
+		"heatmap no data":    {comps(`{"id":"root","component":"Chart","kind":"heatmap"}`), "query 或 points"},
+		"sankey bad link":    {comps(`{"id":"root","component":"Chart","kind":"sankey","links":[{"from":"a","value":1}]}`), "from、to"},
+		"scatter no points":  {comps(`{"id":"root","component":"Chart","kind":"scatter","query":"up"}`), "要有 points"},
+		"sparkline no data":  {comps(`{"id":"root","component":"Sparkline","values":[1]}`), "至少两个数"},
+		"barlist no data":    {comps(`{"id":"root","component":"BarList","title":"x"}`), "query 或 items"},
+		"figure range":       {comps(`{"id":"root","component":"Sparkline","query":"up","range":"2d"}`), "range 只能是"},
+		"steps state":        {comps(`{"id":"root","component":"Steps","items":[{"title":"a","state":"skipped"}]}`), "state 只能是"},
+		"stat tone":          {comps(`{"id":"root","component":"Stat","label":"x","value":1,"tone":"info"}`), "tone 只能是 good|warn|bad|neutral"},
+		"grid missing kid":   {comps(`{"id":"root","component":"Grid","children":["x"]}`), "不存在的组件 x"},
+		"topology depth":     {comps(`{"id":"root","component":"Topology","focus":"x","depth":5}`), "depth 只能是 1–3"},
+		"diagram no nodes":   {comps(`{"id":"root","component":"Diagram","nodes":[],"edges":[]}`), "nodes"},
+		"diagram dup node":   {comps(`{"id":"root","component":"Diagram","nodes":[{"id":"a","label":"A"},{"id":"a","label":"B"}],"edges":[]}`), "唯一"},
+		"diagram kind":       {comps(`{"id":"root","component":"Diagram","nodes":[{"id":"a","label":"A","kind":"robot"}],"edges":[]}`), "kind 只能是"},
+		"diagram dangling":   {comps(`{"id":"root","component":"Diagram","nodes":[{"id":"a","label":"A"}],"edges":[{"from":"a","to":"b"}]}`), "a→b"},
+		"timeline no data":   {comps(`{"id":"root","component":"Timeline","title":"x"}`), "incident（事件号）或 items"},
+		"timeline item":      {comps(`{"id":"root","component":"Timeline","items":[{"time":"1"}]}`), "time 和 title"},
+		"incident card id":   {comps(`{"id":"root","component":"IncidentCard","incident":0}`), "正整数"},
+		"incident not int":   {comps(`{"id":"root","component":"IncidentCard","incident":"42"}`), "属性类型不对"},
 		"data not object":    {`{"components":[{"id":"root","component":"Text","text":"x"}],"data":[1]}`, "data 必须是对象"},
 		"too big":            {comps(`{"id":"root","component":"Text","text":"` + strings.Repeat("x", a2uiMaxBytes) + `"}`), "超过上限"},
 	}
@@ -124,7 +152,9 @@ func TestShowUIToolDeclaration(t *testing.T) {
 	if n := utf8.RuneCountInString(tool.Brief); n > 120 {
 		t.Fatalf("brief is %d runes", n)
 	}
-	if n := utf8.RuneCountInString(tool.Description); n > 2000 {
+	t.Logf("description: %d runes", utf8.RuneCountInString(tool.Description))
+	// The whole catalog goes with every console turn (cached as part of the tool list): keep it short.
+	if n := utf8.RuneCountInString(tool.Description); n > 2400 {
 		t.Fatalf("description is %d runes; it goes with every turn", n)
 	}
 	for _, name := range a2uiComponentNames() {
