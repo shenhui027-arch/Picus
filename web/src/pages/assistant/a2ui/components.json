@@ -1,0 +1,8 @@
+{
+  "catalogId": "https://picus.dev/a2ui/catalogs/assistant/v1.json",
+  "components": [
+    "Column", "Row", "List", "Card", "Tabs", "Divider", "Text",
+    "Button", "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput",
+    "Table", "Stat", "Badge", "KeyValue"
+  ]
+}

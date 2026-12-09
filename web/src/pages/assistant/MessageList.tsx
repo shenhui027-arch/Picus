@@ -1,4 +1,4 @@
-import { ChevronRight, CircleAlert, CircleStop, FileText, RotateCcw, TriangleAlert } from 'lucide-react';
+import { ChevronRight, CircleAlert, CircleStop, FileText, MousePointerClick, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
@@ -7,6 +7,8 @@ import { Button, CopyButton, Expand } from '../../ui';
 import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
 import { byMessage, type Feedback } from '../feedback/state';
+import { A2uiReplyContext } from './a2ui/context';
+import { parseAction, plainReply } from './a2ui/format';
 import type { Compaction } from './api';
 import { AssistantStepsContext, MarkdownBlocks, type AssistantStepsLookup } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
@@ -60,13 +62,45 @@ function CompactionDivider({ compaction, timezone }: { compaction: Compaction; t
   );
 }
 
+/** A message that reports what the reader did with an interface block: what was done, and the values sent with it. */
+function ActionBubble({ content }: { content: string }) {
+  const { t } = useTranslation('assistant');
+  const action = parseAction(content);
+  if (!action) return null;
+  const values = Object.entries(action.context).filter(([, value]) => value !== null && value !== undefined && value !== '');
+  return (
+    <div className="flex max-w-[80%] flex-col gap-1 rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-sm leading-[22px]">
+      <span className="flex items-center gap-1.5">
+        <MousePointerClick size={14} aria-hidden className="shrink-0 text-accent-fg" />
+        <span className="sr-only">{t('a2ui.action')}</span>
+        <span className="min-w-0 break-words font-medium">{action.label}</span>
+      </span>
+      {values.length > 0 && (
+        <dl className="m-0 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
+          {values.map(([key, value]) => (
+            <div key={key} className="flex min-w-0 gap-1">
+              <dt className="text-dim">{key}</dt>
+              <dd className="m-0 min-w-0 break-all font-mono">{typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
 const UserMessage = memo(function UserMessage({ message, timezone }: { message: Message; timezone: string | undefined }) {
   // Re-rendered on a language change: the time is worded in the chosen language.
   useTranslation();
+  const isAction = parseAction(message.content) !== null;
   return (
     <div className="group flex items-end justify-end gap-2.5">
       <span className="shrink-0 pb-1 text-xs text-dim opacity-0 motion-base transition-opacity group-hover:opacity-100">{formatRecent(message.created_at, timezone)}</span>
-      <p className="m-0 max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-sm leading-[22px]">{message.content}</p>
+      {isAction ? (
+        <ActionBubble content={message.content} />
+      ) : (
+        <p className="m-0 max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-sm leading-[22px]">{message.content}</p>
+      )}
     </div>
   );
 });
@@ -124,11 +158,13 @@ function buildMessageLookup(message: Message, conversationByRef: Map<string, Ste
   return { byRef };
 }
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, onReusePrompt }: {
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, onReusePrompt }: {
   message: Message; timezone: string | undefined; live: boolean; livePageState?: PagePublishState; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
   onAnswer?: AnswerQuestion;
+  /** Given while what the reader does with an interface block can be sent. */
+  onUiAction?: (content: string) => void;
   /** Given once the conversation is stored: its replies take feedback. */
   conversationId?: number;
   feedback: Feedback | null;
@@ -140,6 +176,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   const { t } = useTranslation('assistant');
 
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
+  const ui = useMemo(() => ({ live, onAction: onUiAction }), [live, onUiAction]);
   const pages = message.pages ?? [];
   const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
   const publishFailure = pageFailureReason(message);
@@ -150,6 +187,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
 
   return (
     <AssistantStepsContext.Provider value={lookup}>
+      <A2uiReplyContext.Provider value={ui}>
       <div className="flex flex-col gap-3">
         {hasVisibleSteps || (live && message.status === 'streaming') ? (
           <ReplyBody message={message} live={live} loadStep={loadStep} />
@@ -201,7 +239,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
             <ModelCalls steps={message.steps ?? noSteps} separated />
             {!live && message.content.trim() !== '' && (
               <CopyButton
-                text={message.content}
+                text={plainReply(message.content)}
                 label={t('message.copy')}
                 actionText={t('message.copy')}
                 showText
@@ -229,6 +267,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
           </div>
         )}
       </div>
+      </A2uiReplyContext.Provider>
     </AssistantStepsContext.Provider>
   );
 });
@@ -249,6 +288,7 @@ export function MessageList({
   onRetry,
   answering,
   onAnswer,
+  onUiAction,
   compactions,
   conversationId,
   onConvertMessage,
@@ -269,6 +309,8 @@ export function MessageList({
   answering: Answering | null;
   /** Absent while a reply is being written: nothing can be answered then. */
   onAnswer?: AnswerQuestion;
+  /** Sends what the reader did with an interface block; absent while a reply is being written. */
+  onUiAction?: (content: string) => void;
   /** Where older turns were summarized for the model; each is a divider after the last message it covers. */
   compactions?: Compaction[];
   /** The stored conversation the messages are of; undefined while it is a new one. */
@@ -334,6 +376,7 @@ export function MessageList({
                   onRetry={message.id === retryId ? onRetry : undefined}
                   answering={answering?.messageId === message.id ? answering : null}
                   onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
+                  onUiAction={onUiAction}
                   conversationId={conversationId}
                   feedback={feedbackOf.get(message.id) ?? null}
                   conversationByRef={conversationByRef}
