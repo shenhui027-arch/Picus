@@ -362,6 +362,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     if (input && !input.disabled) input.focus({ preventScroll: true });
     void replyRef.current(null, { messageId, optionId, label });
   }, [inputRef]);
+  const sendUiAction = useCallback((content: string) => void replyRef.current(content, undefined, true), []);
 
   const onTemplateConsumedRef = useRef(onTemplateConsumed);
   onTemplateConsumedRef.current = onTemplateConsumed;
@@ -374,9 +375,9 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   }, [initialTemplateKey, templateItems]);
 
   /** Sends `text`, answers a question with `answer`, or with neither retries the last reply; all stream the same way. */
-  async function reply(text: string | null, answer?: Answering) {
+  async function reply(text: string | null, answer?: Answering, uiAction = false) {
     const lang = i18n.resolvedLanguage ?? 'zh-CN';
-    const activeTpl = text !== null && !answer ? selectedTemplate : null;
+    const activeTpl = text !== null && !answer && !uiAction ? selectedTemplate : null;
     const outgoingText = text;
     setSendError(null);
     setNoModel(false);
@@ -391,7 +392,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     setPending({ key, text: outgoingText ?? '' });
     if (answer) setAnswering(answer);
     else if (text === null) setReplacing(retryId);
-    else {
+    // What the reader did with an interface block leaves what they are typing alone.
+    else if (!uiAction) {
       setDraft('');
       setSelectedTemplate(null);
     }
@@ -406,7 +408,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       language: lang,
       ...(activeTpl ? { template_key: activeTpl.key } : {}),
     };
-    const context: ReplyContext | undefined = !answer && text !== null && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
+    const context: ReplyContext | undefined = !answer && !uiAction && text !== null && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
     if (context) options.context = context;
     try {
       if (convId === undefined) {
@@ -416,7 +418,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
           // The request is let finish rather than cancelled, so that the conversation it made can be removed.
           controller.abort();
           void discardConversation(convId).catch(() => undefined);
-          if (text !== null) {
+          if (text !== null && !uiAction) {
             if (mine() && idRef.current === undefined) setDraft(current => (current === '' ? text : current));
             else strandedRef.current = text;
           }
@@ -457,7 +459,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         if (error instanceof ApiError && error.code === replyCodes.noModel) setNoModel(true);
         else setSendError(error instanceof ApiError ? error.message : t('page.sendFailed'));
         // Nothing was accepted: give the text back so it is not lost.
-        if (replyId === null && text !== null) setDraft(current => (current === '' ? text : current));
+        if (replyId === null && text !== null && !uiAction) setDraft(current => (current === '' ? text : current));
         // Answered elsewhere, skipped or expired meanwhile: show the card as it is now.
         if (replyId === null && answer && convId !== undefined) void client.invalidateQueries({ queryKey: conversationKey(convId) });
       }
@@ -603,6 +605,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         onRetry={retryLast}
         answering={answering}
         onAnswer={working ? undefined : answerOne}
+        onUiAction={working ? undefined : sendUiAction}
         compactions={detail.data?.compactions}
         onConvertMessage={canConvert ? (messageId => setConvertState({ open: true, messageId })) : undefined}
         onReusePrompt={pick}

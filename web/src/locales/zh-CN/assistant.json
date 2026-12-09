@@ -347,5 +347,10 @@
     "close": "完成",
     "failed": "生成报告失败",
     "issueFallback": "部分内容未满足模板要求"
+  },
+  "a2ui": {
+    "building": "正在生成界面…",
+    "failed": "这部分界面无法显示",
+    "action": "界面操作"
   }
 }
