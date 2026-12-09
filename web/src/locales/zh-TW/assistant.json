@@ -349,7 +349,7 @@
     "issueFallback": "部分內容未滿足模板要求"
   },
   "a2ui": {
-    "building": "正在生成介面…",
+    "building": "正在載入介面…",
     "failed": "這部分介面無法顯示",
     "action": "介面操作",
     "chartFailed": "圖表查詢失敗：{{error}}",

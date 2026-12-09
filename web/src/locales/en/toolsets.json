@@ -274,6 +274,10 @@
     "load_tools": {
       "name": "Load tools",
       "desc": "Loads tools declared by one line only"
+    },
+    "show_ui": {
+      "name": "Show view",
+      "desc": "Shows results as cards, tables, figures, charts and forms"
     }
   }
 }

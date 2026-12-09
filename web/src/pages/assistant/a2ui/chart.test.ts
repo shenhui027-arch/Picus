@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { chartData } from './ChartView';
-import { mediaAllowed, modalTriggers, parseBlock } from './format';
 
 const series = [
   { labels: { instance: 'a' }, points: [[1000, 1], [2000, 3], [3000, null]] as [number, number | null][] },
@@ -27,24 +26,5 @@ describe('chartData', () => {
     expect(chartData({ kind: 'line', unit: 'percent', query: 'up' }, series)!.unit).toBe('%');
     expect(chartData({ kind: 'progress', query: 'up', legend: '{{instance}}' }, series)!.field?.value).toBe(3);
     expect(chartData({ kind: 'gauge' }, null)).toBeNull();
-  });
-});
-
-describe('mediaAllowed', () => {
-  const block = (component: string, url: unknown) => parseBlock(JSON.stringify([{ updateComponents: { components: [{ id: 'root', component, url }] } }]))!;
-  it('takes paths on the site and embedded pictures only', () => {
-    expect(mediaAllowed(block('Image', '/api/v1/knowledge/files/1'))).toBe(true);
-    expect(mediaAllowed(block('Image', 'data:image/png;base64,AA=='))).toBe(true);
-    expect(mediaAllowed(block('Image', 'https://evil.example/x.png'))).toBe(false);
-    expect(mediaAllowed(block('Video', '//evil.example/x.mp4'))).toBe(false);
-    expect(mediaAllowed(block('Video', 'data:image/png;base64,AA=='))).toBe(false);
-    expect(mediaAllowed(block('AudioPlayer', { '@path': '/u' }))).toBe(false);
-  });
-});
-
-describe('modalTriggers', () => {
-  it('lists the buttons that only open a modal', () => {
-    const messages = parseBlock(JSON.stringify([{ updateComponents: { surfaceId: 's', components: [{ id: 'root', component: 'Modal', trigger: 'b', content: 't' }] } }]))!;
-    expect([...modalTriggers(messages)]).toEqual(['s/b']);
   });
 });

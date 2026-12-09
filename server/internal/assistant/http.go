@@ -438,7 +438,7 @@ func (m *Module) tools(w http.ResponseWriter, r *http.Request, user auth.User) {
 		switch {
 		case t.FilesApproval:
 			mode = "approval"
-		case t.Name == askUserTool:
+		case t.Name == askUserTool || t.Name == showUITool:
 			mode = "interaction"
 		}
 		items = append(items, toolInfo{Name: t.Name, Description: t.Description, Source: t.Source, MinRole: role, Mode: mode})

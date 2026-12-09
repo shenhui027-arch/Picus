@@ -356,7 +356,7 @@
     "issueFallback": "Some content did not match the template requirements"
   },
   "a2ui": {
-    "building": "Building the view…",
+    "building": "Loading the view…",
     "failed": "This part of the view could not be shown",
     "action": "Action in the view",
     "chartFailed": "The chart query failed: {{error}}",

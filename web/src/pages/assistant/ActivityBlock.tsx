@@ -11,6 +11,7 @@ import {
 import { fetchThinking, type StepThinking } from './api';
 import { AssistantStepsContext, buildStepsLookup, MarkdownBlocks } from './MarkdownBlocks';
 import { Steps, type LoadStep } from './StepRow';
+import { isShowUi } from './a2ui/ShownUi';
 import { useToolDisplayName } from './toolDisplay';
 import type { Message, Step } from './types';
 
@@ -232,7 +233,7 @@ export function ThoughtBlock({ thought, load = fetchThinking }: { thought: Thoug
 
 const noThoughts: Thought[] = [];
 
-/** The calls ask_user and successful publish_page made leave the list: their cards stand for them. */
+/** The calls ask_user, successful publish_page and show_ui made leave the list: their cards stand for them. */
 const isAsk = (step: Step) => step.kind === 'tool' && step.name === 'ask_user' && step.status === 'ok';
 const isPublishPage = (step: Step) => step.kind === 'tool' && step.name === 'publish_page' && step.status === 'ok';
 
@@ -243,7 +244,7 @@ const isPublishPage = (step: Step) => step.kind === 'tool' && step.name === 'pub
 export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { message: Message; live: boolean; loadStep: LoadStep }) {
   const { t } = useTranslation('assistant');
   const toolDisplay = useToolDisplayName();
-  const steps = useMemo(() => (message.steps ?? []).filter(step => !isAsk(step) && !isPublishPage(step)), [message.steps]);
+  const steps = useMemo(() => (message.steps ?? []).filter(step => !isAsk(step) && !isPublishPage(step) && !isShowUi(step)), [message.steps]);
   const stepsLookup = useMemo(() => buildStepsLookup(message.steps), [message.steps]);
   const streaming = live && message.status === 'streaming';
 

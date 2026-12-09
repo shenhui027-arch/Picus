@@ -5,10 +5,9 @@ import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { A2uiPlaceholder } from './A2uiPlaceholder';
 import { assistantCatalog } from './catalog';
 import { useA2uiReply } from './context';
-import { actionMessage, blockText, componentNames, mediaAllowed, modalTriggers, parseBlock } from './format';
+import { actionMessage, componentNames, mediaAllowed, modalTriggers, surfaceMessages, uiText, type UiArgs } from './format';
 
 /** `Text` Markdown: inline formatting and short lists, in the reply's type. */
 function TextMarkdown({ markdown }: MarkdownComponentProps) {
@@ -40,9 +39,9 @@ class BlockBoundary extends Component<{ fallback: ReactNode; children: ReactNode
   }
 }
 
-function Fallback({ source }: { source: string }) {
+function Fallback({ args }: { args: UiArgs }) {
   const { t } = useTranslation('assistant');
-  const text = blockText(source);
+  const text = uiText(args);
   return (
     <div className="flex flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/40 px-3 py-2 text-[13px] leading-5">
       <span className="flex items-center gap-1.5 text-xs text-dim">
@@ -54,36 +53,36 @@ function Fallback({ source }: { source: string }) {
   );
 }
 
-/** One interface block of a reply, rendered with the official A2UI React renderer. */
-export default function A2uiBlock({ source }: { source: string }) {
-  const { live, onAction } = useA2uiReply();
+/** One interface a reply showed (a show_ui call), rendered with the official A2UI React renderer. */
+export default function A2uiBlock({ args }: { args: UiArgs }) {
+  const { onAction } = useA2uiReply();
   const onActionRef = useRef(onAction);
   onActionRef.current = onAction;
 
+  // Steps are copied as the reply streams: the interface is drawn again only when it changed.
+  const json = JSON.stringify(args);
   const state = useMemo(() => {
-    const messages = parseBlock(source);
-    if (!messages) return null;
-    // The processor skips a component it does not know; the reader gets the block's text instead.
-    if (componentNames(messages).some(name => !assistantCatalog.components.has(name)) || !mediaAllowed(messages)) return 'failed' as const;
-    const triggers = modalTriggers(messages);
+    // The processor skips a component it does not know; the reader gets the interface's text instead.
+    if (componentNames(args).some(name => !assistantCatalog.components.has(name)) || !mediaAllowed(args)) return 'failed' as const;
+    const triggers = modalTriggers(args);
     const processor: MessageProcessor<ReactCatalogComponent> = new MessageProcessor([assistantCatalog], action => {
       const send = onActionRef.current;
       // A button that opens a modal only opens it.
-      if (!send || triggers.has(`${action.surfaceId}/${action.sourceComponentId}`)) return;
+      if (!send || triggers.has(action.sourceComponentId)) return;
       const surface = processor.model.surfacesMap.get(action.surfaceId);
       send(actionMessage({ name: action.name, label: actionLabel(surface, action), context: action.context }));
     });
     try {
-      processor.processMessages(messages as unknown as ProcessableMessagePayload);
+      processor.processMessages(surfaceMessages(args) as unknown as ProcessableMessagePayload);
     } catch {
       return 'failed' as const;
     }
     return processor;
-  }, [source]);
+  }, [json]);
 
   const [surfaces, setSurfaces] = useState<SurfaceModel<ReactCatalogComponent>[]>([]);
   useEffect(() => {
-    if (!state || state === 'failed') return;
+    if (state === 'failed') return;
     const sync = () => setSurfaces([...state.model.surfacesMap.values()]);
     sync();
     const created = state.onSurfaceCreated(sync);
@@ -94,14 +93,9 @@ export default function A2uiBlock({ source }: { source: string }) {
     };
   }, [state]);
 
-  if (state === null) {
-    // Still arriving, or (once the reply is stored) a block that never completed.
-    if (live) return <A2uiPlaceholder />;
-    return source.trim() === '' ? null : <Fallback source={source} />;
-  }
-  if (state === 'failed') return <Fallback source={source} />;
+  if (state === 'failed') return <Fallback args={args} />;
   return (
-    <BlockBoundary fallback={<Fallback source={source} />}>
+    <BlockBoundary fallback={<Fallback args={args} />}>
       <MarkdownComponentContext.Provider value={TextMarkdown}>
         <div className="picus-a2ui ui-reveal flex flex-col gap-3" data-idle={onAction ? undefined : ''}>
           {surfaces.map(surface => (
