@@ -3,6 +3,7 @@ package discover
 import (
 	"cmp"
 	"regexp"
+	"slices"
 	"strings"
 
 	"picus/internal/edgeproto"
@@ -119,6 +120,9 @@ func identitySource(s *edgeproto.ServiceIdentity) string {
 // OpenTelemetry identity or a picus.service label.
 type KnownService struct {
 	Name, Namespace, Environment string
+	// Where it is known to run: the keys of the host nodes it runs on in the topology, and the host
+	// names its traces report (host.name). Empty when nothing places it.
+	HostKeys, HostNames []string
 }
 
 // AlignInferred moves the services an observation inferred (AttrIdentitySource "label", "jvm" or
@@ -128,7 +132,9 @@ type KnownService struct {
 // stays); the node no longer sets namespace, environment or identity source, which are the known
 // service's. A name known in several namespaces, or in one other than none, is left alone, as is a
 // move onto a key another node of the observation has or several inferred services would take.
-// The host's listener entries follow the move.
+// The known service must also be known to run on the observed host (#722): a bare name matching a
+// service placed only on other hosts, or placed nowhere, says nothing about whether it is the same
+// service, so the inferred identity stays. The host's listener entries follow the move.
 func AlignInferred(o Observation, known []KnownService) Observation {
 	keys := map[string]bool{}
 	byName := map[string][]KnownService{}
@@ -150,7 +156,7 @@ func AlignInferred(o Observation, known []KnownService) Observation {
 			continue
 		}
 		candidates := byName[n.Name]
-		if len(candidates) != 1 || candidates[0].Namespace != "" {
+		if len(candidates) != 1 || candidates[0].Namespace != "" || !runsHere(candidates[0], o) {
 			continue
 		}
 		target := ServiceKey("", candidates[0].Environment, n.Name)
@@ -207,6 +213,32 @@ func AlignInferred(o Observation, known []KnownService) Observation {
 	}
 	o.Nodes = nodes
 	return o
+}
+
+// runsHere says whether the known service is placed on a host of the observation: one of its host
+// nodes is there, or one of its traced host names is the name of a host there.
+func runsHere(s KnownService, o Observation) bool {
+	for _, n := range o.Nodes {
+		if n.Kind != KindHost {
+			continue
+		}
+		if slices.Contains(s.HostKeys, n.Key) {
+			return true
+		}
+		var names []string
+		for _, a := range n.Aliases {
+			if a.Type == AliasHostname {
+				names = append(names, a.Value)
+			}
+		}
+		for _, name := range s.HostNames {
+			other, ok := normHostname(name)
+			if ok && slices.ContainsFunc(names, func(self string) bool { return sameHost(self, other) }) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func inferredSource(source string) bool {

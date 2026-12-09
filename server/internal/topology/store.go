@@ -497,10 +497,17 @@ func (s *store) unplacedServices(ctx context.Context) ([]discover.UnplacedServic
 }
 
 // knownServices are the services known by an identity of their own: seen in the traces, or placed
-// by an Edge from an OpenTelemetry identity or a picus.service label.
+// by an Edge from an OpenTelemetry identity or a picus.service label. HostKeys are the hosts they
+// run on in the topology; the caller adds the host names from the traces.
 func (s *store) knownServices(ctx context.Context) ([]discover.KnownService, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT n.name, COALESCE(n.attrs->>'namespace', ''), COALESCE(n.attrs->>'environment', '')
+		SELECT n.name, COALESCE(n.attrs->>'namespace', ''), COALESCE(n.attrs->>'environment', ''),
+		       COALESCE((SELECT array_agg(DISTINCT h.key ORDER BY h.key)
+		                   FROM topology_edges e
+		                   JOIN topology_nodes t ON t.id = e.to_id
+		                   JOIN topology_nodes h ON h.kind = 'host' AND (h.id = t.id OR h.id = t.owner_id)
+		                  WHERE e.from_id = n.id AND e.relation = 'runs_on'), '{}'::text[]),
+		       '{}'::text[]
 		  FROM topology_nodes n
 		 WHERE n.kind = 'service'
 		   AND (n.attrs->>'identity_source' IN ('otel', 'declared')
