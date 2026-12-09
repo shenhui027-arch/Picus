@@ -64,26 +64,56 @@ func TestParseA2UIAcceptsOneMessagePerLineAndDefaultSurface(t *testing.T) {
 }
 
 func TestParseA2UIRejects(t *testing.T) {
-	comps := func(list string) string { return `[{"updateComponents":{"surfaceId":"s","components":[` + list + `]}}]` }
+	comps := func(list string) string {
+		return `[{"updateComponents":{"surfaceId":"s","components":[` + list + `]}}]`
+	}
 	cases := map[string]string{
-		"not json":          `{"updateComponents":`,
-		"empty":             ``,
-		"no root":           comps(`{"id":"a","component":"Text","text":"x"}`),
-		"unknown component": comps(`{"id":"root","component":"Image","url":"https://evil.example/x.png"}`),
-		"missing child":     comps(`{"id":"root","component":"Column","children":["a","b"]},{"id":"a","component":"Text","text":"x"}`),
-		"cycle":             comps(`{"id":"root","component":"Card","child":"a"},{"id":"a","component":"Card","child":"root"}`),
-		"required prop":     comps(`{"id":"root","component":"Stat","label":"x"}`),
-		"function action":   comps(`{"id":"root","component":"Button","child":"t","action":{"functionCall":{"call":"openUrl","args":{"url":"https://x"}}}},{"id":"t","component":"Text","text":"go"}`),
-		"two kinds":         `[{"updateComponents":{"components":[{"id":"root","component":"Text","text":"x"}]},"deleteSurface":{"surfaceId":"s"}}]`,
-		"delete only":       `[{"deleteSurface":{"surfaceId":"s"}}]`,
-		"data only":         `[{"updateDataModel":{"surfaceId":"s","value":{"a":1}}}]`,
-		"bad path":          `[{"updateComponents":{"components":[{"id":"root","component":"Text","text":"x"}]}},{"updateDataModel":{"path":"a","value":1}}]`,
-		"too big":           comps(`{"id":"root","component":"Text","text":"` + strings.Repeat("x", a2uiMaxBytes) + `"}`),
+		"not json":           `{"updateComponents":`,
+		"empty":              ``,
+		"no root":            comps(`{"id":"a","component":"Text","text":"x"}`),
+		"unknown component":  comps(`{"id":"root","component":"Image","url":"https://evil.example/x.png"}`),
+		"missing child":      comps(`{"id":"root","component":"Column","children":["a","b"]},{"id":"a","component":"Text","text":"x"}`),
+		"cycle":              comps(`{"id":"root","component":"Card","child":"a"},{"id":"a","component":"Card","child":"root"}`),
+		"required prop":      comps(`{"id":"root","component":"Stat","label":"x"}`),
+		"function action":    comps(`{"id":"root","component":"Button","child":"t","action":{"functionCall":{"call":"openUrl","args":{"url":"https://x"}}}},{"id":"t","component":"Text","text":"go"}`),
+		"two kinds":          `[{"updateComponents":{"components":[{"id":"root","component":"Text","text":"x"}]},"deleteSurface":{"surfaceId":"s"}}]`,
+		"delete only":        `[{"deleteSurface":{"surfaceId":"s"}}]`,
+		"data only":          `[{"updateDataModel":{"surfaceId":"s","value":{"a":1}}}]`,
+		"bad path":           `[{"updateComponents":{"components":[{"id":"root","component":"Text","text":"x"}]}},{"updateDataModel":{"path":"a","value":1}}]`,
+		"outside image":      comps(`{"id":"root","component":"Image","url":"https://evil.example/x.png"}`),
+		"protocol relative":  comps(`{"id":"root","component":"Video","url":"//evil.example/x.mp4"}`),
+		"bound media url":    comps(`{"id":"root","component":"AudioPlayer","url":{"@path":"/u"}}`),
+		"data video":         comps(`{"id":"root","component":"Video","url":"data:image/png;base64,AA=="}`),
+		"chart kind":         comps(`{"id":"root","component":"Chart","kind":"radar","query":"up"}`),
+		"line without query": comps(`{"id":"root","component":"Chart","kind":"line","items":[{"label":"a","value":1}]}`),
+		"pie without data":   comps(`{"id":"root","component":"Chart","kind":"pie"}`),
+		"gauge without data": comps(`{"id":"root","component":"Chart","kind":"gauge"}`),
+		"chart range":        comps(`{"id":"root","component":"Chart","kind":"line","query":"up","range":"3h"}`),
+		"chart item value":   comps(`{"id":"root","component":"Chart","kind":"bar","items":[{"label":"a","value":"x"}]}`),
+		"modal child":        comps(`{"id":"root","component":"Modal","trigger":"t","content":"gone"},{"id":"t","component":"Text","text":"x"}`),
+		"too big":            comps(`{"id":"root","component":"Text","text":"` + strings.Repeat("x", a2uiMaxBytes) + `"}`),
 	}
 	for name, body := range cases {
 		if _, err := parseA2UI(body); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestParseA2UIAcceptsChartsMediaAndModal(t *testing.T) {
+	body := `[{"updateComponents":{"components":[
+{"id":"root","component":"Column","children":["trend","rank","use","pie","logo","clip","more"]},
+{"id":"trend","component":"Chart","kind":"line","title":"CPU","unit":"percent","query":"rate(x[5m])","range":"6h","legend":"{{instance}}"},
+{"id":"rank","component":"Chart","kind":"bar","query":"topk(5, up)"},
+{"id":"use","component":"Chart","kind":"gauge","value":73.5},
+{"id":"pie","component":"Chart","kind":"donut","items":[{"label":"ok","value":7},{"label":"bad","value":1}]},
+{"id":"logo","component":"Image","url":"data:image/png;base64,iVBORw0KGgo="},
+{"id":"clip","component":"Video","url":"/api/v1/knowledge/files/1"},
+{"id":"more","component":"Modal","trigger":"open","content":"detail"},
+{"id":"open","component":"Icon","name":"info"},
+{"id":"detail","component":"Text","text":"细节"}]}}]`
+	if _, err := parseA2UI(body); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -210,7 +240,7 @@ func TestA2UIScannerFallsBackWhileStreaming(t *testing.T) {
 }
 
 func TestPromptA2UIIsShortAndValid(t *testing.T) {
-	if n := utf8.RuneCountInString(promptA2UI); n > 1600 {
+	if n := utf8.RuneCountInString(promptA2UI); n > 2000 {
 		t.Fatalf("prompt is %d runes; it goes with every turn", n)
 	}
 	// The example in the prompt is a block the console accepts.

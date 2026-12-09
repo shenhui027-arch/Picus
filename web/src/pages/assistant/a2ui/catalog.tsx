@@ -4,14 +4,17 @@ import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
 import { CommonSchemas } from '@a2ui/web_core/v1_0';
 import { z } from 'zod';
 import { Badge as UiBadge, type Tone as UiTone } from '../../../ui/Badge';
+import { chartKinds, chartRanges, ChartView } from './ChartView';
+import { IconView } from './icons';
 import components from './components.json';
 import { catalogId } from './format';
 
 /**
- * The console's A2UI catalog: the basic catalog's layout, text and input components (styled through
- * their CSS variables, see `.picus-a2ui` in styles.css) and four of Picus's own for what operations
- * answers are made of: Table, Stat, Badge and KeyValue. Media components are left out (a reply links
- * no outside pictures or videos), and so is the openUrl function: a button only reports an event.
+ * The console's A2UI catalog: all of the basic catalog's components (styled through their CSS variables,
+ * see `.picus-a2ui` in styles.css), with Icon drawn from the console's own icons, and Picus's own for what
+ * operations answers are made of: Table, Stat, Badge, KeyValue and Chart. Media must come from the
+ * console's own site (checked before rendering, see format.ts), and the openUrl function is left out: a
+ * button only reports an event.
  */
 
 const tones = z.enum(['good', 'warn', 'bad', 'neutral']).optional();
@@ -111,7 +114,30 @@ const KeyValue = createComponentImplementation(KeyValueApi, ({ props }) => (
   </dl>
 ));
 
-const own: ReactCatalogComponent[] = [Table, Stat, Badge, KeyValue];
+const IconApi = {
+  name: 'Icon',
+  schema: z.object({ name: z.union([z.string(), z.object({ svgPath: z.string() })]) }),
+};
+
+const Icon = createComponentImplementation(IconApi, ({ props }) => <IconView name={props.name} />);
+
+const ChartApi = {
+  name: 'Chart',
+  schema: z.object({
+    kind: z.enum(chartKinds),
+    title: CommonSchemas.DynamicString.optional(),
+    unit: z.string().optional(),
+    query: z.string().optional(),
+    range: z.enum(Object.keys(chartRanges) as [keyof typeof chartRanges, ...(keyof typeof chartRanges)[]]).optional(),
+    legend: z.string().optional(),
+    items: z.array(z.object({ label: z.string(), value: z.number(), series: z.string().optional() })).optional(),
+    value: z.number().optional(),
+  }),
+};
+
+const Chart = createComponentImplementation(ChartApi, ({ props }) => <ChartView {...props} />);
+
+const own: ReactCatalogComponent[] = [Table, Stat, Badge, KeyValue, Icon, Chart];
 const ownNames = new Set(own.map(c => c.name));
 const names = new Set(components.components);
 const basic = [...basicCatalog.components.values()].filter(c => names.has(c.name) && !ownNames.has(c.name));

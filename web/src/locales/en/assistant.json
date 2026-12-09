@@ -358,6 +358,8 @@
   "a2ui": {
     "building": "Building the view…",
     "failed": "This part of the view could not be shown",
-    "action": "Action in the view"
+    "action": "Action in the view",
+    "chartFailed": "The chart query failed: {{error}}",
+    "chartEmpty": "No data in this period"
   }
 }
