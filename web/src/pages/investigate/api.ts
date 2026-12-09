@@ -148,8 +148,12 @@ interface GroupCoverage {
   covered_by: { report_id: number; incident_id: number; status: ReportStatus } | null;
   /** That investigation when it never looked at this incident: it joined the group too late. */
   joined_late: { report_id: number; incident_id: number; status: ReportStatus } | null;
-  /** Members that joined the group after the shown report finished. */
+  /** That investigation when this incident was in the group as it started but never reached it. */
+  not_shown?: { report_id: number; incident_id: number; status: ReportStatus } | null;
+  /** Members that joined the group after the shown report started. */
   joined_after: number;
+  /** Members already in the group when the shown report started that never reached it. */
+  not_delivered?: number;
   /** Members this report looked at that came back since: their new episode is not covered. */
   recurred_after?: number;
 }
@@ -191,7 +195,7 @@ export function useIncidentReports(incidentId: string | number) {
     queryFn: () => api<IncidentReports>(`/investigations/incident/${incidentId}`),
     refetchInterval: query => {
       const data = query.state.data;
-      return isActive(data?.report?.status) || isActive(data?.group?.covered_by?.status) || isActive(data?.group?.joined_late?.status) ? 3000 : false;
+      return isActive(data?.report?.status) || isActive(data?.group?.covered_by?.status) || isActive(data?.group?.joined_late?.status) || isActive(data?.group?.not_shown?.status) ? 3000 : false;
     },
     retry: false,
   });

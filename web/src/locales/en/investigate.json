@@ -74,8 +74,11 @@
   "group": {
     "coveredBy": "Covered by the investigation of fault group #{{group}} — see <link>primary #{{incident}}</link>",
     "joinedLate": "Joined after the investigation of fault group #{{group}} (<link>primary #{{incident}}</link>) started; that investigation did not see it",
+    "notShown": "It was already in fault group #{{group}} when that investigation (<link>primary #{{incident}}</link>) started, but the first message listed only part of the group and the investigation never received its details",
     "joinedAfter_one": "{{count}} more incident joined the fault group after this investigation",
     "joinedAfter_other": "{{count}} more incidents joined the fault group after this investigation",
+    "notDelivered_one": "{{count}} incident was already in the group when this investigation started but never reached it; this report does not cover it",
+    "notDelivered_other": "{{count}} incidents were already in the group when this investigation started but never reached it; this report does not cover them",
     "recurredAfter_one": "{{count}} incident came back after this investigation and is not covered by it",
     "recurredAfter_other": "{{count}} incidents came back after this investigation and are not covered by it",
     "admitted": {

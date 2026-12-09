@@ -72,8 +72,11 @@
   "group": {
     "coveredBy": "由故障组 #{{group}} 的调查覆盖，见<link>主事件 #{{incident}}</link>",
     "joinedLate": "在故障组 #{{group}} 的调查（<link>主事件 #{{incident}}</link>）开始之后才加入，那次调查没有看到它",
+    "notShown": "故障组 #{{group}} 的调查（<link>主事件 #{{incident}}</link>）开始时它已在组里，但首轮只列出了部分成员，那次调查没有收到它的详情",
     "joinedAfter_one": "调查结束后，故障组又并入 {{count}} 个事件",
     "joinedAfter_other": "调查结束后，故障组又并入 {{count}} 个事件",
+    "notDelivered_one": "有 {{count}} 个组内事件在调查开始时已存在，但没有送达调查，本报告没有覆盖",
+    "notDelivered_other": "有 {{count}} 个组内事件在调查开始时已存在，但没有送达调查，本报告没有覆盖",
     "recurredAfter_one": "调查结束后，有 {{count}} 个事件又复发，本报告没有覆盖",
     "recurredAfter_other": "调查结束后，有 {{count}} 个事件又复发，本报告没有覆盖",
     "admitted": {
