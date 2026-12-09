@@ -1,13 +1,16 @@
 import components from './components.json';
 
 /**
- * Interface blocks (A2UI v1.0) in assistant replies. A reply carries a block as a fenced code block
- * with the language `a2ui` holding a JSON array of protocol messages; the server has checked it and
- * completed it (version, createSurface with the console's catalog) before it is shown. What the person
- * does with a block comes back as their next message: a fenced `a2ui-action` block.
+ * Interfaces (A2UI v1.0) in assistant replies. The model shows one by calling the show_ui tool with the
+ * interface's components (and the initial data its inputs are bound to); the server has checked them
+ * against the catalog, and each successful call is drawn from its step. What the person does with an
+ * interface comes back as their next message: a fenced `a2ui-action` block.
  */
 
 export const catalogId: string = components.catalogId;
+
+/** The surface every show_ui call draws: each call has a renderer of its own. */
+const surfaceId = 'ui';
 
 /** One protocol message as the processor takes it. */
 export type A2uiMessage = { version: '1.0' } & Record<string, unknown>;
@@ -16,80 +19,80 @@ type Json = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/**
- * The messages of a block, completed the way the server completes them, or null when the block is
- * not a list of messages (cut off, or written by hand).
- */
-export function parseBlock(source: string): A2uiMessage[] | null {
-  const text = source.trim();
-  if (text === '') return null;
-  let list: unknown[];
-  try {
-    const parsed: unknown = text.startsWith('[') ? JSON.parse(text) : text.split('\n').filter(line => line.trim() !== '').map(line => JSON.parse(line) as unknown);
-    list = Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    return null;
-  }
-  const created = new Set<string>();
-  const out: A2uiMessage[] = [];
-  for (const item of list) {
-    if (!isObject(item)) return null;
-    const kind = Object.keys(item).find(key => key !== 'version');
-    if (!kind) return null;
-    const body = item[kind];
-    if (!isObject(body)) return null;
-    const surfaceId = typeof body.surfaceId === 'string' && body.surfaceId.trim() !== '' ? body.surfaceId : 'main';
-    if (!created.has(surfaceId)) {
-      created.add(surfaceId);
-      out.push({ version: '1.0', createSurface: { surfaceId, catalogId } });
-    }
-    if (kind === 'createSurface' || kind === 'deleteSurface') continue;
-    out.push({ version: '1.0', [kind]: { ...body, surfaceId } });
-  }
-  return out.length > 0 ? out : null;
+/** The arguments of a show_ui call. */
+export interface UiArgs {
+  components: Json[];
+  data?: Json;
 }
 
-/** The readable text of a block, for when it cannot be shown and for copying a reply. */
-export function blockText(source: string): string {
-  const messages = parseBlock(source) ?? [];
+/** The arguments of a show_ui step, or null when they are not an interface. */
+export function uiArgs(value: unknown): UiArgs | null {
+  if (!isObject(value) || !Array.isArray(value.components) || value.components.length === 0 || !value.components.every(isObject)) return null;
+  return { components: value.components, data: isObject(value.data) ? value.data : undefined };
+}
+
+/** The protocol messages that draw the interface: its surface, its components and their data. */
+export function surfaceMessages(args: UiArgs): A2uiMessage[] {
+  const messages: A2uiMessage[] = [
+    { version: '1.0', createSurface: { surfaceId, catalogId } },
+    { version: '1.0', updateComponents: { surfaceId, components: args.components } },
+  ];
+  if (args.data) messages.push({ version: '1.0', updateDataModel: { surfaceId, value: args.data } });
+  return messages;
+}
+
+/** The component names the interface uses, for checking them against the catalog before rendering. */
+export function componentNames(args: UiArgs): string[] {
+  return [...new Set(args.components.map(c => (typeof c.component === 'string' ? c.component : '')))];
+}
+
+/** Media must come from the console's own site: a path such as /api/v1/…, or for an image an embedded picture. */
+export function mediaAllowed(args: UiArgs): boolean {
+  return args.components.every(c => {
+    if (!['Image', 'Video', 'AudioPlayer'].includes(String(c.component))) return true;
+    const url = c.url;
+    if (typeof url !== 'string') return false;
+    const sitePath = url.startsWith('/') && !url.startsWith('//') && !/[\s\\]/.test(url);
+    const picture = c.component === 'Image' && /^data:image\/(?:png|jpeg|gif|webp);base64,/.test(url);
+    return sitePath || picture;
+  });
+}
+
+/** The components that open a modal: clicking one opens the modal and sends nothing. */
+export function modalTriggers(args: UiArgs): Set<string> {
+  return new Set(args.components.flatMap(c => (c.component === 'Modal' && typeof c.trigger === 'string' ? [c.trigger] : [])));
+}
+
+/** The readable text of an interface, for when it cannot be shown. */
+export function uiText(args: UiArgs): string {
   const lines: string[] = [];
   const cell = (value: unknown) => (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : '');
-  for (const message of messages) {
-    const update = message.updateComponents;
-    if (!isObject(update) || !Array.isArray(update.components)) continue;
-    for (const c of update.components) {
-      if (!isObject(c)) continue;
-      switch (c.component) {
-        case 'Text':
-        case 'Badge':
-          if (cell(c.text)) lines.push(cell(c.text));
-          break;
-        case 'Stat':
-          if (cell(c.label) && cell(c.value)) lines.push(`${cell(c.label)}: ${cell(c.value)}${cell(c.unit)}`);
-          break;
-        case 'KeyValue':
-          if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${cell(item.label)}: ${cell(item.value)}`).join('\n'));
-          break;
-        case 'Table':
-          if (Array.isArray(c.columns) && Array.isArray(c.rows)) {
-            lines.push([c.columns.map(cell).join('\t'), ...c.rows.filter(Array.isArray).map(row => row.map(cell).join('\t'))].join('\n'));
-          }
-          break;
-      }
+  for (const c of args.components) {
+    switch (c.component) {
+      case 'Text':
+      case 'Badge':
+        if (cell(c.text)) lines.push(cell(c.text));
+        break;
+      case 'Chart':
+        if (cell(c.title)) lines.push(cell(c.title));
+        break;
+      case 'Stat':
+        if (cell(c.label) && cell(c.value)) lines.push(`${cell(c.label)}: ${cell(c.value)}${cell(c.unit)}`);
+        break;
+      case 'KeyValue':
+        if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${cell(item.label)}: ${cell(item.value)}`).join('\n'));
+        break;
+      case 'Table':
+        if (Array.isArray(c.columns) && Array.isArray(c.rows)) {
+          lines.push([c.columns.map(cell).join('\t'), ...c.rows.filter(Array.isArray).map(row => row.map(cell).join('\t'))].join('\n'));
+        }
+        break;
     }
   }
   return lines.filter(Boolean).join('\n\n');
 }
 
-const blockPattern = /^```a2ui[ \t]*\n([\s\S]*?)\n```[ \t]*$/gm;
-
-/** The reply as plain text: each interface block replaced by its readable text. */
-export function plainReply(content: string): string {
-  if (!content.includes('```a2ui')) return content;
-  return content.replace(blockPattern, (_, body: string) => blockText(body)).replace(/\n{3,}/g, '\n\n').trim();
-}
-
-/** What the person did with a block, as their message carries it. */
+/** What the person did with an interface, as their message carries it. */
 export interface UiAction {
   name: string;
   /** What the button said it does, or its label. */
@@ -119,45 +122,4 @@ export function parseAction(content: string): UiAction | null {
   } catch {
     return null;
   }
-}
-
-/** The component names the messages use, for checking them against the catalog before rendering. */
-export function componentNames(messages: readonly A2uiMessage[]): string[] {
-  const names = new Set<string>();
-  for (const message of messages) {
-    const update = message.updateComponents;
-    if (!isObject(update) || !Array.isArray(update.components)) continue;
-    for (const c of update.components) names.add(isObject(c) && typeof c.component === 'string' ? c.component : '');
-  }
-  return [...names];
-}
-
-/** Media must come from the console's own site: a path such as /api/v1/…, or for an image an embedded picture. */
-export function mediaAllowed(messages: readonly A2uiMessage[]): boolean {
-  for (const message of messages) {
-    const update = message.updateComponents;
-    if (!isObject(update) || !Array.isArray(update.components)) continue;
-    for (const c of update.components) {
-      if (!isObject(c) || !['Image', 'Video', 'AudioPlayer'].includes(String(c.component))) continue;
-      const url = c.url;
-      if (typeof url !== 'string') return false;
-      const sitePath = url.startsWith('/') && !url.startsWith('//') && !/[\s\\]/.test(url);
-      const picture = c.component === 'Image' && /^data:image\/(?:png|jpeg|gif|webp);base64,/.test(url);
-      if (!sitePath && !picture) return false;
-    }
-  }
-  return true;
-}
-
-/** The components that open a modal, as `surfaceId/id`: clicking one opens the modal and sends nothing. */
-export function modalTriggers(messages: readonly A2uiMessage[]): Set<string> {
-  const out = new Set<string>();
-  for (const message of messages) {
-    const update = message.updateComponents;
-    if (!isObject(update) || !Array.isArray(update.components)) continue;
-    for (const c of update.components) {
-      if (isObject(c) && c.component === 'Modal' && typeof c.trigger === 'string') out.add(`${String(update.surfaceId)}/${c.trigger}`);
-    }
-  }
-  return out;
 }

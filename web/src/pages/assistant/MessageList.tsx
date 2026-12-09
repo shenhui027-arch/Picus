@@ -8,7 +8,8 @@ import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
 import { byMessage, type Feedback } from '../feedback/state';
 import { A2uiReplyContext } from './a2ui/context';
-import { parseAction, plainReply } from './a2ui/format';
+import { parseAction } from './a2ui/format';
+import { isShowUi, ShownUi } from './a2ui/ShownUi';
 import type { Compaction } from './api';
 import { AssistantStepsContext, MarkdownBlocks, type AssistantStepsLookup } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
@@ -148,7 +149,7 @@ type AnswerQuestion = (messageId: number, optionId: string, label: string) => vo
 
 // The card stands for the call that asked; a failed call stays a row, the model was told why.
 const isHiddenTool = (step: { kind: string; name: string; status: string }) =>
-  step.kind === 'tool' && (step.name === 'ask_user' || step.name === 'publish_page') && step.status === 'ok';
+  (step.kind === 'tool' && (step.name === 'ask_user' || step.name === 'publish_page') && step.status === 'ok') || isShowUi(step);
 
 function buildMessageLookup(message: Message, conversationByRef: Map<string, Step>): AssistantStepsLookup {
   const byRef = new Map(conversationByRef);
@@ -176,7 +177,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   const { t } = useTranslation('assistant');
 
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
-  const ui = useMemo(() => ({ live, onAction: onUiAction }), [live, onUiAction]);
+  const ui = useMemo(() => ({ onAction: onUiAction }), [onUiAction]);
   const pages = message.pages ?? [];
   const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
   const publishFailure = pageFailureReason(message);
@@ -194,6 +195,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
         ) : (
           message.content !== '' && message.status !== 'streaming' && <MarkdownBlocks body={message.content} />
         )}
+        <ShownUi steps={message.steps} />
         <PagePublishBanner
           state={live ? livePageState : undefined}
           fallback={message.page_fallback}
@@ -239,7 +241,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
             <ModelCalls steps={message.steps ?? noSteps} separated />
             {!live && message.content.trim() !== '' && (
               <CopyButton
-                text={plainReply(message.content)}
+                text={message.content}
                 label={t('message.copy')}
                 actionText={t('message.copy')}
                 showText

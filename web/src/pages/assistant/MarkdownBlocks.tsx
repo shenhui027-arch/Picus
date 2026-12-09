@@ -2,8 +2,6 @@ import { AlertTriangle, ChevronRight } from 'lucide-react';
 import {
   Children,
   createContext,
-  lazy,
-  Suspense,
   isValidElement,
   useCallback,
   useContext,
@@ -21,7 +19,6 @@ import { CopyButton } from '../../ui';
 import { cx } from '../../ui/cx';
 import { CitationChipGroup } from '../evidence/CitationChip';
 import type { EvidenceItem } from '../evidence/EvidenceDrawer';
-import { A2uiPlaceholder } from './a2ui/A2uiPlaceholder';
 import { fetchStep } from './api';
 import type { Step } from './types';
 import { splitUnconfirmedSection } from './unconfirmed';
@@ -254,27 +251,7 @@ function tryExtractKvCards(children: ReactNode): { label: string; value: ReactNo
   return pairs;
 }
 
-// The renderer and its components load with the first interface block.
-const A2uiBlock = lazy(() => import('./a2ui/A2uiBlock'));
-
-/** A fenced block of language `a2ui` is an interface block (A2UI); see a2ui/format.ts. */
-function isA2uiCode(children: ReactNode): boolean {
-  const code = Children.toArray(children)[0];
-  return isValidElement<{ className?: string }>(code) && /(?:^|\s)language-a2ui(?:\s|$)/.test(code.props.className ?? '');
-}
-
 function CodePre({ children, ...props }: ComponentProps<'pre'>) {
-  if (isA2uiCode(children)) {
-    return (
-      <Suspense fallback={<A2uiPlaceholder />}>
-        <A2uiBlock source={extractPlainText(children)} />
-      </Suspense>
-    );
-  }
-  return <PlainCodePre {...props}>{children}</PlainCodePre>;
-}
-
-function PlainCodePre({ children, ...props }: ComponentProps<'pre'>) {
   const { t } = useTranslation('assistant');
   const codeText = useMemo(() => extractPlainText(children), [children]);
 

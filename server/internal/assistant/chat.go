@@ -310,12 +310,9 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		stream.send("notice", map[string]string{"message": "有一组工具暂时不可用，本次回复不会用到它们", "code": "assistant.tools_unavailable"})
 	}
 
-	// Interface blocks are let out whole and checked, as the model writes them.
-	var blocks a2uiScanner
 	in := runInput{client: client, model: model, tools: tools, language: opts.Language,
-		instructions: m.instructionsFor(ctx, instructions+"\n\n"+promptA2UI, opts.Language), reasoning: opts.Reasoning,
-		onEvent: func(e agent.Event) { forwardBlocks(stream, &blocks, e) }, asking: ask, steering: steering, pageHistory: pageHistory, pagePrefix: pagePrefix,
-		a2ui: true}
+		instructions: m.instructionsFor(ctx, instructions, opts.Language), reasoning: opts.Reasoning,
+		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask, steering: steering, pageHistory: pageHistory, pagePrefix: pagePrefix}
 	onCompact := func() {
 		stream.send("notice", map[string]string{"message": "正在压缩较早的对话", "code": "assistant.compacting"})
 	}
@@ -351,23 +348,20 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if err != nil {
 		m.log.Error("sum usage of conversation", "conversation", id, "error", err)
 	}
-	if rest := blocks.flush(); rest != "" {
-		forward(stream, agent.Event{Type: agent.EventText, Delta: rest})
-	}
 	stopPing()
 	stream.send("done", map[string]any{"message": finished[0].public(), "usage": use})
 }
 
 // replyTools adds to the toolbox's tools what a console reply in conversation id is given: the
 // knowledge tools only when switched on, the approval tools for operators (built for content), and
-// ask_user.
+// ask_user and show_ui.
 func (m *Module) replyTools(ctx context.Context, tools []agent.Tool, asker auth.User, id int64, content string, useKnowledge bool, ask *asking) []agent.Tool {
 	tools = filterKnowledgeTools(tools, useKnowledge)
 	if m.proposals != nil && asker.Can("operator") {
 		// Onto a copy: the toolbox may hand out its own slice.
 		tools = append(tools[:len(tools):len(tools)], m.proposals(ctx, id, asker, content)...)
 	}
-	return append(tools[:len(tools):len(tools)], ask.tool())
+	return append(tools[:len(tools):len(tools)], ask.tool(), (&showing{}).tool())
 }
 
 // runInput is what a started turn is answered with.
@@ -386,7 +380,6 @@ type runInput struct {
 	onEvent      func(agent.Event) // nil when nobody watches the reply being written
 	asking       *asking           // the ask_user tool of the reply; nil when nobody can answer
 	steering     *agent.Steering   // what the user adds while the reply is written; nil when nobody can
-	a2ui         bool              // the reply may carry interface blocks (the console renders them)
 }
 
 // agentRequest is the run that answers in, as user.
@@ -460,9 +453,6 @@ func (m *Module) run(ctx context.Context, user auth.User, t turn, content string
 		}
 	}
 	reply := m.settle(t.assistant, result, runErr, ctx.Err() != nil)
-	if in.a2ui {
-		reply.Content = normalizeA2UI(reply.Content)
-	}
 	if in.asking != nil && reply.Status == statusComplete {
 		reply.Question = in.asking.question()
 	}
@@ -735,29 +725,6 @@ func limitNotice(reason string) (string, string) {
 	default:
 		return noticeCodeLimitOther, "这次回复触到了运行上限，" + tail
 	}
-}
-
-// forwardBlocks is forward for a reply that may carry interface blocks: the coordinator's text
-// goes through blocks, which holds a block back until it is complete. A tool call ends the model's
-// text, and a discarded model call takes back what blocks holds.
-func forwardBlocks(s *stream, blocks *a2uiScanner, e agent.Event) {
-	if e.ParentStepID == nil {
-		switch e.Type {
-		case agent.EventText:
-			if e.Delta = blocks.push(e.Delta); e.Delta == "" {
-				return
-			}
-		case agent.EventStepStart:
-			if rest := blocks.flush(); rest != "" {
-				forward(s, agent.Event{Type: agent.EventText, Delta: rest})
-			}
-		case agent.EventRetry:
-			if e.Retry != nil && e.Retry.Discard {
-				blocks.reset()
-			}
-		}
-	}
-	forward(s, e)
 }
 
 // forward turns an engine event into a stream event.
