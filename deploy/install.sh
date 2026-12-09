@@ -60,6 +60,7 @@ usage() {
              不加 --full：只恢复数据库（原地回退）；--full：完整换机恢复，数据库、平台数据卷、catalog.d 一起还原并验证
   status     [--dir 目录]
   logs       [--dir 目录] [-f] [服务名]
+  reset-password [--dir 目录] [用户名]                    忘了口令时用：给该用户（默认 admin）一个临时口令，登录后必须改
   start      [--dir 目录] [--wait-timeout 秒]
   stop       [--dir 目录]
   uninstall  [--dir 目录] [--yes] [--purge [--confirm-purge 项目名]]
@@ -1685,7 +1686,7 @@ case $CMD in
   rollback) ALLOWED="--dir --yes --wait-timeout" ;;
   backup) ALLOWED="--dir --to --keep" ;;
   restore) ALLOWED="--dir --full --yes --no-safety-backup --wait-timeout" ;;
-  status | stop | catalog-check) ALLOWED="--dir" ;;
+  status | stop | catalog-check | reset-password) ALLOWED="--dir" ;;
   logs) ALLOWED="--dir -f" ;;
   uninstall) ALLOWED="--dir --yes --purge --confirm-purge" ;;
   bundle) ALLOWED="--output --no-observability" ;;
@@ -1796,6 +1797,11 @@ case $CMD in
   backup) cmd_backup ;;
   restore) cmd_restore ;;
   status) cmd_status ;;
+  reset-password)
+    need_install
+    picus_healthy || die "平台没有在运行，先执行 sh $DIR/install.sh start。"
+    dc exec -T picus picus users reset-password "${POS:-admin}" || exit 1
+    ;;
   logs)
     need_install
     set -- --tail 200

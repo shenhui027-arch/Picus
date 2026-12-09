@@ -283,6 +283,39 @@ func (s *Service) ResetPassword(ctx context.Context, actor User, id int64, passw
 	if id == actor.ID {
 		return ErrSelfForbidden
 	}
+	return s.finishReset(ctx, tx, actor.Username, id, username, hash)
+}
+
+// ResetPasswordByName is ResetPassword run from the command line on the platform host, for when no
+// administrator can sign in: actor names who did it in the audit log. It does not enable a disabled
+// account; disabled says whether this one is.
+func (s *Service) ResetPasswordByName(ctx context.Context, actor, username, password string) (disabled bool, err error) {
+	if password == defaultAdminPassword {
+		return false, ErrFactoryPassword
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return false, fmt.Errorf("hash password: %w", err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var id int64
+	err = tx.QueryRow(ctx, `SELECT id, disabled FROM users WHERE username = $1 FOR UPDATE`, username).Scan(&id, &disabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrUserNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock user: %w", err)
+	}
+	return disabled, s.finishReset(ctx, tx, actor, id, username, hash)
+}
+
+// finishReset stores the new password, which must be changed at next login, ends the user's sessions,
+// runs the reset hooks, audits and commits.
+func (s *Service) finishReset(ctx context.Context, tx pgx.Tx, actor string, id int64, username string, hash []byte) error {
 	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, initial_password = FALSE, must_change_password = TRUE WHERE id = $1`, id, string(hash)); err != nil {
 		return fmt.Errorf("update password: %w", err)
 	}
@@ -290,11 +323,11 @@ func (s *Service) ResetPassword(ctx context.Context, actor User, id int64, passw
 		return fmt.Errorf("end sessions: %w", err)
 	}
 	for _, hook := range s.onPasswordReset {
-		if err := hook(ctx, tx, actor.Username, id, username); err != nil {
+		if err := hook(ctx, tx, actor, id, username); err != nil {
 			return err
 		}
 	}
-	if err := AuditDetailIn(ctx, tx, actor.Username, "user.password.reset", username, nil); err != nil {
+	if err := AuditDetailIn(ctx, tx, actor, "user.password.reset", username, nil); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
 	return tx.Commit(ctx)
