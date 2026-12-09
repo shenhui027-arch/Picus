@@ -803,7 +803,7 @@ function shortHeadline(text: string, maxRunes = 40): string {
   return `${chars.slice(0, maxRunes - 1).join('')}…`;
 }
 
-function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0, recurredAfter = 0 }: { report: Report; history: HistoryEntry[]; auto: AutoState; incidentId: string | number; onPick: (id: number | null) => void; joinedAfter?: number; recurredAfter?: number }) {
+function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0, recurredAfter = 0, notDelivered = 0 }: { report: Report; history: HistoryEntry[]; auto: AutoState; incidentId: string | number; onPick: (id: number | null) => void; joinedAfter?: number; recurredAfter?: number; notDelivered?: number }) {
   const { t } = useTranslation('investigate');
   const { t: tReports } = useTranslation('reports');
   const { t: tEvidence } = useTranslation('evidence', { useSuspense: false });
@@ -1156,10 +1156,11 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 : t(report.reason_code === 'converging' ? 'convergingNote' : 'queuedNote')}
             </p>
           )}
-          {(joinedAfter > 0 || recurredAfter > 0) && !active && (
+          {(joinedAfter > 0 || recurredAfter > 0 || notDelivered > 0) && !active && (
             <div className="ui-reveal flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2">
               <p className="m-0 min-w-0 flex-1 text-[13px] leading-5 text-fg">
                 {[
+                  notDelivered > 0 && t('group.notDelivered', { count: notDelivered }),
                   recurredAfter > 0 && t('group.recurredAfter', { count: recurredAfter }),
                   joinedAfter > 0 && t('group.joinedAfter', { count: joinedAfter }),
                 ].filter(Boolean).join('；')}
@@ -1519,13 +1520,14 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
     return <ReportView key={older.data.id} report={older.data} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} />;
   }
 
-  if (!reportOwned && validViewId === null && (group?.covered_by || group?.joined_late)) {
-    const covered = (group.covered_by ?? group.joined_late)!;
+  if (!reportOwned && validViewId === null && (group?.covered_by || group?.joined_late || group?.not_shown)) {
+    const covered = (group.covered_by ?? group.not_shown ?? group.joined_late)!;
+    const coverKey = group.covered_by ? 'group.coveredBy' : group.not_shown ? 'group.notShown' : 'group.joinedLate';
     return (
       <NeutralBox title={t('title')}>
         <div className="flex flex-col items-start gap-2.5 px-4 py-4">
           <p className="m-0 text-[13px] leading-5 text-muted">
-            <Trans t={t} i18nKey={group.covered_by ? 'group.coveredBy' : 'group.joinedLate'} values={{ group: group.group_id, incident: covered.incident_id }}
+            <Trans t={t} i18nKey={coverKey} values={{ group: group.group_id, incident: covered.incident_id }}
               components={{ link: <Link to={`/incidents/${covered.incident_id}`} className="text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg" /> }} />
             <span className="text-dim"> · {t(`status.${covered.status}`, { defaultValue: covered.status })}</span>
           </p>
@@ -1550,5 +1552,5 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
       </NeutralBox>
     );
   }
-  return <ReportView key={report.id} report={report} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} joinedAfter={group?.joined_after ?? 0} recurredAfter={group?.recurred_after ?? 0} />;
+  return <ReportView key={report.id} report={report} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} joinedAfter={group?.joined_after ?? 0} recurredAfter={group?.recurred_after ?? 0} notDelivered={group?.not_delivered ?? 0} />;
 }
