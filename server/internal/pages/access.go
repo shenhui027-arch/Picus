@@ -270,7 +270,7 @@ func thumbData(block ResolvedBlock) (json.RawMessage, string, bool) {
 					for _, p := range points {
 						pairs = append(pairs, [2]any{p.at, p.value})
 					}
-					entry := choose(row, "axis", "unit", "label_key", "label_params", "semantic", "polarity")
+					entry := choose(row, "role", "axis", "unit", "label_key", "label_params", "semantic", "polarity")
 					entry["label"], entry["points"] = truncate(str(row["label"]), 32), pairs
 					seenAxis[axis] = true
 					series = append(series, entry)

@@ -290,3 +290,25 @@ func TestReportVisualMetadata(t *testing.T) {
 		t.Fatalf("inconsistent visual metadata: trend=%+v waterline=%+v forecast=%+v", trend, waterline, forecast)
 	}
 }
+
+func TestGalleryCoverKeepsChartSeriesRoles(t *testing.T) {
+	graphic := ResolvedBlock{Type: "chart", Key: "load", State: "ok", Data: map[string]any{
+		"kind": "line",
+		"series": []any{
+			map[string]any{"label": "Current", "role": SeriesActual, "points": [][]int64{{1763956800000, 3}, {1763956860000, 4}}},
+			map[string]any{"label": "Reference", "role": SeriesBaseline, "points": [][]int64{{1763956800000, 1}, {1763956860000, 2}}},
+		},
+	}}
+	cover := makeCover([]ResolvedBlock{graphic}, "")
+	var data struct{ Series []struct{ Role string } }
+	if err := json.Unmarshal(cover[0].Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	var roles []string
+	for _, line := range data.Series {
+		roles = append(roles, line.Role)
+	}
+	if want := []string{SeriesActual, SeriesBaseline}; !slices.Equal(roles, want) {
+		t.Fatalf("cover roles = %q, want %q", roles, want)
+	}
+}
