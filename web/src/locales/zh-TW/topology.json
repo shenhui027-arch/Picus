@@ -7,6 +7,7 @@
   },
   "page": {
     "title": "拓撲",
+    "actions": "拓撲操作",
     "lastScan": "上次掃描 {{age}}",
     "neverScanned": "還沒有掃描過",
     "unmanaged_one": "{{count}} 台未納管裝置",

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { ArrowRight, PencilRuler, ScanSearch } from 'lucide-react';
+import { ArrowRight, Ellipsis, PencilRuler, ScanSearch } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import { Button, EmptyState, Popover, PopoverContent, PopoverTrigger, Segmented, Spinner, toast, Tooltip, WarningBanner } from '../../ui';
@@ -15,10 +15,13 @@ import { DiscoveryOverview, NodePanel } from './NodePanel';
 import { OfflinePanel } from './OfflinePanel';
 import { useSaveOverride, useTopologyMap, type MapView } from './map/api';
 import { EditPanel } from './EditPanel';
-import { ArchView } from './map/ArchView';
-import { DeployView } from './map/DeployView';
-import { FlowView } from './map/FlowView';
+import { lazyRetry } from '../../app/ErrorBoundary';
 import { pickIncidentHit } from './map/pathMode';
+import './topology.css';
+
+const ArchView = lazyRetry(() => import('./map/ArchView').then(m => ({ default: m.ArchView })));
+const DeployView = lazyRetry(() => import('./map/DeployView').then(m => ({ default: m.DeployView })));
+const FlowView = lazyRetry(() => import('./map/FlowView').then(m => ({ default: m.FlowView })));
 
 type PageViewMode = 'flow' | 'arch' | 'deploy';
 
@@ -296,6 +299,8 @@ function positiveInt(value: string | null): number | undefined {
  */
 export function TopologyPage() {
   const { t } = useTranslation(['topology', 'topoRules']);
+  const actionsId = useId();
+  const [showActions, setShowActions] = useState(false);
   const [params, setParams] = useSearchParams();
   const timezone = useTimezone();
   const isAdmin = useIsAdmin();
@@ -491,10 +496,10 @@ export function TopologyPage() {
 
   return (
     <div className="flex min-h-full flex-col lg:h-full lg:min-h-[640px]">
-      <header className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-4 md:px-7">
+      <header className="flex flex-col gap-2.5 border-b border-panel-2 px-(--page-gutter) py-3">
         {/* Title, view switch and actions share one row so the canvas keeps the height. */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
-          <h1 className="text-xl font-semibold leading-7">{t('page.title')}</h1>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2.5 md:gap-x-4">
+          <h1 className="ui-page-heading">{t('page.title')}</h1>
           <Segmented<PageViewMode>
             label={t('view.label')}
             options={[
@@ -505,13 +510,23 @@ export function TopologyPage() {
             value={resolvedView}
             onChange={setMode}
           />
-          <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-2">
-            {(offlineEntry || unmanagedEntry) && (
-              <span className="inline-flex flex-wrap items-center gap-2">
-                {offlineEntry}
-                {unmanagedEntry}
-              </span>
-            )}
+          <Button
+            className="ml-auto md:hidden"
+            size="sm"
+            aria-label={t('page.actions')}
+            aria-controls={actionsId}
+            aria-expanded={showActions}
+            onClick={() => setShowActions(open => !open)}
+          >
+            <Ellipsis size={16} aria-hidden />
+          </Button>
+          {(offlineEntry || unmanagedEntry) && (
+            <span className="inline-flex flex-wrap items-center gap-2 max-md:basis-full md:ml-auto">
+              {offlineEntry}
+              {unmanagedEntry}
+            </span>
+          )}
+          <div id={actionsId} className={`flex flex-wrap items-center gap-2 max-md:basis-full md:ml-auto md:gap-x-3 ${showActions ? '' : 'max-md:hidden'}`}>
             {(discoveryLine || canOperate) && (
               <span className="inline-flex flex-wrap items-center gap-2.5">
                 {discoveryLine}

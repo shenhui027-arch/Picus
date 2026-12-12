@@ -1411,7 +1411,7 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
     <ArchLabelsContext.Provider value={labels}>
       <div className="picus-arch flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-5 py-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-(--page-gutter) py-2">
           <Select value={selectedSystem} onValueChange={setSelectedSystem}>
             <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
               <span className="flex min-w-0 items-center gap-1.5">
@@ -1506,7 +1506,7 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
               <PopoverTrigger asChild>
                 <Button variant="secondary">
                   <SlidersHorizontal size={13} aria-hidden />
-                  <span>{t('filter.displayOptions')}</span>
+                  <span className="max-sm:sr-only">{t('filter.displayOptions')}</span>
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="end" className="w-56 space-y-2.5 p-3">

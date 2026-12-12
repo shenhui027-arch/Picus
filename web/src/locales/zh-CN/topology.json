@@ -7,6 +7,7 @@
   },
   "page": {
     "title": "拓扑",
+    "actions": "拓扑操作",
     "lastScan": "上次扫描 {{age}}",
     "neverScanned": "还没有扫描过",
     "unmanaged_one": "{{count}} 台未纳管设备",

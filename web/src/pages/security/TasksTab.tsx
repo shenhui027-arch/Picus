@@ -7,7 +7,7 @@ import { formatDateTime, formatNumber, formatRecent } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import {
   Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, PinnedPage, SkeletonRows, Spinner, Swap, Switch, Table, TabsContent, TBody, Td, Th, THead,
-  StatusDot, toast, Tooltip, Tr,
+  StatusDot, TableScroll, toast, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import {
@@ -369,7 +369,7 @@ export function TasksTab({
           </div>
         )}
         {taskItems.length > 0 && (
-          <div className="overflow-x-auto">
+          <TableScroll className="relative" aria-label={t('tasks.title')}>
             <Table className="min-w-[820px]">
               <THead>
                 <Tr>
@@ -397,7 +397,7 @@ export function TasksTab({
                 ))}
               </TBody>
             </Table>
-          </div>
+          </TableScroll>
         )}
       </Panel>
 
@@ -420,7 +420,7 @@ export function TasksTab({
           </div>
         )}
         {runItems.length > 0 && (
-          <div className={cx('motion-fast overflow-x-auto transition-opacity', runs.isPlaceholderData && 'opacity-60')}>
+          <TableScroll aria-label={t('runs.title')} className={cx('relative motion-fast transition-opacity', runs.isPlaceholderData && 'opacity-60')}>
             <Table className="min-w-[780px]">
               <THead>
                 <Tr>
@@ -446,7 +446,7 @@ export function TasksTab({
                 ))}
               </TBody>
             </Table>
-          </div>
+          </TableScroll>
         )}
       </Panel>
 

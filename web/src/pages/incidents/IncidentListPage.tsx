@@ -17,15 +17,17 @@ import { FlappingBadge, groupDuration, GroupMembers } from './group';
 import { useIncidentOrigin } from './origin';
 import { assigneeName, IncidentStatusPill, IncidentSuppressionPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime } from './time';
-import { AlertRulesSection } from '../alertrules/AlertRulesPage';
-import { SilencesView } from '../silences/SilencesView';
-import { FusionView } from '../fusion/FusionView';
-import { ToolsetsView } from '../toolsets/ToolsetsView';
-import { ChannelsSection } from '../notify/ChannelsSection';
-import { PoliciesView } from '../alertpolicy/PoliciesView';
-import { InhibitsView } from '../alertpolicy/InhibitsView';
-import { IntervalsView } from '../alertpolicy/IntervalsView';
+import { lazyRetry } from '../../app/ErrorBoundary';
 import './incidents.css';
+
+const AlertRulesSection = lazyRetry(() => import('../alertrules/AlertRulesPage').then(m => ({ default: m.AlertRulesSection })));
+const SilencesView = lazyRetry(() => import('../silences/SilencesView').then(m => ({ default: m.SilencesView })));
+const FusionView = lazyRetry(() => import('../fusion/FusionView').then(m => ({ default: m.FusionView })));
+const ToolsetsView = lazyRetry(() => import('../toolsets/ToolsetsView').then(m => ({ default: m.ToolsetsView })));
+const ChannelsSection = lazyRetry(() => import('../notify/ChannelsSection').then(m => ({ default: m.ChannelsSection })));
+const PoliciesView = lazyRetry(() => import('../alertpolicy/PoliciesView').then(m => ({ default: m.PoliciesView })));
+const InhibitsView = lazyRetry(() => import('../alertpolicy/InhibitsView').then(m => ({ default: m.InhibitsView })));
+const IntervalsView = lazyRetry(() => import('../alertpolicy/IntervalsView').then(m => ({ default: m.IntervalsView })));
 
 const dutyViews = ['incidents', 'alerts', 'rules', 'silences'] as const;
 const configViews = ['policies', 'channels', 'inhibits', 'intervals', 'fusion', 'investigation'] as const;

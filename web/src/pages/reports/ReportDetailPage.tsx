@@ -380,21 +380,20 @@ export function ReportDetailPage() {
     <Page className="print:block print:px-0">
       <div
         className={cx(
-          'sticky top-0 z-20 -mx-4 -mt-5 -mb-2 flex flex-wrap items-center justify-between gap-2 px-4 transition-[background-color,border-color,padding] motion-fast md:-mx-7 md:px-7 print:hidden',
+          'sticky top-0 z-20 -mx-(--page-gutter) -mt-(--page-inset) -mb-2 flex flex-wrap items-center justify-between gap-2 px-(--page-gutter) transition-[background-color,border-color,padding] motion-fast print:hidden',
           scrolled
             ? 'border-b border-line bg-bg/92 py-2 backdrop-blur-md'
             : 'border-b border-transparent bg-bg/80 pb-1 pt-4',
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full">
           <Link
             to="/reports"
             aria-label={t('detail.backToGallery')}
             className="motion-fast inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
           >
             <ArrowLeft size={13} aria-hidden />
-            {/* Narrow screens keep the arrow only; the action buttons need the row. */}
-            <span className="hidden sm:inline">{t('detail.backToGallery')}</span>
+            <span>{t('detail.backToGallery')}</span>
           </Link>
           {scrolled && page && (
             <>
@@ -406,16 +405,16 @@ export function ReportDetailPage() {
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex max-w-full flex-wrap items-center gap-1.5 max-sm:w-full">
           {page && versionOptions.length > 0 && (
-            <div className="shrink-0">
+            <div className="min-w-0 max-sm:mr-auto">
               <Select
                 value={String(page.version)}
                 onValueChange={handleVersionChange}
               >
                 <SelectTrigger
                   className={cx(
-                    'w-auto min-w-[7.5rem] whitespace-nowrap font-mono text-xs',
+                    'w-auto whitespace-nowrap font-mono text-xs sm:min-w-[7.5rem]',
                     scrolled ? 'h-7' : 'h-8',
                   )}
                   aria-label={t('detail.versionLabel')}
@@ -438,6 +437,7 @@ export function ReportDetailPage() {
           {page && (page.kind === 'investigation' || page.kind === 'postmortem') && hasOrigin && (
             <Link
               to={page.open_path}
+              aria-label={t('detail.openIncident')}
               className={buttonClass({ variant: 'secondary', size: scrolled ? 'sm' : 'md' })}
             >
               <ExternalLink size={13} aria-hidden />
@@ -458,7 +458,7 @@ export function ReportDetailPage() {
                 >
                   {exportingHtml || exportingWord ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
                   <span className="hidden md:inline">{t('export.button')}</span>
-                  <ChevronDown size={12} aria-hidden />
+                  <ChevronDown size={12} aria-hidden className="hidden md:block" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-72">
@@ -512,9 +512,9 @@ export function ReportDetailPage() {
           )}
 
           {page && (
-            <Button size={scrolled ? 'sm' : 'md'} variant="primary" onClick={() => setShareOpen(true)}>
+            <Button size={scrolled ? 'sm' : 'md'} variant="primary" aria-label={t('gallery.share')} onClick={() => setShareOpen(true)}>
               <Share2 size={13} aria-hidden />
-              {t('gallery.share')}
+              <span className="hidden min-[380px]:inline">{t('gallery.share')}</span>
             </Button>
           )}
 

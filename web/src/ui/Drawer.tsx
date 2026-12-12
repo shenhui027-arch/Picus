@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from './cx';
+import { useFocusReturn } from './useFocusReturn';
 
 interface DrawerProps {
   /** Opening and closing animate; keep the drawer mounted and flip this (see `useKept` for its content). */
@@ -28,6 +29,7 @@ interface DrawerProps {
  */
 export function Drawer({ open, onClose, title, meta, actions, footer, width = 'w-[min(640px,100vw)]', children }: DrawerProps) {
   const { t } = useTranslation('ui');
+  const focus = useFocusReturn();
   return (
     <Primitive.Root open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <Primitive.Portal>
@@ -36,7 +38,9 @@ export function Drawer({ open, onClose, title, meta, actions, footer, width = 'w
         <Primitive.Content
           aria-describedby={undefined}
           data-quiet-focus
+          onCloseAutoFocus={focus.restore}
           onOpenAutoFocus={event => {
+            focus.remember();
             const panel = event.currentTarget as HTMLElement;
             event.preventDefault();
             (panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel).focus({ preventScroll: true });
