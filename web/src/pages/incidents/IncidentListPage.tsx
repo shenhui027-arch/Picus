@@ -141,9 +141,11 @@ export function IncidentListPage({ returnRow }: { returnRow: RefObject<string | 
           <span className="text-xs text-warn">{t('list.unknownInvestigation')}</span>
         ) : status && (
           <Tooltip content={t('list.investigationStatusTip', { status: tInv(`status.${status}`) })}>
-            <span tabIndex={0} className="ui-swap relative z-10 inline-flex rounded outline-offset-2">
+            <Link to={`/incidents/${id}#investigation`} state={origin}
+              aria-label={t('list.openInvestigation', { id, status: tInv(`status.${status}`) })}
+              className="incident-investigation ui-swap relative z-10 inline-flex rounded outline-offset-2">
               <Badge tone={reportTone[status]}>{tInv(`status.${status}`)}</Badge>
-            </span>
+            </Link>
           </Tooltip>
         )}
         {postmortem && <span className="ui-swap inline-flex"><PostmortemBadge named status={postmortem} /></span>}
@@ -199,9 +201,10 @@ export function IncidentListPage({ returnRow }: { returnRow: RefObject<string | 
           <span className="incident-meta">
             {target && <span className="text-fg @[960px]:hidden">{[target, service].filter(Boolean).join(' · ')}</span>}
             <span>{[
+              many && t('group.title', { id: group.id }),
               many ? t('group.primarySummary', { id: primary.id }) : `#${primary.id}`,
               many && t(`status.${primary.status}`),
-              t('list.alerts', { count: primary.alert_count }),
+              t('list.triggers', { count: primary.alert_count }),
             ].filter(Boolean).join(' · ')}</span>
             {many && (
               <button
@@ -224,7 +227,6 @@ export function IncidentListPage({ returnRow }: { returnRow: RefObject<string | 
             <span className="mt-1 block text-xs"><ActiveMember member={active} /></span>
           )}
           <span className="incident-compact">
-            {many && t('group.title', { id: group.id })}
             {state}
             {investigation}
             {owner}
@@ -284,6 +286,11 @@ export function IncidentListPage({ returnRow }: { returnRow: RefObject<string | 
           </span>
           <span className="incident-meta">
             {[`#${alert.id}`, alert.object || alert.service].filter(Boolean).join(' · ')}
+            {alert.activity.trigger_count > 1 && (
+              <time dateTime={alert.activity.opened_at} className="tabular-nums">
+                {t('alerts.cycleStart', { time: formatTime(alert.activity.opened_at, timezone) })}
+              </time>
+            )}
           </span>
           <span className="incident-compact">
             {alertStatusCell(alert)}
@@ -297,7 +304,9 @@ export function IncidentListPage({ returnRow }: { returnRow: RefObject<string | 
           </span>
         </Td>
         <Td className={cx(wide, 'incident-alert-cell')} align="center">{alertStatusCell(alert)}</Td>
-        <Td className={cx(wide, 'text-right tabular-nums')}>{alert.activity.trigger_count}</Td>
+        <Td className={cx(wide, 'text-right tabular-nums')}>
+          <span className={cx(alert.activity.trigger_count > 1 && 'font-semibold text-fg')}>{alert.activity.trigger_count}</span>
+        </Td>
         <Td className={cx(wide, 'text-right tabular-nums')}>
           <Tooltip content={fullLastTime}>
             <time dateTime={alert.activity.last_triggered_at} tabIndex={0} className="relative z-10 rounded-sm tabular-nums text-muted outline-offset-2">

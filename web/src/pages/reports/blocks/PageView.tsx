@@ -962,6 +962,7 @@ function splitPointPrefix(text: string): { prefix: string; sep: string; rest: st
  */
 export function PageView({
   snapshot,
+  investigation = false,
   partial = false,
   showHeader = true,
   hideTitle = false,
@@ -978,6 +979,7 @@ export function PageView({
   className = '',
 }: {
   snapshot: PageSnapshot;
+  investigation?: boolean;
   partial?: boolean;
   showHeader?: boolean;
   hideTitle?: boolean;
@@ -1324,11 +1326,15 @@ export function PageView({
     return keys;
   }, [restBlocks, t, tInv]);
 
-  const dash = useDashMetrics(rootRef, !preview && !staticMode, restBlocks);
-  const packedBlocks = useMemo(
-    () => packDashboardBlocks(restBlocks, emptyBlockKeys, dash.metrics),
-    [restBlocks, emptyBlockKeys, dash.metrics],
-  );
+  // Investigation snapshots keep the same reading order when a chart loads or evidence expands.
+  const dash = useDashMetrics(rootRef, !investigation && !preview && !staticMode, restBlocks);
+  const packedBlocks = useMemo(() => {
+    if (!investigation) return packDashboardBlocks(restBlocks, emptyBlockKeys, dash.metrics);
+    const order = new Map(['impact', 'evidence', 'verification', 'gaps', 'actions'].map((key, index) => [key, index]));
+    return [...restBlocks]
+      .sort((a, b) => (order.get(a.key) ?? order.size) - (order.get(b.key) ?? order.size))
+      .map((block, index) => ({ block, span: 12, stretch: false, row: index + 1, col: 1, rowSpan: 1 }));
+  }, [investigation, restBlocks, emptyBlockKeys, dash.metrics]);
   const packedSignature = packedBlocks.map(p => `${p.block.key}:${p.span}`).join(' ');
   const observeDash = dash.observe;
   useEffect(() => observeDash(), [observeDash, packedSignature]);
@@ -1391,7 +1397,7 @@ export function PageView({
 
   return (
     <PageRenderContext.Provider value={contextValue}>
-      <div ref={rootRef} className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', className)}>
+      <div ref={rootRef} className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', investigation && 'report-investigation-sheet', className)}>
         {!preview && partial && (
           <div role="status" className="flex items-center gap-2 rounded-lg border border-warn/35 bg-warn-soft/45 px-3.5 py-2 text-[12px] text-warn">
             <Lock size={14} aria-hidden className="shrink-0" />
@@ -1428,8 +1434,9 @@ export function PageView({
           hasHeaderContent && (
             <header
               className={cx(
-                'flex flex-col gap-2 rounded-lg border border-line bg-panel px-4 py-3.5',
-                (headerSummary || headerPoints.length > 0 || header.tone || header.verdict) &&
+                'flex flex-col gap-2',
+                !investigation && 'rounded-lg border border-line bg-panel px-4 py-3.5',
+                !investigation && (headerSummary || headerPoints.length > 0 || header.tone || header.verdict) &&
                   cx('border-l-[3px]', summaryStripeTone[conclusionTone] ?? summaryStripeTone.info),
               )}
             >
@@ -1479,7 +1486,8 @@ export function PageView({
                     <p
                       className={cx(
                         'm-0 break-words',
-                        header.verdict ? 'text-[14px] font-semibold leading-5 text-fg' : 'text-[13px] leading-5 text-fg/90',
+                        investigation ? 'max-w-[72ch] text-[17px] font-semibold leading-[1.55] text-fg @[720px]/dash:text-[19px]'
+                          : header.verdict ? 'text-[14px] font-semibold leading-5 text-fg' : 'text-[13px] leading-5 text-fg/90',
                         headerTitle && 'mt-1',
                       )}
                     >

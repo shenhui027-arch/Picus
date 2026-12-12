@@ -113,8 +113,8 @@
     "back": "返回告警與事件"
   },
   "alerts": {
-    "triggered_one": "已觸發 {{count}} 次",
-    "triggered_other": "已觸發 {{count}} 次",
+    "triggered_one": "本輪觸發 {{count}} 次",
+    "triggered_other": "本輪觸發 {{count}} 次",
     "lastTriggered": "最近 {{time}}",
     "status": {
       "firing": "告警中",
@@ -130,10 +130,11 @@
     "failed": "活動告警讀取失敗",
     "columns": {
       "title": "標題",
-      "triggers": "次數",
+      "triggers": "本輪觸發",
       "lastTriggered": "最近觸發",
       "relatedFault": "所屬故障"
-    }
+    },
+    "cycleStart": "本輪始於 {{time}}"
   },
   "status": {
     "active": "處理中",
@@ -175,14 +176,17 @@
     "memberTotal": "含 {{count}} 個事件",
     "noTarget": "未提供物件或服務",
     "noInvestigation": "暫無調查資訊",
-    "investigationStatusTip": "AI 調查狀態：{{status}}",
+    "investigationStatusTip": "檢視調查 · {{status}}",
     "alerts_one": "{{count}} 條告警",
     "alerts_other": "{{count}} 條告警",
     "startedAt": "{{time}} 開始",
     "calm": "沒有處理中的事件",
     "recent": "最近的事件",
     "unknownInvestigation": "調查狀態讀取失敗",
-    "reset": "重置篩選"
+    "reset": "重置篩選",
+    "openInvestigation": "檢視事件 #{{id}} 的調查，{{status}}",
+    "triggers_one": "累計觸發 {{count}} 次",
+    "triggers_other": "累計觸發 {{count}} 次"
   },
   "detail": {
     "back": "返回事件列表",
@@ -193,8 +197,8 @@
     "service": "服務",
     "started": "開始",
     "lastSeen": "最近一次",
-    "alerts_one": "告警 {{count}} 條（當前觸發 {{firing}} 條）",
-    "alerts_other": "告警 {{count}} 條（當前觸發 {{firing}} 條）",
+    "alerts_one": "累計觸發 {{count}} 次 · 當前 {{firing}} 條告警",
+    "alerts_other": "累計觸發 {{count}} 次 · 當前 {{firing}} 條告警",
     "topology": "相關拓撲",
     "runbook": "Runbook",
     "newWindow": "（在新視窗開啟）",
@@ -204,14 +208,15 @@
     "expandBrief": "展開完整背景",
     "collapseBrief": "收起背景",
     "alertList": {
-      "title": "告警",
+      "title": "告警最新狀態",
       "unnamed": "未命名告警",
       "status": {
         "firing": "觸發中",
         "resolved": "已恢復"
       },
       "empty": "沒有關聯告警",
-      "unavailable": "沒有可用的告警明細"
+      "unavailable": "沒有可用的告警明細",
+      "scope": "每個告警指紋僅顯示最新一次觸發，最多顯示 50 條。"
     },
     "assignee": "負責人",
     "route": {
@@ -224,7 +229,7 @@
       "mutedTip": "Alertmanager 的維護時段（{{intervals}}）內，結束後才通知和調查"
     },
     "timeline": {
-      "title": "時間線",
+      "title": "事件記錄",
       "activityTitle": "事件流轉",
       "count_one": "{{count}} 條",
       "count_other": "{{count}} 條",
@@ -348,8 +353,8 @@
     "title": "故障組 #{{id}}",
     "members_one": "{{count}} 個事件",
     "members_other": "{{count}} 個事件",
-    "related_one": "+{{count}} 關聯",
-    "related_other": "+{{count}} 關聯",
+    "related_one": "另 {{count}} 個事件",
+    "related_other": "另 {{count}} 個事件",
     "more_one": "還有 {{count}} 個事件，開啟任一事件檢視全部",
     "more_other": "還有 {{count}} 個事件，開啟任一事件檢視全部",
     "primary": "主事件",
@@ -402,7 +407,11 @@
     "investigationReport": "調查報告 #{{report}} 關聯",
     "firingMember": "仍在告警 #{{id}}",
     "firingAlerts_one": "{{count}} 條告警觸發中",
-    "firingAlerts_other": "{{count}} 條告警觸發中"
+    "firingAlerts_other": "{{count}} 條告警觸發中",
+    "current": "當前事件",
+    "investigation": "檢視 #{{id}} 的調查",
+    "notListed_one": "另有 {{count}} 個事件未列出",
+    "notListed_other": "另有 {{count}} 個事件未列出"
   },
   "inspection": {
     "title": "巡檢發現：{{device}} {{check}}{{status}}",

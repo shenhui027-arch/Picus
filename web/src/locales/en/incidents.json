@@ -113,8 +113,8 @@
     "back": "Back to alerts & incidents"
   },
   "alerts": {
-    "triggered_one": "Triggered {{count}} time",
-    "triggered_other": "Triggered {{count}} times",
+    "triggered_one": "{{count}} trigger this cycle",
+    "triggered_other": "{{count}} triggers this cycle",
     "lastTriggered": "Latest {{time}}",
     "status": {
       "firing": "Firing",
@@ -130,10 +130,11 @@
     "failed": "Couldn't load active alerts",
     "columns": {
       "title": "Title",
-      "triggers": "Triggers",
+      "triggers": "This cycle",
       "lastTriggered": "Last triggered",
       "relatedFault": "Related fault"
-    }
+    },
+    "cycleStart": "Cycle started {{time}}"
   },
   "status": {
     "active": "Active",
@@ -177,14 +178,17 @@
     "memberTotal_other": "{{count}} incidents total",
     "noTarget": "No object or service provided",
     "noInvestigation": "No investigation data available",
-    "investigationStatusTip": "AI investigation status: {{status}}",
+    "investigationStatusTip": "View investigation · {{status}}",
     "alerts_one": "{{count}} alert",
     "alerts_other": "{{count}} alerts",
     "startedAt": "Started {{time}}",
     "calm": "Nothing in progress",
     "recent": "Recent incidents",
     "unknownInvestigation": "Could not load investigation status",
-    "reset": "Reset filters"
+    "reset": "Reset filters",
+    "openInvestigation": "View investigation for incident #{{id}}, {{status}}",
+    "triggers_one": "{{count}} trigger in total",
+    "triggers_other": "{{count}} triggers in total"
   },
   "detail": {
     "back": "Back to incidents",
@@ -195,8 +199,8 @@
     "service": "Service",
     "started": "Started",
     "lastSeen": "Last seen",
-    "alerts_one": "{{count}} alert ({{firing}} firing)",
-    "alerts_other": "{{count}} alerts ({{firing}} firing)",
+    "alerts_one": "{{count}} trigger in total · {{firing}} firing",
+    "alerts_other": "{{count}} triggers in total · {{firing}} firing",
     "topology": "Related topology",
     "runbook": "Runbook",
     "newWindow": "(opens in a new window)",
@@ -206,14 +210,15 @@
     "expandBrief": "Show full brief",
     "collapseBrief": "Collapse",
     "alertList": {
-      "title": "Alerts",
+      "title": "Latest alert states",
       "unnamed": "Unnamed alert",
       "status": {
         "firing": "Firing",
         "resolved": "Resolved"
       },
       "empty": "No linked alerts",
-      "unavailable": "Alert details unavailable"
+      "unavailable": "Alert details unavailable",
+      "scope": "Latest trigger per alert fingerprint, up to 50 entries."
     },
     "assignee": "Assignee",
     "route": {
@@ -226,7 +231,7 @@
       "mutedTip": "In an Alertmanager maintenance window ({{intervals}}); notified and investigated once it ends"
     },
     "timeline": {
-      "title": "Timeline",
+      "title": "Incident history",
       "activityTitle": "Incident activity",
       "count_one": "{{count}} entry",
       "count_other": "{{count}} entries",
@@ -351,8 +356,8 @@
     "title": "Fault group #{{id}}",
     "members_one": "{{count}} incident",
     "members_other": "{{count}} incidents",
-    "related_one": "+{{count}} related",
-    "related_other": "+{{count}} related",
+    "related_one": "{{count}} more incident",
+    "related_other": "{{count}} more incidents",
     "more_one": "{{count}} more incident — open any incident to see them all",
     "more_other": "{{count}} more incidents — open any incident to see them all",
     "primary": "Primary",
@@ -405,7 +410,11 @@
     "investigationReport": "Linked by report #{{report}}",
     "firingMember": "Alerts firing on #{{id}}",
     "firingAlerts_one": "{{count}} firing alert",
-    "firingAlerts_other": "{{count}} firing alerts"
+    "firingAlerts_other": "{{count}} firing alerts",
+    "current": "Current incident",
+    "investigation": "Investigation for #{{id}}",
+    "notListed_one": "{{count}} more incident omitted",
+    "notListed_other": "{{count}} more incidents omitted"
   },
   "inspection": {
     "title": "Inspection: {{device}} {{check}} {{status}}",

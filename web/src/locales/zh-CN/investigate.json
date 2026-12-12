@@ -70,22 +70,26 @@
   "group": {
     "faultGroup": "故障组",
     "viewReport": "查看故障组报告 #{{id}}",
-    "ownHint": "为事件 #{{id}} 新建调查报告，保留原故障组报告。",
-    "coveredBy": "本次调查已包含事件 #{{id}}。",
+    "ownHint": "以事件 #{{id}} 为起点重新调查，保留故障组报告。",
+    "coveredBy": "本次调查已纳入事件 #{{id}}。",
     "joinedLate": "事件 #{{id}} 在调查开始后加入，未纳入本次调查。",
-    "notShown": "调查开始时事件 #{{id}} 已在组内，但本次调查未获取该事件的详情。",
-    "joinedAfter_one": "调查结束后，故障组又并入 {{count}} 个事件",
-    "joinedAfter_other": "调查结束后，故障组又并入 {{count}} 个事件",
-    "notDelivered_one": "有 {{count}} 个组内事件在调查开始时已存在，但没有送达调查，本报告没有覆盖",
-    "notDelivered_other": "有 {{count}} 个组内事件在调查开始时已存在，但没有送达调查，本报告没有覆盖",
-    "recurredAfter_one": "调查结束后，有 {{count}} 个事件又复发，本报告没有覆盖",
-    "recurredAfter_other": "调查结束后，有 {{count}} 个事件又复发，本报告没有覆盖",
+    "notShown": "事件 #{{id}} 已在组内，本次调查未读取它的详情。",
+    "joinedAfter_one": "调查开始后新加入的 {{count}} 个事件未覆盖",
+    "joinedAfter_other": "调查开始后新加入的 {{count}} 个事件未覆盖",
+    "notDelivered_one": "调查未收到 {{count}} 个组内事件的详情",
+    "notDelivered_other": "调查未收到 {{count}} 个组内事件的详情",
+    "recurredAfter_one": "{{count}} 个事件再次触发，本报告未覆盖新一轮告警",
+    "recurredAfter_other": "{{count}} 个事件再次触发，本报告未覆盖新一轮告警",
     "admitted": {
       "impact_severity": "故障组影响到入口服务（{{path}}），按影响自动调查",
       "impact_objects": "故障组涉及 {{objects}} 个不同对象，按影响范围自动调查",
       "persist_after": "低级别事件 #{{incident}} 持续 {{minutes}} 分钟未恢复，按故障组自动调查",
       "escalated": "调查 #{{report}} 结束后故障升级或扩散（并入 #{{incident}}），自动补查"
-    }
+    },
+    "reportTitle": "故障组调查",
+    "viewOwn": "事件 #{{id}} 的报告 #{{report}}",
+    "coverage": "查看故障组报告 #{{id}} 的覆盖情况",
+    "separator": "、"
   },
   "retryNote": {
     "model": "模型暂时不可用，{{time}} 自动重新开始（第 {{attempt}} 次重试，最多 {{max}} 次）。",
@@ -111,7 +115,7 @@
   "noFault": "无故障",
   "rejectedNoFault": "被否定的无故障判断",
   "noFaultRuledOut": "已排除算法首选",
-  "window": "时间窗",
+  "window": "调查时段",
   "object": "对象",
   "evidence": "调查证据",
   "evidenceSource": "《{{title}}》",
@@ -128,8 +132,8 @@
     "sentence": "继续追溯代码仓库 {{repo}}，cursor: {{cursor}}"
   },
   "actions": {
-    "title": "建议操作",
-    "notice": "平台不会自动执行建议。",
+    "title": "操作建议与审批",
+    "notice": "未提交的建议不会自动执行。",
     "kind": {
       "readonly": "只读 · 低风险",
       "approval": "写操作 · 需审批",
@@ -167,7 +171,8 @@
       },
       "exitCode": "退出码 {{code}}",
       "output": "输出",
-      "outputTail": "输出末尾"
+      "outputTail": "输出末尾",
+      "finishedAt": "完成于 {{time}}"
     }
   },
   "candidateNotice": "该结论为候选，需人工确认。",
@@ -543,7 +548,7 @@
     "resultTitle": "调查报告",
     "calls": "工具调用 {{count}} 次",
     "statDuration": "耗时",
-    "openSnapshot": "报告视图",
+    "openSnapshot": "查看快照",
     "expandConclusion": "展开完整结论",
     "collapseConclusion": "收起结论",
     "refutationChecks": "反证核验",
@@ -555,14 +560,19 @@
     "algorithmTop": "算法首选 {{object}}",
     "algorithmTopLabel": "算法首选",
     "faultTimeline": "调查时间线",
-    "jumpToEvidence": "查看证据",
-    "jumpToGaps": "查看缺口",
-    "jumpToChecks": "查看核验结果",
+    "jumpToEvidence": "证据",
+    "jumpToGaps": "证据缺口",
+    "jumpToChecks": "反证核验",
     "candidate": "根因候选",
     "possibleNoFault": "可能无故障",
-    "runAlgorithm": "仅运行算法调查",
+    "runAlgorithm": "运行算法调查",
     "investigation": "事件调查",
-    "snapshotFailed": "报告快照读取失败，部分证据可能未显示"
+    "snapshotFailed": "报告快照读取失败，部分证据可能未显示",
+    "investigatedIncident": "实际调查事件",
+    "trigger": "发起方式",
+    "contents": "调查报告目录",
+    "snapshotAt": "事件 #{{id}} · 截至 {{time}}",
+    "suggestions": "建议操作"
   },
   "historyOlder": "上一份报告",
   "historyNewer": "下一份报告",
