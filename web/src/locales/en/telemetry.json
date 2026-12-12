@@ -58,18 +58,18 @@
   "services": {
     "title": "Services",
     "empty": "No services found yet",
-    "hint": "Sorted by severity. Requests, errors and latency come from traces over the last {{minutes}} minutes.",
+    "hint": "Sorted by severity by default. Requests, errors and latency use inbound trace metrics from the last {{minutes}} minutes. Select a status to check the evidence.",
     "status": {
       "ok": "Healthy",
       "degraded": "Degraded",
       "down": "Down",
       "idle": "Idle",
       "trafficUnknown": "Traffic unknown",
-      "unknown": "No data"
+      "unknown": "Unknown"
     },
     "search": {
       "label": "Search services",
-      "placeholder": "Search services or systems"
+      "placeholder": "Service, namespace or environment"
     },
     "table": {
       "label": "Services",
@@ -84,7 +84,7 @@
     },
     "noMatch": "No matching services",
     "clearFilters": "Clear filters",
-    "noTraced": "No service sends traces yet",
+    "noTraced": "Components found, but no service trace metrics were observed.",
     "namespaceFilter": "Namespace filter",
     "rate": "{{value}} req/s",
     "cardInstances_one": "{{count}} instance",
@@ -126,7 +126,7 @@
       "label": "Discovered components",
       "groups": {
         "abnormal": "Failing liveness",
-        "application": "Needs tracing",
+        "application": "No trace metrics",
         "middleware": "Middleware",
         "observability": "Observability & platform",
         "system": "System processes"
@@ -167,7 +167,7 @@
       "peak": "peak {{val}}"
     },
     "dependencies": {
-      "none": "No downstream",
+      "none": "None observed",
       "allOk_one": "All healthy ({{count}})",
       "allOk_other": "All healthy ({{count}})",
       "more_one": "and {{count}} more",
@@ -180,35 +180,54 @@
       }
     },
     "reasons": {
-      "no_requests": "No requests in the last {{minutes}} min",
-      "no_recent_samples": "No recent samples; traffic unknown",
-      "no_recent_samples_ago": "No recent samples; traffic unknown (last sample {{minutes}} min ago)",
+      "no_requests": "No requests in {{minutes}} min",
+      "no_recent_samples": "No recent inbound samples",
+      "no_recent_samples_ago": "Stale sample ({{minutes}} min ago)",
       "service_offline": "Service offline",
       "service_offline_since": "Service offline since {{since}}",
       "error_rate": "Error rate {{percent}}%",
       "slow_p99": "P99 latency {{seconds}} s",
       "downstream_down": "Downstream {{names}} down",
-      "metrics_stale": "Trace metrics missing or no longer updating",
-      "no_inbound_requests": "Only makes calls; receives no requests"
+      "metrics_stale": "Missing or stale samples",
+      "no_inbound_requests": "No inbound calls observed",
+      "error_rate_unavailable": "Error rate query failed or incomplete",
+      "error_rate_missing": "Missing error rate",
+      "request_rate_unavailable": "Request rate unavailable"
     },
     "warnings": {
-      "no_trace_metrics": "No trace metrics yet: Prometheus has no usable span metrics, or no service has sent traces.",
-      "trace_metrics_stale": "Trace metrics haven't updated for {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
-      "trace_metrics_stale_over": "Trace metrics haven't updated for more than {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
+      "no_trace_metrics": "Prometheus returned no usable span metrics. Check service instrumentation and span metric generation.",
+      "trace_metrics_stale": "The latest inbound sample is stale ({{minutes}} min ago). Check trace ingestion, metric generation and writes.",
+      "trace_metrics_stale_over": "No inbound samples found in the last {{minutes}} minutes. Check trace ingestion, metric generation and writes.",
       "ambiguous_callers": "Some services share a name and the service-graph metrics carry no namespace or environment labels, so their callers can't be told apart and those calls are left out of the dependencies. Set dimensions and enable_client_server_prefix under service_graphs in Tempo.",
       "loki_failed": "The Loki query failed, so log-only components aren't listed: {{error}}",
-      "history_unreadable": "Older span metrics (up to {{days}} days back) couldn't be read, so only services with requests in this range are listed; services seen earlier but quiet now may be missing: {{error}}"
+      "history_unreadable": "Older span metrics (up to {{days}} days back) couldn't be read, so only services with requests in this range are listed; services seen earlier but quiet now may be missing: {{error}}",
+      "error_rate_unavailable": "The error rate query failed or returned partial data. Check the Prometheus query.",
+      "error_trend_unavailable": "The error trend query failed or returned partial data. Check the Prometheus query.",
+      "trace_probe_unavailable": "Trace metric detection failed. Results using the default configuration may be incomplete."
     },
     "statusFilter": "Status filter",
     "stats": {
       "label": "Service overview",
       "services": "Traced services",
-      "requests": "Total requests",
-      "errorRate": "Overall error rate",
+      "requests": "Observed rate",
+      "errorRate": "Observed errors",
       "p99": "Highest P99",
       "most": "Most: {{name}}",
       "highest": "Highest: {{name}} {{value}}"
-    }
+    },
+    "check": {
+      "label": "Check the status of {{name}}",
+      "metrics": "Metrics",
+      "traces": "Traces",
+      "logs": "Logs",
+      "unavailable": "Trace search failed. Collection status is unknown.",
+      "idle": "Recent inbound samples show zero requests per second. Check metrics and traces over a longer period.",
+      "samples": "Compare traces with inbound metrics to check trace ingestion and metric writes.",
+      "query": "Check request counters and status labels for missing or incomplete samples.",
+      "failure": "Check traces and logs for the affected service and its dependencies."
+    },
+    "rateUnit": "req/s",
+    "unverified": "Service instrumentation could not be verified."
   },
   "metrics": {
     "title": "Metrics",
@@ -540,7 +559,13 @@
     "try_unknown_dialect": "No such metric source",
     "try_unknown_capability": "No such query",
     "try_render_failed": "The query cannot be expanded: {{detail}}",
-    "try_service_required": "Enter a service name"
+    "try_service_required": "Enter a service name",
+    "invalid_page": "Enter a positive whole page number.",
+    "invalid_page_size": "Choose between 1 and 100 services per page.",
+    "invalid_sort": "Invalid service sort field.",
+    "invalid_order": "Invalid service sort order.",
+    "invalid_service_status": "Invalid service status filter.",
+    "invalid_service_identity": "Invalid service identity."
   },
   "meaning": {
     "container_cpu_cfs_periods_total": "Container CPU scheduling periods",

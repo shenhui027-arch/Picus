@@ -505,9 +505,16 @@ export interface ServiceDetail extends ServiceEntry {
   last_seen_at: string | null;
 }
 
-/** Every service the topology knows, to link a service named by its identity to its page. */
-export function useServiceEntries() {
-  return useQuery({ queryKey: ['assets', 'services'], queryFn: () => api<{ items: ServiceEntry[] | null; total: number }>('/assets/services'), staleTime: 30_000, retry: 1 });
+/** Only request topology links for the identities on the visible page. */
+export function useServiceEntries(identities: string[]) {
+  const unique = [...new Set(identities)].sort();
+  return useQuery({
+    queryKey: ['assets', 'services', unique],
+    queryFn: () => api<{ items: ServiceEntry[] | null; total: number }>(`/assets/services?${new URLSearchParams(unique.map(identity => ['identity', identity]))}`),
+    enabled: unique.length > 0,
+    staleTime: 30_000,
+    retry: 1,
+  });
 }
 
 export function useService(id: number) {

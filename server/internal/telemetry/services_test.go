@@ -205,6 +205,7 @@ type promOptions struct {
 	missingRateService   string
 	missingStatus        bool // shop-web has requests with no status label
 	errorRateWarning     bool
+	errorRateFailure     bool
 	scrapes              []string
 }
 
@@ -247,6 +248,10 @@ func promFixture(opts promOptions) http.Handler {
 		_ = r.ParseForm()
 		q := r.Form.Get("query")
 		w.Header().Set("Content-Type", "application/json")
+		if opts.errorRateFailure && strings.Contains(q, "STATUS_CODE_ERROR") && !strings.HasSuffix(r.URL.Path, "/query_range") {
+			http.Error(w, "error-rate query failed", http.StatusBadGateway)
+			return
+		}
 		var body string
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/query_range"):
@@ -458,26 +463,59 @@ func TestServicesUnknownErrorRate(t *testing.T) {
 		name       string
 		unlabelled bool
 		partial    bool
+		failed     bool
 	}{
 		{name: "no status labels", unlabelled: true},
 		{name: "partial response", partial: true},
+		{name: "instant query failed", failed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := fresh
-			opts.missingStatus, opts.errorRateWarning = tc.unlabelled, tc.partial
+			opts.missingStatus, opts.errorRateWarning, opts.errorRateFailure = tc.unlabelled, tc.partial, tc.failed
 			prom := httptest.NewServer(promFixture(opts))
 			defer prom.Close()
-			items := getServices(t, newModule(prom.URL, "", "")).byName()
-			shop := items["shop-web"]
-			if shop.RPS == nil || *shop.RPS != 10 || shop.ErrorRate != nil || len(shop.Trend) != 0 {
-				t.Fatalf("requests are known but the error ratio is not: %+v", shop)
+			m := newModule(prom.URL, "", "")
+			out := readTestServicePage(t, m, testServiceRange+"&page=1")
+			items := make(map[string]serviceResult, len(out.Items))
+			for _, item := range out.Items {
+				items[item.Name] = item
 			}
-			if tc.partial {
-				if order := items["order-api"]; order.ErrorRate != nil || order.Status != statusDegraded || order.ReasonCode != "slow_p99" {
-					t.Fatalf("partial error-rate response still affected service status: %+v", order)
+			shop := items["shop-web"]
+			if shop.RPS == nil || *shop.RPS != 10 || shop.P99 == nil || *shop.P99 != 0.5 ||
+				shop.ErrorRate != nil || (!tc.failed && len(shop.Trend) != 0) {
+				t.Fatalf("requests and latency are known but the error ratio is not: %+v", shop)
+			}
+			hasWarning := func(code string) bool {
+				return slices.ContainsFunc(out.Warnings, func(w cause) bool { return w.Code == code })
+			}
+			if hasWarning("error_rate_unavailable") != (tc.partial || tc.failed) ||
+				hasWarning("error_trend_unavailable") != tc.partial {
+				t.Fatalf("warnings = %+v", out.Warnings)
+			}
+			if tc.partial || tc.failed {
+				order, pay := items["order-api"], items["pay-api"]
+				if order.ErrorRate != nil || order.Status != statusDegraded || order.ReasonCode != "slow_p99" {
+					t.Fatalf("confirmed latency degradation is missing: %+v", order)
+				}
+				if pay.ErrorRate != nil || pay.Status != statusUnknown || pay.ReasonCode != "error_rate_unavailable" {
+					t.Fatalf("unavailable error rate produced a verdict: %+v", pay)
 				}
 			} else if pay := items["pay-api"]; pay.ErrorRate == nil || *pay.ErrorRate != 0.02 {
 				t.Fatalf("unlabelled shop-web hid a labelled service: %+v", pay)
+			}
+
+			// Without a confirmed downstream failure, the missing status label cannot yield a healthy verdict.
+			if tc.unlabelled {
+				if shop.Status != statusDegraded || shop.ReasonCode != "downstream_down" {
+					t.Fatalf("confirmed downstream failure is missing: %+v", shop)
+				}
+				identity := serviceIdentity{namespace: "电商", environment: "demo", name: "shop-web"}
+				data := &fetched{end: fixedNow, rps: map[serviceIdentity]float64{identity: 10},
+					lastSample: map[serviceIdentity]float64{identity: fresh.lastSample}}
+				isolated, _, _ := m.assembleServices(data)
+				if len(isolated) != 1 || isolated[0].Status != statusUnknown || isolated[0].ReasonCode != "error_rate_missing" {
+					t.Fatalf("missing status label produced a verdict: %+v", isolated)
+				}
 			}
 		})
 	}
@@ -734,7 +772,7 @@ func TestTracedServiceDeduplicatesHealthyScrapeWithoutTraffic(t *testing.T) {
 		reason     string
 	}{
 		{"confirmed idle", fresh.lastSample, "", "no_requests"},
-		{"unknown traffic", fresh.lastSample, name, "no_recent_samples"},
+		{"missing request rate", fresh.lastSample, name, "request_rate_unavailable"},
 		{"pipeline stale", 0, "", "metrics_stale"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -994,16 +1032,17 @@ func TestServicesWithStaleTraceMetricsAreUnknown(t *testing.T) {
 	}
 }
 
-func TestOneQuietServiceIsIdle(t *testing.T) {
+func TestOneQuietServiceTrafficIsUnknown(t *testing.T) {
 	loki := lokiFixture(200, demoLabelValues)
 	defer loki.Close()
 	for _, tc := range []struct {
 		name, stale, missingSample, missingRate string
+		status, reasonCode                      string
 		minutes                                 any
 	}{
-		{"stale sample with a positive rate", "order-api", "", "", float64(10)},
-		{"fresh sample without a rate", "", "", "order-api", float64(0)},
-		{"discovered service without samples or rate", "", "order-api", "order-api", nil},
+		{"stale sample with a positive rate", "order-api", "", "", statusIdle, "no_recent_samples", float64(10)},
+		{"fresh sample without a rate", "", "", "order-api", statusUnknown, "request_rate_unavailable", nil},
+		{"discovered service without samples or rate", "", "order-api", "order-api", statusIdle, "no_recent_samples", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prom := httptest.NewServer(promFixture(promOptions{traceMetrics: true, lastSample: fresh.lastSample,
@@ -1014,7 +1053,7 @@ func TestOneQuietServiceIsIdle(t *testing.T) {
 				t.Errorf("warnings = %v", out.Warnings)
 			}
 			byName := out.byName()
-			if quiet := byName["order-api"]; quiet.Status != statusIdle || quiet.ReasonCode != "no_recent_samples" ||
+			if quiet := byName["order-api"]; quiet.Status != tc.status || quiet.ReasonCode != tc.reasonCode ||
 				quiet.ReasonParams["minutes"] != tc.minutes || quiet.RPS != nil || quiet.ErrorRate != nil || quiet.P99 != nil || env(quiet) != "demo" {
 				t.Errorf("quiet service = %+v", quiet)
 			}

@@ -349,19 +349,25 @@
     "services.reasons": [
       "downstream_down",
       "error_rate",
+      "error_rate_missing",
+      "error_rate_unavailable",
       "metrics_stale",
       "no_inbound_requests",
       "no_recent_samples",
       "no_requests",
+      "request_rate_unavailable",
       "service_offline",
       "slow_p99"
     ],
     "services.warnings": [
       "ambiguous_callers",
+      "error_rate_unavailable",
+      "error_trend_unavailable",
       "history_unreadable",
       "loki_failed",
       "no_trace_metrics",
-      "trace_metrics_stale"
+      "trace_metrics_stale",
+      "trace_probe_unavailable"
     ]
   },
   "topology": {
