@@ -188,7 +188,7 @@ func TestNavDevicesCountsVisibleMiddleware(t *testing.T) {
 	want := map[string]int{"total": 32, "hosts": 3, "middleware": 29}
 	for range 2 {
 		got, err := m.countNavPage(t.Context(), "devices", auth.User{Role: "viewer"})
-		if err != nil || got.State != StateOK || !maps.Equal(got.Counts, want) {
+		if err != nil || got.State != StateOK || !maps.Equal(got.Counts, want) || got.Now == nil || got.Now.IsZero() || got.HostsNow == nil || got.HostsNow.IsZero() {
 			t.Fatalf("device navigation = %+v, err = %v, want counts %v", got, err, want)
 		}
 	}

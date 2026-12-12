@@ -12,7 +12,7 @@ import { useTelemetryConfig } from '../telemetry/common';
 import { instanceCallsQuery, metricsHref, scopedLogsHref, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { endpointText, useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
-import { Crumbs, IconLink, JumpLink, livenessReason, LivenessBadge, Missing, NodeStatus, sourceText, TypeChip } from './blocks';
+import { Crumbs, IconLink, JumpLink, livenessReason, LivenessBadge, Missing, NodeStatus, SnapshotTime, sourceText, TypeChip } from './blocks';
 import { hostNameOf } from './HostSections';
 import { nodeHref } from './HostWorkloads';
 import { RestartsPanel } from '../restarts/RestartsPanel';
@@ -215,7 +215,10 @@ function Instance({ instance, now, crumbs, stale, onRetry }: { instance: Middlew
   return (
     <Page>
       <div className="flex flex-col gap-2.5">
-        <Crumbs items={[...crumbs, { label: instance.name }]} />
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <Crumbs items={[...crumbs, { label: instance.name }]} />
+          <SnapshotTime now={now} />
+        </div>
         <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
           <div className="flex min-w-0 flex-[1_1_320px] flex-wrap items-center gap-x-2.5 gap-y-1">
             <h1 className="min-w-0 break-all font-mono text-xl font-semibold leading-7">{instance.name}</h1>

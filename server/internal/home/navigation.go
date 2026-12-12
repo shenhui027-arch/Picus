@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"sync"
+	"time"
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
@@ -39,8 +40,10 @@ var navRoutes = []navRoute{
 }
 
 type navCount struct {
-	State  string         `json:"state"`
-	Counts map[string]int `json:"counts,omitempty"`
+	State    string         `json:"state"`
+	Counts   map[string]int `json:"counts,omitempty"`
+	Now      *time.Time     `json:"now,omitempty"`
+	HostsNow *time.Time     `json:"hosts_now,omitempty"`
 }
 
 func (m *Module) navCounts(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -133,14 +136,17 @@ func (m *Module) countNavPage(ctx context.Context, key string, user auth.User) (
 		total = m.deps.SkillCount()
 	case "devices":
 		var hosts int
-		if err := m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM devices`).Scan(&hosts); err != nil {
+		var hostsNow time.Time
+		if err := m.deps.Pool.QueryRow(ctx, `SELECT count(*), now() FROM devices`).Scan(&hosts, &hostsNow); err != nil {
 			return navCount{}, err
 		}
-		middleware, err := m.deps.Topology.MiddlewareCount(ctx)
+		middleware, now, err := m.deps.Topology.MiddlewareCount(ctx)
 		if err != nil {
 			return navCount{}, err
 		}
 		item.Counts = map[string]int{"total": hosts + middleware, "hosts": hosts, "middleware": middleware}
+		item.Now = &now
+		item.HostsNow = &hostsNow
 		return item, nil
 	// 这些清单按已登记条目计数，直接在库内聚合，省去加载详情、凭据或探测远端。
 	case "topology":

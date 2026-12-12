@@ -2,6 +2,10 @@ import { ChevronRight, CircleDashed, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { TimeLabel } from '../../../packages/ui/src/data.js';
+import { FactList } from '../../../packages/ui/src/detail.js';
+import { formatClock } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { Badge, buttonClass, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { sourceName, tt, typeName } from '../topology/format';
@@ -9,6 +13,19 @@ import { kindLayer, layerChip, statusTone } from '../topology/labels';
 import type { AssetNode, Liveness } from './api';
 
 /** The small parts the host and middleware pages share. Topology words come from its namespace, so callers load 'topology'. */
+
+/** The server snapshot behind the visible rows, independent of each machine's last report. */
+export function SnapshotTime({ now }: { now?: string }) {
+  const { t } = useTranslation('devices');
+  const timezone = useTimezone();
+  if (!now || !Number.isFinite(Date.parse(now))) return null;
+  return (
+    <FactList layout="inline" className="text-xs text-muted" facts={[{
+      label: t('snapshot'),
+      value: <TimeLabel dateTime={now} title={formatClock(now, timezone, true)}>{formatClock(now, timezone)} {timezone}</TimeLabel>,
+    }]} />
+  );
+}
 
 /** The trail back to the list a detail page belongs to; the last item is the page itself. */
 export function Crumbs({ items }: { items: { label: string; to?: string }[] }) {

@@ -250,9 +250,10 @@ func (m *Module) hostChanges(w http.ResponseWriter, r *http.Request, user auth.U
 }
 
 type middlewareListResponse struct {
-	Items []topology.MiddlewareInstance `json:"items"` // one page
-	Total int                           `json:"total"` // matching q
-	Now   time.Time                     `json:"now"`
+	Items           []topology.MiddlewareInstance `json:"items"` // one page
+	Total           int                           `json:"total"` // matching q
+	MiddlewareTotal int                           `json:"middleware_total"`
+	Now             time.Time                     `json:"now"`
 }
 
 // middlewareList answers GET /api/v1/assets/middleware?q=&page=&page_size=. q matches, ignoring
@@ -300,12 +301,15 @@ func (m *Module) middlewareList(w http.ResponseWriter, r *http.Request, _ auth.U
 		start = (page - 1) * pageSize
 	}
 	end := min(start+pageSize, len(items))
-	httpapi.WriteJSON(w, http.StatusOK, middlewareListResponse{Items: items[start:end], Total: len(items), Now: graph.Now()})
+	httpapi.WriteJSON(w, http.StatusOK, middlewareListResponse{
+		Items: items[start:end], Total: len(items), MiddlewareTotal: graph.MiddlewareCount(), Now: graph.Now(),
+	})
 }
 
 type middlewareDetailResponse struct {
-	Instance topology.MiddlewareInstance `json:"instance"`
-	Now      time.Time                   `json:"now"`
+	Instance        topology.MiddlewareInstance `json:"instance"`
+	MiddlewareTotal int                         `json:"middleware_total"`
+	Now             time.Time                   `json:"now"`
 }
 
 // middlewareDetail answers GET /api/v1/assets/middleware/{id}; 404 "assets.not_found" when no
@@ -325,7 +329,9 @@ func (m *Module) middlewareDetail(w http.ResponseWriter, r *http.Request, _ auth
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "assets.not_found", "资源不存在")
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, middlewareDetailResponse{Instance: instance, Now: graph.Now()})
+	httpapi.WriteJSON(w, http.StatusOK, middlewareDetailResponse{
+		Instance: instance, MiddlewareTotal: graph.MiddlewareCount(), Now: graph.Now(),
+	})
 }
 
 // pathID reads the {id} of the path, answering 404 for anything but a positive integer.

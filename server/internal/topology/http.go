@@ -342,6 +342,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	body["nodes"], body["edges"] = nodes, edges
 	body["total_nodes"], body["total_edges"] = len(g.order), len(g.edges)
+	body["middleware_total"] = len(g.middlewareIDs)
 	body["applications"] = apps
 	body["discovery"] = map[string]any{"last_finished_at": lastFinished, "running": m.isRunning(), "unmanaged": unmanaged}
 	body["now"] = g.now
