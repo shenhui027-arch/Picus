@@ -903,8 +903,15 @@ func TestInvestigationKeepsToTheContextWindowOfItsModel(t *testing.T) {
 		submit(conclusionInconclusive, ""),
 	)
 	setup(t, model)
+	// The default CPU sample is shorter than a compression notice. Use a time series
+	// so the oldest result can actually shrink when the model window is small.
+	tools := slices.Clone(fakeTools)
+	tools[0].Run = func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+		return agent.ToolResult{Content: `{"cpu":[` + strings.Repeat("0.98,", 200) + `0.98]}`, Summary: "CPU 使用率 98%"}, nil
+	}
+	testModule.toolbox = agent.Toolbox{tools}
 	testModels.mu.Lock()
-	testModels.window = 1 // so small that every older result is compressed
+	testModels.window = 1
 	testModels.mu.Unlock()
 	settled(t, fire(t, "critical"))
 	reqs := model.Requests()
