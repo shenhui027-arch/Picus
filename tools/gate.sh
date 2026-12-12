@@ -114,9 +114,20 @@ check_licenses() {
   }' || return 1
   (cd web && pnpm licenses list --prod --json | node -e '
     const allowed = new Set(["MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "0BSD"]);
+    function selected(expression) {
+      const alternatives = /^\(([A-Za-z0-9.-]+(?: OR [A-Za-z0-9.-]+)+)\)$/.exec(expression);
+      return (alternatives ? alternatives[1].split(" OR ") : [expression])
+        .find(id => allowed.has(id));
+    }
     const bad = Object.entries(JSON.parse(require("fs").readFileSync(0, "utf8")))
-      .filter(([license]) => !allowed.has(license))
-      .flatMap(([license, packages]) => packages.map(p => `${p.name}: ${license}`));
+      .flatMap(([license, packages]) => {
+        const choice = selected(license);
+        if (!choice) return packages.map(p => `${p.name}: ${license}`);
+        if (choice !== license) {
+          for (const p of packages) console.log(`${p.name}: ${license} -> ${choice}`);
+        }
+        return [];
+      });
     if (bad.length) { console.log(bad.join("\n")); process.exit(1); }')
 }
 step deps/licenses check_licenses
