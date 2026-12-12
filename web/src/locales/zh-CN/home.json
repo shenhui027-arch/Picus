@@ -1,5 +1,5 @@
 {
-  "title": "首页",
+  "title": "值班概览",
   "situation": {
     "critical_one": "{{count}} 个 P1 紧急事件",
     "critical_other": "{{count}} 个 P1 紧急事件",
@@ -59,6 +59,14 @@
     "viewAll": "查看全部告警"
   },
   "current": {
+    "level": "级别",
+    "subject": "事件与服务",
+    "owner": "负责人",
+    "elapsed": "持续时间",
+    "start": "开始时间",
+    "scope": "影响对象",
+    "signals": "关联告警",
+    "activity": "事件队列",
     "title": "当前问题",
     "noFiring": "暂无触发告警",
     "firingTotal": "{{count}} 条活跃告警",
@@ -68,7 +76,6 @@
     "viewResolved": "查看全部",
     "evidence": "影响与依据",
     "scopeUnknown": "影响对象待核实",
-    "since": "{{time}} 开始 · 已持续 {{duration}}",
     "investigate": "查看调查",
     "open": "查看事件",
     "new": "显示 {{count}} 个新事件组",

@@ -60,6 +60,7 @@ import {
   useFoldShortcut,
   useSidebarFolded,
 } from './sidebarFold';
+import { ThemeToggle } from './ThemeToggle';
 import './navigation.css';
 
 type BadgeTone = 'bad' | 'warn' | 'accent' | 'muted';
@@ -358,6 +359,7 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
             <DropdownMenuItem onSelect={() => navigate('/settings/account')}>
               <UserRound size={15} aria-hidden />{t('userMenu.account')}
             </DropdownMenuItem>
+            <ThemeToggle />
             <DropdownMenuSeparator />
             <DropdownMenuLabel>{t('userMenu.language')}</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={i18n.resolvedLanguage} onValueChange={code => void i18n.changeLanguage(code as Language)}>

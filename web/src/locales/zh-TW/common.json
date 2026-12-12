@@ -10,6 +10,8 @@
     "viewer": "唯讀"
   },
   "nav": {
+    "workspace": "工作區",
+    "tools": "維運工具",
     "label": "主導航",
     "open": "開啟導航",
     "collapse": "收起側邊欄",
@@ -267,6 +269,8 @@
   },
   "coming": "這個頁面還沒有實現",
   "userMenu": {
+    "toLight": "切換到淺色模式",
+    "toDark": "切換到深色模式",
     "label": "使用者選單",
     "account": "帳號設定",
     "language": "語言"

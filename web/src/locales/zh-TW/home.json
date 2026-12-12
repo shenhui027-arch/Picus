@@ -1,5 +1,5 @@
 {
-  "title": "首頁",
+  "title": "值班概覽",
   "situation": {
     "critical_one": "{{count}} 個 P1 緊急事件",
     "critical_other": "{{count}} 個 P1 緊急事件",
@@ -59,6 +59,14 @@
     "viewAll": "檢視全部告警"
   },
   "current": {
+    "level": "級別",
+    "subject": "事件與服務",
+    "owner": "負責人",
+    "elapsed": "持續時間",
+    "start": "開始時間",
+    "scope": "影響物件",
+    "signals": "關聯告警",
+    "activity": "事件佇列",
     "title": "當前問題",
     "noFiring": "暫無觸發告警",
     "firingTotal": "{{count}} 條活躍告警",
@@ -68,7 +76,6 @@
     "viewResolved": "檢視全部",
     "evidence": "影響與依據",
     "scopeUnknown": "影響物件待核實",
-    "since": "{{time}} 開始 · 已持續 {{duration}}",
     "investigate": "檢視調查",
     "open": "檢視事件",
     "new": "顯示 {{count}} 個新事件組",

@@ -16,6 +16,7 @@ import { panelLink, SkeletonRows } from './parts';
 import { situation, type Situation } from './situation';
 import { Tiles } from './Tiles';
 import { TodoPanel } from './TodoPanel';
+import './watch.css';
 
 function Summary({ status, admin, retry }: { status: Situation; admin: boolean; retry: () => void }) {
   const { t } = useTranslation('home');
@@ -55,15 +56,15 @@ function Summary({ status, admin, retry }: { status: Situation; admin: boolean; 
   const setup = admin && state !== 'denied' && (missing.length > 0 || down.length > 0 || webhook === false);
   const instructions = webhook === false && !missing.includes('Alertmanager');
   return (
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3.5 @[720px]:px-5">
-      <div className="flex min-w-0 flex-[1_1_24rem] items-start gap-3" role="status">
-        <Icon size={21} aria-hidden className={cx('mt-0.5 shrink-0', clear ? 'text-ok' : bad ? 'text-bad' : quiet ? 'text-muted' : 'text-warn')} />
+    <div className="watch-summary">
+      <div className="watch-condition" role="status">
+        <Icon size={18} aria-hidden className={cx('mt-0.5 shrink-0', clear ? 'text-ok' : bad ? 'text-bad' : quiet ? 'text-muted' : 'text-warn')} />
         <div className="min-w-0 [overflow-wrap:anywhere]">
-          <h2 className="text-lg font-semibold leading-6 tabular-nums">{label}</h2>
-          {issues.length > 0 && <p className={cx('mt-1 text-[13px] leading-5', state === 'disconnected' ? 'text-muted' : 'text-warn')}>{issues.join(' · ')}</p>}
+          <h2 className="text-base font-semibold leading-6 tabular-nums">{label}</h2>
+          {issues.length > 0 && <p className="mt-1 text-[13px] leading-5 text-muted">{issues.join(' · ')}</p>}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="watch-actions">
         {state !== 'denied' && (
           <Link to="/incidents" className={cx(panelLink, 'inline-flex min-h-8 items-center pointer-coarse:min-h-11')}>{t('incidents.all')}</Link>
         )}
@@ -114,39 +115,40 @@ export function HomePage() {
 
   return (
     <div className="@container">
-      <div className="flex flex-col gap-4 px-7 py-5 @max-[520px]:px-4">
-        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
+      <div className="watch-board">
+        <header className="watch-heading">
+          <h1>{t('title')}</h1>
           <Tooltip content={failed ? t('refresh.failedTip') : t('refresh.tip')}>
             <button
               type="button" onClick={refresh} aria-label={t('refresh.now')}
-              className={cx('motion-fast -mr-2 inline-flex min-h-8 items-center gap-2 rounded-md px-2 text-xs tabular-nums transition-colors hover:bg-panel-2 pointer-coarse:min-h-11', failed ? 'text-warn' : 'text-muted')}
+              aria-busy={fetching} disabled={fetching}
+              className={cx('watch-refresh', failed ? 'text-warn' : 'text-muted')}
             >
               <RefreshCw size={14} aria-hidden className={fetching ? 'motion-safe:animate-spin' : undefined} />
               <span>
-                {failed && t('refresh.failed')}
-                {updated ? (failed ? ' · ' : '') + t('refresh.updated', { time: formatClock(updated, timezone), zone: timezone ?? '' })
+                {failed && <span>{t('refresh.failed')}</span>}
+                {updated ? <span className="text-muted">{t('refresh.updated', { time: formatClock(updated, timezone), zone: timezone ?? '' })}</span>
                   : !failed && t('refresh.loading')}
               </span>
             </button>
           </Tooltip>
         </header>
 
-        <section aria-label={t('current.title')} className="min-w-0 rounded-xl border border-line bg-panel">
+        <Tiles status={status} assets={assets} todo={todo} components={components} viewer={viewer} showTodo={showTodo} />
+        <section aria-label={t('current.title')} className="watch-current">
           <Summary status={status} admin={admin} retry={refresh} />
           {status.known && <CurrentPanel status={status} />}
-          <Tiles status={status} assets={assets} todo={todo} components={components} viewer={viewer} showTodo={showTodo} />
         </section>
 
-        <div className="grid grid-cols-1 items-start gap-4 @[840px]:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">
-          <div className="flex min-w-0 flex-col gap-4">
+        <div className="watch-streams">
+          <div className="watch-stream">
             {showTodo && <TodoPanel id="home-todo" query={todo} activeFollowup={{
               awaitingReview: items.filter(item => item.finding?.status === 'awaiting_review').length,
               unassigned: items.filter(item => !item.assignee).length,
             }} />}
             <AssetsPanel query={assets} admin={admin} />
           </div>
-          <div className="flex min-w-0 flex-col gap-4">
+          <div className="watch-stream">
             <ChangesPanel query={changes} limit={5} />
             {status.active && items.length + (status.active.unmerged_alerts?.length ?? 0) <= 3 && <RecentResolved />}
           </div>
