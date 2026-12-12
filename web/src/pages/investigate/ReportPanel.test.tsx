@@ -76,6 +76,40 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   expect(confirmed).toContain(i18n.t('investigate:panel.humanConfirmed'));
 });
 
+it('keeps the conclusion visible but mounts evidence buttons only after grouping or a snapshot fallback', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+  const lookup = ['pages', 'by-source', 'report', 90];
+  const detail = ['pages', 'detail', 91, 'current'];
+  client.setQueryData(['investigate', 'incident', '24'], {
+    report: {
+      id: 90, incident_id: 24, status: 'confirmed', run_id: null, reason_code: '', root_cause: 'Connection refused',
+      created_at: '2026-11-01T08:05:00Z', tool_calls: 1, duration_ms: 300,
+      evidence: [
+        { ref: 'E1', step_id: 1, tool: 'logs', finding: 'Empty logs' },
+        { ref: 'E2', step_id: 2, tool: 'metrics', finding: 'Elevated errors' },
+      ],
+    },
+    history: [], auto: { model_configured: true },
+  });
+  const view = () => renderPanel(client, 24, 90);
+  const pending = view();
+  expect(pending).toContain('Connection refused');
+  expect(pending).toContain('id="inv-evidence"');
+  expect(pending).not.toContain('id="evidence-row-');
+  client.setQueryData(lookup, { items: [] });
+  expect(view()).toContain('id="evidence-row-0"');
+  client.setQueryData(lookup, { items: [{ id: 91, path: '/reports/91' }] });
+  expect(view()).not.toContain('id="evidence-row-');
+  await client.prefetchQuery({ queryKey: detail, queryFn: () => Promise.reject(new ApiError(404, 'Unavailable')) });
+  expect(view()).toContain('id="evidence-row-0"');
+  client.setQueryData(detail, {
+    snapshot: { sources: [], blocks: [{ key: 'evidence', type: 'evidence', data: { rows: [{ ref: 'E1', state: 'empty' }] } }] },
+  });
+  const grouped = view();
+  expect(grouped).not.toContain('id="evidence-row-0"');
+  expect(grouped).toContain('id="evidence-row-1"');
+});
+
 it('identifies the incident linked to a group report independently of the primary incident', () => {
   const client = new QueryClient();
   client.setQueryData(['me'], { role: 'viewer' });

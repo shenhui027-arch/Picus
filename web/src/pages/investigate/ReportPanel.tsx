@@ -1140,14 +1140,19 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                       </Heading>
                       <CompareEvidence items={evidence} reportId={report.id} />
                     </div>
-                    <EvidenceSection
-                      report={report}
-                      items={evidence}
-                      stateMap={evidenceStateMap}
-                      open={openEvidence}
-                      highlightedRef={highlightedRef}
-                      onToggle={toggleEvidenceRow}
-                    />
+                    {/* A snapshot can move a row into a collapsed group. Mount its controls only in their final group. */}
+                    {ran && pageQuery.isPending && !pageQuery.isError ? (
+                      <SkeletonRows rows={Math.min(evidence.length, 4)} label={t('stepsLoading')} className="[--row-height:33px]" />
+                    ) : (
+                      <EvidenceSection
+                        report={report}
+                        items={evidence}
+                        stateMap={evidenceStateMap}
+                        open={openEvidence}
+                        highlightedRef={highlightedRef}
+                        onToggle={toggleEvidenceRow}
+                      />
+                    )}
                   </div>
                 )}
                 {evidence.length === 0 && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
