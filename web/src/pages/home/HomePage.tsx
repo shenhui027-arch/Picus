@@ -1,5 +1,6 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, CircleCheck, PlugZap, RefreshCw, TriangleAlert, Unplug } from 'lucide-react';
+import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock, formatRecent } from '../../lib/format';
@@ -137,20 +138,26 @@ export function HomePage() {
         <Tiles status={status} assets={assets} todo={todo} components={components} viewer={viewer} showTodo={showTodo} />
         <section aria-label={t('current.title')} className="watch-current">
           <Summary status={status} admin={admin} retry={refresh} />
-          {status.known && <CurrentPanel status={status} />}
+          {status.known && <Suspense fallback={<SkeletonRows rows={3} lead />}><CurrentPanel status={status} /></Suspense>}
         </section>
 
         <div className="watch-streams">
           <div className="watch-stream">
-            {showTodo && <TodoPanel id="home-todo" query={todo} activeFollowup={{
-              awaitingReview: items.filter(item => item.finding?.status === 'awaiting_review').length,
-              unassigned: items.filter(item => !item.assignee).length,
-            }} />}
+            {showTodo && (
+              <Suspense fallback={<SkeletonRows rows={2} lead />}>
+                <TodoPanel id="home-todo" query={todo} activeFollowup={{
+                  awaitingReview: items.filter(item => item.finding?.status === 'awaiting_review').length,
+                  unassigned: items.filter(item => !item.assignee).length,
+                }} />
+              </Suspense>
+            )}
             <AssetsPanel query={assets} admin={admin} />
           </div>
           <div className="watch-stream">
-            <ChangesPanel query={changes} limit={5} />
-            {status.active && items.length + (status.active.unmerged_alerts?.length ?? 0) <= 3 && <RecentResolved />}
+            <Suspense fallback={<SkeletonRows rows={2} />}>
+              <ChangesPanel query={changes} limit={5} />
+              {status.active && items.length + (status.active.unmerged_alerts?.length ?? 0) <= 3 && <RecentResolved />}
+            </Suspense>
           </div>
         </div>
         <ComponentsStrip id="home-components" query={components} admin={admin} />

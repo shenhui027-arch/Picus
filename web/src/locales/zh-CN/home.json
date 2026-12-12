@@ -76,6 +76,8 @@
     "recentResolved": "最近恢复或关闭",
     "viewResolved": "查看全部",
     "evidence": "影响与依据",
+    "showEvidence": "查看「{{title}}」的影响与依据",
+    "review": "复核调查结论",
     "scopeUnknown": "影响对象待核实",
     "investigate": "查看调查",
     "open": "查看事件",

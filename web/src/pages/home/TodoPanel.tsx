@@ -230,7 +230,10 @@ export function TodoPanel({ query, activeFollowup, scrollHeight, scrollAt, class
                       <ul>
                         {group.rows.map(({ item, key: id, gone }) => (
                           <li key={id} className={cx(arrived(id) && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? event => { if (event.target === event.currentTarget) done(id); } : undefined}>
-                            <Link to={target(item)} data-quiet-focus className="motion-fast mx-1.5 flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]">
+                            <Link to={target(item)}
+                              state={group.name === 'incidents' ? { from: `/?incident=${item.id}` } : undefined}
+                              data-quiet-focus
+                              className="motion-fast mx-1.5 flex min-h-10 flex-col justify-center gap-0.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)] @[480px]:flex-row @[480px]:items-center @[480px]:justify-between @[480px]:gap-3 @[480px]:[&>span:last-child]:max-w-1/2">
                               <Lines item={item} />
                             </Link>
                           </li>
