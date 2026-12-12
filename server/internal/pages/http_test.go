@@ -78,8 +78,8 @@ func TestGalleryInconclusiveReportTitle(t *testing.T) {
 	for _, tc := range []struct {
 		name, lang, incident, alert, currentAlert, object, headline, want, key string
 	}{
-		{name: "incident", lang: "zh-CN", incident: "数据源 Alertmanager 不可用", object: "alertmanager", want: "alertmanager 数据源 Alertmanager 不可用"},
-		{name: "alert", lang: "zh-TW", incident: "逾時", alert: "HighLatency", object: "checkout", want: "checkout HighLatency"},
+		{name: "incident", lang: "zh-CN", incident: "数据源 Alertmanager 不可用", object: "alertmanager", want: "数据源 Alertmanager 不可用"},
+		{name: "alert", lang: "zh-TW", incident: "逾時", alert: "HighLatency", object: "checkout", want: "HighLatency"},
 		{name: "object prefix", lang: "en", incident: "checkout timed out", object: "checkout", want: "checkout timed out"},
 		{name: "saved headline", lang: "en", incident: "Timeout", headline: "Timeout · No conclusion reached", want: "Timeout · No conclusion reached"},
 		{name: "renamed alert", lang: "en", alert: "Timeout", currentAlert: "HighLatency", want: "Timeout · No conclusion reached"},

@@ -241,6 +241,9 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 				p.Title, p.TitleKey = "", "pages.report.title"
 			case subject != "" && p.Title == subject+" · "+suffix:
 				p.Title = subject
+				if name := strings.TrimSpace(*reportName); name != "" && subject == p.Object+" "+name {
+					p.Title = name
+				}
 			}
 		}
 		p.Cover, err = visibleCover(cover, visible)
