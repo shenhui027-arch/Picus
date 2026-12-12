@@ -43,6 +43,9 @@
     position: relative;
     display: grid;
     align-content: start;
+    align-items: start;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
     gap: 5px;
     padding: 14px var(--panel-gutter);
     overflow-wrap: anywhere;
@@ -137,7 +140,6 @@
     .watch-heading h1 { font-size: 26px; }
     .watch-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .watch-tile:nth-child(n+2) { border: 0; padding-inline-start: clamp(16px, 2.3cqi, 36px); }
-
   }
   @container (min-width: 840px) {
     .watch-focus, .watch-streams {
@@ -157,7 +159,7 @@
     .watch-heading h1 { font-size: 22px; }
     .watch-columns { display: none; }
     .watch-row {
-      grid-template-columns: max-content minmax(0, 1fr) minmax(58px, 22%);
+      grid-template-columns: max-content minmax(0, 1fr) minmax(76px, 22%);
       gap: 2px 8px;
     }
     .watch-subject, .watch-severity { grid-row: 1 / 3; }

@@ -13,7 +13,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
@@ -453,9 +453,13 @@ export function AppShell({ user }: { user: User }) {
   const { pathname, search } = useLocation();
   const section = pathname.split('/')[1];
   const reportDetail = Boolean(matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname));
-  useEffect(() => {
+  const content = useRef<HTMLElement>(null);
+  // A selected home row restores its own position. Filters and same-page anchors keep the current scroll.
+  const returningToRow = pathname === '/' && new URLSearchParams(search).has('incident');
+  useLayoutEffect(() => {
     if (reportDetail) window.scrollTo(0, 0);
-  }, [pathname, reportDetail]);
+    else if (!returningToRow) content.current?.scrollTo(0, 0);
+  }, [pathname, reportDetail, returningToRow]);
 
   // The print view owns the viewport. The page animation would otherwise contain its fixed overlay.
   if (reportDetail && new URLSearchParams(search).get('print') === '1') {
@@ -481,7 +485,7 @@ export function AppShell({ user }: { user: User }) {
           </div>
         )}
         {/* The gutter is kept, so a page that scrolls and one that does not are laid out to the same width. */}
-        <main className={reportDetail ? 'min-w-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]'}>
+        <main ref={content} className={reportDetail ? 'min-w-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]'}>
           <div key={section} className={reportDetail ? 'page-enter print:animate-none' : 'page-enter h-full'}>
             <ErrorBoundary resetKey={pathname}>
               <Outlet />
