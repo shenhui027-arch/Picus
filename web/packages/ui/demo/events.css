@@ -33,7 +33,7 @@
 .incident-list td { height: calc(var(--picus-row-height) + 12px); }
 .incident-name { display: block; font-weight: 550; line-height: 1.55; }
 .incident-demo code { font: 12px/1.5 var(--picus-mono); color: var(--picus-muted); }
-.incident-phase { display: inline-flex; gap: 7px; align-items: center; white-space: nowrap; }
+.incident-list .picus-status-label { white-space: nowrap; }
 .incident-time { color: var(--picus-muted); }
 .incident-number { white-space: nowrap; }
 .incident-detail { padding: 20px; align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; }
@@ -72,7 +72,7 @@
 }
 @container incidents (max-width: 508px) {
   .incident-time { display: none; }
-  .incident-tools { flex-direction: column; align-items: stretch; padding: 12px; }
+  .incident-list .incident-tools { display: grid; grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .incident-tools input { max-width: none; }
   .incident-detail .incident-actions button { font-size: 12px; padding-inline: 8px; }
   .incident-list :is(th, td) { padding-inline: 6px; }

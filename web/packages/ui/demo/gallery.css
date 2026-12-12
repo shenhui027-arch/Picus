@@ -112,7 +112,7 @@
 .guide-related a { gap: 4px; color: var(--picus-muted); }
 .guide-related a:hover { color: var(--picus-accent-fg); }
 .guide-doc { max-width: 860px; margin-inline: auto; }
-.guide-doc h2 { margin: 32px 0 16px; font-size: 17px; font-weight: 600; }
+.guide-doc > h2 { margin: 32px 0 16px; font-size: 17px; font-weight: 600; }
 .guide-page p { max-width: 72ch; color: var(--picus-muted); }
 .guide-page p a { margin-inline: 4px; }
 .guide-page p a:hover { text-decoration: underline; }

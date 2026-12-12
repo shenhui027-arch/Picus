@@ -1,5 +1,6 @@
 import type { ComponentProps, CSSProperties, ReactNode } from 'react';
 import { cx } from './cx.js';
+import type { PicusDensity } from './theme.js';
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'accent' | 'neutral';
 
@@ -33,6 +34,51 @@ export function StatusDot({ tone = 'neutral', pulse, size = 'sm', label, classNa
   );
 }
 
+export type StatusLabelProps = ComponentProps<'span'> & { tone?: Tone; pulse?: boolean; children: ReactNode };
+
+export function StatusLabel({ tone, pulse, children, className, ...props }: StatusLabelProps) {
+  return (
+    <span {...props} className={cx('picus-status-label', className)}>
+      <StatusDot size="xs" tone={tone} pulse={pulse} />
+      <span>{children}</span>
+    </span>
+  );
+}
+
+export type TimeLabelProps = ComponentProps<'time'> & { dateTime: string; children: ReactNode; secondary?: ReactNode };
+
+/** The host formats times in the user's locale and the site's time zone. */
+export function TimeLabel({ children, secondary, className, ...props }: TimeLabelProps) {
+  return (
+    <time {...props} className={cx('picus-time-label', className)}>
+      {children}
+      {secondary != null && <span className="picus-time-secondary">{secondary}</span>}
+    </time>
+  );
+}
+
+export type MissingValueProps = ComponentProps<'span'> & { label: string };
+
+export function MissingValue({ label, children = '—', className, ...props }: MissingValueProps) {
+  return (
+    <span title={label} {...props} className={cx('picus-missing', className)}>
+      <span aria-hidden="true">{children}</span>
+      <span className="picus-visually-hidden">{label}</span>
+    </span>
+  );
+}
+
+export type FilterBarProps = ComponentProps<'div'> & { label: string; actions?: ReactNode };
+
+export function FilterBar({ label, actions, children, className, ...props }: FilterBarProps) {
+  return (
+    <div {...props} role="group" aria-label={label} className={cx('picus-filter-bar', className)}>
+      {children}
+      {actions != null && <div className="picus-filter-actions">{actions}</div>}
+    </div>
+  );
+}
+
 export type TableScrollProps = ComponentProps<'div'>;
 
 /** Use around a wide table when its parent doesn't already provide keyboard-accessible scrolling. */
@@ -41,7 +87,7 @@ export function TableScroll({ className, ...props }: TableScrollProps) {
   return <div role={named ? 'region' : undefined} tabIndex={0} {...props} className={cx('picus-table-scroll', className)} />;
 }
 
-export type TableProps = ComponentProps<'table'> & { busy?: boolean };
+export type TableProps = ComponentProps<'table'> & { busy?: boolean; density?: PicusDensity };
 export type THeadProps = ComponentProps<'thead'>;
 export type TBodyProps = ComponentProps<'tbody'>;
 export type TrProps = ComponentProps<'tr'> & { selected?: boolean };
@@ -53,8 +99,8 @@ export type ThProps = ComponentProps<'th'> & {
   onSort?: (next: SortDirection) => void;
 };
 
-export function Table({ busy, className, ...props }: TableProps) {
-  return <table aria-busy={busy} {...props} className={cx('picus-table', className)} />;
+export function Table({ busy, density, className, ...props }: TableProps) {
+  return <table aria-busy={busy} {...props} data-picus-density={density} className={cx('picus-table', className)} />;
 }
 
 export function THead({ className, ...props }: THeadProps) {

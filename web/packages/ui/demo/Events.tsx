@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import {
-  Badge, Button, DataState, Input, Pagination, Segmented, StatusDot,
-  Table, TableScroll, TBody, Td, Th, THead, Tr,
+  Badge, Button, DataState, FilterBar, Input, Pagination, Segmented, StatusLabel,
+  Table, TableScroll, TBody, Td, Th, THead, TimeLabel, Tr,
 } from '../src/index';
 import './events.css';
 
@@ -113,12 +113,12 @@ export function Events({ onReview }: { onReview?: (incident: Incident) => void }
     <div className="incident-demo">
       <div className="incident-layout">
         <div className="incident-list" ref={list} tabIndex={-1}>
-          <div className="incident-tools">
+          <FilterBar label="筛选事件" className="incident-tools">
             <Segmented label="事件状态" options={filters} value={filter}
               onChange={value => { setFilter(value); changePage(1); }} />
             <Input type="search" aria-label="搜索事件或服务" placeholder="搜索事件或服务" value={query}
               onChange={event => { setQuery(event.target.value); changePage(1); }} />
-          </div>
+          </FilterBar>
           {active ? <>
             <TableScroll aria-label="示例事件列表">
               <Table aria-label="运维事件">
@@ -150,10 +150,8 @@ export function Events({ onReview }: { onReview?: (incident: Incident) => void }
                           : <span className="incident-name">{event.title}</span>}
                         <code>{event.service}</code>
                       </Td>
-                      <Td className="incident-time" align="right">{event.time}</Td>
-                      <Td align="right"><span className="incident-phase">
-                        <StatusDot tone={colors[event.phase]} size="xs" />{phases[event.phase]}
-                      </span></Td>
+                      <Td className="incident-time" align="right"><TimeLabel dateTime={event.time}>{event.time}</TimeLabel></Td>
+                      <Td align="right"><StatusLabel tone={colors[event.phase]}>{phases[event.phase]}</StatusLabel></Td>
                     </Tr>
                   ))}
                 </TBody>
