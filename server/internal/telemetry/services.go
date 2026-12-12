@@ -258,19 +258,7 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 
 // fetchServices reads the stores and the evidence used to classify components.
 func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base config.Component, tr timeRange) (*fetched, error) {
-	dialects, probeErr := m.traceMetricProbeAt(requestCtx, prom, base, tr)
-	trace := dialects.traceMetrics
-	k := traceInboundKinds
-	win := promDuration(int(rateWindow.Seconds()))
-	trendStep := max(60, (tr.seconds()+29)/30)
-	trendWindow := promDuration(max(trendStep, 120))
-	errorRate := func(trace traceMetrics, window string) string {
-		return spanErrorRate(trace.serviceRate(k, window),
-			trace.serviceRate(k+","+trace.statusCode+traceErrors, window),
-			trace.serviceRate(k+","+trace.statusCode+`=""`, window))
-	}
-
-	data := &fetched{end: tr.end, socketsErr: errNoSockets, trace: trace, traceProbeErr: probeErr}
+	data := &fetched{end: tr.end, socketsErr: errNoSockets}
 	group, ctx := errgroup.WithContext(requestCtx)
 
 	readVector := func(query string) (model.Vector, error) {
@@ -289,6 +277,54 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			return err
 		})
 	}
+	// Sockets and stream labels are optional evidence for component roles and liveness.
+	group.Go(func() error {
+		data.sockets, data.socketsErr = m.readSockets(ctx)
+		return nil
+	})
+	group.Go(func() error {
+		data.logServiceLabel = m.lokiServiceLabel(ctx)
+		var logs errgroup.Group
+		logs.Go(func() error {
+			data.streams, data.streamsErr = m.lokiStreams(ctx, tr, data.logServiceLabel)
+			return nil
+		})
+		logs.Go(func() error {
+			data.logNames, data.lokiErr = m.lokiLabelValues(ctx, data.logServiceLabel, tr, "")
+			return nil
+		})
+		logs.Go(func() error {
+			data.demoNames, data.demoErr = m.lokiDemoServices(ctx, tr, data.logServiceLabel)
+			return nil
+		})
+		_ = logs.Wait()
+		return nil
+	})
+	// A target is down only when no replica reports a successful scrape.
+	instant(`max by (job, instance, deployment_environment) (up)`, func(v model.Vector) {
+		data.up = map[string][]instanceUp{}
+		for _, s := range v {
+			if job := string(s.Metric["job"]); job != "" && !math.IsNaN(float64(s.Value)) {
+				data.up[job] = append(data.up[job], instanceUp{
+					Instance: string(s.Metric["instance"]), Environment: string(s.Metric["deployment_environment"]), Up: float64(s.Value),
+				})
+			}
+		}
+	})
+
+	dialects, probeErr := m.traceMetricProbeAt(ctx, prom, base, tr)
+	trace := dialects.traceMetrics
+	data.trace, data.traceProbeErr = trace, probeErr
+	k := traceInboundKinds
+	win := promDuration(int(rateWindow.Seconds()))
+	trendStep := max(60, (tr.seconds()+29)/30)
+	trendWindow := promDuration(max(trendStep, 120))
+	errorRate := func(trace traceMetrics, window string) string {
+		return spanErrorRate(trace.serviceRate(k, window),
+			trace.serviceRate(k+","+trace.statusCode+traceErrors, window),
+			trace.serviceRate(k+","+trace.statusCode+`=""`, window))
+	}
+
 	// Both dialects must answer before a missing value can carry meaning.
 	spanVector := func(query func(traceMetrics) string) (model.Vector, error) {
 		vector, err := readVector(query(trace))
@@ -315,7 +351,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}
 	byService := func(into *map[serviceIdentity]float64) func(model.Vector) {
 		return func(v model.Vector) {
-			*into = map[serviceIdentity]float64{}
+			*into = make(map[serviceIdentity]float64, len(v))
 			for _, s := range v {
 				if id := trace.identity(s.Metric); id.name != "" && !math.IsNaN(float64(s.Value)) {
 					(*into)[id] = float64(s.Value)
@@ -325,7 +361,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}
 	byEdge := func(into *map[edge]float64) func(model.Vector) {
 		return func(v model.Vector) {
-			*into = map[edge]float64{}
+			*into = make(map[edge]float64, len(v))
 			for _, s := range v {
 				if !math.IsNaN(float64(s.Value)) {
 					client := serviceIdentity{string(s.Metric["client_service_namespace"]), string(s.Metric["client_deployment_environment"]), string(s.Metric["client"])}
@@ -337,15 +373,13 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}
 	seconds := tr.seconds()
 	lookback := max(seconds, int(knownLookback.Seconds()))
-	discover := func(seconds int) func(traceMetrics) string {
-		return func(trace traceMetrics) string {
-			seen := func(selector string) string {
-				return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, selector, seconds)
-			}
-			// A service that only calls others (a job, a load generator) has no inbound spans but is
-			// still traced: it is listed with outboundOnly as its value instead of falling to a component.
-			return fmt.Sprintf(`%s or %g * %s`, seen(k), outboundOnly, seen(""))
-		}
+	seen := func(trace traceMetrics, selector string, seconds int) string {
+		return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, selector, seconds)
+	}
+	discover := func(trace traceMetrics) string {
+		// A service that only calls others (a job, a load generator) has no inbound spans but is
+		// still traced: it is listed with outboundOnly as its value instead of falling to a component.
+		return fmt.Sprintf(`%s or %g * %s`, seen(trace, k, seconds), outboundOnly, seen(trace, "", seconds))
 	}
 	discovered := func(v model.Vector) {
 		data.all = v
@@ -364,10 +398,11 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		}
 	}
 	group.Go(func() error {
-		window := discover(seconds)
 		if lookback > seconds {
 			// Zero identifies services found only in the extended lookback.
-			withHistory := func(trace traceMetrics) string { return window(trace) + " or 0 * (" + discover(lookback)(trace) + ")" }
+			withHistory := func(trace traceMetrics) string {
+				return discover(trace) + " or 0 * (" + seen(trace, "", lookback) + ")"
+			}
 			vector, err := spanVector(withHistory)
 			if err == nil {
 				discovered(vector)
@@ -380,7 +415,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			// shows and warn that services seen only earlier may be missing.
 			data.historyErr = err
 		}
-		vector, err := spanVector(window)
+		vector, err := spanVector(discover)
 		if err == nil {
 			discovered(vector)
 		}
@@ -411,17 +446,6 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}, byService(&data.instances))
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.requests, win), byEdge(&data.edgeTotal))
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.failed, win), byEdge(&data.edgeFailed))
-	// A target is down only when no replica reports a successful scrape.
-	instant(`max by (job, instance, deployment_environment) (up)`, func(v model.Vector) {
-		data.up = map[string][]instanceUp{}
-		for _, s := range v {
-			if job := string(s.Metric["job"]); job != "" && !math.IsNaN(float64(s.Value)) {
-				data.up[job] = append(data.up[job], instanceUp{
-					Instance: string(s.Metric["instance"]), Environment: string(s.Metric["deployment_environment"]), Up: float64(s.Value),
-				})
-			}
-		}
-	})
 	group.Go(func() error {
 		matrix, warnings, err := m.rangeMatrix(ctx, prom, errorRate(trace, trendWindow), tr, trendStep)
 		if err != nil || len(warnings) > 0 {
@@ -445,29 +469,6 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		return nil
 	})
 
-	// Sockets and stream labels are optional evidence for component roles and liveness.
-	group.Go(func() error {
-		data.sockets, data.socketsErr = m.readSockets(ctx)
-		return nil
-	})
-	group.Go(func() error {
-		data.logServiceLabel = m.lokiServiceLabel(ctx)
-		var logs errgroup.Group
-		logs.Go(func() error {
-			data.streams, data.streamsErr = m.lokiStreams(ctx, tr, data.logServiceLabel)
-			return nil
-		})
-		logs.Go(func() error {
-			data.logNames, data.lokiErr = m.lokiLabelValues(ctx, data.logServiceLabel, tr, "")
-			return nil
-		})
-		logs.Go(func() error {
-			data.demoNames, data.demoErr = m.lokiDemoServices(ctx, tr, data.logServiceLabel)
-			return nil
-		})
-		_ = logs.Wait()
-		return nil
-	})
 	if err := group.Wait(); err != nil {
 		return nil, err
 	}

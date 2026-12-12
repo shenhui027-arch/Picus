@@ -103,13 +103,14 @@ type servicePageStats struct {
 }
 
 func (p servicePage) apply(body map[string]any, items []serviceItem) {
-	visible := make([]serviceItem, 0, len(items))
+	visible := make([]*serviceItem, 0, len(items))
 	counts := map[string]int{statusDown: 0, statusDegraded: 0, statusUnknown: 0, statusOK: 0, statusIdle: 0, statusTrafficUnknown: 0}
 	var stats servicePageStats
 	var totalRPS, failures, maxRPS float64
 	var hasRPS, errorRateMissing bool
 
-	for _, item := range items {
+	for i := range items {
+		item := &items[i]
 		if p.namespace != "" && item.Namespace != p.namespace {
 			continue
 		}
@@ -158,7 +159,12 @@ func (p servicePage) apply(body map[string]any, items []serviceItem) {
 	total := len(visible)
 	page := min(p.page, max(1, (total+p.size-1)/p.size))
 	offset := (page - 1) * p.size
-	body["items"] = visible[offset:min(offset+p.size, total)]
+	current := visible[offset:min(offset+p.size, total)]
+	pageItems := make([]serviceItem, len(current))
+	for i, item := range current {
+		pageItems[i] = *item
+	}
+	body["items"] = pageItems
 	body["total"] = total
 	body["page"] = page
 	body["page_size"] = p.size
@@ -168,7 +174,7 @@ func (p servicePage) apply(body map[string]any, items []serviceItem) {
 	body["stats"] = stats
 }
 
-func (p servicePage) compare(a, b serviceItem) int {
+func (p servicePage) compare(a, b *serviceItem) int {
 	var diff int
 	switch p.sort {
 	case "name":

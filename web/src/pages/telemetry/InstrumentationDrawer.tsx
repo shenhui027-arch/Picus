@@ -1,4 +1,4 @@
-import { ChevronRight, Download, Plug } from 'lucide-react';
+import { ChevronRight, Download } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -383,21 +383,5 @@ export function InstrumentationDrawer({
         )
       )}
     </Drawer>
-  );
-}
-
-/** The services page's entry into trace instrumentation: button + drawer. */
-export function InstrumentationButton() {
-  const { t } = useTranslation('telemetry');
-  const [open, setOpen] = useState(false);
-
-  return (
-    <>
-      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
-        <Plug size={13} aria-hidden />
-        {t('instrumentation.action')}
-      </Button>
-      <InstrumentationDrawer open={open} onClose={() => setOpen(false)} />
-    </>
   );
 }

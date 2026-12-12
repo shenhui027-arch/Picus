@@ -19,15 +19,11 @@ export function groupComponents(items: ServiceComponent[], { search = '', onlyAb
   const needle = search.trim().toLowerCase();
   const groups: ComponentGroups = { abnormal: [], application: [], middleware: [], observability: [], system: [] };
   for (const item of items) {
-    const words = [
-      item.name,
-      item.environment,
-      ...item.places.map(place => place.name),
-      ...item.middleware.map(mw => mw.name),
-      ...(item.monitors ?? []).map(mw => mw.name),
-      ...(item.monitors_kind ?? []),
-    ];
-    if (needle && !words.some(word => word.toLowerCase().includes(needle))) continue;
+    if (needle && !item.name.toLowerCase().includes(needle) && !item.environment.toLowerCase().includes(needle)
+      && !item.places.some(place => place.name.toLowerCase().includes(needle))
+      && !item.middleware.some(mw => mw.name.toLowerCase().includes(needle))
+      && !item.monitors?.some(mw => mw.name.toLowerCase().includes(needle))
+      && !item.monitors_kind?.some(kind => kind.toLowerCase().includes(needle))) continue;
     if (componentAbnormal(item)) groups.abnormal.push(item);
     else if (onlyAbnormal) continue;
     else groups[item.role].push(item);
