@@ -29,7 +29,9 @@ function renderReport(role: string, status: string) {
     report: {
       id: 90, incident_id: 24, status, run_id: null, reason_code: '', root_cause: 'Connection refused', object: 'payments',
       gaps: ['No trace coverage'], refutation_checks: [{ check: 'Check for retries', result: 'inconclusive', refs: [] }],
-      tool_calls: 0, duration_ms: 300, window_start: null, window_end: null, created_at: '2026-11-01T08:05:00Z',
+      tool_calls: 1, duration_ms: 300, window_start: '2026-11-01T07:30:00Z', window_end: '2026-11-01T08:00:00Z', created_at: '2026-11-01T08:05:00Z',
+      evidence: [{ ref: 'E1', step_id: 1, tool: 'logs', finding: 'Three refused requests' }],
+      actions: [{ kind: 'readonly', title: 'Inspect upstream logs' }],
     },
     history: [], auto: { model_configured: true },
   });
@@ -59,6 +61,11 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   expect(operator).toContain(i18n.t('reports:checklist.passedSummary', { passed: 0, total: 1 }));
   expect(operator).toContain('No trace coverage');
   expect(operator).toContain(confirm);
+  expect(operator).toContain('Three refused requests');
+  expect(operator).toContain('Inspect upstream logs');
+  expect(operator.indexOf('Three refused requests')).toBeLessThan(operator.indexOf('Inspect upstream logs'));
+  expect(operator.indexOf('Inspect upstream logs')).toBeLessThan(operator.indexOf(confirm));
+  expect(operator).not.toContain(i18n.t('investigate:panel.faultTimeline'));
   expect(operator.indexOf('No trace coverage')).toBeLessThan(operator.indexOf(confirm));
   expect(operator).toContain('Errors by service');
   expect(operator).toContain(i18n.t('reports:blocks.missingData'));

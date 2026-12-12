@@ -678,11 +678,13 @@ export function IncidentDetailPage() {
             <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
             <ReportPanel incidentId={incident.id} />
           </div>
-          <aside id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} className="incident-context">
+          <div id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} role="region" className="incident-activity">
             <Activity entries={timeline} />
-            <AlertsPanel incident={incident} alerts={alerts} />
-            <LabelsPanel key={incident.id} groupKey={incident.group_key} labels={labels} />
-          </aside>
+            <aside className="incident-context">
+              <LabelsPanel key={incident.id} groupKey={incident.group_key} labels={labels} />
+              <AlertsPanel incident={incident} alerts={alerts} />
+            </aside>
+          </div>
         </div>
       </Sections>
     </div>
