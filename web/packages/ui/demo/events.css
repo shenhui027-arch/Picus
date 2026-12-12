@@ -29,6 +29,7 @@
 .incident-tools input { max-width: 220px; min-width: 0; }
 .incident-list nav { padding-block: 10px; }
 .incident-list th:first-child { width: 12%; }
+.incident-list .picus-badge { --picus-badge-min-width: 2.5em; font-variant-numeric: tabular-nums; }
 .incident-list td { height: calc(var(--picus-row-height) + 12px); }
 .incident-name { display: block; font-weight: 550; line-height: 1.55; }
 .incident-demo code { font: 12px/1.5 var(--picus-mono); color: var(--picus-muted); }

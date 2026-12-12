@@ -190,20 +190,21 @@ export function Labels() {
     <>
       <h2>Badge · StatusDot</h2>
       <label><Switch checked={pulse} onCheckedChange={setPulse} />状态点脉冲</label>
-      <Table aria-label="语义色样例">
-        <THead><Tr><Th>tone</Th><Th>徽标</Th><Th>状态点</Th></Tr></THead>
+      <Table aria-label="语义色样例" className="guide-tones">
+        <THead><Tr><Th>tone</Th><Th align="center">徽标</Th><Th align="center">状态点</Th></Tr></THead>
         <TBody>{Object.entries(names).map(([key, text]) => (
           <Tr key={key}>
             <Td><code>{key}</code></Td>
-            <Td><Badge tone={key as Tone}>{text}</Badge></Td>
-            <Td><StatusDot tone={key as Tone} label={text} pulse={pulse} /></Td>
+            <Td align="center"><Badge tone={key as Tone}>{text}</Badge></Td>
+            <Td align="center"><StatusDot tone={key as Tone} label={text} pulse={pulse} /></Td>
           </Tr>
         ))}</TBody>
       </Table>
-      <Usage components="Badge, StatusDot">{`<>
+      <Usage components="Badge, StatusDot">{`<PicusProvider style={{ '--picus-badge-min-width': '4.5em' }}>
   <Badge tone="warn">预警</Badge>
+  <Badge tone="info">处理中</Badge>
   <StatusDot tone="ok" label="正常"${pulse ? ' pulse' : ''} />
-</>`}</Usage>
+</PicusProvider>`}</Usage>
     </>
   );
 }

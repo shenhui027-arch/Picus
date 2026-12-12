@@ -41,6 +41,8 @@ export default function Example() {
 
 组件类、动画与变量以 `picus-` 或 `--picus-` 为前缀。可通过 Provider 的 `style` 或自有类覆盖变量，按需设置 `--picus-accent`、`--picus-on-accent`、`--picus-focus`、`--picus-font`、`--picus-radius` 等。更换颜色后要同时复查文字和焦点对比度。包内控件遵循系统减少动效设置。表单提示、单位、时间格式、分页文案和业务状态由接入项目本地化。
 
+同列短状态可在表格容器上设置 `--picus-badge-min-width: 4.5em`，并将表头和单元格的 `align` 同设为 `center`。徽标会居中显示两到三个汉字，更长的译文会自然撑开。变量只作用于当前容器，普通行内标签仍按内容定宽。
+
 ## 维护和发布
 
 在 Picus 仓库的 `web/` 目录使用锁定的工具链。组件代码位于 `packages/ui/src`。控制台直接引用同一份源码，主题与报表导出由 `src/styles.css` 映射，控制台专属组件仍在 `src/ui`。示例使用本地数据，不请求平台接口。
