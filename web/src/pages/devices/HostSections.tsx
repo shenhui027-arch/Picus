@@ -52,8 +52,8 @@ function UsageRow({ label, percent }: { label: string; percent: number | null })
   const { t } = useTranslation('devices');
   if (percent === null) {
     return (
-      <div className="flex items-center gap-3 text-[13px]">
-        <span className="w-24 shrink-0 break-all text-muted">{label}</span>
+      <div className="flex min-w-0 items-center gap-2 text-[13px]">
+        <span className="w-24 shrink-0 [overflow-wrap:anywhere] text-muted @[540px]:w-auto @[540px]:max-w-1/2">{label}</span>
         <span className="text-dim">{t('values.noData')}</span>
       </div>
     );
@@ -62,8 +62,8 @@ function UsageRow({ label, percent }: { label: string; percent: number | null })
   const bad = percent >= 90;
   const warn = percent >= 80;
   return (
-    <div className="flex items-center gap-3 text-[13px]">
-      <span className="w-24 shrink-0 break-all text-muted">{label}</span>
+    <div className="flex min-w-0 items-center gap-2 text-[13px]">
+      <span className="w-24 shrink-0 [overflow-wrap:anywhere] text-muted @[540px]:w-auto @[540px]:max-w-1/2">{label}</span>
       <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-panel-2" role="img" aria-label={t('detail.usageLabel', { label, percent: Math.round(percent) })}>
         <div className={`motion-slow h-full origin-left rounded-full transition-transform ${bad ? 'bg-bad' : warn ? 'bg-warn' : 'bg-accent'}`} style={{ transform: `scaleX(${value / 100})` }} />
       </div>
@@ -72,23 +72,31 @@ function UsageRow({ label, percent }: { label: string; percent: number | null })
   );
 }
 
-/** The Edge's latest snapshot; an offline machine shows when it last had one instead of stale numbers. */
-export function UsageSection({ device, timezone }: { device: Device; timezone: string | undefined }) {
+/** The latest Edge readings. Offline snapshots provide a sample time but no current readings. */
+export function UsageReadings({ device }: { device: Device }) {
   const { t } = useTranslation('devices');
   const metrics = currentMetrics(device);
+  if (!metrics) {
+    return (
+      <p className="text-[13px] leading-5 text-muted">
+        {t(device.status === 'offline' && device.last_seen_at ? 'detail.offline' : 'detail.noMetrics')}
+      </p>
+    );
+  }
+  return (
+    <div className="grid gap-2 @[540px]:grid-cols-3 @[540px]:gap-6">
+      <UsageRow label={t('columns.cpu')} percent={metrics.cpu_percent} />
+      <UsageRow label={t('columns.memory')} percent={metrics.memory_percent} />
+      <UsageRow label={metrics.disk_mountpoint ? t('detail.diskAt', { mountpoint: metrics.disk_mountpoint }) : t('columns.disk')} percent={metrics.disk_percent} />
+    </div>
+  );
+}
+
+export function UsageSection({ device, timezone }: { device: Device; timezone: string | undefined }) {
+  const { t } = useTranslation('devices');
   return (
     <Section title={t('detail.usage')}>
-      {metrics ? (
-        <>
-          <UsageRow label={t('columns.cpu')} percent={metrics.cpu_percent} />
-          <UsageRow label={t('columns.memory')} percent={metrics.memory_percent} />
-          <UsageRow label={metrics.disk_mountpoint ? t('detail.diskAt', { mountpoint: metrics.disk_mountpoint }) : t('columns.disk')} percent={metrics.disk_percent} />
-        </>
-      ) : (
-        <p className="text-[13px] leading-5 text-muted">
-          {t(device.status === 'offline' && device.last_seen_at ? 'detail.offline' : 'detail.noMetrics')}
-        </p>
-      )}
+      <div className="@container"><UsageReadings device={device} /></div>
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5 tabular-nums">
         <dt className="text-muted">{t('info.lastSeen')}</dt>
         <dd>{device.last_seen_at ? formatAt(device.last_seen_at, timezone) : t('values.never')}</dd>

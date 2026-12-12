@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { TimeLabel } from '../../../packages/ui/src/data.js';
 import { FactList } from '../../../packages/ui/src/detail.js';
-import { formatClock } from '../../lib/format';
+import { formatAgo, formatClock } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, buttonClass, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -27,22 +27,64 @@ export function SnapshotTime({ now }: { now?: string }) {
   );
 }
 
-/** The trail back to the list a detail page belongs to; the last item is the page itself. */
+/** The age of a report or discovery, measured against its own response's clock. */
+export function ObservedTime({ at, now, inLink }: { at: string; now: string; inLink?: boolean }) {
+  const timezone = useTimezone();
+  if (!Number.isFinite(Date.parse(at))) return <>—</>;
+  const exact = formatClock(at, timezone, true);
+  return (
+    <Tooltip content={exact}>
+      <TimeLabel dateTime={at} tabIndex={inLink ? undefined : 0} className="rounded-sm outline-offset-2">
+        {Number.isFinite(Date.parse(now)) ? formatAgo(at, now) : exact}
+      </TimeLabel>
+    </Tooltip>
+  );
+}
+
+/** The trail back to the list a detail page belongs to. */
 export function Crumbs({ items }: { items: { label: string; to?: string }[] }) {
   const { t } = useTranslation('devices');
   return (
-    <nav aria-label={t('crumbs')} className="flex min-w-0 items-center gap-1 text-[13px] text-muted">
+    <nav aria-label={t('crumbs')} className="flex min-w-0 flex-wrap items-center gap-1 text-[13px] text-muted">
       {items.map((item, index) => (
         <span key={`${index}-${item.label}`} className="flex min-w-0 items-center gap-1">
           {index > 0 && <ChevronRight size={13} aria-hidden className="shrink-0 text-dim" />}
           {item.to ? (
-            <Link to={item.to} className="motion-fast shrink-0 rounded-sm transition-colors hover:text-fg">{item.label}</Link>
+            <Link to={item.to} className="motion-fast rounded-sm transition-colors hover:text-fg">{item.label}</Link>
           ) : (
             <span aria-current="page" className="truncate font-mono text-xs text-dim">{item.label}</span>
           )}
         </span>
       ))}
     </nav>
+  );
+}
+
+export function AssetHeader({ crumbs, name, now, badges, metadata, actions }: {
+  crumbs: { label: string; to?: string }[];
+  name: string;
+  now: string;
+  badges: ReactNode;
+  metadata: ReactNode;
+  actions: ReactNode;
+}) {
+  return (
+    <header className="flex min-w-0 flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <Crumbs items={crumbs} />
+        <SnapshotTime now={now} />
+      </div>
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+        <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h1 className="min-w-0 break-all text-[22px] font-semibold leading-7 tracking-tight">{name}</h1>
+            <div className="flex flex-wrap items-center gap-2">{badges}</div>
+          </div>
+          {metadata}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>
+      </div>
+    </header>
   );
 }
 
