@@ -7,6 +7,7 @@ import i18n from '../../i18n';
 import { ApiError } from '../../lib/api';
 import { TooltipProvider } from '../../ui';
 import { ReportPanel } from './ReportPanel';
+import { reportCitation } from './reportEvidence';
 
 vi.mock('../../i18n', async () => {
   const { createInstance } = await import('i18next');
@@ -73,6 +74,40 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   const confirmed = renderReport('operator', 'confirmed');
   expect(confirmed).not.toContain(i18n.t('investigate:panel.candidate'));
   expect(confirmed).toContain(i18n.t('investigate:panel.humanConfirmed'));
+});
+
+it('keeps the conclusion visible but mounts evidence buttons only after grouping or a snapshot fallback', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+  const lookup = ['pages', 'by-source', 'report', 90];
+  const detail = ['pages', 'detail', 91, 'current'];
+  client.setQueryData(['investigate', 'incident', '24'], {
+    report: {
+      id: 90, incident_id: 24, status: 'confirmed', run_id: null, reason_code: '', root_cause: 'Connection refused',
+      created_at: '2026-11-01T08:05:00Z', tool_calls: 1, duration_ms: 300,
+      evidence: [
+        { ref: 'E1', step_id: 1, tool: 'logs', finding: 'Empty logs' },
+        { ref: 'E2', step_id: 2, tool: 'metrics', finding: 'Elevated errors' },
+      ],
+    },
+    history: [], auto: { model_configured: true },
+  });
+  const view = () => renderPanel(client, 24, 90);
+  const pending = view();
+  expect(pending).toContain('Connection refused');
+  expect(pending).toContain('id="inv-evidence"');
+  expect(pending).not.toContain('id="evidence-row-');
+  client.setQueryData(lookup, { items: [] });
+  expect(view()).toContain('id="evidence-row-0"');
+  client.setQueryData(lookup, { items: [{ id: 91, path: '/reports/91' }] });
+  expect(view()).not.toContain('id="evidence-row-');
+  await client.prefetchQuery({ queryKey: detail, queryFn: () => Promise.reject(new ApiError(404, 'Unavailable')) });
+  expect(view()).toContain('id="evidence-row-0"');
+  client.setQueryData(detail, {
+    snapshot: { sources: [], blocks: [{ key: 'evidence', type: 'evidence', data: { rows: [{ ref: 'E1', state: 'empty' }] } }] },
+  });
+  const grouped = view();
+  expect(grouped).not.toContain('id="evidence-row-0"');
+  expect(grouped).toContain('id="evidence-row-1"');
 });
 
 it('identifies the incident linked to a group report independently of the primary incident', () => {
@@ -148,4 +183,27 @@ it.each([403, 404])('offers retry without substituting another report on HTTP %i
   expect(panel).toContain(i18n.t('investigate:retry'));
   expect(panel).not.toContain('#999');
   expect(panel).not.toContain(i18n.t('investigate:startOwn', { id: 822 }));
+});
+
+it('loads only the cited archive, sharing an in-flight read across aliases while preserving the original reference', async () => {
+  const client = new QueryClient();
+  const fetch = vi.fn(async () => new Response(JSON.stringify({
+    step: { id: 42, ref: 'E2', name: 'query_promql', status: 'ok', result: 'digest', full_result: 'archived rows', truncated: true },
+    availability: 'full',
+  })));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const source = { ref: 'E2', step_id: 42, tool: 'query_promql', finding: 'Elevated latency' };
+    const first = reportCitation(client, 90, source);
+    const alias = reportCitation(client, 90, { ...source, ref: 'E7' });
+    expect(fetch).not.toHaveBeenCalled();
+    const records = await Promise.all([first.loadFull!(), alias.loadFull!()]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith('/api/v1/investigations/90/evidence/42', expect.anything());
+    expect(records[0]).toMatchObject({ ref: 'E2', result: 'archived rows', truncated: false });
+    expect(records[1]).toMatchObject({ ref: 'E7', result: 'archived rows' });
+    expect(reportCitation(client, 90, { ...source, step_id: 0 })).toMatchObject({ summaryOnly: true, loadFull: undefined });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

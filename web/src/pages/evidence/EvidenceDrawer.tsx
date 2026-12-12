@@ -25,6 +25,7 @@ export interface EvidenceItem {
   facts?: { label: string; value: string }[];
   citedText?: string;
   truncated?: boolean;
+  summaryOnly?: boolean;
   redacted?: number;
   source?: { title: string; heading: string; link: string };
   conclusion?: string;
@@ -124,7 +125,7 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
       {result ? (
         <EvidenceReader key={view} text={showLogs ? logs.text : result}
           title={t(showLogs ? 'drawer.logs' : 'drawer.rawResult')} citedText={item.citedText} compact={compact} />
-      ) : <p className="m-0 text-[13px] text-muted">{t('drawer.emptyResult')}</p>}
+      ) : <p className="m-0 text-[13px] text-muted">{t(item.summaryOnly ? 'drawer.summaryOnly' : 'drawer.emptyResult')}</p>}
     </div>
   );
 }

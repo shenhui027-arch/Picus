@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { Layers, Lock, Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -7,6 +8,8 @@ import { useMe } from '../../../lib/session';
 import { BlockError, Button, Drawer, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, InfoTip, Input, Spinner, Tooltip } from '../../../ui';
 import { EntryMenu, IssueList, RestoreDialog, SourceBadge, TryPanel, useCanEditCatalog, useEntrySave, type FieldSpec } from '../../../ui/catalog';
 import { cx } from '../../../ui/cx';
+import type { TimeRange } from '../common';
+import { fetchServiceNames } from '../servicesApi';
 import {
   dimensions, initialScopeForm, kinds, lockedNames, namePattern, scopeAfter, scopeDir, scopeKey, scopeLayer, spanMetricLabels, tryScope,
   type ScopeForm, type ScopeTryResult, type ServiceScope,
@@ -210,10 +213,17 @@ function ScopeBody({ entry, services }: { entry: CatalogEntry<ServiceScope>; ser
   );
 }
 
-/** The services page's way into the scope: a button and its drawer. `services` are the names on the page, offered when trying. */
-export function ServiceScopeButton({ services }: { services: string[] }) {
+/* Fetch all name suggestions only when the drawer opens. */
+export function ServiceScopeButton({ range, services }: { range: TimeRange; services: string[] }) {
   const { t } = useTranslation('telemetry');
   const [open, setOpen] = useState(false);
+  const names = useQuery({
+    queryKey: ['telemetry', 'serviceNames', range.start, range.end],
+    queryFn: () => fetchServiceNames(range),
+    enabled: open,
+    staleTime: 30_000,
+    retry: false,
+  });
   const entry = useCatalogEntry<ServiceScope>(scopeDir, open ? scopeKey : null);
   const fields = useScopeFields();
   return (
@@ -227,7 +237,7 @@ export function ServiceScopeButton({ services }: { services: string[] }) {
           <div className="flex flex-col gap-3 p-5">{[0, 1].map(i => <div key={i} className="ui-skeleton h-36 rounded-xl" />)}</div>
         ) : entry.isError ? (
           <BlockError message={entry.error.message} onRetry={() => void entry.refetch()} className="p-5" />
-        ) : entry.data && <ScopeBody entry={entry.data} services={services} />}
+        ) : entry.data && <ScopeBody entry={entry.data} services={names.data ?? services} />}
       </Drawer>
     </>
   );

@@ -42,10 +42,21 @@ export interface CoverageGap {
   to?: string;
 }
 
+export interface FormCoverage {
+  host: string;
+  host_name: string;
+  form: RestartForm;
+  state: Coverage['state'];
+  first_observed_at: string | null;
+  through: string | null;
+  intervals: { from: string; to: string }[];
+}
+
 /** Even an observed window can have records in flight after the last catch-up time. */
 export interface Coverage {
   state: 'observed' | 'partial' | 'unobservable' | 'unknown';
   missing: CoverageGap[] | null;
+  forms: FormCoverage[];
   through?: string;
 }
 

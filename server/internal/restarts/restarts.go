@@ -306,10 +306,8 @@ func (m *Module) settleStable(ctx context.Context) {
 			m.log.Debug("重启事件未恢复：观察覆盖不完整", "object", objectKey, "coverage", coverage.State, "missing", coverage.Missing)
 			continue
 		}
+		// Coverage already uses this object's form and bounds progress by the receipt time.
 		through := coverage.Through
-		if at, ok := cursor.FormThrough[form]; ok {
-			through = &at
-		}
 		if through == nil || through.Before(start.Add(window)) {
 			m.log.Debug("重启事件未恢复：观察记录未追平窗口", "object", objectKey, "through", through, "window_end", start.Add(window))
 			continue

@@ -38,6 +38,7 @@
     "loading": "正在读取证据…",
     "loadFailed": "证据读取失败：{{error}}",
     "retry": "重试",
+    "summaryOnly": "仅有摘要，未保留原始返回记录。",
     "emptyResult": "无可用返回记录。",
     "approximateQuery": "近似查询",
     "droppedConditions": "未完整带入的条件：{{conditions}}",

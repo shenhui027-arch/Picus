@@ -2,6 +2,7 @@ package restarts
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -42,6 +43,37 @@ func TestKubeRecordsPodUIDAndTruncation(t *testing.T) {
 	_, next = kubeRecords(kube.ClusterRestarts{ClusterID: 1, Truncated: true, Containers: []kube.ContainerRestarts{item}}, prev, true)
 	if _, kept := next.Containers["ns/other/main"]; !kept {
 		t.Fatal("a truncated list keeps the counters it did not return")
+	}
+}
+
+// A recent pull does not prove observation. Only confirmed progress within the retained
+// window counts, and overlapping interruptions must not create duplicate covered time.
+func TestFormCoverageIntervals(t *testing.T) {
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	at := func(minutes int) time.Time { return from.Add(time.Duration(minutes) * time.Minute) }
+	first, to := at(3), at(60)
+	form := FormCoverage{Host: "device:1", Form: FormProcess, FirstObservedAt: &first}
+	o := Observer{Observable: true}
+	unknown, gaps := formCoverage(form, o, time.Time{}, to, from, to, from, nil)
+	if unknown.Through != nil || unknown.State != CoverageUnobservable || len(unknown.Intervals) != 0 ||
+		len(gaps) != 2 || gaps[1].Reason != "not_pulled" {
+		t.Fatalf("legacy Edge without progress: %+v, gaps %+v", unknown, gaps)
+	}
+	gap := func(a, b int) CoverageGap {
+		start, end := at(a), at(b)
+		return CoverageGap{From: &start, To: &end, Reason: "gap:read_failed"}
+	}
+	got, gaps := formCoverage(form, o, at(55), to, from, to, at(5), []CoverageGap{
+		gap(-1, 2), gap(10, 15), gap(12, 20), gap(25, 27), gap(50, 70),
+	})
+	want := []CoverageInterval{{at(5), at(10)}, {at(20), at(25)}, {at(27), at(50)}}
+	if got.State != CoveragePartial || !slices.Equal(got.Intervals, want) || !gaps[2].From.Equal(from) ||
+		!gaps[len(gaps)-2].To.Equal(to) || gaps[len(gaps)-1].Reason != "not_pulled" {
+		t.Fatalf("covered %+v, gaps %+v", got, gaps)
+	}
+	if complete, gaps := formCoverage(form, o, to, to, first, to, from, nil); complete.State != CoverageObserved ||
+		len(gaps) != 0 || !slices.Equal(complete.Intervals, []CoverageInterval{{first, to}}) {
+		t.Fatalf("complete observation: %+v, gaps %+v", complete, gaps)
 	}
 }
 

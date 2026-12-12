@@ -263,13 +263,6 @@ func saveCursor(ctx context.Context, tx pgx.Tx, scope string, state any) error {
 	return err
 }
 
-// touchCursor sets pulled_at = now() of a scope, creating it with an empty state ('{}') when absent.
-func touchCursor(ctx context.Context, tx pgx.Tx, scope string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO restart_cursors (scope, state) VALUES ($1,'{}'::jsonb)
-		ON CONFLICT (scope) DO UPDATE SET pulled_at = now()`, scope)
-	return err
-}
-
 // forgetHosts deletes the observers, gaps and cursors of hosts with the given prefix ("device:",
 // "kube:") that are not in keep.
 func forgetHosts(ctx context.Context, tx pgx.Tx, prefix string, keep []string) error {

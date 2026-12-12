@@ -22,17 +22,29 @@ import (
 
 // edgeCursor is where the server stands with one Edge (restart_cursors.state).
 type edgeCursor struct {
-	Epoch       string                     `json:"epoch"`
-	After       uint64                     `json:"after"`
-	Through     time.Time                  `json:"through"`
-	FormThrough map[string]time.Time       `json:"form_through,omitempty"`
-	Running     []edgeproto.RestartRunning `json:"running,omitempty"`
+	Epoch       string               `json:"epoch"`
+	After       uint64               `json:"after"`
+	Through     time.Time            `json:"through"`
+	FormThrough map[string]time.Time `json:"form_through,omitempty"`
+	// ObservedThrough advances only after a complete pull for forms that can be observed.
+	ObservedThrough map[string]time.Time       `json:"observed_through"`
+	Running         []edgeproto.RestartRunning `json:"running,omitempty"`
+}
+
+// watermark returns the form's catch-up point, using the whole-Edge mark from legacy replies.
+func (c edgeCursor) watermark(form string) time.Time {
+	if len(c.FormThrough) == 0 {
+		return c.Through
+	}
+	return c.FormThrough[form]
 }
 
 // kubeCursor is the restart counters of one cluster as last read (restart_cursors.state).
 type kubeCursor struct {
 	// Containers maps "<namespace>/<pod>/<container>" to what was last seen of it.
 	Containers map[string]kubeSeen `json:"containers"`
+	// Through tracks the last complete read even when a truncated list updates the counters.
+	Through time.Time `json:"through"`
 }
 
 type kubeSeen struct {
@@ -142,17 +154,20 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 		} else if err := json.Unmarshal(raw, &answer); err != nil {
 			return err
 		}
+		receivedAt := time.Now().UTC()
 		next := cursor
-		if answer.Epoch != next.Epoch {
-			next = edgeCursor{Epoch: answer.Epoch}
+		if !mismatch {
+			if answer.Epoch != cursor.Epoch {
+				next = edgeCursor{Epoch: answer.Epoch, Through: cursor.Through}
+			}
+			// Through holds once every page is in: until then the earlier mark stands.
+			if !answer.More {
+				next.Through = answer.Through
+				next.FormThrough = answer.FormThrough
+				next.Running = answer.Running
+			}
 		}
-		// Through holds once every page is in: until then the earlier mark stands.
-		next.Through = cursor.Through
-		if !answer.More {
-			next.Through = answer.Through
-			next.FormThrough = answer.FormThrough
-			next.Running = answer.Running
-		}
+		next.ObservedThrough = maps.Clone(cursor.ObservedThrough)
 		records := make([]Record, 0, len(answer.Records))
 		for _, item := range answer.Records {
 			r := edgeRecord(d, item)
@@ -172,7 +187,8 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 			}
 			if currentFound != found || !currentAt.Equal(pulledAt) || current.Epoch != cursor.Epoch ||
 				current.After != cursor.After || !current.Through.Equal(cursor.Through) ||
-				!maps.Equal(current.FormThrough, cursor.FormThrough) || !slices.Equal(current.Running, cursor.Running) {
+				!maps.Equal(current.FormThrough, cursor.FormThrough) ||
+				!maps.Equal(current.ObservedThrough, cursor.ObservedThrough) || !slices.Equal(current.Running, cursor.Running) {
 				advanced = true
 				return nil
 			}
@@ -196,14 +212,43 @@ func (m *Module) pullEdge(ctx context.Context, d devices.Device) error {
 					}
 				}
 			}
+			if next.ObservedThrough == nil {
+				// Cursors stored before per-form coverage tracked observation only in observer rows.
+				next.ObservedThrough = map[string]time.Time{}
+				if !cursor.Through.IsZero() || len(cursor.FormThrough) > 0 {
+					rows, err := tx.Query(ctx, `SELECT form FROM restart_observers WHERE host = $1 AND observable`, host)
+					if err != nil {
+						return err
+					}
+					forms, err := pgx.CollectRows(rows, pgx.RowTo[string])
+					if err != nil {
+						return err
+					}
+					for _, form := range forms {
+						if at := cursor.watermark(form); !at.IsZero() {
+							if pulledAt.Before(at) {
+								at = pulledAt
+							}
+							next.ObservedThrough[form] = at
+						}
+					}
+				}
+			}
+			if !mismatch && !answer.More {
+				for _, observer := range answer.Observers {
+					if at := next.watermark(observer.Form); observer.Observable && !at.IsZero() {
+						if receivedAt.Before(at) {
+							at = receivedAt
+						}
+						next.ObservedThrough[observer.Form] = at
+					}
+				}
+			}
 			if err := saveObservers(ctx, tx, host, answer.Observers); err != nil {
 				return err
 			}
 			if err := saveGaps(ctx, tx, host, answer.Gaps); err != nil {
 				return err
-			}
-			if mismatch {
-				return touchCursor(ctx, tx, host)
 			}
 			return saveCursor(ctx, tx, host, next)
 		})
@@ -436,8 +481,13 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 			if err != nil {
 				return err
 			}
-			if currentFound != found || !currentAt.Equal(pulledAt) || !maps.Equal(current.Containers, prev.Containers) {
+			if currentFound != found || !currentAt.Equal(pulledAt) || !current.Through.Equal(prev.Through) ||
+				!maps.Equal(current.Containers, prev.Containers) {
 				return nil
+			}
+			lastComplete := prev.Through
+			if lastComplete.IsZero() && old.Observable {
+				lastComplete = pulledAt
 			}
 			if (c.Truncated || !old.Observable) && !pulledAt.IsZero() {
 				reason := "pull_failed"
@@ -452,10 +502,21 @@ func (m *Module) pullKube(ctx context.Context, k Kube) {
 				if err := saveObservers(ctx, tx, host, []edgeproto.RestartObserver{o}); err != nil {
 					return err
 				}
+				if prev.Through.IsZero() && !lastComplete.IsZero() {
+					// Preserve the legacy complete read without updating pulled_at on failure.
+					current.Through = lastComplete
+					if _, err := tx.Exec(ctx, `UPDATE restart_cursors SET state = $2 WHERE scope = $1`, host, current); err != nil {
+						return err
+					}
+				}
 				if !pulledAt.IsZero() {
 					return saveGaps(ctx, tx, host, []edgeproto.RestartGap{{Form: FormPod, From: pulledAt, To: now, Reason: "pull_failed"}})
 				}
 				return nil
+			}
+			next.Through = now
+			if c.Truncated {
+				next.Through = lastComplete
 			}
 			for _, item := range c.Containers {
 				key := item.Namespace + "/" + item.Pod + "/" + item.Container

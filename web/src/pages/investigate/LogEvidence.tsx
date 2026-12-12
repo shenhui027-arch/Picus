@@ -48,13 +48,9 @@ interface SamplesData {
   window?: Window;
 }
 
-/** The JSON a log tool handed the model: after the header line, before any "not fully given" note. Null when it does not parse. */
-/**
- * The data of a tool step: its whole result when the model was given only the tool's conclusion
- * (`concluded`), else what the model was given.
- */
+/** Prefer the archive over a model-facing conclusion, digest or partial page. */
 export function parseStep<T>(step: Pick<Step, 'result' | 'concluded' | 'full_result'>): T | null {
-  if (step.concluded && step.full_result) {
+  if (step.full_result) {
     try {
       const value: unknown = JSON.parse(step.full_result);
       return value && typeof value === 'object' ? (value as T) : null;
@@ -171,7 +167,7 @@ function Overview({ data }: { data: OverviewData }) {
 }
 
 /** For the two log tools, a compact view of the templates they found with a link back to the logs page that reproduces each one. */
-export function LogEvidence({ step }: { step: Step }) {
+export function LogEvidence({ step }: { step: Pick<Step, 'name' | 'status' | 'result' | 'concluded' | 'full_result'> }) {
   const isOverview = step.name === 'log_overview';
   const isSamples = step.name === 'log_samples';
   const data = useMemo(

@@ -1,7 +1,9 @@
 package assets
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -23,15 +25,31 @@ type servicesResponse struct {
 	Total int                     `json:"total"`
 }
 
-// services answers GET /api/v1/assets/services: every service the graph knows, for pages that
-// name services by their identity and link to their detail.
+// services answers GET /api/v1/assets/services: every service the graph knows, optionally
+// filtered by exact service identities encoded as [environment, namespace, name].
 func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	identities := r.URL.Query()["identity"]
+	selected := make(map[[3]string]bool, len(identities))
+	for _, raw := range identities {
+		var parts []*string
+		if err := json.Unmarshal([]byte(raw), &parts); err != nil || len(parts) != 3 || slices.Contains(parts, nil) || *parts[2] == "" {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "telemetry.invalid_service_identity", "服务身份无效")
+			return
+		}
+		selected[[3]string{*parts[0], *parts[1], *parts[2]}] = true
+	}
+
 	graph, err := m.topology.Assets(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
 	items := graph.Services()
+	if len(selected) > 0 {
+		items = slices.DeleteFunc(items, func(item topology.ServiceEntry) bool {
+			return !selected[[3]string{item.Environment, item.Namespace, item.Name}]
+		})
+	}
 	httpapi.WriteJSON(w, http.StatusOK, servicesResponse{Items: items, Total: len(items)})
 }
 

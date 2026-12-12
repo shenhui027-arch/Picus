@@ -100,11 +100,30 @@ type Observer struct {
 // that matters was watched the whole window), "partial", "unobservable" (none was), or "unknown"
 // (the objects lead to no host).
 type Coverage struct {
-	State   string        `json:"state"`
-	Missing []CoverageGap `json:"missing"`
-	// Through is the earliest catch-up time of the required hosts that have a cursor. Records
+	State   string         `json:"state"`
+	Missing []CoverageGap  `json:"missing"`
+	Forms   []FormCoverage `json:"forms"`
+	// Through is the earliest known catch-up time among the required forms. Records
 	// after it may still be in flight even when State is observed.
 	Through *time.Time `json:"through,omitempty"`
+}
+
+// FormCoverage describes one host and form. Intervals are limited to the query window;
+// FirstObservedAt and Through are the underlying observer and progress timestamps.
+type FormCoverage struct {
+	Host            string             `json:"host"`
+	HostName        string             `json:"host_name"`
+	Form            string             `json:"form"`
+	State           string             `json:"state"`
+	FirstObservedAt *time.Time         `json:"first_observed_at"`
+	Through         *time.Time         `json:"through"`
+	Intervals       []CoverageInterval `json:"intervals"`
+}
+
+// CoverageInterval is a half-open interval [From, To) with observation coverage.
+type CoverageInterval struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
 }
 
 // CoverageGap is one host and form not watched for (part of) the window.

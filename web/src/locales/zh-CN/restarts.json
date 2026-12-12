@@ -80,37 +80,51 @@
     "pod": "Pod"
   },
   "coverage": {
-    "through": "采集进度截至 {{time}}，此后的记录可能延迟。",
     "line": "{{host}} · {{form}}：{{reason}}",
-    "partial": "重启数据不完整，部分重启可能未被记录。",
-    "partialEmpty": "重启数据不完整，已采集时段内未发现重启记录。",
-    "blind": "重启数据不完整",
+    "partial": "采集明细 · 部分覆盖",
     "unknown": "未关联可采集重启记录的对象",
     "reason": {
       "unreported": "尚未上报采集状态",
       "journal_denied": "Edge 无权读取系统日志，需加入 systemd-journal 组",
       "journal_missing": "缺少 journalctl 命令",
       "stream_failed": "事件流中断，正在重试",
-      "events_unsupported": "运行时不支持事件流，仅提供 Kubernetes 推算的记录",
+      "events_unsupported": "容器运行时不支持事件流",
       "runtime_not_found": "未检测到容器运行时",
       "unsupported_os": "当前操作系统不支持重启采集",
       "not_applicable": "无适用对象",
       "edge_outdated": "当前 Edge 版本不支持重启采集，请升级 Edge",
-      "not_observed_yet": "所选时段缺少采集数据",
-      "not_pulled": "未获取最新记录，Edge 离线或集群访问异常",
-      "gap_edge_down": "部分时段 Edge 未运行",
+      "not_observed_yet": "首次采集前无历史数据",
+      "not_pulled": "未获取最新采集进度",
+      "gap_edge_down": "Edge 运行中断",
       "gap_journal_rotated": "系统日志已轮转，无法补采",
-      "gap_stream_failed": "部分时段事件流中断",
+      "gap_stream_failed": "事件流中断",
       "gap_buffer_lost": "缓冲区已满，部分记录丢失",
-      "gap_state_reset": "{{time}} 恢复采集，此前部分记录缺失",
-      "read_failed": "无法读取监听进程信息",
+      "gap_state_reset": "采集状态重置，部分记录缺失",
+      "read_failed": "采集信息读取失败",
       "list_truncated": "集群对象数量超过上限，仅返回部分记录",
-      "gap_pull_failed": "部分时段集群访问异常",
-      "retention": "部分记录已超出保留期限",
-      "collection_started": "{{time}} 前缺少采集数据"
+      "gap_pull_failed": "集群访问异常",
+      "retention": "已超出记录保留期",
+      "gap_read_failed": "部分时段采集失败",
+      "gap_list_truncated": "部分时段 Pod 列表不完整"
     },
     "localLine": "{{form}}：{{reason}}",
-    "missingData": "所选时段缺少{{form}}的采集数据。"
+    "observed": "采集明细 · 完整覆盖",
+    "unobservable": "采集明细 · 无有效覆盖时段",
+    "syncing": "采集明细 · 截至 {{time}}",
+    "first": "首次采集",
+    "last": "最后有效观测",
+    "intervals": "覆盖时段",
+    "unknownTime": "未知",
+    "noInterval": "无可确认时段",
+    "verify": "核查方法",
+    "check": {
+      "history": "首次采集前的重启需查阅主机或集群历史日志。",
+      "systemd": "核对 Edge 连接状态、系统日志读取权限及服务单元状态。",
+      "container": "核对容器运行时状态、事件流和 Edge 访问权限。",
+      "process": "核对 Edge 连接状态及监听进程的读取权限。",
+      "pod": "核对集群连接状态、Pod 列表权限和容器重启计数。",
+      "retention": "核对重启记录保留期限及归档日志。"
+    }
   },
   "mark": {
     "label_one": "近 24 小时重启过 {{count}} 次",
@@ -129,8 +143,8 @@
   "capped_other": "只列出最近 {{count}} 条，共 {{total}} 条",
   "capped_one": "只列出最近 {{count}} 条，共 {{total}} 条",
   "observers": {
-    "on": "采集中",
-    "reduced": "仅单元属性",
+    "on": "支持采集",
+    "reduced": "受限采集",
     "mode": {
       "journal": "journal 订阅",
       "properties": "单元属性轮询"
@@ -139,6 +153,7 @@
     "none": "尚未上报",
     "notApplicable": "无适用对象",
     "whyDetail": "{{reason}}：{{detail}}",
-    "retry": "重试"
+    "retry": "重试",
+    "propertiesHint": "系统日志不可用，改为每 15 秒读取服务单元属性。systemd 235 以前，同一单元在每个轮询周期内最多记录一次重启。"
   }
 }

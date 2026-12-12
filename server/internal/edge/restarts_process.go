@@ -284,12 +284,10 @@ func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 // forgets signatures. Only a failed listener list or a timed-out look leaves the machine's previous
 // look intact. Forgotten signatures are reported removed only after a complete look.
 func watchProcesses(ctx context.Context, l *restartLog) {
-	o := edgeproto.RestartObserver{Form: edgeproto.FormProcess, Observable: runtime.GOOS == "linux"}
-	if !o.Observable {
+	o := edgeproto.RestartObserver{Form: edgeproto.FormProcess}
+	if runtime.GOOS != "linux" {
 		o.Reason = edgeproto.ObserverUnsupportedOS
-	}
-	l.observe(o)
-	if !o.Observable {
+		l.observe(o)
 		return
 	}
 	m := newProcessMachine()
@@ -303,8 +301,6 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 			o.Observable, o.Reason, o.Detail = false, edgeproto.ObserverReadFailed, err.Error()
 		} else {
 			o.Observable, o.Reason, o.Detail = true, "", ""
-		}
-		if err == nil {
 			for _, p := range seen {
 				if since := running[p.Signature].Since; !p.Started.IsZero() && (since.IsZero() || p.Started.Before(since)) {
 					running[p.Signature] = edgeproto.RestartRunning{At: started, Since: p.Started}
@@ -334,7 +330,7 @@ func watchProcesses(ctx context.Context, l *restartLog) {
 		l.mu.Lock()
 		l.Running[edgeproto.FormProcess] = running
 		l.mu.Unlock()
-		l.observe(o)
+		l.observePoll(o, started)
 		select {
 		case <-ctx.Done():
 			return

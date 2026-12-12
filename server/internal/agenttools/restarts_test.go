@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,8 @@ func TestGetRestartsConcludesQuietOrBlind(t *testing.T) {
 		coverage, want string
 	}{
 		{`{"state": "observed", "missing": []}`, "确认没有重启"},
+		{`{"state": "partial", "forms": [{"form": "process"}], "missing": [{"host": "device:3", "form": "process", "reason": "gap:read_failed"}]}`, "部分时段采集失败"},
+		{`{"state": "partial", "forms": [{"form": "pod"}], "missing": [{"host": "kube:4", "form": "pod", "reason": "gap:list_truncated"}]}`, "部分时段 Pod 列表不完整"},
 		{`{"state": "unobservable", "missing": [{"host": "device:3", "host_name": "web-01", "form": "systemd", "reason": "journal_denied"}]}`, "无法完整观察"},
 	} {
 		f := newFake(map[string]reply{
@@ -24,6 +27,13 @@ func TestGetRestartsConcludesQuietOrBlind(t *testing.T) {
 		}
 		if !strings.Contains(res.Conclusion, c.want) {
 			t.Errorf("coverage %s: conclusion %q, want it to say %q", c.coverage, res.Conclusion, c.want)
+		}
+		var out struct {
+			Coverage map[string]json.RawMessage `json:"coverage"`
+		}
+		if err := json.Unmarshal([]byte(res.Content), &out); err != nil || len(out.Coverage) != 2 ||
+			out.Coverage["state"] == nil || out.Coverage["missing"] == nil {
+			t.Fatalf("unexpected tool coverage: %s (%v)", res.Content, err)
 		}
 		for _, call := range f.all() {
 			if call.path == "/api/v1/restarts" && call.query.Get("device_id") != "3" {

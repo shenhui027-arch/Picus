@@ -583,22 +583,43 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		}
 		return false
 	}
+	evidenceSteps := make(map[string]int64, len(r.Evidence))
 	for _, evidence := range r.Evidence {
-		if !add(evidence.Ref) {
-			if evidence.Ref == "" {
-				continue
+		if evidence.Ref == "" {
+			continue
+		}
+		step := byRef[evidence.Ref]
+		source, resolved := origin(step, byRef)
+		if !resolved || source.ID != evidence.StepID || step.Ref == "" {
+			// Purge can remove a reused call's alias while retaining the cited original by ID.
+			index := slices.IndexFunc(steps, func(s agent.Step) bool {
+				return evidence.StepID > 0 && s.ID == evidence.StepID && s.Kind == agent.StepTool
+			})
+			if index >= 0 {
+				if retained, ok := origin(steps[index], byRef); ok {
+					source, resolved = retained, true
+				}
 			}
+		}
+		if !resolved || source.Ref == "" {
 			index := slices.IndexFunc(steps, func(s agent.Step) bool {
 				return s.Ref == evidence.Ref && s.Kind == agent.StepTool && (s.Status == agent.StepError || s.Status == agent.StepDenied)
 			})
 			if index >= 0 {
-				sources[evidence.Ref] = pageStep(evidence.Ref, steps[index], r.ID)
-			} else if evidence.Tool != "" {
-				// Historical reports keep their original citation, finding and tool after steps expire.
-				sources[evidence.Ref] = pages.Source{Ref: evidence.Ref, Kind: evidence.Tool, State: "unknown", MinRole: "viewer", SourceType: "report", SourceID: r.ID}
-			} else {
-				continue
+				source, resolved = steps[index], true
 			}
+		}
+		switch {
+		case resolved && source.Ref != "":
+			sources[evidence.Ref] = pageStep(evidence.Ref, source, r.ID)
+			if source.ID > 0 && source.ID == evidence.StepID && r.RunID != nil && source.RunID == *r.RunID {
+				evidenceSteps[evidence.Ref] = source.ID
+			}
+		case evidence.Tool != "":
+			// Historical reports keep their original citation, finding and tool after steps expire.
+			sources[evidence.Ref] = pages.Source{Ref: evidence.Ref, Kind: evidence.Tool, State: "unknown", MinRole: "viewer", SourceType: "report", SourceID: r.ID}
+		default:
+			continue
 		}
 		p.Refs = append(p.Refs, evidence.Ref)
 		p.Evidence = append(p.Evidence, pages.EvidenceRow{Ref: evidence.Ref, Finding: evidence.Finding})
@@ -772,6 +793,11 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	incidentData, err := json.Marshal(map[string]any{"events": incidentEvents})
 	if err != nil {
 		return pages.Document{}, pages.Snapshot{}, err
+	}
+	for ref, id := range evidenceSteps {
+		source := sources[ref]
+		source.StepID = id
+		sources[ref] = source
 	}
 	sources[reportRef] = pages.Source{Ref: reportRef, Kind: "report", SourceType: "report", SourceID: r.ID, MinRole: "viewer", Result: reportData}
 	sources[incidentRef] = pages.Source{Ref: incidentRef, Kind: "incident", SourceType: "incident", SourceID: r.IncidentID, MinRole: "viewer", Result: incidentData}
@@ -1110,8 +1136,12 @@ func (m *Module) completePageSteps(ctx context.Context, steps []agent.Step, out 
 			wanted[source.Ref] = true
 		}
 	}
+	wantedIDs := make(map[int64]bool, len(out.evidence))
 	for _, e := range out.evidence {
 		add(e.Ref)
+		if e.StepID > 0 {
+			wantedIDs[e.StepID] = true
+		}
 	}
 	for _, check := range out.refutationChecks {
 		for _, ref := range check.Refs {
@@ -1140,11 +1170,10 @@ func (m *Module) completePageSteps(ctx context.Context, steps []agent.Step, out 
 	}
 	steps = slices.Clone(steps)
 	for i, s := range steps {
-		if !wanted[s.Ref] || s.ID <= 0 || s.FullResult != "" {
+		if s.ID <= 0 || s.FullResult != "" || !wanted[s.Ref] && !wantedIDs[s.ID] {
 			continue
 		}
-		// A PromQL digest includes a paging note and can have neither truncation nor conclusion flags.
-		if !s.Truncated && !s.Concluded && (s.Name != "query_promql" || json.Valid([]byte(s.ResultContent()))) {
+		if !s.HasResultArchive() && (s.Name != "query_promql" || json.Valid([]byte(s.ResultContent()))) {
 			continue
 		}
 		if full, err := reader.Step(ctx, s.ID); err == nil {

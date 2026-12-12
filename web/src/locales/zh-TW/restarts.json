@@ -80,37 +80,51 @@
     "pod": "Pod"
   },
   "coverage": {
-    "through": "採集進度截至 {{time}}，此後的記錄可能延遲。",
     "line": "{{host}} · {{form}}：{{reason}}",
-    "partial": "重啟資料不完整，部分重啟可能未被記錄。",
-    "partialEmpty": "重啟資料不完整，已採集時段內未發現重啟記錄。",
-    "blind": "重啟資料不完整",
+    "partial": "採集明細 · 部分覆蓋",
     "unknown": "未關聯可採集重啟記錄的物件",
     "reason": {
       "unreported": "尚未上報採集狀態",
       "journal_denied": "Edge 無權讀取系統日誌，需加入 systemd-journal 組",
       "journal_missing": "缺少 journalctl 命令",
       "stream_failed": "事件流中斷，正在重試",
-      "events_unsupported": "執行時不支援事件流，僅提供 Kubernetes 推算的記錄",
+      "events_unsupported": "容器執行時不支援事件流",
       "runtime_not_found": "未檢測到容器執行時",
       "unsupported_os": "當前作業系統不支援重啟採集",
       "not_applicable": "無適用物件",
       "edge_outdated": "當前 Edge 版本不支援重啟採集，請升級 Edge",
-      "not_observed_yet": "所選時段缺少採集資料",
-      "not_pulled": "未獲取最新記錄，Edge 離線或叢集存取異常",
-      "gap_edge_down": "部分時段 Edge 未執行",
+      "not_observed_yet": "首次採集前無歷史資料",
+      "not_pulled": "未獲取最新採集進度",
+      "gap_edge_down": "Edge 執行中斷",
       "gap_journal_rotated": "系統日誌已輪轉，無法補採",
-      "gap_stream_failed": "部分時段事件流中斷",
+      "gap_stream_failed": "事件流中斷",
       "gap_buffer_lost": "緩衝區已滿，部分記錄丟失",
-      "gap_state_reset": "{{time}} 恢復採集，此前部分記錄缺失",
-      "read_failed": "無法讀取監聽程序資訊",
+      "gap_state_reset": "採集狀態重置，部分記錄缺失",
+      "read_failed": "採集資訊讀取失敗",
       "list_truncated": "叢集物件數量超過上限，僅返回部分記錄",
-      "gap_pull_failed": "部分時段叢集存取異常",
-      "retention": "部分記錄已超出保留期限",
-      "collection_started": "{{time}} 前缺少採集資料"
+      "gap_pull_failed": "叢集存取異常",
+      "retention": "已超出記錄保留期",
+      "gap_read_failed": "部分時段採集失敗",
+      "gap_list_truncated": "部分時段 Pod 列表不完整"
     },
     "localLine": "{{form}}：{{reason}}",
-    "missingData": "所選時段缺少{{form}}的採集資料。"
+    "observed": "採集明細 · 完整覆蓋",
+    "unobservable": "採集明細 · 無有效覆蓋時段",
+    "syncing": "採集明細 · 截至 {{time}}",
+    "first": "首次採集",
+    "last": "最後有效觀測",
+    "intervals": "覆蓋時段",
+    "unknownTime": "未知",
+    "noInterval": "無可確認時段",
+    "verify": "核查方法",
+    "check": {
+      "history": "首次採集前的重啟需查閱主機或叢集歷史日誌。",
+      "systemd": "核對 Edge 連線狀態、系統日誌讀取權限及服務單元狀態。",
+      "container": "核對容器執行時狀態、事件流和 Edge 存取權限。",
+      "process": "核對 Edge 連線狀態及監聽程序的讀取權限。",
+      "pod": "核對叢集連線狀態、Pod 列表權限和容器重啟計數。",
+      "retention": "核對重啟記錄保留期限及歸檔日誌。"
+    }
   },
   "mark": {
     "label_one": "近 24 小時重啟過 {{count}} 次",
@@ -129,8 +143,8 @@
   "capped_other": "只列出最近 {{count}} 條，共 {{total}} 條",
   "capped_one": "只列出最近 {{count}} 條，共 {{total}} 條",
   "observers": {
-    "on": "採集中",
-    "reduced": "僅單元屬性",
+    "on": "支援採集",
+    "reduced": "受限採集",
     "mode": {
       "journal": "journal 訂閱",
       "properties": "單元屬性輪詢"
@@ -139,6 +153,7 @@
     "none": "尚未上報",
     "notApplicable": "無適用物件",
     "whyDetail": "{{reason}}：{{detail}}",
-    "retry": "重試"
+    "retry": "重試",
+    "propertiesHint": "系統日誌不可用，改為每 15 秒讀取服務單元屬性。systemd 235 以前，同一單元在每個輪詢週期內最多記錄一次重啟。"
   }
 }

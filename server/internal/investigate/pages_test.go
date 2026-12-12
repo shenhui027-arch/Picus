@@ -393,6 +393,38 @@ func TestReportPageUsesMaskedFactsAndRetainsLegacyCopy(t *testing.T) {
 	}
 }
 
+func TestReportSnapshotLinksOnlyTheCitedArchive(t *testing.T) {
+	run := int64(91)
+	r := Report{ID: 12, IncidentID: 5, RunID: &run, Status: StatusAwaitingReview, RootCause: "上游请求失败",
+		Evidence: []Evidence{
+			{Ref: "E2", StepID: 31, Tool: "query_logql", Finding: "连接超时"},
+			{Ref: "E3", Tool: "query_promql", Finding: "历史摘要"},
+		}}
+	steps := []agent.Step{
+		{ID: 31, RunID: run, Kind: agent.StepTool, Status: agent.StepOK, Name: "query_logql", Ref: "E1",
+			Result: "digest", FullResult: `{"items":["archived-detail-only"]}`},
+		{ID: 32, RunID: run, Kind: agent.StepTool, Status: agent.StepOK, Name: "query_logql", Ref: "E2", Origin: "E1"},
+	}
+	_, snapshot, err := buildReportPage(r, steps, "服务告警", "api", "zh-CN", nil, pages.ReportPage{}, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(snapshot)
+	if err != nil || bytes.Contains(encoded, []byte("archived-detail-only")) {
+		t.Fatalf("snapshot should carry a pointer, not the tool payload: %v", err)
+	}
+	var saved pages.Snapshot
+	if err := json.Unmarshal(encoded, &saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range r.Evidence {
+		idx := slices.IndexFunc(saved.Sources, func(s pages.Source) bool { return s.Ref == e.Ref })
+		if idx < 0 || saved.Sources[idx].SourceID != r.ID || saved.Sources[idx].StepID != e.StepID {
+			t.Fatalf("snapshot source for %s: %+v", e.Ref, saved.Sources)
+		}
+	}
+}
+
 func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
 	r := Report{
 		ID: 2, IncidentID: 5, Status: StatusInconclusive,

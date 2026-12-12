@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { dayKey, formatClock, formatRecent } from '../../lib/format';
+import { dayKey, formatClock, formatDateTime, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, BlockError, Button, Tooltip, useArrivals, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { Missing } from '../devices/blocks';
 import { HomePanel, Quiet, SkeletonRows } from '../home/parts';
-import { restartDays, useRestarts, type Coverage, type RestartRecord, type RestartScope } from './api';
+import { restartDays, useRestarts, type Coverage, type FormCoverage, type RestartRecord, type RestartScope } from './api';
 
 type T = ReturnType<typeof useTranslation>['t'];
 
@@ -33,27 +33,86 @@ export function reasonText(record: RestartRecord, t: T): string {
 /** The tone of a record: abnormal ones stand out, a person's restart does not. */
 const recordTone = (record: RestartRecord): Tone => (record.gave_up ? 'bad' : record.abnormal ? 'warn' : 'neutral');
 
-/** Combine affected object types only when both the host and the displayed reason match. */
-export function coverageLines(coverage: Coverage, t: T, timezone?: string, language?: string, singleHost = false): string[] {
-  const groups = new Map<string, { host: string; code: string; reason: string; forms: Set<string> }>();
-  for (const gap of coverage.missing ?? []) {
-    const code = gap.reason === 'not_observed_yet' && gap.to ? 'collection_started' : gap.reason.replace(':', '_') || 'unreported';
-    // A cluster that could not be read says so with the cluster's own reason codes.
-    const keys = gap.form === 'pod' ? [`restarts:coverage.reason.${code}`, `errors:kube.reason.${gap.reason}`] : [`restarts:coverage.reason.${code}`];
-    const time = gap.to ? formatClock(gap.to, timezone, true) : '';
-    const reason = t(keys, { defaultValue: gap.detail || gap.reason, resource: 'Pod', status: gap.detail ?? '', time });
-    const key = JSON.stringify([gap.host, gap.reason, reason]);
-    const group = groups.get(key) ?? { host: gap.host_name || gap.host, code, reason, forms: new Set<string>() };
+/** Combine types only when their entire history in this window agrees. */
+export function coverageRows(forms: FormCoverage[]) {
+  const rows = new Map<string, { info: FormCoverage; types: string[] }>();
+  for (const info of forms) {
+    const key = JSON.stringify([info.host, info.first_observed_at, info.through, info.intervals]);
+    const row = rows.get(key) ?? { info, types: [] };
+    row.types.push(info.form);
+    rows.set(key, row);
+  }
+  return [...rows.values()];
+}
+
+/** The times appear in the rows. Give each cause once per host, even across separate gaps. */
+export function coverageLines({ missing, forms }: Pick<Coverage, 'missing' | 'forms'>, t: T, language: string, singleHost: boolean) {
+  const groups = new Map<string, { host: string; reason: string; forms: Set<string> }>();
+  const checks = new Set<string>();
+  const started = new Set(forms.filter(f => f.first_observed_at).map(f => f.host + f.form));
+  for (const gap of missing ?? []) {
+    const code = gap.reason === 'not_observed_yet' && !started.has(gap.host + gap.form) ? 'unreported' : gap.reason.replace(':', '_') || 'unreported';
+    checks.add(code === 'retention' ? 'retention' : code === 'not_observed_yet' ? 'history' : gap.form);
+    const keys = [`restarts:coverage.reason.${code}`];
+    if (gap.form === 'pod') keys.push(`errors:kube.reason.${gap.reason}`);
+    const reason = t(keys, { defaultValue: gap.detail || gap.reason, resource: 'Pod', status: gap.detail ?? '' });
+    const key = JSON.stringify([gap.host, reason]);
+    const group = groups.get(key) ?? { host: gap.host_name || gap.host, reason, forms: new Set<string>() };
     group.forms.add(t(`restarts:form.${gap.form}`));
     groups.set(key, group);
   }
-  if (!groups.size) return [];
   const list = new Intl.ListFormat(language);
-  return Array.from(groups.values(), ({ host, forms, code, reason }) => {
+  const lines = Array.from(groups.values(), ({ host, forms, reason }) => {
     const form = list.format(forms);
-    if (singleHost && code === 'not_observed_yet') return t('restarts:coverage.missingData', { form });
-    return t(singleHost ? 'restarts:coverage.localLine' : 'restarts:coverage.line', { host, form, reason });
+    return singleHost ? t('restarts:coverage.localLine', { form, reason }) : t('restarts:coverage.line', { host, form, reason });
   });
+  return { lines, checks: [...checks] };
+}
+
+function CollectionDetails({ coverage, singleHost, empty, to }: { coverage: Coverage; singleHost: boolean; empty: boolean; to: string }) {
+  const { t, i18n } = useTranslation('restarts');
+  const timezone = useTimezone();
+  if (!coverage.forms.length) return <Missing>{t('coverage.unknown')}</Missing>;
+  const list = new Intl.ListFormat(i18n.language);
+  const { lines: gaps, checks } = coverageLines(coverage, t, i18n.language, singleHost);
+  const { through } = coverage;
+  const intervalClock = (at: string, date: boolean) => (
+    <time dateTime={at} className="inline-block">{formatDateTime(at, timezone, {
+      ...(date ? { month: '2-digit', day: '2-digit' } : {}), hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    })}</time>
+  );
+  const clock = (at: string | null) => at ? <time dateTime={at}>{formatClock(at, timezone, true)}</time> : t('coverage.unknownTime');
+  const heading = coverage.state === 'observed' && through && Date.parse(through) < Date.parse(to)
+    ? t('coverage.syncing', { time: formatRecent(through, timezone) }) : t(`coverage.${coverage.state}`);
+  return (
+    <details open={empty && gaps.length > 0} className="border-b border-panel-2 px-4 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+      <summary className={cx('cursor-pointer py-2 font-medium hover:text-accent-fg', gaps.length > 0 && 'text-warn')}>{heading}</summary>
+      <div className="divide-y divide-panel-2 pb-2">
+        {coverageRows(coverage.forms).map(({ info, types }) => (
+          <div key={info.host + info.form} className="pb-2 pt-1.5 first:pt-0">
+            <p className="font-medium text-fg">{!singleHost && `${info.host_name || info.host} · `}{list.format(types.map(type => t(`form.${type}`)))}</p>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 tabular-nums">
+              <dt>{t('coverage.first')}</dt><dd>{clock(info.first_observed_at)}</dd>
+              <dt>{t('coverage.last')}</dt><dd>{clock(info.through)}</dd>
+              <dt>{t('coverage.intervals')}</dt>
+              <dd className="max-h-36 overflow-y-auto">
+                {!info.intervals.length ? t('coverage.noInterval') : info.intervals.map(({ from, to }) => (
+                  <div key={from}>{intervalClock(from, true)} – {intervalClock(to, dayKey(from, timezone) !== dayKey(to, timezone))}</div>
+                ))}
+              </dd>
+            </dl>
+          </div>
+        ))}
+        {gaps.length > 0 && (
+          <div className="pt-2">
+            {gaps.map((line, index) => <p key={index}>{line}</p>)}
+            <p className="mt-1 font-medium text-fg">{t('coverage.verify')}</p>
+            {checks.map(check => <p key={check}>{t(`coverage.check.${check}`)}</p>)}
+          </div>
+        )}
+      </div>
+    </details>
+  );
 }
 
 const dotFill: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-line-strong' };
@@ -126,7 +185,7 @@ function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: bo
  * nothing restarted or because nothing could be watched.
  */
 export function RestartsPanel({ scope, className }: { scope: RestartScope; className?: string }) {
-  const { t, i18n } = useTranslation('restarts');
+  const { t } = useTranslation('restarts');
   const timezone = useTimezone();
   const query = useRestarts(scope);
   const [expanded, setExpanded] = useState(false);
@@ -134,10 +193,8 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
   const items = data?.items ?? [];
   const arrived = useArrivals(data ? items.map(item => item.id) : undefined);
   const abnormal = items.filter(item => item.abnormal).length;
-  const coverage = data?.coverage;
   const singleHost = scope.deviceIds?.length === 1 && !scope.nodeIds?.length && !scope.clusterIds?.length;
-  const blind = coverage ? coverageLines(coverage, t, timezone, i18n.language, singleHost) : [];
-  const through = coverage?.through && data && Date.parse(coverage.through) < Date.parse(data.to) ? coverage.through : undefined;
+  const complete = data?.coverage.state === 'observed' && data.coverage.through && Date.parse(data.coverage.through) >= Date.parse(data.to);
   const summary = (
     <div className="flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums text-muted">
       {abnormal > 0 && <span className="text-warn">{t('abnormal', { count: abnormal })}</span>}
@@ -148,26 +205,13 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
   return (
     <HomePanel title={t('title')} hint={t(singleHost ? 'hostHint' : 'hint', { count: restartDays })} action={summary} className={className}>
       {data && query.isError && <Missing>{t('stale')}</Missing>}
+      {data && <CollectionDetails coverage={data.coverage} singleHost={singleHost} empty={!items.length} to={data.to} />}
       {data ? (
         items.length === 0 ? (
-          coverage?.state === 'observed' ? (
-            through || query.isError ? <Missing>{t('noRecords')}</Missing> : <Quiet>{t('none', { count: restartDays })}</Quiet>
-          ) : coverage?.state === 'unknown' ? (
-            <Missing>{t('coverage.unknown')}</Missing>
-          ) : (
-            <Missing>
-              {t(coverage?.state === 'partial' ? 'coverage.partialEmpty' : 'coverage.blind')}
-              {blind.map(line => <span key={line} className="mt-1 block text-pretty text-xs leading-5 text-muted">{line}</span>)}
-            </Missing>
-          )
+          complete && !query.isError ? <Quiet>{t('none', { count: restartDays })}</Quiet>
+            : data.coverage.forms.some(f => f.intervals.length) ? <Missing>{t('noRecords')}</Missing> : null
         ) : (
           <div className="flex flex-col pb-1.5 pt-1">
-            {blind.length > 0 && (
-              <details className="border-b border-panel-2 px-4 pb-2 text-xs leading-5 text-muted">
-                <summary className="cursor-pointer py-1 text-warn">{t('coverage.partial')}</summary>
-                {blind.map(line => <p key={line} className="text-pretty [overflow-wrap:anywhere]">{line}</p>)}
-              </details>
-            )}
             <ol aria-label={t('title')}>
               {shown.map((record, index) => <Row key={record.id} record={record} arrived={arrived(record.id) || index >= previewRows} timezone={timezone} />)}
             </ol>
@@ -183,11 +227,6 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
         <BlockError message={query.error.message} onRetry={() => void query.refetch()} />
       ) : (
         <SkeletonRows rows={2} lead />
-      )}
-      {through && (
-        <p className="border-t border-panel-2 px-4 py-2 text-xs leading-5 tabular-nums text-muted">
-          {t('coverage.through', { time: formatClock(through, timezone, true) })}
-        </p>
       )}
     </HomePanel>
   );

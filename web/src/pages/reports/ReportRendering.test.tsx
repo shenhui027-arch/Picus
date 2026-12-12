@@ -731,6 +731,28 @@ it('renders a verified value at its UTF-8 byte range and labels an unavailable b
   expect(html).not.toContain('workflow_step:services');
 });
 
+it('offers archived records only with a frozen step link in an interactive report', () => {
+  const snapshot = {
+    header: { title: 'Historical report' },
+    sources: [
+      { ref: 'E1', kind: 'query_promql', min_role: 'viewer', source_type: 'report', source_id: 17, step_id: 26 },
+      { ref: 'E2', kind: 'query_logql', min_role: 'viewer', source_type: 'report', source_id: 17 },
+    ],
+    blocks: [{ type: 'evidence', key: 'evidence', width: 'full', state: 'ok', data: { rows: [
+      { ref: 'E1', state: 'abnormal', tool: 'query_promql', finding: 'Elevated latency' },
+      { ref: 'E2', state: 'unknown', tool: 'query_logql', finding: 'Stored observation' },
+    ] } }] as ResolvedBlock[],
+  };
+  const read = vi.fn();
+  const html = render(<PageView snapshot={snapshot} onReadEvidence={read} />);
+  expect(html).toContain('E1 · View recorded result');
+  expect(html).not.toContain('E2 · View recorded result');
+  expect(html).toContain('Summary only');
+  expect(render(<PageView snapshot={snapshot} staticMode onReadEvidence={read} />)).not.toContain('View recorded result');
+  expect(render(<PageView snapshot={snapshot} preview onReadEvidence={read} />)).not.toContain('View recorded result');
+  expect(read).not.toHaveBeenCalled();
+});
+
 it('links grouped evidence aliases while keeping unavailable timeline sources read-only', () => {
   const at = Date.parse(timestamp);
   const snapshot = {

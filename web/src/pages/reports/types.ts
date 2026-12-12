@@ -104,6 +104,7 @@ export interface SnapshotSource {
   };
   source_type?: string;
   source_id?: number;
+  step_id?: number;
   owner_id?: number | null;
 }
 

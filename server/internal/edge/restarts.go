@@ -68,17 +68,18 @@ type restartLog struct {
 	records []edgeproto.RestartRecord // Seq order, at most edgeproto.MaxRestartBuffer
 	// dropped is the highest Seq dropped from the front of a full buffer; 0 when none was.
 	dropped         uint64
-	taken           uint64                                         // highest Seq the server has confirmed under this epoch
-	observers       map[string]edgeproto.RestartObserver           // by form
-	gaps            []edgeproto.RestartGap                         // oldest first, at most edgeproto.MaxRestartGaps
-	removals        []edgeproto.RestartRemoved                     // oldest first, at most edgeproto.MaxRestartGaps
-	holds           map[string]struct{ replay, legacy time.Time }  // replay and legacy catch-up holds by form
-	pendings        map[string][]string                            // objects still waiting to come back, by form
-	Running         map[string]map[string]edgeproto.RestartRunning // latest positive runtime snapshot, by form and object
-	containerSocket string                                         // selected container socket while its event stream is connected
-	containerOwners map[string]string                              // runtime socket by observed container ID
-	outcomes        *outcomes                                      // the restarts.* capabilities follow the observers
-	journalWhy      string                                         // the systemd observer's last reason, kept for its properties mode
+	taken           uint64                                           // highest Seq the server has confirmed under this epoch
+	observers       map[string]edgeproto.RestartObserver             // by form
+	gaps            []edgeproto.RestartGap                           // oldest first, at most edgeproto.MaxRestartGaps
+	removals        []edgeproto.RestartRemoved                       // oldest first, at most edgeproto.MaxRestartGaps
+	holds           map[string]struct{ replay, legacy time.Time }    // replay and legacy catch-up holds by form
+	polls           map[string]struct{ through, failedAt time.Time } // last successful poll and start of the current failure
+	pendings        map[string][]string                              // objects still waiting to come back, by form
+	Running         map[string]map[string]edgeproto.RestartRunning   // latest positive runtime snapshot, by form and object
+	containerSocket string                                           // selected container socket while its event stream is connected
+	containerOwners map[string]string                                // runtime socket by observed container ID
+	outcomes        *outcomes                                        // the restarts.* capabilities follow the observers
+	journalWhy      string                                           // the systemd observer's last reason, kept for its properties mode
 	// acked is called with Through when restarts.list confirms the server has every record
 	// handed out so far (same epoch, After equal to the last Seq); nil does nothing. Read and set
 	// under mu (watchRestarts sets it while the tunnel may already ask).
@@ -91,6 +92,7 @@ func newRestartLog() *restartLog {
 	rand.Read(epoch[:])
 	return &restartLog{epoch: hex.EncodeToString(epoch[:]), observers: map[string]edgeproto.RestartObserver{},
 		holds: map[string]struct{ replay, legacy time.Time }{}, pendings: map[string][]string{},
+		polls:   map[string]struct{ through, failedAt time.Time }{},
 		Running: map[string]map[string]edgeproto.RestartRunning{}}
 }
 
@@ -174,6 +176,33 @@ func (l *restartLog) pending(form string, objects []string) {
 func (l *restartLog) observe(o edgeproto.RestartObserver) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.observeLocked(o)
+}
+
+// observePoll publishes the observer and its coverage together after a process or unit poll.
+func (l *restartLog) observePoll(o edgeproto.RestartObserver, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	poll := l.polls[o.Form]
+	if o.Observable {
+		if !poll.failedAt.IsZero() {
+			from := poll.through
+			if from.IsZero() {
+				from = poll.failedAt
+			}
+			if at.After(from) {
+				l.gapLocked(edgeproto.RestartGap{Form: o.Form, From: from, To: at, Reason: edgeproto.ObserverReadFailed})
+			}
+		}
+		poll.through, poll.failedAt = at, time.Time{}
+	} else if poll.failedAt.IsZero() {
+		poll.failedAt = at
+	}
+	l.polls[o.Form] = poll
+	l.observeLocked(o)
+}
+
+func (l *restartLog) observeLocked(o edgeproto.RestartObserver) {
 	l.observers[o.Form] = o
 
 	var name string
@@ -222,6 +251,10 @@ func (l *restartLog) observe(o edgeproto.RestartObserver) {
 func (l *restartLog) gap(g edgeproto.RestartGap) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.gapLocked(g)
+}
+
+func (l *restartLog) gapLocked(g edgeproto.RestartGap) {
 	if len(l.gaps) == edgeproto.MaxRestartGaps {
 		copy(l.gaps, l.gaps[1:])
 		l.gaps[len(l.gaps)-1] = g
@@ -267,6 +300,11 @@ func (l *restartLog) list(p edgeproto.RestartsListParams) edgeproto.RestartsList
 		through := out.Through
 		if replay := l.holds[form].replay; !replay.IsZero() && replay.Before(through) {
 			through = replay
+		}
+		if form == edgeproto.FormProcess || l.observers[form].Mode == "properties" {
+			if polled := l.polls[form].through; polled.Before(through) {
+				through = polled
+			}
 		}
 		out.FormThrough[form] = through
 	}
