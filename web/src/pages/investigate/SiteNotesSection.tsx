@@ -45,7 +45,7 @@ function NotesForm({ saved, admin, onDirty }: { saved: SiteNotes; admin: boolean
 
   return (
     <form
-      className="flex flex-col gap-3 px-4 py-4"
+      className="flex flex-col gap-3 px-[var(--panel-gutter)] py-4"
       onSubmit={event => {
         event.preventDefault();
         setDone(false);
@@ -60,11 +60,12 @@ function NotesForm({ saved, admin, onDirty }: { saved: SiteNotes; admin: boolean
         value={content}
         readOnly={!admin}
         aria-invalid={over || undefined}
+        aria-describedby={id + '-size'}
         placeholder={t('placeholder')}
         onChange={event => { setDone(false); setContent(event.target.value); }}
       />
       <div className="flex flex-wrap items-center gap-3 text-[13px]">
-        <span className={`tabular-nums ${over ? 'text-bad' : 'text-muted'}`}>{t('size', { size: formatNumber(size), max: formatNumber(base.max_bytes) })}</span>
+        <span id={id + '-size'} className={`tabular-nums ${over ? 'text-bad' : 'text-muted'}`}>{t('size', { size: formatNumber(size), max: formatNumber(base.max_bytes) })}</span>
         {base.updated_at && <span className="text-dim">{t('updated', { who: base.updated_by, at: formatClock(base.updated_at, timezone, true) })}</span>}
       </div>
       {admin && (

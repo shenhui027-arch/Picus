@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
-  Button, Count, Drawer, EmptyState, Pagination, Panel, SearchBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept,
+  Button, Count, Drawer, EmptyState, Pagination, Panel, SearchBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tooltip, Tr, useKept,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { auditPageSize, auditRanges, useAuditLog, type AuditRange, type AuditRow } from './api';
@@ -37,11 +37,11 @@ export function AuditSection() {
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
       <Panel title={<>{t('title')}{log.data && <Count value={total} className="ml-2 font-normal text-dim" />}</>}>
-        <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 px-4 py-2.5">
+        <div className="grid grid-cols-2 items-center gap-2 border-b border-line px-[var(--panel-gutter)] py-3 sm:flex sm:flex-wrap">
           <PrefixInput key={`actor-${cleared}`} label={t('filter.actor')} value={actor} onCommit={value => { setActor(value); setPage(1); }} />
           <PrefixInput key={`action-${cleared}`} label={t('filter.action')} value={action} onCommit={value => { setAction(value); setPage(1); }} mono />
           <Select value={range} onValueChange={value => { setRange(value as AuditRange); setPage(1); }}>
-            <SelectTrigger aria-label={t('filter.range')} className="!w-36"><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label={t('filter.range')} className="col-span-2 sm:w-36"><SelectValue /></SelectTrigger>
             <SelectContent>{auditRanges.map(value => <SelectItem key={value} value={value}>{t(`range.${value}`)}</SelectItem>)}</SelectContent>
           </Select>
         </div>
@@ -55,7 +55,7 @@ export function AuditSection() {
         )}
         {log.data && total > 0 && (
           <>
-            <div className={`motion-base overflow-x-auto transition-opacity ${stale ? 'opacity-60' : ''}`} aria-busy={stale}>
+            <TableScroll aria-label={t('title')} className={`motion-base transition-opacity ${stale ? 'opacity-60' : ''}`} aria-busy={stale}>
               <Table className="min-w-[760px]">
                 <THead>
                   <Tr>
@@ -69,8 +69,7 @@ export function AuditSection() {
                 <TBody>
                   {log.data.items.map(row => (
                     <Tr
-                      key={row.id} selected={open?.id === row.id} onClick={() => setOpen(row)} tabIndex={0} aria-selected={open?.id === row.id}
-                      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen(row); } }}
+                      key={row.id} selected={open?.id === row.id} onClick={() => setOpen(row)}
                       data-quiet-focus className="motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
                     >
                       <Td className="whitespace-nowrap text-muted">{formatClock(row.at, timezone, true)}</Td>
@@ -82,7 +81,7 @@ export function AuditSection() {
                   ))}
                 </TBody>
               </Table>
-            </div>
+            </TableScroll>
             <Pagination page={page} pageSize={auditPageSize} total={total} onPage={setPage} />
           </>
         )}
@@ -199,7 +198,7 @@ function PrefixInput({ label, value, onCommit, mono }: { label: string; value: s
       onChange={setInput}
       label={label}
       placeholder={label}
-      className={cx('w-48 max-w-full', mono && '[&_input]:font-mono')}
+      className={cx('min-w-0 sm:w-48', mono && '[&_input]:font-mono')}
     />
   );
 }

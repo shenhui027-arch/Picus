@@ -8,7 +8,7 @@ import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
   Button, ConfirmDialog, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, EmptyState, Field, InfoTip,
-  Input, Panel, SkeletonRows, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tr,
+  Input, Panel, SkeletonRows, Spinner, StatusPill, Table, TableScroll, TBody, Td, Th, THead, toast, Tr,
 } from '../../ui';
 import { FormError } from './parts';
 
@@ -48,7 +48,7 @@ export function APITokensSection() {
       )}
       {tokens.data?.items.length === 0 && <EmptyState compact title={t('empty')} />}
       {!!tokens.data?.items.length && (
-        <div className="overflow-x-auto">
+        <TableScroll aria-label={t('title')}>
           <Table aria-label={t('title')} className="min-w-[760px]">
             <THead><Tr>
               <Th>{t('name')}</Th><Th>{t('scope')}</Th><Th>{t('createdBy')}</Th><Th>{t('expiresAt')}</Th>
@@ -71,7 +71,7 @@ export function APITokensSection() {
               );
             })}</TBody>
           </Table>
-        </div>
+        </TableScroll>
       )}
       <ConfirmDialog
         open={target !== null}
@@ -155,11 +155,11 @@ function CreateTokenDialog({ onCreated }: { onCreated: () => void }) {
             <Field label={t('expiresAt')} hint={t('expiryHint')}>{control => (
               <Input {...control} type="datetime-local" required min={localDateInput(Date.now())} max={localDateInput(Date.now() + 365 * day)} value={expires} onChange={event => setExpires(event.target.value)} />
             )}</Field>
-            <fieldset className="flex flex-col gap-1.5">
+            <fieldset className="flex min-w-0 flex-col gap-1.5">
               <legend className="mb-1 inline-flex items-center gap-0.5 text-[13px] font-medium">{t('scope')}<InfoTip>{t('scopeHint')}</InfoTip></legend>
               <div className="grid grid-cols-2 gap-2">
                 {scopes.map(scope => (
-                  <label key={scope} className="flex items-center gap-2 rounded-lg border border-line px-2.5 py-2 text-[13px]">
+                  <label key={scope} className="motion-fast flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-line px-2.5 py-2 text-[13px] transition-colors hover:border-dim has-checked:border-accent-fg has-checked:bg-accent-soft">
                     <input type="checkbox" className="accent-accent" checked={selected.includes(scope)} onChange={event => setSelected(event.target.checked ? [...selected, scope] : selected.filter(value => value !== scope))} />
                     {t(`scopes.${scope}`)}
                   </label>

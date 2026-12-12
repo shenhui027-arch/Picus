@@ -41,14 +41,14 @@ function Header({ provider, defaults, saveProvider, onDeleted }: { provider: Pro
   const usedAsDefault = provider.models.some(m => m.id === defaults.chat || m.id === defaults.investigation);
 
   return (
-    <div className="flex items-center gap-3 border-b border-panel-2 px-5 py-3.5">
-      <Monogram name={provider.name} size="lg" muted={!enabled} />
+    <div className="flex items-center gap-3 border-b border-panel-2 px-[var(--panel-gutter)] py-3.5">
+      <Monogram name={provider.name} size="lg" className="@max-sm:hidden" muted={!enabled} />
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <NameField key={`${provider.name}-${nameKey}`} value={provider.name} onSave={name => rename.mutate(name, { onError: error => { setNameKey(key => key + 1); toast({ title: error.message, tone: 'bad' }); } })} />
         <span className="@max-xl:hidden"><Badge>{t(`kind.${provider.kind}`)}</Badge></span>
       </div>
       <label className="flex shrink-0 items-center gap-2 text-[13px] text-muted">
-        {t('provider.enabled')}
+        <span className="@max-sm:sr-only">{t('provider.enabled')}</span>
         <Switch checked={enabled} onCheckedChange={value => toggle.mutate(value, { onError: error => toast({ title: error.message, tone: 'bad' }) })} />
       </label>
       <IconButton size="md" tone="danger" label={t('provider.delete')} onClick={() => setConfirming(true)}>
@@ -144,7 +144,7 @@ function Connection({ provider, saveProvider }: { provider: Provider; saveProvid
   };
 
   return (
-    <form onSubmit={submit} autoComplete="off" className="flex flex-col gap-3 border-b border-panel-2 px-5 py-4">
+    <form onSubmit={submit} autoComplete="off" className="flex flex-col gap-3 border-b border-panel-2 px-[var(--panel-gutter)] py-4">
       <h3 className="text-xs font-semibold text-dim">{t('connection.title')}</h3>
       <div className="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 max-sm:grid-cols-1 max-sm:gap-y-1.5">
         <label htmlFor="provider-url" className="text-[13px] text-muted">{t('connection.baseUrl')}</label>
@@ -157,7 +157,7 @@ function Connection({ provider, saveProvider }: { provider: Provider; saveProvid
           className="font-mono"
         />
 
-        <span id="provider-key-label" className="text-[13px] text-muted">{t('connection.apiKey')}</span>
+        <span id="provider-key-label" className="text-[13px] text-muted max-sm:mt-2">{t('connection.apiKey')}</span>
         <div className="flex min-h-8 min-w-0 items-center gap-2">
           {editingKey ? (
             <div key="edit" className="ui-reveal flex min-w-0 flex-1 items-center gap-2">
@@ -310,7 +310,7 @@ function Models({ provider, defaults }: { provider: Provider; defaults: Defaults
   };
 
   return (
-    <section className="flex flex-col gap-3 px-5 py-4">
+    <section className="flex flex-col gap-3 px-[var(--panel-gutter)] py-4">
       <div className="flex items-center gap-2">
         <h3 className="text-xs font-semibold text-dim">
           {t('models.title')}
@@ -450,9 +450,9 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
   return (
     <li
       onAnimationEnd={leaveProps.onAnimationEnd}
-      className={`group flex h-11 items-center gap-3 border-b border-line px-3 last:border-b-0 motion-fast transition-colors hover:bg-panel-2/40 ${arriving ? 'ui-reveal' : ''} ${leaveProps.className ?? ''}`}
+      className={`group flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-1.5 @max-sm:justify-end border-b border-line px-3 last:border-b-0 motion-fast transition-colors hover:bg-panel-2/40 ${arriving ? 'ui-reveal' : ''} ${leaveProps.className ?? ''}`}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2 @max-sm:basis-full">
         {/* On a phone the name keeps its room; the defaults are shown at the top of the page as well. */}
         <Tooltip content={model.model}>
           <span tabIndex={0} className={`min-w-16 truncate rounded-sm font-mono text-[13px] ${enabled ? 'text-fg' : 'text-dim'}`}>{model.model}</span>

@@ -109,10 +109,10 @@ export function BindPanel() {
       )}
 
       {(!mine.isError || !!mine.data) && (
-        <form onSubmit={submit} className="flex flex-col gap-3 px-4 py-3.5">
+        <form onSubmit={submit} className="flex flex-col gap-3 px-[var(--panel-gutter)] py-3.5">
           {mine.data && items.length === 0 && <p className="text-[13px] leading-5 text-muted">{t('bind.empty')}</p>}
           <div className="flex flex-wrap items-center gap-2">
-            <div ref={field} className="min-w-0 flex-1 max-w-48">
+            <div ref={field} className="min-w-0 flex-1 sm:max-w-48">
               <Input
                 aria-label={t('bind.code')}
                 aria-invalid={error ? true : undefined}
