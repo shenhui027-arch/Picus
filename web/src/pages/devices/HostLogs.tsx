@@ -35,7 +35,7 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
       {logs.isError && !logs.data ? (
         <BlockError message={errorMessage(logs.error)} onRetry={() => void logs.refetch()} />
       ) : !logs.data ? (
-        <Rows count={4} height="h-5" />
+        <Rows count={2} height="h-5" />
       ) : lines.length === 0 ? (
         <Missing>{t('logs.none', { host })}</Missing>
       ) : (

@@ -407,19 +407,24 @@ export function ReportDetailPage() {
 
         <div className="flex max-w-full flex-wrap items-center gap-1.5 max-sm:w-full">
           {page && versionOptions.length > 0 && (
-            <div className="min-w-0 max-sm:mr-auto">
+            <div className="min-w-0 max-sm:flex-1">
               <Select
                 value={String(page.version)}
                 onValueChange={handleVersionChange}
               >
                 <SelectTrigger
                   className={cx(
-                    'w-auto whitespace-nowrap font-mono text-xs sm:min-w-[7.5rem]',
+                    'w-auto whitespace-nowrap font-mono text-xs max-sm:max-w-full max-sm:px-2 sm:min-w-[7.5rem]',
                     scrolled ? 'h-7' : 'h-8',
                   )}
-                  aria-label={t('detail.versionLabel')}
+                  aria-label={`${t('detail.versionLabel')} v${page.version}`}
                 >
-                  <SelectValue />
+                  <SelectValue>
+                    <span className="min-[360px]:hidden">v{page.version}</span>
+                    <span className="max-[360px]:hidden">
+                      {page.version === page.current_version ? t('detail.versionLatest', { version: page.version }) : `v${page.version}`}
+                    </span>
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {versionOptions.map(v => (
@@ -438,7 +443,7 @@ export function ReportDetailPage() {
             <Link
               to={page.open_path}
               aria-label={t('detail.openIncident')}
-              className={buttonClass({ variant: 'secondary', size: scrolled ? 'sm' : 'md' })}
+              className={cx(buttonClass({ variant: 'secondary', size: scrolled ? 'sm' : 'md' }), 'max-sm:px-2!')}
             >
               <ExternalLink size={13} aria-hidden />
               <span className="hidden sm:inline">{t('detail.openIncident')}</span>
@@ -455,6 +460,7 @@ export function ReportDetailPage() {
                   variant="secondary"
                   disabled={exportingHtml || exportingWord}
                   aria-label={t('export.button')}
+                  className="max-sm:px-2!"
                 >
                   {exportingHtml || exportingWord ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
                   <span className="hidden md:inline">{t('export.button')}</span>
@@ -512,7 +518,7 @@ export function ReportDetailPage() {
           )}
 
           {page && (
-            <Button size={scrolled ? 'sm' : 'md'} variant="primary" aria-label={t('gallery.share')} onClick={() => setShareOpen(true)}>
+            <Button size={scrolled ? 'sm' : 'md'} variant="primary" className="max-sm:px-2!" aria-label={t('gallery.share')} onClick={() => setShareOpen(true)}>
               <Share2 size={13} aria-hidden />
               <span className="hidden min-[380px]:inline">{t('gallery.share')}</span>
             </Button>
