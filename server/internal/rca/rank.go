@@ -744,11 +744,12 @@ func rankObjects(in Input) map[string]ObjectSignals {
 				callee.Onsets = append(callee.Onsets, metric)
 			}
 		}
-		callee.Errors = append(append([]ErrorStat(nil), callee.Errors...), object.Errors...)
-		callee.Slows = append(append([]SlowStat(nil), callee.Slows...), object.Slows...)
+		// A non-nil empty observation is evidence of a completed check.
+		callee.Errors = append(slices.Clone(callee.Errors), object.Errors...)
+		callee.Slows = append(slices.Clone(callee.Slows), object.Slows...)
 		callee.Sides = append(append([]ErrorStat(nil), callee.Sides...), object.Sides...)
 		callee.Changes = append(append([]Change(nil), callee.Changes...), object.Changes...)
-		callee.Templates = append(append([]LogSignal(nil), callee.Templates...), object.Templates...)
+		callee.Templates = append(slices.Clone(callee.Templates), object.Templates...)
 		objects[edge.Server] = callee
 		delete(objects, name)
 	}
@@ -1283,6 +1284,15 @@ func rankAlertCausal(items []*rankItem, symptom, fault Window) bool {
 // rankTraceKind uses the symptom detected nearest the alert, since an older unrelated fluctuation need not be what triggered it.
 // Without a timed symptom, the larger sampled trace class determines which evidence can explain the incident.
 func rankTraceKind(in Input) MetricKind {
+	sampled := MetricErrorRate
+	if in.SlowTraceSamples > in.ErrorTraceSamples {
+		sampled = MetricLatency
+	}
+	// Equal distances are common on bucketed metrics. Never let query row order decide.
+	preferred := in.AlertMetric
+	if preferred == "" {
+		preferred = sampled
+	}
 	var kind MetricKind
 	var nearest time.Duration
 	for _, object := range in.Objects {
@@ -1301,7 +1311,7 @@ func rankTraceKind(in Input) MetricKind {
 				if distance < 0 {
 					distance = -distance
 				}
-				if kind == "" || distance < nearest {
+				if kind == "" || distance < nearest || (distance == nearest && metric.Kind == preferred) {
 					kind, nearest = metric.Kind, distance
 				}
 			}
@@ -1310,10 +1320,7 @@ func rankTraceKind(in Input) MetricKind {
 	if kind != "" {
 		return kind
 	}
-	if in.SlowTraceSamples > in.ErrorTraceSamples {
-		return MetricLatency
-	}
-	return MetricErrorRate
+	return sampled
 }
 
 // rankTraceLayers starts with matching terminal failures or self time, since operators investigate where failed requests end or latency is spent rather than merely traversed nodes.
