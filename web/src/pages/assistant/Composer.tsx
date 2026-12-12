@@ -1,5 +1,6 @@
+import { PopoverAnchor } from '@radix-ui/react-popover';
 import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useId, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
@@ -96,7 +97,7 @@ function KnowledgeToggle({ value, disabled, onChange }: { value: boolean; disabl
       aria-label={t('knowledge.label')}
       aria-pressed={value}
       onClick={() => onChange(!value)}
-      className={`${chip} ${value && !disabled ? 'bg-accent-soft text-accent-text hover:brightness-125' : 'text-muted hover:bg-panel-2 hover:text-fg disabled:hover:bg-transparent'}`}
+      className={`${chip} ${value && !disabled ? 'bg-accent-soft text-accent-text hover:bg-accent-soft/75' : 'text-muted hover:bg-panel-2 hover:text-fg disabled:hover:bg-transparent'}`}
     >
       <BookOpen size={14} aria-hidden />
       <span className="@max-[560px]:hidden">{t('knowledge.label')}</span>
@@ -136,11 +137,11 @@ function SendButton({ busy, canSend, onSend, onStop }: { busy: boolean; canSend:
         aria-label={label}
         disabled={!busy && !canSend}
         onClick={busy ? onStop : onSend}
-        className={`grid size-8 shrink-0 place-items-center rounded-full motion-base transition-[background-color,color,transform] active:scale-90 disabled:cursor-not-allowed disabled:active:scale-100 ${
+        className={`grid size-9 shrink-0 place-items-center rounded-xl motion-base transition-[background-color,color,transform] active:scale-90 disabled:cursor-not-allowed disabled:active:scale-100 ${
           busy ? 'bg-fg text-bg hover:bg-muted' : canSend ? 'bg-accent text-on-accent hover:brightness-110' : 'bg-panel-2 text-dim'
         }`}
       >
-        <ArrowUp size={16} strokeWidth={2.4} aria-hidden className={`${layer} ${busy ? 'translate-y-2 scale-50 opacity-0' : ''}`} />
+        <ArrowUp size={18} strokeWidth={2.4} aria-hidden className={`${layer} ${busy ? 'translate-y-2 scale-50 opacity-0' : ''}`} />
         <Square size={11} fill="currentColor" strokeWidth={0} aria-hidden className={`${layer} ${busy ? '' : 'rotate-45 scale-50 opacity-0'}`} />
       </button>
     </Tooltip>
@@ -201,7 +202,7 @@ function SubjectChip({ subject, previous, onDismiss, trailing }: { subject: Page
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className="shrink-0 text-dim">{label}</span>
-                    <span className={`truncate ${tooLong ? 'text-dim line-through' : 'text-fg'} ${codeKinds.has(kept.kind) ? 'font-mono text-[11.5px]' : 'font-medium'}`}>{kept.name}</span>
+                    <span className={`truncate ${tooLong ? 'text-dim line-through' : 'text-fg'} ${codeKinds.has(kept.kind) ? 'font-mono text-xs' : 'font-medium'}`}>{kept.name}</span>
                   </span>
                 </Tooltip>
                 {onDismiss && (
@@ -300,7 +301,7 @@ export function Composer({
   const [tplPopoverOpen, setTplPopoverOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
-  const slashMenuOpenRef = useRef(false);
+  const slashMenuId = useId();
 
   const model = models.find(item => item.id === settings.modelId);
   const capacity = model ? model.context_window : (usage?.context_window ?? 0);
@@ -312,7 +313,6 @@ export function Composer({
       ? /^\/([^\s]*)$/.exec(draft)
       : null;
   const slashOpen = slashMatch !== null;
-  slashMenuOpenRef.current = slashOpen;
   const slashQuery = slashMatch?.[1] ?? '';
   const slashMatches = useMemo(
     () => (slashOpen && templates ? filterTemplates(templates, slashQuery, tReports) : []),
@@ -337,170 +337,171 @@ export function Composer({
   }, [draft, inputRef]);
 
   return (
-    <div className={`relative shrink-0 ${variant === 'panel' ? 'px-3 pb-2' : 'px-6 pb-3'} pt-1 before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-linear-to-t before:from-bg before:to-transparent`}>
-      {/* On the page as wide as the messages' text above it, so the two line up. */}
-      <div className={`relative mx-auto flex w-full flex-col ${variant === 'panel' ? 'max-w-[840px]' : 'max-w-[800px]'}`}>
+    <div className="assistant-compose">
+      <Popover open={slashOpen} onOpenChange={open => { if (!open) setDismissedDraft(draft); }}>
+        <PopoverAnchor virtualRef={inputRef} />
         <SlashTemplateMenu
-          open={slashOpen}
+          id={slashMenuId}
           templates={slashMatches}
           activeIndex={clampedSlashIdx}
           selectedKey={template?.key}
           onHover={setSlashIndex}
           onSelect={pickSlashTemplate}
         />
-        <div
-          className={`flex flex-col rounded-2xl border bg-panel motion-base transition-[border-color,box-shadow] ${
-            missing ? 'border-line' : 'border-line-strong focus-within:border-accent-fg/45 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]'
-          }`}
-          onClick={event => {
-            // A click on the card's padding is a click on the text.
-            if (event.target === event.currentTarget) inputRef.current?.focus();
-          }}
-        >
-          <SubjectChip
-            subject={subject ?? lastSubject}
-            previous={!subject && !!lastSubject}
-            onDismiss={
-              subject && onDismissSubject ?
-              (() => {
-                onDismissSubject();
-                inputRef.current?.focus();
-              }) : undefined
-            }
-            trailing={
-              template ? (
-                <TemplateChip
-                  template={template}
-                  onDismiss={
-                    onTemplateChange &&
-                    (() => {
-                      onTemplateChange(null);
-                      inputRef.current?.focus();
-                    })
-                  }
-                />
-              ) : undefined
-            }
-          />
-          {busy && onSteer && (
-            <div role="status" className="ui-reveal flex items-center gap-2 border-b border-panel-2 bg-bg/40 px-4 py-1.5 text-[11.5px] text-muted">
-              <span aria-hidden className="home-pulse size-1.5 shrink-0 rounded-full bg-accent-fg" />
-              <span className="truncate">{t('composer.steerBanner')}</span>
-            </div>
-          )}
-          {missing && !empty && (
-            <p role="status" className="m-0 px-4 pt-3 text-[13px] leading-5 text-warn">
-              {isAdmin ? (
-                <>
-                  {t('composer.noModel')} ·{' '}
-                  <Link to="/settings/models" className="font-medium text-accent-fg hover:underline">
-                    {t('composer.setup')}
-                  </Link>
-                </>
-              ) : (
-                t('composer.askAdmin')
-              )}
-            </p>
-          )}
-          {modelsError && !missing && (
-            <p role="alert" className="m-0 px-4 pt-3 text-[13px] leading-5 text-bad">
-              {t('composer.modelsFailed', { error: modelsError })} · <RetryLink onClick={onRetryModels} />
-            </p>
-          )}
-          <label className="block px-4 pb-1 pt-3">
-            <span className="sr-only">{t('composer.label')}</span>
-            <textarea
-              ref={inputRef}
-              rows={1}
-              value={draft}
-              disabled={missing}
-              placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t('composer.placeholder')}
-              style={{ outline: 'none' }}
-              onChange={event => {
-                setDismissedDraft(null);
-                setSlashIndex(0);
-                onDraft(event.target.value);
-              }}
-              onKeyDown={event => {
-                if (slashMenuOpenRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                  if (event.key === 'Escape') {
+      </Popover>
+      <div
+        className="assistant-composer"
+        data-disabled={missing || undefined}
+        onClick={event => {
+          // A click on the card's padding is a click on the text.
+          if (event.target === event.currentTarget) inputRef.current?.focus();
+        }}
+      >
+        <SubjectChip
+          subject={subject ?? lastSubject}
+          previous={!subject && !!lastSubject}
+          onDismiss={
+            subject && onDismissSubject ?
+            (() => {
+              onDismissSubject();
+              inputRef.current?.focus();
+            }) : undefined
+          }
+          trailing={
+            template ? (
+              <TemplateChip
+                template={template}
+                onDismiss={
+                  onTemplateChange &&
+                  (() => {
+                    onTemplateChange(null);
+                    inputRef.current?.focus();
+                  })
+                }
+              />
+            ) : undefined
+          }
+        />
+        {busy && onSteer && (
+          <div role="status" className="ui-reveal flex items-center gap-2 border-b border-panel-2 bg-bg/40 px-4 py-1.5 text-[11.5px] text-muted">
+            <span aria-hidden className="home-pulse size-1.5 shrink-0 rounded-full bg-accent-fg" />
+            <span className="truncate">{t('composer.steerBanner')}</span>
+          </div>
+        )}
+        {missing && !empty && (
+          <p role="status" className="m-0 px-4 pt-3 text-[13px] leading-5 text-warn">
+            {isAdmin ? (
+              <>
+                {t('composer.noModel')} ·{' '}
+                <Link to="/settings/models" className="font-medium text-accent-fg hover:underline">
+                  {t('composer.setup')}
+                </Link>
+              </>
+            ) : (
+              t('composer.askAdmin')
+            )}
+          </p>
+        )}
+        {modelsError && !missing && (
+          <p role="alert" className="m-0 px-4 pt-3 text-[13px] leading-5 text-bad">
+            {t('composer.modelsFailed', { error: modelsError })} · <RetryLink onClick={onRetryModels} />
+          </p>
+        )}
+        <label className="assistant-field">
+          <span className="sr-only">{t('composer.label')}</span>
+          <textarea
+            ref={inputRef}
+            aria-controls={slashOpen ? slashMenuId : undefined}
+            aria-activedescendant={slashOpen && slashMatches.length > 0 ? `${slashMenuId}-${clampedSlashIdx}` : undefined}
+            rows={1}
+            value={draft}
+            disabled={missing}
+            placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t('composer.placeholder')}
+            style={{ outline: 'none' }}
+            onChange={event => {
+              setDismissedDraft(null);
+              setSlashIndex(0);
+              onDraft(event.target.value);
+            }}
+            onKeyDown={event => {
+              if (slashOpen && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setDismissedDraft(draft);
+                  return;
+                }
+                if (slashMatches.length > 0) {
+                  if (event.key === 'ArrowDown') {
                     event.preventDefault();
-                    setDismissedDraft(draft);
+                    setSlashIndex(idx => (idx + 1) % slashMatches.length);
                     return;
                   }
-                  if (slashMatches.length > 0) {
-                    if (event.key === 'ArrowDown') {
-                      event.preventDefault();
-                      setSlashIndex(idx => (idx + 1) % slashMatches.length);
-                      return;
-                    }
-                    if (event.key === 'ArrowUp') {
-                      event.preventDefault();
-                      setSlashIndex(idx => (idx - 1 + slashMatches.length) % slashMatches.length);
-                      return;
-                    }
-                    if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
-                      event.preventDefault();
-                      pickSlashTemplate(slashMatches[clampedSlashIdx]);
-                      return;
-                    }
+                  if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setSlashIndex(idx => (idx - 1 + slashMatches.length) % slashMatches.length);
+                    return;
+                  }
+                  if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+                    event.preventDefault();
+                    pickSlashTemplate(slashMatches[clampedSlashIdx]);
+                    return;
                   }
                 }
-                // Enter that confirms an input-method candidate must not send.
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                  event.preventDefault();
-                  if (canSend) onSend();
-                  else if (canSteer) onSteer?.();
-                }
+              }
+              // Enter that confirms an input-method candidate must not send.
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                event.preventDefault();
+                if (canSend) onSend();
+                else if (canSteer) onSteer?.();
+              }
+            }}
+            className="block max-h-[240px] min-h-6 w-full resize-none border-0 bg-transparent text-[15px] leading-6 text-fg outline-none [scrollbar-width:thin] placeholder:text-dim disabled:cursor-not-allowed"
+          />
+        </label>
+        <div className="assistant-toolbar">
+          <ModelPicker
+            models={models}
+            value={settings.modelId}
+            defaultId={defaultId}
+            loading={modelsLoading}
+            failed={modelsError !== undefined}
+            disabled={missing || models.length === 0}
+            reasoning={model?.reasoning ? settings.reasoning : ''}
+            onChange={id => {
+              const next = models.find(item => item.id === id);
+              // An effort the new model does not offer is not kept as if it applied.
+              const keeps = !!next?.reasoning && (settings.reasoning === '' || next.reasoning_levels.includes(settings.reasoning));
+              onSettings(keeps ? { modelId: id } : { modelId: id, reasoning: '' });
+            }}
+            onReasoning={reasoning => onSettings({ reasoning })}
+            onClosed={() => inputRef.current?.focus()}
+          />
+          <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden />
+          <KnowledgeToggle value={settings.useKnowledge} disabled={missing} onChange={useKnowledge => onSettings({ useKnowledge })} />
+          <ToolsButton useKnowledge={settings.useKnowledge} disabled={missing} />
+          {templates && templates.length > 0 && onTemplateChange && (
+            <TemplateToolbarButton
+              templates={templates}
+              selected={template}
+              disabled={missing || busy}
+              open={tplPopoverOpen}
+              onOpenChange={setTplPopoverOpen}
+              onSelect={tpl => {
+                onTemplateChange(tpl);
+                inputRef.current?.focus();
               }}
-              className="block max-h-[240px] min-h-6 w-full resize-none border-0 bg-transparent text-[15px] leading-6 text-fg outline-none [scrollbar-width:thin] placeholder:text-dim disabled:cursor-not-allowed"
             />
-          </label>
-          <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
-            <ModelPicker
-              models={models}
-              value={settings.modelId}
-              defaultId={defaultId}
-              loading={modelsLoading}
-              failed={modelsError !== undefined}
-              disabled={missing || models.length === 0}
-              reasoning={model?.reasoning ? settings.reasoning : ''}
-              onChange={id => {
-                const next = models.find(item => item.id === id);
-                // An effort the new model does not offer is not kept as if it applied.
-                const keeps = !!next?.reasoning && (settings.reasoning === '' || next.reasoning_levels.includes(settings.reasoning));
-                onSettings(keeps ? { modelId: id } : { modelId: id, reasoning: '' });
-              }}
-              onReasoning={reasoning => onSettings({ reasoning })}
-              onClosed={() => inputRef.current?.focus()}
-            />
-            <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden />
-            <KnowledgeToggle value={settings.useKnowledge} disabled={missing} onChange={useKnowledge => onSettings({ useKnowledge })} />
-            <ToolsButton useKnowledge={settings.useKnowledge} disabled={missing} />
-            {templates && templates.length > 0 && onTemplateChange && (
-              <TemplateToolbarButton
-                templates={templates}
-                selected={template}
-                disabled={missing || busy}
-                open={tplPopoverOpen}
-                onOpenChange={setTplPopoverOpen}
-                onSelect={tpl => {
-                  onTemplateChange(tpl);
-                  inputRef.current?.focus();
-                }}
-              />
+          )}
+          <span className="ml-auto flex items-center gap-1.5">
+            {(usage !== undefined || (!missing && capacity > 0)) && (
+              <ContextRing usage={usage} capacity={capacity} replied={replied} />
             )}
-            <span className="ml-auto flex items-center gap-1.5">
-              {(usage !== undefined || (!missing && capacity > 0)) && (
-                <ContextRing usage={usage} capacity={capacity} replied={replied} />
-              )}
-              {canSteer && <SteerButton onSteer={() => onSteer?.()} />}
-              <SendButton busy={busy} canSend={canSend} onSend={onSend} onStop={onStop} />
-            </span>
-          </div>
+            {canSteer && <SteerButton onSteer={() => onSteer?.()} />}
+            <SendButton busy={busy} canSend={canSend} onSend={onSend} onStop={onStop} />
+          </span>
         </div>
-        {!hideDisclaimer && <p className={`m-0 ${variant === 'panel' ? 'truncate pt-1.5' : 'pt-2'} text-center text-[11px] leading-4 text-dim`}>{t('page.disclaimer')}</p>}
       </div>
+      {!hideDisclaimer && <p className={`m-0 ${variant === 'panel' ? 'truncate pt-1.5' : 'pt-2'} text-center text-xs leading-4 text-dim`}>{t('page.disclaimer')}</p>}
     </div>
   );
 }

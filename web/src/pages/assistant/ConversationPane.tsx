@@ -2,7 +2,7 @@ import { MoreHorizontal, PanelLeftClose, Pencil, SquarePen, Trash2 } from 'lucid
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { dayKey } from '../../lib/format';
+import { dayKey, formatDateTime } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, ScrollFade, SearchBox, Tooltip, toast } from '../../ui';
 import { useConversations, useDeleteConversation, useRenameConversation } from './api';
@@ -82,8 +82,14 @@ function groupByDay(items: Conversation[], timezone: string | undefined) {
 }
 
 /** One conversation in the list: a link, with rename and delete behind the row's menu (hover, or a right click). */
-function Row({ item, current, onDelete }: { item: Conversation; current: boolean; onDelete: (item: Conversation) => void }) {
+function Row({ item, group, current, onDelete }: {
+  item: Conversation;
+  group: Group;
+  current: boolean;
+  onDelete: (item: Conversation) => void;
+}) {
   const { t } = useTranslation('assistant');
+  const timezone = useTimezone();
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
@@ -139,7 +145,8 @@ function Row({ item, current, onDelete }: { item: Conversation; current: boolean
   return (
     <li
       data-conversation-row=""
-      className="group/row relative"
+      className="assistant-history-row"
+      data-menu={menu || undefined}
       onContextMenu={event => {
         event.preventDefault();
         setMenu(true);
@@ -149,11 +156,14 @@ function Row({ item, current, onDelete }: { item: Conversation; current: boolean
         <Link
           to={`/assistant/${item.id}`}
           aria-current={current ? 'page' : undefined}
-          className={`motion-fast flex h-8 items-center rounded-lg pl-2.5 pr-2 text-[13px] transition-[background-color,color,padding] group-hover/row:pr-8 group-focus-within/row:pr-8 ${
-            current ? 'bg-bubble font-medium text-fg' : 'text-muted hover:bg-panel hover:text-fg'
-          } ${menu ? 'bg-panel pr-8 text-fg' : ''}`}
+          className="assistant-history-link"
         >
-          <span className="min-w-0 truncate">{title}</span>
+          <span className="truncate">{title}</span>
+          <time dateTime={item.updated_at}>
+            {formatDateTime(item.updated_at, timezone, group === 'earlier'
+              ? { month: 'numeric', day: 'numeric' }
+              : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}
+          </time>
         </Link>
       </Tooltip>
       <DropdownMenu open={menu} onOpenChange={setMenu}>
@@ -161,7 +171,7 @@ function Row({ item, current, onDelete }: { item: Conversation; current: boolean
           <button
             type="button"
             aria-label={t('pane.actions', { title })}
-            className="motion-fast absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md text-dim opacity-0 transition-[opacity,background-color,color] hover:bg-line hover:text-fg focus-visible:opacity-100 group-hover/row:opacity-100 data-[state=open]:bg-line data-[state=open]:text-fg data-[state=open]:opacity-100"
+            className="assistant-history-menu"
           >
             <MoreHorizontal size={15} aria-hidden />
           </button>
@@ -245,30 +255,26 @@ export function ConversationPane({ currentId, onNew, onBeforeDelete, onDeletedCu
   } else {
     list = groups.map(({ group, items: rows }) => (
       <section key={group} aria-label={t(`pane.groups.${group}`)} className="flex flex-col">
-        <h3 className="m-0 px-2.5 pb-1 pt-4 text-[11px] font-medium leading-4 text-dim first:pt-2">{t(`pane.groups.${group}`)}</h3>
-        <ul className="m-0 flex list-none flex-col gap-px p-0">
-          {rows.map(item => <Row key={item.id} item={item} current={String(item.id) === currentId} onDelete={next => { remove.reset(); setTarget(next); }} />)}
+        <h3 className="assistant-history-group">{t(`pane.groups.${group}`)}</h3>
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+          {rows.map(item => <Row key={item.id} item={item} group={group} current={String(item.id) === currentId} onDelete={next => { remove.reset(); setTarget(next); }} />)}
         </ul>
       </section>
     ));
   }
 
   return (
-    <div className={`flex h-full ${paneWidth} shrink-0 flex-col`}>
-      <div className="flex h-12 shrink-0 items-center gap-1 px-2">
-        <button
-          type="button"
-          onClick={onNew}
-          className="motion-fast flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium text-fg transition-[background-color,transform] hover:bg-panel active:scale-[0.98]"
-        >
+    <div className={`assistant-history ${paneWidth}`}>
+      <div className="flex min-h-14 shrink-0 items-center gap-2 px-3">
+        <Button onClick={onNew} className="min-w-0 flex-1">
           <SquarePen size={15} aria-hidden className="shrink-0 text-accent-fg" />
           <span className="truncate">{t('newConversation')}</span>
-        </button>
+        </Button>
         <IconButton label={closeLabel} onClick={onClose}>
           <PanelLeftClose size={16} strokeWidth={1.8} aria-hidden />
         </IconButton>
       </div>
-      <div className="shrink-0 px-2 pb-1">
+      <div className="shrink-0 px-3 pb-1">
         <SearchBox
           value={query}
           onChange={setQuery}

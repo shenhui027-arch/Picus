@@ -12,7 +12,7 @@ function DockHeader({ id, title, busy, canNew, canConvert, onConvert, onNew, onO
   const { t } = useTranslation('assistant');
   const navigate = useNavigate();
   return (
-    <header className="flex h-12 shrink-0 items-center gap-0.5 border-b border-panel-2 bg-sidebar pl-4 pr-2">
+    <header className="flex h-14 shrink-0 items-center gap-0.5 border-b border-line bg-panel pl-4 pr-2">
       <Sparkles size={14} aria-hidden className="mr-1.5 shrink-0 text-accent-fg" />
       <Tooltip content={title}>
         <h2 className="m-0 min-w-0 flex-1 truncate pr-2 text-sm font-semibold leading-5">

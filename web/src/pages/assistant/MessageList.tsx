@@ -1,6 +1,7 @@
 import { ChevronRight, CircleAlert, CircleStop, FileText, MousePointerClick, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { PicusMark } from '../../app/PicusMark';
 import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Button, CopyButton, Expand } from '../../ui';
@@ -55,7 +56,7 @@ function CompactionDivider({ compaction, timezone }: { compaction: Compaction; t
       </button>
       <Expand open={open} id={body}>
         <div className="mx-auto max-w-[680px] rounded-lg border border-line bg-panel px-4 py-3">
-          <p className="m-0 mb-2 text-[11px] text-dim">{t('compaction.generated')}</p>
+          <p className="m-0 mb-2 text-xs text-dim">{t('compaction.generated')}</p>
           <div className="whitespace-pre-wrap break-words text-[13px] leading-[22px] text-muted">{compaction.summary}</div>
         </div>
       </Expand>
@@ -95,13 +96,13 @@ const UserMessage = memo(function UserMessage({ message, timezone }: { message: 
   useTranslation();
   const isAction = parseAction(message.content) !== null;
   return (
-    <div className="group flex items-end justify-end gap-2.5">
-      <span className="shrink-0 pb-1 text-xs text-dim opacity-0 motion-base transition-opacity group-hover:opacity-100">{formatRecent(message.created_at, timezone)}</span>
+    <div className="assistant-user">
       {isAction ? (
         <ActionBubble content={message.content} />
       ) : (
-        <p className="m-0 max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-sm leading-[22px]">{message.content}</p>
+        <p className="assistant-user-text">{message.content}</p>
       )}
+      <time dateTime={message.created_at}>{formatRecent(message.created_at, timezone)}</time>
     </div>
   );
 });
@@ -189,7 +190,12 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   return (
     <AssistantStepsContext.Provider value={lookup}>
       <A2uiReplyContext.Provider value={ui}>
-      <div className="flex flex-col gap-3">
+      <div className="assistant-reply">
+        <div className="assistant-author">
+          <PicusMark size={20} />
+          <strong>Picus</strong>
+          {message.model_name && <span className="truncate">{message.model_name}</span>}
+        </div>
         {hasVisibleSteps || (live && message.status === 'streaming') ? (
           <ReplyBody message={message} live={live} loadStep={loadStep} />
         ) : (
@@ -233,11 +239,8 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
         )}
         {(message.status === 'failed' || message.status === 'limit' || message.status === 'stopped') && <EndNote message={message} onRetry={onRetry} />}
         {message.status !== 'streaming' && (
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-dim">
-            <span>
-              {message.model_name && `${message.model_name} · `}
-              {formatRecent(message.created_at, timezone)}
-            </span>
+          <div className="assistant-message-actions">
+            <time dateTime={message.created_at}>{formatRecent(message.created_at, timezone)}</time>
             <ModelCalls steps={message.steps ?? noSteps} separated />
             {!live && message.content.trim() !== '' && (
               <CopyButton
@@ -338,7 +341,7 @@ export function MessageList({
   const answers = new Set(messages.flatMap(({ message }) => (message.question?.answer ? [message.question.answer.message_id] : [])));
   const shownMessages = messages.filter(({ message }) => !(message.role === 'user' && answers.has(message.id)));
   return (
-    <div className="flex flex-col gap-6">
+    <div className="assistant-stream">
       {earlier && (
         <div className="flex flex-col items-center gap-1">
           <Button size="sm" variant="ghost" disabled={earlier.loading} onClick={earlier.onLoad}>
