@@ -13,7 +13,7 @@ import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
 import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type ActiveAlert, type IncidentGroup } from './api';
-import { FlappingBadge, groupDuration, GroupMembers, memberProgress } from './group';
+import { ActiveMember, FlappingBadge, groupDuration, GroupMembers, memberProgress } from './group';
 import { useIncidentOrigin } from './origin';
 import { assigneeName, IncidentStatusPill, IncidentSuppressionPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime } from './time';
@@ -169,12 +169,11 @@ export function IncidentListPage() {
     const primary = group.members.find(member => member.id === group.primary_id) ?? group.members[0];
     if (!primary) return [];
     const many = group.member_count > 1;
-    const leadEnded = many && (primary.status === 'resolved' || primary.status === 'closed');
-    const active = leadEnded && memberProgress(group.members, group.member_count).firstActive;
+    const active = many && memberProgress(group.members, group.member_count).firstActive;
     const expanded = many && open.has(group.id);
     const duration = formatDuration(groupDuration(group));
     const investigation = investigationCell(primary.id);
-    const state = <span className="incident-progress"><IncidentStatusPill status={group.status} incident={primary} /></span>;
+    const state = <span className="incident-progress"><IncidentStatusPill status={group.status} incident={many ? undefined : primary} /></span>;
     const out = [
       <Tr key={group.id} className={cx('motion-fast relative transition-colors hover:bg-panel-2', expanded && 'bg-panel-2/60')}>
         <Td align="center" className="incident-severity align-top @[760px]:align-middle"><SeverityBadge severity={group.severity} /></Td>
@@ -198,15 +197,15 @@ export function IncidentListPage() {
             <FlappingBadge member={primary} />
           </span>
           <span className="mt-0.5 block text-xs text-muted">
-            {[`#${primary.id}`, primary.object || primary.service, t('list.alerts', { count: primary.alert_count })].filter(Boolean).join(' · ')}
+            {[
+              many ? t('group.primarySummary', { id: primary.id }) : `#${primary.id}`,
+              many && t(`status.${primary.status}`),
+              primary.object || primary.service,
+              t('list.alerts', { count: primary.alert_count }),
+            ].filter(Boolean).join(' · ')}
           </span>
-          {leadEnded && (group.status === 'firing' || group.status === 'acknowledged') && (
-            <span className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted">
-              <span>{t('group.primary')} · {t(`status.${primary.status}`)}</span>
-              {active && <Link to={`/incidents/${active.id}`} state={origin} className="relative z-10 text-accent-fg hover:underline">
-                {t('group.activeMember', { id: active.id })} · {incidentTitle(active, t)}
-              </Link>}
-            </span>
+          {active && active.id !== primary.id && (
+            <span className="mt-1 block text-xs"><ActiveMember member={active} /></span>
           )}
           {/* Narrow: the status, duration and assignee columns fold into a line under the title. */}
           <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 @[760px]:hidden">
@@ -243,7 +242,18 @@ export function IncidentListPage() {
 
   const alertRow = (alert: ActiveAlert) => {
     const fault = alert.related_fault;
-    const faultLink = fault ? `/incidents/${fault.report_incident_id}?report=${fault.report_id}#investigation` : '';
+    const analysis = fault && (
+      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+        <Tooltip content={fault.title}>
+          <span tabIndex={0} className="relative z-10 min-w-0 truncate rounded-sm text-muted outline-offset-2">
+            {t('alerts.relatedFault', { group: fault.group_id, title: fault.title })}
+          </span>
+        </Tooltip>
+        <Link to={`/incidents/${fault.report_incident_id}?report=${fault.report_id}#investigation`} state={origin} className="relative z-10 text-accent-fg hover:underline">
+          {t('alerts.viewAnalysis', { report: fault.report_id, incident: fault.report_incident_id })}
+        </Link>
+      </span>
+    );
     const lastTime = formatTime(alert.activity.last_triggered_at, timezone);
     const fullLastTime = formatDateTime(alert.activity.last_triggered_at, timezone);
     return (
@@ -264,15 +274,7 @@ export function IncidentListPage() {
                 {t('alerts.lastTriggered', { time: lastTime })}
               </time>
             </Tooltip>
-            {fault && (
-              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted">
-                <Tooltip content={fault.title}>
-                  <span tabIndex={0} className="relative z-10 truncate rounded-sm outline-offset-2">{t('alerts.relatedFault', { title: fault.title })}</span>
-                </Tooltip>
-                <span aria-hidden className="shrink-0 text-dim">·</span>
-                <Link to={faultLink} state={origin} className="relative z-10 shrink-0 text-accent-fg hover:underline">{t('alerts.viewAnalysis')}</Link>
-              </span>
-            )}
+            {analysis}
           </span>
         </Td>
         <Td className={cx(wide, 'incident-alert-cell')} align="center">{alertStatusCell(alert)}</Td>
@@ -285,15 +287,7 @@ export function IncidentListPage() {
           </Tooltip>
         </Td>
         <Td className={wide}>
-          {fault ? (
-            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <Tooltip content={fault.title}>
-                <span tabIndex={0} className="relative z-10 min-w-0 truncate rounded-sm text-muted outline-offset-2">{fault.title}</span>
-              </Tooltip>
-              <span aria-hidden className="text-dim">·</span>
-              <Link to={faultLink} state={origin} className="relative z-10 shrink-0 text-accent-fg hover:underline">{t('alerts.viewAnalysis')}</Link>
-            </span>
-          ) : <span className="text-dim">—</span>}
+          {analysis ?? <span className="text-dim">—</span>}
         </Td>
       </Tr>
     );

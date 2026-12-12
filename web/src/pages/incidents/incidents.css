@@ -83,6 +83,9 @@
   min-height: 22px;
   font-variant-numeric: tabular-nums;
 }
+.incident-member {
+  grid-template-columns: auto minmax(0, 1fr) fit-content(45%);
+}
 .incident-progress {
   display: inline-flex;
   max-width: 100%;
@@ -186,6 +189,8 @@
 }
 @container (max-width: 759px) {
   .incident-table .incident-level-col { width: 64px; }
+  /* A six-column member row still contributes four empty columns to fixed layout on narrow screens. */
+  .incident-table .picus-th:nth-child(2) { width: 100%; }
   .incident-table .incident-subject { padding-inline: 0 var(--panel-gutter, 16px); }
   .incident-viewbar { gap: 10px; border: none; }
   .incident-viewbar [role="tablist"] { flex-basis: 100%; border-bottom: 1px solid var(--color-line); }
@@ -196,6 +201,8 @@
 }
 
 @container (max-width: 480px) {
+  .incident-member { grid-template-columns: auto minmax(0, 1fr); padding-inline: 10px; }
+  .incident-member-state { grid-column: 2; justify-content: flex-start; }
   .incident-detail .picus-group-end {
     width: 100%;
     margin-inline-start: 0;
