@@ -44,7 +44,7 @@ CMD ["run"]
 FROM node:22-bookworm-slim AS web
 WORKDIR /src/web
 RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml ./
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 # The package store lives in a build cache mount, so later builds download only what changed.
 RUN --mount=type=cache,id=picus-pnpm-store,target=/pnpm-store pnpm install --frozen-lockfile --store-dir /pnpm-store
 COPY web/ ./

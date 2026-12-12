@@ -1,0 +1,4 @@
+overrides:
+  # Picus uses markdown-it through A2UI in the browser. Only its unused CLI imports
+  # argparse (Python-2.0). Recheck this edge when upgrading markdown-it.
+  'markdown-it@14.3.3>argparse': '-'
