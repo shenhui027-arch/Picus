@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { Check, LayoutTemplate, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -60,14 +61,14 @@ export function filterTemplates(templates: PageTemplate[], query: string, tRepor
 
 /** Floating `/` slash command palette anchored above the composer textarea. */
 export function SlashTemplateMenu({
-  open,
+  id,
   templates,
   activeIndex,
   selectedKey,
   onSelect,
   onHover,
 }: {
-  open: boolean;
+  id: string;
   templates: PageTemplate[];
   activeIndex: number;
   selectedKey?: string;
@@ -76,15 +77,25 @@ export function SlashTemplateMenu({
 }) {
   const { t } = useTranslation('assistant');
   const { t: tReports } = useTranslation('reports');
-  if (!open) return null;
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, templates]);
 
   return (
-    <div
+    <PopoverContent
+      ref={list}
+      id={id}
+      side="top"
+      sideOffset={10}
+      align="start"
       role="listbox"
       aria-label={t('templates.menuLabel')}
-      className="ui-reveal absolute bottom-full left-0 right-0 z-30 mb-2 max-h-64 overflow-y-auto rounded-xl border border-line-strong bg-panel p-1.5 shadow-2xl shadow-black/50"
+      onOpenAutoFocus={event => event.preventDefault()}
+      onCloseAutoFocus={event => event.preventDefault()}
+      className="assistant-slash"
     >
-      <p className="m-0 px-2.5 py-1 text-[11px] font-medium text-dim">{t('templates.slashHint')}</p>
+      <p className="m-0 px-2.5 py-1 text-xs font-medium text-dim">{t('templates.slashHint')}</p>
       {templates.length === 0 ? (
         <p className="m-0 px-2.5 py-2 text-xs text-dim">{t('templates.noMatch')}</p>
       ) : (
@@ -99,15 +110,15 @@ export function SlashTemplateMenu({
               key={tpl.key}
               type="button"
               role="option"
+              id={`${id}-${idx}`}
+              tabIndex={-1}
               aria-selected={active}
-              onMouseEnter={() => onHover(idx)}
-              onMouseDown={e => {
-                e.preventDefault();
-                onSelect(tpl);
-              }}
+              onMouseMove={() => { if (!active) onHover(idx); }}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => onSelect(tpl)}
               className={cx(
                 'flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs motion-fast transition-colors',
-                active ? 'bg-panel-2 text-fg' : 'text-muted hover:bg-panel-2/60',
+                active ? 'bg-accent-soft text-accent-text' : 'text-muted hover:bg-panel-2/60',
               )}
             >
               <LayoutTemplate size={14} className="mt-0.5 shrink-0 text-accent-fg" aria-hidden />
@@ -116,14 +127,14 @@ export function SlashTemplateMenu({
                   <span className="truncate font-medium text-fg">{name}</span>
                   {entrypoint && <Badge tone="neutral">{tReports(`templates.entrypoints.${entrypoint}`, { defaultValue: entrypoint })}</Badge>}
                 </span>
-                {desc && <span className="mt-0.5 block truncate text-[11px] text-dim">{desc}</span>}
+                {desc && <span className="mt-0.5 block truncate text-xs text-dim">{desc}</span>}
               </span>
               {selected && <Check size={13} className="mt-0.5 shrink-0 text-accent-fg" aria-hidden />}
             </button>
           );
         })
       )}
-    </div>
+    </PopoverContent>
   );
 }
 
@@ -165,9 +176,9 @@ export function TemplateToolbarButton({
           </button>
         </PopoverTrigger>
       </Tooltip>
-      <PopoverContent align="start" className="w-80 p-1.5">
+      <PopoverContent align="start" className="w-[min(340px,calc(100vw-24px))] p-1.5">
         <div className="flex items-center justify-between px-2.5 py-1">
-          <span className="text-[11px] font-medium text-dim">{t('templates.menuLabel')}</span>
+          <span className="text-xs font-medium text-dim">{t('templates.menuLabel')}</span>
           {selected && (
             <button
               type="button"
@@ -175,7 +186,7 @@ export function TemplateToolbarButton({
                 onSelect(null);
                 onOpenChange(false);
               }}
-              className="text-[11px] text-accent-fg hover:underline"
+              className="text-xs text-accent-fg hover:underline"
             >
               {t('templates.clear')}
             </button>
@@ -205,7 +216,7 @@ export function TemplateToolbarButton({
                     <span className="truncate font-medium text-fg">{name}</span>
                     {entrypoint && <Badge tone="neutral">{tReports(`templates.entrypoints.${entrypoint}`, { defaultValue: entrypoint })}</Badge>}
                   </span>
-                  {desc && <span className="mt-0.5 block truncate text-[11px] text-dim">{desc}</span>}
+                  {desc && <span className="mt-0.5 block truncate text-xs text-dim">{desc}</span>}
                 </span>
                 {isSelected && <Check size={13} className="mt-0.5 shrink-0 text-accent-fg" aria-hidden />}
               </button>
