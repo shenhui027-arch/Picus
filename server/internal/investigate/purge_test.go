@@ -81,6 +81,33 @@ func TestPurgeKeepsTheReportAndWhatItPointsAt(t *testing.T) {
 	if view.ProcessPurgedAt == nil || view.RootCause != old.RootCause || len(view.Evidence) != len(old.Evidence) || view.ToolCalls != old.ToolCalls {
 		t.Fatalf("report after purge: %+v", view)
 	}
+	// The citation survives process retention. A different report cannot read it by step ID.
+	read := func(reportID, stepID int64) (int, []byte) {
+		return api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/evidence/%d", reportID, stepID), nil)
+	}
+	id := old.Evidence[0].StepID
+	if status, body := read(recent.ID, id); status != http.StatusNotFound {
+		t.Fatalf("cross-report read: %d %s", status, body)
+	}
+	if !slices.ContainsFunc(old.Evidence, func(e Evidence) bool { return e.StepID == before[candidates].ID }) {
+		if status, body := read(old.ID, before[candidates].ID); status != http.StatusNotFound {
+			t.Fatalf("uncited step: %d %s", status, body)
+		}
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE agent_steps SET result = 'digest', full_result = 'archived rows password=masked-test-value',
+        truncated = TRUE, reasoning_text = 'internal reasoning' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	status, body := read(old.ID, id)
+	archive := decode[struct {
+		Step         agent.Step `json:"step"`
+		Availability string     `json:"availability"`
+	}](t, body)
+	if status != http.StatusOK || archive.Step.ID != id || !strings.HasPrefix(archive.Step.FullResult, "archived rows") || archive.Step.Truncated ||
+		strings.Contains(string(body), "masked-test-value") || archive.Step.Redacted == 0 ||
+		archive.Availability != "full" || strings.Contains(string(body), "internal reasoning") {
+		t.Fatalf("read retained evidence: %d %s", status, body)
+	}
 	if len(stepsOf(recent)) != recentBefore || latestReport(t, recent.ID).ProcessPurgedAt != nil {
 		t.Fatal("a recent investigation lost its process")
 	}

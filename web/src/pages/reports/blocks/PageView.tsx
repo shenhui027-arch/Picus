@@ -69,6 +69,7 @@ import type {
   ResolvedBlock,
   ResolvedField,
   ScorecardBlockData,
+  SnapshotSource,
   SnapshotWarning,
   StatsBlockData,
   TableBlockData,
@@ -973,6 +974,7 @@ export function PageView({
   meta,
   status,
   onInspectRef,
+  onReadEvidence,
   className = '',
 }: {
   snapshot: PageSnapshot;
@@ -988,6 +990,7 @@ export function PageView({
   meta?: string;
   status?: string;
   onInspectRef?: (ref: string) => void;
+  onReadEvidence?: (source: SnapshotSource, row: EvidenceRowData) => void;
   className?: string;
 }) {
   const { t } = useTranslation('reports');
@@ -1060,7 +1063,9 @@ export function PageView({
       nextRefIndex += 1;
     };
 
+    const archives = new Map<string, SnapshotSource>();
     for (const src of snapshot.sources ?? []) {
+      if (onReadEvidence && !preview && !staticMode && src.source_type === 'report') archives.set(src.ref, src);
       sources.set(src.ref, { kind: src.kind, meta: src.meta });
     }
     for (const block of blocks) {
@@ -1070,10 +1075,13 @@ export function PageView({
           for (const ref of new Set([row.ref, ...(row.refs ?? [])])) {
             const existing = sources.get(ref);
             if (existing?.evidence && ref !== row.ref) continue;
+            const archive = archives.get(ref);
             sources.set(ref, {
               kind: ref === row.ref ? row.tool : existing?.kind || row.tool,
               evidence: row,
               meta: existing?.meta,
+              openRecord: archive?.source_id && archive.step_id && onReadEvidence ? () => onReadEvidence(archive, row) : undefined,
+              summaryOnly: Boolean(archive && !archive.step_id),
               inspect: preview || staticMode ? undefined : () => defaultInspectRef(row, block.key),
             });
             registerRefIndex(ref);
@@ -1108,7 +1116,7 @@ export function PageView({
       prerenderedCharts,
       exportMeta,
     };
-  }, [blocks, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, preview, highlightedEvidence, staticMode, exportTheme, prerenderedCharts, exportMeta]);
+  }, [blocks, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, staticMode, exportTheme, prerenderedCharts, exportMeta]);
 
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
   const rawSummary = resolveLabel(header.summary_key, header.summary);

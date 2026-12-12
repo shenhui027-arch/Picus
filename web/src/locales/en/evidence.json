@@ -40,6 +40,7 @@
     "loading": "Loading evidence…",
     "loadFailed": "Could not load evidence: {{error}}",
     "retry": "Retry",
+    "summaryOnly": "Summary only. No original result is available.",
     "emptyResult": "No output is available.",
     "approximateQuery": "Approximate query",
     "droppedConditions": "Conditions not fully applied: {{conditions}}",

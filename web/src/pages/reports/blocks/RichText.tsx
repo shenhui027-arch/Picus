@@ -14,6 +14,8 @@ export interface RefSourceMeta {
   finding?: string;
   state?: string;
   inspect?: () => void;
+  openRecord?: () => void;
+  summaryOnly?: boolean;
   evidence?: EvidenceRowData;
   meta?: SnapshotSource['meta'];
 }
@@ -110,7 +112,8 @@ export function RefChips({
   const unique = [...new Set(refs.filter(ref => ref && !ref.startsWith('workflow_step:')))];
   if (!unique.length) return null;
 
-  const actionFor = (ref: string) => sourceRow ? undefined : referenceAction(ref, sources.get(ref), onInspectRef);
+  const inspectLabel = t(sourceRow ? 'blocks.openRecord' : 'blocks.clickToInspectRef');
+  const actionFor = (ref: string) => sourceRow ? sources.get(ref)?.openRecord : referenceAction(ref, sources.get(ref), onInspectRef);
   const first = unique[0];
   const index = refIndexMap ? refIndexMap.get(first) : /^(?:m\d+:)?E(\d+)$/.exec(first)?.[1];
   const single = unique.length === 1;
@@ -132,11 +135,11 @@ export function RefChips({
         <span className="flex flex-col gap-1">
           <span className="break-all font-mono">{first}{meta?.kind && ` · ${toolLabel(meta.kind)}`}</span>
           {finding && <span className="line-clamp-3">{finding}</span>}
-          <span className="text-accent-fg">{t('blocks.clickToInspectRef')}</span>
+          <span className="text-accent-fg">{inspectLabel}</span>
         </span>
       }>
         <button type="button" data-export-hide="" className={triggerClass} onClick={inspect}
-          aria-label={`${label} · ${first} · ${t('blocks.clickToInspectRef')}`}>
+          aria-label={`${label} · ${first} · ${inspectLabel}`}>
           {label}
         </button>
       </Tooltip>
@@ -178,9 +181,10 @@ export function RefChips({
                   {meta?.kind && <span className="break-words text-muted">{toolLabel(meta.kind)}</span>}
                 </span>
                 {finding && <span className="line-clamp-3 break-words text-muted">{finding}</span>}
+                {meta?.summaryOnly && <span className="text-muted">{t('blocks.summaryOnly')}</span>}
                 {action ? (
                   <span className="inline-flex items-center gap-1 text-accent-fg">
-                    {t('blocks.clickToInspectRef')} <ChevronRight size={12} aria-hidden />
+                    {inspectLabel} <ChevronRight size={12} aria-hidden />
                   </span>
                 ) : !meta?.evidence && <span className="text-muted">{t('blocks.refUnavailable')}</span>}
               </>

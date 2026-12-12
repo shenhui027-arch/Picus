@@ -1,20 +1,31 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, type ComponentType } from 'react';
 import { matchPath, Navigate, useLocation } from 'react-router';
 import i18n from '../i18n';
+import { IncidentsPage } from '../pages/incidents/IncidentsPage';
+import { incidentDetailQuery, incidentReportsQuery } from '../pages/incidents/detailQueries';
 import { lazyRetry as lazy } from './ErrorBoundary';
 
 /** Load first-render translations alongside the matched page chunk, after the access check. */
 export function usePageTranslations() {
   const { pathname } = useLocation();
+  const client = useQueryClient();
   useEffect(() => {
+    const incident = matchPath('/incidents/:id', pathname);
     if (pathname === '/') void i18n.loadNamespaces('home');
     else if (matchPath('/incidents', pathname)) void i18n.loadNamespaces(['incidents', 'investigate']);
-    else if (matchPath('/incidents/:id', pathname)) void i18n.loadNamespaces(['incidents', 'investigate', 'postmortem', 'silences']);
-    else if (matchPath('/reports', pathname)) void i18n.loadNamespaces('reports');
+    else if (incident) {
+      void i18n.loadNamespaces(['incidents', 'investigate', 'postmortem', 'silences', 'reports', 'assistant', 'toolsets', 'evidence']);
+      const id = incident.params.id;
+      if (id && /^[1-9]\d*$/.test(id)) {
+        void client.prefetchQuery(incidentDetailQuery(id));
+        void client.prefetchQuery(incidentReportsQuery(id));
+      }
+    } else if (matchPath('/reports', pathname)) void i18n.loadNamespaces('reports');
     else if (matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname)) {
       void i18n.loadNamespaces(['reports', 'investigate', 'toolsets', 'incidents']);
     }
-  }, [pathname]);
+  }, [client, pathname]);
 }
 
 function legacyRedirect(pathname: string, defaults?: Record<string, string>): ComponentType {
@@ -36,7 +47,7 @@ function legacyRedirect(pathname: string, defaults?: Record<string, string>): Co
  */
 export const pages: Record<string, ComponentType> = {
   '/': lazy(() => import('../pages/home/HomePage').then(module => ({ default: module.HomePage }))),
-  '/incidents/*': lazy(() => import('../pages/incidents/IncidentsPage').then(module => ({ default: module.IncidentsPage }))),
+  '/incidents/*': IncidentsPage,
   '/alert-rules': legacyRedirect('/incidents', { view: 'rules' }),
   '/reports/*': lazy(() => import('../pages/reports/ReportsPage').then(module => ({ default: module.ReportsPage }))),
   '/assistant/*': lazy(() => import('../pages/assistant/AssistantPage').then(module => ({ default: module.AssistantPage }))),

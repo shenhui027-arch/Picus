@@ -554,7 +554,7 @@ function CandidateSummary({ data }: { data: CandidatesData }) {
 }
 
 /** For the three root-cause tools, a compact view of what they found, shown inside the step that ran them. */
-export function RcaEvidence({ step }: { step: Step }) {
+export function RcaEvidence({ step }: { step: Pick<Step, 'name' | 'status' | 'result' | 'concluded' | 'full_result'> }) {
   const known = step.name === 'get_rca_candidates' || step.name === 'service_anomalies' || step.name === 'trace_error_summary';
   const data = useMemo(() => (step.status === 'ok' && known ? parseStep<CandidatesData & AnomaliesData & TracesData>(step) : null), [step, known]);
   if (!data) return null;

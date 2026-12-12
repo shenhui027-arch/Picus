@@ -1,8 +1,10 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { CheckCircle2, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, HelpCircle, Loader, LoaderCircle, Network, Terminal, XCircle } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
+import { lazyRetry } from '../../app/ErrorBoundary';
 import { PicusMark } from '../../app/PicusMark';
 import type { Coded } from '../../lib/coded';
 import { formatClock, formatNumber } from '../../lib/format';
@@ -34,7 +36,6 @@ import { cx } from '../../ui/cx';
 import { ModelCalls } from '../assistant/ModelCalls';
 import { failureText, retryParams } from '../assistant/retry';
 import { useToolDisplayName } from '../assistant/toolDisplay';
-import type { Step } from '../assistant/types';
 import { EvidenceContent, type EvidenceItem } from '../evidence/EvidenceDrawer';
 import { EvidenceReader } from '../evidence/EvidenceReader';
 import { ReportFeedback } from '../feedback/FeedbackButtons';
@@ -67,7 +68,6 @@ import {
   useRunInvestigation,
   useSteerInvestigation,
   useStepPages,
-  useStepsById,
   useUnreview,
   type ActionKind,
   type ActionResult,
@@ -84,11 +84,13 @@ import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence } from './LogEvidence';
 import { pastCasesOf } from './pastCaseData';
 import { PastCases } from './PastCases';
-import { ProcessTurns } from './ProcessTurns';
 import { RcaCandidates, RcaEvidence } from './RcaEvidence';
 import { RelatedAlerts } from './Related';
+import { evidenceQuery, evidenceRecord, reportCitation } from './reportEvidence';
 import { reportAddress } from './reportAddress';
 import { QuietMark, Truncated } from './Truncated';
+
+const ProcessTurns = lazyRetry(async () => ({ default: (await import('./ProcessTurns')).ProcessTurns }));
 
 function useReason() {
   const { t } = useTranslation('investigate', { keyPrefix: 'reason' });
@@ -287,29 +289,23 @@ function Heading({ children }: { children: ReactNode }) {
   return <h3 className="investigation-heading">{children}</h3>;
 }
 
-function evidenceRecord(ref: string, step: Step, item?: Evidence, citedText?: string): EvidenceItem {
-  return {
-    ref, stepId: step.id, tool: step.name, args: step.arguments, at: step.started_at,
-    durationMs: step.duration_ms, status: step.status, truncated: step.truncated, redacted: step.redacted,
-    summary: item?.finding || step.summary || step.error || '',
-    result: step.full_result || (step.concluded ? undefined : step.result) || step.error || undefined,
-    conclusion: step.concluded ? step.result : undefined,
-    citedText: citedText || item?.finding,
-    source: item?.source,
-  };
-}
-
-function StepDetail({ step, item }: { step: Step; item: Evidence }) {
+function StepDetail({ reportId, item }: { reportId: number; item: Evidence }) {
+  const { t } = useTranslation('investigate');
+  const record = useQuery(evidenceQuery(reportId, item.step_id));
+  if (record.isPending) return <SkeletonRows rows={2} label={t('stepsLoading')} />;
+  if (record.isError) return (
+    <BlockError message={t('stepsFailed', { message: record.error.message })} retryLabel={t('retry')} onRetry={() => void record.refetch()} className="px-0 py-2" />
+  );
+  const { step, availability } = record.data;
   return (
-    <EvidenceContent compact item={evidenceRecord(item.ref, step, item)}>
-      <LogEvidence step={step} />
-      <RcaEvidence step={step} />
+    <EvidenceContent compact item={evidenceRecord(item.ref, step, item, undefined, availability)}>
+      {availability !== 'summary' && <LogEvidence step={step} />}
+      {availability !== 'summary' && <RcaEvidence step={step} />}
       {step.error && step.result && <p role="alert" className="m-0 text-[13px] text-bad-text">{step.error}</p>}
     </EvidenceContent>
   );
 }
 
-type StepsQuery = ReturnType<typeof useStepsById>;
 type EvidenceState = 'abnormal' | 'normal' | 'empty' | 'unknown';
 
 const evidenceTone: Record<EvidenceState, Tone> = {
@@ -322,14 +318,12 @@ const evidenceTone: Record<EvidenceState, Tone> = {
 function EvidenceRows({
   report,
   entries,
-  steps,
   open,
   highlightedRef,
   onToggle,
 }: {
   report: Report;
   entries: { item: Evidence; index: number; state: EvidenceState }[];
-  steps: StepsQuery;
   open: Set<number>;
   highlightedRef: string | null;
   onToggle: (index: number) => void;
@@ -341,7 +335,6 @@ function EvidenceRows({
     <ol className="investigation-evidence">
       {entries.map(({ item, index, state }) => {
         const expanded = open.has(index);
-        const step = steps.data?.find(candidate => candidate.id === item.step_id);
         const cleanFinding = extractInlineRefs(item.finding);
         const isHighlighted = highlightedRef !== null && item.ref === highlightedRef;
         const toolLabel = readableTool(item.tool);
@@ -405,11 +398,9 @@ function EvidenceRows({
             <div className="min-w-0 @[540px]:col-span-full">
               <Expand open={expanded}>
                 <div className="my-1 min-w-0 rounded-lg bg-bg px-2 py-2 @[540px]:px-3">
-                  {steps.isPending && steps.fetchStatus !== 'idle' && <SkeletonRows rows={2} label={t('stepsLoading')} />}
-                  {steps.isError && (
-                    <BlockError message={t('stepsFailed', { message: steps.error.message })} retryLabel={t('retry')} onRetry={() => void steps.refetch()} className="px-0 py-2" />
-                  )}
-                  {expanded && !steps.isError && (steps.data || !item.step_id) && (step ? <StepDetail step={step} item={item} /> : <p className="m-0 text-[13px] text-warn">{t('stepMissing')}</p>)}
+                  {expanded && (item.step_id > 0
+                    ? <StepDetail reportId={report.id} item={item} />
+                    : <p className="m-0 text-[13px] text-warn">{tReports('blocks.summaryOnly')} · {t('stepMissing')}</p>)}
                 </div>
               </Expand>
             </div>
@@ -424,7 +415,6 @@ function EvidenceSection({
   report,
   items,
   stateMap,
-  steps,
   open,
   highlightedRef,
   onToggle,
@@ -432,7 +422,6 @@ function EvidenceSection({
   report: Report;
   items: Evidence[];
   stateMap: Map<string, EvidenceState>;
-  steps: StepsQuery;
   open: Set<number>;
   highlightedRef: string | null;
   onToggle: (index: number) => void;
@@ -456,7 +445,6 @@ function EvidenceSection({
         <EvidenceRows
           report={report}
           entries={primary}
-          steps={steps}
           open={open}
           highlightedRef={highlightedRef}
           onToggle={onToggle}
@@ -472,7 +460,6 @@ function EvidenceSection({
           <EvidenceRows
             report={report}
             entries={normal}
-            steps={steps}
             open={open}
             highlightedRef={highlightedRef}
             onToggle={onToggle}
@@ -488,7 +475,6 @@ function EvidenceSection({
           <EvidenceRows
             report={report}
             entries={empty}
-            steps={steps}
             open={open}
             highlightedRef={highlightedRef}
             onToggle={onToggle}
@@ -521,7 +507,11 @@ function Process({ reportId, pages, active }: { reportId: number; pages: ReturnT
         </button>
       )}
       {steps && steps.length === 0 && <p className="m-0 text-[13px] text-dim">{active ? t('processEmptyRunning') : t('processEmpty')}</p>}
-      {steps && steps.length > 0 && <ProcessTurns steps={steps} active={active} loadStep={id => fetchReportStep(reportId, id)} loadThinking={id => fetchReportThinking(reportId, id)} />}
+      {steps && steps.length > 0 && (
+        <Suspense fallback={<SkeletonRows rows={2} label={t('processLoading')} />}>
+          <ProcessTurns steps={steps} active={active} loadStep={id => fetchReportStep(reportId, id)} loadThinking={id => fetchReportThinking(reportId, id)} />
+        </Suspense>
+      )}
       {steps && !active && !pages.hasEarlier && (
         <div className="flex text-xs text-dim">
           <ModelCalls steps={steps} />
@@ -789,7 +779,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const active = isActive(status);
   const now = useNow(active);
 
-  const [wantSteps, setWantSteps] = useState(false);
+  const client = useQueryClient();
   const [showProcess, setShowProcess] = useState(false);
   const [showFullConclusion, setShowFullConclusion] = useState(false);
   const [openGaps, setOpenGaps] = useState<boolean>();
@@ -803,8 +793,6 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const similar = useLatestStep(report.id, 'similar_incidents', report.run_id !== null && ran);
   const pastCases = useMemo(() => pastCasesOf(similar.data), [similar.data]);
   const unreview = useUnreview(report.id);
-  const evidenceIds = useMemo(() => [...new Set(evidence.map(item => item.step_id).filter(id => id > 0))].sort((a, b) => a - b), [evidence]);
-  const steps = useStepsById(report.id, evidenceIds, wantSteps || ran);
   const purged = report.process_purged_at != null;
   const pages = useStepPages(report.id, report.run_id, (showProcess || status === 'investigating') && !purged, active);
   const [reviewing, setReviewing] = useState<'confirm' | 'reject' | 'manual' | null>(null);
@@ -842,7 +830,9 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const snapshotBlocks = snapshot?.blocks ?? [];
   const charts = useMemo(() => {
     if (!snapshot?.blocks) return [];
-    return localizeSnapshotBlocks(snapshot.blocks, snapshot.warnings, resolveLabel, tReports)
+    // Older charts use the adjacent metric rollups to localize their series.
+    const inputs = snapshot.blocks.filter(block => block.type === 'chart' || block.type === 'sparkline' || block.type === 'stats');
+    return localizeSnapshotBlocks(inputs, snapshot.warnings, resolveLabel, tReports)
       .filter(block => block.type === 'chart' || block.type === 'sparkline');
   }, [snapshot, resolveLabel, tReports]);
   const snapshotEvidenceBlock = snapshotBlocks.find(b => b.type === 'evidence');
@@ -880,11 +870,12 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
       onInspectRef: (ref: string) => {
         const idx = evidence.findIndex(item => item.ref === ref);
         if (idx < 0) return;
-        setWantSteps(true);
         setHighlightedRef(ref);
         setOpenEvidence(prev => new Set(prev).add(idx));
         requestAnimationFrame(() => {
-          document.getElementById(`evidence-row-${idx}`)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+          const row = document.getElementById(`evidence-row-${idx}`);
+          row?.querySelector('button')?.focus({ preventScroll: true });
+          row?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
         });
       },
     };
@@ -893,27 +884,18 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const resolveEvidence = useCallback(
     (ref: string, citedText?: string): EvidenceItem | null => {
       const ev = evidence.find(item => item.ref === ref);
-      // Reused evidence may carry a new citation code. The stored step ID names its source.
-      const matches = (candidate: Step) => ev?.step_id ? candidate.id === ev.step_id : candidate.ref === ref;
-      const detail = steps.data?.find(matches);
-      if (detail) return evidenceRecord(ref, detail, ev, citedText);
-      const preview = pages.data?.steps.find(matches);
-      if (!preview && !ev) return null;
-      const stepId = ev?.step_id || preview?.id;
-      const item: EvidenceItem = preview ? evidenceRecord(ref, preview, ev, citedText) : {
-        ref, stepId, tool: ev!.tool, args: null, status: 'unknown', at: '', durationMs: 0,
-        summary: ev!.finding, citedText: citedText || ev!.finding, source: ev!.source,
+      if (ev) return reportCitation(client, report.id, ev, citedText);
+      const preview = pages.data?.steps.find(step => step.ref === ref);
+      if (!preview) return null;
+      return {
+        ...evidenceRecord(ref, preview, undefined, citedText),
+        loadFull: async () => evidenceRecord(ref, await fetchReportStep(report.id, preview.id), undefined, citedText),
       };
-      if (stepId && stepId > 0) {
-        item.loadFull = async () => evidenceRecord(ref, await fetchReportStep(report.id, stepId), ev, citedText);
-      }
-      return item;
     },
-    [evidence, pages.data?.steps, report.id, steps.data],
+    [client, evidence, pages.data?.steps, report.id],
   );
 
   const toggleEvidenceRow = (index: number) => {
-    setWantSteps(true);
     setOpenEvidence(current => {
       const next = new Set(current);
       if (!next.delete(index)) next.add(index);
@@ -922,6 +904,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   };
 
   const checksList = report.refutation_checks ?? [];
+  const refutation = useMemo(() => extractInlineRefs(report.refutation ?? ''), [report.refutation]);
   const hasChecks = checksList.length > 0 || Boolean(report.refutation);
   const primaryEvidenceRefs = useMemo(
     () =>
@@ -1161,7 +1144,6 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                       report={report}
                       items={evidence}
                       stateMap={evidenceStateMap}
-                      steps={steps}
                       open={openEvidence}
                       highlightedRef={highlightedRef}
                       onToggle={toggleEvidenceRow}
@@ -1210,10 +1192,10 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
                     <BlockFold borderless title={t('rca.refutation')}>
                       <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
-                        <span className="min-w-0 flex-1 break-words">{extractInlineRefs(report.refutation).clean}</span>
+                        <span className="min-w-0 flex-1 break-words">{refutation.clean}</span>
                         <InvestigateRefChips
-                          refs={extractInlineRefs(report.refutation).refs}
-                          citedText={extractInlineRefs(report.refutation).clean}
+                          refs={refutation.refs}
+                          citedText={refutation.clean}
                         />
                         <Truncated report={report} field="refutation" />
                       </div>

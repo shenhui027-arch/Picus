@@ -7,6 +7,7 @@ import i18n from '../../i18n';
 import { ApiError } from '../../lib/api';
 import { TooltipProvider } from '../../ui';
 import { ReportPanel } from './ReportPanel';
+import { reportCitation } from './reportEvidence';
 
 vi.mock('../../i18n', async () => {
   const { createInstance } = await import('i18next');
@@ -148,4 +149,27 @@ it.each([403, 404])('offers retry without substituting another report on HTTP %i
   expect(panel).toContain(i18n.t('investigate:retry'));
   expect(panel).not.toContain('#999');
   expect(panel).not.toContain(i18n.t('investigate:startOwn', { id: 822 }));
+});
+
+it('loads only the cited archive, sharing an in-flight read across aliases while preserving the original reference', async () => {
+  const client = new QueryClient();
+  const fetch = vi.fn(async () => new Response(JSON.stringify({
+    step: { id: 42, ref: 'E2', name: 'query_promql', status: 'ok', result: 'digest', full_result: 'archived rows', truncated: true },
+    availability: 'full',
+  })));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const source = { ref: 'E2', step_id: 42, tool: 'query_promql', finding: 'Elevated latency' };
+    const first = reportCitation(client, 90, source);
+    const alias = reportCitation(client, 90, { ...source, ref: 'E7' });
+    expect(fetch).not.toHaveBeenCalled();
+    const records = await Promise.all([first.loadFull!(), alias.loadFull!()]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith('/api/v1/investigations/90/evidence/42', expect.anything());
+    expect(records[0]).toMatchObject({ ref: 'E2', result: 'archived rows', truncated: false });
+    expect(records[1]).toMatchObject({ ref: 'E7', result: 'archived rows' });
+    expect(reportCitation(client, 90, { ...source, step_id: 0 })).toMatchObject({ summaryOnly: true, loadFull: undefined });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -38,6 +38,7 @@
     "loading": "正在讀取證據…",
     "loadFailed": "證據讀取失敗：{{error}}",
     "retry": "重試",
+    "summaryOnly": "僅有摘要，未保留原始返回記錄。",
     "emptyResult": "無可用返回記錄。",
     "approximateQuery": "近似查詢",
     "droppedConditions": "未完整帶入的條件：{{conditions}}",

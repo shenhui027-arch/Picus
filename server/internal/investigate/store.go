@@ -107,6 +107,16 @@ func getReport(ctx context.Context, db llm.Querier, id int64) (Report, error) {
 	return scanReport(db.QueryRow(ctx, `SELECT `+reportColumns+` FROM investigation_reports WHERE id = $1`, id))
 }
 
+// Step lookups do not need the report document or the aggregates over earlier attempts.
+func reportRunID(ctx context.Context, db llm.Querier, id int64) (*int64, error) {
+	var runID *int64
+	err := db.QueryRow(ctx, `SELECT run_id FROM investigation_reports WHERE id = $1`, id).Scan(&runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errNotFound
+	}
+	return runID, err
+}
+
 // newReport records a report that waits to run (queued) or that never will (skipped).
 type newReport struct {
 	incidentID  int64

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -51,6 +51,9 @@ import {
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { Ago } from '../../ui/Time';
+import { EvidenceDrawer, type EvidenceItem } from '../evidence/EvidenceDrawer';
+import { reportCitation } from '../investigate/reportEvidence';
+import type { EvidenceRowData, SnapshotSource } from './types';
 import { dateParts } from './format';
 import { ReportLanguageBadge } from './ReportLanguageBadge';
 import {
@@ -131,6 +134,15 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
   }, [pageId, versionNum, detail.isPending]);
 
   const page = detail.data;
+  const [record, setRecord] = useState<{ page: number; version: number; item: EvidenceItem } | null>(null);
+  const readEvidence = useCallback((source: SnapshotSource, row: EvidenceRowData) => {
+    if (!page || !source.source_id || !source.step_id || page.source_id !== source.source_id) return;
+    const item = reportCitation(queryClient, source.source_id, {
+      ref: source.ref, step_id: source.step_id, tool: source.kind, finding: row.finding || row.summary || '',
+    });
+    setRecord({ page: page.id, version: page.version, item });
+  }, [page, queryClient]);
+  useEffect(() => setRecord(null), [page?.id, page?.version]);
   const savedTitle = page
     ? resolveLabel(page.title_key, page.title) || t('detail.loadingTitle', { id: pageId ?? '' })
     : t('detail.loadingTitle', { id: pageId ?? '' });
@@ -720,6 +732,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
 
           <PageView
             snapshot={page.snapshot}
+            onReadEvidence={investigation ? readEvidence : undefined}
             status={page.status}
             partial={page.partial}
             showHeader
@@ -736,6 +749,10 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
         </div>
       )}
 
+      {page && investigation && (
+        <EvidenceDrawer key={`${page.id}:${page.version}`} onClose={() => setRecord(null)}
+          item={record?.page === page.id && record.version === page.version ? record.item : null} />
+      )}
       {page && shareOpen && (
         <ReportDialog onOpenChange={setShareOpen}>
           <ShareDialog page={page} version={page.version} open onOpenChange={setShareOpen} />

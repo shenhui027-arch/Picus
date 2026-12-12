@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useMemo, useState } from 'react';
 import i18n from '../../i18n';
 import { api } from '../../lib/api';
+import { incidentReportsQuery } from '../incidents/detailQueries';
 import type { Coded } from '../../lib/coded';
 import type { StepThinking } from '../assistant/api';
 import type { Retry, Step } from '../assistant/types';
@@ -191,13 +192,11 @@ const poll = (status: ReportStatus | undefined) => (isActive(status) ? 3000 : fa
 /** The incident's latest report, its history and the auto-investigation state; polled while a report is running. */
 export function useIncidentReports(incidentId: string | number) {
   return useQuery({
-    queryKey: ['investigate', 'incident', String(incidentId)],
-    queryFn: () => api<IncidentReports>(`/investigations/incident/${incidentId}`),
+    ...incidentReportsQuery(String(incidentId)),
     refetchInterval: query => {
       const data = query.state.data;
       return isActive(data?.report?.status) || isActive(data?.group?.covered_by?.status) || isActive(data?.group?.joined_late?.status) || isActive(data?.group?.not_shown?.status) ? 3000 : false;
     },
-    retry: false,
   });
 }
 
@@ -318,16 +317,6 @@ export function useStepPages(reportId: number, runId: number | null, enabled: bo
       }
     },
   };
-}
-
-/** The steps evidence points at, by id, whichever page of the process they are on. */
-export function useStepsById(reportId: number, ids: number[], enabled: boolean) {
-  return useQuery({
-    queryKey: ['investigate', 'steps', reportId, 'ids', ids],
-    queryFn: async () => (await api<StepPage>(`/investigations/${reportId}/steps?ids=${ids.join(',')}`)).items,
-    enabled: enabled && ids.length > 0,
-    retry: false,
-  });
 }
 
 /** The newest successful call of one tool in an investigation; null when there is none. */

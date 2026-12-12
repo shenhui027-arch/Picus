@@ -32,6 +32,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	// register, so one route serves both.
 	r.Handle("GET "+base+"/{a}/{b}", "viewer", m.getTwo)
 	r.Handle("GET "+base+"/{id}/steps/{step}/thinking", "viewer", m.stepThinking)
+	r.Handle("GET "+base+"/{id}/evidence/{step}", "viewer", m.evidenceDetail)
 	r.Handle("POST "+base+"/incident/{incidentID}/run", "operator", m.run)
 	r.Handle("POST "+base+"/{id}/confirm", "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
 		m.review(w, req, user, StatusConfirmed, "investigation.confirm")
@@ -248,7 +249,7 @@ func (m *Module) steps(w http.ResponseWriter, r *http.Request, raw string) {
 			q.IDs = append(q.IDs, value)
 		}
 	}
-	report, err := getReport(r.Context(), m.pool, id)
+	runID, err := reportRunID(r.Context(), m.pool, id)
 	if errors.Is(err, errNotFound) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.report_not_found", "报告不存在")
 		return
@@ -258,8 +259,8 @@ func (m *Module) steps(w http.ResponseWriter, r *http.Request, raw string) {
 		return
 	}
 	page := agent.StepPage{Items: []agent.Step{}}
-	if report.RunID != nil {
-		if page, err = m.runner.FindSteps(r.Context(), *report.RunID, q); err != nil {
+	if runID != nil {
+		if page, err = m.runner.FindSteps(r.Context(), *runID, q); err != nil {
 			httpapi.Fail(m.log, w, r, err)
 			return
 		}
@@ -279,7 +280,7 @@ func (m *Module) stepThinking(w http.ResponseWriter, r *http.Request, _ auth.Use
 		return
 	}
 	ctx := r.Context()
-	report, err := getReport(ctx, m.pool, id)
+	runID, err := reportRunID(ctx, m.pool, id)
 	if errors.Is(err, errNotFound) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.report_not_found", "报告不存在")
 		return
@@ -288,11 +289,11 @@ func (m *Module) stepThinking(w http.ResponseWriter, r *http.Request, _ auth.Use
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	if report.RunID == nil {
+	if runID == nil {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.step_not_found", "步骤不存在")
 		return
 	}
-	thinking, err := m.runner.RunThinking(ctx, *report.RunID, stepID)
+	thinking, err := m.runner.RunThinking(ctx, *runID, stepID)
 	if errors.Is(err, agent.ErrNoStep) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.step_not_found", "步骤不存在")
 		return
