@@ -801,9 +801,7 @@
       "traces": "{{value}} 條呼叫鏈",
       "errorTraces": "{{value}} 條含錯誤",
       "restarts": "{{value}} 次重啟"
-    },
-    "foldedNormal": "其餘 {{count}} 項正常證據（已摺疊）",
-    "foldedEmpty": "{{count}} 項空結果（已摺疊）"
+    }
   },
   "table": {
     "yes": "是",

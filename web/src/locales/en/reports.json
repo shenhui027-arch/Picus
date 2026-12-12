@@ -811,9 +811,7 @@
       "errorTraces_other": "{{value}} with errors",
       "restarts_one": "{{value}} restart",
       "restarts_other": "{{value}} restarts"
-    },
-    "foldedNormal": "{{count}} normal evidence items (folded)",
-    "foldedEmpty": "{{count}} empty tool results (folded)"
+    }
   },
   "table": {
     "yes": "Yes",

@@ -801,9 +801,7 @@
       "traces": "{{value}} 条调用链",
       "errorTraces": "{{value}} 条含错误",
       "restarts": "{{value}} 次重启"
-    },
-    "foldedNormal": "其余 {{count}} 项正常证据（已折叠）",
-    "foldedEmpty": "{{count}} 项空结果（已折叠）"
+    }
   },
   "table": {
     "yes": "是",

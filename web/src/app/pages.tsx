@@ -9,7 +9,7 @@ export function usePageTranslations() {
   useEffect(() => {
     if (pathname === '/') void i18n.loadNamespaces('home');
     else if (matchPath('/incidents', pathname)) void i18n.loadNamespaces(['incidents', 'investigate']);
-    else if (matchPath('/incidents/:id', pathname)) void i18n.loadNamespaces(['incidents', 'investigate', 'postmortem', 'reports', 'silences']);
+    else if (matchPath('/incidents/:id', pathname)) void i18n.loadNamespaces(['incidents', 'investigate', 'postmortem', 'silences']);
     else if (matchPath('/reports', pathname)) void i18n.loadNamespaces('reports');
     else if (matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname)) {
       void i18n.loadNamespaces(['reports', 'investigate', 'toolsets', 'incidents']);

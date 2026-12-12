@@ -1175,7 +1175,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
       data-evidence-refs={refs.join(' ')}
       data-evidence-active={isHighlighted || undefined}
       className={cx(
-        'scroll-my-4 py-2 text-[13px] leading-5 transition-colors first:pt-0 last:pb-0 hover:bg-panel-2/25 focus-visible:outline-2 focus-visible:outline-accent-fg',
+        '@container scroll-my-4 py-2 text-[13px] leading-5 transition-colors first:pt-0 last:pb-0 hover:bg-panel-2/25 focus-visible:outline-2 focus-visible:outline-accent-fg',
         isHighlighted && 'bg-selected/70',
       )}
     >
@@ -1191,7 +1191,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
             </span>
           </Tooltip>
         )}
-        <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
+        <span className="min-w-0 max-w-full break-words rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
           {toolLabel(row.tool)}
         </span>
         {mergedCount > 1 && (
@@ -1199,10 +1199,10 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
             ×{mergedCount}
           </span>
         )}
-        <span className={cx('min-w-0 flex-1 break-words leading-5 text-fg', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
+        <span className={cx('min-w-0 flex-1 break-words leading-5 text-fg', !staticMode && '@max-[460px]:order-last @max-[460px]:flex-none @max-[460px]:w-full line-clamp-2 print:line-clamp-none')}>
           {formatFinding(row)}
         </span>
-        <RefChips refs={refs} sourceRow className="shrink-0" />
+        <RefChips refs={refs} sourceRow className="shrink-0 @max-[460px]:ms-auto" />
         {!staticMode && hasDetail && (
           <button
             type="button"
@@ -1258,7 +1258,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
         </ul>
       )}
       {normal.length > 0 && (
-        <BlockFold title={t('evidence.foldedNormal', { count: normalCount })} count={normalCount} tone="ok" borderless defaultOpen={hasHighlighted(normal)}>
+        <BlockFold title={t('evidence.state.normal')} count={normalCount} tone="ok" borderless defaultOpen={hasHighlighted(normal)}>
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {normal.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
@@ -1267,7 +1267,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
         </BlockFold>
       )}
       {empty.length > 0 && (
-        <BlockFold title={t('evidence.foldedEmpty', { count: emptyCount })} count={emptyCount} borderless defaultOpen={hasHighlighted(empty)}>
+        <BlockFold title={t('evidence.state.empty')} count={emptyCount} borderless defaultOpen={hasHighlighted(empty)}>
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {empty.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
