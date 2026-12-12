@@ -1,5 +1,6 @@
 {
   "title": "裝置與中介軟體",
+  "snapshot": "快照時間",
   "enroll": "接入新機器",
   "edgeRuntime": {
     "host": "主機版 Edge",

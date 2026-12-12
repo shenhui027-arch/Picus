@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { recordMiddlewareSnapshot } from '../../app/navApi';
 import { api, ApiError } from '../../lib/api';
 import type { IncidentTitle } from '../incidents/api';
 
@@ -123,6 +124,8 @@ export interface TopoEdge {
 }
 
 interface Graph {
+  /** Entire inventory at now, independent of the current graph filter. */
+  middleware_total?: number;
   nodes: TopoNode[] | null;
   edges: TopoEdge[] | null;
   total_nodes: number;
@@ -303,7 +306,8 @@ const retryUnlessRefused = (count: number, error: Error) => !(error instanceof A
 
 /** The graph, refreshed every 30 seconds; the previous graph stays on screen while the next one loads. */
 export function useGraph(query: GraphQuery) {
-  return useQuery({
+  const client = useQueryClient();
+  const graph = useQuery({
     queryKey: [...graphKey, query],
     queryFn: () => api<Graph>(graphPath(query)),
     // A filter naming something that no longer exists (a stale link) is answered at once; retrying it only delays the message.
@@ -311,6 +315,11 @@ export function useGraph(query: GraphQuery) {
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });
+  const snapshot = graph.isSuccess && !graph.isPlaceholderData ? graph.data : undefined;
+  useEffect(() => {
+    if (snapshot) recordMiddlewareSnapshot(client, snapshot);
+  }, [client, snapshot]);
+  return graph;
 }
 
 export function useNodeDetail(id: number | null) {
