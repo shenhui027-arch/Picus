@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import {
-  Badge, Button, DataState, Disclosure, EvidencePanel, FilterBar, GroupSummary, MissingValue,
+  Badge, Button, DataState, Disclosure, EvidencePanel, FactList, FilterBar, GroupSummary, MissingValue,
   Segmented, StatusLabel, Table, TableScroll, TBody, Td, Th, THead, TimeLabel, Tr,
 } from '../src/index';
 
@@ -16,7 +16,10 @@ export function EvidenceExample() {
   return (
     <GroupSummary title="支付接口响应超时" severity={<Badge tone="bad">P1</Badge>} count="3 起事件"
       status={<StatusLabel tone="warn">处理中</StatusLabel>}
-      metadata={<><code>payment-api</code><TimeLabel dateTime="14:26">14:26 开始</TimeLabel><Badge>示例数据</Badge></>}>
+      metadata={<><FactList layout="inline" facts={[
+        { label: '服务', value: <code>payment-api</code> },
+        { label: '开始', value: <TimeLabel dateTime="14:26">14:26</TimeLabel> },
+      ]} /><Badge>示例数据</Badge></>}>
       <Disclosure title="关联事件" summary="另有 2 起">
         <TableScroll aria-label="关联事件">
           <Table density="compact">

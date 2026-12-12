@@ -1,7 +1,17 @@
 import type { ComponentProps, ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { DetailHeader, Disclosure, EvidencePanel, GroupSummary, MissingValue, PicusProvider, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
+import { DetailHeader, Disclosure, EvidencePanel, FactList, GroupSummary, MissingValue, PicusProvider, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
+
+it('keeps linked values paired with their terms and omits an empty summary', () => {
+  expect(renderToString(<FactList facts={[]} />)).toBe('');
+  const html = renderToString(<FactList aria-label="Context" layout="inline" facts={[
+    { label: 'Primary', value: <a href="/events/7">#7</a> }, { label: 'Active', value: 0 },
+  ]} />);
+  expect(html).toContain('aria-label="Context"');
+  expect(html).toContain('<dt>Primary</dt><dd><a href="/events/7">#7</a></dd>');
+  expect(html).toContain('<dt>Active</dt><dd>0</dd>');
+});
 
 it('names each evidence region from its heading and preserves zero values, missing values and actions', () => {
   const html = renderToString(

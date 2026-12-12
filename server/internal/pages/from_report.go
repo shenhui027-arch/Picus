@@ -80,6 +80,23 @@ func literalReportTitle(title string) string {
 	return strings.NewReplacer("{{", "｛｛", "}}", "｝｝").Replace(title)
 }
 
+func prepareReportCopy(s string, limit int) string {
+	s = strings.TrimSpace(SafeText(s))
+	if limit > 0 && !short(s, limit) {
+		s = textutil.ClipRunes(s, limit-1)
+	}
+	return s
+}
+
+func inconclusiveTitle(object, name, lang string) (subject, suffix string) {
+	suffix = reportText(lang, "未得出结论", "未得出結論", "No conclusion reached")
+	name, object = strings.TrimSpace(name), strings.TrimSpace(object)
+	if name != object && !strings.HasPrefix(name, object+" ") && object != "" {
+		name = strings.TrimSpace(object + " " + name)
+	}
+	return prepareReportCopy(literalReportTitle(name), headerTitleLimit-len([]rune(suffix))-3), suffix
+}
+
 // AlertChartRef names the chart source of the alert's own signal ("prom:" + AlertChartRef), drawn
 // when the investigation cited no range query so the report still shows the metric that fired.
 const AlertChartRef = "alert-signal"
@@ -644,17 +661,20 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 	slices.Sort(refs)
 	refs = slices.Compact(refs)
 	dropped := false
-	copy := func(s string, limit int, refs []string) string {
-		s = strings.TrimSpace(SafeText(s))
-		if limit > 0 && !short(s, limit) {
-			s = textutil.ClipRunes(s, limit-1)
-		}
+	checkCopy := func(s string, refs []string) bool {
 		if IsProtocolText(s) || !safeMarkdown(s) {
 			dropped = true
-			return ""
+			return false
 		}
 		if _, _, _, err := Interpolate(s, refs, sources); err != nil {
 			dropped = true
+			return false
+		}
+		return true
+	}
+	copy := func(s string, limit int, refs []string) string {
+		s = prepareReportCopy(s, limit)
+		if !checkCopy(s, refs) {
 			return ""
 		}
 		return s
@@ -665,16 +685,10 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 		title = copy(literalReportTitle(r.Conclusion), headerTitleLimit, refs)
 	}
 	if title == "" && r.Status == "inconclusive" {
-		suffix := reportText(lang, "未得出结论", "未得出結論", "No conclusion reached")
-		name := strings.TrimSpace(cmp.Or(r.AlertName, r.Title))
-		object := strings.TrimSpace(r.Object)
-		if name != object && !strings.HasPrefix(name, object+" ") && object != "" {
-			name = strings.TrimSpace(object + " " + name)
-		}
-		if name = copy(literalReportTitle(name), headerTitleLimit-len([]rune(suffix))-3, refs); name != "" {
-			title = name + " · " + suffix
-		} else {
-			title = suffix
+		subject, suffix := inconclusiveTitle(r.Object, cmp.Or(r.AlertName, r.Title), lang)
+		title = suffix
+		if checkCopy(subject, refs) && subject != "" {
+			title = subject + " · " + suffix
 		}
 	}
 	if title == "" && r.ReportRef == "" {

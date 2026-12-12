@@ -3,6 +3,23 @@ import { cx } from './cx.js';
 
 export type EvidenceFact = { key?: string; label: ReactNode; value: ReactNode };
 
+export type FactListProps = Omit<ComponentProps<'dl'>, 'children'> & {
+  facts: readonly EvidenceFact[];
+  layout?: 'aligned' | 'inline';
+};
+
+/** Keep each term with its value when a compact row wraps. */
+export function FactList({ facts, layout = 'aligned', className, ...props }: FactListProps) {
+  if (!facts.length) return null;
+  return (
+    <dl {...props} className={cx('picus-evidence-facts', className)} data-layout={layout}>
+      {facts.map(({ key, label, value }, index) => (
+        <div key={key ?? index}><dt>{label}</dt><dd>{value}</dd></div>
+      ))}
+    </dl>
+  );
+}
+
 export type EvidencePanelProps = Omit<ComponentProps<'section'>, 'title'> & {
   title: ReactNode;
   headingLevel?: 2 | 3 | 4;
@@ -25,13 +42,7 @@ export function EvidencePanel({
         {metadata != null && <div className="picus-evidence-meta">{metadata}</div>}
       </div>
       {subject != null && <div className="picus-evidence-subject">{subject}</div>}
-      {facts && facts.length > 0 && (
-        <dl className="picus-evidence-facts">
-          {facts.map(({ key, label, value }, index) => (
-            <div key={key ?? index}><dt>{label}</dt><dd>{value}</dd></div>
-          ))}
-        </dl>
-      )}
+      {facts && <FactList facts={facts} />}
       {children != null && <div className="picus-evidence-body">{children}</div>}
       {actions != null && <div className="picus-evidence-actions">{actions}</div>}
     </section>

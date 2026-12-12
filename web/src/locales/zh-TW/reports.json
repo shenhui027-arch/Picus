@@ -17,6 +17,7 @@
   },
   "gallery": {
     "title": "報告畫廊",
+    "inconclusive": "未得出結論",
     "subtitle": "統一瀏覽根因調查、定時巡檢、健康簡報與對話生成的結構化報告。",
     "refresh": "重新整理",
     "searchLabel": "搜尋報告",

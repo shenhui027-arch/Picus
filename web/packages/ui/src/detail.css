@@ -47,6 +47,9 @@
 .picus-evidence-subject { font-weight: 550; }
 .picus-evidence-facts {
   display: grid;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
   grid-template-columns: fit-content(40%) minmax(0, 1fr);
   gap: 6px 14px;
   margin: 0;
@@ -59,6 +62,17 @@
 }
 .picus-evidence-facts dt { color: var(--picus-muted); }
 .picus-evidence-facts dd { margin: 0; min-inline-size: 0; }
+.picus-evidence-facts[data-layout="inline"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.picus-evidence-facts[data-layout="inline"] > div {
+  min-inline-size: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+}
 .picus-evidence-body { min-inline-size: 0; }
 .picus-evidence-actions { margin-block-start: auto; gap: 8px; }
 

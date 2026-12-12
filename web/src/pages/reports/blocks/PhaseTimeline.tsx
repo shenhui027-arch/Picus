@@ -4,7 +4,7 @@ import { useTimezone } from '../../../lib/session';
 import { Badge, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { usePageLabels } from '../labels';
-import { formatAbsDateTime } from '../reportDoc';
+import { formatAbsDateTime } from '../format';
 import type { TimelineBlockData } from '../types';
 import {
   buildPhaseTimeline,

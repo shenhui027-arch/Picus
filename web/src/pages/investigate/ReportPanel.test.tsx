@@ -4,6 +4,7 @@ import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
+import { ApiError } from '../../lib/api';
 import { TooltipProvider } from '../../ui';
 import { ReportPanel } from './ReportPanel';
 
@@ -26,9 +27,11 @@ function renderReport(role: string, status: string) {
   client.setQueryData(['me'], { role });
   client.setQueryData(['investigate', 'incident', '24'], {
     report: {
-      id: 90, status, run_id: null, reason_code: '', root_cause: 'Connection refused', object: 'payments',
+      id: 90, incident_id: 24, status, run_id: null, reason_code: '', root_cause: 'Connection refused', object: 'payments',
       gaps: ['No trace coverage'], refutation_checks: [{ check: 'Check for retries', result: 'inconclusive', refs: [] }],
-      tool_calls: 0, duration_ms: 300, window_start: null, window_end: null, created_at: '2026-11-01T08:05:00Z',
+      tool_calls: 1, duration_ms: 300, window_start: '2026-11-01T07:30:00Z', window_end: '2026-11-01T08:00:00Z', created_at: '2026-11-01T08:05:00Z',
+      evidence: [{ ref: 'E1', step_id: 1, tool: 'logs', finding: 'Three refused requests' }],
+      actions: [{ kind: 'readonly', title: 'Inspect upstream logs' }],
     },
     history: [], auto: { model_configured: true },
   });
@@ -36,10 +39,16 @@ function renderReport(role: string, status: string) {
   client.setQueryData(['pages', 'detail', 91, 'current'], {
     snapshot: { sources: [], blocks: [{ key: 'errors', type: 'chart', state: 'missing', title: 'Errors by service' }] },
   });
+  return renderPanel(client, 24);
+}
+
+function renderPanel(client: QueryClient, incidentId: number, reportId?: number) {
   return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <MemoryRouter><TooltipProvider><ReportPanel incidentId={24} /></TooltipProvider></MemoryRouter>
+        <MemoryRouter initialEntries={[`/incidents/${incidentId}${reportId == null ? '' : '?report=' + reportId}`]}>
+          <TooltipProvider><ReportPanel incidentId={incidentId} /></TooltipProvider>
+        </MemoryRouter>
       </QueryClientProvider>
     </I18nextProvider>,
   );
@@ -52,9 +61,91 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   expect(operator).toContain(i18n.t('reports:checklist.passedSummary', { passed: 0, total: 1 }));
   expect(operator).toContain('No trace coverage');
   expect(operator).toContain(confirm);
+  expect(operator).toContain('Three refused requests');
+  expect(operator).toContain('Inspect upstream logs');
+  expect(operator.indexOf('Three refused requests')).toBeLessThan(operator.indexOf('Inspect upstream logs'));
+  expect(operator.indexOf('Inspect upstream logs')).toBeLessThan(operator.indexOf(confirm));
+  expect(operator).not.toContain(i18n.t('investigate:panel.faultTimeline'));
   expect(operator.indexOf('No trace coverage')).toBeLessThan(operator.indexOf(confirm));
   expect(operator).toContain('Errors by service');
   expect(operator).toContain(i18n.t('reports:blocks.missingData'));
   expect(renderReport('viewer', 'awaiting_review')).not.toContain(confirm);
-  expect(renderReport('operator', 'confirmed')).not.toContain(i18n.t('investigate:panel.candidate'));
+  const confirmed = renderReport('operator', 'confirmed');
+  expect(confirmed).not.toContain(i18n.t('investigate:panel.candidate'));
+  expect(confirmed).toContain(i18n.t('investigate:panel.humanConfirmed'));
+});
+
+it('identifies the incident linked to a group report independently of the primary incident', () => {
+  const client = new QueryClient();
+  client.setQueryData(['me'], { role: 'viewer' });
+  client.setQueryData(['investigate', 'incident', '808'], {
+    report: null, history: [], auto: { model_configured: true },
+    group: { group_id: 309, covered_by: { incident_id: 822, report_id: 441, status: 'investigating' } },
+  });
+  const panel = renderPanel(client, 808);
+  expect(panel).toContain('#309');
+  expect(panel).toContain(i18n.t('investigate:panel.linkedIncident'));
+  expect(panel).toContain('#822');
+  expect(panel).toContain('href="/incidents/822?report=441#investigation"');
+  expect(panel).not.toContain(i18n.t('investigate:startOwn', { id: 808 }));
+});
+
+it('keeps an explicit report pinned while resolving its current incident, even if history is stale', () => {
+  const client = new QueryClient();
+  client.setQueryData(['me'], { role: 'operator' });
+  const requested = {
+    id: 441, incident_id: 808, status: 'awaiting_review', trigger: 'auto', root_cause: 'Original finding',
+    run_id: null, reason_code: '', created_at: '2026-11-01T08:05:00Z', duration_ms: 300, tool_calls: 0,
+  };
+  const latest = { ...requested, id: 901, incident_id: 822, root_cause: 'Unrelated finding' };
+  client.setQueryData(['investigate', 'incident', '822'], {
+    report: latest, history: [latest], auto: { model_configured: true },
+    group: { group_id: 309, covered_by: { incident_id: 827, report_id: 999, status: 'confirmed' } },
+  });
+  const loading = renderPanel(client, 822, 441);
+  expect(loading).toContain(i18n.t('investigate:loading'));
+  expect(loading).not.toContain('#999');
+  expect(loading).not.toContain(latest.root_cause);
+
+  client.setQueryData(['investigate', 'report', 441], requested);
+  const moved = renderPanel(client, 822, 441);
+  expect(moved).toContain('href="/incidents/808?report=441#investigation"');
+  expect(moved).not.toContain('#999');
+  expect(moved).not.toContain(latest.root_cause);
+  expect(moved).not.toContain(requested.root_cause);
+  expect(moved).not.toContain(i18n.t('investigate:review.confirmButton'));
+  expect(moved).not.toContain(i18n.t('investigate:rerun'));
+
+  client.setQueryData(['investigate', 'incident', '808'], {
+    report: null, history: [], auto: { model_configured: true },
+    group: { group_id: 309, covered_by: { incident_id: 822, report_id: 441, status: 'investigating' } },
+  });
+  const linked = renderPanel(client, 808, 441);
+  expect(linked).toContain(requested.root_cause);
+  expect(linked).not.toContain('href="/incidents/822?report=441#investigation"');
+});
+
+it('does not silently follow the latest report when an explicit ID is invalid', () => {
+  const client = new QueryClient();
+  client.setQueryData(['investigate', 'incident', '822'], {
+    report: null, history: [], auto: {}, group: { group_id: 309, covered_by: { incident_id: 827, report_id: 999 } },
+  });
+  const panel = renderPanel(client, 822, 0);
+  expect(panel).toContain(i18n.t('investigate:panel.showCurrent'));
+  expect(panel).not.toContain('#999');
+});
+
+it.each([403, 404])('offers retry without substituting another report on HTTP %i', async status => {
+  const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+  client.setQueryData(['me'], { role: 'operator' });
+  client.setQueryData(['investigate', 'incident', '822'], {
+    report: null, history: [], auto: { model_configured: true },
+    group: { group_id: 309, covered_by: { incident_id: 827, report_id: 999, status: 'confirmed' } },
+  });
+  await client.prefetchQuery({ queryKey: ['investigate', 'report', 441], queryFn: () => Promise.reject(new ApiError(status, 'Unavailable')) });
+  const panel = renderPanel(client, 822, 441);
+  expect(panel).toContain('#441');
+  expect(panel).toContain(i18n.t('investigate:retry'));
+  expect(panel).not.toContain('#999');
+  expect(panel).not.toContain(i18n.t('investigate:startOwn', { id: 822 }));
 });

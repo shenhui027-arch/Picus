@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { recordHostSnapshot, recordMiddlewareSnapshot } from '../../app/navApi';
 import { api, ApiError } from '../../lib/api';
 import type { HomeChanges } from '../home/api';
 import type { Incident } from '../incidents/api';
@@ -165,7 +166,16 @@ const devicesKey = ['devices'];
 
 /** All devices, refreshed every 10 seconds so online status stays current. */
 export function useDevices() {
-  return useQuery({ queryKey: devicesKey, queryFn: () => api<DeviceList>('/devices'), refetchInterval: 10_000 });
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: devicesKey,
+    queryFn: async () => {
+      const list = await api<DeviceList>('/devices');
+      recordHostSnapshot(client, list);
+      return list;
+    },
+    refetchInterval: 10_000,
+  });
 }
 
 /** Devices whose owner granted skill tools but whose Edge could not load its connections file, so every host tool there is refused. */
@@ -410,6 +420,7 @@ export const endpointText = ({ address, port }: PeerEndpoint) => (port > 0 ? `${
 interface MiddlewareList {
   items: MiddlewareInstance[] | null;
   total: number;
+  middleware_total?: number;
   now: string;
 }
 
@@ -435,7 +446,6 @@ export function useHostChanges(deviceId: number) {
 }
 
 export const middlewarePageSize = 50;
-const middlewareCountKey = ['assets', 'middleware', 'count'] as const;
 
 export function useMiddlewareList(q: string, page: number) {
   const client = useQueryClient();
@@ -445,7 +455,7 @@ export function useMiddlewareList(q: string, page: number) {
     queryKey: ['assets', 'middleware', 'list', q, page],
     queryFn: async () => {
       const list = await api<MiddlewareList>(`/assets/middleware?${params}`);
-      if (!q) client.setQueryData(middlewareCountKey, list.total);
+      recordMiddlewareSnapshot(client, { now: list.now, middleware_total: list.middleware_total ?? (q ? undefined : list.total) });
       return list;
     },
     ...assetPoll,
@@ -453,20 +463,15 @@ export function useMiddlewareList(q: string, page: number) {
   });
 }
 
-/** How many instances there are in all, for the tab's count. */
-export function useMiddlewareCount() {
-  return useQuery({
-    queryKey: middlewareCountKey,
-    queryFn: () => api<MiddlewareList>('/assets/middleware?page=1&page_size=1').then(list => list.total),
-    staleTime: 30_000,
-    ...assetPoll,
-  });
-}
-
 export function useMiddlewareInstance(id: number) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: ['assets', 'middleware', id],
-    queryFn: () => api<{ instance: MiddlewareInstance; now: string }>(`/assets/middleware/${id}`),
+    queryFn: async () => {
+      const detail = await api<{ instance: MiddlewareInstance; now: string; middleware_total?: number }>(`/assets/middleware/${id}`);
+      recordMiddlewareSnapshot(client, detail);
+      return detail;
+    },
     ...assetPoll,
     // A missing instance stays missing; asking again only delays saying so.
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,

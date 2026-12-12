@@ -3,7 +3,7 @@ import { ChevronRight, Crown, GitMerge, Repeat2, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { GroupSummary } from '../../../packages/ui/src/detail.js';
+import { FactList, GroupSummary } from '../../../packages/ui/src/detail.js';
 import { formatDuration } from '../../lib/format';
 import { useCanOperate } from '../../lib/session';
 import { Badge, BlockError, Button, Expand, Input, Popover, PopoverContent, PopoverTrigger, SkeletonRows, Tooltip } from '../../ui';
@@ -15,25 +15,49 @@ import { incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 /** One reason in the reader's language. `t` is the incidents namespace. */
 export function reasonText(reason: Reason, t: TFunction): string {
   const params = reason.params ?? {};
-  const path = Array.isArray(params.path) ? (params.path as string[]).join(' → ') : '';
-  const labels = Array.isArray(params.labels) ? (params.labels as string[]).join(', ') : '';
-  const seconds = typeof params.seconds === 'number' ? params.seconds : 0;
+  // A saved topology path gives node order, but does not give the direction of a call.
+  const path = Array.isArray(params.path) && params.path.every(node => typeof node === 'string' && node.trim())
+    ? params.path.join(' — ') : '';
+  const labels = Array.isArray(params.labels) ? params.labels.join(', ') : '';
+  const missing = t('group.incomplete');
+  if (reason.code === 'close_in_time' && typeof params.seconds !== 'number'
+    || reason.code === 'shared_labels' && !labels
+    || reason.code === 'peer_label' && (!params.label || !params.value)
+    || reason.code === 'bridged' && !params.via
+    || reason.code === 'observed' && !params.ref
+    || reason.code === 'primary_cause' && !params.dependents) return missing;
   return t(`group.reason.${reason.code}`, {
-    defaultValue: reason.code,
-    path,
+    defaultValue: missing,
+    path: path || t('group.pathMissing'),
     labels,
-    label: params.label ?? '',
-    value: params.value ?? '',
-    gap: formatDuration(seconds * 1000),
-    count: typeof params.dependents === 'number' ? params.dependents : 0,
-    id: params.via ?? '',
-    ref: params.ref ?? '',
+    label: params.label,
+    value: params.value,
+    gap: typeof params.seconds === 'number' ? formatDuration(params.seconds * 1000) : '',
+    count: typeof params.dependents === 'number' ? params.dependents : undefined,
+    id: params.via,
+    ref: params.ref,
   });
 }
 
-/** The main reason of a membership: its strongest signal (the others only add to it). */
-function mainReason(member: GroupMember): Reason | undefined {
-  return member.reasons.find(r => !['shared_labels', 'close_in_time', 'topology_unknown'].includes(r.code)) ?? member.reasons[0];
+/** A manual placement has no inferred link. A bridge records a merge, not a direct match. */
+export function membershipEvidence(member: Pick<GroupMember, 'source' | 'reasons' | 'related_to' | 'id'>, t: TFunction) {
+  if (member.source === 'manual') return { text: t('group.reason.manual') };
+  const bridge = member.reasons.find(r => r.code === 'bridged');
+  if (bridge) {
+    const via = bridge.params?.via;
+    return { text: reasonText(bridge, t), related: typeof via === 'number' && via !== member.id ? via : undefined };
+  }
+  const parts: string[] = [];
+  if (member.source === 'investigation') {
+    const report = member.reasons.find(r => r.code === 'investigation')?.params?.report;
+    parts.push(report ? t('group.investigationReport', { report }) : t('group.reason.investigation'));
+  }
+  for (const reason of member.reasons) {
+    if (reason.code !== 'investigation' && reason.code !== 'manual') parts.push(reasonText(reason, t));
+  }
+  const related = member.related_to !== member.id ? member.related_to : null;
+  const evidence = parts.join(' · ') || t('group.incomplete');
+  return related ? { related, text: t('group.relatedTo', { id: related }), evidence } : { text: evidence };
 }
 
 export function FlappingBadge({ member }: { member: Pick<GroupMember, 'flapping'> }) {
@@ -57,39 +81,30 @@ function offset(group: IncidentGroup, incident: Incident): string {
   return ms < 60_000 ? '' : `+${formatDuration(ms)}`;
 }
 
-/** Why a member is in the group, in one line, with the member it relates to. */
-function Why({ group, member }: { group: IncidentGroup; member: GroupMember }) {
-  const { t } = useTranslation('incidents');
-  const origin = useIncidentOrigin();
-  const main = mainReason(member);
-  const unknown = member.reasons.some(r => r.code === 'topology_unknown');
-  if (!main) return null;
-  const other = group.members.find(m => m.id === member.related_to);
-  return (
-    <span className="text-muted">
-      {reasonText(main, t)}
-      {other && <> · <Link to={`/incidents/${other.id}`} state={origin} className="relative z-10 text-muted underline decoration-line-strong underline-offset-2 hover:text-fg">#{other.id}</Link></>}
-      {member.source === 'manual' && <> · {t('group.source.manual')}</>}
-      {member.source === 'investigation' && <> · {t('group.source.investigation')}</>}
-      {unknown && main.code !== 'topology_unknown' && <> · <span className="text-dim">{t('group.reason.topology_unknown')}</span></>}
-    </span>
-  );
-}
-
 /** The members of a group as compact rows; the current incident (on its detail page) is marked, not linked. */
 export function GroupMembers({ group, current, className }: { group: IncidentGroup; current?: number; className?: string }) {
   const { t } = useTranslation('incidents');
   const origin = useIncidentOrigin();
+  const memberIds = new Set(group.members.map(m => m.id));
+  const decision = group.log?.find(entry => entry.kind === 'primary');
+  const reason = decision?.incident_id === group.primary_id ? decision.detail.reason : undefined;
+  const basis = group.primary_pinned ? t('group.pinned')
+    : reason && reason.code !== 'primary_only' ? reasonText(reason, t) : null;
   return (
-    <ul className={cx('text-[13px] leading-5', className)}>
-      {group.members.map(member => {
-        const primary = member.id === group.primary_id;
-        const title = incidentTitle(member, t);
-        return (
-          <li key={member.id} className={cx('ui-reveal relative flex items-start gap-2.5 border-t border-panel-2 px-4 py-2 first:border-t-0', member.id === current && 'bg-selected')}>
-            <span className="incident-severity mt-px shrink-0"><SeverityBadge severity={member.severity} /></span>
-            <span className="min-w-0 flex-1">
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+    <div className={className}>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-xs text-muted">
+        {basis && <FactList layout="inline" facts={[{ label: t('group.primaryBecause'), value: <span className="text-fg">{basis}</span> }]} />}
+        <span>{t('group.correlationOnly')}</span>
+      </div>
+      <ul className="text-[13px] leading-5">
+        {group.members.map(member => {
+          const primary = member.id === group.primary_id;
+          const { related, text, evidence } = membershipEvidence(member, t);
+          const title = <><span className="tabular-nums text-muted">#{member.id}</span> {incidentTitle(member, t)}</>;
+          return (
+            <li key={member.id} className={cx('incident-member grid items-start gap-x-2.5 gap-y-0.5 border-t border-panel-2 px-4 py-2 first:border-t-0', member.id === current && 'bg-selected')}>
+              <span className="incident-severity mt-px shrink-0"><SeverityBadge severity={member.severity} /></span>
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                 {member.id === current
                   ? <span className="font-medium">{title}</span>
                   : <Link to={`/incidents/${member.id}`} state={origin} className="font-medium text-fg hover:underline">{title}</Link>}
@@ -100,19 +115,25 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
                 )}
                 <FlappingBadge member={member} />
               </span>
-              {(member.reasons.length > 0 || member.source !== 'auto') && <span className="block text-xs"><Why group={group} member={member} /></span>}
-            </span>
-            <span className="flex max-w-[55%] shrink-0 flex-wrap items-center justify-end gap-2 text-xs tabular-nums text-dim">
-              {offset(group, member)}
-              <IncidentStatusPill status={member.status} incident={member} />
-            </span>
-          </li>
-        );
-      })}
-      {group.member_count > group.members.length && (
-        <li className="border-t border-panel-2 px-4 py-2 text-xs text-dim">{t('group.more', { count: group.member_count - group.members.length })}</li>
-      )}
-    </ul>
+              <span className="incident-member-state flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted">
+                {offset(group, member)}
+                {member.firing_count > 0 && <span className="text-bad-text">{t('group.firingAlerts', { count: member.firing_count })}</span>}
+                <IncidentStatusPill status={member.status} incident={member} />
+              </span>
+              <span className="col-start-2 col-end-[-1] min-w-0 text-xs text-muted">
+                {related && memberIds.has(related) && related !== current
+                  ? <Link to={`/incidents/${related}`} state={origin} className="underline decoration-line-strong underline-offset-2 hover:text-fg">{text}</Link>
+                  : text}
+                {evidence && <> · {evidence}</>}
+              </span>
+            </li>
+          );
+        })}
+        {group.member_count > group.members.length && (
+          <li className="border-t border-panel-2 px-4 py-2 text-xs text-dim">{t('group.more', { count: group.member_count - group.members.length })}</li>
+        )}
+      </ul>
+    </div>
   );
 }
 
@@ -179,14 +200,27 @@ function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup 
 }
 
 // The list may return a prefix of the group. Only report totals for a complete set.
-export function memberProgress<T extends Pick<GroupMember, 'status'>>(members: readonly T[], total: number) {
+export function memberProgress<T extends Pick<GroupMember, 'status' | 'firing_count'>>(members: readonly T[], total: number) {
   const active = members.filter(m => m.status === 'firing' || m.status === 'acknowledged');
   const counts = members.length === total ? {
     active: active.length,
     resolved: members.filter(m => m.status === 'resolved').length,
     closed: members.filter(m => m.status === 'closed').length,
   } : null;
-  return { firstActive: active[0], counts };
+  return { firstActive: members.find(m => m.firing_count > 0) ?? active[0], counts };
+}
+
+/** Alert activity is independent of incident handling, including after a manual resolution. */
+export function ActiveMember({ member, current }: { member: GroupMember; current?: number }) {
+  const { t } = useTranslation('incidents');
+  const origin = useIncidentOrigin();
+  const label = t(member.firing_count > 0 ? 'group.firingMember' : 'group.activeMember', { id: member.id });
+  if (member.id === current) return <div className={member.firing_count > 0 ? 'text-bad-text' : 'text-muted'}>{label}</div>;
+  return (
+    <Link to={`/incidents/${member.id}`} state={origin} className="relative z-10 block text-accent-fg hover:underline">
+      {label} · {incidentTitle(member, t)}
+    </Link>
+  );
 }
 
 export function GroupPanel({ incident, group }: { incident: Incident; group: IncidentGroup | null }) {
@@ -199,7 +233,6 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
   const primary = incident.id === group.primary_id;
   const lead = group.members.find(m => m.id === group.primary_id);
   const { firstActive, counts } = memberProgress(group.members, group.member_count);
-  const lastPrimary = group.log?.find(entry => entry.kind === 'primary');
   const title = t('group.title', { id: group.id });
   const leadLabel = t('group.primarySummary', { id: group.primary_id });
   return (
@@ -223,20 +256,13 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
           {open ? t('group.collapse') : t('group.expand')}
         </Button>}
       >
-        {firstActive && firstActive.id !== group.primary_id && firstActive.id !== incident.id && (
-          <Link to={`/incidents/${firstActive.id}`} state={origin} className="block text-accent-fg hover:underline">
-            {t('group.activeMember', { id: firstActive.id })} · {incidentTitle(firstActive, t)}
-          </Link>
+        {firstActive && (firstActive.id !== group.primary_id || firstActive.firing_count > 0 && firstActive.status !== 'firing') && (
+          <ActiveMember member={firstActive} current={incident.id} />
         )}
       </GroupSummary>
       <Expand open={open}>
         <div className="border-t border-line">
           <GroupMembers group={group} current={incident.id} />
-          {lastPrimary?.detail.reason && (
-            <p className="border-t border-panel-2 px-4 py-2 text-xs text-muted">
-              {t('group.primaryBecause', { reason: reasonText(lastPrimary.detail.reason, t) })}
-            </p>
-          )}
           {canOperate && (
             <div className="flex flex-wrap justify-end gap-1 border-t border-line px-3 py-2">
               {!primary && <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'primary' })}><Crown size={14} aria-hidden />{t('group.makePrimary')}</Button>}

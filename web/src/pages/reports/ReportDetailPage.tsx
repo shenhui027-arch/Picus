@@ -21,7 +21,7 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { useIsAdmin, useTimezone } from '../../lib/session';
@@ -60,16 +60,12 @@ import {
   rememberDeletedPage,
   useDeletePage,
   useFillReportCharts,
-  usePageDetail,
+  type usePageDetail,
   useRestorePage,
 } from './api';
 import { PageView } from './blocks/PageView';
-import { downloadOfflineHtml } from './exportHtml';
 import { useEvidenceToolLabel, usePageLabels } from './labels';
-import './print.css';
-import { ReportPrintView } from './ReportPrintView';
-import { SaveTemplateDialog } from './SaveTemplateDialog';
-import { ShareDialog } from './ShareDialog';
+import { ReportDialog, SaveTemplateDialog, ShareDialog } from './ReportDialog';
 import { SubscriptionControl, SubscriptionTargetBadge } from './SubscriptionControl';
 
 function DetailSkeleton({ label }: { label: string }) {
@@ -89,7 +85,11 @@ function DetailSkeleton({ label }: { label: string }) {
   );
 }
 
-export function ReportDetailPage() {
+export function ReportDetailPage({ pageId, versionNum, detail }: {
+  pageId: number | null;
+  versionNum: number | null;
+  detail: ReturnType<typeof usePageDetail>;
+}) {
   const { t, i18n } = useTranslation('reports');
   const { t: tInvestigate } = useTranslation('investigate');
   const { resolveLabel } = usePageLabels();
@@ -98,23 +98,6 @@ export function ReportDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const isAdmin = useIsAdmin();
-  const { id: rawId, version: rawVersion } = useParams<{ id: string; version?: string }>();
-  const [searchParams] = useSearchParams();
-  const printMode = searchParams.get('print') === '1';
-  const printLayout = searchParams.get('layout') === 'document' ? 'document' : 'slides';
-
-  const pageId = useMemo(() => {
-    const n = Number.parseInt(rawId ?? '', 10);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }, [rawId]);
-
-  const versionNum = useMemo(() => {
-    if (!rawVersion) return null;
-    const n = Number.parseInt(rawVersion, 10);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }, [rawVersion]);
-
-  const detail = usePageDetail(pageId, versionNum);
   const deletePage = useDeletePage();
   const restorePage = useRestorePage();
   const fillCharts = useFillReportCharts();
@@ -124,6 +107,7 @@ export function ReportDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [exportingHtml, setExportingHtml] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
+  const moreActions = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
 
@@ -237,7 +221,9 @@ export function ReportDetailPage() {
     if (!page || exportingHtml) return;
     setExportingHtml(true);
     try {
-      const exported = await fetchVersionExport(page.id, page.version);
+      const [exported, { downloadOfflineHtml }] = await Promise.all([
+        fetchVersionExport(page.id, page.version), import('./exportHtml'),
+      ]);
       await downloadOfflineHtml(exported, queryClient);
       toast({ title: t('export.htmlDownloaded'), tone: 'ok' });
     } catch (err) {
@@ -251,8 +237,9 @@ export function ReportDetailPage() {
     if (!page || exportingWord) return;
     setExportingWord(true);
     try {
-      const exported = await fetchVersionExport(page.id, page.version);
-      const { downloadReportWord } = await import('./reportWord');
+      const [exported, { downloadReportWord }] = await Promise.all([
+        fetchVersionExport(page.id, page.version), import('./reportWord'),
+      ]);
       await downloadReportWord(exported, {
         templateKey: page.template_key,
         language: exported.language || i18n.resolvedLanguage || i18n.language,
@@ -264,6 +251,31 @@ export function ReportDetailPage() {
       setExportingWord(false);
     }
   };
+
+  const statusBadge = useMemo<{ label: string; tone: Tone } | null>(() => {
+    if (!page) return null;
+    if (page.snapshot.header.review === 'draft') {
+      return { label: t('doc.cover.review.draft'), tone: 'neutral' };
+    }
+    if (page.snapshot.header.review === 'confirmed') {
+      return { label: t('doc.cover.review.confirmed'), tone: 'ok' };
+    }
+    const raw = (page.status ?? '').trim().toLowerCase();
+    if (!raw) return null;
+    const label =
+      t(`table.values.${raw}`, { defaultValue: '' }) ||
+      t(`doc.statuses.${raw}`, { defaultValue: '' });
+    if (!label) return null;
+    const tone: Tone =
+      raw === 'confirmed' || raw === 'done' || raw === 'completed' || raw === 'passed' || raw === 'resolved'
+        ? 'ok'
+        : raw === 'awaiting_review' || raw === 'inconclusive' || raw === 'partial'
+          ? 'warn'
+          : raw === 'rejected' || raw === 'failed'
+            ? 'bad'
+            : 'neutral';
+    return { label, tone };
+  }, [page, t]);
 
   if (pageId === null) {
     return (
@@ -283,36 +295,6 @@ export function ReportDetailPage() {
         <EmptyState title={t('detail.invalidTitle')}>{t('detail.invalidHint')}</EmptyState>
       </Page>
     );
-  }
-
-  if (printMode) {
-    if (versionNum !== null) {
-      return (
-        <ReportPrintView
-          pageId={pageId}
-          version={versionNum}
-          backTo={`/reports/${pageId}/v/${versionNum}`}
-          initialLayout={printLayout}
-        />
-      );
-    }
-    if (page) {
-      return (
-        <ReportPrintView
-          pageId={pageId}
-          version={page.version}
-          backTo={`/reports/${pageId}`}
-          initialLayout={printLayout}
-        />
-      );
-    }
-    if (detail.isPending) {
-      return (
-        <Page>
-          <DetailSkeleton label={t('common:loading')} />
-        </Page>
-      );
-    }
   }
 
   const is404 = detail.error instanceof ApiError && detail.error.status === 404;
@@ -345,30 +327,6 @@ export function ReportDetailPage() {
       templateLabel.trim() !== kindLabel.trim() &&
       templateLabel.trim() !== pageTitle.trim(),
   );
-  const statusBadge = useMemo<{ label: string; tone: Tone } | null>(() => {
-    if (!page) return null;
-    if (page.snapshot.header.review === 'draft') {
-      return { label: t('doc.cover.review.draft'), tone: 'neutral' };
-    }
-    if (page.snapshot.header.review === 'confirmed') {
-      return { label: t('doc.cover.review.confirmed'), tone: 'ok' };
-    }
-    const raw = (page.status ?? '').trim().toLowerCase();
-    if (!raw) return null;
-    const label =
-      t(`table.values.${raw}`, { defaultValue: '' }) ||
-      t(`doc.statuses.${raw}`, { defaultValue: '' });
-    if (!label) return null;
-    const tone: Tone =
-      raw === 'confirmed' || raw === 'done' || raw === 'completed' || raw === 'passed' || raw === 'resolved'
-        ? 'ok'
-        : raw === 'awaiting_review' || raw === 'inconclusive' || raw === 'partial'
-          ? 'warn'
-          : raw === 'rejected' || raw === 'failed'
-            ? 'bad'
-            : 'neutral';
-    return { label, tone };
-  }, [page, t]);
   const canSaveTemplate = Boolean(page && page.template_key && !page.partial);
   const saveTemplateDisabledTip = !page?.template_key
     ? t('personalTemplates.noBaseTemplate')
@@ -528,7 +486,7 @@ export function ReportDetailPage() {
             <DropdownMenu>
               <Tooltip content={t('detail.moreActions')}>
                 <DropdownMenuTrigger asChild>
-                  <IconButton label={t('detail.moreActions')} tooltip={false}>
+                  <IconButton ref={moreActions} label={t('detail.moreActions')} tooltip={false}>
                     <MoreHorizontal size={14} aria-hidden />
                   </IconButton>
                 </DropdownMenuTrigger>
@@ -754,21 +712,15 @@ export function ReportDetailPage() {
         </div>
       )}
 
-      {page && (
-        <ShareDialog
-          page={page}
-          version={page.version}
-          open={shareOpen}
-          onOpenChange={setShareOpen}
-        />
+      {page && shareOpen && (
+        <ReportDialog onOpenChange={setShareOpen}>
+          <ShareDialog page={page} version={page.version} open onOpenChange={setShareOpen} />
+        </ReportDialog>
       )}
-
-      {page && (
-        <SaveTemplateDialog
-          page={page}
-          open={saveTplOpen}
-          onOpenChange={setSaveTplOpen}
-        />
+      {page && saveTplOpen && (
+        <ReportDialog trigger={moreActions} onOpenChange={setSaveTplOpen}>
+          <SaveTemplateDialog page={page} open onOpenChange={setSaveTplOpen} />
+        </ReportDialog>
       )}
 
       <ConfirmDialog

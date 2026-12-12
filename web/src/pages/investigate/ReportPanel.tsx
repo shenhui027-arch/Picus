@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { Coded } from '../../lib/coded';
-import { formatAgo, formatClock, formatNumber } from '../../lib/format';
+import { formatClock, formatNumber } from '../../lib/format';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import { formatTokens } from '../../lib/tokens';
 import {
@@ -41,7 +41,7 @@ import { ReportLanguageBadge } from '../reports/ReportLanguageBadge';
 import { KvBlock } from '../reports/blocks/CoreBlocks';
 import { localizeSnapshotBlocks, PageBlockCard } from '../reports/blocks/PageView';
 import { usePageLabels } from '../reports/labels';
-import { Disclosure } from '../../../packages/ui/src/detail';
+import { Disclosure, FactList } from '../../../packages/ui/src/detail';
 import { reportTone } from './reportTone';
 import './investigation.css';
 import { BlockFold, PageRenderContext, type RefSourceMeta } from '../reports/blocks/RichText';
@@ -51,7 +51,6 @@ import type {
   EvidenceBlockData,
   KvBlockData,
   TimelineBlockData,
-  TimelineEvent,
   TopologyBlockData,
 } from '../reports/types';
 import {
@@ -622,29 +621,31 @@ function Actions({ report }: { report: Report }) {
   if (actions.length === 0 && unlinked.length === 0) return null;
   return (
     <div>
-      <Heading>{t('title')}<Truncated report={report} field="actions" /></Heading>
-      <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[13px] leading-[22px]">
+      <Heading>{t('title')}<Truncated report={report} field="actions" />
+        {actions.some(action => action.request_id == null) && <span className="ms-2 text-xs font-normal text-muted">{t('notice')}</span>}
+      </Heading>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[14px] leading-[22px]">
         {actions.map((action, index) => {
           const result = action.request_id === undefined ? undefined : results.find(item => item.id === action.request_id);
           const commandTruncated = report.truncated_fields?.includes(`actions[${index}].command`) ?? false;
           return (
-            <li key={index} className="flex flex-col gap-2 rounded-lg border border-panel-2 bg-bg/40 px-3 py-2.5">
+            <li key={index} className="investigation-action">
               <div className="flex flex-wrap items-start justify-between gap-x-2.5 gap-y-1.5">
                 <div className="flex min-w-0 flex-[1_1_220px] flex-wrap items-center gap-2">
                   <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
-                  <span className="min-w-0 flex-1 break-words font-medium leading-5 text-fg">
+                  <span className="min-w-0 flex-1 break-words font-normal leading-5 text-fg">
                     {action.title}
                     <Truncated report={report} field={`actions[${index}].title`} />
                   </span>
                 </div>
-                <div className="shrink-0">
-                  {!action.request_id
-                    ? <span className="inline-flex rounded border border-dashed border-line px-1.5 py-px text-xs leading-5 text-dim">{t('manual')}</span>
-                    : !result && <Link to={`/approvals?scope=all&id=${action.request_id}`} className="text-xs text-accent-fg hover:underline">{t('filed')} <span className="font-mono">#{action.request_id}</span></Link>}
-                </div>
+                {action.request_id != null && !result && (
+                  <Link to={`/approvals?scope=all&id=${action.request_id}`} className="shrink-0 text-xs text-accent-fg hover:underline">
+                    {t('filed')} <span className="font-mono">#{action.request_id}</span>
+                  </Link>
+                )}
               </div>
               {action.command && (
-                <div className="flex items-start gap-2 rounded-md border border-line bg-code-bg px-2.5 py-2">
+                <div className="investigation-command">
                   <Terminal size={13} aria-hidden className="mt-0.5 shrink-0 text-dim" />
                   <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:thin]">
                     <code className="block whitespace-pre-wrap font-mono text-xs leading-[18px] text-code-fg">{action.command}</code>
@@ -716,13 +717,24 @@ function HistorySelect({ history, latestId, value, onChange }: { history: Histor
           <SelectContent>
             {history.map(entry => (
               <SelectItem key={entry.id} value={String(entry.id)}>
-                {formatClock(entry.created_at, timezone, true)} · {t(`status.${entry.status}`, { defaultValue: entry.status })} · {t(`trigger.${entry.trigger}`)}{entry.id === latestId ? t('latestMark') : ''}
+                #{entry.id} · {formatClock(entry.created_at, timezone, true)} · {t(`status.${entry.status}`, { defaultValue: entry.status })} · {t(`trigger.${entry.trigger}`)}{entry.id === latestId ? t('latestMark') : ''}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
     </div>
+  );
+}
+
+function ReportFacts({ reportId, incidentId, groupId }: { reportId: number; incidentId: number | string; groupId?: number }) {
+  const { t } = useTranslation('investigate');
+  return (
+    <FactList layout="inline" className="text-xs" facts={[
+      ...(groupId ? [{ label: t('group.faultGroup'), value: `#${groupId}` }] : []),
+      { label: t('panel.report'), value: `#${reportId}` },
+      { label: t('panel.linkedIncident'), value: `#${incidentId}` },
+    ]} />
   );
 }
 
@@ -770,7 +782,7 @@ function RunButton({ secondary, incidentId, canOperate, label, onStarted }: { se
 }
 
 function shortHeadline(text: string, maxRunes = 40): string {
-  const clean = extractInlineRefs(text).clean.split(/[。\n]/)[0].trim();
+  const clean = extractInlineRefs(text).clean.split(/(?<=。)|\n/)[0].trim();
   const chars = [...clean];
   if (chars.length <= maxRunes) return clean;
   return `${chars.slice(0, maxRunes - 1).join('')}…`;
@@ -791,7 +803,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const [wantSteps, setWantSteps] = useState(false);
   const [showProcess, setShowProcess] = useState(false);
   const [showFullConclusion, setShowFullConclusion] = useState(false);
-  const [openGaps, setOpenGaps] = useState(false);
+  const [openGaps, setOpenGaps] = useState<boolean>();
   const [openEvidence, setOpenEvidence] = useState<Set<number>>(() => new Set());
   const [highlightedRef, setHighlightedRef] = useState<string | null>(null);
 
@@ -823,7 +835,13 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const absolute = (iso: string) => formatClock(iso, timezone, true);
   const retrying = status === 'queued' && report.reason_code === 'retry_scheduled';
   const timeWindow = formatWindow(report.window_start, report.window_end, timezone);
-  const title = status === 'skipped' ? t('noAutoTitle') : t('panel.investigation');
+  const reportTarget = (
+    <FactList className="investigation-target" layout="inline" facts={[
+      ...(timeWindow ? [{ label: t('window'), value: timeWindow }] : []),
+      ...(report.object ? [{ label: t('object'), value: <><code>{report.object}</code><Truncated report={report} field="object" /></> }] : []),
+    ]} />
+  );
+  const title = status === 'skipped' ? t('noAutoTitle') : ran ? t('panel.resultTitle') : t('panel.investigation');
   const reason = reasonOf(report);
   const admitted = status === 'skipped' ? '' : admittedNote(report, t);
 
@@ -973,32 +991,19 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const scrollToSection = (sectionId: string, expandGaps = false) => {
     if (expandGaps) setOpenGaps(true);
     requestAnimationFrame(() => {
-      document.getElementById(sectionId)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+      const section = document.getElementById(sectionId);
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
     });
   };
 
-  // Timeline fallback when snapshot hasn't loaded or doesn't exist yet
-  const fallbackTimelineData: TimelineBlockData | null = useMemo(() => {
-    if (snapshotTimelineBlock?.data) return snapshotTimelineBlock.data as TimelineBlockData;
-    const events: TimelineEvent[] = [];
-    const pushIso = (iso: string | null, kind: string) => {
-      if (!iso) return;
-      const ms = Date.parse(iso);
-      if (!Number.isNaN(ms)) events.push({ at: ms, kind });
-    };
-    pushIso(report.window_start, 'onset');
-    pushIso(report.window_end, 'window_end');
-    pushIso(report.started_at, 'investigation_started');
-    pushIso(report.finished_at, 'investigation_finished');
-    if (events.length === 0) return null;
-    events.sort((a, b) => a.at - b.at);
-    return { events, total: events.length, omitted: 0 };
-  }, [snapshotTimelineBlock, report.window_start, report.window_end, report.started_at, report.finished_at]);
+  // A query window is not evidence of when the fault started.
+  const timeline = snapshotTimelineBlock?.data as TimelineBlockData | undefined;
 
   const conclusionFullText = hasRootCause ? report.root_cause : noFault;
   const conclusionHeadline = useMemo(() => {
     if (report.headline && report.headline.trim()) return report.headline.trim();
-    if (conclusionFullText) return shortHeadline(conclusionFullText, 40);
+    if (conclusionFullText) return shortHeadline(conclusionFullText, 100);
     return '';
   }, [report.headline, conclusionFullText]);
 
@@ -1041,12 +1046,9 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const inputTokens = report.input_tokens ?? 0;
   const outputTokens = report.output_tokens ?? 0;
   const hasTokenUsage = inputTokens > 0 || outputTokens > 0;
-  const runSummary = ran ? t(hasTokenUsage ? 'runSummaryTokens' : 'runSummary', {
-    span: formatSpan(report.duration_ms),
-    count: report.tool_calls,
+  const runSummary = hasTokenUsage ? t('tokenUsage', {
     input: formatTokens(inputTokens),
     output: formatTokens(outputTokens),
-    ago: formatAgo(finishedAt),
   }) : '';
   const cacheHit = inputTokens > 0 && report.cache_read_tokens != null
     ? t('runCacheHitRate', { rate: formatNumber(report.cache_read_tokens / inputTokens, { style: 'percent', maximumFractionDigits: 1 }) })
@@ -1056,16 +1058,23 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   return (
     <InvestigateEvidenceContext.Provider value={resolveEvidence}>
       <PageRenderContext.Provider value={refContext}>
-        <section id="investigation" aria-label={title} className="investigation">
+        <section id="investigation" aria-label={title} className="investigation" data-review={status}>
         <header className="investigation-header">
           {active ? <Loader size={17} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={17} aria-hidden className="text-accent-fg" />}
           <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
-          {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
+          {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : status === 'confirmed' ? 'panel.humanConfirmed' : `status.${status}`)}</Badge>}
           {report.mode === 'algorithm_only' && <><Badge tone="neutral">{t('algorithmOnly')}</Badge><ModelHint admin={admin} /></>}
           <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
           {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
-          {ran && <Ago at={finishedAt} timezone={timezone} className="text-xs text-dim" />}
+          <ReportFacts reportId={report.id} incidentId={report.incident_id} />
+          {ran && (
+            <div className="investigation-runtime">
+              {report.tool_calls > 0 && <span>{t('panel.calls', { count: report.tool_calls })}</span>}
+              <span>{t('panel.statDuration')} {formatSpan(report.duration_ms)}</span>
+              <Ago at={finishedAt} timezone={timezone} />
+            </div>
+          )}
           <div className="investigation-tools">
             {pageQuery.summary && (
               <Link to={pageQuery.summary.path} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent-fg hover:bg-panel-2/60 hover:underline">
@@ -1078,7 +1087,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           </div>
         </header>
         <div className="investigation-body">
-          {history.length > 1 && <HistorySelect history={history} latestId={history[0]?.id ?? report.id} value={report.id} onChange={onPick} />}
+          {history.length > 1 && <HistorySelect history={history} latestId={history[0].id} value={report.id} onChange={onPick} />}
           {status === 'skipped' && (
             <>
               <p className="m-0 text-[13px] leading-5 text-muted">{reason || t('skippedFallback')}</p>
@@ -1121,19 +1130,13 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           {ran && (
             <>
                 {(hasRootCause || noFault) && (
-                  <div className="investigation-finding" data-review={status}>
+                  <div className="investigation-finding">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <Badge tone={status === 'rejected' ? 'neutral' : status === 'confirmed' ? 'ok' : 'accent'}>
                         {status === 'awaiting_review' ? t(hasRootCause ? 'panel.candidate' : 'panel.possibleNoFault') : hasRootCause
                           ? t(report.manual_root_cause ? 'review.manualRecorded' : status === 'rejected' ? 'rejectedRootCause' : 'rootCause')
                           : t(status === 'rejected' ? 'rejectedNoFault' : 'noFault')}
                       </Badge>
-                      {report.object && (
-                        <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-xs font-semibold text-fg">
-                          {report.object}
-                          <Truncated report={report} field="object" />
-                        </span>
-                      )}
                       {hasRootCause && !report.manual_root_cause && <Agreement report={report} />}
                       {noFault && report.rca_top_object && (
                         <span className="font-mono text-xs text-muted">
@@ -1148,7 +1151,6 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                             maxVisible={3}
                           />
                         )}
-                        {timeWindow && <span className="tabular-nums text-muted">{timeWindow}</span>}
                       </span>
                     </div>
 
@@ -1156,6 +1158,8 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                       {conclusionHeadline}
                       <Truncated report={report} field={hasRootCause ? 'root_cause' : 'no_fault'} />
                     </p>
+
+                    {reportTarget}
 
                     {hasLongConclusion && (
                       <div className="flex flex-col gap-1">
@@ -1178,78 +1182,138 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   </div>
                 )}
 
+                {status === 'confirmed' && report.reviewed_at && reviewedBy(report.manual_root_cause ? 'manualBy' : 'confirmedBy')}
+                {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
                 {(status === 'inconclusive' || status === 'failed') && reason && (
                   <div className={cx('rounded-lg px-3.5 py-3 text-[14px] leading-[22px]', status === 'failed' ? 'bg-bad-soft text-bad-text' : 'bg-warn-soft text-fg')}>
                     {reason}
                   </div>
                 )}
 
-                <div className="investigation-summary">
-                  <Tooltip content={t('panel.jumpToEvidence')} disabled={evidence.length === 0}>
-                    <button
-                      type="button"
-                      disabled={evidence.length === 0}
-                      onClick={() => scrollToSection('inv-evidence')}
-                      className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
-                    >
-                      <span className="text-dim">{t('panel.statEvidence')}</span>
-                      <span className="font-mono font-semibold tabular-nums text-fg">{evidence.length}</span>
-                    </button>
-                  </Tooltip>
-                  <span aria-hidden className="text-line-strong">·</span>
-                  <Tooltip content={t('panel.jumpToGaps')} disabled={gapCount === 0}>
-                    <button
-                      type="button"
-                      disabled={gapCount === 0}
-                      onClick={() => scrollToSection('inv-gaps', true)}
-                      className={cx(
-                        'motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors disabled:cursor-default disabled:hover:bg-transparent',
-                        gapCount > 0 ? 'text-warn hover:bg-warn-soft/35 hover:brightness-110' : 'text-dim',
-                      )}
-                    >
-                      {gapCount > 0 && <StatusDot tone="warn" size="xs" />}
-                      <span>{t('panel.statGaps')}</span>
-                      <span className="font-mono font-semibold tabular-nums">{gapCount}</span>
-                    </button>
-                  </Tooltip>
-                  <span aria-hidden className="text-line-strong">·</span>
-                  <Tooltip content={t('panel.jumpToChecks')} disabled={checkCountValue === 0}>
-                    <button
-                      type="button"
-                      disabled={checkCountValue === 0}
-                      onClick={() => scrollToSection('inv-checks')}
-                      className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
-                    >
-                      <span className="text-dim">{t('panel.statChecks')}</span>
-                      <span className={cx('font-semibold tabular-nums', checksList.some(check => check.result !== 'held') ? 'text-warn' : 'text-fg')}>
-                        {checksList.length ? tReports('checklist.passedSummary', { passed: checksList.filter(check => check.result === 'held').length, total: checksList.length }) : checkCountValue}
-                      </span>
-                    </button>
-                  </Tooltip>
-                  <span className="ml-auto inline-flex items-center gap-1.5 text-dim">
-                    <span>{t('panel.statDuration')}</span>
-                    <span className="font-mono tabular-nums text-muted">{formatSpan(report.duration_ms)}</span>
-                  </span>
-                </div>
-
-                {gapCount > 0 && (
-                  <div id="inv-gaps" className="scroll-mt-4">
-                    <GapsFold report={report} gaps={gaps} open={openGaps} onOpenChange={setOpenGaps} />
+                {!hasRootCause && !noFault && reportTarget}
+                {(gapCount > 0 || checkCountValue > 0) && (
+                  <div className="investigation-summary text-xs">
+                    <Tooltip content={t('panel.jumpToEvidence')} disabled={evidence.length === 0}>
+                      <button
+                        type="button"
+                        disabled={evidence.length === 0}
+                        onClick={() => scrollToSection('inv-evidence')}
+                        className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
+                      >
+                        <span className="text-dim">{t('panel.statEvidence')}</span>
+                        <span className="font-mono font-semibold tabular-nums text-fg">{evidence.length}</span>
+                      </button>
+                    </Tooltip>
+                    <span aria-hidden className="text-line-strong">·</span>
+                    <Tooltip content={t('panel.jumpToGaps')} disabled={gapCount === 0}>
+                      <button
+                        type="button"
+                        disabled={gapCount === 0}
+                        onClick={() => scrollToSection('inv-gaps', true)}
+                        className={cx(
+                          'motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors disabled:cursor-default disabled:hover:bg-transparent',
+                          gapCount > 0 ? 'text-warn hover:bg-warn-soft/35 hover:brightness-110' : 'text-dim',
+                        )}
+                      >
+                        {gapCount > 0 && <StatusDot tone="warn" size="xs" />}
+                        <span>{t('panel.statGaps')}</span>
+                        <span className="font-mono font-semibold tabular-nums">{gapCount}</span>
+                      </button>
+                    </Tooltip>
+                    <span aria-hidden className="text-line-strong">·</span>
+                    <Tooltip content={t('panel.jumpToChecks')} disabled={checkCountValue === 0}>
+                      <button
+                        type="button"
+                        disabled={checkCountValue === 0}
+                        onClick={() => scrollToSection('inv-checks')}
+                        className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
+                      >
+                        <span className="text-dim">{t('panel.statChecks')}</span>
+                        <span className={cx('font-semibold tabular-nums', checksList.some(check => check.result !== 'held') ? 'text-warn' : 'text-fg')}>
+                          {checksList.length ? tReports('checklist.passedSummary', { passed: checksList.filter(check => check.result === 'held').length, total: checksList.length }) : checkCountValue}
+                        </span>
+                      </button>
+                    </Tooltip>
                   </div>
                 )}
 
-                {status === 'awaiting_review' && (
+                {evidence.length > 0 && (
+                  <div id="inv-evidence" tabIndex={-1} className="scroll-mt-4">
+                    <Heading>
+                      {complete ? t('evidence') : t('evidenceCollected')}
+                      <span className="ml-1.5 font-mono font-normal text-dim">({evidence.length})</span>
+                      <Truncated report={report} field="evidence" />
+                    </Heading>
+                    <EvidenceSection
+                      report={report}
+                      items={evidence}
+                      stateMap={evidenceStateMap}
+                      steps={steps}
+                      open={openEvidence}
+                      highlightedRef={highlightedRef}
+                      onToggle={toggleEvidenceRow}
+                    />
+                  </div>
+                )}
+                {evidence.length === 0 && !complete && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
+
+                {status !== 'failed' && <Actions report={report} />}
+
+                {gapCount > 0 && (
+                  <div id="inv-gaps" tabIndex={-1} className="scroll-mt-4">
+                    <GapsFold report={report} gaps={gaps} open={openGaps ?? (status === 'awaiting_review' && gapCount <= 3)} onOpenChange={setOpenGaps} />
+                  </div>
+                )}
+
+                {checksList.length > 0 ? (
+                  <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
+                    <Heading>{t('panel.refutationChecks')}</Heading>
+                    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                      {checksList.map((c, idx) => {
+                        const result = c.result === 'held' ? 'pass' : c.result === 'refuted' ? 'fail' : 'unknown';
+                        const Icon = result === 'pass' ? CheckCircle2 : result === 'fail' ? XCircle : HelpCircle;
+                        const iconColor = result === 'pass' ? 'text-ok' : result === 'fail' ? 'text-bad' : 'text-warn';
+                        const label = tReports(`checklist.${result}`);
+                        return (
+                          <li key={idx} className="flex items-start gap-2 border-b border-line py-2 text-[13px] leading-5 last:border-0">
+                            <Tooltip content={label}>
+                              <span tabIndex={0} className="mt-0.5 inline-flex shrink-0 rounded-full outline-offset-2">
+                                <Icon size={15} aria-label={label} className={iconColor} />
+                              </span>
+                            </Tooltip>
+                            <span className={cx('min-w-0 flex-1 break-words', result === 'unknown' ? 'text-muted' : 'text-fg')}>
+                              {c.check}
+                            </span>
+                            <InvestigateRefChips refs={c.refs} citedText={c.check} className="mt-0.5 shrink-0" />
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : report.refutation ? (
+                  <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
+                    <BlockFold title={t('rca.refutation')} count={1}>
+                      <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
+                        <span className="min-w-0 flex-1 break-words">{extractInlineRefs(report.refutation).clean}</span>
+                        <InvestigateRefChips
+                          refs={extractInlineRefs(report.refutation).refs}
+                          citedText={extractInlineRefs(report.refutation).clean}
+                        />
+                        <Truncated report={report} field="refutation" />
+                      </div>
+                    </BlockFold>
+                  </div>
+                ) : null}
+
+                {status === 'awaiting_review' && !canOperate && <p className="text-xs text-muted">{t('candidateNotice')}</p>}
+                {status === 'awaiting_review' && canOperate && (
                   <div className="investigation-review">
-                    {canOperate && (
-                      <>
-                        <Button size="sm" variant="primary" disabled={reviewing === 'confirm'} onClick={() => { confirm.reset(); setReviewing('confirm'); }}>
-                          {t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton')}
-                        </Button>
-                        <Button size="sm" disabled={reviewing === 'reject'} onClick={() => { reject.reset(); setReviewing('reject'); }}>
-                          {t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton')}
-                        </Button>
-                      </>
-                    )}
+                    <Button size="sm" variant="primary" disabled={reviewing === 'confirm'} onClick={() => { confirm.reset(); setReviewing('confirm'); }}>
+                      {t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton')}
+                    </Button>
+                    <Button size="sm" disabled={reviewing === 'reject'} onClick={() => { reject.reset(); setReviewing('reject'); }}>
+                      {t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton')}
+                    </Button>
                     <p className="text-xs leading-5 text-muted">{t('candidateNotice')}</p>
                   </div>
                 )}
@@ -1278,8 +1342,6 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                     onCancel={() => setReviewing(null)}
                   />
                 )}
-                {status === 'confirmed' && report.reviewed_at && reviewedBy(report.manual_root_cause ? 'manualBy' : 'confirmedBy')}
-                {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
 
                 {pageQuery.isError && (
                   <BlockError message={t('panel.snapshotFailed')} retryLabel={t('retry')} onRetry={pageQuery.refetch} className="px-0 py-2" />
@@ -1296,74 +1358,12 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   )
                 )}
 
-                {checksList.length > 0 ? (
-                  <div id="inv-checks" className="scroll-mt-4">
-                    <Heading>{t('panel.refutationChecks')}</Heading>
-                    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-                      {checksList.map((c, idx) => {
-                        const result = c.result === 'held' ? 'pass' : c.result === 'refuted' ? 'fail' : 'unknown';
-                        const Icon = result === 'pass' ? CheckCircle2 : result === 'fail' ? XCircle : HelpCircle;
-                        const iconColor = result === 'pass' ? 'text-ok' : result === 'fail' ? 'text-bad' : 'text-warn';
-                        const label = tReports(`checklist.${result}`);
-                        return (
-                          <li key={idx} className="flex items-start gap-2 border-b border-line py-2 text-[13px] leading-5 last:border-0">
-                            <Tooltip content={label}>
-                              <span tabIndex={0} className="mt-0.5 inline-flex shrink-0 rounded-full outline-offset-2">
-                                <Icon size={15} aria-label={label} className={iconColor} />
-                              </span>
-                            </Tooltip>
-                            <span className={cx('min-w-0 flex-1 break-words', result === 'unknown' ? 'text-muted' : 'text-fg')}>
-                              {c.check}
-                            </span>
-                            <InvestigateRefChips refs={c.refs} citedText={c.check} className="mt-0.5 shrink-0" />
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                ) : report.refutation ? (
-                  <div id="inv-checks" className="scroll-mt-4">
-                    <BlockFold title={t('rca.refutation')} count={1}>
-                      <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
-                        <span className="min-w-0 flex-1 break-words">{extractInlineRefs(report.refutation).clean}</span>
-                        <InvestigateRefChips
-                          refs={extractInlineRefs(report.refutation).refs}
-                          citedText={extractInlineRefs(report.refutation).clean}
-                        />
-                        <Truncated report={report} field="refutation" />
-                      </div>
-                    </BlockFold>
-                  </div>
-                ) : null}
-
-                {evidence.length > 0 && (
-                  <div id="inv-evidence" className="scroll-mt-4">
-                    <Heading>
-                      {complete ? t('evidence') : t('evidenceCollected')}
-                      <span className="ml-1.5 font-mono font-normal text-dim">({evidence.length})</span>
-                      <Truncated report={report} field="evidence" />
-                    </Heading>
-                    <EvidenceSection
-                      report={report}
-                      items={evidence}
-                      stateMap={evidenceStateMap}
-                      steps={steps}
-                      open={openEvidence}
-                      highlightedRef={highlightedRef}
-                      onToggle={toggleEvidenceRow}
-                    />
-                  </div>
-                )}
-                {evidence.length === 0 && !complete && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
-
-                {fallbackTimelineData && (fallbackTimelineData.events?.length ?? 0) > 0 && (
+                {timeline && (timeline.events?.length ?? 0) > 0 && (
                   <div className="min-w-0">
                     <Heading>{t('panel.faultTimeline')}</Heading>
-                    <TimelineBlock data={fallbackTimelineData} />
+                    <TimelineBlock data={timeline} />
                   </div>
                 )}
-
-                {status !== 'failed' && <Actions report={report} />}
 
                 <RelatedAlerts reportId={report.id} canOperate={canOperate} heading={text => <Heading>{text}</Heading>} />
 
@@ -1416,7 +1416,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 <button type="button" aria-expanded={showProcess} onClick={() => setShowProcess(value => !value)} className="inline-flex min-w-0 flex-wrap items-center gap-1 text-left text-[13px] font-medium text-accent-fg hover:underline">
                   <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${showProcess ? 'rotate-90' : ''}`} />
                   {t('viewProcess')}
-                  {ran && (report.tool_calls > 0 || hasTokenUsage) && (
+                  {ran && runUsage && (
                     <span className="ml-1 text-xs font-normal tabular-nums text-muted">
                       · {runUsage}
                     </span>
@@ -1434,38 +1434,32 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   );
 }
 
-export function ReportPanel({ incidentId, reportId = null }: { incidentId: string | number; reportId?: number | null }) {
+export function ReportPanel({ incidentId }: { incidentId: string | number }) {
   const { t } = useTranslation('investigate');
   const location = useLocation();
   const { hash } = location;
+  const ids = new URLSearchParams(location.search).getAll('report');
+  const reportId = ids.length === 1 && /^[1-9]\d*$/.test(ids[0]) && Number.isSafeInteger(Number(ids[0])) ? Number(ids[0]) : null;
+  const invalidLink = ids.length > 0 && reportId === null;
   const navigate = useNavigate();
   const reports = useIncidentReports(incidentId);
-  const scope = `${incidentId}:${reportId ?? ''}`;
-  const [view, setView] = useState<{ scope: string; id: number | null }>({ scope, id: reportId });
-  if (view.scope !== scope) setView({ scope, id: reportId });
   const scrolledRef = useRef<string | null>(null);
   // The address names the report on screen, so a refresh or a copied link opens the same one.
   const setViewId = (id: number | null) => {
-    setView({ scope, id });
     const next = reportAddress(location.search, hash, id);
     // The reader is already at the report: do not scroll the page under them.
     scrolledRef.current = `${incidentId}:${id ?? ''}:${next.hash === '#investigation' ? next.hash : ''}`;
     void navigate(next, { replace: true, state: location.state, preventScrollReset: true });
   };
-  const latestId = reports.data?.report?.id ?? null;
-  const hasReport = (id: number | null): id is number =>
-    id !== null && !!reports.data && (latestId === id || reports.data.history.some(entry => entry.id === id));
-  const rawViewId = view.scope === scope ? view.id : reportId;
-  const validViewId = hasReport(rawViewId) ? rawViewId : null;
-  const picked = validViewId !== null && validViewId !== latestId ? validViewId : null;
-  const older = useReport(picked);
+  // A running group report can move to another incident. Its old URL still names that report.
+  const picked = reports.data && reportId !== reports.data.report?.id ? reportId : null;
+  const selected = useReport(picked);
   const canOperate = useCanOperate();
   const admin = useIsAdmin();
 
   const hasHash = hash === '#investigation';
-  const reportOwned = hasReport(reportId);
-  const shouldScroll = hasHash || reportOwned;
-  const readyToScroll = !reports.isPending && (picked === null || !older.isPending);
+  const shouldScroll = hasHash || ids.length > 0;
+  const readyToScroll = !reports.isPending && (picked === null || !selected.isPending);
 
   useEffect(() => {
     if (!shouldScroll) {
@@ -1473,38 +1467,61 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
       return;
     }
     if (!readyToScroll) return;
-    const key = `${incidentId}:${reportOwned ? reportId : ''}:${hasHash ? hash : ''}`;
+    const key = `${incidentId}:${reportId ?? ''}:${hasHash ? hash : ''}`;
     if (scrolledRef.current === key) return;
     const target = document.getElementById('investigation');
     if (!target) return;
     scrolledRef.current = key;
     target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
-  }, [hasHash, hash, incidentId, readyToScroll, reportId, reportOwned, reports.isPending, shouldScroll]);
+  }, [hasHash, hash, incidentId, readyToScroll, reportId, reports.isPending, shouldScroll]);
 
+  const title = reportId === null ? t('panel.investigation') : t('panel.reportTitle', { id: reportId });
   const failure = (message: string, retry: () => void) => (
-    <NeutralBox title={t('panel.investigation')}>
+    <NeutralBox title={title}>
       <EmptyState tone="bad" title={t('loadFailed')} action={<Button onClick={retry}>{t('retry')}</Button>}>{message}</EmptyState>
     </NeutralBox>
   );
 
-  if (reports.isPending) return <NeutralBox title={t('panel.investigation')}><Loading text={t('loading')} /></NeutralBox>;
+  if (invalidLink) {
+    return (
+      <NeutralBox title={title}>
+        <EmptyState tone="bad" title={t('panel.invalidLink')}
+          action={<Button onClick={() => setViewId(null)}>{t('panel.showCurrent')}</Button>} />
+      </NeutralBox>
+    );
+  }
   if (reports.isError) return failure(reports.error.message, () => void reports.refetch());
-  const { report, history, auto, group } = reports.data;
-
-  if (picked !== null) {
-    if (older.isError) return failure(older.error.message, () => void older.refetch());
-    if (!older.data) return <NeutralBox title={t('panel.investigation')}><Loading text={t('loadingOlder')} /></NeutralBox>;
-    return <ReportView key={older.data.id} report={older.data} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} />;
+  if (picked !== null && selected.isError) return failure(selected.error.message, () => void selected.refetch());
+  if (reports.isPending || (picked !== null && selected.isPending)) {
+    return <NeutralBox title={title}><Loading text={t('loading')} /></NeutralBox>;
+  }
+  const { history, auto, group } = reports.data;
+  const report = picked === null ? reports.data.report : selected.data;
+  if ((reportId !== null && report?.id !== reportId) || (report && (!Number.isSafeInteger(report.incident_id) || report.incident_id <= 0))) {
+    return failure(t('panel.invalidReport'), () => void (picked === null ? reports : selected).refetch());
+  }
+  if (report && report.incident_id !== Number(incidentId)) {
+    return (
+      <NeutralBox title={t('panel.reportTitle', { id: report.id })}>
+        <div className="investigation-body items-start">
+          <p role="status">{t('panel.linkedElsewhere', { incident: report.incident_id })}</p>
+          <Link className={buttonClass({ size: 'sm', variant: 'primary' })} state={location.state}
+            to={`/incidents/${report.incident_id}?report=${report.id}#investigation`}>
+            {t('panel.openLinked', { id: report.incident_id })}
+          </Link>
+        </div>
+      </NeutralBox>
+    );
   }
 
-  if (!reportOwned && validViewId === null && (group?.covered_by || group?.joined_late || group?.not_shown)) {
+  if (reportId === null && (group?.covered_by || group?.joined_late || group?.not_shown)) {
     const covered = (group.covered_by ?? group.not_shown ?? group.joined_late)!;
     const coverKey = group.covered_by ? 'group.coveredBy' : group.not_shown ? 'group.notShown' : 'group.joinedLate';
     return (
       <NeutralBox title={t('panel.investigation')}>
         <div className="investigation-body items-start">
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
-            <span className="font-medium">{t('group.reportSource', { group: group.group_id, incident: covered.incident_id })}</span>
+            <ReportFacts groupId={group.group_id} reportId={covered.report_id} incidentId={covered.incident_id} />
             <Badge tone={reportTone[covered.status]}>{t(`status.${covered.status}`, { defaultValue: covered.status })}</Badge>
           </div>
           <p className="m-0 text-[13px] leading-5 text-muted">{t(coverKey, { id: incidentId })}</p>
@@ -1536,5 +1553,7 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
       </NeutralBox>
     );
   }
-  return <ReportView key={report.id} report={report} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} joinedAfter={group?.joined_after ?? 0} recurredAfter={group?.recurred_after ?? 0} notDelivered={group?.not_delivered ?? 0} />;
+  const coverage = picked === null ? group : null;
+  const entries = picked !== null && !history.some(entry => entry.id === report.id) ? [...history, report] : history;
+  return <ReportView key={report.id} report={report} history={entries} auto={auto} incidentId={incidentId} onPick={setViewId} joinedAfter={coverage?.joined_after} recurredAfter={coverage?.recurred_after} notDelivered={coverage?.not_delivered} />;
 }

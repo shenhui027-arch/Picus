@@ -8,7 +8,8 @@ import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { buildDeck, DECK_HEIGHT, DECK_WIDTH } from './reportDeck';
 import { DECK_LAYOUT } from './layoutTokens';
 import { ReportDeckView } from './ReportDeckView';
-import { buildVersionExportDoc, resolveExportTimezone } from './reportDoc';
+import { resolveExportTimezone } from './format';
+import { buildVersionExportDoc } from './reportDoc';
 import { ReportDocumentView } from './ReportDocumentView';
 import type { EvidenceBlockData, VersionExport } from './types';
 

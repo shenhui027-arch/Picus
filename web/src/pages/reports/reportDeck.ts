@@ -27,7 +27,8 @@ import type {
   ReportSummary,
   ReportTable,
 } from './reportDoc';
-import { createReportTranslator, formatAbsDateTime, formatDocMetric, resolveExportTimezone } from './reportDoc';
+import { formatAbsDateTime, resolveExportTimezone } from './format';
+import { createReportTranslator, formatDocMetric } from './reportDoc';
 import { labelVisualLength } from './blocks/chart/buildOption';
 import { hasPhaseTimeline, resolveEventSourceKey, resolvePhaseEventLabel } from './blocks/phaseModel';
 import { isActionItemOverdue, isPostmortemActionItemsTable, isPostmortemDisposalTable } from './blocks/postmortemTables';

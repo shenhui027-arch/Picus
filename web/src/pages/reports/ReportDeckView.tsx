@@ -22,11 +22,11 @@ import { ChartBlock, LogExcerptBlock, RankingBlock, SparklineBlock } from './blo
 import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
 import { kpiToneClass } from './ReportDocumentView';
-import { formatMetricValue, formatUnitLabel } from './format';
+import { formatMetricValue, formatUnitLabel, resolveExportTimezone } from './format';
 import { nowrapTableColumns, usePageLabels } from './labels';
 import { DECK_LAYOUT, DECK_SLOTS } from './layoutTokens';
 import type { Deck, DeckPage } from './reportDeck';
-import { prepareDocTimelineEvents, resolveExportTimezone, type ReportAppendix, type ReportFigure, type ReportKpi } from './reportDoc';
+import { prepareDocTimelineEvents, type ReportAppendix, type ReportFigure, type ReportKpi } from './reportDoc';
 
 /** A short table opens its rows toward the template's table rhythm instead of hugging the panel top. */
 /** A text slide this short (visual length, CJK counts 2) reads as one statement, set large. */

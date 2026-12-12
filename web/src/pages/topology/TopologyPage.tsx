@@ -128,7 +128,7 @@ function ArchViewPane({
         )}
         {scopedMap && hasContent && (
           <div className="topo-fade-in absolute inset-0">
-            <ArchView map={scopedMap} onSelectNode={id => onSelect(id)} />
+            <ArchView map={scopedMap} onSelectNode={onSelect} />
           </div>
         )}
       </div>
@@ -197,7 +197,7 @@ function FlowViewPane({
               map={scopedMap}
               incidentNodes={incidentNodes}
               autoFocus={autoFocus}
-              onSelectNode={id => onSelect(id)}
+              onSelectNode={onSelect}
               editing={editing}
               onEditComponent={onEditComponent}
               onAssignSystem={assignSystem}

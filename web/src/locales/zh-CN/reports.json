@@ -17,6 +17,7 @@
   },
   "gallery": {
     "title": "报告画廊",
+    "inconclusive": "未得出结论",
     "subtitle": "统一浏览根因调查、定时巡检、健康简报与对话生成的结构化报告。",
     "refresh": "刷新",
     "searchLabel": "搜索报告",

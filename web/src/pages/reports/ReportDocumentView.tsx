@@ -24,12 +24,11 @@ import {
 } from './blocks/VisualBlocks';
 import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
-import { formatMetricValue, formatUnitLabel } from './format';
+import { formatMetricValue, formatUnitLabel, resolveExportTimezone } from './format';
 import { nowrapTableColumns, usePageLabels } from './labels';
 import { A4_LAYOUT } from './layoutTokens';
 import {
   prepareDocTimelineEvents,
-  resolveExportTimezone,
   type ReportDoc,
   type ReportFigure,
   type ReportSection,

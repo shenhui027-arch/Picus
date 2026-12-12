@@ -201,7 +201,7 @@ export function useIncidentReports(incidentId: string | number) {
   });
 }
 
-/** An older report picked from the history; `id` null means "not looking at one". */
+/** Resolve a selected report by ID, even when the incident history no longer lists it. */
 export function useReport(id: number | null) {
   return useQuery({
     queryKey: ['investigate', 'report', id],
