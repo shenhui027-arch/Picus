@@ -258,13 +258,16 @@ func (r *run) compress(l *loop, parts *ContextParts, enough func() bool) bool {
 			summary = "无"
 		}
 		msg := &l.messages[res.message]
+		short := fmt.Sprintf(msgCompressed, res.ref, summary, res.ref)
+		if len(short) >= len(msg.Text) {
+			continue
+		}
 		// What the model was given stays readable with read_result, paged like a result that was
 		// too long; one that was cut on arrival already has its whole text kept.
 		if _, kept := r.full[res.ref]; !kept {
 			_, given, _ := strings.Cut(msg.Text, "\n") // past the line that names the call
 			r.full[res.ref] = given
 		}
-		short := fmt.Sprintf(msgCompressed, res.ref, summary, res.ref)
 		parts.ToolResults += len(short) - len(msg.Text)
 		msg.Text = short
 		res.compressed, compressed = true, true

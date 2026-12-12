@@ -1617,6 +1617,65 @@ func TestTotalTimeEndsARunThatGoesOn(t *testing.T) {
 	}
 }
 
+func TestCompressionOnlyShrinksToolResults(t *testing.T) {
+	r := &run{e: NewMemory(slog.Default()), full: map[string]string{}, notified: map[string]bool{}}
+	notices := 0
+	r.req.OnEvent = func(ev Event) {
+		if ev.Type == EventNotice {
+			notices++
+		}
+	}
+	l := &loop{lastInput: 46000}
+	add := func(body string) {
+		r.refs++
+		ref := fmt.Sprintf("E%d", r.refs)
+		r.steps = append(r.steps, Step{Kind: StepTool, Ref: ref})
+		l.results = append(l.results, result{message: len(l.messages), ref: ref, summary: "1"})
+		l.messages = append(l.messages, llm.Message{Role: llm.RoleTool, Text: "[" + ref + "] query_promql\n" + body})
+	}
+	for range 10 {
+		add("1")
+	}
+	before := measure("", nil, l.messages, 0)
+	l.lastBytes = before.total()
+	parts := before
+	if r.compress(l, &parts, func() bool { return false }) || parts != before || len(r.full) != 0 || notices != 0 {
+		t.Fatalf("short results: %d -> %d bytes, saved %d, notices %d", before.ToolResults, parts.ToolResults, len(r.full), notices)
+	}
+
+	// A replacement of exactly the same size is also a loss of information.
+	add(strings.Repeat("x", len(fmt.Sprintf(msgCompressed, "E11", "1", "E11"))-len("[E11] query_promql\n")))
+	long := strings.Repeat("长", 200)
+	for range 5 {
+		add(long)
+	}
+	original := append([]llm.Message(nil), l.messages...)
+	before = measure("", nil, l.messages, 0)
+	r.req.Model = checking{script()}
+	if r.fit(l, "", nil) != before || !reflect.DeepEqual(l.messages, original) || len(r.full) != 0 || notices != 0 {
+		t.Fatal("compression changed a fixed prefix")
+	}
+	r.req.Model = script()
+	parts = r.fit(l, "", nil)
+	if parts.ToolResults >= before.ToolResults || parts != measure("", nil, l.messages, 0) || len(r.full) != 1 || notices != 1 {
+		t.Fatalf("mixed results: %d -> %d bytes, saved %d, notices %d", before.ToolResults, parts.ToolResults, len(r.full), notices)
+	}
+	for i, res := range l.results {
+		if res.compressed != (res.ref == "E12") || (original[i].Text != l.messages[i].Text) != res.compressed {
+			t.Fatalf("unexpected replacement for %s", res.ref)
+		}
+	}
+	back, _, stop := r.readResult(l, call(readResultToolName, `{"ref":"E12"}`))
+	if stop != nil || back.IsError || !strings.Contains(back.Text, long) {
+		t.Fatalf("read back: %q", back.Text)
+	}
+	add("1")
+	r.fit(l, "", nil)
+	if !l.results[12].compressed || notices != 1 {
+		t.Fatalf("second compression: saved %d, notices %d", len(r.full), notices)
+	}
+}
+
 // Near the context window the oldest tool results are swapped for their summaries in what the
 // model is sent; the latest ones stay whole, and the record keeps everything.
 func TestOldToolResultsAreCompressedNearTheWindow(t *testing.T) {
