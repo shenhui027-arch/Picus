@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ScrollText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -20,8 +20,8 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
   const config = useTelemetryConfig();
   const query = hostLogQuery(host, config.data?.loki_service_label);
   // The same keys as the logs page, so following the link there finds these answers already in hand.
-  const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), enabled: !config.isPending, staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
-  const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), enabled: !config.isPending, staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
+  const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), enabled: !config.isPending, staleTime: 30_000, retry: false });
+  const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), enabled: !config.isPending, staleTime: 30_000, retry: false });
   const lines = (logs.data?.items ?? []).slice(0, shown);
   const total = volume.data?.count;
 
@@ -37,7 +37,7 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
       ) : !logs.data ? (
         <Rows count={2} height="h-5" />
       ) : lines.length === 0 ? (
-        <Missing>{t('logs.none', { host })}</Missing>
+        <Missing>{t('logs.none')}</Missing>
       ) : (
         <div className="overflow-x-auto">
           <table aria-label={t('logs.title')} className="w-full min-w-[520px] table-fixed border-collapse font-mono text-xs leading-5">

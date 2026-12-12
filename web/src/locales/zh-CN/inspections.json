@@ -26,7 +26,7 @@
   "list": {
     "failed": "巡检任务没有加载出来",
     "empty": "还没有巡检任务",
-    "emptyHint": "按计划自动对主机执行只读检查项，异常时及时生成巡检报告。",
+    "emptyHint": "选择设备和检查项，按计划生成巡检报告。",
     "task": "任务",
     "interval": "周期",
     "lastRun": "上次运行",
@@ -46,13 +46,13 @@
   "counts": {
     "fail": "{{count}} 项失败",
     "warn": "{{count}} 项警告",
-    "nodata": "{{count}} 项无数据",
+    "nodata": "{{count}} 项未采集",
     "pass": "{{count}} 项正常"
   },
   "status": {
     "fail": "失败",
     "warn": "警告",
-    "nodata": "无数据",
+    "nodata": "未采集",
     "pass": "正常"
   },
   "checks": {
@@ -128,20 +128,23 @@
     "running": "正在巡检…",
     "failed": "这次巡检没有完成",
     "empty": "没有可巡检的设备",
-    "problems": "{{problems}} 项需要处理，{{ok}} 项正常",
     "allOk": "全部 {{count}} 项正常",
-    "nodata": "{{count}} 项没有数据",
     "join": "，",
     "manual": "{{name}} 手动运行",
     "schedule": "定时运行",
-    "took": "用时 {{span}}"
+    "took": "用时 {{span}}",
+    "passRate": "已判定项通过率",
+    "coverage": "设备覆盖",
+    "partial": "仅显示已返回的 {{count}} 项结果"
   },
   "report": {
     "failed": "报告没有加载出来",
     "never": "还没有运行过",
-    "onlyProblems": "只看有问题的",
-    "noProblems": "这次没有需要处理的项",
-    "more": "+{{count}}"
+    "more": "+{{count}}",
+    "all": "全部",
+    "problems": "异常",
+    "noMatches": "没有符合条件的检查项",
+    "device": "设备"
   },
   "history": {
     "failed": "历史运行没有加载出来",

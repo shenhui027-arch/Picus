@@ -14,12 +14,12 @@ import { rangeToIso, TimeRangePicker, useTimeRange } from '../telemetry/common';
 import { coverageQuery, type Coverage } from '../telemetry/metricsApi';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import { useDevices, useHostChanges, type Device } from './api';
-import { Crumbs, SnapshotTime } from './blocks';
+import { AssetHeader, Crumbs } from './blocks';
 import { ContainersPanel } from './ContainersPanel';
 import { MachineConflictReview } from './EdgeAgentsSection';
 import { HostLogs } from './HostLogs';
 import { DeviceMetrics } from './HostMetrics';
-import { DisksSection, EdgeGrantsSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
+import { DisksSection, EdgeGrantsSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice } from './HostSections';
 import { HostWorkloads } from './HostWorkloads';
 import { RestartsPanel } from '../restarts/RestartsPanel';
 import { HostSecurityPanel } from '../security/HostSecurityPanel';
@@ -114,39 +114,32 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
 
   return (
     <Page>
-      <div className="flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <Crumbs items={[{ label: t('title'), to: '/devices' }, { label: t('tabs.hosts'), to: `/devices?id=${device.id}` }, { label: device.name }]} />
-          <SnapshotTime now={now} />
-        </div>
-        <header className="flex flex-wrap items-start gap-x-3 gap-y-2.5">
-          <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h1 className="min-w-0 break-all font-mono text-xl font-semibold leading-7">{device.name}</h1>
-              <DeviceStatus device={device} />
-              <AskAssistant subject={subject} />
-            </div>
-            {(summary || device.primary_ip) && (
-              <p className="text-[13px] leading-5 text-muted">{[device.primary_ip, summary].filter(Boolean).join(' · ')}</p>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+      <AssetHeader
+        crumbs={[{ label: t('title'), to: '/devices' }, { label: t('tabs.hosts'), to: `/devices?id=${device.id}` }]}
+        name={device.name}
+        now={now}
+        badges={<><DeviceStatus device={device} /><AskAssistant subject={subject} /></>}
+        metadata={<p className="text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{[device.primary_ip, summary].filter(Boolean).join(' · ')}</p>}
+        actions={<>
+          <div className="flex items-center gap-2">
             <TimeRangePicker seconds={seconds} onChange={setSeconds} />
             <IconButton size="md" label={t('host.refresh')} onClick={() => void handleRefresh()} className="border border-line bg-panel">
               <RotateCw size={15} aria-hidden className={cx(refreshing && 'animate-spin text-accent-fg')} />
             </IconButton>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <SilenceButton seed={{ labels: { host: device.name }, picked: ['host'] }} subject={device.name} />
             {canOperate && <RequestTerminal device={device} />}
           </div>
-        </header>
-      </div>
+        </>}
+      />
 
       {stale && <StaleStrip onRetry={onRetryDevices} />}
       {device.machine_conflict && <MachineConflictReview device={device} isAdmin={isAdmin} />}
 
       <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">
-          <DeviceMetrics deviceId={device.id} range={range} />
+          <DeviceMetrics device={device} now={now} range={range} />
           <HostLogs host={host} range={range} seconds={seconds} />
           <HostWorkloads deviceId={device.id} />
           <ContainersPanel deviceId={device.id} timezone={timezone} variant="panel" />
@@ -157,7 +150,6 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
           <HostSecurityPanel deviceId={device.id} online={device.status === 'online'} />
           <ChangesPanel query={changes} hint={t('changes.hint')} here={here} />
           <section aria-label={t('detail.host')} className={`${card} flex flex-col gap-3.5 p-4`}>
-            <UsageSection device={device} timezone={timezone} />
             <HostFactsSection device={device} timezone={timezone} />
             <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
             <InterfacesSection device={device} />

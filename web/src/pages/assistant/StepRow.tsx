@@ -2,7 +2,7 @@ import { Ban, ChevronRight, CircleCheck, CircleX, CornerDownRight, LoaderCircle,
 import { useQuery } from '@tanstack/react-query';
 import { memo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatNumber } from '../../lib/format';
+import { formatClock, formatNumber } from '../../lib/format';
 import { Button, Tooltip } from '../../ui';
 import { stepFailureReason } from './activity';
 import { MarkdownBlocks } from './MarkdownBlocks';
@@ -182,12 +182,22 @@ function InlineStepSparkline({ values }: { values: number[] }) {
   );
 }
 
+type Timeline = { timezone: string | undefined };
+
+function StepTime({ at, timezone }: { at: string } & Timeline) {
+  return (
+    <time dateTime={at || undefined} title={formatClock(at, timezone, true)} className="step-time text-xs tabular-nums text-dim">
+      {formatClock(at, timezone)}
+    </time>
+  );
+}
+
 /**
  * One tool call or delegation: status, name, a one-line summary; click to see what was sent and
  * returned. The detail is mounted the first time the row opens (that is when a result is fetched)
  * and stays mounted, so closing and opening again both glide.
  */
-const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; steps: Step[]; loadStep: LoadStep | undefined }) {
+const ToolRow = memo(function ToolRow({ step, steps, loadStep, timeline }: { step: Step; steps: Step[]; loadStep: LoadStep | undefined; timeline?: Timeline }) {
   const { t } = useTranslation('assistant');
   const toolDisplay = useToolDisplayName();
   const delegate = step.kind === 'delegate';
@@ -197,7 +207,7 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
   const failed = step.status === 'error' || step.status === 'denied';
   const line = failed ? step.error || step.summary : step.summary;
   const label = toolDisplay(step.name, delegate);
-  const args = prettyArguments(step.arguments);
+  const args = mounted && !delegate ? prettyArguments(step.arguments) : '';
   const sparkValues =
     step.kind === 'tool' && step.name === 'query_promql' && step.status === 'ok'
       ? parsePromqlSparkline(step.result, step.full_result)
@@ -213,15 +223,16 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
         }}
         className={`group flex h-9 w-full items-center gap-2.5 px-3 text-left motion-fast transition-colors hover:bg-panel-2 ${step.status === 'error' ? 'bg-bad-soft/60' : ''}`}
       >
+        {timeline && <StepTime at={step.started_at} timezone={timeline.timezone} />}
         <StatusIcon status={step.status} />
         <Tooltip content={step.name} disabled={label === step.name}>
           <span
-            className={`shrink-0 leading-5 ${delegate || label !== step.name ? 'text-[13px] font-medium text-fg' : 'font-mono text-[12.5px] text-fg'}`}
+            className={`step-label shrink-0 leading-5 ${delegate || label !== step.name ? 'text-[13px] font-medium text-fg' : 'font-mono text-[12.5px] text-fg'}`}
           >
             {label}
           </span>
         </Tooltip>
-        <span className={`min-w-0 flex-1 truncate text-[13px] ${step.status === 'error' ? 'text-bad-text' : 'text-muted'}`}>{line}</span>
+        <span className={`step-description min-w-0 flex-1 truncate text-[13px] ${step.status === 'error' ? 'text-bad-text' : 'text-muted'}`}>{line}</span>
         {sparkValues && <InlineStepSparkline values={sparkValues} />}
         {step.truncated && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs leading-5 text-warn">{t('steps.truncated')}</span>}
         {step.concluded && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim">{t('steps.concluded')}</span>}
@@ -230,7 +241,13 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
             <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim">{t('steps.redacted', { count: step.redacted })}</span>
           </Tooltip>
         )}
-        {step.status !== 'running' && step.duration_ms >= 100 && <span className="shrink-0 text-xs tabular-nums text-dim">{seconds(step.duration_ms)}</span>}
+        {step.status !== 'running' && (timeline || step.duration_ms >= 100) && (
+          <span className="step-duration shrink-0 text-xs tabular-nums text-dim">
+            {step.duration_ms < 100
+              ? formatNumber(step.duration_ms, { style: 'unit', unit: 'millisecond', unitDisplay: 'narrow' })
+              : seconds(step.duration_ms)}
+          </span>
+        )}
         <ChevronRight size={14} aria-hidden className={`shrink-0 text-dim motion-base transition-transform group-hover:text-muted ${open ? 'rotate-90' : ''}`} />
       </button>
       <div className="chat-fold" data-open={open} inert={!open}>
@@ -239,7 +256,7 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
             <div className="flex flex-col gap-2.5 px-3 pb-3 pt-1 pl-[38px]">
               {delegate ? (
                 <>
-                  <Steps steps={steps} parent={step.id} loadStep={loadStep} />
+                  <Steps steps={steps} parent={step.id} loadStep={loadStep} timeline={timeline} />
                   {step.status === 'running' && !steps.some(child => child.parent_step_id === step.id) && <p className="m-0 text-[13px] text-dim">{t('steps.expertWorking')}</p>}
                   {step.status !== 'running' && <StepResult step={step} loadStep={loadStep} title={t('steps.delegateResult')} />}
                 </>
@@ -301,7 +318,7 @@ function Retried({ count }: { count: number }) {
  * the last text while the answer is still coming.
  * A step that carries its `result` shows it as it is; with `loadStep`, one without is fetched when its row is opened.
  */
-export function Steps({ steps, parent, loadStep, writing = false, turnErrors = false }: { steps: Step[]; parent: number | null; loadStep?: LoadStep; writing?: boolean; turnErrors?: boolean }) {
+export function Steps({ steps, parent, loadStep, writing = false, turnErrors = false, timeline }: { steps: Step[]; parent: number | null; loadStep?: LoadStep; writing?: boolean; turnErrors?: boolean; timeline?: Timeline }) {
   // `turnErrors`: a model turn that failed says why under its text, for a page where nothing else says it.
   const failedTurn = (step: Step) => turnErrors && step.kind === 'model' && step.status === 'error' && step.error !== '';
   // A failed turn's error already says what its retries came to.
@@ -337,9 +354,9 @@ export function Steps({ steps, parent, loadStep, writing = false, turnErrors = f
             <TextSegment key={group[0].id} text={group[0].text} quiet={parent !== null} writing={writing && index === groups.length - 1} />
           )
         ) : (
-          <div key={group[0].id} className="flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel">
+          <div key={group[0].id} className={timeline ? 'investigation-calls' : 'flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel'}>
             {group.map(step => (
-              <ToolRow key={step.id} step={step} steps={step.kind === 'delegate' ? steps : noSteps} loadStep={loadStep} />
+              <ToolRow key={step.id} step={step} steps={step.kind === 'delegate' ? steps : noSteps} loadStep={loadStep} timeline={timeline} />
             ))}
           </div>
         ),

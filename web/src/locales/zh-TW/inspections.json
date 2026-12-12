@@ -26,7 +26,7 @@
   "list": {
     "failed": "巡檢任務沒有載入出來",
     "empty": "還沒有巡檢任務",
-    "emptyHint": "按計劃自動對主機執行只讀檢查項，異常時及時生成巡檢報告。",
+    "emptyHint": "選擇裝置和檢查項，按計劃生成巡檢報告。",
     "task": "任務",
     "interval": "週期",
     "lastRun": "上次執行",
@@ -46,13 +46,13 @@
   "counts": {
     "fail": "{{count}} 項失敗",
     "warn": "{{count}} 項警告",
-    "nodata": "{{count}} 項無資料",
+    "nodata": "{{count}} 項未採集",
     "pass": "{{count}} 項正常"
   },
   "status": {
     "fail": "失敗",
     "warn": "警告",
-    "nodata": "無資料",
+    "nodata": "未採集",
     "pass": "正常"
   },
   "checks": {
@@ -128,20 +128,23 @@
     "running": "正在巡檢…",
     "failed": "這次巡檢沒有完成",
     "empty": "沒有可巡檢的裝置",
-    "problems": "{{problems}} 項需要處理，{{ok}} 項正常",
     "allOk": "全部 {{count}} 項正常",
-    "nodata": "{{count}} 項沒有資料",
     "join": "，",
     "manual": "{{name}} 手動執行",
     "schedule": "定時執行",
-    "took": "用時 {{span}}"
+    "took": "用時 {{span}}",
+    "passRate": "已判定項通過率",
+    "coverage": "裝置覆蓋",
+    "partial": "僅顯示已返回的 {{count}} 項結果"
   },
   "report": {
     "failed": "報告沒有載入出來",
     "never": "還沒有執行過",
-    "onlyProblems": "只看有問題的",
-    "noProblems": "這次沒有需要處理的項",
-    "more": "+{{count}}"
+    "more": "+{{count}}",
+    "all": "全部",
+    "problems": "異常",
+    "noMatches": "沒有符合條件的檢查項",
+    "device": "裝置"
   },
   "history": {
     "failed": "歷史執行沒有載入出來",

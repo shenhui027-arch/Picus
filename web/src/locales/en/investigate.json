@@ -175,6 +175,7 @@
   },
   "candidateNotice": "This finding requires human confirmation.",
   "viewProcess": "View the investigation",
+  "onlyFailedCalls": "Failed calls only",
   "review": {
     "manualButton": "Record root cause",
     "manualRecorded": "Manually recorded",

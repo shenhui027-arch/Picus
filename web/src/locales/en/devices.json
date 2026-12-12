@@ -144,7 +144,7 @@
     "missing": "Not reported"
   },
   "status": {
-    "online": "Online",
+    "online": "Edge online",
     "warning": "Warning",
     "warningWith": "Warning · {{items}}",
     "separator": ", ",
@@ -187,7 +187,7 @@
     "bootTime": "Boot time",
     "enrolledAt": "Enrolled",
     "lastSeen": "Edge last seen",
-    "lastMetrics": "Last metrics"
+    "lastMetrics": "Last sample"
   },
   "diskColumns": {
     "mountpoint": "Mount point",
@@ -358,20 +358,20 @@
       "pod": "pod"
     },
     "unshown": {
-      "absent": "The metrics source has no {{object}} metrics",
-      "failed": "Couldn't probe the metrics source this time",
-      "unmatched": "The metrics source has host metrics, but none match this device",
-      "ambiguous": "Several hosts in the metrics source resemble this device",
-      "unknown": "Matching hosts was incomplete this time",
-      "notOnHost": "No {{object}} metrics found for this host"
+      "absent": "The data source has no metrics for {{object}}",
+      "failed": "Could not check {{object}} metrics",
+      "unmatched": "No host metrics match this device",
+      "ambiguous": "Multiple hosts match this device",
+      "unknown": "Host matching is incomplete",
+      "notOnHost": "No matching {{object}} metrics on this host"
     }
   },
   "logs": {
     "title": "Logs",
-    "open": "Open in Logs",
-    "none": "No logs with host_name=\"{{host}}\" in this range",
+    "open": "View logs",
+    "none": "No host logs in this range",
     "more": "Latest {{shown}} of {{total}}",
-    "countFailed": "The total could not be read",
+    "countFailed": "Could not load the total log count",
     "time": "Time",
     "level": "Level",
     "service": "Service",
@@ -383,9 +383,7 @@
     "notInTopology": "The topology has no node for this host yet; check again after the next discovery run",
     "none": "No services, middleware or other workloads found on this host.",
     "stale": "Stale",
-    "seenAt": "Last seen {{time}}",
     "via": {
-      "unknown": "Unknown source",
       "listen": "Listening port",
       "tcp": "TCP connection",
       "trace": "Traces",
@@ -450,18 +448,18 @@
     "none": "—",
     "noTraces": "No trace data",
     "separator": ", ",
-    "noAddress": "Unknown address (seen in traces only)",
+    "noAddress": "Address not recorded",
     "stale": "Stale",
     "manual": "Added by hand",
-    "overview": "Overview",
+    "overview": "Instance overview",
     "endpoint": "Address and port",
     "process": "Process",
     "calls": "Call status",
     "host": "Host",
-    "noHost": "Seen in traces only; no source says which host it runs on",
-    "dependentsHint": "Services the topology shows calling or depending on this instance",
-    "noDependents": "No service in the topology calls or depends on it",
-    "noDependentsUntraced": "No trace data, so it is unknown which services depend on it",
+    "noHost": "No linked host",
+    "dependentsHint": "Services that call or depend on this instance in the topology.",
+    "noDependents": "No dependent services in the topology",
+    "noDependentsUntraced": "Trace data is unavailable. Dependencies are unknown.",
     "serviceLogs": "Logs of {{name}}",
     "serviceTraces": "Traces of {{name}}",
     "columns": {
@@ -469,38 +467,39 @@
       "type": "Type",
       "host": "Host",
       "port": "Port",
-      "liveness": "Liveness",
-      "dependents": "Used by",
+      "liveness": "TCP listener",
+      "dependents": "Dependent services",
       "sources": "Sources",
       "lastSeen": "Last seen"
     },
     "liveness": {
-      "up": "Up",
+      "up": "Listening",
       "down": "Not listening",
       "unknown": "Unknown"
     },
     "livenessReason": {
-      "host_unmanaged": "Its host has no Edge, so its listening ports cannot be seen",
-      "edge_stale": "The Edge on its host has not reported for a while",
-      "listeners_missing": "It is not among the ports the Edge reports as listening",
-      "listeners_truncated": "Too many listening ports; the Edge reported only some",
-      "loopback_only": "It listens on loopback only",
-      "edge_unavailable": "The Edge data of its host could not be read",
-      "no_host": "Which host it runs on is not known",
-      "not_tcp": "Not a TCP service, so listening ports cannot tell",
-      "in_container": "Listens only inside a container whose port is not published on the host (or container collection is off, so the mapping is unknown); the host's listening ports cannot tell"
+      "host_unmanaged": "No Edge on the host",
+      "edge_stale": "The host’s Edge data is stale",
+      "listeners_missing": "No listener inventory from Edge",
+      "listeners_truncated": "Edge reported a partial listener inventory",
+      "loopback_only": "Listening on loopback only",
+      "edge_unavailable": "Host Edge data unavailable",
+      "no_host": "Host information unavailable",
+      "not_tcp": "Listener checks require TCP",
+      "in_container": "No mapping from the container port to a host port"
     },
     "jump": {
-      "metrics": "Metrics",
-      "metricsNone": "No trace data, so there are no call metrics to show",
+      "metrics": "Call metrics",
+      "metricsNone": "No trace data",
       "logs": "Host logs",
-      "logsNone": "Which host it runs on is not known",
-      "topology": "View in topology"
+      "logsNone": "Host logs require a linked host",
+      "topology": "View topology",
+      "metricsUnavailable": "Call metric configuration unavailable"
     },
     "from": "from {{source}}",
-    "peerFromTraces": "addresses from traces",
-    "tracedAs": "Name in traces",
-    "joinedBy": "matched by {{endpoint}}"
+    "peerFromTraces": "From traces",
+    "tracedAs": "Trace name",
+    "joinedBy": "Matched by {{endpoint}}"
   },
   "grants": {
     "title": "Edge",

@@ -1,22 +1,24 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChartLine } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { api } from '../../lib/api';
-import { errorText } from '../../lib/api';
+import { FactList } from '../../../packages/ui/src/detail.js';
+import { api, errorText } from '../../lib/api';
 import { useIsAdmin } from '../../lib/session';
 import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, type TimeRange } from '../telemetry/common';
 import { metricsHref, withSelector } from '../telemetry/links';
-import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, seriesName, type Coverage, type MetricObject, type MetricPanel, type Target } from '../telemetry/metricsApi';
+import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, seriesName, type Coverage, type MetricObject, type MetricPanel, type Target, type Unshown } from '../telemetry/metricsApi';
 import { BlockError, ChartSkeleton } from '../../ui';
 import { TimeSeriesChart } from '../telemetry/TimeSeriesChart';
-import { IconLink, Missing } from './blocks';
+import type { Device } from './api';
+import { IconLink, Missing, ObservedTime } from './blocks';
+import { UsageReadings } from './HostSections';
 
 const chartHeight = 120;
 
-/** On a host's page the host block keeps to these four, in this order; the other kinds draw every panel the source supports. */
+/** On a host's page the host block keeps to these panels, in this order; the other kinds draw every panel the source supports. */
 const hostPanels = ['cpu', 'memory', 'disk_usage', 'network', 'units_failed'];
 
 function Chart({ object, panel, sel, range }: { object: MetricObject; panel: MetricPanel; sel: string; range: TimeRange }) {
@@ -24,7 +26,7 @@ function Chart({ object, panel, sel, range }: { object: MetricObject; panel: Met
   // The same id means a different measure per kind of object (a host's CPU is a percentage, a container's is cores).
   const title = t(object === 'host' ? `telemetry:metrics.panels.${panel.id}` : `telemetry:metrics.objectPanels.${object}.${panel.id}`, { defaultValue: panel.title });
   const query = withSelector(panel.query, sel);
-  const result = useQuery({ ...rangeQuery(query, range), placeholderData: keepPreviousData });
+  const result = useQuery(rangeQuery(query, range));
   const series = useMemo(
     () => (result.data?.items ?? []).map(item => ({ name: seriesName(panel.legend, item.labels), points: item.points })),
     [result.data, panel.legend],
@@ -32,7 +34,7 @@ function Chart({ object, panel, sel, range }: { object: MetricObject; panel: Met
   const hasPoints = series.some(s => s.points.some(([, value]) => value !== null));
 
   let body;
-  if (result.isError && !result.data) body = <BlockError message={errorMessage(result.error)} onRetry={() => void result.refetch()} />;
+  if (result.isError) body = <BlockError message={errorMessage(result.error)} onRetry={() => void result.refetch()} />;
   else if (!result.data) body = <div className="px-3.5 pb-3 pt-2"><ChartSkeleton height={chartHeight + 36} /></div>;
   // The source has the metric and the object is found in it: an empty chart means this object had none in the range.
   else if (!hasPoints) body = <Missing className="min-h-[156px]">{t('metrics.none', { metric: title })}</Missing>;
@@ -69,7 +71,7 @@ export function ObjectMetrics({ object, title, target, range, onRetry }: { objec
       </div>
     );
   } else if ('unshown' in target && target.unshown === 'failed') {
-    body = <BlockError message={t('metrics.unshown.failed')} onRetry={onRetry} />;
+    body = <BlockError message={t('metrics.unshown.failed', { object: t(`metrics.object.${object}`) })} onRetry={onRetry} />;
   } else if ('unshown' in target || items.length === 0) {
     const reason = 'unshown' in target ? target.unshown : 'absent';
     body = <Missing>{t(`metrics.unshown.${reason}`, { object: t(`metrics.object.${object}`) })}</Missing>;
@@ -85,7 +87,7 @@ export function ObjectMetrics({ object, title, target, range, onRetry }: { objec
 }
 
 /** A machine's host, container and process charts, each from what the metrics source holds for it. */
-export function DeviceMetrics({ deviceId, range }: { deviceId: number; range: TimeRange }) {
+export function DeviceMetrics({ device, now, range }: { device: Device; now: string; range: TimeRange }) {
   const { t } = useTranslation(['devices', 'telemetry']);
   const isAdmin = useIsAdmin();
   const client = useQueryClient();
@@ -103,34 +105,51 @@ export function DeviceMetrics({ deviceId, range }: { deviceId: number; range: Ti
     else void coverage.refetch();
   };
 
-  if (coverage.isPending && !coverage.data) {
-    return (
-      <HomePanel title={t('metrics.groupTitle')}>
-        <div role="status" aria-label={t('common:loading')} className="grid grid-cols-1 gap-3 p-3.5 @[620px]:grid-cols-2">
-          {[0, 1].map(i => <span key={i} aria-hidden className="ui-skeleton h-[190px] rounded-lg" />)}
-        </div>
-      </HomePanel>
-    );
+  const times = (
+    <FactList layout="inline" className="text-xs" facts={[
+      { label: t('info.lastSeen'), value: device.last_seen_at ? <ObservedTime at={device.last_seen_at} now={now} /> : t('values.never') },
+      { label: t('info.lastMetrics'), value: device.metrics?.at ? <ObservedTime at={device.metrics.at} now={now} /> : t('values.noData') },
+    ]} />
+  );
+  const settings = isAdmin && <Link to="/settings/datasources" className={panelLink}>{t('metrics.datasources')}</Link>;
+  // A single coverage notice per reason, without requesting panels that have no selector.
+  const available: { object: MetricObject; title: string; target: Target }[] = [];
+  const unavailable = new Map<Unshown, string[]>();
+  if (coverage.data && !coverage.data.error && !coverage.isError) {
+    for (const [object, title] of [['host', 'title'], ['container', 'containers'], ['process', 'processes']] as const) {
+      const target = deviceSelector(coverage.data, device.id, object);
+      if ('sel' in target) available.push({ object, title: t(`metrics.${title}`), target });
+      else {
+        const names = unavailable.get(target.unshown) ?? [];
+        names.push(t(`metrics.object.${object}`));
+        unavailable.set(target.unshown, names);
+      }
+    }
   }
-  if ((coverage.isError && !coverage.data) || Boolean(coverage.data?.error)) {
-    const message = coverage.isError && !coverage.data ? errorMessage(coverage.error) : errorText(coverage.data?.error_code, coverage.data?.error_params, coverage.data?.error ?? t('metrics.unshown.failed'));
-    return (
-      <HomePanel
-        title={t('metrics.groupTitle')}
-        action={isAdmin ? <Link to="/settings/datasources" className={panelLink}>{t('metrics.datasources')}</Link> : undefined}
-      >
-        <BlockError message={message} onRetry={retry} />
-      </HomePanel>
-    );
-  }
+  const error = coverage.isError
+    ? errorMessage(coverage.error)
+    : coverage.data?.error && errorText(coverage.data.error_code, coverage.data.error_params, coverage.data.error);
 
-  const target = (object: 'host' | 'container' | 'process') =>
-    coverage.data ? deviceSelector(coverage.data, deviceId, object) : { unshown: 'failed' as const };
   return (
     <>
-      <ObjectMetrics object="host" title={t('metrics.title')} target={target('host')} range={range} onRetry={retry} />
-      <ObjectMetrics object="container" title={t('metrics.containers')} target={target('container')} range={range} onRetry={retry} />
-      <ObjectMetrics object="process" title={t('metrics.processes')} target={target('process')} range={range} onRetry={retry} />
+      <HomePanel title={t('detail.usage')} action={times}>
+        <div className="px-4 py-3"><UsageReadings device={device} /></div>
+        {unavailable.size > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-panel-2 px-4 py-2.5">
+            <div className="min-w-0 flex-[1_1_210px]">
+              {Array.from(unavailable, ([reason, names]) => (
+                reason === 'failed'
+                  ? <BlockError key={reason} message={t('metrics.unshown.failed', { object: names.join(t('status.separator')) })} onRetry={retry} className="px-0! py-1!" />
+                  : <Missing key={reason} className="px-0! py-0.5!">{t(`metrics.unshown.${reason}`, { object: names.join(t('status.separator')) })}</Missing>
+              ))}
+            </div>
+            {settings}
+          </div>
+        )}
+      </HomePanel>
+      {coverage.isPending && <HomePanel title={t('metrics.groupTitle')}><ChartSkeleton height={chartHeight} /></HomePanel>}
+      {error && <HomePanel title={t('metrics.groupTitle')} action={settings}><BlockError message={error} onRetry={retry} /></HomePanel>}
+      {available.map(item => <ObjectMetrics key={item.object} {...item} range={range} onRetry={retry} />)}
     </>
   );
 }

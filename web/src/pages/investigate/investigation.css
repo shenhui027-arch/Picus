@@ -156,3 +156,65 @@
   .investigation-summary > [aria-hidden] { display: none; }
   .investigation-gaps .picus-disclosure-summary { display: none; }
 }
+
+/* Investigation calls share a time gutter and name column. Keep the result lazy. */
+.investigation-turn > :first-child > button:first-child { flex: 1; min-height: 32px; }
+.investigation-only-failed {
+  flex: none;
+  min-height: 30px;
+  padding-inline: 9px;
+  border-radius: var(--picus-radius);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--color-muted);
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+.investigation-only-failed:hover { background: var(--color-panel-2); color: var(--color-fg); }
+.investigation-only-failed[aria-pressed="true"] { background: var(--color-bad-soft); color: var(--color-bad-text); }
+.investigation-calls {
+  container-type: inline-size;
+  min-width: 0;
+  border-block: 1px solid var(--color-line);
+}
+.investigation-calls > div + div { border-top: 1px solid var(--color-line); }
+.investigation-calls > div > button {
+  height: auto;
+  min-height: 38px;
+  padding: 6px 8px;
+  gap: 4px 10px;
+}
+.investigation-calls .step-label {
+  width: clamp(108px, 17cqi, 196px);
+  overflow-wrap: anywhere;
+}
+.investigation-calls .step-time { flex: none; }
+.investigation-calls .step-duration { min-width: 56px; text-align: right; }
+.investigation-calls .step-description:empty { min-height: 0; }
+@container (max-width: 660px) {
+  .investigation-calls > div > button {
+    flex-wrap: wrap;
+    padding: 8px 4px;
+    gap: 4px 7px;
+  }
+  .investigation-calls .step-label { width: auto; flex: 1 1 7em; min-width: 0; }
+  .investigation-calls .step-duration { min-width: 0; margin-left: auto; }
+  .investigation-calls .step-description {
+    order: 1;
+    flex: 1 0 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .investigation-calls .step-description:empty { display: none; }
+  .investigation-calls > div > .chat-fold > div > div { padding-inline: 4px; }
+}
+@container (max-width: 400px) {
+  .investigation-turn > :first-child { flex-wrap: wrap; }
+  .investigation-turn > :first-child > button:first-child { flex-basis: 160px; }
+  .investigation-calls .step-label { flex-basis: 55%; }
+  .investigation-calls .step-time { order: 2; }
+  .investigation-calls .step-duration { order: 2; }
+  .investigation-calls > div > button > svg:last-child { order: 3; }
+}
