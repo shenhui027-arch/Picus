@@ -1030,6 +1030,7 @@ export function PageView({
         );
         if (!target) return;
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus({ preventScroll: true });
         target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
       });
     });
@@ -1136,13 +1137,15 @@ export function PageView({
     headerGapCount,
     keyEvidenceRows,
     keyCheckItems,
+    previewGaps,
+    insufficientEvidence,
     bodyBlocks,
     presentBlockKeys,
   } = useMemo(() => {
     const summaryTrimmed = headerSummary.trim();
     const verdictTone =
       header.verdict === 'root_cause'
-        ? 'ok'
+        ? (status === 'confirmed' || header.review === 'confirmed' ? 'ok' : 'info')
         : header.verdict === 'no_fault'
           ? 'info'
           : header.verdict === 'inconclusive'
@@ -1154,10 +1157,20 @@ export function PageView({
         : verdictTone ?? 'info';
     let extraRefs: string[] = [];
     let merged = false;
+    let insufficientEvidence = false;
     let detail: { body: string; interpolations?: Interpolation[] } | null = null;
     const afterCalloutMerge: ResolvedBlock[] = [];
 
     for (const block of blocks ?? []) {
+      // The generated empty conclusion conveys the same verdict. Keep its citations on the header.
+      if (showHeader && !preview && header.verdict === 'inconclusive' &&
+          block.type === 'callout' && block.key === 'conclusion' && !block.fold &&
+          block.state === 'ok' && block.title_key === 'pages.conclusion.insufficient_evidence' &&
+          !(block.data as CalloutBlockData | undefined)?.points?.length) {
+        insufficientEvidence = true;
+        extraRefs.push(...(block.refs ?? []));
+        continue;
+      }
       if (!merged && summaryTrimmed && block.type === 'callout' && !block.fold) {
         const data = (block.data ?? {}) as CalloutBlockData;
         const pts = data.points ?? [];
@@ -1221,6 +1234,12 @@ export function PageView({
 
     const checkBlock = filtered.find(b => b.key === 'verification' && b.type === 'checklist');
     const checks = ((checkBlock?.data as ChecklistBlockData | undefined)?.items ?? []).slice(0, 2);
+    const gaps = filtered.find(b => b.key === 'gaps' && b.type === 'checklist' && b.state === 'ok');
+    // A report can contain more verification items than the run's recorded gap count.
+    // Preserve the full text in the checklist, preview only translated, structured findings.
+    const openGaps = ((gaps?.data as ChecklistBlockData | undefined)?.items ?? []).filter(item => item.result !== 'pass');
+    const gapPreview = openGaps.filter(item => item.label_key).slice(0, 2);
+    const previewGaps = header.verdict === 'inconclusive' && gapPreview.length > 0;
 
     // The header already names the affected object; a card that only repeats it is dropped.
     const body =
@@ -1235,13 +1254,16 @@ export function PageView({
       conclusionRefs: mergedRefs,
       promotedDetail: detail,
       affectedObject: objectName,
-      headerGapCount: gapCount,
+      headerGapCount: gaps ? openGaps.length : gapCount,
+      insufficientEvidence,
       keyEvidenceRows: !detail && headerPoints.length === 0 && header.verdict ? evRows : [],
-      keyCheckItems: !detail && headerPoints.length === 0 && header.verdict && evRows.length === 0 ? checks : [],
+      previewGaps,
+      keyCheckItems: !detail && headerPoints.length === 0 && header.verdict && evRows.length === 0
+        ? (previewGaps ? gapPreview : checks) : [],
       bodyBlocks: body,
       presentBlockKeys: keys,
     };
-  }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, preview]);
+  }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, preview, showHeader, status, header.review]);
 
   // Extract leading stats blocks into a unified top KPI strip when they stand as the KPI row.
   const { prefaceBlocks, topStats, restBlocks, seriesColorMap, seriesPointsMap } = useMemo(() => {
@@ -1336,12 +1358,8 @@ export function PageView({
         (!hideTitle && conclusionRefs.length > 0),
     );
 
-  const verdictBadgeTone =
-    header.verdict === 'root_cause'
-      ? 'ok'
-      : header.verdict === 'no_fault'
-        ? 'info'
-        : 'warn';
+  const candidate = header.verdict === 'root_cause' && status !== 'confirmed' && header.review !== 'confirmed';
+  const verdictBadgeTone = candidate ? 'neutral' : header.verdict === 'root_cause' ? 'ok' : 'info';
 
   const targetKeysByPick: Record<string, string> = {
     evidence_count: 'evidence',
@@ -1416,7 +1434,14 @@ export function PageView({
                 <div className="min-w-0 flex-1">
                   {header.verdict && (
                     <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px]">
-                      <Badge tone={verdictBadgeTone}>{t(`verdict.${header.verdict}`)}</Badge>
+                      {header.verdict === 'inconclusive' ? (
+                        <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold leading-6 text-fg">
+                          <AlertTriangle size={15} aria-hidden className="text-warn" />
+                          {t(insufficientEvidence ? 'detail.inconclusive' : 'table.values.inconclusive')}
+                        </span>
+                      ) : (
+                        <Badge tone={verdictBadgeTone}>{candidate ? t('detail.candidate') : t(`verdict.${header.verdict}`)}</Badge>
+                      )}
                       {affectedObject && (
                         <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[12px] font-medium text-fg">
                           {affectedObject}
@@ -1426,10 +1451,10 @@ export function PageView({
                         <button
                           type="button"
                           onClick={() => focusBlock('gaps')}
-                          className="motion-fast inline-flex cursor-pointer items-center gap-1 rounded-full border border-warn/40 bg-warn-soft/35 px-2 py-0.5 text-[11px] font-medium text-warn transition-colors hover:border-warn/70 hover:bg-warn-soft/55"
+                          className="motion-fast inline-flex cursor-pointer items-center gap-1 rounded py-0.5 font-medium text-accent-fg transition-colors hover:text-accent-text"
                         >
-                          <AlertTriangle size={11} aria-hidden />
                           <span>{t('detail.gapBadge', { count: headerGapCount })}</span>
+                          <ChevronRight size={13} aria-hidden />
                         </button>
                       )}
                     </div>
@@ -1528,7 +1553,7 @@ export function PageView({
                   )}
                   {keyCheckItems.length > 0 && (
                     <div className="mt-2 flex flex-col gap-1.5 border-t border-line pt-2">
-                      <span className="text-[11px] font-medium text-dim">{t('detail.keyChecks')}</span>
+                      <span className="text-[11px] font-medium text-dim">{t(previewGaps ? 'detail.openGaps' : 'detail.keyChecks')}</span>
                       <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] leading-5 text-muted">
                         {keyCheckItems.map((item, idx) => {
                           const Icon = item.result === 'pass' ? CheckCircle2 : item.result === 'fail' ? XCircle : HelpCircle;

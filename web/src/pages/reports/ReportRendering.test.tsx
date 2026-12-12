@@ -661,6 +661,21 @@ it('renders a published page on its assistant reply using the receipt version an
   expect(card).toContain('>v2<');
 });
 
+it('consolidates an inconclusive verdict and links only unresolved checks without changing the saved blocks', () => {
+  const blocks: ResolvedBlock[] = [
+    { type: 'callout', key: 'conclusion', title_key: 'pages.conclusion.insufficient_evidence', width: 'full', state: 'ok', data: { points: [] } },
+    { type: 'checklist', key: 'gaps', fold: true, width: 'full', state: 'ok', data: { items: [
+      { result: 'pass', text: 'Resolved' }, { result: 'unknown', label_key: 'pages.gaps.topology_unavailable' },
+      { result: 'unknown', text: 'Stored check' },
+    ] } },
+  ];
+  const snapshot = { header: { title: 'Checkout', verdict: 'inconclusive' as const, gap_count: 1 }, blocks, sources: [] };
+  const html = render(<PageView snapshot={snapshot} />);
+  expect(html).not.toContain('data-block-key="conclusion"');
+  expect(html).toContain(i18n.t('reports:detail.gapBadge', { count: 2 }));
+  expect(render(<PageView snapshot={snapshot} showHeader={false} />)).toContain('data-block-key="conclusion"');
+});
+
 it('shows the RCA evidence gap in both the ranking and the report', () => {
   const ranking = { verdict: 'insufficient_evidence', items: [] };
   const rankingHtml = render(<RankingBlock data={ranking} />);

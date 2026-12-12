@@ -51,6 +51,7 @@ import {
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { Ago } from '../../ui/Time';
+import { dateParts } from './format';
 import { ReportLanguageBadge } from './ReportLanguageBadge';
 import {
   describeError,
@@ -130,9 +131,10 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
   }, [pageId, versionNum, detail.isPending]);
 
   const page = detail.data;
-  const pageTitle = page
+  const savedTitle = page
     ? resolveLabel(page.title_key, page.title) || t('detail.loadingTitle', { id: pageId ?? '' })
     : t('detail.loadingTitle', { id: pageId ?? '' });
+  const pageTitle = page?.display_title || savedTitle;
   const versionOptions = useMemo(() => {
     if (!page || page.current_version <= 0) return [];
     const maxCount = Math.min(20, page.current_version);
@@ -261,6 +263,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
       return { label: t('doc.cover.review.confirmed'), tone: 'ok' };
     }
     const raw = (page.status ?? '').trim().toLowerCase();
+    if (raw === 'inconclusive' && page.snapshot.header.verdict === raw) return null;
     if (!raw) return null;
     const label =
       t(`table.values.${raw}`, { defaultValue: '' }) ||
@@ -316,7 +319,12 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
   const hasTitleInterp = Boolean(
     page?.snapshot.header.interpolations?.some(item => item.at === 'header.title'),
   );
-  const hideSnapshotTitle = Boolean(page && snapHeaderTitle.trim() === pageTitle.trim() && !hasTitleInterp);
+  const hideSnapshotTitle = Boolean(page && snapHeaderTitle.trim() === savedTitle.trim() && !hasTitleInterp);
+  const investigation = page?.kind === 'investigation';
+  const period = investigation && page.snapshot.header.period;
+  const windowZone = timezone || 'UTC';
+  const start = period && dateParts(period.start, windowZone);
+  const end = period && dateParts(period.end, windowZone);
   const kindLabel = page ? t(`kinds.${page.kind}`, { defaultValue: page.kind }) : '';
   const templateLabel = page
     ? resolveLabel(page.template_title_key, page.template_title) ||
@@ -560,9 +568,24 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
         </h1>
         {page && (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-            {showTemplateBadge && <Badge tone="accent">{templateLabel}</Badge>}
-            <Badge tone="neutral">{kindLabel}</Badge>
-            {page.object?.trim() && (
+            {investigation ? (
+              <span className="font-medium text-fg">{showTemplateBadge ? templateLabel : kindLabel}</span>
+            ) : (
+              <>
+                {showTemplateBadge && <Badge tone="accent">{templateLabel}</Badge>}
+                <Badge tone="neutral">{kindLabel}</Badge>
+              </>
+            )}
+            {start && end && (
+              <span className="inline-flex flex-wrap items-center gap-x-1.5 tabular-nums">
+                <span>{t('detail.incidentWindow')}</span>
+                <time dateTime={period.start}>{start.date} {start.time}</time>
+                <span>–</span>
+                <time dateTime={period.end}>{end.date !== start.date && end.date + ' '}{end.time}</time>
+                <span>{windowZone}</span>
+              </span>
+            )}
+            {page.object?.trim() && !page.snapshot.header.verdict && (
               <Badge tone="neutral">
                 <span className="font-mono text-fg">{page.object.trim()}</span>
               </Badge>
@@ -583,7 +606,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
             <ReportLanguageBadge language={page.language} variant="detail" />
             {page.mode === 'algorithm_only' && (
               <>
-                <Badge tone="neutral">{tInvestigate('algorithmOnly')}</Badge>
+                <span>{tInvestigate('algorithmOnly')}</span>
                 {isAdmin && (
                   <Link to="/settings/models" className="font-medium text-accent-fg hover:underline">{tInvestigate('modelsLink')}</Link>
                 )}
@@ -697,6 +720,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
 
           <PageView
             snapshot={page.snapshot}
+            status={page.status}
             partial={page.partial}
             showHeader
             hideTitle={hideSnapshotTitle}
