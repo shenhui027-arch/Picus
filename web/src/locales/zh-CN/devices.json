@@ -60,16 +60,14 @@
     "title": "容器",
     "loading": "正在读取容器",
     "loadFailed": "容器列表读取失败：{{reason}}",
-    "dropped_one": "容器太多，另有 {{count}} 个没有列出",
-    "dropped_other": "容器太多，另有 {{count}} 个没有列出",
+    "dropped_one": "另有 {{count}} 个未列出",
+    "dropped_other": "另有 {{count}} 个未列出",
     "stale": "数据已过期",
-    "lastResult": "下面是 {{time}} 采集到的结果",
-    "lastResultUndated": "下面是上次采集到的结果",
-    "observedAt": "最后上报于 {{time}}",
+    "observedAt": "主机最近上报发现结果 {{time}}",
     "notEnabled": "这台机器没有开启容器采集",
     "failed": "容器读取失败：{{reason}}",
     "unknown": "还没有收到这台机器的容器信息",
-    "none": "没有容器",
+    "none": "本次未发现容器",
     "dash": "—",
     "more": "+{{count}}",
     "columns": {
@@ -77,7 +75,8 @@
       "image": "镜像",
       "state": "状态",
       "started": "启动时间",
-      "ports": "端口"
+      "ports": "端口",
+      "recordedState": "记录状态"
     },
     "state": {
       "running": "运行中",
@@ -97,7 +96,16 @@
       "unknown": "原因未知"
     },
     "showAll": "显示全部 {{count}} 个",
-    "showLess": "收起"
+    "showLess": "收起",
+    "history": "历史记录 {{count}}",
+    "records": "已记录 {{count}}",
+    "running": "运行中 {{count}}",
+    "wasRunning": "当时运行 {{count}}",
+    "exited": "已退出 {{count}}",
+    "other": "其他 {{count}}",
+    "unconfirmed": "当前采集状态未知",
+    "noneRecorded": "上次未记录到容器",
+    "previouslyRunning": "当时运行"
   },
   "tabs": {
     "label": "设备类型",
@@ -126,7 +134,8 @@
     "cpu": "CPU",
     "memory": "内存",
     "disk": "磁盘",
-    "lastSeen": "最后上报"
+    "lastSeen": "最后上报",
+    "lastMetrics": "最近指标 {{ago}}"
   },
   "values": {
     "noData": "无数据",
@@ -149,9 +158,6 @@
   "detail": {
     "label": "{{name}} 详情",
     "usage": "资源使用",
-    "collected": "采集于 {{ago}}",
-    "offlineLast": "Edge 离线，没有当前数据。最后一次采集在 {{time}}。",
-    "offlineNever": "Edge 离线，没有当前数据。还没有采集过数据。",
     "host": "主机信息",
     "interfaces": "网卡与 IP",
     "disks": "磁盘",
@@ -160,7 +166,9 @@
     "up": "up",
     "down": "down",
     "open": "打开详情页",
-    "close": "关闭详情"
+    "close": "关闭详情",
+    "offline": "Edge 离线，当前用量不可用",
+    "noMetrics": "暂无资源指标"
   },
   "summary": {
     "cores_one": "{{count}} 核",
@@ -177,7 +185,8 @@
     "memory": "内存",
     "bootTime": "启动时间",
     "enrolledAt": "接入时间",
-    "lastSeen": "最后上报"
+    "lastSeen": "Edge 上报",
+    "lastMetrics": "最近指标"
   },
   "diskColumns": {
     "mountpoint": "挂载点",
@@ -388,8 +397,8 @@
       "cdp": "CDP"
     },
     "mixedTitle": "主机服务与工作负载",
-    "summary": "服务 {{services}} 个，中间件 {{middleware}} 个。列表右侧为发现方式。",
-    "mixedSummary": "服务 {{services}} 个，中间件 {{middleware}} 个，其他工作负载 {{others}} 个。列表右侧为发现方式。"
+    "summary": "服务 {{services}} · 中间件 {{middleware}}",
+    "mixedSummary": "服务 {{services}} · 中间件 {{middleware}} · 其他 {{others}}"
   },
   "incidents": {
     "title": "事件",
@@ -503,7 +512,7 @@
     "containers": "容器采集",
     "skillTools": "技能工具",
     "scripts": "含脚本",
-    "connectionsUnreadable": "连接文件读不了",
+    "connectionsUnreadable": "连接配置读取失败",
     "noConnections": "未登记连接，按本机默认端口、不带口令连接",
     "connectionsGuide": "组件要口令或不在默认端口时，到这台主机上登记连接并测通：",
     "connectionsFix": "到这台主机执行 sudo picus-edge connections list 看原因，修好文件的属主（root）和权限（600），或者重新登记并测通：",

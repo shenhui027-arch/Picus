@@ -60,16 +60,14 @@
     "title": "Containers",
     "loading": "Loading containers",
     "loadFailed": "Could not load containers: {{reason}}",
-    "dropped_one": "Too many containers; {{count}} more not listed",
-    "dropped_other": "Too many containers; {{count}} more not listed",
-    "lastResult": "Below is the result collected at {{time}}",
-    "lastResultUndated": "Below is the last result collected",
+    "dropped_one": "{{count}} more omitted",
+    "dropped_other": "{{count}} more omitted",
     "stale": "Outdated",
-    "observedAt": "Last reported {{time}}",
+    "observedAt": "Last host discovery report {{time}}",
     "notEnabled": "Container collection is off on this machine",
     "failed": "Could not read containers: {{reason}}",
     "unknown": "No container data from this machine yet",
-    "none": "No containers",
+    "none": "No containers found in this report",
     "dash": "—",
     "more": "+{{count}}",
     "columns": {
@@ -77,7 +75,8 @@
       "image": "Image",
       "state": "State",
       "started": "Started",
-      "ports": "Ports"
+      "ports": "Ports",
+      "recordedState": "Recorded state"
     },
     "state": {
       "running": "Running",
@@ -97,7 +96,16 @@
       "unknown": "unknown reason"
     },
     "showAll": "Show all {{count}}",
-    "showLess": "Show fewer"
+    "showLess": "Show fewer",
+    "history": "Historical records {{count}}",
+    "records": "Recorded {{count}}",
+    "running": "Running {{count}}",
+    "wasRunning": "Running then {{count}}",
+    "exited": "Exited {{count}}",
+    "other": "Other {{count}}",
+    "unconfirmed": "Current collection status unknown",
+    "noneRecorded": "No containers in the last report",
+    "previouslyRunning": "Was running"
   },
   "tabs": {
     "label": "Device types",
@@ -126,7 +134,8 @@
     "cpu": "CPU",
     "memory": "Memory",
     "disk": "Disk",
-    "lastSeen": "Last seen"
+    "lastSeen": "Last seen",
+    "lastMetrics": "Last metrics {{ago}}"
   },
   "values": {
     "noData": "No data",
@@ -149,9 +158,6 @@
   "detail": {
     "label": "{{name}} details",
     "usage": "Resource usage",
-    "collected": "Collected {{ago}}",
-    "offlineLast": "Edge is offline, so there is no current data. Last collected {{time}}.",
-    "offlineNever": "Edge is offline, so there is no current data. Nothing has been collected yet.",
     "host": "Host",
     "interfaces": "Network interfaces",
     "disks": "Disks",
@@ -160,7 +166,9 @@
     "up": "up",
     "down": "down",
     "open": "Open page",
-    "close": "Close details"
+    "close": "Close details",
+    "offline": "Edge offline. Current usage unavailable.",
+    "noMetrics": "No resource metrics"
   },
   "summary": {
     "cores_one": "{{count}} core",
@@ -177,7 +185,8 @@
     "memory": "Memory",
     "bootTime": "Boot time",
     "enrolledAt": "Enrolled",
-    "lastSeen": "Last seen"
+    "lastSeen": "Edge last seen",
+    "lastMetrics": "Last metrics"
   },
   "diskColumns": {
     "mountpoint": "Mount point",
@@ -388,8 +397,8 @@
       "cdp": "CDP"
     },
     "mixedTitle": "Host services and workloads",
-    "summary": "Services {{services}} · Middleware {{middleware}}. The discovery method appears on the right.",
-    "mixedSummary": "Services {{services}} · Middleware {{middleware}} · Other workloads {{others}}. The discovery method appears on the right."
+    "summary": "Services {{services}} · Middleware {{middleware}}",
+    "mixedSummary": "Services {{services}} · Middleware {{middleware}} · Other {{others}}"
   },
   "incidents": {
     "title": "Incidents",
@@ -503,7 +512,7 @@
     "containers": "Containers",
     "skillTools": "Skill tools",
     "scripts": "scripts too",
-    "connectionsUnreadable": "Connections file unreadable",
+    "connectionsUnreadable": "Could not read connection settings",
     "noConnections": "No connections registered: default local ports, no password",
     "connectionsGuide": "If a component needs a password or listens elsewhere, register its connection on this host and test it:",
     "connectionsFix": "Run sudo picus-edge connections list on this host to see why, fix the file's owner (root) and mode (600), or register the connection again and test it:",

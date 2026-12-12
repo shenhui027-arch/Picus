@@ -40,7 +40,6 @@ export function DeviceDetail({
         <div className="flex items-start gap-1.5">
           <div className="min-w-0 flex-1 pr-1">
             <h2 className="break-all font-mono text-base font-semibold leading-6">{device.name}</h2>
-            <span className="text-[13px] leading-5 text-muted">{hostSummary(device, t)}</span>
           </div>
           <AskAssistant subject={subject} />
           <Link to={`/devices/hosts/${device.id}`} className="motion-fast inline-flex min-h-7 shrink-0 items-center rounded-md px-1.5 text-[13px] font-semibold text-accent-fg transition-colors hover:text-accent-text">
@@ -50,6 +49,7 @@ export function DeviceDetail({
             <X size={15} aria-hidden />
           </IconButton>
         </div>
+        <p className="text-[13px] leading-5 text-muted">{hostSummary(device, t)}</p>
         <div className="flex flex-wrap items-center gap-2">
           <DeviceStatus device={device} />
           {canOperate && <span className="ml-auto"><RequestTerminal device={device} /></span>}
@@ -57,7 +57,7 @@ export function DeviceDetail({
       </div>
 
       {device.machine_conflict && <MachineConflictReview device={device} isAdmin={isAdmin} />}
-      <UsageSection device={device} now={now} timezone={timezone} />
+      <UsageSection device={device} timezone={timezone} />
       <HostFactsSection device={device} timezone={timezone} />
       <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
       <InterfacesSection device={device} />

@@ -1,7 +1,7 @@
 import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, BlockError, Button, InfoTip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
+import { Badge, BlockError, Button, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
 import { HomePanel } from '../home/parts';
 import { byObject, restartDays, useRestarts } from '../restarts/api';
 import { markOf, RestartMark } from '../restarts/RestartMark';
@@ -37,7 +37,7 @@ function Ports({ ports }: { ports: ContainerPort[] | null }) {
   );
 }
 
-/** The one sentence for how collection stands when it did not succeed (off, failed, never reported), or that nothing is running. */
+/** The one sentence for how collection stands when it did not succeed (off, failed, never reported), or that the list was empty. */
 function StateLine({ data, panel = false }: { data: HostContainers; panel?: boolean }) {
   const { t } = useTranslation('devices');
   const line = 'text-[13px] leading-5';
@@ -54,15 +54,18 @@ function StateLine({ data, panel = false }: { data: HostContainers; panel?: bool
       );
     }
     case 'unknown':
+      if (data.items.length) return <p className={`${line} text-muted`}>{t('containers.unconfirmed')}</p>;
       return panel ? <Missing>{t('containers.unknown')}</Missing> : <p className={`${line} text-dim`}>{t('containers.unknown')}</p>;
-    default:
-      return panel ? <Missing>{t('containers.none')}</Missing> : <p className={`${line} text-muted`}>{t('containers.none')}</p>;
+    default: {
+      const empty = t(data.stale ? 'containers.noneRecorded' : 'containers.none');
+      return panel ? <Missing>{empty}</Missing> : <p className={`${line} text-muted`}>{empty}</p>;
+    }
   }
 }
 
 /** The containers on one host, as its Edge last listed them. */
 export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { deviceId: number; timezone: string | undefined; variant?: 'section' | 'panel' }) {
-  const { t } = useTranslation(['devices', 'topology']);
+  const { t } = useTranslation('devices');
   const query = useHostContainers(deviceId);
   const data = query.data;
   const [expanded, setExpanded] = useState(false);
@@ -72,13 +75,37 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
   const items = expanded ? all : all.slice(0, previewRows);
   const refreshStale = data && query.isError ? t('stale') : undefined;
 
+  // The API returns retained topology records even when the latest collection failed.
+  const historical = data && (data.state !== 'collected' || data.stale || query.isError);
+  const running = all.filter(item => item.state === 'running').length;
+  const exited = all.filter(item => item.state === 'exited').length;
+  const other = all.length - running - exited;
+  const summary = data && all.length > 0 && (
+    <div className={variant === 'panel' ? 'flex flex-col gap-1 border-b border-panel-2 px-4 py-2.5' : 'flex flex-col gap-1'}>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] tabular-nums text-muted">
+        <span className="font-medium text-fg">{t(historical ? 'containers.history' : 'containers.records', { count: all.length })}</span>
+        <span>{t(historical ? 'containers.wasRunning' : 'containers.running', { count: running })}</span>
+        <span>{t('containers.exited', { count: exited })}</span>
+        {other > 0 && <span>{t('containers.other', { count: other })}</span>}
+      </div>
+      {data.state !== 'collected' && <StateLine data={data} />}
+      {data.observed_at && <p className="text-xs tabular-nums text-muted">{t('containers.observedAt', { time: formatAt(data.observed_at, timezone) })}</p>}
+    </div>
+  );
+  const notice = data && (data.stale || data.dropped > 0) && (
+    <span className="flex flex-wrap items-center gap-2 text-xs font-normal text-muted">
+      {data.dropped > 0 && <span>{t('containers.dropped', { count: data.dropped })}</span>}
+      {data.stale && <Badge>{t('containers.stale')}</Badge>}
+    </span>
+  );
+
   const table = data && items.length > 0 && (
     <Table aria-label={t('containers.title')} className="min-w-[540px]">
       <THead>
         <tr>
           <Th>{t('containers.columns.name')}</Th>
+          <Th className="whitespace-nowrap">{t(historical ? 'containers.columns.recordedState' : 'containers.columns.state')}</Th>
           <Th>{t('containers.columns.image')}</Th>
-          <Th>{t('containers.columns.state')}</Th>
           <Th>{t('containers.columns.started')}</Th>
           <Th>{t('containers.columns.ports')}</Th>
         </tr>
@@ -102,6 +129,13 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
                 );
               })()}
             </Td>
+            <Td>
+              <StatusPill tone={historical ? 'neutral' : stateTone[item.state] ?? 'neutral'}>
+                {historical && item.state === 'running'
+                  ? t('containers.previouslyRunning')
+                  : t(`containers.state.${knownStates.includes(item.state) ? item.state : 'unknown'}`)}
+              </StatusPill>
+            </Td>
             <Td className="max-w-[200px]">
               {item.image ? (
                 <Tooltip content={item.image}>
@@ -110,11 +144,6 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
               ) : (
                 <span className="block truncate font-mono text-xs text-muted">{t('containers.dash')}</span>
               )}
-            </Td>
-            <Td>
-              <StatusPill tone={data.state === 'collected' ? (stateTone[item.state] ?? 'neutral') : 'neutral'}>
-                {t(`containers.state.${knownStates.includes(item.state) ? item.state : 'unknown'}`)}
-              </StatusPill>
             </Td>
             <Td className="whitespace-nowrap text-xs text-muted">
               {item.started_at ? formatAt(item.started_at, timezone) : <span className="text-dim">{t('containers.dash')}</span>}
@@ -133,31 +162,12 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
   );
 
   if (variant === 'panel') {
-    const action = data && (data.dropped > 0 || data.stale) ? (
-      <span className="inline-flex items-center gap-2">
-        {data.dropped > 0 && <InfoTip>{t('containers.dropped', { count: data.dropped })}</InfoTip>}
-        {data.stale && (data.observed_at ? (
-          <Tooltip content={t('containers.observedAt', { time: formatAt(data.observed_at, timezone) })}>
-            <span tabIndex={0} className="inline-flex rounded outline-offset-2"><Badge>{t('containers.stale')}</Badge></span>
-          </Tooltip>
-        ) : (
-          <Badge>{t('containers.stale')}</Badge>
-        ))}
-      </span>
-    ) : undefined;
     return (
-      <HomePanel title={t('containers.title')} count={data?.state === 'collected' ? data.total : undefined} warning={refreshStale} action={action}>
+      <HomePanel title={t('containers.title')} warning={refreshStale} action={notice}>
         {query.isPending && <Rows count={3} height="h-7" />}
         {query.isError && !data && <BlockError message={t('containers.loadFailed', { reason: query.error.message })} onRetry={() => void query.refetch()} />}
         {data && all.length === 0 && <StateLine data={data} panel />}
-        {data && data.state !== 'collected' && all.length > 0 && (
-          <div className="flex flex-col gap-1 border-b border-panel-2 px-4 py-3">
-            <StateLine data={data} />
-            <p className="text-[13px] leading-5 text-muted">
-              {data.observed_at ? t('containers.lastResult', { time: formatAt(data.observed_at, timezone) }) : t('containers.lastResultUndated')}
-            </p>
-          </div>
-        )}
+        {summary}
         {table && <div className="ui-reveal overflow-x-auto">{table}</div>}
         {expandToggle && <div className="border-t border-panel-2 px-4 py-2.5">{expandToggle}</div>}
       </HomePanel>
@@ -166,10 +176,8 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
 
   return (
     <div className="flex flex-col gap-1.5 border-t border-panel-2 pt-3 first:border-t-0 first:pt-0">
-      <h3 className="flex min-h-6 items-center gap-1.5 text-[13px] font-semibold leading-5 text-muted">
+      <h3 className="flex min-h-6 flex-wrap items-center gap-1.5 text-[13px] font-semibold leading-5 text-muted">
         <span>{t('containers.title')}</span>
-        {data?.state === 'collected' && <span className="font-normal tabular-nums text-dim">{data.total}</span>}
-        {data && data.dropped > 0 && <InfoTip>{t('containers.dropped', { count: data.dropped })}</InfoTip>}
         {refreshStale && (
           <Tooltip content={refreshStale}>
             <span tabIndex={0} aria-label={refreshStale} className="ui-reveal grid size-5 place-items-center rounded text-warn">
@@ -177,13 +185,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
             </span>
           </Tooltip>
         )}
-        {data?.stale && (data.observed_at ? (
-          <Tooltip content={t('containers.observedAt', { time: formatAt(data.observed_at, timezone) })}>
-            <span tabIndex={0} className="ml-auto inline-flex rounded outline-offset-2"><Badge>{t('containers.stale')}</Badge></span>
-          </Tooltip>
-        ) : (
-          <span className="ml-auto"><Badge>{t('containers.stale')}</Badge></span>
-        ))}
+        {notice && <span className="ml-auto">{notice}</span>}
       </h3>
 
       {query.isPending && (
@@ -194,12 +196,8 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
       {query.isError && !data && (
         <BlockError message={t('containers.loadFailed', { reason: query.error.message })} onRetry={() => void query.refetch()} retryLabel={t('list.retry')} className="px-0 py-1" />
       )}
-      {data && (data.state !== 'collected' || all.length === 0) && <StateLine data={data} />}
-      {data && data.state !== 'collected' && all.length > 0 && (
-        <p className="text-[13px] leading-5 text-muted">
-          {data.observed_at ? t('containers.lastResult', { time: formatAt(data.observed_at, timezone) }) : t('containers.lastResultUndated')}
-        </p>
-      )}
+      {data && all.length === 0 && <StateLine data={data} />}
+      {summary}
       {table && <div className="ui-reveal -mx-4 overflow-x-auto">{table}</div>}
       {expandToggle}
     </div>
