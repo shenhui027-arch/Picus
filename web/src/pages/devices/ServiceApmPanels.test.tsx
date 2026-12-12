@@ -150,6 +150,8 @@ it('shows distinct request count and rate columns with rounded counts in both ta
   ]);
   const tables = html.match(/<table\b[\s\S]*?<\/table>/g) ?? [];
   expect(tables).toHaveLength(2);
+  expect(tables[1]).toContain(i18n.t('devices:service.apm.instanceUnknown'));
+  expect(tables[1]).not.toContain(i18n.t('devices:service.apm.instanceOk'));
   for (const table of tables) {
     expect(table).toContain('>Requests<');
     expect(table).toContain('>Requests/sec<');

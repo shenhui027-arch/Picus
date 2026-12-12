@@ -1,12 +1,15 @@
 import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, BlockError, Button, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
+import { Link } from 'react-router';
+import { DetailGrid } from '../../../packages/ui/src/detail.js';
+import { Badge, BlockError, Button, buttonClass, Drawer, useKept, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
 import { HomePanel } from '../home/parts';
 import { byObject, restartDays, useRestarts } from '../restarts/api';
 import { markOf, RestartMark } from '../restarts/RestartMark';
 import { useHostContainers, type ContainerPort, type HostContainers } from './api';
 import { Missing, Rows } from './blocks';
+import { nodeHref } from './HostWorkloads';
 import { formatAt } from './format';
 
 const stateTone: Record<string, Tone> = { running: 'ok', restarting: 'warn', dead: 'bad' };
@@ -23,7 +26,7 @@ function portText(port: ContainerPort): string {
 
 function Ports({ ports }: { ports: ContainerPort[] | null }) {
   const { t } = useTranslation('devices');
-  if (!ports || ports.length === 0) return <span className="text-dim">{t('containers.dash')}</span>;
+  if (!ports || ports.length === 0) return <span className="text-xs text-muted">{t(ports ? 'containers.noPorts' : 'containers.portsUnknown')}</span>;
   // A port published on IPv4 and IPv6 is listed twice by the runtime; it reads as one.
   const all = [...new Set(ports.map(portText))];
   const shown = all.slice(0, maxPorts).join(', ');
@@ -72,6 +75,9 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
   // The host's restart records, shared with its restarts panel: each container carries its own count.
   const restarts = byObject(useRestarts({ deviceIds: [deviceId] }).data?.items);
   const all = data?.items ?? [];
+  const [selected, setSelected] = useState<number | null>(null);
+  const active = all.find(item => item.id === selected);
+  const detail = useKept(active);
   const items = expanded ? all : all.slice(0, previewRows);
   const refreshStale = data && query.isError ? t('stale') : undefined;
 
@@ -99,24 +105,28 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
     </span>
   );
 
+  const stateLabel = (state: string) => historical && state === 'running'
+    ? t('containers.previouslyRunning')
+    : t(`containers.state.${knownStates.includes(state) ? state : 'unknown'}`);
   const table = data && items.length > 0 && (
-    <Table aria-label={t('containers.title')} className="min-w-[540px]">
+    <Table aria-label={t('containers.title')} className="[--picus-badge-min-width:4.5em]">
       <THead>
         <tr>
           <Th>{t('containers.columns.name')}</Th>
-          <Th className="whitespace-nowrap">{t(historical ? 'containers.columns.recordedState' : 'containers.columns.state')}</Th>
-          <Th>{t('containers.columns.image')}</Th>
-          <Th>{t('containers.columns.started')}</Th>
-          <Th>{t('containers.columns.ports')}</Th>
+          <Th align="center" className="whitespace-nowrap">{t(historical ? 'containers.columns.recordedState' : 'containers.columns.state')}</Th>
+          <Th className="hidden @[520px]:table-cell">{t('containers.columns.image')}</Th>
+          <Th className="hidden @[840px]:table-cell">{t('containers.columns.started')}</Th>
+          <Th className="hidden @[700px]:table-cell">{t('containers.columns.ports')}</Th>
         </tr>
       </THead>
       <TBody>
         {items.map((item, index) => (
           <Tr key={item.id} className={index >= previewRows ? 'ui-reveal' : undefined}>
-            <Td className="max-w-[180px]">
+            <Td className="max-w-[45cqi] @[520px]:max-w-[180px]">
               <span className="flex min-w-0 items-center gap-1.5">
                 <Tooltip content={item.container_id}>
-                  <span tabIndex={0} className="truncate rounded-sm font-mono text-xs font-medium text-fg outline-offset-2">{item.name}</span>
+                  <button type="button" aria-haspopup="dialog" onClick={() => setSelected(item.id)}
+                    className="motion-fast min-w-0 cursor-pointer truncate rounded-sm text-left font-mono text-xs font-medium text-accent-fg outline-offset-2 transition-colors hover:text-accent-text hover:underline">{item.name || item.container_id}</button>
                 </Tooltip>
                 <RestartMark mark={markOf(restarts.get(`container/${deviceId}/${item.container_id}`))} days={restartDays} />
               </span>
@@ -129,14 +139,12 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
                 );
               })()}
             </Td>
-            <Td>
+            <Td align="center">
               <StatusPill tone={historical ? 'neutral' : stateTone[item.state] ?? 'neutral'}>
-                {historical && item.state === 'running'
-                  ? t('containers.previouslyRunning')
-                  : t(`containers.state.${knownStates.includes(item.state) ? item.state : 'unknown'}`)}
+                {stateLabel(item.state)}
               </StatusPill>
             </Td>
-            <Td className="max-w-[200px]">
+            <Td className="hidden max-w-[200px] @[520px]:table-cell">
               {item.image ? (
                 <Tooltip content={item.image}>
                   <span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-muted outline-offset-2">{item.image}</span>
@@ -145,14 +153,38 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
                 <span className="block truncate font-mono text-xs text-muted">{t('containers.dash')}</span>
               )}
             </Td>
-            <Td className="whitespace-nowrap text-xs text-muted">
+            <Td className="hidden whitespace-nowrap text-xs text-muted @[840px]:table-cell">
               {item.started_at ? formatAt(item.started_at, timezone) : <span className="text-dim">{t('containers.dash')}</span>}
             </Td>
-            <Td><Ports ports={item.ports} /></Td>
+            <Td className="hidden @[700px]:table-cell"><Ports ports={item.ports} /></Td>
           </Tr>
         ))}
       </TBody>
     </Table>
+  );
+
+  const drawer = (
+    <Drawer open={!!active} onClose={() => setSelected(null)}
+      title={<span className="[overflow-wrap:anywhere]">{detail?.name || detail?.container_id}</span>}
+      meta={detail && <StatusPill tone={historical ? 'neutral' : stateTone[detail.state] ?? 'neutral'}>{stateLabel(detail.state)}</StatusPill>}
+      footer={detail && <Link className={buttonClass()} to={nodeHref({ id: detail.id, kind: 'container' })}>{t('middleware.jump.topology')}</Link>}>
+      {detail && (
+        <div className="space-y-4 p-4 sm:p-5">
+          {historical && <p role="status" className="text-[13px] text-warn">{t('containers.historicalHint')}</p>}
+          <DetailGrid missing={t('values.missing')} fields={[
+            { label: t('containers.id'), value: <span className="font-mono text-xs">{detail.container_id}</span>, fullWidth: true },
+            { label: t('containers.columns.image'), value: detail.image || null, fullWidth: true },
+            { label: t('containers.runtime'), value: detail.runtime || null },
+            { label: t('containers.columns.started'), value: detail.started_at ? formatAt(detail.started_at, timezone) : null },
+            { label: t('containers.columns.ports'), fullWidth: true,
+              value: detail.ports?.length ? [...new Set(detail.ports.map(portText))].join(', ') : t(detail.ports ? 'containers.noPorts' : 'containers.portsUnknown') },
+            { label: t('service.namespace'), value: detail.namespace || null },
+            { label: 'Pod', value: detail.pod || null },
+          ]} />
+          {data?.observed_at && <p className="text-xs text-muted">{t('containers.observedAt', { time: formatAt(data.observed_at, timezone) })}</p>}
+        </div>
+      )}
+    </Drawer>
   );
 
   const expandToggle = all.length > previewRows && (
@@ -168,7 +200,8 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
         {query.isError && !data && <BlockError message={t('containers.loadFailed', { reason: query.error.message })} onRetry={() => void query.refetch()} />}
         {data && all.length === 0 && <StateLine data={data} panel historical={historical} />}
         {summary}
-        {table && <div className="ui-reveal overflow-x-auto">{table}</div>}
+        {table && <div className="ui-reveal @container overflow-x-auto">{table}</div>}
+        {drawer}
         {expandToggle && <div className="border-t border-panel-2 px-4 py-2.5">{expandToggle}</div>}
       </HomePanel>
     );
@@ -198,7 +231,8 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
       )}
       {data && all.length === 0 && <StateLine data={data} historical={historical} />}
       {summary}
-      {table && <div className="ui-reveal -mx-4 overflow-x-auto">{table}</div>}
+      {table && <div className="ui-reveal @container -mx-4 overflow-x-auto">{table}</div>}
+      {drawer}
       {expandToggle}
     </div>
   );

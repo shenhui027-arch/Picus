@@ -106,7 +106,12 @@
     "other": "其他 {{count}}",
     "unconfirmed": "當前採集狀態未知",
     "noneRecorded": "上次未記錄到容器",
-    "previouslyRunning": "當時執行"
+    "previouslyRunning": "當時執行",
+    "id": "容器 ID",
+    "runtime": "執行時",
+    "noPorts": "無埠",
+    "portsUnknown": "未提供",
+    "historicalHint": "僅顯示上次記錄，無法確認容器當前狀態。"
   },
   "tabs": {
     "label": "裝置類型",
@@ -165,8 +170,8 @@
     "disks": "磁碟",
     "usageLabel": "{{label}} {{percent}}%",
     "diskAt": "磁碟 {{mountpoint}}",
-    "up": "up",
-    "down": "down",
+    "up": "已啟用",
+    "down": "已停用",
     "open": "開啟詳情頁",
     "close": "關閉詳情",
     "offline": "Edge 離線，當前用量不可用",
@@ -579,7 +584,6 @@
       "p99": "P99 延遲"
     },
     "status": "狀態與依據",
-    "identity": "名稱空間 · 環境",
     "application": "所屬應用",
     "dependencies": "上下游",
     "upstream": "呼叫它的",
@@ -616,9 +620,9 @@
       "templateFor": "持續 {{duration}}",
       "createAlert": "生成告警規則",
       "resetZoom": "還原時間範圍",
-      "instanceAbnormal": "異常",
+      "instanceAbnormal": "錯誤率高",
       "instanceSlow": "偏慢",
-      "instanceOk": "正常",
+      "instanceOk": "未見異常",
       "tabs": {
         "overview": "概覽",
         "endpoints": "端點",
@@ -640,7 +644,16 @@
         "requests": "請求數",
         "rps": "請求/秒",
         "instance": "實例 ID"
-      }
-    }
+      },
+      "assessment": "指標判定",
+      "instanceUnknown": "資料不足",
+      "errorCheck": "錯誤率達到 1% 時標記異常，達到 5% 時突出顯示。",
+      "latencyCheck": "列表中有效 P99 的中位數為 {{median}}，超過其 1.6 倍時標記偏慢。",
+      "noMedian": "缺少有效的 P99 樣本，無法比較。",
+      "window": "觀測時段"
+    },
+    "overview": "服務概況",
+    "namespace": "名稱空間",
+    "environment": "環境"
   }
 }
