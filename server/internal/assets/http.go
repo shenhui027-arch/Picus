@@ -1,8 +1,11 @@
 package assets
 
 import (
-	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
+	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,7 +71,8 @@ type relatedIncident struct {
 	incidents.Incident
 	Match string `json:"match"`
 	// Via is the node the labels name, nil for matchDirect.
-	Via *topology.AssetNode `json:"via"`
+	Via       *topology.AssetNode `json:"via"`
+	Ambiguous bool                `json:"ambiguous,omitempty"`
 }
 
 type incidentsResponse struct {
@@ -76,10 +80,12 @@ type incidentsResponse struct {
 	// Items are the active incidents (firing, acknowledged) and then those resolved or closed within
 	// WindowDays, each group in the order Search returns it; at most maxRelated.
 	Items []relatedIncident `json:"items"`
-	// Truncated: one of the two reads held more incidents than maxScanned, or more than maxRelated
-	// are related, so some related incident may be missing.
-	Truncated  bool `json:"truncated"`
-	WindowDays int  `json:"window_days"`
+	// NextCursor resumes after the last examined candidate. Truncated means coverage is partial.
+	NextCursor      string `json:"next_cursor,omitempty"`
+	Truncated       bool   `json:"truncated"`
+	TruncatedReason string `json:"truncated_reason,omitempty"` // page_limit or candidate_limit
+	Scanned         int    `json:"scanned"`                    // candidates examined on this page, including exclusions
+	WindowDays      int    `json:"window_days"`
 }
 
 // hostIncidents answers GET /api/v1/assets/hosts/{id}/incidents: the incidents whose labels name
@@ -107,12 +113,7 @@ func (m *Module) hostIncidents(w http.ResponseWriter, r *http.Request, _ auth.Us
 			targets[relation.Node.ID] = matchRunsOn
 		}
 	}
-	body, err := m.related(r.Context(), graph, targets)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	httpapi.WriteJSON(w, http.StatusOK, body)
+	m.related(w, r, graph, targets)
 }
 
 // middlewareIncidents answers GET /api/v1/assets/middleware/{id}/incidents: the incidents whose
@@ -143,58 +144,100 @@ func (m *Module) middlewareIncidents(w http.ResponseWriter, r *http.Request, _ a
 	for _, joined := range instance.Joined {
 		targets[joined.ID] = matchDirect // the same instance, as the traces name it
 	}
-	body, err := m.related(r.Context(), graph, targets)
+	m.related(w, r, graph, targets)
+}
+
+// related serves all three assets from one topology snapshot and one bounded candidate read.
+func (m *Module) related(w http.ResponseWriter, r *http.Request, graph *topology.Assets, targets map[int64]string) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	invalidCursor := err != nil
+	var after *incidents.AssetCursor
+	if values, present := query["cursor"]; present && !invalidCursor {
+		invalidCursor = len(values) != 1 || len(values[0]) > 256
+		if !invalidCursor {
+			data, err := base64.RawURLEncoding.Strict().DecodeString(values[0])
+			after = new(incidents.AssetCursor)
+			invalidCursor = err != nil || json.Unmarshal(data, after) != nil ||
+				!slices.Contains([]string{"P1", "P2", "P3", "P4"}, after.Severity) ||
+				after.StartedAt.IsZero() || after.ID <= 0
+		}
+	}
+	if invalidCursor {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assets.page_invalid", "翻页标记无效")
+		return
+	}
+
+	candidates, err := m.incidents.AssetCandidates(r.Context(), graph.IncidentScope(targets), time.Now().Add(-incidentWindow), after, maxScanned+1)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, body)
-}
-
-// related reads the active and the recent incidents (two Search calls, maxScanned each) and keeps
-// those naming a node of targets, which maps a node id to how it concerns the asset. An incident
-// naming several target nodes is listed once, matchDirect first, then the lowest node id.
-func (m *Module) related(ctx context.Context, graph *topology.Assets, targets map[int64]string) (incidentsResponse, error) {
 	body := incidentsResponse{State: stateOK, Items: []relatedIncident{}, WindowDays: int(incidentWindow / (24 * time.Hour))}
-	queries := []incidents.Query{
-		{Statuses: []string{"firing", "acknowledged"}},
-		{Statuses: []string{"resolved", "closed"}, Since: time.Now().Add(-incidentWindow)},
-	}
-	for _, query := range queries {
-		items, total, err := m.incidents.Search(ctx, query, maxScanned)
-		if err != nil {
-			return incidentsResponse{}, err
+	for _, inc := range candidates {
+		if body.Scanned == maxScanned {
+			break
 		}
-		body.Truncated = body.Truncated || total > maxScanned
-		for _, inc := range items {
-			var matchedID int64
-			match := ""
-			for _, id := range graph.IncidentNodes(inc) {
-				if how, ok := targets[id]; ok {
-					if match == "" || how == matchDirect {
-						matchedID, match = id, how
-					}
-					if how == matchDirect {
-						break
-					}
-				}
-			}
-			if match == "" {
-				continue
-			}
-			item := relatedIncident{Incident: inc, Match: match}
-			if match != matchDirect {
-				node, _ := graph.Node(matchedID)
-				item.Via = &node
+		if item, ok := relatedItem(graph, targets, inc); ok {
+			if len(body.Items) == maxRelated {
+				break
 			}
 			body.Items = append(body.Items, item)
 		}
+		body.Scanned++
 	}
-	if len(body.Items) > maxRelated {
-		body.Items = body.Items[:maxRelated]
+	if body.Scanned < len(candidates) {
+		last := candidates[body.Scanned-1]
+		data, err := json.Marshal(incidents.AssetCursor{
+			Recent:    last.Status == incidents.StatusResolved || last.Status == incidents.StatusClosed,
+			Severity:  last.Severity,
+			StartedAt: last.StartedAt.UTC(),
+			ID:        last.ID,
+		})
+		if err != nil {
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
 		body.Truncated = true
+		body.TruncatedReason = "page_limit"
+		if body.Scanned == maxScanned {
+			body.TruncatedReason = "candidate_limit"
+		}
+		body.NextCursor = base64.RawURLEncoding.EncodeToString(data)
 	}
-	return body, nil
+	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+// relatedItem prefers a confirmed hit over a possible one, then direct, then the lowest node id.
+func relatedItem(graph *topology.Assets, targets map[int64]string, inc incidents.Incident) (relatedIncident, bool) {
+	bestRank := -1
+	var matchedID int64
+	var match string
+	var ambiguous bool
+	for id, possible := range graph.IncidentNodes(inc) {
+		how, ok := targets[id]
+		if !ok {
+			continue
+		}
+		rank := 0
+		if !possible {
+			rank += 2
+		}
+		if how == matchDirect {
+			rank++
+		}
+		if rank > bestRank || (rank == bestRank && id < matchedID) {
+			bestRank, matchedID, match, ambiguous = rank, id, how, possible
+		}
+	}
+	if bestRank < 0 {
+		return relatedIncident{}, false
+	}
+	item := relatedIncident{Incident: inc, Match: match, Ambiguous: ambiguous}
+	if match != matchDirect {
+		node, _ := graph.Node(matchedID)
+		item.Via = &node
+	}
+	return item, true
 }
 
 // hostChanges answers GET /api/v1/assets/hosts/{id}/changes with m.changes.DeviceChanges as is.

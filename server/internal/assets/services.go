@@ -71,12 +71,7 @@ func (m *Module) serviceIncidents(w http.ResponseWriter, r *http.Request, _ auth
 		targets[relation.Node.ID] = matchServiceHost
 	}
 	targets[detail.ID] = matchDirect
-	body, err := m.related(r.Context(), graph, targets)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	httpapi.WriteJSON(w, http.StatusOK, body)
+	m.related(w, r, graph, targets)
 }
 
 type serviceChangesResponse struct {
