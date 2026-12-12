@@ -1,0 +1,252 @@
+/* Semantic ink, surface and signal stay local, including nested badges in a notice. */
+:is(.picus-badge, .picus-dot, .picus-feedback)[data-tone="neutral"] {
+  --picus-tone: var(--picus-muted);
+  --picus-tone-soft: var(--picus-panel-2);
+  --picus-signal: var(--picus-dim);
+}
+:is(.picus-badge, .picus-dot, .picus-feedback)[data-tone="accent"] {
+  --picus-tone: var(--picus-accent-text);
+  --picus-tone-soft: var(--picus-accent-soft);
+  --picus-signal: var(--picus-accent-fg);
+}
+:is(.picus-badge, .picus-dot, .picus-feedback)[data-tone="ok"] {
+  --picus-tone: var(--picus-ok);
+  --picus-tone-soft: var(--picus-ok-soft);
+  --picus-signal: var(--picus-ok);
+}
+:is(.picus-badge, .picus-dot, .picus-feedback)[data-tone="warn"] {
+  --picus-tone: var(--picus-warn);
+  --picus-tone-soft: var(--picus-warn-soft);
+  --picus-signal: var(--picus-warn);
+}
+:is(.picus-badge, .picus-dot, .picus-feedback)[data-tone="bad"] {
+  --picus-tone: var(--picus-bad-text);
+  --picus-tone-soft: var(--picus-bad-soft);
+  --picus-signal: var(--picus-bad);
+}
+:is(.picus-badge, .picus-dot, .picus-feedback)[data-tone="info"] {
+  --picus-tone: var(--picus-info);
+  --picus-tone-soft: var(--picus-info-soft);
+  --picus-signal: var(--picus-info);
+}
+
+.picus-badge {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-inline-size: var(--picus-badge-min-width, auto);
+  vertical-align: middle;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding-inline: 7px;
+  border-radius: calc(var(--picus-radius) * .625);
+  color: var(--picus-tone);
+  background: var(--picus-tone-soft);
+  font: 600 12px/20px var(--picus-font);
+  white-space: nowrap;
+}
+
+.picus-dot {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--picus-signal);
+}
+.picus-dot[data-size="xs"] { width: 6px; height: 6px; }
+
+.picus-table-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--picus-line-strong) transparent;
+}
+
+.picus-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 400 13px/20px var(--picus-font);
+  color: var(--picus-fg);
+}
+.picus-thead {
+  color: var(--picus-muted);
+  background-color: var(--picus-panel-2);
+  font-size: 12px;
+}
+.picus-table[aria-busy="true"] { cursor: progress; }
+.picus-table[aria-busy="true"] > .picus-thead {
+  color: var(--picus-accent-text);
+  background-color: var(--picus-accent-soft);
+}
+.picus-tbody { font-variant-numeric: tabular-nums; }
+.picus-th, .picus-td {
+  box-sizing: border-box;
+  padding: 6px 10px;
+}
+:is(.picus-th, .picus-td):first-child { padding-inline-start: 16px; }
+:is(.picus-th, .picus-td):last-child { padding-inline-end: 16px; }
+/* Center a single signal on the cell, independently of the text baseline. */
+:is(.picus-th, .picus-td)[align="center"] { padding-inline: 10px; text-align: center; }
+.picus-td[align="center"] > .picus-badge:only-child { display: flex; inline-size: fit-content; margin-inline: auto; }
+.picus-td[align="center"] > .picus-dot:only-child { display: block; margin-inline: auto; }
+
+.picus-th {
+  height: calc(var(--picus-control-height) + 2px);
+  padding-block: 2px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.picus-th:where(:not([align])) { text-align: start; }
+.picus-td { height: var(--picus-row-height); }
+tbody > .picus-tr { border-top: 1px solid var(--picus-line); }
+.picus-tr-action { cursor: pointer; }
+.picus-tr-action:focus-visible { background-color: var(--picus-panel-2); }
+.picus-tr[aria-selected="true"] { background-color: var(--picus-selected); }
+
+.picus-sort, .picus-page-controls > button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--picus-radius) * .75);
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.picus-sort {
+  gap: 4px;
+  padding-inline: 5px;
+  margin-inline: -5px;
+  min-height: calc(var(--picus-control-height) - 4px);
+  vertical-align: middle;
+}
+.picus-sort-mark { color: var(--picus-dim); }
+.picus-th:is([aria-sort="ascending"], [aria-sort="descending"]) > .picus-sort,
+.picus-th:is([aria-sort="ascending"], [aria-sort="descending"]) .picus-sort-mark {
+  color: var(--picus-accent-fg);
+}
+.picus-th[aria-sort="ascending"] .picus-sort-mark path:last-child,
+.picus-th[aria-sort="descending"] .picus-sort-mark path:first-child { opacity: .24; }
+
+:is(.picus-tr-action, .picus-table-scroll, .picus-sort, .picus-page-controls > button):focus-visible {
+  outline: 2px solid var(--picus-focus);
+  outline-offset: -2px;
+}
+
+.picus-skeleton {
+  display: block;
+  height: 1em;
+  max-width: 100%;
+  border-radius: calc(var(--picus-radius) * .5);
+  background: var(--picus-line);
+}
+
+.picus-feedback, .picus-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font: 400 13px/20px var(--picus-font);
+  overflow-wrap: anywhere;
+}
+.picus-feedback {
+  padding: 12px 14px;
+  color: var(--picus-fg);
+}
+.picus-notice, .picus-data-state[data-state="stale"] {
+  border-radius: var(--picus-radius);
+  background-color: var(--picus-tone-soft);
+}
+.picus-feedback-icon {
+  flex: none;
+  color: var(--picus-tone);
+}
+.picus-feedback-content { flex: 1 1 12em; min-width: 0; }
+.picus-feedback-title {
+  color: var(--picus-tone);
+  font-weight: 600;
+}
+.picus-feedback-action { margin-inline-start: auto; max-width: 100%; }
+
+.picus-data-state:not([data-state="stale"]) {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 16px;
+  color: var(--picus-muted);
+}
+.picus-data-state:not([data-state="stale"]) .picus-feedback-content { flex: none; max-width: min(100%, 65ch); }
+.picus-data-state:not([data-state="stale"]) .picus-feedback-title {
+  color: var(--picus-fg);
+  font-size: 14px;
+  line-height: 22px;
+}
+.picus-data-state:not([data-state="stale"]) .picus-feedback-action { margin: 4px 0 0; }
+
+.picus-pagination {
+  padding: 8px 16px;
+  border-top: 1px solid var(--picus-line);
+  color: var(--picus-muted);
+  font-variant-numeric: tabular-nums;
+}
+.picus-page-summary { min-width: 0; }
+.picus-page-controls {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.picus-page-controls strong { font-weight: 600; color: var(--picus-fg); }
+.picus-page-controls > button {
+  height: var(--picus-control-height);
+  width: var(--picus-control-height);
+  color: var(--picus-fg);
+  border: 1px solid var(--picus-line-strong);
+  background-color: var(--picus-panel);
+}
+.picus-page-controls > button:disabled {
+  color: var(--picus-dim);
+  background-color: var(--picus-panel-2);
+  border-color: var(--picus-line);
+  cursor: not-allowed;
+}
+.picus-page-controls:dir(rtl) svg { transform: scaleX(-1); }
+
+@media (hover: hover) {
+  .picus-tr-action:not([aria-selected="true"]):hover { background-color: var(--picus-panel-2); }
+  .picus-sort:hover, .picus-page-controls > button:enabled:hover {
+    color: var(--picus-accent-text);
+    background-color: var(--picus-accent-soft);
+  }
+}
+
+@keyframes picus-breathe { 50% { opacity: .5; } }
+@keyframes picus-spin-state { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .picus-dot[data-pulse="true"], .picus-skeleton {
+    animation: picus-breathe calc(var(--picus-base) * 7) ease-in-out infinite;
+  }
+  .picus-data-state[data-state="loading"] .picus-feedback-icon {
+    animation: picus-spin-state calc(var(--picus-base) * 4) linear infinite;
+  }
+  .picus-dot, .picus-tr, .picus-thead, .picus-sort, .picus-page-controls > button {
+    transition: background-color var(--picus-fast) var(--picus-ease), color var(--picus-fast) var(--picus-ease);
+  }
+  .picus-sort-mark path { transition: opacity var(--picus-fast) var(--picus-ease); }
+}
+
+@media (forced-colors: active) {
+  .picus-dot, .picus-badge, .picus-page-controls > button, .picus-tr[aria-selected="true"] { outline: 1px solid; }
+}

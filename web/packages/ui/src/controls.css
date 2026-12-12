@@ -1,0 +1,309 @@
+/* Local sizing keeps text fields, actions and icon-only actions aligned in either density. */
+.picus-control--sm { --picus-size: calc(var(--picus-control-height) - 4px); }
+.picus-control--md { --picus-size: var(--picus-control-height); }
+.picus-control--lg { --picus-size: calc(var(--picus-control-height) + 6px); }
+
+.picus-button,
+.picus-input,
+.picus-textarea,
+.picus-segmented,
+.picus-segmented__option,
+.picus-switch {
+  box-sizing: border-box;
+  margin: 0;
+  border-radius: var(--picus-radius);
+  color: var(--picus-fg);
+  font: 400 13px/1.5 var(--picus-font);
+  transition-property: color, background-color, border-color, box-shadow, transform;
+  transition-duration: var(--picus-fast);
+  transition-timing-function: var(--picus-ease);
+}
+
+:is(.picus-button, .picus-input, .picus-textarea, .picus-segmented__option, .picus-switch):focus-visible {
+  outline: 2px solid var(--picus-focus);
+  outline-offset: 2px;
+}
+
+:is(.picus-button, .picus-input, .picus-textarea, .picus-segmented__option, .picus-switch):disabled {
+  cursor: not-allowed;
+  opacity: .56;
+}
+
+.picus-button,
+.picus-input {
+  height: var(--picus-size);
+}
+
+.picus-button.picus-control--lg,
+.picus-input.picus-control--lg { font-size: 14px; }
+
+.picus-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 13px;
+  border: 1px solid var(--picus-line-strong);
+  background-color: var(--picus-panel);
+  font-weight: 500;
+  text-decoration: none;
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+}
+
+.picus-button.picus-control--sm { padding-inline: 10px; }
+.picus-button.picus-control--lg { padding-inline: 16px; }
+
+.picus-button--primary {
+  border-color: transparent;
+  background-color: var(--picus-accent);
+  color: var(--picus-on-accent);
+  font-weight: 600;
+}
+
+.picus-button--ghost {
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--picus-accent-fg);
+}
+
+.picus-button--success {
+  border-color: var(--picus-ok-line);
+  background-color: var(--picus-ok-soft);
+  color: var(--picus-ok);
+}
+
+.picus-button--danger {
+  border-color: var(--picus-bad-line);
+  background-color: var(--picus-bad-soft);
+  color: var(--picus-bad-text);
+}
+
+.picus-button.picus-icon-button {
+  width: var(--picus-size);
+  padding: 0;
+  color: var(--picus-muted);
+}
+
+.picus-icon-button:is([aria-pressed="true"], [data-state="open"]) {
+  color: var(--picus-accent-text);
+  background-color: var(--picus-accent-soft);
+}
+
+@media (hover: hover) {
+  .picus-button--primary:not(:disabled):hover {
+    box-shadow: 0 3px 9px color-mix(in srgb, var(--picus-accent) 24%, transparent);
+    border-color: color-mix(in srgb, var(--picus-on-accent) 24%, transparent);
+  }
+
+  .picus-button--secondary:not(:disabled):hover,
+  .picus-icon-button:not(:disabled):hover {
+    background-color: var(--picus-panel-2);
+    color: var(--picus-fg);
+  }
+
+  .picus-button--ghost:where(:not(.picus-icon-button)):not(:disabled):hover {
+    background-color: var(--picus-accent-soft);
+    color: var(--picus-accent-text);
+  }
+
+  .picus-icon-button--danger:not(:disabled):hover {
+    background-color: var(--picus-bad-soft);
+    color: var(--picus-bad-text);
+  }
+
+  :is(.picus-button--success, .picus-button--danger):not(:disabled):hover {
+    border-color: color-mix(in srgb, currentColor 55%, transparent);
+  }
+}
+
+.picus-button:not(:disabled):active {
+  transform: scale(.98);
+  box-shadow: none;
+}
+
+.picus-button--loading:disabled {
+  position: relative;
+  cursor: progress;
+  color: transparent;
+  opacity: .85;
+  transition-property: background-color, border-color, box-shadow;
+}
+
+/* Leave the label in the layout and in the accessibility tree. */
+.picus-button--loading > * { opacity: 0; }
+.picus-button--loading::before {
+  content: "";
+  position: absolute;
+  color: var(--picus-fg);
+  box-sizing: border-box;
+  width: 1.05em;
+  height: 1.05em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+.picus-button--primary.picus-button--loading::before { color: var(--picus-on-accent); }
+
+@keyframes picus-control-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  .picus-button--loading::before { animation: picus-control-spin .8s linear infinite; }
+}
+
+.picus-input,
+.picus-textarea {
+  min-width: 0;
+  width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--picus-line-strong);
+  background-color: var(--picus-bg);
+  caret-color: var(--picus-accent-fg);
+}
+
+.picus-input.picus-control--lg { padding-inline: 12px; }
+.picus-textarea {
+  display: block;
+  padding-block: 7px;
+  line-height: 20px;
+  resize: vertical;
+}
+
+.picus-textarea--editor {
+  padding: 12px 16px;
+  font-family: var(--picus-mono);
+  line-height: 24px;
+  resize: none;
+  tab-size: 2;
+}
+
+:is(.picus-input, .picus-textarea)::placeholder {
+  color: var(--picus-muted);
+  opacity: 1;
+}
+
+:is(.picus-input, .picus-textarea)[readonly] { background-color: var(--picus-panel-2); }
+:is(.picus-input, .picus-textarea):where(:enabled:hover) { border-color: var(--picus-dim); }
+:is(.picus-input, .picus-textarea):focus { border-color: var(--picus-accent-fg); }
+:is(.picus-input, .picus-textarea)[aria-invalid="true"] {
+  border-color: var(--picus-bad);
+  outline-color: var(--picus-bad);
+}
+
+.picus-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.picus-field__label {
+  color: var(--picus-fg);
+  font: 500 13px/1.5 var(--picus-font);
+}
+
+.picus-field__note {
+  color: var(--picus-muted);
+  font: 400 12px/1.5 var(--picus-font);
+  overflow-wrap: anywhere;
+}
+
+.picus-field__note[role="alert"] { color: var(--picus-bad-text); }
+
+.picus-switch {
+  appearance: none;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 3px;
+  border: 0;
+  border-radius: 10px;
+  background-color: var(--picus-dim);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.picus-switch::before {
+  display: block;
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: var(--picus-on-accent);
+  transition: transform var(--picus-base) var(--picus-ease);
+}
+
+.picus-switch:checked { background-color: var(--picus-accent); }
+.picus-switch:checked::before { transform: translateX(16px); }
+.picus-switch:checked:dir(rtl)::before { transform: translateX(-16px); }
+.picus-switch:enabled:hover { box-shadow: 0 2px 5px color-mix(in srgb, var(--picus-fg) 12%, transparent); }
+
+.picus-segmented {
+  display: inline-flex;
+  max-width: 100%;
+  height: var(--picus-control-height);
+  padding: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background-color: var(--picus-panel-2);
+  vertical-align: middle;
+}
+
+.picus-segmented__track {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  width: max-content;
+  min-width: 100%;
+  flex: none;
+}
+
+.picus-segmented__indicator,
+.picus-segmented__option { border-radius: calc(var(--picus-radius) - 2px); }
+
+.picus-segmented__indicator {
+  position: absolute;
+  inset-block: 0;
+  background-color: var(--picus-panel);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--picus-fg) 14%, transparent);
+  transition: inset-inline-start var(--picus-base) var(--picus-ease), width var(--picus-base) var(--picus-ease);
+  pointer-events: none;
+}
+
+.picus-segmented__option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 11px;
+  border: 0;
+  background-color: transparent;
+  color: var(--picus-muted);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.picus-segmented__option:enabled:hover { color: var(--picus-fg); }
+.picus-segmented__option[aria-checked="true"] { color: var(--picus-accent-fg); }
+.picus-segmented__option:focus-visible { outline-offset: -2px; }
+
+@media (forced-colors: active) {
+  .picus-switch { appearance: auto; }
+  .picus-switch::before { display: none; }
+  .picus-segmented__indicator { border: 1px solid currentColor; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picus-button,
+  .picus-input,
+  .picus-textarea,
+  .picus-switch,
+  .picus-switch::before,
+  .picus-segmented__indicator,
+  .picus-segmented__option { transition: none; }
+  .picus-button:not(:disabled):active { transform: none; }
+}

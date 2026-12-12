@@ -26,7 +26,7 @@ it('puts the sole primary action in the empty list and keeps embedded states com
       </QueryClientProvider>
     </I18nextProvider>,
   );
-  const primaryButtons = page.match(/<button\b[^>]*\bbg-accent\s[^>]*>[^<]*<\/button>/g) ?? [];
+  const primaryButtons = page.match(/<button\b[^>]*\bpicus-button--primary\b[^>]*>[^<]*<\/button>/g) ?? [];
   expect(primaryButtons).toHaveLength(1);
   expect(primaryButtons[0]).toContain(inspections.create);
   expect(page.slice(page.indexOf('role="status"'))).toContain(primaryButtons[0]);

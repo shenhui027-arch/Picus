@@ -55,9 +55,9 @@ export function CatalogDemo() {
   return (
     <div id="catalog-demo" className="flex w-full flex-col gap-6">
       <div className="flex flex-wrap items-center gap-2"><SourceBadge source="builtin" /><SourceBadge source="file" /><SourceBadge source="ui" /></div>
-      <div className="w-[420px] rounded-lg border border-line bg-bg px-3 py-2.5"><ChangeList changes={sample} fields={fields} /></div>
+      <div className="w-full max-w-[420px] rounded-lg border border-line bg-bg px-3 py-2.5"><ChangeList changes={sample} fields={fields} /></div>
       {entry.data && (
-        <div className="flex w-[420px] flex-col gap-4 rounded-xl border border-line bg-panel p-4">
+        <div className="flex w-full max-w-[420px] flex-col gap-4 rounded-xl border border-line bg-panel p-4">
           <div className="flex items-center gap-2">
             <span className="text-sm font-semibold">负载超过核数</span>
             <SourceBadge source={entry.data.source} />

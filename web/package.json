@@ -4,6 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "ui:dev": "vite packages/ui/demo",
+    "ui:build": "npm --prefix packages/ui run build",
+    "ui:pack": "npm pack ./packages/ui --pack-destination .",
+    "ui:preview": "node scripts/ui-preview.mjs",
     "build": "node scripts/i18n-zh-tw.mjs --check && tsc --noEmit && vite build",
     "i18n:tw": "node scripts/i18n-zh-tw.mjs",
     "typecheck": "tsc --noEmit",
