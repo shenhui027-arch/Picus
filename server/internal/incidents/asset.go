@@ -41,7 +41,7 @@ func (s *Service) AssetCandidates(ctx context.Context, scope AssetScope, since t
 		CROSS JOIN LATERAL (VALUES (NOT (` + ongoingIncident + `))) AS rank(recent)
 		CROSS JOIN LATERAL (VALUES (i.labels->>'device')) AS device(raw)
 		CROSS JOIN LATERAL (VALUES (btrim(device.raw, $9::text))) AS device_trim(value)
-		CROSS JOIN (VALUES (ARRAY['service', 'service_name', 'job', 'host', 'hostname', 'host_name', 'instance'])) AS identity_labels(keys)
+		CROSS JOIN (VALUES (ARRAY['service', 'service_name', 'job', 'host', 'hostname', 'host_name', 'nodename', 'node', 'instance'])) AS identity_labels(keys)
 		WHERE (NOT rank.recent OR (i.status IN ('resolved', 'closed')
 			AND COALESCE(i.closed_at, i.resolved_at, i.last_seen_at) >= $3))
 		AND ($4::boolean IS NULL

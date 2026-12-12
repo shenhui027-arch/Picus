@@ -88,6 +88,8 @@ func (a *Assets) IncidentNodes(inc incidents.Incident) map[int64]bool {
 		device = 0
 	}
 	add(inc.Service, false)
+	add(inc.Labels["nodename"], true)
+	add(inc.Labels["node"], true)
 	instanceName, port := splitInstance(strings.TrimSpace(inc.Labels["instance"]))
 	instanceName = strings.ToLower(strings.TrimSpace(instanceName))
 	for _, key := range incidentKeys {
@@ -109,6 +111,7 @@ func (a *Assets) IncidentNodes(inc incidents.Incident) map[int64]bool {
 	matched := map[int64]bool{}
 	host := index.devices[device]
 	unknownDevice := device > 0 && host == 0
+	hostConflict := false
 	if host != 0 {
 		matched[host] = false
 	}
@@ -128,6 +131,7 @@ func (a *Assets) IncidentNodes(inc incidents.Incident) map[int64]bool {
 				hints[hosts[0]] = true
 			}
 		}
+		hostConflict = len(hints) > 1
 		if len(hints) == 1 {
 			for id := range hints {
 				host = id
@@ -165,8 +169,23 @@ func (a *Assets) IncidentNodes(inc incidents.Incident) map[int64]bool {
 		}
 		return false, placed
 	}
+	scope := incidents.ScopeOf(inc.Labels)
+	namespace := scope.ServiceNamespace
+	if namespace == "" {
+		namespace = scope.Namespace
+	}
+	instanceOnHost := host != 0 && slices.Contains(index.names[instanceName], host)
 	for name := range names {
 		candidates := index.names[name]
+		if namespace != "" || scope.Environment != "" {
+			candidates = slices.DeleteFunc(slices.Clone(candidates), func(id int64) bool {
+				n := g.nodes[id]
+				return n.kind() == string(discover.KindService) &&
+					(!sameNamespace(n, discover.AttrNamespace, namespace) ||
+						!sameNamespace(n, discover.AttrEnvironment, scope.Environment))
+			})
+		}
+		onSelectedHost := false
 		if host != 0 {
 			var local, unplaced []int64
 			for _, id := range candidates {
@@ -179,43 +198,35 @@ func (a *Assets) IncidentNodes(inc incidents.Incident) map[int64]bool {
 				}
 			}
 			candidates = local
-			if len(local) == 0 {
+			onSelectedHost = len(local) > 0
+			if !onSelectedHost {
 				candidates = unplaced
 			}
 		}
 		conflict := false
-		if !unknownDevice && name == instanceName && port > 0 && port <= 65535 {
-			middleware := 0
-			portMatches := map[int64]bool{}
-			for _, id := range index.names[name] {
+		if !unknownDevice && !hostConflict && port > 0 && port <= 65535 &&
+			(name == instanceName || instanceOnHost && onSelectedHost) {
+			var selected []int64
+			found := false
+			for _, id := range candidates {
 				n := g.nodes[id]
-				if n.kind() == string(discover.KindMiddleware) {
-					middleware++
-					socket := instanceSocket(n.row.Attrs, n.row.Key)
-					if slices.Contains(socket.reachablePorts(n.row.Attrs), port) {
-						portMatches[id] = true
-					}
+				if n.kind() != string(discover.KindMiddleware) {
+					selected = append(selected, id)
+					continue
+				}
+				ports := instanceSocket(n.row.Attrs, n.row.Key).reachablePorts(n.row.Attrs)
+				if slices.Contains(ports, port) {
+					selected = append(selected, id)
+					found = true
+				} else if len(ports) > 0 {
+					conflict = true
 				}
 			}
-			if middleware > 1 && len(portMatches) > 0 {
-				var selected []int64
-				found := false
-				for _, id := range candidates {
-					if portMatches[id] {
-						found = true
-						selected = append(selected, id)
-					} else if g.nodes[id].kind() != string(discover.KindMiddleware) {
-						selected = append(selected, id)
-					} else {
-						conflict = true
-					}
-				}
-				if found {
-					candidates, conflict = selected, false
-				}
+			if found {
+				candidates, conflict = selected, false
 			}
 		}
-		ambiguous := unknownDevice || conflict || len(candidates) > 1
+		ambiguous := unknownDevice || hostConflict || conflict || len(candidates) > 1
 		for _, id := range candidates {
 			if prior, ok := matched[id]; !ok || prior {
 				matched[id] = ambiguous

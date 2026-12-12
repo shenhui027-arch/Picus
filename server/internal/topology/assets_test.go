@@ -98,3 +98,67 @@ func TestAssetIncidentIdentity(t *testing.T) {
 	check("cache", nil, map[int64]bool{3: false})
 	check("cache", map[string]string{"device": "732"}, map[int64]bool{2: false})
 }
+
+// The endpoint belongs to the machine named in instance. Its port can resolve two listeners
+// on that machine, but it says nothing about an independently named application service.
+func TestAssetIncidentHostAndPortEvidence(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "host-a", 0)
+	f.node(2, "host", "host-b", 0)
+	f.snap.nodes[0].Attrs["device_id"] = float64(731)
+	f.node(3, "middleware", "cache", 1)
+	f.snap.nodes[2].Attrs["port"] = 6379
+	f.node(4, "service", "checkout", 0)
+	f.edge(10, 3, 1, "runs_on", nil, 0)
+	f.edge(11, 4, 1, "runs_on", nil, 0)
+	read := func() *Assets {
+		return newAssets(build(f.snap, staleAfter, true, false), []aliasRow{{NodeID: 1, Value: "10.0.0.1"}}, nil, statusData{})
+	}
+	a := read()
+	check := func(service string, labels map[string]string, want map[int64]bool) {
+		t.Helper()
+		got := a.IncidentNodes(incidents.Incident{Service: service, Labels: labels})
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s %v got %v, want %v", service, labels, got, want)
+		}
+	}
+	check("", map[string]string{"host": "host-a", "instance": "host-b:9100"}, map[int64]bool{1: true, 2: true})
+	check("", map[string]string{"host": "host-a", "instance": "10.0.0.1:9100"}, map[int64]bool{1: false})
+	check("", map[string]string{"device": "731", "instance": "cache:6399"}, map[int64]bool{1: false, 3: true})
+	check("checkout", map[string]string{"instance": "host-a:9100"}, map[int64]bool{1: false, 4: false})
+	f.node(5, "middleware", "cache", 1)
+	f.snap.nodes[4].Attrs["port"] = 6380
+	f.edge(12, 5, 1, "runs_on", nil, 0)
+	a = read()
+	check("cache", map[string]string{"instance": "host-a:6379"}, map[int64]bool{1: false, 3: false})
+	check("cache", map[string]string{"instance": "10.0.0.1:6380"}, map[int64]bool{1: false, 5: false})
+	check("cache", map[string]string{"instance": "host-a:9100"}, map[int64]bool{1: false, 3: true, 5: true})
+	check("cache", map[string]string{"device": "731", "instance": "host-b:6380"}, map[int64]bool{1: false, 3: true, 5: true})
+}
+
+func TestAssetIncidentServiceScope(t *testing.T) {
+	f := newFixture()
+	for i, attrs := range []map[string]any{
+		{"namespace": "store", "environment": "prod"},
+		{"namespace": "store", "environment": "stage"},
+		{"namespace": "sales", "environment": "prod"},
+	} {
+		f.node(int64(i+1), "service", "checkout", 0)
+		f.snap.nodes[i].Attrs = attrs
+	}
+	a := newAssets(build(f.snap, staleAfter, true, false), nil, nil, statusData{})
+	for _, tc := range []struct {
+		labels map[string]string
+		want   map[int64]bool
+	}{
+		{map[string]string{"service_namespace": "store", "namespace": "sales", "deployment_environment": "prod"}, map[int64]bool{1: false}},
+		{map[string]string{"namespace": "STORE", "deployment_environment": " STAGE "}, map[int64]bool{2: false}},
+		{map[string]string{"deployment_environment": "prod"}, map[int64]bool{1: true, 3: true}},
+		{map[string]string{"service_namespace": "other"}, map[int64]bool{}},
+		{nil, map[int64]bool{1: true, 2: true, 3: true}},
+	} {
+		if got := a.IncidentNodes(incidents.Incident{Service: "checkout", Labels: tc.labels}); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("scope %v got %v, want %v", tc.labels, got, tc.want)
+		}
+	}
+}
