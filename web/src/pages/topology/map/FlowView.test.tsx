@@ -346,6 +346,16 @@ it('projects and lays out all components in secondary systems (including gateway
   const canvasNodes = captureFlowNodes.mock.lastCall?.[0] ?? [];
   const cardIds = canvasNodes.filter(node => node.type === 'component').map(node => node.id);
   expect(cardIds.sort()).toEqual(map.components.map(c => c.key).sort());
+  // Offscreen endpoints must be routable before the first DOM measurement.
+  const byId = new Map(canvasNodes.map(node => [node.id, node]));
+  const edges = captureFlowEdges.mock.lastCall?.[0] ?? [];
+  expect(edges.length).toBeGreaterThan(0);
+  for (const edge of edges) {
+    const from = byId.get(edge.source)!;
+    const to = byId.get(edge.target)!;
+    expect(from.handles).toContainEqual(expect.objectContaining({ type: 'source', x: from.width, y: from.height! / 2 }));
+    expect(to.handles).toContainEqual(expect.objectContaining({ type: 'target', x: 0, y: to.height! / 2 }));
+  }
   for (const [laneId, { members }] of layout.laneGroupMeta) {
     const memberIds = new Set(members.map(c => c.key));
     const cardCount = cardIds.filter(id => memberIds.has(id)).length;

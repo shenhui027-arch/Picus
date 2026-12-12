@@ -157,13 +157,19 @@ type FlowCanvasNode =
 
 type FlowCanvasEdge = Edge<FlowEdgeData, 'flow'>;
 
-const sides = [Position.Left, Position.Right];
+// The layout already fixes both dimensions. Supply the same anchors used in the DOM so
+// React Flow can cull offscreen cards before its first measurement, including after selection.
+const anchors = [
+  { id: 'out', type: 'source', position: Position.Right },
+  { id: 'in', type: 'target', position: Position.Left },
+] as const;
+
+function cardHandles(width: number, height: number) {
+  return anchors.map(handle => ({ ...handle, x: handle.position === Position.Right ? width : 0, y: height / 2 }));
+}
 
 function HiddenHandles() {
-  return sides.flatMap(side => [
-    <Handle key={`${side}-s`} id={`${side}-s`} type="source" position={side} isConnectable={false} className="topo-handle" />,
-    <Handle key={`${side}-t`} id={`${side}-t`} type="target" position={side} isConnectable={false} className="topo-handle" />,
-  ]);
+  return anchors.map(handle => <Handle key={handle.id} {...handle} isConnectable={false} className="topo-handle" />);
 }
 
 const FlowComponentNode = memo(function FlowComponentNode({ data }: NodeProps<Node<ComponentNodeData, 'component'>>) {
@@ -822,12 +828,14 @@ export function pickAutoCollapsedSystems(
   padding: { x: number; top: number; bottom: number },
   focusKey: string | null = null,
   minZoom: number = MIN_FIT_ZOOM,
+  initial?: ReturnType<typeof buildFlowLayout>,
 ): Set<string> {
   const activeLanes = structure.systems.filter(s => (structure.laneMembers.get(s.id)?.length ?? 0) > 0);
   if (activeLanes.length <= 1 || container.width <= 0) return new Set();
 
   const availW = Math.max(120, container.width - padding.x * 2);
-  let bestW = buildFlowLayout(structure, { collapsedSystems: new Set() }).bounds.width;
+  const expanded = initial ?? buildFlowLayout(structure, { collapsedSystems: new Set() });
+  let bestW = expanded.bounds.width;
   if (bestW * minZoom <= availW) return new Set();
 
   // Secondary lanes ordered from lowest traffic to highest (primary lane stays expanded).
@@ -845,7 +853,8 @@ export function pickAutoCollapsedSystems(
     if (hasAbnormal || hasFocus) continue;
 
     working.add(sys.id);
-    const nextW = buildFlowLayout(structure, { collapsedSystems: working }).bounds.width;
+    // Collapsing a lane doesn't change the order within any remaining lane.
+    const nextW = buildFlowLayout(structure, { collapsedSystems: working, orderMemory: expanded.result.order }).bounds.width;
     if (nextW < bestW) {
       bestW = nextW;
       bestSet = new Set(working);
@@ -938,7 +947,9 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
     const el = containerRef.current;
     if (!el) return;
     const measure = () => {
-      setViewportSize({ width: el.clientWidth, height: el.clientHeight });
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      setViewportSize(prev => prev.width === width && prev.height === height ? prev : { width, height });
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -1002,7 +1013,9 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
   const savedLayout = useTopologyLayout(layoutScope);
   const saveLayout = useSaveLayout(layoutScope);
   const resetLayout = useResetLayout(layoutScope);
-  const hints = useMemo(() => layoutHints(savedLayout.data), [savedLayout.data]);
+  // An empty saved layout is equivalent to the default arrangement already on screen.
+  const positions = savedLayout.data && Object.keys(savedLayout.data).length ? savedLayout.data : undefined;
+  const hints = useMemo(() => layoutHints(positions), [positions]);
 
   // 2. Compute stable layered geometry from `stableStructure`.
   const layoutPlan = useMemo(() => {
@@ -1168,11 +1181,12 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
     if (autoCollapsedScopeRef.current === fitScope) return;
     autoCollapsedScopeRef.current = fitScope;
     if (manualCollapseScopeRef.current === fitScope) return;
-    const autoSet = pickAutoCollapsedSystems(stableStructure, viewportSize, fitPadding, focusKey);
+    const initial = collapsedSystems.size === 0 && hints.ranks.size === 0 ? layoutPlan : undefined;
+    const autoSet = pickAutoCollapsedSystems(stableStructure, viewportSize, fitPadding, focusKey, MIN_FIT_ZOOM, initial);
     if (autoSet.size > 0) {
       setCollapsedSystems(autoSet);
     }
-  }, [viewportSize, selectedSystem, fitScope, stableStructure, fitPadding, focusKey]);
+  }, [viewportSize, selectedSystem, fitScope, stableStructure, fitPadding, focusKey, collapsedSystems, hints, layoutPlan]);
 
   const initialFocusBounds = useMemo(() => {
     if (pathSelection) {
@@ -1199,22 +1213,16 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
       alreadyFittedScope && !userInteractedRef.current && prevHasPathBarRef.current !== hasPathBar;
     if (alreadyFittedScope && !pathBarChangedBeforeInteract) return;
 
-    const timer = window.setTimeout(() => {
-      if (
-        fitFlowViewport(
-          flow,
-          containerRef.current,
-          layoutPlan.bounds,
-          fitPadding,
-          pathBarChangedBeforeInteract ? motionMs('base') : 0,
-          initialFocusBounds,
-        )
-      ) {
+    const frame = requestAnimationFrame(() => {
+      if (fitFlowViewport(
+        flow, containerRef.current, layoutPlan.bounds, fitPadding,
+        pathBarChangedBeforeInteract ? motionMs('base') : 0, initialFocusBounds,
+      )) {
         autoFittedScopeRef.current = fitScope;
         prevHasPathBarRef.current = hasPathBar;
       }
-    }, 20);
-    return () => window.clearTimeout(timer);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [flowReady, viewportSize, layoutPlan.bounds, fitScope, fitPadding, hasPathBar, initialFocusBounds, flow]);
 
   const hasPathEntry = useMemo(() => {
@@ -1225,10 +1233,20 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
   }, [activeEntry, crumbs, rawCompByKey, projection.sysEntrySet, map.links]);
 
   // Determine which hub incoming edges should dynamically reveal on hover or Path Mode.
-  const activeNodeKey = hovered?.kind === 'node' ? hovered.key : null;
+  const hoverTargets = useMemo(() => {
+    const keys = new Set<string>();
+    for (const link of projection.visibleLinks) {
+      if (stableStructure.hubKeys.has(link.to) || layoutPlan.result.stubs.has(`${link.from}>${link.to}`)) {
+        keys.add(layoutPlan.collapsedMemberToNode.get(link.from) ?? link.from);
+        keys.add(layoutPlan.collapsedMemberToNode.get(link.to) ?? link.to);
+      }
+    }
+    return keys;
+  }, [projection.visibleLinks, stableStructure.hubKeys, layoutPlan]);
+  const activeNodeKey = hovered?.kind === 'node' && hoverTargets.has(hovered.key) ? hovered.key : null;
 
   // Build React Flow nodes using latest live `map` status/metrics without changing positions.
-  const flowNodes = useMemo<FlowCanvasNode[]>(() => {
+  const baseNodes = useMemo<FlowCanvasNode[]>(() => {
     const out: FlowCanvasNode[] = [];
 
     for (const [groupKey, meta] of layoutPlan.laneGroupMeta) {
@@ -1247,6 +1265,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
       out.push({
         id: groupKey,
         type: 'lane',
+        handles: [],
         position: { x: box.x, y: box.y },
         width: box.w,
         height: box.h,
@@ -1269,6 +1288,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
       out.push({
         id: 'shared-frame',
         type: 'sharedFrame',
+        handles: [],
         position: { x: layoutPlan.sharedFrame.x, y: layoutPlan.sharedFrame.y },
         width: layoutPlan.sharedFrame.w,
         height: layoutPlan.sharedFrame.h,
@@ -1283,6 +1303,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
       out.push({
         id: div.id,
         type: 'hubDivider',
+        handles: [],
         position: { x: div.x, y: div.y },
         width: 96,
         height: div.h,
@@ -1296,20 +1317,20 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
     for (const u of layoutPlan.userNodes) {
       const box = layoutPlan.result.nodes.get(u.id);
       if (!box) continue;
-      const isActiveEntry = Boolean(pathSelection && (u.entryKey === focusKey || pathSelection.upstream.has(u.entryKey)));
       out.push({
         id: u.id,
         type: 'user',
         position: { x: box.x, y: box.y },
         width: box.w,
         height: box.h,
+        handles: cardHandles(box.w, box.h),
         zIndex: 4,
         selectable: false,
         focusable: false,
         data: {
           entryKey: u.entryKey,
-          selected: focusKey === u.entryKey,
-          onPath: isActiveEntry,
+          selected: false,
+          onPath: false,
         },
       });
     }
@@ -1348,6 +1369,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
         position: { x: box.x, y: box.y },
         width: box.w,
         height: box.h,
+        handles: cardHandles(box.w, box.h),
         zIndex: 5,
         selectable: false,
         focusable: false,
@@ -1381,6 +1403,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
       }
     }
 
+    const hubStatus = new Map(projection.visibleLinks.map(link => [`${link.from}>${link.to}`, link.status]));
     for (const comp of stableStructure.connectedComps) {
       if (layoutPlan.collapsedMemberToNode.has(comp.key)) continue;
       const box = layoutPlan.result.nodes.get(comp.key);
@@ -1389,7 +1412,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
       const hubLinks = layoutPlan.foldedHubLinks.get(comp.key) ?? [];
       let hubTone: 'ok' | 'warn' | 'bad' = 'ok';
       for (const hl of hubLinks) {
-        const ls = projection.visibleLinks.find(v => v.from === hl.from && v.to === hl.to)?.status ?? hl.status;
+        const ls = hubStatus.get(`${hl.from}>${hl.to}`) ?? hl.status;
         if (ls === 'bad') { hubTone = 'bad'; break; }
         if (ls === 'warn') hubTone = 'warn';
       }
@@ -1398,10 +1421,6 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
         ? [formatCompactRps(traffic.rps), traffic.p95 !== undefined ? `P95 ${formatCompactMs(traffic.p95)}` : null].filter(Boolean).join(' · ')
         : undefined;
       const reasonLabel = live.reason ? codeText('reason', live.reason.code, live.reason.params ?? undefined) : undefined;
-      const isSelected = focusKey === comp.key;
-      const isOnPath = Boolean(
-        pathSelection && (pathSelection.upstream.has(comp.key) || pathSelection.downstream.has(comp.key)),
-      );
 
       out.push({
         id: comp.key,
@@ -1409,6 +1428,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
         position: { x: box.x, y: box.y },
         width: box.w,
         height: box.h,
+        handles: cardHandles(box.w, box.h),
         zIndex: 5,
         selectable: false,
         focusable: false,
@@ -1418,8 +1438,8 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
           techLine: componentTechLine(live, t),
           metricText,
           reasonLabel,
-          selected: isSelected,
-          onPath: isOnPath,
+          selected: false,
+          onPath: false,
           isNew: newKeys.has(comp.key),
           hubInCount: hubLinks.length,
           hubTone,
@@ -1438,19 +1458,33 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
     projection.visibleLinks,
     collapsedSystems,
     t,
-    pathSelection,
-    focusKey,
     stableStructure.connectedComps,
     newKeys,
     showDeployDots,
     map.hosts,
   ]);
 
+  // Selection changes only the cards on the path. Keep the other identities and computed labels.
+  const flowNodes = useMemo<FlowCanvasNode[]>(() => {
+    if (!pathSelection) return baseNodes;
+    const { focus, upstream, downstream } = pathSelection;
+    return baseNodes.map(node => {
+      if (node.type === 'user') {
+        const selected = node.data.entryKey === focus;
+        if (!selected && !upstream.has(node.data.entryKey)) return node;
+        return { ...node, data: { ...node.data, selected, onPath: true } };
+      }
+      if (node.type !== 'component') return node;
+      const selected = node.id === focus;
+      const onPath = upstream.has(node.id) || downstream.has(node.id);
+      return selected || onPath ? { ...node, data: { ...node.data, selected, onPath } } : node;
+    });
+  }, [baseNodes, pathSelection]);
+
   // Build React Flow edges (folded hub edges appear only on hover or when in active path mode).
   const { flowEdges, linkByEdgeId } = useMemo(() => {
     const edges: FlowCanvasEdge[] = [];
     const byId = new Map<string, MapLink>();
-    const liveLinkMap = new Map(projection.visibleLinks.map(l => [`${l.from}>${l.to}`, l]));
 
     // Synthetic user -> entry edges.
     for (const u of layoutPlan.userNodes) {
@@ -1494,8 +1528,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
     for (const [id, agg] of aggMap) {
       const route = layoutPlan.result.routes.get(id);
       if (!route) continue;
-      const primary = agg.items[0];
-      const livePrimary = liveLinkMap.get(`${primary.from}>${primary.to}`) ?? primary;
+      const livePrimary = agg.items[0];
 
       // Check if a folded hub edge should be revealed right now.
       const onPath = agg.items.some(item => pathSelection?.links.has(`${item.from}>${item.to}`));
@@ -1505,8 +1538,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
       let totalRps: number | undefined;
       let worstStatus: MapStatus = 'unknown';
       let maxErr: number | undefined;
-      for (const item of agg.items) {
-        const live = liveLinkMap.get(`${item.from}>${item.to}`) ?? item;
+      for (const live of agg.items) {
         if (live.rps !== undefined) totalRps = (totalRps ?? 0) + live.rps;
         if (live.err_rate !== undefined && (maxErr === undefined || live.err_rate > maxErr)) {
           maxErr = live.err_rate;
@@ -1759,6 +1791,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
   };
 
   // Hover tooltip positioning & data.
+  const tooltipRef = useRef<HTMLDivElement>(null);
   const hoverNodeComp = hovered?.kind === 'node' ? rawCompByKey.get(hovered.key) : undefined;
   const hoverEdgeLink = hovered?.kind === 'edge' ? linkByEdgeId.get(hovered.edgeId) : undefined;
   const where = (e: { clientX: number; clientY: number }) => {
@@ -2150,8 +2183,13 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
             onEdgeMouseEnter={(event, edge) => {
               setHovered({ kind: 'edge', edgeId: edge.id, ...where(event) });
             }}
-            onEdgeMouseMove={(event, edge) => {
-              setHovered({ kind: 'edge', edgeId: edge.id, ...where(event) });
+            onEdgeMouseMove={event => {
+              // Moving along the same edge changes only the tooltip position.
+              if (!tooltipRef.current || hovered?.kind !== 'edge') return;
+              const { x, y } = where(event);
+              const right = Math.max(8, viewportSize.width - 356);
+              const dx = Math.min(x + 14, right) - Math.min(hovered.x + 14, right);
+              tooltipRef.current.style.translate = `${dx}px ${y - hovered.y}px`;
             }}
             onEdgeMouseLeave={() => setHovered(null)}
             onInit={() => setFlowReady(true)}
@@ -2191,6 +2229,8 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
           {/* Hover Tooltip */}
           {hovered && (hoverNodeComp || hoverEdgeLink) && (
             <div
+              key={hovered.kind === 'edge' ? hovered.edgeId : hovered.key}
+              ref={tooltipRef}
               role="tooltip"
               className="pointer-events-none absolute z-40 w-max max-w-[340px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-xl"
               style={{
