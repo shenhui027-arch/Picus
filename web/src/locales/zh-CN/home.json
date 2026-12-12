@@ -343,7 +343,7 @@
     },
     "detail": {
       "connected": "连接正常",
-      "unreachable": "连不上数据库",
+      "unreachable": "连接数据库异常",
       "not_configured": "没有配置地址",
       "bad_url": "地址不合法",
       "no_response": "没有响应",

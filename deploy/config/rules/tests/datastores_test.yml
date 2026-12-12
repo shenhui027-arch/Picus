@@ -39,7 +39,7 @@ tests:
           - exp_labels: {service: oracle, severity: critical, instance: 'ora-1:9161'}
             exp_annotations:
               summary: 'Oracle ora-1:9161 无法连接'
-              description: 'oracledb_exporter 已连续 1 分钟连不上 ora-1:9161。'
+              description: 'oracledb_exporter 连接 ora-1:9161 异常已持续 1 分钟。'
       - eval_time: 8m
         alertname: OracleSessionsHigh
         exp_alerts:

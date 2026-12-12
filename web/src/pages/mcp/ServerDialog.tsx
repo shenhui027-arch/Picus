@@ -41,12 +41,12 @@ function PairList({ label, keyLabel, keyPlaceholder, valueLabel, pairs, invalidI
             <Input
               aria-label={keyLabel} aria-invalid={bad || undefined} autoComplete="off" value={pair.key}
               onChange={event => set(pair.id, { key: event.target.value })}
-              placeholder={keyPlaceholder ?? keyLabel} className={`flex-[2_1_0] font-mono ${bad && !pair.key.trim() ? 'border-bad' : ''}`}
+              placeholder={keyPlaceholder ?? keyLabel} className={`flex-1 font-mono sm:flex-[2_1_0] ${bad && !pair.key.trim() ? 'border-bad' : ''}`}
             />
             <Input
               aria-label={valueLabel} aria-invalid={bad || undefined} type="password" autoComplete="off" value={pair.value}
               onChange={event => set(pair.id, { value: event.target.value })}
-              placeholder={valueLabel} className={`flex-[3_1_0] ${bad && !pair.value ? 'border-bad' : ''}`}
+              placeholder={valueLabel} className={`flex-1 sm:flex-[3_1_0] ${bad && !pair.value ? 'border-bad' : ''}`}
             />
             <IconButton label={t('removeRow')} onClick={() => onChange(pairs.length === 1 ? [{ ...pair, key: '', value: '' }] : pairs.filter(item => item.id !== pair.id))}>
               <Minus size={15} aria-hidden />

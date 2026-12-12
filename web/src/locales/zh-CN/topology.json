@@ -7,6 +7,7 @@
   },
   "page": {
     "title": "拓扑",
+    "actions": "拓扑操作",
     "lastScan": "上次扫描 {{age}}",
     "neverScanned": "还没有扫描过",
     "unmanaged_one": "{{count}} 台未纳管设备",
@@ -532,10 +533,10 @@
     "edge_busy": "Edge 正忙或请求超时",
     "device_offline": "设备离线",
     "device_missing": "执行的 Edge 已被移除",
-    "upstream_unreachable": "数据源连不上",
+    "upstream_unreachable": "连接数据源异常",
     "no_responders": "没有任何设备应答 SNMP",
     "failed": "采集失败",
-    "cluster_unreachable": "集群连不上"
+    "cluster_unreachable": "连接集群异常"
   },
   "kubeReason": {
     "unreachable": "API 地址没有应答",

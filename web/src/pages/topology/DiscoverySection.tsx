@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useMe, useTimezone } from '../../lib/session';
 import {
   Badge, Button, ConfirmDialog, EmptyState, Field, InfoTip, Input, Panel,
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Spinner, Switch, Table, TBody, Td, Textarea, Th, THead, toast, Tr,
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Spinner, Switch, Table, TableScroll, TBody, Td, Textarea, Th, THead, toast, Tr,
 } from '../../ui';
 import { useDevices } from '../devices/api';
 import { useDeleteSnmpProfile, useDiscovery, useSaveSnmpProfile, useSnmpProfiles, type SnmpProfile, type SnmpProfileInput, type SnmpVersion } from './api';
@@ -56,6 +56,7 @@ function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () =>
   // Opened from a row far down the list: bring the form into view.
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    box.current?.querySelector('input')?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: 'nearest', behavior: motionMs('base') ? 'smooth' : 'auto' });
   }, []);
 
@@ -241,7 +242,7 @@ export function DiscoverySection() {
   const emptyProfiles = Boolean(profiles.data) && items.length === 0;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex max-w-[1120px] flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="flex min-w-0 flex-[1_1_320px] items-center gap-1 text-base font-semibold leading-6">
           {t('settings.title')}
@@ -250,7 +251,7 @@ export function DiscoverySection() {
         {isAdmin && profiles.data && !editing && !emptyProfiles && <Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>}
       </div>
 
-      <Panel title={t('settings.profiles')} className="overflow-x-auto">
+      <Panel title={t('settings.profiles')}>
         {me.data && !isAdmin && <EmptyState compact title={t('settings.adminOnly')} />}
         {isAdmin && profiles.isPending && <EmptyState compact icon={<Spinner size={18} />} title={t('settings.loading')} />}
         {profiles.isError && !profiles.data && (
@@ -266,18 +267,20 @@ export function DiscoverySection() {
           </EmptyState>
         )}
         {items.length > 0 && (
-          <Table className="min-w-[820px]">
-            <THead>
-              <Tr>
-                <Th>{t('settings.colName')}</Th><Th>{t('settings.colEdge')}</Th><Th>{t('settings.colTargets')}</Th>
-                <Th>{t('settings.colVersion')}</Th><Th>{t('settings.colState')}</Th><Th>{t('settings.colLastRun')}</Th>
-                {isAdmin && <Th>{t('settings.colActions')}</Th>}
-              </Tr>
-            </THead>
-            <TBody>
-              {items.map(profile => <ProfileRow key={profile.id} profile={profile} now={discovery.data?.now} isAdmin={isAdmin} onEdit={() => setEditing(profile)} />)}
-            </TBody>
-          </Table>
+          <TableScroll aria-label={t('settings.profiles')}>
+            <Table className="min-w-[820px]">
+              <THead>
+                <Tr>
+                  <Th>{t('settings.colName')}</Th><Th>{t('settings.colEdge')}</Th><Th>{t('settings.colTargets')}</Th>
+                  <Th>{t('settings.colVersion')}</Th><Th>{t('settings.colState')}</Th><Th>{t('settings.colLastRun')}</Th>
+                  {isAdmin && <Th>{t('settings.colActions')}</Th>}
+                </Tr>
+              </THead>
+              <TBody>
+                {items.map(profile => <ProfileRow key={profile.id} profile={profile} now={discovery.data?.now} isAdmin={isAdmin} onEdit={() => setEditing(profile)} />)}
+              </TBody>
+            </Table>
+          </TableScroll>
         )}
       </Panel>
 

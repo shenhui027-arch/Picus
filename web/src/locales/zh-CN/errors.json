@@ -25,7 +25,7 @@
     "internal": "服务器内部错误"
   },
   "network": {
-    "unreachable": "连不上服务器，请检查网络后重试"
+    "unreachable": "连接服务器异常，请检查网络后重试"
   },
   "connection": {
     "refused": "连接被拒绝",
@@ -86,7 +86,7 @@
     "device_required": "请选择一台 Edge",
     "device_missing": "这台 Edge 不存在",
     "reason": {
-      "unreachable": "连不上 API 地址",
+      "unreachable": "连接 API 服务异常",
       "tls": "API 地址的证书未被接受",
       "unauthorized": "凭据被拒绝（401）",
       "forbidden": "账号没有列出 {{resource}} 的权限",
@@ -209,7 +209,7 @@
     "write_failed": "规则没有写入成功：{{detail}}",
     "reload_failed": "规则没有生效，已回到上一份：{{detail}}",
     "reload_timeout": "规则没有生效，已回到上一份：Prometheus {{seconds}} 秒内没有响应",
-    "reload_unreachable": "规则没有生效，已回到上一份：连不上 Prometheus（$t(errors:connection.{{reason}})）",
+    "reload_unreachable": "规则未生效，已恢复上一版本。连接 Prometheus 异常（$t(errors:connection.{{reason}})）",
     "reload_url_invalid": "规则没有生效，已回到上一份：Prometheus 的重载地址不合法",
     "rules_unreadable": "规则没有生效，已回到上一份：读不到 Prometheus 已加载的规则（{{detail}}）",
     "name_conflict": "与内置规则同名，请换一个名称",
@@ -227,7 +227,7 @@
     "ruler_probe_failed": "规则没有保存：无法确认外接 Prometheus 是否为 Mimir。请稍后重试，或在 application.yaml 的 alerting.rules.ruler_url 填写 Ruler 地址",
     "ruler_rejected": "规则没有保存：Ruler 拒绝了请求（{{detail}}）",
     "ruler_restore_failed": "规则没有保存，也没能恢复 Ruler 中的上一份规则组（{{detail}}）；Ruler 里的规则可能与已保存的不一致",
-    "ruler_unreachable": "规则没有保存：连不上 Ruler（$t(errors:connection.{{reason}})）",
+    "ruler_unreachable": "规则未保存。连接 Ruler 异常（$t(errors:connection.{{reason}})）",
     "ruler_url_invalid": "规则没有保存：Ruler 配置接口地址不合法",
     "anomaly_invalid": "异常检测规则无法生成：{{detail}}"
   },

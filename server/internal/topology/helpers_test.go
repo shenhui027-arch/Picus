@@ -351,7 +351,7 @@ func (e *env) node(id int64) storedNode {
 	return n
 }
 
-var errBoom = errors.New("连不上 Prometheus：连接被拒绝")
+var errBoom = errors.New("连接 Prometheus 异常：连接被拒绝")
 
 // Builders for observations.
 

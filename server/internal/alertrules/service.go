@@ -438,7 +438,7 @@ func (s *Service) rulerRequest(ctx context.Context, d delivery, source config.Co
 	resp, err := s.client.Do(req)
 	if err != nil {
 		reason := telemetry.ConnectionCause(err)
-		return nil, refuse(http.StatusBadGateway, "ruler_unreachable", "连不上 Ruler（"+telemetry.ConnectionPhrase(reason)+"）", map[string]any{"reason": reason})
+		return nil, refuse(http.StatusBadGateway, "ruler_unreachable", "连接 Ruler 异常（"+telemetry.ConnectionPhrase(reason)+"）", map[string]any{"reason": reason})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound && method != http.MethodPost {
@@ -513,7 +513,7 @@ func (s *Service) drift(ctx context.Context, d delivery) driftResult {
 			message := "读不到 Ruler 规则组"
 			switch failure.Code {
 			case "alertrules.ruler_unreachable":
-				message = "连不上 Ruler"
+				message = "连接 Ruler 异常"
 			case "alertrules.ruler_url_invalid":
 				message = "Ruler 配置接口地址不合法"
 			case "alertrules.ruler_invalid_response":
@@ -876,7 +876,7 @@ func reloadUnreachable(err error) error {
 		secs := int(reloadTimeout.Seconds())
 		return refuse(http.StatusBadGateway, "reload_timeout", fmt.Sprintf("Prometheus 没能加载新的规则：%d 秒内没有响应", secs), map[string]any{"seconds": secs})
 	}
-	return refuse(http.StatusBadGateway, "reload_unreachable", "Prometheus 没能加载新的规则：连不上 Prometheus（"+telemetry.ConnectionPhrase(cause)+"）", map[string]any{"reason": cause})
+	return refuse(http.StatusBadGateway, "reload_unreachable", "新规则加载失败，连接 Prometheus 异常（"+telemetry.ConnectionPhrase(cause)+"）", map[string]any{"reason": cause})
 }
 
 // ErrorCodes returns the rule errors the console needs to translate.

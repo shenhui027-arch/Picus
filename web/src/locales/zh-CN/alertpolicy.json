@@ -365,7 +365,7 @@
     "public_url_missing": "先设置 server.public_url",
     "am_write_failed": "写入 alertmanager.yml 失败",
     "am_reload_failed": "Alertmanager 没能加载新配置，已恢复上一份",
-    "am_reload_unreachable": "连不上 Alertmanager 的重载接口，已恢复上一份",
+    "am_reload_unreachable": "连接 Alertmanager 重载接口异常，已恢复上一版本",
     "am_not_loaded": "Alertmanager 没有加载新配置，已恢复上一份",
     "am_restore_failed": "恢复上一份配置失败，Alertmanager 正在运行的可能与保存的不一致",
     "am_unmanaged": "自带 Alertmanager 的配置文件有自定义内容：先导入原文件，之后才由 Picus 接管",

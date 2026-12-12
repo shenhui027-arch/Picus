@@ -177,7 +177,7 @@ func TestBatchFailuresStayWithTheirCall(t *testing.T) {
 	var g gauge
 	failing := Tool{Name: "bad", Description: "bad", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", ReadOnly: true,
 		Run: func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
-			return ToolResult{}, &UserError{Message: "数据源不可用：连不上 Loki"}
+			return ToolResult{}, &UserError{Message: "数据源不可用：连接 Loki 异常"}
 		}}
 	panicking := Tool{Name: "boom", Description: "boom", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", ReadOnly: true,
 		Run: func(context.Context, auth.User, json.RawMessage) (ToolResult, error) { panic("nil map") }}
@@ -198,7 +198,7 @@ func TestBatchFailuresStayWithTheirCall(t *testing.T) {
 	want := []struct {
 		err  bool
 		text string
-	}{{false, `{"ok":true}`}, {true, "连不上 Loki"}, {true, "工具内部出错"}, {true, "内没有返回"}, {true, "参数没有通过校验"}, {true, "没有名为 nosuch 的工具"}, {false, `{"ok":true}`}}
+	}{{false, `{"ok":true}`}, {true, "连接 Loki 异常"}, {true, "工具内部出错"}, {true, "内没有返回"}, {true, "参数没有通过校验"}, {true, "没有名为 nosuch 的工具"}, {false, `{"ok":true}`}}
 	for i, w := range want {
 		if replies[i].IsError != w.err || !strings.Contains(replies[i].Text, w.text) || replies[i].ToolCallID != fmt.Sprintf("c%d", i+1) {
 			t.Errorf("reply %d: %+v, want error=%v with %q", i, replies[i], w.err, w.text)

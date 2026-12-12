@@ -151,7 +151,7 @@ function ChangeListPage() {
                 className="motion-fast h-[56px] transition-colors"
               >
                 <Td className="min-w-[240px]">
-                  <span className="break-words font-medium text-fg">{item.title}</span>
+                  <span className="font-medium text-fg [overflow-wrap:anywhere]">{item.title}</span>
                   <span className="block text-xs text-dim">
                     {t('change.stats', {
                       hosts: item.host_count,
@@ -265,7 +265,7 @@ function ChangeDetailPage() {
         <Crumbs items={[{ label: t('changeSkills:change.title'), to: '/changes' }, { label: `#${record.id} ${record.title}` }]} />
 
         <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-1 [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="m-0 text-xl font-semibold leading-7">{record.title}</h1>
               <Badge tone={record.status === 'closed' ? 'neutral' : 'info'}>
@@ -313,7 +313,7 @@ function ChangeDetailPage() {
         {record.note && (
           <Panel className="px-4 py-3 text-[13px]">
             <span className="mr-2 text-xs font-medium text-dim">{t('changeSkills:change.note')}:</span>
-            <span className="whitespace-pre-line text-fg">{record.note}</span>
+            <span className="whitespace-pre-line text-fg [overflow-wrap:anywhere]">{record.note}</span>
           </Panel>
         )}
       </div>

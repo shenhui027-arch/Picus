@@ -370,7 +370,7 @@ func Explain(err error) (Reason, string) {
 	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) || errors.As(err, &netErr) {
-		return Reason{Code: "unreachable"}, "连不上模型服务，请检查地址、网络和代理设置"
+		return Reason{Code: "unreachable"}, "连接模型服务异常，请检查地址、网络和代理设置"
 	}
 	return Reason{Code: "failed"}, "调用模型失败，请稍后重试"
 }

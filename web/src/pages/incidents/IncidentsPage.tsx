@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router';
-import { IncidentDetailPage } from './IncidentDetailPage';
+import { lazyRetry } from '../../app/ErrorBoundary';
 import { IncidentListPage } from './IncidentListPage';
+
+const IncidentDetailPage = lazyRetry(async () => ({ default: (await import('./IncidentDetailPage')).IncidentDetailPage }));
 
 export function IncidentsPage() {
   return (

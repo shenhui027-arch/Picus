@@ -14,7 +14,7 @@ export function AboutSection() {
         <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" disabled={info.isFetching} onClick={() => void info.refetch()}>{t('retry')}</Button>}>{info.error.message}</EmptyState>
       )}
       {info.data && (
-        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3.5 text-[13px]">
+        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-6 gap-y-2 px-[var(--panel-gutter)] py-3.5 text-[13px]">
           <dt className="text-muted">{t('product')}</dt><dd>{info.data.name}</dd>
           <dt className="text-muted">{t('version')}</dt>
           <dd className="font-mono text-xs leading-[22px]">

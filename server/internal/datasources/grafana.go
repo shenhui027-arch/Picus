@@ -42,7 +42,7 @@ var (
 	errGrafanaNotConfigured = errors.New("请先配置 Grafana 地址和服务账号令牌")
 	errGrafanaAuth          = errors.New("Grafana 拒绝了令牌，或令牌没有读取数据源的权限")
 	errGrafanaUnknownSource = errors.New("Grafana 里没有这个数据源，或它的类型不对")
-	errGrafanaUnreachable   = errors.New("连不上 Grafana")
+	errGrafanaUnreachable   = errors.New("连接 Grafana 异常")
 )
 
 // catalog lists supported data sources through the saved Grafana connection, sorted by kind then name.

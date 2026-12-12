@@ -3,6 +3,12 @@ import { Component, lazy, type ComponentType, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, EmptyState, Panel } from '../ui';
 
+class LazyImportError extends Error {
+  constructor(cause: unknown, readonly reset: () => void) {
+    super('Failed to load module', { cause });
+  }
+}
+
 /** Wraps `React.lazy` so a failed dynamic import can be retried without a full page reload. */
 export function lazyRetry<P extends object = Record<string, never>>(load: () => Promise<{ default: ComponentType<P> }>): ComponentType<P> {
   const make = () =>
@@ -11,8 +17,8 @@ export function lazyRetry<P extends object = Record<string, never>>(load: () => 
         const module = await load();
         return { default: module.default as unknown as ComponentType<Record<string, unknown>> };
       } catch (error) {
-        Current = make();
-        throw error;
+        // Keep the rejection stable across Suspense retries until a boundary shows its fallback.
+        throw new LazyImportError(error, () => { Current = make(); });
       }
     });
   let Current = make();
@@ -72,6 +78,7 @@ function BoundaryFallback({ variant, retried, onRetry, onClose }: { variant: 'pa
 
 interface BoundaryProps {
   resetKey?: string;
+  fallback?: (retry: () => void) => ReactNode;
   variant?: 'page' | 'drawer';
   onClose?: () => void;
   children: ReactNode;
@@ -90,6 +97,10 @@ export class ErrorBoundary extends Component<BoundaryProps, BoundaryState> {
     return { failed: true };
   }
 
+  override componentDidCatch(error: unknown) {
+    if (error instanceof LazyImportError) error.reset();
+  }
+
   override componentDidUpdate(prevProps: BoundaryProps) {
     if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
       this.setState({ failed: false, retried: false });
@@ -98,11 +109,13 @@ export class ErrorBoundary extends Component<BoundaryProps, BoundaryState> {
 
   override render() {
     if (this.state.failed) {
+      const retry = () => this.setState({ failed: false, retried: true });
+      if (this.props.fallback) return this.props.fallback(retry);
       return (
         <BoundaryFallback
           variant={this.props.variant ?? 'page'}
           retried={this.state.retried}
-          onRetry={() => this.setState({ failed: false, retried: true })}
+          onRetry={retry}
           onClose={this.props.onClose}
         />
       );

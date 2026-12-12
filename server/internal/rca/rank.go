@@ -592,8 +592,7 @@ func rankServerLatencyKnown(callee, edge ObjectSignals) bool {
 // rankGapEvidence locates increased client waiting outside the matched server work, which belongs between the two services.
 func rankGapEvidence(object ObjectSignals, edge CallEdge) bool {
 	for _, stat := range object.Slows {
-		if stat.Gap && stat.Service == edge.Client && stat.Peer == edge.Server && stat.Share > 0 && stat.SlowMedian > 0 &&
-			(!stat.NormalKnown || stat.SlowMedian > stat.NormalMedian) {
+		if stat.Gap && stat.Service == edge.Client && stat.Peer == edge.Server && rankSlowSupport(stat) {
 			return true
 		}
 	}
@@ -693,7 +692,7 @@ func rankObjects(in Input) map[string]ObjectSignals {
 		object := objects[name]
 		object.Name, object.Kind = name, KindEdge
 		// Make a private slice before adding graph observations to a caller-owned object.
-		object.Onsets = append(append([]MetricOnset(nil), object.Onsets...), edge.Onsets...)
+		object.Onsets = append(slices.Clone(object.Onsets), edge.Onsets...)
 		independent := rankEdgeIndependent(object, own[edge.Server], in.Fault)
 		shared := rankSharedCallee(edge, in.Edges, in.Fault)
 		gap := rankGapEvidence(own[edge.Server], edge) || rankGapEvidence(object, edge)
@@ -704,7 +703,7 @@ func rankObjects(in Input) map[string]ObjectSignals {
 		}
 		if independent && !rankServerLatencyKnown(own[edge.Server], object) && !gap {
 			callee := objects[edge.Server]
-			callee.Onsets = append([]MetricOnset(nil), callee.Onsets...)
+			callee.Onsets = slices.Clone(callee.Onsets)
 			for _, metric := range object.Onsets {
 				if metric.Metric != "server_p99" && metric.Onset.Status == StatusAnomalous {
 					metric.Metric = name + " 的 " + metric.Metric
@@ -715,19 +714,19 @@ func rankObjects(in Input) map[string]ObjectSignals {
 		}
 		if independent {
 			callee := own[edge.Server]
-			object.Errors = append([]ErrorStat(nil), object.Errors...)
+			object.Errors = slices.Clone(object.Errors)
 			for _, stat := range callee.Errors {
 				if stat.Service == edge.Client && stat.Peer == edge.Server {
 					object.Errors = append(object.Errors, stat)
 				}
 			}
-			object.Slows = append([]SlowStat(nil), object.Slows...)
+			object.Slows = slices.Clone(object.Slows)
 			for _, stat := range callee.Slows {
 				if stat.Service == edge.Client && stat.Peer == edge.Server {
 					object.Slows = append(object.Slows, stat)
 				}
 			}
-			object.Sides = append([]ErrorStat(nil), object.Sides...)
+			object.Sides = slices.Clone(object.Sides)
 			for _, stat := range callee.Sides {
 				if stat.Service == edge.Client && stat.Peer == edge.Server {
 					object.Sides = append(object.Sides, stat)
@@ -737,18 +736,18 @@ func rankObjects(in Input) map[string]ObjectSignals {
 			continue
 		}
 		callee := objects[edge.Server]
-		callee.Onsets = append([]MetricOnset(nil), callee.Onsets...)
+		callee.Onsets = slices.Clone(callee.Onsets)
 		for _, metric := range object.Onsets {
 			if metric.Onset.Status == StatusAnomalous {
 				metric.Metric = name + " 的 " + metric.Metric
 				callee.Onsets = append(callee.Onsets, metric)
 			}
 		}
-		callee.Errors = append(append([]ErrorStat(nil), callee.Errors...), object.Errors...)
-		callee.Slows = append(append([]SlowStat(nil), callee.Slows...), object.Slows...)
-		callee.Sides = append(append([]ErrorStat(nil), callee.Sides...), object.Sides...)
-		callee.Changes = append(append([]Change(nil), callee.Changes...), object.Changes...)
-		callee.Templates = append(append([]LogSignal(nil), callee.Templates...), object.Templates...)
+		callee.Errors = append(slices.Clone(callee.Errors), object.Errors...)
+		callee.Slows = append(slices.Clone(callee.Slows), object.Slows...)
+		callee.Sides = append(slices.Clone(callee.Sides), object.Sides...)
+		callee.Changes = append(slices.Clone(callee.Changes), object.Changes...)
+		callee.Templates = append(slices.Clone(callee.Templates), object.Templates...)
 		objects[edge.Server] = callee
 		delete(objects, name)
 	}
@@ -1280,9 +1279,18 @@ func rankAlertCausal(items []*rankItem, symptom, fault Window) bool {
 	return false
 }
 
-// rankTraceKind uses the symptom detected nearest the alert, since an older unrelated fluctuation need not be what triggered it.
-// Without a timed symptom, the larger sampled trace class determines which evidence can explain the incident.
+// rankTraceKind uses the symptom detected nearest the alert, breaking ties by the alert metric or sampled trace class.
+// Without a timed symptom, sample counts determine the trace class.
 func rankTraceKind(in Input) MetricKind {
+	sampled := MetricErrorRate
+	if in.SlowTraceSamples > in.ErrorTraceSamples {
+		sampled = MetricLatency
+	}
+	preferred := in.AlertMetric
+	if preferred != MetricLatency && preferred != MetricErrorRate {
+		preferred = sampled
+	}
+
 	var kind MetricKind
 	var nearest time.Duration
 	for _, object := range in.Objects {
@@ -1301,7 +1309,7 @@ func rankTraceKind(in Input) MetricKind {
 				if distance < 0 {
 					distance = -distance
 				}
-				if kind == "" || distance < nearest {
+				if kind == "" || distance < nearest || (distance == nearest && metric.Kind == preferred) {
 					kind, nearest = metric.Kind, distance
 				}
 			}
@@ -1310,10 +1318,7 @@ func rankTraceKind(in Input) MetricKind {
 	if kind != "" {
 		return kind
 	}
-	if in.SlowTraceSamples > in.ErrorTraceSamples {
-		return MetricLatency
-	}
-	return MetricErrorRate
+	return sampled
 }
 
 // rankTraceLayers starts with matching terminal failures or self time, since operators investigate where failed requests end or latency is spent rather than merely traversed nodes.

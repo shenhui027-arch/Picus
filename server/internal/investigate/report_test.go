@@ -453,7 +453,7 @@ func TestSettle(t *testing.T) {
 			StatusInconclusive, "", collectedRefs, "只给出了文字回答", agent.StopNoFinalAnswer},
 		{"time limit", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, StatusInconclusive, "", collectedRefs, "总时长上限", agent.StopMaxDuration},
 		{"cut off", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxTokens}, StatusInconclusive, "", collectedRefs, "截断", agent.StopMaxTokens},
-		{"model failed", agent.Result{Status: agent.StatusFailed, StopReason: agent.StopModelError, Error: "连不上模型服务"}, StatusFailed, "", collectedRefs, "连不上模型服务", "run_failed"},
+		{"model failed", agent.Result{Status: agent.StatusFailed, StopReason: agent.StopModelError, Error: "连接模型服务异常"}, StatusFailed, "", collectedRefs, "连接模型服务异常", "run_failed"},
 		{"server stopped", agent.Result{Status: agent.StatusCancelled}, StatusFailed, "", collectedRefs, "服务停止", "cancelled"},
 	}
 	for _, c := range cases {
@@ -712,7 +712,7 @@ func TestFailedRunKeepsItsReasonCode(t *testing.T) {
 		{"asked to wait too long", agent.Result{Status: agent.StatusFailed, Error: "对方限流（429），请稍后重试（服务端要求等待 2 分钟后再试，超过了最多等待的 30 秒，没有再试）",
 			ErrorReason: llm.Reason{Code: "llm.rate_limited", Params: map[string]any{"status": 429, agent.ParamRetryAfter: int64(120), agent.ParamRetryCap: int64(30)}}},
 			"llm.rate_limited", map[string]any{"status": 429, "retry_after_s": int64(120), "retry_cap_s": int64(30)}},
-		{"no code", agent.Result{Status: agent.StatusFailed, Error: "连不上模型服务"}, "run_failed", nil},
+		{"no code", agent.Result{Status: agent.StatusFailed, Error: "连接模型服务异常"}, "run_failed", nil},
 	} {
 		out := settle(c.res, runSteps)
 		if out.status != StatusFailed || out.reasonCode != c.code || out.reason != c.res.Error || fmt.Sprint(out.reasonParams) != fmt.Sprint(c.params) {

@@ -53,7 +53,7 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
 
   return (
     <form
-      className="flex flex-col gap-4 px-4 py-4"
+      className="flex flex-col gap-4 px-[var(--panel-gutter)] py-4"
       onSubmit={event => {
         event.preventDefault();
         setDone(false);
@@ -69,7 +69,7 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
         <InfoTip>{t('enabledHint')}</InfoTip>
       </div>
 
-      <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0" disabled={!admin}>
+      <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0" disabled={!admin}>
         <legend className="mb-1 p-0 text-[13px] font-medium"><span className="inline-flex items-center gap-1.5">{t('severities')}<InfoTip>{t('severitiesHint')}</InfoTip></span></legend>
         <ToggleChips
           aria-label={t('severities')}
@@ -83,7 +83,7 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
         />
       </fieldset>
 
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1.5">
         <label htmlFor={concurrentID} className="inline-flex items-center gap-1.5 text-[13px] font-medium">{t('concurrent')}<InfoTip>{t('concurrentHint')}</InfoTip></label>
         <div className="w-24">
           <Input
@@ -131,7 +131,7 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
           {t('reportLanguage')}
           <InfoTip>{t('reportLanguageTip')}</InfoTip>
         </span>
-        <span className="font-mono text-xs text-fg">{saved.report_language || t('reportLanguageDefault')}</span>
+        <span className="text-[13px] text-fg">{saved.report_language || t('reportLanguageDefault')}</span>
       </div>
 
       <div className="flex items-center gap-2.5 text-[13px]">

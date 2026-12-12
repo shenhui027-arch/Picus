@@ -9,7 +9,7 @@ groups:
         labels: {severity: critical, service: postgresql}
         annotations:
           summary: 'PostgreSQL {{ $labels.instance }} 无法连接'
-          description: 'postgres_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
+          description: 'postgres_exporter 连接 {{ $labels.instance }} 异常已持续 1 分钟。'
 
       # `server` tells the databases of an exporter given several DSNs apart; newer exporters do not set it.
       - alert: PostgresConnectionsHigh

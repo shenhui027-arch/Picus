@@ -302,7 +302,7 @@ export function RunPage() {
     <div className="flex h-full min-h-[560px] flex-col">
       <header className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-panel-2 px-5 py-2.5">
         <IconButton size="md" label={t('run.back')} onClick={() => navigate(`/workflows/${workflowID}`)}><ArrowLeft size={16} aria-hidden /></IconButton>
-        <h1 className="m-0 truncate text-base font-semibold">{r.workflow_name}</h1>
+        <h1 className="m-0 min-w-0 truncate text-base font-semibold max-sm:flex-[1_1_calc(100%-3rem)]">{r.workflow_name}</h1>
         <span className="text-[13px] tabular-nums text-dim">{t('run.number', { id: r.id })}</span>
         <Swap token={r.status}><RunStatusBadge status={r.status} /></Swap>
         <Tooltip content={t('run.openVersion')}><Link to={`/workflows/${workflowID}?version=${r.version}`} className="motion-fast rounded bg-panel-2 px-1.5 text-xs font-semibold leading-5 text-muted transition-colors hover:bg-line-strong hover:text-fg">v{r.version}</Link></Tooltip>
@@ -339,7 +339,7 @@ export function RunPage() {
               // A cancelled run's reason would only repeat its status.
               notice={r.reason_code && r.reason_code !== 'cancelled' ? (
                 // Floats over the canvas, so the graph does not jump when a run ends with a reason.
-                <p role={r.status === 'failed' ? 'alert' : 'status'} className={cx('ui-reveal absolute left-4 top-3 z-10 m-0 max-w-[min(560px,calc(100%-2rem))] rounded-lg border px-3 py-1.5 text-[13px] shadow-lg shadow-black/30', tone)}>
+                <p role={r.status === 'failed' ? 'alert' : 'status'} className={cx('ui-reveal absolute left-4 top-3 z-10 m-0 max-w-[min(560px,calc(100%-2rem))] [overflow-wrap:anywhere] rounded-lg border px-3 py-1.5 text-[13px] shadow-lg shadow-black/30', tone)}>
                   {reason(r.reason_code, reasonParams)}
                 </p>
               ) : undefined}

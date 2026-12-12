@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { usePrefetchQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCw, Server } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -33,6 +33,8 @@ export function HostPage() {
   const { t } = useTranslation('devices');
   const id = Number(useParams().id);
   const devices = useDevices();
+  // Coverage is site-wide. Start it alongside the device list instead of waiting for the host.
+  usePrefetchQuery(coverageQuery);
   const device = devices.data?.items.find(item => item.id === id);
 
   if (device && devices.data) return <Host key={device.id} device={device} now={devices.data.now} stale={devices.isError} onRetryDevices={() => void devices.refetch()} />;

@@ -40,7 +40,7 @@ export { SkeletonRows } from './SkeletonRows';
 export { Spinner } from './Spinner';
 export { StatusDot } from './StatusDot';
 export { Switch } from './Switch';
-export { Table, TBody, Td, Th, THead, Tr } from './Table';
+export { Table, TableScroll, TBody, Td, Th, THead, Tr } from './Table';
 export { Tabs, TabsContent, TabsList, TabsTrigger } from './Tabs';
 export { TagInput } from './TagInput';
 export { Ago, Swap } from './Time';

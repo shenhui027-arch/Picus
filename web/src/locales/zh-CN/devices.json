@@ -303,7 +303,7 @@
       "recommended": "平台推荐 Edge {{version}}"
     },
     "serverAddress": "平台地址",
-    "serverAddressHint": "当前是本机地址，目标主机连不上。填它能访问的平台地址，或在 application.yaml 设置 server.public_url"
+    "serverAddressHint": "当前为本机地址，可能导致目标主机连接平台异常。请填写目标主机可访问的平台地址，或在 application.yaml 中配置 server.public_url"
   },
   "errors": {
     "not_found": "设备不存在，可能已被移除",
@@ -368,10 +368,10 @@
     "message": "内容"
   },
   "workloads": {
-    "title": "运行在这台主机上",
-    "hint": "拓扑里「部署于」这台主机的服务、中间件与工作负载，右侧是发现它的方式。",
-    "notInTopology": "拓扑里还没有这台主机，等下一轮发现后再看",
-    "none": "拓扑里没有发现运行在这台主机上的服务或中间件",
+    "title": "主机服务实例",
+    "hint": "根据拓扑中的部署关系统计服务、中间件及其他工作负载。",
+    "notInTopology": "拓扑中暂无该主机，等待下一轮发现。",
+    "none": "该主机暂无服务实例或其他工作负载。",
     "stale": "已过期",
     "seenAt": "最后发现于 {{time}}",
     "via": {
@@ -386,7 +386,10 @@
       "lldp": "LLDP",
       "fdb": "转发表",
       "cdp": "CDP"
-    }
+    },
+    "mixedTitle": "主机服务与工作负载",
+    "summary": "服务 {{services}} 个，中间件 {{middleware}} 个。列表右侧为发现方式。",
+    "mixedSummary": "服务 {{services}} 个，中间件 {{middleware}} 个，其他工作负载 {{others}} 个。列表右侧为发现方式。"
   },
   "incidents": {
     "title": "事件",

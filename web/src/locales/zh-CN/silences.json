@@ -93,7 +93,7 @@
   },
   "errors": {
     "not_configured": "没有配置 Alertmanager",
-    "unreachable": "连不上 Alertmanager，请稍后再试",
+    "unreachable": "连接 Alertmanager 异常，请稍后再试",
     "matchers_required": "至少选一个条件，最多 10 个",
     "matcher_invalid": "第 {{index}} 个条件不正确",
     "matchers_all_negative": "至少要有一个「是」的条件",

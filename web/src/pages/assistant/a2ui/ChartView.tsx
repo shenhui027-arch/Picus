@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { ChartSkeleton } from '../../../ui/ChartSkeleton';
 import type { ChartBlockData, ChartKind, ChartPoint, ChartSankeyLink, ResolvedField } from '../../reports/types';
 import { rangeQuery, seriesName, type RangeSeries } from '../../telemetry/metricsApi';

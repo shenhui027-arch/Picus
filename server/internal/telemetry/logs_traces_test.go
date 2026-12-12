@@ -130,7 +130,7 @@ func TestLokiErrors(t *testing.T) {
 	defer broken.Close()
 	wantError(t, call(newModule("", broken.URL, "").logQuery, "/?query=%7B"+rangeQuery), 502, "Loki 返回 500：ingester down")
 
-	wantError(t, call(newModule("", closedServerURL(), "").logQuery, "/?query=%7B"+rangeQuery), 502, "连不上 Loki：连接被拒绝")
+	wantError(t, call(newModule("", closedServerURL(), "").logQuery, "/?query=%7B"+rangeQuery), 502, "连接 Loki 异常：连接被拒绝")
 	wantError(t, call(newModule("", "", "").logQuery, "/?query=%7B"), 503, "没有配置 Loki 的地址，请到「设置 → 数据源」填写")
 }
 

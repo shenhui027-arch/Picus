@@ -75,16 +75,13 @@ function AddProviderForm({ onCancel, onCreated }: { onCancel: () => void; onCrea
               const selected = preset?.key === p.key;
               return (
                 <Tooltip key={p.key} content={presetName(p)}>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => choose(p)}
-                    className={`motion-fast flex h-10 min-w-0 items-center ${i === all.length - 1 && all.length % 4 === 3 ? 'sm:col-span-2' : ''} gap-2 rounded-lg border px-2.5 text-left text-[13px] transition-[background-color,border-color,transform] active:scale-[0.98] ${selected ? 'border-accent-fg bg-accent-soft text-fg' : 'border-line-strong bg-bg text-muted hover:border-dim hover:text-fg'}`}
+                  <label
+                    className={`motion-fast flex min-h-11 min-w-0 cursor-pointer items-center has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent-fg ${i === all.length - 1 && all.length % 4 === 3 ? 'col-span-2' : ''} gap-2 rounded-lg border px-2.5 text-left text-[13px] transition-[background-color,border-color,transform] active:scale-[0.98] ${selected ? 'border-accent-fg bg-accent-soft text-fg' : 'border-line-strong bg-bg text-muted hover:border-dim hover:text-fg'}`}
                   >
+                    <input type="radio" className="sr-only" name="provider-preset" value={p.key} checked={selected} onChange={() => choose(p)} />
                     <Monogram name={presetName(p)} size="sm" />
                     <span className="truncate">{presetName(p)}</span>
-                  </button>
+                  </label>
                 </Tooltip>
               );
             })}

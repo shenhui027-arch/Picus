@@ -244,7 +244,6 @@ export default function ChartBlock({
         <>
           <EChart
             option={compiled.option}
-            needsSankey={compiled.needsSankey}
             height={compiled.height}
             ariaLabel={ariaLabel}
           />

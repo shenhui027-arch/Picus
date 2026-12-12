@@ -252,7 +252,7 @@ groups:
         labels: {severity: critical, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 无法连接'
-          description: 'mysqld_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
+          description: 'mysqld_exporter 连接 {{ $labels.instance }} 异常已持续 1 分钟。'
 
       - alert: MysqlConnectionsHigh
         expr: 100 * mysql_global_status_threads_connected / (mysql_global_variables_max_connections > 0) > 80
@@ -334,7 +334,7 @@ groups:
         labels: {severity: critical, service: oracle}
         annotations:
           summary: 'Oracle {{ $labels.instance }} 无法连接'
-          description: 'oracledb_exporter 已连续 1 分钟连不上 {{ $labels.instance }}{{ with $labels.database }} 的数据库 {{ . }}{{ end }}。'
+          description: 'oracledb_exporter 连接 {{ $labels.instance }}{{ with $labels.database }} 的数据库 {{ . }}{{ end }} 异常已持续 1 分钟。'
 
       # A resource without a limit reports -1 and has nothing to approach.
       - alert: OracleSessionsHigh
@@ -380,7 +380,7 @@ groups:
         labels: {severity: critical, service: postgresql}
         annotations:
           summary: 'PostgreSQL {{ $labels.instance }} 无法连接'
-          description: 'postgres_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
+          description: 'postgres_exporter 连接 {{ $labels.instance }} 异常已持续 1 分钟。'
 
       # `server` tells the databases of an exporter given several DSNs apart; newer exporters do not set it.
       - alert: PostgresConnectionsHigh
@@ -438,7 +438,7 @@ groups:
         labels: {severity: critical, service: redis}
         annotations:
           summary: 'Redis {{ $labels.instance }} 无法连接'
-          description: 'redis_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
+          description: 'redis_exporter 连接 {{ $labels.instance }} 异常已持续 1 分钟。'
 
       # Only an instance with maxmemory set has a limit to approach. Memory Redis leaves out when it
       # decides to evict (replication and AOF buffers) is left out here too, where the exporter has it.

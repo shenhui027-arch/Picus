@@ -1,7 +1,9 @@
 import { Navigate, Route, Routes } from 'react-router';
-import { ReportDetailPage } from './ReportDetailPage';
-import { ReportDiffPage } from './ReportDiffPage';
+import { lazyRetry } from '../../app/ErrorBoundary';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
+
+const ReportDetailPage = lazyRetry(async () => ({ default: (await import('./ReportDetailPage')).ReportDetailPage }));
+const ReportDiffPage = lazyRetry(async () => ({ default: (await import('./ReportDiffPage')).ReportDiffPage }));
 
 export function ReportsPage() {
   return (

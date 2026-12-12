@@ -1778,7 +1778,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
     <FlowActionsContext.Provider value={actions}>
       <div className="flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
         {/* Unified Flow Toolbar (§5.1) */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-5 py-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-(--page-gutter) py-2">
           <Select value={selectedSystem} onValueChange={setSelectedSystem}>
             <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
               <span className="flex min-w-0 items-center gap-1.5">
@@ -1795,7 +1795,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
           </Select>
 
           {/* Component search combobox */}
-          <div className="relative w-[210px] max-sm:w-full">
+          <div className="relative w-[210px] max-sm:min-w-0 max-sm:flex-[1_1_140px]">
             <label className="motion-fast flex h-8 items-center gap-2 rounded-lg border border-line bg-panel px-2.5 transition-colors focus-within:border-accent-fg">
               <Search size={13} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
               <span className="sr-only">{t('map.searchPlaceholder')}</span>
@@ -1816,7 +1816,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
               />
             </label>
             {searchOpen && (
-              <div className="absolute left-0 top-9 z-40 w-[260px] overflow-hidden rounded-lg border border-line-strong bg-panel shadow-xl">
+              <div className="absolute left-0 top-9 z-40 max-sm:left-auto max-sm:right-0 max-sm:max-w-[calc(100vw-3rem)] w-[260px] overflow-hidden rounded-lg border border-line-strong bg-panel shadow-xl">
                 {searchMatches.length === 0 ? (
                   <p role="status" className="px-3 py-2 text-xs text-muted">{t('canvas.searchNone', { query: searchQuery.trim() })}</p>
                 ) : (
@@ -1938,7 +1938,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
               <PopoverTrigger asChild>
                 <Button variant="secondary">
                   <SlidersHorizontal size={14} aria-hidden />
-                  <span>{t('filter.displayOptions')}</span>
+                  <span className="max-sm:sr-only">{t('filter.displayOptions')}</span>
                   {displayOverrides > 0 && (
                     <span className="rounded-full bg-accent-soft px-1.5 text-[11px] font-semibold tabular-nums text-accent-text">
                       {displayOverrides}

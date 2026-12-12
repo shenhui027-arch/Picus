@@ -58,7 +58,7 @@ function ProvidersView() {
       <DefaultsBar items={items} defaults={defaults} />
       <RetrievalBar items={items} />
       {selected ? (
-        <div className="grid overflow-hidden rounded-[10px] border border-line bg-panel @2xl:min-h-[480px] @2xl:grid-cols-[232px_minmax(0,1fr)]">
+        <div className="grid overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:min-h-[480px] @2xl:grid-cols-[232px_minmax(0,1fr)]">
           <ProviderList items={items} selectedId={selected.id} onSelect={select} onAdd={() => setAdding(true)} />
           <ProviderDetail key={selected.id} provider={selected} defaults={defaults} onDeleted={() => select(nextAfterDelete)} />
         </div>
@@ -150,7 +150,7 @@ function DefaultsBar({ items, defaults }: { items: Provider[]; defaults: Default
     .map(p => ({ provider: p, models: p.models.filter(m => m.enabled && m.capability === 'chat') }))
     .filter(g => g.models.length > 0);
   return (
-    <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[10px] border border-line bg-panel px-4 py-2.5">
+    <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5">
       <span className="flex items-center gap-0.5 text-[13px] font-semibold">
         {t('defaults.label')}
         <InfoTip>{t('defaults.tip')}</InfoTip>
@@ -177,7 +177,7 @@ function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups
   // The closed control names the provider too: two providers can serve models of the same name.
   const chosen = groups.flatMap(g => g.models.map(m => ({ model: m, provider: g.provider }))).find(c => c.model.id === current);
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-2.5 sm:flex-initial">
+    <span className="flex min-w-0 basis-full items-center gap-2.5 sm:basis-auto">
       <label htmlFor={id} className="shrink-0 text-[13px] text-muted">{t(`defaults.${purpose}`)}</label>
       <Select
         value={current === null ? NONE : String(current)}
@@ -185,7 +185,7 @@ function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups
           setDefaults.mutate({ ...defaults, [purpose]: value === NONE ? null : Number(value) }, { onError: error => toast({ title: error.message, tone: 'bad' }) })
         }
       >
-        <SelectTrigger id={id} className="w-full max-w-[260px] sm:w-[260px] [&>span]:min-w-0 [&>span]:truncate">
+        <SelectTrigger id={id} className="w-full sm:w-[260px] [&>span]:min-w-0 [&>span]:truncate">
           <SelectValue>
             {chosen ? (
               <span className="flex min-w-0 items-baseline gap-2">
@@ -215,12 +215,12 @@ function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups
 function Skeleton() {
   return (
     <div role="status" className="@container flex max-w-[1120px] flex-col gap-4">
-      <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[10px] border border-line bg-panel px-4 py-2.5">
+      <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5">
         <span className="ui-skeleton h-3.5 w-20 rounded" />
         <span className="ui-skeleton h-8 w-[260px] max-w-full rounded-lg" />
         <span className="ui-skeleton h-8 w-[280px] max-w-full rounded-lg" />
       </div>
-      <div className="grid min-h-[480px] overflow-hidden rounded-[10px] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
+      <div className="grid min-h-[480px] overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
         <div className="flex flex-col gap-0.5 border-b border-line p-2 @2xl:border-b-0 @2xl:border-r">
           {[70, 55, 80, 60, 45].map((w, i) => (
             <div key={i} className="flex h-10 items-center gap-2.5 px-2.5">

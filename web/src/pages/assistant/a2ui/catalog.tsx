@@ -1,17 +1,15 @@
 import { createComponentImplementation, type ReactCatalogComponent } from '@a2ui/react';
-import { Catalog, type FunctionImplementation } from '@a2ui/web_core';
-import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
+import { Catalog } from '@a2ui/web_core';
+import { BASIC_FUNCTIONS } from '@a2ui/web_core/catalogs/basic/v1';
 import { CommonSchemas } from '@a2ui/web_core/v1_0';
 import { z } from 'zod';
+import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { Badge as UiBadge, type Tone as UiTone } from '../../../ui/Badge';
 import type { ReactNode } from 'react';
 import { chartKinds, chartRanges, ChartView } from './ChartView';
-import { DiagramView, TopologyView } from './diagrams';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
-import { IncidentCardView, TimelineView } from './incidents';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
 import { IconView } from './icons';
-import components from './components.json';
 import { catalogId } from './format';
 
 /**
@@ -23,6 +21,11 @@ import { catalogId } from './format';
  * console's own site (checked before rendering, see format.ts), and the openUrl function is left out: a
  * button only reports an event.
  */
+
+const DiagramView = lazy(async () => ({ default: (await import('./diagrams')).DiagramView }));
+const TopologyView = lazy(async () => ({ default: (await import('./diagrams')).TopologyView }));
+const TimelineView = lazy(async () => ({ default: (await import('./incidents')).TimelineView }));
+const IncidentCardView = lazy(async () => ({ default: (await import('./incidents')).IncidentCardView }));
 
 const tones = z.enum(['good', 'warn', 'bad', 'neutral']).optional();
 type Tone = z.infer<typeof tones>;
@@ -292,9 +295,5 @@ const IncidentCard = createComponentImplementation(IncidentCardApi, ({ props }) 
 const own: ReactCatalogComponent[] = [
   Table, Stat, Badge, KeyValue, Icon, Chart, Sparkline, BarList, Grid, Section, Callout, Summary, CodeBlock, Steps, Topology, Diagram, Timeline, IncidentCard,
 ];
-const ownNames = new Set(own.map(c => c.name));
-const names = new Set(components.components);
-const basic = [...basicCatalog.components.values()].filter(c => names.has(c.name) && !ownNames.has(c.name));
-const functions = [...basicCatalog.functions.values()].filter(f => f.name !== 'openUrl') as FunctionImplementation[];
-
-export const assistantCatalog = new Catalog<ReactCatalogComponent>(catalogId, '1.0', [...basic, ...own], functions);
+const functions = BASIC_FUNCTIONS.filter(f => f.name !== 'openUrl');
+export const assistantCatalog = new Catalog<ReactCatalogComponent>(catalogId, '1.0', own, functions);

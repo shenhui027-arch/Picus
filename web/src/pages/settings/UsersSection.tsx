@@ -5,7 +5,7 @@ import { formatDateTime, formatRecent } from '../../lib/format';
 import { useMe, useTimezone } from '../../lib/session';
 import {
   Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, IconButton,
-  Monogram, Panel, SkeletonRows, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useArrivals, type Tone,
+  Monogram, Panel, SkeletonRows, StatusPill, Table, TableScroll, TBody, Td, Th, THead, toast, Tooltip, Tr, useArrivals, type Tone,
 } from '../../ui';
 import { useBindings, useUnbind, type Binding } from '../imbot/api';
 import { useUpdateUser, useUsers, type Role, type UserRow } from './api';
@@ -44,7 +44,6 @@ export function UsersSection() {
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
       <Panel
-        className="overflow-x-auto"
         title={<>{t('title')}{users.data && <span className="ml-2 font-normal tabular-nums text-dim">{items.length}</span>}</>}
         actions={users.data && <Button variant="primary" size="sm" onClick={() => open({ kind: 'create' })}><Plus size={15} aria-hidden />{t('create.action')}</Button>}
       >
@@ -60,31 +59,33 @@ export function UsersSection() {
         )}
         {users.data && items.length === 0 && <EmptyState compact title={t('empty')} />}
         {users.data && items.length > 0 && (
-          <Table className="page-enter min-w-[760px]">
-            <THead>
-              <Tr>
-                <Th>{t('columns.user')}</Th>
-                <Th className="w-[14%]">{t('columns.role')}</Th>
-                <Th className="w-[14%]">{t('columns.im')}</Th>
-                <Th className="w-[26%]">{t('columns.status')}</Th>
-                <Th className="w-[14%]">{t('columns.created')}</Th>
-                <Th className="w-12"><span className="sr-only">{t('columns.actions')}</span></Th>
-              </Tr>
-            </THead>
-            <TBody>
-              {items.map(user => (
-                <UserRowView
-                  key={user.id}
-                  user={user}
-                  self={user.id === me.data?.id}
-                  arriving={isNew(user.id)}
-                  bindings={bindings.data?.items.filter(binding => binding.user_id === user.id)}
-                  onUnbind={binding => { setUnbound(binding); setUnbinding(binding); }}
-                  onAction={kind => (kind === 'enable' ? setDisabled(user, false) : open({ kind, user }))}
-                />
-              ))}
-            </TBody>
-          </Table>
+          <TableScroll aria-label={t('title')}>
+            <Table className="settings-users page-enter min-w-[760px]">
+              <THead>
+                <Tr>
+                  <Th>{t('columns.user')}</Th>
+                  <Th className="w-px">{t('columns.role')}</Th>
+                  <Th className="w-[14%]">{t('columns.im')}</Th>
+                  <Th className="w-[26%]">{t('columns.status')}</Th>
+                  <Th className="w-[14%]">{t('columns.created')}</Th>
+                  <Th className="w-12"><span className="sr-only">{t('columns.actions')}</span></Th>
+                </Tr>
+              </THead>
+              <TBody>
+                {items.map(user => (
+                  <UserRowView
+                    key={user.id}
+                    user={user}
+                    self={user.id === me.data?.id}
+                    arriving={isNew(user.id)}
+                    bindings={bindings.data?.items.filter(binding => binding.user_id === user.id)}
+                    onUnbind={binding => { setUnbound(binding); setUnbinding(binding); }}
+                    onAction={kind => (kind === 'enable' ? setDisabled(user, false) : open({ kind, user }))}
+                  />
+                ))}
+              </TBody>
+            </Table>
+          </TableScroll>
         )}
       </Panel>
 
@@ -146,13 +147,14 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
               <span className="truncate font-medium">{nameOf(user)}</span>
               {self && <Badge tone="accent">{t('you')}</Badge>}
             </span>
-            <span className="truncate font-mono text-xs leading-4 text-dim">{user.username}</span>
+            {user.display_name && <span className="truncate font-mono text-xs leading-4 text-dim">{user.username}</span>}
           </div>
         </div>
       </Td>
       <Td className={faded}><Badge tone={roleTone[user.role]}>{t(`roles.${user.role}.name`)}</Badge></Td>
       <Td className={faded}>
         <span className="flex flex-wrap items-center gap-1">
+          <span className="text-xs text-dim sm:hidden">{t('columns.im')}</span>
           {bindings?.map(binding => (
             <Tooltip key={binding.id} content={binding.im_name}>
               <span tabIndex={0} className="inline-flex"><Badge>{t(`imbot:platform.${binding.platform}`)}</Badge></span>
@@ -185,6 +187,7 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
         </span>
       </Td>
       <Td className={`${faded} whitespace-nowrap text-muted`}>
+        <span className="mr-1 text-xs text-dim sm:hidden">{t('columns.created')}</span>
         <Tooltip content={formatDateTime(user.created_at, timezone)}>
           <span tabIndex={0} className="rounded-sm">{formatRecent(user.created_at, timezone)}</span>
         </Tooltip>
@@ -193,7 +196,7 @@ function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
         <DropdownMenu>
           <Tooltip content={t('more')}>
             <DropdownMenuTrigger asChild>
-              <IconButton label={t('more')} tooltip={false} className="-mr-1"><MoreHorizontal size={16} aria-hidden /></IconButton>
+              <IconButton label={t('more')} tooltip={false} className="max-sm:size-9 sm:-mr-1"><MoreHorizontal size={16} aria-hidden /></IconButton>
             </DropdownMenuTrigger>
           </Tooltip>
           <DropdownMenuContent>

@@ -654,7 +654,7 @@ func testConnection(ctx context.Context, r *skillToolRunner, driver skillclient.
 	case skillclient.KindTLS:
 		detail += "。TLS 没通过：服务端用自签证书时用 --ca-file 指定签发它的 CA，确认网络可信后也可以用 --tls skip-verify；服务端没开 TLS 时用 --tls disable（重新执行 connections add 这条连接）"
 	case skillclient.KindConnect:
-		detail = fmt.Sprintf("连不上 %s：%s", conn.Address, detail)
+		detail = fmt.Sprintf("连接 %s 异常：%s", conn.Address, detail)
 	case skillclient.KindTimeout:
 		detail = fmt.Sprintf("超时（10 秒），地址 %s 可能不通", conn.Address)
 	case skillclient.KindConfig:

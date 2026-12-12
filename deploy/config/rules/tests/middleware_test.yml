@@ -31,7 +31,7 @@ tests:
           - exp_labels: {service: mysql, severity: critical, instance: 'db-1:9104'}
             exp_annotations:
               summary: 'MySQL db-1:9104 无法连接'
-              description: 'mysqld_exporter 已连续 1 分钟连不上 db-1:9104。'
+              description: 'mysqld_exporter 连接 db-1:9104 异常已持续 1 分钟。'
       - eval_time: 8m
         alertname: MysqlConnectionsHigh
         exp_alerts:
@@ -196,7 +196,7 @@ tests:
           - exp_labels: {service: postgresql, severity: critical, instance: 'pg-1:9187'}
             exp_annotations:
               summary: 'PostgreSQL pg-1:9187 无法连接'
-              description: 'postgres_exporter 已连续 1 分钟连不上 pg-1:9187。'
+              description: 'postgres_exporter 连接 pg-1:9187 异常已持续 1 分钟。'
       - eval_time: 8m
         alertname: PostgresConnectionsHigh
         exp_alerts:
@@ -298,7 +298,7 @@ tests:
           - exp_labels: {service: redis, severity: critical, instance: 'redis-1:9121'}
             exp_annotations:
               summary: 'Redis redis-1:9121 无法连接'
-              description: 'redis_exporter 已连续 1 分钟连不上 redis-1:9121。'
+              description: 'redis_exporter 连接 redis-1:9121 异常已持续 1 分钟。'
       - eval_time: 8m
         alertname: RedisMemoryNearMaxmemory
         exp_alerts:

@@ -14,7 +14,7 @@
   },
   "reason": {
     "auth_failed": "平台拒绝了应用凭据",
-    "unreachable": "连不上平台",
+    "unreachable": "连接平台异常",
     "rejected": "平台返回了错误",
     "protocol": "平台的应答格式不对",
     "credentials_lost": "已保存的凭据解不开",

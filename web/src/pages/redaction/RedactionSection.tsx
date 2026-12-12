@@ -59,7 +59,7 @@ export function RedactionSection() {
   const patterns = entries.filter(e => e.key !== settingsKey);
 
   return (
-    <div className="flex max-w-[920px] flex-col gap-5">
+    <div className="flex max-w-[920px] flex-col gap-4">
       <div className="flex items-center gap-2">
         <h2 className="m-0 text-base font-semibold">{t('title')}</h2>
         {!canEdit && <span className="flex items-center gap-1 text-xs text-dim"><Lock size={12} aria-hidden />{t('adminOnly')}</span>}
@@ -145,7 +145,7 @@ function BuiltinPanel({ entry, fields, canEdit, onCandidate }: { entry: Entry | 
                       {locked && <span className="inline-flex items-center gap-1 rounded bg-panel-2 px-1.5 text-[11px] leading-5 text-dim"><Lock size={10} aria-hidden />{t('builtin.lockedOff')}</span>}
                     </span>
                     <span className="text-xs leading-5 text-dim">{t(`builtin.${rule}.desc`)}</span>
-                    <code className="w-fit max-w-full truncate rounded bg-code-bg px-1.5 font-mono text-[11px] leading-5 text-code-fg">{t(`builtin.${rule}.example`)}</code>
+                    <code className="w-fit max-w-full whitespace-pre-wrap rounded bg-code-bg px-1.5 font-mono text-[11px] leading-5 text-code-fg">{t(`builtin.${rule}.example`)}</code>
                   </span>
                   {locked ? (
                     <Tooltip content={lockNote ?? t('builtin.lockedNote')}>

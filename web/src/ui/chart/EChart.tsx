@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { EChartsCoreOption, EChartsType } from './echartsCore';
+import { useTranslation } from 'react-i18next';
+import { Button } from '../Button';
 import { ChartSkeleton } from '../ChartSkeleton';
+import { loadECharts, type EChartsCoreOption, type EChartsType } from './echartsCore';
 import { prefersReducedMotion } from './theme';
 
 export interface EChartProps {
   option: EChartsCoreOption;
-  /** Loads the Sankey series chunk on demand only when rendering a sankey chart. */
-  needsSankey?: boolean;
   height?: number;
   className?: string;
   ariaLabel?: string;
@@ -14,78 +14,75 @@ export interface EChartProps {
 
 export function EChart({
   option,
-  needsSankey = false,
   height = 220,
   className,
   ariaLabel,
 }: EChartProps) {
+  const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<EChartsType | null>(null);
-  const [ready, setReady] = useState(false);
-  // The chart draws itself in on its first data; later options (a poll, a filter) update in place.
-  const drawn = useRef(false);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    let disposed = false;
-    let ro: ResizeObserver | null = null;
-
-    import('./echartsCore')
-      .then(({ loadECharts }) => loadECharts(needsSankey))
-      .then((initFn) => {
-      if (disposed || !hostRef.current) return;
-      const chart = initFn(hostRef.current, undefined, { renderer: 'svg' });
-      instanceRef.current = chart;
-      setReady(true);
-
-      if (typeof ResizeObserver === 'function') {
-        ro = new ResizeObserver(() => {
-          chart.resize();
-        });
-        ro.observe(hostRef.current);
-      }
-    });
-
+    const host = hostRef.current;
+    if (!host) return;
+    const observer = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => instanceRef.current?.resize())
+      : null;
+    observer?.observe(host);
     return () => {
-      disposed = true;
-      ro?.disconnect();
+      observer?.disconnect();
       instanceRef.current?.dispose();
       instanceRef.current = null;
-      setReady(false);
     };
-  }, [needsSankey]);
+  }, []);
 
   useEffect(() => {
-    const chart = instanceRef.current;
-    if (!chart || !ready) return;
-    const reduced = prefersReducedMotion();
-    const first = !drawn.current;
-    drawn.current = true;
-    chart.setOption(
-      {
-        animation: !reduced,
-        animationDuration: reduced || !first ? 0 : 640,
-        animationEasing: 'cubicOut',
-        animationDurationUpdate: reduced ? 0 : 300,
-        animationEasingUpdate: 'cubicOut',
-        ...option,
-      },
-      { notMerge: true },
-    );
-  }, [option, ready]);
+    let cancelled = false;
+    void loadECharts(option).then(init => {
+      if (cancelled || !hostRef.current) return;
+      const first = !instanceRef.current;
+      instanceRef.current ??= init(hostRef.current, undefined, { renderer: 'svg' });
+      const reduced = prefersReducedMotion();
+      instanceRef.current.setOption(
+        {
+          animation: !reduced,
+          animationDuration: reduced || !first ? 0 : 640,
+          animationEasing: 'cubicOut',
+          animationDurationUpdate: reduced ? 0 : 300,
+          animationEasingUpdate: 'cubicOut',
+          ...option,
+        },
+        { notMerge: true },
+      );
+      setStatus('ready');
+    }).catch(() => {
+      if (cancelled) return;
+      instanceRef.current?.dispose();
+      instanceRef.current = null;
+      setStatus('failed');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [option, retry]);
 
   return (
     <div
       className={className ? `relative w-full ${className}` : 'relative w-full'}
       style={{ height }}
-      role="img"
-      aria-label={ariaLabel}
     >
-      {!ready && (
-        <ChartSkeleton height={height} className="absolute inset-0" />
+      {status === 'loading' && <ChartSkeleton height={height} className="absolute inset-0" />}
+      {status === 'failed' && (
+        <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-muted">
+          {t('overview.states.error')}
+          <Button size="sm" onClick={() => { setStatus('loading'); setRetry(n => n + 1); }}>
+            {t('retry')}
+          </Button>
+        </div>
       )}
-      <div ref={hostRef} className="h-full w-full" />
+      <div ref={hostRef} className="h-full w-full" role="img" aria-label={ariaLabel} aria-hidden={status !== 'ready'} />
     </div>
   );
 }

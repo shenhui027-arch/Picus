@@ -69,6 +69,30 @@ func TestChartDSLResolvesPromQLAndRegisteredTable(t *testing.T) {
 	}
 }
 
+func TestCoverPreservesComparisonRoles(t *testing.T) {
+	for _, kind := range []string{"chart", "sparkline"} {
+		t.Run(kind, func(t *testing.T) {
+			roles := []string{"actual", "baseline", "previous"}
+			var series []map[string]any
+			for _, role := range roles {
+				series = append(series, map[string]any{"role": role, "points": [][2]int{{1, 2}, {2, 4}}})
+			}
+			cover := makeCover([]ResolvedBlock{{Type: kind, State: "ok", Data: map[string]any{"kind": "line", "series": series}}}, "")
+			var data struct{ Series []struct{ Role string } }
+			if err := json.Unmarshal(cover[0].Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, row := range data.Series {
+				got = append(got, row.Role)
+			}
+			if !slices.Equal(got, roles) {
+				t.Fatalf("cover roles = %q, want %q", got, roles)
+			}
+		})
+	}
+}
+
 func TestReportChartCoverageStaysWithChart(t *testing.T) {
 	const conclusion = "The checkout metric stayed flat."
 	const annotation = "Checkout release"

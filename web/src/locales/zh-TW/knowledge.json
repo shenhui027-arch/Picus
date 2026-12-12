@@ -399,7 +399,7 @@
     "history": {
       "ok": "版本追溯可用",
       "unsupported": "版本追溯不可用：服務端未開啟 {{missing}}",
-      "failed": "版本追溯：檢測時連不上服務端",
+      "failed": "版本追溯檢查期間連線服務端異常",
       "failedReason": "版本追溯檢測失敗：{{reason}}",
       "unchecked": "版本追溯：未檢測",
       "check": "重新檢測"
@@ -412,7 +412,7 @@
       "extension_create_failed": "資料庫的向量擴充套件建立失敗",
       "not_confirmed": "向量模型的傳送地址還沒有確認",
       "key_lost": "向量模型的金鑰無法使用，請重新填寫",
-      "model_unreachable": "連不上向量模型",
+      "model_unreachable": "連線向量模型異常",
       "model_changed": "當前索引的向量模型已變化或不可用，需要重建",
       "timeout": "向量檢索超時",
       "query_failed": "向量檢索失敗",
@@ -439,7 +439,7 @@
     "copied": "已複製",
     "copyFailed": "複製失敗",
     "batch": "批次 {{host}}",
-    "unreachable": "自 {{time}} 起連不上向量模型",
+    "unreachable": "自 {{time}} 起連線向量模型異常",
     "counts": {
       "indexed": "已索引",
       "pending": "待處理",
@@ -520,7 +520,7 @@
       "batch_mismatch": "批次地址返回的向量與主地址不一致，已停用批次地址並清除了 {{removed}} 條向量，按主地址重算。請檢查批次地址上的模型和量化（Q4 及以下與 F16 不算同一個）",
       "batch_mismatch_cosine": "批次地址返回的向量與主地址不一致（最低餘弦 {{min_cosine}}），已停用批次地址並清除了 {{removed}} 條向量，按主地址重算。請檢查批次地址上的模型和量化（Q4 及以下與 F16 不算同一個）",
       "input_too_long": "有片段超過服務的輸入上限 {{limit}} token，沒有截斷",
-      "embedding_unreachable": "連不上嵌入服務",
+      "embedding_unreachable": "連線嵌入服務異常",
       "embedding_timeout": "嵌入服務響應超時",
       "embedding_server": "嵌入服務報錯",
       "embedding_rate_limited": "嵌入服務限流",

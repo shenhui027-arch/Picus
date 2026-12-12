@@ -301,7 +301,7 @@ func (s *Service) externalLoadError(err error) *loadError {
 	message := unreadable
 	switch failure.Code {
 	case "telemetry.source_unreachable":
-		message = "连不上 Prometheus"
+		message = "连接 Prometheus 异常"
 	case "telemetry.query_timeout":
 		message = "读取 Prometheus 已加载的规则超时"
 	case "telemetry.query_invalid", "telemetry.query_rejected", "telemetry.upstream_error":

@@ -303,7 +303,7 @@
       "recommended": "平台推薦 Edge {{version}}"
     },
     "serverAddress": "平台地址",
-    "serverAddressHint": "當前是本機地址，目標主機連不上。填它能存取的平台地址，或在 application.yaml 設定 server.public_url"
+    "serverAddressHint": "當前為本機地址，可能導致目標主機連線平台異常。請填寫目標主機可存取的平台地址，或在 application.yaml 中配置 server.public_url"
   },
   "errors": {
     "not_found": "裝置不存在，可能已被移除",
@@ -368,10 +368,10 @@
     "message": "內容"
   },
   "workloads": {
-    "title": "執行在這台主機上",
-    "hint": "拓撲裡「部署於」這台主機的服務、中介軟體與工作負載，右側是發現它的方式。",
-    "notInTopology": "拓撲裡還沒有這台主機，等下一輪發現後再看",
-    "none": "拓撲裡沒有發現執行在這台主機上的服務或中介軟體",
+    "title": "主機服務實例",
+    "hint": "根據拓撲中的部署關係統計服務、中介軟體及其他工作負載。",
+    "notInTopology": "拓撲中暫無該主機，等待下一輪發現。",
+    "none": "該主機暫無服務實例或其他工作負載。",
     "stale": "已過期",
     "seenAt": "最後發現於 {{time}}",
     "via": {
@@ -386,7 +386,10 @@
       "lldp": "LLDP",
       "fdb": "轉發表",
       "cdp": "CDP"
-    }
+    },
+    "mixedTitle": "主機服務與工作負載",
+    "summary": "服務 {{services}} 個，中介軟體 {{middleware}} 個。列表右側為發現方式。",
+    "mixedSummary": "服務 {{services}} 個，中介軟體 {{middleware}} 個，其他工作負載 {{others}} 個。列表右側為發現方式。"
   },
   "incidents": {
     "title": "事件",

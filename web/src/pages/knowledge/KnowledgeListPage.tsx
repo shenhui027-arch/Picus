@@ -76,6 +76,7 @@ export function KnowledgeListPage() {
       header={
         <>
       <PageHeader
+        className="[&>div:first-child]:basis-28"
         title={t('hubTitle')}
         actions={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -137,27 +138,29 @@ export function KnowledgeListPage() {
       <VectorIndexPanel hideOff={!stats.isError} />
 
       <div className="flex flex-wrap items-center gap-2">
-        <FilterSelect<DocType | ''>
-          label={t('list.filter.type')}
-          value={type}
-          onChange={value => {
-            setParams(current => withParams(current, { type: value }));
-            setPage(1);
-          }}
-          options={[
-            { value: '', label: t('list.filter.all') },
-            ...docTypes.map(value => ({ value, label: t(`type.${value}`) })),
-          ]}
-        />
-        <AttrFilters value={attrs} onChange={chooseAttrs} />
+        <div className="flex w-full flex-wrap items-center gap-2 sm:contents">
+          <FilterSelect<DocType | ''>
+            label={t('list.filter.type')}
+            value={type}
+            onChange={value => {
+              setParams(current => withParams(current, { type: value }));
+              setPage(1);
+            }}
+            options={[
+              { value: '', label: t('list.filter.all') },
+              ...docTypes.map(value => ({ value, label: t(`type.${value}`) })),
+            ]}
+          />
+          <AttrFilters value={attrs} onChange={chooseAttrs} />
+        </div>
         <SearchBox
           value={input}
           onChange={setInput}
           label={t('list.filter.text')}
           placeholder={t('list.filter.textPlaceholder')}
-          className="min-w-[220px] flex-1 sm:max-w-[260px]"
+          className="min-w-[min(100%,220px)] flex-1 sm:max-w-[260px]"
         />
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
           {canEdit && s && s.unresolved_links > 0 && (
             <button type="button" onClick={() => setUnresolved(true)} className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-panel hover:text-fg">
               {t('links.unresolved')}

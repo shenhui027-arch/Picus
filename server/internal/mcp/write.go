@@ -97,7 +97,7 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 	}
 	cs, secrets, connection, err := m.sessionFor(ctx, serverID)
 	if err != nil {
-		return agent.ToolResult{}, &agent.UserError{Message: "外部服务连不上，未提交审批：" + describe(err, 0, "", secrets)}
+		return agent.ToolResult{}, &agent.UserError{Message: "连接外部服务异常，未提交审批：" + describe(err, 0, "", secrets)}
 	}
 	if connection != cfg.fingerprint() {
 		return agent.ToolResult{}, &agent.UserError{Message: "服务配置刚被修改，请重试"}
@@ -306,7 +306,7 @@ func (m *Module) ExecuteApproved(ctx context.Context, call actions.MCPCall, rawA
 		m.drop(call.ServerID, cs)
 	}
 	if err != nil {
-		return failed("unreachable", "外部服务连不上，没有执行："+describe(err, 0, "", secrets))
+		return failed("unreachable", "连接外部服务异常，未执行："+describe(err, 0, "", secrets))
 	}
 	if definition == "" {
 		return failed("tool_gone", "外部服务已不再提供这个工具，没有执行")

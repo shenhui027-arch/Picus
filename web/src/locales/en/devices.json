@@ -368,10 +368,10 @@
     "message": "Message"
   },
   "workloads": {
-    "title": "Running on this host",
+    "title": "Host service instances",
     "hint": "Services, middleware and workloads the topology places on this host, with how each was found.",
     "notInTopology": "The topology has no node for this host yet; check again after the next discovery run",
-    "none": "The topology found no services or middleware running on this host",
+    "none": "No services, middleware or other workloads found on this host.",
     "stale": "Stale",
     "seenAt": "Last seen {{time}}",
     "via": {
@@ -386,7 +386,10 @@
       "lldp": "LLDP",
       "fdb": "Forwarding table",
       "cdp": "CDP"
-    }
+    },
+    "mixedTitle": "Host services and workloads",
+    "summary": "Services {{services}} · Middleware {{middleware}}. The discovery method appears on the right.",
+    "mixedSummary": "Services {{services}} · Middleware {{middleware}} · Other workloads {{others}}. The discovery method appears on the right."
   },
   "incidents": {
     "title": "Incidents",

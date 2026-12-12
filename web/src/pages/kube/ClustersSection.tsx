@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, SkeletonRows, Spinner, StaleStrip, StatusDot, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
+import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, SkeletonRows, Spinner, StaleStrip, StatusDot, Table, TableScroll, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
 import { useClusters, useDeleteCluster, useTestCluster, type Cluster, type TestResult } from './api';
 import { ClusterDialog } from './ClusterDialog';
 import { InsecureMarks, isPlainHTTP, useReasonText } from './parts';
@@ -28,7 +28,7 @@ export function ClustersSection() {
         title={t('settings.title')}
         className="overflow-hidden"
         actions={(
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => setRbac(true)}><ShieldCheck size={14} aria-hidden />{t('rbac.open')}</Button>
             {items.length > 0 && <Button size="sm" variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>}
           </div>
@@ -47,7 +47,7 @@ export function ClustersSection() {
           <EmptyState title={t('settings.empty')} action={<Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>} />
         )}
         {items.length > 0 && (
-          <div className="overflow-x-auto">
+          <TableScroll aria-label={t('settings.title')}>
             <Table className="page-enter min-w-[860px]">
               <THead>
                 <Tr>
@@ -72,7 +72,7 @@ export function ClustersSection() {
                 ))}
               </TBody>
             </Table>
-          </div>
+          </TableScroll>
         )}
       </Panel>
 

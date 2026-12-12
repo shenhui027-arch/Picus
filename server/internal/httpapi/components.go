@@ -54,7 +54,7 @@ func (s *Server) componentStatuses(ctx context.Context) []ComponentStatus {
 		defer wait.Done()
 		status := ComponentStatus{Name: "PostgreSQL", Role: "业务数据", Status: "ok", Detail: "连接正常", Code: "connected"}
 		if err := s.pingDatabase(ctx); err != nil {
-			status.Status, status.Detail, status.Code = "down", "连不上数据库", "unreachable"
+			status.Status, status.Detail, status.Code = "down", "连接数据库异常", "unreachable"
 		}
 		statuses[0] = status
 	}()

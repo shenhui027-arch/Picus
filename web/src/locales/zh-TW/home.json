@@ -343,7 +343,7 @@
     },
     "detail": {
       "connected": "連線正常",
-      "unreachable": "連不上資料庫",
+      "unreachable": "連線資料庫異常",
       "not_configured": "沒有設定位址",
       "bad_url": "地址不合法",
       "no_response": "沒有回應",

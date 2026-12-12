@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useCanOperate, useIsAdmin } from '../../lib/session';
-import { Badge, Button, EmptyState, PageHeader, PinnedPage, SearchBox, StaleStrip, ToggleChips, Tooltip, useKept } from '../../ui';
+import { Badge, Button, EmptyState, FilterSelect, PageHeader, PinnedPage, SearchBox, StaleStrip, ToggleChips, Tooltip, useKept } from '../../ui';
 import { useSkills, type Skill } from './api';
 import { FromChangeBadge, SourceTag, StateText, ToolTags, useCategoryLabel } from './parts';
 import { SkillDrawer } from './SkillDrawer';
@@ -19,8 +19,8 @@ function SkillCard({ skill, selected, canViewRevision, onOpen }: { skill: Skill;
   const revisionId = skill.change_revision ?? 0;
   return (
     <article
-      className={`motion-fast relative flex flex-col gap-2.5 rounded-[10px] border bg-panel px-4 py-3.5 transition-[border-color,background-color,translate,box-shadow]
-        hover:-translate-y-px hover:shadow-xl hover:shadow-black/40
+      className={`motion-fast relative flex min-w-0 flex-col gap-2.5 rounded-[10px] border bg-panel px-4 py-3.5 transition-[border-color,background-color,translate]
+        motion-safe:hover:-translate-y-px hover:bg-panel-2/40
         ${selected ? 'border-accent/70 bg-selected' : 'border-line hover:border-line-strong'}`}
     >
       <div className="flex items-start gap-2">
@@ -47,12 +47,12 @@ function SkillCard({ skill, selected, canViewRevision, onOpen }: { skill: Skill;
         </div>
       </div>
       <Tooltip content={skill.display_description || skill.description} disabled={!(skill.display_description || skill.description)}>
-        <p className="line-clamp-2 min-h-10 text-[13px] leading-5 text-muted">
+        <p className="line-clamp-2 min-h-10 [overflow-wrap:anywhere] text-[13px] leading-5 text-muted">
           {skill.display_description || skill.description}
         </p>
       </Tooltip>
       <ToolTags tools={skill.tools} max={3} />
-      <div className="mt-auto flex items-center gap-3 border-t border-panel-2 pt-2.5 text-xs text-dim">
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-panel-2 pt-2.5 text-xs text-dim">
         <StateText skill={skill} />
         {revisionId > 0 && canViewRevision && (
           <Link
@@ -71,7 +71,7 @@ function SkillCard({ skill, selected, canViewRevision, onOpen }: { skill: Skill;
 
 function SkeletonCards() {
   return (
-    <div aria-hidden className="grid gap-3.5 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
+    <div aria-hidden className="grid gap-3.5 grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))]">
       {Array.from({ length: 6 }, (_, index) => (
         <div key={index} className="flex h-[150px] flex-col gap-3 rounded-[10px] border border-line bg-panel px-4 py-4">
           <span className="ui-skeleton h-4 w-2/5 rounded" />
@@ -167,21 +167,23 @@ export function SkillListPage() {
       header={(
         <>
           <PageHeader
+            className="[&>div:first-child]:basis-20"
             title={t('title')}
             actions={isAdmin && (
-              <>
+              <div className="flex flex-wrap items-center gap-2">
                 <Button onClick={() => setUploading({ key: Date.now(), open: true })}>{t('upload.button')}</Button>
                 {!(skills.data && items.length === 0) && (
                   <Button variant="primary" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button>
                 )}
-              </>
+              </div>
             )}
           />
           {items.length > 0 && (
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <SearchBox value={query} onChange={setQuery} label={t('list.searchLabel')} placeholder={t('list.searchPlaceholder')} className="w-[260px] max-w-full" />
+                <SearchBox value={query} onChange={setQuery} label={t('list.searchLabel')} placeholder={t('list.searchPlaceholder')} className="w-full sm:w-[260px]" />
                 <ToggleChips<Source>
+                  className="max-sm:w-full max-sm:[&>button]:flex-1"
                   single
                   value={category ? [] : [source]}
                   onChange={([next]) => pick(next)}
@@ -191,6 +193,18 @@ export function SkillListPage() {
                     { value: 'user', label: t('list.chipUser', { count: userCount }) },
                   ]}
                 />
+                {categories.length > 0 && (
+                  <FilterSelect
+                    label={t('drawer.category')}
+                    className="max-sm:flex-1 max-sm:[&_button]:flex-1 sm:hidden"
+                    value={category}
+                    onChange={next => pick('all', next)}
+                    options={[
+                      { value: '', label: t('list.chipAll', { count: items.length }) },
+                      ...categories.map(name => ({ value: name, label: categoryLabel(name) })),
+                    ]}
+                  />
+                )}
                 <Button
                   variant="secondary"
                   aria-pressed={byUses}
@@ -203,6 +217,8 @@ export function SkillListPage() {
               </div>
               {categories.length > 0 && (
                 <ToggleChips
+                  aria-label={t('drawer.category')}
+                  className="max-sm:hidden"
                   value={category ? [category] : []}
                   onChange={next => pick('all', next[next.length - 1] ?? '')}
                   options={categories.map(name => ({ value: name, label: categoryLabel(name) }))}
@@ -231,7 +247,7 @@ export function SkillListPage() {
             <EmptyState title={t('list.noMatch')} action={<Button size="sm" onClick={() => { setQuery(''); pick('all'); }}>{t('list.clearFilters')}</Button>} />
           </div>
         ) : (
-          <div className="pt-0.5 grid gap-3.5 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
+          <div className="pt-0.5 grid gap-3.5 grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))]">
             {shown.map(skill => (
               <SkillCard
                 key={skill.name}

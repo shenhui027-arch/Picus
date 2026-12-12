@@ -237,7 +237,7 @@ func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (a
 		var ce *connError
 		switch rpc := serverAnswer(err); {
 		case errors.As(err, &ce):
-			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("MCP 服务「%s」连不上：%s", server, ce.msg)}
+			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("连接 MCP 服务「%s」异常：%s", server, ce.msg)}
 		case rpc != nil:
 			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("MCP 服务「%s」拒绝了这次调用：%s", server, scrub(rpc.Message, secrets))}
 		}

@@ -509,7 +509,7 @@
   title: "账号状态"
   title.zh-TW: "帳號狀態"
   title.en: "Account status"
-  intent: "account_status 为 EXPIRED/LOCKED/EXPIRED(GRACE) 且是业务账号＝应用连不上（ORA-28000/28001）。不取 password、spare4。"
+  intent: "account_status 为 EXPIRED/LOCKED/EXPIRED(GRACE) 且是业务账号＝应用连接数据库异常（ORA-28000/28001）。不取 password、spare4。"
   timeout_seconds: 10
   max_rows: 50
   max_output_kb: 64

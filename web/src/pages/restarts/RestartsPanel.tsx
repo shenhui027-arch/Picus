@@ -33,18 +33,27 @@ export function reasonText(record: RestartRecord, t: T): string {
 /** The tone of a record: abnormal ones stand out, a person's restart does not. */
 const recordTone = (record: RestartRecord): Tone => (record.gave_up ? 'bad' : record.abnormal ? 'warn' : 'neutral');
 
-/** Why some of the window could not be watched, one short line per host and form; the same line once. */
-export function coverageLines(coverage: Coverage, t: T, timezone?: string): string[] {
-  const lines = (coverage.missing ?? []).map(gap => {
-    const code = gap.reason.replace(':', '_') || 'unreported';
+/** Combine affected object types only when both the host and the displayed reason match. */
+export function coverageLines(coverage: Coverage, t: T, timezone?: string, language?: string, singleHost = false): string[] {
+  const groups = new Map<string, { host: string; code: string; reason: string; forms: Set<string> }>();
+  for (const gap of coverage.missing ?? []) {
+    const code = gap.reason === 'not_observed_yet' && gap.to ? 'collection_started' : gap.reason.replace(':', '_') || 'unreported';
     // A cluster that could not be read says so with the cluster's own reason codes.
     const keys = gap.form === 'pod' ? [`restarts:coverage.reason.${code}`, `errors:kube.reason.${gap.reason}`] : [`restarts:coverage.reason.${code}`];
-    // `time` is where the stretch ends: when watching started over after a state reset.
     const time = gap.to ? formatClock(gap.to, timezone, true) : '';
     const reason = t(keys, { defaultValue: gap.detail || gap.reason, resource: 'Pod', status: gap.detail ?? '', time });
-    return t('restarts:coverage.line', { host: gap.host_name || gap.host, form: t(`restarts:form.${gap.form}`), reason });
+    const key = JSON.stringify([gap.host, gap.reason, reason]);
+    const group = groups.get(key) ?? { host: gap.host_name || gap.host, code, reason, forms: new Set<string>() };
+    group.forms.add(t(`restarts:form.${gap.form}`));
+    groups.set(key, group);
+  }
+  if (!groups.size) return [];
+  const list = new Intl.ListFormat(language);
+  return Array.from(groups.values(), ({ host, forms, code, reason }) => {
+    const form = list.format(forms);
+    if (singleHost && code === 'not_observed_yet') return t('restarts:coverage.missingData', { form });
+    return t(singleHost ? 'restarts:coverage.localLine' : 'restarts:coverage.line', { host, form, reason });
   });
-  return [...new Set(lines)];
 }
 
 const dotFill: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-line-strong' };
@@ -118,7 +127,7 @@ function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: bo
  * nothing restarted or because nothing could be watched.
  */
 export function RestartsPanel({ scope, className }: { scope: RestartScope; className?: string }) {
-  const { t } = useTranslation('restarts');
+  const { t, i18n } = useTranslation('restarts');
   const timezone = useTimezone();
   const query = useRestarts(scope);
   const [expanded, setExpanded] = useState(false);
@@ -127,7 +136,8 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
   const arrived = useArrivals(data ? items.map(item => item.id) : undefined);
   const abnormal = items.filter(item => item.abnormal).length;
   const coverage = data?.coverage;
-  const blind = coverage ? coverageLines(coverage, t, timezone) : [];
+  const singleHost = scope.deviceIds?.length === 1 && !scope.nodeIds?.length && !scope.clusterIds?.length;
+  const blind = coverage ? coverageLines(coverage, t, timezone, i18n.language, singleHost) : [];
   const warning = items.length > 0 && blind.length > 0 ? `${t('coverage.partial')} ${blind.join(' · ')}` : data && query.isError ? t('stale') : undefined;
   const shown = expanded ? items : items.slice(0, previewRows);
   return (
@@ -141,7 +151,7 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
           ) : (
             <Missing>
               {t(coverage?.state === 'partial' ? 'coverage.partialEmpty' : 'coverage.blind')}
-              {blind.map(line => <span key={line} className="mt-0.5 block text-xs text-dim">{line}</span>)}
+              {blind.map(line => <span key={line} className="mt-1 block text-pretty text-xs leading-5 text-muted">{line}</span>)}
             </Missing>
           )
         ) : (

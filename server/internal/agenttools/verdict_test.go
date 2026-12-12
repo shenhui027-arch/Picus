@@ -85,8 +85,8 @@ func TestFourOutcomesOfAQuery(t *testing.T) {
 		t.Errorf("no-data conclusion %q", empty.Conclusion)
 	}
 
-	_, err := run(t, newFake(map[string]reply{promRange: failure(http.StatusBadGateway, "连不上 Prometheus：连接被拒绝")}), nil, "query_promql", args)
-	wantUserError(t, err, "数据源不可用：连不上 Prometheus")
+	_, err := run(t, newFake(map[string]reply{promRange: failure(http.StatusBadGateway, "连接 Prometheus 异常：连接被拒绝")}), nil, "query_promql", args)
+	wantUserError(t, err, "数据源不可用：连接 Prometheus 异常")
 
 	_, err = run(t, newFake(map[string]reply{promRange: failure(http.StatusBadRequest, "PromQL 语法错误：unexpected )")}), nil, "query_promql", args)
 	wantUserError(t, err, "查询有误：PromQL 语法错误")

@@ -46,7 +46,7 @@ export function BotsSection() {
 
   return (
     <div className="@container flex max-w-[1120px] flex-col gap-4">
-      <div className="grid min-h-[480px] overflow-hidden rounded-[10px] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
+      <div className="grid min-h-[480px] overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
         <PlatformList items={items} selected={selected.platform} onSelect={setChosen} />
         <PlatformDetail key={selected.platform} platform={selected} />
       </div>
@@ -177,15 +177,15 @@ function PlatformDetail({ platform }: { platform: Platform }) {
 
   return (
     <form onSubmit={submit} autoComplete="off" className="ui-swap flex min-w-0 flex-col">
-      <div className="flex items-center gap-3 border-b border-panel-2 px-5 py-3.5">
-        <Monogram name={t(`platform.${id}`)} size="lg" muted={!draft.enabled} />
+      <div className="flex items-center gap-3 border-b border-panel-2 px-[var(--panel-gutter)] py-3.5">
+        <Monogram name={t(`platform.${id}`)} size="lg" className="@max-sm:hidden" muted={!draft.enabled} />
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <h3 className="truncate text-[15px] font-semibold">{t(`platform.${id}`)}</h3>
           <InfoTip>{t('scopeTip')}</InfoTip>
           <Swap token={`${state}`}><StatusPill tone={stateTone[state]}>{t(`state.${state}`)}</StatusPill></Swap>
         </div>
         <label className="flex shrink-0 items-center gap-2 text-[13px] text-muted">
-          {t('enabled')}
+          <span className="@max-sm:sr-only">{t('enabled')}</span>
           <Switch checked={draft.enabled} onCheckedChange={value => set('enabled', value)} />
         </label>
       </div>
@@ -193,7 +193,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
       <div role="status" className="empty:hidden">
         {state === 'error' && (
           <Swap token={`${platform.status.code}|${platform.status.detail}`} className="block">
-            <p className="border-b border-panel-2 px-5 py-2.5 text-[13px] leading-5 text-bad-text">
+            <p className="border-b border-panel-2 px-[var(--panel-gutter)] py-2.5 text-[13px] leading-5 text-bad-text">
               {t(`reason.${platform.status.code}`, { defaultValue: platform.status.code })}
               {platform.status.detail && <span className="ml-2 break-words font-mono text-xs text-muted">{platform.status.detail}</span>}
             </p>
@@ -202,10 +202,10 @@ function PlatformDetail({ platform }: { platform: Platform }) {
       </div>
 
       {!platform.credentials_ok && (
-        <div className="px-5 pt-4"><WarningBanner title={t('credentialsLost')} /></div>
+        <div className="px-[var(--panel-gutter)] pt-4"><WarningBanner title={t('credentialsLost')} /></div>
       )}
 
-      <div className="grid max-w-[720px] grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-5 py-4 max-sm:grid-cols-1 max-sm:gap-y-1.5">
+      <div className="grid max-w-[720px] grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-[var(--panel-gutter)] py-4 max-sm:grid-cols-1 max-sm:gap-y-1.5">
         {chooseMode && (
           <Row label={t('field.mode')} tip={id === 'feishu' ? t('streamOfficialTip') : undefined}>
             {() => (
@@ -285,7 +285,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
         )}
       </div>
 
-      <div className="border-t border-panel-2 px-5 py-3">
+      <div className="border-t border-panel-2 px-[var(--panel-gutter)] py-3">
         <button
           type="button"
           aria-expanded={advanced}
@@ -314,7 +314,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
         )}
       </div>
 
-      <div className="flex min-h-[58px] flex-wrap items-center gap-x-3 gap-y-2 border-t border-panel-2 px-5 py-3">
+      <div className="flex min-h-[58px] flex-wrap items-center gap-x-3 gap-y-2 border-t border-panel-2 px-[var(--panel-gutter)] py-3">
         <Button disabled={dirty || test.isPending} onClick={runTest}>
           {test.isPending && <Spinner />}
           {t('test')}
@@ -352,7 +352,7 @@ function Row({ label, tip, children }: { label: string; tip?: string; children: 
   const id = useId();
   return (
     <>
-      <label id={`${id}-l`} htmlFor={id} className="flex items-center gap-0.5 text-[13px] text-muted">
+      <label id={`${id}-l`} htmlFor={id} className="flex items-center gap-0.5 text-[13px] text-muted max-sm:not-first:mt-2">
         {label}
         {tip && <InfoTip>{tip}</InfoTip>}
       </label>
@@ -379,7 +379,7 @@ function Skeleton() {
   const { t } = useTranslation('imbot');
   return (
     <div role="status" aria-label={t('loading')} className="@container flex max-w-[1120px] flex-col gap-4">
-      <div className="grid min-h-[480px] overflow-hidden rounded-[10px] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
+      <div className="grid min-h-[480px] overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
         <div className="flex flex-col gap-0.5 border-b border-line p-2 @2xl:border-b-0 @2xl:border-r">
           {[70, 55, 80].map((w, i) => (
             <div key={i} className="flex h-10 items-center gap-2.5 px-2.5">

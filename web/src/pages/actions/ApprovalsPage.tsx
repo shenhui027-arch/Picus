@@ -1,5 +1,5 @@
 import { CheckCircle2, ClipboardList } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { startTransition, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { useCanOperate, useTimezone } from '../../lib/session';
@@ -98,7 +98,8 @@ export function ApprovalsPage() {
     }
   }, [settled, page, last, params, setParams]);
 
-  const propose = () => setProposing({ key: Date.now(), open: true });
+  // Keep the opener focused while the dialog loads its device translations.
+  const propose = () => startTransition(() => setProposing({ key: Date.now(), open: true }));
   const proposeButton = <Button variant="primary" disabled={!canOperate} onClick={propose}>{t('propose.open')}</Button>;
   const emptyShowsPropose = Boolean(list.data) && items.length === 0 && (scope === 'mine' || scope === 'all') && canOperate && type !== 'managed';
   const todo = list.data?.todo_count ?? 0;
