@@ -34,4 +34,3 @@ it('exposes a short investigation and its failure filter without mounting tool r
   expect(render([call])).not.toContain('aria-pressed');
   expect(render(Array.from({ length: 20 }, (_, i) => ({ ...call, id: i + 1, seq: i + 1 })))).not.toContain('<time ');
 });
-
