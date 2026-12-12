@@ -1,7 +1,8 @@
-import { lazy, Suspense, useMemo } from 'react';
+import { Suspense, useMemo } from 'react';
+import { ErrorBoundary, lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import type { Step } from '../types';
-import { A2uiPlaceholder } from './A2uiPlaceholder';
-import { uiArgs } from './format';
+import { A2uiFallback, A2uiPlaceholder } from './A2uiPlaceholder';
+import { mediaAllowed, uiArgs } from './format';
 
 // The renderer and its components load with the first interface.
 const A2uiBlock = lazy(() => import('./A2uiBlock'));
@@ -22,9 +23,11 @@ export function ShownUi({ steps }: { steps: Step[] | undefined }) {
   return (
     <div className="flex flex-col gap-3">
       {shown.map(({ id, args }) => (
-        <Suspense key={id} fallback={<A2uiPlaceholder />}>
-          <A2uiBlock args={args} />
-        </Suspense>
+        <ErrorBoundary key={id} fallback={retry => <A2uiFallback args={args} retry={retry} />}>
+          <Suspense fallback={<A2uiPlaceholder />}>
+            {mediaAllowed(args) ? <A2uiBlock args={args} /> : <A2uiFallback args={args} />}
+          </Suspense>
+        </ErrorBoundary>
       ))}
     </div>
   );

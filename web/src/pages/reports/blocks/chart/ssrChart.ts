@@ -203,7 +203,7 @@ export async function renderSingleChartSvg(
   }
 
   const height = Math.max(96, Math.round(opts.height ?? compiled.height));
-  const rawSvg = await renderChartToSvgString(compiled.option, width, height, compiled.needsSankey);
+  const rawSvg = await renderChartToSvgString(compiled.option, width, height);
   return {
     svg: normalizeSvgViewport(rawSvg, width, height, mode === 'slide-16x9'),
     width,
