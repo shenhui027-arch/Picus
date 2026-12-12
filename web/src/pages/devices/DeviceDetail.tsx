@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 import type { Ref } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { usePageSubject } from '../../lib/assistantDock';
 import { useCanOperate } from '../../lib/session';
 import { AskAssistant, IconButton } from '../../ui';
@@ -31,18 +31,19 @@ export function DeviceDetail({
   onRemoved: () => void;
 }) {
   const { t } = useTranslation('devices');
+  const { pathname, search } = useLocation();
   const canOperate = useCanOperate();
   const subject = { kind: 'device' as const, id: String(device.id), name: device.name };
   usePageSubject(subject);
   return (
-    <aside ref={ref} aria-label={t('detail.label', { name: device.name })} className="ui-swap flex min-w-0 flex-1 basis-[340px] scroll-mt-4 flex-col gap-3.5 rounded-[10px] border border-line bg-panel p-4">
+    <aside ref={ref} id="host-preview" tabIndex={-1} aria-label={t('detail.label', { name: device.name })} className="ui-swap flex min-w-0 flex-1 basis-[340px] scroll-mt-4 flex-col gap-3.5 rounded-[10px] border border-line bg-panel p-4">
       <div className="flex flex-col gap-2">
         <div className="flex items-start gap-1.5">
           <div className="min-w-0 flex-1 pr-1">
             <h2 className="break-all font-mono text-base font-semibold leading-6">{device.name}</h2>
           </div>
           <AskAssistant subject={subject} />
-          <Link to={`/devices/hosts/${device.id}`} className="motion-fast inline-flex min-h-7 shrink-0 items-center rounded-md px-1.5 text-[13px] font-semibold text-accent-fg transition-colors hover:text-accent-text">
+          <Link to={`/devices/hosts/${device.id}`} state={{ from: pathname + search, rowId: device.id }} className="motion-fast inline-flex min-h-7 shrink-0 items-center rounded-md px-1.5 text-[13px] font-semibold text-accent-fg transition-colors hover:text-accent-text">
             {t('detail.open')}
           </Link>
           <IconButton label={t('detail.close')} onClick={onClose}>

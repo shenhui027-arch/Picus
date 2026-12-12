@@ -18,7 +18,7 @@ function Tab({ to, label, count }: { to: string; label: string; count: number | 
       )}
     >
       {label}
-      {count !== undefined && <Swap token={String(count)} className="font-normal tabular-nums text-muted">{formatNumber(count)}</Swap>}
+      {count !== undefined && <Swap token={String(count)} className="text-[13px] font-normal tabular-nums text-muted">{formatNumber(count)}</Swap>}
     </NavLink>
   );
 }
@@ -38,10 +38,10 @@ export function ResourcesHeader({ hideEnroll = false, now, hosts, middleware }: 
   const counts = entry?.state === 'ok' ? entry.counts : undefined;
   return (
     <>
-      <PageHeader title={t('title')} actions={<>
+      <PageHeader title={t('title')} actions={<div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:w-full max-sm:justify-between">
         <SnapshotTime now={now} />
         {isAdmin && !hideEnroll && <Button variant="primary" onClick={() => navigate('/settings/edge')}>{t('enroll')}</Button>}
-      </>} />
+      </div>} />
       <nav aria-label={t('tabs.label')} className="flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <Tab to="/devices" label={t('tabs.hosts')} count={counts?.hosts ?? hosts} />
         <Tab to="/devices/middleware" label={t('tabs.middleware')} count={counts?.middleware ?? middleware} />
