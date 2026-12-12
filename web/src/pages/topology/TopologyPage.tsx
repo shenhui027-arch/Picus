@@ -1,27 +1,44 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { ArrowRight, Ellipsis, PencilRuler, ScanSearch } from 'lucide-react';
+import i18n from '../../i18n';
 import { ApiError } from '../../lib/api';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
-import { Button, EmptyState, Popover, PopoverContent, PopoverTrigger, Segmented, Spinner, toast, Tooltip, WarningBanner } from '../../ui';
+import { Button, EmptyState, Popover, PopoverContent, PopoverTrigger, Segmented, Spinner, toast, Tooltip, useKept, WarningBanner } from '../../ui';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type GraphQuery, type TopoNode } from './api';
 import { formatAge, siteTime } from './format';
-import { NewNodeDialog } from './NewNodeDialog';
-import { openComponents } from './rules/api';
-import { ComponentsDrawer } from './rules/ComponentsDrawer';
-import { ProfilesDrawer } from './rules/VendorProfiles';
-import { DiscoveryOverview, NodePanel } from './NodePanel';
-import { OfflinePanel } from './OfflinePanel';
+import { openComponents, useComponentsRequest, useProfilesRequest } from './rules/api';
 import { useSaveOverride, useTopologyMap, type MapView } from './map/api';
-import { EditPanel } from './EditPanel';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { FlowView } from './map/FlowView';
 import { pickIncidentHit } from './map/pathMode';
 import './topology.css';
 
+// Start the topology translations as soon as this route's module arrives.
+const namespaces = ['topology', 'topoRules'];
+if (i18n.isInitialized) void i18n.loadNamespaces(namespaces);
+
+const NewNodeDialog = lazyRetry(async () => ({ default: (await import('./NewNodeDialog')).NewNodeDialog }));
+const ComponentsDrawer = lazyRetry(async () => ({ default: (await import('./rules/ComponentsDrawer')).ComponentsDrawer }));
+const ProfilesDrawer = lazyRetry(async () => ({ default: (await import('./rules/VendorProfiles')).ProfilesDrawer }));
+const DiscoveryOverview = lazyRetry(async () => ({ default: (await import('./NodePanel')).DiscoveryOverview }));
+const NodePanel = lazyRetry(async () => ({ default: (await import('./NodePanel')).NodePanel }));
+const OfflinePanel = lazyRetry(async () => ({ default: (await import('./OfflinePanel')).OfflinePanel }));
+const EditPanel = lazyRetry(async () => ({ default: (await import('./EditPanel')).EditPanel }));
 const ArchView = lazyRetry(async () => ({ default: (await import('./map/ArchView')).ArchView }));
 const DeployView = lazyRetry(async () => ({ default: (await import('./map/DeployView')).DeployView }));
+
+// Keep each panel mounted after first use so its state and exit animation survive closing.
+function OnFirstOpen({ open, children }: { open: boolean; children: ReactNode }) {
+  const mounted = useKept(open || null);
+  if (!mounted) return null;
+  return (
+    <Suspense fallback={open ? <span className="absolute right-4 top-4 z-30"><Spinner size={18} /></span> : null}>
+      {children}
+    </Suspense>
+  );
+}
 
 type PageViewMode = 'flow' | 'arch' | 'deploy';
 
@@ -73,16 +90,17 @@ function scopeMapByApp(raw: MapView | undefined, app: number | null): MapView | 
 }
 
 function ArchViewPane({
+  mapQuery,
   app,
   onSelect,
   onClearApp,
 }: {
+  mapQuery: ReturnType<typeof useTopologyMap>;
   app: number | null;
   onSelect: (id: number | null) => void;
   onClearApp: () => void;
 }) {
   const { t } = useTranslation('topology');
-  const mapQuery = useTopologyMap(null);
   const scopedMap = useMemo(() => scopeMapByApp(mapQuery.data, app), [mapQuery.data, app]);
   const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.hosts.length > 0));
 
@@ -119,6 +137,7 @@ function ArchViewPane({
 }
 
 function FlowViewPane({
+  mapQuery,
   app,
   incidentNodes,
   autoFocus,
@@ -127,6 +146,7 @@ function FlowViewPane({
   editing,
   onEditComponent,
 }: {
+  mapQuery: ReturnType<typeof useTopologyMap>;
   app: number | null;
   incidentNodes?: readonly number[];
   autoFocus: boolean;
@@ -145,7 +165,6 @@ function FlowViewPane({
         onError: error => toast({ title: t('edit.failed'), description: error.message, tone: 'bad' }),
       },
     );
-  const mapQuery = useTopologyMap(null);
   const scopedMap = useMemo(() => scopeMapByApp(mapQuery.data, app), [mapQuery.data, app]);
 
   const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.orphans.length > 0));
@@ -191,12 +210,14 @@ function FlowViewPane({
 }
 
 function DeployViewPane({
+  mapQuery,
   app,
   selectedId,
   selectedCompKey,
   onSelect,
   onClearApp,
 }: {
+  mapQuery: ReturnType<typeof useTopologyMap>;
   app: number | null;
   selectedId: number | null;
   selectedCompKey: string | null;
@@ -204,7 +225,6 @@ function DeployViewPane({
   onClearApp: () => void;
 }) {
   const { t } = useTranslation('topology');
-  const mapQuery = useTopologyMap(null);
   const scopedMap = useMemo(() => scopeMapByApp(mapQuery.data, app), [mapQuery.data, app]);
   const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.hosts.length > 0));
 
@@ -298,7 +318,8 @@ function positiveInt(value: string | null): number | undefined {
  * (?view=deploy; legacy ?view=infra redirects here). Selection (?node=) carries across views.
  */
 export function TopologyPage() {
-  const { t } = useTranslation(['topology', 'topoRules']);
+  // Start data reads while the locale chunks load, instead of suspending the page before queries mount.
+  const { t, ready } = useTranslation(namespaces, { useSuspense: false });
   const actionsId = useId();
   const [showActions, setShowActions] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -316,13 +337,13 @@ export function TopologyPage() {
   const incidentGraph = useGraph(incident ? { incident } : emptyGraphQuery);
   const incidentMatch = incident !== undefined && incidentGraph.data?.incident?.id === incident ? incidentGraph.data.incident : undefined;
   const matched = incidentMatch?.matched?.length ? incidentMatch.matched : null;
-  // The panel shows the node the flow focuses: the first match that lands on a component (same map query as the panes).
-  const flowMap = useTopologyMap(null);
+  // One request serves all views, node selection and the editor, including when data arrives before translations.
+  const mapQuery = useTopologyMap(null);
   const incidentHit = useMemo(() => {
-    const components = scopeMapByApp(flowMap.data, app)?.components;
+    const components = scopeMapByApp(mapQuery.data, app)?.components;
     return matched && components ? pickIncidentHit(components, matched) : null;
-  }, [flowMap.data, app, matched]);
-  const flowKnown = flowMap.data !== undefined || flowMap.isError;
+  }, [mapQuery.data, app, matched]);
+  const flowKnown = mapQuery.data !== undefined || mapQuery.isError;
   const incidentNode = matched ? incidentHit?.node ?? (flowKnown ? matched[0] : null) : null;
   const selectedId = params.has('node') ? positiveInt(params.get('node')) ?? null : incidentNode;
   const [selectedCompKey, setSelectedCompKey] = useState<string | null>(null);
@@ -436,10 +457,11 @@ export function TopologyPage() {
     });
   };
 
+  const componentsRequest = useComponentsRequest();
+  const profilesRequest = useProfilesRequest();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editKey, setEditKey] = useState<string | null>(null);
-  const editMap = useTopologyMap(null);
   const setMode = (value: PageViewMode) => {
     try {
       localStorage.setItem('picus:topo:view', value);
@@ -461,6 +483,9 @@ export function TopologyPage() {
     });
   }, [update, keepView]);
 
+  const initialized = useKept(ready || null);
+  if (!initialized) return <p role="status" className="route-wait px-(--page-gutter) py-5 text-[13px] text-muted">{t('common:loading')}</p>;
+
   const discoveryLine = data && (
     <span className="whitespace-nowrap text-[13px] text-muted">
       <Popover>
@@ -472,7 +497,7 @@ export function TopologyPage() {
           </PopoverTrigger>
         </Tooltip>
         <PopoverContent align="end" className="w-80">
-          <DiscoveryOverview isAdmin={isAdmin} />
+          <Suspense fallback={<Spinner />}><DiscoveryOverview isAdmin={isAdmin} /></Suspense>
         </PopoverContent>
       </Popover>
     </span>
@@ -569,7 +594,7 @@ export function TopologyPage() {
         />
       )}
 
-      {incident && resolvedView === 'flow' && matched && flowMap.data && !incidentHit && (
+      {incident && resolvedView === 'flow' && matched && mapQuery.data && !incidentHit && (
         <IncidentOffFlowNotice
           id={incident}
           node={(incidentGraph.data?.nodes ?? data?.nodes)?.find(node => node.id === matched[0]) ?? null}
@@ -580,12 +605,14 @@ export function TopologyPage() {
       <div className="relative flex flex-1 flex-col lg:min-h-0 lg:flex-row lg:overflow-x-clip">
         {resolvedView === 'arch' ? (
           <ArchViewPane
+            mapQuery={mapQuery}
             app={app}
             onSelect={handleSelectFromMap}
             onClearApp={clearApp}
           />
         ) : resolvedView === 'flow' ? (
           <FlowViewPane
+            mapQuery={mapQuery}
             key={incident ?? 'all'}
             app={app}
             incidentNodes={incidentMatch?.matched ?? undefined}
@@ -597,6 +624,7 @@ export function TopologyPage() {
           />
         ) : (
           <DeployViewPane
+            mapQuery={mapQuery}
             app={app}
             selectedId={selectedId}
             selectedCompKey={selectedCompKey}
@@ -606,34 +634,46 @@ export function TopologyPage() {
         )}
 
         {editing && resolvedView === 'flow' ? (
-          <EditPanel
-            map={editMap.data}
-            selectedKey={editKey}
-            nodes={data?.nodes ?? noNodes}
-            onDeselect={() => setEditKey(null)}
-            onClose={() => {
-              setEditing(false);
-              setEditKey(null);
-            }}
-          />
+          <Suspense fallback={<Spinner />}>
+            <EditPanel
+              map={mapQuery.data}
+              selectedKey={editKey}
+              nodes={data?.nodes ?? noNodes}
+              onDeselect={() => setEditKey(null)}
+              onClose={() => {
+                setEditing(false);
+                setEditKey(null);
+              }}
+            />
+          </Suspense>
         ) : (
-        <NodePanel
-          selectedId={selectedId}
-          impact={impact}
-          boxSelected={noNodes}
-          onClearBox={() => undefined}
-          canOperate={canOperate}
-          candidates={data?.nodes ?? noNodes}
-          onSelect={handleSelectFromMap}
-          onLocate={id => handleSelectFromMap(id)}
-        />
+          <OnFirstOpen open={selectedId !== null}>
+            <NodePanel
+              selectedId={selectedId}
+              impact={impact}
+              boxSelected={noNodes}
+              onClearBox={() => undefined}
+              canOperate={canOperate}
+              candidates={data?.nodes ?? noNodes}
+              onSelect={handleSelectFromMap}
+              onLocate={id => handleSelectFromMap(id)}
+            />
+          </OnFirstOpen>
         )}
       </div>
 
-      <ComponentsDrawer />
-      <ProfilesDrawer />
-      <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => handleSelectFromMap(node.id)} />
-      <OfflinePanel open={offlineOpen} onClose={() => setOfflineOpen(false)} canOperate={canOperate} defaultTab={waiting === 0 && knownOffline > 0 ? 'known_offline' : 'disconnected'} onSelect={id => handleSelectFromMap(id)} />
+      <OnFirstOpen open={componentsRequest !== null}>
+        <ComponentsDrawer />
+      </OnFirstOpen>
+      <OnFirstOpen open={profilesRequest !== null}>
+        <ProfilesDrawer />
+      </OnFirstOpen>
+      <OnFirstOpen open={creating}>
+        <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => handleSelectFromMap(node.id)} />
+      </OnFirstOpen>
+      <OnFirstOpen open={offlineOpen}>
+        <OfflinePanel open={offlineOpen} onClose={() => setOfflineOpen(false)} canOperate={canOperate} defaultTab={waiting === 0 && knownOffline > 0 ? 'known_offline' : 'disconnected'} onSelect={id => handleSelectFromMap(id)} />
+      </OnFirstOpen>
     </div>
   );
 }
