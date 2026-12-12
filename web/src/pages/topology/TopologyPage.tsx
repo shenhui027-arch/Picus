@@ -11,11 +11,12 @@ import { formatAge, siteTime } from './format';
 import { openComponents, useComponentsRequest, useProfilesRequest } from './rules/api';
 import { useSaveOverride, useTopologyMap, type MapView } from './map/api';
 import { lazyRetry } from '../../app/ErrorBoundary';
+import { FlowView } from './map/FlowView';
 import { pickIncidentHit } from './map/pathMode';
 import './topology.css';
 
 // Start the topology translations as soon as this route's module arrives.
-const namespaces = ['topology', 'topoRules', 'ui'];
+const namespaces = ['topology', 'topoRules'];
 if (i18n.isInitialized) void i18n.loadNamespaces(namespaces);
 
 const NewNodeDialog = lazyRetry(async () => ({ default: (await import('./NewNodeDialog')).NewNodeDialog }));
@@ -25,8 +26,6 @@ const DiscoveryOverview = lazyRetry(async () => ({ default: (await import('./Nod
 const NodePanel = lazyRetry(async () => ({ default: (await import('./NodePanel')).NodePanel }));
 const OfflinePanel = lazyRetry(async () => ({ default: (await import('./OfflinePanel')).OfflinePanel }));
 const EditPanel = lazyRetry(async () => ({ default: (await import('./EditPanel')).EditPanel }));
-const loadFlowView = () => import('./map/FlowView');
-const FlowView = lazyRetry(async () => ({ default: (await loadFlowView()).FlowView }));
 const ArchView = lazyRetry(async () => ({ default: (await import('./map/ArchView')).ArchView }));
 const DeployView = lazyRetry(async () => ({ default: (await import('./map/DeployView')).DeployView }));
 
@@ -194,17 +193,15 @@ function FlowViewPane({
         )}
         {scopedMap && hasContent && (
           <div className="topo-fade-in absolute inset-0">
-            <Suspense fallback={<EmptyState icon={<Spinner size={20} />} title={t('state.loading')} />}>
-              <FlowView
-                map={scopedMap}
-                incidentNodes={incidentNodes}
-                autoFocus={autoFocus}
-                onSelectNode={onSelect}
-                editing={editing}
-                onEditComponent={onEditComponent}
-                onAssignSystem={assignSystem}
-              />
-            </Suspense>
+            <FlowView
+              map={scopedMap}
+              incidentNodes={incidentNodes}
+              autoFocus={autoFocus}
+              onSelectNode={onSelect}
+              editing={editing}
+              onEditComponent={onEditComponent}
+              onAssignSystem={assignSystem}
+            />
           </div>
         )}
       </div>
@@ -392,11 +389,6 @@ export function TopologyPage() {
     }
     return 'flow';
   })();
-
-  // Start the canvas download alongside the data requests. Other views don't need React Flow.
-  useEffect(() => {
-    if (resolvedView === 'flow') void loadFlowView().catch(() => { /* lazyRetry handles a failed import on render. */ });
-  }, [resolvedView]);
 
   const keepView = useCallback((next: URLSearchParams) => {
     if (resolvedView === 'arch') next.set('view', 'arch');
