@@ -128,6 +128,8 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 	if err := t.get(ctx, user, "/api/v1/restarts", q, &response); err != nil {
 		return agent.ToolResult{}, err
 	}
+	// Keep the tool result compact. The console also receives the per-form interval history.
+	delete(response.Coverage, "forms")
 	var through time.Time
 	if text := kubeStr(response.Coverage, "through"); text != "" {
 		if at, err := time.Parse(time.RFC3339, text); err == nil {
@@ -202,6 +204,7 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 			"read_failed": "读取失败", "list_truncated": "Pod 列表不完整", "retention": "记录已超出保留期",
 			"gap:edge_down": "Edge 曾停机", "gap:journal_rotated": "历史日志已轮换", "gap:stream_failed": "观察流曾中断", "gap:buffer_lost": "缓冲记录已丢失",
 			"gap:state_reset": "Edge 重启观察状态曾重置，之前的缺口未覆盖",
+			"gap:read_failed": "部分时段采集失败", "gap:list_truncated": "部分时段 Pod 列表不完整",
 			"gap:pull_failed": "记录曾拉取失败"}
 		var missing []string
 		for _, value := range kubeList(response.Coverage, "missing") {

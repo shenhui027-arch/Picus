@@ -279,6 +279,45 @@ func TestBareProcessRestart(t *testing.T) {
 	}
 }
 
+// Polling cannot prove coverage until a complete read, even when no object restarted.
+func TestRestartPollCoverage(t *testing.T) {
+	for _, o := range []edgeproto.RestartObserver{
+		{Form: edgeproto.FormProcess},
+		{Form: edgeproto.FormSystemd, Mode: "properties"},
+	} {
+		t.Run(o.Form, func(t *testing.T) {
+			l := newRestartLog()
+			read := func(offset time.Duration, success bool) edgeproto.RestartsList {
+				o.Observable, o.Reason = success, ""
+				if !success {
+					o.Reason = edgeproto.ObserverReadFailed
+				}
+				l.observePoll(o, t0.Add(offset))
+				return l.list(edgeproto.RestartsListParams{})
+			}
+			if first := read(0, false); first.Observers[0].Observable || !first.FormThrough[o.Form].IsZero() {
+				t.Fatalf("failed initial read: %+v", first)
+			}
+			ok := read(15*time.Second, true)
+			if !ok.Observers[0].Observable || len(ok.Records) != 0 || !ok.FormThrough[o.Form].Equal(*at(15 * time.Second)) ||
+				len(ok.Gaps) != 1 || !ok.Gaps[0].From.Equal(t0) || !ok.Gaps[0].To.Equal(*at(15 * time.Second)) {
+				t.Fatalf("successful empty read: %+v", ok)
+			}
+			read(30*time.Second, true)
+			read(45*time.Second, false)
+			if failed := read(time.Minute, false); !failed.FormThrough[o.Form].Equal(*at(30 * time.Second)) {
+				t.Fatalf("failed read advanced collection: %+v", failed)
+			}
+			recovered := read(75*time.Second, true)
+			if len(recovered.Gaps) != 2 || recovered.Gaps[1].Reason != edgeproto.ObserverReadFailed ||
+				!recovered.Gaps[1].From.Equal(*at(30 * time.Second)) || !recovered.Gaps[1].To.Equal(*at(75 * time.Second)) ||
+				!recovered.FormThrough[o.Form].Equal(*at(75 * time.Second)) {
+				t.Fatalf("recovery: %+v", recovered)
+			}
+		})
+	}
+}
+
 // The buffer keeps the newest records; the server learns when it lost some, and a new epoch starts over.
 func TestRestartLogPaging(t *testing.T) {
 	l := newRestartLog()

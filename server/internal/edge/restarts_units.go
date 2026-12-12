@@ -335,7 +335,7 @@ func unitLoadMissing(loadState, loadError, fragmentPath string) bool {
 
 // watchUnits polls every fifteen seconds when journal access is unavailable. Each fixed systemctl
 // command uses LANG=C and a five-second deadline; show reads at most one hundred units at a time.
-// Properties expose no pending restart or replay, so they never hold the catch-up watermark.
+// Properties expose no pending restart or replay. Their per-form watermark follows successful reads.
 // Saved starts recover only the last run per unit across Edge downtime, always with unknown trigger.
 // After a restart, only the persisted baseline can recover records, so it must never advance past
 // records the server has not yet taken. Dirty baselines are saved only when all records were taken.
@@ -345,9 +345,9 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 	l.mu.Lock()
 	o := l.observers[edgeproto.FormSystemd]
 	l.mu.Unlock()
-	o.Form, o.Observable, o.Reason, o.Mode = edgeproto.FormSystemd, true, "", "properties"
-	o.Detail = "系统日志读不了（" + why + "），按单元属性观察：挂掉与拉起时间精确到秒，同一单元两次查看之间的多次重启在 systemd 235 以前只记一次"
+	o.Form, o.Observable, o.Mode = edgeproto.FormSystemd, false, "properties"
 	l.observe(o)
+	watching := "系统日志不可用（" + why + "），使用服务单元属性采集，时间精确到秒。systemd 235 以前，同一单元在一个轮询间隔内最多记录一次重启。"
 	l.hold(edgeproto.FormSystemd, time.Time{})
 
 	saved := store.get()
@@ -378,7 +378,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		return cmd.Output()
 	}
 	dirty := false
-	poll := func() error {
+	poll := func(at time.Time) error {
 		data, err := read("list-units", "--type=service", "--all", "--no-legend", "--plain")
 		if err != nil {
 			return err
@@ -396,7 +396,6 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 				}
 			}
 		}
-		at := time.Now().UTC()
 		boot := readBootID()
 		running := map[string]edgeproto.RestartRunning{}
 		var units []unitProps
@@ -522,28 +521,29 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		}
 		if dirty && l.allTaken() {
 			if err := store.update(func(st *restartState) { st.Units = starts }); err != nil {
-				return err
+				log.Warn("保存系统服务重启属性基线失败", "error", err)
+			} else {
+				dirty = false
 			}
-			dirty = false
 		}
 		return nil
 	}
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
-	watching := o.Detail
 	for ctx.Err() == nil {
 		// A failed read means nothing was watched this round: say so until a read works again.
-		err := poll()
+		at := time.Now().UTC()
+		err := poll(at)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			log.Warn("读取或保存系统服务重启属性失败", "error", err)
+			log.Warn("读取系统服务重启属性失败", "error", err)
 			o.Observable, o.Reason, o.Detail = false, edgeproto.ObserverReadFailed, firstLine(err.Error())
 		} else {
 			o.Observable, o.Reason, o.Detail = true, "", watching
 		}
-		l.observe(o)
+		l.observePoll(o, at)
 		select {
 		case <-ctx.Done():
 			return

@@ -16,7 +16,7 @@ describe('observerLook', () => {
   it('names how systemd is watched when the Edge says so', () => {
     expect(observerLook(observer({ mode: 'journal' }), t)).toMatchObject({ label: 'form.systemd · observers.mode.journal', tone: 'neutral' });
     expect(observerLook(observer({ mode: 'properties', detail: 'journal unreadable' }), t))
-      .toEqual({ label: 'form.systemd · observers.mode.properties', tone: 'warn', why: 'journal unreadable' });
+      .toEqual({ label: 'form.systemd · observers.mode.properties', tone: 'warn', why: 'observers.propertiesHint' });
   });
 
   it('falls back to the detail for a form without a mode', () => {

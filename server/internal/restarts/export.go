@@ -100,19 +100,12 @@ func (m *Module) List(ctx context.Context, q Query) ([]Record, int, error) {
 // Coverage says whether [from, to) was watched for the objects. The hosts and forms that matter:
 // a Key's own (from the key), a DeviceID's three forms (systemd, container, process), a ClusterID's
 // pod form, and for a NodeID its topology scope and the hosts and forms of the records linked to
-// it. An observer that is not_applicable does not matter (nothing of that form can restart
-// there). For each that matters, it is missing when: there is no observer row or the observer is
-// not observable now (Reason the observer's), the window starts before first_observed_at
-// (not_observed_yet), a gap overlaps the window ("gap:<reason>", with its From and To), or the
-// host's cursor was last pulled more than two pull intervals before to (not_pulled). A window
-// starting before the retention boundary also has a retention gap per needed form. Through is the
-// oldest catch-up time of the needed hosts with cursors. It uses the Edge's Through when reported
-// and pulled_at otherwise, including for clusters and an initial pull that has not caught up.
-// HostName comes from the devices list and the records' host
-// attribute. State: unknown when nothing matters, observed when nothing is missing, unobservable
-// when every one that matters is missing, partial otherwise.
+// it. Forms marked not_applicable are skipped. Each remaining form reports its covered intervals
+// and reasons for missing observation. Through reports catch-up independently of the pull tolerance
+// used by State. State is unknown without applicable forms, observed when all forms are observed,
+// partial when some observation is available, and unobservable otherwise.
 func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []ObjectRef) (Coverage, error) {
-	out := Coverage{State: CoverageUnknown, Missing: []CoverageGap{}}
+	out := Coverage{State: CoverageUnknown, Missing: []CoverageGap{}, Forms: []FormCoverage{}}
 	if len(objects) == 0 {
 		return out, nil
 	}
@@ -231,7 +224,8 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 	if err != nil {
 		return out, err
 	}
-	pulled := map[string]*time.Time{}
+	pulled := map[string]time.Time{}
+	cursors := map[string]edgeCursor{}
 	for rows.Next() {
 		var host string
 		var cursor edgeCursor
@@ -240,14 +234,7 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 			rows.Close()
 			return out, err
 		}
-		pulled[host] = &at
-		through := at
-		if strings.HasPrefix(host, "device:") && !cursor.Through.IsZero() {
-			through = cursor.Through
-		}
-		if out.Through == nil || through.Before(*out.Through) {
-			out.Through = &through
-		}
+		pulled[host], cursors[host] = at, cursor
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -276,6 +263,8 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 	rows, err = m.pool.Query(ctx, `SELECT DISTINCT ON (host) host, COALESCE(name, '') FROM (
 		SELECT CASE WHEN device_id IS NOT NULL THEN 'device:' || device_id::text ELSE 'kube:' || cluster_id::text END AS host,
 		attrs->>'host' AS name, created_at, id FROM restart_records
+		UNION ALL
+		SELECT 'kube:' || id::text, name, 'infinity'::timestamptz, id FROM kube_clusters
 	) r WHERE host = ANY($1::text[]) ORDER BY host, created_at DESC, id DESC`, hosts)
 	if err != nil {
 		return out, err
@@ -299,53 +288,141 @@ func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []Obj
 	for _, d := range devices {
 		names[deviceHost(d.ID)] = d.Name
 	}
-	matters, missing := 0, 0
+	observed, covered := 0, 0
 	retained := time.Now().UTC().Add(-time.Duration(m.opts.Config.RetentionDays) * 24 * time.Hour)
 	for _, key := range forms {
-		o, exists := observers[key]
-		if exists && o.Reason == "not_applicable" {
+		o := observers[key]
+		if o.Reason == "not_applicable" {
 			continue
 		}
-		matters++
-		before := len(out.Missing)
-		add := func(reason, detail string, start, end *time.Time) {
-			out.Missing = append(out.Missing, CoverageGap{Host: key[0], HostName: names[key[0]], Form: key[1], Reason: reason, Detail: detail, From: start, To: end})
-		}
-		if from.Before(retained) {
-			add("retention", "", &from, &retained)
-		}
-		if !exists {
-			add("not_observed_yet", "", nil, nil)
-		} else if !o.Observable {
-			add(o.Reason, o.Detail, nil, nil)
-		} else {
-			if o.FirstObservedAt == nil || from.Before(*o.FirstObservedAt) {
-				add("not_observed_yet", "", &from, o.FirstObservedAt)
+		host, form := key[0], key[1]
+		at := pulled[host]
+		cursor := cursors[host]
+		var through time.Time
+		switch {
+		case form == FormPod:
+			through = cursor.Through
+			if through.IsZero() && o.Observable {
+				// A legacy Kubernetes cursor has only pulled_at. The observer marks complete reads.
+				through = at
 			}
-			for _, g := range gaps[key] {
-				g.HostName = names[key[0]]
-				out.Missing = append(out.Missing, g)
-			}
-			// State uses the last successful pull; Through separately reports unfinished observation.
-			if at := pulled[key[0]]; at == nil || at.Before(to.Add(-2*pullInterval)) {
-				add("not_pulled", "", at, &to)
-			}
+		case cursor.ObservedThrough != nil:
+			through = cursor.ObservedThrough[form]
+		case o.Observable:
+			through = cursor.watermark(form)
 		}
-		if len(out.Missing) > before {
-			missing++
+		coverage, missing := formCoverage(FormCoverage{Host: host, HostName: names[host], Form: form,
+			FirstObservedAt: o.FirstObservedAt}, o, through, at, from, to, retained, gaps[key])
+		out.Forms = append(out.Forms, coverage)
+		out.Missing = append(out.Missing, missing...)
+		if coverage.Through != nil && (out.Through == nil || coverage.Through.Before(*out.Through)) {
+			out.Through = coverage.Through
+		}
+		if coverage.State == CoverageObserved {
+			observed++
+		}
+		if len(coverage.Intervals) > 0 {
+			covered++
 		}
 	}
-	if matters > 0 {
+	if len(out.Forms) > 0 {
 		switch {
-		case missing == 0:
+		case observed == len(out.Forms):
 			out.State = CoverageObserved
-		case missing == matters:
-			out.State = CoverageUnobservable
-		default:
+		case covered > 0:
 			out.State = CoveragePartial
+		default:
+			out.State = CoverageUnobservable
 		}
 	}
 	return out, nil
+}
+
+// formCoverage clips the known reasons to the query window and subtracts reported gaps from the
+// retained observation window. Gaps are ordered by start, so advancing start also merges overlaps.
+func formCoverage(form FormCoverage, observer Observer, through, pulled, from, to, retained time.Time, gaps []CoverageGap) (FormCoverage, []CoverageGap) {
+	form.State = CoverageUnobservable
+	form.Intervals = []CoverageInterval{}
+	var missing []CoverageGap
+	add := func(reason, detail string, start, end time.Time) {
+		if start.Before(from) {
+			start = from
+		}
+		if end.After(to) {
+			end = to
+		}
+		if start.Before(end) {
+			missing = append(missing, CoverageGap{Host: form.Host, HostName: form.HostName, Form: form.Form,
+				Reason: reason, Detail: detail, From: &start, To: &end})
+		}
+	}
+
+	start := from
+	add("retention", "", from, retained)
+	if retained.After(start) {
+		start = retained
+	}
+	if first := form.FirstObservedAt; first != nil {
+		add("not_observed_yet", "", from, *first)
+		if first.After(start) {
+			start = *first
+		}
+	} else {
+		if observer.Reason == "" {
+			add("not_observed_yet", "", from, to)
+		}
+		through = time.Time{}
+	}
+	// An Edge's clock can be ahead of the server. The receipt time bounds a reported mark.
+	if pulled.Before(through) {
+		through = pulled
+	}
+	if !through.IsZero() {
+		form.Through = &through
+	}
+	for _, gap := range gaps {
+		add(gap.Reason, gap.Detail, *gap.From, *gap.To)
+	}
+	tolerance := to.Add(-2 * pullInterval)
+	if !observer.Observable && observer.Reason != "" {
+		add(observer.Reason, observer.Detail, through, to)
+	} else if observer.Observable && form.FirstObservedAt != nil &&
+		(!through.After(start) || through.Before(tolerance)) {
+		missingFrom := through
+		if start.After(missingFrom) {
+			missingFrom = start
+		}
+		add("not_pulled", "", missingFrom, to)
+	}
+
+	if form.Through == nil {
+		return form, missing
+	}
+	end := to
+	if through.Before(end) {
+		end = through
+	}
+	for _, gap := range gaps {
+		if !start.Before(end) || !gap.From.Before(end) {
+			break
+		}
+		if start.Before(*gap.From) {
+			form.Intervals = append(form.Intervals, CoverageInterval{From: start, To: *gap.From})
+		}
+		if gap.To.After(start) {
+			start = *gap.To
+		}
+	}
+	if start.Before(end) {
+		form.Intervals = append(form.Intervals, CoverageInterval{From: start, To: end})
+	}
+	if len(form.Intervals) > 0 {
+		form.State = CoverageObserved
+		if len(missing) > 0 {
+			form.State = CoveragePartial
+		}
+	}
+	return form, missing
 }
 
 // Summarize counts records overlapping [from, to]: per object the count, the abnormal count

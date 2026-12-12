@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { RestartRecord } from './api';
+import type { FormCoverage, RestartRecord } from './api';
 import { markOf } from './RestartMark';
-import { coverageLines } from './RestartsPanel';
+import { coverageLines, coverageRows } from './RestartsPanel';
 
 // The app's i18n setup needs a page; these tests pass their own t.
 vi.mock('../../i18n', () => ({ default: { language: 'en', t: (key: string) => key } }));
@@ -28,37 +28,37 @@ describe('markOf', () => {
   });
 });
 
-describe('coverageLines', () => {
-  it('says the same gap once', () => {
-    const gap = { host: 'device:1', host_name: 'web', form: 'systemd' as const, reason: 'gap:edge_down' };
-    expect(coverageLines({ state: 'partial', missing: [gap, { ...gap, from: 'x' }] }, t)).toHaveLength(1);
+describe('collection coverage', () => {
+  const gap = { host: 'device:1', host_name: 'web', form: 'systemd' as const, reason: 'gap:read_failed' };
+  const from = '2026-11-01T08:00:00Z';
+  const to = '2026-11-01T09:30:00Z';
+
+  it('groups only matching hosts and intervals, retaining unknown times and distinct starts', () => {
+    const base: FormCoverage = { host: 'device:1', host_name: 'web', form: 'systemd', state: 'partial',
+      first_observed_at: from, through: to, intervals: [{ from, to }] };
+    const rows = coverageRows([
+      base, { ...base, form: 'process' }, { ...base, form: 'container', first_observed_at: null },
+      { ...base, host: 'device:2', host_name: 'db' }, { ...base, intervals: [] }, { ...base, through: null },
+    ]);
+    expect(rows).toHaveLength(5);
+    expect(rows[0].types).toEqual(['systemd', 'process']);
+    expect(rows[1].info.first_observed_at).toBeNull();
+    expect(rows[4].info.through).toBeNull();
   });
 
-  it('groups forms by host and cause while preserving distinct collection times', () => {
-    const gap = { host: 'device:1', host_name: 'web', form: 'systemd' as const, reason: 'not_observed_yet' };
-    const lines = coverageLines({ state: 'unobservable', missing: [
-      gap, { ...gap, form: 'process' }, { ...gap, form: 'container' },
+  it('reports a cause once per host, including repeated interruptions of several types', () => {
+    const { lines } = coverageLines({ forms: [], missing: [
+      gap, { ...gap, from, to }, { ...gap, form: 'process' }, { ...gap, form: 'container' },
       { ...gap, host: 'device:2', host_name: 'db' }, { ...gap, reason: 'journal_denied' },
-      { ...gap, to: '2026-11-01T09:30:00Z' }, { ...gap, to: '2026-11-01T10:00:00Z' },
-    ] }, t, 'UTC', 'en');
-    expect(lines).toHaveLength(5);
+    ] }, t, 'en', false);
+    expect(lines).toHaveLength(3);
     for (const form of ['systemd', 'process', 'container']) expect(lines[0]).toContain('restarts:form.' + form);
-    expect(lines[3]).toContain('09:30:00');
-    expect(lines[4]).toContain('10:00:00');
-    const [local] = coverageLines({ state: 'unobservable', missing: [gap] }, t, 'UTC', 'en', true);
-    expect(local).toContain('restarts:coverage.missingData');
+    const [local] = coverageLines({ forms: [], missing: [gap] }, t, 'en', true).lines;
     expect(local).not.toContain(gap.host_name);
   });
 
-  it('says when watching started over after a state reset', () => {
-    const gap = { host: 'device:1', host_name: 'web', form: 'systemd' as const, reason: 'gap:state_reset', from: '2026-11-01T08:00:00Z', to: '2026-11-01T09:30:00Z' };
-    const [line] = coverageLines({ state: 'partial', missing: [gap] }, t, 'UTC');
-    expect(line).toContain('restarts:coverage.reason.gap_state_reset');
-    expect(line).toContain('09:30:00');
-  });
-
   it('falls back to the cluster reasons for pods', () => {
-    const [line] = coverageLines({ state: 'unobservable', missing: [{ host: 'kube:1', host_name: 'c', form: 'pod', reason: 'forbidden' }] }, t);
+    const [line] = coverageLines({ forms: [], missing: [{ host: 'kube:1', host_name: 'c', form: 'pod', reason: 'forbidden' }] }, t, 'en', false).lines;
     expect(line).toContain('errors:kube.reason.forbidden');
   });
 });

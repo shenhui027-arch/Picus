@@ -239,7 +239,7 @@ func TestCoverageTellsQuietFromBlind(t *testing.T) {
 	}
 	var answerErr error
 	f := e.online(func(edgeproto.RestartsListParams) (edgeproto.RestartsList, error) {
-		return edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{}, Observers: observers}, answerErr
+		return edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{}, Observers: observers, Through: time.Now().UTC().Add(-5 * time.Second)}, answerErr
 	})
 	host := []ObjectRef{{DeviceID: e.deviceID}}
 	window := func() (time.Time, time.Time) { return time.Now().Add(-time.Hour), time.Now().Add(-time.Second) }
@@ -283,19 +283,23 @@ func TestCoverageTellsQuietFromBlind(t *testing.T) {
 		t.Fatalf("watched host: %+v", c)
 	}
 	assertSystemdMode("")
-	// The Edge may not read the journal: its services are not watched, its processes are.
+	// Journal access was lost. The preceding observations still cover part of the window.
 	observers = []edgeproto.RestartObserver{{Form: edgeproto.FormContainer, Reason: edgeproto.ObserverNotApplicable},
 		{Form: edgeproto.FormProcess, Observable: true}, {Form: edgeproto.FormSystemd, Reason: edgeproto.ObserverJournalDenied}}
 	if c := coverage(); c.State != CoveragePartial || len(c.Missing) != 1 || c.Missing[0].Reason != edgeproto.ObserverJournalDenied {
 		t.Fatalf("journal denied: %+v", c)
 	}
 	from, to := window()
-	if c, _ := e.m.Coverage(ctx, from, to, []ObjectRef{{Key: FormSystemd + "/" + strconv.FormatInt(e.deviceID, 10) + "/app.service"}}); c.State != CoverageUnobservable {
-		t.Fatalf("one service on that host: %+v", c)
+	service := []ObjectRef{{Key: FormSystemd + "/" + strconv.FormatInt(e.deviceID, 10) + "/app.service"}}
+	if c, err := e.m.Coverage(ctx, from, to, service); err != nil || c.State != CoveragePartial {
+		t.Fatalf("service history: %+v, %v", c, err)
 	}
-	// An unavailable restart method leaves coverage unobservable.
+	if c, err := e.m.Coverage(ctx, to.Add(-time.Second), to, service); err != nil || c.State != CoverageUnobservable {
+		t.Fatalf("after journal access was lost: %+v, %v", c, err)
+	}
+	// An unavailable restart method must not advance the last valid observation.
 	answerErr = devices.ErrEdgeOutdated
-	if c := coverage(); c.State != CoverageUnobservable {
+	if c := coverage(); c.State != CoveragePartial || len(c.Missing) != 3 || c.Missing[0].Reason != "edge_outdated" {
 		t.Fatalf("outdated link coverage: %+v", c)
 	}
 }
@@ -307,7 +311,7 @@ func TestLostRecordsAreAGap(t *testing.T) {
 	ctx := context.Background()
 	lost := false
 	f := e.online(func(edgeproto.RestartsListParams) (edgeproto.RestartsList, error) {
-		answer := edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{}, Observers: observedAll, Lost: lost}
+		answer := edgeproto.RestartsList{Epoch: "e1", Records: []edgeproto.RestartRecord{}, Observers: observedAll, Lost: lost, Through: time.Now().UTC()}
 		if lost {
 			for _, form := range []string{FormSystemd, FormContainer, FormProcess} {
 				answer.Gaps = append(answer.Gaps, edgeproto.RestartGap{Form: form, From: *ago(50 * time.Minute), To: *ago(40 * time.Minute), Reason: "buffer_lost"})
@@ -330,8 +334,15 @@ func TestLostRecordsAreAGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.State != CoverageUnobservable || len(c.Missing) == 0 || c.Missing[0].Reason != "gap:buffer_lost" {
+	if c.State != CoveragePartial || len(c.Forms) != 3 || len(c.Missing) != 3 || c.Missing[0].Reason != "gap:buffer_lost" {
 		t.Fatalf("coverage = %+v", c)
+	}
+	for i, f := range c.Forms {
+		gap := c.Missing[i]
+		if f.State != CoveragePartial || len(f.Intervals) != 2 ||
+			!f.Intervals[0].To.Equal(*gap.From) || !f.Intervals[1].From.Equal(*gap.To) {
+			t.Fatalf("%s: intervals %+v, gap %+v", f.Form, f.Intervals, gap)
+		}
 	}
 }
 
@@ -386,5 +397,26 @@ func TestKubeRestarts(t *testing.T) {
 	// Raised while it was down, resolved once it ran again.
 	if inc := e.incident(t, r); inc.Status != incidents.StatusResolved {
 		t.Errorf("incident %s, want resolved once the container runs", inc.Status)
+	}
+
+	// Truncation updates per-container counters; only complete lists advance coverage.
+	e.online(nil)
+	coverage := func() FormCoverage {
+		t.Helper()
+		c, err := e.m.Coverage(ctx, time.Now().Add(-time.Hour), time.Now(), []ObjectRef{{ClusterID: cluster}})
+		if err != nil || len(c.Forms) != 1 || c.Forms[0].Through == nil || c.Forms[0].HostName != "prod" {
+			t.Fatalf("pod coverage: %+v, %v", c, err)
+		}
+		return c.Forms[0]
+	}
+	last := coverage().Through
+	for _, snapshot := range []kube.ClusterRestarts{
+		{ClusterID: cluster, Truncated: true},
+		{ClusterID: cluster, Err: &kube.Reason{Code: "forbidden"}},
+	} {
+		e.m.pullKube(ctx, &clusters{answers: [][]kube.ClusterRestarts{{snapshot}}})
+		if got := coverage(); !got.Through.Equal(*last) || got.State == CoverageObserved {
+			t.Fatalf("incomplete pod list advanced collection: %+v, last %v", got, last)
+		}
 	}
 }
