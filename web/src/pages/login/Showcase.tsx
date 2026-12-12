@@ -2,9 +2,9 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 
 /**
- * The left half of the sign-in page: three things the product does, each drawn from pieces of the
+ * The demonstration beside the sign-in form: three things the product does, each drawn from pieces of the
  * console and paired with one sentence. Scenes take turns; each plays its sequence once when it
- * comes on (the classes and keyframes are in styles.css, "Sign-in showcase").
+ * comes on (the illustration keyframes live in styles.css).
  *
  * Everything here is an illustration. Names are generic and there are no figures, so nothing can
  * be mistaken for the state of this installation.
@@ -293,20 +293,6 @@ function Observe() {
   );
 }
 
-// ---- The panel around the window: paper-cut shapes and the woodpecker ----
-
-function Shapes() {
-  return (
-    <svg aria-hidden className="sc-shapes" viewBox="0 0 650 680" preserveAspectRatio="xMidYMid slice">
-      <circle className="sc-deep" cx={0} cy={0} r={168} />
-      <circle className="sc-warm" cx={612} cy={62} r={58} />
-      {[0, 1, 2, 3].flatMap(row => [0, 1, 2, 3, 4].map(column => <circle key={`${row}-${column}`} className="sc-tint" cx={438 + column * 18} cy={30 + row * 18} r={3} />))}
-      <path className="sc-sun" d="M650 452 588 514 650 576Z" />
-      <path className="sc-cool" d="M470 680a74 74 0 0 1 148 0Z" />
-    </svg>
-  );
-}
-
 /** Picus itself: a woodpecker braced on the edge of the window, pecking at what is inside. */
 function Woodpecker() {
   return (
@@ -341,7 +327,9 @@ export function Showcase() {
   const { t } = useTranslation('auth', { keyPrefix: 'showcase' });
   const [active, setActive] = useState(0);
   // Scenes stop taking turns while the pointer or the keyboard focus is on the showcase.
-  const [held, setHeld] = useState(false);
+  const [hover, setHover] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const held = hover || focused;
 
   useEffect(() => {
     if (held || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -351,16 +339,15 @@ export function Showcase() {
 
   return (
     <section
-      className="showcase"
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
+      className="signin-showcase"
+      aria-label={t('title')}
+      onPointerEnter={() => setHover(true)}
+      onPointerLeave={() => setHover(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
     >
-      <Shapes />
       <div aria-hidden className="sc-stage">
         <div className="sc-window">
-          <div className="sc-chrome"><i /><i /><i /></div>
           <div className="sc-screen">
             {scenes.map(({ key, Drawing }, i) => (
               <svg key={key} viewBox="0 0 720 470" className={`sc-scene ${i === active ? 'sc-on' : ''}`}>
@@ -373,20 +360,20 @@ export function Showcase() {
         </div>
       </div>
       {/* The sayings share one cell, so the tallest (a line that wraps) sets the height and nothing below moves. */}
-      <div className="mt-7 grid">
+      <div className="sc-captions">
         {scenes.map(({ key }, i) => (
-          <div key={key} aria-hidden={i !== active} className={`sc-saying col-start-1 row-start-1 ${i === active ? 'sc-on' : ''}`}>
-            <p className="text-[26px] font-semibold leading-9 tracking-[-0.014em] text-white">{t(`scenes.${key}`)}</p>
+          <div key={key} aria-hidden={i !== active} className={`sc-saying ${i === active ? 'sc-on' : ''}`}>
+            <p>{t(`scenes.${key}`)}</p>
           </div>
         ))}
       </div>
-      <div className="relative mt-6 flex h-2 items-center gap-2">
+      <div className="sc-controls">
         {scenes.map(({ key, dwell }, i) => (
           <button
             key={key}
             type="button"
             aria-label={t(`scenes.${key}`)}
-            aria-current={i === active}
+            aria-current={i === active ? 'true' : undefined}
             onClick={() => setActive(i)}
             className={`sc-turn ${i === active ? 'sc-on' : ''} ${held ? 'sc-held' : ''}`}
             style={{ '--dwell': `${dwell}ms` } as CSSProperties}
