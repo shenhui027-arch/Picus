@@ -1,7 +1,10 @@
 @import 'tailwindcss';
+@import '../packages/ui/src/controls.css' layer(components);
+@import '../packages/ui/src/data.css' layer(components);
+@source not '../packages/ui/demo';
 
 /* The design tokens from the prototype (docs/原型). Pages use these names, never raw colors. */
-@theme {
+@theme static {
   --color-bg: #0b0b0f;
   --color-sidebar: #0f0f14;
   --color-panel: #121218;
@@ -10,7 +13,7 @@
   --color-line-strong: #34343f;
   --color-fg: #ececf1;
   --color-muted: #a1a1ae;
-  --color-dim: #7c7c8a;
+  --color-dim: #9090a0;
   --color-accent: #6d4aff;
   --color-accent-fg: #a78bfa;
   --color-accent-soft: #1e1936;
@@ -90,7 +93,7 @@ html[data-theme='light'] {
   --color-line-strong: #cbd5e1;
   --color-fg: #0f172a;
   --color-muted: #475569;
-  --color-dim: #64748b;
+  --color-dim: #5e6b80;
   --color-accent: #4f46e5;
   --color-accent-fg: #4f46e5;
   --color-accent-soft: #eef2ff;
@@ -262,9 +265,51 @@ body {
   line-height: 22px;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent-fg);
-  outline-offset: 2px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent-fg);
+    outline-offset: 2px;
+  }
+}
+
+/* Keep portals and exported reports in the theme of their host. The console owns
+   its palette and density, so it only loads the component styles from the package. */
+:root, .report-theme-light {
+  --picus-bg: var(--color-bg);
+  --picus-panel: var(--color-panel);
+  --picus-panel-2: var(--color-panel-2);
+  --picus-line: var(--color-line);
+  --picus-line-strong: var(--color-line-strong);
+  --picus-fg: var(--color-fg);
+  --picus-muted: var(--color-muted);
+  --picus-dim: var(--color-dim);
+  --picus-brand: var(--color-brand);
+  --picus-accent: var(--color-accent);
+  --picus-on-accent: var(--color-on-accent);
+  --picus-accent-fg: var(--color-accent-fg);
+  --picus-accent-soft: var(--color-accent-soft);
+  --picus-accent-text: var(--color-accent-text);
+  --picus-selected: var(--color-selected);
+  --picus-ok: var(--color-ok);
+  --picus-ok-soft: var(--color-ok-soft);
+  --picus-ok-line: var(--color-ok-line);
+  --picus-bad: var(--color-bad);
+  --picus-bad-soft: var(--color-bad-soft);
+  --picus-bad-line: var(--color-bad-line);
+  --picus-bad-text: var(--color-bad-text);
+  --picus-warn: var(--color-warn);
+  --picus-warn-soft: var(--color-warn-soft);
+  --picus-info: var(--color-info);
+  --picus-info-soft: var(--color-info-soft);
+  --picus-font: var(--font-sans);
+  --picus-mono: var(--font-mono);
+  --picus-radius: 8px;
+  --picus-control-height: 32px;
+  --picus-row-height: 40px;
+  --picus-fast: var(--motion-fast);
+  --picus-base: var(--motion-base);
+  --picus-ease: var(--ease-smooth);
+  --picus-focus: var(--color-accent-fg);
 }
 
 /* Shared components (web/src/ui) */

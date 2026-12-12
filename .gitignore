@@ -1,5 +1,7 @@
 node_modules/
 web/dist/
+web/picus-ui-*.tgz
+web/ui-preview/
 server/internal/web/dist/*
 !server/internal/web/dist/.gitkeep
 .vite/
