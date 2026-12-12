@@ -17,6 +17,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/incidents"
+	"picus/internal/redact"
 )
 
 // Report statuses. A report that reached a conclusion is awaiting review: the conclusion is a
@@ -228,6 +229,13 @@ type Action struct {
 	// RequestID is the approval request propose_action filed for it in the run, 0 when none; the report
 	// shows what became of it (Report.ActionResults).
 	RequestID int64 `json:"request_id,omitempty"`
+}
+
+// redactActionCommands redacts commands in report suggestions only, leaving approval requests intact.
+func redactActionCommands(items []Action) {
+	for i := range items {
+		items[i].Command, _ = redact.String(items[i].Command)
+	}
 }
 
 const (
@@ -1123,6 +1131,7 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 		actions:          append([]Action{}, in.Actions...),
 		truncated:        cut,
 	}
+	redactActionCommands(out.actions)
 	out.windowStart, out.windowEnd = windowTime(in.WindowStart), windowTime(in.WindowEnd)
 	for _, e := range in.Evidence {
 		out.evidence = append(out.evidence, evidenceOf(byRef, e.Ref, e.Finding))

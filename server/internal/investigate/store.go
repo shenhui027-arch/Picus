@@ -98,6 +98,8 @@ func scanReport(row pgx.Row) (Report, error) {
 			return r, fmt.Errorf("decode report %d: %w", r.ID, err)
 		}
 	}
+	// Redact suggestions in older reports on read without rewriting the stored report.
+	redactActionCommands(r.Actions)
 	return r, nil
 }
 
