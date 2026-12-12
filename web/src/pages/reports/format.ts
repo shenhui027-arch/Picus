@@ -1,7 +1,7 @@
 import i18n from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { pickScale, type ValueScale } from './blocks/chart/reportChartTheme';
-import type { EvidenceRowData, Interpolation } from './types';
+import type { EvidenceRowData, Interpolation, ResolvedBlock, SnapshotSource } from './types';
 
 export { pickScale, type ValueScale };
 
@@ -382,4 +382,81 @@ export function formatRelativePercent(change: number): string {
   if (Math.abs(pct) < 1e-12) return '0%';
   const sign = pct > 0 ? '+' : MINUS;
   return `${sign}${formatNumber(Math.abs(pct), { maximumFractionDigits: 1 })}%`;
+}
+
+/** Resolves the effective timezone for exports: export tz -> snapshot tz -> site tz -> browser local tz -> 'UTC'. */
+export function resolveExportTimezone(
+  exportTz?: string,
+  snapshotTz?: string,
+  siteTz?: string,
+): string {
+  const browserTz =
+    typeof Intl !== 'undefined'
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone
+      : undefined;
+  for (const raw of [exportTz, snapshotTz, siteTz, browserTz, 'UTC']) {
+    const candidate = (raw ?? '').trim();
+    if (!candidate) continue;
+    try {
+      new Intl.DateTimeFormat('en-CA', { timeZone: candidate });
+      return candidate;
+    } catch {
+      // Fall through to next candidate.
+    }
+  }
+  return 'UTC';
+}
+
+export function dateParts(input: string | number | Date, tz: string): { date: string; time: string; compactDate: string } | null {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d);
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  const y = map.year ?? '1970';
+  const m = map.month ?? '01';
+  const day = map.day ?? '01';
+  const hh = map.hour === '24' ? '00' : (map.hour ?? '00');
+  const mm = map.minute ?? '00';
+  return {
+    date: `${y}-${m}-${day}`,
+    time: `${hh}:${mm}`,
+    compactDate: `${y}${m}${day}`,
+  };
+}
+
+export function formatAbsDateTime(input: string | number | Date | undefined, tz = 'UTC'): string {
+  if (input === undefined || input === '') return '';
+  const p = dateParts(input, tz);
+  return p ? `${p.date} ${p.time}` : '';
+}
+
+export function referenceTopologyLabel(
+  block: ResolvedBlock,
+  sourceMeta: (ref: string) => SnapshotSource['meta'],
+  tr: (key: string, params?: Record<string, unknown>) => string,
+  timezone?: string,
+): { title: string; note: string } | undefined {
+  if (block.type !== 'topology') return undefined;
+  for (const ref of block.refs ?? []) {
+    const meta = sourceMeta(ref);
+    if (meta?.kind !== 'reference') continue;
+    const tz = resolveExportTimezone(timezone);
+    const captured = formatAbsDateTime(meta.captured_at, tz);
+    const note = tr('topology.referenceNote');
+    return {
+      title: tr('topology.referenceTitle'),
+      note: captured ? `${note} ${tr('topology.referenceCapturedAt', { time: `${captured} (${tz})` })}` : note,
+    };
+  }
 }

@@ -7,16 +7,17 @@ import { ApiError } from '../../lib/api';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, EmptyState, Segmented, Spinner, Tooltip, toast } from '../../ui';
 import { cx } from '../../ui/cx';
-import { describeError, useVersionExport } from './api';
+import { describeError, type useVersionExport } from './api';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
-import { downloadOfflineHtml } from './exportHtml';
+import './print.css';
 import { useReportI18n } from './documentI18n';
 import { usePageLabels } from './labels';
 import { checkReportLayout, type LayoutIssue } from './layoutCheck';
 import { DECK_CHART_SIZES, DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
 import { buildDeck, computeDeckChartSizing } from './reportDeck';
-import { buildVersionExportDoc, resolveExportTimezone } from './reportDoc';
+import { resolveExportTimezone } from './format';
+import { buildVersionExportDoc } from './reportDoc';
 import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
 import type { PageDetail } from './types';
@@ -38,11 +39,13 @@ function PrintSkeleton({ label }: { label: string }) {
 export function ReportPrintView({
   pageId,
   version,
+  exportQuery,
   backTo,
   initialLayout = 'slides',
 }: {
   pageId: number;
   version: number;
+  exportQuery: ReturnType<typeof useVersionExport>;
   backTo: string;
   initialLayout?: 'slides' | 'document';
 }) {
@@ -50,7 +53,6 @@ export function ReportPrintView({
   const { resolveLabel } = usePageLabels();
   const siteTz = useTimezone();
   const queryClient = useQueryClient();
-  const exportQuery = useVersionExport(pageId, version);
   // The document keeps the report's language; the toolbar around it follows the console.
   const docI18n = useReportI18n(
     exportQuery.data ? exportQuery.data.language || i18n.resolvedLanguage || i18n.language || 'zh-CN' : undefined,
@@ -161,6 +163,7 @@ export function ReportPrintView({
     if (!exportQuery.data || downloadingHtml) return;
     setDownloadingHtml(true);
     try {
+      const { downloadOfflineHtml } = await import('./exportHtml');
       await downloadOfflineHtml(exportQuery.data, queryClient, { theme: 'light', layout });
       toast({ title: t('export.htmlDownloaded'), tone: 'ok' });
     } catch (err) {

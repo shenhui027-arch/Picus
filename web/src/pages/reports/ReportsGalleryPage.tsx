@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ExternalLink,
@@ -11,8 +11,9 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { ErrorBoundary, lazyRetry } from '../../app/ErrorBoundary';
 import { useIsAdmin, useTimezone } from '../../lib/session';
 import {
   Badge,
@@ -31,6 +32,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SkeletonRows,
   StaleStrip,
   Tabs,
   TabsList,
@@ -45,38 +47,19 @@ import {
   loadDeletedPages,
   rememberDeletedPage,
   useDeletePage,
-  usePagesGallery,
-  usePageTemplates,
-  usePersonalTemplates,
   useRestorePage,
   type DeletedPageMemo,
 } from './api';
 import { cleanCoverSummary, CoverMiniVisual, pickCoverBlocks } from './blocks/Thumbnails';
 import { cleanReportConclusion, usePageLabels } from './labels';
-import { RestoreDeletedPopover, ShareDialog } from './ShareDialog';
+import { validTabs, type GalleryTab, type useGalleryQuery } from './galleryQuery';
+import { ReportDialog, ShareDialog } from './ReportDialog';
+import { RestoreDeletedPopover } from './RestoreDeletedPopover';
 import { ReportLanguageBadge } from './ReportLanguageBadge';
-import { TemplateLibrary } from './TemplateLibrary';
-import type { PageSummary, PageTab } from './types';
+import type { PageSummary } from './types';
 import './gallery.css';
 
-type GalleryTab = PageTab | 'templates';
-type TimeWindow = 'all' | '24h' | '7d' | '30d';
-
-const validTabs: GalleryTab[] = [
-  'all',
-  'investigation',
-  'postmortem',
-  'inspection',
-  'brief',
-  'conversation',
-  'templates',
-];
-
-function computeFromIso(win: TimeWindow): string | undefined {
-  if (win === 'all') return undefined;
-  const hours = win === '24h' ? 24 : win === '7d' ? 24 * 7 : 24 * 30;
-  return new Date(Date.now() - hours * 3600 * 1000).toISOString();
-}
+const TemplateLibrary = lazyRetry(async () => ({ default: (await import('./TemplateLibrary')).TemplateLibrary }));
 
 function GalleryReport({
   item,
@@ -201,22 +184,13 @@ function GallerySkeleton({ label }: { label: string }) {
   );
 }
 
-export function ReportsGalleryPage() {
+export function ReportsGalleryPage({
+  activeTab, urlQuery, mineOnly, timeWindow, pageNum, setSearchParams, gallery, templates, personalTemplates,
+}: ReturnType<typeof useGalleryQuery>) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   const timezone = useTimezone();
   const isAdmin = useIsAdmin();
-  const [searchParams, setSearchParams] = useSearchParams();
-
-  const rawTab = searchParams.get('tab') as GalleryTab | null;
-  const activeTab: GalleryTab = rawTab && validTabs.includes(rawTab) ? rawTab : 'all';
-  const urlQuery = searchParams.get('q') ?? '';
-  const mineOnly = searchParams.get('mine') === 'true';
-  const rawWindow = searchParams.get('window') as TimeWindow | null;
-  const timeWindow: TimeWindow =
-    rawWindow === '24h' || rawWindow === '7d' || rawWindow === '30d' ? rawWindow : 'all';
-  const pageNum = Math.max(1, Number.parseInt(searchParams.get('page') ?? '1', 10) || 1);
-
   const [draftQuery, setDraftQuery] = useState(urlQuery);
   const [shareTarget, setShareTarget] = useState<PageSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PageSummary | null>(null);
@@ -245,19 +219,6 @@ export function ReportsGalleryPage() {
     return () => window.clearTimeout(timer);
   }, [draftQuery, urlQuery, setSearchParams]);
 
-  const fromIso = useMemo(() => computeFromIso(timeWindow), [timeWindow]);
-
-  const galleryTab: PageTab = activeTab === 'templates' ? 'all' : activeTab;
-  const gallery = usePagesGallery({
-    tab: galleryTab,
-    q: urlQuery || undefined,
-    mine: mineOnly || undefined,
-    from: fromIso,
-    page: activeTab === 'templates' ? 1 : pageNum,
-  });
-
-  const templates = usePageTemplates();
-  const personalTemplates = usePersonalTemplates();
   const deletePage = useDeletePage();
   const restorePage = useRestorePage();
 
@@ -279,6 +240,10 @@ export function ReportsGalleryPage() {
       else next.set('tab', nextTab);
       next.delete('page');
     });
+  };
+
+  const handleShareOpen = (open: boolean) => {
+    if (!open) setShareTarget(null);
   };
 
   const handleConfirmDelete = () => {
@@ -415,7 +380,11 @@ export function ReportsGalleryPage() {
       }
     >
       {activeTab === 'templates' ? (
-        <TemplateLibrary />
+        <ErrorBoundary>
+          <Suspense fallback={<SkeletonRows rows={4} label={t('common:loading')} />}>
+            <TemplateLibrary />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
         <div className="reports-browser">
           <div className="gallery-filters">
@@ -576,13 +545,13 @@ export function ReportsGalleryPage() {
       )}
 
       {shareTarget && (
-        <ShareDialog
-          page={items.find(item => item.id === shareTarget.id) ?? shareTarget}
-          open={Boolean(shareTarget)}
-          onOpenChange={open => {
-            if (!open) setShareTarget(null);
-          }}
-        />
+        <ReportDialog onOpenChange={handleShareOpen}>
+          <ShareDialog
+            page={items.find(item => item.id === shareTarget.id) ?? shareTarget}
+            open
+            onOpenChange={handleShareOpen}
+          />
+        </ReportDialog>
       )}
 
       <ConfirmDialog
