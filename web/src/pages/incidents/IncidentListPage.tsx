@@ -9,7 +9,7 @@ import { useTimezone } from '../../lib/session';
 import { Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui';
 import { reportTone } from '../investigate/reportTone';
 import { usePostmortemStatuses } from '../postmortem/api';
-import { PostmortemBadge } from '../postmortem/parts';
+import { PostmortemBadge } from '../postmortem/PostmortemBadge';
 import { cx } from '../../ui/cx';
 import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, useInvestigationStatuses, type ActiveAlert, type IncidentGroup } from './api';
 import { ActiveMember, FlappingBadge, groupDuration, GroupMembers, memberProgress } from './group';

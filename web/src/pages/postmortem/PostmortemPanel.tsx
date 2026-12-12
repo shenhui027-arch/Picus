@@ -12,7 +12,8 @@ import {
   type AiField, type Postmortem, type PostmortemView,
 } from './api';
 import { createDraft, isDirty, isOutdated, keepChanges, newKey, saveBody, syncDraft, type Draft, type Form } from './draft';
-import { ActionItemsEditor, AiMark, Disposal, ImpactFacts, LongText, PostmortemBadge, ReadText, Section, TimelineEditor } from './parts';
+import { ActionItemsEditor, AiMark, Disposal, ImpactFacts, LongText, ReadText, Section, TimelineEditor } from './parts';
+import { PostmortemBadge } from './PostmortemBadge';
 
 /** A disabled button shows no tooltip of its own, so the reason hangs on a focusable wrapper. */
 function WithReason({ reason, children }: { reason: string | null; children: ReactElement }) {
