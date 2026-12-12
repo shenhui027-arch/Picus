@@ -98,7 +98,7 @@ func (m *Module) classify(s source, err error) (int, string, string, map[string]
 		return http.StatusBadGateway, "telemetry.bad_response", fmt.Sprintf("%s 返回了无法解析的内容：%s", s.name, detail), map[string]any{"source": s.name, "detail": detail}
 	}
 	reason := ConnectionCause(err)
-	return http.StatusBadGateway, "telemetry.source_unreachable", fmt.Sprintf("连不上 %s：%s", s.name, ConnectionPhrase(reason)), map[string]any{"source": s.name, "reason": reason}
+	return http.StatusBadGateway, "telemetry.source_unreachable", fmt.Sprintf("连接 %s 异常：%s", s.name, ConnectionPhrase(reason)), map[string]any{"source": s.name, "reason": reason}
 }
 
 func classifyStatus(s source, code int, body string) (int, string, string, map[string]any) {

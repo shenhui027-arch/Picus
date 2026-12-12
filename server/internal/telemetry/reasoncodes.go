@@ -132,7 +132,7 @@ func CapabilityText(code string, params map[string]any) string {
 	case "telemetry.query_timeout":
 		return "Prometheus 查询超时"
 	case "telemetry.source_unreachable":
-		return "连不上 Prometheus"
+		return "连接 Prometheus 异常"
 	case "telemetry.query_invalid", "telemetry.query_rejected":
 		return "探测查询被拒绝"
 	case "telemetry.capabilities_auth_rejected":

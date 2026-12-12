@@ -26,8 +26,14 @@ export function HostWorkloads({ deviceId }: { deviceId: number }) {
   const { data } = query;
   const items = data?.items ?? [];
   const arrived = useArrivals(data ? items.map(item => item.node.id) : undefined);
+  const services = items.filter(item => item.node.kind === 'service').length;
+  const middleware = items.filter(item => item.node.kind === 'middleware').length;
+  const others = items.length - services - middleware;
+  const hint = items.length
+    ? t(others ? 'workloads.mixedSummary' : 'workloads.summary', { services, middleware, others })
+    : t('workloads.hint');
   return (
-    <HomePanel title={t('workloads.title')} hint={t('workloads.hint')} count={data?.state === 'ok' ? items.length : undefined} warning={data && query.isError ? t('stale') : undefined}>
+    <HomePanel title={t(others ? 'workloads.mixedTitle' : 'workloads.title')} hint={hint} count={data?.state === 'ok' ? items.length : undefined} warning={data && query.isError ? t('stale') : undefined}>
       {data ? (
         data.state === 'not_in_topology' ? (
           <Missing>{t('workloads.notInTopology')}</Missing>

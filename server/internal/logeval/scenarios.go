@@ -287,7 +287,7 @@ func (g *scenarioWriter) pythonScenario() []string {
 			return fmt.Sprintf("%s [error] 31#31: *%d upstream timed out (110: Connection timed out) while reading response header from upstream, client: %s, server: api.example.com, request: \"POST /api/pay HTTP/1.1\", upstream: \"http://%s:8080/api/pay\"", goStamp(t), g.n(10000, 99999), g.ip(), g.ip())
 		})
 	case "s3", "s16":
-		g.meta("依赖故障", "user-svc 连不上 redis，order-svc 与 gateway 的错误是扩散", "gateway", "user-svc", "connection refused", "redis-down")
+		g.meta("依赖故障", "user-svc 连接 Redis 异常，故障波及 order-svc 与 gateway", "gateway", "user-svc", "connection refused", "redis-down")
 		minutes := int(e.Sub(f) / time.Minute)
 		if g.s.Name == "s16" {
 			g.s.Kind, g.s.Note = "延迟调查", "依赖故障已经恢复，调查时间比日志结束晚两个多小时"

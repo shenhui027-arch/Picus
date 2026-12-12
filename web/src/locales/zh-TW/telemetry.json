@@ -499,7 +499,7 @@
     "prometheus_url_invalid": "Prometheus 的地址不合法",
     "response_too_large": "結果太大，請縮小時間範圍或加篩選條件",
     "query_timeout": "{{source}} 沒有在限定時間內返回結果，可以縮短時間範圍後重試",
-    "source_unreachable": "連不上 {{source}}：$t(errors:connection.{{reason}})",
+    "source_unreachable": "連線 {{source}} 異常：$t(errors:connection.{{reason}})",
     "invalid_time_range": "開始時間必須早於結束時間",
     "range_too_wide": "時間範圍不能超過 31 天",
     "invalid_start": "開始時間的格式不對，需要 Unix 秒",

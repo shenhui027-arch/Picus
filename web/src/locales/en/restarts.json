@@ -75,9 +75,9 @@
   },
   "coverage": {
     "line": "{{form}} on {{host}}: {{reason}}",
-    "partial": "Part of this window could not be watched; no record does not mean no restart:",
-    "partialEmpty": "No restarts recorded, but part of this window could not be watched",
-    "blind": "Restarts cannot be observed",
+    "partial": "Some restarts may be missing.",
+    "partialEmpty": "Incomplete restart data. No restarts were recorded during the monitored period.",
+    "blind": "Incomplete restart data",
     "unknown": "Nothing here is linked to an object whose restarts can be observed",
     "reason": {
       "unreported": "has not reported yet",
@@ -89,7 +89,7 @@
       "unsupported_os": "not supported on this system",
       "not_applicable": "none here",
       "edge_outdated": "the Edge is too old; upgrade it to observe",
-      "not_observed_yet": "not watched yet at the start of this window",
+      "not_observed_yet": "collection data is missing for this period",
       "not_pulled": "not read since (the Edge is offline or the cluster cannot be read)",
       "gap_edge_down": "a stretch while the Edge was not running",
       "gap_journal_rotated": "the journal was rotated and cannot be read back",
@@ -99,7 +99,8 @@
       "read_failed": "cannot read the listening processes",
       "list_truncated": "too many objects in the cluster; only part was read",
       "gap_pull_failed": "the cluster could not be read",
-      "retention": "older than the retention; records were cleaned up"
+      "retention": "older than the retention; records were cleaned up",
+      "collection_started": "no data before {{time}}"
     }
   },
   "mark": {

@@ -74,7 +74,7 @@
     "secret_unreadable": "已儲存的密碼或權杖無法解密，請重新填寫",
     "grafana_not_configured": "請先配置 Grafana 地址和服務帳號權杖",
     "grafana_auth": "Grafana 拒絕了權杖，或權杖沒有讀取資料來源的權限",
-    "grafana_unreachable": "連不上 Grafana，請檢查地址和它是否在執行",
+    "grafana_unreachable": "連線 Grafana 異常，請檢查服務地址和執行狀態",
     "grafana_kind": "只有 Prometheus、Loki、Tempo 能經 Grafana 存取",
     "grafana_unknown_source": "Grafana 裡沒有這個資料來源，或它的類型不對",
     "invalid_grafana_uid": "Grafana 資料來源 UID 太長",

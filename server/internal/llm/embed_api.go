@@ -366,7 +366,7 @@ func probeFailed(w http.ResponseWriter, err error, noun, code string) {
 	message := noun + "返回的数据格式不正确"
 	switch failure.Kind {
 	case EmbedUnreachable:
-		message = "连不上" + noun + "服务，请检查地址和网络"
+		message = "连接" + noun + "服务异常，请检查地址和网络"
 	case EmbedTimeout:
 		message = noun + "试算超时，请稍后重试"
 	case EmbedServer:

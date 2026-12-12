@@ -156,9 +156,9 @@ func TestPromQLInstantRecordsEvaluationTime(t *testing.T) {
 }
 
 func TestModuleFailureReachesTheModelVerbatim(t *testing.T) {
-	f := newFake(map[string]reply{promRange: failure(502, "连不上 Prometheus：连接被拒绝")})
+	f := newFake(map[string]reply{promRange: failure(502, "连接 Prometheus 异常：连接被拒绝")})
 	_, err := run(t, f, nil, "query_promql", `{"query":"up"}`)
-	wantUserError(t, err, "连不上 Prometheus：连接被拒绝")
+	wantUserError(t, err, "连接 Prometheus 异常：连接被拒绝")
 }
 
 func TestPromQLRejectsBadArgumentsBeforeCallingAnything(t *testing.T) {

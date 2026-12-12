@@ -196,7 +196,7 @@
     "truncated": "模型的響應中途斷開，請重試",
     "too_large": "模型的回答超過了大小上限，已中止",
     "connect_timeout": "連線模型服務超時，請檢查地址和網路",
-    "unreachable": "連不上模型服務，請檢查地址、網路和代理設定",
+    "unreachable": "連線模型服務異常，請檢查地址、網路和代理設定",
     "failed": "呼叫模型失敗，請稍後重試",
     "key_rejected": "金鑰被拒絕（{{status}}），請檢查 API 金鑰是否正確、是否有權限",
     "key_rejected_detail": "金鑰被拒絕（{{status}}），請檢查 API 金鑰是否正確、是否有權限：{{detail}}",
@@ -293,7 +293,7 @@
   },
   "probe": {
     "failed": "模型不可用：{{reason}}",
-    "unreachable": "連不上服務",
+    "unreachable": "連線服務異常",
     "timeout": "響應超時",
     "server": "服務出錯（{{status}}）",
     "rate_limited": "被限流（{{status}}）",

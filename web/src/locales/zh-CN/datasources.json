@@ -74,7 +74,7 @@
     "secret_unreadable": "已保存的密码或令牌无法解密，请重新填写",
     "grafana_not_configured": "请先配置 Grafana 地址和服务账号令牌",
     "grafana_auth": "Grafana 拒绝了令牌，或令牌没有读取数据源的权限",
-    "grafana_unreachable": "连不上 Grafana，请检查地址和它是否在运行",
+    "grafana_unreachable": "连接 Grafana 异常，请检查服务地址和运行状态",
     "grafana_kind": "只有 Prometheus、Loki、Tempo 能经 Grafana 访问",
     "grafana_unknown_source": "Grafana 里没有这个数据源，或它的类型不对",
     "invalid_grafana_uid": "Grafana 数据源 UID 太长",

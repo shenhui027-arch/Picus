@@ -79,7 +79,7 @@ describe('coded texts in English', () => {
 
   it('word the Loki failure from its inner code', () => {
     const t = i18n.getFixedT('en', 'telemetry');
-    const error = errorText('telemetry.source_unreachable', { source: 'Loki', reason: 'refused' }, '连不上 Loki：拒绝连接');
+    const error = errorText('telemetry.source_unreachable', { source: 'Loki', reason: 'refused' }, '连接 Loki 异常：拒绝连接');
     expect(t('services.warnings.loki_failed', { error })).not.toMatch(han);
   });
 

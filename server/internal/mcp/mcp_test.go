@@ -451,7 +451,7 @@ func TestCallOutcomes(t *testing.T) {
 		t.Errorf("call after restart: %+v, %v", res, err)
 	}
 	f.srv.Close()
-	if _, err := call(tools["mcp_fake_server_plain"], `{}`); !isUserError(err) || !strings.Contains(err.Error(), "连不上") {
+	if _, err := call(tools["mcp_fake_server_plain"], `{}`); !isUserError(err) || !strings.Contains(err.Error(), "连接 MCP 服务") {
 		t.Errorf("unreachable server: %v", err)
 	}
 }

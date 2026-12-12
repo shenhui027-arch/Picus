@@ -34,6 +34,19 @@ describe('coverageLines', () => {
     expect(coverageLines({ state: 'partial', missing: [gap, { ...gap, from: 'x' }] }, t)).toHaveLength(1);
   });
 
+  it('groups forms by host and cause while preserving distinct collection times', () => {
+    const gap = { host: 'device:1', host_name: 'web', form: 'systemd' as const, reason: 'not_observed_yet' };
+    const lines = coverageLines({ state: 'unobservable', missing: [
+      gap, { ...gap, form: 'process' }, { ...gap, form: 'container' },
+      { ...gap, host: 'device:2', host_name: 'db' }, { ...gap, reason: 'journal_denied' },
+      { ...gap, to: '2026-11-01T09:30:00Z' }, { ...gap, to: '2026-11-01T10:00:00Z' },
+    ] }, t, 'UTC', 'en');
+    expect(lines).toHaveLength(5);
+    for (const form of ['systemd', 'process', 'container']) expect(lines[0]).toContain('restarts:form.' + form);
+    expect(lines[3]).toContain('09:30:00');
+    expect(lines[4]).toContain('10:00:00');
+  });
+
   it('says when watching started over after a state reset', () => {
     const gap = { host: 'device:1', host_name: 'web', form: 'systemd' as const, reason: 'gap:state_reset', from: '2026-11-01T08:00:00Z', to: '2026-11-01T09:30:00Z' };
     const [line] = coverageLines({ state: 'partial', missing: [gap] }, t, 'UTC');

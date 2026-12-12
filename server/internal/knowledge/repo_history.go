@@ -408,7 +408,7 @@ func (m *Module) writeHistoryError(w http.ResponseWriter, r *http.Request, err e
 	case "knowledge.repo_path_not_found":
 		status, message = http.StatusNotFound, "该版本没有这个文件或目录"
 	case "knowledge.repo_unreachable":
-		status, message = http.StatusBadGateway, "仓库当前不可达：连不上 Git 服务"
+		status, message = http.StatusBadGateway, "连接 Git 服务异常，仓库当前不可用"
 	case "knowledge.repo_auth_failed", "knowledge.repo_not_found", "knowledge.repo_redirected", "knowledge.repo_timeout":
 		message = repoCheckMessage(code)
 	default:

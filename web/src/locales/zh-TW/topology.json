@@ -533,10 +533,10 @@
     "edge_busy": "Edge 正忙或請求超時",
     "device_offline": "裝置離線",
     "device_missing": "執行的 Edge 已被移除",
-    "upstream_unreachable": "資料來源連不上",
+    "upstream_unreachable": "連線資料來源異常",
     "no_responders": "沒有任何裝置應答 SNMP",
     "failed": "採集失敗",
-    "cluster_unreachable": "叢集連不上"
+    "cluster_unreachable": "連線叢集異常"
   },
   "kubeReason": {
     "unreachable": "API 地址沒有應答",

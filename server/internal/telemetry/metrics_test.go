@@ -200,7 +200,7 @@ func TestLabelValues(t *testing.T) {
 func TestUnavailableStoresAreReportedNotHidden(t *testing.T) {
 	t.Run("connection refused", func(t *testing.T) {
 		m := newModule(closedServerURL(), "", "")
-		wantError(t, call(m.metricQuery, "/?query=up"), 502, "连不上 Prometheus：连接被拒绝")
+		wantError(t, call(m.metricQuery, "/?query=up"), 502, "连接 Prometheus 异常：连接被拒绝")
 	})
 	t.Run("syntax error", func(t *testing.T) {
 		prom := newFakePrometheus(400, `{"status":"error","errorType":"bad_data","error":"parse error: unexpected end of input"}`)
@@ -353,7 +353,7 @@ func TestLabelValuesAsksPrometheusForALimitWithGET(t *testing.T) {
 func TestConnectionFailuresDoNotLeakAddresses(t *testing.T) {
 	m := newModule(closedServerURL(), "", "")
 	rec := call(m.metricQuery, "/?query=up")
-	wantError(t, rec, 502, "连不上 Prometheus：连接被拒绝")
+	wantError(t, rec, 502, "连接 Prometheus 异常：连接被拒绝")
 	if msg := rec.Body.String(); strings.Contains(msg, "127.0.0.1") || strings.Contains(msg, "dial") {
 		t.Errorf("message leaks the address: %s", msg)
 	}

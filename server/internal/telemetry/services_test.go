@@ -1113,7 +1113,7 @@ func TestServicesSurviveLokiFailureWithOneWarning(t *testing.T) {
 	prom := httptest.NewServer(promFixture(fresh))
 	defer prom.Close()
 	out := getServices(t, newModule(prom.URL, closedServerURL(), ""))
-	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "Loki 查询失败，只有日志的组件没有列出：连不上 Loki：连接被拒绝") {
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "Loki 查询失败，只有日志的组件没有列出：连接 Loki 异常：连接被拒绝") {
 		t.Errorf("warnings = %v", out.Warnings)
 	}
 	if out.Total != 4 || out.componentOrder() != "legacy:down node:up" {
@@ -1158,6 +1158,6 @@ func TestServicesWithoutTraceMetricsSaySo(t *testing.T) {
 }
 
 func TestServicesFailWhenPrometheusDoes(t *testing.T) {
-	wantError(t, call(newModule(closedServerURL(), "", "").services, "/"), 502, "连不上 Prometheus")
+	wantError(t, call(newModule(closedServerURL(), "", "").services, "/"), 502, "连接 Prometheus 异常")
 	wantError(t, call(newModule("", "", "").services, "/"), 503, "没有配置 Prometheus 的地址")
 }

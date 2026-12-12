@@ -9,7 +9,7 @@ groups:
         labels: {severity: critical, service: mysql}
         annotations:
           summary: 'MySQL {{ $labels.instance }} 无法连接'
-          description: 'mysqld_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
+          description: 'mysqld_exporter 连接 {{ $labels.instance }} 异常已持续 1 分钟。'
 
       - alert: MysqlConnectionsHigh
         expr: 100 * mysql_global_status_threads_connected / (mysql_global_variables_max_connections > 0) > 80

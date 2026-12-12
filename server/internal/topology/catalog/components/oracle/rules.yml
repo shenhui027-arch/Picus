@@ -8,7 +8,7 @@ groups:
         labels: {severity: critical, service: oracle}
         annotations:
           summary: 'Oracle {{ $labels.instance }} 无法连接'
-          description: 'oracledb_exporter 已连续 1 分钟连不上 {{ $labels.instance }}{{ with $labels.database }} 的数据库 {{ . }}{{ end }}。'
+          description: 'oracledb_exporter 连接 {{ $labels.instance }}{{ with $labels.database }} 的数据库 {{ . }}{{ end }} 异常已持续 1 分钟。'
 
       # A resource without a limit reports -1 and has nothing to approach.
       - alert: OracleSessionsHigh

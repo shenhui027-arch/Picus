@@ -8,7 +8,7 @@ groups:
         labels: {severity: critical, service: redis}
         annotations:
           summary: 'Redis {{ $labels.instance }} 无法连接'
-          description: 'redis_exporter 已连续 1 分钟连不上 {{ $labels.instance }}。'
+          description: 'redis_exporter 连接 {{ $labels.instance }} 异常已持续 1 分钟。'
 
       # Only an instance with maxmemory set has a limit to approach. Memory Redis leaves out when it
       # decides to evict (replication and AOF buffers) is left out here too, where the exporter has it.

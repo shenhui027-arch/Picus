@@ -1154,7 +1154,7 @@ preflight_plan() {
       exit 2
     fi
     if [ "$(stat -L -c %g "$CONTAINER_SOCKET")" = 0 ]; then
-      echo "套接字 $CONTAINER_SOCKET 只对 root 组开放，以 picus-edge 运行的 Edge 连不上；先把它交给一个专用的组（如 docker）。" >&2
+      echo "套接字 $CONTAINER_SOCKET 只对 root 组开放，以 picus-edge 身份运行的 Edge 连接套接字异常。请将套接字分配给专用组（如 docker）。" >&2
       exit 2
     fi
     CONTAINER_GROUP=$(stat -L -c %G "$CONTAINER_SOCKET")
@@ -1736,7 +1736,7 @@ SupplementaryGroups=$CONTAINER_GROUP
 SupplementaryGroups=systemd-journal
 "
   else
-    RESTART_NOTE="系统没有 systemd-journal 组，Edge 无法读取系统日志，控制台会将这台机器的服务显示为「无法观察重启」。"
+    RESTART_NOTE="系统没有 systemd-journal 组，Edge 无法读取系统日志，服务重启数据可能不完整。"
   fi
 
   if [ -n "$RESTART_HOOKS" ] && [ -z "$F_HOOK_EXIT" ]; then
