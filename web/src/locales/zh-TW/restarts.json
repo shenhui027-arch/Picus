@@ -1,5 +1,11 @@
 {
   "title": "重啟記錄",
+  "window_one": "近 {{count}} 天",
+  "window_other": "近 {{count}} 天",
+  "abnormal_one": "異常記錄 {{count}} 條",
+  "abnormal_other": "異常記錄 {{count}} 條",
+  "hostHint": "僅統計本機的系統服務、容器和程序。異常數按已返回的記錄計算。",
+  "noRecords": "已採集時段內未發現重啟記錄",
   "hint_one": "近 {{count}} 天內服務、容器、Pod 和程序的重啟時間、原因及中斷時長。",
   "hint_other": "近 {{count}} 天內服務、容器、Pod 和程序的重啟時間、原因及中斷時長。",
   "none_one": "近 {{count}} 天沒有重啟",
@@ -38,7 +44,7 @@
     "missed_one": "另有 {{count}} 次缺少詳細記錄",
     "missed_other": "另有 {{count}} 次缺少詳細記錄",
     "incident": "事件 #{{id}}",
-    "stillDown": "尚未恢復",
+    "stillDown": "未觀測到恢復",
     "downtimeAtLeast": "中斷至少 {{duration}}"
   },
   "trigger": {
@@ -64,8 +70,8 @@
     "count_only": "僅見次數變化"
   },
   "precisionHint": {
-    "down_upper_bound": "只知道它在這個時間之前已經不在了，確切的掛掉時間沒看到；裸程序每 15 秒檢視一次，其間的多次重啟只記一次",
-    "count_only": "只看到重啟次數增加，掛掉時間不知道；拉起時間是這次執行的開始時間"
+    "down_upper_bound": "此時已確認程序停止，具體停止時間未知。每 15 秒檢查一次獨立程序，間隔內的多次重啟僅記錄一次。",
+    "count_only": "僅檢測到重啟次數增加，停止時間未知。啟動時間為當前程序的啟動時間。"
   },
   "form": {
     "systemd": "服務",
@@ -74,6 +80,7 @@
     "pod": "Pod"
   },
   "coverage": {
+    "through": "採集進度截至 {{time}}，此後的記錄可能延遲。",
     "line": "{{host}} · {{form}}：{{reason}}",
     "partial": "重啟資料不完整，部分重啟可能未被記錄。",
     "partialEmpty": "重啟資料不完整，已採集時段內未發現重啟記錄。",

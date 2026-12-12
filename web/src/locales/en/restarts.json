@@ -1,5 +1,11 @@
 {
   "title": "Restarts",
+  "window_one": "Last {{count}} day",
+  "window_other": "Last {{count}} days",
+  "abnormal_one": "{{count}} abnormal record",
+  "abnormal_other": "{{count}} abnormal records",
+  "hostHint": "Covers system services, containers and processes on this host. The abnormal count includes only returned records.",
+  "noRecords": "No restarts recorded during the monitored period",
   "hint_one": "Every time a service, container, pod or process here went down and was brought back in the last {{count}} day, however fast it recovered",
   "hint_other": "Every time a service, container, pod or process here went down and was brought back in the last {{count}} days, however fast it recovered",
   "none_one": "No restarts in the last {{count}} day",
@@ -38,7 +44,7 @@
     "missed_one": "{{count}} more without detail",
     "missed_other": "{{count}} more without detail",
     "incident": "Incident #{{id}}",
-    "stillDown": "still down",
+    "stillDown": "recovery not observed",
     "downtimeAtLeast": "down at least {{duration}}"
   },
   "trigger": {
@@ -74,6 +80,7 @@
     "pod": "pods"
   },
   "coverage": {
+    "through": "Synced through {{time}}. Later records may still be in transit.",
     "line": "{{form}} on {{host}}: {{reason}}",
     "partial": "Some restarts may be missing.",
     "partialEmpty": "Incomplete restart data. No restarts were recorded during the monitored period.",

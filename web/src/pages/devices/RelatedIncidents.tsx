@@ -29,14 +29,14 @@ function Row({ incident, arrived }: { incident: RelatedIncident; arrived: boolea
       >
         <span className="pt-px"><SeverityBadge severity={incident.severity} /></span>
         <span className="flex min-w-0 flex-col gap-0.5">
-          <Tooltip content={title}><span className="truncate font-medium leading-5">{title}</span></Tooltip>
+          <Tooltip content={title}><span className="line-clamp-2 font-medium leading-5 [overflow-wrap:anywhere]">{title}</span></Tooltip>
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
             <IncidentStatusPill status={incident.status} />
             <span className="shrink-0 tabular-nums text-dim">#{incident.id}</span>
             {via && <Tooltip content={via}><span className="truncate">{via}</span></Tooltip>}
           </span>
         </span>
-        <time dateTime={at} className="col-start-2 whitespace-nowrap pt-px text-xs tabular-nums text-dim @[360px]:col-start-3">{formatTime(at, timezone)}</time>
+        <time dateTime={at} className="col-start-2 whitespace-nowrap pt-px text-xs tabular-nums text-muted @[360px]:col-start-3">{formatTime(at, timezone)}</time>
       </Link>
     </li>
   );
@@ -46,7 +46,7 @@ function Group({ label, items, arrived }: { label: string; items: RelatedInciden
   if (items.length === 0) return null;
   return (
     <div className="flex flex-col">
-      <h3 className="flex items-center gap-1.5 border-b border-panel-2 bg-panel-2/40 px-4 py-1.5 text-xs font-medium text-dim">
+      <h3 className="flex items-center gap-1.5 border-b border-panel-2 bg-panel-2/40 px-4 py-1.5 text-xs font-medium text-muted">
         {label}<span className="tabular-nums">{items.length}</span>
       </h3>
       <ul>{items.map(item => <Row key={item.id} incident={item} arrived={arrived(item.id)} />)}</ul>
@@ -87,18 +87,22 @@ export function RelatedIncidents({ path, scope, className }: { path: string; sco
     </nav>
   );
   return (
-    <HomePanel title={t('incidents.title')} hint={hint} count={data && !paged && !notice ? active.length : undefined} action={controls} className={className}>
-      {notice && <Missing>{notice}</Missing>}
+    <HomePanel title={t(scope === 'host' ? 'host.related' : 'incidents.title')} hint={hint} action={controls} className={className}>
+      {notice && (
+        data?.truncated_reason === 'page_limit' && !query.isError && data.state === 'ok'
+          ? <p className="border-b border-panel-2 px-4 py-2 text-xs leading-5 text-muted">{notice}</p>
+          : <Missing>{notice}</Missing>
+      )}
       {query.isPending && <SkeletonRows rows={3} lead />}
       {query.isError && !data && <BlockError message={query.error.message} onRetry={() => void query.refetch()} />}
       {data && items.length === 0 && !notice && (
         paged ? <Missing>{t('incidents.noMore')}</Missing> : <Quiet>{t('incidents.none', { count: days ?? 7 })}</Quiet>
       )}
       {items.length > 0 && (
-        <ScrollFade key={pages.cursor} className={panelHeightClass('lg', 'max')}>
+        <ScrollFade key={pages.cursor} className={panelHeightClass(scope === 'host' ? 'sm' : 'lg', 'max')}>
           <Group label={t('incidents.active')} items={active} arrived={arrived} />
           <Group label={t('incidents.ambiguous')} items={uncertain} arrived={arrived} />
-          <Group label={t('incidents.recent')} items={recent} arrived={arrived} />
+          <Group label={days ? t('host.recentDays', { days }) : t('incidents.recent')} items={recent} arrived={arrived} />
         </ScrollFade>
       )}
     </HomePanel>
