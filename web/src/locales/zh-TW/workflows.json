@@ -2,6 +2,7 @@
   "title": "工作流",
   "create": "新建工作流",
   "retry": "重試",
+  "refreshFailed": "更新失敗，當前顯示 {{time}} 的結果",
   "loading": "正在載入",
   "cancel": "取消",
   "list": {
@@ -300,7 +301,10 @@
     "version": "版本"
   },
   "run": {
-    "title": "執行工作流",
+    "title": "執行工作流 v{{version}}",
+    "changed": "工作流已更新。請關閉視窗，核對新版本後再執行。",
+    "unavailable": "未能確認當前版本，請關閉視窗並重試讀取。",
+    "draftChanged": "當前版本已更新，請先核對並儲存草稿。",
     "incident": "關聯事件編號",
     "incidentTip": "步驟可以用 {{example}} 讀這個事件",
     "unsaved": "執行的是已儲存的版本，未儲存的改動會被丟棄",
