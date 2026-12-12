@@ -217,7 +217,9 @@ function ScopeBody({ entry, services }: { entry: CatalogEntry<ServiceScope>; ser
 export function ServiceScopeDrawer({ range, services, open, onClose }: {
   range: TimeRange; services: string[]; open: boolean; onClose: () => void;
 }) {
-  const { t } = useTranslation('telemetry');
+  // Load the editor's labels before mounting the focus trap. Suspending it after the
+  // catalogue response arrives loses the opener on the first keyboard interaction.
+  const { t } = useTranslation(['telemetry', 'catalog']);
   const names = useQuery({
     queryKey: ['telemetry', 'serviceNames', range.start, range.end],
     queryFn: () => fetchServiceNames(range),
