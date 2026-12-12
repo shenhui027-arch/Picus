@@ -23,7 +23,13 @@ function withPresetRange(params: URLSearchParams, seconds?: number): URLSearchPa
 }
 
 /** The metrics tab in Explore with this PromQL as its ad-hoc query card. `$__rate_interval` is fine: the server fills it in for every range query. */
-export const metricsHref = (query: string, seconds?: number) => `/explore?${withPresetRange(new URLSearchParams({ tab: 'metrics', query }), seconds)}`;
+export function metricsHref(query: string, seconds?: number, scope?: ServiceIdentity & FixedWindow & { service?: string }) {
+  const params = new URLSearchParams({ tab: 'metrics', query });
+  if (scope?.service) params.set('service', scope.service);
+  if (scope?.namespace) params.set('namespace', scope.namespace);
+  if (scope?.environment) params.set('environment', scope.environment);
+  return `/explore?${withWindow(params, scope, seconds)}`;
+}
 
 /** The logs tab in Explore running this LogQL; `seconds` is kept only when it is one of the picker's presets (the page ignores anything else). */
 export const logsHref = (query: string, seconds?: number) => `/explore?${withPresetRange(new URLSearchParams({ tab: 'logs', q: query }), seconds)}`;
@@ -54,12 +60,13 @@ export function tracesHref(
   service: string,
   seconds?: number,
   extra?: ServiceIdentity & FixedWindow & {
-    endpoint?: string; minDurationMs?: number; maxDurationMs?: number | null;
+    endpoint?: string; instance?: string; minDurationMs?: number; maxDurationMs?: number | null;
     scope?: 'span' | 'trace'; trace?: string; serviceScope?: boolean;
   },
 ) {
   const params = new URLSearchParams({ tab: 'traces', service });
   if (extra?.endpoint) params.set('endpoint', extra.endpoint);
+  if (extra?.instance) params.set('instance', extra.instance);
   if (extra?.minDurationMs !== undefined) params.set('min', String(extra.minDurationMs));
   if (extra?.maxDurationMs != null) params.set('max', String(extra.maxDurationMs));
   if (extra?.scope) params.set('scope', extra.scope);

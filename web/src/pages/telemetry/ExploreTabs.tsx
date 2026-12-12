@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import { PageHeader, Tabs, TabsList, TabsTrigger } from '../../ui';
-import { useTelemetryConfig } from './common';
+import { fixedRange, useTelemetryConfig } from './common';
 import { facetValue } from './logqlFacets';
 
 export type ExploreTab = 'metrics' | 'logs' | 'traces';
@@ -12,21 +12,29 @@ export function exploreTabParams(params: URLSearchParams, activeTab: ExploreTab,
 
   // Carry the shared time window across all three tabs.
   const range = params.get('range');
-  const from = params.get('from');
-  const to = params.get('to');
-  if (from && to) {
-    next.set('from', from);
-    next.set('to', to);
+  const fixed = fixedRange(params.get('from'), params.get('to'));
+  if (fixed) {
+    next.set('from', String(fixed.start));
+    next.set('to', String(fixed.end));
   } else if (range) {
     next.set('range', range);
   }
 
   // The applied LogQL supplies the current facets when one is present.
   const rawQ = params.get('q');
-  const host = activeTab === 'logs' && rawQ !== null ? facetValue(rawQ, 'host_name') : params.get('host');
-  const service = activeTab === 'logs' && rawQ !== null ? facetValue(rawQ, serviceLabel, serviceLabel) : params.get('service');
+  const explicit = activeTab === 'logs' && rawQ !== null;
+  const facet = (label: string) => facetValue(rawQ ?? '', label, label);
+  const host = explicit ? facet('host_name') : params.get('host');
+  const service = explicit ? facet(serviceLabel) : params.get('service');
   if (host) next.set('host', host);
-  if (service) next.set('service', service);
+  if (service) {
+    next.set('service', service);
+    const namespace = explicit ? facet('service_namespace') : params.get('namespace');
+    const environment = explicit ? facet('deployment_environment_name') ?? facet('deployment_environment') : params.get('environment');
+    if (namespace) next.set('namespace', namespace);
+    if (environment) next.set('environment', environment);
+    if (nextTab === 'traces' && (namespace || environment)) next.set('service_scope', '1');
+  }
 
   if (nextTab === 'metrics') {
     const query = params.get('query');
@@ -46,7 +54,7 @@ export function exploreTabParams(params: URLSearchParams, activeTab: ExploreTab,
 /**
  * The header all three tabs share: the title with its quiet links, the tabs, then one query bar —
  * what to look for on the left, the time window and the button that runs it fixed at the right end,
- * so neither moves between tabs nor wraps under the filters. Rows that only some states need (active
+ * wrapping the action group as a unit on narrow screens. Rows that only some states need (active
  * filters, a scope warning) go below it.
  */
 export function ExploreHeader({
@@ -66,12 +74,14 @@ export function ExploreHeader({
 }) {
   const { t } = useTranslation('telemetry');
   return (
-    <div className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-5 md:px-7">
-      <PageHeader title={t('explore.title')} actions={links} />
+    <div className="@container flex min-w-0 flex-col gap-2.5 border-b border-line px-4 pb-3 pt-4 md:px-7">
+      <PageHeader title={t('explore.title')} actions={links} className="[&>div:first-child]:basis-auto" />
       <ExploreTabs activeTab={tab} />
-      <div className="flex flex-col gap-2 md:flex-row md:items-start">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{query}</div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-start gap-2">
+        <div className={tab === 'traces'
+          ? 'grid min-w-0 flex-[1_1_33rem] grid-cols-2 gap-2 @[34rem]:flex @[34rem]:flex-wrap @[34rem]:items-center'
+          : 'flex min-w-0 flex-[1_1_18rem] flex-wrap items-center gap-2'}>{query}</div>
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2 @max-sm:w-full @max-sm:[&>button:first-child]:flex-1">
           {range}
           {run}
         </div>

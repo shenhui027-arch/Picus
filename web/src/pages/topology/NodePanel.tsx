@@ -316,8 +316,9 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
     : node.kind === 'workload' ? `/kube/${cluster}/workloads?${new URLSearchParams({ namespace: node.namespace ?? '', q: node.name })}`
       : node.kind === 'cluster' ? `/kube/${cluster}/overview` : '';
   // The metrics behind the node, where there are any: a service's calls, a machine's CPU, the requests into a server.
+  const identity = { namespace: attr('namespace'), environment: attr('environment') };
   const metrics = detail.links.service
-    ? (traceMetrics ? serviceCallsQuery(traceMetrics, detail.links.service, attr('namespace'), attr('environment')) : '')
+    ? (traceMetrics ? serviceCallsQuery(traceMetrics, detail.links.service, identity.namespace, identity.environment) : '')
     : detail.links.device_id !== undefined
       ? hostCpu
       : (node.kind === 'middleware' || node.kind === 'external') && (node.sources ?? []).includes('traces')
@@ -423,9 +424,9 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
           {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}`} className={buttonClass()}>{t('panel.deviceDetail')}</Link>}
           {middlewarePage && <Link to={middlewarePage} className={buttonClass()}>{t('panel.middlewareDetail')}</Link>}
           {node.kind === 'service' && <Link to={`/services/${node.id}`} className={buttonClass()}>{t('panel.serviceDetail')}</Link>}
-          {metrics && <Link to={metricsHref(metrics)} className={buttonClass()}>{t('panel.metrics')}</Link>}
-          {detail.links.service && <Link to={scopedLogsHref({ service: detail.links.service })} className={buttonClass()}>{t('panel.serviceLogs')}</Link>}
-          {detail.links.service && <Link to={tracesHref(detail.links.service)} className={buttonClass()}>{t('panel.serviceTraces')}</Link>}
+          {metrics && <Link to={metricsHref(metrics, undefined, detail.links.service ? { service: detail.links.service, ...identity } : undefined)} className={buttonClass()}>{t('panel.metrics')}</Link>}
+          {detail.links.service && <Link to={scopedLogsHref({ service: detail.links.service, ...identity })} className={buttonClass()}>{t('panel.serviceLogs')}</Link>}
+          {detail.links.service && <Link to={tracesHref(detail.links.service, undefined, { ...identity, serviceScope: true })} className={buttonClass()}>{t('panel.serviceTraces')}</Link>}
           {kubeLink && <Link to={kubeLink} className={buttonClass()}>{t('panel.kubeWorkload')}</Link>}
           {deletable && <DeleteNode key={node.id} id={node.id} name={node.name} onDeleted={() => onSelect(null)} />}
         </div>

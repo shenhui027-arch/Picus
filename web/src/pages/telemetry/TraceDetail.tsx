@@ -190,6 +190,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
   );
   const logsParams = new URLSearchParams({
     trace_id: trace.trace_id,
+    ...(highlightedService ? { service: highlightedService } : {}),
     from: String(traceRange.start),
     to: String(traceRange.end),
   });

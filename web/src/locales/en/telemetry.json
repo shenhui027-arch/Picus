@@ -46,6 +46,7 @@
     }
   },
   "explore": {
+    "hostNotApplied": "Host {{host}} is not applied to traces",
     "title": "Explore",
     "tabs": {
       "metrics": "Metrics",
@@ -222,6 +223,9 @@
     "allDevices": "All devices",
     "noPanels": "The metrics source has no host metrics",
     "noData": "No data in this period",
+    "serviceCalls": "Request rate · {{service}}",
+    "noServiceCalls": "Service metrics are not configured. Host panels are not filtered by {{service}}.",
+    "devicePanels": "Host metrics · {{host}}",
     "queryTitle": "Query",
     "queryClose": "Close query",
     "anomalyCompare": "Current vs upper bound",
@@ -331,7 +335,9 @@
       "durationScope": "Duration scope",
       "scopeTrace": "Whole trace",
       "scopeSpan": "Single span",
-      "traceIdPlaceholder": "Jump by Trace ID",
+      "traceIdPlaceholder": "Open by Trace ID",
+      "instance": "Instance",
+      "openTrace": "Open",
       "tagKey": "Attribute key",
       "tagValue": "Value",
       "applyTag": "Add filter",

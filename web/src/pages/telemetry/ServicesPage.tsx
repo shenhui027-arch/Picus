@@ -539,7 +539,7 @@ function ServicesPage() {
                         {pages.has(identityKey(service.name, service.namespace, service.environment)) ? (
                           <Link to={`/services/${pages.get(identityKey(service.name, service.namespace, service.environment))}`} className="min-w-0 font-mono text-[13px] font-medium text-fg [overflow-wrap:anywhere] motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
                         ) : (
-                          <Link to={tracesHref(service.name, seconds)} className="min-w-0 font-mono text-[13px] font-medium text-fg [overflow-wrap:anywhere] motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
+                          <Link to={tracesHref(service.name, seconds, { namespace: service.namespace, environment: service.environment, serviceScope: true })} className="min-w-0 font-mono text-[13px] font-medium text-fg [overflow-wrap:anywhere] motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
                         )}
                         {service.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
                         <CoverageBadges coverage={coverageMap.get(identityKey(service.name, service.namespace, service.environment))} />

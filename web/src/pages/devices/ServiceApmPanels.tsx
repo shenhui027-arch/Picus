@@ -347,6 +347,7 @@ export function ServiceLatencyGrid({
                   endpoint: selector.endpoint,
                   namespace: selector.namespace,
                   environment: selector.environment,
+                  serviceScope: true,
                   from: cell.start,
                   to: cell.end,
                   minDurationMs: cell.minMs,
@@ -652,7 +653,10 @@ export function ServiceEndpointsTab({
                 {t('service.apm.alertTemplates')}
               </Button>
               <Link
-                to={tracesHref(selector.service, undefined, { endpoint: activeEndpoint, from: range.start, to: range.end })}
+                to={tracesHref(selector.service, undefined, {
+                  namespace: selector.namespace, environment: selector.environment, serviceScope: true,
+                  endpoint: activeEndpoint, from: range.start, to: range.end,
+                })}
                 className={buttonClass({ size: 'sm' })}
               >
                 <GitBranch size={13} aria-hidden />
@@ -756,7 +760,10 @@ export function ServiceInstancesTab({
                   </Td>
                   <Td className="text-right">
                     <Link
-                      to={tracesHref(selector.service, undefined, { from: range.start, to: range.end })}
+                      to={tracesHref(selector.service, undefined, {
+                        namespace: selector.namespace, environment: selector.environment, serviceScope: true,
+                        instance: row.labels.service_instance_id, from: range.start, to: range.end,
+                      })}
                       className="text-xs text-accent-fg hover:underline"
                     >
                       {t('service.jump.traces')}
