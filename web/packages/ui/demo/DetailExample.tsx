@@ -13,7 +13,7 @@ export function DetailExample() {
   const [only, setOnly] = useState<'median' | 'tail' | null>(null);
   return (
     <>
-      <DetailHeader title="订单服务" metadata={<Badge tone="ok">运行正常</Badge>}
+      <DetailHeader headingLevel={3} title="订单服务" metadata={<Badge tone="ok">运行正常</Badge>}
         actions={<Button onClick={() => setOpen(!open)}>{open ? '收起记录' : '展开记录'}</Button>} />
       <Disclosure title="变更记录" summary="2 条" open={open} onOpenChange={setOpen}>
         <Timeline aria-label="变更记录">

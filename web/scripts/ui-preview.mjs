@@ -21,7 +21,7 @@ const css = files.filter(item => item.fileName.endsWith('.css'));
 if (js.length !== 1 || css.length !== 1 || files.length !== 2) throw new Error('The offline preview requires one script and one stylesheet');
 const html = (await readFile(`${demo}/index.html`, 'utf8'))
   .replace('</head>', () => `<style>${css[0].source}</style></head>`)
-  .replace('<script type="module" src="./main.tsx"></script>', () => `<script>${js[0].code.replace(/<\\?\/script/gi, '<\\/script')}</script>`);
+  .replace('<script type="module" src="./main.tsx"></script>', () => `<script>${js[0].code.replace(/<\/script/gi, '<\\/script')}</script>`);
 await mkdir('ui-preview', { recursive: true });
 await writeFile('ui-preview/index.html', html);
 console.log('ui-preview/index.html');

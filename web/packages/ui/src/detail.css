@@ -19,7 +19,7 @@
 
 .picus-detail-back { flex-basis: 100%; color: var(--picus-muted); }
 .picus-detail-heading { flex: 1 1 340px; min-width: 0; }
-.picus-detail-heading h1 {
+.picus-detail-heading > :is(h1, h2, h3) {
   color: var(--picus-fg);
   font: 650 clamp(20px, 2vw, 25px)/1.36 var(--picus-font);
   margin: 0;

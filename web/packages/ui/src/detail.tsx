@@ -3,18 +3,20 @@ import { cx } from './cx.js';
 
 export type DetailHeaderProps = Omit<ComponentProps<'header'>, 'title'> & {
   title: ReactNode;
+  headingLevel?: 1 | 2 | 3;
   back?: ReactNode;
   metadata?: ReactNode;
   actions?: ReactNode;
 };
 
 /** Actions follow the title and its identifying context, also on narrow screens. */
-export function DetailHeader({ title, back, metadata, actions, className, ...props }: DetailHeaderProps) {
+export function DetailHeader({ title, headingLevel = 1, back, metadata, actions, className, ...props }: DetailHeaderProps) {
+  const Heading = `h${headingLevel}` as const;
   return (
     <header {...props} className={cx('picus-detail-header', className)}>
       {back && <div className="picus-detail-back">{back}</div>}
       <div className="picus-detail-heading">
-        <h1>{title}</h1>
+        <Heading>{title}</Heading>
         {metadata != null && <div className="picus-detail-meta">{metadata}</div>}
       </div>
       {actions && <div className="picus-detail-actions">{actions}</div>}

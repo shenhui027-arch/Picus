@@ -104,8 +104,8 @@ function Showcase({ onReview }: { onReview: (incident: Incident) => void }) {
 export function Gallery() {
   const [page, setPage] = useState(currentPage);
   const [incident, setIncident] = useState(sample[0]);
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
+  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
+  const [density, setDensity] = useState<'comfortable' | 'compact'>('compact');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowLeft, Check, MessageSquare, Plus, RotateCcw, Sparkles, X } from 'lucide-react';
 import {
   Badge, Button, DetailHeader, Disclosure, IconButton, Input, SeriesLegend, StatusDot,
@@ -20,7 +20,7 @@ function Evidence({ incident }: { incident: Incident }) {
   const peak = Math.max(threshold, ...values);
   const count = values.filter(value => value > threshold).length;
   const x = (i: number) => 100 * i / (values.length - 1);
-  const y = (v: number) => 100 - 94 * v / peak;
+  const y = (v: number) => 100 - 100 * v / peak;
   const series = [
     { value: 'measured', label: metric, color: 'var(--picus-accent-fg)' },
     { value: 'threshold', label: `阈值 ${threshold} ${unit}`, color: 'var(--picus-warn)' },
@@ -40,7 +40,9 @@ function Evidence({ incident }: { incident: Incident }) {
           </svg>
         </div>
         <div className="review-times">
-          {[0, Math.floor(values.length / 2), values.length - 1].map(i => <span key={i}>{at(time, i - values.length + 1)}</span>)}
+          {[0, Math.floor(values.length / 2), values.length - 1].map(i => (
+            <span key={i} style={{ left: x(i) + '%' }}>{at(time, i - values.length + 1)}</span>
+          ))}
         </div>
         <SeriesLegend label="单独显示一条曲线，再按一次恢复全部" items={series} value={only} onChange={setOnly} />
       </figure>
@@ -69,6 +71,7 @@ export function IncidentDetail({ incident, onBack }: { incident: Incident; onBac
   const { title, service, time, level, id, metric, threshold, unit, values, phase } = incident;
   const [decision, setDecision] = useState<Decision>('pending');
   const [draft, setDraft] = useState('');
+  const note = useRef<HTMLInputElement>(null);
   const [history, setHistory] = useState<string[]>([]);
   const first = values.findIndex(value => value > threshold);
   const last = values[values.length - 1];
@@ -83,15 +86,17 @@ export function IncidentDetail({ incident, onBack }: { incident: Incident; onBac
         metadata={<>
           <Badge tone={level === 1 ? 'bad' : level === 2 ? 'warn' : 'info'}>P{level}</Badge>
           <StatusDot tone={(['warn', 'info', 'ok'] as const)[phase]} />{['待处理', '处理中', '已恢复'][phase]}
-          <span>#{id}</span><Badge>{service}</Badge><span>{time} 触发</span>
+          <span>INC-{id}</span><Badge>{service}</Badge><span>{time} 触发</span><Badge>示例数据</Badge>
         </>}
-        actions={<Badge>示例数据 · 本次操作仅在当前页有效</Badge>} />
+        actions={<Button size="sm" onClick={() => note.current?.focus()}>
+          <MessageSquare size={14} />添加备注
+        </Button>} />
       <div className="review-layout">
         <section className="review-primary">
           <h2><Sparkles size={17} />调查复核<Badge tone={decision === 'pending' ? 'warn' : decision === 'accepted' ? 'ok' : 'neutral'}>
             {decision === 'pending' ? '待复核' : decision === 'accepted' ? '已采纳' : '已驳回'}</Badge></h2>
           <div className="review-finding">
-            <strong>{service} 的{metric}超过 {threshold} {unit}</strong>
+            <strong>{service} · {metric}超过 {threshold} {unit}</strong>
             <p>在这组样本中，{at(time, first - values.length + 1)} 首次超出阈值，触发时读数为 {last} {unit}。仅凭该指标无法确认根因。</p>
           </div>
           <div className="review-actions">
@@ -99,7 +104,7 @@ export function IncidentDetail({ incident, onBack }: { incident: Incident; onBac
               <Button variant="primary" onClick={() => decide('accepted')}><Check size={15} />采纳判断</Button>
               <Button onClick={() => decide('rejected')}><X size={15} />驳回</Button>
             </> : <Button onClick={() => decide('pending')}><RotateCcw size={14} />撤销复核</Button>}
-            <span role="status">{decision === 'pending' ? '候选判断由人工复核' : '已记入示例时间线'}</span>
+            <span role="status">{decision === 'pending' ? '人工复核，仅本页有效' : '已记入示例时间线'}</span>
           </div>
           <Evidence incident={incident} />
         </section>
@@ -111,8 +116,8 @@ export function IncidentDetail({ incident, onBack }: { incident: Incident; onBac
             setHistory([`备注 · ${draft.trim()}`, ...history]);
             setDraft('');
           }}>
-            <Input aria-label="备注" placeholder="添加备注…" maxLength={200} value={draft} onChange={event => setDraft(event.target.value)} />
-            <IconButton label="添加备注" type="submit" size="md" disabled={!draft.trim()}><Plus size={16} /></IconButton>
+            <Input ref={note} aria-label="备注" placeholder="添加备注…" maxLength={200} value={draft} onChange={event => setDraft(event.target.value)} />
+            <IconButton label="提交备注" type="submit" size="md" disabled={!draft.trim()}><Plus size={16} /></IconButton>
           </form>
           <Timeline aria-label="复核记录" aria-live="polite" aria-relevant="additions">
             {history.map((entry, i) => (

@@ -125,13 +125,19 @@
 }
 
 .picus-button--loading:disabled {
+  position: relative;
   cursor: progress;
+  color: transparent;
   opacity: .85;
+  transition-property: background-color, border-color, box-shadow;
 }
 
-.picus-button--loading > svg { display: none; }
+/* Leave the label in the layout and in the accessibility tree. */
+.picus-button--loading > * { opacity: 0; }
 .picus-button--loading::before {
   content: "";
+  position: absolute;
+  color: var(--picus-fg);
   box-sizing: border-box;
   width: 1.05em;
   height: 1.05em;
@@ -139,6 +145,7 @@
   border-inline-end-color: transparent;
   border-radius: 50%;
 }
+.picus-button--primary.picus-button--loading::before { color: var(--picus-on-accent); }
 
 @keyframes picus-control-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: no-preference) {

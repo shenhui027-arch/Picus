@@ -43,7 +43,7 @@ export function IconButton({ label, tone, size = 'sm', tooltip = true, className
       aria-label={label}
       className={cx('picus-icon-button', tone === 'danger' && 'picus-icon-button--danger', className)}
     >
-      {props.loading ? null : children}
+      {children}
     </Button>
   );
 }

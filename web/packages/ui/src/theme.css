@@ -36,6 +36,7 @@
   --picus-fast: 130ms;
   --picus-base: 200ms;
   --picus-ease: cubic-bezier(.2, .8, .2, 1);
+  background: var(--picus-bg);
   color: var(--picus-fg);
   font: 400 14px/1.55 var(--picus-font);
   font-variant-numeric: tabular-nums;
