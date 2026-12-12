@@ -358,6 +358,7 @@ export type IncidentMatch = 'direct' | 'runs_on' | 'host' | 'dependent' | 'servi
 
 export interface RelatedIncident extends Incident {
   match: IncidentMatch;
+  ambiguous?: boolean;
   via: AssetNode | null;
 }
 
@@ -365,6 +366,9 @@ export interface RelatedIncident extends Incident {
 interface RelatedIncidents {
   state: AssetState;
   items: RelatedIncident[] | null;
+  next_cursor?: string;
+  truncated_reason?: 'page_limit' | 'candidate_limit';
+  scanned: number;
   truncated: boolean;
   window_days: number;
 }
@@ -416,9 +420,14 @@ export function useHostWorkloads(deviceId: number) {
   return useQuery({ queryKey: ['assets', 'host', deviceId, 'workloads'], queryFn: () => api<HostWorkloads>(`/assets/hosts/${deviceId}/workloads`), ...assetPoll });
 }
 
-/** The incidents tied to a host or a middleware instance; `path` is the asset's API path ("hosts/3", "middleware/12"). */
-export function useRelatedIncidents(path: string) {
-  return useQuery({ queryKey: ['assets', path, 'incidents'], queryFn: () => api<RelatedIncidents>(`/assets/${path}/incidents`), ...assetPoll });
+/** Each asset and cursor owns its page. A previous page must never stand in for a new one. */
+export function useRelatedIncidents(path: string, cursor = '') {
+  const suffix = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return useQuery({
+    queryKey: ['assets', path, 'incidents', cursor],
+    queryFn: () => api<RelatedIncidents>(`/assets/${path}/incidents${suffix}`),
+    ...assetPoll,
+  });
 }
 
 export function useHostChanges(deviceId: number) {

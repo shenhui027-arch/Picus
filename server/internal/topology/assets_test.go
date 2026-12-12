@@ -29,7 +29,7 @@ func TestMiddlewareInstances(t *testing.T) {
 
 	sockets := []telemetry.HostSockets{{DeviceID: 5, Host: "db-01", Names: []string{"db-01"}, Fresh: true,
 		Listeners: []telemetry.Socket{{Protocol: "tcp", Address: "0.0.0.0", Port: 3306, Process: "mysqld"}}}}
-	a := &Assets{g: build(f.snap, staleAfter, true, false), check: telemetry.PortChecker(sockets, nil)}
+	a := newAssets(build(f.snap, staleAfter, true, false), nil, telemetry.PortChecker(sockets, nil), statusData{})
 
 	got := map[string]string{}
 	for _, m := range a.Middleware() {
@@ -45,7 +45,56 @@ func TestMiddlewareInstances(t *testing.T) {
 	if host, ok := a.HostNode(5); !ok || host.ID != 1 {
 		t.Errorf("HostNode(5) = %+v, %v", host, ok)
 	}
-	if nodes := a.IncidentNodes(incidents.Incident{Service: "checkout", Labels: map[string]string{"instance": "db-01:9100"}}); !reflect.DeepEqual(nodes, []int64{1, 5}) {
+	if nodes := a.IncidentNodes(incidents.Incident{Service: "checkout", Labels: map[string]string{"instance": "db-01:9100"}}); !reflect.DeepEqual(nodes, map[int64]bool{1: false, 5: false}) {
 		t.Errorf("incident names %v, want the host and the service", nodes)
 	}
+}
+
+// Two independent placements of one service are evidence. Two unrelated listeners sharing
+// a display name are not. Build both readings to exercise a rename across the snapshot TTL.
+func TestAssetIncidentIdentity(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "host-a", 0)
+	f.node(2, "host", "host-b", 0)
+	f.snap.nodes[0].Attrs["device_id"] = float64(731)
+	f.snap.nodes[1].Attrs["device_id"] = float64(732)
+	f.node(3, "middleware", "cache", 1)
+	f.node(4, "middleware", "cache", 2)
+	f.snap.nodes[2].Attrs["port"] = 6379
+	f.snap.nodes[3].Attrs["port"] = 6380
+	f.node(5, "service", "checkout", 0)
+	f.edge(11, 3, 1, "runs_on", nil, 0)
+	f.edge(12, 4, 2, "runs_on", nil, 0)
+	f.edge(13, 5, 1, "runs_on", nil, 0)
+	f.edge(14, 5, 2, "runs_on", nil, 0)
+	read := func() *Assets {
+		return newAssets(build(f.snap, staleAfter, true, false), []aliasRow{{NodeID: 1, Value: "10.0.0.1"}, {NodeID: 2, Value: "2001:db8::2"}}, nil, statusData{})
+	}
+	a := read()
+	check := func(service string, labels map[string]string, want map[int64]bool) {
+		t.Helper()
+		if got := a.IncidentNodes(incidents.Incident{Service: service, Labels: labels}); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s %v got %v, want %v", service, labels, got, want)
+		}
+	}
+	check("CACHE", map[string]string{"device": "731"}, map[int64]bool{1: false, 3: false})
+	check("cache", map[string]string{"instance": "10.0.0.1:6379"}, map[int64]bool{1: false, 3: false})
+	check("cache", nil, map[int64]bool{3: true, 4: true})
+	check("cache", map[string]string{"device": "99999"}, map[int64]bool{3: true, 4: true})
+	check("", map[string]string{"instance": "cache:6379"}, map[int64]bool{3: false})
+	check("cache", map[string]string{"instance": "[2001:db8::2]:6380"}, map[int64]bool{2: false, 4: false})
+	check("checkout", map[string]string{"device": "731"}, map[int64]bool{1: false, 5: false})
+	check("checkout", nil, map[int64]bool{5: false})
+	scope := a.IncidentScope(map[int64]string{2: "direct", 4: "runs_on", 5: "runs_on"})
+	if !reflect.DeepEqual(scope.Names, []string{"2001:db8::2", "cache", "checkout", "host-b"}) || !reflect.DeepEqual(scope.Devices, []string{"732"}) {
+		t.Fatalf("host B neighbourhood = %+v", scope)
+	}
+	detail, ok := a.ServiceByID(5)
+	if !ok || len(detail.Hosts) != 2 {
+		t.Fatalf("lost real service placements: %+v", detail.Hosts)
+	}
+	f.snap.nodes[3].Name = "renamed"
+	a = read()
+	check("cache", nil, map[int64]bool{3: false})
+	check("cache", map[string]string{"device": "732"}, map[int64]bool{2: false})
 }
