@@ -17,6 +17,7 @@
   },
   "gallery": {
     "title": "Reports Gallery",
+    "inconclusive": "Inconclusive",
     "subtitle": "Structured pages from root-cause investigations, scheduled inspections, daily briefs, and conversations.",
     "refresh": "Refresh",
     "searchLabel": "Search reports",

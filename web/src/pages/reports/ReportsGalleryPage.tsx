@@ -1,6 +1,10 @@
 import { Suspense, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  CircleCheck,
+  CircleMinus,
+  CircleX,
+  Clock3,
   ExternalLink,
   FileText,
   Globe,
@@ -61,6 +65,30 @@ import './gallery.css';
 
 const TemplateLibrary = lazyRetry(async () => ({ default: (await import('./TemplateLibrary')).TemplateLibrary }));
 
+const reviewStates = {
+  inconclusive: { icon: CircleMinus, tone: 'neutral' },
+  awaiting_review: { icon: Clock3, tone: 'warn' },
+  confirmed: { icon: CircleCheck, tone: 'ok' },
+  rejected: { icon: CircleX, tone: 'bad' },
+} as const;
+
+function GalleryStatus({ status }: { status: string }) {
+  const { t } = useTranslation('reports');
+  if (!status) return null;
+  const label = status === 'inconclusive'
+    ? t('gallery.inconclusive')
+    : t(`table.values.${status}`, { defaultValue: '' });
+  if (!label) return null;
+  const state = Object.hasOwn(reviewStates, status) ? reviewStates[status as keyof typeof reviewStates] : undefined;
+  const Icon = state?.icon;
+  return (
+    <Badge tone={state?.tone}>
+      {Icon && <Icon size={13} aria-hidden />}
+      {label}
+    </Badge>
+  );
+}
+
 function GalleryReport({
   item,
   timezone,
@@ -90,13 +118,6 @@ function GalleryReport({
     item.visibility === 'platform'
       ? t('share.visibility.platform')
       : t('share.visibility.private');
-  const statusLabel = item.status ? t(`table.values.${item.status}`, { defaultValue: '' }) : '';
-  const statusTone =
-    item.status === 'awaiting_review'
-      ? 'warn'
-      : item.status === 'confirmed'
-        ? 'ok'
-        : 'neutral';
   return (
     <li className="gallery-report">
       <div className="gallery-copy">
@@ -132,14 +153,16 @@ function GalleryReport({
         </figure>
       )}
 
-      <div className="gallery-state">
-        {statusLabel && <Badge tone={statusTone}>{statusLabel}</Badge>}
-        {item.partial && (
-          <Tooltip content={t('detail.partialNotice')}>
-            <Badge tone="warn" tabIndex={0}>{t('gallery.partialBadge')}</Badge>
-          </Tooltip>
-        )}
-        <Ago at={item.updated_at} timezone={timezone} />
+      <div className="gallery-meta">
+        <div className="gallery-state">
+          <GalleryStatus status={item.status} />
+          {item.partial && (
+            <Tooltip content={t('detail.partialNotice')}>
+              <Badge tone="warn" tabIndex={0}>{t('gallery.partialBadge')}</Badge>
+            </Tooltip>
+          )}
+        </div>
+        <span className="gallery-age"><Ago at={item.updated_at} timezone={timezone} /></span>
       </div>
 
       <div className="gallery-actions">
