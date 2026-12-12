@@ -65,7 +65,7 @@
 .incident-table .incident-owner-col { width: clamp(124px, 12cqi, 180px); }
 .incident-table .incident-time-col { width: 128px; }
 .incident-table .incident-alert-status-col { width: 144px; }
-.incident-table .incident-trigger-col { width: 84px; }
+.incident-table .incident-trigger-col { width: 94px; }
 .incident-table .incident-fault-col { width: 21%; }
 .incident-table .incident-title { text-wrap: pretty; }
 .incident-groups .incident-target-col { width: 18%; }
@@ -136,7 +136,12 @@
   flex-direction: column;
   align-items: center;
 }
-.incident-table .picus-td[align="center"] .incident-progress > span { max-width: 100%; }
+.incident-table .picus-td[align="center"] .incident-progress > * { max-width: 100%; }
+.incident-investigation:is(:hover, :focus-visible) { outline: 1px solid var(--color-accent-fg); }
+.incident-membership .picus-group-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.incident-membership .picus-group-meta { margin: 0; }
+.incident-membership .incident-member { padding-inline: 12px; }
+.incident-member-basis { overflow-wrap: anywhere; }
 .incident-table .picus-td[align="center"] .incident-progress .picus-badge { width: 76px; }
 .incident-table .incident-review-cell[align="center"] .incident-progress .picus-badge { width: 100px; }
 .incident-table .incident-alert-cell[align="center"] .incident-progress .picus-badge { width: 112px; }
@@ -242,6 +247,8 @@
 @container (max-width: 480px) {
   .incident-member { grid-template-columns: auto minmax(0, 1fr); padding-inline: 10px; }
   .incident-member-state { grid-column: 2; justify-content: flex-start; }
+  .incident-membership .picus-group-main { gap: 2px 10px; }
+  .incident-membership .picus-group-meta { flex-basis: 100%; }
   .incident-detail .picus-group-end {
     width: 100%;
     margin-inline-start: 0;

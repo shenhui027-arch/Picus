@@ -70,22 +70,26 @@
   "group": {
     "faultGroup": "Fault group",
     "viewReport": "View group report #{{id}}",
-    "ownHint": "Investigating #{{id}} creates a separate report and keeps the group investigation intact.",
-    "coveredBy": "The group investigation included incident #{{id}}.",
+    "ownHint": "Start from incident #{{id}} and keep the existing group report.",
+    "coveredBy": "This investigation includes incident #{{id}}.",
     "joinedLate": "Incident #{{id}} joined after this investigation started and was excluded.",
-    "notShown": "Incident #{{id}} was already in the group, but this investigation did not receive its details.",
-    "joinedAfter_one": "{{count}} more incident joined the fault group after this investigation",
-    "joinedAfter_other": "{{count}} more incidents joined the fault group after this investigation",
-    "notDelivered_one": "{{count}} incident was already in the group when this investigation started but never reached it; this report does not cover it",
-    "notDelivered_other": "{{count}} incidents were already in the group when this investigation started but never reached it; this report does not cover them",
-    "recurredAfter_one": "{{count}} incident came back after this investigation and is not covered by it",
-    "recurredAfter_other": "{{count}} incidents came back after this investigation and are not covered by it",
+    "notShown": "Incident #{{id}} was already in the group. The investigation did not receive its details.",
+    "joinedAfter_one": "{{count}} incident joined late and was not covered",
+    "joinedAfter_other": "{{count}} incidents joined late and were not covered",
+    "notDelivered_one": "Details were unavailable for {{count}} group member",
+    "notDelivered_other": "Details were unavailable for {{count}} group members",
+    "recurredAfter_one": "{{count}} incident has recurred beyond this report’s coverage",
+    "recurredAfter_other": "{{count}} incidents have recurred beyond this report’s coverage",
     "admitted": {
       "impact_severity": "Investigated automatically: the fault group reaches an entry service ({{path}})",
       "impact_objects": "Investigated automatically: the fault group spans {{objects}} distinct objects",
       "persist_after": "Investigated automatically as a fault group: low-severity incident #{{incident}} stayed unresolved for {{minutes}} minutes",
       "escalated": "Investigated again automatically: the fault escalated or spread (#{{incident}} joined) after investigation #{{report}} finished"
-    }
+    },
+    "reportTitle": "Fault group investigation",
+    "viewOwn": "Report #{{report}} for incident #{{id}}",
+    "coverage": "Check coverage of group report #{{id}}",
+    "separator": ", "
   },
   "retryNote": {
     "model": "The model was briefly unavailable; starting again at {{time}} (retry {{attempt}} of {{max}}).",
@@ -114,7 +118,7 @@
   "noFault": "No fault",
   "rejectedNoFault": "Rejected no-fault finding",
   "noFaultRuledOut": "Ruled out top pick",
-  "window": "Window",
+  "window": "Investigation window",
   "object": "Object",
   "evidence": "Evidence",
   "evidenceSource": "{{title}}",
@@ -131,8 +135,8 @@
     "sentence": "Continue tracing repository {{repo}}, cursor: {{cursor}}"
   },
   "actions": {
-    "title": "Suggested actions",
-    "notice": "Suggestions only. The platform never runs them automatically.",
+    "title": "Actions and approvals",
+    "notice": "Unsubmitted suggestions do not run automatically.",
     "kind": {
       "readonly": "Read-only · low risk",
       "approval": "Write · needs approval",
@@ -170,7 +174,8 @@
       },
       "exitCode": "Exit code {{code}}",
       "output": "Output",
-      "outputTail": "End of the output"
+      "outputTail": "End of the output",
+      "finishedAt": "Finished {{time}}"
     }
   },
   "candidateNotice": "This finding requires human confirmation.",
@@ -553,7 +558,7 @@
     "resultTitle": "Investigation report",
     "calls": "Tool calls {{count}}",
     "statDuration": "Duration",
-    "openSnapshot": "Report view",
+    "openSnapshot": "Snapshot",
     "expandConclusion": "Full narrative",
     "collapseConclusion": "Collapse",
     "refutationChecks": "Refutation checklist",
@@ -565,14 +570,19 @@
     "algorithmTop": "Top pick {{object}}",
     "algorithmTopLabel": "Algorithm top pick",
     "faultTimeline": "Investigation timeline",
-    "jumpToEvidence": "Jump to evidence",
-    "jumpToGaps": "Jump to gaps",
-    "jumpToChecks": "Jump to checks",
+    "jumpToEvidence": "Evidence",
+    "jumpToGaps": "Gaps",
+    "jumpToChecks": "Checks",
     "candidate": "Proposed root cause",
     "possibleNoFault": "Possible false alarm",
     "runAlgorithm": "Run algorithm only",
     "investigation": "Investigation",
-    "snapshotFailed": "Could not load the report snapshot. Some evidence may be missing."
+    "snapshotFailed": "Could not load the report snapshot. Some evidence may be missing.",
+    "investigatedIncident": "Investigated incident",
+    "trigger": "Trigger",
+    "contents": "Report sections",
+    "snapshotAt": "Incident #{{id}} · As of {{time}}",
+    "suggestions": "Suggestions"
   },
   "historyOlder": "Older report",
   "historyNewer": "Newer report",

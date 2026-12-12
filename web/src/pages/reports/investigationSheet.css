@@ -1,0 +1,24 @@
+/* Keep investigation snapshots on one reading surface. Other dashboards retain their own layout. */
+@media screen {
+  .report-investigation-sheet {
+    padding: clamp(16px, 2vw, 30px);
+    border-radius: var(--radius-panel, 12px);
+    border: 1px solid var(--color-line);
+    background: var(--color-panel);
+    overflow-wrap: anywhere;
+  }
+  .report-investigation-sheet .report-dash-grid { gap: 0; }
+  .report-investigation-sheet .report-dash-grid > .report-block-card {
+    border: 0;
+    border-top: 1px solid var(--color-line);
+    border-radius: 0;
+    padding-block: 4px;
+    scroll-margin-block-start: 64px;
+  }
+  .report-investigation-sheet .report-dash-grid > section > :is(button, div) {
+    padding-inline: 0;
+    border-bottom: none;
+  }
+  .report-investigation-sheet .report-dash-grid [data-dash-body] { padding-block: 2px 14px; }
+  .report-investigation-sheet .report-dash-grid h2 { font-size: 15px; }
+}
