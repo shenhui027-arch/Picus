@@ -117,8 +117,8 @@
     "searchLabel": "搜尋主機",
     "searchPlaceholder": "搜尋名稱、#ID、IP、作業系統",
     "onlyAbnormal": "只看異常 · {{count}}",
-    "shown": "顯示 {{shown}} 台，共 {{total}} 台",
-    "clear": "清除篩選"
+    "clear": "清除篩選",
+    "matches": "匹配 {{total}} 條"
   },
   "list": {
     "loadFailed": "裝置列表讀取失敗：{{reason}}",
@@ -136,7 +136,7 @@
     "memory": "記憶體",
     "disk": "磁碟",
     "lastSeen": "最後上報",
-    "lastMetrics": "最近指標 {{ago}}"
+    "lastMetrics": "上次取樣 {{ago}}"
   },
   "values": {
     "noData": "無資料",
@@ -154,7 +154,8 @@
       "cpu": "CPU",
       "memory": "記憶體",
       "disk": "磁碟"
-    }
+    },
+    "awaiting": "待首次上報"
   },
   "detail": {
     "label": "{{name}} 詳情",
@@ -341,7 +342,13 @@
   "host": {
     "notFound": "找不到這台主機，可能已被移除",
     "backToList": "返回主機列表",
-    "refresh": "重新整理"
+    "refresh": "重新整理",
+    "overview": "執行概覽",
+    "telemetry": "指標與日誌",
+    "activity": "安全與變更",
+    "related": "關聯事件",
+    "recentDays": "近 {{days}} 天",
+    "loadFailed": "主機詳情讀取失敗，{{reason}}"
   },
   "metrics": {
     "groupTitle": "指標",
@@ -379,9 +386,9 @@
   },
   "workloads": {
     "title": "主機服務實例",
-    "hint": "根據拓撲中的部署關係統計服務、中介軟體及其他工作負載。",
+    "hint": "按拓撲部署關係列出服務與中介軟體。狀態和數量以拓撲節點為準，同一服務可關聯多台主機。",
     "notInTopology": "拓撲中暫無該主機，等待下一輪發現。",
-    "none": "該主機暫無服務實例或其他工作負載。",
+    "none": "拓撲中暫無與該主機關聯的部署記錄。",
     "stale": "已過期",
     "via": {
       "listen": "監聽埠",
@@ -396,8 +403,11 @@
       "cdp": "CDP"
     },
     "mixedTitle": "主機服務與工作負載",
-    "summary": "服務 {{services}} · 中介軟體 {{middleware}}",
-    "mixedSummary": "服務 {{services}} · 中介軟體 {{middleware}} · 其他 {{others}}"
+    "all": "全部",
+    "services": "服務",
+    "middleware": "中介軟體",
+    "others": "其他",
+    "historical": "僅顯示上次發現的部署關係，無法確認當前執行狀態。"
   },
   "incidents": {
     "title": "事件",
@@ -434,7 +444,7 @@
   },
   "middleware": {
     "searchLabel": "搜尋資料庫與中介軟體",
-    "searchPlaceholder": "搜尋名稱、地址、主機",
+    "searchPlaceholder": "搜尋名稱、類型、地址、主機",
     "regionLabel": "資料庫與中介軟體列表",
     "tableLabel": "資料庫與中介軟體",
     "loadFailed": "實例列表讀取失敗：{{reason}}",
@@ -499,7 +509,8 @@
     "from": "來自 {{source}}",
     "peerFromTraces": "來自呼叫鏈",
     "tracedAs": "呼叫鏈名稱",
-    "joinedBy": "匹配地址 {{endpoint}}"
+    "joinedBy": "匹配地址 {{endpoint}}",
+    "unknownPort": "埠未知"
   },
   "grants": {
     "title": "Edge",

@@ -117,8 +117,8 @@
     "searchLabel": "搜索主机",
     "searchPlaceholder": "搜索名称、#ID、IP、操作系统",
     "onlyAbnormal": "只看异常 · {{count}}",
-    "shown": "显示 {{shown}} 台，共 {{total}} 台",
-    "clear": "清除筛选"
+    "clear": "清除筛选",
+    "matches": "匹配 {{total}} 条"
   },
   "list": {
     "loadFailed": "设备列表读取失败：{{reason}}",
@@ -136,7 +136,7 @@
     "memory": "内存",
     "disk": "磁盘",
     "lastSeen": "最后上报",
-    "lastMetrics": "最近指标 {{ago}}"
+    "lastMetrics": "上次采样 {{ago}}"
   },
   "values": {
     "noData": "无数据",
@@ -154,7 +154,8 @@
       "cpu": "CPU",
       "memory": "内存",
       "disk": "磁盘"
-    }
+    },
+    "awaiting": "待首次上报"
   },
   "detail": {
     "label": "{{name}} 详情",
@@ -341,7 +342,13 @@
   "host": {
     "notFound": "找不到这台主机，可能已被移除",
     "backToList": "返回主机列表",
-    "refresh": "刷新"
+    "refresh": "刷新",
+    "overview": "运行概览",
+    "telemetry": "指标与日志",
+    "activity": "安全与变更",
+    "related": "关联事件",
+    "recentDays": "近 {{days}} 天",
+    "loadFailed": "主机详情读取失败，{{reason}}"
   },
   "metrics": {
     "groupTitle": "指标",
@@ -379,9 +386,9 @@
   },
   "workloads": {
     "title": "主机服务实例",
-    "hint": "根据拓扑中的部署关系统计服务、中间件及其他工作负载。",
+    "hint": "按拓扑部署关系列出服务与中间件。状态和数量以拓扑节点为准，同一服务可关联多台主机。",
     "notInTopology": "拓扑中暂无该主机，等待下一轮发现。",
-    "none": "该主机暂无服务实例或其他工作负载。",
+    "none": "拓扑中暂无与该主机关联的部署记录。",
     "stale": "已过期",
     "via": {
       "listen": "监听端口",
@@ -396,8 +403,11 @@
       "cdp": "CDP"
     },
     "mixedTitle": "主机服务与工作负载",
-    "summary": "服务 {{services}} · 中间件 {{middleware}}",
-    "mixedSummary": "服务 {{services}} · 中间件 {{middleware}} · 其他 {{others}}"
+    "all": "全部",
+    "services": "服务",
+    "middleware": "中间件",
+    "others": "其他",
+    "historical": "仅显示上次发现的部署关系，无法确认当前运行状态。"
   },
   "incidents": {
     "title": "事件",
@@ -434,7 +444,7 @@
   },
   "middleware": {
     "searchLabel": "搜索数据库与中间件",
-    "searchPlaceholder": "搜索名称、地址、主机",
+    "searchPlaceholder": "搜索名称、类型、地址、主机",
     "regionLabel": "数据库与中间件列表",
     "tableLabel": "数据库与中间件",
     "loadFailed": "实例列表读取失败：{{reason}}",
@@ -499,7 +509,8 @@
     "from": "来自 {{source}}",
     "peerFromTraces": "来自调用链",
     "tracedAs": "调用链名称",
-    "joinedBy": "匹配地址 {{endpoint}}"
+    "joinedBy": "匹配地址 {{endpoint}}",
+    "unknownPort": "端口未知"
   },
   "grants": {
     "title": "Edge",

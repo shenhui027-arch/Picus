@@ -1,24 +1,34 @@
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { MissingValue } from '../../../packages/ui/src/data.js';
 import { formatAgo } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, EmptyState, Pagination, PinnedPage, SearchBox, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, buttonClass, EmptyState, Pagination, PinnedPage, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { siteTime, typeName } from '../topology/format';
 import { endpointText, middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
+import { AssetFilters, useAssetPage } from './AssetFilters';
 import { LivenessBadge, sourceText } from './blocks';
 import { ResourcesHeader } from './ResourcesHeader';
 
-const debounceMs = 300;
+// Keep identity, listening state and stale evidence together, even in a narrow split view.
+const typeColumn = 'hidden w-28 @[740px]:table-cell';
+const hostColumn = 'hidden w-36 @[560px]:table-cell @[1200px]:w-44';
+const portColumn = 'hidden w-[72px] text-right @[740px]:table-cell';
+const dependentColumn = 'hidden w-[17%] @[920px]:table-cell';
+const sourceColumn = 'hidden w-[14%] @[1080px]:table-cell';
+const timeColumn = 'hidden w-36 text-right @[440px]:table-cell @[920px]:w-40';
 const shownDependents = 2;
 
 /** The services that use an instance: the first two by name, the rest folded into "+n" with all of them on hover. */
 /** traced: the instance is in the service graph, the only source of who depends on it. */
 function Dependents({ items, traced }: { items: AssetNode[]; traced: boolean }) {
   const { t } = useTranslation('devices');
-  if (items.length === 0) return <span className="text-dim">{traced ? t('middleware.none') : t('middleware.noTraces')}</span>;
+  if (items.length === 0) return traced
+    ? <MissingValue label={t('middleware.noDependents')} />
+    : <span className="block truncate text-xs text-muted" title={t('middleware.noTraces')}>{t('middleware.noTraces')}</span>;
   const names = items.map(item => item.name);
-  const head = <span className="truncate font-mono text-xs">{names.slice(0, shownDependents).join(t('middleware.separator'))}</span>;
+  const preview = names.slice(0, shownDependents).join(t('middleware.separator'));
+  const head = <span title={preview} className="truncate font-mono text-xs">{preview}</span>;
   if (names.length <= shownDependents) return <span className="flex min-w-0">{head}</span>;
   return (
     <Tooltip content={names.join(t('middleware.separator'))}>
@@ -33,148 +43,121 @@ function Dependents({ items, traced }: { items: AssetNode[]; traced: boolean }) 
 function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; timezone: string | undefined }) {
   const { t } = useTranslation(['devices', 'topology']);
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const state = { from: pathname + search, rowId: item.id };
   const to = `/devices/middleware/${item.id}`;
   const hostTo = item.host ? (item.host.device_id ? `/devices/hosts/${item.host.device_id}` : `/topology?node=${item.host.id}`) : '';
-  const sources = (item.sources ?? []).map(sourceText);
-  const peers = (item.peer_endpoints ?? []).map(endpointText).join(', ');
+  const sources = (item.sources ?? []).map(sourceText).join(t('topology:list.separator'));
+  const type = typeName(item.kind, item.subtype);
+  const address = item.address || item.peer_endpoints?.map(endpointText).join(', ');
+  const seen = item.last_seen_at ? formatAgo(item.last_seen_at, now)
+    : item.sources?.includes('manual') ? t('middleware.manual') : t('values.noData');
   return (
-    <Tr onClick={() => navigate(to)} className="motion-fast transition-colors">
-      <Td className="max-w-[240px]">
-        <Link to={to} onClick={event => event.stopPropagation()} className="block truncate font-mono text-xs font-medium text-fg">{item.name}</Link>
-        <span className={`block truncate text-xs ${item.address || peers ? 'font-mono text-muted' : 'text-dim'}`}>{item.address || peers || t('middleware.noAddress')}</span>
-      </Td>
-      <Td className="whitespace-nowrap text-muted">{typeName(item.kind, item.subtype)}</Td>
-      <Td className="max-w-[180px]">
-        {item.host ? (
-          <Link to={hostTo} onClick={event => event.stopPropagation()} className="motion-fast block truncate font-mono text-xs text-fg transition-colors hover:text-accent-fg">{item.host.name}</Link>
-        ) : <span className="text-dim">{t('middleware.none')}</span>}
-      </Td>
-      <Td className="whitespace-nowrap font-mono text-xs tabular-nums">{item.port > 0 ? item.port : <span className="font-sans text-dim">{t('middleware.none')}</span>}</Td>
-      <Td><LivenessBadge liveness={item.liveness} reason={item.liveness_reason} /></Td>
-      <Td className="max-w-[200px]"><Dependents items={item.dependents ?? []} traced={(item.sources ?? []).includes('traces')} /></Td>
-      <Td className="max-w-[160px] text-xs text-muted max-[1279px]:hidden">
-        {sources.length ? (
-          <Tooltip content={sources.join(t('topology:list.separator'))}>
-            <span tabIndex={0} className="block truncate rounded-sm outline-offset-2">{sources.join(t('topology:list.separator'))}</span>
-          </Tooltip>
-        ) : (
-          <span className="text-dim">{t('middleware.none')}</span>
-        )}
-      </Td>
-      <Td className="whitespace-nowrap text-right tabular-nums text-muted">
-        {item.last_seen_at ? (
-          <span className="inline-flex items-center gap-1.5">
-            <Tooltip content={siteTime(item.last_seen_at, timezone)}><span tabIndex={0} className="rounded-sm outline-offset-2">{formatAgo(item.last_seen_at, now)}</span></Tooltip>
-            {item.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
+    <Tr data-asset-row={item.id} onClick={() => navigate(to, { state })} className="motion-fast transition-colors">
+      <Td>
+        <Link to={to} state={state} title={item.name} className="motion-fast block truncate rounded-sm font-mono font-medium leading-5 text-fg transition-colors hover:text-accent-fg">
+          {item.name}
+        </Link>
+        <div className="flex items-baseline gap-1.5 text-xs text-muted">
+          <span className="max-w-[45%] shrink-0 truncate @[740px]:hidden" title={type}>{type}</span>
+          {item.host && <span className="max-w-[55%] truncate font-mono @[560px]:hidden" title={item.host.name}>{item.host.name}</span>}
+          <span title={address} className={`truncate ${address ? 'font-mono' : ''} ${item.host ? 'hidden @[560px]:block' : ''}`}>
+            {address || t('middleware.noAddress')}
           </span>
-        ) : <span className="text-dim">{t('middleware.manual')}</span>}
+        </div>
+      </Td>
+      <Td>
+        <LivenessBadge liveness={item.liveness} reason={item.liveness_reason} />
+        <span className="block truncate text-xs text-muted @[440px]:hidden">
+          {item.stale ? <span className="text-warn">{t('middleware.stale')}</span> : seen}
+        </span>
+      </Td>
+      <Td className={typeColumn}><span title={type} className="block truncate text-muted">{type}</span></Td>
+      <Td className={hostColumn}>
+        {item.host ? (
+          <Link to={hostTo} state={item.host.device_id ? state : undefined} title={item.host.name} className="motion-fast block truncate rounded-sm font-mono text-xs text-fg transition-colors hover:text-accent-fg">{item.host.name}</Link>
+        ) : <MissingValue label={t('middleware.noHost')} />}
+      </Td>
+      <Td className={portColumn}>{item.port > 0 ? item.port : <MissingValue label={t('middleware.unknownPort')} />}</Td>
+      <Td className={dependentColumn}><Dependents items={item.dependents ?? []} traced={Boolean(item.sources?.includes('traces'))} /></Td>
+      <Td className={sourceColumn}>
+        {sources ? (
+          <Tooltip content={sources}>
+            <span tabIndex={0} className="block truncate rounded-sm text-xs text-muted outline-offset-2">{sources}</span>
+          </Tooltip>
+        ) : <MissingValue label={t('values.noData')} />}
+      </Td>
+      <Td className={`${timeColumn} text-muted`}>
+        <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
+          {item.last_seen_at ? (
+            <Tooltip content={siteTime(item.last_seen_at, timezone)}>
+              <time dateTime={item.last_seen_at} tabIndex={0} className="whitespace-nowrap rounded-sm outline-offset-2">{seen}</time>
+            </Tooltip>
+          ) : seen}
+          {item.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
+        </span>
       </Td>
     </Tr>
   );
 }
 
-/** `/devices/middleware`: the databases and middleware the topology knows of, searched and paged on the server. */
+/** The server searches all visible instances. A single page cannot provide global counts or filters. */
 export function MiddlewareList() {
   const { t } = useTranslation(['devices', 'topology']);
-  const [params, setParams] = useSearchParams();
+  const { query, page, goTo, clearFilters } = useAssetPage();
   const timezone = useTimezone();
-  const q = params.get('q') ?? '';
-  const rawPage = Number(params.get('page'));
-  const page = Number.isSafeInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
-  const [draft, setDraft] = useState(q);
-  const list = useMiddlewareList(q, page);
-
-  // Back and forward (or a link) change the URL under the box: follow it.
-  useEffect(() => setDraft(q), [q]);
-  // Typing settles before it searches; a new search starts on its first page.
-  useEffect(() => {
-    if (draft.trim() === q) return;
-    const timer = window.setTimeout(() => {
-      setParams(previous => {
-        const next = new URLSearchParams(previous);
-        if (draft.trim()) next.set('q', draft.trim());
-        else next.delete('q');
-        next.delete('page');
-        return next;
-      }, { replace: true });
-    }, debounceMs);
-    return () => window.clearTimeout(timer);
-  }, [draft, q, setParams]);
-
-  const goTo = (value: number) => setParams(previous => {
-    const next = new URLSearchParams(previous);
-    if (value > 1) next.set('page', String(value));
-    else next.delete('page');
-    return next;
-  });
-  const clearSearch = () => {
-    setDraft('');
-    setParams(previous => {
-      const next = new URLSearchParams(previous);
-      next.delete('q');
-      next.delete('page');
-      return next;
-    }, { replace: true });
-  };
-
-  const data = list.data;
+  const list = useMiddlewareList(query, page);
+  // Previous results belong to another page or query. Never let a click open one as a new match.
+  const data = list.isPlaceholderData ? undefined : list.data;
   const items = data?.items ?? [];
-  const isEmpty = Boolean(data && data.total === 0 && !q && !draft.trim());
-  const showSearch = !isEmpty && !(list.isError && !data);
-
-  const hasRows = Boolean(data && !(data.total === 0 && !q) && items.length > 0);
-  const hasPager = Boolean(hasRows && data && (data.total > middlewarePageSize || page > 1));
+  const isEmpty = data?.total === 0 && !query;
+  const showSearch = !isEmpty && (!list.isError || Boolean(data || query));
+  const hasPager = items.length > 0 && data && data.total > middlewarePageSize;
 
   return (
     <PinnedPage
       scroll="card"
       fill={hasPager}
-      scrollKey={page}
+      scrollKey={`${page}:${query}`}
       header={<>
-        <ResourcesHeader hideEnroll now={data?.now} middleware={data?.middleware_total ?? (!q && !list.isPlaceholderData ? data?.total : undefined)} />
-
+        <ResourcesHeader hideEnroll now={data?.now} middleware={data?.middleware_total ?? (!query ? data?.total : undefined)} />
         {showSearch && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <SearchBox
-              value={draft}
-              onChange={setDraft}
-              label={t('middleware.searchLabel')}
-              placeholder={t('middleware.searchPlaceholder')}
-              className="flex-[1_1_220px] sm:flex-[0_1_300px]"
-            />
-          </div>
+          <AssetFilters
+            label={t('middleware.searchLabel')}
+            placeholder={t('middleware.searchPlaceholder')}
+            matches={query ? data?.total : undefined}
+          />
         )}
-
         {data && list.isError && <StaleStrip onRetry={() => void list.refetch()} />}
       </>}
       footer={hasPager && data && (
-        <Pagination page={page} pageSize={middlewarePageSize} total={data.total} onPage={goTo} />
+        <Pagination jump page={page} pageSize={middlewarePageSize} total={data.total} onPage={goTo} />
       )}
     >
-      {list.isPending ? (
+      {list.isPending || list.isPlaceholderData ? (
         <SkeletonRows rows={4} />
       ) : list.isError && !data ? (
         <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: list.error.message })} action={<Button size="sm" onClick={() => void list.refetch()}>{t('list.retry')}</Button>} />
-      ) : data && data.total === 0 && !q ? (
+      ) : isEmpty ? (
         <EmptyState title={t('middleware.empty')} action={<Link to="/topology?type=mw" className={buttonClass()}>{t('middleware.openTopology')}</Link>} />
       ) : data && (
-        <div aria-label={t('middleware.regionLabel')} role="region" className={`transition-opacity motion-fast ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+        <section aria-label={t('middleware.regionLabel')} className="@container">
           {items.length === 0 && data.total > 0 ? (
             <EmptyState title={t('middleware.pastEnd')} action={<Button onClick={() => goTo(1)}>{t('middleware.firstPage')}</Button>} />
           ) : items.length === 0 ? (
-            <EmptyState title={t('middleware.noMatch')} action={<Button onClick={clearSearch}>{t('filters.clear')}</Button>} />
+            <EmptyState title={t('middleware.noMatch')} action={<Button onClick={clearFilters}>{t('filters.clear')}</Button>} />
           ) : (
-            <Table aria-label={t('middleware.tableLabel')} className="min-w-[780px]">
+            <Table aria-label={t('middleware.tableLabel')} className="table-fixed">
               <THead>
                 <tr>
                   <Th>{t('middleware.columns.name')}</Th>
-                  <Th>{t('middleware.columns.type')}</Th>
-                  <Th>{t('middleware.columns.host')}</Th>
-                  <Th>{t('middleware.columns.port')}</Th>
-                  <Th>{t('middleware.columns.liveness')}</Th>
-                  <Th>{t('middleware.columns.dependents')}</Th>
-                  <Th className="max-[1279px]:hidden">{t('middleware.columns.sources')}</Th>
-                  <Th className="text-right">{t('middleware.columns.lastSeen')}</Th>
+                  <Th className="w-28">{t('middleware.columns.liveness')}</Th>
+                  <Th className={typeColumn}>{t('middleware.columns.type')}</Th>
+                  <Th className={hostColumn}>{t('middleware.columns.host')}</Th>
+                  <Th className={portColumn}>{t('middleware.columns.port')}</Th>
+                  <Th className={dependentColumn}>{t('middleware.columns.dependents')}</Th>
+                  <Th className={sourceColumn}>{t('middleware.columns.sources')}</Th>
+                  <Th className={timeColumn}>{t('middleware.columns.lastSeen')}</Th>
                 </tr>
               </THead>
               <TBody>
@@ -182,7 +165,7 @@ export function MiddlewareList() {
               </TBody>
             </Table>
           )}
-        </div>
+        </section>
       )}
     </PinnedPage>
   );
