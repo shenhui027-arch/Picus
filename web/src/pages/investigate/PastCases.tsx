@@ -14,7 +14,7 @@ export function PastCases({ cases }: { cases: PastCase[] }) {
         <li key={`${item.kind}-${item.incident_id}-${item.report_id ?? 0}`} className="flex flex-col gap-0.5 text-[13px] leading-5">
           <span className="flex flex-wrap items-center gap-2">
             <Badge tone={tones[item.kind] ?? 'neutral'}>{t(`kind.${item.kind}`)}</Badge>
-            <Link to={`/incidents/${item.incident_id}`} className="text-fg hover:underline">{item.title}</Link>
+            <Link to={`/incidents/${item.incident_id}${item.report_id ? `?report=${item.report_id}#investigation` : ''}`} className="text-fg hover:underline">{item.title}{item.report_id ? ` · #${item.report_id}` : ''}</Link>
             {item.matched.length > 0 && <span className="text-dim">{item.matched.join(' · ')}</span>}
           </span>
           {item.lesson && <span className="text-muted">{item.lesson}</span>}
