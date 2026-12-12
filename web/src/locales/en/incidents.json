@@ -156,7 +156,7 @@
   "list": {
     "loading": "Loading incidents",
     "failed": "Couldn't load incidents",
-    "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
+    "stale": "Refresh failed. Showing the last available data until the next retry.",
     "retry": "Retry",
     "emptyFiltered": "No incidents match this filter",
     "showAll": "Show all incidents",
@@ -164,6 +164,8 @@
     "columns": {
       "severity": "Severity",
       "incident": "Incident",
+      "target": "Object / service",
+      "groupStatus": "Group status",
       "status": "Status",
       "duration": "Duration",
       "assignee": "Assignee",
@@ -173,6 +175,8 @@
     "groupCount_other": "{{count}} fault groups",
     "memberTotal_one": "{{count}} incident total",
     "memberTotal_other": "{{count}} incidents total",
+    "noTarget": "No object or service provided",
+    "noInvestigation": "No investigation data available",
     "investigationStatusTip": "AI investigation status: {{status}}",
     "alerts_one": "{{count}} alert",
     "alerts_other": "{{count}} alerts",

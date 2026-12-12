@@ -1,8 +1,9 @@
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, BellOff, ChevronRight, History, RotateCcw, Search, SlidersHorizontal, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent, type RefObject } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
+import { MissingValue, TimeLabel } from '../../../packages/ui/src/data.js';
 import { api } from '../../lib/api';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
@@ -40,14 +41,15 @@ const apiStatus: Record<string, string> = { active: 'firing,acknowledged', all: 
 const defaultStatus = 'active';
 /** Columns that only fit a wide container; on a narrow one the title cell carries status and duration. */
 const wide = 'hidden @[760px]:table-cell';
-const columns = 6;
+const targetColumn = 'hidden @[960px]:table-cell';
+const columns = 7;
 
 /**
  * The incident list, one row per fault group: a group of one reads like the incident itself, a larger
  * one shows its primary with how many more and unfolds into its members. The filters and the page
  * live in the URL so a reload keeps them.
  */
-export function IncidentListPage() {
+export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<number | null> }) {
   const { t } = useTranslation('incidents');
   const { t: tInv } = useTranslation('investigate');
   const timezone = useTimezone();
@@ -68,6 +70,13 @@ export function IncidentListPage() {
   const calm = !groups.isPlaceholderData && view === 'incidents' && status === defaultStatus && severity === '' && page === 1 && groups.data?.total === 0;
   const recent = useIncidentGroups({ status: apiStatus.all, severity: '', page: 1 }, calm);
   const listed = calm ? recent.data : groups.data;
+  // The index unmounts on entry to a detail. Restore the group, even if its primary changed.
+  useEffect(() => {
+    if (returnGroup.current === null || !listed) return;
+    const link = document.getElementById(`incident-group-${returnGroup.current}`);
+    returnGroup.current = null;
+    if (document.activeElement === document.body) link?.focus();
+  }, [listed, returnGroup]);
   const primaryIds = useMemo(
     () => (view === 'incidents' ? (listed?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []) : []),
     [view, listed],
@@ -172,21 +181,48 @@ export function IncidentListPage() {
     const active = many && memberProgress(group.members, group.member_count).firstActive;
     const expanded = many && open.has(group.id);
     const duration = formatDuration(groupDuration(group));
+    const started = t('list.startedAt', { time: formatTime(group.started_at, timezone) });
+    const target = primary.object || primary.service;
+    const service = primary.service !== target && primary.service;
+    const assignee = assigneeName(primary);
+    const owner = <span className={assignee ? 'text-fg' : 'text-muted'}>{assignee || t('unassigned')}</span>;
     const investigation = investigationCell(primary.id);
     const state = <span className="incident-progress"><IncidentStatusPill status={group.status} incident={many ? undefined : primary} /></span>;
+    const rememberGroup = (event: MouseEvent<HTMLTableRowElement>) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (event.target instanceof Element && event.target.closest('a[href]')) returnGroup.current = group.id;
+    };
     const out = [
-      <Tr key={group.id} className={cx('motion-fast relative transition-colors hover:bg-panel-2', expanded && 'bg-panel-2/60')}>
-        <Td align="center" className="incident-severity align-top @[760px]:align-middle"><SeverityBadge severity={group.severity} /></Td>
+      <Tr key={group.id} onClickCapture={rememberGroup} className={cx('incident-group motion-fast relative transition-colors hover:bg-panel-2', expanded && 'bg-panel-2/60')}>
+        <Td align="center" className={cx(wide, 'incident-severity')}><SeverityBadge severity={group.severity} /></Td>
         <Td className="incident-subject">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <Link to={`/incidents/${primary.id}`} state={origin} className="incident-title after:absolute after:inset-0">{incidentTitle(primary, t)}</Link>
+          <span className="incident-heading flex flex-wrap items-start gap-x-2 gap-y-0.5">
+            <span className="incident-severity @[760px]:hidden"><SeverityBadge severity={group.severity} /></span>
+            <Link
+              id={`incident-group-${group.id}`}
+              to={`/incidents/${primary.id}`}
+              state={origin}
+              className="incident-title after:absolute after:inset-0"
+            >
+              {incidentTitle(primary, t)}
+            </Link>
+            <FlappingBadge member={primary} />
+          </span>
+          <span className="incident-meta">
+            {target && <span className="text-fg @[960px]:hidden">{[target, service].filter(Boolean).join(' · ')}</span>}
+            <span>{[
+              many ? t('group.primarySummary', { id: primary.id }) : `#${primary.id}`,
+              many && t(`status.${primary.status}`),
+              t('list.alerts', { count: primary.alert_count }),
+            ].filter(Boolean).join(' · ')}</span>
             {many && (
               <button
                 type="button"
                 aria-expanded={expanded}
+                aria-label={`${t(expanded ? 'group.collapse' : 'group.expand')} · ${t('group.title', { id: group.id })} · ${t('group.related', { count: group.member_count - 1 })}`}
                 onClick={() => toggle(group.id)}
                 className={cx(
-                  'motion-fast relative z-10 inline-flex shrink-0 items-center gap-0.5 rounded-md border px-1.5 text-xs leading-5 transition-colors',
+                  'incident-toggle motion-fast relative z-10 inline-flex items-center gap-0.5 rounded-md border px-1.5 text-xs leading-5 transition-colors',
                   expanded ? 'border-line-strong bg-panel-2 text-fg' : 'border-line text-muted hover:border-line-strong hover:text-fg',
                 )}
               >
@@ -194,43 +230,37 @@ export function IncidentListPage() {
                 {t('group.related', { count: group.member_count - 1 })}
               </button>
             )}
-            <FlappingBadge member={primary} />
-          </span>
-          <span className="mt-0.5 block text-xs text-muted">
-            {[
-              many ? t('group.primarySummary', { id: primary.id }) : `#${primary.id}`,
-              many && t(`status.${primary.status}`),
-              primary.object || primary.service,
-              t('list.alerts', { count: primary.alert_count }),
-            ].filter(Boolean).join(' · ')}
+            <time dateTime={group.started_at} className="ml-auto @[760px]:hidden">{started}</time>
           </span>
           {active && active.id !== primary.id && (
             <span className="mt-1 block text-xs"><ActiveMember member={active} /></span>
           )}
-          {/* Narrow: the status, duration and assignee columns fold into a line under the title. */}
-          <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 @[760px]:hidden">
+          <span className="incident-compact">
+            {many && t('group.title', { id: group.id })}
             {state}
             {investigation}
-            <span className="inline-flex max-w-full flex-wrap gap-x-2 text-xs tabular-nums text-muted">
-              <span>{t('list.startedAt', { time: formatTime(group.started_at, timezone) })} · {duration}</span>
-              <span className={assigneeName(primary) ? 'text-fg' : undefined}>{assigneeName(primary) || t('unassigned')}</span>
-            </span>
+            {owner}
+            <span className="ml-auto">{t('detail.durationChip', { duration })}</span>
           </span>
+          <ChevronRight size={16} aria-hidden className="incident-open" />
+        </Td>
+        <Td className={targetColumn}>
+          {target || <MissingValue label={t('list.noTarget')} />}
+          {service && <span className="block text-xs text-muted">{service}</span>}
         </Td>
         <Td className={wide} align="center">{state}</Td>
-        <Td className={cx(wide, 'incident-review-cell')} align="center">{investigation ?? <span className="text-dim">—</span>}</Td>
-        <Td className={cx(wide, 'text-right tabular-nums')}>
-          <span className="block tabular-nums">{duration}</span>
+        <Td className={cx(wide, 'incident-review-cell')} align="center">{investigation ?? <MissingValue label={t('list.noInvestigation')} />}</Td>
+        <Td className={cx(wide, 'text-right')}>
           <Tooltip content={formatDateTime(group.started_at, timezone)}>
-            <time tabIndex={0} dateTime={group.started_at} className="relative z-10 block text-xs tabular-nums text-muted">{t('list.startedAt', { time: formatTime(group.started_at, timezone) })}</time>
+            <TimeLabel tabIndex={0} dateTime={group.started_at} className="relative z-10 inline-block rounded-sm" secondary={started}>{duration}</TimeLabel>
           </Tooltip>
         </Td>
-        <Td className={cx(wide, 'text-right', !assigneeName(primary) && 'text-muted')}>{assigneeName(primary) || t('unassigned')}</Td>
+        <Td className={cx(wide, 'incident-owner text-right')}>{owner}</Td>
       </Tr>,
     ];
     if (expanded) {
       out.push(
-        <tr key={`${group.id}-members`} className="border-t border-panel-2">
+        <tr key={`${group.id}-members`} onClickCapture={rememberGroup} className="border-t border-panel-2">
           <td colSpan={columns} className="p-0 pb-2 pl-3 @[760px]:pl-7">
             <GroupMembers group={group} className="bg-panel-2/40" />
           </td>
@@ -422,12 +452,13 @@ export function IncidentListPage() {
                 : <EmptyState icon={<History size={20} />} title={t('list.empty')} />
             )}
             {listed && listed.total > 0 && (
-              <Table className="incident-table" busy={calm ? recent.isPlaceholderData : groups.isPlaceholderData} aria-label={t(calm ? 'list.recent' : 'views.incidents')}>
+              <Table className="incident-table incident-groups" busy={calm ? recent.isPlaceholderData : groups.isPlaceholderData} aria-label={t(calm ? 'list.recent' : 'views.incidents')}>
                 <THead>
                   <Tr>
-                    <Th align="center" className="incident-level-col">{t('list.columns.severity')}</Th>
+                    <Th align="center" className={cx(wide, 'incident-level-col')}>{t('list.columns.severity')}</Th>
                     <Th>{t(calm ? 'list.recent' : 'list.columns.incident')}</Th>
-                    <Th align="center" className={cx(wide, 'incident-state-col')}>{t('list.columns.status')}</Th>
+                    <Th className={cx(targetColumn, 'incident-target-col')}>{t('list.columns.target')}</Th>
+                    <Th align="center" className={cx(wide, 'incident-state-col')}>{t('list.columns.groupStatus')}</Th>
                     <Th align="center" className={cx(wide, 'incident-review-col')}>{t('list.columns.investigation')}</Th>
                     <Th className={cx(wide, 'incident-time-col text-right')}>{t('list.columns.duration')}</Th>
                     <Th className={cx(wide, 'incident-owner-col text-right')}>{t('list.columns.assignee')}</Th>

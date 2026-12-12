@@ -60,13 +60,46 @@
 .incident-table .picus-th { height: calc(var(--control-height, 36px) + 5px); }
 .incident-table .picus-td { padding-block: max(8px, calc(var(--row-height, 48px) / 2 - 13px)); }
 .incident-table .incident-level-col { width: 80px; }
-.incident-table .incident-state-col { width: 112px; }
+.incident-table .incident-state-col { width: 104px; }
 .incident-table .incident-review-col { width: 124px; }
-.incident-table .incident-owner-col { width: 14%; }
+.incident-table .incident-owner-col { width: clamp(124px, 12cqi, 180px); }
 .incident-table .incident-time-col { width: 128px; }
 .incident-table .incident-alert-status-col { width: 144px; }
 .incident-table .incident-trigger-col { width: 84px; }
 .incident-table .incident-fault-col { width: 21%; }
+.incident-groups .incident-level-col { width: 72px; }
+.incident-groups .incident-title { text-wrap: pretty; }
+.incident-groups .incident-target-col { width: 18%; }
+.incident-groups .incident-owner, .incident-groups .incident-owner-col { padding-inline-end: 40px; }
+.incident-groups:lang(en) .incident-state-col { width: 124px; }
+.incident-groups:lang(en) .incident-review-col { width: 140px; }
+.incident-meta, .incident-compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-block-start: 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-muted);
+}
+.incident-compact { display: none; }
+.incident-open {
+  position: absolute;
+  inset-inline-end: 12px;
+  top: calc(50% - 8px);
+  color: var(--color-muted);
+  pointer-events: none;
+}
+.incident-group:has(.incident-title:is(:hover, :focus-visible)) .incident-open {
+  color: var(--color-accent-fg);
+  transform: translateX(2px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .incident-open { transition: transform var(--motion-fast) var(--ease-smooth), color var(--motion-fast); }
+}
+.incident-toggle { min-height: 24px; }
+@media (pointer: coarse) { .incident-toggle { min-height: 36px; } }
 .incident-title {
   font-size: 14px;
   font-weight: 600;
@@ -187,11 +220,18 @@
   .incident-activity { grid-template-columns: minmax(0, 1fr); }
   .incident-jump { min-height: 28px; }
 }
-@container (max-width: 759px) {
+@container (width < 760px) {
   .incident-table .incident-level-col { width: 64px; }
-  /* A six-column member row still contributes four empty columns to fixed layout on narrow screens. */
+  /* Expanded member rows still contribute hidden columns to fixed table layout. */
   .incident-table .picus-th:nth-child(2) { width: 100%; }
   .incident-table .incident-subject { padding-inline: 0 var(--panel-gutter, 16px); }
+  .incident-groups .picus-thead { display: none; }
+  .incident-groups .incident-subject { width: 100%; padding: 10px var(--panel-gutter, 16px); }
+  .incident-heading { padding-inline-end: 20px; }
+  .incident-groups .incident-title { max-width: calc(100% - 42px); }
+  .incident-open { top: 13px; }
+  .incident-meta { margin-block-start: 3px; }
+  .incident-compact { display: flex; margin-block-start: 5px; }
   .incident-viewbar { gap: 10px; border: none; }
   .incident-viewbar [role="tablist"] { flex-basis: 100%; border-bottom: 1px solid var(--color-line); }
   .incident-filters { padding: 0; gap: 6px; }
