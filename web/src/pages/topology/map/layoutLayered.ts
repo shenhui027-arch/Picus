@@ -182,7 +182,10 @@ function orderBucket(
 
   // Initial order from dagre for ranks lacking memory.
   const dagreOrder = new Map<number, string[]>();
-  const needsDagre = [...byRank.keys()].some(r => !(options.memory?.get(r)?.some(k => nodeMap.has(k))));
+  // A rank with a single node already has its only possible order.
+  const needsDagre = [...byRank].some(([rank, nodes]) =>
+    nodes.length > 1 && !options.memory?.get(rank)?.some(key => nodeMap.get(key)?.rank === rank),
+  );
   if (needsDagre && bucketNodes.length > 0) {
     const graph = new dagre.graphlib.Graph();
     graph.setGraph({
