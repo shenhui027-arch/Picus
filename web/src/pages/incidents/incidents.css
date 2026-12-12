@@ -1,5 +1,29 @@
 /* The list responds to the available pane, including when the assistant dock is open. */
 .incident-list, .incident-detail { container-type: inline-size; }
+.incident-ingest {
+  border: 1px solid color-mix(in srgb, var(--color-warn) 24%, transparent);
+  background: var(--color-warn-soft);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.incident-ingest summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 12px;
+  color: var(--color-warn);
+  font-weight: 550;
+  list-style: none;
+  cursor: pointer;
+  border-radius: inherit;
+}
+.incident-ingest summary::-webkit-details-marker { display: none; }
+.incident-ingest summary svg { flex-shrink: 0; }
+.incident-ingest p { padding: 0 16px 12px 35px; }
+@media (pointer: coarse) { .incident-ingest summary { min-height: 44px; } }
+
 .incident-count {
   margin-inline-start: .3em;
   color: var(--color-muted);

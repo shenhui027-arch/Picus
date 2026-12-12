@@ -27,6 +27,7 @@
     "components": "平台组件正常"
   },
   "notes": {
+    "p1": "{{count}} 个 P1",
     "p2": "{{count}} 个 P2",
     "offline": "{{count}} 台离线",
     "load": "{{count}} 台负载高",

@@ -41,6 +41,7 @@ import { KvBlock } from '../reports/blocks/CoreBlocks';
 import { localizeSnapshotBlocks, PageBlockCard } from '../reports/blocks/PageView';
 import { usePageLabels } from '../reports/labels';
 import { Disclosure } from '../../../packages/ui/src/detail';
+import { reportTone } from './reportTone';
 import './investigation.css';
 import { BlockFold, PageRenderContext, type RefSourceMeta } from '../reports/blocks/RichText';
 import { TimelineBlock, TopologyBlock } from '../reports/blocks/VisualBlocks';
@@ -73,7 +74,6 @@ import {
   type HistoryEntry,
   type ManualCauseInput,
   type Report,
-  type ReportStatus,
 } from './api';
 import { draftRejectedDetail } from './draftProblems';
 import { InvestigateCitationChip, InvestigateEvidenceContext, InvestigateRefChips } from './EvidenceChips';
@@ -260,17 +260,6 @@ function SteerBox({ reportId }: { reportId: number }) {
     </form>
   );
 }
-
-const statusTone: Record<ReportStatus, Tone> = {
-  queued: 'info',
-  investigating: 'info',
-  awaiting_review: 'warn',
-  confirmed: 'ok',
-  rejected: 'neutral',
-  inconclusive: 'warn',
-  failed: 'bad',
-  skipped: 'neutral',
-};
 
 const actionTone: Record<ActionKind, Tone> = { readonly: 'ok', approval: 'bad', ticket: 'warn' };
 
@@ -1070,7 +1059,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         <header className="investigation-header">
           {active ? <Loader size={17} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={17} aria-hidden className="text-accent-fg" />}
           <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
-          {status !== 'skipped' && <Badge tone={statusTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
+          {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
           {report.mode === 'algorithm_only' && <><Badge tone="neutral">{t('algorithmOnly')}</Badge><ModelHint admin={admin} /></>}
           <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}

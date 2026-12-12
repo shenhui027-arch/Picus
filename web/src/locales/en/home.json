@@ -27,6 +27,7 @@
     "components": "Components healthy"
   },
   "notes": {
+    "p1": "{{count}} P1",
     "p2": "{{count}} P2",
     "offline": "{{count}} offline",
     "load": "{{count}} under load",

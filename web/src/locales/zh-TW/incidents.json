@@ -150,8 +150,8 @@
   },
   "unassigned": "未認領",
   "ingest": {
-    "title": "告警接入尚未配置",
-    "body": "平台沒有設定 <code>security.alert_webhook_token</code>，Alertmanager 的告警會全部被拒收。在 <code>application.yaml</code> 裡設定它（一串隨機字元），再執行 <code>install.sh apply</code>。"
+    "title": "接入未配置，無法接收 Alertmanager 告警",
+    "body": "在 <code>application.yaml</code> 中將 <code>security.alert_webhook_token</code> 設為隨機字串，再執行 <code>install.sh apply</code>。"
   },
   "list": {
     "loading": "正在載入事件",

@@ -150,8 +150,8 @@
   },
   "unassigned": "Unassigned",
   "ingest": {
-    "title": "Alert ingestion isn't configured",
-    "body": "<code>security.alert_webhook_token</code> isn't set, so every alert from Alertmanager is rejected. Set it to a random string in <code>application.yaml</code>, then run <code>install.sh apply</code>."
+    "title": "Alert ingestion is off. Alerts from Alertmanager are rejected.",
+    "body": "Set <code>security.alert_webhook_token</code> to a random string in <code>application.yaml</code>, then run <code>install.sh apply</code>."
   },
   "list": {
     "loading": "Loading incidents",

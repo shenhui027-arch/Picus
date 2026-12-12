@@ -143,7 +143,9 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
       <Tile
         to={state === 'denied' ? undefined : '/incidents'} label={t('tiles.incidents')}
         value={count(active?.total)}
-        note={stale ? previous : active?.total === 0 ? recorded : p2 > 0 ? { text: t('notes.p2', { count: p2 }), tone: 'warn' } : null}
+        note={stale ? previous : active?.total === 0 ? recorded
+          : p1 > 0 ? { text: t('notes.p1', { count: p1 }), tone: 'bad' }
+          : p2 > 0 ? { text: t('notes.p2', { count: p2 }), tone: 'warn' } : null}
         tone={p1 > 0 ? 'bad' : p2 > 0 ? 'warn' : 'neutral'}
       />
       <Tile

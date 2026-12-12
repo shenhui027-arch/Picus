@@ -4,29 +4,19 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, buttonClass, StatusDot, Swap, Tooltip, useArrivals, type Tone } from '../../ui';
+import { Ago, Badge, buttonClass, StatusDot, Swap, Tooltip, useArrivals } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useIncidentGroups, type Incident } from '../incidents/api';
 import { assigneeName, incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import { formatTime } from '../incidents/time';
+import { reportTone } from '../investigate/reportTone';
 import type { ActiveIncident, FindingStatus, HomeAlert } from './api';
 import { HomePanel, panelLink, useDepartures } from './parts';
 import { byPriority, type Situation } from './situation';
 
-const findingTone: Record<FindingStatus, Tone> = {
-  queued: 'info',
-  investigating: 'info',
-  awaiting_review: 'warn',
-  confirmed: 'ok',
-  rejected: 'neutral',
-  inconclusive: 'warn',
-  failed: 'bad',
-  skipped: 'neutral',
-};
 const findingText: Partial<Record<FindingStatus, string>> = {
   queued: 'text-info',
   investigating: 'text-info',
-  awaiting_review: 'text-warn',
   confirmed: 'text-ok',
   inconclusive: 'text-warn',
   failed: 'text-bad',
@@ -42,7 +32,7 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   if (!finding || !hasFinding(incident)) return null;
   const needsConfirm = finding.status === 'awaiting_review';
   const status = needsConfirm ? (
-    <Badge tone="warn">{t(`investigate:status.${finding.status}`)}</Badge>
+    <Badge tone={reportTone[finding.status]}>{t(`investigate:status.${finding.status}`)}</Badge>
   ) : (
     <span className={cx('shrink-0 whitespace-nowrap', findingText[finding.status] ?? 'text-muted')}>
       {t(`investigate:status.${finding.status}`)}
@@ -50,7 +40,7 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   );
   return (
     <Swap token={`${finding.status}:${finding.root_cause}:${finding.no_fault ?? ''}`} className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {!needsConfirm && <StatusDot tone={findingTone[finding.status]} size="xs" pulse={finding.status === 'investigating'} />}
+      {!needsConfirm && <StatusDot tone={reportTone[finding.status]} size="xs" pulse={finding.status === 'investigating'} />}
       {status}
       {finding.root_cause && <span className="line-clamp-2 text-muted">{finding.root_cause}</span>}
       {!finding.root_cause && finding.no_fault && (

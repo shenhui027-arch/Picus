@@ -1,13 +1,14 @@
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, BellOff, ChevronRight, History, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, BellOff, ChevronRight, History, RotateCcw, Search, SlidersHorizontal, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../../lib/api';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger, WarningBanner, type Tone } from '../../ui';
+import { Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui';
 import type { IncidentReports, ReportStatus } from '../investigate/api';
+import { reportTone } from '../investigate/reportTone';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
@@ -38,15 +39,6 @@ const defaultStatus = 'active';
 /** Columns that only fit a wide container; on a narrow one the title cell carries status and duration. */
 const wide = 'hidden @[760px]:table-cell';
 const columns = 6;
-const invBadgeTone: Partial<Record<ReportStatus, Tone>> = {
-  queued: 'info',
-  investigating: 'info',
-  awaiting_review: 'warn',
-  confirmed: 'ok',
-  rejected: 'neutral',
-  inconclusive: 'warn',
-  failed: 'bad',
-};
 
 /**
  * The incident list, one row per fault group: a group of one reads like the incident itself, a larger
@@ -153,7 +145,7 @@ export function IncidentListPage() {
         ) : status && (
           <Tooltip content={t('list.investigationStatusTip', { status: tInv(`status.${status}`) })}>
             <span tabIndex={0} className="ui-swap relative z-10 inline-flex rounded outline-offset-2">
-              <Badge tone={invBadgeTone[status] ?? 'neutral'}>{tInv(`status.${status}`)}</Badge>
+              <Badge tone={reportTone[status]}>{tInv(`status.${status}`)}</Badge>
             </span>
           </Tooltip>
         )}
@@ -208,8 +200,10 @@ export function IncidentListPage() {
           <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 @[760px]:hidden">
             {state}
             {investigation}
-            <span className="text-xs tabular-nums text-muted">{t('list.startedAt', { time: formatTime(group.started_at, timezone) })} · {duration}</span>
-            <span className={cx('text-xs', assigneeName(primary) ? 'text-fg' : 'text-muted')}>{assigneeName(primary) || t('unassigned')}</span>
+            <span className="inline-flex max-w-full flex-wrap gap-x-2 text-xs tabular-nums text-muted">
+              <span>{t('list.startedAt', { time: formatTime(group.started_at, timezone) })} · {duration}</span>
+              <span className={assigneeName(primary) ? 'text-fg' : undefined}>{assigneeName(primary) || t('unassigned')}</span>
+            </span>
           </span>
         </Td>
         <Td className={wide} align="center">{state}</Td>
@@ -351,9 +345,14 @@ export function IncidentListPage() {
               }
             />
             {notConfigured && (
-              <WarningBanner title={t('ingest.title')}>
-                <Trans t={t} i18nKey="ingest.body" components={{ code: <code className="font-mono text-xs" /> }} />
-              </WarningBanner>
+              <details className="incident-ingest group">
+                <summary>
+                  <TriangleAlert size={15} aria-hidden />
+                  <span role="alert">{t('ingest.title')}</span>
+                  <ChevronRight size={15} aria-hidden className="ml-auto motion-fast transition-transform group-open:rotate-90" />
+                </summary>
+                <p><Trans t={t} i18nKey="ingest.body" components={{ code: <code className="font-mono text-xs" /> }} /></p>
+              </details>
             )}
             <div className="incident-viewbar">
               <TabsList aria-label={inConfig ? t('configMode.title') : t('title')}>
