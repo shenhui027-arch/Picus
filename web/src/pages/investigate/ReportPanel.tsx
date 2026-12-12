@@ -41,7 +41,7 @@ import { ReportLanguageBadge } from '../reports/ReportLanguageBadge';
 import { KvBlock } from '../reports/blocks/CoreBlocks';
 import { localizeSnapshotBlocks, PageBlockCard } from '../reports/blocks/PageView';
 import { usePageLabels } from '../reports/labels';
-import { Disclosure } from '../../../packages/ui/src/detail';
+import { Disclosure, FactList } from '../../../packages/ui/src/detail';
 import { reportTone } from './reportTone';
 import './investigation.css';
 import { BlockFold, PageRenderContext, type RefSourceMeta } from '../reports/blocks/RichText';
@@ -716,13 +716,24 @@ function HistorySelect({ history, latestId, value, onChange }: { history: Histor
           <SelectContent>
             {history.map(entry => (
               <SelectItem key={entry.id} value={String(entry.id)}>
-                {formatClock(entry.created_at, timezone, true)} · {t(`status.${entry.status}`, { defaultValue: entry.status })} · {t(`trigger.${entry.trigger}`)}{entry.id === latestId ? t('latestMark') : ''}
+                #{entry.id} · {formatClock(entry.created_at, timezone, true)} · {t(`status.${entry.status}`, { defaultValue: entry.status })} · {t(`trigger.${entry.trigger}`)}{entry.id === latestId ? t('latestMark') : ''}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
     </div>
+  );
+}
+
+function ReportFacts({ reportId, incidentId, groupId }: { reportId: number; incidentId: number | string; groupId?: number }) {
+  const { t } = useTranslation('investigate');
+  return (
+    <FactList layout="inline" className="text-xs" facts={[
+      ...(groupId ? [{ label: t('group.faultGroup'), value: `#${groupId}` }] : []),
+      { label: t('panel.report'), value: `#${reportId}` },
+      { label: t('panel.linkedIncident'), value: `#${incidentId}` },
+    ]} />
   );
 }
 
@@ -770,7 +781,7 @@ function RunButton({ secondary, incidentId, canOperate, label, onStarted }: { se
 }
 
 function shortHeadline(text: string, maxRunes = 40): string {
-  const clean = extractInlineRefs(text).clean.split(/[。\n]/)[0].trim();
+  const clean = extractInlineRefs(text).clean.split(/(?<=。)|\n/)[0].trim();
   const chars = [...clean];
   if (chars.length <= maxRunes) return clean;
   return `${chars.slice(0, maxRunes - 1).join('')}…`;
@@ -791,7 +802,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const [wantSteps, setWantSteps] = useState(false);
   const [showProcess, setShowProcess] = useState(false);
   const [showFullConclusion, setShowFullConclusion] = useState(false);
-  const [openGaps, setOpenGaps] = useState(false);
+  const [openGaps, setOpenGaps] = useState<boolean>();
   const [openEvidence, setOpenEvidence] = useState<Set<number>>(() => new Set());
   const [highlightedRef, setHighlightedRef] = useState<string | null>(null);
 
@@ -973,7 +984,9 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const scrollToSection = (sectionId: string, expandGaps = false) => {
     if (expandGaps) setOpenGaps(true);
     requestAnimationFrame(() => {
-      document.getElementById(sectionId)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+      const section = document.getElementById(sectionId);
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
     });
   };
 
@@ -1060,12 +1073,13 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
         <header className="investigation-header">
           {active ? <Loader size={17} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={17} aria-hidden className="text-accent-fg" />}
           <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
-          {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
+          {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : status === 'confirmed' ? 'panel.humanConfirmed' : `status.${status}`)}</Badge>}
           {report.mode === 'algorithm_only' && <><Badge tone="neutral">{t('algorithmOnly')}</Badge><ModelHint admin={admin} /></>}
           <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
           {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
           {ran && <Ago at={finishedAt} timezone={timezone} className="text-xs text-dim" />}
+          <ReportFacts reportId={report.id} incidentId={report.incident_id} />
           <div className="investigation-tools">
             {pageQuery.summary && (
               <Link to={pageQuery.summary.path} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent-fg hover:bg-panel-2/60 hover:underline">
@@ -1078,7 +1092,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           </div>
         </header>
         <div className="investigation-body">
-          {history.length > 1 && <HistorySelect history={history} latestId={history[0]?.id ?? report.id} value={report.id} onChange={onPick} />}
+          {history.length > 1 && <HistorySelect history={history} latestId={history[0].id} value={report.id} onChange={onPick} />}
           {status === 'skipped' && (
             <>
               <p className="m-0 text-[13px] leading-5 text-muted">{reason || t('skippedFallback')}</p>
@@ -1157,6 +1171,8 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                       <Truncated report={report} field={hasRootCause ? 'root_cause' : 'no_fault'} />
                     </p>
 
+                    {status === 'awaiting_review' && <p className="text-xs leading-5 text-muted">{t('candidateNotice')}</p>}
+
                     {hasLongConclusion && (
                       <div className="flex flex-col gap-1">
                         <button
@@ -1178,6 +1194,8 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   </div>
                 )}
 
+                {status === 'confirmed' && report.reviewed_at && reviewedBy(report.manual_root_cause ? 'manualBy' : 'confirmedBy')}
+                {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
                 {(status === 'inconclusive' || status === 'failed') && reason && (
                   <div className={cx('rounded-lg px-3.5 py-3 text-[14px] leading-[22px]', status === 'failed' ? 'bg-bad-soft text-bad-text' : 'bg-warn-soft text-fg')}>
                     {reason}
@@ -1233,24 +1251,19 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 </div>
 
                 {gapCount > 0 && (
-                  <div id="inv-gaps" className="scroll-mt-4">
-                    <GapsFold report={report} gaps={gaps} open={openGaps} onOpenChange={setOpenGaps} />
+                  <div id="inv-gaps" tabIndex={-1} className="scroll-mt-4">
+                    <GapsFold report={report} gaps={gaps} open={openGaps ?? (status === 'awaiting_review' && gapCount <= 3)} onOpenChange={setOpenGaps} />
                   </div>
                 )}
 
-                {status === 'awaiting_review' && (
+                {status === 'awaiting_review' && canOperate && (
                   <div className="investigation-review">
-                    {canOperate && (
-                      <>
-                        <Button size="sm" variant="primary" disabled={reviewing === 'confirm'} onClick={() => { confirm.reset(); setReviewing('confirm'); }}>
-                          {t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton')}
-                        </Button>
-                        <Button size="sm" disabled={reviewing === 'reject'} onClick={() => { reject.reset(); setReviewing('reject'); }}>
-                          {t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton')}
-                        </Button>
-                      </>
-                    )}
-                    <p className="text-xs leading-5 text-muted">{t('candidateNotice')}</p>
+                    <Button size="sm" variant="primary" disabled={reviewing === 'confirm'} onClick={() => { confirm.reset(); setReviewing('confirm'); }}>
+                      {t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton')}
+                    </Button>
+                    <Button size="sm" disabled={reviewing === 'reject'} onClick={() => { reject.reset(); setReviewing('reject'); }}>
+                      {t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton')}
+                    </Button>
                   </div>
                 )}
                 {canRecord && canOperate && (
@@ -1278,8 +1291,6 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                     onCancel={() => setReviewing(null)}
                   />
                 )}
-                {status === 'confirmed' && report.reviewed_at && reviewedBy(report.manual_root_cause ? 'manualBy' : 'confirmedBy')}
-                {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
 
                 {pageQuery.isError && (
                   <BlockError message={t('panel.snapshotFailed')} retryLabel={t('retry')} onRetry={pageQuery.refetch} className="px-0 py-2" />
@@ -1297,7 +1308,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 )}
 
                 {checksList.length > 0 ? (
-                  <div id="inv-checks" className="scroll-mt-4">
+                  <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
                     <Heading>{t('panel.refutationChecks')}</Heading>
                     <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
                       {checksList.map((c, idx) => {
@@ -1322,7 +1333,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                     </ul>
                   </div>
                 ) : report.refutation ? (
-                  <div id="inv-checks" className="scroll-mt-4">
+                  <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
                     <BlockFold title={t('rca.refutation')} count={1}>
                       <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
                         <span className="min-w-0 flex-1 break-words">{extractInlineRefs(report.refutation).clean}</span>
@@ -1337,7 +1348,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 ) : null}
 
                 {evidence.length > 0 && (
-                  <div id="inv-evidence" className="scroll-mt-4">
+                  <div id="inv-evidence" tabIndex={-1} className="scroll-mt-4">
                     <Heading>
                       {complete ? t('evidence') : t('evidenceCollected')}
                       <span className="ml-1.5 font-mono font-normal text-dim">({evidence.length})</span>
@@ -1440,32 +1451,23 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
   const { hash } = location;
   const navigate = useNavigate();
   const reports = useIncidentReports(incidentId);
-  const scope = `${incidentId}:${reportId ?? ''}`;
-  const [view, setView] = useState<{ scope: string; id: number | null }>({ scope, id: reportId });
-  if (view.scope !== scope) setView({ scope, id: reportId });
   const scrolledRef = useRef<string | null>(null);
   // The address names the report on screen, so a refresh or a copied link opens the same one.
   const setViewId = (id: number | null) => {
-    setView({ scope, id });
     const next = reportAddress(location.search, hash, id);
     // The reader is already at the report: do not scroll the page under them.
     scrolledRef.current = `${incidentId}:${id ?? ''}:${next.hash === '#investigation' ? next.hash : ''}`;
     void navigate(next, { replace: true, state: location.state, preventScrollReset: true });
   };
-  const latestId = reports.data?.report?.id ?? null;
-  const hasReport = (id: number | null): id is number =>
-    id !== null && !!reports.data && (latestId === id || reports.data.history.some(entry => entry.id === id));
-  const rawViewId = view.scope === scope ? view.id : reportId;
-  const validViewId = hasReport(rawViewId) ? rawViewId : null;
-  const picked = validViewId !== null && validViewId !== latestId ? validViewId : null;
-  const older = useReport(picked);
+  // A running group report can move to another incident. Its old URL still names that report.
+  const picked = reports.data && reportId !== reports.data.report?.id ? reportId : null;
+  const selected = useReport(picked);
   const canOperate = useCanOperate();
   const admin = useIsAdmin();
 
   const hasHash = hash === '#investigation';
-  const reportOwned = hasReport(reportId);
-  const shouldScroll = hasHash || reportOwned;
-  const readyToScroll = !reports.isPending && (picked === null || !older.isPending);
+  const shouldScroll = hasHash || reportId !== null;
+  const readyToScroll = !reports.isPending && (picked === null || !selected.isPending);
 
   useEffect(() => {
     if (!shouldScroll) {
@@ -1473,38 +1475,53 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
       return;
     }
     if (!readyToScroll) return;
-    const key = `${incidentId}:${reportOwned ? reportId : ''}:${hasHash ? hash : ''}`;
+    const key = `${incidentId}:${reportId ?? ''}:${hasHash ? hash : ''}`;
     if (scrolledRef.current === key) return;
     const target = document.getElementById('investigation');
     if (!target) return;
     scrolledRef.current = key;
     target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
-  }, [hasHash, hash, incidentId, readyToScroll, reportId, reportOwned, reports.isPending, shouldScroll]);
+  }, [hasHash, hash, incidentId, readyToScroll, reportId, reports.isPending, shouldScroll]);
 
+  const title = reportId === null ? t('panel.investigation') : t('panel.reportTitle', { id: reportId });
   const failure = (message: string, retry: () => void) => (
-    <NeutralBox title={t('panel.investigation')}>
+    <NeutralBox title={title}>
       <EmptyState tone="bad" title={t('loadFailed')} action={<Button onClick={retry}>{t('retry')}</Button>}>{message}</EmptyState>
     </NeutralBox>
   );
 
-  if (reports.isPending) return <NeutralBox title={t('panel.investigation')}><Loading text={t('loading')} /></NeutralBox>;
   if (reports.isError) return failure(reports.error.message, () => void reports.refetch());
-  const { report, history, auto, group } = reports.data;
-
-  if (picked !== null) {
-    if (older.isError) return failure(older.error.message, () => void older.refetch());
-    if (!older.data) return <NeutralBox title={t('panel.investigation')}><Loading text={t('loadingOlder')} /></NeutralBox>;
-    return <ReportView key={older.data.id} report={older.data} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} />;
+  if (picked !== null && selected.isError) return failure(selected.error.message, () => void selected.refetch());
+  if (reports.isPending || (picked !== null && selected.isPending)) {
+    return <NeutralBox title={title}><Loading text={t('loading')} /></NeutralBox>;
+  }
+  const { history, auto, group } = reports.data;
+  const report = picked === null ? reports.data.report : selected.data;
+  if ((reportId !== null && report?.id !== reportId) || (report && (!Number.isSafeInteger(report.incident_id) || report.incident_id <= 0))) {
+    return failure(t('panel.invalidReport'), () => void (picked === null ? reports : selected).refetch());
+  }
+  if (report && report.incident_id !== Number(incidentId)) {
+    return (
+      <NeutralBox title={t('panel.reportTitle', { id: report.id })}>
+        <div className="investigation-body items-start">
+          <p role="status">{t('panel.linkedElsewhere', { incident: report.incident_id })}</p>
+          <Link className={buttonClass({ size: 'sm', variant: 'primary' })} state={location.state}
+            to={`/incidents/${report.incident_id}?report=${report.id}#investigation`}>
+            {t('panel.openLinked', { id: report.incident_id })}
+          </Link>
+        </div>
+      </NeutralBox>
+    );
   }
 
-  if (!reportOwned && validViewId === null && (group?.covered_by || group?.joined_late || group?.not_shown)) {
+  if (reportId === null && (group?.covered_by || group?.joined_late || group?.not_shown)) {
     const covered = (group.covered_by ?? group.not_shown ?? group.joined_late)!;
     const coverKey = group.covered_by ? 'group.coveredBy' : group.not_shown ? 'group.notShown' : 'group.joinedLate';
     return (
       <NeutralBox title={t('panel.investigation')}>
         <div className="investigation-body items-start">
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
-            <span className="font-medium">{t('group.reportSource', { group: group.group_id, incident: covered.incident_id })}</span>
+            <ReportFacts groupId={group.group_id} reportId={covered.report_id} incidentId={covered.incident_id} />
             <Badge tone={reportTone[covered.status]}>{t(`status.${covered.status}`, { defaultValue: covered.status })}</Badge>
           </div>
           <p className="m-0 text-[13px] leading-5 text-muted">{t(coverKey, { id: incidentId })}</p>
@@ -1536,5 +1553,7 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
       </NeutralBox>
     );
   }
-  return <ReportView key={report.id} report={report} history={history} auto={auto} incidentId={incidentId} onPick={setViewId} joinedAfter={group?.joined_after ?? 0} recurredAfter={group?.recurred_after ?? 0} notDelivered={group?.not_delivered ?? 0} />;
+  const coverage = picked === null ? group : null;
+  const entries = picked !== null && !history.some(entry => entry.id === report.id) ? [...history, report] : history;
+  return <ReportView key={report.id} report={report} history={entries} auto={auto} incidentId={incidentId} onPick={setViewId} joinedAfter={coverage?.joined_after} recurredAfter={coverage?.recurred_after} notDelivered={coverage?.not_delivered} />;
 }
