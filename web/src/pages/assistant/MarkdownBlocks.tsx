@@ -79,11 +79,26 @@ function extractSentenceAround(text: string, matchStart: number, matchEnd: numbe
   return text.slice(start, end).replace(CITE_GROUP_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
-/**
- * Converts inline `[E5]` and `[m42:E5]` citations in text nodes (excluding code/pre/links)
- * into `<sup data-cite-refs="...">` nodes rendered cleanly as compact interactive chips.
- */
-function rehypeCitationChips() {
+/** Honor GFM alignment first. Otherwise give a numeric column one edge, including its heading and missing values. */
+function alignTableColumns(table: HastNode) {
+  const rows = table.children?.flatMap(section => section.children?.filter(row => row.tagName === 'tr') ?? [])
+    .map(row => row.children?.filter(cell => cell.tagName === 'th' || cell.tagName === 'td') ?? []);
+  if (!rows || rows.length < 2) return;
+  const [head, ...body] = rows;
+  head.forEach((heading, column) => {
+    if (heading.properties?.align) return;
+    const values = body.map(row => row[column] ? hastPlainText(row[column]).trim() : '')
+      .filter(value => value && !/^[—–-]$/.test(value));
+    if (!values.length || !values.every(isNumericCellText)) return;
+    for (const row of rows) {
+      const cell = row[column];
+      if (cell) cell.properties = { ...cell.properties, align: 'right' };
+    }
+  });
+}
+
+/** Turn inline citations into chips before measuring the surrounding table text. */
+function rehypeAssistantContent() {
   return (tree: HastNode) => {
     const visitNode = (node: HastNode, ancestors: HastNode[]) => {
       if (node.type === 'element' && (node.tagName === 'pre' || node.tagName === 'code' || node.tagName === 'a')) {
@@ -139,6 +154,7 @@ function rehypeCitationChips() {
           prefix = (prefix + hastPlainText(child)).slice(-300);
         }
       }
+      if (node.tagName === 'table') alignTableColumns(node);
     };
     visitNode(tree, []);
   };
@@ -219,7 +235,8 @@ function extractPlainText(node: ReactNode): string {
 }
 
 function isNumericCellText(raw: string): boolean {
-  const s = raw.trim();
+  // A trailing comparison such as “1.2 s（约 5 倍）” is still a measurement.
+  const s = raw.replace(/[（(][^()（）]*[)）]$/, '').trim();
   if (!s) return false;
   return /^[+-]?\d[\d,]*(?:\.\d+)?(?:\s*(?:%|ms|s|m|h|B|KB|MB|GB|KiB|MiB|GiB|qps|rps|\/s))?$/i.test(s);
 }
@@ -326,7 +343,7 @@ const urlTransform: Options['urlTransform'] = (url, key, node) =>
   key === 'src' && node.tagName === 'img' && isEmbeddedImage(url) ? url : defaultUrlTransform(url);
 
 const remarkPlugins: Options['remarkPlugins'] = [remarkGfm];
-const rehypePlugins: Options['rehypePlugins'] = [rehypeCitationChips];
+const rehypePlugins: Options['rehypePlugins'] = [rehypeAssistantContent];
 
 const assistantComponents: Components = {
   h1: ({ node: _node, ...props }) => <h2 {...props} className="mt-1 scroll-mt-2 text-base font-semibold leading-6 text-fg" />,
@@ -346,20 +363,9 @@ const assistantComponents: Components = {
   th: ({ node: _node, ...props }) => (
     <th {...props} className="whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-dim" />
   ),
-  td: ({ node: _node, children, ...props }) => {
-    const numeric = isNumericCellText(extractPlainText(children));
-    return (
-      <td
-        {...props}
-        className={cx(
-          'min-w-[4.5em] px-3 py-2 align-top',
-          numeric && 'text-right font-mono tabular-nums',
-        )}
-      >
-        {children}
-      </td>
-    );
-  },
+  td: ({ node: _node, ...props }) => (
+    <td {...props} className="min-w-[4.5em] px-3 py-2 align-top tabular-nums" />
+  ),
   blockquote: ({ node: _node, ...props }) => (
     <blockquote {...props} className="m-0 flex flex-col gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-5 text-warn" />
   ),
