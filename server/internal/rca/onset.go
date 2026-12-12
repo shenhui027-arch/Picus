@@ -220,6 +220,18 @@ func DetectErrorRateOnset(failed, total Series, opt OnsetOptions) Onset {
 	fullStretch := false
 	searchStart := onsetSearchStart(total, opt)
 	for i := searchStart; i < len(values); i++ {
+		// Lookback helps locate an onset but cannot establish normal coverage in the fault window.
+		// Rates are converted to one step of counts ending at the sample time.
+		at := total.At(i)
+		if total.RateWindow > 0 {
+			at = at.Add(-total.Step)
+		}
+		if !opt.FaultStart.IsZero() && at.Before(opt.FaultStart) {
+			continue
+		}
+		if !opt.FaultEnd.IsZero() && !at.Before(opt.FaultEnd) {
+			break
+		}
 		// Zero requests and missing scrapes both interrupt evidence of a sustained error rate.
 		if !onsetFinite(values[i]) {
 			available, availableTotal = -1, 0
