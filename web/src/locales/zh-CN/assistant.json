@@ -195,7 +195,7 @@
     "error": "失败",
     "denied": "被拒绝",
     "truncated": "结果已截断",
-    "concluded": "只给了模型结论",
+    "concluded": "模型仅收到结论",
     "conclusion": "结论（模型看到的内容）",
     "detail": "明细（工具的完整结果，模型需要时才取回）",
     "arguments": "参数",

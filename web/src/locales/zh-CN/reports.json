@@ -757,6 +757,7 @@
       "trace_error_summary": "调用链错误汇总",
       "query_logql": "日志查询",
       "log_stats": "日志统计",
+      "transport_check": "传输层检查",
       "log_overview": "日志变化概览",
       "log_samples": "日志样本",
       "service_anomalies": "指标异常起点",

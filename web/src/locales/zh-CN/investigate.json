@@ -172,6 +172,7 @@
   },
   "candidateNotice": "该结论为候选，需人工确认。",
   "viewProcess": "查看调查过程",
+  "onlyFailedCalls": "仅看异常调用",
   "review": {
     "manualButton": "补记根因",
     "manualRecorded": "人工补记",

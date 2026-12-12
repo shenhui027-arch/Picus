@@ -761,6 +761,7 @@
       "trace_error_summary": "Trace error summary",
       "query_logql": "Log query",
       "log_stats": "Log stats",
+      "transport_check": "Transport check",
       "log_overview": "Log changes",
       "log_samples": "Log samples",
       "service_anomalies": "Metric anomalies",

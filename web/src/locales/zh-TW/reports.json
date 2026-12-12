@@ -757,6 +757,7 @@
       "trace_error_summary": "呼叫鏈錯誤彙總",
       "query_logql": "日誌查詢",
       "log_stats": "日誌統計",
+      "transport_check": "傳輸層檢查",
       "log_overview": "日誌變化概覽",
       "log_samples": "日誌樣本",
       "service_anomalies": "指標異常起點",
