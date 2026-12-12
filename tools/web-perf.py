@@ -3,10 +3,12 @@
 先在当前进程设置 PICUS_LAB_PASSWORD，可选 PICUS_LAB_USERNAME（默认 admin）。
 python tools/web-perf.py --base http://127.0.0.1:15380 --rounds 5 --out baseline.json
 同一后端的两个本地生产构建可加 --compare http://127.0.0.1:15381 交替测量。
+加 --report 1 --version 1 可同时测量指定报告的最新页和历史版本。正文块出现后点击返回画廊。
 
 data_ms 为导航至首个业务目标在视口中可见的帧，click_ms 为实际收到可信点击的时间，
 effect_ms 为路由命中目标或同一按钮选中后的首帧。后两项含自动化等待，不代表详情加载完毕。
 js_bytes 是数据出现前已加载脚本的编码正文大小，不含响应头。缺数据或点击无效会返回非零。
+long_task_ms 累计到数据出现前已观测到的主线程长任务耗时，不是阻塞时间。
 测试禁用缓存、减少动画，登录后只允许同源 GET，结果不记录业务内容或认证信息。
 """
 
@@ -42,6 +44,7 @@ selector => {
         const target = el.closest('a,button');
         const marks = window.picusPerf ??= {
             data_ms: Math.round(performance.now()),
+            long_task_ms: Math.round(window.picusLongTasks),
             js_bytes: performance.getEntriesByType('resource')
                 .filter(e => /\.js(?:\?|$)/.test(e.name))
                 .reduce((sum, e) => sum + e.encodedBodySize, 0)
@@ -87,7 +90,7 @@ def login(browser, base, password):
         context.close()
 
 
-def measure(browser, base, cookies, path):
+def measure(browser, base, cookies, path, selector):
     context = browser.new_context(viewport=VIEWPORT, locale="zh-CN", reduced_motion="reduce", service_workers="block")
     stage = "navigation"
     page = None
@@ -104,6 +107,10 @@ def measure(browser, base, cookies, path):
         context.add_init_script("""
             sessionStorage.setItem('picus.skipPasswordPrompt','1');
             localStorage.setItem('picus.lang','zh-CN');
+            window.picusLongTasks = 0;
+            new PerformanceObserver(list => {
+                for (const entry of list.getEntries()) window.picusLongTasks += entry.duration;
+            }).observe({type: 'longtask', buffered: true});
         """)
         page = context.new_page()
         page.set_default_timeout(15000)
@@ -113,7 +120,7 @@ def measure(browser, base, cookies, path):
         cdp.send("Network.emulateNetworkConditions", NETWORK)
         page.goto(base + path, wait_until="commit")
         stage = "data"
-        target = page.wait_for_function(OBSERVE, arg=TARGETS[path]).as_element()
+        target = page.wait_for_function(OBSERVE, arg=selector).as_element()
         stage = "click"
         target.click()
         stage = "effect"
@@ -134,11 +141,24 @@ def main():
     parser.add_argument("--base", type=local_url, required=True)
     parser.add_argument("--compare", type=local_url)
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--report", type=int)
+    parser.add_argument("--version", type=int)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     password = os.environ.pop("PICUS_LAB_PASSWORD", "")
     if not password or args.rounds < 1 or args.base == args.compare:
         parser.error("请设置 PICUS_LAB_PASSWORD，轮次须为正数，对比地址须不同")
+    targets = TARGETS.copy()
+    if args.report is not None:
+        if args.report < 1:
+            parser.error("报告编号须为正数")
+        # A title and a back link can both be present before the report data arrives.
+        ready = 'main:has([data-block-key]) a[href="/reports"][aria-label]'
+        targets[f"/reports/{args.report}"] = ready
+    if args.version is not None:
+        if args.report is None or args.version < 1:
+            parser.error("版本号须为正数，并且需要指定报告编号")
+        targets[f"/reports/{args.report}/v/{args.version}"] = ready
     bases = [args.base] + ([args.compare] if args.compare else [])
     samples = []
     with sync_playwright() as playwright:
@@ -146,20 +166,20 @@ def main():
         version = browser.version
         cookies = login(browser, args.base, password)
         for index in range(args.rounds):
-            for path in TARGETS:
+            for path, selector in targets.items():
                 for base in (bases if index % 2 == 0 else reversed(bases)):
-                    result = measure(browser, base, cookies, path)
+                    result = measure(browser, base, cookies, path, selector)
                     samples.append({"round": index + 1, "base": base, "path": path, **result})
                     print(index + 1, base, path, result, flush=True)
         browser.close()
 
     summary = []
     for base in bases:
-        for path in TARGETS:
+        for path in targets:
             good = [s for s in samples if s["base"] == base and s["path"] == path and "failed" not in s]
             medians = {
                 key: statistics.median(s[key] for s in good)
-                for key in ("data_ms", "click_ms", "effect_ms", "js_bytes") if good
+                for key in ("data_ms", "click_ms", "effect_ms", "js_bytes", "long_task_ms") if good
             }
             summary.append({"base": base, "path": path, "passed": len(good), "median": medians})
     report = {"chromium": version, "viewport": VIEWPORT, "network": NETWORK, "rounds": args.rounds,
