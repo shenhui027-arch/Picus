@@ -1,8 +1,9 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
-import { useDevices, useRemoveDevice, type Device, type DeviceCapability } from './api';
+import { useRemoveDevice, type Device, type DeviceCapability } from './api';
 import { ConnectionsCommands } from './ConnectionsCommands';
 import { multiAgentSegments } from './edgeAgents';
 import { EdgeAgentsList } from './EdgeAgentsSection';
@@ -50,24 +51,21 @@ export function hostSummary(device: Device, t: ReturnType<typeof useTranslation>
 /** One resource bar; a null percentage means the Edge could not read it, so there is no bar. */
 function UsageRow({ label, percent }: { label: string; percent: number | null }) {
   const { t } = useTranslation('devices');
-  if (percent === null) {
-    return (
-      <div className="flex min-w-0 items-center gap-2 text-[13px]">
-        <span className="w-24 shrink-0 [overflow-wrap:anywhere] text-muted @[540px]:w-auto @[540px]:max-w-1/2">{label}</span>
-        <span className="text-dim">{t('values.noData')}</span>
-      </div>
-    );
-  }
-  const value = Math.max(0, Math.min(100, percent));
-  const bad = percent >= 90;
-  const warn = percent >= 80;
+  const bad = percent !== null && percent >= 90;
+  const warn = percent !== null && percent >= 80;
   return (
-    <div className="flex min-w-0 items-center gap-2 text-[13px]">
-      <span className="w-24 shrink-0 [overflow-wrap:anywhere] text-muted @[540px]:w-auto @[540px]:max-w-1/2">{label}</span>
-      <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-panel-2" role="img" aria-label={t('detail.usageLabel', { label, percent: Math.round(percent) })}>
-        <div className={`motion-slow h-full origin-left rounded-full transition-transform ${bad ? 'bg-bad' : warn ? 'bg-warn' : 'bg-accent'}`} style={{ transform: `scaleX(${value / 100})` }} />
-      </div>
-      <span className={`w-10 shrink-0 text-right tabular-nums ${bad ? 'font-semibold text-bad' : warn ? 'font-semibold text-warn' : ''}`}>{Math.round(percent)}%</span>
+    <div className="grid min-w-0 grid-cols-[minmax(0,6rem)_1fr_auto] items-center gap-2 text-[13px] @[540px]:grid-cols-[minmax(0,1fr)_auto]">
+      <span className="text-muted [overflow-wrap:anywhere]">{label}</span>
+      {percent === null ? (
+        <span className="col-start-2 -col-end-1 text-right text-muted">{t('values.noData')}</span>
+      ) : (
+        <>
+          <div className="h-1.5 min-w-0 overflow-hidden rounded-full bg-panel-2 @[540px]:col-span-full @[540px]:row-start-2" role="img" aria-label={t('detail.usageLabel', { label, percent: Math.round(percent) })}>
+            <div className={`motion-slow h-full origin-left rounded-full transition-transform ${bad ? 'bg-bad' : warn ? 'bg-warn' : 'bg-accent'}`} style={{ transform: `scaleX(${Math.max(0, Math.min(100, percent)) / 100})` }} />
+          </div>
+          <span className={`min-w-10 text-right font-semibold tabular-nums @[540px]:col-start-2 @[540px]:row-start-1 @[540px]:text-base ${bad ? 'text-bad-text' : warn ? 'text-warn' : ''}`}>{Math.round(percent)}%</span>
+        </>
+      )}
     </div>
   );
 }
@@ -84,7 +82,7 @@ export function UsageReadings({ device }: { device: Device }) {
     );
   }
   return (
-    <div className="grid gap-2 @[540px]:grid-cols-3 @[540px]:gap-6">
+    <div className="grid items-start gap-2 @[540px]:grid-cols-3 @[540px]:gap-6">
       <UsageRow label={t('columns.cpu')} percent={metrics.cpu_percent} />
       <UsageRow label={t('columns.memory')} percent={metrics.memory_percent} />
       <UsageRow label={metrics.disk_mountpoint ? t('detail.diskAt', { mountpoint: metrics.disk_mountpoint }) : t('columns.disk')} percent={metrics.disk_percent} />
@@ -254,16 +252,20 @@ export function EdgeGrantsSection({
   now,
   timezone,
   isAdmin = false,
+  recommendedEdge,
 }: {
   device: Device;
   now?: string;
   timezone?: string;
   isAdmin?: boolean;
+  recommendedEdge?: string;
 }) {
   const { t } = useTranslation('devices', { keyPrefix: 'grants' });
   const { t: td } = useTranslation('devices');
   const { t: term } = useTranslation('terminal', { keyPrefix: 'scope' });
-  const recommended = useDevices().data?.recommended_edge ?? '';
+  // The list drawer already has this in its parent query. The detail page fetches just one host.
+  const client = useQueryClient();
+  const recommended = recommendedEdge ?? client.getQueryData<{ recommended_edge?: string }>(['devices'])?.recommended_edge ?? '';
   const { scope, terminal, containers, skill_tools: skillTools, capabilities, host } = device.facts;
   const agents = device.agents ?? [];
   const link = device.edge_link;

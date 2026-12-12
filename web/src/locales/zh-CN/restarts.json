@@ -1,5 +1,11 @@
 {
   "title": "重启记录",
+  "window_one": "近 {{count}} 天",
+  "window_other": "近 {{count}} 天",
+  "abnormal_one": "异常记录 {{count}} 条",
+  "abnormal_other": "异常记录 {{count}} 条",
+  "hostHint": "仅统计本机的系统服务、容器和进程。异常数按已返回的记录计算。",
+  "noRecords": "已采集时段内未发现重启记录",
   "hint_one": "近 {{count}} 天内服务、容器、Pod 和进程的重启时间、原因及中断时长。",
   "hint_other": "近 {{count}} 天内服务、容器、Pod 和进程的重启时间、原因及中断时长。",
   "none_one": "近 {{count}} 天没有重启",
@@ -38,7 +44,7 @@
     "missed_one": "另有 {{count}} 次缺少详细记录",
     "missed_other": "另有 {{count}} 次缺少详细记录",
     "incident": "事件 #{{id}}",
-    "stillDown": "尚未恢复",
+    "stillDown": "未观测到恢复",
     "downtimeAtLeast": "中断至少 {{duration}}"
   },
   "trigger": {
@@ -64,8 +70,8 @@
     "count_only": "仅见次数变化"
   },
   "precisionHint": {
-    "down_upper_bound": "只知道它在这个时间之前已经不在了，确切的挂掉时间没看到；裸进程每 15 秒查看一次，其间的多次重启只记一次",
-    "count_only": "只看到重启次数增加，挂掉时间不知道；拉起时间是这次运行的开始时间"
+    "down_upper_bound": "此时已确认进程停止，具体停止时间未知。每 15 秒检查一次独立进程，间隔内的多次重启仅记录一次。",
+    "count_only": "仅检测到重启次数增加，停止时间未知。启动时间为当前进程的启动时间。"
   },
   "form": {
     "systemd": "服务",
@@ -74,6 +80,7 @@
     "pod": "Pod"
   },
   "coverage": {
+    "through": "采集进度截至 {{time}}，此后的记录可能延迟。",
     "line": "{{host}} · {{form}}：{{reason}}",
     "partial": "重启数据不完整，部分重启可能未被记录。",
     "partialEmpty": "重启数据不完整，已采集时段内未发现重启记录。",

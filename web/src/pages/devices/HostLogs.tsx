@@ -14,14 +14,14 @@ import { Missing, Rows } from './blocks';
 const shown = 8;
 
 /** The latest lines this machine logged in the page's range, with how many there were in all. */
-export function HostLogs({ host, range, seconds }: { host: string; range: TimeRange; seconds: number }) {
+export function HostLogs({ host, range }: { host: string; range: TimeRange }) {
   const { t } = useTranslation(['devices', 'telemetry']);
   const timeZone = useTimezone();
   const config = useTelemetryConfig();
   const query = hostLogQuery(host, config.data?.loki_service_label);
   // The same keys as the logs page, so following the link there finds these answers already in hand.
-  const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), enabled: !config.isPending, staleTime: 30_000, retry: false });
-  const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), enabled: !config.isPending, staleTime: 30_000, retry: false });
+  const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), enabled: !!config.data, staleTime: 30_000, retry: false });
+  const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), enabled: !!config.data, staleTime: 30_000, retry: false });
   const lines = (logs.data?.items ?? []).slice(0, shown);
   const total = volume.data?.count;
 
@@ -30,9 +30,11 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
       title={t('logs.title')}
       count={total}
       warning={logs.data && logs.isError ? errorMessage(logs.error) : undefined}
-      action={<Link to={scopedLogsHref({ host }, seconds)} className={`${panelLink} inline-flex items-center gap-1.5`}><ScrollText size={14} aria-hidden />{t('logs.open')}</Link>}
+      action={<Link to={scopedLogsHref({ host, from: range.start, to: range.end })} className={`${panelLink} inline-flex items-center gap-1.5`}><ScrollText size={14} aria-hidden />{t('logs.open')}</Link>}
     >
-      {logs.isError && !logs.data ? (
+      {config.isError && !config.data ? (
+        <BlockError message={errorMessage(config.error)} onRetry={() => void config.refetch()} />
+      ) : logs.isError && !logs.data ? (
         <BlockError message={errorMessage(logs.error)} onRetry={() => void logs.refetch()} />
       ) : !logs.data ? (
         <Rows count={2} height="h-5" />
@@ -40,22 +42,22 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
         <Missing>{t('logs.none')}</Missing>
       ) : (
         <div className="overflow-x-auto">
-          <table aria-label={t('logs.title')} className="w-full min-w-[520px] table-fixed border-collapse font-mono text-xs leading-5">
-            <colgroup><col className="w-[88px]" /><col className="w-[72px]" /><col className="w-[136px]" /><col /></colgroup>
+          <table aria-label={t('logs.title')} className="block w-full table-fixed border-collapse font-mono text-xs leading-5 @[620px]:table">
+            <colgroup className="hidden @[620px]:table-column-group"><col className="w-[88px]" /><col className="w-[72px]" /><col className="w-[136px]" /><col /></colgroup>
             <thead className="sr-only">
               <tr><th>{t('logs.time')}</th><th>{t('logs.level')}</th><th>{t('logs.service')}</th><th>{t('logs.message')}</th></tr>
             </thead>
-            <tbody>
+            <tbody className="block @[620px]:table-row-group">
               {lines.map((line, index) => (
-                <tr key={`${index}-${line.time}`} className="border-t border-panel-2 align-top first:border-t-0">
-                  <td className="whitespace-nowrap py-1.5 pl-4 pr-2 text-dim">
+                <tr key={`${index}-${line.time}`} className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-baseline border-t border-panel-2 align-top first:border-t-0 @[620px]:table-row">
+                  <td className="whitespace-nowrap py-1.5 pl-4 pr-2 text-muted">
                     <Tooltip content={formatTime(line.time, timeZone, 'date')}><span tabIndex={0}>{formatTime(line.time, timeZone, 'time')}</span></Tooltip>
                   </td>
                   <td className="px-2 py-1.5">{line.level ? <StatusPill tone={logLevelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
                   <td className="truncate px-2 py-1.5 text-muted">{line.service || '—'}</td>
-                  <td className="py-1.5 pl-2 pr-4">
+                  <td className="col-span-full min-w-0 px-4 pb-2 @[620px]:py-1.5 @[620px]:pl-2">
                     <Tooltip content={<span className="break-all font-mono">{line.line}</span>}>
-                      <span tabIndex={0} className="block truncate rounded-sm outline-offset-2">{line.line}</span>
+                      <span tabIndex={0} className="line-clamp-2 rounded-sm outline-offset-2 [overflow-wrap:anywhere] @[620px]:block @[620px]:truncate">{line.line}</span>
                     </Tooltip>
                   </td>
                 </tr>

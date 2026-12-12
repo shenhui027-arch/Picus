@@ -38,7 +38,7 @@ function Ports({ ports }: { ports: ContainerPort[] | null }) {
 }
 
 /** The one sentence for how collection stands when it did not succeed (off, failed, never reported), or that the list was empty. */
-function StateLine({ data, panel = false }: { data: HostContainers; panel?: boolean }) {
+function StateLine({ data, panel = false, historical }: { data: HostContainers; panel?: boolean; historical?: boolean }) {
   const { t } = useTranslation('devices');
   const line = 'text-[13px] leading-5';
   switch (data.state) {
@@ -57,14 +57,14 @@ function StateLine({ data, panel = false }: { data: HostContainers; panel?: bool
       if (data.items.length) return <p className={`${line} text-muted`}>{t('containers.unconfirmed')}</p>;
       return panel ? <Missing>{t('containers.unknown')}</Missing> : <p className={`${line} text-dim`}>{t('containers.unknown')}</p>;
     default: {
-      const empty = t(data.stale ? 'containers.noneRecorded' : 'containers.none');
+      const empty = t(historical ? 'containers.noneRecorded' : 'containers.none');
       return panel ? <Missing>{empty}</Missing> : <p className={`${line} text-muted`}>{empty}</p>;
     }
   }
 }
 
 /** The containers on one host, as its Edge last listed them. */
-export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { deviceId: number; timezone: string | undefined; variant?: 'section' | 'panel' }) {
+export function ContainersPanel({ deviceId, timezone, variant = 'section', offline = false }: { deviceId: number; timezone: string | undefined; variant?: 'section' | 'panel'; offline?: boolean }) {
   const { t } = useTranslation('devices');
   const query = useHostContainers(deviceId);
   const data = query.data;
@@ -76,7 +76,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
   const refreshStale = data && query.isError ? t('stale') : undefined;
 
   // The API returns retained topology records even when the latest collection failed.
-  const historical = data && (data.state !== 'collected' || data.stale || query.isError);
+  const historical = data && (offline || data.state !== 'collected' || data.stale || query.isError);
   const running = all.filter(item => item.state === 'running').length;
   const exited = all.filter(item => item.state === 'exited').length;
   const other = all.length - running - exited;
@@ -166,7 +166,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
       <HomePanel title={t('containers.title')} warning={refreshStale} action={notice}>
         {query.isPending && <Rows count={3} height="h-7" />}
         {query.isError && !data && <BlockError message={t('containers.loadFailed', { reason: query.error.message })} onRetry={() => void query.refetch()} />}
-        {data && all.length === 0 && <StateLine data={data} panel />}
+        {data && all.length === 0 && <StateLine data={data} panel historical={historical} />}
         {summary}
         {table && <div className="ui-reveal overflow-x-auto">{table}</div>}
         {expandToggle && <div className="border-t border-panel-2 px-4 py-2.5">{expandToggle}</div>}
@@ -196,7 +196,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section' }: { d
       {query.isError && !data && (
         <BlockError message={t('containers.loadFailed', { reason: query.error.message })} onRetry={() => void query.refetch()} retryLabel={t('list.retry')} className="px-0 py-1" />
       )}
-      {data && all.length === 0 && <StateLine data={data} />}
+      {data && all.length === 0 && <StateLine data={data} historical={historical} />}
       {summary}
       {table && <div className="ui-reveal -mx-4 overflow-x-auto">{table}</div>}
       {expandToggle}
