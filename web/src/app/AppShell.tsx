@@ -4,6 +4,7 @@ import {
   ChevronsUpDown,
   List,
   LogOut,
+  MapPin,
   Menu,
   MessageSquare,
   PanelLeftClose,
@@ -301,8 +302,7 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
   const expandedGroups = useExpandedGroups();
   const scrollRef = useRef<HTMLDivElement>(null);
   const folded = useSidebarFolded() && foldable;
-  const site = info.data?.site.name;
-  const subtitle = site || t(`roles.${user.role}`);
+  const role = t(`roles.${user.role}`);
   const name = user.display_name || user.username;
   const countsMap = countsQuery.data?.items ?? {};
 
@@ -345,7 +345,7 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
               <Monogram name={name} round className="!size-8" />
               <span className="nav-copy min-w-0 flex-1 text-left">
                 <strong className="block truncate">{name}</strong>
-                <span className="block truncate text-xs text-dim">{subtitle}</span>
+                <span className="block truncate text-xs text-dim">{role}</span>
               </span>
               <ChevronsUpDown size={15} aria-hidden className="nav-copy shrink-0 text-dim" />
             </DropdownMenuTrigger>
@@ -354,7 +354,7 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
             sideOffset={folded ? 14 : 6} className="nav-account-menu">
             <DropdownMenuLabel>
               <strong className="block truncate text-sm text-fg">{name}</strong>
-              <span className="block truncate">{site ? `${site} · ` : ''}{t(`roles.${user.role}`)}</span>
+              <span className="block truncate">{role}</span>
             </DropdownMenuLabel>
             <DropdownMenuItem onSelect={() => navigate('/settings/account')}>
               <UserRound size={15} aria-hidden />{t('userMenu.account')}
@@ -447,6 +447,7 @@ function NarrowBar({ user }: { user: User }) {
 /** The console frame: the sidebar (or its folded rail) on the left, the current page in the middle, the assistant drawer on the right when open. */
 export function AppShell({ user }: { user: User }) {
   const { t } = useTranslation();
+  const site = useSystemInfo().data?.site.name.trim();
   const narrow = useNarrow();
   const folded = useSidebarFolded();
   useFoldShortcut(!narrow);
@@ -454,6 +455,13 @@ export function AppShell({ user }: { user: User }) {
   const section = pathname.split('/')[1];
   const reportDetail = Boolean(matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname));
   const content = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!site) return;
+    const title = document.title;
+    document.title = `${site} · ${title}`;
+    return () => { document.title = title; };
+  }, [site]);
+
   // A selected home row restores its own position. Filters and same-page anchors keep the current scroll.
   const returningToRow = pathname === '/' && new URLSearchParams(search).has('incident');
   useLayoutEffect(() => {
@@ -475,6 +483,12 @@ export function AppShell({ user }: { user: User }) {
       )}
       <div className={`flex min-w-0 flex-1 flex-col ${reportDetail ? 'print:block' : ''}`}>
         {narrow && <NarrowBar user={user} />}
+        {site && (
+          <div className="flex shrink-0 items-center gap-2 bg-accent-soft px-(--page-gutter) py-1.5 text-[13px] font-semibold leading-5 text-accent-text print:hidden">
+            <MapPin size={15} aria-hidden className="shrink-0" />
+            <span className="truncate" title={site}>{site}</span>
+          </div>
+        )}
         {user.initial_password && (
           <div role="status" className="nav-password-notice print:hidden">
             <TriangleAlert size={14} aria-hidden className="shrink-0 text-warn" />
