@@ -30,54 +30,31 @@ export function OverviewCard({
   detail?: ReactNode;
   footer?: ReactNode;
   action: string;
-  /** A small chart beside the number: how the count splits, or how full something is. */
+  /** Distribution of the available samples. */
   visual?: ReactNode;
 }) {
-  const iconTone = !live
-    ? 'bg-panel-2/70 text-dim'
-    : badge?.tone === 'bad'
-      ? 'bg-bad-soft text-bad-text'
-      : badge?.tone === 'warn'
-        ? 'bg-warn-soft text-warn'
-        : 'bg-accent-soft text-accent-text';
-
   return (
-    <Link
-      to={to}
-      className="group motion-fast flex min-h-[156px] min-w-0 flex-col rounded-[10px] border border-line bg-panel p-4 transition-[background-color,border-color,transform] hover:-translate-y-px hover:border-line-strong hover:bg-panel-2/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    <Tooltip
+      disabled={!detail && !footer}
+      content={<>{detail}{footer && <span className="block">{footer}</span>}</>}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${iconTone}`}>
-            <Icon size={16} strokeWidth={1.8} aria-hidden />
-          </span>
-          <span className="truncate text-sm font-semibold text-fg">{label}</span>
-        </div>
-        {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
-      </div>
-
-      <div className="my-3 flex min-h-[52px] items-center justify-between gap-3">
-        <div className="flex items-baseline gap-2">
-          <span className={`text-[28px] font-semibold leading-none tabular-nums tracking-tight ${live ? 'text-fg' : 'text-dim'}`}>{value}</span>
-          {unit && <span className="text-xs text-dim">{unit}</span>}
-        </div>
-        {visual}
-      </div>
-
-      <div className="mt-auto flex flex-col gap-2 border-t border-panel-2 pt-2.5 text-xs">
-        {detail && (
-          <Tooltip content={detail} disabled={typeof detail !== 'string'}>
-            <div className="truncate text-muted">{detail}</div>
-          </Tooltip>
-        )}
-        <div className="flex items-center justify-between gap-2 text-dim">
-          <span className="min-w-0 truncate">{footer}</span>
-          <span className="motion-fast inline-flex shrink-0 items-center gap-1 font-medium text-muted group-hover:translate-x-0.5 group-hover:text-fg">
-            {action}
-            <ArrowRight size={13} aria-hidden />
-          </span>
-        </div>
-      </div>
-    </Link>
+      <Link to={to} className="overview-module">
+        <span className="overview-module-name">
+          <Icon size={16} strokeWidth={1.75} aria-hidden />
+          <span>{label}</span>
+          <span className={live ? 'sr-only' : 'overview-module-action'}>{action}</span>
+          <ArrowRight size={14} aria-hidden />
+        </span>
+        <span className="overview-module-value">
+          <span className={live ? 'text-fg' : 'text-dim'}>{value}</span>
+          {unit && <span className="text-muted">{unit}</span>}
+          {visual}
+        </span>
+        <span className="overview-module-state">
+          {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
+          <span className="min-w-0 truncate text-muted">{detail || footer}</span>
+        </span>
+      </Link>
+    </Tooltip>
   );
 }

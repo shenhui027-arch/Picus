@@ -1,12 +1,12 @@
-import { useIsFetching, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { RefreshCw } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { canAccessItem, primaryNavItems, type NavGroupKey, type NavItem } from '../../app/nav';
 import { useNavCounts, type NavCountEntry, type NavCountState, type NavCountValues } from '../../app/navApi';
 import { useCanOperate, useComponents, useIsAdmin, useMe, useTimezone, type ComponentStatus } from '../../lib/session';
-import { Ago, Button, Donut, Gauge, PageHeader, PinnedPage, WarningBanner, type ChartSegment, type Tone } from '../../ui';
+import { Ago, Button, StackBar, PageHeader, PinnedPage, WarningBanner, type ChartSegment, type Tone } from '../../ui';
 import { useSkills } from '../skills/api';
 import { useHomeAssets, useHomeChanges, type Asset, type AssetKind, type Change } from '../home/api';
 import { useAuditActionName } from '../home/parts';
@@ -14,6 +14,7 @@ import { AssetsDashboard } from './AssetsDashboard';
 import { AutomationDashboard, inspectionRunTone, useAutomationLists, wfDotTone } from './AutomationDashboard';
 import { ObserveDashboard } from './ObserveDashboard';
 import { OverviewCard } from './OverviewCard';
+import './overview.css';
 
 type OverviewGroup = Exclude<NavGroupKey, 'assistant'>;
 
@@ -49,6 +50,7 @@ function assetSummaryTone(asset?: Asset): Tone | null {
   if (asset.bad > 0) return 'bad';
   if (asset.warn > 0) return 'warn';
   if (asset.unknown > asset.total / 2) return 'neutral';
+  if (asset.partial) return 'neutral';
   if (asset.ok === asset.total && asset.total > 0) return 'ok';
   return 'neutral';
 }
@@ -65,7 +67,6 @@ function moduleBadge(
     const affected = counts.affected ?? 0;
     if (down > 0) return { tone: 'bad', label: t('overview.badges.down', { count: down }) };
     if (affected > 0) return { tone: 'warn', label: t('overview.badges.affected', { count: affected }) };
-    return { tone: 'ok', label: t('overview.badges.healthy') };
   }
   if (item.key === 'security' && counts) {
     const highRisk = counts.high_risk ?? 0;
@@ -75,6 +76,7 @@ function moduleBadge(
   if (item.key === 'approvals') {
     return { tone: 'warn', label: t('overview.badges.pending') };
   }
+  if (asset?.state === 'error' || asset?.stale) return { tone: 'warn', label: t('overview.badges.partial') };
   const assetTone = assetSummaryTone(asset);
   if (assetTone) {
     if (assetTone === 'bad') return { tone: 'bad', label: t('overview.badges.abnormal') };
@@ -84,7 +86,7 @@ function moduleBadge(
     if (asset && asset.unknown > asset.total / 2) return { tone: 'neutral', label: t('overview.badges.unknownMajority') };
     return { tone: 'neutral', label: t('overview.badges.partial') };
   }
-  return { tone: 'ok', label: t('overview.badges.ready') };
+  return { tone: 'neutral', label: t('overview.badges.ready') };
 }
 
 function latestChangeFor(key: string, changes: Change[] | null | undefined): Change | undefined {
@@ -109,7 +111,7 @@ function setupTargetFor(key: string): string {
 
 const toneOrder: Tone[] = ['ok', 'info', 'warn', 'bad', 'neutral'];
 
-/** Latest-run outcomes counted by tone, in a fixed order so the ring reads the same every time. */
+/** Latest-run outcomes counted by tone, in a fixed order so the bar reads the same every time. */
 function toneSegments(tones: Tone[], t: TFunction): ChartSegment[] {
   return toneOrder.map(tone => ({ tone, value: tones.filter(item => item === tone).length, label: t(`overview.chart.run.${tone}`) }));
 }
@@ -117,15 +119,6 @@ function toneSegments(tones: Tone[], t: TFunction): ChartSegment[] {
 /** How a module's count splits, when there is something to split. */
 function moduleSegments(key: string, counts: NavCountValues, asset: Asset | undefined, runTones: Tone[] | undefined, t: TFunction): ChartSegment[] | null {
   const total = counts.total ?? 0;
-  if (key === 'services' && total > 0) {
-    const down = counts.down ?? 0;
-    const affected = counts.affected ?? 0;
-    return [
-      { tone: 'ok', value: Math.max(0, total - down - affected), label: t('overview.chart.healthy') },
-      { tone: 'warn', value: affected, label: t('overview.chart.degraded') },
-      { tone: 'bad', value: down, label: t('overview.chart.down') },
-    ];
-  }
   if (key === 'security' && total > 0) {
     const high = counts.high_risk ?? 0;
     return [
@@ -133,7 +126,7 @@ function moduleSegments(key: string, counts: NavCountValues, asset: Asset | unde
       { tone: 'warn', value: Math.max(0, total - high), label: t('overview.chart.otherRisk') },
     ];
   }
-  if (asset && asset.total > 0) {
+  if (asset?.state === 'ok' && !asset.stale && asset.total > 0) {
     return [
       { tone: 'ok', value: asset.ok, label: t('overview.chart.healthy') },
       { tone: 'warn', value: asset.warn, label: t('overview.chart.warn') },
@@ -146,11 +139,12 @@ function moduleSegments(key: string, counts: NavCountValues, asset: Asset | unde
 }
 
 /** How many of the skills are switched on, as a share. */
-function SkillsGauge() {
+function SkillsEnabled() {
   const { t } = useTranslation();
   const items = useSkills().data?.items ?? [];
   if (items.length === 0) return null;
-  return <Gauge ratio={items.filter(skill => skill.enabled).length / items.length} size={52} label={t('overview.chart.enabled')} />;
+  const enabled = items.filter(skill => skill.enabled).length;
+  return <span className="overview-enabled text-muted">{t('overview.dashboard.skillsEnabledSummary', { enabled, total: items.length })}</span>;
 }
 
 /** One module of the group as a card: its count and health when it has data, otherwise how to get it going. */
@@ -251,7 +245,7 @@ function ModuleCard({
   return (
     <OverviewCard
       to={to}
-      visual={segments ? <Donut segments={segments} size={52} /> : live && item.key === 'skills' ? <SkillsGauge /> : null}
+      visual={segments ? <StackBar segments={segments} /> : live && item.key === 'skills' ? <SkillsEnabled /> : null}
       icon={item.icon}
       label={t(item.labelKey)}
       badge={badge}
@@ -266,14 +260,14 @@ function ModuleCard({
 }
 
 export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation(['common', 'home']);
   const queryClient = useQueryClient();
   const { data: user } = useMe();
   const countsQuery = useNavCounts();
   const componentsQuery = useComponents();
   const assetsQuery = useHomeAssets();
   const changesQuery = useHomeChanges();
-  const fetchingActive = useIsFetching() > 0;
+  const [refreshing, setRefreshing] = useState(false);
 
   const parent = primaryNavItems.find(item => item.group === group);
   const children = useMemo(
@@ -299,50 +293,59 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
     workflows: workflowsQuery.data?.items.flatMap(wf => (wf.last_run ? [wfDotTone[wf.last_run.status]] : [])),
     inspections: inspectionsQuery.data?.items.flatMap(task => (task.last_run ? [inspectionRunTone(task.last_run)] : [])),
   };
-  // One row of module cards on a wide screen, so the dashboard below keeps most of the height.
-  const columns: Record<number, string> = { 4: 'xl:grid-cols-4', 5: 'xl:grid-cols-5' };
-  const grid = `grid grid-cols-1 gap-4 sm:grid-cols-2 ${columns[children.length] ?? 'xl:grid-cols-3'}`;
 
-  // One screen on a wide display: the module cards keep their height, the dashboard takes the rest and its panels
-  // scroll inside. Narrower screens scroll the page as before.
+  async function refresh() {
+    const keys =
+      group === 'observe'
+        ? [['telemetry', 'services'], ['assets', 'services'], ['topology', 'graph'], ['home', 'incidents']]
+        : group === 'assets'
+          ? [['devices'], ['assets', 'middleware'], ['host-security', 'findings']]
+          : [['actions', 'approvals'], ['workflows', 'list'], ['inspections', 'tasks'], ['skills']];
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        countsQuery.refetch(),
+        assetsQuery.refetch(),
+        changesQuery.refetch(),
+        componentsQuery.refetch(),
+        ...keys.map(queryKey => queryClient.refetchQueries({ queryKey, type: 'active' })),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  const title = t(`nav.${group}`);
+  const partial =
+    changesQuery.isError ||
+    changesQuery.data?.sources?.some(source => source.state === 'error') ||
+    (group !== 'automation' && assetsQuery.isError) ||
+    (group === 'observe' && componentsQuery.isError);
   return (
     <PinnedPage
+      scrollKey={group}
       header={
-        <>
-      <PageHeader
-        title={t(`nav.${group}`)}
-        actions={
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              void countsQuery.refetch();
-              void assetsQuery.refetch();
-              void changesQuery.refetch();
-              void componentsQuery.refetch();
-              const keys =
-                group === 'observe'
-                  ? [['telemetry', 'services'], ['topology', 'graph'], ['home', 'incidents']]
-                  : group === 'assets'
-                    ? [['devices'], ['assets', 'middleware'], ['host-security', 'findings']]
-                    : [['actions', 'approvals'], ['workflows', 'list'], ['inspections', 'tasks'], ['skills']];
-              for (const queryKey of keys) {
-                void queryClient.refetchQueries({ queryKey, type: 'active' });
-              }
-            }}
-          >
-            <RefreshCw size={14} className={countsQuery.isFetching || fetchingActive ? 'animate-spin' : undefined} aria-hidden />
-            {t('overview.refresh')}
-          </Button>
-        }
-      />
-          {countsQuery.isError && <WarningBanner title={t('overview.loadError')} />}
-        </>
+        <PageHeader
+          className="overview-header"
+          title={title}
+          actions={
+            <Button variant="secondary" onClick={refresh} disabled={refreshing} aria-busy={refreshing}>
+              <RefreshCw size={15} className={refreshing ? 'animate-spin' : undefined} aria-hidden />
+              {t('overview.refresh')}
+            </Button>
+          }
+        />
       }
     >
-        <div className={grid}>
+      <div className="overview-page">
+        {countsQuery.isError ? (
+          <WarningBanner title={t('overview.loadError')} />
+        ) : partial ? (
+          <WarningBanner title={t('home:refresh.failed')} />
+        ) : null}
+        <nav aria-label={title} aria-busy={loading} className="overview-modules" data-count={children.length}>
           {loading
-            ? children.map(child => <div key={child.key} aria-hidden className="ui-skeleton h-[156px] rounded-[10px] border border-line" />)
+            ? children.map(child => <div key={child.key} aria-hidden className="ui-skeleton overview-module" />)
             : children.map(child => (
                 <ModuleCard
                   key={child.key}
@@ -357,17 +360,13 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
                   runTones={runTonesByModule[child.key]}
                 />
               ))}
-        </div>
-
-        {!loading && (
-          <div className="flex min-w-0 flex-col xl:min-h-0 xl:flex-1">
-            {group === 'observe' && <ObserveDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-            {group === 'assets' && <AssetsDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-            {group === 'automation' && (
-              <AutomationDashboard countItems={countItems} changes={changesQuery.data?.items} canConfigure={canConfigure} />
-            )}
-          </div>
+        </nav>
+        {!loading && group === 'observe' && <ObserveDashboard countItems={countItems} changes={changesQuery.data?.items} />}
+        {!loading && group === 'assets' && <AssetsDashboard countItems={countItems} changes={changesQuery.data?.items} />}
+        {!loading && group === 'automation' && (
+          <AutomationDashboard countItems={countItems} changes={changesQuery.data?.items} canConfigure={canConfigure} />
         )}
+      </div>
     </PinnedPage>
   );
 }

@@ -6,13 +6,14 @@ import { canVisitPath } from '../../app/nav';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { useMe, useTimezone } from '../../lib/session';
-import { Ago, Badge, BlockError, gridRow, LegendItem, Meter, StackBar, StatusDot, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, Badge, gridRow, LegendItem, Meter, StackBar, StatusDot, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
+import { OverviewPanel } from './OverviewPanel';
 import { endpointText, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
 import { LivenessBadge } from '../devices/blocks';
 import { currentMetrics, DeviceStatus } from '../devices/status';
 import type { Change } from '../home/api';
-import { CardSummary, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
+import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
 import { type Finding, type Level } from '../security/api';
 import { allRuleNamespaces, LevelBadge, useRuleText } from '../security/parts';
 import { typeName } from '../topology/format';
@@ -79,36 +80,14 @@ function HostsOverviewPanel({
   loading,
   error,
   onRetry,
-  scrollHeight,
-  scrollAt,
-  className,
 }: {
   items: Device[];
   loading: boolean;
   error?: boolean;
   onRetry?: () => void;
-  scrollHeight?: PanelHeight;
-  scrollAt?: PanelHeightBreak;
-  className?: string;
 }) {
   const { t } = useTranslation(['common', 'devices']);
   const timezone = useTimezone();
-
-  if (loading) {
-    return (
-      <HomePanel title={t('overview.dashboard.hostsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
-        <SkeletonRows rows={3} />
-      </HomePanel>
-    );
-  }
-  if (error && items.length === 0) {
-    return (
-      <HomePanel title={t('overview.dashboard.hostsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
-        <BlockError message={t('loadFailed')} onRetry={onRetry} />
-      </HomePanel>
-    );
-  }
-  if (items.length === 0) return null;
 
   const abnormal = items.filter(device => device.health !== 'ok').length;
   const online = items.filter(device => device.health !== 'offline').length;
@@ -125,14 +104,15 @@ function HostsOverviewPanel({
   const avgDisk = averagePercent(hostMetrics.map(m => m?.disk_percent));
 
   return (
-    <HomePanel
+    <OverviewPanel
+      loading={loading}
+      error={error}
+      empty={items.length === 0}
+      onRetry={onRetry}
       title={t('overview.dashboard.hostsTitle')}
       count={items.length}
-      scrollHeight={scrollHeight}
-      scrollAt={scrollAt}
-      className={className}
       action={
-        <span className="flex items-center gap-3">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {abnormal > 0 && (
             <Link to="/devices?health=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
               <StatusDot tone="bad" size="xs" />
@@ -146,17 +126,17 @@ function HostsOverviewPanel({
         </span>
       }
     >
-      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] 2xl:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
+      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] @[680px]:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
         {sorted.map(device => {
           const metrics = currentMetrics(device);
           const waiting = device.health === 'offline' && device.last_seen_at === null;
           return (
             <li key={device.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
-              <Link to={`/devices/hosts/${device.id}`} data-quiet-focus className={cx(gridRow, 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}>
+              <Link to={`/devices/hosts/${device.id}`} data-quiet-focus className={cx(gridRow, 'overview-row')}>
                 <StatusDot tone={waiting ? 'neutral' : hostDotTone[device.health]} size="xs" />
-                <span className="flex min-w-0 items-baseline gap-2.5">
+                <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
-                  {device.primary_ip && <span className="hidden shrink-0 font-mono text-xs text-dim 2xl:inline">{device.primary_ip}</span>}
+                  {device.primary_ip && <span className="truncate font-mono text-xs text-dim">{device.primary_ip}</span>}
                 </span>
                 <TagCell>
                   {device.health === 'offline' ? (
@@ -165,12 +145,12 @@ function HostsOverviewPanel({
                     <DeviceStatus device={device} />
                   )}
                 </TagCell>
-                <span className="hidden items-center gap-3 @[520px]:flex">
+                <span className="overview-meters col-span-full mt-1 flex items-center justify-between gap-2 @[520px]:col-auto @[520px]:mt-0">
                   <Meter label={t('overview.dashboard.cpu')} value={metrics?.cpu_percent} />
                   <Meter label={t('overview.dashboard.mem')} value={metrics?.memory_percent} />
                   <Meter label={t('overview.dashboard.disk')} value={metrics?.disk_percent} />
                 </span>
-                <span className="hidden text-right 2xl:block">
+                <span className="hidden text-right @[680px]:block">
                   {device.last_seen_at && <Ago at={device.last_seen_at} timezone={timezone} className="whitespace-nowrap text-xs tabular-nums text-dim" />}
                 </span>
               </Link>
@@ -195,7 +175,7 @@ function HostsOverviewPanel({
           <span className="tabular-nums">{t('overview.dashboard.avgUsage', { cpu: avgCpu, mem: avgMem, disk: avgDisk })}</span>
         </CardSummary>
       ) : null}
-    </HomePanel>
+    </OverviewPanel>
   );
 }
 
@@ -205,38 +185,16 @@ function SecurityFindingsPanel({
   loading,
   error,
   onRetry,
-  scrollHeight,
-  scrollAt,
-  className,
 }: {
   items: Finding[];
   total: number;
   loading: boolean;
   error?: boolean;
   onRetry?: () => void;
-  scrollHeight?: PanelHeight;
-  scrollAt?: PanelHeightBreak;
-  className?: string;
 }) {
   const { t } = useTranslation(['common', 'security']);
   const timezone = useTimezone();
   const ruleText = useRuleText();
-
-  if (loading) {
-    return (
-      <HomePanel title={t('overview.dashboard.securityFindingsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
-        <SkeletonRows rows={3} />
-      </HomePanel>
-    );
-  }
-  if (error && items.length === 0) {
-    return (
-      <HomePanel title={t('overview.dashboard.securityFindingsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
-        <BlockError message={t('loadFailed')} onRetry={onRetry} />
-      </HomePanel>
-    );
-  }
-  if (items.length === 0) return null;
 
   const sorted = [...items].sort((a, b) => levelRank[a.level] - levelRank[b.level]);
   const highRisk = sorted.filter(f => f.level === 'critical' || f.level === 'high').length;
@@ -247,12 +205,13 @@ function SecurityFindingsPanel({
   }));
 
   return (
-    <HomePanel
+    <OverviewPanel
+      loading={loading}
+      error={error}
+      empty={items.length === 0}
+      onRetry={onRetry}
       title={t('overview.dashboard.securityFindingsTitle')}
       count={total}
-      scrollHeight={scrollHeight}
-      scrollAt={scrollAt}
-      className={className}
       action={
         <Link to="/security" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
           <span>{t('overview.dashboard.allFindings')}</span>
@@ -263,6 +222,9 @@ function SecurityFindingsPanel({
       <div className="flex flex-col gap-2 border-b border-panel-2 px-4 py-3">
         <StackBar segments={levelSegments} />
         <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {total > sorted.length && (
+            <span className="text-xs tabular-nums text-muted">{t('overview.dashboard.listTruncated', { shown: sorted.length, total })}</span>
+          )}
           {levelSegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
         </div>
       </div>
@@ -271,17 +233,17 @@ function SecurityFindingsPanel({
           const text = ruleText(finding.rule_id, finding.category);
           return (
             <li key={finding.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
-              <Link to={`/security?finding=${finding.id}`} data-quiet-focus className={cx(gridRow, 'items-start', 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}>
+              <Link to={`/security?finding=${finding.id}`} data-quiet-focus className={cx(gridRow, 'items-start', 'overview-row')}>
                 <span className="pt-0.5">
                   <TagCell>
                     <LevelBadge level={finding.level} />
                   </TagCell>
                 </span>
                 <span className="min-w-0">
-                  <span className="flex items-baseline gap-2">
+                  <span className="flex min-w-0 flex-col @[480px]:flex-row @[480px]:items-baseline @[480px]:gap-2">
                     <span className="min-w-0 truncate font-medium text-fg">{text.title}</span>
                     {finding.device_name && (
-                      <span className="shrink-0 font-mono text-xs text-muted">{finding.device_name}</span>
+                      <span className="truncate font-mono text-xs text-muted @[480px]:max-w-[38%] @[480px]:shrink-0">{finding.device_name}</span>
                     )}
                   </span>
                   {finding.summary && (
@@ -300,11 +262,7 @@ function SecurityFindingsPanel({
           );
         })}
       </ul>
-      {total > sorted.length ? (
-        <CardSummary>
-          <span className="tabular-nums">{t('overview.dashboard.listTruncated', { shown: sorted.length, total })}</span>
-        </CardSummary>
-      ) : sorted.length <= 4 ? (
+      {total === sorted.length && sorted.length <= 4 ? (
         <CardSummary>
           <span className="tabular-nums">{t('overview.dashboard.findingsSummary', { total })}</span>
           {highRisk > 0 && (
@@ -312,7 +270,7 @@ function SecurityFindingsPanel({
           )}
         </CardSummary>
       ) : null}
-    </HomePanel>
+    </OverviewPanel>
   );
 }
 
@@ -322,36 +280,14 @@ function MiddlewareOverviewPanel({
   loading,
   error,
   onRetry,
-  scrollHeight,
-  scrollAt,
-  className,
 }: {
   items: MiddlewareInstance[];
   total: number;
   loading: boolean;
   error?: boolean;
   onRetry?: () => void;
-  scrollHeight?: PanelHeight;
-  scrollAt?: PanelHeightBreak;
-  className?: string;
 }) {
   const { t } = useTranslation(['common', 'topology']);
-
-  if (loading) {
-    return (
-      <HomePanel title={t('common:overview.dashboard.middlewareTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
-        <SkeletonRows rows={3} />
-      </HomePanel>
-    );
-  }
-  if (error && items.length === 0) {
-    return (
-      <HomePanel title={t('common:overview.dashboard.middlewareTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
-        <BlockError message={t('common:loadFailed')} onRetry={onRetry} />
-      </HomePanel>
-    );
-  }
-  if (items.length === 0) return null;
 
   const sorted = [...items]
     .sort((a, b) => {
@@ -367,12 +303,13 @@ function MiddlewareOverviewPanel({
   const unknown = sorted.length - up - down;
 
   return (
-    <HomePanel
+    <OverviewPanel
+      loading={loading}
+      error={error}
+      empty={items.length === 0}
+      onRetry={onRetry}
       title={t('common:overview.dashboard.middlewareTitle')}
       count={total}
-      scrollHeight={scrollHeight}
-      scrollAt={scrollAt}
-      className={className}
       action={
         <Link to="/devices/middleware" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
           <span>{t('common:overview.dashboard.allMiddleware')}</span>
@@ -380,24 +317,22 @@ function MiddlewareOverviewPanel({
         </Link>
       }
     >
-      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2.5 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
+      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[560px]:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
         {sorted.map(item => {
           const endpoint = item.address || (item.peer_endpoints ?? []).map(endpointText)[0] || '';
           const dependents = item.dependents?.length ?? 0;
           return (
             <li key={item.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
-              <Link to={`/devices/middleware/${item.id}`} data-quiet-focus className={cx(gridRow, 'motion-fast px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}>
+              <Link to={`/devices/middleware/${item.id}`} data-quiet-focus className={cx(gridRow, 'overview-row')}>
                 <StatusDot tone={livenessDotTone[item.liveness]} size="xs" />
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 truncate font-mono font-medium text-fg">{item.name}</span>
-                  <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">
+                <span className="min-w-0">
+                  <span className="block truncate font-mono font-medium text-fg">{item.name}</span>
+                  <span className="block truncate text-xs text-muted">
                     {typeName(item.kind, item.subtype)}
+                    {(item.host?.name || endpoint) && <span className="ml-2 font-mono text-dim">{item.host?.name || endpoint}</span>}
                   </span>
                 </span>
-                <span className="max-w-[140px] truncate font-mono text-xs">
-                  {item.host?.name ? <span className="text-muted">{item.host.name}</span> : <span className="text-dim">{endpoint}</span>}
-                </span>
-                <span className="hidden whitespace-nowrap text-xs text-dim sm:block">
+                <span className="hidden whitespace-nowrap text-xs text-dim @[560px]:block">
                   {dependents > 0 ? t('common:overview.dashboard.dependents', { count: dependents }) : ''}
                 </span>
                 <span className="justify-self-end">
@@ -417,7 +352,7 @@ function MiddlewareOverviewPanel({
           <span className="tabular-nums">{t('common:overview.dashboard.middlewareSummary', { up, down, unknown })}</span>
         </CardSummary>
       ) : null}
-    </HomePanel>
+    </OverviewPanel>
   );
 }
 
@@ -435,24 +370,16 @@ function changeTarget(change: Change, role?: string): string | null {
 
 function AssetChangesPanel({
   changes,
-  scrollHeight,
-  scrollAt,
-  className,
 }: {
   changes: Change[];
-  scrollHeight?: PanelHeight;
-  scrollAt?: PanelHeightBreak;
-  className?: string;
 }) {
   const { t } = useTranslation(['common', 'home']);
   const timezone = useTimezone();
   const auditActionName = useAuditActionName();
   const role = useMe().data?.role;
 
-  if (changes.length === 0) return null;
-
   return (
-    <HomePanel title={t('common:overview.dashboard.recentAssetChanges')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
+    <OverviewPanel title={t('common:overview.dashboard.recentAssetChanges')}>
       <ul className="py-1.5">
         {changes.map(change => {
           const to = changeTarget(change, role);
@@ -463,8 +390,8 @@ function AssetChangesPanel({
           const row = (
             <span className="flex min-w-0 flex-1 items-center gap-2.5">
               <Ago at={change.at} timezone={timezone} className="w-16 shrink-0 truncate text-right text-xs tabular-nums text-dim" />
-              <span aria-hidden className="relative flex w-1.5 shrink-0 justify-center">
-                <span className="absolute -bottom-2 -top-2 w-px bg-line group-first:top-2 group-last:bottom-auto group-last:h-3.5" />
+              <span aria-hidden className="relative flex w-1.5 shrink-0 self-stretch items-center justify-center">
+                <span className="absolute -bottom-4 -top-4 w-px bg-line group-first:top-1/2 group-last:bottom-1/2" />
                 <StatusDot tone={change.action === 'edge.offline' ? 'warn' : 'neutral'} size="xs" className="relative" />
               </span>
               <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
@@ -479,12 +406,12 @@ function AssetChangesPanel({
                 <Link
                   to={to}
                   data-quiet-focus
-                  className="motion-fast flex px-4 py-1.5 transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+                  className="flex overview-row"
                 >
                   {row}
                 </Link>
               ) : (
-                <div className="flex px-4 py-1.5">{row}</div>
+                <div className="flex overview-row">{row}</div>
               )}
             </li>
           );
@@ -495,7 +422,7 @@ function AssetChangesPanel({
           <span className="tabular-nums">{t('common:overview.dashboard.changesSummary', { count: changes.length })}</span>
         </CardSummary>
       )}
-    </HomePanel>
+    </OverviewPanel>
   );
 }
 
@@ -538,80 +465,39 @@ export function AssetsDashboard({
     .slice(0, 20);
 
   const hostItems = devicesQuery.data?.items ?? [];
-  const hostsLoading = hasHosts && devicesQuery.isPending && !devicesQuery.data;
-  const hostsError = hasHosts && devicesQuery.isError && !devicesQuery.data;
-  const showHosts = hostsLoading || hostsError || (hasHosts && hostItems.length > 0);
-
   const middlewareItems = middlewareQuery.data?.items ?? [];
-  const middlewareLoading = hasMiddleware && middlewareQuery.isPending && !middlewareQuery.data;
-  const middlewareError = hasMiddleware && middlewareQuery.isError && !middlewareQuery.data;
-  const showMiddleware = middlewareLoading || middlewareError || (hasMiddleware && middlewareItems.length > 0);
-
   const findingItems = findingsQuery.data?.items ?? [];
-  const findingsLoading = hasSecurity && findingsQuery.isPending && !findingsQuery.data;
-  const findingsError = hasSecurity && findingsQuery.isError && !findingsQuery.data;
-  const showSecurity = findingsLoading || findingsError || (hasSecurity && findingItems.length > 0);
-
-  const showChanges = assetChanges.length > 0;
-
-  const panelCount = [showSecurity, showHosts, showMiddleware, showChanges].filter(Boolean).length;
-  if (panelCount === 0) return null;
-
-  const spanLast = panelCount === 3;
-  const lastPanelKey = showChanges ? 'changes' : showMiddleware ? 'middleware' : showHosts ? 'hosts' : 'security';
-  const isFullRow = (key: string) => panelCount === 1 || (spanLast && lastPanelKey === key);
+  if (!hasSecurity && !hasHosts && !hasMiddleware && !assetChanges.length) return null;
 
   return (
-    <div
-      className={cx(
-        'grid grid-cols-1 gap-4 xl:h-full xl:min-h-[320px]',
-        panelCount > 1 && 'xl:grid-cols-2',
-        panelCount > 2 ? 'xl:grid-rows-[repeat(2,minmax(0,1fr))]' : 'xl:grid-rows-[minmax(0,1fr)]',
-      )}
-    >
-      {showSecurity && (
+    <div className="overview-grid overview-assets">
+      {hasSecurity && (
         <SecurityFindingsPanel
           items={findingItems}
           total={findingsQuery.data?.total ?? findingItems.length}
-          loading={findingsLoading}
-          error={findingsError}
+          loading={findingsQuery.isPending}
+          error={findingsQuery.isError}
           onRetry={() => void findingsQuery.refetch()}
-          scrollHeight="fill"
-          scrollAt={isFullRow('security') ? 'max' : 'xl'}
-          className={spanLast && lastPanelKey === 'security' ? 'xl:col-span-2' : undefined}
         />
       )}
-      {showHosts && (
+      {hasHosts && (
         <HostsOverviewPanel
           items={hostItems}
-          loading={hostsLoading}
-          error={hostsError}
+          loading={devicesQuery.isPending}
+          error={devicesQuery.isError}
           onRetry={() => void devicesQuery.refetch()}
-          scrollHeight="fill"
-          scrollAt={isFullRow('hosts') ? 'max' : 'xl'}
-          className={spanLast && lastPanelKey === 'hosts' ? 'xl:col-span-2' : undefined}
         />
       )}
-      {showMiddleware && (
+      {hasMiddleware && (
         <MiddlewareOverviewPanel
           items={middlewareItems}
           total={middlewareQuery.data?.total ?? middlewareItems.length}
-          loading={middlewareLoading}
-          error={middlewareError}
+          loading={middlewareQuery.isPending}
+          error={middlewareQuery.isError}
           onRetry={() => void middlewareQuery.refetch()}
-          scrollHeight="fill"
-          scrollAt={isFullRow('middleware') ? 'max' : 'xl'}
-          className={spanLast && lastPanelKey === 'middleware' ? 'xl:col-span-2' : undefined}
         />
       )}
-      {showChanges && (
-        <AssetChangesPanel
-          changes={assetChanges}
-          scrollHeight="fill"
-          scrollAt={isFullRow('changes') ? 'max' : 'xl'}
-          className={spanLast && lastPanelKey === 'changes' ? 'xl:col-span-2' : undefined}
-        />
-      )}
+      {assetChanges.length > 0 && <AssetChangesPanel changes={assetChanges} />}
     </div>
   );
 }
