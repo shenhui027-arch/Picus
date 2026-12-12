@@ -727,8 +727,38 @@ it('renders a verified value at its UTF-8 byte range and labels an unavailable b
   expect(html).toMatch(/<section aria-label="Host disk top usage"[^>]*col-span-12/);
   expect(html).toContain(i18n.t('reports:blocks.missingData'));
   expect(html).toContain(i18n.t('reports:detail.partialNotice'));
-  expect(html).toMatch(/<sup\b[^>]*>[\s\S]*aria-label="E1"[^>]*>1</);
+  expect(html).toContain('aria-label="Ref [1] · E1"');
   expect(html).not.toContain('workflow_step:services');
+});
+
+it('links grouped evidence aliases while keeping unavailable timeline sources read-only', () => {
+  const at = Date.parse(timestamp);
+  const snapshot = {
+    header: { title: 'Archived investigation', refs: ['E8', 'E9', 'E9', 'workflow_step:hidden'] },
+    blocks: [
+      { type: 'timeline', key: 'timeline', width: 'full', state: 'ok', data: { events: [
+        { at, kind: 'onset', label: 'Initial change', ref: 'E9' },
+        { at: at + 5000, kind: 'alert', label: 'Alert fired', ref: 'E10' },
+      ] } },
+      { type: 'evidence', key: 'evidence', width: 'full', state: 'ok', data: { rows: [
+        { ref: 'E8', refs: ['E9'], state: 'normal', tool: 'query_promql', finding: 'Normal latency' },
+      ] } },
+    ] as ResolvedBlock[],
+    sources: [{ ref: 'E9', kind: 'query_promql', min_role: 'viewer' }, { ref: 'E10', kind: 'logs', min_role: 'viewer' }],
+  };
+  const html = render(<PageView snapshot={snapshot} />);
+  expect(html).toContain('aria-label="2 references"');
+  expect(html).toContain('aria-label="Ref [2] · E9 · Go to evidence"');
+  expect(html).toContain('aria-label="Ref [3] · E10"');
+  expect(html).not.toContain('E10 · Go to evidence');
+  expect(html).not.toContain('workflow_step:hidden');
+  expect(html).not.toContain('Normal latency');
+  expect(html).toContain('2026-11-24T00:00:05.000Z');
+  expect(html.indexOf('Initial change')).toBeLessThan(html.indexOf('Alert fired'));
+  const archived = render(<PageView snapshot={snapshot} staticMode />);
+  expect(archived).toContain('Alert fired');
+  expect(archived).toContain('data-evidence-refs="E8 E9"');
+  expect(archived).not.toContain('Go to evidence');
 });
 
 it.each([false, true])('localizes report observations and keeps verification details folded (legacy=%s)', legacy => {

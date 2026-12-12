@@ -14,7 +14,7 @@ import {
   resolvePhaseEventLabel,
   type PostmortemPhase,
 } from './phaseModel';
-import { usePageRenderContext } from './RichText';
+import { RefChips, usePageRenderContext } from './RichText';
 
 const PHASE_BAR_COLOR: Record<PostmortemPhase, string> = {
   onset: 'bg-warn',
@@ -210,6 +210,7 @@ export function PhaseTimeline({
                           )
                         )}
                         <span className="min-w-0 break-words">{eventText}</span>
+                        {!isStatic && ev.ref && <RefChips refs={[ev.ref]} />}
                       </span>
                     </Td>
                     <Td className="px-2.5 py-1.5 whitespace-nowrap text-muted">

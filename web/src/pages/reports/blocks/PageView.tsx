@@ -42,7 +42,7 @@ import {
 import { resolveLineSeriesVisuals, safeExploreUrl } from './chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
 import { dashTier, packDashboardBlocks, widthCols, type DashMetrics, type PackedBlock } from './dashLayout';
-import { InterpolatedText, PageRenderContext, RefChips, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
+import { InterpolatedText, PageRenderContext, RefChips, referenceAction, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
 import {
   ChartBlock,
   LogExcerptBlock,
@@ -59,6 +59,7 @@ import type {
   ChecklistBlockData,
   ComparisonBlockData,
   EvidenceBlockData,
+  EvidenceRowData,
   Interpolation,
   KvBlockData,
   LogExcerptBlockData,
@@ -362,11 +363,12 @@ function PanelMoreMenu({
               {validRefs.slice(0, 8).map((ref, idx) => {
                 const meta = sources.get(ref);
                 const indexNum = refIndexMap?.get(ref) ?? idx + 1;
+                const inspect = referenceAction(ref, meta, onInspectRef);
                 return (
                   <DropdownMenuItem
                     key={ref}
-                    disabled={!onInspectRef}
-                    onSelect={() => onInspectRef?.(ref)}
+                    disabled={!inspect}
+                    onSelect={inspect}
                     className="gap-2 py-1.5 text-[12px]"
                   >
                     <span className="shrink-0 font-semibold tabular-nums text-accent-fg">{`[${indexNum}]`}</span>
@@ -996,19 +998,13 @@ export function PageView({
   const topStripRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<number | undefined>(undefined);
-  const [internalHighlightedRef, setInternalHighlightedRef] = useState<string | null>(null);
+  const [highlightedEvidence, setHighlightedEvidence] = useState<{ row: EvidenceRowData }>();
   const [openRequests, setOpenRequests] = useState<ReadonlyMap<string, number>>(() => new Map());
   const { header, warnings } = snapshot;
   const blocks = useMemo(
     () => localizeSnapshotBlocks(snapshot.blocks ?? [], warnings, resolveLabel, t),
     [resolveLabel, snapshot.blocks, t, warnings],
   );
-  const evidenceBlockKeys = useMemo(
-    () => blocks.filter(b => b.type === 'evidence').map(b => b.key),
-    [blocks],
-  );
-  const hasEvidenceBlock = evidenceBlockKeys.length > 0;
-
   useEffect(() => () => window.clearTimeout(highlightTimerRef.current), []);
 
   const openBlocks = useCallback((keys: readonly string[]) => {
@@ -1036,26 +1032,23 @@ export function PageView({
     });
   }, [openBlocks]);
 
-  const defaultInspectRef = useCallback((ref: string) => {
-    setInternalHighlightedRef(ref);
+  const defaultInspectRef = useCallback((row: EvidenceRowData, blockKey: string) => {
+    setHighlightedEvidence({ row });
     window.clearTimeout(highlightTimerRef.current);
-    highlightTimerRef.current = window.setTimeout(() => setInternalHighlightedRef(null), 2600);
-    openBlocks(evidenceBlockKeys);
+    highlightTimerRef.current = window.setTimeout(() => setHighlightedEvidence(undefined), 2600);
+    openBlocks([blockKey]);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         const container = rootRef.current;
         if (!container) return;
-        const target = Array.from(container.querySelectorAll<HTMLElement>('[data-evidence-refs]')).find(
-          el => el.dataset.evidenceRefs?.split(' ').includes(ref),
-        );
+        const target = container.querySelector<HTMLElement>('[data-evidence-active]');
         if (!target) return;
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
       });
     });
-  }, [evidenceBlockKeys, openBlocks]);
-
-  const effectiveOnInspectRef = onInspectRef ?? (!preview && !staticMode && hasEvidenceBlock ? defaultInspectRef : undefined);
+  }, [openBlocks]);
 
   const contextValue = useMemo(() => {
     const sources = new Map<string, RefSourceMeta>();
@@ -1074,16 +1067,15 @@ export function PageView({
       if (block.type === 'evidence') {
         const ev = (block.data ?? {}) as EvidenceBlockData;
         for (const row of ev.rows ?? []) {
-          const existing = sources.get(row.ref);
-          const meta: RefSourceMeta = {
-            kind: row.tool,
-            evidence: row,
-            meta: existing?.meta,
-          };
-          sources.set(row.ref, meta);
-          registerRefIndex(row.ref);
-          for (const ref of row.refs ?? []) {
-            if (!sources.has(ref)) sources.set(ref, meta);
+          for (const ref of new Set([row.ref, ...(row.refs ?? [])])) {
+            const existing = sources.get(ref);
+            if (existing?.evidence && ref !== row.ref) continue;
+            sources.set(ref, {
+              kind: ref === row.ref ? row.tool : existing?.kind || row.tool,
+              evidence: row,
+              meta: existing?.meta,
+              inspect: preview || staticMode ? undefined : () => defaultInspectRef(row, block.key),
+            });
             registerRefIndex(ref);
           }
         }
@@ -1099,6 +1091,9 @@ export function PageView({
       for (const ref of block.refs ?? []) {
         registerRefIndex(ref);
       }
+      if (block.type === 'timeline') {
+        for (const event of (block.data as TimelineBlockData | undefined)?.events ?? []) registerRefIndex(event.ref);
+      }
     }
 
     return {
@@ -1106,14 +1101,14 @@ export function PageView({
       refIndexMap,
       period: header.period,
       timezone: snapshot.timezone,
-      onInspectRef: effectiveOnInspectRef,
-      highlightedRef: internalHighlightedRef,
+      onInspectRef,
+      highlightedEvidence,
       staticMode,
       exportTheme,
       prerenderedCharts,
       exportMeta,
     };
-  }, [blocks, snapshot.sources, snapshot.timezone, header.period, header.refs, effectiveOnInspectRef, internalHighlightedRef, staticMode, exportTheme, prerenderedCharts, exportMeta]);
+  }, [blocks, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, preview, highlightedEvidence, staticMode, exportTheme, prerenderedCharts, exportMeta]);
 
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
   const rawSummary = resolveLabel(header.summary_key, header.summary);
@@ -1457,6 +1452,7 @@ export function PageView({
                           <ChevronRight size={13} aria-hidden />
                         </button>
                       )}
+                      {!headerTitle && !headerSummary && <RefChips refs={conclusionRefs} className="ms-auto!" />}
                     </div>
                   )}
                   {headerTitle && (
@@ -1544,8 +1540,8 @@ export function PageView({
                             </span>
                             <span className={cx('min-w-0 flex-1 break-words text-fg/90', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
                               {formatFinding(row)}
-                              <RefChips refs={row.refs?.length ? row.refs : [row.ref]} maxVisible={1} />
                             </span>
+                            <RefChips refs={[row.ref, ...(row.refs ?? [])]} />
                           </li>
                         ))}
                       </ul>
@@ -1563,7 +1559,7 @@ export function PageView({
                               <Icon size={13} aria-hidden className={cx('shrink-0', iconColor)} />
                               <span className="min-w-0 flex-1 break-words text-fg/90">
                                 {item.label_key ? resolveLabel(item.label_key, item.text, item.label_params) : item.text}
-                                <RefChips refs={item.refs} maxVisible={1} />
+                                <RefChips refs={item.refs} />
                               </span>
                             </li>
                           );
@@ -1572,7 +1568,7 @@ export function PageView({
                     </div>
                   )}
                 </div>
-                {!headerTitle && !headerSummary && (headerPoints.length > 0 || promotedDetail || header.verdict) && (
+                {!headerTitle && !headerSummary && !header.verdict && (headerPoints.length > 0 || promotedDetail) && (
                   <RefChips refs={conclusionRefs} />
                 )}
               </div>
