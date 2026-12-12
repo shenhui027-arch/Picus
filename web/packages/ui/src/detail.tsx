@@ -1,6 +1,74 @@
 import { useId, useState, type ComponentProps, type ReactNode } from 'react';
 import { cx } from './cx.js';
 
+export type EvidenceFact = { key?: string; label: ReactNode; value: ReactNode };
+
+export type EvidencePanelProps = Omit<ComponentProps<'section'>, 'title'> & {
+  title: ReactNode;
+  headingLevel?: 2 | 3 | 4;
+  metadata?: ReactNode;
+  subject?: ReactNode;
+  facts?: readonly EvidenceFact[];
+  actions?: ReactNode;
+};
+
+/** Facts are supplied by the host. Keep zero readings and mark unavailable ones explicitly. */
+export function EvidencePanel({
+  title, headingLevel = 3, metadata, subject, facts, actions, children, className, ...props
+}: EvidencePanelProps) {
+  const id = useId();
+  const Heading = `h${headingLevel}` as const;
+  return (
+    <section aria-labelledby={props['aria-label'] ? undefined : id} {...props} className={cx('picus-evidence', className)}>
+      <div className="picus-evidence-header">
+        <Heading id={id}>{title}</Heading>
+        {metadata != null && <div className="picus-evidence-meta">{metadata}</div>}
+      </div>
+      {subject != null && <div className="picus-evidence-subject">{subject}</div>}
+      {facts && facts.length > 0 && (
+        <dl className="picus-evidence-facts">
+          {facts.map(({ key, label, value }, index) => (
+            <div key={key ?? index}><dt>{label}</dt><dd>{value}</dd></div>
+          ))}
+        </dl>
+      )}
+      {children != null && <div className="picus-evidence-body">{children}</div>}
+      {actions != null && <div className="picus-evidence-actions">{actions}</div>}
+    </section>
+  );
+}
+
+export type GroupSummaryProps = Omit<ComponentProps<'div'>, 'title'> & {
+  title: ReactNode;
+  severity?: ReactNode;
+  status?: ReactNode;
+  count?: ReactNode;
+  metadata?: ReactNode;
+  actions?: ReactNode;
+};
+
+/** Use a link for the primary incident and a separate control for member details. */
+export function GroupSummary({
+  title, severity, status, count, metadata, actions, className, children, ...props
+}: GroupSummaryProps) {
+  return (
+    <div {...props} className={cx('picus-group-summary', className)}>
+      <div className="picus-group-row">
+        {severity != null && <div className="picus-group-severity">{severity}</div>}
+        <div className="picus-group-main">
+          <div className="picus-group-title">
+            {title}
+            {count != null && <span className="picus-group-count">{count}</span>}
+          </div>
+          {metadata != null && <div className="picus-group-meta">{metadata}</div>}
+        </div>
+        {(status != null || actions != null) && <div className="picus-group-end">{status}{actions}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export type DetailHeaderProps = Omit<ComponentProps<'header'>, 'title'> & {
   title: ReactNode;
   headingLevel?: 1 | 2 | 3;

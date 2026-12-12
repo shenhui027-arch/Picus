@@ -1,4 +1,6 @@
 .picus-detail-header,
+.picus-evidence,
+.picus-group-summary,
 .picus-disclosure,
 .picus-timeline,
 .picus-series-legend {
@@ -6,6 +8,70 @@
   color: var(--picus-fg);
   font: 400 13px/1.55 var(--picus-font);
   overflow-wrap: anywhere;
+}
+
+.picus-evidence, .picus-group-summary {
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.picus-evidence {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  padding: var(--picus-evidence-padding, 16px);
+  gap: 12px;
+}
+
+.picus-evidence-header, .picus-evidence-meta, .picus-evidence-actions,
+.picus-group-row, .picus-group-title, .picus-group-meta, .picus-group-end {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.picus-evidence-header > :is(h2, h3, h4) {
+  margin: 0;
+  font: 600 14px/22px var(--picus-font);
+}
+
+.picus-evidence-meta, .picus-group-meta, .picus-group-count {
+  color: var(--picus-muted);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+}
+
+.picus-evidence-meta, .picus-group-end { margin-inline-start: auto; }
+.picus-evidence-subject { font-weight: 550; }
+.picus-evidence-facts {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+}
+.picus-evidence-facts > div {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: baseline;
+}
+.picus-evidence-facts dt { color: var(--picus-muted); }
+.picus-evidence-facts dd { margin: 0; min-inline-size: 0; }
+.picus-evidence-body { min-inline-size: 0; }
+.picus-evidence-actions { margin-block-start: auto; gap: 8px; }
+
+.picus-group-row { align-items: flex-start; gap: 6px 10px; }
+.picus-group-main { flex: 1 1 min(14em, 100%); min-inline-size: 0; }
+.picus-group-title { font-weight: 600; }
+.picus-group-meta { margin-block-start: 2px; }
+.picus-group-end { justify-content: flex-end; }
+.picus-group-summary > :not(.picus-group-row) { margin-block-start: 10px; }
+
+:is(.picus-evidence-header, .picus-evidence-actions, .picus-group-row, .picus-group-title, .picus-group-end) > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .picus-detail-header {

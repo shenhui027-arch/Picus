@@ -1,7 +1,26 @@
 import type { ComponentProps, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { Badge, DataState, Notice, Pagination, Skeleton, StatusDot, Table, TableScroll, TBody, Td, Th, THead, Tr } from '../src/data.js';
+import {
+  Badge, DataState, FilterBar, Notice, Pagination, Skeleton, StatusDot, StatusLabel,
+  Table, TableScroll, TBody, Td, Th, THead, TimeLabel, Tr,
+} from '../src/data.js';
+
+it('keeps a named filter group, local table density, visible status and machine-readable time', () => {
+  const html = renderToStaticMarkup(<>
+    <FilterBar label="來源" actions={<button>清除</button>}><input type="search" aria-label="服務" /></FilterBar>
+    <Table density="compact">
+      <TBody><Tr>
+        <Td><StatusLabel tone="warn">待確認</StatusLabel></Td>
+        <Td><TimeLabel dateTime="2026-11-20T23:35:00Z" secondary="UTC+8">07:35</TimeLabel></Td>
+      </Tr></TBody>
+    </Table>
+  </>);
+  expect(html).toMatch(/role="group" aria-label="來源".*<input.*<button>清除<\/button>/);
+  expect(html).toMatch(/<table [^>]*data-picus-density="compact"/);
+  expect(html).toMatch(/aria-hidden="true"[^>]*data-tone="warn".*<span>待確認<\/span>/);
+  expect(html).toMatch(/<time dateTime="2026-11-20T23:35:00Z"[^>]*>07:35.*UTC\+8.*<\/time>/i);
+});
 
 it('keeps rows exposed during refresh and announces only the active sort column', () => {
   const html = renderToStaticMarkup(
