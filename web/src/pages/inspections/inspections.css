@@ -1,0 +1,98 @@
+/* Respond to the available space after the navigation and assistant panels. */
+.inspection-list, .inspection-report { container-type: inline-size; }
+.inspection-mobile-label { display: none; }
+.inspection-outcome { width: 29%; }
+.inspection-tasks .inspection-name { min-width: 9rem; }
+.inspection-tasks .inspection-outcome { min-width: 12rem; }
+
+@container (max-width: 58rem) {
+  .inspection-tasks,
+  .inspection-tasks tbody { display: block; }
+  .inspection-tasks thead { display: none; }
+  .inspection-tasks tbody > tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: .375rem .625rem;
+    padding: .75rem var(--panel-gutter);
+  }
+  .inspection-tasks tbody > tr:first-child { border-top: 0; }
+  .inspection-tasks tr > td {
+    width: auto;
+    height: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+  }
+  .inspection-name { grid-area: 1 / 1; }
+  .inspection-toggle { grid-area: 1 / 2; }
+  .inspection-actions { grid-area: 1 / 3; }
+  .inspection-outcome { grid-area: 2 / 1 / 3 / -1; }
+  .inspection-cycle { display: none; }
+  .inspection-last, .inspection-next { font-size: .75rem; }
+  .inspection-last { grid-area: 3 / 1; }
+  .inspection-next { grid-area: 3 / 2 / 4 / -1; justify-self: end; }
+  .inspection-mobile-label { display: inline; color: var(--color-muted); }
+}
+@container (max-width: 28rem) {
+  .inspection-tasks tbody > tr { grid-template-columns: minmax(0, 1fr) auto; gap: .375rem; }
+  .inspection-name { grid-area: 1 / 1; }
+  .inspection-tasks .inspection-name > span:first-child { white-space: normal; overflow-wrap: anywhere; }
+  .inspection-toggle { grid-area: 1 / 2; justify-self: end; }
+  .inspection-next { grid-area: 4 / 1; justify-self: start; }
+  .inspection-actions { grid-area: 3 / 2 / 5 / 3; }
+}
+
+.inspection-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7.25rem;
+  align-items: center;
+  padding-right: .5rem;
+}
+.inspection-reading {
+  display: grid;
+  grid-template-columns: .875rem minmax(0, 1fr) minmax(0, 1.1fr) 6.5rem 5rem;
+  align-items: center;
+  column-gap: .75rem;
+  padding: .625rem .5rem;
+}
+.inspection-status { display: flex; flex-direction: column; align-items: flex-start; gap: .125rem; }
+.inspection-status > :last-child:not(:only-child) { margin-left: .75rem; }
+.inspection-action { justify-self: end; }
+.inspection-evidence :is(th, td) { padding: .375rem .5rem; }
+.inspection-evidence :is(th, td):nth-child(2) { width: 20%; }
+.inspection-evidence :is(th, td):nth-child(3) { width: 6rem; }
+
+@container (max-width: 39rem) {
+  .inspection-line { display: block; padding: 0; }
+  .inspection-columns { display: none; }
+  .inspection-line .inspection-reading {
+    width: 100%;
+    grid-template-columns: .875rem minmax(0, 1fr) minmax(4.5rem, 30%);
+    grid-template-rows: auto auto;
+    gap: .25rem .5rem;
+    align-items: start;
+    padding: .625rem .25rem;
+  }
+  .inspection-reading > svg { margin-top: .1875rem; }
+  .inspection-device { grid-area: 2 / 2; font-size: .75rem; }
+  .inspection-value { grid-area: 2 / 3; }
+  .inspection-status { grid-area: 1 / 3; align-items: flex-end; }
+  .inspection-action { display: flex; justify-content: flex-end; padding: 0 .25rem .625rem; }
+  .inspection-evidence, .inspection-evidence tbody { display: block; }
+  .inspection-evidence thead { display: none; }
+  .inspection-evidence tbody > tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .25rem .5rem;
+    padding-block: .5rem;
+  }
+  .inspection-evidence tr > td:nth-child(n) { width: auto; height: auto; padding: 0; }
+  .inspection-evidence td:first-child { grid-column: 1 / -1; }
+  .inspection-evidence td:empty { display: none; }
+  .inspection-evidence td:nth-child(4) { grid-column: 1 / -1; }
+}
+@container (max-width: 25rem) {
+  .inspection-report .inspection-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; height: auto; }
+  .inspection-filters [role="radio"] { flex-direction: column; gap: 0; padding: .25rem 0; font-size: .75rem; }
+}

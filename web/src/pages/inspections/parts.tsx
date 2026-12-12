@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import { LoaderCircle, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { StatusLabel } from '../../../packages/ui/src/data.js';
 import { formatClock, formatDateTime, formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { IconButton, StatusDot, Tooltip, type Tone } from '../../ui';
@@ -47,6 +48,22 @@ export function CountBar({ counts, wide, interactive = true }: { counts: Counts;
         </span>
       </span>
     </Tooltip>
+  );
+}
+
+/** Readable without a tooltip, including on touch screens. */
+export function RunCounts({ counts }: { counts: Counts }) {
+  const { t } = useTranslation('inspections');
+  const statuses = statusOrder.filter(status => counts[status] > 0);
+  if (!statuses.length) return <span className="text-xs text-muted">{t('summary.empty')}</span>;
+  return (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums text-muted">
+      {statuses.map(status => (
+        <StatusLabel key={status} tone={checkStatusTone[status]}>
+          {t(`status.${status}`)} <strong className="font-semibold text-fg">{formatNumber(counts[status])}</strong>
+        </StatusLabel>
+      ))}
+    </span>
   );
 }
 

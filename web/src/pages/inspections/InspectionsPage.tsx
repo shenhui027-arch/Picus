@@ -6,20 +6,21 @@ import { formatDateTime, formatRecent } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import { Ago, Badge, Button, EmptyState, IconButton, PageHeader, PinnedPage, SkeletonRows, Spinner, Switch, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
 import { active, useRunTask, useTasks, useToggleTask, type Task } from './api';
-import { CountBar, RunButton, useIntervalLabel } from './parts';
+import { RunButton, RunCounts, useIntervalLabel } from './parts';
 import { ReportDrawer } from './ReportDrawer';
 import { TaskDialog } from './TaskDialog';
+import './inspections.css';
 
 function LastResult({ task }: { task: Task }) {
   const { t } = useTranslation('inspections');
   const run = task.last_run;
-  if (!run) return <span className="text-dim">—</span>;
+  if (!run) return <span className="text-xs text-muted">{t('report.never')}</span>;
   const token = active(run) ? 'active' : run.status;
   return (
-    <Swap token={token}>
+    <Swap token={token} className="flex min-w-0">
       {active(run) ? (
         <Badge tone="accent"><span className="inline-flex items-center gap-1"><Spinner size={11} />{t('runStatus.running')}</span></Badge>
-      ) : run.status === 'failed' ? <Badge tone="bad">{t('runStatus.failed')}</Badge> : <CountBar counts={run.counts} />}
+      ) : run.status === 'failed' ? <Badge tone="bad">{t('runStatus.failed')}</Badge> : <RunCounts counts={run.counts} />}
     </Swap>
   );
 }
@@ -41,27 +42,28 @@ function Row({ task, selected, canOperate, running, onOpen, onRun, onEdit }: {
     />
   );
   return (
-    <Tr
-      selected={selected} onClick={onOpen} tabIndex={0} aria-selected={selected}
-      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(); } }}
-      data-quiet-focus className="motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
-    >
-      <Td className="max-w-[320px]">
-        <span className="block truncate font-medium text-fg">{task.name}</span>
-        <span className="block truncate text-xs text-dim">
+    <Tr selected={selected} onClick={onOpen}>
+      <Td className="inspection-name max-w-[320px]">
+        <span className="block truncate font-medium text-fg" title={task.name}>{task.name}</span>
+        <span className="block text-xs text-muted">
+          <span className="inspection-mobile-label">{interval(task.interval_minutes)} · </span>
           {t('scope.checks', { count: task.checks.length })} · {task.device_ids.length === 0 ? t('scope.allDevices') : t('scope.devices', { count: task.device_ids.length })}
         </span>
       </Td>
-      <Td className="whitespace-nowrap text-muted">{interval(task.interval_minutes)}</Td>
-      <Td className="whitespace-nowrap text-muted">{last ? <Ago at={last.started_at ?? last.created_at} timezone={timezone} /> : <span className="text-dim">—</span>}</Td>
-      <Td className="whitespace-nowrap"><LastResult task={task} /></Td>
-      <Td className="whitespace-nowrap">
+      <Td className="inspection-outcome"><LastResult task={task} /></Td>
+      <Td className="inspection-last text-muted">
+        <span className="inspection-mobile-label">{t('list.lastRun')} </span>
+        {last ? <Ago at={last.started_at ?? last.created_at} timezone={timezone} /> : <span className="text-dim">—</span>}
+      </Td>
+      <Td className="inspection-cycle whitespace-nowrap text-muted">{interval(task.interval_minutes)}</Td>
+      <Td className="inspection-next">
+        <span className="inspection-mobile-label">{t('list.nextRun')} </span>
         {task.enabled && task.next_run_at ? (
           <Tooltip content={formatDateTime(task.next_run_at, timezone)}><span tabIndex={0} className="rounded-sm tabular-nums text-muted">{formatRecent(task.next_run_at, timezone)}</span></Tooltip>
         ) : <span className="text-dim">—</span>}
       </Td>
-      <Td className="w-[1%]">{canOperate ? enable : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-full">{enable}</span></Tooltip>}</Td>
-      <Td className="w-[1%] whitespace-nowrap">
+      <Td className="inspection-toggle w-[1%]">{canOperate ? enable : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-full">{enable}</span></Tooltip>}</Td>
+      <Td className="inspection-actions w-[1%] whitespace-nowrap">
         <span className="flex items-center justify-end gap-0.5" onClick={stop} onKeyDown={stop}>
           <RunButton name={task.name} running={running} canOperate={canOperate} onRun={onRun} />
           {canOperate && <IconButton label={t('list.edit', { name: task.name })} onClick={onEdit}><Pencil size={15} aria-hidden /></IconButton>}
@@ -115,7 +117,7 @@ export function InspectionsPage() {
         actions={!emptyList ? (canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>) : undefined}
       />
     }>
-      <div>
+      <div className="inspection-list">
         {tasks.isPending && <SkeletonRows rows={4} label={t('loading')} />}
         {tasks.isError && !tasks.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void tasks.refetch()}>{t('retry')}</Button>}>{tasks.error.message}</EmptyState>
@@ -132,10 +134,10 @@ export function InspectionsPage() {
           </div>
         )}
         {items.length > 0 && (
-            <Table className="min-w-[860px]">
+            <Table className="inspection-tasks">
               <THead>
                 <Tr>
-                  <Th>{t('list.task')}</Th><Th>{t('list.interval')}</Th><Th>{t('list.lastRun')}</Th><Th>{t('list.result')}</Th><Th>{t('list.nextRun')}</Th>
+                  <Th>{t('list.task')}</Th><Th>{t('list.result')}</Th><Th>{t('list.lastRun')}</Th><Th>{t('list.interval')}</Th><Th>{t('list.nextRun')}</Th>
                   <Th>{t('list.enabled')}</Th><Th className="text-right">{t('list.actions')}</Th>
                 </Tr>
               </THead>

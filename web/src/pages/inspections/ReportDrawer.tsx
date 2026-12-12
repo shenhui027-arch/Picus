@@ -1,28 +1,27 @@
-import { ChevronRight, ExternalLink, History as HistoryIcon, LoaderCircle, Play, Siren, TrendingDown, TrendingUp, Undo2, Zap } from 'lucide-react';
+import { ChevronRight, ExternalLink, History as HistoryIcon, Play, Siren, TrendingDown, TrendingUp, Undo2, Zap } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatDateTime, formatRecent } from '../../lib/format';
+import { StatusLabel } from '../../../packages/ui/src/data.js';
+import { formatDateTime, formatNumber, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, ConfirmDialog, Drawer, EmptyState, Expand, Pagination, SkeletonRows, StaleStrip, StatusDot, Switch, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr, type Tone } from '../../ui';
+import { Badge, Button, buttonClass, ConfirmDialog, Drawer, EmptyState, Expand, Pagination, SkeletonRows, Segmented, StaleStrip, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr } from '../../ui';
 import { formatSpan } from '../investigate/format';
 import { usePageBySource } from '../reports/api';
-import { ScorecardBlock, StatsBlock } from '../reports/blocks/CoreBlocks';
-import { ChartBlock } from '../reports/blocks/VisualBlocks';
-import type { ChartBlockData, PageDetail, PageSummary, ScorecardBlockData, StatsBlockData } from '../reports/types';
+import type { PageDetail, PageSummary, ScorecardBlockData } from '../reports/types';
 import { active, runsPageSize, useConvert, useRun, useRuns, type CheckStatus, type Result, type Run, type Task } from './api';
-import { checkStatusTone, CountBar, formatReading, RunButton, statusRank, thresholdText, useCheckName, useIntervalLabel, useReadingError, useReadingNote } from './parts';
+import { checkStatusTone, formatReading, RunButton, RunCounts, statusRank, thresholdText, useCheckName, useIntervalLabel, useReadingError, useReadingNote } from './parts';
 
 const needsAction = (status: CheckStatus) => status === 'fail' || status === 'warn';
 
 /** What changed since the task's previous finished run; nothing when the status is the same or the comparison says nothing. */
-function changeOf(result: Result): { key: string; tone: Tone; Icon: typeof Zap } | null {
+function changeOf(result: Result): { key: string; Icon: typeof Zap } | null {
   const { previous_status: before, status: now } = result;
   if (!before || before === now) return null;
-  if (needsAction(now) && !needsAction(before)) return { key: 'new', tone: now === 'fail' ? 'bad' : 'warn', Icon: Zap };
-  if (now === 'pass' && needsAction(before)) return { key: 'recovered', tone: 'ok', Icon: Undo2 };
-  if (before === 'warn' && now === 'fail') return { key: 'worse', tone: 'bad', Icon: TrendingUp };
-  if (before === 'fail' && now === 'warn') return { key: 'better', tone: 'info', Icon: TrendingDown };
+  if (needsAction(now) && !needsAction(before)) return { key: 'new', Icon: Zap };
+  if (now === 'pass' && needsAction(before)) return { key: 'recovered', Icon: Undo2 };
+  if (before === 'warn' && now === 'fail') return { key: 'worse', Icon: TrendingUp };
+  if (before === 'fail' && now === 'warn') return { key: 'better', Icon: TrendingDown };
   return null;
 }
 
@@ -31,16 +30,6 @@ function primaryReading(result: Result) {
   const lowerWorse = result.unit === 'days';
   return [...result.readings].sort((a, b) =>
     statusRank[b.status] - statusRank[a.status] || ((b.value ?? -Infinity) - (a.value ?? -Infinity)) * (lowerWorse ? -1 : 1))[0];
-}
-
-/** Why a check has no data, in a word or two; the Edge's own words on hover. */
-function NoData({ result }: { result: Result }) {
-  const { t } = useTranslation('inspections', { keyPrefix: 'nodata' });
-  const readingError = useReadingError();
-  const detail = result.error_text || readingError(result.readings.find(reading => reading.error)?.error ?? '');
-  const label = result.error_code === 'device_offline' ? t('offline') : result.error_code ? t(result.error_code, { defaultValue: t('unread') }) : t('unread');
-  const text = <span className="text-dim">{label}</span>;
-  return detail ? <Tooltip content={detail}><span tabIndex={0} className="cursor-help rounded-sm underline decoration-line-strong decoration-dotted underline-offset-4">{text}</span></Tooltip> : text;
 }
 
 function ConvertButton({ result, canOperate }: { result: Result; canOperate: boolean }) {
@@ -78,28 +67,28 @@ function Evidence({ result }: { result: Result }) {
   const { t } = useTranslation('inspections');
   const note = useReadingNote();
   const readingError = useReadingError();
+  const threshold = thresholdText(t, result.unit, result.warn, result.fail);
+  const hasDetail = result.readings.some(r => r.error || (r.text && result.unit !== 'state'));
   return (
-    <div className="flex flex-col gap-2 pb-3 pl-9 pr-4 pt-0.5">
-      <p className="m-0 text-xs text-dim">{thresholdText(t, result.unit, result.warn, result.fail)}</p>
-      {result.error_text && <p className="m-0 break-words rounded-md bg-code-bg px-2.5 py-1.5 font-mono text-xs text-bad-text">{result.error_text}</p>}
+    <div className="flex min-w-0 flex-col gap-2 px-3 pb-3 text-xs leading-5 [overflow-wrap:anywhere] sm:pl-8">
+      {threshold && <p className="m-0 text-muted">{threshold}</p>}
+      {result.error_text && <p className="m-0 font-mono text-bad-text">{result.error_text}</p>}
       {result.readings.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-line">
-          <Table className="text-xs">
-            <THead className="bg-panel-2/50 text-dim">
-              <Tr><Th>{t('evidence.target')}</Th><Th>{t('evidence.value')}</Th><Th>{t('evidence.status')}</Th><Th>{t('evidence.detail')}</Th></Tr>
-            </THead>
-            <TBody>
-              {result.readings.map((reading, index) => (
-                <Tr key={`${reading.target}-${index}`} className="align-top">
-                  <Td className="whitespace-nowrap font-mono text-fg">{reading.target || '—'}</Td>
-                  <Td className="whitespace-nowrap tabular-nums">{reading.value === null && result.unit !== 'state' ? <span className="text-dim">—</span> : formatReading(t, result.unit, reading)}</Td>
-                  <Td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5"><StatusDot tone={checkStatusTone[reading.status]} />{t(`status.${reading.status}`)}</span></Td>
-                  <Td className="min-w-[160px] break-words text-muted">{reading.error ? <span className="text-bad-text">{readingError(reading.error)}</span> : note(result.check_id, reading.text)}</Td>
-                </Tr>
-              ))}
-            </TBody>
-          </Table>
-        </div>
+        <Table density="compact" className="inspection-evidence table-fixed text-xs">
+          <THead>
+            <Tr><Th>{t('evidence.target')}</Th><Th>{t('evidence.value')}</Th><Th>{t('evidence.status')}</Th>{hasDetail && <Th>{t('evidence.detail')}</Th>}</Tr>
+          </THead>
+          <TBody>
+            {result.readings.map((reading, index) => (
+              <Tr key={index}>
+                <Td className="font-mono text-fg">{reading.target || '—'}</Td>
+                <Td>{reading.value === null ? '—' : formatReading(t, result.unit, reading)}</Td>
+                <Td><StatusLabel tone={checkStatusTone[reading.status]}>{t(`status.${reading.status}`)}</StatusLabel></Td>
+                {hasDetail && <Td className="text-muted">{reading.error ? <span className="text-bad-text">{readingError(reading.error)}</span> : note(result.check_id, reading.text)}</Td>}
+              </Tr>
+            ))}
+          </TBody>
+        </Table>
       )}
     </div>
   );
@@ -113,163 +102,139 @@ function ResultRow({ result, canOperate }: { result: Result; canOperate: boolean
   const primary = primaryReading(result);
   const change = changeOf(result);
   const extra = result.readings.length - 1;
+  const noData = result.error_code === 'device_offline' ? t('nodata.offline')
+    : result.error_code ? t(`nodata.${result.error_code}`, { defaultValue: t('nodata.unread') }) : t('nodata.unread');
   return (
-    <li className={`motion-base border-t border-panel-2 transition-colors first:border-t-0 ${open ? 'bg-bg/40' : ''}`}>
-      <div className="flex items-center gap-2 pr-4">
+    <li className={`motion-fast border-b border-line transition-colors ${open ? 'bg-panel-2/40' : 'hover:bg-panel-2/30'}`}>
+      <div className="inspection-line">
         <button
           type="button" aria-expanded={open} aria-controls={panelID} onClick={() => setOpen(!open)}
-          className={`motion-fast flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-4 text-left transition-colors focus-visible:-outline-offset-2 ${open ? '' : 'hover:bg-panel-2/40'}`}
+          className="inspection-reading text-left text-[13px] leading-5 focus-visible:-outline-offset-2"
         >
-          <ChevronRight size={14} aria-hidden className={`motion-base shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
-          <StatusDot tone={checkStatusTone[result.status]} />
-          <span className="sr-only">{t(`status.${result.status}`)}</span>
-          <span className="min-w-0 flex-1 truncate text-[13px]">
-            <span className="font-medium">{checkName(result.check_id)}</span>
-            {primary?.target && result.unit !== 'seconds' && <span className="ml-2 font-mono text-xs text-dim">{primary.target}</span>}
-            {extra > 0 && <span className="ml-1.5 text-xs text-dim">{t('report.more', { count: extra })}</span>}
+          <ChevronRight size={14} aria-hidden className={`motion-base text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
+          <span className="min-w-0">
+            <span className="block font-medium [overflow-wrap:anywhere]">{checkName(result.check_id)}</span>
+            {primary?.target && result.unit !== 'seconds' && (
+              <span className="flex min-w-0 gap-1 font-mono text-xs text-muted">
+                <span className="truncate">{primary.target}</span>
+                {extra > 0 && <span className="shrink-0">{t('report.more', { count: extra })}</span>}
+              </span>
+            )}
           </span>
-          <span className={`shrink-0 text-[13px] tabular-nums ${result.status === 'fail' ? 'font-semibold text-bad' : result.status === 'warn' ? 'font-semibold text-warn' : 'text-muted'}`}>
-            {result.status === 'nodata' ? <NoData result={result} /> : primary ? formatReading(t, result.unit, primary) : '—'}
+          <span className="inspection-device text-muted [overflow-wrap:anywhere]">{result.device_name}</span>
+          <span className={`inspection-value text-right tabular-nums [overflow-wrap:anywhere] ${result.status === 'fail' ? 'font-semibold text-bad-text' : result.status === 'warn' ? 'font-semibold text-warn' : 'text-muted'}`}>
+            {result.status === 'nodata' ? noData : primary ? formatReading(t, result.unit, primary) : '—'}
+          </span>
+          <span className="inspection-status">
+            <StatusLabel tone={checkStatusTone[result.status]}>{t(`status.${result.status}`)}</StatusLabel>
+            {change && (
+              <Tooltip content={t('change.hint', { status: t(`status.${result.previous_status}`) })}>
+                <span className="inline-flex items-center gap-1 text-xs text-muted"><change.Icon size={11} aria-hidden />{t(`change.${change.key}`)}</span>
+              </Tooltip>
+            )}
           </span>
         </button>
-        {change && (
-          <Tooltip content={t('change.hint', { status: t(`status.${result.previous_status}`) })}>
-            <span tabIndex={0} className="inline-flex rounded"><Badge tone={change.tone}><span className="inline-flex items-center gap-1"><change.Icon size={11} aria-hidden />{t(`change.${change.key}`)}</span></Badge></span>
-          </Tooltip>
+        {(needsAction(result.status) || result.incident_id !== null) && (
+          <div className="inspection-action"><ConvertButton result={result} canOperate={canOperate} /></div>
         )}
-        <ConvertButton result={result} canOperate={canOperate} />
       </div>
       <Expand open={open} id={panelID}><Evidence result={result} /></Expand>
     </li>
   );
 }
 
-interface Group { id: number; name: string; results: Result[]; worst: CheckStatus; offline: boolean }
-
-/** Results by device, devices and checks that need someone first; within a status, the catalog's order. */
-function groupResults(results: Result[], onlyProblems: boolean): Group[] {
-  const groups = new Map<number, Group>();
-  for (const result of results) {
-    if (onlyProblems && result.status === 'pass') continue;
-    const group = groups.get(result.device_id) ?? { id: result.device_id, name: result.device_name, results: [], worst: 'pass', offline: true };
-    group.results.push(result);
-    if (statusRank[result.status] > statusRank[group.worst]) group.worst = result.status;
-    group.offline &&= result.error_code === 'device_offline';
-    groups.set(result.device_id, group);
-  }
-  return [...groups.values()]
-    .map(group => ({ ...group, results: group.results.map((result, index) => ({ result, index })).sort((a, b) => statusRank[b.result.status] - statusRank[a.result.status] || a.index - b.index).map(({ result }) => result) }))
-    .sort((a, b) => statusRank[b.worst] - statusRank[a.worst] || a.name.localeCompare(b.name));
-}
-
-function Summary({
-  run,
-  results,
-  pageSummary,
-  pageDetail,
-}: {
+function Summary({ run, results, pageSummary, pageDetail }: {
   run: Run;
   results: Result[];
   pageSummary: PageSummary | null;
   pageDetail: PageDetail | null;
 }) {
-  const { t } = useTranslation('inspections', { keyPrefix: 'summary' });
-  const { t: tInsp } = useTranslation('inspections');
+  const { t } = useTranslation('inspections');
   const timezone = useTimezone();
   const { pass, warn, fail, nodata } = run.counts;
-  const problems = warn + fail;
-  const running = active(run);
-  const sentence = running ? t('running')
-    : run.status === 'failed' ? t('failed')
-      : pass + problems + nodata === 0 ? t('empty')
-        : [problems > 0 ? t('problems', { problems, ok: pass }) : t('allOk', { count: pass }), nodata > 0 && t('nodata', { count: nodata })].filter(Boolean).join(t('join'));
-  const meta = [
-    run.trigger === 'manual' ? t('manual', { name: run.triggered_by }) : t('schedule'),
-    formatRecent(run.started_at ?? run.created_at, timezone),
-    run.started_at && run.finished_at ? t('took', { span: formatSpan(Date.parse(run.finished_at) - Date.parse(run.started_at)) }) : '',
-  ].filter(Boolean);
-
-  const blocks = pageDetail?.snapshot.blocks ?? [];
-  const snapScore = blocks.find(b => b.type === 'scorecard')?.data as ScorecardBlockData | undefined;
-  const snapStats = blocks.find(b => b.type === 'stats')?.data as StatsBlockData | undefined;
-  const snapDonut = blocks.find(b => b.type === 'chart')?.data as ChartBlockData | undefined;
-
-  const totalDevices = new Set(results.map(r => r.device_id)).size;
-  const coveredDevices = new Set(results.filter(r => r.status !== 'nodata').map(r => r.device_id)).size;
   const judged = pass + warn + fail;
-
-  const scorecardData: ScorecardBlockData = snapScore ?? {
-    score: judged > 0 ? (100 * pass) / judged : null,
-    coverage: {
-      passed: pass,
-      judged,
-      unknown: nodata,
-      ...(totalDevices > 0 ? { devices: totalDevices, covered_devices: coveredDevices } : {}),
-    },
-    deductions: [
-      { key: 'warn', count: warn },
-      { key: 'fail', count: fail },
-    ],
-  };
-
-  const statsData: StatsBlockData = snapStats ?? {
-    items: [
-      { label: tInsp('status.pass'), ref: '', pick: 'pass', value: pass, unit: 'count', state: 'ok' },
-      { label: tInsp('status.warn'), ref: '', pick: 'warn', value: warn, unit: 'count', state: 'ok' },
-      { label: tInsp('status.fail'), ref: '', pick: 'fail', value: fail, unit: 'count', state: 'ok' },
-      { label: tInsp('status.nodata'), ref: '', pick: 'nodata', value: nodata, unit: 'count', state: 'ok' },
-    ],
-  };
-
-  const donutData: ChartBlockData = snapDonut ?? {
-    kind: 'donut',
-    slices: [
-      { key: 'pass', label: tInsp('status.pass'), value: pass, unit: 'count' },
-      { key: 'warn', label: tInsp('status.warn'), value: warn, unit: 'count' },
-      { key: 'fail', label: tInsp('status.fail'), value: fail, unit: 'count' },
-      { key: 'nodata', label: tInsp('status.nodata'), value: nodata, unit: 'count' },
-    ].filter(s => s.value > 0),
-  };
-
-  const showBlocks = !running && run.status === 'done' && pass + problems + nodata > 0;
+  const done = run.status === 'done';
+  const sentence = active(run) ? t('summary.running')
+    : !done ? t('summary.failed')
+      : !judged && !nodata ? t('summary.empty')
+        : !warn && !fail && !nodata ? t('summary.allOk', { count: pass })
+          : (['fail', 'warn', 'nodata'] as const).filter(key => run.counts[key]).map(key => t(`counts.${key}`, { count: run.counts[key] })).join(t('summary.join'));
+  const meta = [
+    run.trigger === 'manual' ? t('summary.manual', { name: run.triggered_by }) : t('summary.schedule'),
+    formatRecent(run.started_at ?? run.created_at, timezone),
+    run.started_at && run.finished_at ? t('summary.took', { span: formatSpan(Date.parse(run.finished_at) - Date.parse(run.started_at)) }) : '',
+  ].filter(Boolean);
+  const snapshot = pageDetail?.snapshot.blocks.find(b => b.type === 'scorecard')?.data as ScorecardBlockData | undefined;
+  const total = snapshot?.coverage?.devices ?? new Set(results.map(r => r.device_id)).size;
+  const covered = snapshot?.coverage?.covered_devices ?? new Set(results.filter(r => r.status !== 'nodata').map(r => r.device_id)).size;
 
   return (
-    <section className="flex flex-col gap-3 rounded-[10px] border border-line bg-bg/40 p-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <Swap token={sentence} className="flex items-center gap-2">
-            {running && <LoaderCircle size={15} aria-hidden className="animate-spin text-accent-fg" />}
-            <p className={`m-0 text-sm font-semibold leading-5 ${run.status === 'failed' ? 'text-bad' : ''}`}>{sentence}</p>
-          </Swap>
-          <p className="m-0 mt-0.5 flex flex-wrap gap-x-1.5 text-xs text-dim">
-            {meta.map((part, index) => <span key={index}>{index > 0 && <span aria-hidden className="mr-1.5">·</span>}{part}</span>)}
+    <section className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <Swap token={sentence} className="flex items-center gap-2 text-base font-semibold leading-6">
+          {active(run) && <Spinner size={15} />}
+          <span className={run.status === 'failed' ? 'text-bad-text' : ''}>{sentence}</span>
+        </Swap>
+        <p className="m-0 mt-1 text-xs leading-5 text-muted">{meta.join(' · ')}</p>
+        {done && total > 0 && (
+          <p className="m-0 mt-1 flex flex-wrap gap-x-4 text-[13px] leading-5 tabular-nums text-muted">
+            <span>{t('summary.passRate')} <strong className="font-semibold text-fg">{judged ? `${formatNumber(100 * pass / judged, { maximumFractionDigits: 1 })}%` : '—'}</strong>
+              {judged > 0 && <span className="ml-1 text-xs">({pass}/{judged})</span>}
+            </span>
+            <span>{t('summary.coverage')} <strong className="font-semibold text-fg">{covered}/{total}</strong></span>
           </p>
-        </div>
-        {pageSummary && (
-          <Link
-            to={pageSummary.path}
-            className={buttonClass({ size: 'sm' })}
-          >
-            <span>{tInsp('drawer.openReportPage')}</span>
-            <ExternalLink size={12} aria-hidden />
-          </Link>
         )}
+        {!done && results.length > 0 && <p className="m-0 mt-1 text-xs text-muted">{t('summary.partial', { count: results.length })}</p>}
       </div>
-
-      {showBlocks && (
-        <div className="grid grid-cols-1 gap-3 border-t border-panel-2 pt-3">
-          <div className="rounded-lg border border-panel-2 bg-panel/60 p-3">
-            <ScorecardBlock data={scorecardData} />
-          </div>
-          <StatsBlock data={statsData} compact />
-          {(donutData.slices?.length ?? 0) > 0 && (
-            <div className="rounded-lg border border-panel-2 bg-panel/60 p-3">
-              <ChartBlock data={donutData} compact />
-            </div>
-          )}
-        </div>
+      {pageSummary && (
+        <Link to={pageSummary.path} className={buttonClass({ size: 'sm' })}>
+          <span>{t('drawer.openReportPage')}</span><ExternalLink size={12} aria-hidden />
+        </Link>
       )}
     </section>
+  );
+}
+
+type Filter = 'all' | 'problems' | 'nodata' | 'pass';
+
+function Results({ results, canOperate }: { results: Result[]; canOperate: boolean }) {
+  const { t } = useTranslation('inspections');
+  const [filter, setFilter] = useState<Filter>('all');
+  const ordered = useMemo(() => [...results].sort((a, b) => statusRank[b.status] - statusRank[a.status]), [results]);
+  const counts = { all: ordered.length, problems: 0, nodata: 0, pass: 0 };
+  const visible = ordered.filter(result => {
+    const { status } = result;
+    const group = status === 'fail' || status === 'warn' ? 'problems' : status;
+    counts[group]++;
+    return filter === 'all' || group === filter;
+  });
+  const options = [
+    { value: 'all', label: t('report.all') },
+    { value: 'problems', label: t('report.problems') },
+    { value: 'nodata', label: t('status.nodata') },
+    { value: 'pass', label: t('status.pass') },
+  ] as const;
+  return (
+    <div>
+      <Segmented<Filter>
+        className="inspection-filters mb-3" label={t('evidence.status')} value={filter} onChange={setFilter}
+        options={options.map(({ value, label }) => ({ value, label: <>{label}<span className="tabular-nums">{formatNumber(counts[value])}</span></> }))}
+      />
+      {visible.length === 0 ? <EmptyState compact title={t('report.noMatches')} /> : (
+        <>
+          <div className="inspection-line inspection-columns border-y border-line bg-panel-2/50 text-xs text-muted" aria-hidden>
+            <div className="inspection-reading">
+              <span /><span>{t('dialog.checks')}</span><span>{t('report.device')}</span>
+              <span className="text-right">{t('evidence.value')}</span><span>{t('evidence.status')}</span>
+            </div>
+            <span className="text-right">{t('list.actions')}</span>
+          </div>
+          <ul className="m-0 list-none p-0">
+            {visible.map(result => <ResultRow key={result.id} result={result} canOperate={canOperate} />)}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -277,10 +242,6 @@ function Report({ runID, canOperate, onRun, runPending }: { runID: number; canOp
   const { t } = useTranslation('inspections');
   const run = useRun(runID);
   const pageQuery = usePageBySource('inspection_run', runID, run.data?.run.status === 'done');
-  const [onlyProblems, setOnlyProblems] = useState(false);
-  const switchID = useId();
-  const groups = useMemo(() => groupResults(run.data?.results ?? [], onlyProblems), [run.data, onlyProblems]);
-
   if (run.isPending) return <div className="px-5 py-4"><SkeletonRows rows={6} label={t('loading')} className="rounded-[10px] border border-line" /></div>;
   if (run.isError && !run.data) {
     return <EmptyState tone="bad" title={t('report.failed')} action={<Button size="sm" onClick={() => void run.refetch()}>{t('retry')}</Button>}>{run.error.message}</EmptyState>;
@@ -288,33 +249,14 @@ function Report({ runID, canOperate, onRun, runPending }: { runID: number; canOp
   const detail = run.data!;
   const running = active(detail.run);
   return (
-    <div key={detail.run.id} className={`ui-swap flex flex-col gap-4 px-5 py-4 motion-fast transition-opacity ${run.isPlaceholderData ? 'opacity-60' : ''}`}>
+    <div key={detail.run.id} className={`inspection-report ui-swap flex flex-col gap-4 px-4 py-3 sm:px-5 motion-fast transition-opacity ${run.isPlaceholderData ? 'opacity-60' : ''}`}>
       {run.isError && <StaleStrip onRetry={() => void run.refetch()} />}
       <Summary run={detail.run} results={detail.results} pageSummary={pageQuery.summary} pageDetail={pageQuery.detail} />
       {running && detail.results.length === 0 && <SkeletonRows rows={4} className="rounded-[10px] border border-line" />}
       {detail.run.status === 'failed' && (
         <div><Button size="sm" disabled={!canOperate || runPending} onClick={onRun}><Play size={13} aria-hidden />{t('runAgain')}</Button></div>
       )}
-      {detail.results.length > 0 && (
-        <>
-          <div className="flex items-center gap-2">
-            <Switch id={switchID} checked={onlyProblems} onCheckedChange={setOnlyProblems} />
-            <label htmlFor={switchID} className="cursor-pointer select-none text-[13px] text-muted">{t('report.onlyProblems')}</label>
-          </div>
-          {groups.length === 0 ? (
-            <p className="ui-reveal m-0 rounded-[10px] border border-line px-4 py-3 text-[13px] text-muted">{t('report.noProblems')}</p>
-          ) : groups.map(group => (
-            <section key={group.id} aria-label={group.name} className="overflow-hidden rounded-[10px] border border-line">
-              <h3 className="m-0 flex items-center gap-2 border-b border-panel-2 bg-panel-2/40 px-4 py-2 text-[13px] font-semibold">
-                <StatusDot tone={checkStatusTone[group.worst]} />
-                <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                {group.offline && <Badge>{t('nodata.offline')}</Badge>}
-              </h3>
-              <ul className="m-0 list-none p-0">{group.results.map(result => <ResultRow key={result.id} result={result} canOperate={canOperate} />)}</ul>
-            </section>
-          ))}
-        </>
-      )}
+      {detail.results.length > 0 && <Results results={detail.results} canOperate={canOperate} />}
     </div>
   );
 }
@@ -339,11 +281,10 @@ function History({ task, page, onPage, selected, onPick }: {
                 type="button" onClick={() => onPick(run.id)} aria-current={current || undefined}
                 className={`motion-fast relative flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 text-left text-[13px] transition-colors focus-visible:-outline-offset-2 ${current ? 'bg-selected' : 'hover:bg-panel-2/50'}`}
               >
-                <span aria-hidden className={`motion-fast absolute inset-y-0 left-0 w-[3px] bg-accent-fg transition-opacity ${current ? 'opacity-100' : 'opacity-0'}`} />
                 <Tooltip content={formatDateTime(run.created_at, timezone)}><span className="shrink-0 tabular-nums">{formatRecent(run.started_at ?? run.created_at, timezone)}</span></Tooltip>
                 <span className="min-w-0 max-w-36 truncate text-xs text-dim">{run.trigger === 'manual' ? t('history.manual', { name: run.triggered_by }) : t('history.schedule')}</span>
-                <span className="min-w-[140px] flex-1">
-                  {run.status === 'done' ? <CountBar counts={run.counts} interactive={false} />
+                <span className="min-w-0 basis-full sm:flex-1">
+                  {run.status === 'done' ? <RunCounts counts={run.counts} />
                     : active(run) ? <Badge tone="accent"><span className="inline-flex items-center gap-1"><Spinner size={11} />{t('runStatus.running')}</span></Badge>
                       : <Badge tone="bad">{t('runStatus.failed')}</Badge>}
                 </span>
@@ -403,7 +344,7 @@ function Body({ task, canOperate, onRun, runPending }: { task: Task; canOperate:
   );
 }
 
-/** A task's report: the latest run (or a past one) by device, with what changed since the run before. */
+/** A task's report: the latest run (or a past one) by severity, with what changed since the run before. */
 export function ReportDrawer({ open, task, canOperate, onClose, onRun, runPending }: {
   open: boolean; task: Task | null; canOperate: boolean; onClose: () => void; onRun: (task: Task) => void; runPending: boolean;
 }) {
@@ -413,8 +354,8 @@ export function ReportDrawer({ open, task, canOperate, onClose, onRun, runPendin
   const running = active(task?.last_run) || runPending;
   return (
     <Drawer
-      open={open} onClose={onClose} width="w-[min(720px,100vw)]"
-      title={task?.name ?? ''}
+      open={open} onClose={onClose} width="w-[min(760px,100vw)]"
+      title={<span className="[overflow-wrap:anywhere]">{task?.name}</span>}
       meta={task && (
         <span className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
           <span>{interval(task.interval_minutes)}</span>
