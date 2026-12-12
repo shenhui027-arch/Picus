@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
+import { StatusLabel, TimeLabel } from '../../../packages/ui/src/data.js';
+import { EvidencePanel } from '../../../packages/ui/src/detail.js';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Ago, Badge, buttonClass, StatusDot, Swap, Tooltip, useArrivals } from '../../ui';
@@ -34,13 +36,13 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   const status = needsConfirm ? (
     <Badge tone={reportTone[finding.status]}>{t(`investigate:status.${finding.status}`)}</Badge>
   ) : (
-    <span className={cx('shrink-0 whitespace-nowrap', findingText[finding.status] ?? 'text-muted')}>
+    <StatusLabel tone={reportTone[finding.status]} pulse={finding.status === 'investigating'}
+      className={cx('shrink-0 whitespace-nowrap', findingText[finding.status] ?? 'text-muted')}>
       {t(`investigate:status.${finding.status}`)}
-    </span>
+    </StatusLabel>
   );
   return (
     <Swap token={`${finding.status}:${finding.root_cause}:${finding.no_fault ?? ''}`} className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {!needsConfirm && <StatusDot tone={reportTone[finding.status]} size="xs" pulse={finding.status === 'investigating'} />}
       {status}
       {finding.root_cause && <span className="line-clamp-2 text-muted">{finding.root_cause}</span>}
       {!finding.root_cause && finding.no_fault && (
@@ -58,33 +60,28 @@ function Evidence({ incident }: { incident: ActiveIncident }) {
   const timezone = useTimezone();
   const labels = incident.labels;
   const scope = [...new Set([incident.service, incident.object, labels?.namespace, labels?.environment || labels?.env].filter(Boolean))];
+  const finding = hasFinding(incident);
   return (
-    <aside aria-label={t('current.evidence')} className="watch-evidence">
-      <div className="watch-evidence-meta">
-        <h3>{t('current.evidence')}</h3>
-        <span>#{incident.id}</span>
-      </div>
-      <div className="watch-evidence-body">
-        <p className="watch-evidence-subject">{incidentTitle(incident, ti)}</p>
-        <dl>
-          <dt>{t('current.scope')}</dt>
-          <dd>{scope.length ? scope.join(' / ') : t('current.scopeUnknown')}</dd>
-          <dt>{t('current.start')}</dt>
-          <dd><time dateTime={incident.started_at}>{formatTime(incident.started_at, timezone)}</time> {timezone}</dd>
-          <dt>{t('current.signals')}</dt>
-          <dd>{incident.firing_count > 0 ? t('incidents.alerts', { count: incident.firing_count }) : t('current.noFiring')}</dd>
-        </dl>
-        {hasFinding(incident) && <div className="watch-finding"><Finding incident={incident} /></div>}
-      </div>
-      <Link
-        to={`/incidents/${incident.id}${hasFinding(incident) ? '#investigation' : ''}`}
-        state={{ from: `/?incident=${incident.id}` }}
-        className={cx(buttonClass({ variant: 'primary' }), 'watch-open pointer-coarse:min-h-11')}
-      >
-        {t(hasFinding(incident) ? 'current.investigate' : 'current.open')}
-        <ArrowUpRight size={15} aria-hidden />
-      </Link>
-    </aside>
+    <EvidencePanel className="watch-evidence" title={t('current.evidence')} metadata={<code>#{incident.id}</code>}
+      subject={incidentTitle(incident, ti)}
+      facts={[
+        { label: t('current.scope'), value: scope.length ? scope.join(' / ') : t('current.scopeUnknown') },
+        { label: t('current.start'), value: <TimeLabel dateTime={incident.started_at}>{formatTime(incident.started_at, timezone)} {timezone}</TimeLabel> },
+        { label: t('current.signals'), value: incident.firing_count > 0 ? t('incidents.alerts', { count: incident.firing_count }) : t('current.noFiring') },
+      ]}
+      actions={
+        <Link
+          to={`/incidents/${incident.id}${finding ? '#investigation' : ''}`}
+          state={{ from: `/?incident=${incident.id}` }}
+          className={cx(buttonClass({ variant: 'primary' }), 'pointer-coarse:min-h-11')}
+        >
+          {t(incident.finding?.status === 'awaiting_review' ? 'current.review' : finding ? 'current.investigate' : 'current.open')}
+          <ArrowUpRight size={15} aria-hidden />
+        </Link>
+      }
+    >
+      {finding ? <div className="watch-finding"><Finding incident={incident} /></div> : null}
+    </EvidencePanel>
   );
 }
 
@@ -101,9 +98,9 @@ function ActiveRows({ items, total, at }: { items: ActiveIncident[]; total: numb
   const added = items.length - rows.length;
   const selected = rows.find(item => String(item.id) === params.get('incident')) ?? rows[0];
   const list = useRef<HTMLUListElement>(null);
-  const choose = (id: number) => setParams({ incident: String(id) }, { replace: true });
+  const choose = (id: number) => setParams({ incident: String(id) }, { replace: true, preventScrollReset: true });
   useLayoutEffect(() => {
-    if (params.has('incident')) list.current?.querySelector<HTMLElement>('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+    if (params.has('incident')) list.current?.querySelector<HTMLElement>('li:has(.watch-row[aria-current])')?.scrollIntoView({ block: 'nearest' });
   }, [params]);
   return (
     <div className="border-t border-line">
@@ -126,32 +123,31 @@ function ActiveRows({ items, total, at }: { items: ActiveIncident[]; total: numb
               const assignee = assigneeName(incident);
               return (
                 <li key={incident.id}>
-                  <Link
-                    to={`/incidents/${incident.id}`} state={{ from: `/?incident=${incident.id}` }}
+                  <div
                     aria-current={current ? 'true' : undefined}
                     className="watch-row"
-                    onClick={event => {
-                      if (event.detail === 0 || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-                      event.preventDefault();
-                      choose(incident.id);
-                    }}
                     onKeyDown={event => {
-                      if (!['ArrowDown', 'ArrowUp', ' '].includes(event.key)) return;
+                      if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowDown', 'ArrowUp', ' '].includes(event.key)) return;
                       event.preventDefault();
                       const next = index + (event.key === ' ' ? 0 : event.key === 'ArrowDown' ? 1 : -1);
                       if (!rows[next]) return;
                       choose(rows[next].id);
-                      list.current?.querySelectorAll<HTMLAnchorElement>('li > a')[next]?.focus();
+                      const selector = event.target instanceof HTMLButtonElement ? '.watch-preview' : '.watch-subject';
+                      list.current?.querySelectorAll<HTMLElement>(selector)[next]?.focus({ preventScroll: true });
                     }}
                   >
                     <span className="watch-severity"><SeverityBadge severity={incident.severity} /></span>
-                    <span className="watch-subject">
+                    <Link className="watch-subject" to={`/incidents/${incident.id}`} state={{ from: `/?incident=${incident.id}` }}>
                       <span className={current ? 'break-words' : 'truncate'}>{title}</span>
                       <span className="truncate">{incident.service || incident.object || t('current.scopeUnknown')}</span>
-                    </span>
+                    </Link>
                     <span className={cx('watch-owner truncate', assignee ? 'text-muted' : 'text-warn')}>{assignee || t('incidents.unassigned')}</span>
                     <span className="watch-duration">{formatDuration(at ? at - Date.parse(incident.started_at) : incidentDuration(incident))}</span>
-                  </Link>
+                    <button type="button" className="watch-preview" aria-pressed={current}
+                      aria-label={t('current.showEvidence', { title })} title={t('current.evidence')} onClick={() => choose(incident.id)}>
+                      <ChevronRight size={16} aria-hidden />
+                    </button>
+                  </div>
                   {current && <div className="@[840px]:hidden"><Evidence incident={incident} /></div>}
                 </li>
               );
