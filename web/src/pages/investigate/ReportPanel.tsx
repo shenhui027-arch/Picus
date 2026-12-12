@@ -1,8 +1,9 @@
 import type { TFunction } from 'i18next';
-import { CheckCircle2, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, HelpCircle, Loader, LoaderCircle, Network, Sparkles, Terminal, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, HelpCircle, Loader, LoaderCircle, Network, Terminal, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
+import { PicusMark } from '../../app/PicusMark';
 import type { Coded } from '../../lib/coded';
 import { formatClock, formatNumber } from '../../lib/format';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
@@ -158,10 +159,7 @@ function InvestigatingProgress({
     <div
       key={retry ? `retry-${retry.attempt}` : 'working'}
       role="status"
-      className={cx(
-        'ui-reveal rounded-lg border px-3.5 py-2.5',
-        retry ? 'border-warn/35 bg-warn-soft/20' : 'border-line bg-bg/45',
-      )}
+      className={cx('ui-reveal', retry && 'text-warn')}
     >
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
         <LoaderCircle size={14} aria-hidden className={cx('shrink-0 animate-spin', retry ? 'text-warn' : 'text-accent-fg')} />
@@ -333,7 +331,7 @@ const evidenceTone: Record<EvidenceState, Tone> = {
   abnormal: 'bad',
   normal: 'ok',
   empty: 'neutral',
-  unknown: 'warn',
+  unknown: 'neutral',
 };
 
 function useReadableToolName() {
@@ -363,6 +361,7 @@ function EvidenceRows({
 }) {
   const { t } = useTranslation('investigate');
   const readableTool = useReadableToolName();
+  const { t: tReports } = useTranslation('reports');
   return (
     <ol className="investigation-evidence">
       {entries.map(({ item, index, state }) => {
@@ -386,21 +385,25 @@ function EvidenceRows({
                 type="button"
                 aria-expanded={expanded}
                 onClick={() => onToggle(index)}
-                className="motion-fast flex min-w-0 flex-1 flex-wrap items-start gap-x-2 rounded text-left transition-colors hover:text-accent-fg @[540px]:col-span-4 @[540px]:grid @[540px]:grid-cols-subgrid"
+                className="motion-fast flex min-w-0 flex-1 flex-wrap items-start gap-x-2 rounded text-left transition-colors hover:text-accent-fg @[540px]:col-span-3 @[540px]:gap-x-3 @[540px]:grid @[540px]:grid-cols-subgrid"
               >
-                <StatusDot tone={evidenceTone[state]} size="sm" className="mt-2" />
-                <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
+                <Tooltip content={tReports('evidence.state.' + state)}>
+                  <span className="inline-flex h-[22px] shrink-0 items-center">
+                    <StatusDot tone={evidenceTone[state]} size="sm" />
+                    <span className="sr-only">{tReports('evidence.state.' + state)}</span>
+                  </span>
+                </Tooltip>
                 <Tooltip content={item.tool} disabled={toolLabel === item.tool}>
                   <span
                     className={cx(
-                      'min-w-0 shrink self-start truncate rounded bg-panel-2 px-1.5 text-xs font-medium leading-[22px] text-code-fg @[540px]:shrink-0 @[540px]:text-center',
+                      'min-w-0 shrink self-start truncate text-[13px] font-medium leading-[22px] text-muted @[540px]:shrink-0',
                       toolLabel === item.tool && 'font-mono',
                     )}
                   >
                     {toolLabel}
                   </span>
                 </Tooltip>
-                <span className="order-last min-w-0 basis-full break-words pl-[26px] text-fg @[540px]:order-none @[540px]:flex-1 @[540px]:basis-0 @[540px]:pl-0">
+                <span className="order-last min-w-0 basis-full break-words pl-4 text-fg @[540px]:order-none @[540px]:flex-1 @[540px]:basis-0 @[540px]:pl-0">
                   {cleanFinding.clean || item.finding}
                 </span>
               </button>
@@ -420,7 +423,7 @@ function EvidenceRows({
               </div>
             </div>
             {item.source && (
-              <Link to={item.source.link} className="motion-fast ml-[26px] self-start @[540px]:col-span-full text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
+              <Link to={item.source.link} className="motion-fast ml-4 self-start @[540px]:col-span-full text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
                 {t('evidenceSource', { title: item.source.title })}{item.source.heading && ` › ${item.source.heading}`}
               </Link>
             )}
@@ -473,7 +476,7 @@ function EvidenceSection({
   const emptyHasOpen = empty.some(e => open.has(e.index));
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1">
       {primary.length > 0 && (
         <EvidenceRows
           report={report}
@@ -486,8 +489,8 @@ function EvidenceSection({
       )}
       {normal.length > 0 && (
         <BlockFold
+          borderless
           title={t('panel.normalEvidence', { count: normal.length })}
-          count={normal.length}
           tone="ok"
           defaultOpen={normalHasOpen}
         >
@@ -503,8 +506,8 @@ function EvidenceSection({
       )}
       {empty.length > 0 && (
         <BlockFold
+          borderless
           title={t('panel.emptyEvidence', { count: empty.length })}
-          count={empty.length}
           defaultOpen={emptyHasOpen}
         >
           <EvidenceRows
@@ -614,7 +617,7 @@ function ActionOutcome({ result }: { result: ActionResult }) {
 
 function Actions({ report }: { report: Report }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'actions' });
-  const actions = report.actions ?? [];
+  const actions = report.status === 'failed' ? [] : report.actions ?? [];
   const results = report.action_results ?? [];
   const linked = new Set(actions.map(action => action.request_id).filter(id => id !== undefined));
   const unlinked = results.filter(result => !linked.has(result.id));
@@ -679,7 +682,7 @@ function ReviewForm({ title, confirmLabel, pending, error, manual = false, onSub
   const [object, setObject] = useState('');
   return (
     <form
-      className="ui-reveal flex flex-col gap-2 rounded-lg border border-line-strong bg-panel px-3 py-2.5 text-[13px]"
+      className="ui-reveal flex flex-col gap-2 border-t border-line pt-3 text-[13px]"
       onSubmit={event => {
         event.preventDefault();
         if (!manual || rootCause.trim()) {
@@ -694,7 +697,7 @@ function ReviewForm({ title, confirmLabel, pending, error, manual = false, onSub
           <Input value={object} onChange={event => setObject(event.target.value)} maxLength={200} aria-label={t('manualObject')} placeholder={t('manualObject')} />
         </>
       )}
-      <Input value={note} onChange={event => setNote(event.target.value)} maxLength={500} aria-label={t('note')} placeholder={t('note')} />
+      <Input autoFocus={!manual} value={note} onChange={event => setNote(event.target.value)} maxLength={500} aria-label={t('note')} placeholder={t('note')} />
       {error && <p role="alert" className="m-0 text-bad">{error}</p>}
       <div className="flex gap-2">
         <Button type="submit" variant="primary" size="sm" disabled={pending || (manual && !rootCause.trim())}>{confirmLabel}</Button>
@@ -742,7 +745,7 @@ function NeutralBox({ title, children }: { title: string; children: ReactNode })
   return (
     <section id="investigation" aria-label={title} className="investigation">
       <div className="investigation-header">
-        <Sparkles size={18} aria-hidden className="text-accent-fg" />
+        <PicusMark size={20} className="text-accent-fg" />
         <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
       </div>
       {children}
@@ -829,14 +832,17 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const gapCount = gaps.length + (report.system_gaps?.length ?? 0);
   const startedAt = report.started_at ?? report.created_at;
   const finishedAt = report.finished_at ?? report.created_at;
-  const hasRootCause = (status === 'awaiting_review' || status === 'confirmed' || status === 'rejected') && report.root_cause !== '';
   const complete = status === 'awaiting_review' || status === 'confirmed' || status === 'rejected';
-  const noFault = complete ? report.no_fault ?? '' : '';
+  const hasRootCause = complete && Boolean(report.root_cause?.trim());
+  const noFault = complete && !hasRootCause ? report.no_fault?.trim() ?? '' : '';
+  const hasFinding = hasRootCause || Boolean(noFault);
+  const needsReview = hasFinding && status === 'awaiting_review';
   const absolute = (iso: string) => formatClock(iso, timezone, true);
   const retrying = status === 'queued' && report.reason_code === 'retry_scheduled';
   const timeWindow = formatWindow(report.window_start, report.window_end, timezone);
   const reportTarget = (
     <FactList className="investigation-target" layout="inline" facts={[
+      { label: t('panel.linkedIncident'), value: '#' + report.incident_id },
       ...(timeWindow ? [{ label: t('window'), value: timeWindow }] : []),
       ...(report.object ? [{ label: t('object'), value: <><code>{report.object}</code><Truncated report={report} field="object" /></> }] : []),
     ]} />
@@ -978,7 +984,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   };
 
   const checksList = report.refutation_checks ?? [];
-  const checkCountValue = checksList.length > 0 ? checksList.length : report.refutation ? 1 : 0;
+  const hasChecks = checksList.length > 0 || Boolean(report.refutation);
   const primaryEvidenceRefs = useMemo(
     () =>
       evidence
@@ -1058,23 +1064,17 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   return (
     <InvestigateEvidenceContext.Provider value={resolveEvidence}>
       <PageRenderContext.Provider value={refContext}>
-        <section id="investigation" aria-label={title} className="investigation" data-review={status}>
+        <section id="investigation" aria-label={title} className="investigation">
         <header className="investigation-header">
-          {active ? <Loader size={17} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={17} aria-hidden className="text-accent-fg" />}
-          <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
+          <PicusMark size={20} className="text-accent-fg" />
+          <h2 className="text-[15px] font-semibold leading-6">
+            {title} <span className="text-[13px] font-normal tabular-nums text-muted">#{report.id}</span>
+          </h2>
           {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : status === 'confirmed' ? 'panel.humanConfirmed' : `status.${status}`)}</Badge>}
-          {report.mode === 'algorithm_only' && <><Badge tone="neutral">{t('algorithmOnly')}</Badge><ModelHint admin={admin} /></>}
+          {report.mode === 'algorithm_only' && <Badge tone="neutral">{t('algorithmOnly')}</Badge>}
           <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
           {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
-          <ReportFacts reportId={report.id} incidentId={report.incident_id} />
-          {ran && (
-            <div className="investigation-runtime">
-              {report.tool_calls > 0 && <span>{t('panel.calls', { count: report.tool_calls })}</span>}
-              <span>{t('panel.statDuration')} {formatSpan(report.duration_ms)}</span>
-              <Ago at={finishedAt} timezone={timezone} />
-            </div>
-          )}
           <div className="investigation-tools">
             {pageQuery.summary && (
               <Link to={pageQuery.summary.path} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent-fg hover:bg-panel-2/60 hover:underline">
@@ -1084,6 +1084,17 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
             )}
             {(complete || status === 'inconclusive') && <ReportFeedback reportId={report.id} />}
             {canOperate && status !== 'skipped' && !active && !joinedAfter && !recurredAfter && !notDelivered && startRun}
+          </div>
+          <div className="investigation-runtime">
+            {reportTarget}
+            {ran && (
+              <>
+                {report.tool_calls > 0 && <span>{t('panel.calls', { count: report.tool_calls })}</span>}
+                <span>{t('panel.statDuration')} {formatSpan(report.duration_ms)}</span>
+                <Ago at={finishedAt} timezone={timezone} />
+              </>
+            )}
+            {report.mode === 'algorithm_only' && status !== 'skipped' && <ModelHint admin={admin} />}
           </div>
         </header>
         <div className="investigation-body">
@@ -1129,14 +1140,14 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
 
           {ran && (
             <>
-                {(hasRootCause || noFault) && (
+                {hasFinding && (
                   <div className="investigation-finding">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <Badge tone={status === 'rejected' ? 'neutral' : status === 'confirmed' ? 'ok' : 'accent'}>
+                      <h3 className="text-[14px] font-semibold">
                         {status === 'awaiting_review' ? t(hasRootCause ? 'panel.candidate' : 'panel.possibleNoFault') : hasRootCause
                           ? t(report.manual_root_cause ? 'review.manualRecorded' : status === 'rejected' ? 'rejectedRootCause' : 'rootCause')
                           : t(status === 'rejected' ? 'rejectedNoFault' : 'noFault')}
-                      </Badge>
+                      </h3>
                       {hasRootCause && !report.manual_root_cause && <Agreement report={report} />}
                       {noFault && report.rca_top_object && (
                         <span className="font-mono text-xs text-muted">
@@ -1158,8 +1169,6 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                       {conclusionHeadline}
                       <Truncated report={report} field={hasRootCause ? 'root_cause' : 'no_fault'} />
                     </p>
-
-                    {reportTarget}
 
                     {hasLongConclusion && (
                       <div className="flex flex-col gap-1">
@@ -1185,55 +1194,17 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 {status === 'confirmed' && report.reviewed_at && reviewedBy(report.manual_root_cause ? 'manualBy' : 'confirmedBy')}
                 {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
                 {(status === 'inconclusive' || status === 'failed') && reason && (
-                  <div className={cx('rounded-lg px-3.5 py-3 text-[14px] leading-[22px]', status === 'failed' ? 'bg-bad-soft text-bad-text' : 'bg-warn-soft text-fg')}>
+                  <p className={cx('m-0 text-[14px] leading-[22px]', status === 'failed' && 'text-bad-text')}>
                     {reason}
-                  </div>
+                  </p>
                 )}
 
-                {!hasRootCause && !noFault && reportTarget}
-                {(gapCount > 0 || checkCountValue > 0) && (
+                {complete && !hasFinding && <p className="text-muted">{t('panel.missingConclusion')}</p>}
+                {evidence.length > 4 && (gapCount > 0 || hasChecks) && (
                   <div className="investigation-summary text-xs">
-                    <Tooltip content={t('panel.jumpToEvidence')} disabled={evidence.length === 0}>
-                      <button
-                        type="button"
-                        disabled={evidence.length === 0}
-                        onClick={() => scrollToSection('inv-evidence')}
-                        className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
-                      >
-                        <span className="text-dim">{t('panel.statEvidence')}</span>
-                        <span className="font-mono font-semibold tabular-nums text-fg">{evidence.length}</span>
-                      </button>
-                    </Tooltip>
-                    <span aria-hidden className="text-line-strong">·</span>
-                    <Tooltip content={t('panel.jumpToGaps')} disabled={gapCount === 0}>
-                      <button
-                        type="button"
-                        disabled={gapCount === 0}
-                        onClick={() => scrollToSection('inv-gaps', true)}
-                        className={cx(
-                          'motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors disabled:cursor-default disabled:hover:bg-transparent',
-                          gapCount > 0 ? 'text-warn hover:bg-warn-soft/35 hover:brightness-110' : 'text-dim',
-                        )}
-                      >
-                        {gapCount > 0 && <StatusDot tone="warn" size="xs" />}
-                        <span>{t('panel.statGaps')}</span>
-                        <span className="font-mono font-semibold tabular-nums">{gapCount}</span>
-                      </button>
-                    </Tooltip>
-                    <span aria-hidden className="text-line-strong">·</span>
-                    <Tooltip content={t('panel.jumpToChecks')} disabled={checkCountValue === 0}>
-                      <button
-                        type="button"
-                        disabled={checkCountValue === 0}
-                        onClick={() => scrollToSection('inv-checks')}
-                        className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
-                      >
-                        <span className="text-dim">{t('panel.statChecks')}</span>
-                        <span className={cx('font-semibold tabular-nums', checksList.some(check => check.result !== 'held') ? 'text-warn' : 'text-fg')}>
-                          {checksList.length ? tReports('checklist.passedSummary', { passed: checksList.filter(check => check.result === 'held').length, total: checksList.length }) : checkCountValue}
-                        </span>
-                      </button>
-                    </Tooltip>
+                    <button type="button" onClick={() => scrollToSection('inv-evidence')}>{t('panel.jumpToEvidence')}</button>
+                    {gapCount > 0 && <button type="button" onClick={() => scrollToSection('inv-gaps', true)}>{t('panel.jumpToGaps')}</button>}
+                    {hasChecks && <button type="button" onClick={() => scrollToSection('inv-checks')}>{t('panel.jumpToChecks')}</button>}
                   </div>
                 )}
 
@@ -1241,7 +1212,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   <div id="inv-evidence" tabIndex={-1} className="scroll-mt-4">
                     <Heading>
                       {complete ? t('evidence') : t('evidenceCollected')}
-                      <span className="ml-1.5 font-mono font-normal text-dim">({evidence.length})</span>
+                      <span className="ml-2 text-xs font-normal tabular-nums text-muted">{evidence.length}</span>
                       <Truncated report={report} field="evidence" />
                     </Heading>
                     <EvidenceSection
@@ -1255,19 +1226,22 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                     />
                   </div>
                 )}
-                {evidence.length === 0 && !complete && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
-
-                {status !== 'failed' && <Actions report={report} />}
+                {evidence.length === 0 && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
 
                 {gapCount > 0 && (
                   <div id="inv-gaps" tabIndex={-1} className="scroll-mt-4">
-                    <GapsFold report={report} gaps={gaps} open={openGaps ?? (status === 'awaiting_review' && gapCount <= 3)} onOpenChange={setOpenGaps} />
+                    <GapsFold report={report} gaps={gaps} open={openGaps ?? ((status === 'awaiting_review' || status === 'inconclusive') && gapCount <= 3)} onOpenChange={setOpenGaps} />
                   </div>
                 )}
 
                 {checksList.length > 0 ? (
                   <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
-                    <Heading>{t('panel.refutationChecks')}</Heading>
+                    <Heading>
+                      {t('panel.refutationChecks')}
+                      <span className="ml-2 text-xs font-normal tabular-nums text-muted">
+                        {tReports('checklist.passedSummary', { passed: checksList.filter(check => check.result === 'held').length, total: checksList.length })}
+                      </span>
+                    </Heading>
                     <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
                       {checksList.map((c, idx) => {
                         const result = c.result === 'held' ? 'pass' : c.result === 'refuted' ? 'fail' : 'unknown';
@@ -1292,7 +1266,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   </div>
                 ) : report.refutation ? (
                   <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
-                    <BlockFold title={t('rca.refutation')} count={1}>
+                    <BlockFold borderless title={t('rca.refutation')}>
                       <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
                         <span className="min-w-0 flex-1 break-words">{extractInlineRefs(report.refutation).clean}</span>
                         <InvestigateRefChips
@@ -1305,26 +1279,37 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   </div>
                 ) : null}
 
-                {status === 'awaiting_review' && !canOperate && <p className="text-xs text-muted">{t('candidateNotice')}</p>}
-                {status === 'awaiting_review' && canOperate && (
+                {report.run_id !== null && (
+                  candidates.isError ? (
+                    <BlockError message={t('rca.loadFailed', { message: candidates.error.message })} retryLabel={t('retry')} onRetry={() => void candidates.refetch()} className="px-0 py-2" />
+                  ) : (
+                    <RcaCandidates report={report} step={candidates.data} />
+                  )
+                )}
+
+                <Actions report={report} />
+
+                {needsReview && !canOperate && <p className="text-xs text-muted">{t('candidateNotice')}</p>}
+                {canOperate && !reviewing && (canRecord || needsReview) && (
                   <div className="investigation-review">
-                    <Button size="sm" variant="primary" disabled={reviewing === 'confirm'} onClick={() => { confirm.reset(); setReviewing('confirm'); }}>
-                      {t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton')}
-                    </Button>
-                    <Button size="sm" disabled={reviewing === 'reject'} onClick={() => { reject.reset(); setReviewing('reject'); }}>
-                      {t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton')}
-                    </Button>
-                    <p className="text-xs leading-5 text-muted">{t('candidateNotice')}</p>
+                    <h3 className="mr-1 text-[14px] font-semibold">{t('review.title')}</h3>
+                    {canRecord ? (
+                      <Button size="sm" onClick={() => { record.reset(); setReviewing('manual'); }}>
+                        {t('review.manualButton')}
+                      </Button>
+                    ) : (
+                      <>
+                        <Button size="sm" variant="primary" onClick={() => { confirm.reset(); setReviewing('confirm'); }}>
+                          {t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton')}
+                        </Button>
+                        <Button size="sm" onClick={() => { reject.reset(); setReviewing('reject'); }}>
+                          {t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton')}
+                        </Button>
+                      </>
+                    )}
                   </div>
                 )}
-                {canRecord && canOperate && (
-                  <div className="investigation-review">
-                    <Button size="sm" disabled={reviewing === 'manual'} onClick={() => { record.reset(); setReviewing('manual'); }}>
-                      {t('review.manualButton')}
-                    </Button>
-                  </div>
-                )}
-                {reviewing && status === 'awaiting_review' && (
+                {canOperate && needsReview && (reviewing === 'confirm' || reviewing === 'reject') && (
                   <ReviewForm
                     title={reviewing === 'confirm' ? t('review.confirmPrompt') : t(noFault ? 'review.rejectNoFaultPrompt' : 'review.rejectPrompt')}
                     confirmLabel={reviewing === 'confirm' ? t('review.confirmSubmit') : t('review.rejectSubmit')}
@@ -1335,7 +1320,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   />
                 )}
 
-                {reviewing === 'manual' && canRecord && (
+                {canOperate && reviewing === 'manual' && canRecord && (
                   <ReviewForm manual title={t('review.manualButton')} confirmLabel={t('review.manualSubmit')}
                     pending={record.isPending} error={record.isError ? record.error.message : null}
                     onSubmit={input => record.mutate(input, { onSuccess: () => setReviewing(null) })}
@@ -1350,16 +1335,8 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   <PageBlockCard key={block.key} block={block} compact spanCols={null} />
                 ))}
 
-                {report.run_id !== null && (
-                  candidates.isError ? (
-                    <BlockError message={t('rca.loadFailed', { message: candidates.error.message })} retryLabel={t('retry')} onRetry={() => void candidates.refetch()} className="px-0 py-2" />
-                  ) : (
-                    <RcaCandidates report={report} step={candidates.data} />
-                  )
-                )}
-
                 {timeline && (timeline.events?.length ?? 0) > 0 && (
-                  <div className="min-w-0">
+                  <div className="min-w-0 border-t border-line pt-3">
                     <Heading>{t('panel.faultTimeline')}</Heading>
                     <TimelineBlock data={timeline} />
                   </div>
@@ -1378,7 +1355,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 {similar.isError ? (
                   <BlockError message={t('pastCases.loadFailed', { message: similar.error.message })} retryLabel={t('retry')} onRetry={() => void similar.refetch()} className="px-0 py-2" />
                 ) : pastCases.length > 0 && (
-                  <BlockFold title={t('pastCases.title')} count={pastCases.length}>
+                  <BlockFold borderless title={t('pastCases.title')} count={pastCases.length}>
                     <PastCases cases={pastCases} />
                   </BlockFold>
                 )}
@@ -1390,7 +1367,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                       <TopologyBlock data={topologyData} />
                     </div>
                   ) : report.object ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-panel-2 bg-bg/45 px-3 py-2.5 text-xs">
+                    <div className="flex items-baseline justify-between gap-2 text-[13px]">
                       <span className="truncate font-medium text-muted">{tReports('blocks.defaultTitle.topology')}</span>
                       <Link to={`/topology?incident=${incidentId}`} className="inline-flex shrink-0 items-center gap-1 font-medium text-accent-fg hover:underline">
                         <Network size={13} aria-hidden />
@@ -1411,7 +1388,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           )}
 
           {status !== 'skipped' && (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2 border-t border-line pt-3">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                 <button type="button" aria-expanded={showProcess} onClick={() => setShowProcess(value => !value)} className="inline-flex min-w-0 flex-wrap items-center gap-1 text-left text-[13px] font-medium text-accent-fg hover:underline">
                   <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${showProcess ? 'rotate-90' : ''}`} />
