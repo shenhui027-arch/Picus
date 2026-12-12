@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"picus/internal/telemetry"
 	"picus/internal/topology/discover"
 )
@@ -190,9 +192,10 @@ const assetsTTL = 5 * time.Second
 type assetsCache struct {
 	mu       sync.Mutex
 	entry    *assetsEntry
-	ttl      time.Duration // assetsTTL; tests change it
-	gap      time.Duration // assetsMissGap; tests change it
-	forcedAt time.Time     // when a miss last forced a load
+	ttl      time.Duration      // assetsTTL; tests change it
+	gap      time.Duration      // assetsMissGap; tests change it
+	forcedAt time.Time          // when a miss last forced a load
+	counting singleflight.Group // navigation requests share a cold read of the stored view
 }
 
 type assetsEntry struct {
@@ -255,6 +258,10 @@ func (c *assetsCache) get(ctx context.Context, load func(context.Context) (*Asse
 		e = c.start(ctx, load, nil)
 	}
 	c.mu.Unlock()
+	return e.wait(ctx)
+}
+
+func (e *assetsEntry) wait(ctx context.Context) (*Assets, error) {
 	select {
 	case <-e.ready:
 	case <-ctx.Done():
@@ -366,11 +373,52 @@ func (a *Assets) Relations(id int64) []AssetRelation {
 	return items
 }
 
+// MiddlewareCount counts visible instances without probing their status or assembling details.
+func (m *Module) MiddlewareCount(ctx context.Context) (int, error) {
+	c := &m.assets
+	c.mu.Lock()
+	e := c.entry
+	c.mu.Unlock()
+	if e != nil && (!e.done() || time.Since(e.at) < c.window()) {
+		a, err := e.wait(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return len(a.g.middlewareIDs), nil
+	}
+
+	// FusionView uses the same joins without reading telemetry or probing hosts.
+	// A cancelled request must not interrupt other viewers sharing a cold read.
+	result := c.counting.DoChan("", func() (any, error) {
+		timeout := assetsLoadTimeout
+		if deadline, ok := ctx.Deadline(); ok {
+			timeout = min(timeout, time.Until(deadline))
+		}
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		return m.FusionView(loadCtx)
+	})
+	select {
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return 0, r.Err
+		}
+		g := r.Val.(*fusionView).g
+		// Never roll back to an older view when the shorter asset window ends.
+		if e != nil && e.err == nil && e.value.Now().After(g.now) {
+			g = e.value.g
+		}
+		return len(g.middlewareIDs), nil
+	}
+}
+
 // Middleware returns every middleware instance, by name and then id; a traced node joined to an
 // Edge-found instance is listed only as that instance.
 func (a *Assets) Middleware() []MiddlewareInstance {
-	items := []MiddlewareInstance{}
-	for _, id := range a.g.order {
+	items := make([]MiddlewareInstance, 0, len(a.g.middlewareIDs))
+	for _, id := range a.g.middlewareIDs {
 		if instance, ok := a.MiddlewareByID(id); ok {
 			items = append(items, instance)
 		}

@@ -19,6 +19,7 @@ import (
 	"picus/internal/investigate"
 	"picus/internal/kube"
 	"picus/internal/telemetry"
+	"picus/internal/testdb"
 	"picus/internal/topology"
 )
 
@@ -59,7 +60,7 @@ func TestHomeIncidentsReturnsTheSameFiringTotal(t *testing.T) {
 	}
 }
 
-type overviewAssets struct{}
+type overviewAssets struct{ Topology }
 
 func (overviewAssets) Summaries(context.Context) ([]kube.ClusterSummary, error) {
 	return nil, nil
@@ -155,6 +156,41 @@ func TestNavServiceCountsOnlyApplicationsAwaitingTracing(t *testing.T) {
 	want := map[string]int{"total": 4, "affected": 0, "down": 0, "components": 1}
 	if err != nil || got.State != StateOK || !maps.Equal(got.Counts, want) {
 		t.Errorf("service navigation = %+v, err = %v, want counts %v", got, err, want)
+	}
+}
+
+func TestNavDevicesCountsVisibleMiddleware(t *testing.T) {
+	db := testdb.New("home")
+	t.Cleanup(db.Close)
+	pool := db.Pool(t)
+	// Five trace peers all reach the same listener. Only the listener and
+	// the other 28 independent instances belong in the middleware list.
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO devices (name) SELECT 'host-' || i FROM generate_series(1, 3) i;
+		INSERT INTO topology_nodes (id, kind, key, name, attrs) OVERRIDING SYSTEM VALUE
+			VALUES (100, 'host', 'db', 'db', '{"listeners":[{"protocol":"tcp","address":"0.0.0.0","port":6379,"role":"middleware","subtype":"redis"}]}');
+		INSERT INTO topology_aliases (type, value, node_id) VALUES ('ip', '10.0.0.1', 100);
+		INSERT INTO topology_nodes (id, kind, key, name, attrs, owner_id) OVERRIDING SYSTEM VALUE
+			VALUES (101, 'middleware', 'redis', 'redis', '{"subtype":"redis","scope":"host","protocol":"tcp","listen_ports":[6379]}', 100);
+		INSERT INTO topology_node_sources (node_id, source, weak) VALUES (100, 'edge', false), (101, 'edge', false);
+		INSERT INTO topology_nodes (kind, key, name, attrs)
+			SELECT 'middleware', 'peer-' || i, 'redis', '{"subtype":"redis","peer_unaddressed":false,"peer_endpoints":[{"address":"10.0.0.1","port":6379}]}'::jsonb
+			FROM generate_series(1, 5) i;
+		INSERT INTO topology_nodes (kind, key, name)
+			SELECT 'middleware', 'db-' || i, 'db-' || i FROM generate_series(1, 28) i;`); err != nil {
+		t.Fatal(err)
+	}
+	// Navigation must work on a cold start without contacting remote sources.
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	topo := topology.New(pool, nil, nil, nil, nil, nil, config.Config{}, log)
+	defer topo.Stop(t.Context())
+	m := New(Deps{Pool: pool, Topology: topo}, log)
+	want := map[string]int{"total": 32, "hosts": 3, "middleware": 29}
+	for range 2 {
+		got, err := m.countNavPage(t.Context(), "devices", auth.User{Role: "viewer"})
+		if err != nil || got.State != StateOK || !maps.Equal(got.Counts, want) {
+			t.Fatalf("device navigation = %+v, err = %v, want counts %v", got, err, want)
+		}
 	}
 }
 
