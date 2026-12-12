@@ -21,7 +21,7 @@ export function SubscriptionControl({ pageId, briefSeries }: { pageId: number; b
     return (
       <Button size="sm" variant="secondary" disabled aria-label={t('subscription.subscribe')}>
         <Bell size={13} aria-hidden />
-        <span className="hidden md:inline">{t('subscription.subscribe')}</span>
+        <span className="hidden @[720px]/toolbar:inline">{t('subscription.subscribe')}</span>
       </Button>
     );
   }
@@ -82,7 +82,7 @@ export function SubscriptionControl({ pageId, briefSeries }: { pageId: number; b
           ) : (
             <Bell size={13} aria-hidden />
           )}
-          <span className="hidden md:inline">
+          <span className="hidden @[720px]/toolbar:inline">
             {subscribed ? t('subscription.subscribed') : t('subscription.subscribe')}
           </span>
         </Button>

@@ -45,6 +45,9 @@ describe('coverageLines', () => {
     for (const form of ['systemd', 'process', 'container']) expect(lines[0]).toContain('restarts:form.' + form);
     expect(lines[3]).toContain('09:30:00');
     expect(lines[4]).toContain('10:00:00');
+    const [local] = coverageLines({ state: 'unobservable', missing: [gap] }, t, 'UTC', 'en', true);
+    expect(local).toContain('restarts:coverage.missingData');
+    expect(local).not.toContain(gap.host_name);
   });
 
   it('says when watching started over after a state reset', () => {

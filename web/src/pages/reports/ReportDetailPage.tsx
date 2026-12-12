@@ -380,13 +380,13 @@ export function ReportDetailPage() {
     <Page className="print:block print:px-0">
       <div
         className={cx(
-          'sticky top-0 z-20 -mx-(--page-gutter) -mt-(--page-inset) -mb-2 flex flex-wrap items-center justify-between gap-2 px-(--page-gutter) transition-[background-color,border-color,padding] motion-fast print:hidden',
+          '@container/toolbar sticky top-0 z-20 -mx-(--page-gutter) -mt-(--page-inset) -mb-2 flex flex-wrap items-center justify-between gap-2 px-(--page-gutter) transition-[background-color,border-color,padding] motion-fast print:hidden',
           scrolled
             ? 'border-b border-line bg-bg/92 py-2 backdrop-blur-md'
             : 'border-b border-transparent bg-bg/80 pb-1 pt-4',
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full">
+        <div className="flex min-w-0 flex-1 items-center gap-2 @max-[560px]/toolbar:basis-full">
           <Link
             to="/reports"
             aria-label={t('detail.backToGallery')}
@@ -405,23 +405,23 @@ export function ReportDetailPage() {
           )}
         </div>
 
-        <div className="flex max-w-full flex-wrap items-center gap-1.5 max-sm:w-full">
+        <div className="flex max-w-full flex-wrap items-center gap-1.5 @max-[560px]/toolbar:w-full">
           {page && versionOptions.length > 0 && (
-            <div className="min-w-0 max-sm:flex-1">
+            <div className="min-w-0 @max-[560px]/toolbar:flex-1">
               <Select
                 value={String(page.version)}
                 onValueChange={handleVersionChange}
               >
                 <SelectTrigger
                   className={cx(
-                    'w-auto whitespace-nowrap font-mono text-xs max-sm:max-w-full max-sm:px-2 sm:min-w-[7.5rem]',
+                    'w-auto whitespace-nowrap font-mono text-xs @max-[560px]/toolbar:max-w-full @max-[560px]/toolbar:px-2 @[560px]/toolbar:min-w-[7.5rem]',
                     scrolled ? 'h-7' : 'h-8',
                   )}
                   aria-label={`${t('detail.versionLabel')} v${page.version}`}
                 >
                   <SelectValue>
-                    <span className="min-[360px]:hidden">v{page.version}</span>
-                    <span className="max-[360px]:hidden">
+                    <span className="@[340px]/toolbar:hidden">v{page.version}</span>
+                    <span className="@max-[340px]/toolbar:hidden">
                       {page.version === page.current_version ? t('detail.versionLatest', { version: page.version }) : `v${page.version}`}
                     </span>
                   </SelectValue>
@@ -443,10 +443,10 @@ export function ReportDetailPage() {
             <Link
               to={page.open_path}
               aria-label={t('detail.openIncident')}
-              className={cx(buttonClass({ variant: 'secondary', size: scrolled ? 'sm' : 'md' }), 'max-sm:px-2!')}
+              className={cx(buttonClass({ variant: 'secondary', size: scrolled ? 'sm' : 'md' }), '@max-[560px]/toolbar:px-2!')}
             >
               <ExternalLink size={13} aria-hidden />
-              <span className="hidden sm:inline">{t('detail.openIncident')}</span>
+              <span className="hidden @[720px]/toolbar:inline">{t('detail.openIncident')}</span>
             </Link>
           )}
 
@@ -460,11 +460,11 @@ export function ReportDetailPage() {
                   variant="secondary"
                   disabled={exportingHtml || exportingWord}
                   aria-label={t('export.button')}
-                  className="max-sm:px-2!"
+                  className="@max-[560px]/toolbar:px-2!"
                 >
                   {exportingHtml || exportingWord ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
-                  <span className="hidden md:inline">{t('export.button')}</span>
-                  <ChevronDown size={12} aria-hidden className="hidden md:block" />
+                  <span className="hidden @[720px]/toolbar:inline">{t('export.button')}</span>
+                  <ChevronDown size={12} aria-hidden className="hidden @[720px]/toolbar:block" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-72">
@@ -518,9 +518,9 @@ export function ReportDetailPage() {
           )}
 
           {page && (
-            <Button size={scrolled ? 'sm' : 'md'} variant="primary" className="max-sm:px-2!" aria-label={t('gallery.share')} onClick={() => setShareOpen(true)}>
+            <Button size={scrolled ? 'sm' : 'md'} variant="primary" className="@max-[560px]/toolbar:px-2!" aria-label={t('gallery.share')} onClick={() => setShareOpen(true)}>
               <Share2 size={13} aria-hidden />
-              <span className="hidden min-[380px]:inline">{t('gallery.share')}</span>
+              <span className="hidden @[360px]/toolbar:inline">{t('gallery.share')}</span>
             </Button>
           )}
 

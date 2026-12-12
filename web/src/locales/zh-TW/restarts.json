@@ -101,7 +101,9 @@
       "gap_pull_failed": "部分時段叢集存取異常",
       "retention": "部分記錄已超出保留期限",
       "collection_started": "{{time}} 前缺少採集資料"
-    }
+    },
+    "localLine": "{{form}}：{{reason}}",
+    "missingData": "所選時段缺少{{form}}的採集資料。"
   },
   "mark": {
     "label_one": "近 24 小時重啟過 {{count}} 次",

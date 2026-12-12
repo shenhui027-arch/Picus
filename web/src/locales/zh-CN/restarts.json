@@ -101,7 +101,9 @@
       "gap_pull_failed": "部分时段集群访问异常",
       "retention": "部分记录已超出保留期限",
       "collection_started": "{{time}} 前缺少采集数据"
-    }
+    },
+    "localLine": "{{form}}：{{reason}}",
+    "missingData": "所选时段缺少{{form}}的采集数据。"
   },
   "mark": {
     "label_one": "近 24 小时重启过 {{count}} 次",

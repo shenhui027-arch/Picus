@@ -34,8 +34,8 @@ export function reasonText(record: RestartRecord, t: T): string {
 const recordTone = (record: RestartRecord): Tone => (record.gave_up ? 'bad' : record.abnormal ? 'warn' : 'neutral');
 
 /** Combine affected object types only when both the host and the displayed reason match. */
-export function coverageLines(coverage: Coverage, t: T, timezone?: string, language?: string): string[] {
-  const groups = new Map<string, { host: string; reason: string; forms: Set<string> }>();
+export function coverageLines(coverage: Coverage, t: T, timezone?: string, language?: string, singleHost = false): string[] {
+  const groups = new Map<string, { host: string; code: string; reason: string; forms: Set<string> }>();
   for (const gap of coverage.missing ?? []) {
     const code = gap.reason === 'not_observed_yet' && gap.to ? 'collection_started' : gap.reason.replace(':', '_') || 'unreported';
     // A cluster that could not be read says so with the cluster's own reason codes.
@@ -43,15 +43,17 @@ export function coverageLines(coverage: Coverage, t: T, timezone?: string, langu
     const time = gap.to ? formatClock(gap.to, timezone, true) : '';
     const reason = t(keys, { defaultValue: gap.detail || gap.reason, resource: 'Pod', status: gap.detail ?? '', time });
     const key = JSON.stringify([gap.host, gap.reason, reason]);
-    const group = groups.get(key) ?? { host: gap.host_name || gap.host, reason, forms: new Set<string>() };
+    const group = groups.get(key) ?? { host: gap.host_name || gap.host, code, reason, forms: new Set<string>() };
     group.forms.add(t(`restarts:form.${gap.form}`));
     groups.set(key, group);
   }
   if (!groups.size) return [];
-  const list = new Intl.ListFormat(language, { style: 'short', type: 'conjunction' });
-  return Array.from(groups.values(), ({ host, forms, reason }) =>
-    t('restarts:coverage.line', { host, form: list.format(forms), reason }),
-  );
+  const list = new Intl.ListFormat(language);
+  return Array.from(groups.values(), ({ host, forms, code, reason }) => {
+    const form = list.format(forms);
+    if (singleHost && code === 'not_observed_yet') return t('restarts:coverage.missingData', { form });
+    return t(singleHost ? 'restarts:coverage.localLine' : 'restarts:coverage.line', { host, form, reason });
+  });
 }
 
 const dotFill: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-line-strong' };
@@ -134,7 +136,8 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
   const arrived = useArrivals(data ? items.map(item => item.id) : undefined);
   const abnormal = items.filter(item => item.abnormal).length;
   const coverage = data?.coverage;
-  const blind = coverage ? coverageLines(coverage, t, timezone, i18n.language) : [];
+  const singleHost = scope.deviceIds?.length === 1 && !scope.nodeIds?.length && !scope.clusterIds?.length;
+  const blind = coverage ? coverageLines(coverage, t, timezone, i18n.language, singleHost) : [];
   const warning = items.length > 0 && blind.length > 0 ? `${t('coverage.partial')} ${blind.join(' · ')}` : data && query.isError ? t('stale') : undefined;
   const shown = expanded ? items : items.slice(0, previewRows);
   return (
@@ -148,7 +151,7 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
           ) : (
             <Missing>
               {t(coverage?.state === 'partial' ? 'coverage.partialEmpty' : 'coverage.blind')}
-              {blind.map(line => <span key={line} className="mt-1 block text-xs leading-5 text-muted">{line}</span>)}
+              {blind.map(line => <span key={line} className="mt-1 block text-pretty text-xs leading-5 text-muted">{line}</span>)}
             </Missing>
           )
         ) : (

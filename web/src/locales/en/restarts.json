@@ -101,7 +101,9 @@
       "gap_pull_failed": "the cluster could not be read",
       "retention": "older than the retention; records were cleaned up",
       "collection_started": "no data before {{time}}"
-    }
+    },
+    "localLine": "{{form}}: {{reason}}",
+    "missingData": "Data for {{form}} is missing for the selected period."
   },
   "mark": {
     "label_one": "Restarted {{count}} time in the last 24 hours",
