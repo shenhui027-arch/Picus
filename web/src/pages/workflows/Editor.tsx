@@ -20,7 +20,7 @@ import { EnableDialog, SaveEnabledDialog } from './confirm';
 import { RefsContext, useRefGroups } from './fields';
 import { Inspector, type RunLimits } from './Inspector';
 import {
-  contentOf, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, stepTypes, toEdge, toFlow, TRIGGER,
+  contentOf, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, sameRevision, stepTypes, toEdge, toFlow, TRIGGER,
   type StepNode, type WfEdge, type WfNode,
 } from './model';
 import { RefreshWarning, TypeMark, useIssueText, useWorkflowReportTemplates } from './parts';
@@ -164,8 +164,7 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
   const [runsOpen, setRunsOpen] = useState(false);
   const [runDialog, setRunDialog] = useState<{ key: number; open: boolean; version: number; inputs: string[]; incident: boolean } | null>(null);
   const [enabling, setEnabling] = useState(false);
-  const [confirmSave, setConfirmSave] = useState(false);
-  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [review, setReview] = useState<{ kind: 'enabled' | 'overwrite'; workflow: Workflow } | null>(null);
   const viewing = workflowID !== null && params.has('version') ? Number(params.get('version')) : null;
   const version = useVersion(workflowID ?? 0, workflowID === null ? null : viewing);
   const nameField = useRef<HTMLInputElement>(null);
@@ -176,7 +175,10 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
   const dirty = edits.content || edits.layout || edits.name;
   const saved = workflowID !== null;
   const enabled = !!workflow?.enabled;
-  const canSave = canOperate && !unavailable && (!enabled || isAdmin);
+  // A list preview may have populated the cache before this editor's first read.
+  const ready = !saved || (query.isFetchedAfterMount && !unavailable);
+  const canSave = canOperate && ready && (!enabled || isAdmin);
+  if (review && (!canSave || viewing !== null || !sameRevision(review.workflow, workflow))) setReview(null);
   const definition = useMemo(() => fromFlow(nodes, edges, runLimits), [nodes, edges, runLimits]);
   const trigger = definition.trigger;
 
@@ -192,7 +194,6 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
     setRunLimits(next.runLimits);
     setIssues([]);
   }
-  const stale = newer;
 
   // Leaving with unsaved edits asks first: the browser for a reload or a closed tab, the router for any move to another page.
   const leave = useLeaveGuard(dirty && canOperate);
@@ -372,13 +373,14 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
   // The running version as the canvas would save it, to tell a real change from cards that only moved.
   const savedDefinition = useMemo(() => (workflow?.definition ? normalized(workflow.definition) : undefined), [workflow?.definition]);
 
-  const send = (input: WorkflowInput) => {
+  const send = (input: WorkflowInput, reviewed?: Workflow) => {
+    if (!canSave || viewing !== null || create.isPending || update.isPending || (reviewed && !sameRevision(reviewed, workflow))) return;
     const handlers = {
       onSuccess: (result: Workflow) => {
         setEdits(clean);
         setBase({ version: result.version, updatedAt: result.updated_at });
         setIssues([]);
-        setConfirmSave(false);
+        setReview(null);
         client.setQueryData<Workflow>(['workflows', 'one', result.id], { ...result, definition: result.definition ?? definition });
         const changed = !workflow || result.version !== workflow.version;
         const title = !changed ? t('editor.saved') : input.keep_enabled === false ? t('editor.savedDisabled', { version: result.version }) : t('editor.savedVersion', { version: result.version });
@@ -390,15 +392,11 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
         }
       },
       onError: (error: Error) => {
-        // Someone enabled it meanwhile: the confirmation compares against what runs now, so that is fetched first.
-        if (error instanceof ApiError && error.code === 'workflows.confirm_enabled_required') {
-          void client.refetchQueries({ queryKey: ['workflows', 'one', workflowID], exact: true }).then(() => setConfirmSave(true));
-          return;
-        }
-        setConfirmSave(false);
-        // Saved by someone else while this draft was open: read what is there now, then ask whether to replace it.
-        if (error instanceof ApiError && error.code === 'workflows.version_conflict') {
-          void client.refetchQueries({ queryKey: ['workflows', 'one', workflowID], exact: true }).then(() => setConfirmOverwrite(true));
+        setReview(null);
+        // Refetch without reviving an old confirmation. The next save reviews the new revision.
+        if (error instanceof ApiError && (error.code === 'workflows.confirm_enabled_required' || error.code === 'workflows.version_conflict')) {
+          void query.refetch();
+          toast({ title: t('editor.saveFailed'), description: error.message, tone: 'bad' });
           return;
         }
         if (error instanceof ApiError && error.code === 'workflows.invalid' && Array.isArray(error.details?.issues)) showIssues(error.details.issues as Issue[]);
@@ -409,13 +407,13 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
       },
     };
     // Replacing a newer save (agreed to) is made against that save; otherwise against the one the draft came from.
-    const against = stale && workflow ? { version: workflow.version, updated_at: workflow.updated_at } : { version: base.version, updated_at: base.updatedAt };
+    const against = reviewed ? { version: reviewed.version, updated_at: reviewed.updated_at } : { version: base.version, updated_at: base.updatedAt };
     if (saved) update.mutate({ ...input, ...against }, handlers);
     else create.mutate(input, handlers);
   };
 
   /** `overwrite`: the person has agreed to replace a version someone else saved while they edited. */
-  const save = (overwrite = false) => {
+  const save = (overwrite?: Workflow) => {
     if (!canSave || viewing !== null || create.isPending || update.isPending) return;
     const trimmed = name.trim();
     if (!trimmed || [...trimmed].length > limits.name) {
@@ -425,10 +423,14 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
     }
     const local = localIssues(definition, catalog.data, reportTemplates.templatesMap);
     if (local.length) { showIssues(local); return; }
-    if (stale && !overwrite) { setConfirmOverwrite(true); return; }
+    if (overwrite && !sameRevision(overwrite, workflow)) return;
+    if (newer && workflow && !overwrite) { setReview({ kind: 'overwrite', workflow }); return; }
     // A new definition of an enabled workflow would run unattended: the person says whether it stays on. Moved cards are not new.
-    if (saved && enabled && (!savedDefinition || contentOf(definition) !== contentOf(savedDefinition))) { setConfirmSave(true); return; }
-    send({ name: trimmed, description, definition });
+    if (workflow?.enabled && (!savedDefinition || contentOf(definition) !== contentOf(savedDefinition))) {
+      setReview({ kind: 'enabled', workflow: overwrite ?? workflow });
+      return;
+    }
+    send({ name: trimmed, description, definition }, overwrite);
   };
 
   // Ctrl/Cmd + S saves. A field that takes its value on leaving (a tag being typed) is left first, then taken back.
@@ -454,7 +456,7 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
   const runInputs = savedTrigger?.type === 'manual' ? savedTrigger.inputs ?? [] : [];
   const readsIncident = savedTrigger?.type === 'incident' || JSON.stringify(workflow?.definition?.steps ?? []).includes('trigger.incident.');
   const versionChanged = !!workflow && workflow.version !== base.version;
-  const canRun = canOperate && saved && viewing === null && !unavailable && !versionChanged && !startRun.isPending;
+  const canRun = canOperate && saved && ready && viewing === null && !versionChanged && !startRun.isPending;
   const start = (input: ManualRunInput) => {
     if (!canRun || input.version !== workflow?.version) return;
     startRun.mutate(input, {
@@ -490,7 +492,7 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
   };
 
   const toggle = (next: boolean) => {
-    if (!workflow || unavailable || viewing !== null) return;
+    if (!workflow || !ready || viewing !== null) return;
     if (next) { setEnabling(true); return; }
     setEnabled.mutate({ id: workflow.id, enabled: false, version: workflow.version }, {
       onSuccess: () => toast({ title: t('list.disabledToast', { name: workflow.name }), tone: 'ok' }),
@@ -501,7 +503,7 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
   const primarySave = dirty || !saved;
   const saveButton = (
     <Button variant={primarySave ? 'primary' : 'secondary'} disabled={!canSave || viewing !== null || create.isPending || update.isPending} onClick={() => save()}>
-      {(create.isPending || update.isPending) && !confirmSave && <Spinner />}{t('editor.save')}
+      {(create.isPending || update.isPending) && review?.kind !== 'enabled' && <Spinner />}{t('editor.save')}
     </Button>
   );
   const runButton = (
@@ -531,7 +533,7 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
         {viewing === null && workflow && savedTrigger && savedTrigger.type !== 'manual' && (
           isAdmin ? blocked(
             <label className="ml-1 inline-flex cursor-pointer items-center gap-2 text-[13px] text-muted">
-              <Switch checked={enabled} disabled={unavailable || setEnabled.isPending || !!enableBlock} onCheckedChange={toggle} />
+              <Switch checked={enabled} disabled={!ready || setEnabled.isPending || !!enableBlock} onCheckedChange={toggle} />
               {t(enabled ? 'status.enabled' : 'status.disabled')}
             </label>,
             enableBlock,
@@ -633,15 +635,22 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
       )}
       {workflow && viewing === null && <EnableDialog workflowID={workflow.id} open={enabling} onClose={() => setEnabling(false)} />}
       <SaveEnabledDialog
-        open={confirmSave && !unavailable && viewing === null} before={savedDefinition} after={definition} nextVersion={(workflow?.version ?? 0) + 1} catalog={catalog.data}
-        pending={update.isPending} onClose={() => setConfirmSave(false)}
-        onChoose={keep => send({ name: name.trim(), description, definition, keep_enabled: keep })}
+        open={review?.kind === 'enabled'} before={savedDefinition} after={definition} nextVersion={(review?.workflow.version ?? 0) + 1} catalog={catalog.data}
+        pending={update.isPending} onClose={() => setReview(null)}
+        onChoose={keep => {
+          if (review?.kind === 'enabled') send({ name: name.trim(), description, definition, keep_enabled: keep }, review.workflow);
+        }}
       />
       <ConfirmDialog
-        open={confirmOverwrite && !unavailable && viewing === null} onOpenChange={setConfirmOverwrite} title={t('editor.staleTitle', { version: workflow?.version ?? 0 })} confirm={t('editor.staleConfirm')}
-        onConfirm={() => { setConfirmOverwrite(false); save(true); }}
+        open={review?.kind === 'overwrite'} onOpenChange={open => { if (!open) setReview(null); }}
+        title={t('editor.staleTitle', { version: review?.workflow.version ?? 0 })} confirm={t('editor.staleConfirm')}
+        onConfirm={() => {
+          if (review?.kind !== 'overwrite') return;
+          setReview(null);
+          save(review.workflow);
+        }}
       >
-        {t('editor.staleText', { version: workflow?.version ?? 0 })}
+        {t('editor.staleText', { version: review?.workflow.version ?? 0 })}
       </ConfirmDialog>
       <ConfirmDialog
         open={leave.held} onOpenChange={open => { if (!open) leave.stay(); }} title={t('editor.discardTitle')} confirm={t('editor.discard')}

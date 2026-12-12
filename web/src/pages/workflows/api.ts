@@ -167,7 +167,7 @@ export interface Template { key: string; name: string; description: string; defi
 /** The run has not ended: poll it. */
 export const runActive = (status: RunStatus | undefined) => status === 'queued' || status === 'running' || status === 'waiting';
 
-const listKey = ['workflows', 'list'];
+export const listKey = ['workflows', 'list'];
 
 /** The list; every 2 s while one of the latest runs is moving, every 15 s otherwise. */
 export function useWorkflows() {
