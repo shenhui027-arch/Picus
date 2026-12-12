@@ -1,0 +1,92 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createInstance } from 'i18next';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
+import { MemoryRouter } from 'react-router';
+import { expect, it, vi } from 'vitest';
+import { navCountsKey, type NavCountEntry } from '../../app/navApi';
+import common from '../../locales/en/common.json';
+import home from '../../locales/en/home.json';
+import { TooltipProvider } from '../../ui';
+import type { HomeIncidents } from '../home/api';
+import type { Run } from '../inspections/api';
+import { inspectionRunTone } from './AutomationDashboard';
+import { GroupOverviewPage } from './GroupOverviewPage';
+
+vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
+
+const i18n = createInstance();
+await i18n.init({ lng: 'en', defaultNS: 'common', resources: { en: { common, home } } });
+
+function render(
+  group: 'observe' | 'assets' | 'automation',
+  items: Record<string, NavCountEntry>,
+  role = 'viewer',
+  seed?: (client: QueryClient) => void,
+) {
+  const client = new QueryClient();
+  client.setQueryData(['me'], { role });
+  client.setQueryData(['system-info'], { site: { timezone: 'UTC' } });
+  client.setQueryData(navCountsKey, { items });
+  seed?.(client);
+  return renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <TooltipProvider><GroupOverviewPage group={group} /></TooltipProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+}
+
+it('keeps setup and privileged navigation scoped to the active role', () => {
+  const explore = { state: 'absent' } as const;
+  expect(render('observe', { explore })).toContain('href="/explore"');
+  expect(render('observe', { explore }, 'admin')).toContain('href="/settings/datasources"');
+  expect(render('assets', {})).not.toContain('href="/terminal"');
+  expect(render('assets', {}, 'operator')).toContain('href="/terminal"');
+  expect(render('automation', {}, 'operator')).not.toContain('href="/mcp"');
+  expect(render('automation', {}, 'admin')).toContain('href="/mcp"');
+});
+
+it('keeps a failed incident read distinct from an empty list and offers a way out', () => {
+  const failed = render('observe', {}, 'viewer', client => client.setQueryData(['home', 'incidents'], { state: 'error' }));
+  expect(failed).toContain('role="alert"');
+  expect(failed).toContain('href="/incidents"');
+  const empty = render('observe', {}, 'viewer', client => client.setQueryData(['home', 'incidents'], { state: 'ok', items: [], total: 0 }));
+  expect(empty).not.toContain('role="alert"');
+  expect(empty).toContain('role="status"');
+});
+
+it('uses server severity counts while limiting the incident preview to four drilldowns', () => {
+  const items: HomeIncidents['items'] = [1, 2, 3, 4, 5].map(id => ({
+    group_key: '', group_id: id, description: '', status: 'firing', assignee_name: '', alert_count: 1,
+    last_seen_at: '2026-01-02T10:05:00Z', resolved_at: null, closed_at: null, rule: '', object_kind: '', object: '', finding: null,
+    id, severity: 'P1', title: 'Service ' + id, service: 'checkout', started_at: '2026-01-02T10:00:00Z',
+    labels: {}, firing_count: 1, assignee: '',
+  }));
+  const html = render('observe', {}, 'viewer', client => client.setQueryData(['home', 'incidents'], {
+    state: 'ok', items, total: 13, by_severity: { P1: 13 },
+  }));
+  expect(html.replace(/<[^>]+>/g, ' ')).toMatch(/P1\s+13\b/);
+  expect(html.match(/href="\/incidents\/\d+"/g)).toHaveLength(4);
+  expect(html).toContain(i18n.t('overview.dashboard.listTruncated', { shown: 4, total: 13 }));
+});
+
+it('retains asset navigation when a previously counted host is absent from the inventory', () => {
+  const devices = { state: 'ok', counts: { hosts: 1, total: 1 } } as const;
+  const html = render('assets', { devices }, 'viewer', client => client.setQueryData(['devices'], { items: [], total: 0 }));
+  expect(html).toContain('role="status"');
+  expect(html.match(/href="\/devices"/g)).toHaveLength(2);
+});
+
+it('does not report an inspection without samples as healthy', () => {
+  const run: Run = {
+    id: 1, task_id: 2, trigger: 'schedule', triggered_by: '', status: 'done',
+    created_at: '2026-01-01T00:00:00Z', started_at: null, finished_at: null,
+    counts: { pass: 0, fail: 0, warn: 0, nodata: 1 },
+  };
+  expect(inspectionRunTone(run)).toBe('neutral');
+  expect(inspectionRunTone({ ...run, counts: { ...run.counts, fail: 1 } })).toBe('bad');
+});

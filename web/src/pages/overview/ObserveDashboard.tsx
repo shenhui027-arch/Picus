@@ -7,10 +7,11 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, BlockError, Donut, gridRow, LegendItem, StatusDot, StatusPill, TagCell, Tooltip, type ChartSegment, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { Ago, gridRow, LegendItem, StatusDot, StatusPill, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useHomeIncidents, type ActiveIncident, type Change } from '../home/api';
-import { CardSummary, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
+import { OverviewPanel } from './OverviewPanel';
+import { useHomeIncidents, type ActiveIncident, type Change, type HomeIncidents } from '../home/api';
+import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
 import { incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
 import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, useTimeRange } from '../telemetry/common';
@@ -64,13 +65,13 @@ function miniTrendPath(trend: [number, number][]): string {
 }
 
 function MiniSparkline({ service }: { service: ServiceSummary }) {
-  const empty = service.trend.length === 0;
+  if (service.trend.length === 0) return <span className="text-dim">—</span>;
   return (
     <svg aria-hidden width="64" height="20" viewBox="0 0 64 20" fill="none" className="shrink-0">
       <path d="M0 18h64" className="stroke-line" />
       <path
-        d={empty ? 'M0 10h64' : miniTrendPath(service.trend)}
-        className={empty ? 'stroke-line-strong' : (sparkColors[service.status] ?? 'stroke-ok')}
+        d={miniTrendPath(service.trend)}
+        className={sparkColors[service.status] ?? 'stroke-ok'}
         strokeWidth="1.5"
         strokeLinejoin="round"
       />
@@ -84,36 +85,18 @@ function ServicesHealthPanel({
   loading,
   error,
   onRetry,
+  partial,
   pageByIdentity,
-  scrollHeight,
-  scrollAt,
 }: {
   items: ServiceSummary[];
   total: number;
   loading: boolean;
   error?: boolean;
   onRetry?: () => void;
+  partial: boolean;
   pageByIdentity: Map<string, number>;
-  scrollHeight?: PanelHeight;
-  scrollAt?: PanelHeightBreak;
 }) {
   const { t } = useTranslation(['common', 'telemetry']);
-
-  if (loading) {
-    return (
-      <HomePanel title={t('common:overview.dashboard.servicesTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
-        <SkeletonRows rows={4} />
-      </HomePanel>
-    );
-  }
-  if (error && items.length === 0) {
-    return (
-      <HomePanel title={t('common:overview.dashboard.servicesTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
-        <BlockError message={t('common:loadFailed')} onRetry={onRetry} />
-      </HomePanel>
-    );
-  }
-  if (items.length === 0) return null;
 
   const sorted = [...items]
     .sort((a, b) => {
@@ -131,13 +114,16 @@ function ServicesHealthPanel({
   const otherCount = Math.max(0, sorted.length - okCount - shownAbnormal);
 
   return (
-    <HomePanel
+    <OverviewPanel
+      loading={loading}
+      error={error}
+      empty={items.length === 0}
+      onRetry={onRetry}
+      partial={partial}
       title={t('common:overview.dashboard.servicesTitle')}
       count={total}
-      scrollHeight={scrollHeight}
-      scrollAt={scrollAt}
       action={
-        <span className="flex items-center gap-3">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {abnormalCount > 0 && (
             <Link to="/services?status=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
               <StatusDot tone="bad" size="xs" />
@@ -152,9 +138,9 @@ function ServicesHealthPanel({
       }
     >
       <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[520px]:grid-cols-[minmax(0,1fr)_auto_64px_auto_auto]">
-        <li aria-hidden className={cx(gridRow, 'hidden border-b border-panel-2 px-4 py-1.5 text-[11px] font-medium text-dim @[520px]:grid')}>
+        <li aria-hidden className={cx(gridRow, 'overview-table-head hidden border-b border-line py-2 text-xs font-medium text-muted @[520px]:grid')}>
           <span>{t('common:overview.dashboard.serviceCol')}</span>
-          <span>{t('common:overview.dashboard.statusCol')}</span>
+          <span className="text-center">{t('common:overview.dashboard.statusCol')}</span>
           <span className="text-center">{t('common:overview.dashboard.trendCol')}</span>
           <span className="text-right">{t('common:overview.dashboard.errorRate')}</span>
           <span className="text-right">{t('common:overview.dashboard.latencyP99')}</span>
@@ -174,14 +160,11 @@ function ServicesHealthPanel({
               <Link
                 to={to}
                 data-quiet-focus
-                className={cx(gridRow, 'motion-fast gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}
+                className={cx(gridRow, 'overview-row')}
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  <StatusDot tone={serviceStatusTone[service.status]} size="xs" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-mono text-[13px] font-medium text-fg">{service.name}</span>
-                    {meta && <span className="block truncate text-[11px] text-dim">{meta}</span>}
-                  </span>
+                <span className="min-w-0">
+                  <span className="block truncate font-mono text-[13px] font-medium text-fg">{service.name}</span>
+                  {meta && <span className="block truncate text-xs text-dim">{meta}</span>}
                 </span>
 
                 <TagCell>
@@ -218,7 +201,7 @@ function ServicesHealthPanel({
           <span className="tabular-nums">{t('common:overview.dashboard.servicesSummary', { ok: okCount, abnormal: shownAbnormal, other: otherCount })}</span>
         </CardSummary>
       ) : null}
-    </HomePanel>
+    </OverviewPanel>
   );
 }
 
@@ -317,7 +300,7 @@ function buildTopologyLayout(rawNodes: TopoNode[], rawEdges: TopoEdge[]): Topolo
     });
 
   const svgWidth = 520;
-  const labelCol = 76;
+  const labelCol = 88;
   const rowHeight = 52;
   const topPad = 10;
   const rightPad = 12;
@@ -376,49 +359,30 @@ function MiniTopologyPanel({
   loading,
   error,
   onRetry,
-  scrollHeight,
-  scrollAt,
 }: {
   layout: TopologyLayout | null;
   loading: boolean;
   error?: boolean;
   onRetry?: () => void;
-  scrollHeight?: PanelHeight;
-  scrollAt?: PanelHeightBreak;
 }) {
   const { t } = useTranslation(['common', 'topology']);
   const navigate = useNavigate();
   const clipPrefix = useId().replace(/:/g, '');
 
-  if (loading) {
-    return (
-      <HomePanel title={t('common:overview.dashboard.topologyTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
-        <SkeletonRows rows={3} />
-      </HomePanel>
-    );
-  }
-  if (error && !layout) {
-    return (
-      <HomePanel title={t('common:overview.dashboard.topologyTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
-        <BlockError message={t('common:loadFailed')} onRetry={onRetry} />
-      </HomePanel>
-    );
-  }
-  if (!layout) return null;
-
   return (
-    <HomePanel
+    <OverviewPanel
+      loading={loading}
+      error={error}
+      empty={!layout}
+      onRetry={onRetry}
       title={t('common:overview.dashboard.topologyTitle')}
-      scrollHeight={scrollHeight}
-      scrollAt={scrollAt}
       action={
-        <span className="flex items-center gap-3">
-          <span className="hidden text-xs tabular-nums text-dim sm:inline">
-            {t('common:overview.dashboard.topologyCounts', {
-              nodes: layout.totalNodes,
-              edges: layout.totalEdges,
-            })}
-          </span>
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {layout && (
+            <span className="hidden text-xs tabular-nums text-dim @[380px]:inline">
+              {t('common:overview.dashboard.topologyCounts', { nodes: layout.totalNodes, edges: layout.totalEdges })}
+            </span>
+          )}
           <Link to="/topology" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
             <span>{t('common:overview.dashboard.openTopology')}</span>
             <ChevronRight size={13} aria-hidden />
@@ -426,164 +390,168 @@ function MiniTopologyPanel({
         </span>
       }
     >
-      <div className="flex flex-1 flex-col justify-between px-3 pb-2.5 pt-2">
-        <svg
-          role="img"
-          aria-label={t('common:overview.dashboard.topologyTitle')}
-          viewBox={`0 0 ${layout.svgWidth} ${layout.svgHeight}`}
-          className="my-auto block h-auto w-full select-none"
-        >
-          <defs>
-            {layout.layerRows.flatMap(row =>
-              row.items.map(({ x, y, w, h, node }) => (
-                <clipPath key={node.id} id={`${clipPrefix}-${node.id}`}>
-                  <rect x={x + 16} y={y} width={Math.max(0, w - 21)} height={h} />
-                </clipPath>
-              )),
-            )}
-          </defs>
-          {layout.layerRows.map((row, idx) => {
-            const colors = tierTokens(layerTierTone(row.layer));
-            return (
-              <g key={row.layer}>
-                {idx > 0 && (
-                  <line
-                    x1={0}
-                    y1={row.y}
-                    x2={layout.svgWidth}
-                    y2={row.y}
-                    stroke="var(--color-panel-2)"
-                    strokeWidth="1"
-                  />
+      {layout && (
+        <div className="flex flex-1 flex-col justify-between px-3 pb-2.5 pt-2">
+          <div className="overview-topology my-auto">
+            <svg
+              role="group"
+              aria-label={t('common:overview.dashboard.topologyTitle')}
+              viewBox={`0 0 ${layout.svgWidth} ${layout.svgHeight}`}
+              className="mx-auto block h-auto max-h-[280px] w-full max-w-[620px] select-none"
+            >
+              <defs>
+                {layout.layerRows.flatMap(row =>
+                  row.items.map(({ x, y, w, h, node }) => (
+                    <clipPath key={node.id} id={`${clipPrefix}-${node.id}`}>
+                      <rect x={x + 16} y={y} width={Math.max(0, w - 21)} height={h} />
+                    </clipPath>
+                  )),
                 )}
-                <rect x={4} y={row.y + 14} width={3} height={layout.rowHeight - 28} rx={1.5} fill={colors.line} />
-                <text
-                  x={13}
-                  y={row.y + layout.rowHeight / 2 + 4}
-                  fill={colors.fg}
-                  fontSize="11"
-                  fontWeight="500"
-                >
-                  {t(`topology:chip.${layerChipKey[row.layer]}`)}
-                </text>
-              </g>
-            );
-          })}
+              </defs>
+              {layout.layerRows.map((row, idx) => {
+                const colors = tierTokens(layerTierTone(row.layer));
+                return (
+                  <g key={row.layer}>
+                    {idx > 0 && (
+                      <line
+                        x1={0}
+                        y1={row.y}
+                        x2={layout.svgWidth}
+                        y2={row.y}
+                        stroke="var(--color-panel-2)"
+                        strokeWidth="1"
+                      />
+                    )}
+                    <rect x={4} y={row.y + 14} width={3} height={layout.rowHeight - 28} rx={1.5} fill={colors.line} />
+                    <text
+                      x={13}
+                      y={row.y + layout.rowHeight / 2 + 4}
+                      fill={colors.fg}
+                      fontSize="12"
+                      fontWeight="500"
+                    >
+                      {t(`topology:chip.${layerChipKey[row.layer]}`)}
+                    </text>
+                  </g>
+                );
+              })}
 
-          {layout.drawnEdges.map(edge => (
-            <path
-              key={edge.id}
-              d={edge.d}
-              fill="none"
-              stroke={
-                edge.tone === 'bad'
-                  ? 'var(--color-bad)'
-                  : edge.tone === 'warn'
-                    ? 'var(--color-warn)'
-                    : 'var(--color-topo-flow)'
-              }
-              strokeOpacity={edge.tone === 'normal' ? 0.45 : 0.75}
-              strokeWidth={edge.tone === 'normal' ? 1.15 : 1.5}
-            />
-          ))}
-
-          {layout.layerRows.flatMap(row => [
-            ...row.items.map(({ x, y, w, h, node }) => {
-              const bad = node.status === 'bad';
-              const warn = node.status === 'warn';
-              const fill = bad ? 'var(--color-bad-soft)' : warn ? 'var(--color-warn-soft)' : 'var(--color-topo-card)';
-              const stroke = bad ? 'var(--color-bad)' : warn ? 'var(--color-warn)' : 'var(--color-topo-card-line)';
-              const maxUnits = Math.max(4, Math.floor((w - 23) / 6.4));
-              return (
-                <g
-                  key={node.id}
-                  role="link"
-                  tabIndex={0}
-                  aria-label={node.name}
-                  onClick={() => navigate(`/topology?node=${node.id}`)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      navigate(`/topology?node=${node.id}`);
-                    }
-                  }}
-                  className="cursor-pointer outline-none focus-visible:[&_rect]:stroke-accent-fg"
-                >
-                  <title>{node.name}</title>
-                  <rect x={x} y={y} width={w} height={h} rx={7} fill={fill} stroke={stroke} strokeWidth={1.1} />
-                  <circle cx={x + 10} cy={y + h / 2} r={3} fill={nodeStatusColor(node.status)} />
-                  <text
-                    x={x + 17}
-                    y={y + h / 2 + 3.5}
-                    fill="var(--color-fg)"
-                    fontSize="10.5"
-                    fontFamily="var(--font-mono)"
-                    clipPath={`url(#${clipPrefix}-${node.id})`}
-                  >
-                    {truncateLabel(node.name, maxUnits)}
-                  </text>
-                </g>
-              );
-            }),
-            row.overflowPos && (
-              <g
-                key={`${row.layer}-more`}
-                role="link"
-                tabIndex={0}
-                aria-label={t('common:overview.dashboard.openTopology')}
-                onClick={() => navigate('/topology')}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    navigate('/topology');
+              {layout.drawnEdges.map(edge => (
+                <path
+                  key={edge.id}
+                  d={edge.d}
+                  fill="none"
+                  stroke={
+                    edge.tone === 'bad'
+                      ? 'var(--color-bad)'
+                      : edge.tone === 'warn'
+                        ? 'var(--color-warn)'
+                        : 'var(--color-topo-flow)'
                   }
-                }}
-                className="cursor-pointer outline-none focus-visible:[&_rect]:stroke-accent-fg"
-              >
-                <rect
-                  x={row.overflowPos.x}
-                  y={row.overflowPos.y}
-                  width={row.overflowPos.w}
-                  height={row.overflowPos.h}
-                  rx={7}
-                  fill="var(--color-panel-2)"
-                  stroke="var(--color-line)"
-                  strokeWidth={1}
+                  strokeOpacity={edge.tone === 'normal' ? 0.45 : 0.75}
+                  strokeWidth={edge.tone === 'normal' ? 1.15 : 1.5}
                 />
-                <text
-                  x={row.overflowPos.x + row.overflowPos.w / 2}
-                  y={row.overflowPos.y + row.overflowPos.h / 2 + 3.5}
-                  textAnchor="middle"
-                  fill="var(--color-muted)"
-                  fontSize="10.5"
-                  fontWeight="600"
-                >
-                  {t('common:overview.dashboard.topologyMore', { count: row.overflow })}
-                </text>
-              </g>
-            ),
-          ])}
-        </svg>
+              ))}
 
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-panel-2 px-1 pt-2 text-[11px] text-dim">
-          {layout.layerRows.map(row => {
-            const colors = tierTokens(layerTierTone(row.layer));
-            return (
-              <span key={row.layer} className="inline-flex items-center gap-1.5">
-                <span
-                  aria-hidden
-                  className="size-2 shrink-0 rounded-[2.5px] border-[1.5px]"
-                  style={{ borderColor: colors.fg, backgroundColor: colors.soft }}
-                />
-                <span className="text-muted">{t(`topology:chip.${layerChipKey[row.layer]}`)}</span>
-                <span className="tabular-nums">{row.total}</span>
-                {row.abnormal > 0 && <span className="font-semibold tabular-nums text-bad">({row.abnormal})</span>}
-              </span>
-            );
-          })}
+              {layout.layerRows.flatMap(row => [
+                ...row.items.map(({ x, y, w, h, node }) => {
+                  const bad = node.status === 'bad';
+                  const warn = node.status === 'warn';
+                  const fill = bad ? 'var(--color-bad-soft)' : warn ? 'var(--color-warn-soft)' : 'var(--color-topo-card)';
+                  const stroke = bad ? 'var(--color-bad)' : warn ? 'var(--color-warn)' : 'var(--color-topo-card-line)';
+                  const maxUnits = Math.max(4, Math.floor((w - 23) / 7.2));
+                  return (
+                    <g
+                      key={node.id}
+                      role="link"
+                      tabIndex={0}
+                      aria-label={node.name}
+                      onClick={() => navigate(`/topology?node=${node.id}`)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          navigate(`/topology?node=${node.id}`);
+                        }
+                      }}
+                      className="cursor-pointer outline-none focus-visible:[&_rect]:stroke-accent-fg"
+                    >
+                      <title>{node.name}</title>
+                      <rect x={x} y={y} width={w} height={h} rx={7} fill={fill} stroke={stroke} strokeWidth={1.1} />
+                      <circle cx={x + 10} cy={y + h / 2} r={3} fill={nodeStatusColor(node.status)} />
+                      <text
+                        x={x + 17}
+                        y={y + h / 2 + 3.5}
+                        fill="var(--color-fg)"
+                        fontSize="12"
+                        fontFamily="var(--font-mono)"
+                        clipPath={`url(#${clipPrefix}-${node.id})`}
+                      >
+                        {truncateLabel(node.name, maxUnits)}
+                      </text>
+                    </g>
+                  );
+                }),
+                row.overflowPos && (
+                  <g
+                    key={`${row.layer}-more`}
+                    role="link"
+                    tabIndex={0}
+                    aria-label={t('common:overview.dashboard.openTopology')}
+                    onClick={() => navigate('/topology')}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        navigate('/topology');
+                      }
+                    }}
+                    className="cursor-pointer outline-none focus-visible:[&_rect]:stroke-accent-fg"
+                  >
+                    <rect
+                      x={row.overflowPos.x}
+                      y={row.overflowPos.y}
+                      width={row.overflowPos.w}
+                      height={row.overflowPos.h}
+                      rx={7}
+                      fill="var(--color-panel-2)"
+                      stroke="var(--color-line)"
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={row.overflowPos.x + row.overflowPos.w / 2}
+                      y={row.overflowPos.y + row.overflowPos.h / 2 + 3.5}
+                      textAnchor="middle"
+                      fill="var(--color-muted)"
+                      fontSize="12"
+                      fontWeight="600"
+                    >
+                      {t('common:overview.dashboard.topologyMore', { count: row.overflow })}
+                    </text>
+                  </g>
+                ),
+              ])}
+            </svg>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-panel-2 px-1 pt-2 text-xs text-dim">
+            {layout.layerRows.map(row => {
+              const colors = tierTokens(layerTierTone(row.layer));
+              return (
+                <span key={row.layer} className="inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden
+                    className="size-2 shrink-0 rounded-[2.5px] border-[1.5px]"
+                    style={{ borderColor: colors.fg, backgroundColor: colors.soft }}
+                  />
+                  <span className="text-muted">{t(`topology:chip.${layerChipKey[row.layer]}`)}</span>
+                  <span className="tabular-nums">{row.total}</span>
+                  {row.abnormal > 0 && <span className="font-semibold tabular-nums text-bad">({row.abnormal})</span>}
+                </span>
+              );
+            })}
+          </div>
         </div>
-      </div>
-    </HomePanel>
+      )}
+    </OverviewPanel>
   );
 }
 
@@ -598,66 +566,57 @@ const severityInk: Record<Severity, string> = {
 
 function ObserveActivityPanel({
   activeIncidents,
+  total,
+  bySeverity,
+  loading,
   observeChanges,
   error,
   onRetry,
-  scrollHeight,
-  scrollAt,
 }: {
   activeIncidents: ActiveIncident[];
+  total: number;
+  bySeverity: HomeIncidents['by_severity'];
+  loading: boolean;
   observeChanges: Change[];
   error?: boolean;
   onRetry?: () => void;
-  scrollHeight?: PanelHeight;
-  scrollAt?: PanelHeightBreak;
 }) {
   const { t } = useTranslation(['common', 'home']);
   const { t: ti } = useTranslation('incidents');
   const timezone = useTimezone();
   const auditActionName = useAuditActionName();
 
-  if (error && activeIncidents.length === 0 && observeChanges.length === 0) {
-    return (
-      <HomePanel title={t('common:overview.dashboard.activeIncidents')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
-        <BlockError message={t('common:loadFailed')} onRetry={onRetry} />
-      </HomePanel>
-    );
-  }
-  if (activeIncidents.length === 0 && observeChanges.length === 0) return null;
   const severitySegments: ChartSegment[] = severities.map(severity => ({
-    value: activeIncidents.filter(incident => incident.severity === severity).length,
+    value: bySeverity[severity] ?? 0,
     color: severityInk[severity],
     label: severity,
   }));
 
   return (
-    <HomePanel
-      title={activeIncidents.length > 0 ? t('common:overview.dashboard.activeIncidents') : t('common:overview.dashboard.recentObserveChanges')}
-      count={activeIncidents.length > 0 ? activeIncidents.length : undefined}
-      scrollHeight={scrollHeight}
-      scrollAt={scrollAt}
+    <OverviewPanel
+      loading={loading}
+      error={error}
+      empty={activeIncidents.length === 0 && observeChanges.length === 0}
+      onRetry={onRetry}
+      title={t('common:overview.dashboard.activeIncidents')}
+      count={total}
       action={
-        activeIncidents.length > 0 && (
-          <Link to="/incidents" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
-            <span>{t('home:incidents.all')}</span>
-            <ChevronRight size={13} aria-hidden />
-          </Link>
-        )
+        <Link to="/incidents" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
+          <span>{t('home:incidents.all')}</span>
+          <ChevronRight size={13} aria-hidden />
+        </Link>
       }
     >
       <div className="flex flex-col">
-        {activeIncidents.length > 0 && (
-          <div className="flex flex-col md:flex-row">
-            <div className="flex shrink-0 items-center gap-4 border-b border-panel-2 px-5 py-3 md:w-56 md:justify-center md:border-b-0 md:border-r">
-              <Donut
-                segments={severitySegments}
-                size={88}
-                thickness={10}
-                center={<span className="text-lg">{activeIncidents.length}</span>}
-              />
-              <div className="flex flex-col gap-1.5">
-                {severitySegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
-              </div>
+        {activeIncidents.length > 0 ? (
+          <div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-panel-2 px-4 py-2.5">
+              {severitySegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
+              {total > activeIncidents.length && (
+                <span className="ml-auto text-xs tabular-nums text-muted">
+                  {t('common:overview.dashboard.listTruncated', { shown: activeIncidents.length, total })}
+                </span>
+              )}
             </div>
             <ul className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] content-start gap-x-2.5 @[480px]:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
               {activeIncidents.map(incident => {
@@ -667,14 +626,17 @@ function ObserveActivityPanel({
                     <Link
                       to={`/incidents/${incident.id}`}
                       data-quiet-focus
-                      className={cx(gridRow, 'motion-fast px-4 py-2 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]')}
+                      className={cx(gridRow, 'overview-row')}
                     >
                       <TagCell>
                         <SeverityBadge severity={incident.severity} />
                       </TagCell>
-                      <Tooltip content={title}>
-                        <span className="min-w-0 truncate font-medium text-fg">{title}</span>
-                      </Tooltip>
+                      <span className="min-w-0">
+                        <Tooltip content={title}>
+                          <span className="block truncate font-medium text-fg">{title}</span>
+                        </Tooltip>
+                        <span className="block truncate font-mono text-xs text-muted @[480px]:hidden">{incident.service}</span>
+                      </span>
                       <span className="hidden max-w-[140px] truncate font-mono text-xs text-muted @[480px]:inline">{incident.service}</span>
                       <span className="whitespace-nowrap text-right text-xs tabular-nums text-dim">
                         {formatDuration(incidentDuration(incident))}
@@ -685,15 +647,17 @@ function ObserveActivityPanel({
               })}
             </ul>
           </div>
+        ) : (
+          <p role="status" className="overview-empty">
+            {error ? t('common:overview.defaultErrorHint') : loading ? t('common:loading') : t('common:overview.defaultEmptyHint')}
+          </p>
         )}
 
         {observeChanges.length > 0 && (
-          <div className={activeIncidents.length > 0 ? 'border-t border-panel-2' : undefined}>
-            {activeIncidents.length > 0 && (
-              <div className="bg-bg/35 px-4 py-1.5 text-xs font-medium text-dim">
-                {t('common:overview.dashboard.recentObserveChanges')}
-              </div>
-            )}
+          <div className="border-t border-panel-2">
+            <h3 className="bg-bg/35 px-4 py-2 text-[13px] font-medium text-muted">
+              {t('common:overview.dashboard.recentObserveChanges')}
+            </h3>
             <ul className="py-1">
               {observeChanges.map(change => {
                 const label = auditActionName(change.action) ?? change.action;
@@ -712,7 +676,7 @@ function ObserveActivityPanel({
           </div>
         )}
       </div>
-    </HomePanel>
+    </OverviewPanel>
   );
 }
 
@@ -763,128 +727,42 @@ export function ObserveDashboard({
     [graphQuery.data],
   );
 
-  const servicesLoading = hasServices && servicesQuery.isPending && !servicesQuery.data;
-  const servicesError = hasServices && servicesQuery.isError && !servicesQuery.data;
   const serviceItems = servicesQuery.data?.items ?? [];
-  const showServices = servicesLoading || servicesError || (hasServices && serviceItems.length > 0);
-
-  const topoLoading = hasTopology && graphQuery.isPending && !graphQuery.data;
-  const topoError = hasTopology && graphQuery.isError && !graphQuery.data;
-  const showTopology = topoLoading || topoError || (hasTopology && topoLayout !== null);
-
-  const activeIncidents: ActiveIncident[] =
-    incidentsQuery.data?.state === 'ok' ? (incidentsQuery.data.items ?? []).slice(0, 4) : [];
+  const incidents = incidentsQuery.data;
+  const activeIncidents = incidents?.state === 'ok' ? (incidents.items ?? []).slice(0, 4) : [];
   const observeChanges = (changes ?? [])
     .filter(change => observeChangePrefixes.some(prefix => change.action.startsWith(prefix)))
     .slice(0, 4);
-  const activityError = incidentsQuery.isError && !incidentsQuery.data && observeChanges.length === 0;
-  const showActivity = activityError || activeIncidents.length > 0 || observeChanges.length > 0;
-
-  if (!showServices && !showTopology && !showActivity) return null;
-
-  if (showServices && showTopology) {
-    return (
-      <div className="flex flex-col gap-4 xl:h-full xl:min-h-[320px]">
-        <div className="grid grid-cols-1 gap-4 xl:min-h-0 xl:flex-[3] xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)]">
-          <div className="min-w-0 xl:min-h-0">
-            <ServicesHealthPanel
-              items={serviceItems}
-              total={servicesQuery.data?.total ?? serviceItems.length}
-              loading={servicesLoading}
-              error={servicesError}
-              onRetry={() => void servicesQuery.refetch()}
-              pageByIdentity={pageByIdentity}
-              scrollHeight="fill"
-            />
-          </div>
-          <div className="min-w-0 xl:min-h-0">
-            <MiniTopologyPanel
-              layout={topoLayout}
-              loading={topoLoading}
-              error={topoError}
-              onRetry={() => void graphQuery.refetch()}
-              scrollHeight="fill"
-            />
-          </div>
-        </div>
-        {showActivity && (
-          <div className="flex min-w-0 flex-col xl:min-h-0 xl:flex-[2]">
-            <ObserveActivityPanel
-              activeIncidents={activeIncidents}
-              observeChanges={observeChanges}
-              error={activityError}
-              onRetry={() => void incidentsQuery.refetch()}
-              scrollHeight="fill"
-            />
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  if ((showServices || showTopology) && showActivity) {
-    return (
-      <div className="grid grid-cols-1 gap-4 xl:h-full xl:min-h-[320px] xl:grid-cols-2 xl:grid-rows-[minmax(0,1fr)]">
-        {showServices && (
-          <ServicesHealthPanel
-            items={serviceItems}
-            total={servicesQuery.data?.total ?? serviceItems.length}
-            loading={servicesLoading}
-            error={servicesError}
-            onRetry={() => void servicesQuery.refetch()}
-            pageByIdentity={pageByIdentity}
-            scrollHeight="fill"
-          />
-        )}
-        {showTopology && (
-          <MiniTopologyPanel
-            layout={topoLayout}
-            loading={topoLoading}
-            error={topoError}
-            onRetry={() => void graphQuery.refetch()}
-            scrollHeight="fill"
-          />
-        )}
-        <ObserveActivityPanel
-          activeIncidents={activeIncidents}
-          observeChanges={observeChanges}
-          error={activityError}
-          onRetry={() => void incidentsQuery.refetch()}
-          scrollHeight="fill"
-        />
-      </div>
-    );
-  }
+  const activityError = incidentsQuery.isError || incidents?.state === 'error' || incidents?.stale;
 
   return (
-    <div className="flex min-w-0 flex-col gap-4 xl:h-full xl:min-h-[320px] xl:[&>*]:min-h-0 xl:[&>*]:flex-1">
-      {showServices && (
+    <div className="overview-grid overview-observe">
+      {hasServices && (
         <ServicesHealthPanel
           items={serviceItems}
           total={servicesQuery.data?.total ?? serviceItems.length}
-          loading={servicesLoading}
-          error={servicesError}
+          loading={servicesQuery.isPending}
+          error={servicesQuery.isError}
+          partial={entriesQuery.isError || Boolean(servicesQuery.data?.warnings.length)}
           onRetry={() => void servicesQuery.refetch()}
           pageByIdentity={pageByIdentity}
-          scrollHeight="fill"
         />
       )}
-      {showTopology && (
+      <ObserveActivityPanel
+        activeIncidents={activeIncidents}
+        observeChanges={observeChanges}
+        total={incidents?.state === 'ok' ? incidents.total : 0}
+        bySeverity={incidents?.by_severity ?? {}}
+        loading={incidentsQuery.isPending}
+        error={activityError}
+        onRetry={() => void incidentsQuery.refetch()}
+      />
+      {hasTopology && (
         <MiniTopologyPanel
           layout={topoLayout}
-          loading={topoLoading}
-          error={topoError}
+          loading={graphQuery.isPending}
+          error={graphQuery.isError}
           onRetry={() => void graphQuery.refetch()}
-          scrollHeight="fill"
-        />
-      )}
-      {showActivity && (
-        <ObserveActivityPanel
-          activeIncidents={activeIncidents}
-          observeChanges={observeChanges}
-          error={activityError}
-          onRetry={() => void incidentsQuery.refetch()}
-          scrollHeight="fill"
         />
       )}
     </div>
