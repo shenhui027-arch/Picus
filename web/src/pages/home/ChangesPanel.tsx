@@ -12,7 +12,7 @@ import { settingsSections } from '../../app/settings';
 import { useMe, useTimezone, type User } from '../../lib/session';
 import { isManagedAction, useActionName } from '../actions/parts';
 import type { Change, HomeChanges } from './api';
-import { HomePanel, PanelFooter, panelLink, Quiet, SkeletonRows, useAuditActionName, useDepartures } from './parts';
+import { HomePanel, PanelFooter, panelLink, SkeletonRows, useAuditActionName, useDepartures } from './parts';
 
 /** How many changes show before "more"; the feed holds up to 30. */
 const folded = 10;
@@ -252,7 +252,7 @@ export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, h
     >
       {items ? (
         rows.length === 0 ? (
-          failed.length > 0 ? <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} /> : <Quiet>{t('changes.none')}</Quiet>
+          failed.length > 0 || query.isError ? <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} /> : <p role="status" className="px-4 py-4 text-[13px] text-muted">{t('changes.none')}</p>
         ) : (
           <div className="flex flex-1 flex-col">
             <ul className="py-1.5">
