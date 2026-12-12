@@ -1022,3 +1022,93 @@ func (m *Module) escalationNote(ctx context.Context, reportID int64, d incidentD
 		"故障在升级。这次要查清升级的原因和过程（例如更多节点失效、失去多数、影响扩大），不要只复述上一次的结论。",
 		earlier.ID, conclusion, by)
 }
+
+// incidentStatuses prefers the latest own report, otherwise the latest covering group investigation.
+func (m *Module) incidentStatuses(ctx context.Context, ids []int64) (map[int64]string, error) {
+	statuses := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return statuses, nil
+	}
+	// As in groupReports, a report follows its incident after its original group disappears
+	// only if it was created during the current group. Pending incidents have no own reports, so
+	// the latest candidate can be shared across all pending incidents of that group.
+	rows, err := m.pool.Query(ctx, `
+		WITH own AS (
+			SELECT requested.incident_id, latest.status
+			FROM (SELECT DISTINCT unnest($1::bigint[]) AS incident_id) requested
+			LEFT JOIN LATERAL (
+				SELECT status FROM investigation_reports
+				WHERE incident_id = requested.incident_id ORDER BY id DESC LIMIT 1
+			) latest ON true
+		), pending AS (
+			SELECT own.incident_id, gm.group_id, gm.joined_at
+			FROM own JOIN fault_group_members gm ON gm.incident_id = own.incident_id
+			WHERE $2::boolean AND own.status IS NULL AND gm.group_id <> 0
+			  AND EXISTS (SELECT 1 FROM fault_group_members other
+			              WHERE other.group_id = gm.group_id AND other.incident_id <> gm.incident_id)
+		), group_reports AS (
+			SELECT g.id AS group_id, g.primary_incident_id, last.id AS report_id
+			FROM (SELECT DISTINCT group_id FROM pending) needed
+			JOIN fault_groups g ON g.id = needed.group_id
+			CROSS JOIN LATERAL (
+				(SELECT id FROM investigation_reports
+				 WHERE group_id = g.id AND group_id <> 0 AND trigger = 'auto' AND status <> $3
+				 ORDER BY id DESC LIMIT 1)
+				UNION ALL
+				SELECT last_member.id FROM fault_group_members gm
+				CROSS JOIN LATERAL (
+					SELECT r.id FROM investigation_reports r
+					WHERE r.incident_id = gm.incident_id AND r.trigger = 'auto' AND r.status <> $3
+					  AND r.created_at >= g.started_at
+					  AND (r.group_id = 0 OR NOT EXISTS (SELECT 1 FROM fault_groups old WHERE old.id = r.group_id))
+					ORDER BY r.id DESC LIMIT 1
+				) last_member
+				WHERE gm.group_id = g.id
+				ORDER BY id DESC LIMIT 1
+			) last
+		)
+		SELECT incident_id, status, NULL::timestamptz, NULL::jsonb, NULL::timestamptz, NULL::timestamptz
+		FROM own WHERE status IS NOT NULL
+		UNION ALL
+		SELECT pending.incident_id, r.status, r.started_at,
+		       jsonb_build_object($4::text, r.reason_params -> $4::text, $5::text, r.reason_params -> $5::text),
+		       pending.joined_at, COALESCE(
+		           (SELECT e.started_at FROM incident_episodes e WHERE e.incident_id = pending.incident_id
+		            ORDER BY e.id DESC LIMIT 1), i.started_at)
+		FROM group_reports g
+		JOIN investigation_reports r ON r.id = g.report_id
+		JOIN pending ON pending.group_id = g.group_id
+		JOIN incidents i ON i.id = pending.incident_id
+		-- The primary is always present. Only other callers need GroupOf's member limit.
+		WHERE i.id = g.primary_incident_id OR i.id IN (
+			SELECT member.id FROM fault_group_members gm JOIN incidents member ON member.id = gm.incident_id
+			WHERE gm.group_id = g.group_id
+			ORDER BY (member.id IS NOT DISTINCT FROM g.primary_incident_id) DESC, member.started_at, member.id
+			LIMIT 1000
+		)`,
+		ids, m.incidents != nil, StatusSkipped, paramSeen, paramSeenEpisodes)
+	if err != nil {
+		return nil, fmt.Errorf("list investigation statuses: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var gm incidents.GroupMember
+		var report Report
+		var joinedAt *time.Time
+		if err := rows.Scan(&gm.ID, &report.Status, &report.StartedAt, &report.ReasonParams, &joinedAt, &gm.EpisodeStartedAt); err != nil {
+			return nil, fmt.Errorf("list investigation statuses: %w", err)
+		}
+		if joinedAt == nil {
+			statuses[gm.ID] = report.Status
+			continue
+		}
+		gm.JoinedAt = *joinedAt
+		if looked(report, gm) {
+			statuses[gm.ID] = report.Status
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list investigation statuses: %w", err)
+	}
+	return statuses, nil
+}
