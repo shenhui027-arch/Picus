@@ -545,6 +545,11 @@
     "faultTimeline": "故障演進時間線",
     "jumpToEvidence": "檢視依據",
     "jumpToGaps": "檢視缺口",
-    "jumpToChecks": "檢視核對"
+    "jumpToChecks": "檢視核對",
+    "candidate": "根因候選",
+    "possibleNoFault": "可能無故障",
+    "runAlgorithm": "僅執行演算法調查",
+    "investigation": "事件調查",
+    "snapshotFailed": "報告快照讀取失敗，部分證據可能未顯示"
   }
 }

@@ -11,7 +11,7 @@ function wasCut(report: Report, field: string): boolean {
 export function QuietMark({ label, hint }: { label: string; hint: string }) {
   return (
     <Tooltip content={hint}>
-      <span tabIndex={0} className="ml-1.5 inline-block whitespace-nowrap rounded border border-line px-1 align-middle text-[10px] font-normal leading-[14px] text-dim">
+      <span tabIndex={0} className="ml-1.5 inline-block whitespace-nowrap rounded border border-line px-1 align-middle text-xs font-normal leading-[18px] text-muted">
         {label}
       </span>
     </Tooltip>

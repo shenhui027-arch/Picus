@@ -1,15 +1,15 @@
-import { BellOff, BookOpen, Check, ChevronLeft, ChevronRight, Copy, FileSearch, GitMerge, MoreHorizontal, Network } from 'lucide-react';
+import { DetailHeader, Disclosure, Timeline, TimelineItem } from '../../../packages/ui/src/detail';
+import { Bell, BellOff, BookOpen, Bot, Check, ChevronLeft, ChevronRight, Clock3, Copy, FileSearch, GitMerge, History, MoreHorizontal, Network, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../../lib/clipboard';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
-import { formatAgo, formatDuration } from '../../lib/format';
+import { formatAgo, formatDateTime, formatDuration } from '../../lib/format';
 import { useCanOperate, useMe, useTimezone } from '../../lib/session';
 import {
   AskAssistant,
-  Badge,
   BlockError,
   Button,
   ConfirmDialog,
@@ -22,7 +22,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
-  Expand,
   Input,
   Labels,
   Panel,
@@ -35,8 +34,6 @@ import {
   Tooltip,
   toast,
   type Tone,
-  gridRow,
-  TagCell,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { ReportPanel } from '../investigate/ReportPanel';
@@ -65,12 +62,41 @@ import { isHomeOrigin, useIncidentOrigin } from './origin';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime } from './time';
 import { timelineLine } from './timeline';
+import './incidents.css';
 
-const kindTone: Record<TimelineEntry['kind'], Tone> = { alert: 'bad', human: 'neutral', system: 'neutral', ai: 'accent' };
+const kindIcon = { alert: Bell, human: UserRound, system: History, ai: Bot };
 
-function KindChip({ kind }: { kind: TimelineEntry['kind'] }) {
+function Activity({ entries }: { entries: TimelineEntry[] }) {
   const { t } = useTranslation('incidents');
-  return <StatusPill tone={kindTone[kind]}>{t(`detail.kind.${kind}`)}</StatusPill>;
+  const timezone = useTimezone();
+  return (
+    <Panel title={<>{t('detail.timeline.title')} <span className="incident-count">{entries.length}</span></>}>
+      {entries.length === 0 ? <p className="incident-empty">{t('detail.timeline.empty')}</p> : (
+        <Timeline className="incident-history">
+          {entries.map(entry => {
+            const Icon = kindIcon[entry.kind];
+            const kind = t(`detail.kind.${entry.kind}`);
+            return (
+              <TimelineItem
+                key={entry.id}
+                data-kind={entry.kind}
+                icon={<Icon size={13} />}
+                time={(
+                  <Tooltip content={formatDateTime(entry.at, timezone)}>
+                    <time dateTime={entry.at} tabIndex={0}>{formatTime(entry.at, timezone)}</time>
+                  </Tooltip>
+                )}
+              >
+                <span className="sr-only">{kind} </span>
+                {entry.kind === 'human' && entry.actor && <strong className="font-semibold text-fg">{entry.actor} </strong>}
+                {timelineLine(entry, t)}
+              </TimelineItem>
+            );
+          })}
+        </Timeline>
+      )}
+    </Panel>
+  );
 }
 
 function groupLabels(groupKey: string): Record<string, string> | null {
@@ -112,7 +138,7 @@ function GroupKey({ value, compact = false }: { value: string; compact?: boolean
           type="button"
           onClick={copy}
           aria-label={t('detail.labels.copyGroupKey')}
-          className="motion-fast inline-flex max-w-[260px] items-center gap-1.5 rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[11.5px] text-code-fg transition-colors hover:bg-panel-2/80"
+          className="motion-fast inline-flex max-w-full items-center gap-1.5 rounded bg-panel-2 px-1.5 py-0.5 font-mono text-xs text-code-fg transition-colors hover:bg-panel-2/80"
         >
           <span className="min-w-0 truncate">{value}</span>
           {copied ? <Check size={11} aria-hidden className="shrink-0 text-ok" /> : <Copy size={11} aria-hidden className="shrink-0 text-dim" />}
@@ -131,7 +157,7 @@ function GroupKey({ value, compact = false }: { value: string; compact?: boolean
           const eq = part.indexOf('=');
           return (
             <Tooltip key={`${index}:${part}`} content={part}>
-              <span className="max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11.5px] leading-5 text-code-fg">
+              <span className="max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-xs leading-5 text-code-fg">
                 {eq > 0 ? <>{part.slice(0, eq)}<span className="text-dim">=</span>{part.slice(eq + 1)}</> : part}
               </span>
             </Tooltip>
@@ -173,7 +199,6 @@ function WithReason({ reason, children }: { reason: string | null; children: Rea
   return <Tooltip content={reason}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{children}</span></Tooltip>;
 }
 
-/** Deduplicates a first line identical to the incident title and folds long descriptions past 2 lines. */
 /** The alerts' runbooks as small links; they sit at the end of the header's facts line. */
 function RunbookLinks({ alerts }: { alerts: IncidentAlert[] }) {
   const { t } = useTranslation('incidents');
@@ -213,7 +238,7 @@ function CompactIncidentBrief({ incident }: { incident: Incident }) {
       .replace(/^\[(?:critical|high|medium|low|info|p[1-4])\]\s*/i, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (firstClean && titleNorm && (firstClean === titleNorm || titleNorm.includes(firstClean) || firstClean.includes(titleNorm))) {
+    if (firstClean && firstClean === titleNorm) {
       return lines.slice(1).join('\n').trim();
     }
     return raw;
@@ -232,30 +257,26 @@ function CompactIncidentBrief({ incident }: { incident: Incident }) {
   if (!description) return null;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      {description && (
-        <div className="flex flex-col gap-1">
-          <p
-            ref={descRef}
-            className={cx(
-              'm-0 max-w-4xl whitespace-pre-line break-words text-[13px] leading-5 text-muted',
-              !expanded && 'line-clamp-2',
-            )}
-          >
-            {description}
-          </p>
-          {(clipped || expanded) && (
-            <button
-              type="button"
-              aria-expanded={expanded}
-              onClick={() => setExpanded(prev => !prev)}
-              className="inline-flex w-fit items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
-            >
-              <ChevronRight size={12} aria-hidden className={cx('motion-base transition-transform', expanded && 'rotate-90')} />
-              {expanded ? t('detail.collapseBrief') : t('detail.expandBrief')}
-            </button>
-          )}
-        </div>
+    <div className="flex flex-col gap-1">
+      <p
+        ref={descRef}
+        className={cx(
+          'm-0 max-w-4xl whitespace-pre-line break-words text-[13px] leading-5 text-muted',
+          !expanded && 'line-clamp-2',
+        )}
+      >
+        {description}
+      </p>
+      {(clipped || expanded) && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(prev => !prev)}
+          className="inline-flex w-fit items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+        >
+          <ChevronRight size={12} aria-hidden className={cx('motion-base transition-transform', expanded && 'rotate-90')} />
+          {expanded ? t('detail.collapseBrief') : t('detail.expandBrief')}
+        </button>
       )}
     </div>
   );
@@ -419,6 +440,7 @@ function HeaderActions({
             disabled={!!ackDisabledReason || action.isPending}
             onClick={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}
           >
+            <Check size={15} aria-hidden />
             {takeover ? t('actions.takeover') : t('actions.acknowledge')}
           </Button>
         </WithReason>
@@ -570,7 +592,7 @@ export function IncidentDetailPage() {
 
   if (detail.isPending) {
     return (
-      <div role="status" aria-label={t('detail.loading')} className="flex flex-col gap-3 px-4 py-5 md:px-7">
+      <div role="status" aria-label={t('detail.loading')} className="incident-detail flex flex-col gap-3">
         <div className="ui-skeleton h-6 w-72 max-w-full rounded-md" />
         <div className="ui-skeleton h-4 w-96 max-w-full rounded-md" />
         <div className="ui-skeleton h-40 rounded-[10px]" />
@@ -580,7 +602,7 @@ export function IncidentDetailPage() {
   if (detail.isError) {
     const missing = detail.error instanceof ApiError && detail.error.status === 404;
     return (
-      <div className="flex flex-col gap-3 px-4 py-5 md:px-7">
+      <div className="incident-detail flex flex-col gap-3">
         <BackLink />
         <Panel>
           {missing
@@ -595,19 +617,19 @@ export function IncidentDetailPage() {
   const alerts = detail.data.alerts ?? [];
   const self = group?.members.find(member => member.id === incident.id);
   const labels = Object.entries(incident.labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
-  const times = timeline.map(entry => formatTime(entry.at, timezone));
   const recoveryUnknown = timeline.find(entry => entry.code === 'auto_reconciled' || entry.code === 'auto_resolved' || entry.code === 'reopened')?.code === 'auto_reconciled';
   const duration = formatDuration(incidentDuration(incident));
 
   return (
-    <div>
+    <div className="incident-detail">
       <Sections
         incident={incident}
         header={hasTabs => (
-          <header className={cx('flex flex-col gap-2.5 px-4 py-4 md:px-7', !hasTabs && 'border-b border-panel-2')}>
-            <div><BackLink /></div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
-              <h1 className="min-w-0 flex-[1_1_280px] text-xl font-semibold leading-7">{incidentTitle(incident, t)}</h1>
+          <DetailHeader
+            className={cx('incident-header', hasTabs && 'border-b-0')}
+            back={<BackLink />}
+            title={incidentTitle(incident, t)}
+            actions={(
               <HeaderActions
                 key={incident.id}
                 incident={incident}
@@ -615,70 +637,54 @@ export function IncidentDetailPage() {
                 alertRouteLabels={detail.data.alert_route?.labels}
                 subject={subject}
               />
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs leading-5">
-              <SeverityBadge severity={incident.severity} />
-              <IncidentStatusPill status={incident.status} incident={incident} />
-              <span className="font-mono text-muted">#{incident.id}</span>
-              {self && <FlappingBadge member={self} />}
-              {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
-              {incident.object ? (
-                <Tooltip content={`${incident.rule} · ${incident.object}`}>
-                  <span className="max-w-[280px] truncate rounded bg-panel-2 px-1.5 font-mono text-[11.5px] text-code-fg">
-                    {incident.rule} · {incident.object}
+            )}
+            metadata={(
+              <>
+                <SeverityBadge severity={incident.severity} />
+                <IncidentStatusPill status={incident.status} incident={incident} />
+                <span className="tabular-nums">#{incident.id}</span>
+                {self && <FlappingBadge member={self} />}
+                {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
+                {incident.object ? (
+                  <span className="incident-object">{[incident.rule, incident.object].filter(Boolean).join(' · ')}</span>
+                ) : incident.group_key && <GroupKey value={incident.group_key} compact />}
+                {incident.service && incident.service !== incident.object && <span className="font-mono text-fg">{incident.service}</span>}
+                <Tooltip content={`${formatDateTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
+                  <span tabIndex={0} className="inline-flex flex-wrap items-center gap-x-1.5 rounded">
+                    <Clock3 size={13} aria-hidden />
+                    <time dateTime={incident.started_at}>{t('list.startedAt', { time: formatTime(incident.started_at, timezone) })}</time>
+                    <span>{recoveryUnknown ? t('detail.reconciledRecovery') : t('detail.durationChip', { duration })}</span>
                   </span>
                 </Tooltip>
-              ) : (
-                incident.group_key && <GroupKey value={incident.group_key} compact />
-              )}
-              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-                {incident.service && incident.service !== incident.object && (
-                  <span className="font-mono text-fg">{incident.service}</span>
-                )}
-                <Tooltip content={`${t('detail.started')} ${formatTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
-                  <span tabIndex={0} className="rounded tabular-nums text-muted">
-                    {recoveryUnknown ? t('detail.reconciledRecovery') : t('detail.durationChip', { duration })}
-                  </span>
-                </Tooltip>
-                <span aria-hidden className="text-dim">·</span>
-                {incident.firing_count > 0 ? (
-                  <Badge tone="bad">
-                    {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
-                  </Badge>
-                ) : (
-                  <span className="text-dim">
-                    {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
-                  </span>
-                )}
-                <span aria-hidden className="text-dim">·</span>
-                <span className={assigneeName(incident) ? 'font-medium text-fg' : 'text-dim'}>
-                  {assigneeName(incident) ? assigneeName(incident) : t('unassigned')}
+                <span className={cx('inline-flex items-center gap-1.5', incident.firing_count > 0 && 'text-bad-text')}>
+                  <Bell size={13} aria-hidden />
+                  {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
                 </span>
-              </span>
-              <RunbookLinks alerts={alerts} />
-            </div>
-            <CompactIncidentBrief incident={incident} />
-          </header>
+                <span className="inline-flex items-center gap-1.5">
+                  <UserRound size={13} aria-hidden />
+                  <span className="sr-only">{t('detail.assignee')} </span>
+                  {assigneeName(incident) || t('unassigned')}
+                </span>
+                <RunbookLinks alerts={alerts} />
+                {(!hasTabs || params.get('tab') !== postmortemTab) && (
+                  <a className="incident-jump" href="#incident-activity"><History size={13} aria-hidden />{t('detail.timeline.title')}</a>
+                )}
+              </>
+            )}
+          />
         )}
       >
-        <ReportPanel incidentId={incident.id} reportId={reportId} />
-        <GroupPanel incident={incident} group={group} />
-        <div className="flex flex-wrap items-start gap-4">
-          <Panel title={<>{t('detail.timeline.activityTitle')} <span className="font-normal text-dim">· {t('detail.timeline.count', { count: timeline.length })}</span></>} className="min-w-0 flex-[999_1_520px]">
-            <ul className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3 text-[13px] leading-5">
-              {timeline.map((entry, index) => (
-                <li key={entry.id} className={cx(gridRow, 'items-start border-t border-panel-2 px-4 py-2.5 first:border-t-0')}>
-                  <time dateTime={entry.at} className="tabular-nums text-dim">{times[index]}</time>
-                  <TagCell><KindChip kind={entry.kind} /></TagCell>
-                  <span className="min-w-0 break-words">{entry.kind === 'human' && entry.actor && <span className="font-medium">{entry.actor} </span>}{timelineLine(entry, t)}</span>
-                </li>
-              ))}
-            </ul>
-          </Panel>
-          <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
-            <AlertsPanel incident={incident} alerts={alerts} />
-            <LabelsPanel groupKey={incident.group_key} labels={labels} />
+        <div className="incident-workspace">
+          <div className="incident-main">
+            <CompactIncidentBrief key={incident.id} incident={incident} />
+            <GroupPanel incident={incident} group={group} />
+            <ReportPanel incidentId={incident.id} reportId={reportId} />
           </div>
+          <aside id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} className="incident-context">
+            <Activity entries={timeline} />
+            <AlertsPanel incident={incident} alerts={alerts} />
+            <LabelsPanel key={incident.id} groupKey={incident.group_key} labels={labels} />
+          </aside>
         </div>
       </Sections>
     </div>
@@ -687,34 +693,24 @@ export function IncidentDetailPage() {
 
 function LabelsPanel({ groupKey, labels }: { groupKey: string; labels: [string, string][] }) {
   const { t } = useTranslation('incidents');
-  const [open, setOpen] = useState(false);
   const totalCount = labels.length + (groupKey ? 1 : 0);
-
+  if (!totalCount) return null;
   return (
-    <section aria-label={t('detail.labels.title')} className="rounded-[10px] border border-line bg-panel">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(prev => !prev)}
-        className="motion-fast flex w-full items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-panel-2/40"
-      >
-        <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')} />
-        <span className="min-w-0 flex-1 text-sm font-semibold text-fg">{t('detail.labels.title')}</span>
-        <span className="font-mono text-xs tabular-nums text-dim">{t('detail.labels.count', { count: totalCount })}</span>
-      </button>
-      <Expand open={open}>
-        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 border-t border-panel-2 px-4 py-3 text-[13px]">
-          <dt className="text-muted">{t('detail.labels.groupKey')}</dt>
-          <dd className="min-w-0"><GroupKey value={groupKey} /></dd>
-          {labels.map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="font-mono text-xs leading-5 text-muted">{key}</dt>
-              <dd className="font-mono text-xs leading-5 [overflow-wrap:anywhere]">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </Expand>
-    </section>
+    <Disclosure
+      className="incident-labels"
+      title={t('detail.labels.title')}
+      summary={t('detail.labels.count', { count: totalCount })}
+    >
+      <dl>
+        {groupKey && <><dt>{t('detail.labels.groupKey')}</dt><dd><GroupKey value={groupKey} /></dd></>}
+        {labels.map(([key, value]) => (
+          <div key={key} className="contents font-mono">
+            <dt>{key}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Disclosure>
   );
 }
 
@@ -736,7 +732,7 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
     return (
       <>
         {header(false)}
-        <div className="flex flex-col gap-4 px-4 pb-7 pt-5 md:px-7">{children}</div>
+        {children}
       </>
     );
   }
@@ -749,12 +745,12 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
   return (
     <>
       {header(true)}
-      <Tabs value={tab} onValueChange={select} className="px-4 pb-7 pt-2 md:px-7">
+      <Tabs value={tab} onValueChange={select} className="pt-2">
         <TabsList>
           <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
           <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status} />}</TabsTrigger>
         </TabsList>
-        <TabsContent value="overview" className="page-enter flex flex-col gap-4">{children}</TabsContent>
+        <TabsContent value="overview" className="page-enter !pt-0">{children}</TabsContent>
         <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
           <PostmortemPanel incidentId={incident.id} />
         </TabsContent>

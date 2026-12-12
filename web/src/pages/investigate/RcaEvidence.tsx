@@ -141,7 +141,7 @@ function TraceLinks({ ids }: { ids: string[] | undefined }) {
   return (
     <>
       {ids.map(id => (
-        <Link key={id} to={`/traces?trace=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer" aria-label={t('openTrace', { id })} className="font-mono text-[11px] text-accent-fg hover:underline">{id.slice(0, 8)}</Link>
+        <Link key={id} to={`/traces?trace=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer" aria-label={t('openTrace', { id })} className="font-mono text-xs text-accent-fg hover:underline">{id.slice(0, 8)}</Link>
       ))}
     </>
   );
@@ -172,7 +172,7 @@ function Evidence({ item, against }: { item: Support; against: boolean }) {
         {parsed.clean}
         <InvestigateRefChips refs={parsed.refs} citedText={parsed.clean} className="ml-1.5" />
         {item.trace_ids && item.trace_ids.length > 0 && <span className="ml-1.5 inline-flex flex-wrap gap-x-1.5"><TraceLinks ids={item.trace_ids} /></span>}
-        {item.template_ids?.map(id => <span key={id} className="ml-1.5 font-mono text-[11px] text-dim">{id}</span>)}
+        {item.template_ids?.map(id => <span key={id} className="ml-1.5 font-mono text-xs text-dim">{id}</span>)}
         {item.query && <span className="ml-1 inline-flex align-middle"><CopyButton text={item.query} label={t('copyQuery')} showText={false} /></span>}
       </span>
     </li>
@@ -235,7 +235,7 @@ function CandidateRow({
   const cleanReason = extractInlineRefs(reason ?? '');
 
   return (
-    <li className={cx('rounded-lg border px-3 py-2', selected ? 'border-ok-line/80 bg-ok-soft/20' : 'border-panel-2 bg-bg/40')}>
+    <li className={cx('rounded-lg border px-3 py-2', selected ? 'border-accent-fg/30 bg-accent-soft/35' : 'border-line')}>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <button
           type="button"
@@ -244,7 +244,7 @@ function CandidateRow({
           className="motion-fast flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-left transition-colors hover:text-accent-fg"
         >
           <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
-          <span className="max-w-[180px] truncate font-mono text-[13px] font-semibold text-fg">
+          <span className="min-w-0 break-all font-mono text-[13px] font-semibold text-fg">
             {candidate.object ?? t('unknown')}
           </span>
           {candidate.kind && <Badge>{t(`kind.${candidate.kind}`, { defaultValue: candidate.kind })}</Badge>}
@@ -254,7 +254,7 @@ function CandidateRow({
                 <div
                   className={cx(
                     'motion-base h-full rounded-full transition-[width]',
-                    selected ? 'bg-ok' : reason !== undefined ? 'bg-dim/60' : 'bg-accent-fg',
+                    reason !== undefined ? 'bg-dim/60' : 'bg-accent-fg',
                   )}
                   style={{ width: `${barPct}%` }}
                 />
@@ -267,7 +267,7 @@ function CandidateRow({
                 const rank = candidate.ranks?.[signal];
                 const known = typeof rank === 'number' && rank > 0 && !neutral.has(signal);
                 return (
-                  <StatusDot key={signal} tone={known ? (selected ? 'ok' : 'accent') : 'neutral'} size="xs" />
+                  <StatusDot key={signal} tone={known ? 'accent' : 'neutral'} size="xs" />
                 );
               })}
             </span>
@@ -275,7 +275,7 @@ function CandidateRow({
           {(candidate.recurring?.earlier?.length ?? 0) > 0 && (
             <Badge tone="warn">{t('recurring', { count: candidate.recurring?.earlier?.length ?? 0 })}</Badge>
           )}
-          {selected && <Badge tone="ok">{t('selected')}</Badge>}
+          {selected && <Badge tone="accent">{t('selected')}</Badge>}
           {reason !== undefined && <Badge>{t('ruledOut')}</Badge>}
           {!selected && reason === undefined && (
             <Badge tone={tentative ? 'warn' : 'neutral'}>{tentative ? t('tentativeLead') : t('undecided')}</Badge>
@@ -287,7 +287,7 @@ function CandidateRow({
 
       {(cleanReason.clean || change) && (
         <Tooltip content={cleanReason.clean || change || ''}>
-          <p className="m-0 mt-1 truncate pl-6 text-xs text-muted">
+          <p className="m-0 mt-1 break-words pl-6 text-xs text-muted">
             {cleanReason.clean || change}
             {reasonMark}
           </p>
@@ -391,7 +391,7 @@ function Sections({ data }: { data: CandidatesData }) {
 }
 
 /** In the report body, under the root cause: the 5-dimension ranked candidates, which one the report chose, and what was ruled out. */
-export function RcaCandidates({ report, step, headingClass }: { report: Report; step: Step | null | undefined; headingClass: string }) {
+export function RcaCandidates({ report, step }: { report: Report; step: Step | null | undefined }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const data = useMemo(() => (step ? parseStep<CandidatesData>(step) : null), [step]);
   if (!data) return null;
@@ -407,7 +407,7 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h3 className={`m-0 text-xs font-semibold leading-[18px] ${headingClass}`}>
+        <h3 className="investigation-heading">
           {leads ? t('leadsTitle') : t('title')}
           {!none && candidates.length > 0 && <span className="ml-1.5 font-mono font-normal text-dim">({candidates.length})</span>}
           <Truncated report={report} field="ruled_out" />

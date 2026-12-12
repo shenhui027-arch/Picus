@@ -166,7 +166,8 @@
       "incident": "事件",
       "status": "狀態",
       "duration": "持續",
-      "assignee": "負責人"
+      "assignee": "負責人",
+      "investigation": "調查"
     },
     "groupCount": "共 {{count}} 組故障",
     "memberTotal": "含 {{count}} 條關聯事件",
@@ -175,7 +176,9 @@
     "alerts_other": "告警 {{count}} 條",
     "startedAt": "{{time}} 開始",
     "calm": "沒有處理中的事件",
-    "recent": "最近的事件"
+    "recent": "最近的事件",
+    "unknownInvestigation": "調查狀態讀取失敗",
+    "reset": "重置篩選"
   },
   "detail": {
     "back": "返回事件列表",
@@ -202,7 +205,9 @@
       "status": {
         "firing": "觸發中",
         "resolved": "已恢復"
-      }
+      },
+      "empty": "沒有關聯告警",
+      "unavailable": "沒有可用的告警明細"
     },
     "assignee": "負責人",
     "route": {
@@ -278,7 +283,8 @@
         "signal": "，訊號 {{signal}}",
         "unknownTime": "未知",
         "notUp": "未拉起"
-      }
+      },
+      "empty": "暫無流轉記錄"
     },
     "labels": {
       "title": "標籤",
