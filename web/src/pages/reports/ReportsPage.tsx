@@ -22,15 +22,16 @@ function GalleryRoute() {
 }
 
 function positiveId(raw?: string) {
-  const n = Number.parseInt(raw ?? '', 10);
-  return Number.isFinite(n) && n > 0 ? n : null;
+  if (!raw || !/^[1-9]\d*$/.test(raw)) return null;
+  return Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
 }
 
 function DetailRoute() {
   const { id, version } = useParams();
   const [params] = useSearchParams();
-  const pageId = positiveId(id);
   const versionNum = positiveId(version);
+  // Never open or export the latest revision for a malformed version link.
+  const pageId = version !== undefined && versionNum === null ? null : positiveId(id);
   const print = params.get('print') === '1';
   // Keep the queries above Suspense so the request starts while the route chunk downloads.
   const detail = usePageDetail(pageId, versionNum, !print || versionNum === null);
