@@ -166,7 +166,8 @@
       "incident": "Incident",
       "status": "Status",
       "duration": "Duration",
-      "assignee": "Assignee"
+      "assignee": "Assignee",
+      "investigation": "Investigation"
     },
     "groupCount_one": "{{count}} fault group",
     "groupCount_other": "{{count}} fault groups",
@@ -177,7 +178,9 @@
     "alerts_other": "{{count}} alerts",
     "startedAt": "Started {{time}}",
     "calm": "Nothing in progress",
-    "recent": "Recent incidents"
+    "recent": "Recent incidents",
+    "unknownInvestigation": "Could not load investigation status",
+    "reset": "Reset filters"
   },
   "detail": {
     "back": "Back to incidents",
@@ -204,7 +207,9 @@
       "status": {
         "firing": "Firing",
         "resolved": "Resolved"
-      }
+      },
+      "empty": "No linked alerts",
+      "unavailable": "Alert details unavailable"
     },
     "assignee": "Assignee",
     "route": {
@@ -281,7 +286,8 @@
         "signal": ", signal {{signal}}",
         "unknownTime": "unknown",
         "notUp": "not back up"
-      }
+      },
+      "empty": "No activity yet"
     },
     "labels": {
       "title": "Labels",

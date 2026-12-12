@@ -557,6 +557,11 @@
     "faultTimeline": "Fault timeline",
     "jumpToEvidence": "Jump to evidence",
     "jumpToGaps": "Jump to gaps",
-    "jumpToChecks": "Jump to checks"
+    "jumpToChecks": "Jump to checks",
+    "candidate": "Proposed root cause",
+    "possibleNoFault": "Possible false alarm",
+    "runAlgorithm": "Run algorithm only",
+    "investigation": "Investigation",
+    "snapshotFailed": "Could not load the report snapshot. Some evidence may be missing."
   }
 }

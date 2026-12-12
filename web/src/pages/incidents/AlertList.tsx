@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
-import { Panel, StatusPill, Tooltip } from '../../ui';
+import { Panel, StatusPill } from '../../ui';
 import { alertNote } from './annotations';
 import type { Incident, IncidentAlert } from './api';
 import { formatTime } from './time';
@@ -9,20 +9,20 @@ import { formatTime } from './time';
 export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: IncidentAlert[] }) {
   const { t } = useTranslation('incidents');
   const timezone = useTimezone();
-  if (alerts.length === 0) return null;
   return (
-    <Panel title={<>{t('detail.alertList.title')} <span className="font-normal text-dim">· {alerts.length}</span></>}>
-      <ul className="text-[13px] leading-5">
+    <Panel title={<>{t('detail.alertList.title')} <span className="incident-count">{alerts.length}</span></>}>
+      {alerts.length === 0 && (
+        <p className="incident-empty">{t(incident.alert_count ? 'detail.alertList.unavailable' : 'detail.alertList.empty')}</p>
+      )}
+      <ul className="incident-alerts">
         {alerts.map(alert => {
           const note = alertNote(alert, incident);
           const recoveryUnknown = !!alert.reconciled_at && alert.ends_at === alert.reconciled_at;
           return (
-            <li key={alert.fingerprint} className="flex flex-col gap-0.5 border-t border-panel-2 px-4 py-2.5 first:border-t-0">
-              <div className="flex min-w-0 items-center gap-2">
+            <li key={alert.fingerprint} className="flex flex-col gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <StatusPill tone={alert.status === 'firing' ? 'bad' : 'ok'}>{t(`detail.alertList.status.${alert.status}`)}</StatusPill>
-                <Tooltip content={alert.name} disabled={!alert.name}>
-                  <span className="min-w-0 flex-1 truncate font-medium">{alert.name || t('detail.alertList.unnamed')}</span>
-                </Tooltip>
+                <span className="min-w-0 flex-1 font-medium">{alert.name || t('detail.alertList.unnamed')}</span>
                 <time dateTime={alert.starts_at} className="shrink-0 tabular-nums text-xs text-dim">{formatTime(alert.starts_at, timezone)}</time>
               </div>
               {recoveryUnknown && (
@@ -30,9 +30,7 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
               )}
               {note.summary && <p className="break-words">{note.summary}</p>}
               {note.description && (
-                <Tooltip content={note.description}>
-                  <p className="line-clamp-3 whitespace-pre-line break-words text-muted">{note.description}</p>
-                </Tooltip>
+                <p className="whitespace-pre-line break-words text-muted">{note.description}</p>
               )}
             </li>
           );

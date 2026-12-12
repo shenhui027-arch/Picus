@@ -85,8 +85,8 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
         const primary = member.id === group.primary_id;
         const title = incidentTitle(member, t);
         return (
-          <li key={member.id} className={cx('ui-reveal relative flex items-start gap-2.5 border-t border-panel-2 px-4 py-2 first:border-t-0', member.id === current && 'bg-panel-2/50 shadow-[inset_2px_0_0_var(--color-accent-fg)]')}>
-            <span className="mt-px w-[26px] shrink-0"><SeverityBadge severity={member.severity} /></span>
+          <li key={member.id} className={cx('ui-reveal relative flex items-start gap-2.5 border-t border-panel-2 px-4 py-2 first:border-t-0', member.id === current && 'bg-selected')}>
+            <span className="incident-severity mt-px shrink-0"><SeverityBadge severity={member.severity} /></span>
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 {member.id === current
@@ -194,13 +194,13 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
   if (alone) return null;
   const lastPrimary = group.log?.find(entry => entry.kind === 'primary');
   return (
-    <section aria-label={t('group.title', { id: group.id })} className="rounded-[10px] border border-line bg-panel">
+    <section aria-label={t('group.title', { id: group.id })} className="rounded-[var(--radius-panel)] border border-line bg-panel">
       <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(prev => !prev)}
-          className="motion-fast flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 text-left transition-colors hover:text-accent-fg"
+          className="motion-fast flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-md py-0.5 text-left transition-colors hover:text-accent-fg"
         >
           <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')} />
           <h2 className="m-0 text-sm font-semibold text-fg">{t('group.title', { id: group.id })}</h2>
