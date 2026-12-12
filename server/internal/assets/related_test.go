@@ -150,4 +150,28 @@ func TestRelatedIncidentPages(t *testing.T) {
 		first.Items[49].ID <= second.Items[0].ID || second.Items[1].Title != "active" || second.Items[2].Title != "recent" {
 		t.Fatalf("bad page boundary: %d + %d", len(first.Items), len(second.Items))
 	}
+
+	// Host label variants must pass both the SQL candidate filter and the topology resolver.
+	exec(`INSERT INTO incidents(group_key,title,severity,status,labels,started_at,last_seen_at) VALUES
+        ('node','node','P2','firing','{"node":"HOST-B"}',now(),now()),
+        ('nodename','nodename','P2','firing','{"nodename":"host-b"}',now(),now())`)
+	if p := page("viewer", "hosts/732", ""); len(p.Items) != 2 || p.Items[0].Match != matchDirect || p.Items[1].Match != matchDirect || p.Items[0].Ambiguous || p.Items[1].Ambiguous {
+		t.Fatalf("host label variants: %+v", p)
+	}
+
+	// Only the caller depending on the matching listener should inherit this incident.
+	exec(`INSERT INTO topology_nodes(id,kind,key,name,owner_id,attrs,manual) OVERRIDING SYSTEM VALUE VALUES
+        (6,'middleware','redis-c','cache',1,'{"port":6380}',true),
+        (7,'service','orders','orders',NULL,'{}',true),
+        (8,'service','billing','billing',NULL,'{}',true);
+        INSERT INTO topology_edges(from_id,to_id,relation,source) VALUES
+        (6,1,'runs_on','manual'),(7,3,'depends_on','manual'),(8,6,'depends_on','manual');
+        UPDATE incidents SET labels='{"instance":"host-a:6379"}' WHERE title='active'`)
+	handler = newHandler()
+	if p := page("viewer", "services/7", ""); len(p.Items) != 1 || p.Items[0].Ambiguous || p.Items[0].Match != matchDependency || p.Items[0].Via == nil || p.Items[0].Via.ID != 3 {
+		t.Fatalf("listener dependency: %+v", p)
+	}
+	if p := page("viewer", "services/8", ""); len(p.Items) != 0 {
+		t.Fatalf("unrelated listener dependency: %+v", p)
+	}
 }
