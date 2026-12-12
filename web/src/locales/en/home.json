@@ -3,15 +3,8 @@
   "situation": {
     "critical_one": "{{count}} P1 critical",
     "critical_other": "{{count}} P1 critical",
-    "componentsDown_one": "{{count}} platform component down",
-    "componentsDown_other": "{{count}} platform components down",
     "attention_one": "{{count}} active incident",
-    "attention_other": "{{count}} active incidents",
-    "todoSuffix_one": "{{count}} waiting",
-    "todoSuffix_other": "{{count}} waiting",
-    "reviewSuffix_one": "{{count}} finding to confirm in this list",
-    "reviewSuffix_other": "{{count}} findings to confirm in this list",
-    "allClear": "No active incidents or firing alerts · Nothing waiting"
+    "attention_other": "{{count}} active incidents"
   },
   "loadFailed": "Couldn't load",
   "retry": "Retry",
@@ -19,30 +12,25 @@
   "moreCount": "{{count}} more",
   "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
   "refresh": {
-    "updated": "Updated {{time}}",
+    "updated": "Incidents updated {{time}} {{zone}}",
     "loading": "Loading",
     "now": "Refresh now",
     "tip": "Refreshes every 15 seconds; click to refresh now",
-    "failedTip": "Some blocks couldn't load and will keep retrying; click to refresh now"
+    "failedTip": "Some blocks couldn't load and will keep retrying; click to refresh now",
+    "failed": "Some updates failed"
   },
   "tiles": {
-    "incidents": "Active incidents",
+    "incidents": "Active incident groups",
     "alerts": "Firing alerts",
     "hosts": "Hosts online",
     "todo": "Waiting for me",
     "components": "Components healthy"
   },
   "notes": {
-    "p1": "{{count}} P1",
     "p2": "{{count}} P2",
-    "allClear": "All clear",
-    "merged_one": "in {{count}} incident",
-    "merged_other": "in {{count}} incidents",
     "offline": "{{count}} offline",
     "load": "{{count}} under load",
     "unknown": "{{count}} unknown",
-    "unmerged_one": "{{count}} unmerged alert",
-    "unmerged_other": "{{count}} unmerged alerts",
     "approvals": "{{count}} to approve",
     "todoIncidents_one": "{{count}} incident to handle",
     "todoIncidents_other": "{{count}} incidents to handle",
@@ -52,7 +40,10 @@
     "pendingReviews_other": "{{count}} findings to confirm in the current list",
     "requests": "{{count}} request updates",
     "partial": "Some sources couldn't load",
-    "down": "{{count}} down"
+    "down": "{{count}} down",
+    "unknownCount": "Unknown",
+    "previous": "Previous",
+    "recorded": "In Picus"
   },
   "incidents": {
     "title": "Active incidents",
@@ -71,13 +62,19 @@
   },
   "current": {
     "title": "Current issues",
-    "none": "No active incidents or firing alerts",
     "noFiring": "0 firing",
     "firingTotal": "{{count}} firing",
     "unmergedTitle": "Unmerged firing alerts",
     "hiddenFiring": "{{count}} firing alerts active (not listed in this preview).",
-    "recentResolved": "Recently resolved",
-    "viewResolved": "View all"
+    "recentResolved": "Recently resolved or closed",
+    "viewResolved": "View all",
+    "evidence": "Impact and evidence",
+    "scopeUnknown": "Affected target unconfirmed",
+    "since": "Started {{time}} · {{duration}} elapsed",
+    "investigate": "View investigation",
+    "open": "View incident",
+    "new": "Show new groups ({{count}})",
+    "preview": "Showing {{shown}} of {{total}} groups · View all"
   },
   "assets": {
     "title": "Asset health",
@@ -102,7 +99,6 @@
     "setupHint": "Not connected yet",
     "k8sChildrenUnavailable": "Cluster unreachable; node and pod status unavailable",
     "unknownCount": "{{count}} unknown ({{pct}}%)",
-    "knownIssues": "{{count}} known abnormal",
     "partialCoverage": "Readable clusters only",
     "health": {
       "healthy": "Healthy",
@@ -350,5 +346,26 @@
       "auth_failed": "Sign-in refused or not permitted (returned {{value}})",
       "bad_response": "Didn't answer JSON; the address may be wrong"
     }
+  },
+  "coverage": {
+    "disconnected": "External alert intake is disabled",
+    "webhook": "Webhook intake disabled",
+    "missing": "Not configured · {{names}}",
+    "down": "Unavailable · {{names}}",
+    "unknown": "Some source statuses are unknown",
+    "checking": "Checking sources",
+    "partial": "Partial coverage. No active records in Picus.",
+    "staleAt": "Incident update failed. Showing records from {{time}}.",
+    "stale": "Incident update failed. Showing previous records.",
+    "failed": "Could not read incidents and alerts",
+    "denied": "No access to incidents or alerts",
+    "empty": "No active incidents or firing alerts in Picus",
+    "configure": "Configure sources",
+    "instructions": "View setup instructions",
+    "askAdmin": "Ask an administrator to check alert intake.",
+    "staleSource": "Update failed. Showing records from {{time}}.",
+    "unconfirmed": "Alertmanager is not configured. External alert coverage is unknown.",
+    "affected": "{{kind}} affected · {{count}}",
+    "assets": "Asset issues detected. No active incident records."
   }
 }

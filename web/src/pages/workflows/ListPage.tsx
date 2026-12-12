@@ -1,5 +1,5 @@
 import { ArrowRight, Trash2 } from 'lucide-react';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
@@ -22,9 +22,10 @@ import {
   Tooltip,
   useLeaving,
 } from '../../ui';
-import { useDeleteWorkflow, useSetEnabled, useWorkflows, type Definition, type Step, type Workflow } from './api';
+import { listKey, useDeleteWorkflow, useSetEnabled, useWorkflows, type Definition, type Step, type Workflow } from './api';
 import { EnableDialog } from './confirm';
-import { RunStatusBadge, TypeMark, useTriggerSummary } from './parts';
+import { sameRevision } from './model';
+import { RefreshWarning, RunStatusBadge, TypeMark, useTriggerSummary } from './parts';
 import { BriefPresetHeader, NewWorkflowMenu, PresetBriefCards, TemplateCards } from './templates';
 
 const maxPreviewSteps = 4;
@@ -62,6 +63,7 @@ function WorkflowCard({
   workflow,
   definition,
   isAdmin,
+  stale,
   onOpen,
   onDelete,
   onEnable,
@@ -70,6 +72,7 @@ function WorkflowCard({
   workflow: Workflow;
   definition?: Definition;
   isAdmin: boolean;
+  stale: boolean;
   onOpen: () => void;
   onDelete: () => void;
   onEnable: () => void;
@@ -90,7 +93,7 @@ function WorkflowCard({
   const enableSwitch = (
     <Switch
       checked={workflow.enabled}
-      disabled={!isAdmin || toggle.isPending}
+      disabled={!isAdmin || stale || toggle.isPending}
       aria-label={t('list.enable', { name: workflow.name })}
       onClick={stop}
       onCheckedChange={enabled =>
@@ -148,7 +151,7 @@ function WorkflowCard({
               </Tooltip>
             ))}
           {isAdmin && (
-            <IconButton label={t('list.delete', { name: workflow.name })} tone="danger" onClick={onDelete}>
+            <IconButton label={t('list.delete', { name: workflow.name })} tone="danger" disabled={stale} onClick={onDelete}>
               <Trash2 size={15} aria-hidden />
             </IconButton>
           )}
@@ -217,6 +220,8 @@ export function ListPage() {
   const canOperate = useCanOperate();
   const isAdmin = useIsAdmin();
   const list = useWorkflows();
+  const client = useQueryClient();
+  const stale = list.isError || list.isPaused;
   const remove = useDeleteWorkflow();
   const leaving = useLeaving();
   const [deleting, setDeleting] = useState<Workflow | null>(null);
@@ -236,24 +241,33 @@ export function ListPage() {
   });
   const definitionMap = new Map<number, Definition | undefined>();
   items.slice(0, 24).forEach((wf, index) => {
-    definitionMap.set(wf.id, definitions[index]?.data?.definition);
+    const current = definitions[index]?.data;
+    definitionMap.set(wf.id, current?.version === wf.version ? current.definition : undefined);
   });
 
   const [enabling, setEnabling] = useState<{ id: number; open: boolean } | null>(null);
+  if (deleting && (!isAdmin || stale || !sameRevision(deleting, items.find(item => item.id === deleting.id)))) setDeleting(null);
+  if (stale && enabling) setEnabling(null);
   const confirmEnable = (id: number) => setEnabling({ id, open: true });
   const confirmDelete = () => {
     const target = deleting;
-    if (!target) return;
+    if (!target || !isAdmin || stale) return;
     setDeleting(null);
-    leaving.leave(target.id, () =>
+    leaving.leave(target.id, () => {
+      // The list can refresh during the exit animation, before DELETE is sent.
+      const current = client.getQueryState<{ items: Workflow[] }>(listKey);
+      if (current?.status !== 'success' || current.fetchStatus === 'paused' || !sameRevision(target, current.data?.items.find(item => item.id === target.id))) {
+        leaving.restore(target.id);
+        return;
+      }
       remove.mutate(target.id, {
         onSuccess: () => toast({ title: t('list.deleted', { name: target.name }), tone: 'ok' }),
         onError: error => {
           leaving.restore(target.id);
           toast({ title: t('list.deleteFailed'), description: error.message, tone: 'bad' });
         },
-      }),
-    );
+      });
+    });
   };
 
   return (
@@ -278,12 +292,13 @@ export function ListPage() {
           </EmptyState>
         </Panel>
       )}
+      {stale && list.data && <RefreshWarning query={list} />}
       {list.data && items.length === 0 && (
         <div className="page-enter flex flex-col gap-5">
           <Panel>
             <EmptyState compact title={t('list.empty')} />
           </Panel>
-          {canOperate && (
+          {canOperate && !stale && (
             <section className="space-y-3">
               <BriefPresetHeader />
               <PresetBriefCards onEnableExisting={confirmEnable} />
@@ -300,7 +315,7 @@ export function ListPage() {
                 key={workflow.id}
                 workflow={workflow}
                 definition={definitionMap.get(workflow.id)}
-                isAdmin={isAdmin}
+                isAdmin={isAdmin} stale={stale}
                 rowProps={leaving.rowProps(workflow.id)}
                 onOpen={() => navigate(`/workflows/${workflow.id}`)}
                 onDelete={() => setDeleting(workflow)}
@@ -309,7 +324,7 @@ export function ListPage() {
             ))}
           </div>
 
-          {canOperate && (
+          {canOperate && !stale && (
             <section className="space-y-3 border-t border-panel-2 pt-4">
               <BriefPresetHeader open={presetsOpen} onToggle={() => setPresetsOpen(!presetsOpen)} />
               {presetsOpen && <PresetBriefCards existingWorkflows={items} onEnableExisting={confirmEnable} />}

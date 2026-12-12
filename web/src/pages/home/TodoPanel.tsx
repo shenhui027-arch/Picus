@@ -192,7 +192,7 @@ export function TodoPanel({ query, activeFollowup, scrollHeight, scrollAt, class
         <div className="flex flex-1 flex-col justify-between">
           {groups.length === 0 ? (
             // With a source unread, an empty list is not the all-clear.
-            failed.length > 0 ? (
+            failed.length > 0 || query.isError ? (
               <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} />
             ) : (
               <div className="flex flex-1 flex-col justify-between">

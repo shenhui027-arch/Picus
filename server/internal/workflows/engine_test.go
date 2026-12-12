@@ -227,7 +227,7 @@ func (e *env) create(def Definition) Workflow {
 
 func (e *env) runManually(w Workflow) Run {
 	e.t.Helper()
-	r, err := e.m.runManually(context.Background(), adminUser, w.ID, nil, 0)
+	r, err := e.m.runManually(context.Background(), adminUser, w.ID, w.Version, nil, 0)
 	if err != nil {
 		e.t.Fatalf("run: %v", err)
 	}
@@ -521,7 +521,7 @@ func TestDedupeAndConcurrency(t *testing.T) {
 		Edges:   []Edge{{From: TriggerNode, To: "q"}},
 	})
 	e.runManually(manual)
-	if _, err := e.m.runManually(ctx, adminUser, manual.ID, nil, 0); !errors.Is(err, errConcurrency) {
+	if _, err := e.m.runManually(ctx, adminUser, manual.ID, manual.Version, nil, 0); !errors.Is(err, errConcurrency) {
 		t.Fatalf("second manual run: %v, want errConcurrency", err)
 	}
 }

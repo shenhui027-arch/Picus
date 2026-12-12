@@ -77,6 +77,7 @@ function BaselineSourceBadge({ entry }: { entry: BaselineEntry }) {
 function RelatedSection({ detail }: { detail: FindingDetail }) {
   const { t } = useTranslation('security');
   const { t: ti } = useTranslation('incidents');
+  const { t: td } = useTranslation('devices');
   const timezone = useTimezone();
   const related = useRelatedIncidents(`hosts/${detail.device_id}`);
 
@@ -88,13 +89,14 @@ function RelatedSection({ detail }: { detail: FindingDetail }) {
         if (detail.incident_id !== null && inc.id === detail.incident_id) return false;
         const started = Date.parse(inc.started_at);
         return Number.isFinite(started) && started >= minAt && started <= maxAt;
-      })
-      .slice(0, 5);
+      });
   }, [related.data, detail.first_seen_at, detail.last_seen_at, detail.incident_id]);
 
   const hasTopology = detail.topology_node_id !== null;
   const hasOwnIncident = detail.incident_id !== null;
-  const nothingRelated = !hasTopology && !hasOwnIncident && Boolean(related.data) && concurrent.length === 0;
+  const partial = related.data?.truncated || concurrent.length > 5;
+  const missing = related.data?.state === 'not_in_topology';
+  const nothingRelated = !hasTopology && !hasOwnIncident && related.isSuccess && !partial && !missing && concurrent.length === 0;
 
   return (
     <Section title={t('drawer.related')}>
@@ -125,6 +127,14 @@ function RelatedSection({ detail }: { detail: FindingDetail }) {
             </div>
           )}
 
+          {related.data && related.isError && <span role="status" className="text-xs text-warn">{td('stale')}</span>}
+          {missing && <span role="status" className="text-xs text-muted">{td('incidents.notInTopology')}</span>}
+          {partial && (
+            <p role="status" className="text-xs text-muted">
+              {td(related.data?.truncated ? 'incidents.truncated' : 'incidents.firstFive')}{' '}
+              <Link to={`/devices/hosts/${detail.device_id}`} className="text-accent-fg hover:underline">{td('incidents.openHost')}</Link>
+            </p>
+          )}
           {related.isPending ? (
             <span aria-hidden className="ui-skeleton h-5 w-48 rounded" />
           ) : related.isError && !related.data ? (
@@ -133,7 +143,7 @@ function RelatedSection({ detail }: { detail: FindingDetail }) {
             <div className="flex flex-col gap-1">
               <span className="text-xs text-dim">{t('drawer.concurrentAlerts')}</span>
               <ul className="m-0 flex list-none flex-col divide-y divide-panel-2 overflow-hidden rounded-lg border border-line p-0">
-                {concurrent.map(inc => {
+                {concurrent.slice(0, 5).map(inc => {
                   const title = incidentTitle(inc, ti);
                   return (
                     <li key={inc.id}>
@@ -143,7 +153,10 @@ function RelatedSection({ detail }: { detail: FindingDetail }) {
                         className="motion-fast flex items-center gap-2.5 px-3 py-2 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2"
                       >
                         <SeverityBadge severity={inc.severity} />
-                        <span className="min-w-0 flex-1 truncate font-medium text-fg">{title}</span>
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate font-medium text-fg">{title}</span>
+                          {inc.ambiguous && <span className="text-xs text-warn">{td('incidents.ambiguous')}</span>}
+                        </span>
                         <time dateTime={inc.started_at} className="shrink-0 whitespace-nowrap text-xs tabular-nums text-dim">
                           {formatTime(inc.started_at, timezone)}
                         </time>

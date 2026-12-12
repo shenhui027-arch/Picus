@@ -20,7 +20,7 @@ import (
 const (
 	// incidentWindow is how far back resolved and closed incidents are still "recent".
 	incidentWindow = 7 * 24 * time.Hour
-	// maxScanned bounds each of the two incident reads (active, recent); more than that sets Truncated.
+	// Resolve at most this many scoped candidates per request. One extra detects continuation.
 	maxScanned = 200
 	// maxRelated is how many related incidents one answer lists.
 	maxRelated = 50
@@ -35,7 +35,7 @@ type (
 		AssetsHaving(ctx context.Context, id int64) (*topology.Assets, error)
 	}
 	Incidents interface {
-		Search(ctx context.Context, q incidents.Query, limit int) (items []incidents.Incident, total int, err error)
+		AssetCandidates(ctx context.Context, scope incidents.AssetScope, since time.Time, after *incidents.AssetCursor, limit int) ([]incidents.Incident, error)
 	}
 	Changes interface {
 		// DeviceChanges is the overview's recent-changes feed narrowed to one device, cut by role there.

@@ -13,17 +13,17 @@ import {
 import { cx } from '../../ui/cx';
 import {
   useCatalog, useCreateWorkflow, useSaveWorkflow, useSetEnabled, useStartRun, useVersion, useWorkflow,
-  type Definition, type Issue, type Position, type Step, type StepType, type Template, type Trigger, type Workflow, type WorkflowInput,
+  type Definition, type Issue, type ManualRunInput, type Position, type Step, type StepType, type Template, type Trigger, type Workflow, type WorkflowInput,
 } from './api';
 import { Canvas, dragType } from './Canvas';
 import { EnableDialog, SaveEnabledDialog } from './confirm';
 import { RefsContext, useRefGroups } from './fields';
 import { Inspector, type RunLimits } from './Inspector';
 import {
-  contentOf, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, stepTypes, toEdge, toFlow, TRIGGER,
+  contentOf, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, sameRevision, stepTypes, toEdge, toFlow, TRIGGER,
   type StepNode, type WfEdge, type WfNode,
 } from './model';
-import { TypeMark, useIssueText, useWorkflowReportTemplates } from './parts';
+import { RefreshWarning, TypeMark, useIssueText, useWorkflowReportTemplates } from './parts';
 import { RunDialog, RunsDrawer } from './runs';
 import { VersionMenu, VersionView } from './versions';
 
@@ -127,7 +127,9 @@ const draftOf = (def: Definition, name: string, description: string) => ({
   description,
 });
 
-function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | null; workflowID: number | null; template: Template | null }) {
+function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof useWorkflow>; workflowID: number | null; template: Template | null }) {
+  const workflow = query.data ?? null;
+  const unavailable = query.isError || query.isPaused;
   const { t } = useTranslation('workflows');
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -160,12 +162,10 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const [issues, setIssues] = useState<Issue[]>([]);
   const [nameBad, setNameBad] = useState(0);
   const [runsOpen, setRunsOpen] = useState(false);
-  const [runDialog, setRunDialog] = useState<{ key: number; open: boolean } | null>(null);
-  const [confirmRun, setConfirmRun] = useState(false);
+  const [runDialog, setRunDialog] = useState<{ key: number; open: boolean; version: number; inputs: string[]; incident: boolean } | null>(null);
   const [enabling, setEnabling] = useState(false);
-  const [confirmSave, setConfirmSave] = useState(false);
-  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
-  const [viewing, setViewing] = useState<number | null>(() => (workflowID !== null && Number(params.get('version'))) || null);
+  const [review, setReview] = useState<{ kind: 'enabled' | 'overwrite'; workflow: Workflow } | null>(null);
+  const viewing = workflowID !== null && params.has('version') ? Number(params.get('version')) : null;
   const version = useVersion(workflowID ?? 0, workflowID === null ? null : viewing);
   const nameField = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -175,7 +175,10 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const dirty = edits.content || edits.layout || edits.name;
   const saved = workflowID !== null;
   const enabled = !!workflow?.enabled;
-  const canSave = canOperate && (!enabled || isAdmin);
+  // A list preview may have populated the cache before this editor's first read.
+  const ready = !saved || (query.isFetchedAfterMount && !unavailable);
+  const canSave = canOperate && ready && (!enabled || isAdmin);
+  if (review && (!canSave || viewing !== null || !sameRevision(review.workflow, workflow))) setReview(null);
   const definition = useMemo(() => fromFlow(nodes, edges, runLimits), [nodes, edges, runLimits]);
   const trigger = definition.trigger;
 
@@ -191,7 +194,6 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     setRunLimits(next.runLimits);
     setIssues([]);
   }
-  const stale = newer;
 
   // Leaving with unsaved edits asks first: the browser for a reload or a closed tab, the router for any move to another page.
   const leave = useLeaveGuard(dirty && canOperate);
@@ -296,8 +298,11 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
 
   /** Shows a saved version over the draft, or (null) the draft again; a `?version=` that opened one goes with it. */
   const view = (next: number | null) => {
-    setViewing(next);
-    if (next === null && params.has('version')) setParams(current => { current.delete('version'); return current; }, { replace: true });
+    setParams(current => {
+      if (next === null) current.delete('version');
+      else current.set('version', String(next));
+      return current;
+    }, { replace: true });
   };
 
   /** Loads a saved version into the draft; it takes effect only once saved. */
@@ -368,13 +373,14 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   // The running version as the canvas would save it, to tell a real change from cards that only moved.
   const savedDefinition = useMemo(() => (workflow?.definition ? normalized(workflow.definition) : undefined), [workflow?.definition]);
 
-  const send = (input: WorkflowInput) => {
+  const send = (input: WorkflowInput, reviewed?: Workflow) => {
+    if (!canSave || viewing !== null || create.isPending || update.isPending || (reviewed && !sameRevision(reviewed, workflow))) return;
     const handlers = {
       onSuccess: (result: Workflow) => {
         setEdits(clean);
         setBase({ version: result.version, updatedAt: result.updated_at });
         setIssues([]);
-        setConfirmSave(false);
+        setReview(null);
         client.setQueryData<Workflow>(['workflows', 'one', result.id], { ...result, definition: result.definition ?? definition });
         const changed = !workflow || result.version !== workflow.version;
         const title = !changed ? t('editor.saved') : input.keep_enabled === false ? t('editor.savedDisabled', { version: result.version }) : t('editor.savedVersion', { version: result.version });
@@ -386,15 +392,11 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
         }
       },
       onError: (error: Error) => {
-        // Someone enabled it meanwhile: the confirmation compares against what runs now, so that is fetched first.
-        if (error instanceof ApiError && error.code === 'workflows.confirm_enabled_required') {
-          void client.refetchQueries({ queryKey: ['workflows', 'one', workflowID], exact: true }).then(() => setConfirmSave(true));
-          return;
-        }
-        setConfirmSave(false);
-        // Saved by someone else while this draft was open: read what is there now, then ask whether to replace it.
-        if (error instanceof ApiError && error.code === 'workflows.version_conflict') {
-          void client.refetchQueries({ queryKey: ['workflows', 'one', workflowID], exact: true }).then(() => setConfirmOverwrite(true));
+        setReview(null);
+        // Refetch without reviving an old confirmation. The next save reviews the new revision.
+        if (error instanceof ApiError && (error.code === 'workflows.confirm_enabled_required' || error.code === 'workflows.version_conflict')) {
+          void query.refetch();
+          toast({ title: t('editor.saveFailed'), description: error.message, tone: 'bad' });
           return;
         }
         if (error instanceof ApiError && error.code === 'workflows.invalid' && Array.isArray(error.details?.issues)) showIssues(error.details.issues as Issue[]);
@@ -405,13 +407,13 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
       },
     };
     // Replacing a newer save (agreed to) is made against that save; otherwise against the one the draft came from.
-    const against = stale && workflow ? { version: workflow.version, updated_at: workflow.updated_at } : { version: base.version, updated_at: base.updatedAt };
+    const against = reviewed ? { version: reviewed.version, updated_at: reviewed.updated_at } : { version: base.version, updated_at: base.updatedAt };
     if (saved) update.mutate({ ...input, ...against }, handlers);
     else create.mutate(input, handlers);
   };
 
   /** `overwrite`: the person has agreed to replace a version someone else saved while they edited. */
-  const save = (overwrite = false) => {
+  const save = (overwrite?: Workflow) => {
     if (!canSave || viewing !== null || create.isPending || update.isPending) return;
     const trimmed = name.trim();
     if (!trimmed || [...trimmed].length > limits.name) {
@@ -421,10 +423,14 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     }
     const local = localIssues(definition, catalog.data, reportTemplates.templatesMap);
     if (local.length) { showIssues(local); return; }
-    if (stale && !overwrite) { setConfirmOverwrite(true); return; }
+    if (overwrite && !sameRevision(overwrite, workflow)) return;
+    if (newer && workflow && !overwrite) { setReview({ kind: 'overwrite', workflow }); return; }
     // A new definition of an enabled workflow would run unattended: the person says whether it stays on. Moved cards are not new.
-    if (saved && enabled && (!savedDefinition || contentOf(definition) !== contentOf(savedDefinition))) { setConfirmSave(true); return; }
-    send({ name: trimmed, description, definition });
+    if (workflow?.enabled && (!savedDefinition || contentOf(definition) !== contentOf(savedDefinition))) {
+      setReview({ kind: 'enabled', workflow: overwrite ?? workflow });
+      return;
+    }
+    send({ name: trimmed, description, definition }, overwrite);
   };
 
   // Ctrl/Cmd + S saves. A field that takes its value on leaving (a tag being typed) is left first, then taken back.
@@ -449,16 +455,23 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const savedTrigger = workflow?.definition?.trigger ?? workflow?.trigger;
   const runInputs = savedTrigger?.type === 'manual' ? savedTrigger.inputs ?? [] : [];
   const readsIncident = savedTrigger?.type === 'incident' || JSON.stringify(workflow?.definition?.steps ?? []).includes('trigger.incident.');
-  const runAsks = runInputs.length > 0 || readsIncident;
-  const start = (input: { inputs: Record<string, string>; incident_id?: number }) => {
+  const versionChanged = !!workflow && workflow.version !== base.version;
+  const canRun = canOperate && saved && ready && viewing === null && !versionChanged && !startRun.isPending;
+  const start = (input: ManualRunInput) => {
+    if (!canRun || input.version !== workflow?.version) return;
     startRun.mutate(input, {
       onSuccess: run => {
         setRunDialog(current => current && { ...current, open: false });
-        // Unsaved edits were given up before the run started (the run dialog or the confirmation said so).
+        // The run dialog already confirmed discarding any unsaved edits.
         leave.pass();
         void navigate(`/workflows/${run.workflow_id || workflowID}/runs/${run.id}`);
       },
       onError: error => {
+        if (error instanceof ApiError && error.code === 'workflows.version_conflict') {
+          void query.refetch();
+          if (!runDialog?.open) toast({ title: t('editor.runFailed'), description: error.message, tone: 'bad' });
+          return;
+        }
         // The saved version cannot run as it is (a channel switched off meanwhile): its problems are marked on the canvas.
         const invalid = error instanceof ApiError && error.code === 'workflows.invalid' && Array.isArray(error.details?.issues);
         if (invalid) {
@@ -471,15 +484,15 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
     });
   };
   const run = () => {
-    if (!saved) return;
+    if (!canRun || !workflow) return;
     startRun.reset();
-    if (runAsks) setRunDialog({ key: Date.now(), open: true });
-    else if (dirty) setConfirmRun(true);
-    else start({ inputs: {} });
+    if (runInputs.length || readsIncident || dirty) {
+      setRunDialog({ key: Date.now(), open: true, version: workflow.version, inputs: runInputs, incident: readsIncident });
+    } else start({ version: workflow.version, inputs: {} });
   };
 
   const toggle = (next: boolean) => {
-    if (!workflow) return;
+    if (!workflow || !ready || viewing !== null) return;
     if (next) { setEnabling(true); return; }
     setEnabled.mutate({ id: workflow.id, enabled: false, version: workflow.version }, {
       onSuccess: () => toast({ title: t('list.disabledToast', { name: workflow.name }), tone: 'ok' }),
@@ -490,11 +503,11 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const primarySave = dirty || !saved;
   const saveButton = (
     <Button variant={primarySave ? 'primary' : 'secondary'} disabled={!canSave || viewing !== null || create.isPending || update.isPending} onClick={() => save()}>
-      {(create.isPending || update.isPending) && !confirmSave && <Spinner />}{t('editor.save')}
+      {(create.isPending || update.isPending) && review?.kind !== 'enabled' && <Spinner />}{t('editor.save')}
     </Button>
   );
   const runButton = (
-    <Button variant={primarySave ? 'secondary' : 'primary'} disabled={!saved || !canOperate || startRun.isPending} onClick={run}>
+    <Button variant={primarySave ? 'secondary' : 'primary'} disabled={!canRun} onClick={run}>
       {startRun.isPending && !runDialog?.open && <Spinner />}{t('editor.run')}
     </Button>
   );
@@ -508,7 +521,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
       <header className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-panel-2 px-5 py-2.5">
         <IconButton size="md" label={t('editor.back')} onClick={() => void navigate('/workflows')}><ArrowLeft size={16} aria-hidden /></IconButton>
         <input
-          ref={nameField} key={nameBad} aria-label={t('form.name')} value={name} readOnly={readOnly} maxLength={limits.name}
+          ref={nameField} key={nameBad} aria-label={t('form.name')} value={name} readOnly={readOnly || viewing !== null} maxLength={limits.name}
           onChange={event => { setName(event.target.value); mark('name'); if (nameBad) setNameBad(0); }}
           placeholder={t('editor.namePlaceholder')} data-quiet-focus aria-invalid={nameBad > 0 || undefined}
           className={cx(
@@ -517,10 +530,10 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
           )}
         />
         {workflow && <VersionMenu workflowID={workflow.id} current={workflow.version} viewing={viewing} onView={next => view(next === workflow.version && !dirty ? null : next)} />}
-        {workflow && savedTrigger && savedTrigger.type !== 'manual' && (
+        {viewing === null && workflow && savedTrigger && savedTrigger.type !== 'manual' && (
           isAdmin ? blocked(
             <label className="ml-1 inline-flex cursor-pointer items-center gap-2 text-[13px] text-muted">
-              <Switch checked={enabled} disabled={setEnabled.isPending || !!enableBlock} onCheckedChange={toggle} />
+              <Switch checked={enabled} disabled={!ready || setEnabled.isPending || !!enableBlock} onCheckedChange={toggle} />
               {t(enabled ? 'status.enabled' : 'status.disabled')}
             </label>,
             enableBlock,
@@ -533,11 +546,12 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
         )}
         <span className="ml-auto flex items-center gap-2">
           <Button disabled={!saved} onClick={() => setRunsOpen(true)}><History size={14} aria-hidden />{t('editor.runs')}</Button>
-          {canOperate && blocked(saveButton, canSave ? null : t('editor.enabledNeedsAdmin'))}
-          {canOperate && blocked(runButton, saved ? null : t('editor.saveFirst'))}
+          {canOperate && viewing === null && blocked(saveButton, enabled && !isAdmin ? t('editor.enabledNeedsAdmin') : null)}
+          {canOperate && viewing === null && blocked(runButton, !saved ? t('editor.saveFirst') : versionChanged ? t('run.draftChanged') : null)}
         </span>
       </header>
 
+      {workflow && unavailable && <RefreshWarning query={query} />}
       {catalog.isError && (
         <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-bad-line bg-bad-soft px-5 py-1.5 text-[13px] text-bad-text">
           {t('editor.catalogFailed')}<span className="text-xs text-muted">{catalog.error.message}</span>
@@ -611,30 +625,32 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
       </div>
 
       <RunsDrawer workflowID={workflowID} open={runsOpen} onClose={() => setRunsOpen(false)} />
-      {runDialog && (
+      {runDialog && canOperate && viewing === null && (
         <RunDialog
-          key={runDialog.key} open={runDialog.open} inputs={runInputs} incident={readsIncident} dirty={dirty}
+          key={runDialog.key} open={runDialog.open} version={runDialog.version} inputs={runDialog.inputs} incident={runDialog.incident} dirty={dirty}
+          changed={runDialog.version !== workflow?.version} unavailable={unavailable}
           pending={startRun.isPending} error={startRun.error}
           onClose={() => setRunDialog({ ...runDialog, open: false })} onRun={start}
         />
       )}
-      {workflow && <EnableDialog workflowID={workflow.id} open={enabling} onClose={() => setEnabling(false)} />}
+      {workflow && viewing === null && <EnableDialog workflowID={workflow.id} open={enabling} onClose={() => setEnabling(false)} />}
       <SaveEnabledDialog
-        open={confirmSave} before={savedDefinition} after={definition} nextVersion={(workflow?.version ?? 0) + 1} catalog={catalog.data}
-        pending={update.isPending} onClose={() => setConfirmSave(false)}
-        onChoose={keep => send({ name: name.trim(), description, definition, keep_enabled: keep })}
+        open={review?.kind === 'enabled'} before={savedDefinition} after={definition} nextVersion={(review?.workflow.version ?? 0) + 1} catalog={catalog.data}
+        pending={update.isPending} onClose={() => setReview(null)}
+        onChoose={keep => {
+          if (review?.kind === 'enabled') send({ name: name.trim(), description, definition, keep_enabled: keep }, review.workflow);
+        }}
       />
       <ConfirmDialog
-        open={confirmOverwrite} onOpenChange={setConfirmOverwrite} title={t('editor.staleTitle', { version: workflow?.version ?? 0 })} confirm={t('editor.staleConfirm')}
-        onConfirm={() => { setConfirmOverwrite(false); save(true); }}
+        open={review?.kind === 'overwrite'} onOpenChange={open => { if (!open) setReview(null); }}
+        title={t('editor.staleTitle', { version: review?.workflow.version ?? 0 })} confirm={t('editor.staleConfirm')}
+        onConfirm={() => {
+          if (review?.kind !== 'overwrite') return;
+          setReview(null);
+          save(review.workflow);
+        }}
       >
-        {t('editor.staleText', { version: workflow?.version ?? 0 })}
-      </ConfirmDialog>
-      <ConfirmDialog
-        open={confirmRun} onOpenChange={setConfirmRun} title={t('editor.discardTitle')} confirm={t('editor.discardRun')}
-        onConfirm={() => { setConfirmRun(false); start({ inputs: {} }); }}
-      >
-        {t('run.unsaved')}
+        {t('editor.staleText', { version: review?.workflow.version ?? 0 })}
       </ConfirmDialog>
       <ConfirmDialog
         open={leave.held} onOpenChange={open => { if (!open) leave.stay(); }} title={t('editor.discardTitle')} confirm={t('editor.discard')}
@@ -697,7 +713,7 @@ export function EditorPage() {
   return (
     <ReactFlowProvider>
       <EditorBody
-        key={session.current.key} workflow={workflow.data ?? null} workflowID={workflowID}
+        key={session.current.key} query={workflow} workflowID={workflowID}
         template={workflowID === null ? state?.template ?? null : null}
       />
     </ReactFlowProvider>

@@ -221,13 +221,14 @@ func (m *Module) runHTTP(w http.ResponseWriter, r *http.Request, user auth.User)
 		return
 	}
 	var body struct {
+		Version    int               `json:"version"`
 		Inputs     map[string]string `json:"inputs"`
 		IncidentID int64             `json:"incident_id"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	item, err := m.runManually(r.Context(), user, id, body.Inputs, body.IncidentID)
+	item, err := m.runManually(r.Context(), user, id, body.Version, body.Inputs, body.IncidentID)
 	if err != nil {
 		m.writeError(w, r, err)
 		return

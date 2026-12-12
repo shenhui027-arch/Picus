@@ -2,7 +2,8 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import type { ComponentStatus } from '../../lib/session';
+import { formatRecent } from '../../lib/format';
+import { useTimezone, type ComponentStatus } from '../../lib/session';
 import { Button, StatusDot, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { probeText } from '../settings/parts';
@@ -13,6 +14,7 @@ const tones: Record<ComponentStatus['status'], Tone> = { ok: 'ok', down: 'bad', 
 export function ComponentsStrip({ query, admin = false, id, className }: { query: UseQueryResult<ComponentStatus[]>; admin?: boolean; id?: string; className?: string }) {
   const { t } = useTranslation('home');
   const { data } = query;
+  const timezone = useTimezone();
   const down = data?.filter(component => component.status === 'down').length ?? 0;
   return (
     <section
@@ -25,9 +27,12 @@ export function ComponentsStrip({ query, admin = false, id, className }: { query
       )}
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
-        <h2 className={cx('font-semibold', down > 0 ? 'text-bad-text' : 'text-dim')}>
+        <h2 className={cx('font-semibold', down > 0 ? 'text-bad-text' : 'text-muted')}>
           {down > 0 ? t('components.down', { count: down }) : t('components.title')}
         </h2>
+        {query.isError && data && (
+          <span className="text-warn">{t('coverage.staleSource', { time: formatRecent(query.dataUpdatedAt, timezone) })}</span>
+        )}
         {data ? (
           <ul className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
             {data.map(component => {
@@ -35,8 +40,8 @@ export function ComponentsStrip({ query, admin = false, id, className }: { query
               return (
                 <li key={component.name}>
                   <Tooltip content={detail}>
-                    <span tabIndex={0} aria-label={`${component.name}: ${detail}`} className={cx('inline-flex items-center gap-1.5 rounded-sm outline-offset-2', component.status === 'down' ? 'font-medium text-bad-text' : component.status === 'ok' ? 'text-muted' : 'text-dim')}>
-                      <StatusDot tone={tones[component.status]} size="xs" />
+                    <span tabIndex={0} aria-label={`${component.name}: ${detail}`} className={cx('inline-flex items-center gap-1.5 rounded-sm outline-offset-2', component.status === 'down' ? 'font-medium text-bad-text' : 'text-muted')}>
+                      <StatusDot tone={query.isError ? 'neutral' : tones[component.status]} size="xs" />
                       {component.name}
                     </span>
                   </Tooltip>
@@ -50,18 +55,18 @@ export function ComponentsStrip({ query, admin = false, id, className }: { query
             <Button size="sm" variant="ghost" onClick={() => void query.refetch()}>{t('retry')}</Button>
           </span>
         ) : (
-          <span aria-hidden className="flex gap-3.5">
+          <span aria-hidden className="flex min-w-0 flex-wrap gap-3.5">
             {[64, 72, 40, 44, 84, 56].map(width => <span key={width} className="ui-skeleton h-3 rounded" style={{ width }} />)}
           </span>
         )}
       </div>
       {admin && (
         <Link to="/settings/datasources" aria-label={t('components.details')} className={cx(panelLinkQuiet, 'shrink-0')}>
-          <ChevronRight size={14} aria-hidden />
+          <ChevronRight size={16} aria-hidden />
         </Link>
       )}
     </section>
   );
 }
 
-const panelLinkQuiet = 'motion-fast grid size-6 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg';
+const panelLinkQuiet = 'motion-fast grid size-8 pointer-coarse:size-11 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg';

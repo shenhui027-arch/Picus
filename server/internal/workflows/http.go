@@ -33,7 +33,7 @@ import (
 //	GET    /api/v1/workflows/{id}/versions            {"items": [Version], "total"} newest first
 //	GET    /api/v1/workflows/{id}/versions/{version}  Version with definition
 //	GET    /api/v1/workflows/{id}/runs                ?limit (default 20, max 100) &offset -> {"items": [Run], "total"} newest first
-//	POST   /api/v1/workflows/{id}/runs                {inputs: {name: value}, incident_id} -> 201 Run
+//	POST   /api/v1/workflows/{id}/runs                {version, inputs: {name: value}, incident_id} -> 201 Run
 //	GET    /api/v1/workflows/{id}/runs/{run}          Run with definition and steps
 //	POST   /api/v1/workflows/{id}/runs/{run}/cancel   Run (operator)
 //	GET    /api/v1/workflow-runs/{run}                Run without definition or steps
@@ -45,7 +45,7 @@ import (
 //	workflows.invalid (400, params {"issues": [Issue]}),
 //	workflows.enabled_needs_admin (403: an operator saving a workflow whose trigger is on),
 //	workflows.manual_trigger (400: enabling a workflow whose trigger is manual),
-//	workflows.edit_revision_required (400), workflows.version_conflict (409, params {version, updated_at} on save),
+//	workflows.edit_revision_required (400), workflows.version_required (400), workflows.version_conflict (409, params {version, updated_at} on save),
 //	workflows.confirm_enabled_required (409),
 //	workflows.run_not_cancellable (409), workflows.concurrency_limit (409),
 //	workflows.input_required (400, params {"name"}), workflows.input_too_long (400, params {"name"}),
@@ -360,7 +360,10 @@ func (m *Module) remove(ctx context.Context, user auth.User, id int64) error {
 // given (input_required), and each supplied value is at most maxInputBytes (input_too_long);
 // incident_id, when not 0, is read and put in the payload so references to
 // trigger.incident resolve (incident_not_found). Proposals are filed on behalf of user.
-func (m *Module) runManually(ctx context.Context, user auth.User, id int64, inputs map[string]string, incidentID int64) (Run, error) {
+func (m *Module) runManually(ctx context.Context, user auth.User, id int64, version int, inputs map[string]string, incidentID int64) (Run, error) {
+	if version <= 0 {
+		return Run{}, apiError(http.StatusBadRequest, "version_required", "请指定要运行的工作流版本")
+	}
 	for _, name := range sortedNames(inputs) {
 		if len(inputs[name]) > maxInputBytes {
 			return Run{}, &requestError{status: http.StatusBadRequest, code: "input_too_long", text: "输入内容过长", params: map[string]any{"name": name}}
@@ -375,7 +378,19 @@ func (m *Module) runManually(ctx context.Context, user auth.User, id int64, inpu
 	cat.requireEnabledChannels = true
 	var result Run
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		w, err := getWorkflow(ctx, tx, id, true)
+		// As on save, lock before joining the definition: a newer version may commit while we wait.
+		var currentVersion int
+		err := tx.QueryRow(ctx, `SELECT version FROM workflows WHERE id = $1 FOR UPDATE`, id).Scan(&currentVersion)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock workflow for manual run: %w", err)
+		}
+		if version != currentVersion {
+			return apiError(http.StatusConflict, "version_conflict", "工作流版本已变化，请重新查看后再运行")
+		}
+		w, err := getWorkflow(ctx, tx, id, false)
 		if err != nil {
 			return err
 		}

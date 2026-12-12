@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"picus/internal/incidents"
 	"picus/internal/telemetry"
 	"picus/internal/topology/discover"
 )
@@ -145,8 +144,8 @@ type serviceKey struct{ name, namespace, environment string }
 // Assets is one reading of the graph for the resource pages. It is shared by every request within
 // assetsTTL and must not be changed after newAssets.
 type Assets struct {
-	g       *graph
-	aliases []aliasRow // of every node, for IncidentNodes
+	g             *graph
+	incidentIndex *incidentIndex
 	// check is telemetry.PortChecker over what the Edges last reported.
 	check func(host string, port int) (state, reason string)
 	// services are the /services verdicts the graph was judged with; tracesOK is false when they
@@ -160,7 +159,7 @@ type Assets struct {
 }
 
 func newAssets(g *graph, aliases []aliasRow, check func(string, int) (string, string), data statusData) *Assets {
-	a := &Assets{g: g, aliases: aliases, check: check, services: map[serviceKey]telemetry.ServiceState{}, tracesOK: data.tracesOK}
+	a := &Assets{g: g, incidentIndex: newIncidentIndex(g, aliases), check: check, services: map[serviceKey]telemetry.ServiceState{}, tracesOK: data.tracesOK}
 	for _, s := range data.services {
 		a.services[serviceKey{s.Name, s.Namespace, s.Environment}] = s
 	}
@@ -565,9 +564,4 @@ func (a *Assets) ServiceByID(id int64) (ServiceDetail, bool) {
 		sort.SliceStable(list, func(i, j int) bool { return list[i].Node.Name < list[j].Node.Name })
 	}
 	return detail, true
-}
-
-// IncidentNodes returns the ids of the nodes an incident names (graph.matchIncident), ascending.
-func (a *Assets) IncidentNodes(inc incidents.Incident) []int64 {
-	return a.g.matchIncident(inc.Service, inc.Labels, a.aliases)
 }

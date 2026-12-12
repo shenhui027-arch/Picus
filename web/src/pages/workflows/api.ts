@@ -167,12 +167,13 @@ export interface Template { key: string; name: string; description: string; defi
 /** The run has not ended: poll it. */
 export const runActive = (status: RunStatus | undefined) => status === 'queued' || status === 'running' || status === 'waiting';
 
-const listKey = ['workflows', 'list'];
+export const listKey = ['workflows', 'list'];
 
 /** The list; every 2 s while one of the latest runs is moving, every 15 s otherwise. */
 export function useWorkflows() {
   return useQuery({
     queryKey: listKey,
+    retry: false,
     queryFn: () => api<{ items: Workflow[]; total: number }>('/workflows'),
     refetchInterval: query => (query.state.data?.items.some(item => item.last_run && (item.last_run.status === 'queued' || item.last_run.status === 'running')) ? 2000 : 15_000),
   });
@@ -237,6 +238,7 @@ export function useRuns(id: number | null, open: boolean, page: number) {
     queryKey: ['workflows', 'runs', id, page],
     queryFn: () => api<{ items: Run[]; total: number }>(`/workflows/${id}/runs?limit=${runsPageSize}&offset=${(page - 1) * runsPageSize}`),
     enabled: id !== null && open,
+    retry: false,
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === id ? previous : undefined),
     refetchInterval: query => (query.state.data?.items.some(run => runActive(run.status)) ? 2000 : 15_000),
   });
@@ -271,8 +273,9 @@ export const useEnableTemplate = () =>
 export const useSaveWorkflow = (id: number | null) => useWorkflowMutation((input: WorkflowInput) => api<Workflow>(`/workflows/${id}`, { method: 'PUT', body: input }));
 export const useDeleteWorkflow = () => useWorkflowMutation((id: number) => api<void>(`/workflows/${id}`, { method: 'DELETE' }));
 export const useCancelRun = (id: number) => useWorkflowMutation((runID: number) => api<Run>(`/workflows/${id}/runs/${runID}/cancel`, { method: 'POST', body: {} }));
+export interface ManualRunInput { version: number; inputs: Record<string, string>; incident_id?: number }
 export const useStartRun = (id: number | null) =>
-  useWorkflowMutation((input: { inputs: Record<string, string>; incident_id?: number }) => api<Run>(`/workflows/${id}/runs`, { method: 'POST', body: input }));
+  useWorkflowMutation((input: ManualRunInput) => api<Run>(`/workflows/${id}/runs`, { method: 'POST', body: input }));
 
 /**
  * Turns a trigger on or off. Turning it on names the version that was shown to the person, so a

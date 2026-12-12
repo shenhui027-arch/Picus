@@ -2,8 +2,9 @@ import { Bell, Check, CircleDashed, CircleHelp, Clock, Hand, Hourglass, LayoutTe
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
-import { formatNumber } from '../../lib/format';
-import { Badge, type Tone } from '../../ui';
+import { formatClock, formatNumber } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
+import { Badge, StaleStrip, type Tone } from '../../ui';
 import { useActionName } from '../actions/parts';
 import { useIntervalLabel } from '../inspections/parts';
 import { usePageTemplates, usePersonalTemplates } from '../reports/api';
@@ -50,6 +51,17 @@ export function TypeMark({ type, trigger, size = 'md' }: { type: StepType | 'tri
 }
 
 const runTones: Record<RunStatus, Tone> = { queued: 'neutral', running: 'info', waiting: 'warn', succeeded: 'ok', failed: 'bad', interrupted: 'warn', skipped: 'neutral', cancelled: 'neutral' };
+
+export function RefreshWarning({ query }: { query: { dataUpdatedAt: number; refetch: () => Promise<unknown> } }) {
+  const { t } = useTranslation('workflows');
+  const timezone = useTimezone();
+  return (
+    <StaleStrip
+      message={t('refreshFailed', { time: formatClock(query.dataUpdatedAt, timezone, true) })}
+      onRetry={() => void query.refetch()} retryLabel={t('retry')}
+    />
+  );
+}
 
 export function RunStatusBadge({ status }: { status: RunStatus }) {
   const { t } = useTranslation('workflows');

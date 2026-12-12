@@ -1,11 +1,12 @@
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useTimezone } from '../../lib/session';
-import { BlockError, Tooltip, useArrivals } from '../../ui';
+import { BlockError, Button, panelHeightClass, ScrollFade, Tooltip, useArrivals } from '../../ui';
 import { cx } from '../../ui/cx';
 import { HomePanel, Quiet, SkeletonRows } from '../home/parts';
 import { IncidentStatusPill, incidentTitle, SeverityBadge } from '../incidents/parts';
 import { formatTime } from '../incidents/time';
+import { useCursorPages } from '../telemetry/common';
 import { useRelatedIncidents, type RelatedIncident } from './api';
 import { Missing } from './blocks';
 
@@ -16,26 +17,26 @@ function Row({ incident, arrived }: { incident: RelatedIncident; arrived: boolea
   const { t: ti } = useTranslation('incidents');
   const timezone = useTimezone();
   const title = incidentTitle(incident, ti);
+  const via = incident.match !== 'direct' && incident.via && t(`incidents.via.${incident.match}`, { name: incident.via.name });
   // An open incident is dated by its start, a finished one by when it ended.
-  const at = open(incident) ? incident.started_at : (incident.resolved_at ?? incident.closed_at ?? incident.last_seen_at);
+  const at = open(incident) ? incident.started_at : (incident.closed_at ?? incident.resolved_at ?? incident.last_seen_at);
   return (
     <li className={cx('border-t border-panel-2 first:border-t-0', arrived && 'ui-reveal')}>
       <Link
         to={`/incidents/${incident.id}`}
         data-quiet-focus
-        className="motion-fast grid grid-cols-[30px_minmax(0,1fr)_auto] items-start gap-x-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2"
+        className="motion-fast grid grid-cols-[30px_minmax(0,1fr)] items-start gap-x-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 @[360px]:grid-cols-[30px_minmax(0,1fr)_auto]"
       >
         <span className="pt-px"><SeverityBadge severity={incident.severity} /></span>
         <span className="flex min-w-0 flex-col gap-0.5">
           <Tooltip content={title}><span className="truncate font-medium leading-5">{title}</span></Tooltip>
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
             <IncidentStatusPill status={incident.status} />
-            {incident.match !== 'direct' && incident.via && (
-              <span className="truncate">{t(`incidents.via.${incident.match}`, { name: incident.via.name })}</span>
-            )}
+            <span className="shrink-0 tabular-nums text-dim">#{incident.id}</span>
+            {via && <Tooltip content={via}><span className="truncate">{via}</span></Tooltip>}
           </span>
         </span>
-        <time dateTime={at} className="whitespace-nowrap pt-px text-xs tabular-nums text-dim">{formatTime(at, timezone)}</time>
+        <time dateTime={at} className="col-start-2 whitespace-nowrap pt-px text-xs tabular-nums text-dim @[360px]:col-start-3">{formatTime(at, timezone)}</time>
       </Link>
     </li>
   );
@@ -59,30 +60,46 @@ function Group({ label, items, arrived }: { label: string; items: RelatedInciden
  */
 export function RelatedIncidents({ path, scope, className }: { path: string; scope: 'host' | 'middleware' | 'service'; className?: string }) {
   const { t } = useTranslation('devices');
-  const query = useRelatedIncidents(path);
+  const { t: ui } = useTranslation('ui');
+  const pages = useCursorPages(path);
+  const query = useRelatedIncidents(path, pages.cursor);
   const { data } = query;
   const items = data?.items ?? [];
-  const active = items.filter(open);
-  const recent = items.filter(item => !open(item));
-  const arrived = useArrivals(data ? items.map(item => item.id) : undefined);
+  const active = items.filter(item => !item.ambiguous && open(item));
+  const recent = items.filter(item => !item.ambiguous && !open(item));
+  const uncertain = items.filter(item => item.ambiguous);
+  const isNew = useArrivals(data ? items.map(item => item.id) : undefined);
   const days = data?.window_days;
   const hint = [t(`incidents.hint.${scope}`), days ? t('incidents.hint.recent', { count: days }) : ''].filter(Boolean).join(' ');
-  const warning = data?.truncated ? t('incidents.truncated') : data && query.isError ? t('stale') : undefined;
+  const next = data?.next_cursor;
+  const paged = pages.page > 0 || !!next;
+  const arrived = (id: number) => !paged && isNew(id);
+  const notice = [
+    data && query.isError && t('stale'),
+    data?.state === 'not_in_topology' && t('incidents.notInTopology'),
+    data?.truncated && t(`incidents.${data.truncated_reason ?? 'truncated'}`, { scanned: data.scanned, shown: items.length, defaultValue: t('incidents.truncated') }),
+  ].filter(Boolean).join(' ');
+  const controls = paged && (
+    <nav aria-label={ui('pagination.label')} className="flex items-center gap-1.5">
+      <Button size="sm" onClick={pages.prev} disabled={!pages.page}>{ui('pagination.previous')}</Button>
+      <span aria-live="polite" className="text-xs tabular-nums text-muted">{t('incidents.page', { page: pages.page + 1 })}</span>
+      <Button size="sm" onClick={() => next && pages.next(next)} disabled={!next}>{ui('pagination.next')}</Button>
+    </nav>
+  );
   return (
-    <HomePanel title={t('incidents.title')} hint={hint} count={data ? active.length : undefined} warning={warning} className={className}>
-      {data ? (
-        items.length === 0 ? (
-          data.state === 'not_in_topology' ? <Missing>{t('incidents.notInTopology')}</Missing> : <Quiet>{t('incidents.none', { count: days ?? 7 })}</Quiet>
-        ) : (
-          <div className="flex flex-col">
-            <Group label={t('incidents.active')} items={active} arrived={arrived} />
-            <Group label={t('incidents.recent')} items={recent} arrived={arrived} />
-          </div>
-        )
-      ) : query.isError ? (
-        <BlockError message={query.error.message} onRetry={() => void query.refetch()} />
-      ) : (
-        <SkeletonRows rows={3} lead />
+    <HomePanel title={t('incidents.title')} hint={hint} count={data && !paged && !notice ? active.length : undefined} action={controls} className={className}>
+      {notice && <Missing>{notice}</Missing>}
+      {query.isPending && <SkeletonRows rows={3} lead />}
+      {query.isError && !data && <BlockError message={query.error.message} onRetry={() => void query.refetch()} />}
+      {data && items.length === 0 && !notice && (
+        paged ? <Missing>{t('incidents.noMore')}</Missing> : <Quiet>{t('incidents.none', { count: days ?? 7 })}</Quiet>
+      )}
+      {items.length > 0 && (
+        <ScrollFade key={pages.cursor} className={panelHeightClass('lg', 'max')}>
+          <Group label={t('incidents.active')} items={active} arrived={arrived} />
+          <Group label={t('incidents.ambiguous')} items={uncertain} arrived={arrived} />
+          <Group label={t('incidents.recent')} items={recent} arrived={arrived} />
+        </ScrollFade>
       )}
     </HomePanel>
   );

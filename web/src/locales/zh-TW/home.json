@@ -3,15 +3,8 @@
   "situation": {
     "critical_one": "{{count}} 個 P1 緊急事件",
     "critical_other": "{{count}} 個 P1 緊急事件",
-    "componentsDown_one": "{{count}} 個平台元件不可用",
-    "componentsDown_other": "{{count}} 個平台元件不可用",
     "attention_one": "{{count}} 個進行中事件",
-    "attention_other": "{{count}} 個進行中事件",
-    "todoSuffix_one": "{{count}} 項待處理",
-    "todoSuffix_other": "{{count}} 項待處理",
-    "reviewSuffix_one": "當前列表有 {{count}} 條結論待確認",
-    "reviewSuffix_other": "當前列表有 {{count}} 條結論待確認",
-    "allClear": "無活躍事件或觸發告警 · 無待處理事項"
+    "attention_other": "{{count}} 個進行中事件"
   },
   "loadFailed": "讀取失敗",
   "retry": "重試",
@@ -19,30 +12,25 @@
   "moreCount": "另 {{count}} 項",
   "stale": "這次重新整理沒讀到，顯示的是上一次的資料；會自動重試",
   "refresh": {
-    "updated": "更新於 {{time}}",
+    "updated": "事件更新於 {{time}} {{zone}}",
     "loading": "正在讀取",
     "now": "立即重新整理",
     "tip": "每 15 秒自動重新整理，點選立即重新整理",
-    "failedTip": "有區塊讀取失敗，會繼續自動重試；點選立即重新整理"
+    "failedTip": "有區塊讀取失敗，會繼續自動重試；點選立即重新整理",
+    "failed": "部分資料更新失敗"
   },
   "tiles": {
-    "incidents": "進行中的事件",
-    "alerts": "活躍告警",
+    "incidents": "進行中的事件組",
+    "alerts": "觸發中的告警",
     "hosts": "主機線上",
     "todo": "待我處理",
     "components": "平台元件正常"
   },
   "notes": {
-    "p1": "{{count}} 個 P1",
     "p2": "{{count}} 個 P2",
-    "allClear": "當前平穩",
-    "merged_one": "歸併為 {{count}} 個事件",
-    "merged_other": "歸併為 {{count}} 個事件",
     "offline": "{{count}} 台離線",
     "load": "{{count}} 台負載高",
     "unknown": "{{count}} 台狀態未知",
-    "unmerged_one": "含 {{count}} 條未歸併告警",
-    "unmerged_other": "含 {{count}} 條未歸併告警",
     "approvals": "{{count}} 個待審批",
     "todoIncidents": "{{count}} 條事件待處理",
     "todoInspections": "{{count}} 條巡檢異常待看",
@@ -50,7 +38,10 @@
     "pendingReviews_other": "當前列表有 {{count}} 條結論待確認",
     "requests": "{{count}} 條我的申請已變更",
     "partial": "部分來源讀取失敗",
-    "down": "{{count}} 個不可用"
+    "down": "{{count}} 個不可用",
+    "unknownCount": "無法判斷",
+    "previous": "上次記錄",
+    "recorded": "僅計已記錄"
   },
   "incidents": {
     "title": "進行中的事件",
@@ -69,13 +60,19 @@
   },
   "current": {
     "title": "當前問題",
-    "none": "沒有進行中的事件或觸發告警",
     "noFiring": "暫無觸發告警",
     "firingTotal": "{{count}} 條活躍告警",
     "unmergedTitle": "未歸併活躍告警",
     "hiddenFiring": "共有 {{count}} 條活躍告警正在觸發，當前列表未全部展開。",
-    "recentResolved": "最近恢復",
-    "viewResolved": "檢視全部"
+    "recentResolved": "最近恢復或關閉",
+    "viewResolved": "檢視全部",
+    "evidence": "影響與依據",
+    "scopeUnknown": "影響物件待核實",
+    "since": "{{time}} 開始 · 已持續 {{duration}}",
+    "investigate": "檢視調查",
+    "open": "檢視事件",
+    "new": "顯示 {{count}} 個新事件組",
+    "preview": "僅列出 {{shown}} / {{total}} 個事件組，檢視全部"
   },
   "assets": {
     "title": "資產健康",
@@ -100,7 +97,6 @@
     "setupHint": "尚未配置接入",
     "k8sChildrenUnavailable": "叢集不可達，節點與 Pod 狀態暫不可用",
     "unknownCount": "未知 {{count}}（{{pct}}%）",
-    "knownIssues": "{{count}} 項已知異常",
     "partialCoverage": "僅覆蓋可讀取的叢集",
     "health": {
       "healthy": "正常",
@@ -348,5 +344,26 @@
       "auth_failed": "認證失敗或權限不足（返回 {{value}}）",
       "bad_response": "返回的不是預期的 JSON，地址可能填錯了"
     }
+  },
+  "coverage": {
+    "disconnected": "外部告警未接入，暫時無法判斷",
+    "webhook": "告警接收未啟用",
+    "missing": "未配置{{names}}",
+    "down": "{{names}} 不可用",
+    "unknown": "部分資料來源狀態未知",
+    "checking": "正在檢查資料來源",
+    "partial": "觀測覆蓋不完整，Picus 暫無活動記錄",
+    "staleAt": "事件更新失敗，正在顯示 {{time}} 的記錄",
+    "stale": "事件更新失敗，正在顯示上次的記錄",
+    "failed": "無法讀取事件和告警",
+    "denied": "無權檢視事件和告警",
+    "empty": "Picus 當前沒有進行中的事件或觸發中的告警",
+    "configure": "配置資料來源",
+    "instructions": "檢視接入說明",
+    "askAdmin": "請聯絡管理員檢查告警接入。",
+    "staleSource": "更新失敗，顯示 {{time}} 的記錄",
+    "unconfirmed": "未配置 Alertmanager，外部告警覆蓋未知",
+    "affected": "{{kind}}異常 {{count}}",
+    "assets": "資產存在異常，暫無活動事件記錄"
   }
 }

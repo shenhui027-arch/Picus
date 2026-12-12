@@ -61,7 +61,7 @@ import {
   type TimelineEntry,
 } from './api';
 import { FlappingBadge, GroupPanel } from './group';
-import { useIncidentOrigin } from './origin';
+import { isHomeOrigin, useIncidentOrigin } from './origin';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime } from './time';
 import { timelineLine } from './timeline';
@@ -148,7 +148,7 @@ function BackLink() {
   const origin = useIncidentOrigin();
   return (
     <Link to={origin?.from ?? '/incidents'} className="motion-fast inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg">
-      <ChevronLeft size={14} aria-hidden />{t('detail.back')}
+      <ChevronLeft size={14} aria-hidden />{origin && isHomeOrigin(origin.from) ? t('common:nav.home') : t('detail.back')}
     </Link>
   );
 }

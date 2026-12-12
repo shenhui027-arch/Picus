@@ -7,7 +7,7 @@ import { RiskBadge, useActionName } from '../actions/parts';
 import { useDevices } from '../devices/api';
 import { useCatalog, useSetEnabled, useWorkflow, type Catalog, type Definition, type Issue, type Step } from './api';
 import { diffDefinitions, plainRefs, type DefinitionDiff } from './model';
-import { triggerIcons, TypeMark, useIssueText, useStepSummary, useTriggerSummary } from './parts';
+import { RefreshWarning, triggerIcons, TypeMark, useIssueText, useStepSummary, useTriggerSummary } from './parts';
 
 /** A proposal step spelled out: which action, on which device, with what — the part that changes a machine. */
 function ProposeLine({ step, catalog }: { step: Extract<Step, { type: 'propose' }>; catalog: Catalog | undefined }) {
@@ -95,7 +95,7 @@ export function EnableDialog({ workflowID, open, onClose }: { workflowID: number
   const stepName = (id: string) => data?.definition?.steps.find(step => step.id === id)?.name || id;
   const close = () => { setEnabled.reset(); onClose(); };
   const enable = () => {
-    if (!data) return;
+    if (!data || workflow.isError || workflow.isPaused) return;
     setEnabled.mutate({ id: data.id, enabled: true, version: data.version }, {
       onSuccess: () => { toast({ title: t('list.enabledToast', { name: data.name }), tone: 'ok' }); close(); },
       // Someone saved a newer version meanwhile: show that one instead, and let the person look again.
@@ -106,7 +106,8 @@ export function EnableDialog({ workflowID, open, onClose }: { workflowID: number
     <Dialog open={open} onOpenChange={next => { if (!next) close(); }}>
       <DialogContent size="lg" align="top" title={data ? t('confirm.enableTitle', { name: data.name }) : t('loading')} description={t('confirm.enableText')}>
         {workflow.isPending && <div className="grid h-24 place-items-center"><Spinner size={16} /></div>}
-        {workflow.isError && <p role="alert" className="m-0 text-[13px] text-bad">{workflow.error.message}</p>}
+        {(workflow.isError || workflow.isPaused) && data && <RefreshWarning query={workflow} />}
+        {workflow.isError && !data && <p role="alert" className="m-0 text-[13px] text-bad">{workflow.error.message}</p>}
         {data?.definition && <DefinitionSummary definition={data.definition} catalog={catalog.data} />}
         {setEnabled.isError && (issues.length > 0 ? (
           <ul role="alert" className="ui-reveal m-0 flex list-none flex-col gap-1 p-0 text-[13px] text-bad">
@@ -117,7 +118,7 @@ export function EnableDialog({ workflowID, open, onClose }: { workflowID: number
         ))}
         <div className="mt-1 flex justify-end gap-2">
           <Button onClick={close}>{t('cancel')}</Button>
-          <Button variant="primary" disabled={!data?.definition || setEnabled.isPending || workflow.isFetching} onClick={enable}>
+          <Button variant="primary" disabled={!data?.definition || setEnabled.isPending || workflow.isFetching || workflow.isError || workflow.isPaused} onClick={enable}>
             {setEnabled.isPending && <Spinner />}{data ? t('confirm.enable', { version: data.version }) : t('confirm.enable', { version: '' })}
           </Button>
         </div>

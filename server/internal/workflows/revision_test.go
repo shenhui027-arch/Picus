@@ -143,7 +143,7 @@ func newRealEnv(t *testing.T) *realEnv {
 		act = actions.New(testPool, jobs.New(testPool, e.log), fakeDevices{}, fakeIncidents{}, e.log)
 		d.Actions, d.Withdraw = act, actions.WithdrawByOrigin
 	})
-	handler := httpapi.New(auth.NewService(testPool), config.Config{}, "test", fstest.MapFS{}, e.log, testPool.Ping, act)
+	handler := httpapi.New(auth.NewService(testPool), config.Config{}, "test", fstest.MapFS{}, e.log, testPool.Ping, act, e.m)
 	return &realEnv{env: e, handler: handler}
 }
 
@@ -250,7 +250,7 @@ func TestApprovalBarsEnablerAuthorAndRequester(t *testing.T) {
 	if _, err := e.m.setEnabled(ctx, ann, other.ID, true, other.Version); err != nil {
 		t.Fatal(err)
 	}
-	run, err := e.m.runManually(ctx, cat, other.ID, nil, 0)
+	run, err := e.m.runManually(ctx, cat, other.ID, other.Version, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,10 +325,10 @@ func TestExpansionAndInputLimits(t *testing.T) {
 			{ID: "n", Type: StepNotify, Config: cfg(NotifyConfig{ChannelID: 1, Title: "t", Text: ref + ref + ref})}},
 		Edges: []Edge{{From: TriggerNode, To: "q"}, {From: "q", To: "n"}},
 	})
-	if _, err := e.m.runManually(ctx, adminUser, w.ID, map[string]string{"name": strings.Repeat("x", 4<<10+1)}, 0); requestCode(err) != "input_too_long" {
+	if _, err := e.m.runManually(ctx, adminUser, w.ID, w.Version, map[string]string{"name": strings.Repeat("x", 4<<10+1)}, 0); requestCode(err) != "input_too_long" {
 		t.Fatalf("oversized input: %v", err)
 	}
-	run, err := e.m.runManually(ctx, adminUser, w.ID, map[string]string{"name": strings.Repeat("x", 4<<10)}, 0)
+	run, err := e.m.runManually(ctx, adminUser, w.ID, w.Version, map[string]string{"name": strings.Repeat("x", 4<<10)}, 0)
 	if err != nil {
 		t.Fatalf("input of exactly 4 KiB: %v", err)
 	}
@@ -759,5 +759,93 @@ func TestAISkillToolsAndGaps(t *testing.T) {
 	o = m.runAI(ctx, cfg, time.Minute)
 	if o.status != StepFailed || o.reasonCode != "skill_unavailable" || o.reasonParams["skill"] != name || len(runner.reqs) != 1 {
 		t.Errorf("unavailable skill outcome = %+v, agent runs = %d", o, len(runner.reqs))
+	}
+}
+
+// A stale form may have valid inputs for the new version and must still be refused.
+func TestManualRunPinsDisplayedVersion(t *testing.T) {
+	e := newRealEnv(t)
+	ctx := context.Background()
+	_, headers := e.user("runner", "operator")
+	w := e.create(incidentQueryDef(map[string]any{"a": "1"}))
+	w, err := e.save(ctx, adminUser, w.ID, "wf", "", incidentQueryDef(map[string]any{"a": "2"}), nil)
+	if err != nil || w.Version != 2 {
+		t.Fatalf("save v2: %+v %v", w, err)
+	}
+	// Hold the writer open until the v2 request is actually waiting on its row lock.
+	writer, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback(ctx)
+	raw, err := normalizedDefinition(incidentQueryDef(map[string]any{"a": "3"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Exec(ctx, `UPDATE workflows SET version = 3 WHERE id = $1`, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Exec(ctx, `INSERT INTO workflow_versions (workflow_id, version, definition, created_by) VALUES ($1, 3, $2, 'editor')`, w.ID, raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body   string
+		status int
+		code   string
+	}{
+		{`{"version":2,"inputs":{}}`, http.StatusConflict, "workflows.version_conflict"},
+		{`{}`, http.StatusBadRequest, "workflows.version_required"},
+		{`{"version":-1}`, http.StatusBadRequest, "workflows.version_required"},
+		{`{"version":3,"inputs":{}}`, http.StatusCreated, ""},
+	} {
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/workflows/%d/runs", w.ID), strings.NewReader(tc.body))
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		if tc.status == http.StatusConflict {
+			wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				e.handler.ServeHTTP(rec, req.WithContext(wait))
+			}()
+			for {
+				var blocked bool
+				if err := writer.QueryRow(wait, `SELECT EXISTS (SELECT FROM pg_locks
+					WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
+					t.Fatalf("waiting for concurrent run: %v", err)
+				}
+				if blocked {
+					break
+				}
+				select {
+				case <-done:
+					t.Fatalf("run returned without waiting: %d %s", rec.Code, rec.Body)
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if err := writer.Commit(wait); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+		} else {
+			e.handler.ServeHTTP(rec, req)
+		}
+		var response struct {
+			Code    string `json:"code"`
+			Version int    `json:"version"`
+			ID      int64  `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != tc.status || response.Code != tc.code {
+			t.Fatalf("run %s: %d %s", tc.body, rec.Code, rec.Body)
+		}
+		if tc.status == http.StatusCreated && (response.Version != 3 || e.jobCount(response.ID) != 1) {
+			t.Fatalf("wrong run or job count: %+v", response)
+		}
+	}
+	if _, total, err := listRuns(ctx, testPool, w.ID, 20, 0); err != nil || total != 1 {
+		t.Fatalf("runs=%d err=%v", total, err)
 	}
 }
