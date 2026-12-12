@@ -49,15 +49,42 @@ function asRecord(args: unknown): ArgsRecord | null {
   return null;
 }
 
-function readString(record: ArgsRecord, ...keys: string[]): string | null {
+// Do not trim a command or query when copying its recorded text.
+function recordedText(record: ArgsRecord, ...keys: string[]): string | null {
   for (const key of keys) {
-    const val = record[key];
-    if (typeof val === 'string') {
-      const trimmed = val.trim();
-      if (trimmed !== '') return trimmed;
-    }
+    const text = record[key];
+    if (typeof text === 'string' && text.trim()) return text;
   }
   return null;
+}
+
+function readString(record: ArgsRecord, ...keys: string[]): string | null {
+  return recordedText(record, ...keys)?.trim() ?? null;
+}
+
+// Keep the stored JSON and any protocol note intact. Only project actual log lines, never patterns.
+export function recordedLogs(tool: string, text: string) {
+  if (tool !== 'query_logql' && tool !== 'log_samples') return null;
+  const end = text.lastIndexOf('}');
+  const record = asRecord(text.slice(0, end + 1));
+  if (!record || !Array.isArray(record.lines)) return null;
+  const lines: string[] = [];
+  for (const row of record.lines) {
+    if (!row || typeof row.line !== 'string') return null;
+    lines.push(row.line);
+  }
+  const window = asRecord(record.window);
+  const query = readString(record, 'query', 'logql');
+  const multiple = Array.isArray(record.windows) && record.windows.length > 1;
+  const start = parseTimestampMs(window?.start);
+  const finish = parseTimestampMs(window?.end);
+  return {
+    text: lines.join('\n'),
+    partial: record.has_more === true || record.more === true || Number(record.lines_clipped) > 0
+      || Number(record.returned) > lines.length || Array.isArray(record.patterns),
+    args: !multiple && query && start !== null && finish !== null && start < finish
+      ? { query, start: window?.start, end: window?.end, ref: record.ref } : null,
+  };
 }
 
 function readPositiveInt(value: unknown): number | null {
@@ -191,7 +218,7 @@ function traceSearchLink(args: ArgsRecord, at: string): SourceLink {
   return makeSourceLink(`/explore?${params}`, 'traces', [...dropped]);
 }
 
-function escapeRegex(value: string): string {
+export function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
@@ -261,7 +288,7 @@ function extractDeviceId(tool: string, args: ArgsRecord): number | null {
  */
 export function sourceLinkFor(call: CitedCall, serviceLabel: string | null = 'service_name'): SourceLink | null {
   const args = asRecord(call.args);
-  if (!args) return null;
+  if (!args || JSON.stringify(args).includes('[REDACTED]')) return null;
 
   switch (call.tool) {
     case 'query_promql':
@@ -394,7 +421,7 @@ const QUOTE_PATTERNS = [
  * Lines of a raw result that support the cited sentence: lines containing any number (2+ digits or
  * with a decimal point) or quoted token of the sentence. Used to highlight, never to filter.
  */
-export function supportingLines(result: string, citedText: string): Set<number> {
+export function supportingLines(result: string | string[], citedText: string, firstOnly = false): Set<number> {
   const matched = new Set<number>();
   if (!result || !citedText || !citedText.trim()) return matched;
 
@@ -422,18 +449,20 @@ export function supportingLines(result: string, citedText: string): Set<number> 
 
   if (numberRegexes.length === 0 && quotedTokens.size === 0) return matched;
 
-  const lines = result.split(/\r?\n/);
+  const lines = typeof result === 'string' ? result.split(/\r?\n/) : result;
   const lowerQuoted = [...quotedTokens];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (!line) continue;
     if (numberRegexes.some(re => re.test(line))) {
       matched.add(i);
+      if (firstOnly) break;
       continue;
     }
     const lowerLine = line.toLowerCase();
     if (lowerQuoted.some(token => lowerLine.includes(token))) {
       matched.add(i);
+      if (firstOnly) break;
     }
   }
 
@@ -446,25 +475,16 @@ export function extractPrimaryQuery(tool: string, args: unknown, serviceLabel: s
   if (!record) return null;
 
   if (tool === 'run_skill_tool') {
-    const skill = readString(record, 'skill');
-    const skillTool = readString(record, 'tool');
     const nested = asRecord(record.args);
-    const cmd = nested ? readString(nested, 'command', 'cmd', 'query', 'path') : null;
-    if (cmd) return { kind: 'command', text: cmd };
-    if (skill && skillTool) {
-      const suffix = nested ? ` ${JSON.stringify(nested)}` : '';
-      return { kind: 'command', text: `${skill}/${skillTool}${suffix}` };
-    }
+    if (!nested) return null;
+    const command = recordedText(nested, 'command', 'cmd');
+    if (command) return { kind: 'command', text: command };
+    const query = recordedText(nested, 'query', 'path');
+    return query ? { kind: 'query', text: query } : null;
   }
 
-  if (tool === 'propose_action') {
-    const action = readString(record, 'action');
-    const params = asRecord(record.params);
-    if (action) {
-      const suffix = params ? ` ${JSON.stringify(params)}` : '';
-      return { kind: 'command', text: `${action}${suffix}` };
-    }
-  }
+  // A proposed action is an approval request, never a shell command.
+  if (tool === 'propose_action') return null;
 
   if (tool === 'get_trace') {
     const traceId = readString(record, 'trace_id', 'trace', 'id');
@@ -491,10 +511,10 @@ export function extractPrimaryQuery(tool: string, args: unknown, serviceLabel: s
     }
   }
 
-  const command = readString(record, 'command', 'cmd');
+  const command = recordedText(record, 'command', 'cmd');
   if (command) return { kind: 'command', text: command };
 
-  const query = readString(record, 'query', 'expr', 'logql', 'promql', 'traceql', 'sql', 'q', 'selector', 'ref', 'path');
+  const query = recordedText(record, 'query', 'expr', 'logql', 'promql', 'traceql', 'sql', 'q', 'selector', 'ref', 'path');
   if (query) return { kind: 'query', text: query };
 
   if (tool === 'log_overview' || tool === 'log_stats') {
@@ -580,16 +600,18 @@ export function firstSupportingLine(
     const clean = stripStepHeader(result);
     const lines = clean.split(/\r?\n/);
     if (citedText && citedText.trim() !== '') {
-      const hits = supportingLines(clean, citedText);
+      const hits = supportingLines(lines, citedText, true);
       if (hits.size > 0) {
-        const firstIdx = Math.min(...hits);
+        const firstIdx = hits.values().next().value!;
         const text = (lines[firstIdx] ?? '').replace(/\s+/g, ' ').trim();
         if (text) return text;
       }
     }
     if (summary.trim()) return summary.trim();
-    const firstNonEmpty = lines.map(line => line.replace(/\s+/g, ' ').trim()).find(line => line !== '' && line !== '{' && line !== '}');
-    if (firstNonEmpty) return firstNonEmpty;
+    for (const line of lines) {
+      const preview = line.replace(/\s+/g, ' ').trim();
+      if (preview && preview !== '{' && preview !== '}') return preview;
+    }
   }
   return summary.trim() || null;
 }

@@ -117,8 +117,8 @@
     "searchLabel": "Search hosts",
     "searchPlaceholder": "Search name, #ID, IP, OS",
     "onlyAbnormal": "Abnormal only · {{count}}",
-    "shown": "Showing {{shown}} of {{total}}",
-    "clear": "Clear filters"
+    "clear": "Clear filters",
+    "matches": "Matches {{total}}"
   },
   "list": {
     "loadFailed": "Couldn't load devices: {{reason}}",
@@ -136,7 +136,7 @@
     "memory": "Memory",
     "disk": "Disk",
     "lastSeen": "Last seen",
-    "lastMetrics": "Last metrics {{ago}}"
+    "lastMetrics": "Last sample {{ago}}"
   },
   "values": {
     "noData": "No data",
@@ -154,7 +154,8 @@
       "cpu": "CPU",
       "memory": "Memory",
       "disk": "Disk"
-    }
+    },
+    "awaiting": "Awaiting data"
   },
   "detail": {
     "label": "{{name}} details",
@@ -341,7 +342,13 @@
   "host": {
     "notFound": "This host was not found; it may have been removed",
     "backToList": "Back to hosts",
-    "refresh": "Refresh"
+    "refresh": "Refresh",
+    "overview": "Overview",
+    "telemetry": "Metrics & logs",
+    "activity": "Security & changes",
+    "related": "Related incidents",
+    "recentDays": "Last {{days}} days",
+    "loadFailed": "Could not load this host. {{reason}}"
   },
   "metrics": {
     "groupTitle": "Metrics",
@@ -379,9 +386,9 @@
   },
   "workloads": {
     "title": "Host service instances",
-    "hint": "Services, middleware and workloads the topology places on this host, with how each was found.",
+    "hint": "Deployments from the topology. Counts and status refer to nodes. A service may span several hosts.",
     "notInTopology": "The topology has no node for this host yet; check again after the next discovery run",
-    "none": "No services, middleware or other workloads found on this host.",
+    "none": "No deployments are linked to this host in the topology.",
     "stale": "Stale",
     "via": {
       "listen": "Listening port",
@@ -396,8 +403,11 @@
       "cdp": "CDP"
     },
     "mixedTitle": "Host services and workloads",
-    "summary": "Services {{services}} · Middleware {{middleware}}",
-    "mixedSummary": "Services {{services}} · Middleware {{middleware}} · Other {{others}}"
+    "all": "All",
+    "services": "Services",
+    "middleware": "Middleware",
+    "others": "Other",
+    "historical": "Last known deployments. Current runtime status is unknown."
   },
   "incidents": {
     "title": "Incidents",
@@ -434,7 +444,7 @@
   },
   "middleware": {
     "searchLabel": "Search databases and middleware",
-    "searchPlaceholder": "Search name, address, host",
+    "searchPlaceholder": "Search name, type, address, host",
     "regionLabel": "Databases and middleware",
     "tableLabel": "Databases and middleware",
     "loadFailed": "Could not load instances: {{reason}}",
@@ -499,7 +509,8 @@
     "from": "from {{source}}",
     "peerFromTraces": "From traces",
     "tracedAs": "Trace name",
-    "joinedBy": "Matched by {{endpoint}}"
+    "joinedBy": "Matched by {{endpoint}}",
+    "unknownPort": "Port unknown"
   },
   "grants": {
     "title": "Edge",

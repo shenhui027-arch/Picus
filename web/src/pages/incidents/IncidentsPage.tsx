@@ -6,10 +6,10 @@ import { IncidentListPage } from './IncidentListPage';
 const IncidentDetailPage = lazyRetry(async () => ({ default: (await import('./IncidentDetailPage')).IncidentDetailPage }));
 
 export function IncidentsPage() {
-  const returnGroup = useRef<number | null>(null);
+  const returnRow = useRef<string | null>(null);
   return (
     <Routes>
-      <Route index element={<IncidentListPage returnGroup={returnGroup} />} />
+      <Route index element={<IncidentListPage returnRow={returnRow} />} />
       <Route path=":id" element={<IncidentDetailPage />} />
       <Route path="*" element={<Navigate to="/incidents" replace />} />
     </Routes>

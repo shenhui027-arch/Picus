@@ -66,10 +66,9 @@ function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: bo
   const down = record.down_at
     ? (record.precision === 'down_upper_bound' ? t('row.downBefore', { time: clock(record.down_at) }) : t('row.down', { time: clock(record.down_at) }))
     : t('row.downUnknown');
-  // Not back and not given up on: it is still down, whoever will bring it back.
-  const stillDown = !record.up_at && !record.gave_up;
-  const up = record.up_at ? t('row.up', { time: clock(record.up_at) }) : t(stillDown ? 'row.stillDown' : 'row.notUp');
-  const trigger = record.gave_up ? t('trigger.gaveUp') : stillDown ? t('row.stillDown') : t(`trigger.${record.trigger}`);
+  // A missing recovery time is not a live check of the object.
+  const up = record.up_at ? t('row.up', { time: clock(record.up_at) }) : t(record.gave_up ? 'row.notUp' : 'row.stillDown');
+  const trigger = record.gave_up ? t('trigger.gaveUp') : record.up_at && t(`trigger.${record.trigger}`);
   const precision = record.precision === 'exact' ? '' : t(`precision.${record.precision}`);
   const tone = recordTone(record);
   return (
@@ -89,9 +88,9 @@ function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: bo
           <Tooltip content={record.object_key}>
             <span tabIndex={0} className="min-w-0 truncate font-mono font-medium outline-offset-2">{record.name}</span>
           </Tooltip>
-          <span className={cx('shrink-0 text-xs', tone === 'neutral' ? 'text-muted' : tone === 'bad' ? 'text-bad-text' : 'text-warn')}>{reasonText(record, t)}</span>
-          {at && <time dateTime={at} className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-dim">{formatRecent(at, timezone)}</time>}
+          {at && <time dateTime={at} className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-muted">{formatRecent(at, timezone)}</time>}
         </div>
+        <span className={cx('text-xs leading-5 [overflow-wrap:anywhere]', tone === 'neutral' ? 'text-muted' : tone === 'bad' ? 'text-bad-text' : 'text-warn')}>{reasonText(record, t)}</span>
         <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-5 text-muted">
           <span className="tabular-nums">{down}</span>
           <span aria-hidden className="text-dim">→</span>
@@ -99,7 +98,7 @@ function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: bo
           {record.downtime_ms !== null && <span className="tabular-nums text-dim">· {t(record.precision === 'down_upper_bound' ? 'row.downtimeAtLeast' : 'row.downtime', { duration: downtimeText(record.downtime_ms, t) })}</span>}
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5">
-          <Badge tone={record.gave_up ? 'bad' : stillDown ? 'warn' : record.trigger === 'manual' ? 'neutral' : 'info'}>{trigger}</Badge>
+          {trigger && <Badge tone={record.gave_up ? 'bad' : record.trigger === 'manual' ? 'neutral' : 'info'}>{trigger}</Badge>}
           <Tooltip content={t(`sourceHint.${record.source}`)}>
             <span tabIndex={0} className="rounded text-xs text-dim outline-offset-2">{t(`source.${record.source}`)}</span>
           </Tooltip>
@@ -138,14 +137,21 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
   const coverage = data?.coverage;
   const singleHost = scope.deviceIds?.length === 1 && !scope.nodeIds?.length && !scope.clusterIds?.length;
   const blind = coverage ? coverageLines(coverage, t, timezone, i18n.language, singleHost) : [];
-  const warning = items.length > 0 && blind.length > 0 ? `${t('coverage.partial')} ${blind.join(' · ')}` : data && query.isError ? t('stale') : undefined;
+  const through = coverage?.through && data && Date.parse(coverage.through) < Date.parse(data.to) ? coverage.through : undefined;
+  const summary = (
+    <div className="flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums text-muted">
+      {abnormal > 0 && <span className="text-warn">{t('abnormal', { count: abnormal })}</span>}
+      <span>{t('window', { count: restartDays })}</span>
+    </div>
+  );
   const shown = expanded ? items : items.slice(0, previewRows);
   return (
-    <HomePanel title={t('title')} hint={t('hint', { count: restartDays })} count={data ? abnormal : undefined} warning={warning} className={className}>
+    <HomePanel title={t('title')} hint={t(singleHost ? 'hostHint' : 'hint', { count: restartDays })} action={summary} className={className}>
+      {data && query.isError && <Missing>{t('stale')}</Missing>}
       {data ? (
         items.length === 0 ? (
           coverage?.state === 'observed' ? (
-            <Quiet>{t('none', { count: restartDays })}</Quiet>
+            through || query.isError ? <Missing>{t('noRecords')}</Missing> : <Quiet>{t('none', { count: restartDays })}</Quiet>
           ) : coverage?.state === 'unknown' ? (
             <Missing>{t('coverage.unknown')}</Missing>
           ) : (
@@ -156,6 +162,12 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
           )
         ) : (
           <div className="flex flex-col pb-1.5 pt-1">
+            {blind.length > 0 && (
+              <details className="border-b border-panel-2 px-4 pb-2 text-xs leading-5 text-muted">
+                <summary className="cursor-pointer py-1 text-warn">{t('coverage.partial')}</summary>
+                {blind.map(line => <p key={line} className="text-pretty [overflow-wrap:anywhere]">{line}</p>)}
+              </details>
+            )}
             <ol aria-label={t('title')}>
               {shown.map((record, index) => <Row key={record.id} record={record} arrived={arrived(record.id) || index >= previewRows} timezone={timezone} />)}
             </ol>
@@ -171,6 +183,11 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
         <BlockError message={query.error.message} onRetry={() => void query.refetch()} />
       ) : (
         <SkeletonRows rows={2} lead />
+      )}
+      {through && (
+        <p className="border-t border-panel-2 px-4 py-2 text-xs leading-5 tabular-nums text-muted">
+          {t('coverage.through', { time: formatClock(through, timezone, true) })}
+        </p>
       )}
     </HomePanel>
   );

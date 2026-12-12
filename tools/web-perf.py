@@ -28,7 +28,7 @@ TARGETS = {
     "/": 'main a[href="/incidents"] .watch-number',
     "/incidents": 'main tbody a[href^="/incidents/"]',
     "/reports": 'main h2 a[href^="/reports/"]',
-    "/devices": "main tbody td:first-child button:not([aria-current=true])",
+    "/devices": "main tbody td:first-child button:not([aria-current=true],[aria-expanded=true])",
     "/topology": 'main .react-flow__node:not([data-id^="collapsed:"]) button.flow-card[aria-pressed=false]',
 }
 VIEWPORT = {"width": 1440, "height": 900}
@@ -57,7 +57,10 @@ selector => {
             marks.click_ms = Math.round(performance.now());
             const href = target.href;
             function check() {
-                const selected = target.isConnected && target.matches('[aria-current=true],[aria-pressed=true]');
+                const panel = target.getAttribute('aria-controls');
+                const expanded = target.matches('[aria-expanded=true]') && panel &&
+                    document.getElementById(panel)?.checkVisibility({checkVisibilityCSS: true});
+                const selected = target.isConnected && (target.matches('[aria-current=true],[aria-pressed=true]') || expanded);
                 if (href ? location.href === href : selected) marks.effect_ms = Math.round(performance.now());
                 else requestAnimationFrame(check);
             }

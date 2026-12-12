@@ -563,5 +563,13 @@
     "runAlgorithm": "仅运行算法调查",
     "investigation": "事件调查",
     "snapshotFailed": "报告快照读取失败，部分证据可能未显示"
+  },
+  "historyOlder": "上一份报告",
+  "historyNewer": "下一份报告",
+  "historyLatest": "返回最新报告 #{{id}}",
+  "historyReadOnly": "历史报告 · 只读",
+  "compare": {
+    "title": "对比证据",
+    "source": "证据来源 {{n}}"
   }
 }

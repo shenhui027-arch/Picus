@@ -6,14 +6,20 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import common from '../../locales/en/common.json';
 import devices from '../../locales/en/devices.json';
+import topology from '../../locales/en/topology.json';
+import ui from '../../locales/en/ui.json';
 import { TooltipProvider } from '../../ui';
-import type { Device, HostContainers } from './api';
+import type { Device, HostContainers, MiddlewareInstance } from './api';
 import { ContainersPanel } from './ContainersPanel';
 import { DevicesPage } from './DevicesPage';
 import { formatAt } from './format';
 import { UsageSection } from './HostSections';
 
-vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
+vi.mock('../../i18n', async () => {
+  const i18n = (await import('i18next')).createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { topology: (await import('../../locales/en/topology.json')).default } } });
+  return { default: i18n, i18n };
+});
 
 const now = '2026-11-25T00:00:00Z';
 const host: Device = {
@@ -27,26 +33,93 @@ const host: Device = {
   },
 };
 
-it('shows the correct ID and Edge runtime in each row for hosts with the same name', async () => {
+async function renderList(url: string, client: QueryClient) {
   const i18n = createInstance();
-  await i18n.init({ lng: 'en', fallbackLng: false, resources: { en: { common, devices } } });
-  const client = new QueryClient();
-  const k8s: Device = { ...host, id: 42, edge_runtime: 'k8s', edge_version: '0.1.2' };
-  client.setQueryData(['devices'], { items: [host, k8s], total: 2, now });
-
-  const html = renderToStaticMarkup(
+  await i18n.init({ lng: 'en', fallbackLng: false, resources: { en: { common, devices, topology, ui } } });
+  return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/devices']}>
-          <Routes><Route path="/devices/*" element={<DevicesPage />} /></Routes>
+        <MemoryRouter initialEntries={[url]}>
+          <TooltipProvider>
+            <Routes><Route path="/devices/*" element={<DevicesPage />} /></Routes>
+          </TooltipProvider>
         </MemoryRouter>
       </QueryClientProvider>
     </I18nextProvider>,
   );
+}
+
+function renderHosts(items: Device[], search = '') {
+  const client = new QueryClient();
+  client.setQueryData(['devices'], { items, total: items.length, now });
+  return renderList(`/devices${search}`, client);
+}
+
+it('shows the correct ID and Edge runtime in each row for hosts with the same name', async () => {
+  const k8s: Device = { ...host, id: 42, edge_runtime: 'k8s', edge_version: '0.1.2' };
+  const html = await renderHosts([host, k8s]);
   const body = html.match(/<tbody\b[^>]*>([\s\S]*?)<\/tbody>/)?.[1] ?? '';
   const names = [...body.matchAll(/<tr\b[^>]*>\s*<td\b[^>]*>([\s\S]*?)<\/td>/g)]
     .map(([, cell]) => cell.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
   expect(names).toEqual(['hadoop102 #27 Host Edge 0.1.1', 'hadoop102 #42 Kubernetes Edge 0.1.2']);
+});
+
+it('counts matches across pages and applies the abnormal filter inside the search result', async () => {
+  const nodes = Array.from({ length: 51 }, (_, index): Device => ({
+    ...host, id: index + 1, name: `node-${index + 1}`, health: 'offline', status: 'offline',
+  }));
+  const items = [...nodes, { ...host, name: 'NODE-online', id: 52 }, { ...nodes[0], name: 'other', id: 53 }];
+  const last = await renderHosts(items, '?q=NODE&health=abnormal&page=2');
+  expect(last.match(/data-asset-row="\d+"/g)).toEqual(['data-asset-row="51"']);
+  expect(last).toContain('Matches 51');
+  expect(last).toContain('Abnormal only · 51');
+  expect(last).toContain('>53</span>');
+  const first = await renderHosts(items, '?q=node&health=abnormal');
+  expect(first.match(/data-asset-row=/g)).toHaveLength(50);
+  const exact = await renderHosts(items, '?q=%235');
+  expect(exact.match(/data-asset-row="\d+"/g)).toEqual(['data-asset-row="5"']);
+});
+
+it('keeps an offline sample out of current usage and distinguishes waiting, absent readings and real zero', async () => {
+  const metrics = { at: '2026-11-24T23:00:00Z', cpu_percent: 97, memory_percent: 0, disk_percent: null, disk_mountpoint: '' };
+  const offline: Device = { ...host, status: 'offline', health: 'offline', last_seen_at: '2026-11-24T23:30:00Z', metrics };
+  const waiting = { ...offline, id: 28, last_seen_at: null, metrics: null };
+  const warning: Device = { ...host, id: 29, health: 'warn', warning_codes: ['cpu'], last_seen_at: now, metrics: { ...metrics, at: now, cpu_percent: 90 } };
+  const html = await renderHosts([offline, waiting, warning, { ...host, id: 30, last_seen_at: now }]);
+  expect(html).toContain(devices.status.offline);
+  expect(html).toContain(devices.status.awaiting);
+  expect(html).toContain(devices.detail.noMetrics);
+  expect(html).toContain('Last sample');
+  expect(html).not.toContain('97%');
+  expect(html).toContain('90%');
+  expect(html).toContain('>0%</span>');
+  expect(html).toContain(devices.values.noData);
+});
+
+it('keeps the global middleware count during a search and presents unknown listening state separately from stale discovery', async () => {
+  const item: MiddlewareInstance = {
+    id: 12, kind: 'middleware', name: 'cache-a', subtype: 'redis', status: 'unknown', stale: true, reason: null,
+    host: null, address: '', protocol: '', port: 0, process: '', dependents: null, liveness: 'unknown',
+    liveness_reason: 'no_host', sources: null, last_seen_at: null, environment: '', peer_endpoints: null, joined: null,
+  };
+  const client = new QueryClient();
+  const key = ['assets', 'middleware', 'list', 'cache', 1];
+  client.setQueryData(key, { now, items: [item], total: 1, middleware_total: 65 });
+  const html = await renderList('/devices/middleware?q=cache', client);
+  expect(html).toContain('>65</span>');
+  expect(html).toContain('Matches 1');
+  expect(html).toContain('href="/devices/middleware/12"');
+  expect(html).toContain(devices.middleware.liveness.unknown);
+  expect(html).toContain(devices.middleware.stale);
+  expect(html).toContain(devices.middleware.unknownPort);
+  expect(html).toContain(devices.middleware.noTraces);
+  expect(html).not.toContain(devices.middleware.manual);
+  client.setQueryData(key, { now, items: [], total: 0, middleware_total: 65 });
+  const none = await renderList('/devices/middleware?q=cache', client);
+  expect(none).toContain(devices.middleware.noMatch);
+  expect(none).not.toContain(devices.middleware.empty);
+  client.setQueryData(['assets', 'middleware', 'list', 'cache', 2], { now, items: [], total: 1, middleware_total: 65 });
+  expect(await renderList('/devices/middleware?q=cache&page=2', client)).toContain(devices.middleware.pastEnd);
 });
 
 it('distinguishes missing metrics from a disconnected host and keeps the two report times separate', async () => {

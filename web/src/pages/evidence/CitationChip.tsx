@@ -37,9 +37,9 @@ export function CitationChip({ code, resolve }: { code: string; resolve: () => E
 
   const toolLabel = toolDisplay(item.tool, false);
   const targetObject = extractTargetObject(item.args, item.facts);
-  const primaryQuery = extractPrimaryQuery(item.tool, item.args);
+  const primaryQuery = tipOpen ? extractPrimaryQuery(item.tool, item.args, null) : null;
   const timeText = item.at && !Number.isNaN(Date.parse(item.at)) ? formatRecent(item.at, timezone) : '';
-  const previewLine = firstSupportingLine(item.result, item.citedText, item.summary);
+  const previewLine = tipOpen ? firstSupportingLine(item.result, item.citedText, item.summary)?.slice(0, 350) : null;
   const isError = item.status === 'error' || item.status === 'denied';
 
   const openDrawer = () => {
@@ -157,7 +157,7 @@ export function CitationChipGroup({
           >
             +{extra.length}
           </PopoverTrigger>
-          <PopoverContent className="w-80 p-2.5 text-xs">
+          <PopoverContent className="w-80 max-w-[calc(100vw-24px)] p-2.5 text-xs">
             <p className="m-0 mb-1.5 font-medium text-fg">
               {t('chip.popoverTitle', { count: unique.length })}
             </p>
@@ -176,7 +176,7 @@ export function CitationChipGroup({
                 }
                 const toolLabel = toolDisplay(item.tool, false);
                 const target = extractTargetObject(item.args, item.facts);
-                const line = firstSupportingLine(item.result, item.citedText, item.summary);
+                const line = popoverOpen ? firstSupportingLine(item.result, item.citedText, item.summary)?.slice(0, 350) : null;
                 return (
                   <li key={ref} className="rounded-md border border-panel-2 bg-bg/50 transition-colors hover:border-line-strong">
                     <button

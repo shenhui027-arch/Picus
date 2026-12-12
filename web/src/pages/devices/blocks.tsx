@@ -1,7 +1,7 @@
 import { ChevronRight, CircleDashed, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { TimeLabel } from '../../../packages/ui/src/data.js';
 import { FactList } from '../../../packages/ui/src/detail.js';
 import { formatAgo, formatClock } from '../../lib/format';
@@ -44,9 +44,18 @@ export function ObservedTime({ at, now, inLink }: { at: string; now: string; inL
 /** The trail back to the list a detail page belongs to. */
 export function Crumbs({ items }: { items: { label: string; to?: string }[] }) {
   const { t } = useTranslation('devices');
+  const { state } = useLocation();
+  const from = typeof state?.from === 'string' ? state.from : '';
+  const source = from.split('?')[0];
+  const links = items.map(item => {
+    const path = item.to?.split('?')[0];
+    if (source === path && ['/devices', '/devices/middleware', '/services'].includes(source)) return { ...item, to: from };
+    if (source === '/devices/middleware' && item.to?.startsWith('/devices?id=')) return { label: t('tabs.middleware'), to: from };
+    return item;
+  });
   return (
     <nav aria-label={t('crumbs')} className="flex min-w-0 flex-wrap items-center gap-1 text-[13px] text-muted">
-      {items.map((item, index) => (
+      {links.map((item, index) => (
         <span key={`${index}-${item.label}`} className="flex min-w-0 items-center gap-1">
           {index > 0 && <ChevronRight size={13} aria-hidden className="shrink-0 text-dim" />}
           {item.to ? (

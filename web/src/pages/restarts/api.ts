@@ -42,10 +42,11 @@ export interface CoverageGap {
   to?: string;
 }
 
-/** Whether the window was watched: with "observed", no record means no restart. */
+/** Even an observed window can have records in flight after the last catch-up time. */
 export interface Coverage {
   state: 'observed' | 'partial' | 'unobservable' | 'unknown';
   missing: CoverageGap[] | null;
+  through?: string;
 }
 
 interface RestartList {
