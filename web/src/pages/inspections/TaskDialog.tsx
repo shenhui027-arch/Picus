@@ -1,7 +1,7 @@
 import { useId, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, ConfirmDialog, Dialog, DialogContent, Expand, Field, InfoTip, Input, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, ToggleChips, toast } from '../../ui';
+import { Badge, BlockError, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Expand, Field, InfoTip, Input, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, ToggleChips, toast } from '../../ui';
 import { useDevices } from '../devices/api';
 import { useChecks, useCreateTask, useDeleteTask, useUpdateTask, type Check, type Task, type TaskInput } from './api';
 import { intervals, thresholdText, useCheckName, useIntervalLabel } from './parts';
@@ -129,11 +129,12 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
           <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
             <legend className="mb-1.5 p-0 text-[13px] font-medium">{t('dialog.checks')}</legend>
             {catalog.isPending && <div className="flex gap-2">{[0, 1, 2, 3].map(index => <span key={index} className="ui-skeleton h-8 w-24 rounded-lg" />)}</div>}
-            {catalog.isError && <p role="alert" className="m-0 text-[13px] text-bad">{catalog.error.message}</p>}
-            <div className="flex flex-wrap gap-2">
+            {catalog.isError && <BlockError className="px-0 py-1" message={catalog.error.message} onRetry={() => void catalog.refetch()} />}
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
               {checks.map(check => (
                 <span key={check.id} className="inline-flex items-center">
                   <ToggleChips
+                    className="[&>button]:h-auto [&>button]:min-h-[var(--control-height)]"
                     value={picked.has(check.id) ? [check.id] : []}
                     onChange={() => setPicked(toggle(picked, check.id))}
                     invalid={badCheck === check.id}
@@ -184,7 +185,7 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
             <Expand open={!allDevices}>
               <div className="flex flex-col gap-1.5 pt-1">
                 {devices.isPending && <span className="ui-skeleton h-8 w-48 rounded-lg" />}
-                {devices.isError && <p role="alert" className="m-0 text-[13px] text-bad">{devices.error.message}</p>}
+                {devices.isError && <BlockError className="px-0 py-1" message={devices.error.message} onRetry={() => void devices.refetch()} />}
                 {devices.data && devices.data.items.length === 0 && <p className="m-0 text-[13px] text-muted">{t('dialog.noDevices')}</p>}
                 {(devices.data?.items.length || staleDeviceIDs.length > 0) && (
                   <ToggleChips
@@ -244,7 +245,7 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
           {mutation.isError && !serverError && <p role="alert" className="ui-reveal m-0 text-[13px] text-bad">{mutation.error.message}</p>}
         </form>
 
-        <div className="mt-1 flex items-center gap-2">
+        <DialogFooter>
           {task && <Button variant="danger" onClick={() => setDeleting(true)}>{t('dialog.delete')}</Button>}
           <span className="flex-1" />
           <Button onClick={onClose}>{t('dialog.cancel')}</Button>
@@ -252,7 +253,7 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
             {mutation.isPending && <Spinner />}
             {t(task ? 'dialog.save' : 'dialog.create')}
           </Button>
-        </div>
+        </DialogFooter>
         {task && (
           <ConfirmDialog
             open={deleting} onOpenChange={setDeleting} title={t('dialog.deleteTitle', { name: task.name })} confirm={t('dialog.delete')}

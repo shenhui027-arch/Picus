@@ -72,7 +72,9 @@ export function DocsPage() {
     setParams(current => withParams(current, { doc: '' }), { replace: true });
   };
 
-  useEffect(() => inputRef.current?.focus(), []);
+  useEffect(() => {
+    if (document.activeElement === document.body) inputRef.current?.focus();
+  }, []);
 
   // The box follows the URL when it changes from outside (back button, a shared link).
   useEffect(() => setInput(current => (current.trim() === q ? current : q)), [q]);
@@ -163,13 +165,17 @@ export function DocsPage() {
               ]}
             />
             <AttrFilters value={attrs} onChange={chooseAttrs} />
-            <div className="ml-auto flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px] text-muted">
+            <div className="ml-auto flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted">
               {hasQuery && first && <SemanticStatus semantic={first.semantic} wanted={semanticWanted} />}
-              <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={chooseSemantic} />
-              <label htmlFor="docs-semantic">{t('docs.semantic.label')}</label>
-              {index.data && !semanticAvailable && <InfoTip>{unavailableReason || t('docs.semantic.unavailable')}</InfoTip>}
-              <Switch id="docs-neighbors" className="ml-2" checked={neighbors} onCheckedChange={value => setParams(current => withParams(current, { neighbors: value ? '1' : '' }), { replace: true })} />
-              <label htmlFor="docs-neighbors">{t('docs.neighbors.label')}</label>
+              <div className="flex items-center gap-2">
+                <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={chooseSemantic} />
+                <label htmlFor="docs-semantic">{t('docs.semantic.label')}</label>
+                {index.data && !semanticAvailable && <InfoTip>{unavailableReason || t('docs.semantic.unavailable')}</InfoTip>}
+              </div>
+              <div className="flex items-center gap-2">
+                <Switch id="docs-neighbors" checked={neighbors} onCheckedChange={value => setParams(current => withParams(current, { neighbors: value ? '1' : '' }), { replace: true })} />
+                <label htmlFor="docs-neighbors">{t('docs.neighbors.label')}</label>
+              </div>
             </div>
           </div>
 
@@ -252,7 +258,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
       className={`motion-fast flex flex-col gap-1 px-4 py-3.5 text-fg no-underline transition-colors ${first ? '' : 'border-t border-panel-2'} ${selected ? 'bg-selected shadow-[inset_3px_0_0_var(--color-accent-fg)]' : 'hover:bg-panel-2/50'}`}
     >
       <div className="flex items-start gap-2">
-        <Link to={to} aria-current={selected ? 'true' : undefined} className="flex min-w-0 flex-1 flex-col gap-1 text-fg no-underline">
+        <Link to={to} aria-current={selected ? 'true' : undefined} className="flex min-w-0 flex-1 flex-col gap-1 text-fg no-underline [overflow-wrap:anywhere]">
           <span className="flex items-center gap-2 text-xs leading-[18px]">
             <TypeBadge type={document.type} strong={selected} />
             {needsReview(document) && <Badge tone="warn">{t('list.status.needsReview')}</Badge>}
@@ -339,7 +345,7 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
     content = (
       <>
         <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-[18px]">
-          <h2 className="min-w-[240px] flex-1 text-base font-semibold leading-6">{data.title}</h2>
+          <h2 className="min-w-0 flex-[1_1_240px] text-base font-semibold leading-6 [overflow-wrap:anywhere]">{data.title}</h2>
           <Link to={fullText} className={actionLink}>{t('document.openFull')}</Link>
           <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
         </div>

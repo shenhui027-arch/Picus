@@ -287,13 +287,14 @@ export function BriefPresetHeader({ open, onToggle }: { open?: boolean; onToggle
   const { t } = useTranslation('workflows');
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex items-center gap-2">
-        <Sparkles size={14} aria-hidden className="text-accent-fg" />
-        <h2 className="m-0 text-sm font-semibold text-fg">{t('templates.briefSection')}</h2>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <h2 className="m-0 inline-flex items-center gap-2 text-sm font-semibold text-fg">
+          <Sparkles size={14} aria-hidden className="shrink-0 text-accent-fg" />{t('templates.briefSection')}
+        </h2>
         <span className="text-xs text-dim">{t('templates.briefHint')}</span>
       </div>
       {onToggle && open !== undefined && (
-        <Button size="sm" variant="ghost" onClick={onToggle}>
+        <Button size="sm" variant="ghost" aria-expanded={open} onClick={onToggle}>
           {open ? t('templates.hidePresets') : t('templates.showPresets')}
         </Button>
       )}

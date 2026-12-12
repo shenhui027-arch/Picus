@@ -2,7 +2,7 @@ import { LoaderCircle, ShieldAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea, toast } from '../../ui';
+import { Badge, BlockError, Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea, toast } from '../../ui';
 import { useDevices, type DeviceScope } from '../devices/api';
 import { useCatalog, useCreateRequest, usePreview, type ActionParam, type ActionRequest } from './api';
 import { RiskBadge, SectionTitle, StepsBlock, useActionName } from './parts';
@@ -81,6 +81,7 @@ function ParamField({ param, value, error, allowed, onChange }: { param: ActionP
 export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (request: ActionRequest) => void }) {
   const { t } = useTranslation('actions', { keyPrefix: 'propose' });
   const { t: tp } = useTranslation('actions', { keyPrefix: 'params' });
+  const { t: td } = useTranslation('devices');
   const name = useActionName();
   const catalog = useCatalog();
   const devices = useDevices();
@@ -108,6 +109,8 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
   // A value the server refused is explained by what the field accepts, not by the parameter's internal name.
   const invalidText = (param: string) => tp(`${param}.hint`, { defaultValue: '' }) || tp('invalid');
   const missing = { action: !action, device: !deviceID, reason: !reason.trim() };
+  const noDevices = devices.data?.items.length === 0;
+  const canPickDevice = !!devices.data && !noDevices;
   const device = devices.data?.items.find(item => String(item.id) === deviceID);
   const scope = device?.facts.scope;
   const refusal = scopeRefusal(action?.id, scope);
@@ -142,12 +145,12 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
         <form id="propose-action" onSubmit={submit} noValidate className="flex flex-col gap-3.5">
           <Field
             label={t('device')}
-            error={tried && missing.device ? t('required') : devices.isError ? devices.error.message : refusal ? t(`scope.${refusal}`) : undefined}
+            error={tried && missing.device && !noDevices && !devices.isError ? t('required') : refusal ? t(`scope.${refusal}`) : undefined}
             hint={device && !scope ? t('scope.unreported') : undefined}
           >
             {control => (
-              <Select value={deviceID} onValueChange={id => { create.reset(); setDeviceID(id); }}>
-                <SelectTrigger {...control} data-autofocus><SelectValue placeholder={devices.isPending ? t('loading') : t('pickDevice')} /></SelectTrigger>
+              <Select disabled={!canPickDevice} value={deviceID} onValueChange={id => { create.reset(); setDeviceID(id); }}>
+                <SelectTrigger {...control} data-autofocus={canPickDevice || undefined}><SelectValue placeholder={devices.isPending ? t('loading') : noDevices ? td('list.empty') : t('pickDevice')} /></SelectTrigger>
                 <SelectContent>
                   {devices.data?.items.map(device => (
                     <SelectItem key={device.id} value={String(device.id)}>
@@ -164,9 +167,10 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
             )}
           </Field>
 
+          {devices.isError && <BlockError className="px-0 py-1" message={devices.error.message} onRetry={() => void devices.refetch()} />}
           <Field label={t('action')} error={tried && missing.action ? t('required') : undefined}>
             {control => (
-              <Select value={actionID} onValueChange={id => { create.reset(); setActionID(id); setValues({}); }}>
+              <Select disabled={!catalog.data} value={actionID} onValueChange={id => { create.reset(); setActionID(id); setValues({}); }}>
                 <SelectTrigger {...control}><SelectValue placeholder={catalog.isPending ? t('loading') : t('pickAction')} /></SelectTrigger>
                 <SelectContent>
                   {catalog.data?.items.map(item => (
@@ -178,7 +182,7 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
               </Select>
             )}
           </Field>
-          {catalog.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{catalog.error.message}</p>}
+          {catalog.isError && <BlockError className="px-0 py-1" message={catalog.error.message} onRetry={() => void catalog.refetch()} />}
 
           {action && action.params.length > 0 && (
             <div key={action.id} className="ui-reveal grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
@@ -211,16 +215,18 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
           </section>
           {otherError && <p role="alert" className="ui-reveal text-[13px] text-bad">{otherError}</p>}
         </form>
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <p className="m-0 flex min-w-0 flex-1 items-center gap-1.5 text-xs leading-4 text-muted">
+        <DialogFooter>
+          <p className="m-0 flex min-w-0 flex-[1_1_16rem] items-center gap-1.5 text-xs leading-4 text-muted">
             <ShieldAlert size={14} aria-hidden className="shrink-0 text-warn" />{t('consequence')}
           </p>
-          <Button disabled={create.isPending} onClick={onClose}>{t('cancel')}</Button>
-          <Button type="submit" form="propose-action" variant="primary" disabled={create.isPending || !!refusal}>
-            {create.isPending && <Spinner />}
-            {t('submit')}
-          </Button>
-        </div>
+          <div className="flex items-center gap-2">
+            <Button disabled={create.isPending} onClick={onClose}>{t('cancel')}</Button>
+            <Button type="submit" form="propose-action" variant="primary" disabled={create.isPending || !!refusal || !canPickDevice || !catalog.data}>
+              {create.isPending && <Spinner />}
+              {t('submit')}
+            </Button>
+          </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

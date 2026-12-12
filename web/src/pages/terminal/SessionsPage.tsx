@@ -70,19 +70,22 @@ function Detail({ id, onTerminate }: { id: number; onTerminate: (session: Termin
   }
   const { sessions, transfers } = detail.data!;
   return (
-    <div className="ui-reveal @container"><div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 px-4 py-3 @[1000px]:grid-cols-2">
-      <section className="flex min-w-0 flex-col gap-1">
-        <h3 className="m-0 text-xs font-medium text-muted">{t('windowDetail.terminals')}</h3>
-        {sessions.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTerminals')}</p> : sessions.map(session => <SessionLine key={session.id} session={session} onTerminate={() => onTerminate(session)} />)}
-      </section>
-      <section className="flex min-w-0 flex-col gap-1">
-        <h3 className="m-0 flex items-baseline gap-2 text-xs font-medium text-muted">
-          {t('windowDetail.transfers')}
-          {detail.data.max_transfers ? <span className="font-normal tabular-nums text-dim">{t('list.used', { used: formatNumber(detail.data.transfers_used), max: formatNumber(detail.data.max_transfers) })}</span> : null}
-        </h3>
-        {transfers.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTransfers')}</p> : transfers.map(transfer => <TransferLine key={transfer.id} transfer={transfer} time={formatClock(transfer.started_at, timezone)} />)}
-      </section>
-    </div></div>
+    <div className="ui-reveal @container">
+      {detail.isError && <StaleStrip className="mx-4 mt-3" onRetry={() => void detail.refetch()} />}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 px-4 py-3 @[1000px]:grid-cols-2">
+        <section className="flex min-w-0 flex-col gap-1">
+          <h3 className="m-0 text-xs font-medium text-muted">{t('windowDetail.terminals')}</h3>
+          {sessions.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTerminals')}</p> : sessions.map(session => <SessionLine key={session.id} session={session} onTerminate={() => onTerminate(session)} />)}
+        </section>
+        <section className="flex min-w-0 flex-col gap-1">
+          <h3 className="m-0 flex items-baseline gap-2 text-xs font-medium text-muted">
+            {t('windowDetail.transfers')}
+            {detail.data.max_transfers ? <span className="font-normal tabular-nums text-dim">{t('list.used', { used: formatNumber(detail.data.transfers_used), max: formatNumber(detail.data.max_transfers) })}</span> : null}
+          </h3>
+          {transfers.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTransfers')}</p> : transfers.map(transfer => <TransferLine key={transfer.id} transfer={transfer} time={formatClock(transfer.started_at, timezone)} />)}
+        </section>
+      </div>
+    </div>
   );
 }
 
@@ -94,8 +97,7 @@ function Row({ window, open, showActions, onToggle, onEnd }: { window: TerminalW
   return (
     <Tr
       className="motion-fast h-[58px] transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]" selected={open}
-      onClick={onToggle} tabIndex={0} aria-expanded={open} data-quiet-focus
-      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onToggle(); } }}
+      onClick={onToggle} aria-expanded={open} data-quiet-focus
     >
       <Td className="w-9 pr-0">
         <span
@@ -165,6 +167,11 @@ export function SessionsPage() {
     setParams(next);
   }
 
+  function chooseFilter(value: string) {
+    setOpened('auto');
+    update({ filter: value, page: null });
+  }
+
   // A page past the end (windows moved to the other filter) falls back to the last page.
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
@@ -183,7 +190,7 @@ export function SessionsPage() {
   }, [settled, page, last, params, setParams]);
 
   return (
-    <Tabs value={filter} onValueChange={value => { setOpened('auto'); update({ filter: value, page: null }); }} className="flex min-h-0 flex-col md:h-full">
+    <Tabs value={filter} onValueChange={chooseFilter} className="flex min-h-0 flex-col md:h-full">
       <PinnedPage
         scroll="card"
         fill={total > pageSize}
@@ -200,6 +207,7 @@ export function SessionsPage() {
         header={(
           <>
             <PageHeader
+              className="[&>div:first-child]:basis-28"
               title={t('title')}
               actions={items.length > 0 ? (
                 <Link to="/devices" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
@@ -225,7 +233,11 @@ export function SessionsPage() {
             <EmptyState
               icon={<Terminal size={18} strokeWidth={1.8} />}
               title={t(filter === 'all' && !admin ? 'empty.mine' : `empty.${filter}`)}
-              action={filter === 'all' ? <Link to="/devices" className={buttonClass({ variant: 'primary', size: 'sm' })}>{t('empty.devices')}</Link> : undefined}
+              action={filter === 'all' ? (
+                <Link to="/devices" className={buttonClass({ variant: 'primary', size: 'sm' })}>{t('empty.devices')}</Link>
+              ) : (
+                <Button size="sm" onClick={() => chooseFilter('all')}>{t('filter.all')}</Button>
+              )}
             />
           </div>
         )}
