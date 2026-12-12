@@ -334,10 +334,11 @@ func TestNavigationMiddlewareCount(t *testing.T) {
 	f := joinFixture()
 	list := newAssets(build(f.snap, staleAfter, true, false), f.snap.aliases, func(string, int) (string, string) { return "ok", "" }, statusData{})
 	m := &Module{}
-	m.fusion.view = newFusionView(build(f.snap, staleAfter, true, true), f.snap.aliases)
-	m.fusion.built = time.Now()
-	if got, err := m.MiddlewareCount(t.Context()); err != nil || got != 2 || got != len(list.Middleware()) {
-		t.Fatalf("navigation middleware = %d, %v, list = %d, want 2", got, err, len(list.Middleware()))
+	if _, err := m.assets.readSnapshot(t.Context(), func(context.Context) (snapshot, error) { return f.snap, nil }, staleAfter); err != nil {
+		t.Fatal(err)
+	}
+	if got, now, err := m.MiddlewareCount(t.Context()); err != nil || got != 2 || got != len(list.Middleware()) || !now.Equal(list.Now()) {
+		t.Fatalf("navigation middleware = %d at %v, %v, list = %d, want 2", got, now, err, len(list.Middleware()))
 	}
 
 	// A newer asset reading takes precedence, including when the list is empty.
@@ -345,19 +346,86 @@ func TestNavigationMiddlewareCount(t *testing.T) {
 	if _, err := m.assets.get(t.Context(), func(context.Context) (*Assets, error) { return empty, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := m.MiddlewareCount(t.Context()); err != nil || got != 0 {
+	if got, now, err := m.MiddlewareCount(t.Context()); err != nil || got != 0 || !now.Equal(empty.Now()) {
 		t.Fatalf("empty asset list: got %d, %v", got, err)
 	}
 
-	m.assets.entry.at = time.Now().Add(-assetsTTL)
-	if got, err := m.MiddlewareCount(t.Context()); err != nil || got != 0 {
-		t.Fatalf("count rolled back to older local view: got %d, %v", got, err)
-	}
-
 	// A failed refresh must not silently fall back to the old count.
+	m.assets.entry.at = time.Now().Add(-assetsTTL)
 	failure := errors.New("assets unavailable")
 	_, _ = m.assets.get(t.Context(), func(context.Context) (*Assets, error) { return nil, failure })
-	if _, err := m.MiddlewareCount(t.Context()); !errors.Is(err, failure) {
+	if _, _, err := m.MiddlewareCount(t.Context()); !errors.Is(err, failure) {
 		t.Fatalf("asset read error = %v, want %v", err, failure)
+	}
+}
+
+func TestNavigationSharesAssetWindowAcrossDiscovery(t *testing.T) {
+	f := newFixture()
+	for id := int64(1); id <= 33; id++ {
+		f.node(id, "middleware", fmt.Sprintf("db-%d", id), 0)
+	}
+	m := &Module{}
+	m.fusion.view = newFusionView(build(f.snap, staleAfter, true, true), nil)
+	m.fusion.built = time.Now() // the incident view is still within its 30-second window
+	var reads int
+	load := func(context.Context) (snapshot, error) {
+		reads++
+		return f.snap, nil
+	}
+	for _, want := range []int{33, 31} {
+		if _, err := m.assets.readSnapshot(t.Context(), load, staleAfter); err != nil {
+			t.Fatal(err)
+		}
+		// Navigation arrived first. The list must not restart the clock on the same reading.
+		m.assets.storedAt = time.Now().Add(-2 * time.Second)
+		got, now, err := m.MiddlewareCount(t.Context())
+		if err != nil || got != want || !now.Equal(f.snap.now) {
+			t.Fatalf("navigation = %d at %v, %v, want %d at %v", got, now, err, want, f.snap.now)
+		}
+		list, err := m.assets.get(t.Context(), func(ctx context.Context) (*Assets, error) {
+			reading, err := m.assets.readSnapshot(ctx, load, staleAfter)
+			if err != nil {
+				return nil, err
+			}
+			return newAssets(build(reading.snapshot, staleAfter, true, false), nil, nil, statusData{}), nil
+		})
+		if err != nil || len(list.Middleware()) != got || !list.Now().Equal(now) || m.assets.entry.at != m.assets.storedAt {
+			t.Fatalf("list and navigation did not share their reading or expiry: %v", err)
+		}
+		m.assets.storedAt = time.Now().Add(-assetsTTL)
+		m.assets.entry.at = m.assets.storedAt
+		f.snap.nodes = f.snap.nodes[:31]
+		f.snap.now = f.snap.now.Add(assetsTTL)
+	}
+	if reads != 2 {
+		t.Fatalf("stored graph reads = %d, want one per window", reads)
+	}
+}
+
+func TestNavigationDoesNotWaitForAssetTelemetry(t *testing.T) {
+	f := joinFixture()
+	m := &Module{}
+	loaded, release := make(chan struct{}), make(chan struct{})
+	m.assets.mu.Lock()
+	entry := m.assets.start(t.Context(), func(ctx context.Context) (*Assets, error) {
+		reading, err := m.assets.readSnapshot(ctx, func(context.Context) (snapshot, error) { return f.snap, nil }, staleAfter)
+		close(loaded)
+		if err != nil {
+			return nil, err
+		}
+		<-release
+		return newAssets(build(reading.snapshot, staleAfter, true, false), nil, nil, statusData{}), nil
+	}, nil)
+	m.assets.mu.Unlock()
+	<-loaded
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	got, now, err := m.MiddlewareCount(ctx)
+	close(release)
+	if _, loadErr := entry.wait(t.Context()); loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if err != nil || got != 2 || !now.Equal(f.snap.now) {
+		t.Fatalf("navigation while telemetry is pending = %d at %v, %v", got, now, err)
 	}
 }

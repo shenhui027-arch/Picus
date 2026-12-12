@@ -1,9 +1,11 @@
 import { useTranslation } from 'react-i18next';
 import { NavLink, useNavigate } from 'react-router';
+import { useNavCounts } from '../../app/navApi';
+import { formatNumber } from '../../lib/format';
 import { useIsAdmin } from '../../lib/session';
-import { Button, Count, PageHeader } from '../../ui';
+import { Button, PageHeader, Swap } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useDevices, useMiddlewareCount } from './api';
+import { SnapshotTime } from './blocks';
 
 function Tab({ to, label, count }: { to: string; label: string; count: number | undefined }) {
   return (
@@ -16,24 +18,33 @@ function Tab({ to, label, count }: { to: string; label: string; count: number | 
       )}
     >
       {label}
-      {count !== undefined && <Count value={count} className="font-normal text-muted" />}
+      {count !== undefined && <Swap token={String(count)} className="font-normal tabular-nums text-muted">{formatNumber(count)}</Swap>}
     </NavLink>
   );
 }
 
 /** The top of the resource lists: the title, enrolling a machine, and one tab per kind of resource with its count. */
-export function ResourcesHeader({ hideEnroll = false }: { hideEnroll?: boolean } = {}) {
+export function ResourcesHeader({ hideEnroll = false, now, hosts, middleware }: {
+  hideEnroll?: boolean;
+  now?: string;
+  hosts?: number;
+  middleware?: number;
+}) {
   const { t } = useTranslation('devices');
   const navigate = useNavigate();
   const isAdmin = useIsAdmin();
-  const devices = useDevices();
-  const middleware = useMiddlewareCount();
+  // On narrow screens the sidebar only subscribes while its drawer is open.
+  const entry = useNavCounts().data?.items.devices;
+  const counts = entry?.state === 'ok' ? entry.counts : undefined;
   return (
     <>
-      <PageHeader title={t('title')} actions={isAdmin && !hideEnroll && <Button variant="primary" onClick={() => navigate('/settings/edge')}>{t('enroll')}</Button>} />
+      <PageHeader title={t('title')} actions={<>
+        <SnapshotTime now={now} />
+        {isAdmin && !hideEnroll && <Button variant="primary" onClick={() => navigate('/settings/edge')}>{t('enroll')}</Button>}
+      </>} />
       <nav aria-label={t('tabs.label')} className="flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <Tab to="/devices" label={t('tabs.hosts')} count={devices.data?.total} />
-        <Tab to="/devices/middleware" label={t('tabs.middleware')} count={middleware.data} />
+        <Tab to="/devices" label={t('tabs.hosts')} count={counts?.hosts ?? hosts} />
+        <Tab to="/devices/middleware" label={t('tabs.middleware')} count={counts?.middleware ?? middleware} />
       </nav>
     </>
   );

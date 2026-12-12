@@ -131,7 +131,7 @@ export function MiddlewareList() {
       fill={hasPager}
       scrollKey={page}
       header={<>
-        <ResourcesHeader hideEnroll />
+        <ResourcesHeader hideEnroll now={data?.now} middleware={data?.middleware_total ?? (!q && !list.isPlaceholderData ? data?.total : undefined)} />
 
         {showSearch && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

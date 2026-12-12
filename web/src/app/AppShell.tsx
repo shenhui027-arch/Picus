@@ -160,7 +160,7 @@ function NavEntry({ item, folded, entry, compact = false }: {
         className={absent ? 'nav-link text-dim' : 'nav-link'}>
         <item.icon size={compact ? 15 : 17} strokeWidth={1.8} aria-hidden />
         <span className="nav-copy truncate">{label}</span>
-        <BadgeView badge={badge} folded={folded} />
+        <BadgeView key={item.key === 'devices' ? badge?.count : undefined} badge={badge} folded={folded} />
       </Link>
     </Tooltip>
   );

@@ -169,7 +169,7 @@ function HostList() {
 
   return (
     <PinnedPage scroll="page" scrollKey={currentPage} header={<>
-      <ResourcesHeader hideEnroll={isEmpty} />
+      <ResourcesHeader hideEnroll={isEmpty} hosts={devices.data?.total} now={devices.data?.now} />
 
       {showFilters && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -180,12 +180,12 @@ function HostList() {
             placeholder={t('filters.searchPlaceholder')}
             className="flex-[1_1_220px] sm:flex-[0_1_300px]"
           />
-          <ToggleChips
+          {devices.data && <ToggleChips
             aria-label={t('columns.status')}
             options={[{ value: 'abnormal', label: t('filters.onlyAbnormal', { count: abnormal }) }]}
             value={onlyAbnormal ? ['abnormal'] : []}
             onChange={next => setOnlyAbnormal(next.includes('abnormal'))}
-          />
+          />}
           {devices.data && <span className="ml-auto text-[13px] text-muted">{t('filters.shown', { shown: filtered.length, total: devices.data.total })}</span>}
         </div>
       )}

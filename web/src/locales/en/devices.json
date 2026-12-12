@@ -1,5 +1,6 @@
 {
   "title": "Devices & middleware",
+  "snapshot": "Snapshot at",
   "enroll": "Add a machine",
   "edgeRuntime": {
     "host": "Host Edge",

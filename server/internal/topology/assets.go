@@ -192,10 +192,17 @@ const assetsTTL = 5 * time.Second
 type assetsCache struct {
 	mu       sync.Mutex
 	entry    *assetsEntry
-	ttl      time.Duration      // assetsTTL; tests change it
-	gap      time.Duration      // assetsMissGap; tests change it
-	forcedAt time.Time          // when a miss last forced a load
-	counting singleflight.Group // navigation requests share a cold read of the stored view
+	ttl      time.Duration // assetsTTL; tests change it
+	gap      time.Duration // assetsMissGap; tests change it
+	forcedAt time.Time     // when a miss last forced a load
+	stored   *assetSnapshot
+	storedAt time.Time
+	reading  singleflight.Group // asset and navigation requests share a cold database read
+}
+
+type assetSnapshot struct {
+	snapshot
+	middlewareCount func() int
 }
 
 type assetsEntry struct {
@@ -243,6 +250,7 @@ func (c *assetsCache) getHaving(ctx context.Context, id int64, load func(context
 	e := c.entry
 	if e != nil && e.done() && e.value == a && time.Since(e.at) >= gap && time.Since(c.forcedAt) >= gap {
 		c.forcedAt = time.Now()
+		c.stored = nil
 		c.start(ctx, load, e)
 	}
 	c.mu.Unlock()
@@ -280,15 +288,72 @@ func (c *assetsCache) start(ctx context.Context, load func(context.Context) (*As
 		defer cancel()
 		value, err := load(loadCtx)
 		at := time.Now()
+		c.mu.Lock()
 		if err != nil && fallback != nil {
 			value, err, at = fallback.value, nil, fallback.at
+		} else if err == nil && value != nil && value.g != nil && c.stored != nil {
+			switch {
+			case value.Now().Equal(c.stored.now):
+				// Reusing a navigation snapshot does not extend its lifetime.
+				at = c.storedAt
+			case value.Now().Before(c.stored.now):
+				// Navigation refreshed the stored graph while asset details were loading.
+				at = time.Time{}
+			}
 		}
-		c.mu.Lock()
 		e.value, e.err, e.at = value, err, at
 		c.mu.Unlock()
 		close(e.ready)
 	}()
 	return e
+}
+
+// readSnapshot shares the stored graph before telemetry verdicts and host sockets are loaded.
+func (c *assetsCache) readSnapshot(ctx context.Context, load func(context.Context) (snapshot, error), staleAfter func(string) time.Duration) (*assetSnapshot, error) {
+	ttl := c.window()
+	cached := func() *assetSnapshot {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if time.Since(c.storedAt) < ttl {
+			return c.stored
+		}
+		return nil
+	}
+	if stored := cached(); stored != nil {
+		return stored, nil
+	}
+
+	result := c.reading.DoChan("", func() (any, error) {
+		if stored := cached(); stored != nil {
+			return stored, nil
+		}
+
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), assetsLoadTimeout)
+		defer cancel()
+		snap, err := load(loadCtx)
+		if err != nil {
+			return nil, err
+		}
+		stored := &assetSnapshot{
+			snapshot: snap,
+			middlewareCount: sync.OnceValue(func() int {
+				return len(build(snap, staleAfter, true, false).middlewareIDs)
+			}),
+		}
+		c.mu.Lock()
+		c.stored, c.storedAt = stored, time.Now()
+		c.mu.Unlock()
+		return stored, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		return r.Val.(*assetSnapshot), nil
+	}
 }
 
 // assetsLoadTimeout bounds one load, which no single request owns.
@@ -308,10 +373,13 @@ func (m *Module) AssetsHaving(ctx context.Context, id int64) (*Assets, error) {
 }
 
 func (m *Module) loadAssets(ctx context.Context) (*Assets, error) {
-	g, _, _, data, err := m.loadGraph(ctx, true, false)
+	reading, err := m.assets.readSnapshot(ctx, m.store.load, m.staleAfterFor)
 	if err != nil {
 		return nil, err
 	}
+	snap := reading.snapshot
+	data, _ := m.statusFor(ctx, &snap)
+	g := m.presentGraph(snap, data, true, false)
 	aliases, err := m.store.aliases(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -374,45 +442,28 @@ func (a *Assets) Relations(id int64) []AssetRelation {
 }
 
 // MiddlewareCount counts visible instances without probing their status or assembling details.
-func (m *Module) MiddlewareCount(ctx context.Context) (int, error) {
+func (m *Module) MiddlewareCount(ctx context.Context) (int, time.Time, error) {
 	c := &m.assets
 	c.mu.Lock()
 	e := c.entry
 	c.mu.Unlock()
-	if e != nil && (!e.done() || time.Since(e.at) < c.window()) {
+	if e != nil && e.done() && time.Since(e.at) < c.window() {
 		a, err := e.wait(ctx)
 		if err != nil {
-			return 0, err
+			return 0, time.Time{}, err
 		}
-		return len(a.g.middlewareIDs), nil
+		return a.MiddlewareCount(), a.Now(), nil
 	}
 
-	// FusionView uses the same joins without reading telemetry or probing hosts.
-	// A cancelled request must not interrupt other viewers sharing a cold read.
-	result := c.counting.DoChan("", func() (any, error) {
-		timeout := assetsLoadTimeout
-		if deadline, ok := ctx.Deadline(); ok {
-			timeout = min(timeout, time.Until(deadline))
-		}
-		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-		defer cancel()
-		return m.FusionView(loadCtx)
-	})
-	select {
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	case r := <-result:
-		if r.Err != nil {
-			return 0, r.Err
-		}
-		g := r.Val.(*fusionView).g
-		// Never roll back to an older view when the shorter asset window ends.
-		if e != nil && e.err == nil && e.value.Now().After(g.now) {
-			g = e.value.g
-		}
-		return len(g.middlewareIDs), nil
+	reading, err := c.readSnapshot(ctx, m.store.load, m.staleAfterFor)
+	if err != nil {
+		return 0, time.Time{}, err
 	}
+	return reading.middlewareCount(), reading.now, nil
 }
+
+// MiddlewareCount counts all visible middleware instances in this reading.
+func (a *Assets) MiddlewareCount() int { return len(a.g.middlewareIDs) }
 
 // Middleware returns every middleware instance, by name and then id; a traced node joined to an
 // Edge-found instance is listed only as that instance.

@@ -14,7 +14,7 @@ import { rangeToIso, TimeRangePicker, useTimeRange } from '../telemetry/common';
 import { coverageQuery, type Coverage } from '../telemetry/metricsApi';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import { useDevices, useHostChanges, type Device } from './api';
-import { Crumbs } from './blocks';
+import { Crumbs, SnapshotTime } from './blocks';
 import { ContainersPanel } from './ContainersPanel';
 import { MachineConflictReview } from './EdgeAgentsSection';
 import { HostLogs } from './HostLogs';
@@ -115,7 +115,10 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
   return (
     <Page>
       <div className="flex flex-col gap-2.5">
-        <Crumbs items={[{ label: t('title'), to: '/devices' }, { label: t('tabs.hosts'), to: `/devices?id=${device.id}` }, { label: device.name }]} />
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <Crumbs items={[{ label: t('title'), to: '/devices' }, { label: t('tabs.hosts'), to: `/devices?id=${device.id}` }, { label: device.name }]} />
+          <SnapshotTime now={now} />
+        </div>
         <header className="flex flex-wrap items-start gap-x-3 gap-y-2.5">
           <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">

@@ -1,5 +1,6 @@
 {
   "title": "设备与中间件",
+  "snapshot": "快照时间",
   "enroll": "接入新机器",
   "edgeRuntime": {
     "host": "主机版 Edge",
