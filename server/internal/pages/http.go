@@ -175,6 +175,9 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 	}
 	rows, err := s.pool.Query(r.Context(), `SELECT `+summaryColumns+`, p.cover, p.access->'header', p.access->'blocks',
 		COALESCE(p.access->>'title_key', ''), COALESCE(p.access->>'summary_key', ''),
+		CASE WHEN p.kind = 'investigation' AND p.source_type = 'report' AND p.status = 'inconclusive'
+			AND r.status = 'inconclusive' AND r.headline = '' AND r.root_cause = '' AND r.no_fault = ''
+			THEN COALESCE(NULLIF(i.labels->>'alertname', ''), i.title) END,
 		`+allowedSourceRefs("p.access->'sources'")+` FROM pages p `+sourceJoins+
 		` WHERE p.deleted_at IS NULL AND `+pageScope+`
 		AND ($4 = '' OR p.source_type = $4) AND ($5::bigint = 0 OR p.source_id = $5)
@@ -193,9 +196,10 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 	for rows.Next() {
 		var p pageSummary
 		var incidentID *int64
+		var reportName *string
 		var header, blocks, cover []byte
 		var allowed []string
-		if err := scanSummary(rows, &p, &incidentID, &cover, &header, &blocks, &p.TitleKey, &p.SummaryKey, &allowed); err != nil {
+		if err := scanSummary(rows, &p, &incidentID, &cover, &header, &blocks, &p.TitleKey, &p.SummaryKey, &reportName, &allowed); err != nil {
 			httpapi.Fail(s.log, w, r, err)
 			return
 		}
@@ -229,6 +233,15 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 		out.Total++
 		if out.Total <= (f.page-1)*pageSize || len(out.Items) == pageSize {
 			continue
+		}
+		if showHeader && reportName != nil && p.Title != "" {
+			subject, suffix := inconclusiveTitle(p.Object, *reportName, p.Language)
+			switch {
+			case p.Title == suffix:
+				p.Title, p.TitleKey = "", "pages.report.title"
+			case subject != "" && p.Title == subject+" · "+suffix:
+				p.Title = subject
+			}
 		}
 		p.Cover, err = visibleCover(cover, visible)
 		if err != nil {

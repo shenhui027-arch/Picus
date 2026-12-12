@@ -1,12 +1,14 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -65,6 +67,68 @@ func TestFilterSnapshotHidesDerivedData(t *testing.T) {
 	}
 	if len(s.Blocks) != 2 || len(s.Header.Badges) != 2 {
 		t.Fatal("filter altered the frozen snapshot")
+	}
+}
+
+func TestGalleryInconclusiveReportTitle(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	s := New(pool, slog.New(slog.NewTextHandler(io.Discard, nil)), 180, 1)
+	viewer := auth.User{Role: "viewer"}
+	for _, tc := range []struct {
+		name, lang, incident, alert, currentAlert, object, headline, want, key string
+	}{
+		{name: "incident", lang: "zh-CN", incident: "数据源 Alertmanager 不可用", object: "alertmanager", want: "alertmanager 数据源 Alertmanager 不可用"},
+		{name: "alert", lang: "zh-TW", incident: "逾時", alert: "HighLatency", object: "checkout", want: "checkout HighLatency"},
+		{name: "object prefix", lang: "en", incident: "checkout timed out", object: "checkout", want: "checkout timed out"},
+		{name: "saved headline", lang: "en", incident: "Timeout", headline: "Timeout · No conclusion reached", want: "Timeout · No conclusion reached"},
+		{name: "renamed alert", lang: "en", alert: "Timeout", currentAlert: "HighLatency", want: "Timeout · No conclusion reached"},
+		{name: "no subject", lang: "en", key: "pages.report.title"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var id int64
+			err := pool.QueryRow(ctx, `WITH incident AS (
+				INSERT INTO incidents(group_key, title, labels, severity, status, started_at, last_seen_at)
+				VALUES ($1, $2, jsonb_build_object('alertname', $3::text), 'P2', 'firing', now(), now()) RETURNING id)
+				INSERT INTO investigation_reports(incident_id, trigger, status, headline)
+				SELECT id, 'auto', 'inconclusive', $4 FROM incident RETURNING id`,
+				tc.name, tc.incident, cmp.Or(tc.currentAlert, tc.alert), tc.headline).Scan(&id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := "report:" + strconv.FormatInt(id, 10)
+			source := testSource("report", `{}`)
+			source.SourceID = id
+			sources := map[string]Source{ref: source}
+			doc := FromReport(ReportPage{ReportRef: ref, Status: "inconclusive", Title: tc.incident,
+				AlertName: tc.alert, Object: tc.object, Headline: tc.headline}, sources, tc.lang, false)
+			snapshot, err := Resolve(doc, tc.lang, sources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+				return s.Publish(ctx, tx, Publication{Kind: "investigation", SourceType: "report", SourceID: id,
+					Status: "inconclusive", Language: tc.lang, Object: tc.object, Actor: "system",
+					PublishKey: "initial", Document: doc, Snapshot: snapshot})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			path := "/api/v1/pages?source=report&source_id=" + strconv.FormatInt(id, 10) + "&q=" + url.QueryEscape(snapshot.Header.Title)
+			s.gallery(w, httptest.NewRequest("GET", path, nil), viewer)
+			var list galleryResult
+			if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list.Items) != 1 {
+				t.Fatalf("search by full title: %s (%v)", w.Body, err)
+			}
+			item := list.Items[0]
+			if item.Title != tc.want || item.TitleKey != tc.key {
+				t.Fatalf("gallery title = %q (%q), want %q (%q)", item.Title, item.TitleKey, tc.want, tc.key)
+			}
+			detail, err := readVersion(ctx, pool, item.ID, 0, viewer)
+			if err != nil || detail.Title != snapshot.Header.Title {
+				t.Fatalf("detail title = %q, want %q (%v)", detail.Title, snapshot.Header.Title, err)
+			}
+		})
 	}
 }
 
