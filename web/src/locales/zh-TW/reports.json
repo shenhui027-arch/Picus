@@ -44,6 +44,7 @@
     "softDeleteNotice": "已軟刪除「{{title}}」，7 天內可恢復。",
     "dismiss": "關閉",
     "loadFailed": "報告列表讀取失敗",
+    "stale": "重新整理失敗，目前顯示上一次讀取的報告。",
     "loadFailedHint": "請檢查網路或服務狀態後重試。",
     "retry": "重試",
     "emptyTitle": "還沒有生成任何報告",

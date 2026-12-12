@@ -44,7 +44,7 @@ import { buildPhaseTimeline, hasPhaseTimeline, type PostmortemPhase } from './ph
 
 type AnyBlock = ResolvedBlock | CoverBlock;
 
-function cleanCoverSummary(raw: string): string {
+export function cleanCoverSummary(raw: string): string {
   return raw
     .replace(/\{\{[^}]+\}\}/g, '')
     .replace(/\{[a-zA-Z0-9_.-]+\}/g, '')
@@ -206,7 +206,7 @@ function coverWeight(block: AnyBlock): 0 | 1 | 2 {
   }
 }
 
-function pickCoverBlocks(snapshot?: PageSnapshot, cover?: CoverBlock[] | null) {
+export function pickCoverBlocks(snapshot?: PageSnapshot, cover?: CoverBlock[] | null) {
   const blocks: ReadonlyArray<AnyBlock> =
     snapshot?.blocks && snapshot.blocks.length > 0 ? snapshot.blocks : (cover ?? []);
 
@@ -1727,7 +1727,7 @@ function CoverRows({ rows }: { rows: { label: string; value: ReactNode }[] }) {
   );
 }
 
-function CoverMiniVisual({ block }: { block: AnyBlock }) {
+export function CoverMiniVisual({ block }: { block: AnyBlock }) {
   const { t } = useTranslation('reports');
   const { resolveSliceLabel } = usePageLabels();
   const data = block.data;
@@ -1948,12 +1948,6 @@ export const reportCardClass = cx(
   'transition-[border-color,box-shadow,transform] motion-base motion-reduce:transition-none',
   'hover:-translate-y-px hover:border-line-strong hover:shadow-[0_12px_32px_-16px_rgba(0,0,0,0.55)]',
   'has-[h3_a:focus-visible]:border-accent-fg has-[button.report-card-hit:focus-visible]:border-accent-fg',
-);
-
-/** Secondary actions stay out of the way until the card is hovered or focused; always shown on touch. */
-export const cardActionsClass = cx(
-  'flex shrink-0 items-center gap-1.5 opacity-0 transition-opacity motion-fast sm:gap-0.5',
-  'group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
 );
 
 /**
