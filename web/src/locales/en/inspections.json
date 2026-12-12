@@ -31,7 +31,7 @@
   "list": {
     "failed": "The inspections could not be loaded",
     "empty": "No inspections yet",
-    "emptyHint": "Run scheduled read-only checks on your hosts and surface findings automatically.",
+    "emptyHint": "Choose devices and checks to generate reports on a schedule.",
     "task": "Task",
     "interval": "Schedule",
     "lastRun": "Last run",
@@ -138,21 +138,25 @@
     "running": "Inspecting…",
     "failed": "This run did not finish",
     "empty": "There were no devices to inspect",
-    "problems": "{{problems}} to look at, {{ok}} fine",
-    "allOk_one": "{{count}} check, fine",
-    "allOk_other": "All {{count}} checks fine",
-    "nodata": "{{count}} without data",
+    "allOk_one": "1 check passed",
+    "allOk_other": "All {{count}} checks passed",
     "join": ", ",
     "manual": "Run by {{name}}",
     "schedule": "Scheduled",
-    "took": "Took {{span}}"
+    "took": "Took {{span}}",
+    "passRate": "Pass rate (assessed)",
+    "coverage": "Device coverage",
+    "partial_one": "Showing the only result received so far",
+    "partial_other": "Showing {{count}} results received so far"
   },
   "report": {
     "failed": "The report could not be loaded",
     "never": "It has not run yet",
-    "onlyProblems": "Only problems",
-    "noProblems": "Nothing needs attention this time",
-    "more": "+{{count}}"
+    "more": "+{{count}}",
+    "all": "All",
+    "problems": "Issues",
+    "noMatches": "No checks match this filter",
+    "device": "Device"
   },
   "history": {
     "failed": "The past runs could not be loaded",
