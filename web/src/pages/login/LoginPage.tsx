@@ -8,7 +8,7 @@ import { AuthLayout } from './AuthLayout';
 export function LoginPage() {
   const { t } = useTranslation('auth', { keyPrefix: 'login' });
   const login = useLogin();
-  const info = usePublicInfo();
+  const site = usePublicInfo().data?.site.name.trim();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [visible, setVisible] = useState(false);
@@ -34,7 +34,7 @@ export function LoginPage() {
     <AuthLayout>
       <h1>{t('title')}</h1>
       {/* Which installation this is: people who run several sites check it before typing a password. */}
-      {info.data?.site.name && <p className="signin-site">{info.data.site.name}</p>}
+      {site && <p className="signin-site">{site}</p>}
       <form ref={form} onSubmit={submit} className="signin-form">
         <Field label={t('username')}>
           {control => <Input {...control} size="lg" name="username" autoComplete="username" autoFocus required value={username} onChange={event => setUsername(event.target.value)} />}
