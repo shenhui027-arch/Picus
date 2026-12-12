@@ -26,7 +26,6 @@
   "latestMark": "（最新）",
   "historyCount": "歷史報告 {{count}} 份",
   "loading": "正在載入根因報告",
-  "loadingOlder": "正在載入這份歷史報告",
   "loadFailed": "根因報告讀取失敗",
   "retry": "重試",
   "neverInvestigated": "這個事件還沒有調查過。",
@@ -70,7 +69,7 @@
     }
   },
   "group": {
-    "reportSource": "故障組 #{{group}} · 主事件 #{{incident}}",
+    "faultGroup": "故障組",
     "viewReport": "檢視故障組報告 #{{id}}",
     "ownHint": "為事件 #{{id}} 新建調查報告，保留原故障組報告。",
     "coveredBy": "本次調查已包含事件 #{{id}}。",
@@ -530,6 +529,15 @@
     "topPick": "演算法首選：{{object}}"
   },
   "panel": {
+    "report": "報告",
+    "linkedIncident": "關聯事件",
+    "reportTitle": "報告 #{{id}}",
+    "invalidReport": "無法核實這份報告的關聯事件。",
+    "invalidLink": "連結中的報告編號無效",
+    "showCurrent": "檢視當前事件調查",
+    "linkedElsewhere": "這份報告當前關聯事件 #{{incident}}。",
+    "openLinked": "前往事件 #{{id}} 檢視報告",
+    "humanConfirmed": "已人工確認",
     "statEvidence": "依據",
     "statGaps": "缺口",
     "statChecks": "推翻核對",
@@ -540,7 +548,7 @@
     "refutationChecks": "推翻檢查清單",
     "normalEvidence": "正常依據（{{count}} 項）",
     "emptyEvidence": "無結果依據（{{count}} 項）",
-    "gapsFold": "待補充與缺口（{{count}} 項）",
+    "gapsFold": "證據缺口（{{count}} 項）",
     "viewTopology": "相關拓撲",
     "impactTitle": "影響與範圍",
     "algorithmTop": "演算法首選 {{object}}",
