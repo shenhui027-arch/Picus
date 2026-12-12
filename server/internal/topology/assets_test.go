@@ -112,7 +112,7 @@ func TestAssetIncidentHostAndPortEvidence(t *testing.T) {
 	f.edge(10, 3, 1, "runs_on", nil, 0)
 	f.edge(11, 4, 1, "runs_on", nil, 0)
 	read := func() *Assets {
-		return newAssets(build(f.snap, staleAfter, true, false), []aliasRow{{NodeID: 1, Value: "10.0.0.1"}}, nil, statusData{})
+		return newAssets(build(f.snap, staleAfter, true, false), []aliasRow{{NodeID: 1, Value: "10.0.0.1"}, {NodeID: 2, Value: "/dev/sda"}}, nil, statusData{})
 	}
 	a := read()
 	check := func(service string, labels map[string]string, want map[int64]bool) {
@@ -126,6 +126,15 @@ func TestAssetIncidentHostAndPortEvidence(t *testing.T) {
 	check("", map[string]string{"host": "host-a", "instance": "10.0.0.1:9100"}, map[int64]bool{1: false})
 	check("", map[string]string{"device": "731", "instance": "cache:6399"}, map[int64]bool{1: false, 3: true})
 	check("checkout", map[string]string{"instance": "host-a:9100"}, map[int64]bool{1: false, 4: false})
+
+	// An explicit out-of-range ID is still device evidence. Never bind ParseInt's saturated
+	// result to a real host, or silently turn the host hint into a confirmed match.
+	check("cache", map[string]string{"device": "9223372036854775807", "host": "host-a"}, map[int64]bool{1: true, 3: true})
+	a.incidentIndex.devices[9223372036854775807] = 2
+	check("", map[string]string{"device": "9223372036854775807"}, map[int64]bool{2: false})
+	check("cache", map[string]string{"device": "9223372036854775808", "host": "host-a"}, map[int64]bool{1: true, 3: true})
+	check("", map[string]string{"device": "/dev/sda"}, map[int64]bool{2: false})
+
 	f.node(5, "middleware", "cache", 1)
 	f.snap.nodes[4].Attrs["port"] = 6380
 	f.edge(12, 5, 1, "runs_on", nil, 0)
