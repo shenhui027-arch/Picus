@@ -8,9 +8,9 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { useIsAdmin } from '../../lib/session';
 import { Badge, Button, ChartSkeleton, EmptyState, FilterSelect, IconButton, InfoTip, Panel, PinnedPage, Segmented, Tooltip } from '../../ui';
 import { buildOverlaySeries } from './anomalyOverlay';
-import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
+import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader } from './ExploreTabs';
-import { hostMatcher, withSelector } from './links';
+import { hostMatcher, serviceCallsQuery, withSelector } from './links';
 import { coverageQuery, fetchHosts, panelsQuery, rangeQuery, refreshCapabilities, seriesName, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
 import { DialectsView } from './dialects/DialectsView';
@@ -197,10 +197,20 @@ export function MetricsPage() {
       return next;
     }, { replace: true });
   }, [setParams]);
-  const adhoc = params.get('query')?.trim() ?? '';
-  const adhocUpper = params.get('upper')?.trim() ?? '';
-  const adhocUnit = params.get('unit')?.trim() || 'number';
-  const adhocTitle = params.get('title')?.trim() ?? '';
+  // A service's call rate is a separate PromQL card. The host selector only affects host panels.
+  const config = useTelemetryConfig();
+  const traceMetrics = config.data?.trace_metrics;
+  const service = params.get('service') ?? '';
+  const namespace = params.get('namespace') ?? '';
+  const environment = params.get('environment') ?? '';
+  const identity = [service, namespace, environment].filter(Boolean).join(' / ');
+  const explicit = params.get('query')?.trim();
+  const serviceQuery = service && traceMetrics ? serviceCallsQuery(traceMetrics, service, namespace, environment) : '';
+  const adhoc = explicit || serviceQuery;
+  const adhocUpper = explicit ? params.get('upper')?.trim() : '';
+  const isServiceQuery = !!serviceQuery && adhoc === serviceQuery;
+  const adhocUnit = params.get('unit')?.trim() || (isServiceQuery ? 'rps' : 'number');
+  const adhocTitle = params.get('title')?.trim() || (isServiceQuery ? t('metrics.serviceCalls', { service: identity }) : '');
   const adhocPanel = useMemo<MetricPanel>(() => ({ id: 'query', title: adhocTitle || t('metrics.queryTitle'), query: adhoc, unit: adhocUnit as MetricPanel['unit'], legend: '' }), [adhoc, adhocTitle, adhocUnit, t]);
   const closeAdhoc = () => {
     setParams(previous => {
@@ -209,6 +219,10 @@ export function MetricsPage() {
       next.delete('upper');
       next.delete('unit');
       next.delete('title');
+      next.delete('service');
+      next.delete('namespace');
+      next.delete('environment');
+      next.delete('service_scope');
       return next;
     }, { replace: true });
   };
@@ -249,7 +263,7 @@ export function MetricsPage() {
   const watched = adhoc || (host && hostLabel ? `{${hostMatcher(hostLabel, host)}}` : '');
   usePageSubject(watched ? { kind: 'metric_query', id: watched, name: adhoc || host, range: rangeToIso(range) } : null);
 
-  useAutoRefresh(refresh, refreshSeconds);
+  useAutoRefresh(refresh, fixed || view !== 'panels' ? 0 : refreshSeconds);
 
   const hosts = useQuery({
     queryKey: ['telemetry', 'metrics', 'hosts', hostLabel, panels.data?.host_metric, range.start, range.end, refreshSeq],
@@ -333,22 +347,29 @@ export function MetricsPage() {
             view === 'panels' && (
               <>
                 <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />
-                <FilterSelect
+                {!fixed && <FilterSelect
                   label={t('metrics.autoRefresh')}
                   value={String(refreshSeconds)}
                   onChange={value => setRefreshSeconds(Number(value))}
                   options={refreshOptions.map(option => ({ value: String(option.seconds), label: t(`metrics.refreshOptions.${option.key}`) }))}
-                />
+                />}
               </>
             )
           }
           run={
-            <Button onClick={() => (view === 'dialects' ? void retryProbe() : handleRefresh())}>
+            <Button variant="primary" onClick={() => (view === 'dialects' ? void retryProbe() : handleRefresh())}>
               <RefreshCw size={14} aria-hidden className={isRefreshing ? 'animate-spin' : ''} />
               {t('common.refresh')}
             </Button>
           }
-        />
+        >
+          {view === 'panels' && service && !config.isPending && !adhoc && (
+            <div role="status" className="flex min-w-0 items-center gap-1 text-xs text-muted">
+              <span className="[overflow-wrap:anywhere]">{t('metrics.noServiceCalls', { service: identity })}</span>
+              <IconButton label={t('scope.remove', { name: identity })} onClick={closeAdhoc}><X size={13} aria-hidden /></IconButton>
+            </div>
+          )}
+        </ExploreHeader>
       }
       scrollKey={view}
     >
@@ -376,6 +397,7 @@ export function MetricsPage() {
             )}
           </div>
         )}
+        {adhoc && <h2 className="mt-1 text-sm font-semibold [overflow-wrap:anywhere]">{t('metrics.devicePanels', { host: host || t('metrics.allDevices') })}</h2>}
         {panels.isError && !panels.data ? (
           <Panel>
             <SourceErrorState error={panels.error} onRetry={() => void retryProbe()} />

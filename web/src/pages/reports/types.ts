@@ -220,6 +220,7 @@ export interface GalleryResult {
 }
 
 export interface PageDetail extends PageSummary {
+  display_title?: string;
   brief_series?: boolean;
   version: number;
   version_path: string;

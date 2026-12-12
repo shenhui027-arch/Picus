@@ -33,7 +33,7 @@ function MetricChart({ family, metric, sel, range }: { family: string; metric: C
       <div className="flex items-baseline gap-2">
         <h4 className="min-w-0 flex-1 truncate text-xs text-muted">{title}</h4>
         {latest != null && <span className="shrink-0 text-[13px] font-semibold tabular-nums">{formatUnit(latest, metric.unit)}</span>}
-        <Link to={metricsHref(query)} aria-label={t('pack.openMetric', { metric: title })} className="motion-fast shrink-0 self-center rounded p-0.5 text-dim transition-colors hover:text-fg">
+        <Link to={metricsHref(query, undefined, { from: range.start, to: range.end })} aria-label={t('pack.openMetric', { metric: title })} className="motion-fast shrink-0 self-center rounded p-0.5 text-dim transition-colors hover:text-fg">
           <ChartLine size={13} aria-hidden />
         </Link>
       </div>

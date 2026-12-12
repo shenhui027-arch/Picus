@@ -451,6 +451,10 @@
     "openIncident": "Open incident",
     "gapBadge_one": "{{count}} gap to verify",
     "gapBadge_other": "{{count}} gaps to verify",
+    "incidentWindow": "Investigation window",
+    "inconclusive": "Inconclusive · Insufficient evidence",
+    "candidate": "Root cause candidate",
+    "openGaps": "Missing evidence",
     "keyEvidence": "Key abnormal evidence",
     "keyChecks": "Refutation checks"
   },

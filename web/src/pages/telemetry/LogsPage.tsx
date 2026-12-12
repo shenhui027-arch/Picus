@@ -7,8 +7,8 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Button, buttonClass, Drawer, EmptyState, IconButton, Input, Panel, PinnedPage, StatusPill, Tooltip } from '../../ui';
-import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, isErrorLevel, isWarnLevel, logLevelTone, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
-import { ExploreHeader } from './ExploreTabs';
+import { errorMessage, fixedRange, GrafanaLink, isErrorLevel, isWarnLevel, logLevelTone, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
+import { ExploreHeader, exploreTabParams } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
 import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
 import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchVolume, logLimit, logPageSizes, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
@@ -321,23 +321,17 @@ function LogRow({
   onToggle,
   onOpenTrace,
   timeZone,
-  rangeSeconds,
+  traceSearch,
 }: {
   line: LogLine;
   expanded: boolean;
   onToggle: () => void;
   onOpenTrace: (traceId: string) => void;
   timeZone: string | undefined;
-  rangeSeconds?: number;
+  traceSearch: string;
 }) {
   const { t } = useTranslation('telemetry');
   const traceId = line.trace_id || line.labels.trace_id;
-  const traceParams = useMemo(() => {
-    if (!traceId) return '';
-    const search = new URLSearchParams({ trace: traceId });
-    if (rangeSeconds && rangeSeconds !== defaultRangeSeconds) search.set('range', String(rangeSeconds));
-    return search.toString();
-  }, [traceId, rangeSeconds]);
 
   return (
     <>
@@ -406,7 +400,7 @@ function LogRow({
               ))}
             </dl>
             {traceId && (
-              <Link to={`/explore?tab=traces&${traceParams}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
+              <Link to={`/explore?${traceSearch}&trace=${encodeURIComponent(traceId)}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
                 {t('logs.table.viewTrace')}
               </Link>
             )}
@@ -417,7 +411,7 @@ function LogRow({
   );
 }
 
-function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQueryResult>; rangeSeconds?: number; onReset?: () => void }) {
+function LogTable({ logs, traceSearch, onReset }: { logs: UseQueryResult<LogQueryResult>; traceSearch: string; onReset?: () => void }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -456,7 +450,7 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
                   key={id}
                   line={line}
                   timeZone={timeZone}
-                  rangeSeconds={rangeSeconds}
+                  traceSearch={traceSearch}
                   expanded={expanded === id}
                   onToggle={() => setExpanded(expanded === id ? null : id)}
                   onOpenTrace={setDrawerTraceId}
@@ -484,7 +478,7 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
         actions={
           drawerTraceId && (
             <Link
-              to={`/explore?tab=traces&trace=${encodeURIComponent(drawerTraceId)}`}
+              to={`/explore?${traceSearch}&trace=${encodeURIComponent(drawerTraceId)}`}
               className={buttonClass({ size: 'sm' })}
             >
               {t('logs.table.viewTrace')}
@@ -526,7 +520,6 @@ export function LogsPage() {
       queryKey: ['telemetry', 'log-label', label, serviceSelector, range.start, range.end],
       queryFn: () => fetchLogLabelValues(label, range, serviceSelector),
       enabled: !config.isPending && (label === 'service_namespace' ? !!requestedNamespace : !!requestedEnvironment),
-      placeholderData: keepPreviousData,
       staleTime: 60_000,
       retry: false,
     })),
@@ -585,7 +578,6 @@ export function LogsPage() {
     startTransition(() => {
       setSeconds(value);
       const next = new URLSearchParams(params);
-      next.set('q', applied);
       next.set('range', String(value));
       next.delete('from');
       next.delete('to');
@@ -597,7 +589,6 @@ export function LogsPage() {
   const changeFixed = (window: TimeRange) => {
     startTransition(() => {
       const next = new URLSearchParams(params);
-      next.set('q', applied);
       next.set('from', String(window.start));
       next.set('to', String(window.end));
       next.delete('range');
@@ -650,7 +641,7 @@ export function LogsPage() {
           range={<TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />}
           run={<Button type="submit" form="logs-query" variant="primary" disabled={!queryReady}>{t('explore.run')}</Button>}
         >
-          {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn">
+          {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn [overflow-wrap:anywhere]">
             {t('scope.partial', { scope: [service, scope.namespace, scope.environment].filter(Boolean).join(' / ') })}
           </p>}
         </ExploreHeader>
@@ -675,7 +666,7 @@ export function LogsPage() {
                   : undefined
               }
             />
-            <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
+            <LogTable logs={logs} traceSearch={exploreTabParams(params, 'logs', 'traces', serviceLabel).toString()} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
             {logs.data && (pages.page > 0 || !!logs.data.next_cursor) && (
               <Pager
                 page={pages.page}

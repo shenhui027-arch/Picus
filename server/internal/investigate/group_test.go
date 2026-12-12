@@ -187,6 +187,50 @@ func TestGroupIsInvestigatedOnceAfterTheWait(t *testing.T) {
 	}
 }
 
+func TestIncidentStatusesPreferOwnThenCovered(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("node") }))
+	testModule.SetGrouping(time.Hour, time.Hour)
+	host := unique("node")
+	now := time.Now().Add(-time.Minute)
+	a := alert(t, "HostDown", now, false, "host", host, "severity", "critical")
+	b := alert(t, "DiskErrors", now.Add(time.Second), false, "host", host, "severity", "warning")
+	c := alert(t, "HighLoad", now.Add(2*time.Second), false, "host", host, "severity", "warning")
+	// The automatic report saw only a and b. A later manual report belongs to a alone.
+	if _, err := testPool.Exec(t.Context(), `UPDATE investigation_reports SET status = 'confirmed',
+		reason_params = jsonb_build_object('seen', jsonb_build_array($1::bigint, $2::bigint))
+		WHERE incident_id = $1`, a, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(t.Context(), `INSERT INTO investigation_reports (incident_id, trigger, status)
+		VALUES ($1, 'manual', 'skipped')`, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(t.Context(), `UPDATE fault_groups SET primary_incident_id = $2 WHERE id = $1`, groupIDOfIncident(t, a), b); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/investigations/status?incident_ids="
+	status, body := api(t, "viewer", "GET", path+fmt.Sprintf("%d,%d,%d,%d", c, a, b, b), nil)
+	if status != http.StatusOK {
+		t.Fatalf("statuses: %d %s", status, body)
+	}
+	got := decode[struct {
+		Statuses map[int64]string `json:"statuses"`
+	}](t, body).Statuses
+	if len(got) != 2 || got[a] != StatusSkipped || got[b] != StatusConfirmed {
+		t.Fatalf("want own skipped on %d, covered on %d and absent on %d, got %v", a, b, c, got)
+	}
+	if status, _ := api(t, "", "GET", path+"1", nil); status != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status: %d", status)
+	}
+	status, body = api(t, "viewer", "GET", path, nil)
+	if status != http.StatusOK || decode[map[string]map[int64]string](t, body)["statuses"] == nil {
+		t.Fatalf("empty batch: %d %s", status, body)
+	}
+	if status, _ := api(t, "viewer", "GET", path+strings.Repeat("1,", 100)+"2", nil); status != http.StatusBadRequest {
+		t.Fatalf("overlong batch: %d", status)
+	}
+}
+
 func largeGroup(t *testing.T) (groupID, primary, last int64) {
 	t.Helper()
 	ctx := t.Context()

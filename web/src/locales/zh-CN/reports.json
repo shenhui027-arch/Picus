@@ -447,6 +447,10 @@
     "moreActions": "更多操作",
     "openIncident": "前往原事件",
     "gapBadge": "待核对缺口 · {{count}}",
+    "incidentWindow": "调查时间窗",
+    "inconclusive": "证据不足，未能确定根因",
+    "candidate": "根因候选",
+    "openGaps": "待补充的证据",
     "keyEvidence": "关键异常证据",
     "keyChecks": "反证核对"
   },

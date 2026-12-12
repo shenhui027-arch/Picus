@@ -46,6 +46,7 @@
     }
   },
   "explore": {
+    "hostNotApplied": "调用链未按主机 {{host}} 筛选",
     "title": "数据探索",
     "tabs": {
       "metrics": "指标",
@@ -222,6 +223,9 @@
     "allDevices": "全部设备",
     "noPanels": "指标数据源里没有主机指标",
     "noData": "这段时间没有数据",
+    "serviceCalls": "服务请求速率 · {{service}}",
+    "noServiceCalls": "缺少服务调用指标配置，未按 {{service}} 筛选主机面板。",
+    "devicePanels": "主机指标 · {{host}}",
     "queryTitle": "查询",
     "queryClose": "关闭查询",
     "anomalyCompare": "当前值与基线上界",
@@ -331,7 +335,9 @@
       "durationScope": "耗时口径",
       "scopeTrace": "整条链",
       "scopeSpan": "单个跨度",
-      "traceIdPlaceholder": "直接跳转 Trace ID",
+      "traceIdPlaceholder": "按 Trace ID 打开",
+      "instance": "实例",
+      "openTrace": "打开",
       "tagKey": "属性名",
       "tagValue": "属性值",
       "applyTag": "添加条件",
@@ -719,7 +725,7 @@
     "title": "服务作用域",
     "saveTitle": "保存服务作用域",
     "dimensions": {
-      "namespace": "Namespace",
+      "namespace": "命名空间",
       "environment": "环境"
     },
     "kinds": {

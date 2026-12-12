@@ -235,7 +235,7 @@ function CandidateRow({
   const cleanReason = extractInlineRefs(reason ?? '');
 
   return (
-    <li className={cx('rounded-lg border px-3 py-2', selected ? 'border-accent-fg/30 bg-accent-soft/35' : 'border-line')}>
+    <li className="border-b border-line py-2 last:border-0">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <button
           type="button"
@@ -405,15 +405,13 @@ export function RcaCandidates({ report, step }: { report: Report; step: Step | n
   const maxBar = Math.max(1, ...candidates.map(c => candidateBarScore(c).bar ?? 0));
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="investigation-heading">
-          {leads ? t('leadsTitle') : t('title')}
-          {!none && candidates.length > 0 && <span className="ml-1.5 font-mono font-normal text-dim">({candidates.length})</span>}
-          <Truncated report={report} field="ruled_out" />
-        </h3>
-      </div>
-      {leads && <p className="m-0 rounded-md border border-warn/35 bg-warn-soft/40 px-2.5 py-1.5 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
+    <div className={none && !leads ? 'flex flex-wrap items-baseline gap-x-4 gap-y-1' : 'flex flex-col gap-1.5'}>
+      <h3 className="investigation-heading mb-0">
+        {leads ? t('leadsTitle') : none || insufficient ? t('analysisTitle') : t('title')}
+        {!none && candidates.length > 0 && <span className="ml-2 text-xs font-normal tabular-nums text-muted">{candidates.length}</span>}
+        <Truncated report={report} field="ruled_out" />
+      </h3>
+      {leads && <p className="m-0 text-[13px] text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
       <ScopeConflicts items={data.ambiguous_scope} />
       {insufficient ? (
         <p className="m-0 text-[13px] text-warn">{rcaVerdictText(data, t)}</p>
@@ -428,7 +426,7 @@ export function RcaCandidates({ report, step }: { report: Report; step: Step | n
         </p>
       ) : null}
       {none || candidates.length === 0 ? null : (
-        <ol className="@container m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
+        <ol className="@container m-0 list-none p-0 text-[13px] leading-[22px]">
           {candidates.map((candidate, index) => (
             <CandidateRow
               key={candidate.id ?? index}

@@ -165,7 +165,7 @@ function Jumps({ service, range }: { service: Service; range: TimeRange }) {
   const context = { namespace: service.namespace, environment: service.environment, from: range.start, to: range.end };
   return (
     <div className="flex flex-wrap gap-2">
-      <JumpLink to={traced && traceMetrics ? metricsHref(serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment)) : null} reason={t('service.jump.metricsNone')}>
+      <JumpLink to={traced && traceMetrics ? metricsHref(serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment), undefined, { service: service.name, ...context }) : null} reason={t('service.jump.metricsNone')}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
       <JumpLink to={scopedLogsHref({ service: service.name, ...context })}>

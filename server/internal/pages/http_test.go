@@ -77,10 +77,11 @@ func TestGalleryInconclusiveReportTitle(t *testing.T) {
 	viewer := auth.User{Role: "viewer"}
 	for _, tc := range []struct {
 		name, lang, incident, alert, currentAlert, object, headline, want, key string
+		shortens                                                               bool
 	}{
-		{name: "incident", lang: "zh-CN", incident: "数据源 Alertmanager 不可用", object: "alertmanager", want: "数据源 Alertmanager 不可用"},
-		{name: "alert", lang: "zh-TW", incident: "逾時", alert: "HighLatency", object: "checkout", want: "HighLatency"},
-		{name: "object prefix", lang: "en", incident: "checkout timed out", object: "checkout", want: "checkout timed out"},
+		{name: "incident", lang: "zh-CN", incident: "数据源 Alertmanager 不可用", object: "alertmanager", want: "数据源 Alertmanager 不可用", shortens: true},
+		{name: "alert", lang: "zh-TW", incident: "逾時", alert: "HighLatency", object: "checkout", want: "HighLatency", shortens: true},
+		{name: "object prefix", lang: "en", incident: "checkout timed out", object: "checkout", want: "checkout timed out", shortens: true},
 		{name: "saved headline", lang: "en", incident: "Timeout", headline: "Timeout · No conclusion reached", want: "Timeout · No conclusion reached"},
 		{name: "renamed alert", lang: "en", alert: "Timeout", currentAlert: "HighLatency", want: "Timeout · No conclusion reached"},
 		{name: "no subject", lang: "en", key: "pages.report.title"},
@@ -107,9 +108,14 @@ func TestGalleryInconclusiveReportTitle(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-				return s.Publish(ctx, tx, Publication{Kind: "investigation", SourceType: "report", SourceID: id,
+				published := Publication{Kind: "investigation", SourceType: "report", SourceID: id,
 					Status: "inconclusive", Language: tc.lang, Object: tc.object, Actor: "system",
-					PublishKey: "initial", Document: doc, Snapshot: snapshot})
+					PublishKey: "initial", Document: doc, Snapshot: snapshot}
+				if err := s.Publish(ctx, tx, published); err != nil {
+					return err
+				}
+				published.PublishKey = "second"
+				return s.Publish(ctx, tx, published)
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -125,8 +131,24 @@ func TestGalleryInconclusiveReportTitle(t *testing.T) {
 				t.Fatalf("gallery title = %q (%q), want %q (%q)", item.Title, item.TitleKey, tc.want, tc.key)
 			}
 			detail, err := readVersion(ctx, pool, item.ID, 0, viewer)
-			if err != nil || detail.Title != snapshot.Header.Title {
-				t.Fatalf("detail title = %q, want %q (%v)", detail.Title, snapshot.Header.Title, err)
+			if err != nil || detail.Title != snapshot.Header.Title || detail.TitleKey != snapshot.Header.TitleKey ||
+				detail.Snapshot.Header.Title != snapshot.Header.Title {
+				t.Fatalf("detail title = %q (%q), snapshot title = %q, want %q (%q) (%v)",
+					detail.Title, detail.TitleKey, detail.Snapshot.Header.Title, snapshot.Header.Title, snapshot.Header.TitleKey, err)
+			}
+			wantDisplayTitle := ""
+			if tc.shortens {
+				wantDisplayTitle = tc.want
+			}
+			if detail.DisplayTitle != wantDisplayTitle {
+				t.Fatalf("detail display title = %q, want %q", detail.DisplayTitle, wantDisplayTitle)
+			}
+			for _, version := range []int64{1, int64(detail.Version)} {
+				saved, err := readVersion(ctx, pool, item.ID, version, viewer)
+				if err != nil || saved.Title != snapshot.Header.Title || saved.DisplayTitle != "" {
+					t.Fatalf("version %d title = %q, display title = %q, want %q and empty (%v)",
+						version, saved.Title, saved.DisplayTitle, snapshot.Header.Title, err)
+				}
 			}
 		})
 	}

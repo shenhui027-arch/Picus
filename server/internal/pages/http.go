@@ -156,6 +156,10 @@ const sourceJoins = ` LEFT JOIN investigation_reports r ON r.id = p.report_id
 
 const pageScope = `p.min_role = ANY($1::text[]) AND (p.visibility = 'platform' OR p.owner_id = $2 OR $3) AND ` + livePageSource
 
+const inconclusiveReportNameSQL = `CASE WHEN p.kind = 'investigation' AND p.source_type = 'report' AND p.status = 'inconclusive'
+	AND r.status = 'inconclusive' AND r.headline = '' AND r.root_cause = '' AND r.no_fault = ''
+	THEN COALESCE(NULLIF(i.labels->>'alertname', ''), i.title) END`
+
 func allowedSourceRefs(sources string) string {
 	return `ARRAY(SELECT s.ref FROM jsonb_to_recordset(` + sources + `) AS s(
 		ref text, min_role text, source_type text, source_id bigint, owner_id bigint) WHERE ` + permittedSource + `)`
@@ -175,9 +179,7 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 	}
 	rows, err := s.pool.Query(r.Context(), `SELECT `+summaryColumns+`, p.cover, p.access->'header', p.access->'blocks',
 		COALESCE(p.access->>'title_key', ''), COALESCE(p.access->>'summary_key', ''),
-		CASE WHEN p.kind = 'investigation' AND p.source_type = 'report' AND p.status = 'inconclusive'
-			AND r.status = 'inconclusive' AND r.headline = '' AND r.root_cause = '' AND r.no_fault = ''
-			THEN COALESCE(NULLIF(i.labels->>'alertname', ''), i.title) END,
+		`+inconclusiveReportNameSQL+`,
 		`+allowedSourceRefs("p.access->'sources'")+` FROM pages p `+sourceJoins+
 		` WHERE p.deleted_at IS NULL AND `+pageScope+`
 		AND ($4 = '' OR p.source_type = $4) AND ($5::bigint = 0 OR p.source_id = $5)
@@ -234,15 +236,11 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 		if out.Total <= (f.page-1)*pageSize || len(out.Items) == pageSize {
 			continue
 		}
-		if showHeader && reportName != nil && p.Title != "" {
-			subject, suffix := inconclusiveTitle(p.Object, *reportName, p.Language)
-			switch {
-			case p.Title == suffix:
-				p.Title, p.TitleKey = "", "pages.report.title"
-			case subject != "" && p.Title == subject+" · "+suffix:
-				p.Title = subject
-				if name := strings.TrimSpace(*reportName); name != "" && subject == p.Object+" "+name {
-					p.Title = name
+		if showHeader {
+			if title, matched := shortInconclusiveTitle(p, reportName); matched {
+				p.Title = title
+				if title == "" {
+					p.TitleKey = "pages.report.title"
 				}
 			}
 		}
@@ -262,8 +260,26 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
+func shortInconclusiveTitle(p pageSummary, reportName *string) (string, bool) {
+	if reportName == nil || p.Title == "" {
+		return "", false
+	}
+	subject, suffix := inconclusiveTitle(p.Object, *reportName, p.Language)
+	if p.Title == suffix {
+		return "", true
+	}
+	if subject == "" || p.Title != subject+" · "+suffix {
+		return "", false
+	}
+	if name := strings.TrimSpace(*reportName); name != "" && subject == p.Object+" "+name {
+		subject = strings.TrimPrefix(subject, p.Object+" ")
+	}
+	return subject, true
+}
+
 type pageDetail struct {
 	pageSummary
+	DisplayTitle     string    `json:"display_title,omitempty"`
 	Version          int       `json:"version"`
 	VersionPath      string    `json:"version_path"`
 	TemplateKey      string    `json:"template_key,omitempty"`
@@ -307,7 +323,7 @@ type pageQuerier interface {
 func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.User) (pageDetail, error) {
 	var p pageDetail
 	var incidentID *int64
-	var incidentTitle *string
+	var incidentTitle, reportName *string
 	var reportGapCount *int
 	var rootCause, noFault bool
 	var resolved, cover []byte
@@ -316,6 +332,7 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 		v.version, v.resolved, v.template_key, v.template_version, v.created_at, v.status, v.object, v.language, v.cover,
 		p.workflow_id, p.publish_step, CASE WHEN $5::integer = 0 THEN `+reportGapCountSQL+` END,
 		COALESCE(r.root_cause <> '', false), COALESCE(r.no_fault <> '', false),
+		CASE WHEN $5::integer = 0 AND v.version = p.current_version THEN `+inconclusiveReportNameSQL+` END,
 		CASE WHEN p.kind = 'investigation' AND v.version = p.current_version THEN i.title END,
 		`+allowedSourceRefs("v.resolved::jsonb->'sources'")+`
 		FROM pages p `+sourceJoins+` JOIN page_versions v ON v.page_id = p.id
@@ -323,7 +340,7 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 		WHERE p.id = $4 AND p.deleted_at IS NULL AND v.min_role = ANY($1::text[]) AND `+pageScope,
 		rolesOf(u), u.ID, u.Can("admin"), id, version), &p.pageSummary, &incidentID,
 		&p.Version, &resolved, &p.TemplateKey, &p.TemplateVersion, &p.PublishedAt, &p.Status, &p.Object, &p.Language, &cover,
-		&p.workflowID, &p.publishStep, &reportGapCount, &rootCause, &noFault, &incidentTitle, &allowed)
+		&p.workflowID, &p.publishStep, &reportGapCount, &rootCause, &noFault, &reportName, &incidentTitle, &allowed)
 	if err != nil {
 		return p, err
 	}
@@ -332,6 +349,9 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 		return p, err
 	}
 	p.filterVersion(snapshot, allowed)
+	if p.headerVisible {
+		p.DisplayTitle, _ = shortInconclusiveTitle(p.pageSummary, reportName)
+	}
 	if p.Kind == "investigation" {
 		p.projectInvestigationHeader("report:"+strconv.FormatInt(p.SourceID, 10), reportGapCount, rootCause, noFault)
 		if incidentTitle != nil {

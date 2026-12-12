@@ -23,6 +23,7 @@ var severities = []string{"P1", "P2", "P3", "P4"}
 
 func (m *Module) Register(r *httpapi.Router) {
 	const base = "/api/v1/investigations"
+	r.Handle("GET "+base+"/status", "viewer", m.statuses)
 	r.Handle("GET "+base+"/settings", "viewer", m.getSettings)
 	r.Handle("GET "+base+"/tools", "viewer", m.listTools)
 	r.Handle("PUT "+base+"/settings", "admin", m.putSettings)
@@ -519,4 +520,26 @@ func (m *Module) putSettings(w http.ResponseWriter, r *http.Request, user auth.U
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, settings)
+}
+
+// statuses returns the list badges for one page of incidents.
+func (m *Module) statuses(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	const maxIDs = 100
+	var ids []int64
+	if raw := r.URL.Query().Get("incident_ids"); raw != "" {
+		for _, part := range strings.SplitN(raw, ",", maxIDs+1) {
+			id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+			if err != nil || id <= 0 || len(ids) == maxIDs {
+				httpapi.WriteErrorCode(w, http.StatusBadRequest, "investigate.incident_ids_invalid", "incident_ids 是逗号分隔的正整数，最多 100 个")
+				return
+			}
+			ids = append(ids, id)
+		}
+	}
+	statuses, err := m.incidentStatuses(r.Context(), ids)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"statuses": statuses})
 }
