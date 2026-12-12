@@ -121,9 +121,11 @@ export function CommandPaletteTrigger({ folded }: { folded?: boolean }) {
 
 /** Global ⌘K / Ctrl+K command palette backed by GET /api/v1/nav/search. */
 export function CommandPalette({ user }: { user: User }) {
-  const { t } = useTranslation(['common', 'incidents', 'ui']);
+  const { t } = useTranslation(['common', 'ui']);
   const navigate = useNavigate();
   const open = usePaletteOpen();
+  // Search may need translated incident titles. Keep shortcuts and quick routes usable while they load.
+  const { ready: titlesReady } = useTranslation(open ? 'incidents' : 'common', { useSuspense: false });
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -194,7 +196,7 @@ export function CommandPalette({ user }: { user: User }) {
     rawItems.forEach((item, index) => {
       if (!canVisitPath(item.path, user.role)) return;
       const nav = item.kind === 'route' && item.key ? navItemByKey(item.key) : undefined;
-      const localizedTitle = nav ? t(nav.labelKey, { defaultValue: item.title }) : incidentTitle(item, t);
+      const localizedTitle = nav ? t(nav.labelKey, { defaultValue: item.title }) : titlesReady ? incidentTitle(item, t) : item.title;
       const hasGroupSubtitle = Boolean(nav?.group && nav.group !== nav.key);
       const subtitle = hasGroupSubtitle ? t(`nav.${nav!.group}`) : item.path;
       const bucket = byKind.get(item.kind);
@@ -217,7 +219,7 @@ export function CommandPalette({ user }: { user: User }) {
       if (entries && entries.length > 0) groups.push({ kind: k, items: entries });
     }
     return groups;
-  }, [isQueryActive, isCurrentQuery, quickEntries, search.data?.items, user.role, t]);
+  }, [isQueryActive, isCurrentQuery, quickEntries, search.data?.items, user.role, t, titlesReady]);
 
   const flatEntries = useMemo(() => groupedResults.flatMap(g => g.items), [groupedResults]);
 

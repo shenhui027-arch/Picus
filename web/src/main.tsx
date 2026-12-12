@@ -1,18 +1,16 @@
-import './i18n';
+import i18n from './i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, StrictMode, Suspense, useLayoutEffect, useRef, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router';
 import { AppShell } from './app/AppShell';
-import { ErrorBoundary } from './app/ErrorBoundary';
+import { ErrorBoundary, lazyRetry } from './app/ErrorBoundary';
 import { allNavItems, canVisitPath } from './app/nav';
 import { ApiError, isPasswordChangeRequired } from './lib/api';
 import { followPasswordChangeRequired, followSessionExpired, usePasswordPromptSkipped, useMe } from './lib/session';
-import { isBuilt, pages } from './app/pages';
+import { isBuilt, pages, usePageTranslations } from './app/pages';
 import { ComingPage } from './pages/ComingPage';
-import { PasswordPrompt } from './pages/account/PasswordPrompt';
-import { LoginPage } from './pages/login/LoginPage';
 import { Button, EmptyState, Toaster, TooltipProvider } from './ui';
 import './styles.css';
 
@@ -49,10 +47,21 @@ function canVisit(path: string, role: string): boolean {
 // The component gallery is a development aid; the condition is a compile-time constant, so production builds drop the import.
 const Gallery = import.meta.env.DEV ? lazy(() => import('./ui/Gallery').then(module => ({ default: module.Gallery }))) : null;
 
+const LoginPage = lazyRetry(async () => {
+  void i18n.loadNamespaces('auth');
+  return { default: (await import('./pages/login/LoginPage')).LoginPage };
+});
+const PasswordPrompt = lazyRetry(async () => {
+  void i18n.loadNamespaces('auth');
+  return { default: (await import('./pages/account/PasswordPrompt')).PasswordPrompt };
+});
+
 function App() {
-  const { t } = useTranslation();
+  // Mount the session queries while the default translations are still in flight.
+  const { t, ready } = useTranslation(undefined, { useSuspense: false });
   const me = useMe();
   const [promptSkipped, skipPrompt] = usePasswordPromptSkipped();
+  if (!ready) return <div role="status" className="h-full" />;
   if (me.isPending) return <p role="status" className="grid h-full place-items-center text-[13px] text-muted">{t('loading')}</p>;
   if (me.isError && me.data === undefined) {
     return (
@@ -99,6 +108,7 @@ function Arrival({ waited, children }: { waited: RefObject<boolean>; children: R
 
 function RoutePage({ page: Page }: { page: ComponentType }) {
   const waited = useRef(false);
+  usePageTranslations();
   return (
     <Suspense fallback={<RouteWaiting waited={waited} />}>
       <Arrival waited={waited}><Page /></Arrival>
@@ -117,7 +127,7 @@ const router = createBrowserRouter([{
           <App />
         </ErrorBoundary>
       </TooltipProvider>
-      <Toaster />
+      <Suspense fallback={null}><Toaster /></Suspense>
     </Suspense>
   ),
 }]);
