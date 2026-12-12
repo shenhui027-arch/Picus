@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { Coded } from '../../lib/coded';
+import type { ReportStatus } from '../investigate/api';
 
 export type Severity = 'P1' | 'P2' | 'P3' | 'P4';
 export type IncidentStatus = 'firing' | 'acknowledged' | 'resolved' | 'closed';
@@ -184,6 +185,18 @@ export function useIncidentGroups(filter: IncidentFilter, enabled = true) {
   });
 }
 
+/** Use the incident prefix so a review or group correction invalidates these badges too. */
+export function useInvestigationStatuses(incidentIds: number[]) {
+  const ids = [...new Set(incidentIds)].sort((a, b) => a - b);
+  return useQuery({
+    queryKey: ['investigate', 'incident', 'status', ids],
+    queryFn: () => api<{ statuses: Partial<Record<number, ReportStatus>> }>(`/investigations/status?incident_ids=${ids.join(',')}`),
+    enabled: ids.length > 0,
+    refetchInterval: refreshMs,
+    retry: false,
+  });
+}
+
 /** Active alerts (open alert cycles), newest trigger first. */
 export async function fetchActiveAlerts(params: { page?: number; page_size?: number; severity?: string } = {}): Promise<{ items: ActiveAlert[]; total: number }> {
   const query = new URLSearchParams({
@@ -207,6 +220,7 @@ export function useGroupAction(id: number) {
     onSuccess: detail => {
       client.setQueryData(['incidents', 'detail', String(id)], detail);
       void client.invalidateQueries({ queryKey: ['incidents'] });
+      void client.invalidateQueries({ queryKey: ['investigate', 'incident'] });
       void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
     },
   });

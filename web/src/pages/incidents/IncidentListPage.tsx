@@ -1,19 +1,17 @@
-import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, BellOff, ChevronRight, History, RotateCcw, Search, SlidersHorizontal, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type MouseEvent, type RefObject } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { MissingValue, TimeLabel } from '../../../packages/ui/src/data.js';
-import { api } from '../../lib/api';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui';
-import type { IncidentReports, ReportStatus } from '../investigate/api';
 import { reportTone } from '../investigate/reportTone';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
-import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type ActiveAlert, type IncidentGroup } from './api';
+import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, useInvestigationStatuses, type ActiveAlert, type IncidentGroup } from './api';
 import { ActiveMember, FlappingBadge, groupDuration, GroupMembers, memberProgress } from './group';
 import { useIncidentOrigin } from './origin';
 import { assigneeName, IncidentStatusPill, IncidentSuppressionPill, incidentTitle, SeverityBadge } from './parts';
@@ -43,6 +41,10 @@ const defaultStatus = 'active';
 const wide = 'hidden @[760px]:table-cell';
 const targetColumn = 'hidden @[960px]:table-cell';
 const columns = 7;
+
+function primaryMember(group: IncidentGroup) {
+  return group.members.find(member => member.id === group.primary_id) ?? group.members[0];
+}
 
 /**
  * The incident list, one row per fault group: a group of one reads like the incident itself, a larger
@@ -78,28 +80,11 @@ export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<numbe
     if (document.activeElement === document.body) link?.focus();
   }, [listed, returnGroup]);
   const primaryIds = useMemo(
-    () => (view === 'incidents' ? (listed?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []) : []),
+    () => (view === 'incidents' ? (listed?.items.map(group => primaryMember(group)?.id).filter(Boolean) ?? []) : []),
     [view, listed],
   );
   const postmortems = usePostmortemStatuses(primaryIds);
-  const invQueries = useQueries({
-    queries: view === 'incidents'
-      ? primaryIds.map(id => ({
-          queryKey: ['investigate', 'incident', String(id)],
-          queryFn: () => api<IncidentReports>(`/investigations/incident/${id}`),
-          staleTime: 30_000,
-          retry: false,
-        }))
-      : [],
-  });
-  const invStatusById = new Map<number, ReportStatus>();
-  const unavailable = new Set<number>();
-  primaryIds.forEach((id, idx) => {
-    if (invQueries[idx]?.isError) unavailable.add(id);
-    const data = invQueries[idx]?.data;
-    const st = data?.report?.status ?? data?.group?.covered_by?.status;
-    if (st && st !== 'skipped') invStatusById.set(id, st);
-  });
+  const investigations = useInvestigationStatuses(primaryIds);
   const alerts = useQuery({
     queryKey: ['incidents', 'alerts', { severity, page }],
     queryFn: () => fetchActiveAlerts({ page, severity }),
@@ -146,12 +131,13 @@ export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<numbe
   const allGroupsLoaded = Boolean(groups.data && groups.data.total > 0 && groups.data.total <= groups.data.items.length);
   const filtered = status !== 'all' || severity !== '';
   const investigationCell = (id: number) => {
-    const status = invStatusById.get(id);
+    const latest = investigations.data?.statuses[id];
+    const status = latest === 'skipped' ? undefined : latest;
     const postmortem = postmortems.data?.get(id);
-    if (!status && !postmortem && !unavailable.has(id)) return null;
+    if (!status && !postmortem && !investigations.isError) return null;
     return (
       <span className="incident-progress">
-        {unavailable.has(id) ? (
+        {investigations.isError ? (
           <span className="text-xs text-warn">{t('list.unknownInvestigation')}</span>
         ) : status && (
           <Tooltip content={t('list.investigationStatusTip', { status: tInv(`status.${status}`) })}>
@@ -175,7 +161,7 @@ export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<numbe
   };
 
   const rows = (group: IncidentGroup) => {
-    const primary = group.members.find(member => member.id === group.primary_id) ?? group.members[0];
+    const primary = primaryMember(group);
     if (!primary) return [];
     const many = group.member_count > 1;
     const active = many && memberProgress(group.members, group.member_count).firstActive;
