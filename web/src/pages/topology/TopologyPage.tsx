@@ -16,12 +16,12 @@ import { OfflinePanel } from './OfflinePanel';
 import { useSaveOverride, useTopologyMap, type MapView } from './map/api';
 import { EditPanel } from './EditPanel';
 import { lazyRetry } from '../../app/ErrorBoundary';
+import { FlowView } from './map/FlowView';
 import { pickIncidentHit } from './map/pathMode';
 import './topology.css';
 
 const ArchView = lazyRetry(async () => ({ default: (await import('./map/ArchView')).ArchView }));
 const DeployView = lazyRetry(async () => ({ default: (await import('./map/DeployView')).DeployView }));
-const FlowView = lazyRetry(async () => ({ default: (await import('./map/FlowView')).FlowView }));
 
 type PageViewMode = 'flow' | 'arch' | 'deploy';
 
