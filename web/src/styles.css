@@ -1,57 +1,51 @@
 @import 'tailwindcss';
 @import '../packages/ui/src/controls.css' layer(components);
 @import '../packages/ui/src/data.css' layer(components);
+@import '../packages/ui/src/detail.css' layer(components);
 @source not '../packages/ui/demo';
 
-/* The design tokens from the prototype (docs/原型). Pages use these names, never raw colors. */
+/* Console surfaces, ink and signals. The UI package consumes the same palette via the bridge below. */
 @theme static {
-  --color-bg: #0b0b0f;
-  --color-sidebar: #0f0f14;
-  --color-panel: #121218;
-  --color-panel-2: #1c1c24;
-  --color-line: #26262f;
-  --color-line-strong: #34343f;
-  --color-fg: #ececf1;
-  --color-muted: #a1a1ae;
-  --color-dim: #9090a0;
-  --color-accent: #6d4aff;
-  --color-accent-fg: #a78bfa;
-  --color-accent-soft: #1e1936;
-  /* The crest of the Picus mark, and what Picus itself draws in the sign-in showcase. */
-  --color-brand: #8b6cff;
-  --color-ok: #4ade80;
-  --color-warn: #fbbf24;
-  --color-bad: #f87171;
-  --color-bad-soft: #2a1215;
-  /* Border on a `bad-soft` background (failure cards and notes). */
-  --color-bad-line: #7f1d1d;
-  /* Text on a `bad-soft` background; `bad` itself is too saturated for small text there. */
-  --color-bad-text: #fca5a5;
-  /* Text on an `accent-soft` background (the selected filter chip). */
-  --color-accent-text: #c4b5fd;
-  /* P1 badge fill, and the green-outlined "success" button. */
-  --color-crit: #dc2626;
-  --color-ok-soft: #0f2a1a;
-  --color-ok-line: #14532d;
-  /* Background of a warning notice and of the warn status pill. */
-  --color-warn-soft: #2a1f0a;
-  /* Text and background of the info status pill. */
-  --color-info: #60a5fa;
-  --color-info-soft: #0f1f33;
-  /* Background of the selected table row. */
-  --color-selected: #171327;
-  /* Background and text of command / code blocks. */
-  --color-code-bg: #08080b;
-  --color-code-fg: #d4d4dc;
-  /* Background of a search hit highlighted in a title, snippet or document body. */
-  --color-mark: #3b2f73;
-  /* The user's own message bubble in the assistant, and the open conversation in the sidebar. */
-  --color-bubble: #1f1f29;
-  /* An icon or text on a solid `accent` fill (the assistant's send button). */
+  --color-bg: #0c0c0f;
+  --color-sidebar: #101013;
+  --color-panel: #141417;
+  --color-panel-2: #202024;
+  --color-field: #111114;
+  --color-float: #1c1c20;
+  --color-line: #2b2b30;
+  --color-line-strong: #414147;
+  --color-fg: #f0f0f3;
+  --color-muted: #b3b3bd;
+  --color-dim: #90909b;
+  --color-accent: #7050e8;
+  --color-accent-fg: #b4a1ff;
+  --color-accent-soft: #29223f;
+  --color-accent-text: #cbbdff;
+  --color-brand: #9679ff;
+  --color-ok: #61d8a1;
+  --color-ok-soft: #142d24;
+  --color-ok-line: #285440;
+  --color-warn: #f4c268;
+  --color-warn-soft: #322716;
+  --color-bad: #ff868a;
+  --color-bad-soft: #361c21;
+  --color-bad-line: #6b303b;
+  --color-bad-text: #ffacaf;
+  --color-crit: #cc3547;
+  --color-info: #88baff;
+  --color-info-soft: #192942;
+  --color-selected: #231f33;
+  --color-code-bg: #0a0a0d;
+  --color-code-fg: #dbdbe2;
+  --color-mark: #4c3b82;
+  --color-bubble: #24232d;
   --color-on-accent: #ffffff;
-  --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'PingFang TC', 'Microsoft YaHei', 'Microsoft JhengHei', 'Noto Sans CJK SC', sans-serif;
+  --color-scrim: rgb(3 3 7 / 62%);
+  --shadow-float: 0 3px 8px rgb(0 0 0 / 18%), 0 14px 36px rgb(0 0 0 / 28%);
+  --shadow-modal: 0 12px 32px rgb(0 0 0 / 20%), 0 32px 88px rgb(0 0 0 / 36%);
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI Variable', Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC Variable', 'Noto Sans SC', 'PingFang SC', 'PingFang TC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Microsoft JhengHei', sans-serif;
   /* Motion curves; with the three durations below they are the only timings the console uses. */
-  --ease-smooth: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-smooth: cubic-bezier(.16, 1, .3, 1);
   --ease-spring: cubic-bezier(0.2, 1.7, 0.4, 1);
   /* From this width the assistant drawer docks as a column beside the page instead of floating over it. */
   --breakpoint-dock: 1600px;
@@ -82,38 +76,45 @@
   --chart-seq-5: #dce9ff;
 }
 
-/* Canonical light-theme token set shared by report print views, slides, and offline HTML exports. */
+/* Reports stay on paper even when embedded in a dark console. */
 .report-theme-light,
 html[data-theme='light'] {
+  color-scheme: light;
   --color-bg: #ffffff;
-  --color-sidebar: #f6f8fb;
+  --color-sidebar: #f2f3f6;
   --color-panel: #ffffff;
-  --color-panel-2: #f6f8fb;
-  --color-line: #e8edf3;
-  --color-line-strong: #cbd5e1;
-  --color-fg: #0f172a;
-  --color-muted: #475569;
-  --color-dim: #5e6b80;
-  --color-accent: #4f46e5;
-  --color-accent-fg: #4f46e5;
-  --color-accent-soft: #eef2ff;
-  --color-accent-text: #4338ca;
-  --color-ok: #0b7a53;
-  --color-ok-soft: #e8f6ef;
-  --color-ok-line: #a7f3d0;
-  --color-warn: #b45309;
-  --color-warn-soft: #fef5e0;
-  --color-bad: #c62828;
-  --color-bad-soft: #fdecec;
-  --color-bad-line: #fecaca;
-  --color-bad-text: #991b1b;
-  --color-info: #1d4ed8;
-  --color-info-soft: #eaf1fe;
-  --color-selected: #eef2ff;
-  --color-code-bg: #f6f8fb;
-  --color-code-fg: #1e293b;
-  --color-bubble: #eceff5;
-  --color-mark: #fef08a;
+  --color-panel-2: #f1f2f5;
+  --color-field: #ffffff;
+  --color-float: #ffffff;
+  --color-line: #e3e4e9;
+  --color-line-strong: #c7c9d2;
+  --color-fg: #1c1d23;
+  --color-muted: #50535f;
+  --color-dim: #656874;
+  --color-brand: #7555de;
+  --color-accent: #6441d7;
+  --color-accent-fg: #603cc9;
+  --color-accent-soft: #f0ecff;
+  --color-accent-text: #5030b5;
+  --color-ok: #126b4a;
+  --color-ok-soft: #e6f5ee;
+  --color-ok-line: #addeca;
+  --color-warn: #965205;
+  --color-warn-soft: #fff3d9;
+  --color-bad: #bd2e44;
+  --color-bad-soft: #ffebee;
+  --color-bad-line: #f3c0c9;
+  --color-bad-text: #a12337;
+  --color-info: #2259ad;
+  --color-info-soft: #e7f0ff;
+  --color-selected: #f2efff;
+  --color-code-bg: #f4f5f7;
+  --color-code-fg: #262832;
+  --color-bubble: #ecebf5;
+  --color-mark: #ffed99;
+  --color-scrim: rgb(24 26 37 / 32%);
+  --shadow-float: 0 2px 5px rgb(21 25 43 / 5%), 0 12px 36px rgb(21 25 43 / 11%);
+  --shadow-modal: 0 10px 22px rgb(21 25 43 / 8%), 0 32px 88px rgb(21 25 43 / 16%);
   --color-bar: #64748b;
   --color-series-1: #2f6fde;
   --color-series-2: #0e9aa7;
@@ -165,6 +166,8 @@ html[data-theme='light'] {
   color: var(--color-fg);
   background: var(--color-bg);
 }
+
+html[data-theme='light'] { --color-bg: #f8f9fb; }
 
 /* Topology tokens used by the canvas, overview, reports, and SVG export. */
 @theme static {
@@ -223,10 +226,30 @@ html[data-theme='light'] {
 }
 
 :root {
-  /* Motion durations: hover and press, things opening, a page or a large surface arriving. */
-  --motion-fast: 130ms;
-  --motion-base: 200ms;
-  --motion-slow: 320ms;
+  color-scheme: dark;
+  --page-gutter: 16px;
+  --page-gap: 16px;
+  --page-inset: 18px;
+  --panel-gutter: 14px;
+  --radius-panel: 12px;
+  --control-height: 34px;
+  --row-height: 44px;
+  --motion-fast: 125ms;
+  --motion-base: 190ms;
+  --motion-slow: 280ms;
+}
+
+@media (min-width: 48rem) {
+  :root {
+    --page-gutter: 28px;
+    --page-gap: 20px;
+    --page-inset: 24px;
+    --panel-gutter: 16px;
+  }
+}
+
+@media (min-width: 90rem) {
+  :root { --page-gutter: 32px; }
 }
 
 /* With "reduce motion" on, nothing travels or fades: every transition and animation lands at once. */
@@ -266,6 +289,19 @@ body {
 }
 
 @layer base {
+  ::selection {
+    color: var(--color-fg);
+    background: color-mix(in srgb, var(--color-accent-fg) 30%, var(--color-panel));
+  }
+
+  :where(input, textarea, [contenteditable]) { caret-color: var(--color-accent-fg); }
+  :where(a) { text-underline-offset: .2em; }
+  :where(table, time, output) { font-variant-numeric: tabular-nums; }
+  :where(h1, h2, h3) { text-wrap: pretty; }
+  :where(:root, div, section, main, aside, pre, textarea) {
+    scrollbar-color: color-mix(in srgb, var(--color-muted) 48%, transparent) transparent;
+  }
+
   :focus-visible {
     outline: 2px solid var(--color-accent-fg);
     outline-offset: 2px;
@@ -303,16 +339,203 @@ body {
   --picus-info-soft: var(--color-info-soft);
   --picus-font: var(--font-sans);
   --picus-mono: var(--font-mono);
-  --picus-radius: 8px;
-  --picus-control-height: 32px;
-  --picus-row-height: 40px;
+  --picus-radius: 7px;
+  --picus-control-height: var(--control-height);
+  --picus-row-height: var(--row-height);
   --picus-fast: var(--motion-fast);
   --picus-base: var(--motion-base);
   --picus-ease: var(--ease-smooth);
   --picus-focus: var(--color-accent-fg);
 }
 
-/* Shared components (web/src/ui) */
+/* Shared defaults stay below utilities so callers can opt into a denser row or a different surface. */
+@layer components {
+  .ui-page {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: var(--page-gap);
+    padding: var(--page-inset) var(--page-gutter);
+  }
+
+  .ui-pinned-head {
+    padding: var(--page-inset) var(--page-gutter) var(--page-gap);
+    gap: var(--panel-gutter);
+  }
+
+  .ui-pinned-body {
+    padding: 0 var(--page-gutter) var(--page-inset);
+    gap: var(--page-gap);
+  }
+
+  .ui-page-heading {
+    font-size: 22px;
+    font-weight: 650;
+    line-height: 32px;
+    letter-spacing: -.022em;
+    overflow-wrap: anywhere;
+  }
+
+  @media (min-width: 48rem) {
+    .ui-page-heading { font-size: clamp(24px, 1.8vw, 26px); }
+  }
+
+  .ui-panel {
+    min-width: 0;
+    border-radius: var(--radius-panel);
+    border: 1px solid var(--color-line);
+    background: var(--color-panel);
+  }
+
+  .ui-panel-heading {
+    display: flex;
+    min-height: 50px;
+    gap: 12px;
+    align-items: center;
+    padding: 10px var(--panel-gutter);
+    border-block-end: 1px solid var(--color-line);
+  }
+
+  .ui-panel-heading > h2 {
+    min-width: 0;
+    flex: 1;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 22px;
+    letter-spacing: -.01em;
+    overflow-wrap: anywhere;
+  }
+
+  /* Keep the list and its sticky heading on one plane. */
+  .ui-list {
+    border-block: 1px solid var(--color-line);
+    background: var(--color-panel);
+  }
+
+  .ui-list-scroll thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background-color: var(--color-panel);
+    box-shadow: 0 1px var(--color-line);
+  }
+
+  .picus-table { font-variant-numeric: tabular-nums; }
+  .picus-thead, .ui-list-scroll .picus-thead {
+    background-color: color-mix(in srgb, var(--color-panel-2) 48%, var(--color-panel));
+    color: var(--color-muted);
+  }
+  .picus-th { height: calc(var(--control-height) + 4px); }
+  .picus-td { vertical-align: middle; }
+  :is(.picus-th, .picus-td):not([align="center"]):first-child { padding-inline-start: var(--panel-gutter); }
+  :is(.picus-th, .picus-td):not([align="center"]):last-child { padding-inline-end: var(--panel-gutter); }
+  .picus-tbody > .picus-tr { border-color: color-mix(in srgb, var(--color-line) 75%, transparent); }
+  .picus-tr:focus-within:not([aria-selected="true"]) { background: var(--color-panel-2); }
+
+  .picus-badge {
+    min-height: 22px;
+    border-radius: 5px;
+    line-height: 18px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    font-weight: 550;
+  }
+
+  /* Size a signal column by its longest translation, then stretch shorter labels to match. */
+  .picus-td:not([colspan]):has(> .picus-badge:only-child) { width: 1%; }
+  .picus-td > .picus-badge:only-child,
+  .picus-td[align="center"] > .picus-badge:only-child {
+    display: flex;
+    inline-size: auto;
+  }
+
+  .picus-button { line-height: 20px; font-weight: 550; padding-inline: 12px; }
+  .picus-button--primary { font-weight: 600; }
+  .picus-input, .picus-textarea { background-color: var(--color-field); }
+  .picus-field { gap: 6px; }
+  .picus-field__label { font-size: 13px; line-height: 20px; font-weight: 550; }
+  .picus-field__note { line-height: 18px; }
+
+  .ui-surface-float {
+    background: var(--color-float);
+    border: 1px solid var(--color-line-strong);
+    border-radius: 10px;
+    box-shadow: var(--shadow-float);
+  }
+
+  .ui-popover {
+    width: 18rem;
+    max-width: calc(100vw - 1rem);
+    padding: 14px;
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .ui-menu-item {
+    display: flex;
+    align-items: center;
+    position: relative;
+    min-height: var(--control-height);
+    font-size: 13px;
+    line-height: 20px;
+    user-select: none;
+    cursor: default;
+    border-radius: 6px;
+    padding-block: 5px;
+    overflow-wrap: anywhere;
+  }
+
+  .ui-menu-item[data-highlighted] { background: color-mix(in srgb, var(--color-fg) 7%, var(--color-float)); }
+  .ui-menu-item[data-state="checked"] { color: var(--color-accent-fg); }
+  .ui-menu-item[data-disabled] { pointer-events: none; opacity: .5; }
+  .ui-menu-item > svg { flex: none; }
+
+  .ui-segment-thumb {
+    background-color: var(--color-panel);
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--color-fg) 14%, transparent);
+  }
+
+  .ui-dialog {
+    --dialog-inset: clamp(16px, 4vw, 22px);
+    padding: var(--dialog-inset);
+    scroll-padding-block: var(--dialog-inset) 72px;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 14px;
+    background: var(--color-panel);
+    box-shadow: var(--shadow-modal);
+  }
+
+  .ui-dialog-footer {
+    position: sticky;
+    bottom: calc(-1 * var(--dialog-inset));
+    z-index: 10;
+    margin: 0 calc(-1 * var(--dialog-inset)) calc(-1 * var(--dialog-inset));
+    padding: 14px var(--dialog-inset);
+    border-block-start: 1px solid var(--color-line);
+    background: var(--color-panel);
+  }
+
+  .ui-dialog-title {
+    font-size: 18px;
+    font-weight: 620;
+    line-height: 26px;
+    letter-spacing: -.015em;
+    overflow-wrap: anywhere;
+  }
+
+  .ui-dismiss {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--picus-radius);
+    color: var(--color-muted);
+    transition: background-color var(--motion-fast), color var(--motion-fast);
+  }
+
+  .ui-dismiss:hover { background-color: var(--color-panel-2); color: var(--color-fg); }
+}
 
 /* Floating layers fade in with a slight shift; the state attributes come from Radix, which keeps the
    element mounted until the exit animation ends. */
@@ -372,7 +595,7 @@ body {
 /* Entrances fill backwards only: held after the end, their identity transform would keep the
    element a containing block, and fixed-position anchors inside (pointer menus) land off the pointer. */
 @media (prefers-reduced-motion: no-preference) {
-  .page-enter { animation: page-enter var(--motion-slow) var(--ease-smooth) backwards; }
+  .page-enter { animation: page-enter var(--motion-base) var(--ease-smooth) backwards; }
   .route-wait { animation: ui-fade-in var(--motion-base) ease-out var(--motion-slow) backwards; }
   .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
   .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) backwards; }
@@ -380,26 +603,12 @@ body {
   .ui-skeleton { animation: ui-shimmer calc(var(--motion-slow) * 5) linear infinite; }
 }
 
-/* Loading motion. Every one plays once, when its element first appears: a poll or a filter that
-   re-renders what is already there replays nothing, and only rows or blocks new to the page arrive.
-   - `cascade`: a page's blocks (title, filters, panels) arrive top to bottom, a step apart; past the
-     sixth they come together, so a long page is still all there within half a second. A block drops
-     in from just above, so it never pushes past the bottom of the scroll area.
-   - Table rows in a cascade follow their block in the same order, the first ten a step apart.
-   - `ui-panel`: what a panel shows once its data comes fades in over the skeleton's place.
-   - `chart-wipe`: a chart draws in from left to right; `spark-draw` traces a sparkline (rows a
-     step apart); `scatter-in` brings the points of a scatter in along the time axis.
-   - Skeletons shimmer in one sweep across the window, so the ones on a page move together. */
-@keyframes cascade-in { from { opacity: 0; transform: translateY(-4px); } }
+/* The route fades once. Data and controls are available together, without a delay per row.
+   Charts keep their local drawing sequence, and skeletons shimmer in sync. */
 @keyframes chart-wipe { from { clip-path: inset(0 100% 0 0); } }
 @keyframes spark-draw { from { stroke-dashoffset: 1; } }
 @keyframes scatter-in { from { opacity: 0; } }
 @keyframes ui-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-.cascade > :nth-child(2) { --ci: 1; }
-.cascade > :nth-child(3) { --ci: 2; }
-.cascade > :nth-child(4) { --ci: 3; }
-.cascade > :nth-child(5) { --ci: 4; }
-.cascade > :nth-child(n + 6) { --ci: 5; }
 .cascade tbody > tr:nth-child(2) { --ri: 1; }
 .cascade tbody > tr:nth-child(3) { --ri: 2; }
 .cascade tbody > tr:nth-child(4) { --ri: 3; }
@@ -410,15 +619,6 @@ body {
 .cascade tbody > tr:nth-child(9) { --ri: 8; }
 .cascade tbody > tr:nth-child(n + 10) { --ri: 9; }
 @media (prefers-reduced-motion: no-preference) {
-  .cascade > * {
-    animation: cascade-in var(--motion-slow) var(--ease-smooth) backwards;
-    animation-delay: calc(var(--cascade-base, 0ms) + var(--ci, 0) * 35ms);
-  }
-  .cascade tbody > tr {
-    animation: scatter-in var(--motion-slow) var(--ease-smooth) backwards;
-    animation-delay: calc(var(--cascade-base, 0ms) + 60ms + var(--ri, 0) * 22ms);
-  }
-  .ui-panel > * { animation: ui-fade-in var(--motion-slow) var(--ease-smooth) backwards; }
   .chart-wipe { animation: chart-wipe calc(var(--motion-slow) * 2) var(--ease-smooth) backwards; }
   .spark-draw { stroke-dasharray: 1; animation: spark-draw calc(var(--motion-slow) * 2) var(--ease-smooth) backwards; animation-delay: calc(80ms + var(--ri, 0) * 22ms); }
   .scatter-in { animation: scatter-in var(--motion-slow) var(--ease-smooth) backwards; animation-delay: var(--d, 0ms); }
@@ -444,114 +644,10 @@ body {
   .ui-swap { animation: ui-swap var(--motion-base) var(--ease-smooth) backwards; }
 }
 
-/* The sidebar (web/src/app/AppShell.tsx) and its folded rail of icons. The width eases while the
-   words fade: out at once when folding, back in after the room has opened when unfolding. Every
-   icon keeps its place in both states, so only the width moves. */
-.sidebar { width: 232px; transition: width var(--motion-slow) var(--ease-smooth); }
-.sidebar[data-folded] { width: 60px; }
-.sidebar .side-fade { transition: opacity var(--motion-base) var(--ease-smooth) 90ms; }
-.sidebar[data-folded] .side-fade { opacity: 0; pointer-events: none; transition-duration: var(--motion-fast); transition-delay: 0ms; }
-.sidebar[data-folded] .side-scroll { scrollbar-width: none; }
-/* The fold button: its close icon at the end of the open sidebar's head; on the rail it lies over the
-   mark, which steps aside for the open icon while it is hovered or focused. */
-.side-mark,
-.side-fold-close,
-.side-fold-open { transition: opacity var(--motion-fast) var(--ease-smooth); }
-.side-fold-open,
-.sidebar[data-folded] .side-fold-close { opacity: 0; }
-.sidebar[data-folded] .side-head:has(.side-fold:hover, .side-fold:focus-visible) .side-mark { opacity: 0; }
-.sidebar[data-folded] .side-fold:is(:hover, :focus-visible) .side-fold-open { opacity: 1; }
-.sidebar[data-folded] .side-fold:not(:hover, :focus-visible) { background: transparent; }
-
 /* Menu and listbox rows show focus by their highlighted background, and a field inside a framed
    box by the frame; the global ring would double it. */
 .ui-item:focus-visible,
 [data-quiet-focus]:focus-visible { outline: none; }
-
-/* Sign-in pages (web/src/pages/login): a card floating over a quiet backdrop. */
-
-.auth-backdrop {
-  /* A faint dot grid, so the card has something to float over. */
-  background-color: var(--color-bg);
-  background-image: radial-gradient(circle at 1px 1px, var(--color-panel-2) 1px, transparent 0);
-  background-size: 28px 28px;
-}
-/* The card settles into place once, when the page opens. */
-@keyframes auth-rise { from { opacity: 0; transform: translateY(14px) scale(0.985); } }
-@media (prefers-reduced-motion: no-preference) {
-  .auth-card { animation: auth-rise calc(var(--motion-slow) * 1.75) var(--ease-smooth) both; }
-}
-.auth-card { box-shadow: 0 0 0 1px var(--color-line), 0 48px 120px -24px color-mix(in srgb, var(--color-code-bg) 85%, transparent), 0 0 160px -40px color-mix(in srgb, var(--color-accent) 28%, transparent); }
-
-/* Sign-in showcase (web/src/pages/login/Showcase.tsx): what the product does, drawn. */
-
-.showcase {
-  /* The panel and its paper-cut shapes; these colors are used nowhere else. */
-  --sc-base: #5b3aee;
-  --sc-deep: #1d1147;
-  --sc-tint: #b9a6ff;
-  --sc-warm: #ff7a3d;
-  --sc-sun: #ffc233;
-  --sc-cool: #35d0c0;
-  --sc-paper: #f4f1ff;
-  /* Inside the window: quieter than the lines of the console itself, so the bright things are what Picus draws. */
-  --sc-link: #262631;
-  --sc-estate: #3c3c4b;
-  --sc-skeleton: #2a2a35;
-  --sc-rule: #1a1a21;
-  --sc-net: #3a4a66;
-  --sc-call: #4a3f86;
-  --sc-runs: #2e2e3a;
-  --sc-span: #2f2f3b;
-  position: relative;
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 36px 40px 30px;
-  background: var(--sc-base);
-}
-/* On a narrow window the card is only the form (the breakpoint matches AuthLayout). */
-@media (max-width: 899px) {
-  .showcase { display: none; }
-}
-.sc-shapes { position: absolute; inset: 0; width: 100%; height: 100%; }
-.sc-deep { fill: var(--sc-deep); }
-.sc-tint { fill: var(--sc-tint); }
-.sc-warm { fill: var(--sc-warm); }
-.sc-sun { fill: var(--sc-sun); }
-.sc-cool { fill: var(--sc-cool); }
-.sc-paper { fill: var(--sc-paper); }
-.sc-claw { fill: none; stroke: var(--sc-warm); stroke-width: 5; stroke-linecap: round; }
-.sc-barring { fill: none; stroke: var(--sc-paper); stroke-width: 2.5; stroke-linecap: round; }
-
-.sc-stage { position: relative; display: flex; min-height: 0; flex: 1; align-items: center; justify-content: flex-end; container-type: size; }
-/* As wide as the stage allows after leaving room for the bird, or as tall as it allows, whichever is smaller. */
-.sc-window {
-  position: relative;
-  width: min(calc(100cqw - 116px), calc((100cqh - 31px) * 720 / 470));
-  border-radius: 12px;
-  background: var(--color-bg);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sc-paper) 10%, transparent), 0 30px 60px -16px color-mix(in srgb, var(--sc-deep) 70%, transparent);
-}
-.sc-chrome { display: flex; height: 30px; align-items: center; gap: 6px; border-bottom: 1px solid var(--color-panel-2); padding: 0 12px; }
-.sc-chrome i { width: 8px; height: 8px; border-radius: 50%; background: var(--color-line-strong); }
-.sc-screen { position: relative; overflow: hidden; border-radius: 0 0 12px 12px; aspect-ratio: 720 / 470; }
-.sc-scene { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity var(--motion-slow) ease; }
-.sc-scene.sc-on { opacity: 1; }
-/* The woodpecker clings to the left edge of the window; the tip of its beak sits on the frame. */
-.sc-bird { position: absolute; top: 24%; right: calc(100% - 3px); width: clamp(96px, 24cqw, 146px); overflow: visible; }
-.sc-bird-head { transform-box: view-box; transform-origin: 80px 64px; }
-
-.sc-saying { opacity: 0; transform: translateY(8px); transition: opacity var(--motion-slow) ease, transform var(--motion-slow) var(--ease-smooth); }
-.sc-saying.sc-on { opacity: 1; transform: none; }
-/* The active turn is a longer pill whose fill grows over the time the scene stays (a transform, not a width). */
-.sc-turn { position: relative; width: 8px; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--sc-paper) 36%, transparent); }
-.sc-turn::before { content: ""; position: absolute; inset: -8px -4px; }
-.sc-turn.sc-on { width: 30px; }
-.sc-turn.sc-on { overflow: hidden; }
-.sc-turn.sc-on::after { content: ""; display: block; width: 100%; height: 100%; background: var(--sc-paper); transform-origin: left; }
-.sc-turn:focus-visible { outline-color: var(--sc-paper); }
 
 /* The drawing vocabulary of the scenes. */
 .sc-card { fill: var(--color-panel); stroke: var(--color-line-strong); }

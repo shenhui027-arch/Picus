@@ -16,7 +16,7 @@ export function Tooltip({ content, side = 'top', sideOffset = 6, disabled, child
     <Primitive.Root open={open && !disabled} onOpenChange={setOpen}>
       <Primitive.Trigger asChild>{children}</Primitive.Trigger>
       <Primitive.Portal>
-        <Primitive.Content side={side} sideOffset={sideOffset} collisionPadding={8} className="ui-pop z-50 max-w-[280px] rounded-md border border-line-strong bg-panel-2 px-2 py-1 text-xs leading-4 text-fg shadow-lg shadow-black/50">
+        <Primitive.Content side={side} sideOffset={sideOffset} collisionPadding={8} className="ui-pop z-50 max-w-[min(300px,calc(100vw-1rem))] rounded-md border border-line-strong bg-float px-2.5 py-1.5 text-xs leading-[18px] text-fg shadow-float">
           {content}
         </Primitive.Content>
       </Primitive.Portal>

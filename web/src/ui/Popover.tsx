@@ -14,7 +14,7 @@ export function PopoverContent({ className, ...props }: ComponentProps<typeof Pr
         sideOffset={6}
         collisionPadding={8}
         {...props}
-        className={cx('ui-pop z-50 w-72 rounded-lg border border-line-strong bg-panel p-3 text-[13px] shadow-xl shadow-black/50', className)}
+        className={cx('ui-pop ui-surface-float ui-popover z-50', className)}
       />
     </Primitive.Portal>
   );

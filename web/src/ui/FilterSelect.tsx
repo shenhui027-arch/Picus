@@ -5,8 +5,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 /** A labelled value in a filter bar, such as 时间 / 最近 1 小时. */
 export function FilterBox({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
-    <span className={cx('inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-panel px-3 text-[13px]', className)}>
-      <span className="shrink-0 whitespace-nowrap text-dim">{label}</span>
+    <span className={cx('motion-fast inline-flex h-[var(--control-height)] max-w-full items-center gap-2 rounded-[var(--picus-radius)] border border-line-strong bg-field px-2.5 text-[13px] leading-5 transition-colors hover:border-dim focus-within:border-accent-fg', className)}>
+      <span className="shrink-0 whitespace-nowrap text-muted">{label}</span>
       {children}
     </span>
   );
@@ -14,7 +14,7 @@ export function FilterBox({ label, children, className }: { label: string; child
 
 /** Radix items cannot have an empty value, so "no filter" travels as this marker. */
 const noFilter = '__all__';
-const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:border-0';
+const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 font-medium';
 
 /** A labelled drop-down for filter bars, built on FilterBox. An option with value '' means "no filter". */
 export function FilterSelect<T extends string = string>({

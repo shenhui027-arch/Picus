@@ -25,7 +25,7 @@ export function Segmented<T extends string>({
       aria-label={label}
       className={cx(
         anchorFor(className),
-        'inline-flex h-8 w-fit max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-line bg-panel p-0.5 [scrollbar-width:none]',
+        'inline-flex h-[var(--control-height)] w-fit max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-panel-2 p-[3px] [scrollbar-width:none]',
         className,
       )}
     >
@@ -34,7 +34,7 @@ export function Segmented<T extends string>({
         <span
           aria-hidden
           className={cx(
-            'pointer-events-none absolute left-0 top-0 rounded-md bg-panel-2 shadow-[inset_0_0_0_1px_var(--color-line-strong)]',
+            'pointer-events-none absolute left-0 top-0 rounded-md ui-segment-thumb',
             thumb.animate && 'motion-base transition-[transform,width,height]',
           )}
           style={thumb.style}
@@ -80,9 +80,9 @@ export function segmentedRadios<T extends string>({
         target?.click();
       }}
       className={cx(
-        'motion-fast relative h-full shrink-0 whitespace-nowrap rounded-md px-2.5 text-[13px] transition-colors',
+        'motion-fast relative inline-flex h-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[13px] font-medium leading-5 transition-colors focus-visible:-outline-offset-2',
         selected === index
-          ? cx('font-medium text-fg', !thumbShown && 'bg-panel-2 shadow-[inset_0_0_0_1px_var(--color-line-strong)]')
+          ? cx('text-accent-fg', !thumbShown && 'ui-segment-thumb')
           : 'text-muted hover:text-fg',
       )}
     >
