@@ -2,6 +2,7 @@
   "title": "Workflows",
   "create": "New workflow",
   "retry": "Retry",
+  "refreshFailed": "Refresh failed. Showing results from {{time}}.",
   "loading": "Loading",
   "cancel": "Cancel",
   "list": {
@@ -308,7 +309,10 @@
     "version": "Version"
   },
   "run": {
-    "title": "Run workflow",
+    "title": "Run workflow v{{version}}",
+    "changed": "The workflow changed. Close this dialog and review the new version before running it.",
+    "unavailable": "Could not verify the current version. Close this dialog and retry the refresh.",
+    "draftChanged": "The workflow changed. Review and save your draft before running it.",
     "incident": "Incident number",
     "incidentTip": "Steps can read this incident as {{example}}",
     "unsaved": "The saved version runs; unsaved changes are discarded",

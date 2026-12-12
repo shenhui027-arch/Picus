@@ -13,7 +13,7 @@ import type { PageReceipt } from '../assistant/types';
 import { runActive, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep, type SkillGap } from './api';
 import { Canvas } from './Canvas';
 import { toFlow, TRIGGER, type WfEdge, type WfNode } from './model';
-import { RunStatusBadge, SkillGaps, StepStatusBadge, TypeMark, typeText, useElapsed, useReason } from './parts';
+import { RefreshWarning, RunStatusBadge, SkillGaps, StepStatusBadge, TypeMark, typeText, useElapsed, useReason } from './parts';
 import { RunsDrawer, TriggerTag } from './runs';
 
 /** A JSON value, indented and quietly colored: keys, strings, numbers, and true / false / null. */
@@ -80,7 +80,7 @@ function extractPageReceipt(step: RunStep | undefined): PageReceipt | null {
 }
 
 /** One step of the run: its state, why, what went in and what came out. */
-function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep | undefined; run: Run; onClose: () => void }) {
+function StepDetail({ node, step, run, snapshotAt, onClose }: { node: WfNode; step: RunStep | undefined; run: Run; snapshotAt: string | null; onClose: () => void }) {
   const { t } = useTranslation('workflows');
   const timezone = useTimezone();
   const reason = useReason();
@@ -128,7 +128,7 @@ function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep 
             <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
               <Fact label={t('detail.started')}>{clock(step?.started_at)}</Fact>
               <Fact label={t('detail.finished')}>{clock(step?.finished_at)}</Fact>
-              <Fact label={t('detail.duration')}>{elapsed(step?.started_at ?? null, step?.finished_at ?? null)}</Fact>
+              <Fact label={t('detail.duration')}>{elapsed(step?.started_at ?? null, step?.finished_at ?? snapshotAt)}</Fact>
             </dl>
             {step?.reason_code && (
               <div className={cx(
@@ -202,7 +202,7 @@ function walkedEdges(edges: WfEdge[], steps: Map<string, RunStep>): Set<string> 
   return walked;
 }
 
-function RunCanvas({ run, definition, notice }: { run: Run; definition: Definition; notice?: ReactNode }) {
+function RunCanvas({ run, definition, notice, snapshotAt }: { run: Run; definition: Definition; notice?: ReactNode; snapshotAt: string | null }) {
   const catalog = useCatalog();
   const steps = useMemo(() => new Map((run.steps ?? []).map(step => [step.step_id, step])), [run.steps]);
   // The graph is the run's version and does not change while the run is polled; only the states do.
@@ -226,7 +226,7 @@ function RunCanvas({ run, definition, notice }: { run: Run; definition: Definiti
     if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }));
   };
   return (
-    <div className="relative min-h-0 flex-1 overflow-hidden">
+    <div className={cx('relative min-h-0 flex-1 overflow-hidden', snapshotAt && '[&_.animate-spin]:animate-none')}>
       <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} runSkipped={run.status === 'skipped'} walked={walked} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
         {notice}
       </Canvas>
@@ -235,7 +235,7 @@ function RunCanvas({ run, definition, notice }: { run: Run; definition: Definiti
         className="wf-panel absolute bottom-3 right-3 top-3 z-20 flex w-[min(380px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl shadow-black/50"
         onKeyDown={event => { if (event.key === 'Escape') close(); }}
       >
-        {kept && <StepDetail node={kept} step={steps.get(kept.id)} run={run} onClose={close} />}
+        {kept && <StepDetail node={kept} step={steps.get(kept.id)} run={run} snapshotAt={snapshotAt} onClose={close} />}
       </aside>
     </div>
   );
@@ -254,11 +254,15 @@ export function RunPage() {
   const elapsed = useElapsed();
   const timezone = useTimezone();
   const [runsOpen, setRunsOpen] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
+  const [cancelling, setCancelling] = useState<number | null>(null);
   const cancel = useCancelRun(workflowID);
   const canOperate = useCanOperate();
   const data = run.data;
   const definition = data?.definition ?? version.data?.definition;
+  const stale = run.isError || run.isPaused;
+  const canCancel = canOperate && !stale && run.isFetchedAfterMount && data?.id === runID && data.workflow_id === workflowID && runActive(data.status);
+  // A failed poll, finished run or new route invalidates any open confirmation.
+  if (cancelling !== null && (!canCancel || cancelling !== runID)) setCancelling(null);
 
   if (run.isPending) {
     return <div className="grid h-full place-items-center"><Spinner size={18} /></div>;
@@ -288,6 +292,7 @@ export function RunPage() {
     );
   }
   const r = data!;
+  const snapshotAt = stale ? new Date(run.dataUpdatedAt).toISOString() : null;
   const producedPage = (r.steps ?? []).map(extractPageReceipt).find((p): p is PageReceipt => p !== null) ?? null;
   // The reason names a step by its id; the person knows it by the name on its card.
   const stepName = (id: unknown) => r.steps?.find(step => step.step_id === id)?.name || definition?.steps.find(step => step.id === id)?.name || id;
@@ -306,8 +311,8 @@ export function RunPage() {
           <span className="tabular-nums">{formatClock(r.created_at, timezone, true)}</span>
           {r.started_at && (
             <span className="inline-flex items-center gap-1.5 tabular-nums">
-              {runActive(r.status) && <Spinner size={12} />}
-              {elapsed(r.started_at, r.finished_at)}
+              {!stale && runActive(r.status) && <Spinner size={12} />}
+              {elapsed(r.started_at, r.finished_at ?? snapshotAt)}
             </span>
           )}
         </span>
@@ -318,18 +323,19 @@ export function RunPage() {
               <ArrowUpRight size={13} aria-hidden />
             </Link>
           )}
-          {canOperate && runActive(r.status) && (
-            <Button variant="danger" disabled={cancel.isPending} onClick={() => setCancelling(true)}>{cancel.isPending ? <Spinner /> : <CircleStop size={14} aria-hidden />}{t('run.cancel')}</Button>
+          {canCancel && (
+            <Button variant="danger" disabled={cancel.isPending} onClick={() => setCancelling(r.id)}>{cancel.isPending ? <Spinner /> : <CircleStop size={14} aria-hidden />}{t('run.cancel')}</Button>
           )}
           <Button onClick={() => setRunsOpen(true)}><History size={14} aria-hidden />{t('editor.runs')}</Button>
           <Button onClick={() => navigate(`/workflows/${workflowID}`)}><Pencil size={14} aria-hidden />{t('run.edit')}</Button>
         </span>
       </header>
+      {stale && <RefreshWarning query={run} />}
       {definition ? (
         <ReactFlowProvider>
           <Fragment key={`${r.id}-${r.version}`}>
             <RunCanvas
-              run={r} definition={definition}
+              run={r} definition={definition} snapshotAt={snapshotAt}
               // A cancelled run's reason would only repeat its status.
               notice={r.reason_code && r.reason_code !== 'cancelled' ? (
                 // Floats over the canvas, so the graph does not jump when a run ends with a reason.
@@ -347,10 +353,10 @@ export function RunPage() {
       )}
       <RunsDrawer workflowID={workflowID} open={runsOpen} currentRun={r.id} onClose={() => setRunsOpen(false)} />
       <ConfirmDialog
-        open={cancelling} onOpenChange={setCancelling} title={t('run.cancelTitle', { id: r.id })} confirm={t('run.cancelConfirm')} pending={cancel.isPending}
-        onConfirm={() => cancel.mutate(r.id, {
-          onSuccess: () => { setCancelling(false); toast({ title: t('run.cancelled', { id: r.id }), tone: 'ok' }); },
-          onError: error => { setCancelling(false); toast({ title: t('run.cancelFailed'), description: error.message, tone: 'bad' }); void run.refetch(); },
+        open={cancelling === r.id && canCancel} onOpenChange={open => { if (!open) setCancelling(null); }} title={t('run.cancelTitle', { id: r.id })} confirm={t('run.cancelConfirm')} pending={cancel.isPending}
+        onConfirm={() => canCancel && cancelling === r.id && !cancel.isPending && cancel.mutate(r.id, {
+          onSuccess: () => { setCancelling(null); toast({ title: t('run.cancelled', { id: r.id }), tone: 'ok' }); },
+          onError: error => { setCancelling(null); toast({ title: t('run.cancelFailed'), description: error.message, tone: 'bad' }); void run.refetch(); },
         })}
       >
         {t('run.cancelText')}

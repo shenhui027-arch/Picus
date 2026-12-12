@@ -2,11 +2,13 @@ package sourcewatch
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
@@ -166,5 +168,77 @@ func TestOpenIncidentFromBeforeARestartIsResolved(t *testing.T) {
 	w.round(t)
 	if got := incidentRows(t); len(got) != 1 || got[0].status != incidents.StatusResolved {
 		t.Fatalf("incidents = %+v", got)
+	}
+}
+
+type failingRecovery struct {
+	Incidents
+	attempts int
+}
+
+func (f *failingRecovery) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, code string, params map[string]any, quiet bool) error {
+	f.attempts++
+	if err := f.Incidents.ResolveSystem(ctx, tx, id, code, params, quiet); err != nil {
+		return err
+	}
+	if f.attempts <= 2 {
+		return errors.New("simulated recovery failure after timeline write")
+	}
+	return nil
+}
+
+func TestRecoveryRetriesUntilCommitted(t *testing.T) {
+	for _, mode := range []string{"healthy", "relapse", "restart"} {
+		t.Run(mode, func(t *testing.T) {
+			w := setup(t)
+			f := &failingRecovery{Incidents: w.m.incidents}
+			w.m.incidents = f
+			w.down = true
+			for range 4 {
+				w.round(t)
+			}
+			w.down = false
+			w.round(t)
+			for i := 1; i <= 2; i++ {
+				if err := w.m.Round(context.Background()); err == nil || f.attempts != i {
+					t.Fatalf("recovery %d: attempts=%d err=%v", i, f.attempts, err)
+				}
+				w.at = w.at.Add(Interval)
+				if rows := incidentRows(t); len(rows) != 1 || rows[0].status != incidents.StatusFiring {
+					t.Fatalf("failed recovery did not roll back: %+v", rows)
+				}
+			}
+			switch mode {
+			case "relapse":
+				w.down = true
+				w.round(t)
+				w.down = false
+				w.round(t)
+			case "restart":
+				next := New(testPool, w.m.sources, f, w.m.log)
+				next.now, next.probe = w.m.now, w.m.probe
+				w.m = next
+				w.round(t)
+			}
+			if f.attempts != 2 {
+				t.Fatal("recovered before a fresh streak of good probes")
+			}
+			w.round(t)
+			if rows := incidentRows(t); len(rows) != 1 || rows[0].status != incidents.StatusResolved {
+				t.Fatalf("next eligible round did not resolve: %+v", rows)
+			}
+			before := testPool.Stat().AcquireCount()
+			w.round(t)
+			if testPool.Stat().AcquireCount() != before {
+				t.Fatal("steady healthy probes kept checking for incidents after recovery")
+			}
+			var lines int
+			if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM incident_timeline WHERE code = $1`, TimelineRecovered).Scan(&lines); err != nil {
+				t.Fatal(err)
+			}
+			if f.attempts != 3 || lines != 1 {
+				t.Fatalf("attempts=%d, recovery entries=%d", f.attempts, lines)
+			}
+		})
 	}
 }

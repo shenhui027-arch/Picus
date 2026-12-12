@@ -62,6 +62,7 @@ type state struct {
 	status    httpapi.ComponentStatus
 	good      int  // good probes in a row
 	raised    bool // this run of failures has its incident
+	resolved  bool // the recovery check succeeded for this streak of good probes
 }
 
 // Module watches the sources.
@@ -149,10 +150,10 @@ func (m *Module) settle(ctx context.Context, c config.Component, status httpapi.
 	raise, recovered := false, false
 	if status.Status == "ok" {
 		s.downSince, s.raised = time.Time{}, false
-		s.good++
-		recovered = s.good == recoverAfter
+		s.good = min(s.good+1, recoverAfter)
+		recovered = s.good == recoverAfter && !s.resolved
 	} else {
-		s.good = 0
+		s.good, s.resolved = 0, false
 		if s.downSince.IsZero() {
 			s.downSince = now
 		}
@@ -171,7 +172,12 @@ func (m *Module) settle(ctx context.Context, c config.Component, status httpapi.
 		m.mu.Unlock()
 		return nil
 	case recovered:
-		return m.resolve(ctx, c, now)
+		if err := m.resolve(ctx, c, now); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		s.resolved = true
+		m.mu.Unlock()
 	}
 	return nil
 }
