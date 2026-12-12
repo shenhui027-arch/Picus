@@ -1,7 +1,8 @@
 import { DetailHeader, Disclosure, Timeline, TimelineItem } from '../../../packages/ui/src/detail';
 import { Bell, BellOff, BookOpen, Bot, Check, ChevronLeft, ChevronRight, Clock3, Copy, FileSearch, GitMerge, History, MoreHorizontal, Network, UserRound } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { lazyRetry } from '../../app/ErrorBoundary';
 import { copyToClipboard } from '../../lib/clipboard';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
@@ -37,9 +38,8 @@ import {
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { ReportPanel } from '../investigate/ReportPanel';
-import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
-import { PostmortemBadge } from '../postmortem/parts';
-import { PostmortemPanel } from '../postmortem/PostmortemPanel';
+import { usePostmortemStatuses } from '../postmortem/api';
+import { PostmortemBadge } from '../postmortem/PostmortemBadge';
 import { useSilences } from '../silences/api';
 import { alertSeed, SilenceDialog } from '../silences/SilenceDialog';
 import { AlertsPanel } from './AlertList';
@@ -621,6 +621,7 @@ export function IncidentDetailPage() {
   return (
     <div className="incident-detail">
       <Sections
+        key={incident.id}
         incident={incident}
         header={hasTabs => (
           <DetailHeader
@@ -715,18 +716,22 @@ function LabelsPanel({ groupKey, labels }: { groupKey: string; labels: [string, 
 }
 
 const postmortemTab = 'postmortem';
+const PostmortemPanel = lazyRetry(async () => ({ default: (await import('../postmortem/PostmortemPanel')).PostmortemPanel }));
 
 function Sections({ incident, header, children }: { incident: Incident; header: (hasTabs: boolean) => ReactNode; children: ReactNode }) {
   const { t } = useTranslation('postmortem');
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
   const over = incident.status === 'resolved' || incident.status === 'closed';
-  const marks = usePostmortemStatuses(over ? [] : [incident.id]);
-  const existing = over || marks.data?.has(incident.id) === true;
-  const view = usePostmortemView(incident.id, existing);
-  const status = view.data?.postmortem?.status ?? marks.data?.get(incident.id);
-  const available = over || existing;
+  const marks = usePostmortemStatuses([incident.id]);
+  const status = marks.data?.get(incident.id);
+  const available = over || status !== undefined;
   const tab = available && params.get('tab') === postmortemTab ? postmortemTab : 'overview';
+  // Fetch the editor only on first visit, then preserve unsaved changes across tab switches.
+  const [visited, setVisited] = useState(false);
+  useEffect(() => {
+    if (tab === postmortemTab) setVisited(true);
+  }, [tab]);
 
   if (!available) {
     return (
@@ -752,7 +757,11 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
         </TabsList>
         <TabsContent value="overview" className="page-enter !pt-0">{children}</TabsContent>
         <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
-          <PostmortemPanel incidentId={incident.id} />
+          {(tab === postmortemTab || visited) && (
+            <Suspense fallback={<SkeletonRows rows={3} />}>
+              <PostmortemPanel incidentId={incident.id} />
+            </Suspense>
+          )}
         </TabsContent>
       </Tabs>
     </>

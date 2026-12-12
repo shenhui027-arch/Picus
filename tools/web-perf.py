@@ -4,10 +4,12 @@
 python tools/web-perf.py --base http://127.0.0.1:15380 --rounds 5 --out baseline.json
 同一后端的两个本地生产构建可加 --compare http://127.0.0.1:15381 交替测量。
 加 --report 1 --version 1 可同时测量指定报告的最新页和历史版本。正文块出现后点击返回画廊。
+可用 --max-js-kib 640 --max-data-ms 2500 检查每页中位数，比较时只约束新版。超出预算时仍写结果并返回非零。
 
 data_ms 为导航至首个业务目标在视口中可见的帧，click_ms 为实际收到可信点击的时间，
 effect_ms 为路由命中目标或同一按钮选中后的首帧。后两项含自动化等待，不代表详情加载完毕。
-js_bytes 是数据出现前已加载脚本的编码正文大小，不含响应头。缺数据或点击无效会返回非零。
+js_bytes 是数据出现前已加载脚本的编码正文大小，不含响应头。js_decoded_bytes 为解压后大小。
+缺数据或点击无效会返回非零。
 long_task_ms 累计到数据出现前已观测到的主线程长任务耗时，不是阻塞时间。
 测试禁用缓存、减少动画，登录后只允许同源 GET，结果不记录业务内容或认证信息。
 """
@@ -42,12 +44,12 @@ selector => {
         const x = box.x + box.width / 2, y = box.y + box.height / 2;
         if (!box.width || !box.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
         const target = el.closest('a,button');
+        const scripts = performance.getEntriesByType('resource').filter(e => /\.js(?:\?|$)/.test(e.name));
         const marks = window.picusPerf ??= {
             data_ms: Math.round(performance.now()),
             long_task_ms: Math.round(window.picusLongTasks),
-            js_bytes: performance.getEntriesByType('resource')
-                .filter(e => /\.js(?:\?|$)/.test(e.name))
-                .reduce((sum, e) => sum + e.encodedBodySize, 0)
+            js_bytes: scripts.reduce((sum, e) => sum + e.encodedBodySize, 0),
+            js_decoded_bytes: scripts.reduce((sum, e) => sum + e.decodedBodySize, 0)
         };
         if (!target.contains(document.elementFromPoint(x, y))) continue;
         target.addEventListener('click', event => {
@@ -143,11 +145,15 @@ def main():
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--report", type=int)
     parser.add_argument("--version", type=int)
+    parser.add_argument("--max-js-kib", type=int)
+    parser.add_argument("--max-data-ms", type=int)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     password = os.environ.pop("PICUS_LAB_PASSWORD", "")
     if not password or args.rounds < 1 or args.base == args.compare:
         parser.error("请设置 PICUS_LAB_PASSWORD，轮次须为正数，对比地址须不同")
+    if any(limit is not None and limit < 1 for limit in (args.max_js_kib, args.max_data_ms)):
+        parser.error("性能预算须为正数")
     targets = TARGETS.copy()
     if args.report is not None:
         if args.report < 1:
@@ -179,14 +185,30 @@ def main():
             good = [s for s in samples if s["base"] == base and s["path"] == path and "failed" not in s]
             medians = {
                 key: statistics.median(s[key] for s in good)
-                for key in ("data_ms", "click_ms", "effect_ms", "js_bytes", "long_task_ms") if good
+                for key in ("data_ms", "click_ms", "effect_ms", "js_bytes", "js_decoded_bytes", "long_task_ms") if good
             }
             summary.append({"base": base, "path": path, "passed": len(good), "median": medians})
     report = {"chromium": version, "viewport": VIEWPORT, "network": NETWORK, "rounds": args.rounds,
               "summary": summary, "samples": samples}
+    limits = {}
+    if args.max_js_kib:
+        limits["js_bytes"] = args.max_js_kib * 1024
+    if args.max_data_ms:
+        limits["data_ms"] = args.max_data_ms
+    exceeded = []
+    if limits:
+        for row in summary:
+            if row["base"] != bases[-1] or row["passed"] != args.rounds:
+                continue
+            for key, limit in limits.items():
+                actual = row["median"][key]
+                if actual > limit:
+                    exceeded.append({"path": row["path"], "metric": key, "actual": actual})
+                    print(f'{row["path"]} {key} {actual} > {limit}', flush=True)
+        report["budget"] = {"base": bases[-1], "limits": limits, "exceeded": exceeded}
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    return int(any("failed" in sample for sample in samples))
+    return int(bool(exceeded) or any("failed" in sample for sample in samples))
 
 
 if __name__ == "__main__":

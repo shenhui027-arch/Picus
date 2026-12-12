@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -93,6 +95,77 @@ func TestConsoleRoutesFallBackToIndex(t *testing.T) {
 	// An unknown API path is a JSON 404, never the console page.
 	if got := get(t, handler, "/api/v1/nope"); got.Code != http.StatusNotFound || !strings.Contains(got.Header().Get("Content-Type"), "application/json") {
 		t.Fatalf("unknown api: status %d type %q", got.Code, got.Header().Get("Content-Type"))
+	}
+}
+
+func TestConsoleAssetCompression(t *testing.T) {
+	source := strings.Repeat("/* console */\n", 512)
+	handler := newTestServer(fstest.MapFS{
+		"index.html":     {Data: []byte(source)},
+		"assets/app.js":  {Data: []byte(source)},
+		"assets/app.css": {Data: []byte(source)},
+		"assets/app.svg": {Data: []byte(source)},
+		"assets/tiny.js": {Data: []byte("console.log(1)")},
+	})
+	request := func(method, path, accept string, extra map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.Header.Set("Accept-Encoding", accept)
+		for key, value := range extra {
+			r.Header.Set(key, value)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	for path, accept := range map[string]string{"/assets/app.js": "br, GZip; q=0.8", "/assets/app.css": "*"} {
+		got := request("GET", path, accept, nil)
+		h := got.Header()
+		if got.Code != http.StatusOK || h.Get("Content-Encoding") != "gzip" || h.Get("Vary") != "Accept-Encoding" ||
+			h.Get("Cache-Control") != "public, max-age=31536000, immutable" || h.Get("Content-Length") != strconv.Itoa(got.Body.Len()) || got.Body.Len() >= len(source) {
+			t.Fatalf("%s: status %d, headers %v, bytes %d", path, got.Code, h, got.Body.Len())
+		}
+		plain := get(t, handler, path)
+		if plain.Header().Get("Vary") != "Accept-Encoding" || plain.Body.String() != source ||
+			h.Get("Content-Type") == "" || h.Get("Content-Type") != plain.Header().Get("Content-Type") {
+			t.Fatalf("%s: identity headers %v, gzip headers %v", path, plain.Header(), h)
+		}
+		z, err := gzip.NewReader(got.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(z)
+		z.Close()
+		if err != nil || string(data) != source {
+			t.Fatalf("%s: gzip round trip failed, bytes %d, error %v", path, len(data), err)
+		}
+		head := request("HEAD", path, "gzip", nil)
+		if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Encoding") != "gzip" || head.Header().Get("Content-Length") != h.Get("Content-Length") {
+			t.Fatalf("%s: HEAD status %d, headers %v, bytes %d", path, head.Code, head.Header(), head.Body.Len())
+		}
+	}
+	for _, accept := range []string{"br", "gzip;q=0", "*;q=1, gzip;q=0.000", "gzip;q=0.5, identity;q=1", "gzip;q=oops"} {
+		got := request("GET", "/assets/app.js", accept, nil)
+		if got.Code != http.StatusOK || got.Header().Get("Content-Encoding") != "" || got.Body.String() != source {
+			t.Fatalf("Accept-Encoding %q: status %d, headers %v", accept, got.Code, got.Header())
+		}
+	}
+	part := request("GET", "/assets/app.js", "gzip", map[string]string{"Range": "bytes=2-6"})
+	if part.Code != http.StatusPartialContent || part.Header().Get("Content-Encoding") != "" || part.Header().Get("Vary") != "Accept-Encoding" || part.Body.String() != source[2:7] {
+		t.Fatalf("range: status %d, headers %v, body %q", part.Code, part.Header(), part.Body)
+	}
+	failed := request("GET", "/assets/app.js", "gzip", map[string]string{"If-Match": `"stale"`})
+	if failed.Code != http.StatusPreconditionFailed || failed.Header().Get("Content-Encoding") != "" || failed.Body.Len() != 0 {
+		t.Fatalf("precondition: status %d, headers %v", failed.Code, failed.Header())
+	}
+	for _, path := range []string{"/reports", "/assets/app.svg", "/assets/tiny.js", "/api/v1/system/public"} {
+		got := request("GET", path, "gzip", nil)
+		if got.Code != http.StatusOK || got.Header().Get("Content-Encoding") != "" {
+			t.Fatalf("%s: status %d, headers %v", path, got.Code, got.Header())
+		}
+	}
+	missing := request("GET", "/assets/missing.js", "gzip", nil)
+	if missing.Code != http.StatusNotFound || missing.Header().Get("Cache-Control") != "no-store" || missing.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("missing: status %d, headers %v", missing.Code, missing.Header())
 	}
 }
 

@@ -295,7 +295,7 @@ export function SeriesMetricCard({
             </Tooltip>
           )}
         </span>
-        <RefChips refs={refs} maxVisible={1} className="shrink-0" />
+        <RefChips refs={refs} className="shrink-0" />
       </div>
 
       <div className={cx('flex min-w-0 flex-wrap items-baseline gap-y-0.5', split.unit === '%' ? 'gap-0' : 'gap-1')}>
@@ -967,8 +967,8 @@ export function ActionListBlock({
                 <Badge tone={badgeTone}>{t(`actions.kind.${kind}`)}</Badge>
                 <span className={cx('min-w-0 flex-1 break-words text-[13px] font-medium leading-5 text-fg', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
                   <InterpolatedText text={item.title} interpolations={interpolations} at={`items[${idx}].title`} />
-                  <RefChips refs={item.refs} />
                 </span>
+                <RefChips refs={item.refs} />
                 {!staticMode && kind === 'approval' && (item.path || item.request_id) && (
                   <Link
                     to={item.path ?? `/approvals?scope=all&id=${item.request_id}`}
@@ -1156,25 +1156,27 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   const { t } = useTranslation('reports');
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
-  const { staticMode, highlightedRef } = usePageRenderContext();
+  const { staticMode, highlightedEvidence } = usePageRenderContext();
   const [open, setOpen] = useState(false);
   const dot = evidenceStateDot[row.state] ?? 'bg-warn';
   const hasDetail = Boolean(row.summary);
-  const refs = row.refs && row.refs.length > 0 ? row.refs : [row.ref];
+  const refs = [...new Set([row.ref, ...(row.refs ?? [])])];
   const mergedCount = row.count ?? (refs.length > 1 ? refs.length : 1);
   const showStaticSummary = staticMode && hasDetail && row.state === 'abnormal';
-  const isHighlighted = Boolean(highlightedRef && refs.includes(highlightedRef));
+  const isHighlighted = row === highlightedEvidence?.row;
 
   useEffect(() => {
     if (isHighlighted && hasDetail) setOpen(true);
-  }, [isHighlighted, hasDetail]);
+  }, [isHighlighted, hasDetail, highlightedEvidence]);
 
   return (
     <li
+      tabIndex={staticMode ? undefined : -1}
       data-evidence-refs={refs.join(' ')}
+      data-evidence-active={isHighlighted || undefined}
       className={cx(
-        'py-2 text-[13px] leading-5 transition-colors first:pt-0 last:pb-0 hover:bg-panel-2/25',
-        isHighlighted && 'bg-selected/70 pl-2 shadow-[inset_2px_0_0_var(--color-accent-fg)]',
+        '@container scroll-my-4 py-2 text-[13px] leading-5 transition-colors first:pt-0 last:pb-0 hover:bg-panel-2/25 focus-visible:outline-2 focus-visible:outline-accent-fg',
+        isHighlighted && 'bg-selected/70',
       )}
     >
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -1189,7 +1191,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
             </span>
           </Tooltip>
         )}
-        <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
+        <span className="min-w-0 max-w-full break-words rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
           {toolLabel(row.tool)}
         </span>
         {mergedCount > 1 && (
@@ -1197,10 +1199,10 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
             ×{mergedCount}
           </span>
         )}
-        <span className={cx('min-w-0 flex-1 break-words leading-5 text-fg', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
+        <span className={cx('min-w-0 flex-1 break-words leading-5 text-fg', !staticMode && '@max-[460px]:order-last @max-[460px]:flex-none @max-[460px]:w-full line-clamp-2 print:line-clamp-none')}>
           {formatFinding(row)}
         </span>
-        <RefChips refs={refs} variant="label" className="shrink-0" />
+        <RefChips refs={refs} sourceRow className="shrink-0 @max-[460px]:ms-auto" />
         {!staticMode && hasDetail && (
           <button
             type="button"
@@ -1232,7 +1234,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
 /** Evidence list: dense structured rows separated by hairlines, with normal/empty items folded. */
 export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   const { t } = useTranslation('reports');
-  const { highlightedRef } = usePageRenderContext();
+  const { highlightedEvidence } = usePageRenderContext();
   const rows = data.rows ?? [];
   if (rows.length === 0) return null;
 
@@ -1244,7 +1246,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   const normalCount = data.counts?.normal ?? countRows(normal);
   const emptyCount = data.counts?.empty ?? countRows(empty);
   const hasHighlighted = (items: EvidenceRowData[]) =>
-    Boolean(highlightedRef && items.some(r => r.ref === highlightedRef || r.refs?.includes(highlightedRef)));
+    Boolean(highlightedEvidence && items.includes(highlightedEvidence.row));
 
   return (
     <div className="flex flex-col gap-2">
@@ -1256,7 +1258,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
         </ul>
       )}
       {normal.length > 0 && (
-        <BlockFold title={t('evidence.foldedNormal', { count: normalCount })} count={normalCount} tone="ok" borderless defaultOpen={hasHighlighted(normal)}>
+        <BlockFold title={t('evidence.state.normal')} count={normalCount} tone="ok" borderless defaultOpen={hasHighlighted(normal)}>
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {normal.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
@@ -1265,7 +1267,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
         </BlockFold>
       )}
       {empty.length > 0 && (
-        <BlockFold title={t('evidence.foldedEmpty', { count: emptyCount })} count={emptyCount} borderless defaultOpen={hasHighlighted(empty)}>
+        <BlockFold title={t('evidence.state.empty')} count={emptyCount} borderless defaultOpen={hasHighlighted(empty)}>
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {empty.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />

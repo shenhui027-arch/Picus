@@ -14,7 +14,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
@@ -166,6 +166,11 @@ function NavEntry({ item, folded, entry, compact = false }: {
   );
 }
 
+function UntitledConversation() {
+  const { t } = useTranslation('assistant');
+  return t('newConversation');
+}
+
 function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
   item: NavItem;
   user: User;
@@ -174,7 +179,7 @@ function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
   countsMap: Record<string, NavCountEntry>;
   onToggle: () => void;
 }) {
-  const { t } = useTranslation(['common', 'assistant']);
+  const { t } = useTranslation();
   const { pathname } = useLocation();
   const [popoverOpen, setPopoverOpen] = useState(false);
   const isAssistant = item.group === 'assistant';
@@ -194,7 +199,7 @@ function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
         {(conversations.data?.items ?? []).map(conv => (
           <NavLink key={conv.id} to={`/assistant/${conv.id}`} className="nav-link">
             <MessageSquare size={14} strokeWidth={1.8} aria-hidden />
-            <span className="truncate">{conv.title || t('assistant:newConversation')}</span>
+            <span className="truncate">{conv.title || <Suspense fallback={label}><UntitledConversation /></Suspense>}</span>
           </NavLink>
         ))}
         <Link to="/assistant" onClick={() => paneFold.open()} className="nav-link">

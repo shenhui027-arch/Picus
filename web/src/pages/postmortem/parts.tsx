@@ -31,18 +31,11 @@ import {
   TIMELINE_PHASES,
   type ActionItem,
   type ActionItemType,
-  type PostmortemStatus,
   type PostmortemView,
   type TimelineItem,
   type TimelinePhase,
 } from './api';
 import { fromFieldValue, toFieldValue } from '../../lib/zone';
-
-/** Draft or confirmed. `named` says it is the postmortem's state, for places outside the postmortem (the incident list). */
-export function PostmortemBadge({ status, named }: { status: PostmortemStatus; named?: boolean }) {
-  const { t } = useTranslation('postmortem');
-  return <Badge tone={status === 'confirmed' ? 'ok' : 'neutral'}>{t(named ? `mark.${status}` : `status.${status}`)}</Badge>;
-}
 
 /** Text that came from AI and is waiting for a person. */
 export function AiMark() {

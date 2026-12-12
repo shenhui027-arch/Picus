@@ -646,8 +646,11 @@
   },
   "blocks": {
     "interpolatedValue": "Verified measured value: {{value}}",
-    "clickToInspectRef": "Click to inspect referenced step",
-    "moreRefs": "Show {{count}} more references",
+    "clickToInspectRef": "Go to evidence",
+    "reference": "Reference",
+    "refIndex": "Ref [{{index}}]",
+    "refCount": "{{count}} references",
+    "refUnavailable": "No corresponding evidence in this report",
     "allRefs": "All references ({{count}})",
     "collapse": "Collapse",
     "expandFull": "Expand full text",
@@ -808,9 +811,7 @@
       "errorTraces_other": "{{value}} with errors",
       "restarts_one": "{{value}} restart",
       "restarts_other": "{{value}} restarts"
-    },
-    "foldedNormal": "{{count}} normal evidence items (folded)",
-    "foldedEmpty": "{{count}} empty tool results (folded)"
+    }
   },
   "table": {
     "yes": "Yes",

@@ -1,6 +1,21 @@
-import type { ComponentType } from 'react';
-import { Navigate, useLocation } from 'react-router';
+import { useEffect, type ComponentType } from 'react';
+import { matchPath, Navigate, useLocation } from 'react-router';
+import i18n from '../i18n';
 import { lazyRetry as lazy } from './ErrorBoundary';
+
+/** Load first-render translations alongside the matched page chunk, after the access check. */
+export function usePageTranslations() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (pathname === '/') void i18n.loadNamespaces('home');
+    else if (matchPath('/incidents', pathname)) void i18n.loadNamespaces(['incidents', 'investigate']);
+    else if (matchPath('/incidents/:id', pathname)) void i18n.loadNamespaces(['incidents', 'investigate', 'postmortem', 'silences']);
+    else if (matchPath('/reports', pathname)) void i18n.loadNamespaces('reports');
+    else if (matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname)) {
+      void i18n.loadNamespaces(['reports', 'investigate', 'toolsets', 'incidents']);
+    }
+  }, [pathname]);
+}
 
 function legacyRedirect(pathname: string, defaults?: Record<string, string>): ComponentType {
   return function LegacyRedirect() {

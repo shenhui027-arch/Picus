@@ -642,8 +642,11 @@
   },
   "blocks": {
     "interpolatedValue": "已校对实测数值：{{value}}",
-    "clickToInspectRef": "点击定位对应依据",
-    "moreRefs": "展开其余 {{count}} 条引用",
+    "clickToInspectRef": "定位到依据",
+    "reference": "引用",
+    "refIndex": "引用 [{{index}}]",
+    "refCount": "{{count}} 条引用",
+    "refUnavailable": "此报告中没有可定位的依据",
     "allRefs": "全部引用（{{count}}）",
     "collapse": "收起",
     "expandFull": "展开全文",
@@ -798,9 +801,7 @@
       "traces": "{{value}} 条调用链",
       "errorTraces": "{{value}} 条含错误",
       "restarts": "{{value}} 次重启"
-    },
-    "foldedNormal": "其余 {{count}} 项正常证据（已折叠）",
-    "foldedEmpty": "{{count}} 项空结果（已折叠）"
+    }
   },
   "table": {
     "yes": "是",

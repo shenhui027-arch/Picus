@@ -72,11 +72,13 @@ it('pairs a tall topology with the timeline across an empty block', () => {
   ).toEqual(['topology:6', 'timeline:6', 'candidates:12']);
 });
 
-it('gives a long timeline columns instead of height', () => {
+it('keeps long and cited timelines in one reading order even on wide screens', () => {
   const timeline = block('timeline', 'timeline', 'one-third', { events: events(12) });
   const narrow = estimateBodyHeight(timeline, 4)!;
   const wide = estimateBodyHeight(timeline, 12)!;
-  expect(wide).toBeLessThan(narrow / 2);
+  expect(wide).toEqual(narrow);
+  const cited = events(5).map(event => ({ ...event, ref: 'E1' }));
+  expect(estimateBodyHeight(block('timeline', 't', 'full', { events: cited }), 12)).toBeGreaterThan(100);
   // Up to six events ride a horizontal rail once the card is wide enough.
   expect(estimateBodyHeight(block('timeline', 't', 'full', { events: events(5) }), 12)).toBeLessThan(100);
 });
