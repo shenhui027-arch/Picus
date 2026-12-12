@@ -1,5 +1,5 @@
 import { ArrowRight, Trash2 } from 'lucide-react';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
@@ -22,8 +22,9 @@ import {
   Tooltip,
   useLeaving,
 } from '../../ui';
-import { useDeleteWorkflow, useSetEnabled, useWorkflows, type Definition, type Step, type Workflow } from './api';
+import { listKey, useDeleteWorkflow, useSetEnabled, useWorkflows, type Definition, type Step, type Workflow } from './api';
 import { EnableDialog } from './confirm';
+import { sameRevision } from './model';
 import { RefreshWarning, RunStatusBadge, TypeMark, useTriggerSummary } from './parts';
 import { BriefPresetHeader, NewWorkflowMenu, PresetBriefCards, TemplateCards } from './templates';
 
@@ -219,6 +220,7 @@ export function ListPage() {
   const canOperate = useCanOperate();
   const isAdmin = useIsAdmin();
   const list = useWorkflows();
+  const client = useQueryClient();
   const stale = list.isError || list.isPaused;
   const remove = useDeleteWorkflow();
   const leaving = useLeaving();
@@ -244,22 +246,28 @@ export function ListPage() {
   });
 
   const [enabling, setEnabling] = useState<{ id: number; open: boolean } | null>(null);
-  if (stale && deleting) setDeleting(null);
+  if (deleting && (!isAdmin || stale || !sameRevision(deleting, items.find(item => item.id === deleting.id)))) setDeleting(null);
   if (stale && enabling) setEnabling(null);
   const confirmEnable = (id: number) => setEnabling({ id, open: true });
   const confirmDelete = () => {
     const target = deleting;
-    if (!target || stale) return;
+    if (!target || !isAdmin || stale) return;
     setDeleting(null);
-    leaving.leave(target.id, () =>
+    leaving.leave(target.id, () => {
+      // The list can refresh during the exit animation, before DELETE is sent.
+      const current = client.getQueryState<{ items: Workflow[] }>(listKey);
+      if (current?.status !== 'success' || current.fetchStatus === 'paused' || !sameRevision(target, current.data?.items.find(item => item.id === target.id))) {
+        leaving.restore(target.id);
+        return;
+      }
       remove.mutate(target.id, {
         onSuccess: () => toast({ title: t('list.deleted', { name: target.name }), tone: 'ok' }),
         onError: error => {
           leaving.restore(target.id);
           toast({ title: t('list.deleteFailed'), description: error.message, tone: 'bad' });
         },
-      }),
-    );
+      });
+    });
   };
 
   return (

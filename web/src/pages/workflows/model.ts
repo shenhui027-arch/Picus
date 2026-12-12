@@ -1,6 +1,14 @@
 import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
 import type { PageTemplate, TemplateSlot } from '../reports/types';
-import type { AIConfig, Catalog, ConditionOp, Definition, Edge, Issue, Position, Step, StepOf, StepType, Trigger } from './api';
+import type { AIConfig, Catalog, ConditionOp, Definition, Edge, Issue, Position, Step, StepOf, StepType, Trigger, Workflow } from './api';
+
+type WorkflowRevision = Pick<Workflow, 'id' | 'name' | 'enabled' | 'version' | 'updated_at'>;
+
+/** New runs do not change the reviewed workflow. Renaming or moving a node can leave its version unchanged. */
+export function sameRevision(reviewed: WorkflowRevision, current: WorkflowRevision | null | undefined) {
+  return current?.id === reviewed.id && current.version === reviewed.version && current.updated_at === reviewed.updated_at
+    && current.name === reviewed.name && current.enabled === reviewed.enabled;
+}
 
 export const workflowStepRefPrefix = 'workflow_step:';
 
