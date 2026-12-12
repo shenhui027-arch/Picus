@@ -1,0 +1,148 @@
+.picus-detail-header,
+.picus-disclosure,
+.picus-timeline,
+.picus-series-legend {
+  box-sizing: border-box;
+  color: var(--picus-fg);
+  font: 400 13px/1.55 var(--picus-font);
+  overflow-wrap: anywhere;
+}
+
+.picus-detail-header {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding-block-end: 18px;
+  border-block-end: 1px solid var(--picus-line);
+}
+
+.picus-detail-back { flex-basis: 100%; color: var(--picus-muted); }
+.picus-detail-heading { flex: 1 1 340px; min-width: 0; }
+.picus-detail-heading h1 {
+  color: var(--picus-fg);
+  font: 650 clamp(20px, 2vw, 25px)/1.36 var(--picus-font);
+  margin: 0;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+
+.picus-detail-actions, .picus-detail-meta, .picus-series-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.picus-detail-meta {
+  margin-block-start: 8px;
+  color: var(--picus-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.picus-disclosure {
+  border-block: 1px solid var(--picus-line);
+}
+
+.picus-disclosure + .picus-disclosure { border-block-start: 0; }
+
+.picus-disclosure-toggle, .picus-series-legend > button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+  box-sizing: border-box;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  transition: background var(--picus-fast) var(--picus-ease);
+}
+
+.picus-disclosure-toggle {
+  width: 100%;
+  min-height: var(--picus-row-height);
+  padding: 7px 4px;
+  font-weight: 600;
+}
+
+.picus-disclosure-summary {
+  margin-inline-start: auto;
+  text-align: end;
+  color: var(--picus-muted);
+  font: 400 12px/1.5 var(--picus-font);
+}
+
+.picus-disclosure-toggle svg:first-child { flex: none; transition: transform var(--picus-base) var(--picus-ease); }
+.picus-disclosure-toggle[aria-expanded="false"] svg:first-child { transform: rotate(-90deg); }
+.picus-disclosure-toggle[aria-expanded="false"]:dir(rtl) svg:first-child { transform: rotate(90deg); }
+.picus-disclosure-body:not([hidden]) { padding-block: 4px 12px; }
+
+.picus-disclosure-toggle:hover, .picus-series-legend > button:hover { background: var(--picus-panel-2); }
+.picus-disclosure-toggle:focus-visible, .picus-series-legend > button:focus-visible {
+  outline: 2px solid var(--picus-focus);
+  outline-offset: -2px;
+}
+
+.picus-timeline { margin: 0; padding: 0; list-style: none; }
+.picus-timeline-item {
+  display: grid;
+  position: relative;
+  align-items: start;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 4px 9px;
+}
+
+.picus-timeline-item:not(:last-child) { padding-block-end: calc(var(--picus-row-height) - 24px); }
+.picus-timeline-item:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 10.5px;
+  inset-block: 22px 0;
+  border-inline-start: 1px solid var(--picus-line-strong);
+}
+
+.picus-timeline-symbol {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  background: var(--picus-accent-soft);
+  border-radius: 50%;
+  color: var(--picus-accent-fg);
+}
+.picus-timeline-symbol:empty::before, .picus-series-legend > button > span:first-child {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.picus-timeline-time {
+  color: var(--picus-dim);
+  font: 400 12px/22px var(--picus-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.picus-series-legend > button {
+  padding: 4px 8px;
+  border-radius: calc(var(--picus-radius) - 2px);
+  min-height: calc(var(--picus-control-height) - 4px);
+  color: var(--picus-muted);
+  font-size: 12px;
+}
+
+.picus-series-legend > button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--picus-line-strong);
+  color: var(--picus-fg);
+  background: var(--picus-panel-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picus-disclosure-toggle, .picus-disclosure-toggle svg:first-child, .picus-series-legend > button { transition: none; }
+}
