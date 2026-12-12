@@ -38,7 +38,7 @@ export function fixedRange(from: string | null, to: string | null): TimeRange | 
   if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
   const start = Number(from);
   const end = Number(to);
-  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end ? { start, end } : undefined;
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end && end <= 8_640_000_000_000 ? { start, end } : undefined;
 }
 
 /** The server refuses a window wider than this. */
@@ -180,24 +180,29 @@ export function TimeRangePicker({ seconds, onChange, fixed, onFixed }: {
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  // Shared date fields work in minutes. Preserve seconds for narrow trace windows.
+  const field = (at: number) => `${toFieldValue(at * 1000, timeZone)}:${String(at % 60).padStart(2, '0')}`;
+  const timestamp = (value: string) => {
+    const iso = fromFieldValue(value, timeZone);
+    return iso ? Date.parse(iso) / 1000 + Number(value.slice(17, 19)) : NaN;
+  };
   // Opening fills the fields with the window on screen, so a tweak starts from what is shown.
   const toggle = (next: boolean) => {
     if (next) {
       const now = Math.floor(Date.now() / 1000);
       const shown = fixed ?? { start: now - seconds, end: now };
-      setFrom(toFieldValue(shown.start * 1000, timeZone));
-      setTo(toFieldValue(shown.end * 1000, timeZone));
+      setFrom(field(shown.start));
+      setTo(field(shown.end));
     }
     setOpen(next);
   };
-  const startIso = fromFieldValue(from, timeZone);
-  const endIso = fromFieldValue(to, timeZone);
-  const start = startIso ? Math.floor(Date.parse(startIso) / 1000) : NaN;
-  const end = endIso ? Math.floor(Date.parse(endIso) / 1000) : NaN;
+  const start = timestamp(from);
+  const end = timestamp(to);
   const problem = Number.isNaN(start) || Number.isNaN(end) ? 'invalid' : start >= end ? 'order' : end - start > maxRangeSeconds ? 'wide' : null;
   const preset = rangePresets.find(item => item.seconds === seconds);
+  const sameDay = fixed && field(fixed.start).slice(0, 10) === field(fixed.end).slice(0, 10);
   const label = fixed
-    ? `${formatTime(fixed.start * 1000, timeZone, 'date')} – ${formatTime(fixed.end * 1000, timeZone, 'date')}`
+    ? `${formatTime(fixed.start * 1000, timeZone, 'date')} – ${formatTime(fixed.end * 1000, timeZone, sameDay ? 'time' : 'date')}`
     : t(`common.ranges.${preset?.key ?? 'h1'}`);
 
   return (
@@ -206,17 +211,17 @@ export function TimeRangePicker({ seconds, onChange, fixed, onFixed }: {
         <button
           type="button"
           aria-label={`${t('common.time')}: ${label}`}
-          className="motion-fast inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-panel px-3 text-[13px] text-fg transition-colors hover:border-line-strong data-[state=open]:border-line-strong"
+          className="motion-fast inline-flex h-[var(--control-height)] min-w-0 max-w-full items-center justify-between gap-2 rounded-[var(--picus-radius)] border border-line-strong bg-field px-2.5 text-[13px] text-fg transition-colors hover:border-dim data-[state=open]:border-accent-fg"
         >
           <Clock size={14} aria-hidden className="shrink-0 text-dim" />
-          <span className="whitespace-nowrap tabular-nums">{label}</span>
+          <span className="truncate tabular-nums" title={label}>{label}</span>
           <ChevronDown size={14} aria-hidden className="motion-fast shrink-0 text-dim transition-transform [[data-state=open]>&]:rotate-180" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className={`flex p-0 ${onFixed ? 'w-[min(500px,calc(100vw-16px))]' : 'w-44'}`}>
+      <PopoverContent align="end" className={`flex max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0 ${onFixed ? 'w-[min(500px,calc(100vw-16px))] max-[480px]:flex-col' : 'w-44'}`}>
         {onFixed && (
           <form
-            className="flex min-w-0 flex-1 flex-col gap-3 border-r border-panel-2 p-3.5"
+            className="flex min-w-0 flex-auto flex-col gap-3 border-panel-2 p-3.5 max-[480px]:border-b min-[481px]:border-r"
             onSubmit={event => {
               event.preventDefault();
               if (problem) return;
@@ -227,11 +232,11 @@ export function TimeRangePicker({ seconds, onChange, fixed, onFixed }: {
             <p className="m-0 text-[13px] font-medium text-fg">{t('common.customRange')}</p>
             <label className="flex flex-col gap-1 text-xs text-muted">
               {t('common.rangeFrom')}
-              <Input type="datetime-local" value={from} onChange={event => setFrom(event.target.value)} className="tabular-nums" />
+              <Input type="datetime-local" step={1} value={from} onChange={event => setFrom(event.target.value)} className="tabular-nums" />
             </label>
             <label className="flex flex-col gap-1 text-xs text-muted">
               {t('common.rangeTo')}
-              <Input type="datetime-local" value={to} onChange={event => setTo(event.target.value)} className="tabular-nums" />
+              <Input type="datetime-local" step={1} value={to} onChange={event => setTo(event.target.value)} className="tabular-nums" />
             </label>
             <p className={`m-0 min-h-4 text-xs ${problem ? 'text-bad-text' : 'text-dim'}`} role={problem ? 'alert' : undefined}>
               {problem ? t(`common.rangeProblem.${problem}`) : timeZone}
@@ -239,7 +244,7 @@ export function TimeRangePicker({ seconds, onChange, fixed, onFixed }: {
             <Button type="submit" variant="primary" size="sm" disabled={!!problem} className="self-start">{t('common.applyRange')}</Button>
           </form>
         )}
-        <ul className="m-0 flex w-44 shrink-0 list-none flex-col gap-px p-1.5">
+        <ul className={`m-0 grid w-44 shrink-0 list-none gap-px p-1.5 ${onFixed ? 'max-[480px]:w-full max-[480px]:grid-cols-2' : ''}`}>
           {rangePresets.map(item => {
             const active = !fixed && item.seconds === seconds;
             return (

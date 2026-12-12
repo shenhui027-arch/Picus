@@ -219,7 +219,10 @@ export function EdgePanel({
               {activeSelector.client && (
                 <div className="flex flex-wrap gap-2 border-t border-panel-2 pt-3">
                   <Link
-                    to={tracesHref(activeSelector.client)}
+                    to={tracesHref(activeSelector.client, undefined, {
+                      from: range.start, to: range.end, serviceScope: true,
+                      namespace: activeSelector.client_service_namespace, environment: activeSelector.client_deployment_environment,
+                    })}
                     className="motion-fast inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2"
                   >
                     <GitBranch size={14} aria-hidden />

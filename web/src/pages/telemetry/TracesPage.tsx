@@ -31,9 +31,11 @@ export function TracesPage() {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const service = params.get('service') ?? '';
+  const host = params.get('host');
   const requestedNamespace = params.get('namespace') ?? '';
   const requestedEnvironment = params.get('environment') ?? '';
   const inspectScope = params.get('service_scope') === '1' && !!service && !!(requestedNamespace || requestedEnvironment);
+  const instance = params.get('instance') ?? '';
   const endpoint = params.get('endpoint') ?? '';
   const status = params.get('status') ?? '';
   const minDuration = params.get('min') ?? '';
@@ -43,7 +45,7 @@ export function TracesPage() {
   const traceParam = params.get('trace') ?? '';
 
   const [endpointDraft, setEndpointDraft] = useState(endpoint);
-  const [traceIdDraft, setTraceIdDraft] = useState(traceParam);
+  const [jumpOpen, setJumpOpen] = useState(false);
   const [tagKey, setTagKey] = useState('');
   const [tagVal, setTagVal] = useState('');
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
@@ -68,6 +70,7 @@ export function TracesPage() {
         next.delete('namespace');
         next.delete('environment');
         next.delete('service_scope');
+        next.delete('instance');
       }
       next.delete('trace');
       return next;
@@ -149,13 +152,13 @@ export function TracesPage() {
     }, { replace: true });
   }
 
-  const filtered = !!(service || endpoint || status || minDuration || maxDuration || tags.length);
+  const filtered = !!(service || requestedNamespace || requestedEnvironment || instance || endpoint || status || minDuration || maxDuration || tags.length);
 
   function clearFilters() {
     setEndpointDraft('');
     setParams(prev => {
       const next = new URLSearchParams(prev);
-      for (const key of ['service', 'namespace', 'environment', 'service_scope', 'endpoint', 'status', 'min', 'max', 'scope', 'tag', 'trace']) next.delete(key);
+      for (const key of ['service', 'namespace', 'environment', 'service_scope', 'host', 'instance', 'endpoint', 'status', 'min', 'max', 'scope', 'tag', 'trace']) next.delete(key);
       return next;
     }, { replace: true });
     refresh();
@@ -189,7 +192,7 @@ export function TracesPage() {
   const [pageSize, setPageSize] = useState(traceSearchLimit);
   // A new search, window or page size starts from the newest page again.
   const pages = useCursorPages(
-    JSON.stringify([range.start, range.end, service, namespace, environment, endpoint, status, minDuration, maxDuration, durationScope, tags, searchCount, pageSize]),
+    JSON.stringify([range.start, range.end, service, namespace, environment, instance, endpoint, status, minDuration, maxDuration, durationScope, tags, searchCount, pageSize]),
   );
   const search = useQuery({
     queryKey: [
@@ -200,6 +203,7 @@ export function TracesPage() {
       service,
       namespace,
       environment,
+      instance,
       endpoint,
       status,
       minDuration,
@@ -215,6 +219,7 @@ export function TracesPage() {
         service,
         namespace: namespace || undefined,
         environment: environment || undefined,
+        instance: instance || undefined,
         endpoint: endpoint || undefined,
         status,
         minDurationMs: minDuration || undefined,
@@ -322,10 +327,32 @@ export function TracesPage() {
       ) : (
         <ExploreHeader
           tab="traces"
-          links={<GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />}
+          links={
+            <div className="flex items-center gap-2">
+              <Popover open={jumpOpen} onOpenChange={setJumpOpen}>
+                <PopoverTrigger asChild>
+                  <Button variant="secondary" size="sm">{t('traces.filters.traceIdPlaceholder')}</Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-96 p-3">
+                  <form className="flex items-center gap-2" onSubmit={event => {
+                    event.preventDefault();
+                    const id = String(new FormData(event.currentTarget).get('trace') ?? '').trim();
+                    if (!id) return;
+                    setJumpOpen(false);
+                    select(id);
+                  }}>
+                    <Input name="trace" aria-label="Trace ID" placeholder="Trace ID" required className="min-w-0 flex-1 font-mono" />
+                    <Button type="submit" variant="primary">{t('traces.filters.openTrace')}</Button>
+                  </form>
+                </PopoverContent>
+              </Popover>
+              {search.data?.query && !search.isPlaceholderData && <GrafanaLink compact source="tempo" query={search.data.query} range={range} />}
+            </div>
+          }
           query={
             <>
               <FilterSelect
+                className="min-w-0 @[34rem]:max-w-60"
                 label={t('traces.filters.service')}
                 value={service}
                 onChange={value => updateFilter('service', value)}
@@ -334,6 +361,7 @@ export function TracesPage() {
               <FilterBox label={t('traces.filters.endpoint')}>
                 <input
                   type="text"
+                  aria-label={t('traces.filters.endpoint')}
                   value={endpointDraft}
                   onChange={e => setEndpointDraft(e.target.value)}
                   onBlur={() => {
@@ -343,7 +371,7 @@ export function TracesPage() {
                     if (e.key === 'Enter') updateFilter('endpoint', endpointDraft.trim());
                   }}
                   placeholder={t('traces.filters.endpointPlaceholder')}
-                  className="w-32 bg-transparent text-xs text-fg outline-none placeholder:text-dim"
+                  className="w-32 min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim"
                 />
               </FilterBox>
               <FilterSelect
@@ -356,18 +384,6 @@ export function TracesPage() {
                   { value: 'ok', label: t('traces.filters.ok') },
                 ]}
               />
-              <FilterBox label="Trace ID">
-                <input
-                  type="text"
-                  value={traceIdDraft}
-                  onChange={e => setTraceIdDraft(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' && traceIdDraft.trim()) select(traceIdDraft.trim());
-                  }}
-                  placeholder={t('traces.filters.traceIdPlaceholder')}
-                  className="w-28 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-dim"
-                />
-              </FilterBox>
               <Popover open={tagPopoverOpen} onOpenChange={setTagPopoverOpen}>
                 <PopoverTrigger asChild>
                   <Button variant="secondary">
@@ -440,11 +456,22 @@ export function TracesPage() {
             </Button>
           }
         >
-          {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn">
+          {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn [overflow-wrap:anywhere]">
             {t('scope.partial', { scope: [service, namespace, environment].filter(Boolean).join(' / ') })}
           </p>}
-          {(tags.length > 0 || minDuration || maxDuration) && (
-            <div className="flex flex-wrap items-center gap-1.5">
+          {(host || namespace || environment || instance || tags.length > 0 || minDuration || maxDuration) && (
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {!(inspectScope && tagsQuery.isLoading) && (['namespace', 'environment'] as const).map(key => {
+                const value = key === 'namespace' ? namespace : environment;
+                if (!value) return null;
+                const label = `${t(`scope.dimensions.${key}`)} · ${value}`;
+                return <FilterChip key={key} label={label} removeLabel={t('scope.remove', { name: label })} onRemove={() => updateFilter(key, '')} />;
+              })}
+              {instance && <FilterChip
+                label={`${t('traces.filters.instance')} · ${instance}`}
+                removeLabel={t('scope.remove', { name: instance })}
+                onRemove={() => updateFilter('instance', '')}
+              />}
               {(minDuration || maxDuration) && (
                 <FilterChip
                   label={`${t(durationScope === 'span' ? 'traces.filters.scopeSpan' : 'traces.filters.scopeTrace')} ${minDuration || 0}–${maxDuration || '∞'} ms`}
@@ -455,6 +482,7 @@ export function TracesPage() {
               {tags.map(tag => (
                 <FilterChip key={tag} label={tag} removeLabel={t('traces.filters.removeTag', { tag })} onRemove={() => removeTag(tag)} />
               ))}
+              {host && <span className="min-w-0 text-xs text-muted [overflow-wrap:anywhere]">{t('explore.hostNotApplied', { host })}</span>}
             </div>
           )}
           {compareBaseline && (
@@ -671,9 +699,9 @@ function TraceListSkeleton() {
 /** An active filter shown under the query bar, removable in place. */
 function FilterChip({ label, removeLabel, onRemove }: { label: string; removeLabel: string; onRemove: () => void }) {
   return (
-    <span className="ui-reveal inline-flex items-center gap-1 rounded-full border border-accent/50 bg-accent-soft px-2.5 py-0.5 font-mono text-xs text-accent-text">
-      <span>{label}</span>
-      <IconButton label={removeLabel} onClick={onRemove} className="!size-4 !rounded-full !text-accent-text hover:bg-transparent">
+    <span className="ui-reveal inline-flex max-w-full items-center gap-1 rounded-md bg-accent-soft pl-2 text-xs text-accent-text">
+      <span className="truncate" title={label}>{label}</span>
+      <IconButton label={removeLabel} onClick={onRemove} className="!size-6 !text-accent-text">
         <X size={11} aria-hidden />
       </IconButton>
     </span>
