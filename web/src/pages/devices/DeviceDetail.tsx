@@ -62,7 +62,7 @@ export function DeviceDetail({
       <HostFactsSection device={device} timezone={timezone} />
       <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
       <InterfacesSection device={device} />
-      <ContainersPanel deviceId={device.id} timezone={timezone} />
+      <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} />
       <DisksSection device={device} />
       {isAdmin && <RemoveDevice device={device} onRemoved={onRemoved} />}
     </aside>
