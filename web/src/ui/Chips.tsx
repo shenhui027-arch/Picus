@@ -34,9 +34,9 @@ export function ToggleChips<T extends string>({ options, value, onChange, single
           <button
             key={option.value} type="button" aria-pressed={on} disabled={disabled} onClick={() => toggle(option.value)}
             className={cx(
-              'motion-fast inline-flex items-center gap-1.5 rounded-md border px-2.5 text-[13px] transition-[background-color,border-color,color,transform] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60',
-              size === 'sm' ? 'h-7' : 'h-8',
-              on ? 'border-accent bg-accent-soft font-medium text-accent-text' : cx('bg-bg text-muted hover:border-dim hover:text-fg', invalid ? 'border-bad' : 'border-line-strong'),
+              'motion-fast inline-flex items-center justify-center gap-1.5 rounded-[var(--picus-radius)] border px-2.5 text-[13px] font-medium leading-5 transition-[background-color,border-color,color,transform] motion-safe:enabled:active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50',
+              size === 'sm' ? 'h-[calc(var(--control-height)-4px)]' : 'h-[var(--control-height)]',
+              on ? 'border-accent-fg/40 bg-accent-soft text-accent-text' : cx('bg-field text-muted enabled:hover:border-dim enabled:hover:text-fg', invalid ? 'border-bad' : 'border-line-strong'),
             )}
           >
             {option.label}

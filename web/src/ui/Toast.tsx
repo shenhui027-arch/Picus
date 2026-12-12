@@ -69,14 +69,14 @@ export function Toaster() {
             key={item.id}
             open={item.open}
             onOpenChange={open => { if (!open) dismiss(item.id); }}
-            className="ui-toast flex items-start gap-2.5 rounded-lg border border-line-strong bg-panel p-3 shadow-xl shadow-black/50"
+            className="ui-toast ui-surface-float flex items-start gap-3 p-3.5"
           >
             <Icon size={16} aria-hidden className={`mt-0.5 shrink-0 ${className}`} />
             <div className="min-w-0 flex-1">
               <Primitive.Title className="text-[13px] font-semibold leading-5">{item.title}</Primitive.Title>
-              {item.description && <Primitive.Description className="mt-0.5 break-words text-xs leading-4 text-muted">{item.description}</Primitive.Description>}
+              {item.description && <Primitive.Description className="mt-1 break-words text-[13px] leading-5 text-muted">{item.description}</Primitive.Description>}
             </div>
-            <Primitive.Close aria-label={t('toast.close')} className="motion-fast -mr-1 -mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
+            <Primitive.Close aria-label={t('toast.close')} className="ui-dismiss -mr-1.5 -mt-1">
               <X size={14} aria-hidden />
             </Primitive.Close>
           </Primitive.Root>

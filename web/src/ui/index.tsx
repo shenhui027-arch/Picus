@@ -50,10 +50,10 @@ export { Tooltip, TooltipProvider } from './Tooltip';
 /** The top of a page: its name and the page's actions on the right. `description` is for the rare page whose name cannot say what it is; the default is none. */
 export function PageHeader({ title, description, actions, className = '' }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; className?: string }) {
   return (
-    <header className={`flex flex-wrap items-center gap-x-3 gap-y-2.5 ${className}`}>
-      <div className="min-w-0 flex-[1_1_240px]">
-        <h1 className="text-xl font-semibold leading-7">{title}</h1>
-        {description && <p className="mt-0.5 text-[13px] leading-5 text-muted">{description}</p>}
+    <header className={`flex flex-wrap items-center gap-x-2.5 gap-y-3 ${className}`}>
+      <div className="min-w-0 flex-[1_1_200px]">
+        <h1 className="ui-page-heading">{title}</h1>
+        {description && <p className="mt-1 max-w-prose text-[13px] leading-5 text-muted">{description}</p>}
       </div>
       {actions}
     </header>
@@ -62,14 +62,14 @@ export function PageHeader({ title, description, actions, className = '' }: { ti
 
 /** The standard page body: padding and vertical rhythm under the shell. */
 export function Page({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <div className={`cascade flex flex-col gap-4 px-4 py-5 md:px-7 ${className}`}>{children}</div>;
+  return <div className={`ui-page cascade ${className}`}>{children}</div>;
 }
 
 /**
  * A page whose header (title, actions, search, filters, tabs) stays put while only the content scrolls; the page itself
  * never scrolls. `scroll` says how the content does:
  * - `page` (default): the content area scrolls as one region — card grids, lists, several panels.
- * - `card`: the content sits in one bordered card that scrolls inside, so a table's head sticks to the card's top. The card
+ * - `card`: the list scrolls inside its own surface, so its heading stays in view. The surface
  *   hugs short content; with `fill` (a paged list) it always fills the height. `footer` (the Pagination) is pinned to the
  *   card's bottom.
  * - `none`: the content gets the remaining height and its own children scroll (each with `min-h-0` and an overflow).
@@ -91,20 +91,23 @@ export function PinnedPage({ header, children, scroll = 'page', fill = false, fo
     // Not an expression body: scrollTo returns a promise in current browsers, and an effect may only return a cleanup.
     scroller.current?.scrollTo({ top: 0 });
   }, [scrollKey]);
-  const gutter = flush ? '' : 'px-4 md:px-7';
   return (
     // Positioned, so absolutely placed descendants (sr-only labels in rows) are clipped by the scroller, not spilled into the page.
     <div className="relative flex min-w-0 flex-col md:h-full md:overflow-hidden">
-      <div className={`cascade flex shrink-0 flex-col ${flush ? '' : `gap-4 pb-4 pt-5 ${gutter}`}`}>{header}</div>
+      <div className={cx('flex shrink-0 flex-col', !flush && 'ui-pinned-head')}>{header}</div>
       {scroll === 'card' ? (
-        <div className={`cascade flex flex-col [--cascade-base:70ms] md:min-h-0 md:flex-1 ${flush ? '' : `pb-5 ${gutter}`}`}>
-          <section className={`flex flex-col overflow-hidden rounded-[10px] border border-line bg-panel md:min-h-0 ${fill ? 'md:flex-1' : ''}`}>
-            <div ref={scroller} className="relative overflow-x-auto md:min-h-0 md:flex-1 md:overflow-auto [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-[1] [&_thead]:bg-panel [&_thead]:shadow-[inset_0_-1px_0_var(--color-panel-2)]">{children}</div>
+        <div className={cx('cascade flex flex-col md:min-h-0 md:flex-1', !flush && 'ui-pinned-body')}>
+          <section className={`ui-list flex flex-col overflow-hidden md:min-h-0 ${fill ? 'md:flex-1' : ''}`}>
+            <div ref={scroller} className="ui-list-scroll relative overflow-x-auto md:min-h-0 md:flex-1 md:overflow-auto">{children}</div>
             {footer && <div className="shrink-0">{footer}</div>}
           </section>
         </div>
       ) : (
-        <div ref={scroller} className={`cascade relative flex flex-col [--cascade-base:70ms] ${scroll === 'page' ? 'md:min-h-0 md:flex-1 md:overflow-y-auto [&>*]:shrink-0' : 'md:min-h-0 md:flex-1'} ${flush ? '' : `gap-4 pb-5 ${gutter}`}`}>{children}</div>
+        <div ref={scroller} className={cx(
+          'cascade relative flex flex-col md:min-h-0 md:flex-1',
+          scroll === 'page' && 'md:overflow-y-auto [&>*]:shrink-0',
+          !flush && 'ui-pinned-body',
+        )}>{children}</div>
       )}
     </div>
   );
@@ -131,15 +134,15 @@ export function Panel({
   return (
     <section
       className={cx(
-        'ui-panel rounded-[10px] border border-line bg-panel',
+        'ui-panel',
         scrollHeight && 'flex flex-col overflow-hidden',
         scrollHeight && panelHeightClass(scrollHeight, scrollAt),
         className,
       )}
     >
       {title && (
-        <div className={cx('flex items-center gap-3 border-b border-panel-2 px-4 py-3', scrollHeight && 'shrink-0')}>
-          <h2 className="min-w-0 flex-1 text-sm font-semibold">{title}</h2>
+        <div className={cx('ui-panel-heading', scrollHeight && 'shrink-0')}>
+          <h2>{title}</h2>
           {actions}
         </div>
       )}
@@ -175,8 +178,8 @@ export function EmptyState({
       role={tone === 'bad' ? 'alert' : 'status'}
       className={
         compact
-          ? 'flex flex-col items-start gap-2 px-4 py-6'
-          : 'flex min-h-[260px] flex-col items-center justify-center gap-2.5 px-6 py-12 text-center'
+          ? 'flex flex-col items-start gap-1.5 px-[var(--panel-gutter)] py-5'
+          : 'flex min-h-[190px] flex-col items-center justify-center gap-2 px-5 py-10 text-center'
       }
     >
       {icon && (
@@ -184,14 +187,14 @@ export function EmptyState({
           aria-hidden
           className={
             tone === 'bad'
-              ? 'grid size-10 place-items-center rounded-xl border border-bad/30 bg-bad-soft text-bad'
-              : 'grid size-10 place-items-center rounded-xl border border-line bg-panel-2/70 text-muted'
+              ? 'mb-1 grid size-8 place-items-center text-bad'
+              : 'mb-1 grid size-8 place-items-center text-dim'
           }
         >
           {icon}
         </span>
       )}
-      <p className={`text-sm font-semibold ${tone === 'bad' ? 'text-bad' : 'text-fg'}`}>{title}</p>
+      <p className={`text-[15px] font-semibold leading-[22px] ${tone === 'bad' ? 'text-bad' : 'text-fg'}`}>{title}</p>
       {children && (
         <div className={compact ? 'text-[13px] leading-5 text-muted' : 'max-w-md text-[13px] leading-5 text-muted'}>
           {children}
@@ -205,7 +208,7 @@ export function EmptyState({
 /** A prominent warning above the content it affects; for a state the user must fix, not a passing error. */
 export function WarningBanner({ title, children, actions }: { title: string; children?: ReactNode; actions?: ReactNode }) {
   return (
-    <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[10px] border border-warn/40 bg-warn-soft px-4 py-3">
+    <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[var(--radius-panel)] border border-warn/25 bg-warn-soft px-[var(--panel-gutter)] py-3">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <p className="text-sm font-semibold text-warn">{title}</p>
         {children && <p className="text-[13px] leading-5 text-fg">{children}</p>}

@@ -14,14 +14,15 @@ export function Pagination({ page, pageSize, total, onPage, jump }: { page: numb
   const current = Math.min(Math.max(1, page), pages);
   const from = total === 0 ? 0 : (current - 1) * pageSize + 1;
   return (
-    <nav aria-label={t('pagination.label')} className="flex items-center gap-2 border-t border-panel-2 px-4 py-2.5 text-[13px] text-muted">
-      <span className="flex-1">{total === 0 ? t('pagination.empty') : t('pagination.range', { from, to: Math.min(current * pageSize, total), total })}</span>
+    <nav aria-label={t('pagination.label')} className="flex flex-wrap items-center gap-2 border-t border-line px-[var(--panel-gutter)] py-2.5 text-[13px] tabular-nums text-muted">
+      <span className="min-w-fit flex-1 max-sm:basis-full">{total === 0 ? t('pagination.empty') : t('pagination.range', { from, to: Math.min(current * pageSize, total), total })}</span>
       <Button size="sm" disabled={current <= 1} onClick={() => onPage(current - 1)}>{t('pagination.previous')}</Button>
       {jump && pages > 2 && (
         <span className="flex items-center gap-1 tabular-nums">
           <Input
             key={current}
             type="number"
+            size="sm"
             inputMode="numeric"
             min={1}
             max={pages}
@@ -29,7 +30,7 @@ export function Pagination({ page, pageSize, total, onPage, jump }: { page: numb
             aria-label={t('pagination.page')}
             onBlur={event => goToTyped(event, current, pages, onPage)}
             onKeyDown={event => { if (event.key === 'Enter') goToTyped(event, current, pages, onPage); }}
-            className="!h-7 !w-12 rounded-md !px-1.5 text-center [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            className="w-12 rounded-md px-1.5 text-center [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
           <span className="text-dim">/ {pages}</span>
         </span>

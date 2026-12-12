@@ -32,7 +32,7 @@ export function Drawer({ open, onClose, title, meta, actions, footer, width = 'w
     <Primitive.Root open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <Primitive.Portal>
         {/* One layer below dialogs (z-50), so a confirmation opened from a drawer is never under it. */}
-        <Primitive.Overlay className="ui-overlay fixed inset-0 z-40 bg-black/55" />
+        <Primitive.Overlay className="ui-overlay fixed inset-0 z-40 bg-scrim" />
         <Primitive.Content
           aria-describedby={undefined}
           data-quiet-focus
@@ -42,23 +42,23 @@ export function Drawer({ open, onClose, title, meta, actions, footer, width = 'w
             (panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel).focus({ preventScroll: true });
           }}
           // The panel takes focus only so that Tab starts inside it; it is not a control, so it gets no ring.
-          className={cx('ui-drawer fixed inset-y-0 right-0 z-40 flex h-dvh max-w-[100vw] flex-col border-l border-line bg-panel text-fg shadow-2xl shadow-black/60 outline-none', width)}
+          className={cx('ui-drawer fixed inset-y-0 right-0 z-40 flex h-dvh max-w-[100vw] flex-col border-l border-line bg-panel text-fg shadow-modal outline-none', width)}
         >
-          <header className="flex shrink-0 items-start gap-3 border-b border-panel-2 px-5 py-4">
+          <header className="flex shrink-0 items-start gap-3 border-b border-line px-4 py-[18px] sm:px-5">
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <Primitive.Title className="break-words text-base font-semibold leading-6">{title}</Primitive.Title>
+              <Primitive.Title className="ui-dialog-title">{title}</Primitive.Title>
               {meta}
             </div>
             {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
             <Primitive.Close
               aria-label={t('dialog.close')}
-              className="motion-fast -mr-1.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-[background-color,color,scale] hover:bg-panel-2 hover:text-fg active:scale-95"
+              className="ui-dismiss -mr-1 -mt-0.5"
             >
               <X size={16} aria-hidden />
             </Primitive.Close>
           </header>
           <div data-drawer-body className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
-          {footer && <footer className="flex shrink-0 items-center gap-2 border-t border-panel-2 px-5 py-3">{footer}</footer>}
+          {footer && <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-4 py-3.5 sm:px-5">{footer}</footer>}
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>
