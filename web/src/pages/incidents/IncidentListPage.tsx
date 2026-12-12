@@ -20,14 +20,14 @@ import { formatTime } from './time';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import './incidents.css';
 
-const AlertRulesSection = lazyRetry(() => import('../alertrules/AlertRulesPage').then(m => ({ default: m.AlertRulesSection })));
-const SilencesView = lazyRetry(() => import('../silences/SilencesView').then(m => ({ default: m.SilencesView })));
-const FusionView = lazyRetry(() => import('../fusion/FusionView').then(m => ({ default: m.FusionView })));
-const ToolsetsView = lazyRetry(() => import('../toolsets/ToolsetsView').then(m => ({ default: m.ToolsetsView })));
-const ChannelsSection = lazyRetry(() => import('../notify/ChannelsSection').then(m => ({ default: m.ChannelsSection })));
-const PoliciesView = lazyRetry(() => import('../alertpolicy/PoliciesView').then(m => ({ default: m.PoliciesView })));
-const InhibitsView = lazyRetry(() => import('../alertpolicy/InhibitsView').then(m => ({ default: m.InhibitsView })));
-const IntervalsView = lazyRetry(() => import('../alertpolicy/IntervalsView').then(m => ({ default: m.IntervalsView })));
+const AlertRulesSection = lazyRetry(async () => ({ default: (await import('../alertrules/AlertRulesPage')).AlertRulesSection }));
+const SilencesView = lazyRetry(async () => ({ default: (await import('../silences/SilencesView')).SilencesView }));
+const FusionView = lazyRetry(async () => ({ default: (await import('../fusion/FusionView')).FusionView }));
+const ToolsetsView = lazyRetry(async () => ({ default: (await import('../toolsets/ToolsetsView')).ToolsetsView }));
+const ChannelsSection = lazyRetry(async () => ({ default: (await import('../notify/ChannelsSection')).ChannelsSection }));
+const PoliciesView = lazyRetry(async () => ({ default: (await import('../alertpolicy/PoliciesView')).PoliciesView }));
+const InhibitsView = lazyRetry(async () => ({ default: (await import('../alertpolicy/InhibitsView')).InhibitsView }));
+const IntervalsView = lazyRetry(async () => ({ default: (await import('../alertpolicy/IntervalsView')).IntervalsView }));
 
 const dutyViews = ['incidents', 'alerts', 'rules', 'silences'] as const;
 const configViews = ['policies', 'channels', 'inhibits', 'intervals', 'fusion', 'investigation'] as const;

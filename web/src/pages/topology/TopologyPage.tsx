@@ -19,9 +19,9 @@ import { lazyRetry } from '../../app/ErrorBoundary';
 import { pickIncidentHit } from './map/pathMode';
 import './topology.css';
 
-const ArchView = lazyRetry(() => import('./map/ArchView').then(m => ({ default: m.ArchView })));
-const DeployView = lazyRetry(() => import('./map/DeployView').then(m => ({ default: m.DeployView })));
-const FlowView = lazyRetry(() => import('./map/FlowView').then(m => ({ default: m.FlowView })));
+const ArchView = lazyRetry(async () => ({ default: (await import('./map/ArchView')).ArchView }));
+const DeployView = lazyRetry(async () => ({ default: (await import('./map/DeployView')).DeployView }));
+const FlowView = lazyRetry(async () => ({ default: (await import('./map/FlowView')).FlowView }));
 
 type PageViewMode = 'flow' | 'arch' | 'deploy';
 
