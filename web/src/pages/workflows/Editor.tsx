@@ -525,7 +525,7 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
           onChange={event => { setName(event.target.value); mark('name'); if (nameBad) setNameBad(0); }}
           placeholder={t('editor.namePlaceholder')} data-quiet-focus aria-invalid={nameBad > 0 || undefined}
           className={cx(
-            'motion-fast h-8 min-w-24 max-w-[min(520px,40vw)] [field-sizing:content] rounded-md border border-transparent bg-transparent px-1.5 text-base font-semibold text-fg transition-colors placeholder:text-dim hover:border-line-strong focus-visible:border-accent-fg focus-visible:bg-bg aria-invalid:border-bad read-only:hover:border-transparent',
+            'motion-fast h-8 min-w-24 max-w-[min(520px,40vw)] max-sm:max-w-[60vw] [field-sizing:content] rounded-md border border-transparent bg-transparent px-1.5 text-base font-semibold text-fg transition-colors placeholder:text-dim hover:border-line-strong focus-visible:border-accent-fg focus-visible:bg-bg aria-invalid:border-bad read-only:hover:border-transparent',
             nameBad > 0 && 'ui-shake',
           )}
         />
@@ -544,7 +544,7 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
             <StatusDot tone="warn" size="xs" />{t('editor.unsaved')}
           </span>
         )}
-        <span className="ml-auto flex items-center gap-2">
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <Button disabled={!saved} onClick={() => setRunsOpen(true)}><History size={14} aria-hidden />{t('editor.runs')}</Button>
           {canOperate && viewing === null && blocked(saveButton, enabled && !isAdmin ? t('editor.enabledNeedsAdmin') : null)}
           {canOperate && viewing === null && blocked(runButton, !saved ? t('editor.saveFirst') : versionChanged ? t('run.draftChanged') : null)}
@@ -682,7 +682,7 @@ export function EditorPage() {
     return (
       <div aria-hidden className="flex h-full flex-col">
         <div className="flex h-[53px] items-center gap-3 border-b border-panel-2 px-5"><span className="ui-skeleton h-5 w-56 rounded" /></div>
-        <div className="flex min-h-0 flex-1"><div className="w-[164px] border-r border-panel-2 bg-sidebar" /><div className="grid flex-1 place-items-center"><Spinner size={18} /></div></div>
+        <div className="flex min-h-0 flex-1"><div className="hidden w-[164px] border-r border-panel-2 bg-sidebar md:block" /><div className="grid flex-1 place-items-center"><Spinner size={18} /></div></div>
       </div>
     );
   }

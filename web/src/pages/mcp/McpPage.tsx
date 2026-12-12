@@ -126,14 +126,15 @@ export function McpPage() {
       header={
         <>
           <PageHeader
+            className="[&>div:first-child]:basis-20"
             title={<span className="inline-flex items-center gap-1">{t('title')}<InfoTip>{t('about')}</InfoTip></span>}
             actions={(
-              <>
+              <div className="flex flex-wrap items-center gap-2">
                 <Button onClick={() => setEndpoint({ key: Date.now(), open: true })}>{t('viewEndpoint')}</Button>
                 {!emptyList && (
                   <Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>
                 )}
-              </>
+              </div>
             )}
           />
 

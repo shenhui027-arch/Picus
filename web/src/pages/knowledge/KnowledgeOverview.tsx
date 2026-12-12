@@ -6,6 +6,7 @@ import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Ago, BlockError, Button, Donut, EmptyState, Gauge, gridRow, PageHeader, Page, Panel, SkeletonRows, StatusPill, TagCell, type ChartSegment, type Tone } from '../../ui';
 import { OverviewCard } from '../overview/OverviewCard';
+import '../overview/overview.css';
 import { docTypes, useDocumentList, useKnowledgeStats, useRepos, useVectorIndex, type DocType, type RepoStatus } from './api';
 import { AttrTags, indexTone, needsReview, repoTone, TypeBadge, useKnowledgeAccess } from './common';
 import { ImportDialog } from './ImportDialog';
@@ -90,10 +91,10 @@ export function KnowledgeOverview() {
         />
       </form>
 
-      <div className="@container">
-        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-3">
+      <div className="overview-page">
+        <div className="overview-modules">
         {stats.isPending ? (
-          [0, 1, 2].map(key => <Panel key={key} className="ui-skeleton h-[156px]" children={null} />)
+          [0, 1, 2].map(key => <div key={key} aria-hidden className="overview-module ui-skeleton" />)
         ) : (
           <>
             <OverviewCard
@@ -121,8 +122,8 @@ export function KnowledgeOverview() {
               live={(s?.chunks ?? 0) > 0}
               visual={activeSpace && indexState !== 'off' && <Gauge ratio={activeSpace.coverage} tone={indexState ? indexTone[indexState] : 'accent'} size={52} label={t('tabs.search')} />}
               detail={
-                index.isError
-                  ? t('common:overview.defaultErrorHint')
+                index.isPending ? t('common:loading')
+                  : index.isError ? t('common:overview.defaultErrorHint')
                   : indexState === 'off' || !activeSpace
                     ? t('index.off')
                     : t('overview.semantic', { model: activeSpace.model, percent: percent(activeSpace.coverage) })
@@ -218,7 +219,7 @@ export function KnowledgeOverview() {
                     >
                       <FolderGit2 size={14} className="shrink-0 text-dim" aria-hidden />
                       <span className="min-w-0 flex-1 truncate text-fg">{repo.name}</span>
-                      {repo.indexed_version && <span className="font-mono text-xs text-dim">{repo.indexed_version}</span>}
+                      {repo.indexed_version && <span className="max-w-[35%] truncate font-mono text-xs text-dim">{repo.indexed_version}</span>}
                       <StatusPill tone={repoTone[repo.status]}>{t(`repos.status.${repo.status}`)}</StatusPill>
                     </Link>
                   </li>

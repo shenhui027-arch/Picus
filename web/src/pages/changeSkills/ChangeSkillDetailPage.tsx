@@ -152,7 +152,7 @@ export function ChangeSkillDetailPage() {
         />
 
         <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-1.5 [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="m-0 text-xl font-semibold leading-7">{draft.title || draft.skill_name}</h1>
               <Badge tone="neutral">{t('detail.revision', { revision: draft.revision })}</Badge>

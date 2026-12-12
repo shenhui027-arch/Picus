@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Tabs, TabsList, TabsTrigger } from '../../ui';
 import { withParams } from './common';
 
@@ -9,6 +9,7 @@ export function KnowledgeTabs({ activeTab }: { activeTab: KnowledgeTab }) {
   const { t } = useTranslation('knowledge');
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const focusTab = useLocation().state?.focusKnowledgeTab;
 
   function switchTab(nextTab: string) {
     let next: URLSearchParams;
@@ -28,16 +29,17 @@ export function KnowledgeTabs({ activeTab }: { activeTab: KnowledgeTab }) {
       });
     }
     const qs = next.toString();
-    void navigate({ pathname: '/knowledge', search: qs ? `?${qs}` : '' });
+    // Each section mounts its own header. Keep the arrow-key sequence on the newly mounted tab.
+    const focusKnowledgeTab = document.activeElement?.matches('[role="tab"]:focus-visible');
+    void navigate({ pathname: '/knowledge', search: qs ? `?${qs}` : '' }, { state: { focusKnowledgeTab } });
   }
 
   return (
     <Tabs value={activeTab} onValueChange={switchTab}>
       <TabsList aria-label={t('hubTitle')}>
-        <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
-        <TabsTrigger value="documents">{t('tabs.documents')}</TabsTrigger>
-        <TabsTrigger value="search">{t('tabs.search')}</TabsTrigger>
-        <TabsTrigger value="repos">{t('tabs.repos')}</TabsTrigger>
+        {(['overview', 'documents', 'search', 'repos'] as const).map(tab => (
+          <TabsTrigger key={tab} value={tab} autoFocus={focusTab && tab === activeTab}>{t(`tabs.${tab}`)}</TabsTrigger>
+        ))}
       </TabsList>
     </Tabs>
   );
