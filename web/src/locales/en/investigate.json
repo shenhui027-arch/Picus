@@ -40,7 +40,7 @@
   "rerun": "Analyze again",
   "queuedNote": "Queued. It starts when the investigations ahead of it finish.",
   "convergingNote": "Waiting briefly for related alerts to arrive, then it starts.",
-  "startOwn": "Investigate this incident alone",
+  "startOwn": "Investigate incident #{{id}}",
   "related": {
     "title": "Concurrent alerts",
     "outside": "outside the group",
@@ -72,9 +72,12 @@
     }
   },
   "group": {
-    "coveredBy": "Covered by the investigation of fault group #{{group}} — see <link>primary #{{incident}}</link>",
-    "joinedLate": "Joined after the investigation of fault group #{{group}} (<link>primary #{{incident}}</link>) started; that investigation did not see it",
-    "notShown": "It was already in fault group #{{group}} when that investigation (<link>primary #{{incident}}</link>) started, but the first message listed only part of the group and the investigation never received its details",
+    "reportSource": "Fault group #{{group}} · Primary #{{incident}}",
+    "viewReport": "View group report #{{id}}",
+    "ownHint": "Investigating #{{id}} creates a separate report and keeps the group investigation intact.",
+    "coveredBy": "The group investigation included incident #{{id}}.",
+    "joinedLate": "Incident #{{id}} joined after this investigation started and was excluded.",
+    "notShown": "Incident #{{id}} was already in the group, but this investigation did not receive its details.",
     "joinedAfter_one": "{{count}} more incident joined the fault group after this investigation",
     "joinedAfter_other": "{{count}} more incidents joined the fault group after this investigation",
     "notDelivered_one": "{{count}} incident was already in the group when this investigation started but never reached it; this report does not cover it",

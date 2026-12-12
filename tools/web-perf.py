@@ -82,7 +82,7 @@ def login(browser, base, password):
             raise SystemExit(f"本地登录失败，HTTP {response.status}")
         return context.cookies()
     except Error as exc:
-        raise SystemExit(f"无法连接本地登录接口，{type(exc).__name__}") from None
+        raise SystemExit(f"连接本地登录接口异常，{type(exc).__name__}") from None
     finally:
         context.close()
 
