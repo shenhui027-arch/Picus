@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { MouseEvent, ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { expect, it, vi } from 'vitest';
@@ -11,17 +11,16 @@ import { ReportPanel } from '../investigate/ReportPanel';
 import type { Report } from '../investigate/api';
 import { ImpactFacts } from '../postmortem/parts';
 import { ReportDiffPage } from './ReportDiffPage';
-import { ReportDetailPage } from './ReportDetailPage';
+import { ReportsPage } from './ReportsPage';
 import { ReportExportDocument } from './ReportExportDocument';
-import { ReportsGalleryPage } from './ReportsGalleryPage';
 import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
 import { CoverPreview } from './blocks/Thumbnails';
 import type { ChartBlockDataExt } from './blocks/chart/buildOption';
 import { RankingBlock } from './blocks/VisualBlocks';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
-import { buildOfflineHtml, formatExportFileName } from './exportHtml';
-import { buildVersionExportDoc } from './reportDoc';
+import { buildOfflineHtml } from './exportHtml';
+import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
 import type { ChartBlockData, GalleryResult, PageDetail, PageSummary, PageTemplate, PersonalTemplate, ResolvedBlock, VersionDiff, VersionExport } from './types';
 
 vi.mock('../../i18n', async () => {
@@ -45,16 +44,27 @@ vi.mock('../../ui/Button', async importOriginal => {
   return { ...mod, Button: vi.fn(mod.Button) };
 });
 
-function render(node: ReactNode, client = new QueryClient(), path = '/') {
-  return renderToStaticMarkup(
+function providers(node: ReactNode, client: QueryClient, path: string) {
+  return (
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[path]}>
           <TooltipProvider>{node}</TooltipProvider>
         </MemoryRouter>
       </QueryClientProvider>
-    </I18nextProvider>,
+    </I18nextProvider>
   );
+}
+
+function render(node: ReactNode, client = new QueryClient(), path = '/') {
+  return renderToStaticMarkup(providers(node, client, path));
+}
+
+async function renderRoute(client: QueryClient, path: string) {
+  const routes = <Routes><Route path="/reports/*" element={<ReportsPage />} /></Routes>;
+  const stream = await renderToReadableStream(providers(routes, client, path));
+  await stream.allReady;
+  return new Response(stream).text();
 }
 
 const timestamp = '2026-11-24T00:00:00Z';
@@ -739,7 +749,7 @@ it.each([false, true])('localizes report observations and keeps verification det
   expect(html).not.toMatch(/number_unverified|measurement could not|header\.summary|错误率|峰值|平均值|依据|0\.022807/);
 });
 
-it('renders the filtered gallery page and links a report to both its snapshot and its investigation', () => {
+it('renders the filtered gallery page and links a report to both its snapshot and its investigation', async () => {
   const client = new QueryClient();
   const item: PageSummary = {
     id: 7,
@@ -770,7 +780,7 @@ it('renders the filtered gallery page and links a report to both its snapshot an
     page_size: 24,
   });
 
-  const html = render(<ReportsGalleryPage />, client, '/reports?tab=investigation&q=api&mine=true&page=2');
+  const html = await renderRoute(client, '/reports?tab=investigation&q=api&mine=true&page=2');
 
   expect(html).toMatch(/<a\b[^>]*href="\/reports\/7"[^>]*>API connection pool exhausted<\/a>/);
   expect(html).toMatch(/<a\b(?=[^>]*\bhref="\/incidents\/23\?report=19")(?=[^>]*\baria-label="Open source object")[^>]*>/);
@@ -778,7 +788,7 @@ it('renders the filtered gallery page and links a report to both its snapshot an
   expect(html).toContain(i18n.t('ui:pagination.range', { from: 25, to: 25, total: 25 }));
 });
 
-it('keeps the full investigation title available when the heading wraps', () => {
+it('keeps the full investigation title available when the heading wraps', async () => {
   const client = new QueryClient();
   const title = 'hadoop101 在 10 分钟内成为 MASTER，虚拟 IP 在主备切换后恢复';
   client.setQueryData<PageDetail>(['pages', 'detail', 7, 'current'], {
@@ -789,16 +799,24 @@ it('keeps the full investigation title available when the heading wraps', () => 
     partial: false, can_manage_visibility: false, can_delete: false,
     snapshot: { header: { title }, blocks: [], sources: [] },
   });
-  const html = render(
-    <Routes><Route path="/reports/:id" element={<ReportDetailPage />} /></Routes>,
-    client,
-    '/reports/7',
-  );
+  const html = await renderRoute(client, '/reports/7');
   const heading = html.match(/<h1\b[^>]*>[^<]*<\/h1>/)?.[0];
   expect(heading).toContain('line-clamp-2');
   expect(heading).toContain(`title="${title}"`);
   expect(heading).toContain(`>${title}</h1>`);
   expect(html).toContain('href="/incidents/23?report=19"');
+});
+
+it('prints the pinned version independently of the current report and gallery', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['pages', 'export', 7, 2], frozenVersion);
+  client.setQueryData(['pages', 'detail', 7, 'current'], { title: 'Newer report', version: 3, current_version: 3 });
+  const html = await renderRoute(client, '/reports/7/v/2?print=1&layout=document');
+  expect(html).toContain('href="/reports/7/v/2"');
+  expect(html).toContain(i18n.t('reports:export.docPreviewTitle'));
+  expect(html).toContain('Checkout report');
+  expect(html).not.toContain('Newer report');
+  expect(client.getQueryCache().findAll({ queryKey: ['pages', 'gallery'] })).toHaveLength(0);
 });
 
 const legacyReport: Report = {

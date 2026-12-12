@@ -19,10 +19,9 @@ import {
 import { readChartTheme } from '../../../ui/chart/theme';
 import { cx } from '../../../ui/cx';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
-import { formatMetricValue } from '../format';
+import { formatMetricValue, referenceTopologyLabel } from '../format';
 import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import type { PanelExportFormat } from '../exportPanel';
-import { referenceTopologyLabel } from '../reportDoc';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
   ActionListBlock,

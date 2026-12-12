@@ -37,6 +37,7 @@ import { cx } from '../../../ui/cx';
 import {
   computeColumnPercentDigits,
   evidenceRowCount,
+  formatAbsDateTime,
   formatMetricValue,
   formatRelativePercent,
   formatScaledValue,
@@ -45,7 +46,6 @@ import {
   splitMetricValue,
 } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
-import { formatAbsDateTime } from '../reportDoc';
 import {
   isActionItemOverdue,
   isPostmortemActionItemsTable,

@@ -11,7 +11,8 @@ import { formatReportLabelParams } from './labels';
 import { DECK_CHART_SIZES, resolveA4ChartSize } from './layoutTokens';
 import printCss from './print.css?raw';
 import { buildDeck, computeDeckChartSizing } from './reportDeck';
-import { buildVersionExportDoc, resolveExportTimezone, type ReportDoc } from './reportDoc';
+import { resolveExportTimezone } from './format';
+import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
 import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
 import type { VersionExport } from './types';
@@ -23,29 +24,6 @@ function escapeHtml(raw: string): string {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
-}
-
-function sanitizePart(raw: string, maxLen: number): string {
-  return raw
-    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, maxLen);
-}
-
-/** Formats export filename as `报告类型-对象-日期` (with version suffix). */
-export function formatExportFileName(doc: ReportDoc, ext = 'html'): string {
-  const kind = sanitizePart(doc.cover.kind, 32) || 'report';
-  const rawObj = doc.cover.object && doc.cover.object !== '—' ? sanitizePart(doc.cover.object, 32) : '';
-  const datePattern = /(\d{4})-(\d{2})-(\d{2})/;
-  const dateMatch = doc.cover.period?.end.match(datePattern)
-    ?? doc.cover.period?.start.match(datePattern)
-    ?? doc.cover.timestamp.value.match(datePattern);
-  const dateStr = dateMatch ? `${dateMatch[1]}${dateMatch[2]}${dateMatch[3]}` : '';
-  const ver = sanitizePart(doc.cover.version, 12);
-  const parts = [kind, rawObj, dateStr, ver].filter(Boolean);
-  return `${parts.join('-')}.${ext}`;
 }
 
 const SKIP_SELECTOR_PREFIXES = ['.sc-', '.auth-', '.sidebar', '.chat-', '.term-', '.assistant-dock', '.xy-flow', '.xterm', '.ui-skeleton', '.ui-pop', '.ui-drawer', '.ui-toast'];

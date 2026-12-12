@@ -2,6 +2,7 @@
 // (报告体系重设计 §6.1, PR-G). The `docx` package is loaded lazily so it lives in its own chunk.
 import {
   computeColumnPercentDigits,
+  formatAbsDateTime,
   formatMetricValue,
   formatRelativePercent,
   formatSignedDelta,
@@ -11,7 +12,7 @@ import {
 import {
   buildVersionExportDoc,
   createReportTranslator,
-  formatAbsDateTime,
+  formatExportFileName,
   prepareDocTimelineEvents,
   type ReportAppendix,
   type ReportDoc,
@@ -2012,7 +2013,6 @@ export async function downloadReportWord(
     renderFigure,
   });
 
-  const { formatExportFileName } = await import('./exportHtml');
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

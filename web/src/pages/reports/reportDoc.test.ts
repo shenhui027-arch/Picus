@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { formatExportFileName } from './exportHtml';
-import { buildReportDoc, prepareDocTimelineEvents, TEMPLATE_SECTIONS } from './reportDoc';
+import { buildReportDoc, formatExportFileName, prepareDocTimelineEvents, TEMPLATE_SECTIONS } from './reportDoc';
 import type { PageSnapshot } from './types';
 
 vi.mock('../../i18n', async () => ({
