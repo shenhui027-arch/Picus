@@ -4,6 +4,7 @@
 python tools/web-perf.py --base http://127.0.0.1:15380 --rounds 5 --out baseline.json
 同一后端的两个本地生产构建可加 --compare http://127.0.0.1:15381 交替测量。
 加 --report 1 --version 1 可同时测量指定报告的最新页和历史版本。正文块出现后点击返回画廊。
+加 --incident 5 可测量已有调查证据的事件。等证据行可见后点击展开，记录展开状态生效的时间。
 可用 --max-js-kib 640 --max-data-ms 2500 检查每页中位数，比较时只约束新版。超出预算时仍写结果并返回非零。
 
 data_ms 为导航至首个业务目标在视口中可见的帧，click_ms 为实际收到可信点击的时间，
@@ -61,7 +62,8 @@ selector => {
                 const expanded = target.matches('[aria-expanded=true]') && panel &&
                     document.getElementById(panel)?.checkVisibility({checkVisibilityCSS: true});
                 const selected = target.isConnected && (target.matches('[aria-current=true],[aria-pressed=true]') || expanded);
-                if (href ? location.href === href : selected) marks.effect_ms = Math.round(performance.now());
+                const evidenceOpen = target.matches('.investigation-evidence-row button[aria-expanded=true]');
+                if (href ? location.href === href : selected || evidenceOpen) marks.effect_ms = Math.round(performance.now());
                 else requestAnimationFrame(check);
             }
             requestAnimationFrame(check);
@@ -147,6 +149,7 @@ def main():
     parser.add_argument("--compare", type=local_url)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--report", type=int)
+    parser.add_argument("--incident", type=int)
     parser.add_argument("--version", type=int)
     parser.add_argument("--max-js-kib", type=int)
     parser.add_argument("--max-data-ms", type=int)
@@ -158,6 +161,10 @@ def main():
     if any(limit is not None and limit < 1 for limit in (args.max_js_kib, args.max_data_ms)):
         parser.error("性能预算须为正数")
     targets = TARGETS.copy()
+    if args.incident is not None:
+        if args.incident < 1:
+            parser.error("事件编号须为正数")
+        targets[f"/incidents/{args.incident}"] = "main #investigation .investigation-evidence-row button[aria-expanded=false]"
     if args.report is not None:
         if args.report < 1:
             parser.error("报告编号须为正数")
