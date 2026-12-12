@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,6 +85,7 @@ func (a *Assets) IncidentNodes(inc incidents.Incident) map[int64]bool {
 		}
 	}
 	device, err := strconv.ParseInt(strings.TrimSpace(inc.Labels["device"]), 10, 64)
+	explicitDevice := errors.Is(err, strconv.ErrRange) || err == nil && device > 0
 	if err != nil {
 		device = 0
 	}
@@ -100,7 +102,7 @@ func (a *Assets) IncidentNodes(inc incidents.Incident) map[int64]bool {
 		case "host", "hostname", "host_name":
 			add(value, true)
 		case "device":
-			if device <= 0 {
+			if !explicitDevice {
 				add(value, false)
 			}
 		default:
@@ -110,12 +112,12 @@ func (a *Assets) IncidentNodes(inc incidents.Incident) map[int64]bool {
 
 	matched := map[int64]bool{}
 	host := index.devices[device]
-	unknownDevice := device > 0 && host == 0
+	unknownDevice := explicitDevice && host == 0
 	hostConflict := false
 	if host != 0 {
 		matched[host] = false
 	}
-	if device <= 0 {
+	if !explicitDevice {
 		hints := map[int64]bool{}
 		for name, hostHint := range names {
 			if !hostHint {
