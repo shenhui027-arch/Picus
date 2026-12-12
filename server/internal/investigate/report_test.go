@@ -12,6 +12,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/incidents"
 	"picus/internal/llm"
+	"picus/internal/redact"
 )
 
 var runSteps = []agent.Step{
@@ -252,6 +253,44 @@ func TestSubmittedReportIsTidied(t *testing.T) {
 	unreadable := settle(agent.Result{Status: agent.StatusCompleted, Final: args(map[string]any{"window_start": "昨天上午", "window_end": "2026-11-13T10:00:00"})}, runSteps)
 	if unreadable.windowStart != nil || unreadable.windowEnd != nil {
 		t.Fatalf("unreadable window kept: %v – %v", unreadable.windowStart, unreadable.windowEnd)
+	}
+}
+
+// legacyActionRow supplies a stored actions column without a database or a rewrite of the row.
+type legacyActionRow []byte
+
+func (row legacyActionRow) Scan(dest ...any) error {
+	for _, column := range dest {
+		if raw, ok := column.(*[]byte); ok {
+			*raw = []byte("null")
+		}
+	}
+	*dest[22].(*[]byte) = row // actions in reportColumns
+	return nil
+}
+
+func TestReportActionCommandRedaction(t *testing.T) {
+	original := []Action{
+		{Kind: "approval", Title: "Check access", Command: "probe --password " + strings.Repeat("demo9", maxText/5+1) + " --summary", RequestID: 42},
+		{Kind: "readonly", Title: "Read state", Command: "probe --status"},
+	}
+	want := slices.Clone(original)
+	want[0].Command = "probe --password " + redact.Placeholder + " --summary"
+	raw := args(map[string]any{"actions": original})
+	out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, runSteps)
+	if !slices.Equal(out.actions, want) {
+		t.Fatal("report recommendations must be masked before clipping or export")
+	}
+	if cut := clipFields(&out); len(cut) != 0 || !slices.Equal(out.actions, want) {
+		t.Fatal("storing the report must preserve the non-sensitive arguments and approval reference")
+	}
+	stored, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := scanReport(legacyActionRow(stored))
+	if err != nil || !slices.Equal(legacy.Actions, want) {
+		t.Fatal("reading a legacy report must mask commands and preserve unrelated fields")
 	}
 }
 
