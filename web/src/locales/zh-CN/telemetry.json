@@ -58,18 +58,18 @@
   "services": {
     "title": "服务监控",
     "empty": "还没有发现任何服务",
-    "hint": "按异常程度排序。请求量、错误率和延迟来自调用链，按最近 {{minutes}} 分钟计算。",
+    "hint": "默认按异常程度排序。请求量、错误率和延迟来自最近 {{minutes}} 分钟的入站调用链指标。点状态查看依据。",
     "status": {
       "ok": "正常",
       "degraded": "受影响",
       "down": "故障",
       "idle": "无流量",
       "trafficUnknown": "流量未知",
-      "unknown": "数据缺失"
+      "unknown": "状态未知"
     },
     "search": {
       "label": "搜索服务",
-      "placeholder": "搜索服务、业务系统"
+      "placeholder": "搜索服务、命名空间或环境"
     },
     "table": {
       "label": "服务列表",
@@ -84,7 +84,7 @@
     },
     "noMatch": "没有符合条件的服务",
     "clearFilters": "清除筛选",
-    "noTraced": "还没有服务接入调用链",
+    "noTraced": "只发现了组件，未观测到服务调用链指标",
     "namespaceFilter": "命名空间筛选",
     "rate": "{{value}} 次/秒",
     "cardInstances_one": "{{count}} 个实例",
@@ -126,7 +126,7 @@
       "label": "发现的组件",
       "groups": {
         "abnormal": "存活异常",
-        "application": "待接入调用链",
+        "application": "未观测到调用链",
         "middleware": "中间件",
         "observability": "观测与平台组件",
         "system": "系统进程"
@@ -167,7 +167,7 @@
       "peak": "峰值 {{val}}"
     },
     "dependencies": {
-      "none": "无下游",
+      "none": "未见下游",
       "allOk_one": "全部正常（{{count}} 个）",
       "allOk_other": "全部正常（{{count}} 个）",
       "more_one": "等 {{count}} 个",
@@ -180,35 +180,54 @@
       }
     },
     "reasons": {
-      "no_requests": "最近 {{minutes}} 分钟没有请求",
-      "no_recent_samples": "近期没有样本，流量未知",
-      "no_recent_samples_ago": "近期没有样本，流量未知（上次样本在 {{minutes}} 分钟前）",
+      "no_requests": "近 {{minutes}} 分钟零请求",
+      "no_recent_samples": "近期无入站样本",
+      "no_recent_samples_ago": "样本已过期（{{minutes}} 分钟前）",
       "service_offline": "服务已下线",
       "service_offline_since": "服务已下线（{{since}}）",
       "error_rate": "错误率 {{percent}}%",
       "slow_p99": "P99 延迟 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
-      "metrics_stale": "调用链指标缺失或已停止更新",
-      "no_inbound_requests": "只发出调用，没有收到请求"
+      "metrics_stale": "入站样本缺失或过期",
+      "no_inbound_requests": "未见入站调用",
+      "error_rate_unavailable": "错误率查询异常",
+      "error_rate_missing": "缺少错误率样本",
+      "request_rate_unavailable": "无法计算请求速率"
     },
     "warnings": {
-      "no_trace_metrics": "还没有调用链指标：Prometheus 中还没有可用的 span 指标，或还没有服务上报调用链",
-      "trace_metrics_stale": "调用链指标已经 {{minutes}} 分钟没有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知",
-      "trace_metrics_stale_over": "调用链指标已经超过 {{minutes}} 分钟没有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知",
+      "no_trace_metrics": "Prometheus 未返回可用的调用链指标，请检查服务接入和指标生成配置。",
+      "trace_metrics_stale": "最新入站样本已过期（{{minutes}} 分钟前）。请检查调用链上报、指标生成和写入。",
+      "trace_metrics_stale_over": "最近 {{minutes}} 分钟未查到入站样本。请检查调用链上报、指标生成和写入。",
       "ambiguous_callers": "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix",
       "loki_failed": "Loki 查询失败，只有日志的组件没有列出：{{error}}",
-      "history_unreadable": "读不到 {{days}} 天内更早的调用链指标，只列出当前时间范围里有请求的服务，之前出现过、现在没有请求的服务可能没有列出：{{error}}"
+      "history_unreadable": "读不到 {{days}} 天内更早的调用链指标，只列出当前时间范围里有请求的服务，之前出现过、现在没有请求的服务可能没有列出：{{error}}",
+      "error_rate_unavailable": "错误率查询失败或结果不完整，请检查 Prometheus 查询。",
+      "error_trend_unavailable": "错误率趋势查询失败或结果不完整，请检查 Prometheus 查询。",
+      "trace_probe_unavailable": "调用链指标探测失败，已按默认配置查询，结果可能不完整。"
     },
     "statusFilter": "状态筛选",
     "stats": {
       "label": "服务概况",
       "services": "调用链服务",
-      "requests": "总请求量",
-      "errorRate": "整体错误率",
+      "requests": "观测请求量",
+      "errorRate": "观测错误率",
       "p99": "最高 P99 延迟",
       "most": "最多：{{name}}",
       "highest": "最高：{{name}} {{value}}"
-    }
+    },
+    "check": {
+      "label": "检查 {{name}} 的状态",
+      "metrics": "查看指标",
+      "traces": "查调用链",
+      "logs": "查日志",
+      "unavailable": "调用链搜索失败，无法确认采集情况",
+      "idle": "近期入站样本显示请求速率为零。可对照更长时间的指标和调用链。",
+      "samples": "请对照调用链和入站指标，检查服务是否上报、指标是否持续写入。",
+      "query": "请检查入站请求计数和状态码标签，确认查询能否返回完整样本。",
+      "failure": "请结合异常时段的调用链和日志排查服务及下游依赖。"
+    },
+    "rateUnit": "次/秒",
+    "unverified": "暂时无法确认服务接入情况"
   },
   "metrics": {
     "title": "指标",
@@ -539,7 +558,13 @@
     "try_unknown_dialect": "没有这个采集口径",
     "try_unknown_capability": "没有这个查询",
     "try_render_failed": "查询无法展开：{{detail}}",
-    "try_service_required": "请输入服务名"
+    "try_service_required": "请输入服务名",
+    "invalid_page": "页码必须是正整数",
+    "invalid_page_size": "每页服务数应为 1 到 100 的整数",
+    "invalid_sort": "服务排序字段无效",
+    "invalid_order": "服务排序方向无效",
+    "invalid_service_status": "服务状态筛选值无效",
+    "invalid_service_identity": "服务标识无效"
   },
   "meaning": {
     "container_cpu_cfs_periods_total": "容器 CPU 调度周期数",

@@ -4,7 +4,7 @@ import type { Coded } from '../../lib/coded';
 import type { MiddlewareInstance } from '../devices/api';
 import { queryString, type TimeRange, type TraceMetricNames } from './common';
 
-/** `unknown` = this service's trace metrics stopped updating or its request rate is missing. */
+/** Missing or unreliable measurements leave the verdict unknown. */
 export type ServiceStatus = 'ok' | 'degraded' | 'down' | 'idle' | 'unknown';
 
 export interface ServiceDependency {
@@ -94,6 +94,65 @@ interface ServicesResult {
   trace_metrics?: TraceMetricNames;
   /** What the page should warn about, as codes with their values. */
   warnings: Coded[];
+}
+
+export type ServiceStatusKey = ServiceStatus | 'trafficUnknown';
+
+export interface ServicePage extends ServicesResult {
+  page: number;
+  page_size: number;
+  service_count: number;
+  namespaces: string[];
+  service_names?: string[];
+  /** Both aggregates include the text and namespace filters but precede the status filter. */
+  status_counts: Partial<Record<ServiceStatusKey, number>>;
+  stats: {
+    count: number;
+    rps: number | null;
+    error_rate: number | null;
+    busiest: string;
+    worst: string;
+    worst_error_rate: number | null;
+    slowest: string;
+    p99_seconds: number | null;
+  };
+}
+
+const serviceSortKeys = ['status', 'name', 'rps', 'error_rate', 'p99_seconds', 'instances'] as const;
+export type ServiceSortKey = typeof serviceSortKeys[number];
+export const serviceStatusKeys: ServiceStatusKey[] = ['down', 'degraded', 'ok', 'idle', 'trafficUnknown', 'unknown'];
+
+export function serviceStatusKey(service: Pick<ServiceSummary, 'reason_code' | 'status'>): ServiceStatusKey {
+  return service.reason_code === 'no_recent_samples' || service.reason_code === 'no_inbound_requests' ? 'trafficUnknown' : service.status;
+}
+
+/** Normalize shared links, including the home page's abnormal shortcut, before sending a page request. */
+export function serviceFilters(params: URLSearchParams) {
+  const asked = new Set(params.get('status')?.split(',').map(value => value.trim()));
+  if (asked.has('abnormal')) {
+    asked.add('down');
+    asked.add('degraded');
+  }
+  const statuses = serviceStatusKeys.filter(status => asked.has(status));
+  const page = Number(params.get('page'));
+  return {
+    page: Number.isSafeInteger(page) && page > 0 ? page : 1,
+    page_size: 25,
+    sort: serviceSortKeys.find(key => key === params.get('sort')) ?? 'status',
+    order: params.get('order') === 'asc' ? 'asc' : 'desc',
+    q: params.get('q')?.trim() ?? '',
+    namespace: params.get('namespace') ?? '',
+    statuses,
+  };
+}
+
+export function fetchServicePage(range: TimeRange, { statuses, ...filters }: ReturnType<typeof serviceFilters>) {
+  return api<ServicePage>(`/telemetry/services?${queryString(range, { ...filters, status: statuses.join(',') })}`);
+}
+
+export async function fetchServiceNames(range: TimeRange) {
+  const result = await api<ServicePage>(`/telemetry/services?${queryString(range, { page: 1, page_size: 1, include_names: 1 })}`);
+  return result.service_names ?? [];
 }
 
 export function fetchServices(range: TimeRange) {

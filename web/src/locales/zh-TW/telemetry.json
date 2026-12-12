@@ -58,18 +58,18 @@
   "services": {
     "title": "服務監控",
     "empty": "還沒有發現任何服務",
-    "hint": "按異常程度排序。請求量、錯誤率和延遲來自呼叫鏈，按最近 {{minutes}} 分鐘計算。",
+    "hint": "預設按異常程度排序。請求量、錯誤率和延遲來自最近 {{minutes}} 分鐘的入站呼叫鏈指標。點狀態檢視依據。",
     "status": {
       "ok": "正常",
       "degraded": "受影響",
       "down": "故障",
       "idle": "無流量",
       "trafficUnknown": "流量未知",
-      "unknown": "資料缺失"
+      "unknown": "狀態未知"
     },
     "search": {
       "label": "搜尋服務",
-      "placeholder": "搜尋服務、業務系統"
+      "placeholder": "搜尋服務、名稱空間或環境"
     },
     "table": {
       "label": "服務列表",
@@ -84,7 +84,7 @@
     },
     "noMatch": "沒有符合條件的服務",
     "clearFilters": "清除篩選",
-    "noTraced": "還沒有服務接入呼叫鏈",
+    "noTraced": "只發現了元件，未觀測到服務呼叫鏈指標",
     "namespaceFilter": "名稱空間篩選",
     "rate": "{{value}} 次/秒",
     "cardInstances_one": "{{count}} 個實例",
@@ -126,7 +126,7 @@
       "label": "發現的元件",
       "groups": {
         "abnormal": "存活異常",
-        "application": "待接入呼叫鏈",
+        "application": "未觀測到呼叫鏈",
         "middleware": "中介軟體",
         "observability": "觀測與平台元件",
         "system": "系統程序"
@@ -167,7 +167,7 @@
       "peak": "峰值 {{val}}"
     },
     "dependencies": {
-      "none": "無下游",
+      "none": "未見下游",
       "allOk_one": "全部正常（{{count}} 個）",
       "allOk_other": "全部正常（{{count}} 個）",
       "more_one": "等 {{count}} 個",
@@ -180,35 +180,54 @@
       }
     },
     "reasons": {
-      "no_requests": "最近 {{minutes}} 分鐘沒有請求",
-      "no_recent_samples": "近期沒有樣本，流量未知",
-      "no_recent_samples_ago": "近期沒有樣本，流量未知（上次樣本在 {{minutes}} 分鐘前）",
+      "no_requests": "近 {{minutes}} 分鐘零請求",
+      "no_recent_samples": "近期無入站樣本",
+      "no_recent_samples_ago": "樣本已過期（{{minutes}} 分鐘前）",
       "service_offline": "服務已下線",
       "service_offline_since": "服務已下線（{{since}}）",
       "error_rate": "錯誤率 {{percent}}%",
       "slow_p99": "P99 延遲 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
-      "metrics_stale": "呼叫鏈指標缺失或已停止更新",
-      "no_inbound_requests": "只發出調用，沒有收到請求"
+      "metrics_stale": "入站樣本缺失或過期",
+      "no_inbound_requests": "未見入站呼叫",
+      "error_rate_unavailable": "錯誤率查詢異常",
+      "error_rate_missing": "缺少錯誤率樣本",
+      "request_rate_unavailable": "無法計算請求速率"
     },
     "warnings": {
-      "no_trace_metrics": "還沒有呼叫鏈指標：Prometheus 中還沒有可用的 span 指標，或還沒有服務上報呼叫鏈",
-      "trace_metrics_stale": "呼叫鏈指標已經 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
-      "trace_metrics_stale_over": "呼叫鏈指標已經超過 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
+      "no_trace_metrics": "Prometheus 未返回可用的呼叫鏈指標，請檢查服務接入和指標生成配置。",
+      "trace_metrics_stale": "最新入站樣本已過期（{{minutes}} 分鐘前）。請檢查呼叫鏈上報、指標生成和寫入。",
+      "trace_metrics_stale_over": "最近 {{minutes}} 分鐘未查到入站樣本。請檢查呼叫鏈上報、指標生成和寫入。",
       "ambiguous_callers": "存在同名服務，而呼叫關係指標缺少名稱空間 / 環境標籤，無法區分呼叫方，這些呼叫沒有列入依賴；請在 Tempo 的 service_graphs 裡配置 dimensions 並開啟 enable_client_server_prefix",
       "loki_failed": "Loki 查詢失敗，只有日誌的元件沒有列出：{{error}}",
-      "history_unreadable": "讀不到 {{days}} 天內更早的呼叫鏈指標，只列出當前時間範圍裡有請求的服務，之前出現過、現在沒有請求的服務可能沒有列出：{{error}}"
+      "history_unreadable": "讀不到 {{days}} 天內更早的呼叫鏈指標，只列出當前時間範圍裡有請求的服務，之前出現過、現在沒有請求的服務可能沒有列出：{{error}}",
+      "error_rate_unavailable": "錯誤率查詢失敗或結果不完整，請檢查 Prometheus 查詢。",
+      "error_trend_unavailable": "錯誤率趨勢查詢失敗或結果不完整，請檢查 Prometheus 查詢。",
+      "trace_probe_unavailable": "呼叫鏈指標探測失敗，已按預設配置查詢，結果可能不完整。"
     },
     "statusFilter": "狀態篩選",
     "stats": {
       "label": "服務概況",
       "services": "呼叫鏈服務",
-      "requests": "總請求量",
-      "errorRate": "整體錯誤率",
+      "requests": "觀測請求量",
+      "errorRate": "觀測錯誤率",
       "p99": "最高 P99 延遲",
       "most": "最多：{{name}}",
       "highest": "最高：{{name}} {{value}}"
-    }
+    },
+    "check": {
+      "label": "檢查 {{name}} 的狀態",
+      "metrics": "檢視指標",
+      "traces": "查呼叫鏈",
+      "logs": "查日誌",
+      "unavailable": "呼叫鏈搜尋失敗，無法確認採集情況",
+      "idle": "近期入站樣本顯示請求速率為零。可對照更長時間的指標和呼叫鏈。",
+      "samples": "請對照呼叫鏈和入站指標，檢查服務是否上報、指標是否持續寫入。",
+      "query": "請檢查入站請求計數和狀態碼標籤，確認查詢能否返回完整樣本。",
+      "failure": "請結合異常時段的呼叫鏈和日誌排查服務及下游依賴。"
+    },
+    "rateUnit": "次/秒",
+    "unverified": "暫時無法確認服務接入情況"
   },
   "metrics": {
     "title": "指標",
@@ -539,7 +558,13 @@
     "try_unknown_dialect": "沒有這個採集口徑",
     "try_unknown_capability": "沒有這個查詢",
     "try_render_failed": "查詢無法展開：{{detail}}",
-    "try_service_required": "請輸入服務名"
+    "try_service_required": "請輸入服務名",
+    "invalid_page": "頁碼必須是正整數",
+    "invalid_page_size": "每頁服務數應為 1 到 100 的整數",
+    "invalid_sort": "服務排序欄位無效",
+    "invalid_order": "服務排序方向無效",
+    "invalid_service_status": "服務狀態篩選值無效",
+    "invalid_service_identity": "服務標識無效"
   },
   "meaning": {
     "container_cpu_cfs_periods_total": "容器 CPU 排程週期數",

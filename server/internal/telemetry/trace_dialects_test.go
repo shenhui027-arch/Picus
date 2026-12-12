@@ -82,7 +82,8 @@ func TestServiceDiscoveryAcrossTraceDialects(t *testing.T) {
 			t.Cleanup(prom.Close)
 			m := newModule(prom.URL, "", "")
 			items := getServices(t, m).Items
-			if len(items) != 2 || items[0].Name != "api" || items[0].Status != statusDegraded || items[1].Name != "worker" || items[1].Status != statusIdle {
+			if len(items) != 2 || items[0].Name != "api" || items[0].Status != statusDegraded || items[1].Name != "worker" ||
+				items[1].Status != statusUnknown || items[1].ReasonCode != "request_rate_unavailable" {
 				t.Fatalf("services = %+v", items)
 			}
 			api := items[0]

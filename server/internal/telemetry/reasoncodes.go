@@ -13,9 +13,9 @@ import (
 // ReasonCodes lists the reason codes of services, components and page warnings, for checking
 // that the console words each one.
 func ReasonCodes() (services, components, warnings []string) {
-	return []string{"metrics_stale", "error_rate", "no_requests", "no_recent_samples", "no_inbound_requests", "service_offline", "slow_p99", "downstream_down"},
+	return []string{"metrics_stale", "error_rate", "error_rate_unavailable", "error_rate_missing", "request_rate_unavailable", "no_requests", "no_recent_samples", "no_inbound_requests", "service_offline", "slow_p99", "downstream_down"},
 		[]string{"liveness_up", "liveness_partial", "liveness_down", "logs_only", "liveness_process_seen"},
-		[]string{"no_trace_metrics", "trace_metrics_stale", "ambiguous_callers", "loki_failed", "history_unreadable"}
+		[]string{"no_trace_metrics", "trace_probe_unavailable", "trace_metrics_stale", "ambiguous_callers", "loki_failed", "history_unreadable", "error_rate_unavailable", "error_trend_unavailable"}
 }
 
 // CapabilityCodes lists the reason codes of the capability probe, for checking that
@@ -55,6 +55,14 @@ func ReasonText(code string, params map[string]any) string {
 	case "error_rate":
 		percent, _ := params["percent"].(string)
 		return "错误率 " + percent + "%"
+	case "error_rate_unavailable":
+		return "错误率查询失败或只返回了部分数据"
+	case "error_trend_unavailable":
+		return "错误率趋势查询失败或只返回了部分数据"
+	case "error_rate_missing":
+		return "本服务有请求，缺少可用的错误率指标"
+	case "request_rate_unavailable":
+		return "有近期样本，暂时无法计算请求速率"
 	case "slow_p99":
 		seconds, _ := params["seconds"].(string)
 		return "P99 延迟 " + seconds + " 秒"
@@ -96,6 +104,8 @@ func ReasonText(code string, params map[string]any) string {
 			return fmt.Sprintf("调用链指标已经超过 %d 分钟没有更新", minutes) + staleCause
 		}
 		return fmt.Sprintf("调用链指标已经 %d 分钟没有更新", minutes) + staleCause
+	case "trace_probe_unavailable":
+		return "无法识别调用链指标方言，已按默认方言查询，部分服务可能缺失"
 	case "no_trace_metrics":
 		return "还没有调用链指标：Prometheus 中还没有可用的 span 指标，或还没有服务上报调用链"
 	case "ambiguous_callers":

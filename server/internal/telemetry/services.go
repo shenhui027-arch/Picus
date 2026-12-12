@@ -74,7 +74,10 @@ type cause struct {
 	Params map[string]any `json:"params,omitempty"`
 }
 
-var stale = cause{Code: "metrics_stale"}
+var (
+	stale                = cause{Code: "metrics_stale"}
+	errorRateUnavailable = cause{Code: "error_rate_unavailable"}
+)
 
 func errorRateCause(ratio float64) cause {
 	return cause{Code: "error_rate", Params: map[string]any{"percent": fmt.Sprintf("%.1f", ratio*100)}}
@@ -96,10 +99,10 @@ func ownStatus(rps float64, errorRate, p99 *float64) (status string, reason caus
 	return statusOK, cause{}
 }
 
-// withDownstream degrades an otherwise healthy service whose callees are down. It only looks at
-// the callees' own verdicts, so one failure is not passed on hop after hop.
+// withDownstream uses a callee's own verdict as evidence of degradation, even if the caller's
+// error rate is missing. A failure is not passed on hop after hop.
 func withDownstream(status string, reason cause, deps []dependency) (string, cause) {
-	if status != statusOK {
+	if status != statusOK && reason.Code != "error_rate_missing" && reason.Code != errorRateUnavailable.Code {
 		return status, reason
 	}
 	var down []string
@@ -159,10 +162,8 @@ func (item *serviceItem) because(reason cause) {
 	item.ReasonCode, item.ReasonParams = reason.Code, reason.Params
 }
 
-// markUnknown replaces a traced service's verdict and numbers when its metrics stopped updating.
-func markUnknown(item *serviceItem) {
-	item.Status = statusUnknown
-	item.because(stale)
+// clearStaleMetrics removes evidence that depends on stale trace metrics.
+func clearStaleMetrics(item *serviceItem) {
 	item.RPS, item.ErrorRate, item.P99Seconds, item.Instances = nil, nil, nil, nil
 	for i := range item.Dependencies {
 		item.Dependencies[i].Status = statusUnknown
@@ -183,32 +184,40 @@ func (m *Module) UseLiveness(lookup func(context.Context, []ServiceID) map[Servi
 
 // fetched holds everything one /services request reads from the stores.
 type fetched struct {
-	end             time.Time
-	trace           traceMetrics
-	all             model.Vector                // by service identity: 1 in range, 0 only in the extended lookback
-	lastSample      map[serviceIdentity]float64 // newest sample per identity, within the lookback
-	rps             map[serviceIdentity]float64
-	errorRate       map[serviceIdentity]float64
-	p99             map[serviceIdentity]float64
-	instances       map[serviceIdentity]float64
-	errorTrend      model.Matrix
-	edgeTotal       map[edge]float64
-	edgeFailed      map[edge]float64
-	up              map[string][]instanceUp // scrape targets per job
-	sockets         []HostSockets
-	socketsErr      error // non-nil: the port and process checks are unknown
-	logNames        []string
-	lokiErr         error
-	demoNames       map[string]bool
-	demoErr         error
-	logServiceLabel string
-	streams         []map[string]string // label sets of the log streams with a service label
-	streamsErr      error
-	liveness        map[ServiceID]Liveness
-	historyErr      error // non-nil: services seen only before the window could not be read
+	end                  time.Time
+	trace                traceMetrics
+	all                  model.Vector                // by service identity: 1 in range, 0 only in the extended lookback
+	lastSample           map[serviceIdentity]float64 // newest sample per identity, within the lookback
+	rps                  map[serviceIdentity]float64
+	errorRate            map[serviceIdentity]float64
+	p99                  map[serviceIdentity]float64
+	instances            map[serviceIdentity]float64
+	errorTrend           model.Matrix
+	edgeTotal            map[edge]float64
+	edgeFailed           map[edge]float64
+	up                   map[string][]instanceUp // scrape targets per job
+	sockets              []HostSockets
+	socketsErr           error // non-nil: the port and process checks are unknown
+	logNames             []string
+	lokiErr              error
+	demoNames            map[string]bool
+	demoErr              error
+	logServiceLabel      string
+	streams              []map[string]string // label sets of the log streams with a service label
+	streamsErr           error
+	liveness             map[ServiceID]Liveness
+	historyErr           error // services seen only before the window could not be read
+	traceProbeErr        error
+	errorRateUnavailable bool
+	trendUnavailable     bool
 }
 
 func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	params, err := parseServicePage(r.URL.Query())
+	if err != nil {
+		m.fail(w, r, prometheusSource, err)
+		return
+	}
 	tr, err := m.parseRange(r)
 	var prom v1.API
 	var base config.Component
@@ -221,26 +230,35 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	data, err := m.fetchServices(ctx, prom, base, tr)
+	var snapshot *serviceSnapshot
+	if params.enabled || params.includeNames {
+		snapshot, err = m.cachedServiceSnapshot(ctx, prom, base, tr)
+	} else {
+		snapshot, _, err = m.loadServiceSnapshot(ctx, prom, base, tr)
+	}
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	items, components, warnings := m.assembleServices(data)
-	// Traced services and component checks are listed separately.
-	body := list(items)
-	body["components"] = components
-	body["component_counts"] = countComponents(components)
+	body := list(snapshot.items)
+	if params.enabled {
+		params.apply(body, snapshot.items)
+	}
+	if params.includeNames {
+		body["service_names"] = serviceLabels(snapshot.items, func(item serviceItem) string { return item.Name })
+	}
+	body["components"] = snapshot.components
+	body["component_counts"] = countComponents(snapshot.components)
 	body["window_seconds"] = int(rateWindow.Seconds())
-	body["trace_metrics"] = data.trace.labelsAndMetrics()
-	body["requests_query"] = data.trace.serviceRate(traceInboundKinds, promDuration(int(rateWindow.Seconds())))
-	body["warnings"] = warnings
+	body["trace_metrics"] = snapshot.trace.labelsAndMetrics()
+	body["requests_query"] = snapshot.trace.serviceRate(traceInboundKinds, promDuration(int(rateWindow.Seconds())))
+	body["warnings"] = snapshot.warnings
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
 // fetchServices reads the stores and the evidence used to classify components.
 func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base config.Component, tr timeRange) (*fetched, error) {
-	dialects, _ := m.traceMetricProbeAt(requestCtx, prom, base, tr)
+	dialects, probeErr := m.traceMetricProbeAt(requestCtx, prom, base, tr)
 	trace := dialects.traceMetrics
 	k := traceInboundKinds
 	win := promDuration(int(rateWindow.Seconds()))
@@ -252,43 +270,44 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			trace.serviceRate(k+","+trace.statusCode+`=""`, window))
 	}
 
-	data := &fetched{end: tr.end, socketsErr: errNoSockets, trace: trace}
+	data := &fetched{end: tr.end, socketsErr: errNoSockets, trace: trace, traceProbeErr: probeErr}
 	group, ctx := errgroup.WithContext(requestCtx)
 
+	readVector := func(query string) (model.Vector, error) {
+		vector, warnings, err := m.instantVector(ctx, prom, query, tr.end)
+		if err == nil && len(warnings) > 0 {
+			return nil, &statusError{http.StatusBadGateway, "Prometheus returned a partial service metrics response"}
+		}
+		return vector, err
+	}
 	instant := func(query string, handle func(model.Vector)) {
 		group.Go(func() error {
-			vector, _, err := m.instantVector(ctx, prom, query, tr.end)
+			vector, err := readVector(query)
 			if err == nil {
 				handle(vector)
 			}
 			return err
 		})
 	}
-	// spanVector runs a span-metrics query in the detected dialect and merges the second dialect when
-	// one is present. ok is false when an optional query was skipped.
-	spanVector := func(query func(traceMetrics) string, optional bool) (model.Vector, bool, error) {
-		vector, warnings, err := m.instantVector(ctx, prom, query(trace), tr.end)
-		if optional && (err != nil || len(warnings) > 0) {
-			return nil, false, nil
-		}
+	// Both dialects must answer before a missing value can carry meaning.
+	spanVector := func(query func(traceMetrics) string) (model.Vector, error) {
+		vector, err := readVector(query(trace))
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		if alt := dialects.alt; alt != nil {
-			other, warnings, err := m.instantVector(ctx, prom, query(*alt), tr.end)
-			if !optional && err != nil {
-				return nil, false, err
+			other, err := readVector(query(*alt))
+			if err != nil {
+				return nil, err
 			}
-			if err == nil && (!optional || len(warnings) == 0) {
-				vector = trace.mergeVectors(vector, *alt, other)
-			}
+			vector = trace.mergeVectors(vector, *alt, other)
 		}
-		return vector, true, nil
+		return vector, nil
 	}
-	spanInstant := func(query func(traceMetrics) string, handle func(model.Vector), optional bool) {
+	spanInstant := func(query func(traceMetrics) string, handle func(model.Vector)) {
 		group.Go(func() error {
-			vector, ok, err := spanVector(query, optional)
-			if ok {
+			vector, err := spanVector(query)
+			if err == nil {
 				handle(vector)
 			}
 			return err
@@ -349,7 +368,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		if lookback > seconds {
 			// Zero identifies services found only in the extended lookback.
 			withHistory := func(trace traceMetrics) string { return window(trace) + " or 0 * (" + discover(lookback)(trace) + ")" }
-			vector, _, err := spanVector(withHistory, false)
+			vector, err := spanVector(withHistory)
 			if err == nil {
 				discovered(vector)
 				return nil
@@ -361,7 +380,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			// shows and warn that services seen only earlier may be missing.
 			data.historyErr = err
 		}
-		vector, _, err := spanVector(window, false)
+		vector, err := spanVector(window)
 		if err == nil {
 			discovered(vector)
 		}
@@ -369,20 +388,27 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	})
 	spanInstant(func(trace traceMetrics) string {
 		return fmt.Sprintf(`max by (%s) (timestamp(%s{%s}))`, trace.serviceDims(), trace.span.requests, k)
-	}, byService(&data.lastSample), false)
-	spanInstant(func(trace traceMetrics) string { return trace.serviceRate(k, win) }, byService(&data.rps), false)
+	}, byService(&data.lastSample))
+	spanInstant(func(trace traceMetrics) string { return trace.serviceRate(k, win) }, byService(&data.rps))
 	// Partial responses cannot establish that the only missing series are failure counters.
-	spanInstant(func(trace traceMetrics) string { return errorRate(trace, win) }, byService(&data.errorRate), true)
+	group.Go(func() error {
+		vector, err := spanVector(func(trace traceMetrics) string { return errorRate(trace, win) })
+		data.errorRateUnavailable = err != nil
+		if err == nil {
+			byService(&data.errorRate)(vector)
+		}
+		return nil
+	})
 	spanInstant(func(trace traceMetrics) string {
 		latency := fmt.Sprintf(`histogram_quantile(0.99, sum by (%s, le) (rate(%s{%s}[%s])))`, trace.serviceDims(), trace.span.duration, k, win)
 		if trace.span.durationMillis {
 			latency += " / 1000"
 		}
 		return latency
-	}, byService(&data.p99), false)
+	}, byService(&data.p99))
 	spanInstant(func(trace traceMetrics) string {
 		return fmt.Sprintf(`count by (%[1]s) (group by (%[1]s, service_instance_id) (last_over_time(%[2]s{%[3]s,service_instance_id!=""}[%[4]s])))`, trace.serviceDims(), trace.span.requests, k, win)
-	}, byService(&data.instances), false)
+	}, byService(&data.instances))
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.requests, win), byEdge(&data.edgeTotal))
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.failed, win), byEdge(&data.edgeFailed))
 	// A target is down only when no replica reports a successful scrape.
@@ -398,20 +424,24 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	})
 	group.Go(func() error {
 		matrix, warnings, err := m.rangeMatrix(ctx, prom, errorRate(trace, trendWindow), tr, trendStep)
-		if err == nil && len(warnings) == 0 {
-			if alt := dialects.alt; alt != nil {
-				other, warnings, err := m.rangeMatrix(ctx, prom, errorRate(*alt, trendWindow), tr, trendStep)
-				if err == nil && len(warnings) == 0 {
-					for _, row := range other {
-						alt.alignServiceLabel(row.Metric, trace.service)
-					}
-					matrix = mergeTraceRows(matrix, other, func(row *model.SampleStream) serviceIdentity {
-						return trace.identity(row.Metric)
-					})
-				}
-			}
-			data.errorTrend = matrix
+		if err != nil || len(warnings) > 0 {
+			data.trendUnavailable = true
+			return nil
 		}
+		if alt := dialects.alt; alt != nil {
+			other, warnings, err := m.rangeMatrix(ctx, prom, errorRate(*alt, trendWindow), tr, trendStep)
+			if err != nil || len(warnings) > 0 {
+				data.trendUnavailable = true
+				return nil
+			}
+			for _, row := range other {
+				alt.alignServiceLabel(row.Metric, trace.service)
+			}
+			matrix = mergeTraceRows(matrix, other, func(row *model.SampleStream) serviceIdentity {
+				return trace.identity(row.Metric)
+			})
+		}
+		data.errorTrend = matrix
 		return nil
 	})
 
@@ -481,6 +511,18 @@ func trendPoints(trace traceMetrics, ratios model.Matrix) map[serviceIdentity][]
 	return out
 }
 
+func (data *fetched) serviceLastSample(id serviceIdentity) *time.Time {
+	seconds, ok := data.lastSample[id]
+	if !ok || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return nil
+	}
+	at := time.UnixMilli(int64(math.Round(seconds * 1000)))
+	if at.After(data.end) {
+		return nil
+	}
+	return &at
+}
+
 // assembleServices judges the traced services and lists component checks apart.
 func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem, []cause) {
 	warnings := []cause{}
@@ -506,26 +548,23 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 	}
 	own := make(map[serviceIdentity]verdict, len(traced))
 	var newest *time.Time
-	for id := range traced {
-		if seconds, ok := data.lastSample[id]; ok {
-			if at := time.UnixMilli(int64(math.Round(seconds * 1000))); newest == nil || at.After(*newest) {
-				newest = &at
-			}
+	var recentInbound bool
+	for id, recent := range traced {
+		recentInbound = recentInbound || (recent && !callerOnly[id])
+		if at := data.serviceLastSample(id); at != nil && (newest == nil || at.After(*newest)) {
+			newest = at
 		}
 	}
 	// The newest sample diagnoses pipeline-wide staleness; each service needs its own usable rate.
-	pipelineStale := traceStaleness(newest, data.end)
+	pipelineStale := data.traceProbeErr == nil && traceStaleness(newest, data.end).Code != ""
 	for id, recent := range traced {
 		if recent {
 			byName[id.name] = append(byName[id.name], id)
 		}
 		rate, hasRate := data.rps[id]
-		var last *time.Time
-		if seconds, ok := data.lastSample[id]; ok {
-			at := time.UnixMilli(int64(math.Round(seconds * 1000)))
-			last = &at
-		}
-		usableRate := hasRate && rate >= 0 && !math.IsInf(rate, 0) && traceStaleness(last, data.end).Code == ""
+		last := data.serviceLastSample(id)
+		freshSample := last != nil && traceStaleness(last, data.end).Code == ""
+		usableRate := hasRate && rate >= 0 && !math.IsInf(rate, 0) && freshSample
 		var rps, errorRate, p99 *float64
 		if usableRate {
 			rps = &rate
@@ -534,7 +573,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			}
 		}
 		offline, confirmed := data.liveness[ServiceID{id.name, id.namespace, id.environment}]
-		recentSample := last != nil && !last.After(data.end) && data.end.Sub(*last) <= rateWindow
+		recentSample := last != nil && data.end.Sub(*last) <= rateWindow
 		if (!usableRate || rate <= 0) && recentSample && confirmed && !offline.DownSince.After(data.end) {
 			reason := cause{Code: "service_offline"}
 			if !offline.DownSince.IsZero() {
@@ -548,8 +587,16 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			own[id] = verdict{status: statusIdle, reason: cause{Code: "no_inbound_requests"}}
 			continue
 		}
-		if recent && pipelineStale.Code != "" {
-			own[id] = verdict{status: statusUnknown, reason: stale}
+		if recent && pipelineStale {
+			reason := stale
+			if last != nil {
+				reason.Params = map[string]any{"minutes": int(data.end.Sub(*last) / time.Minute)}
+			}
+			own[id] = verdict{status: statusUnknown, reason: reason}
+			continue
+		}
+		if freshSample && !usableRate {
+			own[id] = verdict{status: statusUnknown, reason: cause{Code: "request_rate_unavailable"}}
 			continue
 		}
 		if !usableRate {
@@ -561,12 +608,26 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			continue
 		}
 		status, reason := ownStatus(*rps, errorRate, p99)
+		if status == statusOK && errorRate == nil {
+			status, reason = statusUnknown, cause{Code: "error_rate_missing"}
+			if data.errorRateUnavailable {
+				reason = errorRateUnavailable
+			}
+		}
 		own[id] = verdict{rps, errorRate, p99, status, reason}
 	}
-	if len(traced) == 0 {
+	if data.traceProbeErr != nil {
+		warnings = append(warnings, cause{Code: "trace_probe_unavailable"})
+	} else if len(traced) == 0 {
 		warnings = append(warnings, cause{Code: "no_trace_metrics"})
-	} else if pipelineStale.Code != "" {
-		warnings = append(warnings, pipelineStale)
+	} else if recentInbound && pipelineStale {
+		warnings = append(warnings, traceStaleness(newest, data.end))
+	}
+	if data.errorRateUnavailable {
+		warnings = append(warnings, errorRateUnavailable)
+	}
+	if data.trendUnavailable {
+		warnings = append(warnings, cause{Code: "error_trend_unavailable"})
 	}
 	if data.historyErr != nil {
 		_, code, message, params := m.classify(prometheusSource, data.historyErr)
@@ -605,7 +666,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			dep.Namespace, dep.Environment = server.namespace, server.environment
 			v := own[server]
 			dep.Status = v.status
-			if v.reason.Code == "no_recent_samples" {
+			if trafficUnknown(v.reason.Code) {
 				dep.Status = statusUnknown
 			}
 		}
@@ -647,8 +708,8 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		if item.Trend == nil {
 			item.Trend = []point{}
 		}
-		if v.status == statusUnknown {
-			markUnknown(&item)
+		if v.reason.Code == stale.Code {
+			clearStaleMetrics(&item)
 		}
 		items = append(items, item)
 	}
