@@ -47,7 +47,6 @@ export interface ChartDegradedInfo {
 
 export interface CompiledChartOption {
   option: EChartsCoreOption;
-  needsSankey: boolean;
   height: number;
   summaryText: string;
   degraded?: ChartDegradedInfo;
@@ -563,7 +562,6 @@ function buildLineOrAreaOption(
       ? (labels?.noSamplesInWindow ? labels.noSamplesInWindow(winText) : `No samples in ${winText}`)
       : (labels?.noData ?? 'No observation data');
     return {
-      needsSankey: false,
       height: 48,
       summaryText: '0 samples',
       option: {},
@@ -604,7 +602,6 @@ function buildLineOrAreaOption(
           ? `${primaryName} stayed at 0 (${totalSamples} samples)`
           : `Stayed at 0 (${totalSamples} samples)`;
       return {
-        needsSankey: false,
         height: 48,
         summaryText: `${series.length} series, all zero (${totalSamples} samples)`,
         option: {},
@@ -636,7 +633,6 @@ function buildLineOrAreaOption(
           ? `${primaryName} steady at ${rangeStr}`
           : `Steady at ${rangeStr}`;
       return {
-        needsSankey: false,
         height: 56,
         summaryText: `${series.length} series, flat ${rangeStr}`,
         option: {},
@@ -1062,7 +1058,6 @@ function buildLineOrAreaOption(
     : '';
 
   return {
-    needsSankey: false,
     height: totalHeight,
     usesEndLabel: useEndLabel,
     resolvedUnit: primaryScale.unit || formatUnitLabel(unit),
@@ -1383,7 +1378,6 @@ function buildBarOption(
     : (compact ? 196 : 220) + (rotateLabels ? 20 : 0);
 
   return {
-    needsSankey: false,
     height: dynHeight,
     resolvedUnit: scale.unit || formatUnitLabel(unit),
     summaryText: `${labels.length} categories`,
@@ -1480,7 +1474,6 @@ function buildPieOption(
   // §3.6: <= 4 categories -> single 100% horizontal stacked proportional bar + direct labels
   if (normalized.length >= 2 && normalized.length <= 4) {
     return {
-      needsSankey: false,
       height: compact ? 96 : 112,
       summaryText: `${normalized.length} categories, total ${formatNumber(total)}`,
       option: {
@@ -1543,7 +1536,6 @@ function buildPieOption(
     const only = normalized[0];
     const color = sliceColor(only.key, 0);
     return {
-      needsSankey: false,
       height: compact ? 168 : 196,
       summaryText: `${only.name} ${formatMetricValue(only.value, only.unit)}`,
       option: {
@@ -1579,7 +1571,6 @@ function buildPieOption(
     : top4;
 
   return {
-    needsSankey: false,
     height: Math.max(compact ? 176 : 204, collapsed.length * 32 + 24),
     summaryText: `${collapsed.length} categories, total ${formatNumber(total)}`,
     option: {
@@ -1670,7 +1661,6 @@ function buildHeatmapOption(
   const scale = pickScale(vals, data.unit ?? '');
 
   return {
-    needsSankey: false,
     height: Math.max(compact ? 184 : 200, Math.min(360, sortedYs.length * 28 + 72)),
     summaryText: `${xs.length} × ${sortedYs.length} heatmap`,
     option: {
@@ -1819,7 +1809,6 @@ function buildGaugeOption(
       ];
 
   return {
-    needsSankey: false,
     height: opts.compact ? 88 : 96,
     summaryText: formattedVal,
     option: {
@@ -1916,7 +1905,6 @@ function buildScatterOption(
     : 3_600_000;
 
   return {
-    needsSankey: false,
     height: compact ? 200 : 244,
     summaryText: `${pts.length} points across ${seriesEntries.length} series`,
     option: {
@@ -2059,7 +2047,6 @@ function buildSankeyOption(
   }));
 
   return {
-    needsSankey: true,
     height: Math.max(opts.compact ? 200 : 248, Math.min(380, nodes.length * 24 + 40)),
     summaryText: `${nodes.length} nodes, ${links.length} flows`,
     option: {

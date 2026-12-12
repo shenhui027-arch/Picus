@@ -1,7 +1,8 @@
 import { ChevronRight, ExternalLink, Search } from 'lucide-react';
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { dayKey, formatClock, formatDateTime } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
 import { Badge, CopyButton, Expand, Tooltip, type Tone } from '../../../ui';
