@@ -327,3 +327,37 @@ func TestMiddlewareInContainerLiveness(t *testing.T) {
 		t.Errorf("in-container instance = %+v", m)
 	}
 }
+
+func TestNavigationMiddlewareCount(t *testing.T) {
+	// With no asset page open, navigation can count from the local view alone.
+	// The four stored middleware nodes represent just two visible instances.
+	f := joinFixture()
+	list := newAssets(build(f.snap, staleAfter, true, false), f.snap.aliases, func(string, int) (string, string) { return "ok", "" }, statusData{})
+	m := &Module{}
+	m.fusion.view = newFusionView(build(f.snap, staleAfter, true, true), f.snap.aliases)
+	m.fusion.built = time.Now()
+	if got, err := m.MiddlewareCount(t.Context()); err != nil || got != 2 || got != len(list.Middleware()) {
+		t.Fatalf("navigation middleware = %d, %v, list = %d, want 2", got, err, len(list.Middleware()))
+	}
+
+	// A newer asset reading takes precedence, including when the list is empty.
+	empty := newAssets(build(snapshot{now: f.snap.now.Add(time.Second)}, staleAfter, true, false), nil, nil, statusData{})
+	if _, err := m.assets.get(t.Context(), func(context.Context) (*Assets, error) { return empty, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.MiddlewareCount(t.Context()); err != nil || got != 0 {
+		t.Fatalf("empty asset list: got %d, %v", got, err)
+	}
+
+	m.assets.entry.at = time.Now().Add(-assetsTTL)
+	if got, err := m.MiddlewareCount(t.Context()); err != nil || got != 0 {
+		t.Fatalf("count rolled back to older local view: got %d, %v", got, err)
+	}
+
+	// A failed refresh must not silently fall back to the old count.
+	failure := errors.New("assets unavailable")
+	_, _ = m.assets.get(t.Context(), func(context.Context) (*Assets, error) { return nil, failure })
+	if _, err := m.MiddlewareCount(t.Context()); !errors.Is(err, failure) {
+		t.Fatalf("asset read error = %v, want %v", err, failure)
+	}
+}

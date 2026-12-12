@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatAgo } from '../../lib/format';
 import { Info } from 'lucide-react';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
 import { useDevices, useRemoveDevice, type Device, type DeviceCapability } from './api';
@@ -54,7 +53,7 @@ function UsageRow({ label, percent }: { label: string; percent: number | null })
   if (percent === null) {
     return (
       <div className="flex items-center gap-3 text-[13px]">
-        <span className="w-24 shrink-0 text-muted">{label}</span>
+        <span className="w-24 shrink-0 break-all text-muted">{label}</span>
         <span className="text-dim">{t('values.noData')}</span>
       </div>
     );
@@ -64,7 +63,7 @@ function UsageRow({ label, percent }: { label: string; percent: number | null })
   const warn = percent >= 80;
   return (
     <div className="flex items-center gap-3 text-[13px]">
-      <span className="w-24 shrink-0 text-muted">{label}</span>
+      <span className="w-24 shrink-0 break-all text-muted">{label}</span>
       <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-panel-2" role="img" aria-label={t('detail.usageLabel', { label, percent: Math.round(percent) })}>
         <div className={`motion-slow h-full origin-left rounded-full transition-transform ${bad ? 'bg-bad' : warn ? 'bg-warn' : 'bg-accent'}`} style={{ transform: `scaleX(${value / 100})` }} />
       </div>
@@ -74,7 +73,7 @@ function UsageRow({ label, percent }: { label: string; percent: number | null })
 }
 
 /** The Edge's latest snapshot; an offline machine shows when it last had one instead of stale numbers. */
-export function UsageSection({ device, now, timezone }: { device: Device; now: string; timezone: string | undefined }) {
+export function UsageSection({ device, timezone }: { device: Device; timezone: string | undefined }) {
   const { t } = useTranslation('devices');
   const metrics = currentMetrics(device);
   return (
@@ -84,15 +83,18 @@ export function UsageSection({ device, now, timezone }: { device: Device; now: s
           <UsageRow label={t('columns.cpu')} percent={metrics.cpu_percent} />
           <UsageRow label={t('columns.memory')} percent={metrics.memory_percent} />
           <UsageRow label={metrics.disk_mountpoint ? t('detail.diskAt', { mountpoint: metrics.disk_mountpoint }) : t('columns.disk')} percent={metrics.disk_percent} />
-          <span className="text-xs text-dim">{t('detail.collected', { ago: formatAgo(metrics.at, now) })}</span>
         </>
-      ) : device.status === 'online' ? (
-        <p className="text-[13px] leading-5 text-muted">{t('status.waiting')}</p>
       ) : (
         <p className="text-[13px] leading-5 text-muted">
-          {device.metrics ? t('detail.offlineLast', { time: formatAt(device.metrics.at, timezone) }) : t('detail.offlineNever')}
+          {t(device.status === 'offline' && device.last_seen_at ? 'detail.offline' : 'detail.noMetrics')}
         </p>
       )}
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5 tabular-nums">
+        <dt className="text-muted">{t('info.lastSeen')}</dt>
+        <dd>{device.last_seen_at ? formatAt(device.last_seen_at, timezone) : t('values.never')}</dd>
+        <dt className="text-muted">{t('info.lastMetrics')}</dt>
+        <dd>{device.metrics ? formatAt(device.metrics.at, timezone) : t('values.noData')}</dd>
+      </dl>
     </Section>
   );
 }
@@ -112,7 +114,6 @@ export function HostFactsSection({ device, timezone }: { device: Device; timezon
     [t('info.memory'), facts.memory_bytes > 0 ? formatBytes(facts.memory_bytes) : missing],
     [t('info.bootTime'), hasBootTime ? at(facts.boot_time) : missing],
     [t('info.enrolledAt'), at(device.enrolled_at)],
-    [t('info.lastSeen'), device.last_seen_at ? at(device.last_seen_at) : t('values.never')],
   ];
   return (
     <Section title={t('detail.host')}>

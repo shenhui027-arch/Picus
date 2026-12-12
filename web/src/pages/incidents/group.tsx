@@ -1,8 +1,9 @@
 import type { TFunction } from 'i18next';
 import { ChevronRight, Crown, GitMerge, Repeat2, Undo2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { GroupSummary } from '../../../packages/ui/src/detail.js';
 import { formatDuration } from '../../lib/format';
 import { useCanOperate } from '../../lib/session';
 import { Badge, BlockError, Button, Expand, Input, Popover, PopoverContent, PopoverTrigger, SkeletonRows, Tooltip } from '../../ui';
@@ -70,7 +71,7 @@ function Why({ group, member }: { group: IncidentGroup; member: GroupMember }) {
       {other && <> · <Link to={`/incidents/${other.id}`} state={origin} className="relative z-10 text-muted underline decoration-line-strong underline-offset-2 hover:text-fg">#{other.id}</Link></>}
       {member.source === 'manual' && <> · {t('group.source.manual')}</>}
       {member.source === 'investigation' && <> · {t('group.source.investigation')}</>}
-      {unknown && <> · <span className="text-dim">{t('group.reason.topology_unknown')}</span></>}
+      {unknown && main.code !== 'topology_unknown' && <> · <span className="text-dim">{t('group.reason.topology_unknown')}</span></>}
     </span>
   );
 }
@@ -177,54 +178,71 @@ function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup 
   );
 }
 
-/**
- * The fault group on an incident's page. A group of one shows nothing but, for those who may, a way
- * to put the incident into another group.
- */
+// The list may return a prefix of the group. Only report totals for a complete set.
+export function memberProgress<T extends Pick<GroupMember, 'status'>>(members: readonly T[], total: number) {
+  const active = members.filter(m => m.status === 'firing' || m.status === 'acknowledged');
+  const counts = members.length === total ? {
+    active: active.length,
+    resolved: members.filter(m => m.status === 'resolved').length,
+    closed: members.filter(m => m.status === 'closed').length,
+  } : null;
+  return { firstActive: active[0], counts };
+}
+
 export function GroupPanel({ incident, group }: { incident: Incident; group: IncidentGroup | null }) {
   const { t } = useTranslation('incidents');
   const action = useGroupAction(incident.id);
   const canOperate = useCanOperate();
-  const alone = !group || group.member_count <= 1;
-  const primary = Boolean(group && incident.id === group.primary_id);
-  const [open, setOpen] = useState(!primary);
-  useEffect(() => {
-    setOpen(!primary);
-  }, [incident.id, primary]);
-  if (alone) return null;
+  const origin = useIncidentOrigin();
+  const [open, setOpen] = useState(false);
+  if (!group || group.member_count <= 1) return null;
+  const primary = incident.id === group.primary_id;
+  const lead = group.members.find(m => m.id === group.primary_id);
+  const { firstActive, counts } = memberProgress(group.members, group.member_count);
   const lastPrimary = group.log?.find(entry => entry.kind === 'primary');
+  const title = t('group.title', { id: group.id });
+  const leadLabel = t('group.primarySummary', { id: group.primary_id });
   return (
-    <section aria-label={t('group.title', { id: group.id })} className="rounded-[var(--radius-panel)] border border-line bg-panel">
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(prev => !prev)}
-          className="motion-fast flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-md py-0.5 text-left transition-colors hover:text-accent-fg"
-        >
-          <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')} />
-          <h2 className="m-0 text-sm font-semibold text-fg">{t('group.title', { id: group.id })}</h2>
-          <span className="truncate text-xs font-normal text-dim">
-            · {t('group.members', { count: group.member_count })} · {formatDuration(groupDuration(group))}
-          </span>
-          <Badge tone="accent">{t('group.primarySummary', { id: group.primary_id })}</Badge>
-          <span className="sr-only">{open ? t('group.collapse') : t('group.expand')}</span>
-        </button>
-        {canOperate && open && (
-          <span className="flex flex-wrap items-center gap-1">
-            {!primary && <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'primary' })}><Crown size={14} aria-hidden />{t('group.makePrimary')}</Button>}
-            <MoveTo incident={incident} group={group} />
-            <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'remove' })}><Undo2 size={14} aria-hidden />{t('group.remove')}</Button>
-          </span>
+    <section aria-label={title} className="rounded-[var(--radius-panel)] border border-line bg-panel">
+      <GroupSummary
+        className="px-4 py-3"
+        title={<h2 className="m-0 text-sm font-semibold">{title}</h2>}
+        count={t('group.members', { count: group.member_count })}
+        metadata={<>
+          {primary ? <span>{leadLabel}</span> : <Link to={`/incidents/${group.primary_id}`} state={origin} className="text-accent-fg hover:underline">{leadLabel}</Link>}
+          {lead && <span>{t(`status.${lead.status}`)}</span>}
+          <span>· {formatDuration(groupDuration(group))}</span>
+        </>}
+        status={counts && <>
+          {counts.active > 0 && <Badge tone="warn">{t('group.activeCount', { count: counts.active })}</Badge>}
+          {counts.resolved > 0 && <span className="text-xs text-muted">{t('group.resolvedCount', { count: counts.resolved })}</span>}
+          {counts.closed > 0 && <span className="text-xs text-muted">{t('group.closedCount', { count: counts.closed })}</span>}
+        </>}
+        actions={<Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(prev => !prev)}>
+          <ChevronRight size={14} aria-hidden className={cx('motion-base transition-transform', open && 'rotate-90')} />
+          {open ? t('group.collapse') : t('group.expand')}
+        </Button>}
+      >
+        {firstActive && firstActive.id !== group.primary_id && firstActive.id !== incident.id && (
+          <Link to={`/incidents/${firstActive.id}`} state={origin} className="block text-accent-fg hover:underline">
+            {t('group.activeMember', { id: firstActive.id })} · {incidentTitle(firstActive, t)}
+          </Link>
         )}
-      </div>
+      </GroupSummary>
       <Expand open={open}>
-        <div className="border-t border-panel-2">
+        <div className="border-t border-line">
           <GroupMembers group={group} current={incident.id} />
           {lastPrimary?.detail.reason && (
-            <p className="border-t border-panel-2 px-4 py-2 text-xs text-dim">
+            <p className="border-t border-panel-2 px-4 py-2 text-xs text-muted">
               {t('group.primaryBecause', { reason: reasonText(lastPrimary.detail.reason, t) })}
             </p>
+          )}
+          {canOperate && (
+            <div className="flex flex-wrap justify-end gap-1 border-t border-line px-3 py-2">
+              {!primary && <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'primary' })}><Crown size={14} aria-hidden />{t('group.makePrimary')}</Button>}
+              <MoveTo incident={incident} group={group} />
+              <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'remove' })}><Undo2 size={14} aria-hidden />{t('group.remove')}</Button>
+            </div>
           )}
         </div>
       </Expand>

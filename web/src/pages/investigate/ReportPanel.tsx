@@ -27,6 +27,7 @@ import {
   Tooltip,
   type Tone,
 } from '../../ui';
+import { buttonClass } from '../../ui/Button';
 import { prefersReducedMotion } from '../../ui/chart/theme';
 import { cx } from '../../ui/cx';
 import { ModelCalls } from '../assistant/ModelCalls';
@@ -755,12 +756,12 @@ function ModelHint({ admin }: { admin: boolean }) {
   return <Link to="/settings/models" className="text-[13px] font-semibold text-accent-fg hover:underline">{t('modelsLink')}</Link>;
 }
 
-function RunButton({ report, incidentId, canOperate, label, onStarted }: { report: Report | null; incidentId: string | number; canOperate: boolean; label: string; onStarted: () => void }) {
+function RunButton({ secondary, incidentId, canOperate, label, onStarted }: { secondary?: boolean; incidentId: string | number; canOperate: boolean; label: string; onStarted: () => void }) {
   const run = useRunInvestigation(incidentId);
   if (!canOperate) return null;
   return (
     <>
-      <Button size="sm" variant={report ? 'secondary' : 'primary'} disabled={run.isPending} onClick={() => run.mutate(undefined, { onSuccess: onStarted })}>
+      <Button size="sm" variant={secondary ? 'secondary' : 'primary'} disabled={run.isPending} onClick={() => run.mutate(undefined, { onSuccess: onStarted })}>
         {label}
       </Button>
       {run.isError && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{run.error.message}</p>}
@@ -1019,7 +1020,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const hasScope = ran && (Boolean(topologyData?.nodes?.length) || Boolean(impactKvData?.pairs?.length));
 
   const runLabel = auto.model_configured === false ? t('panel.runAlgorithm') : status === 'skipped' ? t('start') : t('rerun');
-  const startRun = <RunButton report={report} incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={() => onPick(null)} />;
+  const startRun = <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={() => onPick(null)} />;
   const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy' | 'manualBy') => (
     <p className="m-0 text-[13px] text-muted">
       <Trans
@@ -1104,7 +1105,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   joinedAfter > 0 && t('group.joinedAfter', { count: joinedAfter }),
                 ].filter(Boolean).join('；')}
               </p>
-              <RunButton report={report} incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={() => onPick(null)} />
+              <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={() => onPick(null)} />
             </div>
           )}
           {status === 'investigating' && (
@@ -1502,12 +1503,19 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
     return (
       <NeutralBox title={t('panel.investigation')}>
         <div className="investigation-body items-start">
-          <p className="m-0 text-[13px] leading-5 text-muted">
-            <Trans t={t} i18nKey={coverKey} values={{ group: group.group_id, incident: covered.incident_id }}
-              components={{ link: <Link to={`/incidents/${covered.incident_id}`} className="text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg" /> }} />
-            <span className="text-dim"> · {t(`status.${covered.status}`, { defaultValue: covered.status })}</span>
-          </p>
-          {canOperate && <RunButton report={report} incidentId={incidentId} canOperate label={t('startOwn')} onStarted={() => setViewId(null)} />}
+          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+            <span className="font-medium">{t('group.reportSource', { group: group.group_id, incident: covered.incident_id })}</span>
+            <Badge tone={reportTone[covered.status]}>{t(`status.${covered.status}`, { defaultValue: covered.status })}</Badge>
+          </div>
+          <p className="m-0 text-[13px] leading-5 text-muted">{t(coverKey, { id: incidentId })}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link className={buttonClass({ size: 'sm', variant: 'primary' })} state={location.state}
+              to={`/incidents/${covered.incident_id}?report=${covered.report_id}#investigation`}>
+              {t('group.viewReport', { id: covered.report_id })}
+            </Link>
+            <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={t('startOwn', { id: incidentId })} onStarted={() => setViewId(null)} />
+          </div>
+          {canOperate && <p className="m-0 text-xs leading-5 text-muted">{t('group.ownHint', { id: incidentId })}</p>}
         </div>
       </NeutralBox>
     );
@@ -1521,7 +1529,7 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
           {canOperate && (
             <div className="flex flex-wrap items-center gap-3">
               {!auto.model_configured && <ModelHint admin={admin} />}
-              <RunButton report={null} incidentId={incidentId} canOperate label={t(auto.model_configured ? 'start' : 'panel.runAlgorithm')} onStarted={() => setViewId(null)} />
+              <RunButton incidentId={incidentId} canOperate label={t(auto.model_configured ? 'start' : 'panel.runAlgorithm')} onStarted={() => setViewId(null)} />
             </div>
           )}
         </div>

@@ -26,14 +26,14 @@ function matches(device: Device, query: string): boolean {
 }
 
 /** A usage reading with a short bar, so a column of hosts can be compared at a glance. */
-function Percent({ value }: { value: number | null | undefined }) {
-  if (value === undefined || value === null) return <span className="whitespace-nowrap text-dim">—</span>;
+function Percent({ value }: { value: number | null }) {
+  if (value === null) return <span className="whitespace-nowrap text-dim">—</span>;
   const pct = Math.max(0, Math.min(100, value));
   const cls = value >= 90 ? 'font-semibold text-bad' : value >= 80 ? 'font-semibold text-warn' : '';
   const fill = value >= 90 ? 'bg-bad' : value >= 80 ? 'bg-warn' : 'bg-accent-fg/70';
   return (
     <span className="inline-flex items-center justify-end gap-2">
-      <span aria-hidden className="h-1 w-14 overflow-hidden rounded-full bg-panel-2">
+      <span aria-hidden className="hidden h-1 w-10 overflow-hidden @[800px]:block @[960px]:w-14 rounded-full bg-panel-2">
         <span className={`motion-chart block h-full rounded-full ${fill}`} style={{ width: `${pct}%` }} />
       </span>
       <span className={`w-9 whitespace-nowrap text-right tabular-nums ${cls}`}>{Math.round(value)}%</span>
@@ -271,9 +271,19 @@ function HostList() {
                                 {sub && <span className="mt-0.5 block max-w-[260px] truncate text-xs text-muted">{sub}</span>}
                               </Td>
                               <Td><DeviceStatus device={device} /></Td>
-                              <Td className="hidden whitespace-nowrap text-right @[480px]:table-cell"><Percent value={metrics?.cpu_percent} /></Td>
-                              <Td className="hidden whitespace-nowrap text-right @[480px]:table-cell"><Percent value={metrics?.memory_percent} /></Td>
-                              <Td className="hidden whitespace-nowrap text-right @[480px]:table-cell"><Percent value={metrics?.disk_percent} /></Td>
+                              {metrics ? (
+                                <>
+                                  <Td className="hidden whitespace-nowrap text-right @[480px]:table-cell"><Percent value={metrics.cpu_percent} /></Td>
+                                  <Td className="hidden whitespace-nowrap text-right @[480px]:table-cell"><Percent value={metrics.memory_percent} /></Td>
+                                  <Td className="hidden whitespace-nowrap text-right @[480px]:table-cell"><Percent value={metrics.disk_percent} /></Td>
+                                </>
+                              ) : (
+                                <Td colSpan={3} className="hidden text-center text-xs tabular-nums text-muted @[480px]:table-cell">
+                                  {device.metrics
+                                    ? t('columns.lastMetrics', { ago: formatAgo(device.metrics.at, devices.data.now) })
+                                    : t('detail.noMetrics')}
+                                </Td>
+                              )}
                               <Td className="hidden whitespace-nowrap text-right tabular-nums text-muted @[600px]:table-cell">
                                 {device.last_seen_at ? (
                                   <Tooltip content={formatAt(device.last_seen_at, timezone)}><span>{formatAgo(device.last_seen_at, devices.data.now)}</span></Tooltip>

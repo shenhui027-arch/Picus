@@ -60,16 +60,14 @@
     "title": "容器",
     "loading": "正在讀取容器",
     "loadFailed": "容器列表讀取失敗：{{reason}}",
-    "dropped_one": "容器太多，另有 {{count}} 個沒有列出",
-    "dropped_other": "容器太多，另有 {{count}} 個沒有列出",
+    "dropped_one": "另有 {{count}} 個未列出",
+    "dropped_other": "另有 {{count}} 個未列出",
     "stale": "資料已過期",
-    "lastResult": "下面是 {{time}} 採集到的結果",
-    "lastResultUndated": "下面是上次採集到的結果",
-    "observedAt": "最後上報於 {{time}}",
+    "observedAt": "主機最近上報發現結果 {{time}}",
     "notEnabled": "這台機器沒有開啟容器採集",
     "failed": "容器讀取失敗：{{reason}}",
     "unknown": "還沒有收到這台機器的容器資訊",
-    "none": "沒有容器",
+    "none": "本次未發現容器",
     "dash": "—",
     "more": "+{{count}}",
     "columns": {
@@ -77,7 +75,8 @@
       "image": "映像",
       "state": "狀態",
       "started": "啟動時間",
-      "ports": "埠"
+      "ports": "埠",
+      "recordedState": "記錄狀態"
     },
     "state": {
       "running": "執行中",
@@ -97,7 +96,16 @@
       "unknown": "原因未知"
     },
     "showAll": "顯示全部 {{count}} 個",
-    "showLess": "收起"
+    "showLess": "收起",
+    "history": "歷史記錄 {{count}}",
+    "records": "已記錄 {{count}}",
+    "running": "執行中 {{count}}",
+    "wasRunning": "當時執行 {{count}}",
+    "exited": "已退出 {{count}}",
+    "other": "其他 {{count}}",
+    "unconfirmed": "當前採集狀態未知",
+    "noneRecorded": "上次未記錄到容器",
+    "previouslyRunning": "當時執行"
   },
   "tabs": {
     "label": "裝置類型",
@@ -126,7 +134,8 @@
     "cpu": "CPU",
     "memory": "記憶體",
     "disk": "磁碟",
-    "lastSeen": "最後上報"
+    "lastSeen": "最後上報",
+    "lastMetrics": "最近指標 {{ago}}"
   },
   "values": {
     "noData": "無資料",
@@ -149,9 +158,6 @@
   "detail": {
     "label": "{{name}} 詳情",
     "usage": "資源使用",
-    "collected": "採集於 {{ago}}",
-    "offlineLast": "Edge 離線，沒有當前資料。最後一次採集在 {{time}}。",
-    "offlineNever": "Edge 離線，沒有當前資料。還沒有採集過資料。",
     "host": "主機資訊",
     "interfaces": "網路卡與 IP",
     "disks": "磁碟",
@@ -160,7 +166,9 @@
     "up": "up",
     "down": "down",
     "open": "開啟詳情頁",
-    "close": "關閉詳情"
+    "close": "關閉詳情",
+    "offline": "Edge 離線，當前用量不可用",
+    "noMetrics": "暫無資源指標"
   },
   "summary": {
     "cores_one": "{{count}} 核",
@@ -177,7 +185,8 @@
     "memory": "記憶體",
     "bootTime": "啟動時間",
     "enrolledAt": "接入時間",
-    "lastSeen": "最後上報"
+    "lastSeen": "Edge 上報",
+    "lastMetrics": "最近指標"
   },
   "diskColumns": {
     "mountpoint": "掛載點",
@@ -388,8 +397,8 @@
       "cdp": "CDP"
     },
     "mixedTitle": "主機服務與工作負載",
-    "summary": "服務 {{services}} 個，中介軟體 {{middleware}} 個。列表右側為發現方式。",
-    "mixedSummary": "服務 {{services}} 個，中介軟體 {{middleware}} 個，其他工作負載 {{others}} 個。列表右側為發現方式。"
+    "summary": "服務 {{services}} · 中介軟體 {{middleware}}",
+    "mixedSummary": "服務 {{services}} · 中介軟體 {{middleware}} · 其他 {{others}}"
   },
   "incidents": {
     "title": "事件",
@@ -503,7 +512,7 @@
     "containers": "容器採集",
     "skillTools": "技能工具",
     "scripts": "含指令碼",
-    "connectionsUnreadable": "連線檔案讀不了",
+    "connectionsUnreadable": "連線配置讀取失敗",
     "noConnections": "未登記連線，按本機預設埠、不帶口令連線",
     "connectionsGuide": "元件要口令或不在預設埠時，到這台主機上登記連線並測通：",
     "connectionsFix": "到這台主機執行 sudo picus-edge connections list 看原因，修好檔案的屬主（root）和權限（600），或者重新登記並測通：",

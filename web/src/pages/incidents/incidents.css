@@ -194,3 +194,12 @@
   .incident-header .picus-detail-heading { flex-basis: 100%; }
   .incident-header .picus-detail-meta { gap: 6px 9px; }
 }
+
+@container (max-width: 480px) {
+  .incident-detail .picus-group-end {
+    width: 100%;
+    margin-inline-start: 0;
+    justify-content: flex-start;
+  }
+  .incident-detail .picus-group-end > button { margin-inline-start: auto; }
+}

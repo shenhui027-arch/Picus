@@ -154,7 +154,7 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
           <HostSecurityPanel deviceId={device.id} online={device.status === 'online'} />
           <ChangesPanel query={changes} hint={t('changes.hint')} here={here} />
           <section aria-label={t('detail.host')} className={`${card} flex flex-col gap-3.5 p-4`}>
-            <UsageSection device={device} now={now} timezone={timezone} />
+            <UsageSection device={device} timezone={timezone} />
             <HostFactsSection device={device} timezone={timezone} />
             <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
             <InterfacesSection device={device} />

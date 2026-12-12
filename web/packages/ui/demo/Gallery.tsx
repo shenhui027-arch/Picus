@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowUpRight, BookOpen, Braces, ChevronRight, ClipboardCheck, CodeXml, Eye, LayoutDashboard, ListTree,
+  ArrowUpRight, BookOpen, Braces, ChevronRight, ClipboardCheck, CodeXml, Eye, Layers, LayoutDashboard, ListTree,
   Menu, Moon, MousePointerClick, Palette, PanelTop, Search, Sun, Table2, Tags, TextCursorInput,
   ToggleLeft, X,
 } from 'lucide-react';
@@ -9,6 +9,9 @@ import { Code } from './Code';
 import { Events, sample, type Incident } from './Events';
 import { DetailExample } from './DetailExample';
 import detailSource from './DetailExample.tsx?raw';
+import { EvidenceExample } from './EvidenceExample';
+import evidenceSource from './EvidenceExample.tsx?raw';
+import { version } from '../package.json';
 import { IncidentDetail } from './IncidentDetail';
 import source from './Events.tsx?raw';
 import styles from './events.css?raw';
@@ -17,6 +20,7 @@ import { Actions, Choices, Fields, Feedback, Labels, Tables, Tokens } from './Ex
 const pages = [
   { id: 'events', group: '场景示例', name: '事件工作台', icon: LayoutDashboard, keywords: '事件工作台 incidents' },
   { id: 'review', group: '场景示例', name: '事件复核', icon: ClipboardCheck, keywords: '详情 时间线 复核' },
+  { id: 'evidence', group: '场景示例', name: '故障组与证据', icon: Layers, keywords: 'GroupSummary EvidencePanel FilterBar MissingValue TimeLabel StatusLabel 证据 缺失 筛选 时间', example: Evidence },
   { id: 'start', group: '指南', name: '快速接入', icon: BookOpen, keywords: '安装 npm PicusProvider PicusMark' },
   { id: 'tokens', group: '指南', name: '主题变量', icon: Palette, keywords: 'tokens density theme 颜色 密度' },
   { id: 'buttons', group: '操作与输入', name: '按钮', icon: MousePointerClick, keywords: 'Button IconButton buttonClass', example: Actions },
@@ -30,6 +34,21 @@ const pages = [
 
 function currentPage() {
   return pages.find(page => page.id === location.hash.slice(1)) ?? pages[0];
+}
+
+function Evidence() {
+  return (
+    <>
+      <div className="guide-preview guide-details"><EvidenceExample /></div>
+      <Code file="EvidenceExample.tsx" text={`import { PicusProvider } from '@picus/ui';
+import '@picus/ui/styles.css';
+${evidenceSource.replace("'../src/index'", "'@picus/ui'")}
+
+export default function App() {
+  return <PicusProvider density="compact"><EvidenceExample /></PicusProvider>;
+}`} />
+    </>
+  );
 }
 
 function Details() {
@@ -53,7 +72,7 @@ function Start() {
     <>
       <h2>安装本地包</h2>
       <p>在 React 19 项目中运行。组件以 ESM 发布，包含 TypeScript 类型声明。</p>
-      <Code file="终端" text="npm install ./picus-ui-0.1.0.tgz" />
+      <Code file="终端" text={`npm install ./picus-ui-${version}.tgz`} />
       <h2>渲染第一个组件</h2>
       <p>在入口引入一次样式，将使用组件的区域放在 PicusProvider 内。</p>
       <Code file="App.tsx" text={`import { useState } from 'react';
@@ -93,7 +112,7 @@ function Showcase({ onReview }: { onReview: (incident: Incident) => void }) {
         <Code file="events.css" text={styles} />
       </> : <div className="guide-related">
         <span>相关组件</span>
-        {pages.filter(item => ['tables', 'labels', 'choices', 'feedback'].includes(item.id)).map(item => (
+        {pages.filter(item => ['evidence', 'tables', 'labels', 'choices', 'feedback'].includes(item.id)).map(item => (
           <a key={item.id} href={'#' + item.id}>{item.name}<ArrowUpRight size={14} /></a>
         ))}
       </div>}
@@ -161,7 +180,7 @@ export function Gallery() {
         </IconButton>
       </header>
       <aside id="guide-sidebar" className="guide-sidebar" data-open={open}>
-        <a className="guide-brand" href="#events"><PicusMark size={32} />Picus UI <span>0.1.0</span></a>
+        <a className="guide-brand" href="#events"><PicusMark size={32} />Picus UI <span>{version}</span></a>
         <div className="guide-search">
           <Search size={15} />
           <Input ref={search} type="search" aria-label="搜索组件" aria-keyshortcuts="/" placeholder="搜索组件"

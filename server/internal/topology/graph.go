@@ -92,11 +92,12 @@ func (e *gedge) other(id int64) int64 {
 }
 
 type graph struct {
-	now   time.Time
-	nodes map[int64]*gnode
-	order []int64 // node ids ascending
-	edges []*gedge
-	adj   map[int64][]*gedge // every edge touching a node, either end
+	now           time.Time
+	nodes         map[int64]*gnode
+	order         []int64 // node ids ascending
+	middlewareIDs []int64 // middleware ids after joins
+	edges         []*gedge
+	adj           map[int64][]*gedge // every edge touching a node, either end
 	// folded maps a folded interface or container to the node it was folded into.
 	folded       map[int64]int64
 	joins        map[int64]traceJoin
@@ -155,8 +156,11 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 			}
 		}
 		g.nodes[row.ID] = n
-		if n.kind() == string(discover.KindContainer) {
+		switch n.kind() {
+		case string(discover.KindContainer):
 			g.containers[row.ID] = n
+		case string(discover.KindMiddleware):
+			g.middlewareIDs = append(g.middlewareIDs, row.ID)
 		}
 		g.order = append(g.order, row.ID)
 	}

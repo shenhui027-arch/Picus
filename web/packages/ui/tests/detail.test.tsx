@@ -1,7 +1,29 @@
 import type { ComponentProps, ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { DetailHeader, Disclosure, PicusProvider, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
+import { DetailHeader, Disclosure, EvidencePanel, GroupSummary, MissingValue, PicusProvider, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
+
+it('names each evidence region from its heading and preserves zero values, missing values and actions', () => {
+  const html = renderToString(
+    <GroupSummary title={<a href="/incidents/7">Queue</a>} count={0} actions={<button>Open members</button>}>
+      <EvidencePanel title="Metrics" headingLevel={2}
+        facts={[{ label: 'Failures', value: 0 }, { label: 'Latency', value: <MissingValue label="No samples" /> }]}
+        actions={<button>Inspect source</button>} />
+      <EvidencePanel title="Logs" facts={[]} />
+    </GroupSummary>,
+  );
+  const ids = Array.from(html.matchAll(/<section aria-labelledby="([^"]+)"/g), match => match[1]);
+  expect(new Set(ids).size).toBe(2);
+  expect(html).toContain(`<h2 id="${ids[0]}">Metrics</h2>`);
+  expect(html).toContain(`<h3 id="${ids[1]}">Logs</h3>`);
+  expect(html).toContain('<a href="/incidents/7">Queue</a>');
+  expect(html).toContain('<button>Open members</button>');
+  expect(html).toContain('<dt>Failures</dt><dd>0</dd>');
+  expect(html.match(/<dl /g)).toHaveLength(1);
+  expect(html).toContain('aria-hidden="true">—</span>');
+  expect(html).toContain('>No samples</span>');
+  expect(html).toContain('<button>Inspect source</button>');
+});
 
 it('server-renders independent scopes with accessible disclosures and local control ids', () => {
   const html = renderToString(

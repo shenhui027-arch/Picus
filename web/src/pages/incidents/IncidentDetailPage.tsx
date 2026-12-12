@@ -677,7 +677,7 @@ export function IncidentDetailPage() {
         <div className="incident-workspace">
           <div className="incident-main">
             <CompactIncidentBrief key={incident.id} incident={incident} />
-            <GroupPanel incident={incident} group={group} />
+            <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
             <ReportPanel incidentId={incident.id} reportId={reportId} />
           </div>
           <aside id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} className="incident-context">

@@ -38,7 +38,7 @@
   "rerun": "重新分析",
   "queuedNote": "已排队，前面的调查结束后开始。",
   "convergingNote": "正在等待相关告警到齐，稍后开始。",
-  "startOwn": "单独调查这个事件",
+  "startOwn": "调查事件 #{{id}}",
   "related": {
     "title": "同期告警",
     "outside": "组外",
@@ -70,9 +70,12 @@
     }
   },
   "group": {
-    "coveredBy": "由故障组 #{{group}} 的调查覆盖，见<link>主事件 #{{incident}}</link>",
-    "joinedLate": "在故障组 #{{group}} 的调查（<link>主事件 #{{incident}}</link>）开始之后才加入，那次调查没有看到它",
-    "notShown": "故障组 #{{group}} 的调查（<link>主事件 #{{incident}}</link>）开始时它已在组里，但首轮只列出了部分成员，那次调查没有收到它的详情",
+    "reportSource": "故障组 #{{group}} · 主事件 #{{incident}}",
+    "viewReport": "查看故障组报告 #{{id}}",
+    "ownHint": "为事件 #{{id}} 新建调查报告，保留原故障组报告。",
+    "coveredBy": "本次调查已包含事件 #{{id}}。",
+    "joinedLate": "事件 #{{id}} 在调查开始后加入，未纳入本次调查。",
+    "notShown": "调查开始时事件 #{{id}} 已在组内，但本次调查未获取该事件的详情。",
     "joinedAfter_one": "调查结束后，故障组又并入 {{count}} 个事件",
     "joinedAfter_other": "调查结束后，故障组又并入 {{count}} 个事件",
     "notDelivered_one": "有 {{count}} 个组内事件在调查开始时已存在，但没有送达调查，本报告没有覆盖",

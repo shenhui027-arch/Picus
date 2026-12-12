@@ -78,6 +78,8 @@
     "recentResolved": "Recently resolved or closed",
     "viewResolved": "View all",
     "evidence": "Impact and evidence",
+    "showEvidence": "Show impact and evidence for {{title}}",
+    "review": "Review finding",
     "scopeUnknown": "Affected target unconfirmed",
     "investigate": "View investigation",
     "open": "View incident",

@@ -131,15 +131,20 @@ func (m *Module) countNavPage(ctx context.Context, key string, user auth.User) (
 		return item, err
 	case "skills":
 		total = m.deps.SkillCount()
+	case "devices":
+		var hosts int
+		if err := m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM devices`).Scan(&hosts); err != nil {
+			return navCount{}, err
+		}
+		middleware, err := m.deps.Topology.MiddlewareCount(ctx)
+		if err != nil {
+			return navCount{}, err
+		}
+		item.Counts = map[string]int{"total": hosts + middleware, "hosts": hosts, "middleware": middleware}
+		return item, nil
 	// 这些清单按已登记条目计数，直接在库内聚合，省去加载详情、凭据或探测远端。
 	case "topology":
 		err = m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM topology_nodes`).Scan(&total)
-	case "devices":
-		var hosts, middleware int
-		err := m.deps.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM devices),
-			(SELECT count(*) FROM topology_nodes WHERE kind = 'middleware')`).Scan(&hosts, &middleware)
-		item.Counts = map[string]int{"total": hosts + middleware, "hosts": hosts, "middleware": middleware}
-		return item, err
 	case "kube":
 		err = m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM kube_clusters`).Scan(&total)
 		if total == 0 && err == nil {

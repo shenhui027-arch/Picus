@@ -13,7 +13,7 @@ import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
 import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type ActiveAlert, type IncidentGroup } from './api';
-import { FlappingBadge, groupDuration, GroupMembers } from './group';
+import { FlappingBadge, groupDuration, GroupMembers, memberProgress } from './group';
 import { useIncidentOrigin } from './origin';
 import { assigneeName, IncidentStatusPill, IncidentSuppressionPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime } from './time';
@@ -169,6 +169,8 @@ export function IncidentListPage() {
     const primary = group.members.find(member => member.id === group.primary_id) ?? group.members[0];
     if (!primary) return [];
     const many = group.member_count > 1;
+    const leadEnded = many && (primary.status === 'resolved' || primary.status === 'closed');
+    const active = leadEnded && memberProgress(group.members, group.member_count).firstActive;
     const expanded = many && open.has(group.id);
     const duration = formatDuration(groupDuration(group));
     const investigation = investigationCell(primary.id);
@@ -198,6 +200,14 @@ export function IncidentListPage() {
           <span className="mt-0.5 block text-xs text-muted">
             {[`#${primary.id}`, primary.object || primary.service, t('list.alerts', { count: primary.alert_count })].filter(Boolean).join(' · ')}
           </span>
+          {leadEnded && (group.status === 'firing' || group.status === 'acknowledged') && (
+            <span className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted">
+              <span>{t('group.primary')} · {t(`status.${primary.status}`)}</span>
+              {active && <Link to={`/incidents/${active.id}`} state={origin} className="relative z-10 text-accent-fg hover:underline">
+                {t('group.activeMember', { id: active.id })} · {incidentTitle(active, t)}
+              </Link>}
+            </span>
+          )}
           {/* Narrow: the status, duration and assignee columns fold into a line under the title. */}
           <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 @[760px]:hidden">
             {state}

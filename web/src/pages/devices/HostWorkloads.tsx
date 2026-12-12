@@ -29,11 +29,13 @@ export function HostWorkloads({ deviceId }: { deviceId: number }) {
   const services = items.filter(item => item.node.kind === 'service').length;
   const middleware = items.filter(item => item.node.kind === 'middleware').length;
   const others = items.length - services - middleware;
-  const hint = items.length
-    ? t(others ? 'workloads.mixedSummary' : 'workloads.summary', { services, middleware, others })
-    : t('workloads.hint');
+  const summary = items.length > 0 && (
+    <span className="text-[13px] tabular-nums text-muted">
+      {t(others ? 'workloads.mixedSummary' : 'workloads.summary', { services, middleware, others })}
+    </span>
+  );
   return (
-    <HomePanel title={t(others ? 'workloads.mixedTitle' : 'workloads.title')} hint={hint} count={data?.state === 'ok' ? items.length : undefined} warning={data && query.isError ? t('stale') : undefined}>
+    <HomePanel title={t(others ? 'workloads.mixedTitle' : 'workloads.title')} hint={t('workloads.hint')} action={summary} warning={data && query.isError ? t('stale') : undefined}>
       {data ? (
         data.state === 'not_in_topology' ? (
           <Missing>{t('workloads.notInTopology')}</Missing>
@@ -46,20 +48,20 @@ export function HostWorkloads({ deviceId }: { deviceId: number }) {
                 const why = node.reason ? reasonText(node.reason) : '';
                 return (
                   <li key={node.id} className={cx('border-t border-panel-2 first:border-t-0', arrived(node.id) && 'ui-reveal')}>
-                    <Link to={nodeHref(node)} data-quiet-focus className="group motion-fast flex items-center gap-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2">
-                      <TypeChip node={node} />
-                      <span className="flex min-w-0 flex-1 flex-col">
+                    <Link to={nodeHref(node)} data-quiet-focus className="group motion-fast flex flex-wrap items-center gap-x-2 gap-y-1.5 px-4 py-2.5 @[540px]:flex-nowrap @[540px]:gap-x-3 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2">
+                      <span className="mr-auto @[540px]:mr-0 @[540px]:w-28 @[540px]:shrink-0"><TypeChip node={node} /></span>
+                      <span className="order-first flex min-w-0 basis-full flex-col @[540px]:order-none @[540px]:flex-1">
                         <span className="truncate font-mono text-xs font-medium text-fg">{node.name}</span>
                         {why && <span className="truncate text-xs text-muted">{why}</span>}
                       </span>
                       {seen ? (
                         <Tooltip content={t('workloads.seenAt', { time: siteTime(seen, timezone) })}>
-                          <span tabIndex={0} className="hidden shrink-0 rounded-sm text-xs text-dim outline-offset-2 sm:inline">
+                          <span tabIndex={0} className="hidden shrink-0 rounded-sm text-xs text-dim outline-offset-2 @[540px]:inline">
                             {t(`workloads.via.${via || 'unknown'}`, { defaultValue: via })}
                           </span>
                         </Tooltip>
                       ) : (
-                        <span className="hidden shrink-0 text-xs text-dim sm:inline">
+                        <span className="hidden shrink-0 text-xs text-dim @[540px]:inline">
                           {t(`workloads.via.${via || 'unknown'}`, { defaultValue: via })}
                         </span>
                       )}

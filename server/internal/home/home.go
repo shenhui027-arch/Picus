@@ -50,6 +50,7 @@ type (
 	}
 	Topology interface {
 		NetworkDevices(ctx context.Context) (topology.NetworkSummary, error)
+		MiddlewareCount(ctx context.Context) (int, error)
 	}
 	Telemetry interface {
 		Services(ctx context.Context) ([]telemetry.ServiceState, error)
