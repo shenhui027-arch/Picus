@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
+import { incidentDetailQuery } from './detailQueries';
 import type { Coded } from '../../lib/coded';
 import type { ReportStatus } from '../investigate/api';
 
@@ -141,7 +142,7 @@ export interface AlertRoute {
   labels?: Record<string, string>;
 }
 
-interface IncidentDetail {
+export interface IncidentDetail {
   incident: Incident;
   timeline: TimelineEntry[];
   group: IncidentGroup | null;
@@ -238,10 +239,8 @@ export function useIngestStatus() {
 
 export function useIncident(id: string) {
   return useQuery({
-    queryKey: ['incidents', 'detail', id],
-    queryFn: () => api<IncidentDetail>(`/incidents/${encodeURIComponent(id)}`),
+    ...incidentDetailQuery(id),
     refetchInterval: refreshMs,
-    retry: false,
   });
 }
 

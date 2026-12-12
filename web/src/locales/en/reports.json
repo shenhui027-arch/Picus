@@ -646,6 +646,8 @@
   },
   "blocks": {
     "interpolatedValue": "Verified measured value: {{value}}",
+    "openRecord": "View recorded result",
+    "summaryOnly": "Summary only",
     "clickToInspectRef": "Go to evidence",
     "reference": "Reference",
     "refIndex": "Ref [{{index}}]",

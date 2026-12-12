@@ -1156,7 +1156,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   const { t } = useTranslation('reports');
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
-  const { staticMode, highlightedEvidence } = usePageRenderContext();
+  const { staticMode, highlightedEvidence, sources } = usePageRenderContext();
   const [open, setOpen] = useState(false);
   const dot = evidenceStateDot[row.state] ?? 'bg-warn';
   const hasDetail = Boolean(row.summary);
@@ -1202,6 +1202,9 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
         <span className={cx('min-w-0 flex-1 break-words leading-5 text-fg', !staticMode && '@max-[460px]:order-last @max-[460px]:flex-none @max-[460px]:w-full line-clamp-2 print:line-clamp-none')}>
           {formatFinding(row)}
         </span>
+        {!staticMode && refs.every(ref => sources.get(ref)?.summaryOnly) && (
+          <span className="shrink-0 text-xs text-muted">{t('blocks.summaryOnly')}</span>
+        )}
         <RefChips refs={refs} sourceRow className="shrink-0 @max-[460px]:ms-auto" />
         {!staticMode && hasDetail && (
           <button

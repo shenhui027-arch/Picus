@@ -21,6 +21,7 @@ type Source struct {
 	Meta       *SourceMeta     `json:"meta,omitempty"`
 	SourceType string          `json:"source_type,omitempty"`
 	SourceID   int64           `json:"source_id,omitempty"`
+	StepID     int64           `json:"step_id,omitempty"`
 	OwnerID    *int64          `json:"owner_id,omitempty"`
 	Summary    string          `json:"-"`
 	State      string          `json:"-"`
@@ -391,7 +392,7 @@ func ResolveValidated(checked Document, sources map[string]Source, drafts ...Dra
 		s, _ := r.source(ref) // successful block resolution already checked this ref
 		meta := r.sourceMeta(s)
 		out.Sources = append(out.Sources, Source{
-			Ref: s.Ref, Kind: s.Kind, MinRole: s.MinRole, SourceType: s.SourceType, SourceID: s.SourceID, OwnerID: s.OwnerID,
+			Ref: s.Ref, Kind: s.Kind, MinRole: s.MinRole, SourceType: s.SourceType, SourceID: s.SourceID, StepID: s.StepID, OwnerID: s.OwnerID,
 			Meta: meta,
 		})
 		a, aOK := timestamp(meta.WindowStart)

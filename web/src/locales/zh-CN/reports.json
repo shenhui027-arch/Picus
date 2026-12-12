@@ -642,6 +642,8 @@
   },
   "blocks": {
     "interpolatedValue": "已校对实测数值：{{value}}",
+    "openRecord": "查看返回记录",
+    "summaryOnly": "仅有摘要",
     "clickToInspectRef": "定位到依据",
     "reference": "引用",
     "refIndex": "引用 [{{index}}]",

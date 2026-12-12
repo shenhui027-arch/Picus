@@ -354,3 +354,23 @@ func TestCompressedResultsCanBeReadBack(t *testing.T) {
 		t.Fatalf("read back: %q", back.Text)
 	}
 }
+
+func TestEvidenceResultDistinguishesSavedArchiveFromModelPreview(t *testing.T) {
+	digest := "summary" + fmt.Sprintf(msgDigested, "16 KB", "E1")
+	for _, c := range []struct {
+		step Step
+		cut  bool
+	}{
+		{Step{Truncated: true, Result: "first rows", FullResult: "all rows"}, false},
+		{Step{Truncated: true, Result: "first rows"}, true},
+		{Step{Truncated: true, Result: digest}, false},
+		{Step{Truncated: true, Concluded: true, Result: "conclusion"}, false},
+		{Step{Truncated: true, Result: "first rows", FullResult: strings.Repeat("x", maxFullResult-2)}, true},
+		{Step{FullResult: strings.Repeat("字", maxFullResult/3+1)}, true},
+	} {
+		preview, saved, cut := c.step.EvidenceResult(c.step.Result, c.step.FullResult)
+		if cut != c.cut || preview != c.step.Result || len(saved) > maxFullResult || !utf8.ValidString(saved) {
+			t.Fatalf("preview %q, saved %d bytes, cut %v, want %v", preview, len(saved), cut, c.cut)
+		}
+	}
+}
