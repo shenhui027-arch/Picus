@@ -68,6 +68,7 @@ import {
   useRestorePage,
 } from './api';
 import { PageView } from './blocks/PageView';
+import './investigationSheet.css';
 import { useEvidenceToolLabel, usePageLabels } from './labels';
 import { ReportDialog, SaveTemplateDialog, ShareDialog } from './ReportDialog';
 import { SubscriptionControl, SubscriptionTargetBadge } from './SubscriptionControl';
@@ -732,6 +733,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
 
           <PageView
             snapshot={page.snapshot}
+            investigation={investigation}
             onReadEvidence={investigation ? readEvidence : undefined}
             status={page.status}
             partial={page.partial}

@@ -14,6 +14,9 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
       {alerts.length === 0 && (
         <p className="incident-empty">{t(incident.alert_count ? 'detail.alertList.unavailable' : 'detail.alertList.empty')}</p>
       )}
+      {alerts.length > 0 && incident.alert_count > alerts.length && (
+        <p className="px-[var(--panel-gutter,16px)] pt-3 text-xs leading-5 text-muted">{t('detail.alertList.scope')}</p>
+      )}
       <ul className="incident-alerts">
         {alerts.map(alert => {
           const note = alertNote(alert, incident);

@@ -106,7 +106,12 @@
     "other": "Other {{count}}",
     "unconfirmed": "Current collection status unknown",
     "noneRecorded": "No containers in the last report",
-    "previouslyRunning": "Was running"
+    "previouslyRunning": "Was running",
+    "id": "Container ID",
+    "runtime": "Runtime",
+    "noPorts": "None",
+    "portsUnknown": "Not reported",
+    "historicalHint": "Last recorded values only. The current container state is unconfirmed."
   },
   "tabs": {
     "label": "Device types",
@@ -165,8 +170,8 @@
     "disks": "Disks",
     "usageLabel": "{{label}} {{percent}}%",
     "diskAt": "Disk {{mountpoint}}",
-    "up": "up",
-    "down": "down",
+    "up": "Up",
+    "down": "Down",
     "open": "Open page",
     "close": "Close details",
     "offline": "Edge offline. Current usage unavailable.",
@@ -579,7 +584,6 @@
       "p99": "P99 latency"
     },
     "status": "Status and basis",
-    "identity": "Namespace · environment",
     "application": "Application",
     "dependencies": "Upstream and downstream",
     "upstream": "Called by",
@@ -616,9 +620,9 @@
       "templateFor": "For {{duration}}",
       "createAlert": "Create alert rule",
       "resetZoom": "Reset zoom",
-      "instanceAbnormal": "Abnormal",
+      "instanceAbnormal": "High errors",
       "instanceSlow": "Slow",
-      "instanceOk": "Healthy",
+      "instanceOk": "No anomaly",
       "tabs": {
         "overview": "Overview",
         "endpoints": "Endpoints",
@@ -640,7 +644,16 @@
         "requests": "Requests",
         "rps": "Requests/sec",
         "instance": "Instance ID"
-      }
-    }
+      },
+      "assessment": "Assessment",
+      "instanceUnknown": "Insufficient data",
+      "errorCheck": "Flag error rates of 1% or more and highlight those of 5% or more.",
+      "latencyCheck": "The median positive P99 in this list is {{median}}. Values above 1.6 times this median are marked slow.",
+      "noMedian": "No positive P99 samples are available for comparison.",
+      "window": "Observation window"
+    },
+    "overview": "Service overview",
+    "namespace": "Namespace",
+    "environment": "Environment"
   }
 }

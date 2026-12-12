@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
 import { TimeLabel } from '../../../packages/ui/src/data.js';
-import { FactList } from '../../../packages/ui/src/detail.js';
+import { DetailHeader, FactList } from '../../../packages/ui/src/detail.js';
 import { formatAgo, formatClock } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, buttonClass, Tooltip } from '../../ui';
@@ -78,22 +78,19 @@ export function AssetHeader({ crumbs, name, now, badges, metadata, actions }: {
   actions: ReactNode;
 }) {
   return (
-    <header className="flex min-w-0 flex-col gap-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <Crumbs items={crumbs} />
-        <SnapshotTime now={now} />
-      </div>
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
-        <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-            <h1 className="min-w-0 break-all text-[22px] font-semibold leading-7 tracking-tight">{name}</h1>
-            <div className="flex flex-wrap items-center gap-2">{badges}</div>
-          </div>
-          {metadata}
+    <DetailHeader
+      className="min-w-0 gap-y-2.5 border-0 pb-0"
+      back={
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <Crumbs items={crumbs} />
+          <SnapshotTime now={now} />
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>
-      </div>
-    </header>
+      }
+      title={name}
+      status={badges}
+      metadata={metadata}
+      actions={actions}
+    />
   );
 }
 

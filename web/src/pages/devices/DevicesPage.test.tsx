@@ -149,7 +149,7 @@ it('counts recorded container states beyond the preview and marks retained rows 
   const items = Array.from({ length: 14 }, (_, id) => ({
     id, container_id: String(id), name: `worker-${id}`, image: '', runtime: 'docker',
     state: id < 12 ? 'running' : id === 12 ? 'exited' : 'paused',
-    started_at: null, ports: null, pod: '', namespace: '',
+    started_at: null, ports: id === 1 ? [] : null, pod: '', namespace: '',
   }));
   const render = (state: HostContainers['state'], stale: boolean) => {
     client.setQueryData<HostContainers>(['devices', 27, 'containers'], {
@@ -168,6 +168,8 @@ it('counts recorded container states beyond the preview and marks retained rows 
   expect(current).toContain(i18n.t('devices:containers.exited', { count: 1 }));
   expect(current).toContain(i18n.t('devices:containers.other', { count: 1 }));
   expect(current).not.toContain('worker-13');
+  expect(current).toContain(devices.containers.portsUnknown);
+  expect(current).toContain(devices.containers.noPorts);
   for (const history of [render('unknown', false), render('collected', true)]) {
     expect(history).toContain(i18n.t('devices:containers.history', { count: 14 }));
     expect(history).toContain(i18n.t('devices:containers.wasRunning', { count: 12 }));

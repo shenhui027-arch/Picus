@@ -1,7 +1,7 @@
 import { ChartLine, Database, GitBranch, ScrollText, TriangleAlert, Waypoints } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useParams } from 'react-router';
-import { FactList, type EvidenceFact } from '../../../packages/ui/src/detail.js';
+import { DetailGrid, FactList, type DetailField } from '../../../packages/ui/src/detail.js';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { AskAssistant, Badge, Button, buttonClass, EmptyState, gridRow, Page, Panel, StaleStrip } from '../../ui';
@@ -56,7 +56,7 @@ function Origin({ instance, fact }: { instance: MiddlewareInstance; fact: 'host'
   const { t } = useTranslation('devices');
   const source = instance.origins?.[fact];
   if (!source) return null;
-  return <span className="whitespace-nowrap text-xs text-dim">{t('middleware.from', { source: sourceText(source) })}</span>;
+  return <span className="text-xs text-muted">{t('middleware.from', { source: sourceText(source) })}</span>;
 }
 
 function Overview({ instance }: { instance: MiddlewareInstance }) {
@@ -66,7 +66,7 @@ function Overview({ instance }: { instance: MiddlewareInstance }) {
   const peer = (instance.peer_endpoints ?? []).map(endpointText).join(t('middleware.separator'));
   const endpoint = address || peer || (port > 0 ? `:${port}` : '');
   const joined = instance.joined ?? [];
-  const facts: EvidenceFact[] = [
+  const fields: DetailField[] = [
     {
       label: t('middleware.host'),
       value: host ? (
@@ -90,10 +90,15 @@ function Overview({ instance }: { instance: MiddlewareInstance }) {
     },
     {
       label: t('middleware.process'),
-      value: process ? <span className="font-mono">{process}</span> : <span className="text-muted">{t('values.noData')}</span>,
+      value: process ? <span className="font-mono">{process}</span> : null,
+    },
+    {
+      label: t('middleware.columns.sources'),
+      value: sources.length ? sources.join(t('topology:list.separator')) : null,
     },
     {
       label: t('middleware.calls'),
+      fullWidth: true,
       value: (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {(instance.status !== 'unknown' || !instance.reason) && <NodeStatus status={instance.status} />}
@@ -102,14 +107,11 @@ function Overview({ instance }: { instance: MiddlewareInstance }) {
         </span>
       ),
     },
-    {
-      label: t('middleware.columns.sources'),
-      value: sources.length ? sources.join(t('topology:list.separator')) : t('values.noData'),
-    },
   ];
   if (joined.length) {
-    facts.push({
+    fields.push({
       label: t('middleware.tracedAs'),
+      fullWidth: true,
       value: joined.map(item => {
         const endpoints = (item.peer_endpoints ?? []).map(endpointText).join(t('middleware.separator'));
         return (
@@ -123,7 +125,7 @@ function Overview({ instance }: { instance: MiddlewareInstance }) {
   }
   return (
     <HomePanel title={t('middleware.overview')}>
-      <FactList className="px-4 py-3.5 text-[13px] leading-5" facts={facts} />
+      <DetailGrid className="px-4 py-3.5" fields={fields} missing={t('values.noData')} />
     </HomePanel>
   );
 }
@@ -136,11 +138,11 @@ function Dependents({ instance }: { instance: MiddlewareInstance }) {
       {items.length === 0 ? (
         <Missing>{(instance.sources ?? []).includes('traces') ? t('middleware.noDependents') : t('middleware.noDependentsUntraced')}</Missing>
       ) : (
-        <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[480px]:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[480px]:grid-cols-[minmax(0,1fr)_minmax(0,40%)_auto]">
           {items.map(service => (
             <li key={service.id} className={`${gridRow} gap-y-1 border-t border-panel-2 py-2 pl-4 pr-2 text-[13px] first:border-t-0`}>
               <Link to={nodeHref(service)} className="motion-fast min-w-0 break-all font-mono font-medium text-fg transition-colors hover:text-accent-fg">{service.name}</Link>
-              <span className="flex flex-wrap items-center gap-2">
+              <span className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                 {service.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
                 {service.status === 'unknown' && service.reason
                   ? <span className="text-xs text-muted">{reasonText(service.reason)}</span>

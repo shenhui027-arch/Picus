@@ -125,6 +125,28 @@ it('identifies the incident linked to a group report independently of the primar
   expect(panel).not.toContain(i18n.t('investigate:startOwn', { id: 808 }));
 });
 
+it('provides both the newer group coverage and the incident’s own report without mixing their findings', () => {
+  const client = new QueryClient();
+  client.setQueryData(['me'], { role: 'viewer' });
+  const report = {
+    id: 112, incident_id: 808, status: 'confirmed', trigger: 'auto', root_cause: 'Previous incident finding',
+    reason_code: '', reason_params: { investigated: 807 }, run_id: null, created_at: '2026-11-01T08:05:00Z', duration_ms: 100, tool_calls: 0,
+  };
+  client.setQueryData(['investigate', 'incident', '808'], {
+    report, history: [report], auto: { model_configured: true },
+    group: { group_id: 309, joined_late: { incident_id: 822, report_id: 441, status: 'confirmed' } },
+  });
+  const group = renderPanel(client, 808);
+  expect(group).toContain(i18n.t('investigate:group.joinedLate', { id: 808 }));
+  expect(group).toContain(i18n.t('investigate:group.viewOwn', { id: 808, report: 112 }));
+  expect(group).not.toContain(report.root_cause);
+  const own = renderPanel(client, 808, 112);
+  expect(own).toContain(report.root_cause);
+  expect(own).toContain('href="/incidents/807"');
+  expect(own).toContain(i18n.t('investigate:group.coverage', { id: 441 }));
+  expect(own).not.toContain(i18n.t('investigate:rerun'));
+});
+
 it('keeps an explicit report pinned while resolving its current incident, even if history is stale', () => {
   const client = new QueryClient();
   client.setQueryData(['me'], { role: 'operator' });

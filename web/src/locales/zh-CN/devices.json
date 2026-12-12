@@ -106,7 +106,12 @@
     "other": "其他 {{count}}",
     "unconfirmed": "当前采集状态未知",
     "noneRecorded": "上次未记录到容器",
-    "previouslyRunning": "当时运行"
+    "previouslyRunning": "当时运行",
+    "id": "容器 ID",
+    "runtime": "运行时",
+    "noPorts": "无端口",
+    "portsUnknown": "未提供",
+    "historicalHint": "仅显示上次记录，无法确认容器当前状态。"
   },
   "tabs": {
     "label": "设备类型",
@@ -165,8 +170,8 @@
     "disks": "磁盘",
     "usageLabel": "{{label}} {{percent}}%",
     "diskAt": "磁盘 {{mountpoint}}",
-    "up": "up",
-    "down": "down",
+    "up": "已启用",
+    "down": "已停用",
     "open": "打开详情页",
     "close": "关闭详情",
     "offline": "Edge 离线，当前用量不可用",
@@ -579,7 +584,6 @@
       "p99": "P99 延迟"
     },
     "status": "状态与依据",
-    "identity": "命名空间 · 环境",
     "application": "所属应用",
     "dependencies": "上下游",
     "upstream": "调用它的",
@@ -616,9 +620,9 @@
       "templateFor": "持续 {{duration}}",
       "createAlert": "生成告警规则",
       "resetZoom": "还原时间范围",
-      "instanceAbnormal": "异常",
+      "instanceAbnormal": "错误率高",
       "instanceSlow": "偏慢",
-      "instanceOk": "正常",
+      "instanceOk": "未见异常",
       "tabs": {
         "overview": "概览",
         "endpoints": "端点",
@@ -640,7 +644,16 @@
         "requests": "请求数",
         "rps": "请求/秒",
         "instance": "实例 ID"
-      }
-    }
+      },
+      "assessment": "指标判定",
+      "instanceUnknown": "数据不足",
+      "errorCheck": "错误率达到 1% 时标记异常，达到 5% 时突出显示。",
+      "latencyCheck": "列表中有效 P99 的中位数为 {{median}}，超过其 1.6 倍时标记偏慢。",
+      "noMedian": "缺少有效的 P99 样本，无法比较。",
+      "window": "观测时段"
+    },
+    "overview": "服务概况",
+    "namespace": "命名空间",
+    "environment": "环境"
   }
 }

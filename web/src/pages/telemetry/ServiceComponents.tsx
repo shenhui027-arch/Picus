@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Activity, ChevronDown, ChevronRight, Cpu, Database, FileText, Gauge, TriangleAlert, Workflow, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -265,10 +265,11 @@ const previewNames = 3;
 function CategoryCell({ category, items, total, onOpen }: { category: Category; items: ServiceComponent[]; total: number; onOpen: () => void }) {
   const { t } = useTranslation('telemetry');
   const Icon = categoryIcons[category];
-  const abnormal = items.filter(componentAbnormal).length;
+  const counts = { down: 0, partial: 0, up: 0, unknown: 0 };
+  for (const item of items) counts[item.liveness]++;
+  const abnormal = counts.down + counts.partial;
   const alarm = category === 'abnormal';
   const empty = items.length === 0;
-  const tally = (state: ServiceComponent['liveness']) => items.filter(item => item.liveness === state).length;
   const names = items.slice(0, previewNames).map(item => item.name);
   const more = items.length - names.length;
   return (
@@ -296,10 +297,10 @@ function CategoryCell({ category, items, total, onOpen }: { category: Category; 
           {items.length !== total && <span className="text-xs tabular-nums text-dim">/{total}</span>}
         </span>
         <StackBar className="min-w-8 flex-1" segments={[
-          { label: t('services.liveness.down'), value: tally('down'), tone: 'bad' },
-          { label: t('services.liveness.partial'), value: tally('partial'), tone: 'warn' },
-          { label: t('services.liveness.up'), value: tally('up'), tone: 'ok' },
-          { label: t('services.liveness.unknown'), value: tally('unknown'), tone: 'neutral' },
+          { label: t('services.liveness.down'), value: counts.down, tone: 'bad' },
+          { label: t('services.liveness.partial'), value: counts.partial, tone: 'warn' },
+          { label: t('services.liveness.up'), value: counts.up, tone: 'ok' },
+          { label: t('services.liveness.unknown'), value: counts.unknown, tone: 'neutral' },
         ]} />
       </span>
       <span className="block truncate font-mono text-[11px] leading-4 text-dim">
@@ -315,7 +316,7 @@ function CategoryCell({ category, items, total, onOpen }: { category: Category; 
  * none sinks below a long list: failed liveness first when there is any, then each role. A cell
  * opens its full list in a dialog.
  */
-export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds }: { items: ServiceComponent[]; counts: ComponentCounts; search: string; onlyAbnormal: boolean; seconds: number }) {
+export const ServiceComponents = memo(function ServiceComponents({ items, counts, search, onlyAbnormal, seconds }: { items: ServiceComponent[]; counts: ComponentCounts; search: string; onlyAbnormal: boolean; seconds: number }) {
   const { t } = useTranslation('telemetry');
   const [open, setOpen] = useState<Category | null>(null);
   const groups = groupComponents(items, { search, onlyAbnormal });
@@ -345,4 +346,4 @@ export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds
       <CategoryDialog category={open} items={open ? lists[open] : []} seconds={seconds} onClose={() => setOpen(null)} />
     </section>
   );
-}
+});

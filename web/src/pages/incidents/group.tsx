@@ -107,7 +107,8 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
               <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                 {member.id === current
                   ? <span className="font-medium">{title}</span>
-                  : <Link to={`/incidents/${member.id}`} state={origin} className="font-medium text-fg hover:underline">{title}</Link>}
+                  : <Link to={`/incidents/${member.id}`} state={origin} className="font-medium text-fg hover:text-accent-fg hover:underline">{title}</Link>}
+                {member.id === current && <span className="text-xs font-medium text-accent-fg">{t('group.current')}</span>}
                 {primary && (
                   <Tooltip content={group.primary_pinned ? t('group.pinned') : t('group.primaryTip')}>
                     <span tabIndex={0} className="inline-flex rounded"><Badge tone="accent"><Crown size={11} aria-hidden className="mr-0.5 inline align-[-1px]" />{t('group.primary')}</Badge></span>
@@ -120,7 +121,12 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
                 {member.firing_count > 0 && <span className="text-bad-text">{t('group.firingAlerts', { count: member.firing_count })}</span>}
                 <IncidentStatusPill status={member.status} incident={member} />
               </span>
-              <span className="col-start-2 col-end-[-1] min-w-0 text-xs text-muted">
+              <span className="incident-member-basis col-start-2 col-end-[-1] min-w-0 text-xs text-muted">
+                {member.id !== current && (
+                  <Link to={`/incidents/${member.id}#investigation`} state={origin} className="me-2 text-accent-fg hover:underline">
+                    {t('group.investigation', { id: member.id })}
+                  </Link>
+                )}
                 {related && memberIds.has(related) && related !== current
                   ? <Link to={`/incidents/${related}`} state={origin} className="underline decoration-line-strong underline-offset-2 hover:text-fg">{text}</Link>
                   : text}
@@ -130,7 +136,7 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
           );
         })}
         {group.member_count > group.members.length && (
-          <li className="border-t border-panel-2 px-4 py-2 text-xs text-dim">{t('group.more', { count: group.member_count - group.members.length })}</li>
+          <li className="border-t border-panel-2 px-4 py-2 text-xs text-dim">{t(current ? 'group.notListed' : 'group.more', { count: group.member_count - group.members.length })}</li>
         )}
       </ul>
     </div>
@@ -236,9 +242,9 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
   const title = t('group.title', { id: group.id });
   const leadLabel = t('group.primarySummary', { id: group.primary_id });
   return (
-    <section aria-label={title} className="rounded-[var(--radius-panel)] border border-line bg-panel">
+    <section aria-label={title} className="incident-membership">
       <GroupSummary
-        className="px-4 py-3"
+        className="py-1"
         title={<h2 className="m-0 text-sm font-semibold">{title}</h2>}
         count={t('group.members', { count: group.member_count })}
         metadata={<>
@@ -261,7 +267,7 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
         )}
       </GroupSummary>
       <Expand open={open}>
-        <div className="border-t border-line">
+        <div className="mt-2 border-y border-line">
           <GroupMembers group={group} current={incident.id} />
           {canOperate && (
             <div className="flex flex-wrap justify-end gap-1 border-t border-line px-3 py-2">

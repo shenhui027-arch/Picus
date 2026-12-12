@@ -1,12 +1,11 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { BellPlus, ChartLine, ChevronRight, Cpu, GitBranch, RotateCcw, ScrollText, Server, ShieldCheck, Waypoints } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
-import { formatAgo } from '../../lib/format';
-import { useTimezone } from '../../lib/session';
+import { DetailGrid, FactList } from '../../../packages/ui/src/detail.js';
 import { AskAssistant, Badge, Button, buttonClass, EmptyState, InfoTip, Page, Panel, StaleStrip, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '../../ui';
 import { ChangesPanel } from '../home/ChangesPanel';
 import { HomePanel } from '../home/parts';
@@ -22,9 +21,9 @@ import {
 import { defaultRangeSeconds, errorMessage, parseRangeSeconds, rangeToIso, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
 import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
-import { reasonText, siteTime } from '../topology/format';
+import { reasonText } from '../topology/format';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
-import { Crumbs, JumpLink, Missing, NodeStatus, Rows, sourceText, TypeChip } from './blocks';
+import { AssetHeader, Crumbs, JumpLink, Missing, NodeStatus, ObservedTime, Rows, sourceText, TypeChip } from './blocks';
 import { nodeHref } from './HostWorkloads';
 import { RelatedIncidents } from './RelatedIncidents';
 import {
@@ -76,45 +75,32 @@ export function ServiceDetail() {
   );
 }
 
-function Fact({ label, children, missing = false }: { label: string; children: ReactNode; missing?: boolean }) {
-  return (
-    <div className="contents">
-      <dt className="text-muted">{label}</dt>
-      <dd className={`min-w-0 break-words ${missing ? 'text-dim' : ''}`}>{children}</dd>
-    </div>
-  );
-}
-
 function ServiceMetadata({ service, now }: { service: Service; now: string }) {
   const { t } = useTranslation(['devices', 'topology']);
-  const timezone = useTimezone();
-  const none = t('middleware.none');
   const sources = (service.sources ?? []).map(sourceText);
-  const identity = [service.namespace, service.environment].filter(Boolean).join(' · ');
-  const callerOnly = service.reason?.code === 'not_traced' && (service.sources ?? []).includes('traces');
+  const callerOnly = service.reason?.code === 'not_traced' && service.sources?.includes('traces');
   return (
-    <HomePanel title={t('middleware.overview')}>
-      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3.5 text-[13px] leading-5">
-        <Fact label={t('service.status')}>
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <NodeStatus status={service.status} />
-            {service.reason && <span className="text-muted">{callerOnly ? t('service.callerOnly') : reasonText(service.reason)}</span>}
-          </span>
-        </Fact>
-        <Fact label={t('service.identity')} missing={!identity}>{identity ? <span className="font-mono text-xs">{identity}</span> : none}</Fact>
-        <Fact label={t('service.application')} missing={!service.application}>
-          {service.application ? <Link to={`/topology?node=${service.application.id}`} className="motion-fast font-mono text-xs text-fg transition-colors hover:text-accent-fg">{service.application.name}</Link> : none}
-        </Fact>
-        <Fact label={t('middleware.columns.sources')} missing={sources.length === 0}>{sources.length ? sources.join(t('topology:list.separator')) : none}</Fact>
-        <Fact label={t('middleware.columns.lastSeen')} missing={!service.last_seen_at}>
-          {service.last_seen_at ? (
-            <span className="inline-flex items-center gap-2">
-              <Tooltip content={siteTime(service.last_seen_at, timezone)}><span tabIndex={0} className="rounded-sm outline-offset-2">{formatAgo(service.last_seen_at, now)}</span></Tooltip>
-              {service.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
-            </span>
-          ) : t('middleware.manual')}
-        </Fact>
-      </dl>
+    <HomePanel title={t('service.overview')}>
+      <DetailGrid className="px-4 py-3.5" missing={t('values.noData')} fields={[
+        {
+          label: t('service.status'), fullWidth: true,
+          value: <NodeStatus status={service.status} />,
+          note: service.reason && (callerOnly ? t('service.callerOnly') : reasonText(service.reason)),
+        },
+        { label: t('service.namespace'), value: service.namespace || null },
+        { label: t('service.environment'), value: service.environment || null },
+        {
+          label: t('service.application'),
+          value: service.application && (
+            <Link to={`/topology?node=${service.application.id}`} className="motion-fast font-mono text-xs text-accent-fg transition-colors hover:text-accent-text">{service.application.name}</Link>
+          ),
+        },
+        { label: t('middleware.columns.sources'), value: sources.length ? sources.join(t('topology:list.separator')) : null },
+        {
+          label: t('middleware.columns.lastSeen'), fullWidth: true,
+          value: service.last_seen_at ? <ObservedTime at={service.last_seen_at} now={now} /> : service.sources?.includes('manual') ? t('middleware.manual') : null,
+        },
+      ]} />
     </HomePanel>
   );
 }
@@ -253,16 +239,18 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
 
   return (
     <Page>
-      <div className="flex flex-col gap-2.5">
-        <Crumbs items={[...crumbs, { label: service.name }]} />
-        <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-          <div className="flex min-w-0 flex-[1_1_360px] flex-wrap items-center gap-x-2.5 gap-y-1">
-            <h1 className="min-w-0 break-all font-mono text-xl font-semibold leading-7">{service.name}</h1>
+      <AssetHeader
+        crumbs={crumbs}
+        now={now}
+        name={service.name}
+        badges={
+          <>
             <TypeChip node={service} />
             <span className="inline-flex items-center gap-1.5">
               <span className="text-xs text-muted">{t('service.apm.currentStatus')}</span>
               <NodeStatus status={service.status} />
             </span>
+            {service.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
             {isEbpf && (
               <Tooltip content={coverage?.instrumentation.join(', ')}>
                 <Badge tone="info">
@@ -280,8 +268,14 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
               ].filter(Boolean).join(' · ')}
             </InfoTip>
             <AskAssistant subject={subject} />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+          </>
+        }
+        metadata={<FactList layout="inline" facts={[
+          { label: t('service.namespace'), value: service.namespace || t('values.noData') },
+          { label: t('service.environment'), value: service.environment || t('values.noData') },
+        ]} />}
+        actions={
+          <>
             <TimeRangePicker seconds={seconds} onChange={handleRangeChange} fixed={zoomRange} />
             {zoomRange && (
               <Button variant="secondary" onClick={() => setZoomRange(undefined)}>
@@ -299,11 +293,11 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
               <BellPlus size={14} aria-hidden />
               {t('service.apm.alertTemplates')}
             </Button>
-            <Jumps service={service} range={range} />
             <SilenceButton seed={{ labels: { service: service.name }, picked: ['service'] }} subject={service.name} />
-          </div>
-        </header>
-      </div>
+          </>
+        }
+      />
+      <Jumps service={service} range={range} />
 
       {stale && <StaleStrip onRetry={onRetry} />}
 

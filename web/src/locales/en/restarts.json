@@ -124,6 +124,13 @@
       "process": "Check Edge connectivity and permission to read listening processes.",
       "pod": "Check cluster connectivity, permission to list pods and container restart counts.",
       "retention": "Check the restart retention period and archived logs."
+    },
+    "result": {
+      "observed": "Covered",
+      "partial": "Partial",
+      "unobservable": "Not covered",
+      "unknown": "Unknown coverage",
+      "syncing": "Syncing"
     }
   },
   "mark": {

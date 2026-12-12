@@ -471,13 +471,19 @@ function grafanaExploreUrl(grafanaUrl: string, ref: ExploreRef, source: GrafanaS
   return `${grafanaUrl}/explore?schemaVersion=1&orgId=${ref.org_id}&panes=${encodeURIComponent(JSON.stringify(panes))}`;
 }
 
+type GrafanaLinkProps = { source: GrafanaSource; query: string; range: TimeRange; compact?: boolean; size?: 'sm' | 'md'; label?: string };
+
 /**
  * "Open in Grafana": a link to Explore in a new tab. Hidden when Grafana isn't configured or the
  * target datasource has no Grafana reference.
  */
-export function GrafanaLink({ source, query, range, compact = false, size = 'md', label }: { source: GrafanaSource; query: string; range: TimeRange; compact?: boolean; size?: 'sm' | 'md'; label?: string }) {
+export function GrafanaLink(props: GrafanaLinkProps) {
+  return <GrafanaExploreLink {...props} config={useTelemetryConfig().data} />;
+}
+
+/** Lists can share one configuration subscription across all Explore links. */
+export function GrafanaExploreLink({ config, source, query, range, compact = false, size = 'md', label }: GrafanaLinkProps & { config?: TelemetryConfig }) {
   const { t } = useTranslation('telemetry');
-  const config = useTelemetryConfig().data;
   const grafanaUrl = config?.grafana_url ?? '';
   const ref = config?.explore[source] ?? null;
   if (!grafanaUrl || !ref) {

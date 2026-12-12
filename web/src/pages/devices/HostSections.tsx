@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DetailGrid, FactList } from '../../../packages/ui/src/detail.js';
 import { Info } from 'lucide-react';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
 import { useRemoveDevice, type Device, type DeviceCapability } from './api';
@@ -95,12 +96,10 @@ export function UsageSection({ device, timezone }: { device: Device; timezone: s
   return (
     <Section title={t('detail.usage')}>
       <div className="@container"><UsageReadings device={device} /></div>
-      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5 tabular-nums">
-        <dt className="text-muted">{t('info.lastSeen')}</dt>
-        <dd>{device.last_seen_at ? formatAt(device.last_seen_at, timezone) : t('values.never')}</dd>
-        <dt className="text-muted">{t('info.lastMetrics')}</dt>
-        <dd>{device.metrics ? formatAt(device.metrics.at, timezone) : t('values.noData')}</dd>
-      </dl>
+      <FactList className="text-[13px] leading-5" facts={[
+        { label: t('info.lastSeen'), value: device.last_seen_at ? formatAt(device.last_seen_at, timezone) : t('values.never') },
+        { label: t('info.lastMetrics'), value: device.metrics ? formatAt(device.metrics.at, timezone) : t('values.noData') },
+      ]} />
     </Section>
   );
 }
@@ -112,25 +111,17 @@ export function HostFactsSection({ device, timezone }: { device: Device; timezon
   const missing = t('values.missing');
   const platform = [facts.platform, facts.platform_version].filter(Boolean).join(' ');
   const hasBootTime = Boolean(facts.boot_time) && !facts.boot_time.startsWith('0001-') && Date.parse(facts.boot_time) > 0;
-  const info: [string, string][] = [
-    [t('info.os'), platform || facts.os || missing],
-    [t('info.kernel'), facts.kernel_version || missing],
-    [t('info.arch'), facts.arch || missing],
-    [t('info.cpuModel'), facts.cpu_model || missing],
-    [t('info.memory'), facts.memory_bytes > 0 ? formatBytes(facts.memory_bytes) : missing],
-    [t('info.bootTime'), hasBootTime ? at(facts.boot_time) : missing],
-    [t('info.enrolledAt'), at(device.enrolled_at)],
-  ];
   return (
     <Section title={t('detail.host')}>
-      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5">
-        {info.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt className="text-muted">{label}</dt>
-            <dd className={`break-words ${value === missing ? 'text-dim' : ''}`}>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <DetailGrid missing={missing} fields={[
+        { label: t('info.os'), value: platform || facts.os || null },
+        { label: t('info.arch'), value: facts.arch || null },
+        { label: t('info.kernel'), value: facts.kernel_version || null },
+        { label: t('info.memory'), value: facts.memory_bytes > 0 ? formatBytes(facts.memory_bytes) : null },
+        { label: t('info.cpuModel'), value: facts.cpu_model || null, fullWidth: true },
+        { label: t('info.bootTime'), value: hasBootTime ? at(facts.boot_time) : null },
+        { label: t('info.enrolledAt'), value: at(device.enrolled_at) },
+      ]} />
     </Section>
   );
 }
@@ -144,7 +135,7 @@ export function InterfacesSection({ device }: { device: Device }) {
         <ul className="flex flex-col gap-2 text-[13px] leading-5">
           {interfaces.map(item => (
             <li key={item.name} className="flex flex-col gap-0.5">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 [overflow-wrap:anywhere]">
                 <span className="font-mono text-xs font-medium">{item.name}</span>
                 <span className={`text-xs ${item.up ? 'text-ok' : 'text-dim'}`}>{item.up ? t('detail.up') : t('detail.down')}</span>
                 {item.mac && <span className="ml-auto font-mono text-xs text-dim">{item.mac}</span>}
@@ -331,7 +322,7 @@ export function EdgeGrantsSection({
   return (
     <Section title={agents.length > 1 ? td('edgeAgents.title') : t('title')}>
       <EdgeAgentsList device={device} now={now} timezone={timezone} isAdmin={isAdmin} recommended={recommended} />
-      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-[13px] leading-5">
+      <dl className="grid grid-cols-[fit-content(36%)_minmax(0,1fr)] items-baseline [overflow-wrap:anywhere] gap-x-4 gap-y-1.5 text-[13px] leading-5">
         {agents.length === 0 && (
           <>
             <dt className="text-muted">{t('version')}</dt>

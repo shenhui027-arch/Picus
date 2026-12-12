@@ -606,7 +606,6 @@ body {
 /* The route fades once. Data and controls are available together, without a delay per row.
    Charts keep their local drawing sequence, and skeletons shimmer in sync. */
 @keyframes chart-wipe { from { clip-path: inset(0 100% 0 0); } }
-@keyframes spark-draw { from { stroke-dashoffset: 1; } }
 @keyframes scatter-in { from { opacity: 0; } }
 @keyframes ui-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .cascade tbody > tr:nth-child(2) { --ri: 1; }
@@ -620,7 +619,6 @@ body {
 .cascade tbody > tr:nth-child(n + 10) { --ri: 9; }
 @media (prefers-reduced-motion: no-preference) {
   .chart-wipe { animation: chart-wipe calc(var(--motion-slow) * 2) var(--ease-smooth) backwards; }
-  .spark-draw { stroke-dasharray: 1; animation: spark-draw calc(var(--motion-slow) * 2) var(--ease-smooth) backwards; animation-delay: calc(80ms + var(--ri, 0) * 22ms); }
   .scatter-in { animation: scatter-in var(--motion-slow) var(--ease-smooth) backwards; animation-delay: var(--d, 0ms); }
   .ui-skeleton {
     background: linear-gradient(100deg, var(--color-panel-2) 40%, color-mix(in srgb, var(--color-line-strong) 45%, var(--color-panel-2)) 50%, var(--color-panel-2) 60%) var(--color-panel-2);
