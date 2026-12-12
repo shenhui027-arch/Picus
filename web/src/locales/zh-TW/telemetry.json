@@ -46,6 +46,7 @@
     }
   },
   "explore": {
+    "hostNotApplied": "呼叫鏈未按主機 {{host}} 篩選",
     "title": "資料探索",
     "tabs": {
       "metrics": "指標",
@@ -222,6 +223,9 @@
     "allDevices": "全部裝置",
     "noPanels": "指標資料來源裡沒有主機指標",
     "noData": "這段時間沒有資料",
+    "serviceCalls": "服務請求速率 · {{service}}",
+    "noServiceCalls": "缺少服務呼叫指標配置，未按 {{service}} 篩選主機面板。",
+    "devicePanels": "主機指標 · {{host}}",
     "queryTitle": "查詢",
     "queryClose": "關閉查詢",
     "anomalyCompare": "當前值與基線上界",
@@ -331,7 +335,9 @@
       "durationScope": "耗時口徑",
       "scopeTrace": "整條鏈",
       "scopeSpan": "單個跨度",
-      "traceIdPlaceholder": "直接跳轉 Trace ID",
+      "traceIdPlaceholder": "按 Trace ID 開啟",
+      "instance": "實例",
+      "openTrace": "開啟",
       "tagKey": "屬性名",
       "tagValue": "屬性值",
       "applyTag": "新增條件",
@@ -719,7 +725,7 @@
     "title": "服務作用域",
     "saveTitle": "儲存服務作用域",
     "dimensions": {
-      "namespace": "Namespace",
+      "namespace": "名稱空間",
       "environment": "環境"
     },
     "kinds": {
