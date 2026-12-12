@@ -4,7 +4,7 @@
 
 ## 安装和使用
 
-把安装包放在项目目录，执行 `npm install ./picus-ui-0.2.0.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
+把安装包放在项目目录，执行 `npm install ./picus-ui-0.3.0.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
 
 ```tsx
 import { useState } from 'react';
@@ -36,6 +36,7 @@ export default function Example() {
 | Pagination | 页码从 1 开始，使用 `page/pageCount/onPageChange`。上页、下页、导航区名称由调用方提供。 |
 | Badge、StatusDot、DataState、Notice、Skeleton | 状态文字由调用方提供。缺失、空结果、错误、加载和过期分别用 missing、empty、error、loading、stale。保留旧数据时应标明更新时间，并提供重试。 |
 | DetailHeader、Disclosure、Timeline、TimelineItem、SeriesLegend | 详情支持标题级别、元信息和操作插槽。折叠保留内容状态。图例由宿主持有选择，单选隔离某系列，再次点击返回 null，显示全部。 |
+| FactList | 用原生 dl 配对展示字段。传入 facts 数组，每项含 label、value 和可选的稳定 key。默认 aligned 对齐多行，inline 适合紧凑摘要，标签和值一起换行。空数组不占位，缺失值请显式传入 MissingValue。 |
 | GroupSummary、EvidencePanel | 摘要的 `title` 可放主事件链接，`severity`、`count`、`metadata`、`status` 和 `actions` 均可选。子节点放成员或证据。证据区默认由三级标题命名，`headingLevel` 支持 2 至 4，`subject` 为证据主体，`facts` 为标签和值，`children` 为图表或原文，`actions` 放后续操作。 |
 | FilterBar、StatusLabel、TimeLabel、MissingValue | 为筛选组提供 `label`，筛选条件由宿主管理，清空操作放在 `actions`。状态点旁的文字必填。时间的 `dateTime` 传机器可读值，`children` 与可选的第二行 `secondary` 传格式化内容。缺失值的 `label` 描述缺失原因，默认显示破折号。 |
 
@@ -83,4 +84,4 @@ pnpm ui:preview
 
 - `ui:dev` 启动独立文档站。`ui:preview` 生成可直接打开的 `ui-preview/index.html`，可用 `#review` 定位事件复核，或用 `#evidence` 查看可切换指标、日志和缺失追踪的故障组示例。
 - `ui:build` 单独编译 ESM 和类型。`ui:pack` 会重新构建，在 web 目录生成版本化的 tgz。安装包不含演示页、测试、服务端或 React 副本。
-- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.2.0.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。
+- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.3.0.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。

@@ -20,7 +20,7 @@ import { Actions, Choices, Fields, Feedback, Labels, Tables, Tokens } from './Ex
 const pages = [
   { id: 'events', group: '场景示例', name: '事件工作台', icon: LayoutDashboard, keywords: '事件工作台 incidents' },
   { id: 'review', group: '场景示例', name: '事件复核', icon: ClipboardCheck, keywords: '详情 时间线 复核' },
-  { id: 'evidence', group: '场景示例', name: '故障组与证据', icon: Layers, keywords: 'GroupSummary EvidencePanel FilterBar MissingValue TimeLabel StatusLabel 证据 缺失 筛选 时间', example: Evidence },
+  { id: 'evidence', group: '场景示例', name: '故障组与证据', icon: Layers, keywords: 'GroupSummary EvidencePanel FactList FilterBar MissingValue TimeLabel StatusLabel 证据 缺失 筛选 时间', example: Evidence },
   { id: 'start', group: '指南', name: '快速接入', icon: BookOpen, keywords: '安装 npm PicusProvider PicusMark' },
   { id: 'tokens', group: '指南', name: '主题变量', icon: Palette, keywords: 'tokens density theme 颜色 密度' },
   { id: 'buttons', group: '操作与输入', name: '按钮', icon: MousePointerClick, keywords: 'Button IconButton buttonClass', example: Actions },
