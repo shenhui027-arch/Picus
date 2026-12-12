@@ -124,6 +124,13 @@
       "process": "核对 Edge 连接状态及监听进程的读取权限。",
       "pod": "核对集群连接状态、Pod 列表权限和容器重启计数。",
       "retention": "核对重启记录保留期限及归档日志。"
+    },
+    "result": {
+      "observed": "完整覆盖",
+      "partial": "部分覆盖",
+      "unobservable": "未覆盖",
+      "unknown": "覆盖情况未知",
+      "syncing": "同步中"
     }
   },
   "mark": {

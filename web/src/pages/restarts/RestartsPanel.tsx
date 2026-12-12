@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { CheckList, FactList } from '../../../packages/ui/src/detail.js';
+import { StatusLabel } from '../../../packages/ui/src/data.js';
 import { dayKey, formatClock, formatDateTime, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, BlockError, Button, Tooltip, useArrivals, type Tone } from '../../ui';
@@ -37,7 +39,7 @@ const recordTone = (record: RestartRecord): Tone => (record.gave_up ? 'bad' : re
 export function coverageRows(forms: FormCoverage[]) {
   const rows = new Map<string, { info: FormCoverage; types: string[] }>();
   for (const info of forms) {
-    const key = JSON.stringify([info.host, info.first_observed_at, info.through, info.intervals]);
+    const key = JSON.stringify([info.host, info.state, info.first_observed_at, info.through, info.intervals]);
     const row = rows.get(key) ?? { info, types: [] };
     row.types.push(info.form);
     rows.set(key, row);
@@ -82,27 +84,32 @@ function CollectionDetails({ coverage, singleHost, empty, to }: { coverage: Cove
     })}</time>
   );
   const clock = (at: string | null) => at ? <time dateTime={at}>{formatClock(at, timezone, true)}</time> : t('coverage.unknownTime');
-  const heading = coverage.state === 'observed' && through && Date.parse(through) < Date.parse(to)
+  const heading = coverage.state === 'observed' && !through ? t('coverage.result.syncing')
+    : coverage.state === 'observed' && through && Date.parse(through) < Date.parse(to)
     ? t('coverage.syncing', { time: formatRecent(through, timezone) }) : t(`coverage.${coverage.state}`);
   return (
     <details open={empty && gaps.length > 0} className="border-b border-panel-2 px-4 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
       <summary className={cx('cursor-pointer py-2 font-medium hover:text-accent-fg', gaps.length > 0 && 'text-warn')}>{heading}</summary>
       <div className="divide-y divide-panel-2 pb-2">
-        {coverageRows(coverage.forms).map(({ info, types }) => (
-          <div key={info.host + info.form} className="pb-2 pt-1.5 first:pt-0">
-            <p className="font-medium text-fg">{!singleHost && `${info.host_name || info.host} · `}{list.format(types.map(type => t(`form.${type}`)))}</p>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 tabular-nums">
-              <dt>{t('coverage.first')}</dt><dd>{clock(info.first_observed_at)}</dd>
-              <dt>{t('coverage.last')}</dt><dd>{clock(info.through)}</dd>
-              <dt>{t('coverage.intervals')}</dt>
-              <dd className="max-h-36 overflow-y-auto">
-                {!info.intervals.length ? t('coverage.noInterval') : info.intervals.map(({ from, to }) => (
-                  <div key={from}>{intervalClock(from, true)} – {intervalClock(to, dayKey(from, timezone) !== dayKey(to, timezone))}</div>
-                ))}
-              </dd>
-            </dl>
-          </div>
-        ))}
+        <CheckList aria-label={heading} items={coverageRows(coverage.forms).map(({ info, types }) => {
+          const state = info.state === 'observed' && (!info.through || Date.parse(info.through) < Date.parse(to)) ? 'syncing' : info.state;
+          return {
+            key: info.host + info.form,
+            label: <>{!singleHost && `${info.host_name || info.host} · `}{list.format(types.map(type => t(`form.${type}`)))}</>,
+            status: <StatusLabel tone={state === 'observed' ? 'ok' : state === 'partial' ? 'warn' : 'neutral'}>{t(`coverage.result.${state}`)}</StatusLabel>,
+            detail: <FactList facts={[
+              { label: t('coverage.first'), value: clock(info.first_observed_at) },
+              { label: t('coverage.last'), value: clock(info.through) },
+              { label: t('coverage.intervals'), value: !info.intervals.length ? t('coverage.noInterval') : (
+                <div className="max-h-36 overflow-y-auto">
+                  {info.intervals.map(({ from, to }) => (
+                    <div key={from}>{intervalClock(from, true)} – {intervalClock(to, dayKey(from, timezone) !== dayKey(to, timezone))}</div>
+                  ))}
+                </div>
+              ) },
+            ]} />,
+          };
+        })} />
         {gaps.length > 0 && (
           <div className="pt-2">
             {gaps.map((line, index) => <p key={index}>{line}</p>)}

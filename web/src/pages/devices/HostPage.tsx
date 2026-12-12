@@ -170,7 +170,7 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
         crumbs={[{ label: t('title'), to: '/devices' }, { label: t('tabs.hosts'), to: `/devices?id=${device.id}` }]}
         name={device.name}
         now={now}
-        badges={<><DeviceStatus device={device} /><AskAssistant subject={subject} /></>}
+        badges={<><span className="text-sm font-normal tabular-nums text-muted">#{device.id}</span><DeviceStatus device={device} /><AskAssistant subject={subject} /></>}
         metadata={<p className="text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{[device.primary_ip, summary].filter(Boolean).join(' · ')}</p>}
         actions={<>
           <IconButton size="md" label={t('host.refresh')} disabled={refreshing} onClick={() => void handleRefresh()} className="border border-line bg-panel">

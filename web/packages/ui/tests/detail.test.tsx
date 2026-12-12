@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { DetailHeader, Disclosure, EvidencePanel, FactList, GroupSummary, MissingValue, PicusProvider, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
+import { CheckList, DetailGrid, DetailHeader, Disclosure, EvidencePanel, FactList, GroupSummary, MissingValue, PicusProvider, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
 
 it('keeps linked values paired with their terms and omits an empty summary', () => {
   expect(renderToString(<FactList facts={[]} />)).toBe('');
@@ -65,4 +65,22 @@ it('isolates a series and restores all when its pressed legend is activated agai
   buttons[1].props.onClick?.({} as never);
   buttons[0].props.onClick?.({} as never);
   expect(onChange.mock.calls).toEqual([['b'], [null]]);
+});
+
+it('distinguishes missing observations from zeroes in a named inspection', () => {
+  expect(renderToString(<CheckList items={[]} />)).toBe('');
+  expect(renderToString(<DetailGrid fields={[]} missing="Unavailable" />)).toBe('');
+  const html = renderToString(
+    <CheckList aria-label="Collection" items={[{
+      key: 'ports', label: 'Port mapping', status: 'Partial',
+      detail: <DetailGrid missing="Unavailable" fields={[
+        { label: 'Published', value: 0, note: 'TCP' }, { label: 'Exposed', value: null, fullWidth: true },
+      ]} />,
+    }]} />,
+  );
+  expect(html).toContain('aria-label="Collection"');
+  expect(html).toContain('>Partial<');
+  expect(html).toContain('<dd>0<div');
+  expect(html).toContain('>TCP<');
+  expect(html.match(/Unavailable/g)).toHaveLength(1);
 });

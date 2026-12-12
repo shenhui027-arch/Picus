@@ -20,6 +20,62 @@ export function FactList({ facts, layout = 'aligned', className, ...props }: Fac
   );
 }
 
+export type DetailField = EvidenceFact & {
+  /** Supporting context such as a source, scope or timestamp. */
+  note?: ReactNode;
+  fullWidth?: boolean;
+};
+
+export type DetailGridProps = Omit<ComponentProps<'dl'>, 'children'> & {
+  fields: readonly DetailField[];
+  /** Used only for null and undefined. An observed zero remains visible. */
+  missing: ReactNode;
+};
+
+/** A record's labelled fields, arranged by available width rather than viewport size. */
+export function DetailGrid({ fields, missing, className, ...props }: DetailGridProps) {
+  if (!fields.length) return null;
+  return (
+    <dl {...props} className={cx('picus-detail-grid', className)}>
+      {fields.map(({ key, label, value, note, fullWidth }, index) => (
+        <div key={key ?? index} data-wide={fullWidth || undefined}>
+          <dt>{label}</dt>
+          <dd data-missing={value == null || undefined}>
+            {value ?? missing}
+            {note != null && <div className="picus-detail-note">{note}</div>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export type CheckItem = {
+  key: string;
+  label: ReactNode;
+  status: ReactNode;
+  detail?: ReactNode;
+};
+
+export type CheckListProps = Omit<ComponentProps<'ul'>, 'children'> & {
+  items: readonly CheckItem[];
+};
+
+/** Keep each result beside its subject, with the underlying observations below it. */
+export function CheckList({ items, className, ...props }: CheckListProps) {
+  if (!items.length) return null;
+  return (
+    <ul role="list" {...props} className={cx('picus-check-list', className)}>
+      {items.map(({ key, label, status, detail }) => (
+        <li key={key}>
+          <div className="picus-check-heading"><span>{label}</span><span>{status}</span></div>
+          {detail != null && <div className="picus-check-detail">{detail}</div>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export type EvidencePanelProps = Omit<ComponentProps<'section'>, 'title'> & {
   title: ReactNode;
   headingLevel?: 2 | 3 | 4;
@@ -84,18 +140,22 @@ export type DetailHeaderProps = Omit<ComponentProps<'header'>, 'title'> & {
   title: ReactNode;
   headingLevel?: 1 | 2 | 3;
   back?: ReactNode;
+  status?: ReactNode;
   metadata?: ReactNode;
   actions?: ReactNode;
 };
 
 /** Actions follow the title and its identifying context, also on narrow screens. */
-export function DetailHeader({ title, headingLevel = 1, back, metadata, actions, className, ...props }: DetailHeaderProps) {
+export function DetailHeader({ title, headingLevel = 1, back, status, metadata, actions, className, ...props }: DetailHeaderProps) {
   const Heading = `h${headingLevel}` as const;
   return (
     <header {...props} className={cx('picus-detail-header', className)}>
       {back && <div className="picus-detail-back">{back}</div>}
       <div className="picus-detail-heading">
-        <Heading>{title}</Heading>
+        <div className="picus-detail-title">
+          <Heading>{title}</Heading>
+          {status}
+        </div>
         {metadata != null && <div className="picus-detail-meta">{metadata}</div>}
       </div>
       {actions && <div className="picus-detail-actions">{actions}</div>}
