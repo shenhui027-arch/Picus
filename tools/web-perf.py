@@ -5,6 +5,7 @@ python tools/web-perf.py --base http://127.0.0.1:15380 --rounds 5 --out baseline
 同一后端的两个本地生产构建可加 --compare http://127.0.0.1:15381 交替测量。
 加 --report 1 --version 1 可同时测量指定报告的最新页和历史版本。正文块出现后点击返回画廊。
 加 --incident 5 可测量已有调查证据的事件。等证据行可见后点击展开，记录展开状态生效的时间。
+加 --services 测量首个服务链接出现和点击跳转。--max-long-task-ms 限制各入口首屏长任务累计耗时的中位数。
 可用 --max-js-kib 640 --max-data-ms 2500 检查每页中位数，比较时只约束新版。超出预算时仍写结果并返回非零。
 
 data_ms 为导航至首个业务目标在视口中可见的帧，click_ms 为实际收到可信点击的时间，
@@ -150,6 +151,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--report", type=int)
     parser.add_argument("--incident", type=int)
+    parser.add_argument("--services", action="store_true")
+    parser.add_argument("--max-long-task-ms", type=int)
     parser.add_argument("--version", type=int)
     parser.add_argument("--max-js-kib", type=int)
     parser.add_argument("--max-data-ms", type=int)
@@ -158,9 +161,11 @@ def main():
     password = os.environ.pop("PICUS_LAB_PASSWORD", "")
     if not password or args.rounds < 1 or args.base == args.compare:
         parser.error("请设置 PICUS_LAB_PASSWORD，轮次须为正数，对比地址须不同")
-    if any(limit is not None and limit < 1 for limit in (args.max_js_kib, args.max_data_ms)):
+    if any(limit is not None and limit < 1 for limit in (args.max_js_kib, args.max_data_ms, args.max_long_task_ms)):
         parser.error("性能预算须为正数")
     targets = TARGETS.copy()
+    if args.services:
+        targets["/services"] = 'main tbody a[href^="/services/"]'
     if args.incident is not None:
         if args.incident < 1:
             parser.error("事件编号须为正数")
@@ -180,11 +185,11 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         version = browser.version
-        cookies = login(browser, args.base, password)
+        cookies = {base: login(browser, base, password) for base in bases}
         for index in range(args.rounds):
             for path, selector in targets.items():
                 for base in (bases if index % 2 == 0 else reversed(bases)):
-                    result = measure(browser, base, cookies, path, selector)
+                    result = measure(browser, base, cookies[base], path, selector)
                     samples.append({"round": index + 1, "base": base, "path": path, **result})
                     print(index + 1, base, path, result, flush=True)
         browser.close()
@@ -205,6 +210,8 @@ def main():
         limits["js_bytes"] = args.max_js_kib * 1024
     if args.max_data_ms:
         limits["data_ms"] = args.max_data_ms
+    if args.max_long_task_ms:
+        limits["long_task_ms"] = args.max_long_task_ms
     exceeded = []
     if limits:
         for row in summary:

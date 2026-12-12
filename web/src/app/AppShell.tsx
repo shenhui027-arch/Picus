@@ -305,6 +305,8 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
   const logout = useLogout();
   const countsQuery = useNavCounts();
   const expandedGroups = useExpandedGroups();
+  const activeGroup = groupOfPath(pathname);
+  const activeExpanded = activeGroup && expandedGroups[activeGroup];
   const scrollRef = useRef<HTMLDivElement>(null);
   const folded = useSidebarFolded() && foldable;
   const role = t(`roles.${user.role}`);
@@ -312,13 +314,21 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
   const countsMap = countsQuery.data?.items ?? {};
 
   useEffect(() => {
-    const group = groupOfPath(pathname);
-    if (group) navGroups.ensureExpanded(group);
-  }, [pathname]);
+    if (activeGroup) navGroups.ensureExpanded(activeGroup);
+  }, [pathname, activeGroup]);
 
   useEffect(() => {
-    scrollRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
-  }, [pathname]);
+    const root = scrollRef.current;
+    const current = root?.querySelector('[aria-current="page"]');
+    if (!root || !current) return;
+    // Read visibility after layout. Scrolling an already visible link forces layout during mount.
+    const observer = new IntersectionObserver(([entry]) => {
+      observer.disconnect();
+      if (entry.intersectionRatio < 1) current.scrollIntoView({ block: 'nearest' });
+    }, { root, threshold: 1 });
+    observer.observe(current);
+    return () => observer.disconnect();
+  }, [pathname, activeExpanded, folded]);
 
   return (
     <>
@@ -460,6 +470,7 @@ export function AppShell({ user }: { user: User }) {
   const section = pathname.split('/')[1];
   const reportDetail = Boolean(matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname));
   const content = useRef<HTMLElement>(null);
+  const previousPath = useRef(pathname);
   useEffect(() => {
     if (!site) return;
     const title = document.title;
@@ -470,8 +481,11 @@ export function AppShell({ user }: { user: User }) {
   // A selected home row restores its own position. Filters and same-page anchors keep the current scroll.
   const returningToRow = pathname === '/' && new URLSearchParams(search).has('incident');
   useLayoutEffect(() => {
+    // A fresh main already starts at the top. Only reset a reused scroller on navigation.
+    const changed = previousPath.current !== pathname;
+    previousPath.current = pathname;
     if (reportDetail) window.scrollTo(0, 0);
-    else if (!returningToRow) content.current?.scrollTo(0, 0);
+    else if (changed && !returningToRow) content.current?.scrollTo(0, 0);
   }, [pathname, reportDetail, returningToRow]);
 
   // The print view owns the viewport. The page animation would otherwise contain its fixed overlay.
