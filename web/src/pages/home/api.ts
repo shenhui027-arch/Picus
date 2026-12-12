@@ -66,6 +66,7 @@ export interface HomeIncidents {
   findings_state: 'ok' | 'error';
   /** Set by the page, not the server: this read failed and this is the last good answer. */
   stale?: boolean;
+  lastSuccessAt?: number;
 }
 
 /** `terminal` (a terminal window on one machine) comes only from a host's own feed, not the home page's. */
@@ -161,7 +162,8 @@ export function useHomeIncidents() {
     queryFn: async (): Promise<HomeIncidents> => {
       const next = await api<HomeIncidents>('/home/incidents');
       const previous = client.getQueryData<HomeIncidents>(incidentsKey);
-      return next.state === 'error' && previous?.state === 'ok' ? { ...previous, stale: true } : next;
+      if (next.state === 'ok') return { ...next, lastSuccessAt: Date.now() };
+      return previous?.state === 'ok' ? { ...previous, stale: true } : next;
     },
     refetchInterval: 15_000,
     ...poll,

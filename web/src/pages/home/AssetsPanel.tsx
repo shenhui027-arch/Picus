@@ -79,9 +79,9 @@ function IdleCounts({ asset }: { asset: Asset }) {
   const { idle, trafficUnknown } = idleSplit(asset);
   return (
     <>
-      {idle > 0 && <span className="text-dim">{t('assets.idleCount', { count: idle })}</span>}
+      {idle > 0 && <span className="text-muted">{t('assets.idleCount', { count: idle })}</span>}
       {trafficUnknown > 0 && (
-        <span className="text-dim">{t('assets.trafficUnknownCount', { count: trafficUnknown })}</span>
+        <span className="text-muted">{t('assets.trafficUnknownCount', { count: trafficUnknown })}</span>
       )}
     </>
   );
@@ -122,9 +122,9 @@ function healthDisplay(
 
 function IssueSummary({ asset, health, footnote }: { asset: Asset; health: AssetHealth; footnote?: string }) {
   const { t } = useTranslation('home');
-  if (health === 'absent') return <span className="truncate text-dim">{t('assets.setupHint')}</span>;
+  if (health === 'absent') return <span className="truncate text-muted">{t('assets.setupHint')}</span>;
   if (health === 'error') return <span className="truncate text-bad">{footnote ?? t('loadFailed')}</span>;
-  if (health === 'empty') return <span className="truncate text-dim">{t('assets.none')}</span>;
+  if (health === 'empty') return <span className="truncate text-muted">{t('assets.none')}</span>;
 
   const issues = asset.issues ?? [];
   if (issues.length === 0) {
@@ -134,7 +134,7 @@ function IssueSummary({ asset, health, footnote }: { asset: Asset; health: Asset
     if (health === 'unknown_majority' || health === 'unknown') {
       const pct = asset.total > 0 ? Math.round((asset.unknown / asset.total) * 100) : 0;
       return (
-        <span className="truncate text-dim">
+        <span className="truncate text-muted">
           {t('assets.unknownCount', { count: asset.unknown, pct })}
         </span>
       );
@@ -142,7 +142,7 @@ function IssueSummary({ asset, health, footnote }: { asset: Asset; health: Asset
     if (asset.partial || health === 'partial') {
       return <span className="truncate text-warn">{t('assets.partialCoverage')}</span>;
     }
-    return <span className="truncate text-dim">{idleLabel(asset, t)}</span>;
+    return <span className="truncate text-muted">{idleLabel(asset, t)}</span>;
   }
 
   const listed = issues.slice(0, maxNamed);
@@ -160,151 +160,35 @@ function IssueSummary({ asset, health, footnote }: { asset: Asset; health: Asset
   return <span className="truncate text-fg">{text}</span>;
 }
 
-function AssetTile({
-  asset,
-  admin,
-  wide = false,
-  footnote,
-  className,
-}: {
-  asset: Asset;
-  admin: boolean;
-  wide?: boolean;
-  footnote?: string;
-  className?: string;
-}) {
+function AssetRow({ asset, stale, footnote }: { asset: Asset; stale: boolean; footnote?: string }) {
   const { t } = useTranslation('home');
   const Icon = icons[asset.kind];
   const health = deriveHealth(asset);
   const badge = healthDisplay(asset, health, t);
-  const live = asset.state === 'ok';
-  const absent = asset.state === 'absent';
-  const to = absent ? setup(asset.kind, admin) : target(asset);
-  const knownIssuesCount = asset.bad + asset.warn;
-  const unknownPct = asset.total > 0 ? Math.round((asset.unknown / asset.total) * 100) : 0;
-
-  const content = wide ? (
-    <div className="flex flex-col justify-between gap-3 @[640px]:flex-row @[640px]:items-center @[640px]:gap-6">
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div className="flex items-center gap-2.5">
-          <Icon size={15} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
-          <span className="truncate text-[13px] font-medium text-fg">
-            {t(`assets.kinds.${asset.kind}`)}
-          </span>
-          <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
-        </div>
-        <div className="flex min-h-[18px] items-center text-xs">
-          <IssueSummary asset={asset} health={health} footnote={footnote} />
-        </div>
-        {footnote && health !== 'error' && (
-          <p className="m-0 truncate text-[11px] text-muted">{footnote}</p>
-        )}
-      </div>
-
-      {live && (
-        <div className="flex min-w-0 flex-col gap-1.5 @[640px]:w-[360px] @[640px]:shrink-0">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="tabular-nums text-[15px] font-semibold text-fg">
-              {asset.ok < asset.total && (
-                <span className="mr-1 text-xs font-normal text-dim">{t('assets.healthyPrefix')}</span>
-              )}
-              {formatNumber(asset.ok)}
-              <span className="text-xs font-normal text-dim"> / {formatNumber(asset.total)}</span>
-            </span>
-            <span className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
-              {health === 'unknown_majority' && knownIssuesCount > 0 && (
-                <span className={asset.bad > 0 ? 'text-bad' : 'text-warn'}>
-                  {t('assets.knownIssues', { count: knownIssuesCount })}
-                </span>
-              )}
-              <IdleCounts asset={asset} />
-              {asset.unknown > 0 && (
-                <span className="text-dim">
-                  {t('assets.unknownCount', { count: asset.unknown, pct: unknownPct })}
-                </span>
-              )}
-              {asset.partial && health !== 'partial' && (
-                <span className="text-warn">{t('assets.health.partial')}</span>
-              )}
-            </span>
-          </div>
-          <HealthBar ok={asset.ok} warn={asset.warn} bad={asset.bad} total={asset.total} className="h-1.5" />
-        </div>
-      )}
-    </div>
-  ) : (
-    <div className="flex h-full flex-col justify-between gap-2.5">
-      <div className="flex items-start justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-2">
-          <Icon size={15} strokeWidth={1.8} aria-hidden className={absent ? 'shrink-0 text-dim' : 'shrink-0 text-muted'} />
-          <span className={cx('truncate text-[13px] font-medium', absent ? 'text-muted' : 'text-fg')}>
-            {t(`assets.kinds.${asset.kind}`)}
-          </span>
+  const readable = asset.state === 'ok';
+  return (
+    <Link to={target(asset)} className="motion-fast flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px] transition-colors hover:bg-panel-2 focus-visible:-outline-offset-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="inline-flex items-center gap-2 font-medium">
+          <Icon size={15} aria-hidden className="text-muted" />{t(`assets.kinds.${asset.kind}`)}
         </span>
-        <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
+        <StatusPill tone={stale ? 'warn' : badge.tone}>{stale ? t('notes.previous') : badge.label}</StatusPill>
+        {readable && <span className="ml-auto flex items-center gap-1.5 text-xs text-muted">
+          {t('assets.healthyPrefix')}
+          <span className="text-sm font-medium tabular-nums text-fg">{formatNumber(asset.ok)} / {formatNumber(asset.total)}</span>
+        </span>}
       </div>
-
-      {live ? (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="tabular-nums text-[15px] font-semibold text-fg">
-              {asset.ok < asset.total && (
-                <span className="mr-1 text-xs font-normal text-dim">{t('assets.healthyPrefix')}</span>
-              )}
-              {formatNumber(asset.ok)}
-              <span className="text-xs font-normal text-dim"> / {formatNumber(asset.total)}</span>
-            </span>
-            <span className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
-              {health === 'unknown_majority' && knownIssuesCount > 0 && (
-                <span className={asset.bad > 0 ? 'text-bad' : 'text-warn'}>
-                  {t('assets.knownIssues', { count: knownIssuesCount })}
-                </span>
-              )}
-              <IdleCounts asset={asset} />
-              {asset.unknown > 0 && (
-                <span className="text-dim">
-                  {t('assets.unknownCount', { count: asset.unknown, pct: unknownPct })}
-                </span>
-              )}
-              {asset.partial && health !== 'partial' && (
-                <span className="text-warn">{t('assets.health.partial')}</span>
-              )}
-            </span>
-          </div>
-          <HealthBar ok={asset.ok} warn={asset.warn} bad={asset.bad} total={asset.total} className="h-1.5" />
+      {readable && !stale && <HealthBar ok={asset.ok} warn={asset.warn} bad={asset.bad} total={asset.total} />}
+      {(health !== 'healthy' || asset.partial || footnote) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+          <IssueSummary asset={asset} health={health} footnote={footnote} />
+          {asset.idle > 0 && <IdleCounts asset={asset} />}
+          {asset.partial && health !== 'partial' && <span className="text-warn">{t('assets.health.partial')}</span>}
+          {footnote && health !== 'error' && <span>{footnote}</span>}
         </div>
-      ) : health === 'error' ? (
-        <div className="flex h-6 flex-col justify-end">
-          <div className="h-1.5 rounded-full bg-bad-soft/70" aria-hidden />
-        </div>
-      ) : (
-        <div className="h-6" />
       )}
-
-      <div className="flex min-h-[18px] items-center text-xs">
-        <IssueSummary asset={asset} health={health} footnote={footnote} />
-      </div>
-      {footnote && health !== 'error' && (
-        <p className="m-0 truncate text-[11px] text-muted">{footnote}</p>
-      )}
-    </div>
+    </Link>
   );
-
-  const cardClass = cx(
-    'flex min-w-0 flex-col rounded-lg border border-line bg-bg/45 p-3.5',
-    absent && 'opacity-80',
-    to && 'motion-fast transition-colors hover:border-line-strong hover:bg-panel-2/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
-    className,
-  );
-
-  if (to) {
-    return (
-      <Link to={to} className={cardClass}>
-        {content}
-      </Link>
-    );
-  }
-  return <div className={cardClass}>{content}</div>;
 }
 
 function AbsentAssetChip({ asset, admin }: { asset: Asset; admin: boolean }) {
@@ -314,15 +198,15 @@ function AbsentAssetChip({ asset, admin }: { asset: Asset; admin: boolean }) {
 
   const inner = (
     <>
-      <Icon size={12} strokeWidth={1.8} aria-hidden className="shrink-0 text-dim" />
+      <Icon size={12} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
       <span className="truncate font-medium text-muted">{t(`assets.kinds.${asset.kind}`)}</span>
-      {to && <ChevronRight size={11} aria-hidden className="shrink-0 text-dim" />}
+      {to && <ChevronRight size={11} aria-hidden className="shrink-0 text-muted" />}
     </>
   );
 
   const chipClass = cx(
-    'inline-flex min-w-0 items-center gap-1.5 rounded-md border border-dashed border-line/80 bg-bg/40 px-2.5 py-1 text-xs',
-    to && 'motion-fast transition-colors hover:border-line-strong hover:bg-panel-2/50 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+    'inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] pointer-coarse:min-h-11',
+    to && 'motion-fast transition-colors hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
   );
 
   if (to) {
@@ -377,32 +261,11 @@ export function AssetsPanel({ query, admin, className }: { query: UseQueryResult
       ) : (
         <div className="flex flex-col">
           {activeAssets.length > 0 && (
-            <div
-              className={cx(
-                'grid grid-cols-1 gap-3 p-3.5',
-                (activeAssets.length === 2 || activeAssets.length === 4) && '@[520px]:grid-cols-2',
-                activeAssets.length === 5 && '@[520px]:grid-cols-2 @[820px]:grid-cols-6',
-                (activeAssets.length === 3 || activeAssets.length >= 6) && '@[520px]:grid-cols-2 @[820px]:grid-cols-3',
-              )}
-            >
-              {activeAssets.map((asset, index) => (
-                <AssetTile
-                  key={asset.kind}
-                  asset={asset}
-                  admin={admin}
-                  wide={activeAssets.length === 1}
-                  footnote={
-                    collapseK8sChildren && asset.kind === 'clusters'
-                      ? t('assets.k8sChildrenUnavailable')
-                      : undefined
-                  }
-                  className={
-                    activeAssets.length === 5
-                      ? index < 3
-                        ? '@[820px]:col-span-2'
-                        : '@[820px]:col-span-3'
-                      : undefined
-                  }
+            <div className="divide-y divide-line">
+              {activeAssets.map(asset => (
+                <AssetRow
+                  key={asset.kind} asset={asset} stale={!!asset.stale || query.isError}
+                  footnote={collapseK8sChildren && asset.kind === 'clusters' ? t('assets.k8sChildrenUnavailable') : undefined}
                 />
               ))}
             </div>
@@ -410,11 +273,11 @@ export function AssetsPanel({ query, admin, className }: { query: UseQueryResult
           {absentAssets.length > 0 && (
             <div
               className={cx(
-                'flex flex-wrap items-center gap-2 px-3.5 py-2 text-xs',
-                activeAssets.length > 0 && 'border-t border-panel-2 bg-bg/25',
+                'flex flex-wrap items-center gap-x-1 gap-y-1 px-4 py-2 text-xs',
+                activeAssets.length > 0 && 'border-t border-line',
               )}
             >
-              <span className="text-dim">{t('assets.absentLabel')}</span>
+              <span className="text-muted">{query.isError ? t('notes.previous') : t('assets.absentLabel')}</span>
               {absentAssets.map(asset => (
                 <AbsentAssetChip key={asset.kind} asset={asset} admin={admin} />
               ))}
