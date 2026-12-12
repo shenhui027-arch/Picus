@@ -576,8 +576,6 @@ export function IncidentDetailPage() {
   const { t } = useTranslation('incidents');
   const { id = '' } = useParams();
   const [params] = useSearchParams();
-  const rawReport = Number(params.get('report'));
-  const reportId = Number.isSafeInteger(rawReport) && rawReport > 0 ? rawReport : null;
   const detail = useIncident(id);
   const timezone = useTimezone();
   const incidentData = detail.data?.incident;
@@ -678,7 +676,7 @@ export function IncidentDetailPage() {
           <div className="incident-main">
             <CompactIncidentBrief key={incident.id} incident={incident} />
             <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
-            <ReportPanel incidentId={incident.id} reportId={reportId} />
+            <ReportPanel incidentId={incident.id} />
           </div>
           <aside id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} className="incident-context">
             <Activity entries={timeline} />

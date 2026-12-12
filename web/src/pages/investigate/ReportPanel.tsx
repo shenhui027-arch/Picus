@@ -1445,10 +1445,13 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   );
 }
 
-export function ReportPanel({ incidentId, reportId = null }: { incidentId: string | number; reportId?: number | null }) {
+export function ReportPanel({ incidentId }: { incidentId: string | number }) {
   const { t } = useTranslation('investigate');
   const location = useLocation();
   const { hash } = location;
+  const ids = new URLSearchParams(location.search).getAll('report');
+  const reportId = ids.length === 1 && /^[1-9]\d*$/.test(ids[0]) && Number.isSafeInteger(Number(ids[0])) ? Number(ids[0]) : null;
+  const invalidLink = ids.length > 0 && reportId === null;
   const navigate = useNavigate();
   const reports = useIncidentReports(incidentId);
   const scrolledRef = useRef<string | null>(null);
@@ -1466,7 +1469,7 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
   const admin = useIsAdmin();
 
   const hasHash = hash === '#investigation';
-  const shouldScroll = hasHash || reportId !== null;
+  const shouldScroll = hasHash || ids.length > 0;
   const readyToScroll = !reports.isPending && (picked === null || !selected.isPending);
 
   useEffect(() => {
@@ -1490,6 +1493,14 @@ export function ReportPanel({ incidentId, reportId = null }: { incidentId: strin
     </NeutralBox>
   );
 
+  if (invalidLink) {
+    return (
+      <NeutralBox title={title}>
+        <EmptyState tone="bad" title={t('panel.invalidLink')}
+          action={<Button onClick={() => setViewId(null)}>{t('panel.showCurrent')}</Button>} />
+      </NeutralBox>
+    );
+  }
   if (reports.isError) return failure(reports.error.message, () => void reports.refetch());
   if (picked !== null && selected.isError) return failure(selected.error.message, () => void selected.refetch());
   if (reports.isPending || (picked !== null && selected.isPending)) {

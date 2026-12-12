@@ -545,6 +545,8 @@
     "linkedIncident": "Linked incident",
     "reportTitle": "Report #{{id}}",
     "invalidReport": "Could not verify the incident linked to this report.",
+    "invalidLink": "The report ID in this link is invalid",
+    "showCurrent": "View this incident’s investigation",
     "linkedElsewhere": "This report is currently linked to incident #{{incident}}.",
     "openLinked": "View report on incident #{{id}}",
     "humanConfirmed": "Human-confirmed",

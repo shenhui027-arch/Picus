@@ -44,7 +44,9 @@ function renderPanel(client: QueryClient, incidentId: number, reportId?: number)
   return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <MemoryRouter><TooltipProvider><ReportPanel incidentId={incidentId} reportId={reportId} /></TooltipProvider></MemoryRouter>
+        <MemoryRouter initialEntries={[`/incidents/${incidentId}${reportId == null ? '' : '?report=' + reportId}`]}>
+          <TooltipProvider><ReportPanel incidentId={incidentId} /></TooltipProvider>
+        </MemoryRouter>
       </QueryClientProvider>
     </I18nextProvider>,
   );
@@ -114,6 +116,16 @@ it('keeps an explicit report pinned while resolving its current incident, even i
   const linked = renderPanel(client, 808, 441);
   expect(linked).toContain(requested.root_cause);
   expect(linked).not.toContain('href="/incidents/822?report=441#investigation"');
+});
+
+it('does not silently follow the latest report when an explicit ID is invalid', () => {
+  const client = new QueryClient();
+  client.setQueryData(['investigate', 'incident', '822'], {
+    report: null, history: [], auto: {}, group: { group_id: 309, covered_by: { incident_id: 827, report_id: 999 } },
+  });
+  const panel = renderPanel(client, 822, 0);
+  expect(panel).toContain(i18n.t('investigate:panel.showCurrent'));
+  expect(panel).not.toContain('#999');
 });
 
 it.each([403, 404])('offers retry without substituting another report on HTTP %i', async status => {

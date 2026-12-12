@@ -533,6 +533,8 @@
     "linkedIncident": "关联事件",
     "reportTitle": "报告 #{{id}}",
     "invalidReport": "无法核实这份报告的关联事件。",
+    "invalidLink": "链接中的报告编号无效",
+    "showCurrent": "查看当前事件调查",
     "linkedElsewhere": "这份报告当前关联事件 #{{incident}}。",
     "openLinked": "前往事件 #{{id}} 查看报告",
     "humanConfirmed": "已人工确认",
