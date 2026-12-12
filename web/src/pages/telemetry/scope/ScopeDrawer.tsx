@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Layers, Lock, Plus, X } from 'lucide-react';
+import { Lock, Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../../lib/api';
@@ -214,9 +214,10 @@ function ScopeBody({ entry, services }: { entry: CatalogEntry<ServiceScope>; ser
 }
 
 /* Fetch all name suggestions only when the drawer opens. */
-export function ServiceScopeButton({ range, services }: { range: TimeRange; services: string[] }) {
+export function ServiceScopeDrawer({ range, services, open, onClose }: {
+  range: TimeRange; services: string[]; open: boolean; onClose: () => void;
+}) {
   const { t } = useTranslation('telemetry');
-  const [open, setOpen] = useState(false);
   const names = useQuery({
     queryKey: ['telemetry', 'serviceNames', range.start, range.end],
     queryFn: () => fetchServiceNames(range),
@@ -227,18 +228,15 @@ export function ServiceScopeButton({ range, services }: { range: TimeRange; serv
   const entry = useCatalogEntry<ServiceScope>(scopeDir, open ? scopeKey : null);
   const fields = useScopeFields();
   return (
-    <>
-      <Button onClick={() => setOpen(true)}><Layers size={14} aria-hidden />{t('scope.button')}</Button>
-      <Drawer open={open} onClose={() => setOpen(false)} width="w-[min(600px,100vw)]"
-        title={t('scope.title')}
-        meta={entry.data && <span className="flex"><SourceBadge source={entry.data.source} /></span>}
-        actions={entry.data && <EntryMenu dir={scopeDir} entry={entry.data} title={t('scope.title')} fields={fields} />}>
-        {entry.isPending ? (
-          <div className="flex flex-col gap-3 p-5">{[0, 1].map(i => <div key={i} className="ui-skeleton h-36 rounded-xl" />)}</div>
-        ) : entry.isError ? (
-          <BlockError message={entry.error.message} onRetry={() => void entry.refetch()} className="p-5" />
-        ) : entry.data && <ScopeBody entry={entry.data} services={names.data ?? services} />}
-      </Drawer>
-    </>
+    <Drawer open={open} onClose={onClose} width="w-[min(600px,100vw)]"
+      title={t('scope.title')}
+      meta={entry.data && <span className="flex"><SourceBadge source={entry.data.source} /></span>}
+      actions={entry.data && <EntryMenu dir={scopeDir} entry={entry.data} title={t('scope.title')} fields={fields} />}>
+      {entry.isPending ? (
+        <div className="flex flex-col gap-3 p-5">{[0, 1].map(i => <div key={i} className="ui-skeleton h-36 rounded-xl" />)}</div>
+      ) : entry.isError ? (
+        <BlockError message={entry.error.message} onRetry={() => void entry.refetch()} className="p-5" />
+      ) : entry.data && <ScopeBody entry={entry.data} services={names.data ?? services} />}
+    </Drawer>
   );
 }
