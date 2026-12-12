@@ -1,3 +1,4 @@
+import { useAssetFocus, useAssetOrigin, type AssetOrigin } from './assetOrigin';
 import { TriangleAlert } from 'lucide-react';
 import { Suspense, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -52,11 +53,12 @@ function Percent({ value }: { value: number | null }) {
 
 /** /devices (hosts), /devices/hosts/:id, /devices/middleware and /devices/middleware/:id. */
 export function DevicesPage() {
+  const origin = useAssetOrigin();
   return (
     <Routes>
-      <Route index element={<HostList />} />
+      <Route index element={<HostList origin={origin} />} />
       <Route path="hosts/:id" element={<HostPage />} />
-      <Route path="middleware" element={<MiddlewareList />} />
+      <Route path="middleware" element={<MiddlewareList origin={origin} />} />
       <Route path="middleware/:id" element={<MiddlewareDetail />} />
       <Route path="*" element={<Navigate to="/devices" replace />} />
     </Routes>
@@ -64,7 +66,7 @@ export function DevicesPage() {
 }
 
 /** The host list with its detail panel; the selected device lives in the URL as ?id=. */
-function HostList() {
+function HostList({ origin }: { origin: AssetOrigin }) {
   const { t } = useTranslation('devices');
   const { t: common } = useTranslation('common');
   const navigate = useNavigate();
@@ -72,6 +74,7 @@ function HostList() {
   const isAdmin = useIsAdmin();
   const timezone = useTimezone();
   const devices = useDevices();
+  useAssetFocus(origin, !!devices.data);
   const onlyAbnormal = params.get('health') === 'abnormal';
   const selectedId = Number(params.get('id'));
   const listRef = useRef<HTMLElement>(null);
@@ -141,7 +144,7 @@ function HostList() {
   };
   const closeDetail = () => {
     select(null);
-    listRef.current?.querySelector<HTMLElement>(`[data-asset-row="${selectedId}"]`)?.focus();
+    listRef.current?.querySelector<HTMLElement>(`[data-asset-row="${selectedId}"] button`)?.focus();
   };
   const enroll = () => navigate('/settings/edge');
   const isEmpty = Boolean(devices.data && !items?.length);

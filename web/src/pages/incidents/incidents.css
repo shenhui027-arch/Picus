@@ -59,7 +59,7 @@
 }
 .incident-table .picus-th { height: calc(var(--control-height, 36px) + 5px); }
 .incident-table .picus-td { padding-block: max(8px, calc(var(--row-height, 48px) / 2 - 13px)); }
-.incident-table .incident-level-col { width: 80px; }
+.incident-table .incident-level-col { width: 72px; }
 .incident-table .incident-state-col { width: 104px; }
 .incident-table .incident-review-col { width: 124px; }
 .incident-table .incident-owner-col { width: clamp(124px, 12cqi, 180px); }
@@ -67,8 +67,7 @@
 .incident-table .incident-alert-status-col { width: 144px; }
 .incident-table .incident-trigger-col { width: 84px; }
 .incident-table .incident-fault-col { width: 21%; }
-.incident-groups .incident-level-col { width: 72px; }
-.incident-groups .incident-title { text-wrap: pretty; }
+.incident-table .incident-title { text-wrap: pretty; }
 .incident-groups .incident-target-col { width: 18%; }
 .incident-groups .incident-owner, .incident-groups .incident-owner-col { padding-inline-end: 40px; }
 .incident-groups:lang(en) .incident-state-col { width: 124px; }

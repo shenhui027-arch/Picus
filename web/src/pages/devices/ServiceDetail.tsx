@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { BellPlus, ChartLine, ChevronRight, Cpu, GitBranch, RotateCcw, ScrollText, Server, ShieldCheck, Waypoints } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
@@ -183,6 +183,7 @@ function Jumps({ service, range }: { service: Service; range: TimeRange }) {
 
 function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Service; now: string; crumbs: { label: string; to?: string }[]; stale: boolean; onRetry: () => void }) {
   const { t } = useTranslation(['devices', 'topology', 'telemetry']);
+  const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   const [zoomRange, setZoomRange] = useState<TimeRange | undefined>(undefined);
   const { range, seconds, setSeconds } = useTimeRange(parseRangeSeconds(params.get('range')), zoomRange);
@@ -213,7 +214,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
       if (nextTab === 'overview') next.delete('tab');
       else next.set('tab', nextTab);
       return next;
-    }, { replace: true });
+    }, { replace: true, state });
   };
 
   const coverageQuery = useQuery({
@@ -247,7 +248,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
       if (nextSeconds === defaultRangeSeconds) next.delete('range');
       else next.set('range', String(nextSeconds));
       return next;
-    }, { replace: true });
+    }, { replace: true, state });
   };
 
   return (

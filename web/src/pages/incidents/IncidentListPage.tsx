@@ -51,7 +51,7 @@ function primaryMember(group: IncidentGroup) {
  * one shows its primary with how many more and unfolds into its members. The filters and the page
  * live in the URL so a reload keeps them.
  */
-export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<number | null> }) {
+export function IncidentListPage({ returnRow }: { returnRow: RefObject<string | null> }) {
   const { t } = useTranslation('incidents');
   const { t: tInv } = useTranslation('investigate');
   const timezone = useTimezone();
@@ -72,13 +72,6 @@ export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<numbe
   const calm = !groups.isPlaceholderData && view === 'incidents' && status === defaultStatus && severity === '' && page === 1 && groups.data?.total === 0;
   const recent = useIncidentGroups({ status: apiStatus.all, severity: '', page: 1 }, calm);
   const listed = calm ? recent.data : groups.data;
-  // The index unmounts on entry to a detail. Restore the group, even if its primary changed.
-  useEffect(() => {
-    if (returnGroup.current === null || !listed) return;
-    const link = document.getElementById(`incident-group-${returnGroup.current}`);
-    returnGroup.current = null;
-    if (document.activeElement === document.body) link?.focus();
-  }, [listed, returnGroup]);
   const primaryIds = useMemo(
     () => (view === 'incidents' ? (listed?.items.map(group => primaryMember(group)?.id).filter(Boolean) ?? []) : []),
     [view, listed],
@@ -93,6 +86,13 @@ export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<numbe
     placeholderData: keepPreviousData,
     retry: false,
   });
+  const result = isAlerts ? alerts.data : listed;
+  useEffect(() => {
+    if (!returnRow.current || !result) return;
+    const link = document.getElementById(returnRow.current);
+    returnRow.current = null;
+    if (document.activeElement === document.body) link?.focus();
+  }, [result, returnRow]);
   const [open, setOpen] = useState<Set<number>>(new Set());
 
   const ingest = useIngestStatus();
@@ -160,6 +160,11 @@ export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<numbe
     );
   };
 
+  const rememberRow = (id: string) => (event: MouseEvent<HTMLTableRowElement>) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (event.target instanceof Element && event.target.closest('a[href]')) returnRow.current = id;
+  };
+
   const rows = (group: IncidentGroup) => {
     const primary = primaryMember(group);
     if (!primary) return [];
@@ -174,10 +179,7 @@ export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<numbe
     const owner = <span className={assignee ? 'text-fg' : 'text-muted'}>{assignee || t('unassigned')}</span>;
     const investigation = investigationCell(primary.id);
     const state = <span className="incident-progress"><IncidentStatusPill status={group.status} incident={many ? undefined : primary} /></span>;
-    const rememberGroup = (event: MouseEvent<HTMLTableRowElement>) => {
-      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      if (event.target instanceof Element && event.target.closest('a[href]')) returnGroup.current = group.id;
-    };
+    const rememberGroup = rememberRow(`incident-group-${group.id}`);
     const out = [
       <Tr key={group.id} onClickCapture={rememberGroup} className={cx('incident-group motion-fast relative transition-colors hover:bg-panel-2', expanded && 'bg-panel-2/60')}>
         <Td align="center" className={cx(wide, 'incident-severity')}><SeverityBadge severity={group.severity} /></Td>
@@ -273,16 +275,17 @@ export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<numbe
     const lastTime = formatTime(alert.activity.last_triggered_at, timezone);
     const fullLastTime = formatDateTime(alert.activity.last_triggered_at, timezone);
     return (
-      <Tr key={alert.activity.id} className="motion-fast relative transition-colors hover:bg-panel-2">
-        <Td align="center" className="incident-severity align-top @[760px]:align-middle"><SeverityBadge severity={alert.severity} /></Td>
+      <Tr key={alert.activity.id} onClickCapture={rememberRow(`incident-alert-${alert.activity.id}`)} className="motion-fast relative transition-colors hover:bg-panel-2">
+        <Td align="center" className={cx(wide, 'incident-severity')}><SeverityBadge severity={alert.severity} /></Td>
         <Td className="incident-subject">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <Link to={`/incidents/${alert.id}`} state={origin} className="incident-title after:absolute after:inset-0">{incidentTitle(alert, t)}</Link>
+          <span className="incident-heading flex flex-wrap items-start gap-x-2 gap-y-0.5">
+            <span className="incident-severity @[760px]:hidden"><SeverityBadge severity={alert.severity} /></span>
+            <Link id={`incident-alert-${alert.activity.id}`} to={`/incidents/${alert.id}`} state={origin} className="incident-title after:absolute after:inset-0">{incidentTitle(alert, t)}</Link>
           </span>
-          <span className="mt-0.5 block text-xs text-muted">
+          <span className="incident-meta">
             {[`#${alert.id}`, alert.object || alert.service].filter(Boolean).join(' · ')}
           </span>
-          <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs @[760px]:hidden">
+          <span className="incident-compact">
             {alertStatusCell(alert)}
             <span className="tabular-nums text-muted">{t('alerts.triggered', { count: alert.activity.trigger_count })}</span>
             <Tooltip content={fullLastTime}>
@@ -473,7 +476,7 @@ export function IncidentListPage({ returnGroup }: { returnGroup: RefObject<numbe
               <Table className="incident-table" busy={alerts.isPlaceholderData} aria-label={t('views.alerts')}>
                 <THead>
                   <Tr>
-                    <Th align="center" className="incident-level-col">{t('list.columns.severity')}</Th>
+                    <Th align="center" className={cx(wide, 'incident-level-col')}>{t('list.columns.severity')}</Th>
                     <Th>{t('alerts.columns.title')}</Th>
                     <Th align="center" className={cx(wide, 'incident-alert-status-col')}>{t('list.columns.status')}</Th>
                     <Th className={cx(wide, 'incident-trigger-col text-right')}>{t('alerts.columns.triggers')}</Th>

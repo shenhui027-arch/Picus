@@ -1,3 +1,4 @@
+import { useAssetFocus, type AssetOrigin } from './assetOrigin';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
@@ -102,13 +103,14 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
 }
 
 /** The server searches all visible instances. A single page cannot provide global counts or filters. */
-export function MiddlewareList() {
+export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
   const { t } = useTranslation(['devices', 'topology']);
   const { query, page, goTo, clearFilters } = useAssetPage();
   const timezone = useTimezone();
   const list = useMiddlewareList(query, page);
   // Previous results belong to another page or query. Never let a click open one as a new match.
   const data = list.isPlaceholderData ? undefined : list.data;
+  useAssetFocus(origin, !!data);
   const items = data?.items ?? [];
   const isEmpty = data?.total === 0 && !query;
   const showSearch = !isEmpty && (!list.isError || Boolean(data || query));
