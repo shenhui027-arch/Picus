@@ -27,11 +27,12 @@ const maxUsernameBytes = 64
 var buildCommit, buildTime string
 
 type Server struct {
-	auth    *auth.Service
-	cfg     config.Config
-	version string
-	console fs.FS // built console files
-	log     *slog.Logger
+	auth        *auth.Service
+	cfg         config.Config
+	version     string
+	console     fs.FS // built console files
+	consoleGzip consoleGzipCache
+	log         *slog.Logger
 
 	pingDatabase  func(context.Context) error
 	probeClient   *http.Client
@@ -255,15 +256,19 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "index.html"
 	}
-	if info, err := fs.Stat(s.console, name); err != nil || info.IsDir() {
+	info, err := fs.Stat(s.console, name)
+	if err != nil || info.IsDir() {
 		if strings.HasPrefix(name, "assets/") && name != "assets/" {
 			w.Header().Set("Cache-Control", "no-store")
 			http.NotFound(w, r)
 			return
 		}
-		name = "index.html"
+		if name != "index.html" {
+			name = "index.html"
+			info, err = fs.Stat(s.console, name)
+		}
 	}
-	if _, err := fs.Stat(s.console, name); err != nil {
+	if err != nil {
 		http.Error(w, "控制台尚未构建：请先构建 web/ 再编译服务端。", http.StatusServiceUnavailable)
 		return
 	}
@@ -282,6 +287,9 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	} else if strings.HasPrefix(name, "assets/") {
 		// Vite puts a content hash in every asset name, so they can be cached for good.
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if s.serveGzipAsset(w, r, name, info) {
+			return
+		}
 	}
 	http.ServeFileFS(w, r, s.console, name)
 }
