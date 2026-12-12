@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ExternalLink,
@@ -15,6 +15,7 @@ import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useIsAdmin, useTimezone } from '../../lib/session';
 import {
+  Badge,
   Button,
   buttonClass,
   ConfirmDialog,
@@ -30,7 +31,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  StatusDot,
+  StaleStrip,
   Tabs,
   TabsList,
   TabsTrigger,
@@ -38,7 +39,6 @@ import {
   toast,
 } from '../../ui';
 import { Ago } from '../../ui/Time';
-import { cx } from '../../ui/cx';
 import {
   describeError,
   forgetDeletedPage,
@@ -51,12 +51,13 @@ import {
   useRestorePage,
   type DeletedPageMemo,
 } from './api';
-import { cardActionsClass, CoverPreview, reportCardClass } from './blocks/Thumbnails';
+import { cleanCoverSummary, CoverMiniVisual, pickCoverBlocks } from './blocks/Thumbnails';
 import { cleanReportConclusion, usePageLabels } from './labels';
 import { RestoreDeletedPopover, ShareDialog } from './ShareDialog';
 import { ReportLanguageBadge } from './ReportLanguageBadge';
 import { TemplateLibrary } from './TemplateLibrary';
 import type { PageSummary, PageTab } from './types';
+import './gallery.css';
 
 type GalleryTab = PageTab | 'templates';
 type TimeWindow = 'all' | '24h' | '7d' | '30d';
@@ -77,7 +78,7 @@ function computeFromIso(win: TimeWindow): string | undefined {
   return new Date(Date.now() - hours * 3600 * 1000).toISOString();
 }
 
-function GalleryCard({
+function GalleryReport({
   item,
   timezone,
   onShare,
@@ -89,11 +90,19 @@ function GalleryCard({
   onDelete: (item: PageSummary) => void;
 }) {
   const { t } = useTranslation('reports');
-  const { resolveLabel } = usePageLabels();
+  const { resolveLabel } = usePageLabels(timezone);
   const detailPath = item.path || `/reports/${item.id}`;
   const hasOrigin = Boolean(item.open_path && item.open_path !== detailPath);
   const title = resolveLabel(item.title_key, item.title) || `#${item.id}`;
-  const summary = cleanReportConclusion(resolveLabel(item.summary_key, item.summary));
+  const { conclusion, primaryVisual } = pickCoverBlocks(undefined, item.cover);
+  const summary = cleanReportConclusion(conclusion || cleanCoverSummary(resolveLabel(item.summary_key, item.summary)));
+  const visualTitle = primaryVisual && resolveLabel(primaryVisual.title_key, primaryVisual.title, primaryVisual.title_params);
+  const kind = t(`kinds.${item.kind}`, { defaultValue: '' });
+  const template = resolveLabel(item.template_title_key, item.template_title) ||
+    (item.template_key ? t(`templates.titles.${item.template_key}`, { defaultValue: '' }) : '');
+  const context = [kind, item.object?.trim(), template]
+    .filter((value, index, parts) => value && value !== title.trim() && parts.indexOf(value) === index)
+    .join(' · ');
   const visLabel =
     item.visibility === 'platform'
       ? t('share.visibility.platform')
@@ -105,108 +114,87 @@ function GalleryCard({
       : item.status === 'confirmed'
         ? 'ok'
         : 'neutral';
-  const related = item.related ?? [];
-
   return (
-    <article className={reportCardClass}>
-      <CoverPreview
-        cover={item.cover}
-        title={title}
-        titleKey={item.title_key}
-        titleTo={detailPath}
-        summary={summary}
-        summaryKey={item.summary_key}
-        object={item.object}
-        templateLabel={
-          resolveLabel(item.template_title_key, item.template_title) ||
-          (item.template_key ? t(`templates.titles.${item.template_key}`, { defaultValue: '' }) : '')
-        }
-        partial={item.partial}
-        kind={item.kind}
-      />
-
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 pl-4 pr-2.5 text-[12px] leading-[16px] text-dim">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {statusLabel && (
-            <>
-              <StatusDot tone={statusTone} size="xs" />
-              <span className="truncate text-muted">{statusLabel}</span>
-              <span aria-hidden>·</span>
-            </>
-          )}
-          {item.current_version > 1 && (
-            <>
-              <span className="shrink-0 tabular-nums lining-nums">{`v${item.current_version}`}</span>
-              <span aria-hidden>·</span>
-            </>
-          )}
-          <span className="shrink-0 whitespace-nowrap">
-            <Ago at={item.updated_at} timezone={timezone} />
-          </span>
-          {related.map(rel => (
-            <Fragment key={`${rel.kind}-${rel.page_id}`}>
-              <span aria-hidden>·</span>
-              <Link
-                to={`/reports/${rel.page_id}`}
-                className="truncate font-medium text-accent-fg hover:underline"
-              >
-                {t(rel.kind === 'investigation' ? 'doc.cover.relatedInvestigation' : 'doc.cover.relatedPostmortem')}
-              </Link>
-            </Fragment>
-          ))}
-          <span aria-hidden>·</span>
+    <li className="gallery-report">
+      <div className="gallery-copy">
+        <h2>
+          <Link to={detailPath} title={title}>{title}</Link>
+        </h2>
+        {summary && summary !== title.trim() && <p>{summary}</p>}
+        <div className="gallery-context">
+          {context && <span className="truncate" title={context}>{context}</span>}
+          {item.current_version > 1 && <span className="tabular-nums">v{item.current_version}</span>}
           <Tooltip content={visLabel}>
-            <span className="inline-flex shrink-0 items-center" aria-label={visLabel}>
-              {item.visibility === 'platform' ? <Globe size={12} aria-hidden /> : <Lock size={12} aria-hidden />}
+            <span tabIndex={0} role="img" aria-label={visLabel} className="inline-flex items-center rounded-sm">
+              {item.visibility === 'platform' ? <Globe size={13} aria-hidden /> : <Lock size={13} aria-hidden />}
             </span>
           </Tooltip>
           <ReportLanguageBadge language={item.language} />
-        </div>
-
-        <div className={cardActionsClass}>
-          {hasOrigin && (
-            <Tooltip content={t('gallery.openOrigin')}>
-              <Link
-                to={item.open_path}
-                aria-label={t('gallery.openOrigin')}
-                className="inline-flex size-8 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-panel-2 hover:text-fg sm:size-7"
-              >
-                <ExternalLink size={14} aria-hidden />
-              </Link>
-            </Tooltip>
-          )}
-          <IconButton label={t('gallery.share')} size="md" className="sm:size-7" onClick={() => onShare(item)}>
-            <Share2 size={14} aria-hidden />
-          </IconButton>
-          {item.can_delete && (
-            <IconButton label={t('gallery.delete')} size="md" className="sm:size-7" tone="danger" onClick={() => onDelete(item)}>
-              <Trash2 size={14} aria-hidden />
-            </IconButton>
-          )}
+          {(item.related ?? []).map(rel => (
+            <Link
+              key={`${rel.kind}-${rel.page_id}`}
+              to={`/reports/${rel.page_id}`}
+              className="font-medium text-accent-fg hover:underline"
+            >
+              {t(rel.kind === 'investigation' ? 'doc.cover.relatedInvestigation' : 'doc.cover.relatedPostmortem')}
+            </Link>
+          ))}
         </div>
       </div>
-    </article>
+
+      {primaryVisual && (
+        <figure className="gallery-preview" aria-label={visualTitle || undefined}>
+          {visualTitle && visualTitle !== title && <figcaption title={visualTitle}>{visualTitle}</figcaption>}
+          <CoverMiniVisual block={primaryVisual} />
+        </figure>
+      )}
+
+      <div className="gallery-state">
+        {statusLabel && <Badge tone={statusTone}>{statusLabel}</Badge>}
+        {item.partial && (
+          <Tooltip content={t('detail.partialNotice')}>
+            <Badge tone="warn" tabIndex={0}>{t('gallery.partialBadge')}</Badge>
+          </Tooltip>
+        )}
+        <Ago at={item.updated_at} timezone={timezone} />
+      </div>
+
+      <div className="gallery-actions">
+        {hasOrigin && (
+          <Tooltip content={t('gallery.openOrigin')}>
+            <Link
+              to={item.open_path}
+              aria-label={t('gallery.openOrigin')}
+              className="ui-dismiss"
+            >
+              <ExternalLink size={15} aria-hidden />
+            </Link>
+          </Tooltip>
+        )}
+        <IconButton label={t('gallery.share')} onClick={() => onShare(item)}>
+          <Share2 size={15} aria-hidden />
+        </IconButton>
+        {item.can_delete && (
+          <IconButton label={t('gallery.delete')} tone="danger" onClick={() => onDelete(item)}>
+            <Trash2 size={15} aria-hidden />
+          </IconButton>
+        )}
+      </div>
+    </li>
   );
 }
 
 function GallerySkeleton({ label }: { label: string }) {
   return (
-    <div role="status" aria-label={label} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
-      {Array.from({ length: 8 }).map((_, idx) => (
-        <div
-          key={idx}
-          aria-hidden
-          className="overflow-hidden rounded-[12px] border border-line bg-panel"
-        >
-          <div className="flex h-[200px] flex-col gap-2.5 p-4">
-            <div className="ui-skeleton h-3 w-24 rounded" />
-            <div className="ui-skeleton h-4 w-4/5 rounded" />
-            <div className="ui-skeleton h-4 w-3/5 rounded" />
-            <div className="ui-skeleton mt-auto h-12 rounded" />
+    <div role="status" aria-label={label} className="divide-y divide-line border-y border-line">
+      {Array.from({ length: 5 }, (_, idx) => (
+        <div key={idx} aria-hidden className="flex items-center justify-between gap-5 px-[var(--panel-gutter)] py-5">
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            <span className="ui-skeleton h-4 w-3/5 max-w-96 rounded" />
+            <span className="ui-skeleton h-3.5 w-5/6 max-w-xl rounded" />
+            <span className="ui-skeleton h-3 w-1/3 max-w-40 rounded" />
           </div>
-          <div className="flex h-10 items-center px-4">
-            <div className="ui-skeleton h-3 w-28 rounded" />
-          </div>
+          <span className="ui-skeleton h-5 w-16 rounded" />
         </div>
       ))}
     </div>
@@ -328,17 +316,20 @@ export function ReportsGalleryPage() {
     });
   };
 
-  const counts = gallery.data?.counts;
+  // Hide old totals and row actions while a different filter or page is loading.
+  const result = gallery.isPlaceholderData ? undefined : gallery.data;
+  const counts = result?.counts;
   const visiblePresetCount = (templates.data?.items ?? []).filter(tpl => !tpl.hidden).length;
   const templateCount =
-    templates.data || personalTemplates.data
-      ? visiblePresetCount + (personalTemplates.data?.items.length ?? 0)
+    templates.data && personalTemplates.data
+      ? visiblePresetCount + (personalTemplates.data.items?.length ?? 0)
       : undefined;
   const hasFilters = Boolean(urlQuery || mineOnly || timeWindow !== 'all');
 
-  const resetAllFilters = () => {
+  const resetFilters = (includeTab = false) => {
     setDraftQuery('');
     updateParam(next => {
+      if (includeTab) next.delete('tab');
       next.delete('q');
       next.delete('mine');
       next.delete('window');
@@ -356,14 +347,17 @@ export function ReportsGalleryPage() {
     { value: 'templates', label: t('tabs.templates'), count: templateCount },
   ];
 
-  const items = gallery.data?.items ?? [];
+  const items = result?.items ?? [];
+  const filteredEmpty = hasFilters || pageNum > 1 || (activeTab !== 'all' && activeTab !== 'brief');
+  const refreshing = activeTab === 'templates' ? templates.isFetching || personalTemplates.isFetching : gallery.isFetching;
 
   return (
     <PinnedPage
-      scrollKey={`${activeTab}-${pageNum}`}
+      scrollKey={`${activeTab}-${pageNum}-${timeWindow}-${mineOnly}-${urlQuery}`}
       header={
         <>
           <PageHeader
+            className="gallery-heading"
             title={t('gallery.title')}
             actions={
               <>
@@ -376,7 +370,8 @@ export function ReportsGalleryPage() {
                 />
                 <Button
                   variant="secondary"
-                  disabled={gallery.isFetching}
+                  aria-label={t('gallery.refresh')}
+                  disabled={refreshing}
                   onClick={() => {
                     void gallery.refetch();
                     void templates.refetch();
@@ -384,104 +379,96 @@ export function ReportsGalleryPage() {
                   }}
                 >
                   <RefreshCw
-                    size={13}
+                    size={15}
                     aria-hidden
-                    className={gallery.isFetching ? 'animate-spin motion-reduce:animate-none' : undefined}
+                    className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined}
                   />
-                  {t('gallery.refresh')}
+                  <span className="max-sm:hidden">{t('gallery.refresh')}</span>
                 </Button>
               </>
             }
           />
-          <Tabs value={activeTab} onValueChange={handleTabChange}>
-            <TabsList className="w-full">
-              {tabItems.map(tab => (
-                <Fragment key={tab.value}>
-                  {tab.value === 'templates' && (
-                    <span aria-hidden className="mx-1 my-auto h-4 w-px shrink-0 bg-line md:ml-auto" />
-                  )}
-                  <TabsTrigger value={tab.value} className="shrink-0 gap-1.5">
-                    {tab.value === 'templates' && <Layers size={13} aria-hidden />}
-                    <span>{tab.label}</span>
-                    {typeof tab.count === 'number' && (
-                      <span className="rounded-full bg-panel-2 px-1.5 py-px text-[11px] tabular-nums lining-nums text-muted">
-                        {tab.count}
-                      </span>
-                    )}
+          <div className="gallery-navigation">
+            <Tabs className="gallery-tabs" value={activeTab} onValueChange={handleTabChange}>
+              <TabsList aria-label={t('gallery.title')}>
+                {tabItems.map(tab => (
+                  <TabsTrigger key={tab.value} value={tab.value} className={tab.value === 'templates' ? 'ml-auto' : undefined}>
+                    {tab.value === 'templates' && <Layers size={15} aria-hidden />}
+                    {tab.label}
+                    {typeof tab.count === 'number' && <span className="gallery-count">{tab.count}</span>}
                   </TabsTrigger>
-                </Fragment>
-              ))}
-            </TabsList>
-          </Tabs>
+                ))}
+              </TabsList>
+            </Tabs>
+            <Select value={activeTab} onValueChange={handleTabChange}>
+              <SelectTrigger aria-label={t('gallery.title')}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {tabItems.map(tab => (
+                  <SelectItem key={tab.value} value={tab.value}>
+                    {tab.label}{typeof tab.count === 'number' && <span className="ml-2 tabular-nums text-dim">{tab.count}</span>}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </>
       }
     >
       {activeTab === 'templates' ? (
         <TemplateLibrary />
       ) : (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-              <SearchBox
-                value={draftQuery}
-                onChange={setDraftQuery}
-                label={t('gallery.searchLabel')}
-                placeholder={t('gallery.searchPlaceholder')}
-                className="w-full sm:w-64"
-              />
-
-              <div className="flex w-full items-center gap-2 sm:w-auto">
-                <div className="min-w-0 flex-1 sm:w-36 sm:flex-none">
-                  <Select
-                    value={timeWindow}
-                    onValueChange={val => {
-                      updateParam(next => {
-                        if (val === 'all') next.delete('window');
-                        else next.set('window', val);
-                        next.delete('page');
-                      });
-                    }}
-                  >
-                    <SelectTrigger className="h-8 text-xs" aria-label={t('gallery.timeWindowLabel')}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">{t('gallery.window.all')}</SelectItem>
-                      <SelectItem value="24h">{t('gallery.window.24h')}</SelectItem>
-                      <SelectItem value="7d">{t('gallery.window.7d')}</SelectItem>
-                      <SelectItem value="30d">{t('gallery.window.30d')}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <Segmented
-                  className="shrink-0"
-                  label={t('gallery.scopeLabel')}
-                  value={mineOnly ? 'mine' : 'everyone'}
-                  onChange={val => {
-                    updateParam(next => {
-                      if (val === 'mine') next.set('mine', 'true');
-                      else next.delete('mine');
-                      next.delete('page');
-                    });
-                  }}
-                  options={[
-                    { value: 'everyone', label: t('gallery.scope.all') },
-                    { value: 'mine', label: t('gallery.scope.mine') },
-                  ]}
-                />
-              </div>
-
-              {hasFilters && (
-                <Button size="sm" variant="ghost" onClick={resetAllFilters}>
-                  {t('gallery.resetFilters')}
-                </Button>
-              )}
-            </div>
-
-            {typeof gallery.data?.total === 'number' && (
-              <span className="font-mono text-xs tabular-nums text-dim">
-                {t('gallery.totalCount', { count: gallery.data.total })}
+        <div className="reports-browser">
+          <div className="gallery-filters">
+            <SearchBox
+              value={draftQuery}
+              onChange={setDraftQuery}
+              label={t('gallery.searchLabel')}
+              placeholder={t('gallery.searchPlaceholder')}
+              className="gallery-search"
+            />
+            <Select
+              value={timeWindow}
+              onValueChange={val => {
+                updateParam(next => {
+                  if (val === 'all') next.delete('window');
+                  else next.set('window', val);
+                  next.delete('page');
+                });
+              }}
+            >
+              <SelectTrigger className="gallery-window" aria-label={t('gallery.timeWindowLabel')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t('gallery.window.all')}</SelectItem>
+                <SelectItem value="24h">{t('gallery.window.24h')}</SelectItem>
+                <SelectItem value="7d">{t('gallery.window.7d')}</SelectItem>
+                <SelectItem value="30d">{t('gallery.window.30d')}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Segmented
+              label={t('gallery.scopeLabel')}
+              value={mineOnly ? 'mine' : 'everyone'}
+              onChange={val => {
+                updateParam(next => {
+                  if (val === 'mine') next.set('mine', 'true');
+                  else next.delete('mine');
+                  next.delete('page');
+                });
+              }}
+              options={[
+                { value: 'everyone', label: t('gallery.scope.all') },
+                { value: 'mine', label: t('gallery.scope.mine') },
+              ]}
+            />
+            {hasFilters && (
+              <Button size="sm" variant="ghost" onClick={() => resetFilters()}>
+                {t('gallery.resetFilters')}
+              </Button>
+            )}
+            {result && (
+              <span role="status" className="ml-auto whitespace-nowrap text-[13px] tabular-nums text-muted">
+                {t('gallery.totalCount', { count: result.total })}
               </span>
             )}
           </div>
@@ -489,7 +476,7 @@ export function ReportsGalleryPage() {
           {justDeleted && (
             <div
               role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3.5 py-2 text-xs"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-panel-2 px-3.5 py-2 text-[13px] [overflow-wrap:anywhere]"
             >
               <span className="text-muted">
                 {t('gallery.softDeleteNotice', { title: justDeleted.title })}
@@ -513,97 +500,84 @@ export function ReportsGalleryPage() {
             </div>
           )}
 
-          {gallery.isPending ? (
+          {gallery.isError && result && (
+            <StaleStrip message={t('gallery.stale')} onRetry={() => void gallery.refetch()} />
+          )}
+          {gallery.isPending || gallery.isPlaceholderData ? (
             <GallerySkeleton label={t('common:loading')} />
-          ) : gallery.isError ? (
-            <div className="rounded-[12px] border border-line bg-panel">
-              <EmptyState
-                tone="bad"
-                icon={<AlertTriangle size={20} />}
-                title={t('gallery.loadFailed')}
-                action={
-                  <Button size="sm" variant="primary" onClick={() => void gallery.refetch()}>
-                    {t('gallery.retry')}
-                  </Button>
-                }
-              >
-                {describeError(gallery.error, t('gallery.loadFailedHint'))}
-              </EmptyState>
-            </div>
+          ) : gallery.isError && !result ? (
+            <EmptyState
+              tone="bad"
+              icon={<AlertTriangle size={24} />}
+              title={t('gallery.loadFailed')}
+              action={
+                <Button variant="primary" onClick={() => void gallery.refetch()}>
+                  {t('gallery.retry')}
+                </Button>
+              }
+            >
+              {describeError(gallery.error, t('gallery.loadFailedHint'))}
+            </EmptyState>
           ) : items.length === 0 ? (
-            <div className="rounded-[12px] border border-line bg-panel">
-              <EmptyState
-                icon={<FileText size={20} />}
-                title={
-                  hasFilters
-                    ? t('gallery.emptyFilteredTitle')
-                    : activeTab === 'brief'
-                      ? t('gallery.briefEmptyTitle')
-                      : t('gallery.emptyTitle')
-                }
-                action={
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {hasFilters && (
-                      <Button size="sm" variant="primary" onClick={resetAllFilters}>
-                        {t('gallery.resetFilters')}
-                      </Button>
-                    )}
-                    {!hasFilters && activeTab === 'brief' && (
-                      <Link to="/workflows" className={buttonClass({ variant: 'primary', size: 'sm' })}>
-                        {t('gallery.openWorkflows')}
-                      </Link>
-                    )}
-                    <Button size="sm" onClick={() => handleTabChange('templates')}>
-                      <Layers size={13} aria-hidden />
-                      {t('gallery.browseTemplates')}
+            <EmptyState
+              icon={<FileText size={24} />}
+              title={filteredEmpty ? t('gallery.emptyFilteredTitle') :
+                activeTab === 'brief' ? t('gallery.briefEmptyTitle') : t('gallery.emptyTitle')}
+              action={
+                <>
+                  {filteredEmpty && (
+                    <Button variant="primary" onClick={() => resetFilters(true)}>
+                      {t('gallery.resetFilters')}
                     </Button>
-                  </div>
-                }
-              >
-                {hasFilters
-                  ? t('gallery.emptyFilteredHint')
-                  : activeTab === 'brief'
-                    ? t('gallery.briefEmptyHint')
-                    : t('gallery.emptyHint')}
-              </EmptyState>
-            </div>
+                  )}
+                  {!filteredEmpty && activeTab === 'brief' && (
+                    <Link to="/workflows" className={buttonClass({ variant: 'primary' })}>
+                      {t('gallery.openWorkflows')}
+                    </Link>
+                  )}
+                  <Button onClick={() => handleTabChange('templates')}>
+                    <Layers size={15} aria-hidden />
+                    {t('gallery.browseTemplates')}
+                  </Button>
+                </>
+              }
+            >
+              {filteredEmpty ? t('gallery.emptyFilteredHint') :
+                activeTab === 'brief' ? t('gallery.briefEmptyHint') : t('gallery.emptyHint')}
+            </EmptyState>
           ) : (
-            <>
-              <div className={cx('grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4 motion-fast transition-opacity', gallery.isPlaceholderData && 'opacity-60')}>
-                {items.map(item => (
-                  <GalleryCard
-                    key={item.id}
-                    item={item}
-                    timezone={timezone}
-                    onShare={setShareTarget}
-                    onDelete={setDeleteTarget}
-                  />
-                ))}
-              </div>
+            <ul className="gallery-reports" aria-label={t('gallery.title')}>
+              {items.map(item => (
+                <GalleryReport
+                  key={item.id}
+                  item={item}
+                  timezone={timezone}
+                  onShare={setShareTarget}
+                  onDelete={setDeleteTarget}
+                />
+              ))}
+            </ul>
+          )}
 
-              {gallery.data && gallery.data.total > gallery.data.page_size && (
-                <div className="pt-2">
-                  <Pagination
-                    page={gallery.data.page}
-                    pageSize={gallery.data.page_size}
-                    total={gallery.data.total}
-                    onPage={nextPage => {
-                      updateParam(next => {
-                        if (nextPage <= 1) next.delete('page');
-                        else next.set('page', String(nextPage));
-                      });
-                    }}
-                  />
-                </div>
-              )}
-            </>
+          {result && result.total > result.page_size && (
+            <Pagination
+              page={result.page}
+              pageSize={result.page_size}
+              total={result.total}
+              onPage={nextPage => {
+                updateParam(next => {
+                  if (nextPage <= 1) next.delete('page');
+                  else next.set('page', String(nextPage));
+                });
+              }}
+            />
           )}
         </div>
       )}
 
       {shareTarget && (
         <ShareDialog
-          page={shareTarget}
+          page={items.find(item => item.id === shareTarget.id) ?? shareTarget}
           open={Boolean(shareTarget)}
           onOpenChange={open => {
             if (!open) setShareTarget(null);
