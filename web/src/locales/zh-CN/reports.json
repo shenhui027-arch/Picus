@@ -44,6 +44,7 @@
     "softDeleteNotice": "已软删除「{{title}}」，7 天内可恢复。",
     "dismiss": "关闭",
     "loadFailed": "报告列表读取失败",
+    "stale": "刷新失败，目前显示上一次读取的报告。",
     "loadFailedHint": "请检查网络或服务状态后重试。",
     "retry": "重试",
     "emptyTitle": "还没有生成任何报告",

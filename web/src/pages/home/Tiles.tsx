@@ -27,14 +27,14 @@ function Tile({ to, label, value, total, note, tone = 'neutral' }: {
   const shownNote: Note = value === null ? { text: t('loadFailed'), tone: 'warn' } : note ?? null;
   const body = (
     <>
-      <span className="flex items-center justify-between gap-2 text-xs leading-4 text-muted">
+      <span className="watch-metric-name">
         {label}
-        {to && <ChevronRight size={14} aria-hidden className="shrink-0 motion-fast transition-transform motion-safe:group-hover:translate-x-0.5" />}
+        {to && <ChevronRight size={13} aria-hidden className="shrink-0 text-dim motion-fast transition-transform motion-safe:group-hover:translate-x-0.5" />}
       </span>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
         {value === undefined ? <span aria-hidden className="ui-skeleton my-1 h-6 w-12 rounded" />
           : typeof value === 'string' ? <span className="text-sm font-medium leading-8 text-muted">{value}</span>
-          : <span className={cx('text-[26px] font-semibold leading-8 tracking-tight tabular-nums', ink[tone])}>
+          : <span className={cx('watch-number', ink[tone])}>
             {value === null ? '—' : <Count value={value} />}
             {total !== undefined && value !== null && <span className="text-sm font-normal text-muted"> / <Count value={total} /></span>}
           </span>}
@@ -42,7 +42,7 @@ function Tile({ to, label, value, total, note, tone = 'neutral' }: {
       </span>
     </>
   );
-  const frame = cx('group flex min-w-0 flex-col gap-0.5 px-4 py-2.5 @[720px]:px-5', to && 'motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:-outline-offset-2');
+  const frame = cx('watch-tile group', to && 'motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:-outline-offset-2');
   if (!to) return <div className={frame}>{body}</div>;
   if (to.startsWith('#')) return <a href={to} className={frame}>{body}</a>;
   return <Link to={to} className={frame}>{body}</Link>;
@@ -139,11 +139,13 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
   }
 
   return (
-    <div className="grid grid-cols-2 overflow-hidden rounded-b-xl border-t border-line @[720px]:grid-cols-4 [&>*:nth-child(even)]:border-l [&>*:nth-child(n+3)]:border-t @[720px]:[&>*:nth-child(n+3)]:border-t-0 @[720px]:[&>*:nth-child(3)]:border-l [&>*]:border-line">
+    <div className="watch-metrics">
       <Tile
         to={state === 'denied' ? undefined : '/incidents'} label={t('tiles.incidents')}
         value={count(active?.total)}
-        note={stale ? previous : active?.total === 0 ? recorded : p2 > 0 ? { text: t('notes.p2', { count: p2 }), tone: 'warn' } : null}
+        note={stale ? previous : active?.total === 0 ? recorded
+          : p1 > 0 ? { text: t('notes.p1', { count: p1 }), tone: 'bad' }
+          : p2 > 0 ? { text: t('notes.p2', { count: p2 }), tone: 'warn' } : null}
         tone={p1 > 0 ? 'bad' : p2 > 0 ? 'warn' : 'neutral'}
       />
       <Tile

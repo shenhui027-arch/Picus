@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowDown, ArrowUpRight, Info, MessageSquareOff } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUpLeft, ArrowUpRight, Bell, BookOpen, ChartLine, Info, MessageSquareOff, Server } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { PicusMark } from '../../app/PicusMark';
 import { ApiError } from '../../lib/api';
 import type { PageSubject } from '../../lib/assistantDock';
 import { useIsAdmin } from '../../lib/session';
@@ -19,32 +20,33 @@ import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
 import { answerQuestion, conversationSubject, replyCodes, retryReply, sendMessage, type ReplyContext, type ReplyOptions } from './stream';
 import type { Message, StreamEvent } from './types';
+import './assistant.css';
 
 export type ChatVariant = 'page' | 'panel';
 
-const exampleKeys = ['errors', 'incidents', 'offline', 'runbook'] as const;
+const suggestions = [
+  { key: 'errors', Icon: ChartLine },
+  { key: 'incidents', Icon: Bell },
+  { key: 'offline', Icon: Server },
+  { key: 'runbook', Icon: BookOpen },
+] as const;
 
 // The curve of the console's transitions (--ease-smooth), for animations started from script.
 const easeSmooth = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** The questions a blank conversation offers to start from; a pick lands in the input. */
-function Examples({ onPick, className = '' }: { onPick: (question: string) => void; className?: string }) {
+/** Questions are editable starting points. Nothing is sent by picking one. */
+function Examples({ onPick }: { onPick: (question: string) => void }) {
   const { t } = useTranslation('assistant');
   return (
-    // Two columns only where a question still fits on two lines; the drawer stacks them.
-    <div className={`grid gap-2 @min-[560px]:grid-cols-2 ${className}`}>
-      {exampleKeys.map(key => {
+    <div className="assistant-examples">
+      {suggestions.map(({ key, Icon }) => {
         const question = t(`welcome.examples.${key}`);
         return (
-          <button
-            key={key}
-            type="button"
-            onClick={() => onPick(question)}
-            className="group flex items-center gap-2 rounded-xl border border-line bg-panel px-3.5 py-2.5 text-left text-[13px] leading-5 text-muted motion-fast transition-colors hover:border-line-strong hover:bg-panel-2 hover:text-fg"
-          >
-            <span className="min-w-0 flex-1">{question}</span>
-            <ArrowUpRight size={14} aria-hidden className="shrink-0 text-dim opacity-0 motion-fast transition-[opacity,transform] group-hover:translate-x-0.5 group-hover:opacity-100" />
+          <button key={key} type="button" onClick={() => onPick(question)}>
+            <Icon size={16} strokeWidth={1.8} aria-hidden />
+            <span>{question}</span>
+            <ArrowUpLeft size={15} aria-hidden />
           </button>
         );
       })}
@@ -52,35 +54,22 @@ function Examples({ onPick, className = '' }: { onPick: (question: string) => vo
   );
 }
 
-/**
- * The blank conversation's opening. `centered` is the page's, where it sits in the middle above the
- * input and the examples go under the input; elsewhere the examples follow the title.
- */
-function Welcome({ onPick, missing, isAdmin, variant, centered = false }: { onPick: (question: string) => void; missing: boolean; isAdmin: boolean; variant: ChatVariant; centered?: boolean }) {
+function Welcome({ onPick, missing, isAdmin, variant }: {
+  onPick: (question: string) => void; missing: boolean; isAdmin: boolean; variant: ChatVariant;
+}) {
   const { t } = useTranslation('assistant');
-  if (missing) {
-    return (
-      <div role="status" className={`flex flex-1 flex-col items-center justify-center gap-3 text-center ${variant === 'panel' ? 'pb-6' : centered ? 'pb-2' : 'pb-10'}`}>
-        <h2 className="m-0 text-base font-semibold leading-6 text-fg">{t(isAdmin ? 'composer.noModel' : 'composer.askAdmin')}</h2>
-        {isAdmin && (
-          <Link to="/settings/models" className={buttonClass({ variant: 'primary' })}>
-            {t('composer.setup')}
-          </Link>
-        )}
-      </div>
-    );
-  }
-  if (centered) {
-    return (
-      <div className="flex flex-1 flex-col justify-end pb-2">
-        <h2 className="m-0 text-center text-2xl font-semibold leading-8 tracking-tight">{t('welcome.title')}</h2>
-      </div>
-    );
-  }
   return (
-    <div className={`flex flex-1 flex-col justify-center ${variant === 'panel' ? 'gap-4 pb-6' : 'gap-5 pb-10'}`}>
-      <h2 className={`m-0 font-semibold ${variant === 'panel' ? 'text-lg leading-6' : 'text-xl leading-7'}`}>{t('welcome.title')}</h2>
-      <Examples onPick={onPick} />
+    <div className="assistant-welcome">
+      <div className="assistant-greeting">
+        <PicusMark size={32} />
+        <h2>{missing ? t(isAdmin ? 'composer.noModel' : 'composer.askAdmin') : t('welcome.title')}</h2>
+      </div>
+      {missing && isAdmin && (
+        <Link to="/settings/models" className={buttonClass({ variant: 'primary' })}>
+          {t('composer.setup')}<ArrowUpRight size={15} aria-hidden />
+        </Link>
+      )}
+      {variant === 'panel' && !missing && <Examples onPick={onPick} />}
     </div>
   );
 }
@@ -541,6 +530,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     setConvertState({ open: false });
     setSendError(null);
     onOpen(undefined);
+    inputRef.current?.focus({ preventScroll: true });
   };
   const numericConvId = id !== undefined && /^\d+$/.test(id);
   const canConvert =
@@ -586,10 +576,10 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     if (detail.isPending) body = <div className="pt-8"><SkeletonRows rows={4} label={t('page.loading')} /></div>;
     else if (notFound) body = <EmptyState icon={<MessageSquareOff size={20} />} title={t('page.notFound')} action={<Button size="sm" onClick={startNew}>{t('newConversation')}</Button>} />;
     else if (detail.isError) body = <EmptyState tone="bad" icon={<AlertTriangle size={20} />} title={t('page.loadFailed', { error: detail.error.message })} action={<Button size="sm" onClick={() => void detail.refetch()}>{t('page.retry')}</Button>} />;
-    else body = <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} centered={!panel} />;
+    else body = <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} />;
   } else if (id === undefined && messages.length === 0) {
     // The same moment as above: the welcome does not flash back while the first message is being set up.
-    body = busy ? null : <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} centered={!panel} />;
+    body = busy ? null : <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} />;
   } else {
     body = (
       <MessageList
@@ -617,7 +607,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const note = `m-0 mx-auto w-full ${panel ? 'max-w-[840px] px-5' : 'max-w-[848px] px-6'}`;
   return (
     // A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's.
-    <div className="@container flex h-full flex-col">
+    <div className="@container assistant-chat" data-variant={variant} data-welcome={centered || undefined}>
       {header({
         id: unavailable ? undefined : id,
         title,
@@ -628,19 +618,14 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         onConvert: () => setConvertState({ open: true }),
         onBeforeDelete: () => working && stop(),
       })}
-      {centered && <div aria-hidden className="min-h-0 flex-1" />}
-      <div
-        className={`relative min-h-0 ${centered ? 'flex-initial' : 'flex-1'} ${
-          // Messages fade under the header and into the input instead of being cut at a line.
-          panel ? '' : 'before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:h-4 before:bg-linear-to-b before:from-bg before:to-transparent after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-6 after:bg-linear-to-t after:from-bg after:to-transparent'
-        }`}
-      >
+      {centered && <div aria-hidden className="assistant-spacer" />}
+      <div className="assistant-reading">
         <div
           ref={scrollRef}
           onScroll={follow.onScroll}
           className={`h-full overflow-y-auto ${panel ? 'overscroll-contain [scrollbar-color:var(--color-line-strong)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]' : '[scrollbar-gutter:stable_both-edges]'}`}
         >
-          <div ref={contentRef} className={`mx-auto flex min-h-full w-full flex-col ${panel ? 'max-w-[840px] px-4 pb-6 pt-5' : `max-w-[848px] px-6 ${centered ? 'pb-6 pt-6' : 'pb-8 pt-4'}`}`}>
+          <div ref={contentRef} className="assistant-content">
             {body}
           </div>
         </div>
@@ -662,7 +647,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       </div>
       {/* The same gutters as the messages' scroll area, so the input lines up with the text above it. */}
       {!unavailable && (
-        <div ref={composerRef} className={`shrink-0 ${panel ? '' : 'overflow-hidden [scrollbar-gutter:stable_both-edges]'}`}>
+        <div ref={composerRef} className="assistant-controls">
           {detail.data?.conversation.role_cap === 'viewer' && (
             <p className={`${note} flex items-center gap-1.5 pb-1.5 text-xs text-dim`}>
               <Info size={13} aria-hidden className="shrink-0" />
@@ -707,12 +692,12 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
             onStop={stop}
             onSteer={busy ? steer : undefined}
           />
-          {centered && !missing && <Examples onPick={pick} className="ui-reveal mx-auto w-full max-w-[848px] px-6 pb-2 pt-5" />}
+          {centered && !missing && <Examples onPick={pick} />}
         </div>
       )}
       {centered && (
-        <div className="flex min-h-0 flex-[1.4] items-end justify-center pb-4">
-          <p className="m-0 text-center text-[11px] leading-4 text-dim">{t('page.disclaimer')}</p>
+        <div className="assistant-spacer assistant-disclaimer">
+          <p className="text-center text-xs leading-5 text-dim">{t('page.disclaimer')}</p>
         </div>
       )}
       {numericConvId && (

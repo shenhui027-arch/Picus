@@ -1,0 +1,142 @@
+/* Form first in both tab order and layout. An error only moves the submit row. */
+.signin {
+  display: grid;
+  grid-template-columns: minmax(430px, 44fr) minmax(0, 56fr);
+  height: 100%;
+  background: var(--color-panel);
+  color: var(--color-fg);
+}
+.signin-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 0 clamp(28px, 3.6vw, 72px);
+}
+.signin-column header, .signin-brand {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+.signin-column header {
+  justify-content: space-between;
+  padding-block: clamp(20px, 4vh, 48px);
+}
+.signin-brand {
+  gap: 10px;
+  font-size: 22px;
+  font-weight: 670;
+  letter-spacing: -.025em;
+}
+.signin-column main {
+  width: min(100%, 372px);
+  margin-inline: auto;
+  padding: clamp(30px, calc(31dvh - 110px), 250px) 0 42px;
+}
+.signin-column h1 {
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -.02em;
+  line-height: 32px;
+  text-wrap: balance;
+}
+.signin-site {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.signin-form { display: flex; flex-direction: column; margin-top: 32px; }
+.signin-column form { gap: 20px; }
+.signin-column .picus-field { gap: 7px; }
+.signin-column input { height: 44px; }
+.signin-column [type="submit"] { height: 44px; font-size: 14px; gap: 10px; }
+.signin-secret { position: relative; }
+.signin-secret input { padding-right: 44px; }
+.signin-secret input::-ms-reveal { display: none; }
+.signin-secret button { position: absolute; right: 6px; top: 50%; translate: 0 -50%; }
+
+.signin-showcase {
+  --sc-deep: color-mix(in srgb, var(--color-fg) 40%, #261e44);
+  --sc-tint: #ac98ff;
+  --sc-warm: #ff8146;
+  --sc-sun: #ffc233;
+  --sc-paper: #f4f1ff;
+  --sc-link: var(--color-line);
+  --sc-estate: var(--color-line-strong);
+  --sc-skeleton: var(--color-line);
+  --sc-rule: var(--color-line);
+  --sc-net: color-mix(in srgb, var(--color-info) 42%, var(--color-line));
+  --sc-call: color-mix(in srgb, var(--color-brand) 72%, var(--color-line));
+  --sc-runs: var(--color-line-strong);
+  --sc-span: color-mix(in srgb, var(--color-info) 20%, var(--color-panel-2));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding-inline: clamp(24px, 3vw, 72px);
+  background-color: color-mix(in srgb, var(--color-brand) 5%, var(--color-bg));
+  border-inline-start: 1px solid var(--color-line);
+}
+.sc-stage { width: min(100%, 810px, 99dvh); padding-inline: 10% 2%; }
+.sc-window { position: relative; }
+.sc-screen {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 720 / 470;
+  border: 1px solid var(--color-line);
+  border-radius: 16px;
+  background: var(--color-bg);
+}
+.sc-scene { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.sc-scene.sc-on, .sc-saying.sc-on { opacity: 1; }
+.sc-bird-head .sc-deep { fill: #261e44; }
+.sc-bird { position: absolute; top: 21%; right: calc(100% - 3px); width: 19%; overflow: visible; }
+.sc-bird-head { transform-box: view-box; transform-origin: 80px 64px; }
+.sc-deep { fill: var(--sc-deep); }
+.sc-tint { fill: var(--sc-tint); }
+.sc-warm { fill: var(--sc-warm); }
+.sc-sun { fill: var(--sc-sun); }
+.sc-paper { fill: var(--sc-paper); }
+.sc-claw { fill: none; stroke: var(--sc-warm); stroke-width: 5; stroke-linecap: round; }
+.sc-barring { fill: none; stroke: var(--sc-paper); stroke-width: 2.5; stroke-linecap: round; }
+.sc-captions {
+  display: grid;
+  width: 100%;
+  margin-top: clamp(24px, 5dvh, 50px);
+  text-align: center;
+}
+.sc-saying {
+  grid-area: 1 / 1;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+  text-wrap: balance;
+  opacity: 0;
+}
+.sc-controls { display: flex; gap: 6px; margin-top: 10px; }
+.sc-turn { position: relative; width: 42px; height: 32px; border-radius: 5px; }
+.sc-turn::before, .sc-turn.sc-on::after {
+  content: '';
+  position: absolute;
+  inset: 14px 0;
+  border-radius: 2px;
+  background: var(--color-line-strong);
+}
+.sc-turn:hover::before { background: var(--color-dim); }
+.sc-turn.sc-on::after { background: var(--color-accent-fg); transform-origin: left; }
+
+@media (width < 900px), (height < 460px) {
+  .signin { display: block; }
+  .signin-column { height: 100%; padding-inline: clamp(20px, 6vw, 48px); }
+  .signin-showcase { display: none; }
+  .signin-column main { padding-top: clamp(24px, calc(25dvh - 90px), 160px); }
+  .signin-column input { font-size: 16px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .signin-column main { animation: signin-arrive var(--motion-slow) var(--ease-smooth) backwards; }
+  @keyframes signin-arrive { from { opacity: .55; transform: translateY(6px); } }
+  .sc-scene, .sc-saying { transition: opacity var(--motion-slow) var(--ease-smooth); }
+}

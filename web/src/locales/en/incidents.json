@@ -150,8 +150,8 @@
   },
   "unassigned": "Unassigned",
   "ingest": {
-    "title": "Alert ingestion isn't configured",
-    "body": "<code>security.alert_webhook_token</code> isn't set, so every alert from Alertmanager is rejected. Set it to a random string in <code>application.yaml</code>, then run <code>install.sh apply</code>."
+    "title": "Alert ingestion is off. Alerts from Alertmanager are rejected.",
+    "body": "Set <code>security.alert_webhook_token</code> to a random string in <code>application.yaml</code>, then run <code>install.sh apply</code>."
   },
   "list": {
     "loading": "Loading incidents",
@@ -166,7 +166,8 @@
       "incident": "Incident",
       "status": "Status",
       "duration": "Duration",
-      "assignee": "Assignee"
+      "assignee": "Assignee",
+      "investigation": "Investigation"
     },
     "groupCount_one": "{{count}} fault group",
     "groupCount_other": "{{count}} fault groups",
@@ -177,7 +178,9 @@
     "alerts_other": "{{count}} alerts",
     "startedAt": "Started {{time}}",
     "calm": "Nothing in progress",
-    "recent": "Recent incidents"
+    "recent": "Recent incidents",
+    "unknownInvestigation": "Could not load investigation status",
+    "reset": "Reset filters"
   },
   "detail": {
     "back": "Back to incidents",
@@ -204,7 +207,9 @@
       "status": {
         "firing": "Firing",
         "resolved": "Resolved"
-      }
+      },
+      "empty": "No linked alerts",
+      "unavailable": "Alert details unavailable"
     },
     "assignee": "Assignee",
     "route": {
@@ -281,7 +286,8 @@
         "signal": ", signal {{signal}}",
         "unknownTime": "unknown",
         "notUp": "not back up"
-      }
+      },
+      "empty": "No activity yet"
     },
     "labels": {
       "title": "Labels",

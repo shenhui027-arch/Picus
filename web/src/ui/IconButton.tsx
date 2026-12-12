@@ -16,8 +16,8 @@ export const IconButton = forwardRef<HTMLButtonElement, ComponentProps<'button'>
         aria-label={label}
         {...props}
         className={cx(
-          'motion-fast grid shrink-0 place-items-center rounded-md text-dim transition-[background-color,color,transform] active:scale-95 disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-panel-2 data-[state=open]:text-fg',
-          size === 'md' ? 'size-8' : 'size-7',
+          'motion-fast grid shrink-0 place-items-center rounded-[var(--picus-radius)] text-muted transition-[background-color,color,transform] motion-safe:active:scale-95 disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-accent-soft data-[state=open]:text-accent-text',
+          size === 'md' ? 'size-[var(--control-height)]' : 'size-[calc(var(--control-height)-4px)]',
           tone === 'danger' ? 'hover:bg-bad-soft hover:text-bad-text' : 'hover:bg-panel-2 hover:text-fg',
           className,
         )}

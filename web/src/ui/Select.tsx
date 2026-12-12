@@ -13,9 +13,9 @@ export const Select = Primitive.Root;
  */
 const triggerDefaults: [RegExp, string][] = [
   [/^!?w-|^flex-1!?$/, 'w-full'],
-  [/^!?h-/, 'h-8'],
+  [/^!?h-/, 'h-[var(--control-height)]'],
   [/^!?px-/, 'px-2.5'],
-  [/^!?bg-/, 'bg-bg'],
+  [/^!?bg-/, 'bg-field'],
 ];
 
 export function triggerDefaultsFor(className: string | undefined) {
@@ -28,7 +28,7 @@ export function SelectTrigger({ className, children, ...props }: ComponentProps<
     <Primitive.Trigger
       {...props}
       className={cx(
-        'motion-fast inline-flex items-center justify-between gap-2 rounded-lg border border-line-strong text-left text-[13px] text-fg transition-colors hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad data-[placeholder]:text-dim [&>span]:min-w-0 [&>span]:truncate',
+        'motion-fast inline-flex items-center justify-between gap-2 min-w-0 rounded-[var(--picus-radius)] border border-line-strong text-left text-[13px] leading-5 text-fg transition-colors hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad data-[placeholder]:text-muted data-[state=open]:border-accent-fg [&>span]:min-w-0 [&>span]:truncate',
         triggerDefaultsFor(className),
         className,
       )}
@@ -49,9 +49,10 @@ export function SelectContent({ className, children, ...props }: ComponentProps<
     <Primitive.Portal>
       <Primitive.Content
         position="popper"
-        sideOffset={4}
+        sideOffset={6}
+        collisionPadding={8}
         {...props}
-        className={cx('ui-pop z-50 max-h-[min(320px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-line-strong bg-panel shadow-xl shadow-black/50', className)}
+        className={cx('ui-pop ui-surface-float z-50 max-h-[min(340px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-1rem)] overflow-hidden', className)}
       >
         <Primitive.Viewport className="p-1">{children}</Primitive.Viewport>
       </Primitive.Content>
@@ -63,9 +64,9 @@ export function SelectItem({ className, children, ...props }: ComponentProps<typ
   return (
     <Primitive.Item
       {...props}
-      className={cx('relative flex h-8 cursor-default select-none items-center rounded-md pl-7 pr-2.5 text-[13px] text-fg ui-item data-[disabled]:opacity-50 data-[highlighted]:bg-panel-2', className)}
+      className={cx('ui-item ui-menu-item pl-8 pr-2.5', className)}
     >
-      <Primitive.ItemIndicator className="absolute left-2 inline-flex"><Check size={14} aria-hidden className="text-accent-fg" /></Primitive.ItemIndicator>
+      <Primitive.ItemIndicator className="absolute left-2.5 inline-flex"><Check size={14} aria-hidden className="text-accent-fg" /></Primitive.ItemIndicator>
       <Primitive.ItemText>{children}</Primitive.ItemText>
     </Primitive.Item>
   );
@@ -79,5 +80,5 @@ export function SelectLabel({ className, ...props }: ComponentProps<typeof Primi
 }
 
 export function SelectSeparator({ className, ...props }: ComponentProps<typeof Primitive.Separator>) {
-  return <Primitive.Separator {...props} className={cx('-mx-1 my-1 h-px bg-line', className)} />;
+  return <Primitive.Separator {...props} className={cx('mx-1 my-1 h-px bg-line-strong/65', className)} />;
 }

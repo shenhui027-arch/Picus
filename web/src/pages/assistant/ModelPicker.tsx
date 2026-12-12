@@ -125,7 +125,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, faile
           type="button"
           disabled={disabled}
           aria-label={supported ? `${t('model.label')}: ${label} · ${levelName(reasoning)}` : `${t('model.label')}: ${label}`}
-          className="inline-flex h-8 min-w-0 max-w-[260px] items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-muted motion-fast transition-colors hover:bg-panel-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
+          className="assistant-model inline-flex h-8 min-w-0 max-w-[260px] items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium text-muted motion-fast transition-colors hover:bg-panel-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
         >
           <span className="truncate">{label}</span>
           {supported && !loading && (
@@ -193,7 +193,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, faile
           {flat.length === 0 && <p className="m-0 px-2.5 py-3 text-[13px] text-dim">{t('model.noMatch')}</p>}
           {groups.map(([provider, items]) => (
             <div key={provider} role="group" aria-label={provider} className="flex flex-col">
-              {groups.length > 1 && <span className="truncate px-2.5 pb-1 pt-2 text-[11px] font-medium leading-4 text-dim">{provider}</span>}
+              {groups.length > 1 && <span className="truncate px-2.5 pb-1 pt-2 text-xs font-medium leading-4 text-dim">{provider}</span>}
               {items.map(model => {
                 const index = flat.indexOf(model);
                 const selected = model.id === value;
@@ -209,8 +209,8 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, faile
                     className={`flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2.5 text-[13px] motion-fast transition-colors ${index === active ? 'bg-panel-2' : ''}`}
                   >
                     <span className={`min-w-0 truncate ${selected ? 'font-medium text-fg' : 'text-fg'}`}>{model.name}</span>
-                    {model.id === defaultId && <span className="shrink-0 text-[11px] text-dim">{t('model.default')}</span>}
-                    <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-dim">
+                    {model.id === defaultId && <span className="shrink-0 text-xs text-dim">{t('model.default')}</span>}
+                    <span className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-dim">
                       {model.context_window > 0 && (
                         <Tooltip content={t('model.window', { size: fullTokens(model.context_window) })}>
                           <span>{formatTokens(model.context_window)}</span>
@@ -291,7 +291,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, faile
                       <span>{levelName(level)}</span>
                       {/* The vendor's own default is what "auto" comes to: marked as in the reference. */}
                       {level !== '' && level === current.reasoning_default && (
-                        <span className="rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">{t('reasoning.vendorDefault')}</span>
+                        <span className="rounded bg-panel-2 px-1.5 text-xs leading-[18px] text-muted">{t('reasoning.vendorDefault')}</span>
                       )}
                       <Check size={14} aria-hidden className={`ml-auto text-accent-fg ${reasoning === level ? '' : 'invisible'}`} />
                     </button>
@@ -300,7 +300,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, faile
               </div>
             </div>
           )}
-          {current && !supported && <p className="m-0 px-2.5 pb-1.5 pt-0.5 text-[11px] leading-4 text-dim">{t('reasoning.unsupported')}</p>}
+          {current && !supported && <p className="m-0 px-2.5 pb-1.5 pt-0.5 text-xs leading-4 text-dim">{t('reasoning.unsupported')}</p>}
         </div>
       </PopoverContent>
     </Popover>

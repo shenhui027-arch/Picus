@@ -3,7 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
+    <script>
+      // Apply the saved appearance before the first paint, including sign-in.
+      try {
+        if (localStorage.getItem('picus.theme') === 'light') document.documentElement.dataset.theme = 'light'
+      } catch {}
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Picus</title>
   </head>

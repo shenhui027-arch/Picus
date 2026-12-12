@@ -12,7 +12,7 @@ export function BlockError({ message, onRetry, retryLabel, className }: {
 }) {
   const { t } = useTranslation('common');
   return (
-    <div role="alert" className={cx('flex items-center gap-3 px-4 py-5 text-[13px]', className)}>
+    <div role="alert" className={cx('flex items-center gap-3 px-[var(--panel-gutter)] py-5 text-[13px] leading-5', className)}>
       <TriangleAlert size={15} aria-hidden className="shrink-0 text-bad" />
       <span className="min-w-0 flex-1 break-words text-muted">{message}</span>
       {onRetry && <Button size="sm" onClick={onRetry}>{retryLabel ?? t('retry')}</Button>}
@@ -29,7 +29,7 @@ export function StaleStrip({ message, onRetry, retryLabel, className }: {
 }) {
   const { t } = useTranslation(['ui', 'common']);
   return (
-    <div role="status" className={cx('ui-reveal flex flex-wrap items-center gap-2.5 rounded-[10px] border border-warn/40 bg-warn-soft px-4 py-2 text-[13px] text-warn', className)}>
+    <div role="status" className={cx('ui-reveal flex flex-wrap items-center gap-2.5 rounded-[var(--radius-panel)] border border-warn/25 bg-warn-soft px-[var(--panel-gutter)] py-2.5 text-[13px] leading-5 text-warn', className)}>
       <TriangleAlert size={14} aria-hidden className="shrink-0" />
       <span className="min-w-0 flex-1">{message ?? t('ui:stale')}</span>
       {onRetry && <Button size="sm" onClick={onRetry}>{retryLabel ?? t('common:retry')}</Button>}

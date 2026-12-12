@@ -10,6 +10,8 @@
     "viewer": "只读"
   },
   "nav": {
+    "workspace": "工作区",
+    "tools": "运维工具",
     "label": "主导航",
     "open": "打开导航",
     "collapse": "收起侧边栏",
@@ -267,6 +269,8 @@
   },
   "coming": "这个页面还没有实现",
   "userMenu": {
+    "toLight": "切换到浅色模式",
+    "toDark": "切换到深色模式",
     "label": "用户菜单",
     "account": "账号设置",
     "language": "语言"

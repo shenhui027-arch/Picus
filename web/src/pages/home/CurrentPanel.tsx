@@ -1,32 +1,22 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, buttonClass, StatusDot, Swap, Tooltip, useArrivals, type Tone } from '../../ui';
+import { Ago, Badge, buttonClass, StatusDot, Swap, Tooltip, useArrivals } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useIncidentGroups, type Incident } from '../incidents/api';
 import { assigneeName, incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import { formatTime } from '../incidents/time';
+import { reportTone } from '../investigate/reportTone';
 import type { ActiveIncident, FindingStatus, HomeAlert } from './api';
 import { HomePanel, panelLink, useDepartures } from './parts';
 import { byPriority, type Situation } from './situation';
 
-const findingTone: Record<FindingStatus, Tone> = {
-  queued: 'info',
-  investigating: 'info',
-  awaiting_review: 'warn',
-  confirmed: 'ok',
-  rejected: 'neutral',
-  inconclusive: 'warn',
-  failed: 'bad',
-  skipped: 'neutral',
-};
 const findingText: Partial<Record<FindingStatus, string>> = {
   queued: 'text-info',
   investigating: 'text-info',
-  awaiting_review: 'text-warn',
   confirmed: 'text-ok',
   inconclusive: 'text-warn',
   failed: 'text-bad',
@@ -42,7 +32,7 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   if (!finding || !hasFinding(incident)) return null;
   const needsConfirm = finding.status === 'awaiting_review';
   const status = needsConfirm ? (
-    <Badge tone="warn">{t(`investigate:status.${finding.status}`)}</Badge>
+    <Badge tone={reportTone[finding.status]}>{t(`investigate:status.${finding.status}`)}</Badge>
   ) : (
     <span className={cx('shrink-0 whitespace-nowrap', findingText[finding.status] ?? 'text-muted')}>
       {t(`investigate:status.${finding.status}`)}
@@ -50,7 +40,7 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   );
   return (
     <Swap token={`${finding.status}:${finding.root_cause}:${finding.no_fault ?? ''}`} className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {!needsConfirm && <StatusDot tone={findingTone[finding.status]} size="xs" pulse={finding.status === 'investigating'} />}
+      {!needsConfirm && <StatusDot tone={reportTone[finding.status]} size="xs" pulse={finding.status === 'investigating'} />}
       {status}
       {finding.root_cause && <span className="line-clamp-2 text-muted">{finding.root_cause}</span>}
       {!finding.root_cause && finding.no_fault && (
@@ -62,33 +52,37 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   );
 }
 
-function Evidence({ incident, at }: { incident: ActiveIncident; at?: number }) {
+function Evidence({ incident }: { incident: ActiveIncident }) {
   const { t } = useTranslation('home');
+  const { t: ti } = useTranslation('incidents');
   const timezone = useTimezone();
   const labels = incident.labels;
   const scope = [...new Set([incident.service, incident.object, labels?.namespace, labels?.environment || labels?.env].filter(Boolean))];
-  const duration = at ? at - Date.parse(incident.started_at) : incidentDuration(incident);
   return (
-    <aside aria-label={t('current.evidence')} className="flex min-w-0 flex-col items-start gap-2 px-4 py-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
-      <div className="flex w-full flex-wrap items-center justify-between gap-1.5">
-        <h3 className="text-sm font-semibold">{t('current.evidence')}</h3>
-        <span className="tabular-nums text-muted">#{incident.id}</span>
+    <aside aria-label={t('current.evidence')} className="watch-evidence">
+      <div className="watch-evidence-meta">
+        <h3>{t('current.evidence')}</h3>
+        <span>#{incident.id}</span>
       </div>
-      <div>
-        <p className="font-medium">{scope.length ? scope.join(' / ') : t('current.scopeUnknown')}</p>
-        <p className="text-xs leading-5 tabular-nums text-muted">
-          {t('current.since', { time: formatTime(incident.started_at, timezone), duration: formatDuration(duration) })} {timezone}
-        </p>
+      <div className="watch-evidence-body">
+        <p className="watch-evidence-subject">{incidentTitle(incident, ti)}</p>
+        <dl>
+          <dt>{t('current.scope')}</dt>
+          <dd>{scope.length ? scope.join(' / ') : t('current.scopeUnknown')}</dd>
+          <dt>{t('current.start')}</dt>
+          <dd><time dateTime={incident.started_at}>{formatTime(incident.started_at, timezone)}</time> {timezone}</dd>
+          <dt>{t('current.signals')}</dt>
+          <dd>{incident.firing_count > 0 ? t('incidents.alerts', { count: incident.firing_count }) : t('current.noFiring')}</dd>
+        </dl>
+        {hasFinding(incident) && <div className="watch-finding"><Finding incident={incident} /></div>}
       </div>
-      <p className="text-muted">{incident.firing_count > 0 ? t('incidents.alerts', { count: incident.firing_count }) : t('current.noFiring')}</p>
-      {hasFinding(incident) && <div className="min-w-0 max-w-full text-xs"><Finding incident={incident} /></div>}
       <Link
         to={`/incidents/${incident.id}${hasFinding(incident) ? '#investigation' : ''}`}
         state={{ from: `/?incident=${incident.id}` }}
-        className={cx(buttonClass({ variant: 'primary' }), 'mt-1 pointer-coarse:min-h-11')}
+        className={cx(buttonClass({ variant: 'primary' }), 'watch-open pointer-coarse:min-h-11')}
       >
         {t(hasFinding(incident) ? 'current.investigate' : 'current.open')}
-        <ChevronRight size={15} aria-hidden />
+        <ArrowUpRight size={15} aria-hidden />
       </Link>
     </aside>
   );
@@ -119,45 +113,52 @@ function ActiveRows({ items, total, at }: { items: ActiveIncident[]; total: numb
           {total > items.length && <Link className={cx(panelLink, 'ml-auto')} to="/incidents">{t('current.preview', { shown: rows.length, total })}</Link>}
         </div>
       )}
-      <div className="grid min-w-0 @[840px]:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">
-        <ul ref={list} className="min-w-0 divide-y divide-line @[840px]:max-h-80 @[840px]:overflow-y-auto">
-          {rows.map((incident, index) => {
-            const current = selected.id === incident.id;
-            const title = incidentTitle(incident, ti);
-            const assignee = assigneeName(incident);
-            return (
-              <li key={incident.id}>
-                <Link
-                  to={`/incidents/${incident.id}`} state={{ from: `/?incident=${incident.id}` }}
-                  aria-current={current ? 'true' : undefined}
-                  className={cx('motion-fast grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2.5 text-sm transition-colors focus-visible:-outline-offset-2',
-                    current ? 'bg-selected' : 'hover:bg-panel-2')}
-                  onClick={event => {
-                    if (event.detail === 0 || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-                    event.preventDefault();
-                    choose(incident.id);
-                  }}
-                  onKeyDown={event => {
-                    if (!['ArrowDown', 'ArrowUp', ' '].includes(event.key)) return;
-                    event.preventDefault();
-                    const next = index + (event.key === ' ' ? 0 : event.key === 'ArrowDown' ? 1 : -1);
-                    if (!rows[next]) return;
-                    choose(rows[next].id);
-                    list.current?.querySelectorAll<HTMLAnchorElement>('li > a')[next]?.focus();
-                  }}
-                >
-                  <SeverityBadge severity={incident.severity} />
-                  <span className={cx('min-w-0 font-medium [overflow-wrap:anywhere]', !current && 'truncate')}>{title}</span>
-                  <span className={cx('max-w-28 truncate text-xs', assignee ? 'text-muted' : 'text-warn')}>{assignee || t('incidents.unassigned')}</span>
-                  <span className="col-start-2 truncate text-xs text-muted">{incident.service || incident.object || t('current.scopeUnknown')}</span>
-                  <span className="text-right text-xs tabular-nums text-muted">{formatDuration(at ? at - Date.parse(incident.started_at) : incidentDuration(incident))}</span>
-                </Link>
-                {current && <div className="@[840px]:hidden"><Evidence incident={incident} at={at} /></div>}
-              </li>
-            );
-          })}
-        </ul>
-        <div className="hidden min-w-0 border-l border-line @[840px]:block"><Evidence incident={selected} at={at} /></div>
+      <div className="watch-focus">
+        <div className="watch-queue">
+          <div aria-hidden="true" className="watch-columns">
+            <span>{t('current.level')}</span><span>{t('current.subject')}</span>
+            <span>{t('current.owner')}</span><span>{t('current.elapsed')}</span>
+          </div>
+          <ul aria-label={t('current.activity')} ref={list}>
+            {rows.map((incident, index) => {
+              const current = selected.id === incident.id;
+              const title = incidentTitle(incident, ti);
+              const assignee = assigneeName(incident);
+              return (
+                <li key={incident.id}>
+                  <Link
+                    to={`/incidents/${incident.id}`} state={{ from: `/?incident=${incident.id}` }}
+                    aria-current={current ? 'true' : undefined}
+                    className="watch-row"
+                    onClick={event => {
+                      if (event.detail === 0 || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                      event.preventDefault();
+                      choose(incident.id);
+                    }}
+                    onKeyDown={event => {
+                      if (!['ArrowDown', 'ArrowUp', ' '].includes(event.key)) return;
+                      event.preventDefault();
+                      const next = index + (event.key === ' ' ? 0 : event.key === 'ArrowDown' ? 1 : -1);
+                      if (!rows[next]) return;
+                      choose(rows[next].id);
+                      list.current?.querySelectorAll<HTMLAnchorElement>('li > a')[next]?.focus();
+                    }}
+                  >
+                    <span className="watch-severity"><SeverityBadge severity={incident.severity} /></span>
+                    <span className="watch-subject">
+                      <span className={current ? 'break-words' : 'truncate'}>{title}</span>
+                      <span className="truncate">{incident.service || incident.object || t('current.scopeUnknown')}</span>
+                    </span>
+                    <span className={cx('watch-owner truncate', assignee ? 'text-muted' : 'text-warn')}>{assignee || t('incidents.unassigned')}</span>
+                    <span className="watch-duration">{formatDuration(at ? at - Date.parse(incident.started_at) : incidentDuration(incident))}</span>
+                  </Link>
+                  {current && <div className="@[840px]:hidden"><Evidence incident={incident} /></div>}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+        <div className="hidden min-w-0 border-l border-line @[840px]:flex"><Evidence incident={selected} /></div>
       </div>
     </div>
   );

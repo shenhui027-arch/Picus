@@ -59,7 +59,7 @@ export const TabsList = forwardRef<HTMLDivElement, ComponentProps<typeof Primiti
           onScroll?.(event);
         }}
         style={mergedStyle}
-        className={cx(anchorFor(className), 'flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
+        className={cx(anchorFor(className), 'flex gap-5 overflow-x-auto overflow-y-hidden border-b border-line [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
       >
         {children}
         {/* The underline slides from the old tab to the new one instead of jumping. */}
@@ -83,7 +83,7 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof Primi
     <Primitive.Trigger
       {...props}
       className={cx(
-        'motion-fast inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md border-b-2 border-transparent px-3 text-muted transition-colors hover:text-fg focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60 data-[state=active]:font-semibold data-[state=active]:text-fg',
+        'motion-fast inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-sm pb-1 text-[14px] font-medium leading-5 text-muted transition-colors hover:text-fg focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=active]:text-fg',
         className,
       )}
     />

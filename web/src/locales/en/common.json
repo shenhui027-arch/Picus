@@ -10,6 +10,8 @@
     "viewer": "Viewer"
   },
   "nav": {
+    "workspace": "Workspace",
+    "tools": "Operations",
     "label": "Main navigation",
     "open": "Open navigation",
     "collapse": "Collapse sidebar",
@@ -267,6 +269,8 @@
   },
   "coming": "This page isn't built yet",
   "userMenu": {
+    "toLight": "Switch to light mode",
+    "toDark": "Switch to dark mode",
     "label": "User menu",
     "account": "Account settings",
     "language": "Language"

@@ -5,7 +5,7 @@ export function Labels({ labels }: { labels: Record<string, string> | null | und
   return (
     <span className="flex flex-wrap gap-1">
       {entries.map(([key, value]) => (
-        <span key={key} className="max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11.5px] leading-5 text-code-fg" title={`${key}=${value}`}>
+        <span key={key} className="max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-xs leading-5 text-code-fg" title={`${key}=${value}`}>
           {key}<span className="text-dim">=</span>{value}
         </span>
       ))}

@@ -39,14 +39,14 @@ export function HomePanel({ title, hint, count, warning, action, footer, scrollH
       id={id}
       aria-label={title}
       className={cx(
-        '@container flex min-w-0 scroll-mt-4 flex-col rounded-[10px] border border-line bg-panel',
+        '@container flex min-w-0 scroll-mt-4 flex-col rounded-[var(--radius-panel)] border border-line bg-panel',
         scrollHeight && 'overflow-hidden',
         scrollHeight && panelHeightClass(scrollHeight, scrollAt),
         className,
       )}
     >
-      <div className={cx('flex min-h-[46px] flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-panel-2 px-4 py-2', scrollHeight && 'shrink-0')}>
-        <h2 className="text-sm font-semibold">{title}</h2>
+      <div className={cx('flex min-h-[52px] flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line px-[var(--panel-gutter)] py-2', scrollHeight && 'shrink-0')}>
+        <h2 className="text-[15px] font-semibold leading-[22px]">{title}</h2>
         {hint && <InfoTip>{hint}</InfoTip>}
         {count !== undefined && count > 0 && <Count value={count} className="text-xs text-dim" />}
         {warning && (

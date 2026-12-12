@@ -1,5 +1,5 @@
 {
-  "title": "Home",
+  "title": "Shift overview",
   "situation": {
     "critical_one": "{{count}} P1 critical",
     "critical_other": "{{count}} P1 critical",
@@ -27,6 +27,7 @@
     "components": "Components healthy"
   },
   "notes": {
+    "p1": "{{count}} P1",
     "p2": "{{count}} P2",
     "offline": "{{count}} offline",
     "load": "{{count}} under load",
@@ -61,6 +62,14 @@
     "viewAll": "View all alerts"
   },
   "current": {
+    "level": "Priority",
+    "subject": "Incident / service",
+    "owner": "Owner",
+    "elapsed": "Duration",
+    "start": "Started",
+    "scope": "Affected resources",
+    "signals": "Alerts",
+    "activity": "Incident queue",
     "title": "Current issues",
     "noFiring": "0 firing",
     "firingTotal": "{{count}} firing",
@@ -70,7 +79,6 @@
     "viewResolved": "View all",
     "evidence": "Impact and evidence",
     "scopeUnknown": "Affected target unconfirmed",
-    "since": "Started {{time}} · {{duration}} elapsed",
     "investigate": "View investigation",
     "open": "View incident",
     "new": "Show new groups ({{count}})",

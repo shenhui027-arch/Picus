@@ -44,6 +44,7 @@
     "softDeleteNotice": "\"{{title}}\" was soft-deleted and can be restored within 7 days.",
     "dismiss": "Dismiss",
     "loadFailed": "Could not load reports",
+    "stale": "Refresh failed. Showing the last report list.",
     "loadFailedHint": "Check network or server status and try again.",
     "retry": "Retry",
     "emptyTitle": "No reports yet",

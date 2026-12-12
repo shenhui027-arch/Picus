@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { Check, FileText, MoreHorizontal, PanelLeftOpen, Pencil, SquarePen, Trash2, X } from 'lucide-react';
+import { Check, FileText, History, MoreHorizontal, Pencil, SquarePen, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -13,13 +13,13 @@ import { useCompactConversation, useDeleteConversation, useRenameConversation } 
 function PaneButtons({ shown, onOpen, onNew }: { shown: boolean; onOpen: () => void; onNew: () => void }) {
   const { t } = useTranslation('assistant');
   return (
-    // Its width eases with the pane's, so the title beside it slides rather than jumps.
-    <span inert={!shown} className={`motion-slow flex shrink-0 items-center gap-0.5 overflow-hidden transition-[width,opacity,margin] ${shown ? 'mr-1.5 w-[58px] opacity-100' : 'mr-0 w-0 opacity-0'}`}>
-      <IconButton label={t('pane.expand')} data-pane-trigger="" onClick={onOpen}>
-        <PanelLeftOpen size={16} strokeWidth={1.8} aria-hidden />
-      </IconButton>
+    <span inert={!shown} className="assistant-pane-actions" data-shown={shown || undefined}>
+      <Button size="sm" variant="secondary" aria-label={t('pane.expand')} data-pane-trigger="" onClick={onOpen}>
+        <History size={16} aria-hidden />
+        <span>{t('pane.label')}</span>
+      </Button>
       <IconButton label={t('newConversation')} onClick={onNew}>
-        <SquarePen size={15} aria-hidden />
+        <SquarePen size={17} aria-hidden />
       </IconButton>
     </span>
   );
@@ -58,7 +58,7 @@ function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, on
   }
 
   return (
-    <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-1.5">
+    <header className="assistant-titlebar">
       <PaneButtons shown={!paneShown} onOpen={onOpenPane} onNew={onNew} />
       {editing ? (
         <form
@@ -89,7 +89,7 @@ function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, on
         <>
           {/* A new title (another conversation, or the one a first message just named) settles in. A blank
               conversation's is said by its welcome, so here it is only for screen readers. */}
-          <h1 key={title} className={id === undefined ? 'sr-only' : 'ui-swap m-0 min-w-0 truncate text-[15px] font-semibold leading-6'}>{title}</h1>
+          <h1 key={title} className={id === undefined ? 'sr-only' : 'ui-swap m-0 min-w-0 truncate text-[15px] font-semibold leading-[22px]'}>{title}</h1>
           {id !== undefined && !confirming && (
             <DropdownMenu>
               <Tooltip content={t('title.more')}>
@@ -164,7 +164,7 @@ function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, on
               aria-label={t('convert.actionConversation')}
             >
               <FileText size={13} aria-hidden />
-              <span className="hidden sm:inline">{t('convert.actionConversation')}</span>
+              <span className="assistant-convert-label">{t('convert.actionConversation')}</span>
             </Button>
           )}
         </>
@@ -214,13 +214,13 @@ function ChatRoute() {
   const paneShown = !narrow && !folded;
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full min-w-0">
       {!narrow && (
         <aside
           aria-label={t('pane.label')}
           inert={folded}
           data-folded={folded || undefined}
-          className={`motion-slow shrink-0 overflow-hidden border-r transition-[width,border-color] ${folded ? 'w-0 border-transparent' : `${paneWidth} border-panel-2`}`}
+          className={`motion-slow shrink-0 overflow-hidden border-r transition-[width,border-color] ${folded ? 'w-0 border-transparent' : `${paneWidth} border-line`}`}
         >
           {/* The content keeps its width and fades: out at once when folding, back in once the room has opened. */}
           <div className={`h-full transition-[opacity,translate] ${folded ? 'motion-fast -translate-x-2 opacity-0' : 'motion-base translate-x-0 opacity-100 delay-[90ms]'}`}>
@@ -240,6 +240,10 @@ function ChatRoute() {
                 const panel = event.currentTarget as HTMLElement;
                 event.preventDefault();
                 (panel.querySelector<HTMLElement>('[aria-current="page"]') ?? panel).focus({ preventScroll: true });
+              }}
+              onCloseAutoFocus={event => {
+                event.preventDefault();
+                document.querySelector<HTMLElement>('[data-pane-trigger]')?.focus({ preventScroll: true });
               }}
               className="ui-drawer ui-drawer-left fixed inset-y-0 left-0 z-50 h-dvh max-w-[85vw] border-r border-panel-2 bg-sidebar text-fg shadow-2xl shadow-black/60 outline-none"
             >
