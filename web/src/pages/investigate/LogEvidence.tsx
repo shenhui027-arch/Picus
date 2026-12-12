@@ -81,14 +81,13 @@ function parseResult<T>(result: string): T | null {
 
 /** The logs page's own URL shape (`q`, and `from`/`to` in unix seconds), opened in a new tab so the report stays put. */
 function logsHref(logql: string | undefined, window: Window | undefined): string | null {
-  if (!logql) return null;
+  if (!logql || logql.includes('[REDACTED]')) return null;
   const params = new URLSearchParams({ q: logql });
   const start = window?.start ? Date.parse(window.start) : NaN;
   const end = window?.end ? Date.parse(window.end) : NaN;
-  if (Number.isFinite(start) && Number.isFinite(end) && start < end) {
-    params.set('from', String(Math.floor(start / 1000)));
-    params.set('to', String(Math.ceil(end / 1000)));
-  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) return null;
+  params.set('from', String(Math.floor(start / 1000)));
+  params.set('to', String(Math.ceil(end / 1000)));
   return `/logs?${params.toString()}`;
 }
 
@@ -111,11 +110,11 @@ function Row({ id, change, level, service, lines, baseline, estimated, baselineE
 }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'logEvidence' });
   return (
-    <li className="flex items-start gap-2 text-xs leading-[22px]">
+    <li className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-0.5 text-xs leading-[22px]">
       {id && <span className="shrink-0 font-mono text-dim">{id}</span>}
       {change && <Badge tone={changeTone[change] ?? 'neutral'}>{t(`change.${change}`, { defaultValue: change })}</Badge>}
       {level && <span className="shrink-0 text-muted">{level}</span>}
-      {service && <span className="shrink-0 font-mono text-muted">{service}</span>}
+      {service && <span className="min-w-0 break-all font-mono text-muted">{service}</span>}
       {lines !== undefined && (
         <span className="shrink-0 tabular-nums text-muted">
           {t('lines', {
@@ -126,7 +125,7 @@ function Row({ id, change, level, service, lines, baseline, estimated, baselineE
           })}
         </span>
       )}
-      <span className="min-w-0 flex-1 break-all font-mono text-code-fg">{text}</span>
+      <span className="min-w-0 flex-[1_1_180px] break-all font-mono text-code-fg">{text}</span>
       <OpenLink href={href} />
     </li>
   );

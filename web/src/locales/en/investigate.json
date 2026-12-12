@@ -573,5 +573,13 @@
     "runAlgorithm": "Run algorithm only",
     "investigation": "Investigation",
     "snapshotFailed": "Could not load the report snapshot. Some evidence may be missing."
+  },
+  "historyOlder": "Older report",
+  "historyNewer": "Newer report",
+  "historyLatest": "Return to latest #{{id}}",
+  "historyReadOnly": "Historical · Read only",
+  "compare": {
+    "title": "Compare evidence",
+    "source": "Evidence source {{n}}"
   }
 }

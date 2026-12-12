@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { CheckCircle2, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, HelpCircle, Loader, LoaderCircle, Network, Terminal, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, HelpCircle, Loader, LoaderCircle, Network, Terminal, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -35,7 +35,8 @@ import { ModelCalls } from '../assistant/ModelCalls';
 import { failureText, retryParams } from '../assistant/retry';
 import { useToolDisplayName } from '../assistant/toolDisplay';
 import type { Step } from '../assistant/types';
-import type { EvidenceItem } from '../evidence/EvidenceDrawer';
+import { EvidenceContent, type EvidenceItem } from '../evidence/EvidenceDrawer';
+import { EvidenceReader } from '../evidence/EvidenceReader';
 import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { usePageBySource } from '../reports/api';
 import { ReportLanguageBadge } from '../reports/ReportLanguageBadge';
@@ -76,6 +77,7 @@ import {
   type ManualCauseInput,
   type Report,
 } from './api';
+import { CompareEvidence } from './CompareEvidence';
 import { draftRejectedDetail } from './draftProblems';
 import { InvestigateCitationChip, InvestigateEvidenceContext, InvestigateRefChips } from './EvidenceChips';
 import { formatSpan, formatWindow, useNow } from './format';
@@ -285,42 +287,25 @@ function Heading({ children }: { children: ReactNode }) {
   return <h3 className="investigation-heading">{children}</h3>;
 }
 
-function prettyArguments(value: unknown): string {
-  if (value === null || value === undefined) return '';
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
+function evidenceRecord(ref: string, step: Step, item?: Evidence, citedText?: string): EvidenceItem {
+  return {
+    ref, stepId: step.id, tool: step.name, args: step.arguments, at: step.started_at,
+    durationMs: step.duration_ms, status: step.status, truncated: step.truncated, redacted: step.redacted,
+    summary: item?.finding || step.summary || step.error || '',
+    result: step.full_result || (step.concluded ? undefined : step.result) || step.error || undefined,
+    conclusion: step.concluded ? step.result : undefined,
+    citedText: citedText || item?.finding,
+    source: item?.source,
+  };
 }
 
-function Block({ title, children }: { title: string; children: string }) {
+function StepDetail({ step, item }: { step: Step; item: Evidence }) {
   return (
-    <div className="flex flex-col gap-1">
-      <span className="text-xs text-dim">{title}</span>
-      <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2 font-mono text-xs leading-[18px] text-code-fg">{children}</pre>
-    </div>
-  );
-}
-
-function StepDetail({ step }: { step: Step }) {
-  const { t } = useTranslation('investigate');
-  const args = prettyArguments(step.arguments);
-  return (
-    <div className="flex flex-col gap-2">
-      <p className="m-0 text-xs text-dim">
-        <span className="font-mono text-muted">{step.name}</span> · {t(`step.${step.status}`, { defaultValue: step.status })}
-        {step.duration_ms > 0 && ` · ${formatSpan(step.duration_ms)}`}
-        {step.truncated && ` · ${t('truncated')}`}
-        {step.concluded && ` · ${t('concluded')}`}
-      </p>
-      {args && <Block title={t('arguments')}>{args}</Block>}
+    <EvidenceContent compact item={evidenceRecord(item.ref, step, item)}>
       <LogEvidence step={step} />
       <RcaEvidence step={step} />
-      {step.error && <p role="alert" className="m-0 text-[13px] text-bad-text">{step.error}</p>}
-      {step.result ? <Block title={t(step.concluded ? 'conclusion' : 'result')}>{step.result}</Block> : <p className="m-0 text-[13px] text-dim">{t('noResult')}</p>}
-      {step.concluded && step.full_result && <Block title={t('detail')}>{step.full_result}</Block>}
-    </div>
+      {step.error && step.result && <p role="alert" className="m-0 text-[13px] text-bad-text">{step.error}</p>}
+    </EvidenceContent>
   );
 }
 
@@ -333,16 +318,6 @@ const evidenceTone: Record<EvidenceState, Tone> = {
   empty: 'neutral',
   unknown: 'neutral',
 };
-
-function useReadableToolName() {
-  const { t: tToolsets } = useTranslation('toolsets', { useSuspense: false });
-  const { t: tReports } = useTranslation('reports', { useSuspense: false });
-  return (tool: string): string => {
-    const fromToolsets = tToolsets(`tools.${tool}.name`, { defaultValue: '' });
-    if (fromToolsets) return fromToolsets;
-    return tReports(`evidence.tools.${tool}`, { defaultValue: tool });
-  };
-}
 
 function EvidenceRows({
   report,
@@ -360,7 +335,7 @@ function EvidenceRows({
   onToggle: (index: number) => void;
 }) {
   const { t } = useTranslation('investigate');
-  const readableTool = useReadableToolName();
+  const readableTool = useToolDisplayName();
   const { t: tReports } = useTranslation('reports');
   return (
     <ol className="investigation-evidence">
@@ -423,20 +398,20 @@ function EvidenceRows({
               </div>
             </div>
             {item.source && (
-              <Link to={item.source.link} className="motion-fast ml-4 self-start @[540px]:col-span-full text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
+              <Link to={item.source.link} target="_blank" rel="noreferrer" className="motion-fast ml-4 self-start @[540px]:col-span-full text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
                 {t('evidenceSource', { title: item.source.title })}{item.source.heading && ` › ${item.source.heading}`}
               </Link>
             )}
-            <div className="@[540px]:col-span-full">
-            <Expand open={expanded}>
-              <div className="mt-2 min-w-0 bg-bg p-3">
-                {steps.isPending && steps.fetchStatus !== 'idle' && <SkeletonRows rows={2} label={t('stepsLoading')} />}
-                {steps.isError && (
-                  <BlockError message={t('stepsFailed', { message: steps.error.message })} retryLabel={t('retry')} onRetry={() => void steps.refetch()} className="px-0 py-2" />
-                )}
-                {steps.data && (step ? <StepDetail step={step} /> : <p className="m-0 text-[13px] text-warn">{t('stepMissing')}</p>)}
-              </div>
-            </Expand>
+            <div className="min-w-0 @[540px]:col-span-full">
+              <Expand open={expanded}>
+                <div className="my-1 min-w-0 rounded-lg bg-bg px-2 py-2 @[540px]:px-3">
+                  {steps.isPending && steps.fetchStatus !== 'idle' && <SkeletonRows rows={2} label={t('stepsLoading')} />}
+                  {steps.isError && (
+                    <BlockError message={t('stepsFailed', { message: steps.error.message })} retryLabel={t('retry')} onRetry={() => void steps.refetch()} className="px-0 py-2" />
+                  )}
+                  {expanded && !steps.isError && (steps.data || !item.step_id) && (step ? <StepDetail step={step} item={item} /> : <p className="m-0 text-[13px] text-warn">{t('stepMissing')}</p>)}
+                </div>
+              </Expand>
             </div>
           </li>
         );
@@ -607,7 +582,7 @@ function ActionOutcome({ result }: { result: ActionResult }) {
             {t(result.output_cut ? 'outputTail' : 'output')}
           </button>
           <Expand open={open}>
-            <pre className="m-0 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-panel-2 px-2 py-1.5 font-mono text-code-fg">{output}</pre>
+            {open && <EvidenceReader compact text={output} title={t(result.output_cut ? 'outputTail' : 'output')} />}
           </Expand>
         </div>
       )}
@@ -711,22 +686,33 @@ function HistorySelect({ history, latestId, value, onChange }: { history: Histor
   const { t } = useTranslation('investigate');
   const timezone = useTimezone();
   const labelID = useId();
+  const index = history.findIndex(entry => entry.id === value);
+  const pick = (id: number) => onChange(id === latestId ? null : id);
   return (
-    <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-      <span id={labelID} className="shrink-0">{t('historyCount', { count: history.length })}</span>
-      <div className="w-[340px] min-w-0 max-w-full">
-        <Select value={String(value)} onValueChange={next => onChange(Number(next) === latestId ? null : Number(next))}>
-          <SelectTrigger aria-labelledby={labelID}><SelectValue /></SelectTrigger>
+    <nav aria-labelledby={labelID} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+      <span id={labelID}>{t('historyCount', { count: history.length })}</span>
+      <div className="flex min-w-0 max-w-full flex-[0_1_440px] items-center gap-1">
+        <IconButton label={t('historyOlder')} disabled={index < 0 || index >= history.length - 1}
+          onClick={() => pick(history[index + 1].id)}><ChevronLeft size={15} aria-hidden /></IconButton>
+        <Select value={String(value)} onValueChange={next => pick(Number(next))}>
+          <SelectTrigger aria-labelledby={labelID} className="flex-1"><SelectValue /></SelectTrigger>
           <SelectContent>
             {history.map(entry => (
-              <SelectItem key={entry.id} value={String(entry.id)}>
+              <SelectItem key={entry.id} value={String(entry.id)} textValue={`#${entry.id}`}>
                 #{entry.id} · {formatClock(entry.created_at, timezone, true)} · {t(`status.${entry.status}`, { defaultValue: entry.status })} · {t(`trigger.${entry.trigger}`)}{entry.id === latestId ? t('latestMark') : ''}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
+        <IconButton label={t('historyNewer')} disabled={index <= 0}
+          onClick={() => pick(history[index - 1].id)}><ChevronRight size={15} aria-hidden /></IconButton>
       </div>
-    </div>
+      {value !== latestId && (
+        <button type="button" className="min-h-7 text-accent-fg hover:underline" onClick={() => onChange(null)}>
+          {t('historyLatest', { id: latestId })}
+        </button>
+      )}
+    </nav>
   );
 }
 
@@ -794,10 +780,10 @@ function shortHeadline(text: string, maxRunes = 40): string {
 function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0, recurredAfter = 0, notDelivered = 0 }: { report: Report; history: HistoryEntry[]; auto: AutoState; incidentId: string | number; onPick: (id: number | null) => void; joinedAfter?: number; recurredAfter?: number; notDelivered?: number }) {
   const { t } = useTranslation('investigate');
   const { t: tReports } = useTranslation('reports');
-  const { t: tEvidence } = useTranslation('evidence', { useSuspense: false });
   const reasonOf = useReason();
   const timezone = useTimezone();
-  const canOperate = useCanOperate();
+  const historical = history.length > 0 && history[0].id !== report.id;
+  const canOperate = useCanOperate() && !historical;
   const admin = useIsAdmin();
   const status = report.status;
   const active = isActive(status);
@@ -907,71 +893,23 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const resolveEvidence = useCallback(
     (ref: string, citedText?: string): EvidenceItem | null => {
       const ev = evidence.find(item => item.ref === ref);
-      const step =
-        steps.data?.find(candidate => (ev && candidate.id === ev.step_id) || candidate.ref === ref) ??
-        pages.data?.steps.find(candidate => candidate.ref === ref);
-
-      if (!step && !ev) return null;
-
-      if (step) {
-        const inlineResult =
-          step.concluded && step.full_result
-            ? step.full_result
-            : step.result || undefined;
-        const needsFetch =
-          step.id > 0 && (!inlineResult || (step.concluded === true && !step.full_result));
-        const facts =
-          (step.redacted ?? 0) > 0
-            ? [
-                {
-                  label: tEvidence('drawer.factLabels.redacted'),
-                  value: tEvidence('drawer.redacted', { count: step.redacted }),
-                },
-              ]
-            : undefined;
-
-        return {
-          ref,
-          tool: step.name,
-          args: step.arguments,
-          at: step.started_at,
-          durationMs: step.duration_ms,
-          status: step.status,
-          summary: ev?.finding || step.summary || step.error || '',
-          result: inlineResult,
-          loadFull: needsFetch
-            ? async () => {
-                const full = await fetchReportStep(report.id, step.id);
-                if (full.concluded && full.full_result) return full.full_result;
-                return full.result || full.error || '';
-              }
-            : undefined,
-          facts,
-          citedText: citedText || ev?.finding,
-        };
-      }
-
-      const fallbackEv = ev!;
-      return {
-        ref: fallbackEv.ref,
-        tool: fallbackEv.tool,
-        args: null,
-        at: report.finished_at ?? report.created_at,
-        durationMs: 0,
-        status: 'ok',
-        summary: fallbackEv.finding,
-        loadFull:
-          fallbackEv.step_id > 0
-            ? async () => {
-                const full = await fetchReportStep(report.id, fallbackEv.step_id);
-                if (full.concluded && full.full_result) return full.full_result;
-                return full.result || full.error || '';
-              }
-            : undefined,
-        citedText: citedText || fallbackEv.finding,
+      // Reused evidence may carry a new citation code. The stored step ID names its source.
+      const matches = (candidate: Step) => ev?.step_id ? candidate.id === ev.step_id : candidate.ref === ref;
+      const detail = steps.data?.find(matches);
+      if (detail) return evidenceRecord(ref, detail, ev, citedText);
+      const preview = pages.data?.steps.find(matches);
+      if (!preview && !ev) return null;
+      const stepId = ev?.step_id || preview?.id;
+      const item: EvidenceItem = preview ? evidenceRecord(ref, preview, ev, citedText) : {
+        ref, stepId, tool: ev!.tool, args: null, status: 'unknown', at: '', durationMs: 0,
+        summary: ev!.finding, citedText: citedText || ev!.finding, source: ev!.source,
       };
+      if (stepId && stepId > 0) {
+        item.loadFull = async () => evidenceRecord(ref, await fetchReportStep(report.id, stepId), ev, citedText);
+      }
+      return item;
     },
-    [evidence, pages.data?.steps, report.created_at, report.finished_at, report.id, steps.data, tEvidence],
+    [evidence, pages.data?.steps, report.id, steps.data],
   );
 
   const toggleEvidenceRow = (index: number) => {
@@ -1071,6 +1009,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
             {title} <span className="text-[13px] font-normal tabular-nums text-muted">#{report.id}</span>
           </h2>
           {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : status === 'confirmed' ? 'panel.humanConfirmed' : `status.${status}`)}</Badge>}
+          {historical && <Badge tone="neutral">{t('historyReadOnly')}</Badge>}
           {report.mode === 'algorithm_only' && <Badge tone="neutral">{t('algorithmOnly')}</Badge>}
           <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
@@ -1082,7 +1021,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 <ExternalLink size={12} aria-hidden />
               </Link>
             )}
-            {(complete || status === 'inconclusive') && <ReportFeedback reportId={report.id} />}
+            {!historical && (complete || status === 'inconclusive') && <ReportFeedback reportId={report.id} />}
             {canOperate && status !== 'skipped' && !active && !joinedAfter && !recurredAfter && !notDelivered && startRun}
           </div>
           <div className="investigation-runtime">
@@ -1210,11 +1149,14 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
 
                 {evidence.length > 0 && (
                   <div id="inv-evidence" tabIndex={-1} className="scroll-mt-4">
-                    <Heading>
-                      {complete ? t('evidence') : t('evidenceCollected')}
-                      <span className="ml-2 text-xs font-normal tabular-nums text-muted">{evidence.length}</span>
-                      <Truncated report={report} field="evidence" />
-                    </Heading>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
+                      <Heading>
+                        {complete ? t('evidence') : t('evidenceCollected')}
+                        <span className="ml-2 text-xs font-normal tabular-nums text-muted">{evidence.length}</span>
+                        <Truncated report={report} field="evidence" />
+                      </Heading>
+                      <CompareEvidence items={evidence} reportId={report.id} />
+                    </div>
                     <EvidenceSection
                       report={report}
                       items={evidence}
@@ -1426,7 +1368,7 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
     const next = reportAddress(location.search, hash, id);
     // The reader is already at the report: do not scroll the page under them.
     scrolledRef.current = `${incidentId}:${id ?? ''}:${next.hash === '#investigation' ? next.hash : ''}`;
-    void navigate(next, { replace: true, state: location.state, preventScrollReset: true });
+    void navigate(next, { replace: invalidLink, state: location.state, preventScrollReset: true });
   };
   // A running group report can move to another incident. Its old URL still names that report.
   const picked = reports.data && reportId !== reports.data.report?.id ? reportId : null;
@@ -1455,7 +1397,12 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
   const title = reportId === null ? t('panel.investigation') : t('panel.reportTitle', { id: reportId });
   const failure = (message: string, retry: () => void) => (
     <NeutralBox title={title}>
-      <EmptyState tone="bad" title={t('loadFailed')} action={<Button onClick={retry}>{t('retry')}</Button>}>{message}</EmptyState>
+      <EmptyState tone="bad" title={t('loadFailed')} action={
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {reportId !== null && <Button onClick={() => setViewId(null)}>{t('panel.showCurrent')}</Button>}
+          <Button onClick={retry}>{t('retry')}</Button>
+        </div>
+      }>{message}</EmptyState>
     </NeutralBox>
   );
 
