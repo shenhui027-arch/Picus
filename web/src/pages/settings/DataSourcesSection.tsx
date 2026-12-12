@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
 import { useComponents, useTimezone, type ComponentStatus } from '../../lib/session';
 import {
-  Badge, Button, EmptyState, IconButton, Panel, SkeletonRows, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, type Tone,
+  Badge, Button, EmptyState, IconButton, Panel, SkeletonRows, Spinner, StatusPill, Table, TableScroll, TBody, Td, Th, THead, toast, Tooltip, Tr, type Tone,
 } from '../../ui';
 import { savedDraft, useSources, useTestSource, type Source, type SourceKind, type UnboundSource } from './api';
 import { CapabilitiesPanel } from './CapabilitiesPanel';
@@ -44,36 +44,38 @@ export function DataSourcesSection() {
           <IconButton label={t('unbind.dismiss')} onClick={() => setUnbound([])} className="size-7 rounded-md"><X size={14} aria-hidden /></IconButton>
         </div>
       )}
-      <Panel title={t('title')} className="overflow-x-auto">
+      <Panel title={t('title')}>
         {sources.isPending && <SkeletonRows rows={5} label={t('loading')} />}
         {sources.isError && !sources.data && (
           <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void sources.refetch()}>{t('retry')}</Button>}>{sources.error.message}</EmptyState>
         )}
         {sources.data && sources.data.items.length === 0 && <EmptyState compact title={t('empty')} />}
         {sources.data && sources.data.items.length > 0 && (
-          <Table className="page-enter min-w-[760px]">
-            <THead>
-              <Tr>
-                <Th className="w-[24%]">{t('columns.name')}</Th>
-                <Th>{t('columns.url')}</Th>
-                <Th className="w-[12%]">{t('columns.auth')}</Th>
-                <Th className="w-[20%]">{t('columns.status')}</Th>
-                <Th className="w-20"><span className="sr-only">{t('columns.actions')}</span></Th>
-              </Tr>
-            </THead>
-            <TBody>
-              {sources.data.items.map(source => (
-                <SourceRow
-                  key={source.kind}
-                  source={source}
-                  status={byName.get(source.name)}
-                  statusLoading={components.isPending}
-                  selected={editing?.kind === source.kind}
-                  onEdit={() => { setRebind(null); setEditing(source); }}
-                />
-              ))}
-            </TBody>
-          </Table>
+          <TableScroll aria-label={t('title')}>
+            <Table className="settings-sources page-enter min-w-[760px]">
+              <THead>
+                <Tr>
+                  <Th className="w-[24%]">{t('columns.name')}</Th>
+                  <Th>{t('columns.url')}</Th>
+                  <Th className="w-[12%]">{t('columns.auth')}</Th>
+                  <Th className="w-[20%]">{t('columns.status')}</Th>
+                  <Th className="w-20"><span className="sr-only">{t('columns.actions')}</span></Th>
+                </Tr>
+              </THead>
+              <TBody>
+                {sources.data.items.map(source => (
+                  <SourceRow
+                    key={source.kind}
+                    source={source}
+                    status={byName.get(source.name)}
+                    statusLoading={components.isPending}
+                    selected={editing?.kind === source.kind}
+                    onEdit={() => { setRebind(null); setEditing(source); }}
+                  />
+                ))}
+              </TBody>
+            </Table>
+          </TableScroll>
         )}
       </Panel>
       <CapabilitiesPanel />
@@ -119,7 +121,7 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
   return (
     <Tr selected={selected} className="group">
       <Td>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">{source.name}</span>
           <Tooltip content={updated}>
             <span tabIndex={0} className="inline-flex">
@@ -141,16 +143,16 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
             ? <Tooltip content={source.url}><span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-code-fg">{source.url}</span></Tooltip>
             : <span className="text-dim">{t('notConfigured')}</span>}
       </Td>
-      <Td className="text-muted">{source.grafana_uid ? '—' : t(`auth.${source.auth_type}`)}</Td>
+      <Td className="text-muted"><span className="mr-1 text-xs text-dim sm:hidden">{t('columns.auth')}</span>{source.grafana_uid ? '—' : t(`auth.${source.auth_type}`)}</Td>
       <Td><LiveStatus status={status} loading={statusLoading} /></Td>
       <Td>
         <div className="flex items-center justify-end gap-0.5">
-          <IconButton label={source.url || source.grafana_uid ? t('test.run') : t('test.needsUrl')} disabled={test.isPending || !(source.url || source.grafana_uid)} onClick={run}>
+          <IconButton className="max-sm:size-9" label={source.url || source.grafana_uid ? t('test.run') : t('test.needsUrl')} disabled={test.isPending || !(source.url || source.grafana_uid)} onClick={run}>
             <span key={test.isPending ? 'busy' : outcome ?? 'idle'} className="ui-swap grid place-items-center">
               {test.isPending ? <Spinner /> : outcome === 'ok' ? <Check size={15} aria-hidden className="text-ok" /> : outcome === 'bad' ? <X size={15} aria-hidden className="text-bad" /> : <PlugZap size={15} aria-hidden />}
             </span>
           </IconButton>
-          <IconButton label={t('edit')} onClick={onEdit}><Pencil size={14} aria-hidden /></IconButton>
+          <IconButton className="max-sm:size-9" label={t('edit')} onClick={onEdit}><Pencil size={14} aria-hidden /></IconButton>
         </div>
       </Td>
     </Tr>

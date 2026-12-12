@@ -334,15 +334,15 @@ export function EdgeSection() {
   );
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex max-w-[1120px] flex-col gap-4">
       <Panel title={<span className="inline-flex items-center gap-1">{t('edge.enrollTitle')}<InfoTip>{t('edge.requirement')}</InfoTip></span>}>
         <Tabs defaultValue="host">
-          <TabsList aria-label={t('edge.methods.label')} className="px-3">
+          <TabsList aria-label={t('edge.methods.label')} className="px-[var(--panel-gutter)]">
             <TabsTrigger value="host" className="motion-fast transition-colors">{t('edge.methods.host')}</TabsTrigger>
             <TabsTrigger value="kubernetes" className="motion-fast transition-colors">{t('edge.methods.kubernetes')}</TabsTrigger>
             <TabsTrigger value="upgrade" className="motion-fast transition-colors">{t('edge.methods.upgrade')}</TabsTrigger>
           </TabsList>
-          <TabsContent value="host" className="pt-0">
+          <TabsContent value="host" className="pt-0!">
             <div className="flex flex-col gap-3 px-4 py-3.5">
               {addressField}
               {insecure && <WarningBanner title={t('edge.insecureTitle')}>{t('edge.insecureBody')}</WarningBanner>}
@@ -368,10 +368,10 @@ export function EdgeSection() {
               )}
             </div>
           </TabsContent>
-          <TabsContent value="kubernetes" className="pt-0">
+          <TabsContent value="kubernetes" className="pt-0!">
             <KubernetesInstall create={kubeCreate} nodes={kubeNodes} onNodesChange={setKubeNodes} socket={kubeSocket} onSocketChange={setKubeSocket} />
           </TabsContent>
-          <TabsContent value="upgrade" className="pt-0">
+          <TabsContent value="upgrade" className="pt-0!">
             {addressField && <div className="px-4 pt-3.5">{addressField}</div>}
             {server && <UpgradeCommand server={server} />}
           </TabsContent>

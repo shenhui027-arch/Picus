@@ -23,14 +23,14 @@ export function AccountSection() {
   return (
     <div className="flex max-w-[720px] flex-col gap-4">
       <Panel title={t('info.title')}>
-        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3.5 text-[13px]">
+        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-[var(--panel-gutter)] py-3.5 text-[13px]">
           <dt className="text-muted">{t('info.username')}</dt><dd className="break-all">{user.username}</dd>
           {user.display_name && <><dt className="text-muted">{t('info.displayName')}</dt><dd className="break-all">{user.display_name}</dd></>}
           <dt className="text-muted">{t('info.role')}</dt><dd>{tc(`roles.${user.role}`)}</dd>
         </dl>
       </Panel>
       <Panel title={t('language')}>
-        <div className="px-4 py-3.5">
+        <div className="px-[var(--panel-gutter)] py-3.5">
           <Select value={i18n.resolvedLanguage} onValueChange={code => void i18n.changeLanguage(code as Language)}>
             <SelectTrigger aria-label={t('language')} className="w-full max-w-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -42,7 +42,7 @@ export function AccountSection() {
       <BindPanel />
       {/* What else the change does is said on demand, not as a standing paragraph. */}
       <Panel title={t('password.title')} actions={<InfoTip side="left">{t('password.effect')}</InfoTip>}>
-        <div className="px-4 py-3.5">
+        <div className="px-[var(--panel-gutter)] py-3.5">
           <PasswordForm onDone={() => toast({ title: tp('updated'), tone: 'ok' })} />
         </div>
       </Panel>

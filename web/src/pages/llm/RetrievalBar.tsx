@@ -44,7 +44,7 @@ function usable(items: Provider[], capability: Capability) {
  */
 export function RetrievalBar({ items }: { items: Provider[] }) {
   return (
-    <div className="flex flex-col divide-y divide-line rounded-[10px] border border-line bg-panel">
+    <div className="flex flex-col divide-y divide-line rounded-[var(--radius-panel)] border border-line bg-panel">
       <RetrievalRow kind="embedding" items={items} />
       <RetrievalRow kind="rerank" items={items} />
     </div>
@@ -84,7 +84,7 @@ function RetrievalRow({ kind, items }: { kind: Kind; items: Provider[] }) {
         <InfoTip>{t(`retrieval.${kind}Tip`)}</InfoTip>
       </span>
       <Select value={configured ? String(config.model_id) : NONE} onValueChange={choose} disabled={query.isPending || query.isError || (groups.length === 0 && !configured)}>
-        <SelectTrigger id={id} aria-label={t(`retrieval.${kind}`)} className="w-full max-w-[260px] sm:w-[260px] [&>span]:min-w-0 [&>span]:truncate">
+        <SelectTrigger id={id} aria-label={t(`retrieval.${kind}`)} className="w-full sm:w-[260px] [&>span]:min-w-0 [&>span]:truncate">
           <SelectValue>
             {configured ? (
               <span className="flex min-w-0 items-baseline gap-2">
