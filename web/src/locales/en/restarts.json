@@ -10,7 +10,7 @@
   "hint_other": "Every time a service, container, pod or process here went down and was brought back in the last {{count}} days, however fast it recovered",
   "none_one": "No restarts in the last {{count}} day",
   "none_other": "No restarts in the last {{count}} days",
-  "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
+  "stale": "Refresh failed. Showing the last available data. Retrying automatically.",
   "showAll_one": "Show all {{count}}",
   "showAll_other": "Show all {{count}}",
   "showLess": "Show less",
@@ -74,43 +74,57 @@
     "count_only": "Only the restart count went up; the down time is unknown, the up time is when this run started"
   },
   "form": {
-    "systemd": "services",
-    "container": "containers",
-    "process": "processes",
-    "pod": "pods"
+    "systemd": "Services",
+    "container": "Containers",
+    "process": "Processes",
+    "pod": "Pods"
   },
   "coverage": {
-    "through": "Synced through {{time}}. Later records may still be in transit.",
     "line": "{{form}} on {{host}}: {{reason}}",
-    "partial": "Some restarts may be missing.",
-    "partialEmpty": "Incomplete restart data. No restarts were recorded during the monitored period.",
-    "blind": "Incomplete restart data",
+    "partial": "Collection details · Partial coverage",
     "unknown": "Nothing here is linked to an object whose restarts can be observed",
     "reason": {
       "unreported": "has not reported yet",
       "journal_denied": "the Edge cannot read the system journal (not in the systemd-journal group)",
       "journal_missing": "no journalctl",
       "stream_failed": "the event stream broke; retrying",
-      "events_unsupported": "the runtime has no event stream; only records derived from Kubernetes",
+      "events_unsupported": "The container runtime does not support event streams",
       "runtime_not_found": "no container runtime found",
       "unsupported_os": "not supported on this system",
       "not_applicable": "none here",
       "edge_outdated": "the Edge is too old; upgrade it to observe",
-      "not_observed_yet": "collection data is missing for this period",
-      "not_pulled": "not read since (the Edge is offline or the cluster cannot be read)",
-      "gap_edge_down": "a stretch while the Edge was not running",
+      "not_observed_yet": "No history before collection began",
+      "not_pulled": "Latest collection progress unavailable",
+      "gap_edge_down": "Edge was offline",
       "gap_journal_rotated": "the journal was rotated and cannot be read back",
-      "gap_stream_failed": "a stretch while the event stream was broken",
+      "gap_stream_failed": "Event stream interrupted",
       "gap_buffer_lost": "a stretch whose records were dropped from a full buffer",
-      "gap_state_reset": "watching started over at {{time}}; the gap before it is not covered",
-      "read_failed": "cannot read the listening processes",
+      "gap_state_reset": "History interrupted by a collector reset",
+      "read_failed": "Failed to read collection data",
       "list_truncated": "too many objects in the cluster; only part was read",
-      "gap_pull_failed": "the cluster could not be read",
-      "retention": "older than the retention; records were cleaned up",
-      "collection_started": "no data before {{time}}"
+      "gap_pull_failed": "Cluster access interrupted",
+      "retention": "Outside the retention period",
+      "gap_read_failed": "Collection failed during part of the window",
+      "gap_list_truncated": "The pod list was incomplete during part of the window"
     },
     "localLine": "{{form}}: {{reason}}",
-    "missingData": "Data for {{form}} is missing for the selected period."
+    "observed": "Collection details · Full coverage",
+    "unobservable": "Collection details · No verified coverage",
+    "syncing": "Collection details · Through {{time}}",
+    "first": "First collected",
+    "last": "Last observed",
+    "intervals": "Coverage",
+    "unknownTime": "Unknown",
+    "noInterval": "No verified interval",
+    "verify": "How to verify",
+    "check": {
+      "history": "Check earlier restarts in the host or cluster logs.",
+      "systemd": "Check Edge connectivity, journal permissions and service unit status.",
+      "container": "Check the container runtime, event stream and Edge access permissions.",
+      "process": "Check Edge connectivity and permission to read listening processes.",
+      "pod": "Check cluster connectivity, permission to list pods and container restart counts.",
+      "retention": "Check the restart retention period and archived logs."
+    }
   },
   "mark": {
     "label_one": "Restarted {{count}} time in the last 24 hours",
@@ -129,8 +143,8 @@
   "capped_other": "Showing the latest {{count}} of {{total}}",
   "capped_one": "Showing the latest {{count}} of {{total}}",
   "observers": {
-    "on": "watched",
-    "reduced": "unit properties only",
+    "on": "Collection supported",
+    "reduced": "Limited collection",
     "mode": {
       "journal": "journal",
       "properties": "unit polling"
@@ -139,6 +153,7 @@
     "none": "Not reported yet",
     "notApplicable": "None applicable",
     "whyDetail": "{{reason}}: {{detail}}",
-    "retry": "Retry"
+    "retry": "Retry",
+    "propertiesHint": "The journal is unavailable. Edge reads unit properties every 15 seconds. Before systemd 235, each poll records at most one restart per unit."
   }
 }

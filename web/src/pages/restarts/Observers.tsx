@@ -13,7 +13,7 @@ export function observerLook(o: RestartObserver, t: ReturnType<typeof useTransla
   const code = o.reason.replaceAll(':', '_');
   const reason = !o.observable && o.reason ? t(`coverage.reason.${code}`, { defaultValue: o.reason }) : '';
   const why = o.observable
-    ? o.detail
+    ? mode === 'properties' ? t('observers.propertiesHint') : o.detail
     : reason && o.detail ? t('observers.whyDetail', { reason, detail: o.detail }) : reason || o.detail;
   const state = !o.observable
     ? t('observers.off')
