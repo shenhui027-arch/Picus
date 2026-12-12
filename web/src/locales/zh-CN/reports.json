@@ -642,8 +642,11 @@
   },
   "blocks": {
     "interpolatedValue": "已校对实测数值：{{value}}",
-    "clickToInspectRef": "点击定位对应依据",
-    "moreRefs": "展开其余 {{count}} 条引用",
+    "clickToInspectRef": "定位到依据",
+    "reference": "引用",
+    "refIndex": "引用 [{{index}}]",
+    "refCount": "{{count}} 条引用",
+    "refUnavailable": "此报告中没有可定位的依据",
     "allRefs": "全部引用（{{count}}）",
     "collapse": "收起",
     "expandFull": "展开全文",

@@ -17,7 +17,7 @@ import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import type { LineSeriesVisual } from './chart/buildOption';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
-  TIMELINE_RAIL_MAX,
+  canUseTimelineRail,
   TIMELINE_VERTICAL_CAP,
   topologyShape,
 } from './dashLayout';
@@ -430,7 +430,7 @@ function eventDotClass(kind: string): string {
   }
 }
 
-/** Event timeline: horizontal rail when <= 6 points in wide containers, otherwise a vertical list that splits into columns with the card width (capped at 12 rows when interactive). */
+/** Keep cited events in a single reading order; adjacent events share a minute label. */
 export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
@@ -463,7 +463,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
     return sameDay ? abs.slice(11, 16) : sameYear ? abs.slice(5, 16) : abs;
   };
 
-  const useHorizontal = events.length <= TIMELINE_RAIL_MAX;
+  const useHorizontal = canUseTimelineRail(events);
   const showHoriz = events.length >= 5 ? 'hidden @[560px]:block' : 'hidden @[460px]:block';
   const showVert = events.length >= 5 ? '@[560px]:hidden' : '@[460px]:hidden';
   const verticalCap = TIMELINE_VERTICAL_CAP;
@@ -490,7 +490,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
               return (
                 <div key={`${event.at}-${idx}`} className="relative z-[1] flex min-w-0 flex-1 flex-col items-center text-center">
                   {staticMode ? dot : (
-                    <Tooltip content={`${fullClock}${event.ref ? ` · ${event.ref}` : ''}`}>
+                    <Tooltip content={fullClock}>
                       {dot}
                     </Tooltip>
                   )}
@@ -515,41 +515,30 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
         </div>
       )}
 
-      {/* A long list runs in newspaper columns once the card is wide enough, so it grows sideways before it grows tall. */}
-      <ol
-        className={cx(
-          'm-0 list-none p-0',
-          useHorizontal
-            ? cx('flex flex-col gap-1.5', showVert)
-            : 'gap-x-8 @[640px]:columns-2 @[980px]:columns-3 [&>li]:mb-1.5 [&>li]:break-inside-avoid',
-        )}
-      >
+      <ol className={cx('m-0 list-none p-0', useHorizontal && showVert)}>
         {visibleVertical.map((event, idx) => {
           const iso = new Date(event.at).toISOString();
+          const fullTime = formatClock(iso, timezone, true);
+          const sameMinute = idx > 0 && Math.floor(event.at / 60000) === Math.floor(visibleVertical[idx - 1].at / 60000);
           const label = resolveTimelineEvent(event, eventFallback);
-          const timeEl = (
-            <time
-              dateTime={iso}
-              title={formatClock(iso, timezone, true)}
+          return (
+            <li
+              key={`${event.at}-${idx}`}
+              title={fullTime}
               className={cx(
-                'shrink-0 whitespace-nowrap tabular-nums lining-nums text-dim',
-                sameDay ? 'min-w-[44px]' : 'min-w-[88px]',
+                'flex items-start gap-2.5 text-[13px] leading-6',
+                idx > 0 && !sameMinute && 'mt-1.5 border-t border-line pt-1.5',
               )}
             >
-              {formatEventTime(event.at)}
-            </time>
-          );
-          return (
-            <li key={`${event.at}-${idx}`} className="flex items-start gap-2.5 text-[12px] leading-5">
-              <span aria-hidden className={cx('mt-1.5 size-2 shrink-0 rounded-full ring-2', eventDotClass(event.kind))} />
-              {staticMode ? timeEl : (
-                <Tooltip content={formatClock(iso, timezone, true)}>
-                  {timeEl}
-                </Tooltip>
-              )}
+              <span className={cx('shrink-0 text-[12px] font-medium tabular-nums text-muted', sameDay ? 'w-10' : sameYear ? 'w-20' : 'w-28')}>
+                <time dateTime={iso} title={fullTime} aria-label={fullTime} className={cx(sameMinute && 'sr-only')}>
+                  {formatEventTime(event.at)}
+                </time>
+              </span>
+              <span aria-hidden className={cx('mt-2 size-2 shrink-0 rounded-full', eventDotClass(event.kind))} />
               <span className="min-w-0 flex-1 break-words text-fg">
                 {label}
-                {event.ref && <RefChips refs={[event.ref]} maxVisible={1} />}
+                {event.ref && <RefChips refs={[event.ref]} />}
               </span>
             </li>
           );

@@ -133,21 +133,15 @@ export function topologyShape(data: TopologyBlockData): TopologyShape {
   };
 }
 
-/* ---------- Timeline columns (shared with the timeline block renderer) ---------- */
+/* ---------- Timeline (shared with the timeline block renderer) ---------- */
 
-/** Up to this many events fit a horizontal rail; beyond it the list runs in newspaper columns. */
-export const TIMELINE_RAIL_MAX = 6;
-export const TIMELINE_TWO_COL_PX = 640;
-export const TIMELINE_THREE_COL_PX = 980;
+/** Only short, uncited timelines fit a horizontal rail without hiding source controls. */
+export function canUseTimelineRail(events: NonNullable<TimelineBlockData['events']>): boolean {
+  return events.length <= 6 && !events.some(event => event.ref);
+}
+
 /** Rows shown before "show more" in the interactive view. */
 export const TIMELINE_VERTICAL_CAP = 12;
-
-function timelineColumns(count: number, bodyWidth: number): number {
-  if (count <= TIMELINE_RAIL_MAX) return 1;
-  if (bodyWidth >= TIMELINE_THREE_COL_PX) return 3;
-  if (bodyWidth >= TIMELINE_TWO_COL_PX) return 2;
-  return 1;
-}
 
 /* ---------- Heights ---------- */
 
@@ -241,10 +235,13 @@ export function estimateBodyHeight(block: ResolvedBlock, span: number, container
     case 'timeline': {
       const events = (data as TimelineBlockData).events ?? [];
       if (events.length === 0 || hasPhaseTimeline(events)) return null;
-      if (events.length <= TIMELINE_RAIL_MAX && width >= (events.length >= 5 ? 560 : 460)) return 76;
-      const cols = timelineColumns(events.length, width);
-      const shown = Math.min(events.length, TIMELINE_VERTICAL_CAP);
-      return Math.ceil(shown / cols) * 26 + (events.length > shown ? 24 : 0);
+      if (canUseTimelineRail(events) && width >= (events.length >= 5 ? 560 : 460)) return 76;
+      const shown = events.slice(0, TIMELINE_VERTICAL_CAP);
+      return shown.reduce((height, event, i) => {
+        const newMinute = i > 0 && Math.floor(event.at / 60000) !== Math.floor(shown[i - 1].at / 60000);
+        const lines = textLines(event.label, width - (event.ref ? 140 : 72));
+        return height + lines * 24 + (newMinute ? 13 : 0);
+      }, events.length > shown.length ? 24 : 0);
     }
     case 'ranking': {
       const rank = data as RankingBlockData;

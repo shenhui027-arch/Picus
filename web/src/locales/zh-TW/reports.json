@@ -642,8 +642,11 @@
   },
   "blocks": {
     "interpolatedValue": "已校對實測數值：{{value}}",
-    "clickToInspectRef": "點選定位對應依據",
-    "moreRefs": "展開其餘 {{count}} 條引用",
+    "clickToInspectRef": "定位到依據",
+    "reference": "引用",
+    "refIndex": "引用 [{{index}}]",
+    "refCount": "{{count}} 條引用",
+    "refUnavailable": "此報告中沒有可定位的依據",
     "allRefs": "全部引用（{{count}}）",
     "collapse": "收起",
     "expandFull": "展開全文",

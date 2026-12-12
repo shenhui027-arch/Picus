@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -13,6 +13,7 @@ export interface RefSourceMeta {
   kind: string;
   finding?: string;
   state?: string;
+  inspect?: () => void;
   evidence?: EvidenceRowData;
   meta?: SnapshotSource['meta'];
 }
@@ -23,7 +24,7 @@ export interface PageRenderContextValue {
   period?: { start: string; end: string };
   timezone?: string;
   onInspectRef?: (ref: string) => void;
-  highlightedRef?: string | null;
+  highlightedEvidence?: { row: EvidenceRowData };
   staticMode?: boolean;
   exportTheme?: 'light' | 'dark';
   prerenderedCharts?: Map<string, PrerenderedChart>;
@@ -83,167 +84,128 @@ export function InterpolatedText({
   );
 }
 
-function citationIndexNumber(
-  refId: string,
-  refIndexMap: Map<string, number> | undefined,
-  fallbackIndex: number,
-): string {
-  const mapped = refIndexMap?.get(refId);
-  if (mapped !== undefined) return String(mapped);
-  const match = /^(?:m\d+:)?E(\d+)$/.exec(refId);
-  if (match) return match[1];
-  return String(fallbackIndex + 1);
+/** A snapshot source can outlive the corresponding evidence, including on the incident page. */
+export function referenceAction(ref: string, meta?: RefSourceMeta, onInspectRef?: (ref: string) => void) {
+  if (onInspectRef && (meta?.evidence || meta?.finding !== undefined)) return () => onInspectRef(ref);
+  return meta?.inspect;
 }
 
-function RefBadge({
-  refId,
-  indexLabel,
-  meta,
-  onInspect,
-  variant = 'sup',
-}: {
-  refId: string;
-  indexLabel: string;
-  meta?: RefSourceMeta;
-  onInspect?: (ref: string) => void;
-  variant?: 'sup' | 'label';
-}) {
-  const { t } = useTranslation('reports');
-  const formatFinding = useEvidenceFinding();
-  const toolLabel = useEvidenceToolLabel();
-  const detail = meta?.evidence ? formatFinding(meta.evidence) : meta?.finding;
-  const tooltip = (
-    <span className="flex flex-col gap-0.5">
-      <span className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-fg">
-        <span>{`[${indexLabel}] ${refId}`}</span>
-        {meta?.kind && <span className="font-sans font-normal text-muted">· {toolLabel(meta.kind)}</span>}
-      </span>
-      {detail && <span className="line-clamp-3 text-[11px] leading-4 text-muted">{detail}</span>}
-      {onInspect && <span className="text-[11px] text-accent-fg">{t('blocks.clickToInspectRef')}</span>}
-    </span>
-  );
-
-  const badgeClass =
-    variant === 'label'
-      ? 'motion-fast inline-flex items-center rounded-xs px-0.5 text-[11px] font-medium leading-none tabular-nums lining-nums text-dim transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-fg'
-      : 'motion-fast inline-flex items-baseline rounded-xs px-0.5 text-[11px] font-medium leading-none tabular-nums lining-nums text-accent-fg transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-fg';
-
-  const display = variant === 'label' ? `[${indexLabel}]` : indexLabel;
-
-  if (onInspect) {
-    return (
-      <Tooltip content={tooltip}>
-        <button type="button" aria-label={refId} onClick={() => onInspect(refId)} className={cx(badgeClass, 'cursor-pointer')}>
-          {display}
-        </button>
-      </Tooltip>
-    );
-  }
-  return (
-    <Tooltip content={tooltip}>
-      <span tabIndex={0} aria-label={refId} className={badgeClass}>
-        {display}
-      </span>
-    </Tooltip>
-  );
-}
-
-/** Shows up to 2 compact superscript citation indices and folds the rest into a `+N` popover. */
+/** Keep a single reading target per citation group, including on narrow screens. */
 export function RefChips({
   refs,
-  maxVisible = 2,
-  variant = 'sup',
-  className = '',
+  sourceRow = false,
+  className,
 }: {
   refs?: string[] | null;
-  maxVisible?: number;
-  variant?: 'sup' | 'label';
+  sourceRow?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation('reports');
   const { sources, refIndexMap, onInspectRef, staticMode } = usePageRenderContext();
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
-  if (!refs || refs.length === 0 || staticMode) return null;
+  const [open, setOpen] = useState(false);
+  const selection = useRef<(() => void) | undefined>(undefined);
+  if (!refs?.length || staticMode) return null;
   const unique = [...new Set(refs.filter(ref => ref && !ref.startsWith('workflow_step:')))];
-  if (unique.length === 0) return null;
+  if (!unique.length) return null;
 
-  const shown = unique.slice(0, maxVisible);
-  const rest = unique.slice(maxVisible);
-  const Wrapper = variant === 'label' ? 'span' : 'sup';
+  const actionFor = (ref: string) => sourceRow ? undefined : referenceAction(ref, sources.get(ref), onInspectRef);
+  const first = unique[0];
+  const index = refIndexMap ? refIndexMap.get(first) : /^(?:m\d+:)?E(\d+)$/.exec(first)?.[1];
+  const single = unique.length === 1;
+  const label = single
+    ? index ? t('blocks.refIndex', { index }) : t('blocks.reference')
+    : t('blocks.refCount', { count: unique.length });
+  const triggerClass = cx(
+    'motion-fast inline-flex min-h-6 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded px-1.5 align-baseline text-[12px] font-medium leading-4 tabular-nums transition-colors hover:bg-selected focus-visible:outline-2 focus-visible:outline-accent-fg data-[state=open]:bg-selected pointer-coarse:min-h-9 print:hidden',
+    sourceRow ? 'text-muted' : 'ms-1 text-accent-fg',
+    className,
+  );
 
+  const inspect = single && actionFor(first);
+  if (inspect) {
+    const meta = sources.get(first);
+    const finding = meta?.evidence ? formatFinding(meta.evidence) : meta?.finding;
+    return (
+      <Tooltip content={
+        <span className="flex flex-col gap-1">
+          <span className="break-all font-mono">{first}{meta?.kind && ` · ${toolLabel(meta.kind)}`}</span>
+          {finding && <span className="line-clamp-3">{finding}</span>}
+          <span className="text-accent-fg">{t('blocks.clickToInspectRef')}</span>
+        </span>
+      }>
+        <button type="button" data-export-hide="" className={triggerClass} onClick={inspect}
+          aria-label={`${label} · ${first} · ${t('blocks.clickToInspectRef')}`}>
+          {label}
+        </button>
+      </Tooltip>
+    );
+  }
+
+  const title = t('blocks.allRefs', { count: unique.length });
   return (
-    <Wrapper
-      data-export-hide=""
-      className={cx(
-        variant === 'label'
-          ? 'inline-flex flex-wrap items-center gap-1 align-middle print:hidden'
-          : 'ml-0.5 inline-flex flex-wrap items-baseline gap-1 align-super font-normal leading-none print:hidden',
-        className,
-      )}
-    >
-      {shown.map((ref, idx) => (
-        <RefBadge
-          key={ref}
-          refId={ref}
-          indexLabel={citationIndexNumber(ref, refIndexMap, idx)}
-          meta={sources.get(ref)}
-          onInspect={onInspectRef}
-          variant={variant}
-        />
-      ))}
-      {rest.length > 0 && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-label={t('blocks.moreRefs', { count: rest.length })}
-              className="motion-fast inline-flex cursor-pointer items-baseline rounded-xs px-0.5 text-[11px] font-medium leading-none tabular-nums text-dim transition-colors hover:text-fg"
-            >
-              +{rest.length}
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-72 p-2.5">
-            <p className="mb-1.5 text-[11px] font-medium text-dim">{t('blocks.allRefs', { count: unique.length })}</p>
-            <ul className="m-0 flex max-h-56 list-none flex-col divide-y divide-line overflow-y-auto p-0">
-              {unique.map((ref, idx) => {
-                const meta = sources.get(ref);
-                const indexLabel = citationIndexNumber(ref, refIndexMap, idx);
-                const content = (
-                  <>
-                    <span className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-semibold tabular-nums text-accent-fg">{`[${indexLabel}]`}</span>
-                      <span className="font-mono text-[11px] text-fg">{ref}</span>
-                      {meta?.kind && <span className="text-[11px] text-dim">{toolLabel(meta.kind)}</span>}
-                    </span>
-                    {(meta?.evidence || meta?.finding) && (
-                      <span className="line-clamp-2 text-[12px] leading-4 text-muted">
-                        {meta.evidence ? formatFinding(meta.evidence) : meta.finding}
-                      </span>
-                    )}
-                  </>
-                );
-                return (
-                  <li key={ref} className="py-1.5 first:pt-0 last:pb-0">
-                    {onInspectRef ? (
-                      <button
-                        type="button"
-                        onClick={() => onInspectRef(ref)}
-                        className="flex w-full flex-col items-start gap-0.5 text-left hover:text-accent-fg"
-                      >
-                        {content}
-                      </button>
-                    ) : (
-                      <div className="flex flex-col items-start gap-0.5">{content}</div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </PopoverContent>
-        </Popover>
-      )}
-    </Wrapper>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" data-export-hide="" className={cx(triggerClass, 'group/ref')}
+          aria-label={single ? `${label} · ${first}` : label}>
+          {label}
+          <ChevronDown size={12} aria-hidden className="motion-fast transition-transform group-data-[state=open]/ref:rotate-180" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label={title}
+        className="flex max-h-[min(24rem,var(--radix-popover-content-available-height))] w-80 flex-col p-1.5"
+        onCloseAutoFocus={event => {
+          if (!selection.current) return;
+          event.preventDefault();
+          selection.current();
+          selection.current = undefined;
+        }}
+      >
+        <p className="m-0 border-b border-line px-2 py-1.5 text-[12px] font-medium text-muted">{title}</p>
+        <ul className="m-0 min-h-0 list-none divide-y divide-line overflow-y-auto overscroll-contain p-0">
+          {unique.map(ref => {
+            const meta = sources.get(ref);
+            const refIndex = refIndexMap?.get(ref);
+            const action = actionFor(ref);
+            const finding = meta?.evidence ? formatFinding(meta.evidence) : meta?.finding;
+            const content = (
+              <>
+                <span className="flex flex-wrap items-center gap-x-2">
+                  {refIndex && <span className="font-semibold tabular-nums text-accent-fg">[{refIndex}]</span>}
+                  <code className="break-all text-[12px] text-fg">{ref}</code>
+                  {meta?.kind && <span className="break-words text-muted">{toolLabel(meta.kind)}</span>}
+                </span>
+                {finding && <span className="line-clamp-3 break-words text-muted">{finding}</span>}
+                {action ? (
+                  <span className="inline-flex items-center gap-1 text-accent-fg">
+                    {t('blocks.clickToInspectRef')} <ChevronRight size={12} aria-hidden />
+                  </span>
+                ) : !meta?.evidence && <span className="text-muted">{t('blocks.refUnavailable')}</span>}
+              </>
+            );
+            const rowClass = 'flex w-full flex-col gap-0.5 px-2 py-2 text-left text-[12px] leading-4';
+            return (
+              <li key={ref}>
+                {action ? (
+                  <button
+                    type="button"
+                    className={cx(rowClass, 'cursor-pointer rounded hover:bg-panel-2 focus-visible:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-fg')}
+                    onClick={() => {
+                      selection.current = action;
+                      setOpen(false);
+                    }}
+                  >
+                    {content}
+                  </button>
+                ) : <div className={rowClass}>{content}</div>}
+              </li>
+            );
+          })}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -364,12 +326,12 @@ export function BlockFold({
   borderless?: boolean;
   children: ReactNode;
 }) {
-  const { staticMode } = usePageRenderContext();
+  const { staticMode, highlightedEvidence } = usePageRenderContext();
   const [open, setOpen] = useState(defaultOpen);
   const panelId = useId();
   useEffect(() => {
     if (defaultOpen) setOpen(true);
-  }, [defaultOpen]);
+  }, [defaultOpen, highlightedEvidence]);
   const titleColor = tone === 'warn' ? 'text-warn' : tone === 'ok' ? 'text-ok' : 'text-muted';
   const wrapClass = borderless ? 'border-t border-line pt-2' : 'rounded-lg border border-panel-2 bg-bg/40';
   const headStaticClass = borderless
