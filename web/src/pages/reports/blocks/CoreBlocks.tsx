@@ -7,6 +7,7 @@ import {
   ExternalLink,
   HelpCircle,
   Info,
+  LineChart,
   Minus,
   ShieldAlert,
   Terminal,
@@ -1223,6 +1224,23 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
           <span className="shrink-0 text-xs text-muted">{t('blocks.summaryOnly')}</span>
         )}
         <RefChips refs={refs} sourceRow className="shrink-0 @max-[460px]:ms-auto" />
+        {refs.map(ref => {
+          const chart = sources.get(ref)?.chart;
+          return chart && (
+            <button
+              key={ref}
+              type="button"
+              data-export-hide=""
+              data-chart-target={chart.key}
+              aria-label={`${t('blocks.goToChart')} · ${ref} · ${chart.title}`}
+              onClick={chart.open}
+              className="inline-flex min-h-6 items-center gap-1 text-xs text-accent-fg hover:underline focus-visible:outline-accent-fg print:hidden"
+            >
+              <LineChart size={13} aria-hidden />
+              {refs.length > 1 ? ref : t('blocks.goToChart')}
+            </button>
+          );
+        })}
         {!staticMode && hasDetail && (
           <button
             type="button"

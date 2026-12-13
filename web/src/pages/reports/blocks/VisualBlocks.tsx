@@ -1,11 +1,11 @@
-import { ChevronRight, ExternalLink, Search } from 'lucide-react';
+import { ChevronRight, ExternalLink, LineChart, Search } from 'lucide-react';
 import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { dayKey, formatClock, formatDateTime } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
-import { Badge, CopyButton, Expand, Tooltip, type Tone } from '../../../ui';
+import { Badge, CopyButton, Expand, Table, TableScroll, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { hasMixedEvidence } from '../../investigate/RcaEvidence';
 import { formatSpan } from '../../investigate/format';
@@ -34,6 +34,7 @@ import type {
   RcaCandidateItem,
   RcaSupportItem,
   TimelineBlockData,
+  TimelineEvent,
   TopologyBlockData,
   TopologyNodeCard,
   ValueRankingItem,
@@ -57,6 +58,57 @@ function asSupport(item: RcaSupportItem | string): RcaSupportItem {
   return typeof item === 'string' ? { text: item } : item;
 }
 
+function signalRank(item: RcaCandidateItem, signal: string) {
+  const rank = item.ranks?.[signal];
+  return rank && rank > 0 && !item.neutral_signals?.includes(signal) ? rank : undefined;
+}
+
+/** Only compare differing observations. A neutral signal's rank is a placeholder. */
+function CandidateComparison({ items }: { items: RcaCandidateItem[] }) {
+  const { t } = useTranslation('reports');
+  const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const { timezone, exportMeta } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const tz = exportMeta?.timezone || timezone || siteTz;
+  const starts = items.map(item => item.onset?.start && Number.isFinite(Date.parse(item.onset.start)) ? item.onset.start : undefined);
+  const crossDay = new Set(starts.flatMap(at => at ? [dayKey(at, tz)] : [])).size > 1;
+  const columns = [
+    { label: tInv('onset'), values: starts.map(at => at && formatClock(at, tz, crossDay)) },
+    ...rcaDims.map(dim => ({
+      label: tInv(`signal.${dim}`),
+      values: items.map(item => {
+        const rank = signalRank(item, dim);
+        return rank ? `#${rank}` : undefined;
+      }),
+    })),
+    { label: tInv('supports'), values: items.map(item => item.supports?.length) },
+    { label: tInv('against'), values: items.map(item => item.against?.length) },
+  ].filter(column => column.values.some(value => value !== column.values[0]));
+  if (!columns.length) return null;
+  return (
+    <TableScroll aria-label={t('ranking.comparison')}>
+      <Table data-candidate-comparison="" density="compact">
+        <THead>
+          <Tr>
+            <Th scope="col" className="sticky left-0 bg-panel-2">{t('ranking.candidate')}</Th>
+            {columns.map(col => <Th key={col.label} scope="col" align="right">{col.label}</Th>)}
+          </Tr>
+        </THead>
+        <TBody>
+          {items.map((item, index) => (
+            <Tr key={item.id ?? index}>
+              <Th scope="row" className="sticky left-0 min-w-24 max-w-40 bg-panel text-left font-medium whitespace-normal! [overflow-wrap:anywhere]">
+                {item.object || item.id || tInv('unknown')}
+              </Th>
+              {columns.map(col => <Td key={col.label} className="text-right">{col.values[index] ?? '—'}</Td>)}
+            </Tr>
+          ))}
+        </TBody>
+      </Table>
+    </TableScroll>
+  );
+}
+
 function RcaCandidateRow({
   index,
   item,
@@ -75,7 +127,6 @@ function RcaCandidateRow({
     (item.coverage ?? 0) > 0 ||
     Boolean(item.ranks && Object.values(item.ranks).some(v => typeof v === 'number' && v > 0));
   const [open, setOpen] = useState(item.status === 'adopted');
-  const neutral = new Set(item.neutral_signals ?? []);
   const barVal = typeof item.bar === 'number' && item.bar > 0 ? item.bar : null;
   const barPct = barVal !== null && maxBar > 0 ? Math.max(8, Math.round((barVal / maxBar) * 100)) : 0;
 
@@ -129,14 +180,13 @@ function RcaCandidateRow({
         {hasRanks && (
           <div className="hidden items-center gap-1 sm:flex" aria-hidden>
             {rcaDims.map(dim => {
-              const rank = item.ranks?.[dim];
-              const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
+              const rank = signalRank(item, dim);
               const dotEl = (
                 <span
                   key={dim}
                   className={cx(
                     'size-1.5 rounded-full',
-                    known ? 'bg-accent-fg' : 'bg-line-strong',
+                    rank ? 'bg-accent-fg' : 'bg-line-strong',
                   )}
                 />
               );
@@ -144,7 +194,7 @@ function RcaCandidateRow({
               return (
                 <Tooltip
                   key={dim}
-                  content={`${tInv(`signal.${dim}`)}: ${known ? `#${rank}` : tInv('unknown')}`}
+                  content={`${tInv(`signal.${dim}`)}: ${rank ? `#${rank}` : tInv('unknown')}`}
                 >
                   {dotEl}
                 </Tooltip>
@@ -173,13 +223,12 @@ function RcaCandidateRow({
             {t('ranking.coverage', { count: item.coverage ?? 0, total: 5 })}
           </span>
           {rcaDims.map(dim => {
-            const rank = item.ranks?.[dim];
-            const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
+            const rank = signalRank(item, dim);
             return (
               <span key={dim} className="inline-flex items-center gap-1">
                 <span className="text-dim">{tInv(`signal.${dim}`)}</span>
-                <span className={cx('tabular-nums lining-nums', known ? 'font-semibold text-fg' : 'text-dim')}>
-                  {known ? `#${rank}` : tInv('unknown')}
+                <span className={cx('tabular-nums lining-nums', rank ? 'font-semibold text-fg' : 'text-dim')}>
+                  {rank ? `#${rank}` : tInv('unknown')}
                 </span>
               </span>
             );
@@ -339,6 +388,7 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
         {data.ambiguous_scope && data.ambiguous_scope.length > 0 && (
           <p className="m-0 text-[12px] text-warn">{tInv('reason.ambiguous_scope')}</p>
         )}
+        {!staticMode && data.verdict === 'candidates' && items.length > 1 && <CandidateComparison items={items} />}
         {items.length === 0 ? (
           <p className="m-0 text-[13px] text-dim">{tInv('noCandidates')}</p>
         ) : (
@@ -432,7 +482,7 @@ export function isQueryBoundary(event: { kind: string }) {
 export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
-  const { timezone: pageTz, staticMode, exportMeta, investigation } = usePageRenderContext();
+  const { timezone: pageTz, staticMode, exportMeta, investigation, eventLinks, selectedEvent } = usePageRenderContext();
   const siteTz = useTimezone();
   const timezone = exportMeta?.timezone || pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [showAll, setShowAll] = useState(false);
@@ -478,8 +528,32 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const showVert = events.length >= 5 ? '@[560px]:hidden' : '@[460px]:hidden';
   const verticalCap = TIMELINE_VERTICAL_CAP;
   const canFoldVertical = !staticMode && !useHorizontal && events.length > verticalCap;
-  const visibleVertical = canFoldVertical && !showAll ? events.slice(0, verticalCap) : events;
+  const selectedIndex = selectedEvent ? events.indexOf(selectedEvent) : -1;
+  const visibleVertical = canFoldVertical && !showAll ? events.slice(0, Math.max(verticalCap, selectedIndex + 1)) : events;
   const eventFallback = staticMode ? t('table.values.unknown') : undefined;
+  const eventTime = (event: TimelineEvent, sameMinute = false) => {
+    const link = eventLinks?.get(event);
+    const fullTime = formatClock(event.at, timezone, true);
+    const time = (
+      <time dateTime={new Date(event.at).toISOString()} title={fullTime} aria-label={fullTime}
+        className={cx(sameMinute && !link && 'sr-only', 'whitespace-nowrap tabular-nums')}>
+        {formatEventTime(event.at)}
+      </time>
+    );
+    return link ? (
+      <button
+        type="button"
+        data-event-id={link.id}
+        data-event-at={event.at}
+        aria-label={`${t('blocks.goToChart')} · ${fullTime} · ${resolveTimelineEvent(event)}`}
+        aria-pressed={event === selectedEvent}
+        onClick={link.showChart}
+        className="inline-flex min-h-6 items-center gap-1 rounded text-accent-fg hover:underline focus-visible:outline-accent-fg aria-pressed:bg-selected"
+      >
+        {time}<LineChart size={12} aria-hidden />
+      </button>
+    ) : time;
+  };
 
   return (
     <div className="@container flex flex-col gap-2">
@@ -488,12 +562,11 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
           <div className="relative flex w-full items-start justify-between gap-2 pt-1">
             <div aria-hidden className="absolute left-4 right-4 top-[13px] h-px bg-line-strong" />
             {events.map((event, idx) => {
-              const iso = new Date(event.at).toISOString();
-              const fullClock = formatClock(iso, timezone, true);
+              const fullClock = formatClock(event.at, timezone, true);
               const label = resolveTimelineEvent(event, eventFallback);
               const dot = (
                 <span
-                  tabIndex={staticMode ? undefined : 0}
+                  tabIndex={staticMode || eventLinks?.has(event) ? undefined : 0}
                   className={cx('mt-1.5 size-2.5 rounded-full ring-4', eventDotClass(event.kind))}
                 />
               );
@@ -504,9 +577,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
                       {dot}
                     </Tooltip>
                   )}
-                  <time dateTime={iso} title={fullClock} className="mt-1.5 whitespace-nowrap text-[11px] tabular-nums lining-nums text-fg">
-                    {formatEventTime(event.at)}
-                  </time>
+                  <span className="mt-1.5 text-[11px] leading-6 text-fg">{eventTime(event)}</span>
                   {staticMode ? (
                     <span className="mt-0.5 line-clamp-2 max-w-[160px] break-words text-[11px] leading-4 text-muted">
                       {label}
@@ -527,8 +598,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
 
       <ol className={cx('m-0 list-none p-0', useHorizontal && showVert)}>
         {visibleVertical.map((event, idx) => {
-          const iso = new Date(event.at).toISOString();
-          const fullTime = formatClock(iso, timezone, true);
+          const fullTime = formatClock(event.at, timezone, true);
           const sameMinute = idx > 0 && Math.floor(event.at / 60000) === Math.floor(visibleVertical[idx - 1].at / 60000);
           const label = resolveTimelineEvent(event, eventFallback);
           return (
@@ -540,10 +610,8 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
                 idx > 0 && !sameMinute && 'mt-1.5 border-t border-line pt-1.5',
               )}
             >
-              <span className={cx('shrink-0 text-[12px] font-medium tabular-nums text-muted', sameDay ? 'w-10' : sameYear ? 'w-20' : 'w-28')}>
-                <time dateTime={iso} title={fullTime} aria-label={fullTime} className={cx(sameMinute && 'sr-only')}>
-                  {formatEventTime(event.at)}
-                </time>
+              <span className={cx('shrink-0 text-[12px] font-medium tabular-nums text-muted', sameDay ? 'w-14' : sameYear ? 'w-24' : 'w-32')}>
+                {eventTime(event, sameMinute)}
               </span>
               <span aria-hidden className={cx('mt-2 size-2 shrink-0 rounded-full', eventDotClass(event.kind))} />
               <span className="min-w-0 flex-1 break-words text-fg @[400px]:flex @[400px]:max-w-[76ch] @[400px]:items-start @[400px]:gap-3">
@@ -557,7 +625,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
         })}
       </ol>
 
-      {canFoldVertical && (
+      {canFoldVertical && (showAll || visibleVertical.length < events.length) && (
         <button
           type="button"
           aria-expanded={showAll}
@@ -565,7 +633,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
           className="inline-flex w-fit items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
         >
           <ChevronRight size={12} aria-hidden className={cx('motion-base transition-transform', showAll && 'rotate-90')} />
-          {showAll ? t('timeline.showLess') : t('timeline.showMore', { count: events.length - verticalCap })}
+          {showAll ? t('timeline.showLess') : t('timeline.showMore', { count: events.length - visibleVertical.length })}
         </button>
       )}
 
@@ -1344,6 +1412,7 @@ export function ChartBlock({
     >
       <LazyChartBlock
         data={data}
+        blockKey={blockKey}
         compact={compact}
         viewMode={viewMode}
         onViewModeChange={onViewModeChange}

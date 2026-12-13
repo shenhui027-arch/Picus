@@ -1,7 +1,8 @@
-import { BarChart3, ExternalLink, Table as TableIcon } from 'lucide-react';
+import { BarChart3, ExternalLink, History, Table as TableIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../../../lib/session';
+import { formatClock } from '../../../../lib/format';
 import { IconButton, Tooltip } from '../../../../ui';
 import { cx } from '../../../../ui/cx';
 import { EChart } from '../../../../ui/chart/EChart';
@@ -90,20 +91,24 @@ function useNarrowWidth(ref: RefObject<HTMLElement | null>): boolean {
 /** Lazy-loaded full-size ECharts chart renderer with end labels / interactive legend and table toggle. */
 export default function ChartBlock({
   data,
+  blockKey,
   compact,
   viewMode,
   onViewModeChange,
   hideToolbar = false,
 }: {
   data: ChartBlockData;
+  blockKey?: string;
   compact?: boolean;
   viewMode?: 'chart' | 'table';
   onViewModeChange?: (mode: 'chart' | 'table') => void;
   hideToolbar?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const { resolveSliceLabel } = usePageLabels();
-  const { timezone: pageTz } = usePageRenderContext();
+  const { resolveSliceLabel, resolveTimelineEvent } = usePageLabels();
+  const { timezone: pageTz, eventLinks, selectedEvent } = usePageRenderContext();
+  const linkedEvent = selectedEvent && blockKey && eventLinks?.get(selectedEvent)?.chartKeys.includes(blockKey) ? selectedEvent : undefined;
+  const timeline = linkedEvent ?? (blockKey && eventLinks && [...eventLinks].find(([, link]) => link.chartKeys.includes(blockKey))?.[0]);
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
   const [localTable, setLocalTable] = useState(false);
@@ -158,9 +163,10 @@ export default function ChartBlock({
       hiddenSeries,
       externalLegend: isTimeSeries,
       labels: compileLabels,
+      selectedAt: linkedEvent?.at,
     });
     return { compiled: option, lineVisuals: visuals, theme: rt };
-  }, [compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, resolveSliceLabel, timezone]);
+  }, [compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, resolveSliceLabel, timezone, linkedEvent]);
 
   if (!compiled) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
@@ -190,6 +196,22 @@ export default function ChartBlock({
 
   return (
     <div ref={hostRef} className="flex flex-col gap-2">
+      {timeline && (
+        <button
+          type="button"
+          data-export-hide=""
+          data-timeline-at={timeline.at}
+          onClick={eventLinks?.get(timeline)?.showEvent}
+          className="inline-flex min-h-6 max-w-full items-center gap-1.5 self-start text-left text-xs text-accent-fg hover:underline focus-visible:outline-accent-fg print:hidden"
+        >
+          <History size={13} className="shrink-0" aria-hidden />
+          <span className="shrink-0">{t('blocks.goToTimeline')}</span>
+          <time className="shrink-0 tabular-nums" dateTime={new Date(timeline.at).toISOString()} title={formatClock(timeline.at, timezone, true)}>
+            {formatClock(timeline.at, timezone)}
+          </time>
+          <span className="truncate text-muted">{resolveTimelineEvent(timeline)}</span>
+        </button>
+      )}
       {showHighlightBar && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-dim">
           <span className="min-w-0 truncate">{data.highlight?.text || ''}</span>

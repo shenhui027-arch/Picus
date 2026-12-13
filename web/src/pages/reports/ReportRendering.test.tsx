@@ -776,6 +776,47 @@ it('puts the measured chart before review details and links only its primary arc
   expect(blocks[0].key).toBe('evidence');
 });
 
+it('links only a chart’s measured citation and events inside its frozen window', () => {
+  const at = Date.parse(timestamp);
+  const blocks: ResolvedBlock[] = [
+    { type: 'evidence', key: 'evidence', width: 'full', state: 'ok', data: { rows: [
+      { ref: 'E1', refs: ['E7'], state: 'abnormal', tool: 'query_promql', finding: 'Elevated latency' },
+      { ref: 'E8', state: 'abnormal', tool: 'query_logql', finding: 'Restarted' },
+    ] } },
+    { type: 'chart', key: 'latency', title: 'P99', width: 'full', state: 'ok', refs: ['prom:E7', 'E8'],
+      data: { kind: 'line', window: { start: timestamp, end: new Date(at + 60000).toISOString() },
+        series: [{ label: 'P99', points: [[at + 20000, 1], [at + 40000, 2]] }] } },
+    { type: 'timeline', key: 'timeline', width: 'full', state: 'ok', data: { events: [
+      { kind: 'window_start', at, label: 'Query start' },
+      { kind: 'alert', at: at + 1000, label: 'Alert fired', ref: 'E8' },
+      { kind: 'recovery', at: at + 60001, label: 'Recovered' },
+    ] } },
+  ];
+  const snapshot = { header: { title: 'Checkout' }, blocks, sources: [
+    { ref: 'E7', kind: 'query_promql', min_role: 'viewer', source_type: 'report', source_id: 17, step_id: 26 },
+  ] };
+  const html = render(<PageView investigation snapshot={snapshot} onReadEvidence={vi.fn()} />);
+  expect(html).toContain('data-chart-target="latency" aria-label="Go to chart · E7 · P99"');
+  expect(html).toContain('aria-label="View recorded result · E7"');
+  expect(html).not.toContain('Go to chart · E8');
+  expect(html.match(/data-event-at="\d+"/g)).toEqual([`data-event-at="${at + 1000}"`]);
+  const doc = buildVersionExportDoc({ ...frozenVersion, snapshot }, 'en');
+  expect(doc.cover.period).toBeDefined();
+  expect(doc.sections.flatMap(s => s.figures)[0].subcaption).toBeTruthy();
+  expect(render(<PageView investigation snapshot={snapshot} staticMode />)).not.toMatch(/data-chart-target|data-event-at/);
+});
+
+it('compares only differing candidate observations and excludes neutral placeholder ranks', () => {
+  const html = render(<RankingBlock data={{ verdict: 'candidates', items: [
+    { object: 'checkout', ranks: { strength: 1, trace: 2, log: 1 }, neutral_signals: ['trace'], against: [] },
+    { object: 'orders', ranks: { strength: 2, trace: 1, log: 1 }, against: ['Trace was healthy'] },
+  ] }} />);
+  const table = html.slice(html.indexOf('data-candidate-comparison'), html.indexOf('</table>'));
+  expect(table).toContain(i18n.t('investigate:rca.signal.trace'));
+  expect(table).not.toContain(i18n.t('investigate:rca.signal.log'));
+  expect(table.match(/<td[^>]*>([^<]+)<\/td>/g)?.map(cell => cell.replace(/<[^>]+>/g, ''))).toEqual(['#1', '—', '0', '#2', '#1', '1']);
+});
+
 it('retains citations when the investigation headline already appears as the page title', () => {
   const title = 'Rejected connections';
   const snapshot = { header: { title, summary: title, verdict: 'root_cause' as const, refs: ['E1'] }, blocks: [], sources: [] };
