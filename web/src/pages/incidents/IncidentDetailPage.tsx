@@ -177,10 +177,10 @@ function BackLink() {
   const review = useReviewReturn();
   if (back) return back;
   if (review) return review;
-  const fromAlerts = origin && new URLSearchParams(origin.from.split('?')[1]).get('view') === 'alerts';
+  const view = origin && new URLSearchParams(origin.from.split('?')[1]).get('view');
   return (
     <Link to={origin?.from ?? '/incidents'} className="motion-fast inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg">
-      <ChevronLeft size={14} aria-hidden />{origin && isHomeOrigin(origin.from) ? t('common:nav.home') : t(fromAlerts ? 'detail.backAlerts' : 'detail.back')}
+      <ChevronLeft size={14} aria-hidden />{origin && isHomeOrigin(origin.from) ? t('common:nav.home') : t(view === 'alerts' ? 'detail.backAlerts' : view === 'actions' ? 'detail.backActions' : 'detail.back')}
     </Link>
   );
 }

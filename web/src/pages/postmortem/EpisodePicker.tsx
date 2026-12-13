@@ -19,7 +19,9 @@ function Comparison({ left, right, headings }: { left: PostmortemView; right: Po
     [t('fields.summary'), v => v.postmortem?.summary, 'summary'],
     [t('fields.rootCause'), v => v.postmortem?.root_cause, 'root_cause'],
     [t('fields.lessons'), v => v.postmortem?.lessons, 'lessons'],
-    [t('fields.actionItems'), v => v.postmortem?.action_items?.map(item => item.text).join('\n')],
+    [t('fields.actionItems'), v => v.postmortem?.action_items?.map(item => [
+      t(`history.status.${item.status}`), item.text, item.evidence && `${t('items.evidence')} · ${item.evidence}`,
+    ].filter(Boolean).join(' · ')).join('\n')],
   ];
   return (
     <Panel className="ui-reveal">
