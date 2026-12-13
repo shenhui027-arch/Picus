@@ -18,10 +18,10 @@ import {
 } from '../../../ui';
 import { readChartTheme } from '../../../ui/chart/theme';
 import { cx } from '../../../ui/cx';
-import { RcaScope } from '../../investigate/RcaEvidence';
+import { CandidateLink, RcaScope } from '../../investigate/RcaEvidence';
 import { NextCheck } from '../../investigate/NextCheck';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
-import { formatMetricValue, referenceTopologyLabel } from '../format';
+import { formatAbsDateTime, formatMetricValue, referenceTopologyLabel } from '../format';
 import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import type { PanelExportFormat } from '../exportPanel';
 import type { PrerenderedChart } from './chart/ssrChart';
@@ -69,6 +69,7 @@ import type {
   PageSnapshot,
   PanelExportMeta,
   RankingBlockData,
+  RcaCandidateItem,
   ResolvedBlock,
   ResolvedField,
   ScorecardBlockData,
@@ -1153,6 +1154,8 @@ export function PageView({
     };
   }, [blocks, investigation, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, staticMode, exportTheme, prerenderedCharts, exportMeta]);
 
+  // Review on the document belongs to postmortems. Investigations have their own review status.
+  const confirmed = status === 'confirmed' || (!investigation && !status && header.review === 'confirmed');
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
   const rawSummary = resolveLabel(header.summary_key, header.summary);
   const headerSummary = cleanReportConclusion(rawSummary, warnings);
@@ -1177,13 +1180,14 @@ export function PageView({
     keyCheckItems,
     previewGaps,
     insufficientEvidence,
+    conclusionScope,
     bodyBlocks,
     presentBlockKeys,
   } = useMemo(() => {
     const summaryTrimmed = headerSummary.trim();
     const verdictTone =
       header.verdict === 'root_cause'
-        ? (status === 'confirmed' || header.review === 'confirmed' ? 'ok' : 'info')
+        ? (confirmed ? 'ok' : 'info')
         : header.verdict === 'no_fault'
           ? 'info'
           : header.verdict === 'inconclusive'
@@ -1196,6 +1200,7 @@ export function PageView({
     let extraRefs: string[] = [];
     let merged = false;
     let insufficientEvidence = false;
+    let conclusionScope: RankingBlockData | undefined;
     let detail: { body: string; interpolations?: Interpolation[] } | null = null;
     const afterCalloutMerge: ResolvedBlock[] = [];
 
@@ -1236,12 +1241,13 @@ export function PageView({
     const hasBodyCallout = afterCalloutMerge.some(b => b.type === 'callout' && !b.fold && b.state !== 'missing');
     const filtered: ResolvedBlock[] = [];
     for (const block of afterCalloutMerge) {
-      // Generated rankings with no extra scope repeat the inconclusive verdict. Keep their sources.
+      // Keep the algorithm’s scope and references beside the verdict when it has no ranking to show.
       if (investigation && insufficientEvidence && block.key === 'candidates' && block.type === 'ranking' && !block.fold && !block.title) {
         const rank = block.data as RankingBlockData | undefined;
         if (rank?.verdict === 'insufficient_evidence' && !rank.items?.length && !rank.missing_metrics?.length &&
             !rank.alert_metric && !rank.observed_metrics?.length && !rank.note && !rank.ambiguous_scope?.length &&
-            !rank.blind_spots?.length && !rank.affected?.length) {
+            (!staticMode || (!rank.blind_spots?.length && !rank.affected?.length))) {
+          conclusionScope = rank;
           extraRefs.push(...(block.refs ?? []));
           continue;
         }
@@ -1290,10 +1296,13 @@ export function PageView({
     const previewGaps = header.verdict === 'inconclusive' && gapPreview.length > 0;
 
     // The header already names the affected object; a card that only repeats it is dropped.
-    const body =
-      header.verdict && impactBlock && impactPairs.length === 1 && objFromImpact
-        ? filtered.filter(b => b !== impactBlock)
-        : filtered;
+    const body = header.verdict && showHeader && !preview && impactBlock && objFromImpact
+      ? filtered.flatMap(block => {
+          if (block !== impactBlock) return [block];
+          if (impactPairs.length === 1) return [];
+          return investigation ? [{ ...block, data: { pairs: impactPairs.filter(pair => pair !== objectPair) } }] : [block];
+        })
+      : filtered;
 
     const keys = new Set(body.map(b => b.key));
     const mergedRefs = [...new Set([...(header.refs ?? []), ...extraRefs])];
@@ -1304,6 +1313,7 @@ export function PageView({
       affectedObject: objectName,
       headerGapCount: gaps ? openGaps.length : gapCount,
       insufficientEvidence,
+      conclusionScope,
       keyEvidenceRows: !detail && headerPoints.length === 0 && header.verdict ? evRows : [],
       previewGaps,
       keyCheckItems: !investigation && !detail && headerPoints.length === 0 && header.verdict && evRows.length === 0
@@ -1322,7 +1332,7 @@ export function PageView({
           }) : body,
       presentBlockKeys: keys,
     };
-  }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, investigation, preview, showHeader, status, header.review]);
+  }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, investigation, preview, showHeader, staticMode, confirmed]);
 
   // Extract leading stats blocks into a unified top KPI strip when they stand as the KPI row.
   const { prefaceBlocks, topStats, restBlocks, seriesColorMap, seriesPointsMap } = useMemo(() => {
@@ -1399,6 +1409,8 @@ export function PageView({
       headerSummary.trim() === pageTitleTrimmed &&
       (!headerTitle || headerTitle.trim() === pageTitleTrimmed),
   );
+  const showSummary = headerSummary && !(investigation && header.verdict && hideTitle && summaryDuplicatesPageTitle &&
+    !staticMode && !header.interpolations?.some(item => item.at === 'header.summary'));
   const skipDuplicateHeader =
     summaryDuplicatesPageTitle &&
     headerPoints.length === 0 &&
@@ -1421,13 +1433,21 @@ export function PageView({
         (!hideTitle && conclusionRefs.length > 0),
     );
 
-  const confirmed = status === 'confirmed' || (!status && header.review === 'confirmed');
-  const readOnlyActions = investigation && blocks.some(block => block.type === 'action_list' && block.key === 'actions' &&
-    (block.data as ActionListBlockData | undefined)?.items?.some(item => item.kind === 'read_only'));
+  const confirmedAt = confirmed && investigation ? formatAbsDateTime(header.confirmed_at, exportMeta?.timezone || snapshot.timezone) : '';
+  const confirmedBy = confirmed && investigation ? header.confirmed_by?.trim() : '';
+  const showReviewLinks = investigation && showHeader && !staticMode && !preview && header.verdict;
+  const ranking = blocks.find(block => block.key === 'candidates' && block.type === 'ranking')?.data as RankingBlockData | undefined;
+  const rankedCandidates = ranking?.verdict === 'candidates' ? (ranking.items ?? []) as RcaCandidateItem[] : [];
+  const verification = blocks.find(block => block.key === 'verification' && block.type === 'checklist')?.data as ChecklistBlockData | undefined;
+  const refuted = verification?.items?.some(item => item.result === 'fail');
+  const actions = (blocks.find(block => block.key === 'actions' && block.type === 'action_list')?.data as ActionListBlockData | undefined)?.items ?? [];
+  const readOnlyActions = header.verdict === 'inconclusive' && actions.some(item => item.kind === 'read_only');
+  const showActions = actions.length > 0 && (!readOnlyActions || actions.some(item => item.kind !== 'read_only'));
   const verdictLabel = () => {
     if (status === 'rejected') return t(header.verdict === 'root_cause' ? 'detail.rejectedRootCause' : 'detail.rejectedNoFault');
     if (confirmed && investigation) return t(header.verdict === 'root_cause' ? 'detail.confirmedCause' : 'detail.confirmedNoFault');
     if (confirmed) return t(`verdict.${header.verdict}`);
+    if (investigation && status === 'awaiting_review') return t(header.verdict === 'root_cause' ? 'detail.pendingCause' : 'detail.pendingNoFault');
     return t(header.verdict === 'root_cause' ? 'detail.candidate' : 'detail.possibleNoFault');
   };
 
@@ -1504,21 +1524,25 @@ export function PageView({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   {header.verdict && (
-                    <div className={cx('flex flex-wrap items-center gap-2 text-[12px]', (!investigation || headerTitle || headerSummary) && 'mb-1.5')}>
+                    <div className={cx('flex flex-wrap items-center gap-2 text-[12px]', (!investigation || headerTitle || showSummary) && 'mb-1.5')}>
                       {header.verdict === 'inconclusive' ? (
-                        <span className={cx('inline-flex items-center gap-2 font-semibold text-fg', investigation && !headerSummary
+                        <span className={cx('inline-flex items-center gap-2 font-semibold text-fg', investigation && !showSummary
                           ? 'text-[17px] leading-6 @[720px]/dash:text-[19px]' : 'text-[15px] leading-6')}>
                           <AlertTriangle size={investigation ? 18 : 15} aria-hidden className="shrink-0 text-warn" />
                           {t(insufficientEvidence ? 'detail.inconclusive' : 'table.values.inconclusive')}
                         </span>
                       ) : (
-                        <Badge tone={confirmed ? 'ok' : 'neutral'}>{verdictLabel()}</Badge>
+                        <Badge tone={confirmed ? 'ok' : investigation && status === 'awaiting_review' ? 'warn' : 'neutral'}>{verdictLabel()}</Badge>
+                      )}
+                      {header.verdict !== 'inconclusive' && (confirmedBy || confirmedAt) && (
+                        <span className="text-muted tabular-nums">{[confirmedBy, confirmedAt].filter(Boolean).join(' · ')}</span>
                       )}
                       {affectedObject && (
                         <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[12px] font-medium text-fg">
                           {affectedObject}
                         </span>
                       )}
+                      {conclusionScope && <RcaScope data={conclusionScope} />}
                       {!staticMode && (!investigation || promotedDetail || headerPoints.length > 0) && (headerGapCount ?? 0) > 0 && presentBlockKeys.has('gaps') && (
                         <button
                           type="button"
@@ -1529,7 +1553,7 @@ export function PageView({
                           <ChevronRight size={13} aria-hidden />
                         </button>
                       )}
-                      {!headerTitle && !headerSummary && <RefChips refs={conclusionRefs} className="ms-auto!" />}
+                      {!headerTitle && !showSummary && <RefChips refs={conclusionRefs} className="ms-auto!" />}
                     </div>
                   )}
                   {headerTitle && (
@@ -1544,7 +1568,7 @@ export function PageView({
                       )}
                     </h2>
                   )}
-                  {headerSummary && (
+                  {showSummary && (
                     <p
                       className={cx(
                         'm-0 break-words',
@@ -1566,6 +1590,21 @@ export function PageView({
                   {investigation && header.verdict === 'inconclusive' && !staticMode && (
                     <div className="mt-2">
                       <NextCheck blocks={blocks} onReadOnly={readOnlyActions ? () => focusBlock('actions') : undefined} />
+                    </div>
+                  )}
+                  {showReviewLinks && (rankedCandidates.length > 0 || refuted || showActions) && (
+                    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] font-medium">
+                      <CandidateLink items={rankedCandidates} onClick={() => focusBlock('candidates')} />
+                      {refuted && (
+                        <button type="button" onClick={() => focusBlock('verification')} className="inline-flex min-h-7 items-center gap-1 text-warn hover:underline">
+                          {tInv('refuted')}<ChevronRight size={13} aria-hidden />
+                        </button>
+                      )}
+                      {showActions && (
+                        <button type="button" onClick={() => focusBlock('actions')} className="inline-flex min-h-7 items-center gap-1 text-accent-fg hover:underline">
+                          {t('blocks.defaultTitle.action_list')} <span className="tabular-nums">{actions.length}</span><ChevronRight size={13} aria-hidden />
+                        </button>
+                      )}
                     </div>
                   )}
                   {headerPoints.length > 0 && (
@@ -1691,7 +1730,9 @@ export function PageView({
               const interactive = !preview && !staticMode;
               // A plain band carries its own actions at the end, so no empty toolbar row sits above it.
               const inlineActions = !showEyebrow && isPlainStatsBand(data);
-              const hasValidRefs = (b.refs ?? []).some(ref => ref && !ref.startsWith('workflow_step:'));
+              const refs = showReviewLinks && b.refs?.length === conclusionRefs.length && b.refs.every(ref => conclusionRefs.includes(ref))
+                ? undefined : b.refs;
+              const hasValidRefs = (refs ?? []).some(ref => ref && !ref.startsWith('workflow_step:'));
               const showTopBar = !inlineActions && (showEyebrow || hasValidRefs);
               const floatingMenu = !inlineActions && !showTopBar && interactive;
               return (
@@ -1700,7 +1741,7 @@ export function PageView({
                     <div className="flex items-center justify-between gap-2 px-0.5">
                       <span className="truncate text-[13px] font-medium text-muted">
                         {showEyebrow ? rawTitle : ''}
-                        <RefChips refs={b.refs} />
+                        <RefChips refs={refs} />
                       </span>
                       <div className="flex items-center gap-1.5">
                         {interactive && (
@@ -1733,9 +1774,9 @@ export function PageView({
                         variant="strip"
                         compact={preview}
                         trailing={
-                          inlineActions && (interactive || (b.refs?.length ?? 0) > 0) ? (
+                          inlineActions && (interactive || hasValidRefs) ? (
                             <span className="flex shrink-0 items-center gap-1.5">
-                              <RefChips refs={b.refs} />
+                              <RefChips refs={refs} />
                               {interactive && (
                                 <PanelMoreMenu block={b} getPanelEl={() => topStripRef.current} title={exportTitle} />
                               )}

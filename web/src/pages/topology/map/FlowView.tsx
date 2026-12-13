@@ -346,6 +346,7 @@ export interface FlowBounds {
 
 export const MIN_FIT_ZOOM = 0.85;
 export const MAX_FIT_ZOOM = 1.0;
+const CANVAS_MIN_ZOOM = 0.25;
 
 /** Computes tight bounding box for a set of placed node keys. Pure. */
 export function computeTargetBounds(
@@ -370,14 +371,14 @@ export function computeTargetBounds(
 
 /**
  * Computes the fit viewport inside `container` minus overlays (§4.2):
- * clamps zoom to [min, max] (default [0.85, 1]), anchors entry side when overflowing horizontally,
+ * Keeps labels readable on entry, allows the middle detail tier on phones,
  * and pans just far enough to bring `focusBounds` (an active fault/path) into the entry-aligned view. Pure.
  */
 export function computeFitViewport(
   container: { width: number; height: number },
   bounds: FlowBounds,
   padding: { x: number; top: number; bottom: number },
-  zoomLimits: { min: number; max: number } = { min: MIN_FIT_ZOOM, max: MAX_FIT_ZOOM },
+  zoomLimits?: { min: number; max: number },
   focusBounds?: FlowBounds | null,
 ): { x: number; y: number; zoom: number } | null {
   if (container.width <= 0 || container.height <= 0 || bounds.width <= 0 || bounds.height <= 0) {
@@ -386,7 +387,8 @@ export function computeFitViewport(
   const availW = Math.max(120, container.width - padding.x * 2);
   const availH = Math.max(120, container.height - padding.top - padding.bottom);
   const rawZoom = Math.min(availW / bounds.width, availH / bounds.height);
-  const zoom = Math.min(zoomLimits.max, Math.max(zoomLimits.min, rawZoom));
+  const minZoom = zoomLimits?.min ?? (container.width < 640 && !focusBounds ? 0.6 : MIN_FIT_ZOOM);
+  const zoom = Math.min(zoomLimits?.max ?? MAX_FIT_ZOOM, Math.max(minZoom, rawZoom));
   const scaledW = bounds.width * zoom;
   const scaledH = bounds.height * zoom;
 
@@ -433,13 +435,14 @@ function fitFlowViewport(
   padding: { x: number; top: number; bottom: number },
   duration: number,
   focusBounds?: FlowBounds | null,
+  overview = false,
 ): boolean {
   if (!container || !flow.viewportInitialized) return false;
   const vp = computeFitViewport(
     { width: container.clientWidth, height: container.clientHeight },
     bounds,
     padding,
-    undefined,
+    overview ? { min: CANVAS_MIN_ZOOM, max: MAX_FIT_ZOOM } : undefined,
     focusBounds,
   );
   if (!vp) return false;
@@ -1202,11 +1205,11 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
   const hasPathBar = Boolean(focusKey && crumbs.length > 0);
   const fitPadding = useMemo(
     () => ({
-      x: 20,
-      top: hasPathBar ? 96 : 28,
-      bottom: totalOrphans > 0 ? 60 : 28,
+      x: viewportSize.width < 640 ? 12 : 20,
+      top: hasPathBar ? 96 : 22,
+      bottom: totalOrphans > 0 && viewportSize.width < 640 ? 100 : 56,
     }),
-    [hasPathBar, totalOrphans],
+    [hasPathBar, totalOrphans, viewportSize.width],
   );
 
   const fitScope = useMemo(() => `${selectedSystem}|${map.systems.map(s => s.id).sort(compare).join(',')}`, [selectedSystem, map.systems]);
@@ -1214,7 +1217,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
   const autoCollapsedScopeRef = useRef<string | null>(null);
   const manualCollapseScopeRef = useRef<string | null>(null);
   const userInteractedRef = useRef(false);
-  const prevHasPathBarRef = useRef(false);
+  const lastFitRef = useRef<{ width: number; height: number; hasPathBar: boolean } | null>(null);
 
   useEffect(() => {
     userInteractedRef.current = false;
@@ -1254,17 +1257,18 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
       return;
     }
     const alreadyFittedScope = autoFittedScopeRef.current === fitScope;
-    const pathBarChangedBeforeInteract =
-      alreadyFittedScope && !userInteractedRef.current && prevHasPathBarRef.current !== hasPathBar;
-    if (alreadyFittedScope && !pathBarChangedBeforeInteract) return;
+    // Keep a deliberate pan or zoom. Until then, reframe on rotation and panel resize.
+    const last = lastFitRef.current;
+    const unchanged = last?.width === viewportSize.width && last.height === viewportSize.height && last.hasPathBar === hasPathBar;
+    if (alreadyFittedScope && (userInteractedRef.current || unchanged)) return;
 
     const frame = requestAnimationFrame(() => {
       if (fitFlowViewport(
         flow, containerRef.current, layoutPlan.bounds, fitPadding,
-        pathBarChangedBeforeInteract ? motionMs('base') : 0, initialFocusBounds,
+        alreadyFittedScope && last?.hasPathBar !== hasPathBar ? motionMs('base') : 0, initialFocusBounds,
       )) {
         autoFittedScopeRef.current = fitScope;
-        prevHasPathBarRef.current = hasPathBar;
+        lastFitRef.current = { ...viewportSize, hasPathBar };
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -1876,7 +1880,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
           </Select>
 
           {/* Component search combobox */}
-          <div className="relative w-[210px] max-sm:min-w-0 max-sm:flex-[1_1_140px]">
+          <div className="relative w-[210px] max-sm:min-w-0 max-sm:flex-[1_1_116px]">
             <label className="motion-fast flex h-8 items-center gap-2 rounded-lg border border-line bg-panel px-2.5 transition-colors focus-within:border-accent-fg">
               <Search size={13} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
               <span className="sr-only">{t('map.searchPlaceholder')}</span>
@@ -1930,7 +1934,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
               <button
                 type="button"
                 onClick={() => handleSelectKey(summaryFocusKey)}
-                className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                className={`motion-fast inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors max-sm:order-1 max-sm:flex-[1_1_120px] max-sm:whitespace-nowrap ${
                   healthSummary.tone === 'bad'
                     ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
                     : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
@@ -1973,7 +1977,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-xs text-muted transition-colors hover:border-line-strong hover:text-fg"
+                className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-xs text-muted transition-colors hover:border-line-strong hover:text-fg max-sm:order-2"
               >
                 <Activity size={13} aria-hidden className="text-dim" />
                 <span className="tabular-nums">
@@ -2187,7 +2191,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             colorMode={colorMode}
-            minZoom={0.25}
+            minZoom={CANVAS_MIN_ZOOM}
             maxZoom={2}
             nodesDraggable={editing}
             onNodeDrag={(_, node) => {
@@ -2481,16 +2485,18 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
                 <button
                   type="button"
                   aria-label={t('canvas.fit')}
-                  onClick={() =>
+                  onClick={() => {
+                    userInteractedRef.current = true;
                     fitFlowViewport(
                       flow,
                       containerRef.current,
                       layoutPlan.bounds,
                       fitPadding,
                       motionMs('slow'),
-                      focusKey ? initialFocusBounds : null,
-                    )
-                  }
+                      null,
+                      true,
+                    );
+                  }}
                   className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
                 >
                   <Maximize2 size={13} aria-hidden />

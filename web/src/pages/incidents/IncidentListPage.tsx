@@ -137,7 +137,8 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
     const latest = investigations.data?.statuses[id];
     const status = latest === 'skipped' ? undefined : latest;
     const postmortem = postmortems.data?.get(id);
-    const canReview = postmortem || incidentStatus === 'resolved' || incidentStatus === 'closed';
+    const over = incidentStatus === 'resolved' || incidentStatus === 'closed';
+    const canReview = postmortem || over;
     const progress = status && tInv(status === 'confirmed' ? 'panel.humanConfirmed' : `status.${status}`);
     if (!status && !canReview && !investigations.isError) return null;
     return (
@@ -157,7 +158,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
           <Link to={`/incidents/${id}?tab=postmortem`} state={origin}
             aria-label={t('list.openPostmortem', { id })}
             className="incident-investigation ui-swap relative z-10 inline-flex rounded text-xs text-accent-fg outline-offset-2 hover:underline">
-            {postmortem ? <PostmortemBadge named status={postmortem} /> : t('list.postmortem')}
+            {postmortem ? <PostmortemBadge named status={postmortem} reopened={!over} /> : t('list.postmortem')}
           </Link>
         )}
       </span>
@@ -282,6 +283,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
 
   const alertRow = (alert: ActiveAlert) => {
     const fault = alert.related_fault;
+    const cycle = alert.activity;
     const analysis = fault ? (
       <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
         <Tooltip content={fault.title}>
@@ -290,7 +292,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
           </span>
         </Tooltip>
         <Link to={`/incidents/${fault.report_incident_id}?report=${fault.report_id}#investigation`} state={origin} className="relative z-10 text-accent-fg hover:underline">
-          {t('alerts.viewAnalysis', { report: fault.report_id, incident: fault.report_incident_id })}
+          {t(fault.report_incident_id === alert.id ? 'alerts.ownReport' : 'alerts.viewAnalysis', { report: fault.report_id, incident: fault.report_incident_id })}
         </Link>
       </span>
     ) : alert.group_id > 0 ? (
@@ -298,29 +300,30 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
         {t('group.title', { id: alert.group_id })}
       </Link>
     ) : null;
-    const lastTime = formatTime(alert.activity.last_triggered_at, timezone);
-    const fullLastTime = formatDateTime(alert.activity.last_triggered_at, timezone);
+    const lastTime = formatTime(cycle.last_triggered_at, timezone);
+    const fullLastTime = formatDateTime(cycle.last_triggered_at, timezone);
     return (
-      <Tr key={alert.activity.id} onClickCapture={rememberRow(`incident-alert-${alert.activity.id}`)} className="motion-fast relative transition-colors hover:bg-panel-2">
+      <Tr key={cycle.id} onClickCapture={rememberRow(`incident-alert-${cycle.id}`)} className="motion-fast relative transition-colors hover:bg-panel-2">
         <Td align="center" className={cx(wide, 'incident-severity')}><SeverityBadge severity={alert.severity} /></Td>
         <Td className="incident-subject">
           <span className="incident-heading flex flex-wrap items-start gap-x-2 gap-y-0.5">
             <span className="incident-severity @[760px]:hidden"><SeverityBadge severity={alert.severity} /></span>
-            <Link id={`incident-alert-${alert.activity.id}`} to={`/incidents/${alert.id}`} state={origin} className="incident-title after:absolute after:inset-0">{incidentTitle(alert, t)}</Link>
+            <Link id={`incident-alert-${cycle.id}`} to={`/incidents/${alert.id}`} state={origin} className="incident-title after:absolute after:inset-0">{incidentTitle(alert, t)}</Link>
           </span>
           <span className="incident-meta">
             {[t('alerts.incident', { id: alert.id, status: t(`status.${alert.status}`) }), alert.object || alert.service].filter(Boolean).join(' · ')}
-            {alert.activity.trigger_count > 1 && (
-              <time dateTime={alert.activity.opened_at} className="tabular-nums">
-                {t('alerts.cycleStart', { time: formatTime(alert.activity.opened_at, timezone) })}
+            {alert.alert_count > cycle.trigger_count && <span>{t('list.triggers', { count: alert.alert_count })}</span>}
+            {(cycle.trigger_count > 1 || alert.alert_count > cycle.trigger_count) && (
+              <time dateTime={cycle.opened_at} className="tabular-nums">
+                {t('alerts.cycleStart', { time: formatTime(cycle.opened_at, timezone) })}
               </time>
             )}
           </span>
           <span className="incident-compact">
             {alertStatusCell(alert)}
-            <span className="tabular-nums text-muted">{t('alerts.triggered', { count: alert.activity.trigger_count })}</span>
+            <span className="tabular-nums text-muted">{t('alerts.triggered', { count: cycle.trigger_count })}</span>
             <Tooltip content={fullLastTime}>
-              <time dateTime={alert.activity.last_triggered_at} tabIndex={0} className="relative z-10 rounded-sm tabular-nums text-muted outline-offset-2">
+              <time dateTime={cycle.last_triggered_at} tabIndex={0} className="relative z-10 rounded-sm tabular-nums text-muted outline-offset-2">
                 {t('alerts.lastTriggered', { time: lastTime })}
               </time>
             </Tooltip>
@@ -329,11 +332,11 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
         </Td>
         <Td className={cx(wide, 'incident-alert-cell')} align="center">{alertStatusCell(alert)}</Td>
         <Td className={cx(wide, 'text-right tabular-nums')}>
-          <span className={cx(alert.activity.trigger_count > 1 && 'font-semibold text-fg')}>{alert.activity.trigger_count}</span>
+          <span className={cx(cycle.trigger_count > 1 && 'font-semibold text-fg')}>{cycle.trigger_count}</span>
         </Td>
         <Td className={cx(wide, 'text-right tabular-nums')}>
           <Tooltip content={fullLastTime}>
-            <time dateTime={alert.activity.last_triggered_at} tabIndex={0} className="relative z-10 rounded-sm tabular-nums text-muted outline-offset-2">
+            <time dateTime={cycle.last_triggered_at} tabIndex={0} className="relative z-10 rounded-sm tabular-nums text-muted outline-offset-2">
               {lastTime}
             </time>
           </Tooltip>

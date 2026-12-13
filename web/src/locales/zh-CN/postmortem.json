@@ -11,6 +11,12 @@
     "draft": "复盘草稿",
     "confirmed": "已复盘"
   },
+  "previous": {
+    "draft": "以往复盘草稿",
+    "confirmed": "以往复盘已确认"
+  },
+  "reviewEpisode": "复盘第 {{number}} 轮 · 共 {{total}} 轮",
+  "unknownEpisode": "复盘轮次未知",
   "loading": "正在载入复盘",
   "failed": "复盘读取失败",
   "retry": "重试",
@@ -85,7 +91,8 @@
     "run": "运行 #{{id}}"
   },
   "import": {
-    "button": "带入调查结论（{{state}}）",
+    "report": "报告 #{{id}} · {{state}}",
+    "button": "带入调查结论",
     "unconfirmed": "未经确认",
     "confirmed": "已确认",
     "replaceTitle": "用调查结论替换根因？",

@@ -269,13 +269,16 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
 
   const statusBadge = useMemo<{ label: string; tone: Tone } | null>(() => {
     if (!page) return null;
-    if (page.snapshot.header.review === 'draft') {
+    const raw = (page.status ?? '').trim().toLowerCase();
+    const verdict = page.snapshot.header.verdict;
+    if (page.kind === 'investigation' && (verdict === 'root_cause' || verdict === 'no_fault') &&
+        (raw === 'awaiting_review' || raw === 'confirmed' || raw === 'rejected')) return null;
+    if (page.kind !== 'investigation' && page.snapshot.header.review === 'draft') {
       return { label: t('doc.cover.review.draft'), tone: 'neutral' };
     }
-    if (page.snapshot.header.review === 'confirmed') {
+    if (page.kind !== 'investigation' && page.snapshot.header.review === 'confirmed') {
       return { label: t('doc.cover.review.confirmed'), tone: 'ok' };
     }
-    const raw = (page.status ?? '').trim().toLowerCase();
     if (raw === 'inconclusive' && page.snapshot.header.verdict === raw) return null;
     if (!raw) return null;
     const label =

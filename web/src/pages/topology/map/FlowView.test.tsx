@@ -114,6 +114,19 @@ it('clamps fit zoom to >= 0.85 so 13px names stay >= 11px, keeps entry side visi
   expect(faultScreenCenter).toBeLessThanOrEqual(container.width - padding.x);
 });
 
+it('fits a short lane on a phone but keeps an active fault readable inside the frame', () => {
+  const screen = { width: 375, height: 487 };
+  const lane = { minX: 12, minY: 40, width: 560, height: 256 };
+  const inset = { x: 12, top: 22, bottom: 100 };
+  const initial = computeFitViewport(screen, lane, inset)!;
+  expect(zoomDetailTier(initial.zoom)).toBe('mid');
+  expect(initial.x + (lane.minX + lane.width) * initial.zoom).toBeLessThanOrEqual(screen.width - inset.x);
+  const focus = { minX: 412, minY: 80, width: 144, height: 44 };
+  const active = computeFitViewport(screen, lane, inset, undefined, focus)!;
+  expect(zoomDetailTier(active.zoom)).toBe('full');
+  expect(active.x + (focus.minX + focus.width) * active.zoom).toBeLessThanOrEqual(screen.width - inset.x);
+});
+
 it('maps zoom levels to full (>=0.85), mid (0.5..0.85), and far (<0.5) detail tiers', () => {
   expect(zoomDetailTier(1)).toBe('full');
   expect(zoomDetailTier(0.85)).toBe('full');

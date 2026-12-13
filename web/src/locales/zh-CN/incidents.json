@@ -122,6 +122,7 @@
       "resolved": "已恢复"
     },
     "relatedFault": "故障组 #{{group}} · {{title}}",
+    "ownReport": "本事件报告 #{{report}}",
     "viewAnalysis": "报告 #{{report}} · 事件 #{{incident}}",
     "empty": "没有活动告警",
     "emptyHint": "当前没有正在触发或观察中的告警。",
@@ -201,6 +202,7 @@
     "retry": "重试",
     "service": "服务",
     "started": "开始",
+    "reopenedAt": "{{time}} 重新打开",
     "lastSeen": "最近一次",
     "alerts_one": "累计触发 {{count}} 次 · 当前 {{firing}} 条告警",
     "alerts_other": "累计触发 {{count}} 次 · 当前 {{firing}} 条告警",
@@ -387,6 +389,7 @@
     "activeMember": "进行中 #{{id}}",
     "primarySummary": "主事件 #{{id}}",
     "noTargets": "没有其他进行中的故障组",
+    "moveIncident": "将事件 #{{id}} 并入故障组",
     "groupNumber": "故障组号",
     "moveConfirm": "并入",
     "reason": {

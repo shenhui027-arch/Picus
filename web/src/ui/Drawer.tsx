@@ -48,12 +48,12 @@ export function Drawer({ open, onClose, title, meta, actions, footer, width = 'w
           // The panel takes focus only so that Tab starts inside it; it is not a control, so it gets no ring.
           className={cx('ui-drawer fixed inset-y-0 right-0 z-40 flex h-dvh max-w-[100vw] flex-col border-l border-line bg-panel text-fg shadow-modal outline-none', width)}
         >
-          <header className="flex shrink-0 items-start gap-3 border-b border-line px-4 py-[18px] sm:px-5">
+          <header className="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-2 border-b border-line px-4 py-3 sm:px-5 sm:py-[18px]">
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
               <Primitive.Title className="ui-dialog-title">{title}</Primitive.Title>
               {meta}
             </div>
-            {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
+            {actions && <div className="flex max-w-full flex-wrap items-center gap-1.5 max-sm:order-last max-sm:w-full">{actions}</div>}
             <Primitive.Close
               aria-label={t('dialog.close')}
               className="ui-dismiss -mr-1 -mt-0.5"
@@ -61,7 +61,7 @@ export function Drawer({ open, onClose, title, meta, actions, footer, width = 'w
               <X size={16} aria-hidden />
             </Primitive.Close>
           </header>
-          <div data-drawer-body className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+          <div data-drawer-body className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-py-4">{children}</div>
           {footer && <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-4 py-3.5 sm:px-5">{footer}</footer>}
         </Primitive.Content>
       </Primitive.Portal>

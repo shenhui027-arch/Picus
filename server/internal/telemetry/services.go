@@ -50,8 +50,9 @@ const (
 // outboundOnly marks, in the discovery query, a service seen in the range only through the calls it makes.
 const outboundOnly = 0.5
 
-// traceInboundKinds restricts span metrics to spans a service handles.
-const traceInboundKinds = `span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER|SERVER|CONSUMER|Server|Consumer|server|consumer"`
+// Both discovery selectors use the same set of inbound span kinds.
+const traceInboundValues = `"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER|SERVER|CONSUMER|Server|Consumer|server|consumer"`
+const traceInboundKinds = "span_kind=~" + traceInboundValues
 
 // traceStaleness returns the warning when span metrics stop arriving, or an empty cause when they
 // are fresh. It looks at the newest sample's timestamp, not at whether rates are 0: Tempo's
@@ -291,7 +292,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	data := &fetched{end: tr.end, socketsErr: errNoSockets}
 	group, ctx := errgroup.WithContext(requestCtx)
 
-	readVector := func(query string) (model.Vector, error) {
+	readVector := func(ctx context.Context, query string) (model.Vector, error) {
 		vector, warnings, err := m.instantVector(ctx, prom, query, tr.end)
 		if err == nil && len(warnings) > 0 {
 			return nil, &statusError{http.StatusBadGateway, "Prometheus returned a partial service metrics response"}
@@ -300,7 +301,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}
 	instant := func(query string, handle func(model.Vector)) {
 		group.Go(func() error {
-			vector, err := readVector(query)
+			vector, err := readVector(ctx, query)
 			if err == nil {
 				handle(vector)
 			}
@@ -349,13 +350,13 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	win := promDuration(int(rateWindow.Seconds()))
 
 	// Both dialects must answer before a missing value can carry meaning.
-	spanVector := func(query func(traceMetrics) string) (model.Vector, error) {
-		vector, err := readVector(query(trace))
+	spanVector := func(ctx context.Context, query func(traceMetrics) string) (model.Vector, error) {
+		vector, err := readVector(ctx, query(trace))
 		if err != nil {
 			return nil, err
 		}
 		if alt := dialects.alt; alt != nil {
-			other, err := readVector(query(*alt))
+			other, err := readVector(ctx, query(*alt))
 			if err != nil {
 				return nil, err
 			}
@@ -365,7 +366,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}
 	spanInstant := func(query func(traceMetrics) string, handle func(model.Vector)) {
 		group.Go(func() error {
-			vector, err := spanVector(query)
+			vector, err := spanVector(ctx, query)
 			if err == nil {
 				handle(vector)
 			}
@@ -396,8 +397,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}
 	seconds := tr.seconds()
 	discover := func(trace traceMetrics) string {
-		// A service that only calls others is still traced, marked with outboundOnly.
-		return fmt.Sprintf(`%s or %g * %s`, serviceSeen(trace, k, seconds, 0), outboundOnly, serviceSeen(trace, "", seconds, 0))
+		return serviceDiscovery(trace, seconds)
 	}
 	discovered := func(v model.Vector) {
 		data.all = v
@@ -416,26 +416,44 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		}
 	}
 	group.Go(func() error {
-		vector, err := spanVector(discover)
-		if err != nil {
+		reads, readCtx := errgroup.WithContext(ctx)
+		var vector, edges, middle model.Vector
+		var edgesErr, middleErr error
+		reads.Go(func() error {
+			var err error
+			vector, err = spanVector(readCtx, discover)
+			return err
+		})
+		if seconds < historySeconds {
+			reads.Go(func() error {
+				edges, edgesErr = spanVector(readCtx, func(trace traceMetrics) string { return serviceHistoryEdges(trace, seconds) })
+				return nil
+			})
+		}
+		if seconds < historyMiddleSeconds {
+			reads.Go(func() error {
+				middle, middleErr = m.fixedServiceHistory(readCtx, prom, base, dialects, tr.end, probeErr == nil)
+				return nil
+			})
+		}
+		if err := reads.Wait(); err != nil {
 			return err
 		}
-		if seconds < historySeconds {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// A partial history could turn absent services into false negatives.
+		if edgesErr != nil {
+			data.historyErr = edgesErr
+		} else if middleErr != nil {
+			data.historyErr = middleErr
+		} else if seconds < historySeconds {
 			// Merge both current dialects first: old inbound spans must never hide a current caller.
-			edges, err := spanVector(func(trace traceMetrics) string { return serviceHistoryEdges(trace, seconds) })
-			var middle model.Vector
-			if err == nil && seconds < historyMiddleSeconds {
-				middle, err = m.fixedServiceHistory(ctx, prom, base, dialects, tr.end, probeErr == nil)
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if err != nil {
-				// Old blocks may be unreadable even when the selected window is healthy.
-				data.historyErr = err
-			} else {
-				identity := func(s *model.Sample) serviceIdentity { return trace.identity(s.Metric) }
+			identity := func(s *model.Sample) serviceIdentity { return trace.identity(s.Metric) }
+			if len(edges) > 0 {
 				vector = mergeTraceRows(vector, edges, identity)
+			}
+			if len(middle) > 0 {
 				vector = mergeTraceRows(vector, middle, identity)
 			}
 		}
@@ -448,7 +466,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	spanInstant(func(trace traceMetrics) string { return trace.serviceRate(k, win) }, byService(&data.rps))
 	// Partial responses cannot establish that the only missing series are failure counters.
 	group.Go(func() error {
-		vector, err := spanVector(func(trace traceMetrics) string { return serviceErrorRate(trace, k, win) })
+		vector, err := spanVector(ctx, func(trace traceMetrics) string { return serviceErrorRate(trace, k, win) })
 		data.errorRateUnavailable = err != nil
 		if err == nil {
 			byService(&data.errorRate)(vector)

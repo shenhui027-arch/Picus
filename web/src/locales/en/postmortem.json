@@ -11,6 +11,12 @@
     "draft": "Postmortem draft",
     "confirmed": "Postmortem done"
   },
+  "previous": {
+    "draft": "Prior review draft",
+    "confirmed": "Prior review confirmed"
+  },
+  "reviewEpisode": "Reviewing episode {{number}} of {{total}}",
+  "unknownEpisode": "Review episode unknown",
   "loading": "Loading the postmortem",
   "failed": "Couldn't load the postmortem",
   "retry": "Retry",
@@ -85,7 +91,8 @@
     "run": "Run #{{id}}"
   },
   "import": {
-    "button": "Use investigation finding ({{state}})",
+    "report": "Report #{{id}} · {{state}}",
+    "button": "Use investigation finding",
     "unconfirmed": "unconfirmed",
     "confirmed": "confirmed",
     "replaceTitle": "Replace the root cause with the finding?",

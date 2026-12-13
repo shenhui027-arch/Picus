@@ -83,10 +83,10 @@ import { CompareEvidence } from './CompareEvidence';
 import { draftRejectedDetail } from './draftProblems';
 import { CitedText, InvestigateCitationChip, InvestigateEvidenceContext, InvestigateRefChips } from './EvidenceChips';
 import { formatSpan, formatWindow, useNow } from './format';
-import { LogEvidence } from './LogEvidence';
+import { LogEvidence, parseStep } from './LogEvidence';
 import { pastCasesOf } from './pastCaseData';
 import { PastCases } from './PastCases';
-import { RcaCandidates, RcaEvidence } from './RcaEvidence';
+import { CandidateLink, RcaCandidates, RcaEvidence, type CandidatesData } from './RcaEvidence';
 import { RelatedAlerts } from './Related';
 import { evidenceQuery, evidenceRecord, reportCitation } from './reportEvidence';
 import { reportAddress } from './reportAddress';
@@ -835,6 +835,8 @@ function ReportView({
   const ran = !active && status !== 'skipped';
   const pageQuery = usePageBySource('report', report.id, ran);
   const candidates = useLatestStep(report.id, 'get_rca_candidates', report.run_id !== null && ran);
+  const ranking = useMemo(() => candidates.data && !candidates.isError && report.run_id !== null
+    ? parseStep<CandidatesData>(candidates.data) : null, [candidates.data, candidates.isError, report.run_id]);
   const unreview = useUnreview(report.id);
   const purged = report.process_purged_at != null;
   const pages = useStepPages(report.id, report.run_id, (showProcess || status === 'investigating') && !purged, active);
@@ -960,6 +962,8 @@ function ReportView({
   const hasChecks = checksList.length > 0 || Boolean(report.refutation);
   const suggestionCount = status === 'failed' ? 0 : report.actions?.length ?? 0;
   const hasActions = Boolean(suggestionCount || report.action_results?.length);
+  const readOnlyJump = status === 'inconclusive' && !pageQuery.isPending && report.actions?.some(item => item.kind === 'readonly');
+  const showActionJump = hasActions && (!readOnlyJump || report.action_results?.length || report.actions?.some(item => item.kind !== 'readonly'));
   const scrollToSection = (sectionId: string, expandGaps = false) => {
     if (expandGaps) setOpenGaps(true);
     requestAnimationFrame(() => {
@@ -1007,7 +1011,9 @@ function ReportView({
   const hasTimeline = Boolean(timeline?.events?.length);
 
   const showGapJump = gapCount > 0 && !gapsExpanded;
-  const showSectionLinks = hasTimeline || evidence.length > 4 || hasActions || hasChecks || showGapJump || showReview;
+  const rankedCandidates = ranking?.verdict === 'candidates' ? ranking.candidates ?? [] : [];
+  const refuted = checksList.some(check => check.result === 'refuted');
+  const showSectionLinks = rankedCandidates.length > 0 || hasTimeline || evidence.length > 4 || showActionJump || hasChecks || showGapJump || showReview;
   const runLabel = auto.model_configured === false ? t('panel.runAlgorithm') : status === 'skipped' ? t('start') : t('rerun');
   const startRun = <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={onCurrent} />;
   const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy' | 'manualBy') => (
@@ -1161,7 +1167,7 @@ function ReportView({
                 {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
                 {canRecord && reason && (
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <p className={cx('investigation-headline', status === 'failed' && 'text-bad-text')}>
+                    <p className={status === 'failed' ? 'investigation-headline text-bad-text' : 'm-0 text-[13px] leading-5 text-muted'}>
                       {reason}
                     </p>
                     {report.mode === 'algorithm_only' && <ModelHint admin={admin} />}
@@ -1171,7 +1177,7 @@ function ReportView({
                 {status === 'inconclusive' && !pageQuery.isPending && (
                   <NextCheck
                     blocks={snapshotBlocks}
-                    onReadOnly={report.actions?.some(item => item.kind === 'readonly') ? () => scrollToSection('inv-actions') : undefined}
+                    onReadOnly={readOnlyJump ? () => scrollToSection('inv-actions') : undefined}
                   />
                 )}
                 {complete && !hasFinding && <p className="text-muted">{t('panel.missingConclusion')}</p>}
@@ -1199,8 +1205,13 @@ function ReportView({
                     <nav className="investigation-summary" aria-label={t('panel.contents')}>
                       {showGapJump && <button type="button" onClick={() => scrollToSection('inv-gaps', true)}>{t('panel.jumpToGaps')}</button>}
                       {evidence.length > 0 && <button type="button" onClick={() => scrollToSection('inv-evidence')}>{t('panel.jumpToEvidence')}</button>}
-                      {hasChecks && <button type="button" onClick={() => scrollToSection('inv-checks')}>{t('panel.jumpToChecks')}</button>}
-                      {hasActions && (
+                      <CandidateLink items={rankedCandidates} onClick={() => scrollToSection('inv-candidates')} />
+                      {hasChecks && (
+                        <button type="button" onClick={() => scrollToSection('inv-checks')}>
+                          {refuted ? <strong className="font-medium text-warn">{t('rca.refuted')}</strong> : t('panel.jumpToChecks')}
+                        </button>
+                      )}
+                      {showActionJump && (
                         <button type="button" onClick={() => scrollToSection('inv-actions')}>
                           {suggestionCount ? t('panel.suggestions') : t('actions.title')}
                           {suggestionCount > 0 && <span>{suggestionCount}</span>}
@@ -1299,12 +1310,9 @@ function ReportView({
                 {report.run_id !== null && (
                   candidates.isError ? (
                     <BlockError message={t('rca.loadFailed', { message: candidates.error.message })} retryLabel={t('retry')} onRetry={() => void candidates.refetch()} className="px-0 py-2" />
-                  ) : (
-                    <RcaCandidates report={report} step={candidates.data} />
-                  )
+                  ) : ranking && <RcaCandidates report={report} data={ranking} />
                 )}
 
-                {needsReview && !canOperate && <p className="text-xs text-muted">{t('candidateNotice')}</p>}
                 {showReview && (
                   <div id="inv-review" tabIndex={-1} className="investigation-review">
                     <h3 className="mr-1 text-[14px] font-semibold">{t('review.title')}</h3>

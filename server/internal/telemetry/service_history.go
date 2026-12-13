@@ -25,6 +25,14 @@ const (
 	serviceHistoryLimit  = 4
 )
 
+func serviceDiscovery(trace traceMetrics, seconds int) string {
+	// Scan each series once. The left side wins for mixed services. Unknown or
+	// absent span kinds still count as evidence of a service on the right.
+	inbound := serviceSeen(trace, traceInboundKinds, seconds, 0)
+	other := serviceSeen(trace, "span_kind!~"+traceInboundValues, seconds, 0)
+	return fmt.Sprintf("%s or %g * %s", inbound, outboundOnly, other)
+}
+
 func serviceSeen(trace traceMetrics, selector string, seconds, offset int) string {
 	shift := ""
 	if offset > 0 {

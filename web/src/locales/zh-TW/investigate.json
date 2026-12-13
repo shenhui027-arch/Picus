@@ -5,7 +5,7 @@
     "queued": "排隊中",
     "retrying": "排隊重試中",
     "investigating": "調查中",
-    "awaiting_review": "待確認",
+    "awaiting_review": "待人工確認",
     "confirmed": "已確認",
     "rejected": "已否定",
     "inconclusive": "未能得出結論",
@@ -175,7 +175,6 @@
       "finishedAt": "完成於 {{time}}"
     }
   },
-  "candidateNotice": "該結論為候選，需人工確認。",
   "viewProcess": "檢視調查過程",
   "onlyFailedCalls": "僅看異常呼叫",
   "review": {
@@ -429,6 +428,9 @@
     },
     "firstFailure": "最先出問題",
     "onset": "最早變化",
+    "compareCandidates": "對比 {{count}} 個候選",
+    "mixedEvidence": "有支援和反對證據",
+    "refuted": "演算法首選已被反證推翻",
     "supports": "支持",
     "against": "反對",
     "refutation": "推翻嘗試",

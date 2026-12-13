@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter } from 'react-router';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
+import { incidentContextChanged, refreshIncidentContext, type IncidentDetail } from './api';
+import { PostmortemPanel } from '../postmortem/PostmortemPanel';
 import { IncidentListPage } from './IncidentListPage';
 
 vi.mock('../../i18n', async () => {
@@ -61,4 +63,72 @@ it('keeps the expanded member accessible and opens the recovered primary’s pos
   expect(html).toContain('href="/incidents/21?tab=postmortem"');
   expect(html).toContain(i18n.t('investigate:panel.humanConfirmed'));
   expect(html).not.toContain('href="/incidents/22?tab=postmortem"');
+});
+
+it('keeps cycle and incident counts separate and targets the report owner after regrouping', () => {
+  const client = new QueryClient();
+  const activity = { id: 2, status: 'firing', opened_at: start, last_triggered_at: end, trigger_count: 2 };
+  const related_fault = { group_id: 49, title: 'Queue delay', report_id: 61, report_incident_id: 84 };
+  client.setQueryData(['incidents', 'alerts', { page: 1, severity: '' }], { items: [{ ...primary, activity, related_fault }], total: 1 });
+  const html = renderList(client, 'view=alerts');
+  expect(html).toContain(i18n.t('incidents:alerts.triggered', { count: 2 }));
+  expect(html).toContain(i18n.t('incidents:list.triggers', { count: 3 }));
+  expect(html).toContain('href="/incidents/84?report=61#investigation"');
+  expect(html).not.toContain('/incidents/21?report=');
+});
+
+it('distinguishes an earlier confirmed postmortem from the active incident and its group', () => {
+  const client = new QueryClient();
+  const member = { ...primary, id: 22, status: 'firing', title: 'Queue depth' };
+  const group = { id: 49, primary_id: 21, member_count: 2, members: [primary, member], severity: 'P2', started_at: start, status: 'firing' };
+  client.setQueryData(['incidents', 'groups', { status: '', severity: '', page: 1 }], { items: [group], total: 1 });
+  client.setQueryData(['postmortems', 'status', [21, 22]], new Map([[22, 'confirmed']]));
+  const html = renderList(client, 'status=all');
+  expect(html).toContain('href="/incidents/22?tab=postmortem"');
+  expect(html).toContain(i18n.t('postmortem:previous.confirmed'));
+  expect(html).not.toContain(i18n.t('postmortem:mark.confirmed'));
+});
+
+it('refreshes coverage and prior review when a poll crosses a reopen or group change, ignoring free text', () => {
+  const before = { incident: primary, group: null, timeline: [] } as unknown as IncidentDetail;
+  const line = { id: 1, at: end, kind: 'system' as const, actor: '', text: 'reopened' };
+  expect(incidentContextChanged(before, { ...before, timeline: [line] })).toBe(false);
+  expect(incidentContextChanged(before, { ...before, timeline: [{ ...line, code: 'reopened' }] })).toBe(true);
+  expect(incidentContextChanged(before, { ...before, incident: { ...before.incident, group_id: 80 } })).toBe(true);
+  const client = new QueryClient();
+  const keys = [['investigate', 'incident', '21'], ['investigate', 'report', 61], ['investigate', 'related', 61],
+    ['postmortems', 'incident', 21], ['postmortems', 'status', [21]], ['home', 'incidents']];
+  for (const key of keys) client.setQueryData(key, {});
+  client.setQueryData(['postmortems', 'incident', 22], {});
+  refreshIncidentContext(client, 21);
+  for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(['postmortems', 'incident', 22])?.isInvalidated).toBe(false);
+});
+
+it('disables confirmation on reopen even before the cached review updates and links the reviewed report', () => {
+  const client = new QueryClient();
+  client.setQueryData(['me'], { role: 'operator' });
+  client.setQueryData(['postmortems', 'incident', 21], {
+    eligible: true, ai: { model_configured: true }, disposal: {}, page: null,
+    postmortem: { id: 44, incident_id: 21, status: 'draft', root_cause: 'Backlog', summary: '', lessons: '', version: 1, updated_at: end },
+    investigation: { report_id: 67, status: 'awaiting_review', root_cause: 'Queue saturation' },
+    durations: { episode_number: 1, episode_count: 2, detected_at: start, recovered_at: end,
+      duration_seconds: 300, detect_seconds: null, recover_seconds: 300, incident_span_seconds: null },
+  });
+  const router = createMemoryRouter([{ path: '/incidents/21', element: <PostmortemPanel incidentId={21} over={false} /> }],
+    { initialEntries: ['/incidents/21?tab=postmortem'] });
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <TooltipProvider><RouterProvider router={router} /></TooltipProvider>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+  expect(html).toContain('Backlog');
+  expect(html).toContain(i18n.t('postmortem:reviewEpisode', { number: 1, total: 2 }));
+  expect(html).toContain('href="/incidents/21?report=67#investigation"');
+  expect(html).toContain(i18n.t('postmortem:import.report', { id: 67, state: i18n.t('postmortem:import.unconfirmed') }));
+  const confirm = html.match(/<button\b[^>]*>.*?<\/button>/g)?.find(button => button.includes(i18n.t('postmortem:confirm.button')));
+  expect(confirm).toContain('disabled');
+  router.dispose();
 });

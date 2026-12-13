@@ -6,9 +6,11 @@ import { Link } from 'react-router';
 import { FactList, GroupSummary } from '../../../packages/ui/src/detail.js';
 import { formatDuration } from '../../lib/format';
 import { useCanOperate } from '../../lib/session';
-import { Badge, BlockError, Button, Expand, Input, Popover, PopoverContent, PopoverTrigger, SkeletonRows, Tooltip } from '../../ui';
+import { Badge, BlockError, Button, Dialog, DialogContent, DialogFooter, Expand, Input, SkeletonRows, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useGroupAction, useIncidentGroups, type GroupMember, type Incident, type IncidentGroup, type Reason } from './api';
+import { usePostmortemStatuses } from '../postmortem/api';
+import { PostmortemBadge } from '../postmortem/PostmortemBadge';
 import { useIncidentOrigin } from './origin';
 import { incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 
@@ -86,6 +88,7 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
   const { t } = useTranslation('incidents');
   const origin = useIncidentOrigin();
   const memberIds = new Set(group.members.map(m => m.id));
+  const postmortems = usePostmortemStatuses([...memberIds]);
   const decision = group.log?.find(entry => entry.kind === 'primary');
   const reason = decision?.incident_id === group.primary_id ? decision.detail.reason : undefined;
   const basis = group.primary_pinned ? t('group.pinned')
@@ -99,6 +102,8 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
       <ul className="text-[13px] leading-5">
         {group.members.map(member => {
           const primary = member.id === group.primary_id;
+          const postmortem = postmortems.data?.get(member.id);
+          const over = member.status === 'resolved' || member.status === 'closed';
           const { related, text, evidence } = membershipEvidence(member, t);
           const title = <><span className="tabular-nums text-muted">#{member.id}</span> {incidentTitle(member, t)}</>;
           return (
@@ -125,6 +130,12 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
                 <Link id={`incident-member-report-${member.id}`} to={`/incidents/${member.id}#investigation`} state={origin} className="incident-jump me-2">
                   {t('group.investigation', { id: member.id })}
                 </Link>
+                {(postmortem || over) && (
+                  <Link id={`incident-member-review-${member.id}`} to={`/incidents/${member.id}?tab=postmortem`} state={origin}
+                    aria-label={t('list.openPostmortem', { id: member.id })} className="incident-jump me-2">
+                    {postmortem ? <PostmortemBadge named status={postmortem} reopened={!over} /> : t('list.postmortem')}
+                  </Link>
+                )}
                 {related && memberIds.has(related) && related !== current
                   ? <Link to={`/incidents/${related}`} state={origin} className="underline decoration-line-strong underline-offset-2 hover:text-fg">{text}</Link>
                   : text}
@@ -141,28 +152,59 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
   );
 }
 
-/** Picks another going-on group to put the incident into. */
-function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup | null }) {
+export function moveTarget(value: string, current: number) {
+  const id = /^#?\d+$/.test(value.trim()) ? Number(value.trim().replace('#', '')) : 0;
+  return Number.isSafeInteger(id) && id > 0 && id !== current ? id : 0;
+}
+
+export function MoveGroupDialog({
+  open,
+  onOpenChange,
+  incident,
+  group,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  incident: Incident;
+  group: IncidentGroup | null;
+}) {
   const { t } = useTranslation('incidents');
-  const [open, setOpen] = useState(false);
   const groups = useIncidentGroups({ status: 'firing,acknowledged', severity: '', page: 1 }, open);
   const action = useGroupAction(incident.id);
   const [typed, setTyped] = useState('');
-  const choices = (groups.data?.items ?? []).filter(g => g.id !== group?.id);
-  const typedId = /^#?\d+$/.test(typed.trim()) ? Number(typed.trim().replace('#', '')) : 0;
-  const moveTo = (groupId: number) => action.mutate({ action: 'move', groupId }, { onSuccess: () => { setOpen(false); setTyped(''); } });
+  const current = group?.id ?? incident.group_id;
+  const choices = (groups.data?.items ?? []).filter(g => g.id !== current);
+  const typedId = moveTarget(typed, current);
+  const changeOpen = (next: boolean) => {
+    if (action.isPending) return;
+    action.reset();
+    setTyped('');
+    onOpenChange(next);
+  };
+  const moveTo = (groupId: number) =>
+    action.mutate(
+      { action: 'move', groupId },
+      {
+        onSuccess: () => {
+          onOpenChange(false);
+          setTyped('');
+        },
+      },
+    );
+
   return (
-    <Popover open={open} onOpenChange={next => { action.reset(); setOpen(next); }}>
-      <PopoverTrigger asChild>
-        <Button size="sm" variant="ghost"><GitMerge size={14} aria-hidden />{t('group.move')}</Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-80 p-1.5">
-        {/* Any group by its number, also one not going on or not on the first page. */}
+    <Dialog open={open} onOpenChange={changeOpen}>
+      <DialogContent size="sm" title={t('group.moveIncident', { id: incident.id })}>
         <form
-          className="flex items-center gap-1.5 p-1"
-          onSubmit={event => { event.preventDefault(); if (typedId > 0) moveTo(typedId); }}
+          className="flex items-center gap-1.5"
+          onSubmit={event => {
+            event.preventDefault();
+            if (typedId > 0 && !action.isPending) moveTo(typedId);
+          }}
         >
           <Input
+            data-autofocus
+            disabled={action.isPending}
             value={typed}
             onChange={event => { action.reset(); setTyped(event.target.value); }}
             inputMode="numeric"
@@ -171,35 +213,41 @@ function MoveTo({ incident, group }: { incident: Incident; group: IncidentGroup 
             aria-invalid={typed.trim() !== '' && typedId === 0}
             className="tabular-nums"
           />
-          <Button type="submit" disabled={typedId === 0 || action.isPending}>{t('group.moveConfirm')}</Button>
+          <Button type="submit" variant="primary" disabled={typedId === 0 || action.isPending}>
+            {t('group.moveConfirm')}
+          </Button>
         </form>
         {groups.isPending && <SkeletonRows rows={2} />}
         {groups.isError && !groups.data && (
-          <BlockError message={groups.error.message} retryLabel={t('list.retry')} onRetry={() => void groups.refetch()} />
+          <BlockError message={groups.error.message} onRetry={() => void groups.refetch()} />
         )}
-        {groups.data && choices.length === 0 && <p className="px-2 py-1.5 text-muted">{t('group.noTargets')}</p>}
-        <ul className="max-h-72 overflow-y-auto">
+        {groups.data && choices.length === 0 && <p className="m-0 text-xs text-muted">{t('group.noTargets')}</p>}
+        <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
           {choices.map(g => {
-            const primary = g.members[0];
+            const primary = g.members.find(member => member.id === g.primary_id);
             return (
               <li key={g.id}>
                 <button
                   type="button"
                   disabled={action.isPending}
                   onClick={() => moveTo(g.id)}
-                  className="motion-fast flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-panel-2 disabled:opacity-50"
+                  className="motion-fast flex w-full items-center gap-2 rounded-md border border-panel-2 px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-panel-2 disabled:opacity-50"
                 >
                   <SeverityBadge severity={g.severity} />
-                  <span className="min-w-0 flex-1 truncate">{primary ? incidentTitle(primary, t) : `#${g.id}`}</span>
+                  <span className="shrink-0 tabular-nums text-muted">#{g.id}</span>
+                  <span className="min-w-0 flex-1 truncate">{primary && incidentTitle(primary, t)}</span>
                   {g.member_count > 1 && <span className="shrink-0 text-xs text-dim">{t('group.members', { count: g.member_count })}</span>}
                 </button>
               </li>
             );
           })}
         </ul>
-        {action.isError && <p role="alert" className="px-2 py-1.5 text-bad">{action.error.message}</p>}
-      </PopoverContent>
-    </Popover>
+        {action.isError && <p role="alert" className="m-0 text-xs text-bad">{action.error.message}</p>}
+        <DialogFooter>
+          <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => changeOpen(false)}>{t('actions.cancel')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -233,6 +281,7 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
   const canOperate = useCanOperate();
   const origin = useIncidentOrigin();
   const [open, setOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
   if (!group || group.member_count <= 1) return null;
   const primary = incident.id === group.primary_id;
   const lead = group.members.find(m => m.id === group.primary_id);
@@ -270,7 +319,8 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
           {canOperate && (
             <div className="flex flex-wrap justify-end gap-1 border-t border-line px-3 py-2">
               {!primary && <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'primary' })}><Crown size={14} aria-hidden />{t('group.makePrimary')}</Button>}
-              <MoveTo incident={incident} group={group} />
+              <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => setMoving(true)}><GitMerge size={14} aria-hidden />{t('group.move')}</Button>
+              <MoveGroupDialog open={moving} onOpenChange={setMoving} incident={incident} group={group} />
               <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'remove' })}><Undo2 size={14} aria-hidden />{t('group.remove')}</Button>
             </div>
           )}

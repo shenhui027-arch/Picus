@@ -11,6 +11,12 @@
     "draft": "復盤草稿",
     "confirmed": "已復盤"
   },
+  "previous": {
+    "draft": "以往復盤草稿",
+    "confirmed": "以往復盤已確認"
+  },
+  "reviewEpisode": "復盤第 {{number}} 輪 · 共 {{total}} 輪",
+  "unknownEpisode": "復盤輪次未知",
   "loading": "正在載入復盤",
   "failed": "復盤讀取失敗",
   "retry": "重試",
@@ -85,7 +91,8 @@
     "run": "執行 #{{id}}"
   },
   "import": {
-    "button": "帶入調查結論（{{state}}）",
+    "report": "報告 #{{id}} · {{state}}",
+    "button": "帶入調查結論",
     "unconfirmed": "未經確認",
     "confirmed": "已確認",
     "replaceTitle": "用調查結論替換根因？",

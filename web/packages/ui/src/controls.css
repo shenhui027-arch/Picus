@@ -196,12 +196,17 @@
   min-width: 0;
   flex-direction: column;
   gap: 5px;
+  scroll-margin-block: 12px;
 }
 
 .picus-field__label {
   color: var(--picus-fg);
   font: 500 13px/1.5 var(--picus-font);
+  overflow-wrap: anywhere;
 }
+
+.picus-field:focus-within > .picus-field__label { color: var(--picus-accent-text); }
+.picus-field:has(> [aria-invalid="true"]) > .picus-field__label { color: var(--picus-bad-text); }
 
 .picus-field__note {
   color: var(--picus-muted);

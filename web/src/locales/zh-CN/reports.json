@@ -450,6 +450,8 @@
     "incidentWindow": "调查时间窗",
     "inconclusive": "证据不足，未能确定根因",
     "candidate": "根因候选",
+    "pendingCause": "根因候选 · 待人工确认",
+    "pendingNoFault": "可能无故障 · 待人工确认",
     "confirmedCause": "人工确认的根因",
     "confirmedNoFault": "已人工确认无故障",
     "nextCheck": {
