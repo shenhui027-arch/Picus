@@ -50,7 +50,7 @@ export { Tooltip, TooltipProvider } from './Tooltip';
 /** The top of a page: its name and the page's actions on the right. `description` is for the rare page whose name cannot say what it is; the default is none. */
 export function PageHeader({ title, description, actions, className = '' }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; className?: string }) {
   return (
-    <header className={`flex flex-wrap items-center gap-x-2.5 gap-y-3 ${className}`}>
+    <header className={`ui-page-header flex flex-wrap items-center gap-x-2.5 gap-y-2 ${className}`}>
       <div className="min-w-0 flex-[1_1_200px]">
         <h1 className="ui-page-heading">{title}</h1>
         {description && <p className="mt-1 max-w-prose text-[13px] leading-5 text-muted">{description}</p>}
@@ -182,7 +182,7 @@ export function EmptyState({
       className={
         compact
           ? 'flex min-w-0 flex-col items-start gap-1.5 px-[var(--panel-gutter)] py-5 [overflow-wrap:anywhere]'
-          : 'flex min-h-[150px] min-w-0 flex-col items-center justify-center gap-2 px-5 py-7 text-center [overflow-wrap:anywhere] sm:min-h-[190px] sm:py-10'
+          : 'flex min-h-[144px] min-w-0 flex-col items-center justify-center gap-1.5 px-5 py-7 text-center [overflow-wrap:anywhere] sm:min-h-[168px] sm:py-9'
       }
     >
       {icon && (
@@ -199,7 +199,7 @@ export function EmptyState({
       )}
       <p className={`text-[15px] font-semibold leading-[22px] ${tone === 'bad' ? 'text-bad' : 'text-fg'}`}>{title}</p>
       {children && (
-        <div className={compact ? 'text-[13px] leading-5 text-muted' : 'max-w-md text-[13px] leading-5 text-muted'}>
+        <div className={compact ? 'text-[13px] leading-5 text-muted' : 'max-w-[44ch] text-pretty text-[13px] leading-[21px] text-muted'}>
           {children}
         </div>
       )}

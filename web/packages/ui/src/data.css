@@ -153,7 +153,14 @@
 :is(.picus-th, .picus-td):last-child { padding-inline-end: 16px; }
 /* Center a single signal on the cell, independently of the text baseline. */
 :is(.picus-th, .picus-td)[align="center"] { padding-inline: 10px; text-align: center; }
-.picus-td[align="center"] > .picus-badge:only-child { display: flex; inline-size: fit-content; margin-inline: auto; }
+/* A dedicated badge column follows its longest label. Leave mixed cells and spanning rows alone. */
+.picus-td:not([colspan]):has(> .picus-badge:only-child) { width: 1%; }
+.picus-td:not([colspan]) > .picus-badge:only-child {
+  display: flex;
+  inline-size: auto;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
 .picus-td[align="center"] > .picus-dot:only-child { display: block; margin-inline: auto; }
 
 .picus-th {
