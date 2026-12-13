@@ -20,9 +20,17 @@ case "${1:-}" in
     case "$port" in ''|0*|*[!0-9]*|??????*) usage;; esac
     [ "$port" -le 65535 ] || usage
     for path in /healthz /api/v1/system/public /; do
-      result=$(curl -q -sS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code} %{time_total}' "http://127.0.0.1:$port$path")
+      response=$(curl -q -sS --noproxy '*' --max-time 5 -w '\n%{http_code} %{time_total}' "http://127.0.0.1:$port$path")
+      result=$(printf '%s\n' "$response" | tail -n 1)
       echo "$path $result"
       [ "${result%% *}" = 200 ] || exit 1
+      # A reverse proxy may return its landing page with HTTP 200 for every path.
+      case "$path" in
+        /healthz) pattern='^[[:space:]]*\{[[:space:]]*"status"[[:space:]]*:[[:space:]]*"ok"[[:space:]]*\}[[:space:]]*$' ;;
+        /api/v1/system/public) pattern='"site"[[:space:]]*:[[:space:]]*\{[[:space:]]*"name"[[:space:]]*:' ;;
+        /) pattern='id="root"' ;;
+      esac
+      printf '%s\n' "$response" | grep -Eq "$pattern" || { echo "Unexpected Picus response at $path" >&2; exit 1; }
     done
     ;;
   heartbeats)
