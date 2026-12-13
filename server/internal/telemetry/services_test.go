@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"picus/internal/rcaeval"
 )
 
 func ptr(v float64) *float64 { return &v }
@@ -618,30 +620,27 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	}
 }
 
-func historicalTraceFixture(t *testing.T, name string, scrapes ...string) http.Handler {
+func historicalTraceFixture(name string, scrapes ...string) http.Handler {
 	fallback := upOnly(scrapes...)
+	history := rcaeval.PrometheusOf(rcaeval.Samples{
+		Labels: []string{"__name__", "traces_spanmetrics_calls_total", "service", name,
+			"service_namespace", "shop", "deployment_environment", "prod", "span_kind", "SPAN_KIND_SERVER"},
+		Times:  []time.Time{fixedNow.Add(-2 * time.Hour)},
+		Values: []float64{1},
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		q := r.Form.Get("query")
-		if !strings.HasPrefix(q, "group by (service, service_namespace, deployment_environment)") {
-			fallback.ServeHTTP(w, r)
+		if strings.Contains(r.FormValue("query"), "group by (service, service_namespace, deployment_environment) (last_over_time(") {
+			history.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		// This service has samples two hours before the requested end, outside the one-hour range.
-		if !strings.Contains(q, "[3600s])) or 0 * (") || !strings.HasSuffix(q, "[604800s])))") {
-			t.Errorf("discovery query = %s", q)
-			_, _ = w.Write([]byte(promVector()))
-			return
-		}
-		_, _ = w.Write([]byte(promVector(promSample(0, "service", name, "service_namespace", "shop", "deployment_environment", "prod"))))
+		fallback.ServeHTTP(w, r)
 	})
 }
 
 func TestServicesKeepHistoricalTracesAsIdle(t *testing.T) {
 	const name = "checkout"
 	const target = "host-b:8080"
-	prom := httptest.NewServer(historicalTraceFixture(t, name, promSample(0, "job", name, "instance", target)))
+	prom := httptest.NewServer(historicalTraceFixture(name, promSample(0, "job", name, "instance", target)))
 	defer prom.Close()
 	loki := lokiStreamsFixture(t, []string{name}, []map[string]string{{"service_name": name, "container": name}})
 	defer loki.Close()
@@ -699,22 +698,22 @@ func TestServicesListCallersWithoutInboundSpansAsIdle(t *testing.T) {
 
 func TestServicesSurviveUnreadableHistory(t *testing.T) {
 	const name = "checkout"
+	const discovery = "group by (service, service_namespace, deployment_environment) (last_over_time("
 	fallback := upOnly()
 	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		q := r.Form.Get("query")
-		if !strings.HasPrefix(q, "group by (service, service_namespace, deployment_environment)") {
-			fallback.ServeHTTP(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		// A corrupt old block fails the lookback query; the window alone still reads.
-		if strings.Contains(q, "[604800s]") {
+		q := r.FormValue("query")
+		switch {
+		case strings.HasPrefix(q, "0 * ("+discovery) && !strings.Contains(q, " offset "):
+			// The fixed lookback includes a corrupt old block.
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			_, _ = w.Write([]byte(`{"status":"error","errorType":"execution","error":"checksum mismatch"}`))
-			return
+		case strings.HasPrefix(q, discovery):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(promVector(promSample(1, "service", name, "service_namespace", "shop", "deployment_environment", "prod"))))
+		default:
+			fallback.ServeHTTP(w, r)
 		}
-		_, _ = w.Write([]byte(promVector(promSample(1, "service", name, "service_namespace", "shop", "deployment_environment", "prod"))))
 	}))
 	t.Cleanup(prom.Close)
 	loki := lokiStreamsFixture(t, nil, nil)
@@ -730,7 +729,7 @@ func TestServicesSurviveUnreadableHistory(t *testing.T) {
 
 func TestHistoricalTraceDeduplicatesHealthyScrape(t *testing.T) {
 	const name = "checkout"
-	prom := httptest.NewServer(historicalTraceFixture(t, name, promSample(1, "job", name, "instance", "host-b:8080", "deployment_environment", "prod")))
+	prom := httptest.NewServer(historicalTraceFixture(name, promSample(1, "job", name, "instance", "host-b:8080", "deployment_environment", "prod")))
 	t.Cleanup(prom.Close)
 	loki := lokiStreamsFixture(t, []string{name}, []map[string]string{{"service_name": name, "deployment_environment": "prod"}})
 	t.Cleanup(loki.Close)

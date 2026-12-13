@@ -11,9 +11,9 @@ import { AskAssistant, Badge, Button, EmptyState, FilterSelect, InfoTip, PageHea
 import { fetchApmCoverage, hasEbpfInstrumentation } from './apmApi';
 import { defaultRangeSeconds, formatDuration, formatPercent, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, tracesHref } from './links';
-import { fetchServicePage, serviceFilters, serviceStatusKey, serviceStatusKeys, type ServiceDependency, type ServicePage, type ServiceSortKey, type ServiceStatus, type ServiceStatusKey, type ServiceSummary } from './servicesApi';
+import { identityKey, servicePageQuery, ServiceRangeEnd, serviceFilters, serviceStatusKey, serviceStatusKeys, type ServiceDependency, type ServicePage, type ServiceSortKey, type ServiceStatus, type ServiceStatusKey, type ServiceSummary } from './servicesApi';
 import { ServiceComponents } from './ServiceComponents';
-import { useServiceEntries } from '../devices/api';
+import { serviceEntriesQuery } from '../devices/api';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { useAssetFocus, useAssetOrigin, type AssetOrigin } from '../devices/assetOrigin';
 
@@ -58,9 +58,6 @@ export function ServicesRoutes() {
     </Routes>
   );
 }
-
-/** The identity a service row and a topology service node share. */
-const identityKey = (name: string, namespace: string, environment: string) => JSON.stringify([environment, namespace, name]);
 
 const refreshIntervalSeconds = 30;
 
@@ -307,7 +304,7 @@ const ServicePages = createContext<ReadonlyMap<string, number>>(new Map());
 function ServiceLink({ service, seconds }: { service: ServiceSummary; seconds: number }) {
   const { pathname, search } = useLocation();
   const { name, namespace, environment } = service;
-  const id = useContext(ServicePages).get(identityKey(name, namespace, environment));
+  const id = useContext(ServicePages).get(identityKey(service));
   return (
     <Link
       to={id ? `/services/${id}?range=${seconds}` : tracesHref(name, seconds, { namespace, environment, serviceScope: true })}
@@ -410,7 +407,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
   const [params, setParams] = useSearchParams();
-  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')));
+  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), undefined, useContext(ServiceRangeEnd));
   const [refreshSeq, setRefreshSeq] = useState(0);
   const search = params.get('q') ?? '';
   const filters = useMemo(() => serviceFilters(params), [params]);
@@ -450,30 +447,26 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   useAutoRefresh(refresh, refreshIntervalSeconds);
 
   const queryClient = useQueryClient();
-  const pageKey = useMemo(() => ['telemetry', 'services', 'page', range.start, range.end, refreshSeq], [range, refreshSeq]);
   const services = useQuery({
-    queryKey: [...pageKey, filters],
-    queryFn: () => fetchServicePage(range, filters),
+    ...servicePageQuery(range, filters, refreshSeq),
     enabled: settled === filters.q,
-    staleTime: 30_000,
-    retry: false,
     placeholderData: keepPreviousData,
   });
   const data = services.data;
   useEffect(() => {
     if (!data || services.isPlaceholderData || data.page === filters.page) return;
     // An out-of-range request already returned the last page. Correcting the URL must not fetch it again.
-    queryClient.setQueryData([...pageKey, { ...filters, page: data.page }], data, { updatedAt: services.dataUpdatedAt });
+    queryClient.setQueryData(servicePageQuery(range, { ...filters, page: data.page }, refreshSeq).queryKey, data, { updatedAt: services.dataUpdatedAt });
     const next = new URLSearchParams(params);
     if (data.page > 1) next.set('page', String(data.page));
     else next.delete('page');
     setParams(next, { replace: true });
-  }, [data, filters, services.isPlaceholderData, services.dataUpdatedAt, queryClient, pageKey, params, setParams]);
+  }, [data, filters, services.isPlaceholderData, services.dataUpdatedAt, queryClient, range, refreshSeq, params, setParams]);
   const traceMetrics = data?.trace_metrics;
   const rows = data?.items ?? [];
   const assistantRange = useMemo(() => rangeToIso(range), [range]);
-  const entries = useServiceEntries(rows.map(row => identityKey(row.name, row.namespace, row.environment)));
-  const pages = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry.name, entry.namespace, entry.environment), entry.id])), [entries.data]);
+  const entries = useQuery(serviceEntriesQuery(rows.map(identityKey)));
+  const pages = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id])), [entries.data]);
   const namespaces = data?.namespaces;
   const options = useMemo(() => {
     if (!namespaces) return [];
@@ -627,7 +620,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
               <TBody inert={services.isPlaceholderData && (data.page !== filters.page || settled !== filters.q)}>
                 <ServicePages.Provider value={pages}>
                   {rows.map(service => {
-                    const key = identityKey(service.name, service.namespace, service.environment);
+                    const key = identityKey(service);
                     return (
                       <Tr key={key} data-asset-row={pages.get(key)} className="group align-middle">
                         <ServiceCells service={service} range={range} metrics={traceMetrics} timeZone={timeZone}

@@ -1,8 +1,10 @@
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, type QueryClient } from '@tanstack/react-query';
+import { createContext } from 'react';
 import { api } from '../../lib/api';
 import type { Coded } from '../../lib/coded';
-import type { MiddlewareInstance } from '../devices/api';
-import { queryString, type TimeRange, type TraceMetricNames } from './common';
+import { serviceEntriesQuery, type MiddlewareInstance } from '../devices/api';
+import type { TraceMetricNames } from './common';
+import { parseRangeSeconds, queryString, type TimeRange } from './query';
 
 /** Missing or unreliable measurements leave the verdict unknown. */
 export type ServiceStatus = 'ok' | 'degraded' | 'down' | 'idle' | 'unknown';
@@ -146,8 +148,34 @@ export function serviceFilters(params: URLSearchParams) {
   };
 }
 
-export function fetchServicePage(range: TimeRange, { statuses, ...filters }: ReturnType<typeof serviceFilters>) {
-  return api<ServicePage>(`/telemetry/services?${queryString(range, { ...filters, status: statuses.join(',') })}`);
+export const ServiceRangeEnd = createContext<number | undefined>(undefined);
+
+export function servicePageQuery(range: TimeRange, filters: ReturnType<typeof serviceFilters>, refreshSeq = 0) {
+  return {
+    queryKey: ['telemetry', 'services', 'page', range.start, range.end, refreshSeq, filters],
+    queryFn: () => {
+      const { statuses, ...rest } = filters;
+      return api<ServicePage>(`/telemetry/services?${queryString(range, { ...rest, status: statuses.join(',') })}`);
+    },
+    staleTime: 30_000,
+    retry: false,
+    retryOnMount: false,
+  };
+}
+
+/** The identity a service row and a topology service node share. */
+export const identityKey = ({ environment, namespace, name }: Pick<ServiceSummary, 'environment' | 'namespace' | 'name'>) =>
+  JSON.stringify([environment, namespace, name]);
+
+/** Fetch just the visible links once metrics arrive, even if the page chunk is still loading. */
+export function preloadServicePage(client: QueryClient, search: string, end: number) {
+  const params = new URLSearchParams(search);
+  const range = { start: end - parseRangeSeconds(params.get('range')), end };
+  let active = true;
+  void client.fetchQuery(servicePageQuery(range, serviceFilters(params))).then(data => {
+    if (active && !document.hidden && data.items?.length) void client.prefetchQuery(serviceEntriesQuery(data.items.map(identityKey)));
+  }, () => { /* The page displays the cached query error and its retry action. */ });
+  return () => { active = false; };
 }
 
 export async function fetchServiceNames(range: TimeRange) {

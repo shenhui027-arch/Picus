@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -186,13 +187,14 @@ func (m *Module) UseLiveness(lookup func(context.Context, []ServiceID) map[Servi
 type fetched struct {
 	end                  time.Time
 	trace                traceMetrics
+	alt                  *traceMetrics
 	all                  model.Vector                // by service identity: 1 in range, 0 only in the extended lookback
 	lastSample           map[serviceIdentity]float64 // newest sample per identity, within the lookback
 	rps                  map[serviceIdentity]float64
 	errorRate            map[serviceIdentity]float64
 	p99                  map[serviceIdentity]float64
 	instances            map[serviceIdentity]float64
-	errorTrend           model.Matrix
+	errorTrend           map[serviceIdentity][]point
 	edgeTotal            map[edge]float64
 	edgeFailed           map[edge]float64
 	up                   map[string][]instanceUp // scrape targets per job
@@ -232,17 +234,21 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	defer cancel()
 	var snapshot *serviceSnapshot
 	if params.enabled || params.includeNames {
-		snapshot, err = m.cachedServiceSnapshot(ctx, prom, base, tr)
+		snapshot, err = m.cachedServiceSnapshot(ctx, prom, base, tr, !params.enabled)
 	} else {
-		snapshot, _, err = m.loadServiceSnapshot(ctx, prom, base, tr)
+		snapshot, _, err = m.loadServiceSnapshot(ctx, prom, base, tr, true)
 	}
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
 	body := list(snapshot.items)
+	warnings := snapshot.warnings
 	if params.enabled {
-		params.apply(body, snapshot.items)
+		page := params.apply(body, snapshot.items)
+		if !m.pageTrends(ctx, prom, tr, snapshot, page) {
+			warnings = append(slices.Clip(warnings), cause{Code: "error_trend_unavailable"})
+		}
 	}
 	if params.includeNames {
 		body["service_names"] = serviceLabels(snapshot.items, func(item serviceItem) string { return item.Name })
@@ -252,12 +258,12 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	body["window_seconds"] = int(rateWindow.Seconds())
 	body["trace_metrics"] = snapshot.trace.labelsAndMetrics()
 	body["requests_query"] = snapshot.trace.serviceRate(traceInboundKinds, promDuration(int(rateWindow.Seconds())))
-	body["warnings"] = snapshot.warnings
+	body["warnings"] = warnings
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
 // fetchServices reads the stores and the evidence used to classify components.
-func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base config.Component, tr timeRange) (*fetched, error) {
+func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base config.Component, tr timeRange, fullTrends bool) (*fetched, error) {
 	data := &fetched{end: tr.end, socketsErr: errNoSockets}
 	group, ctx := errgroup.WithContext(requestCtx)
 
@@ -314,16 +320,9 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 
 	dialects, probeErr := m.traceMetricProbeAt(ctx, prom, base, tr)
 	trace := dialects.traceMetrics
-	data.trace, data.traceProbeErr = trace, probeErr
+	data.trace, data.alt, data.traceProbeErr = trace, dialects.alt, probeErr
 	k := traceInboundKinds
 	win := promDuration(int(rateWindow.Seconds()))
-	trendStep := max(60, (tr.seconds()+29)/30)
-	trendWindow := promDuration(max(trendStep, 120))
-	errorRate := func(trace traceMetrics, window string) string {
-		return spanErrorRate(trace.serviceRate(k, window),
-			trace.serviceRate(k+","+trace.statusCode+traceErrors, window),
-			trace.serviceRate(k+","+trace.statusCode+`=""`, window))
-	}
 
 	// Both dialects must answer before a missing value can carry meaning.
 	spanVector := func(query func(traceMetrics) string) (model.Vector, error) {
@@ -372,14 +371,9 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		}
 	}
 	seconds := tr.seconds()
-	lookback := max(seconds, int(knownLookback.Seconds()))
-	seen := func(trace traceMetrics, selector string, seconds int) string {
-		return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, selector, seconds)
-	}
 	discover := func(trace traceMetrics) string {
-		// A service that only calls others (a job, a load generator) has no inbound spans but is
-		// still traced: it is listed with outboundOnly as its value instead of falling to a component.
-		return fmt.Sprintf(`%s or %g * %s`, seen(trace, k, seconds), outboundOnly, seen(trace, "", seconds))
+		// A service that only calls others is still traced, marked with outboundOnly.
+		return fmt.Sprintf(`%s or %g * %s`, serviceSeen(trace, k, seconds, 0), outboundOnly, serviceSeen(trace, "", seconds, 0))
 	}
 	discovered := func(v model.Vector) {
 		data.all = v
@@ -398,28 +392,31 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		}
 	}
 	group.Go(func() error {
-		if lookback > seconds {
-			// Zero identifies services found only in the extended lookback.
-			withHistory := func(trace traceMetrics) string {
-				return discover(trace) + " or 0 * (" + seen(trace, "", lookback) + ")"
-			}
-			vector, err := spanVector(withHistory)
-			if err == nil {
-				discovered(vector)
-				return nil
+		vector, err := spanVector(discover)
+		if err != nil {
+			return err
+		}
+		if seconds < historySeconds {
+			// Merge both current dialects first: old inbound spans must never hide a current caller.
+			edges, err := spanVector(func(trace traceMetrics) string { return serviceHistoryEdges(trace, seconds) })
+			var middle model.Vector
+			if err == nil && seconds < historyMiddleSeconds {
+				middle, err = m.fixedServiceHistory(ctx, prom, base, dialects, tr.end, probeErr == nil)
 			}
 			if ctx.Err() != nil {
-				return err
+				return ctx.Err()
 			}
-			// Older blocks can fail to read while the window itself is fine: list what the window
-			// shows and warn that services seen only earlier may be missing.
-			data.historyErr = err
+			if err != nil {
+				// Old blocks may be unreadable even when the selected window is healthy.
+				data.historyErr = err
+			} else {
+				identity := func(s *model.Sample) serviceIdentity { return trace.identity(s.Metric) }
+				vector = mergeTraceRows(vector, edges, identity)
+				vector = mergeTraceRows(vector, middle, identity)
+			}
 		}
-		vector, err := spanVector(discover)
-		if err == nil {
-			discovered(vector)
-		}
-		return err
+		discovered(vector)
+		return nil
 	})
 	spanInstant(func(trace traceMetrics) string {
 		return fmt.Sprintf(`max by (%s) (timestamp(%s{%s}))`, trace.serviceDims(), trace.span.requests, k)
@@ -427,7 +424,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	spanInstant(func(trace traceMetrics) string { return trace.serviceRate(k, win) }, byService(&data.rps))
 	// Partial responses cannot establish that the only missing series are failure counters.
 	group.Go(func() error {
-		vector, err := spanVector(func(trace traceMetrics) string { return errorRate(trace, win) })
+		vector, err := spanVector(func(trace traceMetrics) string { return serviceErrorRate(trace, k, win) })
 		data.errorRateUnavailable = err != nil
 		if err == nil {
 			byService(&data.errorRate)(vector)
@@ -446,28 +443,14 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}, byService(&data.instances))
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.requests, win), byEdge(&data.edgeTotal))
 	instant(fmt.Sprintf(`sum by (%s) (rate(%s[%s]))`, traceEdgeDims, trace.graph.failed, win), byEdge(&data.edgeFailed))
-	group.Go(func() error {
-		matrix, warnings, err := m.rangeMatrix(ctx, prom, errorRate(trace, trendWindow), tr, trendStep)
-		if err != nil || len(warnings) > 0 {
-			data.trendUnavailable = true
+	if fullTrends {
+		group.Go(func() error {
+			var err error
+			data.errorTrend, err = m.serviceTrends(ctx, prom, tr, dialects, nil)
+			data.trendUnavailable = err != nil
 			return nil
-		}
-		if alt := dialects.alt; alt != nil {
-			other, warnings, err := m.rangeMatrix(ctx, prom, errorRate(*alt, trendWindow), tr, trendStep)
-			if err != nil || len(warnings) > 0 {
-				data.trendUnavailable = true
-				return nil
-			}
-			for _, row := range other {
-				alt.alignServiceLabel(row.Metric, trace.service)
-			}
-			matrix = mergeTraceRows(matrix, other, func(row *model.SampleStream) serviceIdentity {
-				return trace.identity(row.Metric)
-			})
-		}
-		data.errorTrend = matrix
-		return nil
-	})
+		})
+	}
 
 	if err := group.Wait(); err != nil {
 		return nil, err
@@ -677,7 +660,6 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		warnings = append(warnings, cause{Code: "ambiguous_callers"})
 	}
 
-	trends := trendPoints(data.trace, data.errorTrend)
 	items := make([]serviceItem, 0, len(traced))
 	for id, recent := range traced {
 		v := own[id]
@@ -698,7 +680,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		status, reason := withDownstream(v.status, v.reason, deps)
 		item := serviceItem{
 			Name: id.name, Namespace: id.namespace, Environment: id.environment, Source: "traces", Status: status,
-			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[id], Dependencies: deps,
+			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: data.errorTrend[id], Dependencies: deps,
 			historicalOnly: !recent,
 		}
 		item.because(reason)

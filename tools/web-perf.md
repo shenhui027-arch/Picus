@@ -17,6 +17,16 @@
 
 ## 复测
 
+只排查服务首屏时，使用 `--service-focus` 交替测量拓扑、一小时服务清单和六小时服务清单。下例沿用千服务下限，针对三个入口分别判定预算。
+
+```sh
+python tools/web-perf.py --base http://127.0.0.1:15688 \
+  --compare http://127.0.0.1:15698 --service-focus --rounds 5 --min-services 1000 \
+  --max-js-kib 640 --max-data-ms 2500 --out .evaltmp/perf/services.json
+```
+
+服务首屏以首个可点击的服务详情链接进入视口为准。每个样本的 `requests` 记录点击前发起且采样时已完成的关键请求。`metrics` 表示服务指标，`identities` 表示当前页的资产链接查询。比较版本时同时检查首轮和后续轮次，禁用浏览器缓存不会清除服务端的历史发现缓存。
+
 在已安装 Playwright 及 Chromium 的 Python 环境执行。地址、事件 ID、报告 ID 及版本按本机样本调整。两个站点应使用同一批数据和相同的账号权限。
 
 ```sh

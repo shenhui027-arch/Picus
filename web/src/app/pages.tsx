@@ -1,15 +1,18 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, type ComponentType } from 'react';
+import { useEffect, useMemo, type ComponentType, type ReactNode } from 'react';
 import { matchPath, Navigate, useLocation } from 'react-router';
 import i18n from '../i18n';
 import { IncidentsPage } from '../pages/incidents/IncidentsPage';
 import { incidentDetailQuery, incidentReportsQuery } from '../pages/incidents/detailQueries';
+import { preloadServicePage, ServiceRangeEnd } from '../pages/telemetry/servicesApi';
 import { topologyMapQuery } from '../pages/topology/map/api';
 import { lazyRetry as lazy } from './ErrorBoundary';
 
-/** Load first-render translations alongside the matched page chunk, after the access check. */
-export function usePageTranslations() {
-  const { pathname } = useLocation();
+/** Load first-render data and translations alongside the matched page chunk, after the access check. */
+export function PagePreload({ children }: { children: ReactNode }) {
+  const { pathname, search } = useLocation();
+  // Freeze the first window across chunk loading and second boundaries. The mounted list owns URL edits and debounce.
+  const end = useMemo(() => matchPath('/services', pathname) ? Math.floor(Date.now() / 1000) : undefined, [pathname]);
   const client = useQueryClient();
   useEffect(() => {
     const incident = matchPath('/incidents/:id', pathname);
@@ -17,8 +20,10 @@ export function usePageTranslations() {
     else if (matchPath('/topology', pathname)) {
       void client.prefetchQuery(topologyMapQuery(null));
       void i18n.loadNamespaces(['topology', 'topoRules']);
-    } else if (matchPath('/services/*', pathname)) void i18n.loadNamespaces('telemetry');
-    else if (matchPath('/devices/hosts/:id', pathname)) void i18n.loadNamespaces(['devices', 'silences', 'terminal', 'topology', 'restarts']);
+    } else if (matchPath('/services/*', pathname)) {
+      void i18n.loadNamespaces('telemetry');
+      if (end !== undefined && !document.hidden) return preloadServicePage(client, search, end);
+    } else if (matchPath('/devices/hosts/:id', pathname)) void i18n.loadNamespaces(['devices', 'silences', 'terminal', 'topology', 'restarts']);
     else if (matchPath('/devices/*', pathname)) void i18n.loadNamespaces('devices');
     else if (matchPath('/incidents', pathname)) void i18n.loadNamespaces(['incidents', 'investigate']);
     else if (incident) {
@@ -32,7 +37,8 @@ export function usePageTranslations() {
     else if (matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname)) {
       void i18n.loadNamespaces(['reports', 'investigate', 'toolsets', 'incidents']);
     }
-  }, [client, pathname]);
+  }, [client, pathname, end]);
+  return <ServiceRangeEnd.Provider value={end}>{children}</ServiceRangeEnd.Provider>;
 }
 
 function legacyRedirect(pathname: string, defaults?: Record<string, string>): ComponentType {

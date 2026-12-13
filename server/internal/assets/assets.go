@@ -33,6 +33,7 @@ type (
 	Topology interface {
 		Assets(ctx context.Context) (*topology.Assets, error)
 		AssetsHaving(ctx context.Context, id int64) (*topology.Assets, error)
+		ServiceIdentities(ctx context.Context) ([]topology.ServiceIdentity, error)
 	}
 	Incidents interface {
 		AssetCandidates(ctx context.Context, scope incidents.AssetScope, since time.Time, after *incidents.AssetCursor, limit int) ([]incidents.Incident, error)
