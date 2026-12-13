@@ -93,6 +93,16 @@
     "keepReviewed": "已有复核记录，不能删除"
   },
   "followUps": {
+    "analysis": "改进项效果分析",
+    "allStatuses": "全部状态 · {{count}} 项",
+    "recurring": "复发线索",
+    "recurringHint": "只统计观察期内原事件出现新轮次的改进项。每项计一次，是否复发仍需人工核实。",
+    "unavailable": "缺少观察数据",
+    "unavailableHint": "已完成，但缺少有效的事件轮次、完成时间或观察窗口，未计入复核到期和效果分布。",
+    "service": "精确服务名",
+    "onlyService": "只看服务 {{service}} 的改进项",
+    "clearService": "清除服务筛选 {{service}}",
+    "search": "筛选改进项",
     "dueSoon": "即将到期",
     "dueSoonHint": "按站点时间，含今天及接下来 7 天到期的待办。",
     "mine": "我的待办",

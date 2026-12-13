@@ -54,6 +54,7 @@ it('links a filtered follow-up to its saved review and keeps completion evidence
   expect(html).toContain('Ticket &lt;73&gt;');
   expect(html).toContain('href="/incidents/21"');
   expect(html).toContain(i18n.t('postmortem:effect.unknown'));
+  expect(html).not.toContain(i18n.t('postmortem:effect.pending'));
   expect(html).not.toContain(i18n.t('postmortem:effect.none'));
   expect(html).toContain(i18n.t('postmortem:history.status.done'));
   expect(html).toContain('value="Pat"');
@@ -260,4 +261,23 @@ it.each(['review_due', 'review_overdue'])('keeps %s separate from the action dea
   expect(html).toContain('Check again');
   expect(html).toContain('Ticket 12');
   expect(html).not.toContain(i18n.t('postmortem:effect.pending'));
+});
+
+it('keeps the all-page review counts when an exact owner and service have no matches for one outcome', () => {
+  const client = new QueryClient();
+  const filter = { page: 1, status: 'ineffective', owner: 'Pat', ownerKind: 'user', ownerUserId: '5', exactOwner: true, service: 'queue' };
+  client.setQueryData(['postmortems', 'action-items', filter], {
+    total: 0, items: [],
+    summary: { total: 57, review_due: 12, review_overdue: 3, recurring: 5, unavailable: 2, effective: 31, ineffective: 0, inconclusive: 4 },
+  });
+  const url = 'view=actions&action_status=ineffective&owner=Pat&owner_exact=true&service=queue&owner_kind=user&owner_user_id=5';
+  const html = renderList(client, url);
+  expect(html).toContain(i18n.t('postmortem:followUps.allStatuses', { count: 57 }));
+  expect(html).toContain(i18n.t('postmortem:followUps.noMatch'));
+  expect(html).toContain(i18n.t('postmortem:followUps.recurring'));
+  expect(html).toContain(i18n.t('postmortem:followUps.clearService', { service: 'queue' }));
+  expect(html).toContain('Pat #5');
+  for (const other of [url.replace('queue', 'Queue'), url.replace('id=5', 'id=6'), url.replace('user&owner_user_id=5', 'team')]) {
+    expect(renderList(client, other)).not.toContain(i18n.t('postmortem:followUps.allStatuses', { count: 57 }));
+  }
 });
