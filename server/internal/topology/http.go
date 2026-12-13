@@ -287,7 +287,11 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 		}
 		keep = intersect(keep, g.around(focusID, depth))
 	}
-	body := map[string]any{}
+	body, err := m.graphSummary(r.Context(), g, snap, data)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	if incidentID != 0 {
 		matched, title := []int64{}, ""
 		var translation incidents.TitleTranslation
@@ -324,35 +328,45 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 		Name string `json:"name"`
 	}
 	apps := []application{}
-	unmanaged := 0
 	for _, id := range g.order {
 		n := g.nodes[id]
 		if n.kind() == string(discover.KindApplication) {
 			apps = append(apps, application{id, n.row.Name})
 		}
+	}
+	sort.SliceStable(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
+	body["nodes"], body["edges"] = nodes, edges
+	body["total_nodes"], body["total_edges"] = len(g.order), len(g.edges)
+	body["applications"] = apps
+	body["warnings"] = warnings
+	httpapi.WriteLargeJSON(w, r, body)
+}
+
+// The map and graph share the page header and change cursor. Neither needs another inventory read.
+func (m *Module) graphSummary(ctx context.Context, g *graph, snap snapshot, data statusData) (map[string]any, error) {
+	lastFinished, err := m.store.lastFinished(ctx)
+	if err != nil {
+		return nil, err
+	}
+	unmanaged := 0
+	for _, n := range g.nodes {
 		if n.discovered {
 			unmanaged++
 		}
 	}
-	sort.SliceStable(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
-	lastFinished, err := m.store.lastFinished(r.Context())
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
+	// Count everything offlineHandler lists, including folded containers and interfaces.
+	raw := g
+	if len(g.folded) != 0 {
+		raw = build(snap, m.staleAfterFor, false, true)
+		raw.present(snap, m.health(snap, data.devices))
 	}
-	body["nodes"], body["edges"] = nodes, edges
-	body["total_nodes"], body["total_edges"] = len(g.order), len(g.edges)
-	body["middleware_total"] = len(g.middlewareIDs)
-	body["applications"] = apps
-	body["discovery"] = map[string]any{"last_finished_at": lastFinished, "running": m.isRunning(), "unmanaged": unmanaged}
-	body["now"] = g.now
-	// The count is of everything, as the list of what waits (offlineHandler) has it, whatever this view folds.
-	raw := build(snap, m.staleAfterFor, false, true)
-	raw.present(snap, m.health(snap, data.devices))
-	body["offline"] = offlineCounts(raw)
-	body["presence_cursor"] = snap.cursor
-	body["warnings"] = warnings
-	httpapi.WriteJSON(w, http.StatusOK, body)
+	return map[string]any{
+		"middleware_total": len(g.middlewareIDs),
+		"discovery":        map[string]any{"last_finished_at": lastFinished, "running": m.isRunning(), "unmanaged": unmanaged},
+		"now":              g.now,
+		"offline":          offlineCounts(raw),
+		"presence_cursor":  snap.cursor,
+	}, nil
 }
 
 // visible is the node id shows as: a folded interface shows as its owner.

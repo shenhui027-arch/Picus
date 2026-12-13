@@ -750,10 +750,22 @@ func TestTopologyMapHTTP(t *testing.T) {
 			Attrs: map[string]any{discover.AttrNamespace: "shop", discover.AttrEntry: true}},
 	}, Edges: []discover.Edge{{From: "web", To: "app", Relation: discover.BelongsTo}}})
 	const path = "/api/v1/topology/map"
-	var view MapView
+	var view struct {
+		MapView
+		Summary map[string]any `json:"summary"`
+	}
 	if code := e.do(http.MethodGet, path, "viewer", nil, &view); code != http.StatusOK ||
 		len(view.Systems) != 1 || len(view.Components) != 1 || view.Components[0].Role != MapRoleEntry {
 		t.Fatalf("map response %d: %+v", code, view)
+	}
+	var graph map[string]any
+	if code := e.do(http.MethodGet, "/api/v1/topology/graph", "viewer", nil, &graph); code != http.StatusOK {
+		t.Fatalf("graph response %d", code)
+	}
+	for _, key := range []string{"middleware_total", "discovery", "offline", "presence_cursor"} {
+		if view.Summary[key] == nil || !reflect.DeepEqual(view.Summary[key], graph[key]) {
+			t.Errorf("map %s = %v, graph = %v", key, view.Summary[key], graph[key])
+		}
 	}
 	if code := e.do(http.MethodGet, path+"?app="+url.QueryEscape(view.Systems[0].ID), "viewer", nil, &view); code != http.StatusOK ||
 		len(view.Systems) != 1 || len(view.Components) != 1 {
