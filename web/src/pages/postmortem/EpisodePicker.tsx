@@ -26,7 +26,7 @@ function Comparison({ left, right, headings }: { left: PostmortemView; right: Po
       <table className="w-full table-fixed text-start text-[13px] leading-5">
         <caption className="px-3 pt-2.5 text-start text-xs text-muted">{t('rounds.saved')}</caption>
         <thead><tr>
-          <th className="w-24 px-3 py-2 text-start font-medium text-muted">{t('rounds.field')}</th>
+          <th scope="col" className="w-[112px] px-3 py-2 text-start font-medium text-muted sm:w-36">{t('rounds.field')}</th>
           {headings.map((heading, i) => <th key={i} scope="col" className="break-words px-2 py-2 text-start font-semibold">{heading}</th>)}
         </tr></thead>
         <tbody>{rows.map(([label, value, field]) => (
