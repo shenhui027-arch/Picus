@@ -27,8 +27,10 @@ type servicesResponse struct {
 
 // services answers GET /api/v1/assets/services: every service the graph knows, optionally
 // filtered by exact service identities encoded as [environment, namespace, name].
+// fields=identity resolves links without loading a second set of live metrics.
 func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	identities := r.URL.Query()["identity"]
+	query := r.URL.Query()
+	identities := query["identity"]
 	selected := make(map[[3]string]bool, len(identities))
 	for _, raw := range identities {
 		var parts []*string
@@ -39,6 +41,20 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		selected[[3]string{*parts[0], *parts[1], *parts[2]}] = true
 	}
 
+	if query.Get("fields") == "identity" {
+		items, err := m.topology.ServiceIdentities(r.Context())
+		if err != nil {
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
+		if len(selected) > 0 {
+			items = slices.DeleteFunc(items, func(item topology.ServiceIdentity) bool {
+				return !selected[[3]string{item.Environment, item.Namespace, item.Name}]
+			})
+		}
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+		return
+	}
 	graph, err := m.topology.Assets(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
