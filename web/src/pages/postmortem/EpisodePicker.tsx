@@ -78,7 +78,8 @@ export function EpisodePicker({ view, incidentId, disabled }: { view: Postmortem
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Select value={selected ? episodeSelection(selected) : ''} onValueChange={change} disabled={disabled}>
-          <SelectTrigger aria-label={t('rounds.choose')} className="w-auto min-w-44 max-w-full">
+          <SelectTrigger aria-label={t('rounds.choose')} className="w-auto min-w-44 max-w-full"
+            autoFocus={!!selected?.episode_id && state?.clueEpisode === selected.episode_id}>
             <SelectValue placeholder={t('rounds.choose')}>{selected && label(selected)}</SelectValue>
           </SelectTrigger>
           <SelectContent>{rounds.map(item)}</SelectContent>

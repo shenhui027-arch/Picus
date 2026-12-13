@@ -1,8 +1,8 @@
-import { RotateCcw, Search, X } from 'lucide-react';
+import { CalendarRange, RotateCcw, Search, X } from 'lucide-react';
 import { useEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Badge, Button, EmptyState, FilterSelect, IconButton, Input, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, EmptyState, FilterSelect, IconButton, Input, Popover, PopoverContent, PopoverTrigger, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { postmortemPath, type ActionRow, type ActionSummary, type useActionItems } from '../postmortem/api';
 import { ActionFacts, PastReviews } from '../postmortem/FollowUp';
 import { useTimezone } from '../../lib/session';
@@ -40,6 +40,59 @@ function useActionFilter() {
   };
 }
 
+const dateFields = ['due', 'completed', 'observation_end', 'reviewed'] as const;
+
+function ActionDates({ apply }: { apply: (changes: Record<string, string>) => void }) {
+  const { t } = useTranslation('postmortem');
+  const timezone = useTimezone();
+  const [params] = useSearchParams();
+  const field = dateFields.find(value => value === params.get('date_field')) ?? 'due';
+  const from = params.get('date_from') ?? '';
+  const to = params.get('date_to') ?? '';
+  const [draft, setDraft] = useState<{ field: typeof field; from: string; to: string }>();
+  const range = from && to ? (from === to ? from : `${from} – ${to}`)
+    : from ? t('dates.since', { date: from }) : to ? t('dates.until', { date: to }) : '';
+  const reversed = draft && draft.from && draft.to && draft.from > draft.to;
+  const save = (date_field: string, date_from: string, date_to: string) => {
+    apply({ date_field, date_from, date_to });
+    setDraft(undefined);
+  };
+  return (
+    <Popover open={!!draft} onOpenChange={open => setDraft(open ? { field, from, to } : undefined)}>
+      <PopoverTrigger asChild>
+        <Button className="min-w-0 max-w-full">
+          <CalendarRange size={15} aria-hidden />
+          <span className="truncate tabular-nums">{range ? `${t(`dates.${field}`)} · ${range}` : t('dates.range')}</span>
+        </Button>
+      </PopoverTrigger>
+      {draft && <PopoverContent align="end" aria-label={t('dates.range')}>
+        <form className="flex flex-col gap-3" onSubmit={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!reversed && (draft.from || draft.to)) save(draft.field, draft.from, draft.to);
+        }}>
+          <FilterSelect label={t('dates.field')} value={draft.field}
+            options={dateFields.map(value => ({ value, label: t(`dates.${value}`) }))}
+            onChange={value => setDraft({ ...draft, field: value })} />
+          {(['from', 'to'] as const).map(key => (
+            <label key={key} className="flex items-center justify-between gap-2">
+              {t(`dates.${key}`)}
+              <Input type="date" className="min-w-0 w-40 tabular-nums" min="0001-01-01" max="9999-12-31"
+                value={draft[key]} aria-invalid={!!reversed} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+            </label>
+          ))}
+          {reversed && <p role="alert" className="text-xs text-bad-text">{t('dates.reversed')}</p>}
+          <p className="text-xs text-muted">{t('dates.hint')}{timezone && ` · ${timezone}`}</p>
+          <div className="flex items-center justify-between gap-2">
+            <Button size="sm" variant="ghost" disabled={!range} onClick={() => save('', '', '')}>{t('dates.clear')}</Button>
+            <Button size="sm" type="submit" variant="primary" disabled={!!reversed || !(draft.from || draft.to)}>{t('dates.apply')}</Button>
+          </div>
+        </form>
+      </PopoverContent>}
+    </Popover>
+  );
+}
+
 export function ActionFilters({ status, owner, exactOwner, ownerKind, ownerUserId, service, username, reset }: {
   status: string; owner: string; exactOwner: boolean; ownerKind?: string; ownerUserId?: string;
   service: string; username: string; reset: () => void;
@@ -49,10 +102,11 @@ export function ActionFilters({ status, owner, exactOwner, ownerKind, ownerUserI
   const apply = useActionFilter();
   const [input, setInput] = useState(owner);
   const [serviceInput, setServiceInput] = useState(service);
+  const [params] = useSearchParams();
   const mine = status === 'mine';
   if (mine && !username) return null;
-  const submit = (action_status: string) => apply({
-    action_status, service: serviceInput, ...(!mine && !exactOwner && { owner: input }),
+  const submit = (action_status: string, dates?: Record<string, string>) => apply({
+    action_status, service: serviceInput, ...(!mine && !exactOwner && { owner: input }), ...dates,
   });
   return (
     <form role="search" className="incident-filters min-w-0 max-w-full" onSubmit={event => {
@@ -99,10 +153,11 @@ export function ActionFilters({ status, owner, exactOwner, ownerKind, ownerUserI
           aria-label={list('detail.service')} placeholder={t('followUps.service')}
           onChange={event => setServiceInput(event.target.value)} />
       )}
+      <ActionDates apply={dates => submit(status, dates)} />
       {(!service || (!mine && !exactOwner)) && (
         <IconButton type="submit" label={t('followUps.search')}><Search size={15} aria-hidden /></IconButton>
       )}
-      {(status || owner || service) && (
+      {(status || owner || service || params.has('date_from') || params.has('date_to') || params.has('date_field')) && (
         <Button size="sm" variant="ghost" onClick={reset}>
           <RotateCcw size={13} aria-hidden />{list('list.reset')}
         </Button>
@@ -222,12 +277,13 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
                 className="relative z-10 text-accent-fg underline-offset-2 hover:underline focus-visible:underline"
                 aria-label={t('effect.original', { id: incident_id })}>{title || t('effect.original', { id: incident_id })}</Link>;
               return (
-                <Tr key={`${postmortem_id}-${item.id ?? index}`} className="relative motion-fast transition-colors hover:bg-panel-2 [&>td]:align-top">
+                <Tr key={`${postmortem_id}-${item.id ?? index}`} className="relative motion-fast transition-colors hover:bg-panel-2 [&>td]:align-top"
+                  onClickCapture={event => {
+                    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                    if (event.target instanceof Element && event.target.closest('a[href]')) returnRow.current = actionKey(row);
+                  }}>
                   <Td className="incident-subject">
                     <Link id={`follow-up-${index}`} to={postmortemPath(incident_id, postmortem_id)} state={origin}
-                      onClick={event => {
-                        if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) returnRow.current = actionKey(row);
-                      }}
                       className="incident-title after:absolute after:inset-0">
                       {item.text}<span className="sr-only"> · {source}</span>
                     </Link>

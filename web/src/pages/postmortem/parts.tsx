@@ -217,8 +217,9 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
 }
 
 /** Follow-up work: a line, type, who owns it, due date, and whether it is done. */
-export function ActionItemsEditor({ incidentId, items, onChange, editable, timezone, fresh, newKey, saved, observations, confirmed }: {
+export function ActionItemsEditor({ incidentId, reviewId, items, onChange, editable, timezone, fresh, newKey, saved, observations, confirmed }: {
   incidentId: number;
+  reviewId: number;
   saved: ActionItem[];
   observations: PostmortemView['observations'];
   confirmed: boolean;
@@ -334,7 +335,7 @@ export function ActionItemsEditor({ incidentId, items, onChange, editable, timez
                   )}
                 </>
               )}
-              {done && <EffectEditor incidentId={incidentId} item={item} saved={original} observation={item.id ? observations?.[item.id] : undefined}
+              {done && <EffectEditor incidentId={incidentId} reviewId={reviewId} item={item} saved={original} observation={item.id ? observations?.[item.id] : undefined}
                 editable={editable} confirmed={confirmed} timezone={timezone} set={patch => set(item.key, patch)} />}
               {!!item.review_history?.length && (
                 <div className="ms-9 min-w-0 basis-full"><PastReviews item={item} timezone={timezone} /></div>

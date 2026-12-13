@@ -67,3 +67,19 @@ it('returns only to a specific internal episode, preserving the time window and 
   expect(render(71)).toContain('href="/incidents/71?tab=postmortem&amp;episode_id=73&amp;from=100&amp;to=200#review-history-42"');
   expect(render('https://invalid.example')).toBe('');
 });
+
+it('returns from a possible recurrence to the saved review and its precise follow-up', async () => {
+  const i18n = await loadDocumentI18n('en', ['postmortem']);
+  function ReturnLink() {
+    return useReviewReturn();
+  }
+  const render = (action: unknown) => renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <MemoryRouter initialEntries={[{ pathname: '/incidents/71', search: '?tab=postmortem&episode_id=98', state: {
+        clueReturn: { incident: 71, review: 42, action, window: { range: '1h', episode_id: '99' } },
+      } }]}><ReturnLink /></MemoryRouter>
+    </I18nextProvider>,
+  );
+  expect(render('legacy-2')).toContain('href="/incidents/71?tab=postmortem&amp;postmortem_id=42&amp;range=1h#follow-up-42-legacy-2"');
+  expect(render('../bad#link')).toBe('');
+});
