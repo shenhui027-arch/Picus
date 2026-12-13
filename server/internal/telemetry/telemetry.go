@@ -42,6 +42,7 @@ type Module struct {
 	lokiLabelProbe    *sourceProbe[string]
 	traceProbe        *traceProbeCache
 	serviceSnapshots  *serviceSnapshotCache
+	serviceHistory    *serviceHistoryCache
 
 	devices DeviceLister
 	// capabilities is shared by the copies some routes make of the module.
@@ -66,7 +67,7 @@ func New(cfg config.Config, log *slog.Logger) *Module {
 	return &Module{source: cfg.Component, log: log, timeout: upstreamTimeout, maxBody: defaultMaxBody,
 		now: time.Now, apm: cfg.APM, capabilities: &capabilityState{kick: make(chan struct{}, 1)},
 		lokiServiceLabels: cfg.Datasources.Loki.ServiceLabels, lokiLabelProbe: &sourceProbe[string]{},
-		traceProbe: &traceProbeCache{}, serviceSnapshots: &serviceSnapshotCache{}}
+		traceProbe: &traceProbeCache{}, serviceSnapshots: &serviceSnapshotCache{}, serviceHistory: &serviceHistoryCache{}}
 }
 
 // sourceTransport is the one way requests reach a data source: scoped credentials and scrubbed errors.
