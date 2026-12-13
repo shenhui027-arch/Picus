@@ -188,6 +188,11 @@
     "report": "Investigation report #{{id}}"
   },
   "document": {
+    "compareSource": "Compare with report",
+    "endComparison": "Close comparison",
+    "sourceUnavailable": "The source report or selected version is unavailable.",
+    "sourceSnapshot": "Source report",
+    "noSummary": "No summary was recorded for this version.",
     "notFound": "This document doesn't exist. It may have been deleted.",
     "backToList": "Back to knowledge base",
     "downloadOriginal": "Download original",

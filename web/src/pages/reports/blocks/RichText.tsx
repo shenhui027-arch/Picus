@@ -169,7 +169,9 @@ export function RefChips({
       }>
         <button ref={trigger} type="button" data-export-hide="" className={triggerClass} onClick={inspect}
           aria-label={`${label} · ${first} · ${inspectLabel}`}>
-          {caption}
+          {sourceRow && investigation
+            ? <span className="text-accent-fg">{index && `[${index}] `}{inspectLabel}</span>
+            : caption}
         </button>
       </Tooltip>
     );

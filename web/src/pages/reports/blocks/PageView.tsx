@@ -655,7 +655,7 @@ export function PageBlockCard({
   // Callout without fold renders directly as its own styled banner without double card chrome.
   if (block.type === 'callout' && (!block.fold || staticMode)) {
     return (
-      <div className={cx('report-block-card flex flex-col', colClass, placement && placedClass)} style={placement} data-block-type={block.type} data-block-key={block.key}>
+      <div className={cx('report-block-card flex flex-col', colClass, placement && placedClass)} style={placement} data-block-type={block.type} data-block-key={block.key} tabIndex={-1}>
         <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
       </div>
     );
@@ -1138,6 +1138,9 @@ export function PageView({
   status,
   onInspectRef,
   onReadEvidence,
+  reportSourceId,
+  initialBlock,
+  initialEvidence,
   className = '',
 }: {
   snapshot: PageSnapshot;
@@ -1156,6 +1159,9 @@ export function PageView({
   status?: string;
   onInspectRef?: (ref: string) => void;
   onReadEvidence?: (source: SnapshotSource, row: EvidenceRowData) => void;
+  reportSourceId?: number;
+  initialBlock?: string | null;
+  initialEvidence?: string | null;
   className?: string;
 }) {
   const { t } = useTranslation('reports');
@@ -1194,7 +1200,12 @@ export function PageView({
         const target = Array.from(container.querySelectorAll<HTMLElement>('[data-block-key]')).find(
           el => el.dataset.blockKey === blockKey,
         );
-        if (!target) return;
+        if (!target) {
+          // A duplicate conclusion or impact may have been folded into the report heading.
+          container.focus({ preventScroll: true });
+          container.scrollIntoView({ block: 'start' });
+          return;
+        }
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const button = eventID === undefined ? undefined :
           Array.from(target.querySelectorAll<HTMLButtonElement>(`[data-event-id="${eventID}"]`)).find(el => el.getClientRects().length);
@@ -1282,23 +1293,27 @@ export function PageView({
 
     const archives = new Map<string, SnapshotSource>();
     for (const src of snapshot.sources ?? []) {
-      if (onReadEvidence && !preview && !staticMode && src.source_type === 'report') archives.set(src.ref, src);
+      if (onReadEvidence && !preview && !staticMode && src.source_type === 'report' &&
+          (reportSourceId === undefined || src.source_id === reportSourceId)) archives.set(src.ref, src);
       sources.set(src.ref, { kind: src.kind, meta: src.meta });
     }
     for (const block of blocks) {
-      if (block.type === 'evidence') {
+      if (block.type === 'evidence' && block.state === 'ok') {
         const ev = (block.data ?? {}) as EvidenceBlockData;
         for (const row of ev.rows ?? []) {
           for (const ref of new Set([row.ref, ...(row.refs ?? [])])) {
             const existing = sources.get(ref);
             if (existing?.evidence && ref !== row.ref) continue;
             const archive = archives.get(ref);
+            const openRecord = archive && Number.isSafeInteger(archive.source_id) && (archive.source_id ?? 0) > 0 &&
+              Number.isSafeInteger(archive.step_id) && (archive.step_id ?? 0) > 0 && onReadEvidence
+              ? () => onReadEvidence(archive, row) : undefined;
             sources.set(ref, {
               kind: ref === row.ref ? row.tool : existing?.kind || row.tool,
               evidence: row,
               meta: existing?.meta,
-              openRecord: archive?.source_id && archive.step_id && onReadEvidence ? () => onReadEvidence(archive, row) : undefined,
-              summaryOnly: Boolean(archive && !archive.step_id),
+              openRecord,
+              summaryOnly: Boolean(onReadEvidence && !preview && !staticMode && !openRecord),
               inspect: preview || staticMode ? undefined : origin => defaultInspectRef(row, block.key, investigation ? origin : undefined),
             });
             registerRefIndex(ref);
@@ -1345,7 +1360,24 @@ export function PageView({
       prerenderedCharts,
       exportMeta,
     };
-  }, [blocks, investigation, reading, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, citation, staticMode, exportTheme, prerenderedCharts, exportMeta, chartLinks, selectedEvent, focusBlock, t]);
+  }, [blocks, investigation, reading, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, reportSourceId, preview, highlightedEvidence, citation, staticMode, exportTheme, prerenderedCharts, exportMeta, chartLinks, selectedEvent, focusBlock, t]);
+
+  // Resolve a fixed-version citation against this snapshot only, never a live investigation.
+  const initialSource = initialEvidence ? contextValue.sources.get(initialEvidence) : undefined;
+  const missingTarget = initialEvidence ? !initialSource?.inspect :
+    initialBlock && !blocks.some(block => block.key === initialBlock);
+  const located = useRef<string | null>(null);
+  useEffect(() => {
+    if (missingTarget || (!initialEvidence && !initialBlock)) {
+      located.current = null;
+      return;
+    }
+    const target = JSON.stringify([initialBlock, initialEvidence]);
+    if (located.current === target) return;
+    located.current = target;
+    if (initialEvidence) initialSource?.inspect?.();
+    else if (initialBlock) focusBlock(initialBlock);
+  }, [initialBlock, initialEvidence, initialSource, missingTarget, focusBlock]);
 
   // Review on the document belongs to postmortems. Investigations have their own review status.
   const confirmed = status === 'confirmed' || (!investigation && !status && header.review === 'confirmed');
@@ -1679,12 +1711,13 @@ export function PageView({
 
   return (
     <PageRenderContext.Provider value={contextValue}>
-      <div ref={rootRef} tabIndex={showOutline && !hasHeaderContent ? -1 : undefined}
+      <div ref={rootRef} tabIndex={initialBlock || (showOutline && !hasHeaderContent) ? -1 : undefined}
         className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', investigation && 'report-investigation-sheet',
           showOutline && 'report-with-outline', reading && 'report-reader', className)}>
         {showOutline && (
           <ReportOutline blocks={packedBlocks} investigation={investigation} focusBlock={focusBlock} />
         )}
+        {missingTarget && <p role="status" className="m-0 text-[13px] text-muted">{t('detail.targetUnavailable')}</p>}
         {!preview && partial && (
           <div role="status" className="flex items-center gap-2 rounded-lg border border-warn/35 bg-warn-soft/45 px-3.5 py-2 text-[12px] text-warn">
             <Lock size={14} aria-hidden className="shrink-0" />
@@ -1926,7 +1959,7 @@ export function PageView({
         ))}
 
         {topStats.length === 1 && (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5" data-block-key={initialBlock === topStats[0].key ? initialBlock : undefined} tabIndex={initialBlock === topStats[0].key ? -1 : undefined}>
             {(() => {
               const b = topStats[0];
               const rawTitle = b.title;
@@ -2073,6 +2106,7 @@ export function PageView({
                     return (
                       <SeriesMetricCard
                         key={block.key}
+                        blockKey={initialBlock === block.key ? block.key : undefined}
                         title={title}
                         items={items}
                         refs={block.refs}
