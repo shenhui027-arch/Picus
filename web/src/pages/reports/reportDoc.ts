@@ -7,7 +7,7 @@ import zhToolsets from '../../locales/zh-CN/toolsets.json';
 import zhTwInvestigate from '../../locales/zh-TW/investigate.json';
 import zhTwReports from '../../locales/zh-TW/reports.json';
 import zhTwToolsets from '../../locales/zh-TW/toolsets.json';
-import { chartWindow, dateParts, formatAbsDateTime, referenceTopologyLabel, resolveExportTimezone } from './format';
+import { chartWindow, dateParts, evidenceBreakdown, formatAbsDateTime, referenceTopologyLabel, resolveExportTimezone } from './format';
 import { cleanReportConclusion, extractEvidenceRefText, formatReportLabelParams, investigationVerdictKey } from './labels';
 import { POSTMORTEM_TIMING_PICKS } from './blocks/postmortemTables';
 import type {
@@ -68,6 +68,7 @@ export interface ReportSummary {
   conclusion: string; // one sentence, ≤ 60 chars (zh)
   points: ReportPoint[]; // 2–3, each "assertion + number + (figure/table/evidence ref)"
   impact: string; // "scope · degree · duration"; unknown parts written as "—（…）"
+  evidenceReview?: string;
   recommendations: {
     text: string;
     risk: 'read_only' | 'approval' | 'ticket' | 'immediate' | 'follow_up' | 'prevent' | 'manual';
@@ -1520,10 +1521,26 @@ export function buildReportDoc(
 
   const recommendations = buildRecommendations(snap, localizedBlocks);
 
+  // Keep limitations visible on the cover even when the findings are grouped in the appendix.
+  const evidenceReview: string[] = [];
+  if (investigation) {
+    const evidence = evidenceBlocks.find(block => block.key === 'evidence') ?? evidenceBlocks[0];
+    const data = evidence?.data as EvidenceBlockData | undefined;
+    for (const { state, count } of evidenceBreakdown(data)) {
+      evidenceReview.push(`${t.tr(`evidence.state.${state}`)} ${count}`);
+    }
+    if (!data?.rows?.length) evidenceReview.push(t.tr('detail.noEvidenceRows'));
+    const open = gapBlocks.flatMap(block => (block.data as ChecklistBlockData | undefined)?.items ?? [])
+      .filter(item => item.result !== 'pass');
+    const count = Math.max(open.length, snap.header.gap_count ?? 0);
+    if (count) evidenceReview.push(t.tr('detail.gapBadge', { count }));
+  }
+
   const summary: ReportSummary = {
     conclusion: conclusionText,
     points,
     impact,
+    ...(evidenceReview.length ? { evidenceReview: evidenceReview.join(' · ') } : {}),
     recommendations,
     kpis,
   };

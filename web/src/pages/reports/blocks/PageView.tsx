@@ -21,11 +21,12 @@ import { cx } from '../../../ui/cx';
 import { CandidateLink, RcaScope } from '../../investigate/RcaEvidence';
 import { NextCheck } from '../../investigate/NextCheck';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
-import { formatAbsDateTime, formatMetricValue, referenceTopologyLabel } from '../format';
+import { evidenceBreakdown, formatAbsDateTime, formatMetricValue, referenceTopologyLabel } from '../format';
 import { cleanReportConclusion, extractEvidenceRefText, formatVerificationNotice, investigationVerdictKey, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import type { PanelExportFormat } from '../exportPanel';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
+  actionKind,
   ActionListBlock,
   blockCountLabel,
   CalloutBlock,
@@ -625,10 +626,9 @@ export function PageBlockCard({
   const bodyId = useId();
 
   const evidence = investigation && block.fold && block.type === 'evidence' ? block.data as EvidenceBlockData | undefined : undefined;
-  const evidenceCounts = evidence?.counts;
-  const evidenceSummary = (['abnormal', 'error', 'empty'] as const)
-    .filter(state => evidenceCounts?.[state])
-    .map(state => [t(`evidence.state.${state}`), evidenceCounts?.[state]].join(' '));
+  const evidenceSummary = evidenceBreakdown(evidence)
+    .filter(({ state }) => state !== 'normal' && state !== 'ok')
+    .map(({ state, count }) => [t(`evidence.state.${state}`), count].join(' '));
   const timeline = investigation && !staticMode && block.type === 'timeline' ? (block.data as TimelineBlockData | undefined)?.events : undefined;
   const countLabel = timeline ? String(timeline.filter(event => !isQueryBoundary(event)).length)
     : evidenceSummary.length && evidence?.total ? t('deck.tableRowsCount', { count: evidence.total }) : blockCountLabel(block);
@@ -1008,6 +1008,99 @@ function splitPointPrefix(text: string): { prefix: string; sep: string; rest: st
   return { prefix: m[1], sep: m[2], rest: m[3] };
 }
 
+function InvestigationReview({ blocks, gapCount, inconclusive, focusBlock }: {
+  blocks: ResolvedBlock[];
+  gapCount?: number;
+  inconclusive: boolean;
+  focusBlock: (key: string) => void;
+}) {
+  const { t } = useTranslation('reports');
+  const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
+  const formatFinding = useEvidenceFinding();
+  const evidence = blocks.find(block => block.type === 'evidence');
+  const data = evidence?.data as EvidenceBlockData | undefined;
+  const states = evidenceBreakdown(data);
+  const finding = data?.rows?.find(row => row.state === 'abnormal' && (row.finding || row.finding_key || row.observation));
+  const ranking = blocks.find(block => block.key === 'candidates' && block.type === 'ranking')?.data as RankingBlockData | undefined;
+  const candidates = ranking?.verdict === 'candidates' ? (ranking.items ?? []) as RcaCandidateItem[] : [];
+  const verification = blocks.find(block => block.key === 'verification' && block.type === 'checklist')?.data as ChecklistBlockData | undefined;
+  const checks = verification?.items ?? [];
+  const refuted = checks.some(item => item.result === 'fail');
+  const unknown = checks.filter(item => item.result === 'unknown').length;
+  const gaps = blocks.find(block => block.key === 'gaps' && block.type === 'checklist');
+  const actionBlock = blocks.find(block => block.key === 'actions' && block.type === 'action_list');
+  const actions = (actionBlock?.data as ActionListBlockData | undefined)?.items ?? [];
+  const first = actions.findIndex(item => item.kind === 'read_only' && item.title?.trim());
+  const next = first >= 0 ? first : actions.findIndex(item => item.title?.trim());
+  const kinds = new Map<string, number>();
+  for (const item of actions) {
+    const kind = actionKind(item.kind);
+    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+  }
+  const gapLabel = gapCount && gapCount > 0 ? t('detail.gapBadge', { count: gapCount }) : '';
+
+  return (
+    <div className="report-review">
+      <strong>{t('detail.evidenceReview')}</strong>
+      <div className="report-review-value">
+        {finding && (
+          <span className="basis-full">
+            {formatFinding(finding)}
+            <RefChips refs={[finding.ref, ...(finding.refs ?? [])]} compact />
+          </span>
+        )}
+        {evidence && data?.rows?.length ? (
+          <button type="button" onClick={() => focusBlock(evidence.key)} className="text-accent-fg">
+            {states.length ? states.map(({ state, count }) => (
+              <span key={state} className={cx((state === 'error' || state === 'empty' || state === 'unknown' || state === 'partial') && 'text-warn')}>
+                {t(`evidence.state.${state}`)} {count}
+              </span>
+            )) : t('blocks.defaultTitle.evidence')}
+            <ChevronRight size={13} aria-hidden />
+          </button>
+        ) : <span className="text-muted">{t('detail.noEvidenceRows')}</span>}
+        {gapLabel && (gaps ? (
+          <button type="button" onClick={() => focusBlock(gaps.key)} className="text-accent-fg">
+            {gapLabel}<ChevronRight size={13} aria-hidden />
+          </button>
+        ) : <span className="text-warn">{gapLabel}</span>)}
+      </div>
+      {(candidates.length > 0 || checks.length > 0) && (
+        <>
+          <strong>{t('detail.crossCheck')}</strong>
+          <div className="report-review-value">
+            <CandidateLink items={candidates} onClick={() => focusBlock('candidates')} />
+            {checks.length > 0 && (
+              <button type="button" onClick={() => focusBlock('verification')} className={refuted ? 'text-warn' : 'text-accent-fg'}>
+                {refuted ? tInv('refuted') : t('detail.keyChecks')}
+                {unknown > 0 && <span className="text-muted">{t('refutation.unknown')} {unknown}</span>}
+                <ChevronRight size={13} aria-hidden />
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {next >= 0 && (
+        <>
+          <strong>{t('blocks.defaultTitle.action_list')}</strong>
+          <div className="report-review-value">
+            <button type="button" onClick={() => focusBlock('actions')} className="report-review-action text-accent-fg">
+              <span><InterpolatedText text={actions[next].title} interpolations={actionBlock?.interpolations} at={`items[${next}].title`} /></span>
+              <ChevronRight size={13} aria-hidden />
+            </button>
+            <span className="flex flex-wrap gap-x-3 text-xs text-muted">
+              {Array.from(kinds, ([kind, count]) => (
+                <span key={kind} className={cx(kind === 'approval' && 'font-medium text-warn')}>{t(`actions.kind.${kind}`)} {count}</span>
+              ))}
+            </span>
+          </div>
+        </>
+      )}
+      {inconclusive && <div className="col-span-full"><NextCheck blocks={blocks} /></div>}
+    </div>
+  );
+}
+
 /**
  * Full-page dashboard snapshot renderer:
  * container-query 12-column grid, top KPI strip, sparse-row packing, and optional synchronous preview/static mode.
@@ -1381,7 +1474,7 @@ export function PageView({
       conclusionRefs: mergedRefs,
       promotedDetail: detail,
       affectedObject: objectName,
-      headerGapCount: gaps ? openGaps.length : gapCount,
+      headerGapCount: gaps ? Math.max(openGaps.length, gapCount ?? 0) : gapCount,
       insufficientEvidence,
       conclusionScope,
       keyEvidenceRows: !detail && headerPoints.length === 0 && header.verdict ? evRows : [],
@@ -1515,15 +1608,7 @@ export function PageView({
   const confirmedAt = confirmed && investigation ? formatAbsDateTime(header.confirmed_at, exportMeta?.timezone || snapshot.timezone) : '';
   const confirmedBy = confirmed && investigation ? header.confirmed_by?.trim() : '';
   const showReviewLinks = investigation && showHeader && !staticMode && !preview && header.verdict;
-  const showGapLink = !staticMode && (headerGapCount ?? 0) > 0 && presentBlockKeys.has('gaps') &&
-    (!investigation || promotedDetail || headerPoints.length > 0 || packedBlocks[0]?.block.type === 'chart');
-  const ranking = blocks.find(block => block.key === 'candidates' && block.type === 'ranking')?.data as RankingBlockData | undefined;
-  const rankedCandidates = ranking?.verdict === 'candidates' ? (ranking.items ?? []) as RcaCandidateItem[] : [];
-  const verification = blocks.find(block => block.key === 'verification' && block.type === 'checklist')?.data as ChecklistBlockData | undefined;
-  const refuted = verification?.items?.some(item => item.result === 'fail');
-  const actions = (blocks.find(block => block.key === 'actions' && block.type === 'action_list')?.data as ActionListBlockData | undefined)?.items ?? [];
-  const readOnlyActions = header.verdict === 'inconclusive' && actions.some(item => item.kind === 'read_only');
-  const showActions = actions.length > 0 && (!readOnlyActions || actions.some(item => item.kind !== 'read_only'));
+  const showGapLink = !investigation && !staticMode && (headerGapCount ?? 0) > 0 && presentBlockKeys.has('gaps');
   const verdictKey = !investigation && confirmed
     ? `verdict.${header.verdict}`
     : investigationVerdictKey(header.verdict, !investigation && status === 'awaiting_review' ? undefined : status);
@@ -1609,9 +1694,9 @@ export function PageView({
                           {t(insufficientEvidence ? 'detail.inconclusive' : 'table.values.inconclusive')}
                         </span>
                       ) : (
-                        <Badge tone={confirmed ? 'ok' : investigation && status === 'awaiting_review' ? 'warn' : 'neutral'}>{verdictKey && t(verdictKey)}</Badge>
+                        <Badge tone={confirmed ? 'ok' : investigation && status === 'rejected' ? 'bad' : investigation && status === 'awaiting_review' ? 'warn' : 'neutral'}>{verdictKey && t(verdictKey)}</Badge>
                       )}
-                      {investigation && header.verdict !== 'inconclusive' && (status === 'done' || status === 'completed') && (
+                      {investigation && header.verdict !== 'inconclusive' && !['confirmed', 'rejected', 'awaiting_review', 'inconclusive'].includes(status ?? '') && (
                         <span className="text-muted">{t('doc.cover.unreviewed')}</span>
                       )}
                       {header.verdict !== 'inconclusive' && (confirmedBy || confirmedAt) && (
@@ -1673,25 +1758,13 @@ export function PageView({
                       <InterpolatedText text={impact} interpolations={header.interpolations} at="header.impact" />
                     </p>
                   )}
-                  {investigation && header.verdict === 'inconclusive' && !staticMode && (
-                    <div className="mt-2">
-                      <NextCheck blocks={blocks} onReadOnly={readOnlyActions ? () => focusBlock('actions') : undefined} />
-                    </div>
-                  )}
-                  {showReviewLinks && (rankedCandidates.length > 0 || refuted || showActions) && (
-                    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] font-medium">
-                      <CandidateLink items={rankedCandidates} onClick={() => focusBlock('candidates')} />
-                      {refuted && (
-                        <button type="button" onClick={() => focusBlock('verification')} className="inline-flex min-h-7 items-center gap-1 text-warn hover:underline">
-                          {tInv('refuted')}<ChevronRight size={13} aria-hidden />
-                        </button>
-                      )}
-                      {showActions && (
-                        <button type="button" onClick={() => focusBlock('actions')} className="inline-flex min-h-7 items-center gap-1 text-accent-fg hover:underline">
-                          {t('blocks.defaultTitle.action_list')} <span className="tabular-nums">{actions.length}</span><ChevronRight size={13} aria-hidden />
-                        </button>
-                      )}
-                    </div>
+                  {showReviewLinks && (
+                    <InvestigationReview
+                      blocks={blocks}
+                      gapCount={headerGapCount}
+                      inconclusive={header.verdict === 'inconclusive'}
+                      focusBlock={focusBlock}
+                    />
                   )}
                   {headerPoints.length > 0 && (
                     <ul className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-5 text-muted">
@@ -1739,7 +1812,7 @@ export function PageView({
                       />
                     </div>
                   )}
-                  {keyEvidenceRows.length > 0 && (
+                  {!showReviewLinks && keyEvidenceRows.length > 0 && (
                     <div className="mt-2 flex flex-col gap-1.5 border-t border-line pt-2">
                       <span className="text-[11px] font-medium text-dim">{t('detail.keyEvidence')}</span>
                       <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] leading-5 text-muted">

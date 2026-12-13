@@ -711,6 +711,42 @@ it('keeps ranking, conflicting evidence and human review independent in the inve
   expect(view('awaiting_review', true, 'insufficient_baseline')).not.toContain(i18n.t('investigate:rca.compareCandidates', { count: 2 }));
 });
 
+it('shows grouped collection failures and gaps on the sheet and A4, with a read-only first check', () => {
+  const data: VersionExport = {
+    ...frozenVersion, template_key: 'rca-investigation', status: 'awaiting_review',
+    snapshot: {
+      header: { title: 'Checkout', verdict: 'root_cause', gap_count: 9 },
+      blocks: [
+        { type: 'evidence', key: 'evidence', width: 'full', state: 'ok', fold: true, data: { rows: [
+          { ref: 'E1', tool: 'query_promql', state: 'abnormal', finding: 'Wait time peaked' },
+          { ref: 'E2', refs: ['E2', 'E3'], tool: 'query_logql', state: 'error' },
+          { ref: 'E4', tool: 'query_traces', state: 'empty', count: 4 },
+        ] } },
+        { type: 'checklist', key: 'gaps', width: 'full', state: 'ok', data: { items: [{ result: 'unknown', text: 'No traces' }] } },
+        { type: 'action_list', key: 'actions', width: 'full', state: 'ok', data: { items: [
+          { kind: 'approval', title: 'Raise the limit' }, { kind: 'read_only', title: 'Inspect the queue' },
+        ] } },
+      ],
+      sources: [],
+    },
+  };
+  const sheet = render(<PageView investigation snapshot={data.snapshot} status={data.status} />).split('</header>')[0];
+  const cover = render(<ReportExportDocument data={data} />).split('class="report-doc-body"')[0];
+  for (const summary of [sheet, cover]) {
+    expect(summary).toContain('Wait time peaked');
+    expect(summary).toContain(i18n.t('reports:evidence.state.error') + ' 2');
+    expect(summary).toContain(i18n.t('reports:evidence.state.empty') + ' 4');
+    expect(summary).toContain(i18n.t('reports:detail.gapBadge', { count: 9 }));
+  }
+  expect(sheet).toContain('Inspect the queue');
+  expect(sheet).toContain(i18n.t('reports:actions.kind.approval'));
+  expect(sheet).not.toContain('Raise the limit');
+  expect(cover).toContain('href="#ref-B-1">E1</a>');
+  expect(cover).toContain('Raise the limit');
+  expect(render(<PageView investigation snapshot={{ ...data.snapshot, blocks: [] }} />))
+    .toContain(i18n.t('reports:detail.noEvidenceRows'));
+});
+
 it('keeps a finished investigation, the report choice and refutation separate from human confirmation across layouts', () => {
   const data: VersionExport = {
     ...frozenVersion, template_key: 'rca-investigation',
