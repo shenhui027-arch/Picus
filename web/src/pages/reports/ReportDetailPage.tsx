@@ -113,6 +113,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
   const [exportingHtml, setExportingHtml] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
   const moreActions = useRef<HTMLButtonElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
 
@@ -299,6 +300,19 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
     return { label, tone };
   }, [page, t]);
 
+  const investigation = page?.kind === 'investigation';
+  useEffect(() => {
+    const bar = toolbarRef.current;
+    const container = bar?.parentElement;
+    if (!investigation || !bar || !container) return;
+    const resize = new ResizeObserver(() => container.style.setProperty('--report-toolbar', bar.offsetHeight + 'px'));
+    resize.observe(bar);
+    return () => {
+      resize.disconnect();
+      container.style.removeProperty('--report-toolbar');
+    };
+  }, [investigation]);
+
   if (pageId === null) {
     return (
       <Page>
@@ -342,7 +356,6 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
     page?.snapshot.header.interpolations?.some(item => item.at === 'header.title'),
   );
   const hideSnapshotTitle = Boolean(page && snapHeaderTitle.trim() === savedTitle.trim() && !hasTitleInterp);
-  const investigation = page?.kind === 'investigation';
   const period = investigation && page.snapshot.header.period;
   const windowZone = timezone || 'UTC';
   const start = period && dateParts(period.start, windowZone);
@@ -366,7 +379,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
 
   return (
     <Page className="print:block print:px-0">
-      <div
+      <div ref={toolbarRef}
         className={cx(
           '@container/toolbar sticky top-0 z-20 -mx-(--page-gutter) -mt-(--page-inset) -mb-2 flex flex-wrap items-center justify-between gap-2 px-(--page-gutter) transition-[background-color,border-color,padding] motion-fast print:hidden',
           scrolled

@@ -816,6 +816,33 @@ it('puts the measured chart before review details and links only its primary arc
   expect(blocks[0].key).toBe('evidence');
 });
 
+it('navigates only rendered investigation sections and retains cited points when removing repeated headlines', () => {
+  const snapshot = {
+    header: {
+      title: 'Settlement', summary: 'Delayed writes', impact: 'Two endpoints', verdict: 'root_cause' as const,
+      points: ['Delayed writes', 'Two endpoints', 'Retries [E7]'],
+    },
+    blocks: [
+      { type: 'evidence', key: 'evidence', width: 'full', state: 'ok', fold: true, data: { rows: [
+        { ref: 'E7', tool: 'query_logql', state: 'abnormal', finding: 'Retry observed' },
+      ] } },
+      { type: 'checklist', key: 'verification', width: 'full', state: 'ok', data: { items: [{ result: 'unknown', text: 'Check lag' }] } },
+      { type: 'timeline', key: 'timeline', width: 'full', state: 'ok', data: { events: [
+        { kind: 'alert', at: Date.parse(timestamp), label: 'Alert fired' },
+      ] } },
+    ] as ResolvedBlock[],
+    sources: [],
+  };
+  const html = render(<PageView investigation snapshot={snapshot} />);
+  expect([...html.matchAll(/data-section-target="([^"]*)"/g)].map(match => match[1])).toEqual(['', 'timeline', 'evidence', 'verification']);
+  expect(html.match(/Delayed writes/g)).toHaveLength(1);
+  expect(html.match(/Two endpoints/g)).toHaveLength(1);
+  expect(html).toContain('Retries');
+  expect(html).toContain('E7 · Preview evidence');
+  expect(render(<PageView investigation staticMode snapshot={snapshot} />)).not.toContain('data-section-target');
+  expect(render(<PageView snapshot={snapshot} />)).not.toContain('data-section-target');
+});
+
 it('links only a chart’s measured citation and events inside its frozen window', () => {
   const at = Date.parse(timestamp);
   const blocks: ResolvedBlock[] = [

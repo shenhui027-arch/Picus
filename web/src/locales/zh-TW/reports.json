@@ -474,14 +474,17 @@
     "openGaps": "待補充的證據",
     "evidenceReview": "取證情況",
     "noEvidenceRows": "暫無證據明細",
-    "crossCheck": "候選核驗",
+    "crossCheck": "候選推斷",
     "keyEvidence": "關鍵異常證據",
     "keyChecks": "反證核對",
     "openInvestigation": "檢視來源調查 #{{id}}",
     "possibleNoFault": "可能無故障",
     "rejectedRootCause": "已否定的根因候選",
     "rejectedNoFault": "已否定的無故障判斷",
-    "investigationComplete": "調查已完成"
+    "investigationComplete": "調查已完成",
+    "overview": "概覽",
+    "outline": "報告目錄",
+    "observations": "觀測記錄"
   },
   "diff": {
     "title": "版本差異",
@@ -714,7 +717,9 @@
       "waterfall": "耗時瀑布",
       "log_excerpt": "日誌片段",
       "chart": "圖表分析"
-    }
+    },
+    "previewEvidence": "檢視依據摘要",
+    "returnCitation": "返回引用處"
   },
   "agreement": {
     "top": "與演算法首選一致",
