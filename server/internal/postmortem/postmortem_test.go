@@ -568,6 +568,75 @@ func TestActionItems(t *testing.T) {
 	}
 }
 
+func TestActionItemsMineAndObservation(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	_, err := pool.Exec(ctx, `
+		INSERT INTO incidents (id,group_key,title,severity,status,service,started_at,last_seen_at)
+		OVERRIDING SYSTEM VALUE SELECT id, id::text, 'Delay', 'P2', 'resolved', 'queue', '2026-10-26', '2026-11-08'
+		FROM generate_series(1,2) id;
+		INSERT INTO incident_episodes (id,incident_id,group_key,started_at,ended_at,ended_by)
+		OVERRIDING SYSTEM VALUE SELECT id, incident, incident::text, at, at + interval '1 hour', 'manual'
+		FROM (VALUES (10,1,'2026-11-01T10:30:00Z'::timestamptz), (11,1,'2026-10-27T10:30:00Z'),
+			(12,1,'2026-10-28T10:30:00Z'), (13,1,'2026-10-29T10:30:00Z'), (14,1,'2026-11-04T10:30:00Z'),
+			(15,1,'2026-11-05T10:30:00Z'), (16,1,'2026-11-07T10:30:00Z'), (17,1,'2026-11-08T10:30:00Z'),
+			(21,2,'2026-11-06T10:30:00Z')) AS e(id,incident,at);
+		INSERT INTO postmortems (incident_id,episode_id,status,action_items) VALUES
+			(1,11,'confirmed','[
+				{"text":"Assigned","status":"open","owner":"Previous name","owner_kind":"user","owner_user_id":5,"completed_at":"2026-10-28T10:30:00Z"},
+				{"text":"Another user","status":"open","owner":"Pat","owner_kind":"user","owner_user_id":6},
+				{"text":"Team","status":"open","owner":"Pat","owner_kind":"team","owner_user_id":5},
+				{"text":"Legacy","status":"open","owner":"\u3000Pat\t"},
+				{"text":"Free text","status":"open","owner":"Pat","owner_kind":""},
+				{"text":"Lowercase","status":"open","owner":"pat"},
+				{"text":"Week","status":"done","completed_at":"2026-10-28T10:30:00Z"},
+				{"text":"Fortnight","status":"done","completed_at":"2026-10-28T10:30:00Z","observation_days":14},
+				{"text":"Month","status":"done","completed_at":"2026-11-07T10:30:00Z","observation_days":30},
+				{"text":"Future completion","status":"done","completed_at":"2026-11-08T10:30:00Z"},
+				{"text":"Missing completion","status":"done"}
+			]'),
+			(2,NULL,'confirmed','[{"text":"Missing episode","status":"done","completed_at":"2026-10-28T10:30:00Z"}]');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.November, 7, 10, 30, 0, 0, time.UTC)
+	mine, total, err := readActionItems(ctx, pool, actionFilter{Status: "open", Owner: "Pat", ExactOwner: true, UserID: 5, Today: now})
+	if err != nil || total != 3 || len(mine) != 3 || mine[0].Item.Text != "Assigned" || mine[1].Item.Text != "Legacy" ||
+		mine[2].Item.Text != "Free text" || mine[0].Observation != nil {
+		t.Fatalf("mine items = %+v, total %d, %v", mine, total, err)
+	}
+	exact, total, err := readActionItems(ctx, pool, actionFilter{Status: "open", Owner: "Pat", ExactOwner: true, Today: now})
+	if err != nil || total != 4 || len(exact) != 4 || exact[0].Item.Text != "Another user" || exact[1].Item.Text != "Team" {
+		t.Fatalf("exact owner items = %+v, total %d, %v", exact, total, err)
+	}
+	done, total, err := readActionItems(ctx, pool, actionFilter{Status: "done", Today: now})
+	if err != nil || total != 6 || len(done) != 6 {
+		t.Fatalf("done items = %+v, total %d, %v", done, total, err)
+	}
+	byText := make(map[string]*observation, len(done))
+	for _, row := range done {
+		byText[row.Item.Text] = row.Observation
+	}
+	completed := time.Date(2026, time.October, 28, 10, 30, 0, 0, time.UTC)
+	week, fortnight, month := byText["Week"], byText["Fortnight"], byText["Month"]
+	weekEnd := completed.Add(7 * 24 * time.Hour)
+	if week == nil || !week.Finished || !week.EndsAt.Equal(weekEnd) || week.Count != 2 || week.LatestAt == nil || !week.LatestAt.Equal(weekEnd) {
+		t.Errorf("finished observation = %+v", week)
+	}
+	if fortnight == nil || fortnight.Finished || !fortnight.EndsAt.Equal(completed.Add(14*24*time.Hour)) ||
+		fortnight.Count != 4 || fortnight.LatestAt == nil || !fortnight.LatestAt.Equal(now) {
+		t.Errorf("ongoing observation = %+v", fortnight)
+	}
+	if month == nil || month.Finished || !month.EndsAt.Equal(now.Add(30*24*time.Hour)) || month.Count != 0 || month.LatestAt != nil {
+		t.Errorf("observation without a recurrence = %+v", month)
+	}
+	for _, text := range []string{"Future completion", "Missing completion", "Missing episode"} {
+		if got := byText[text]; got != nil {
+			t.Errorf("%s observation = %+v", text, got)
+		}
+	}
+}
+
 func TestInvalidActionFilters(t *testing.T) {
 	m := New(nil, Deps{Location: time.UTC}, slog.Default())
 	for _, query := range []string{"status=draft", "offset=-1", "offset=bad", "owner=" + strings.Repeat("a", 101),

@@ -176,7 +176,9 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 			CROSS JOIN LATERAL jsonb_array_elements(p.action_items) WITH ORDINALITY AS a(item, ordinal)
 			WHERE p.status = 'confirmed'
 				AND CASE
-					WHEN $5::boolean THEN btrim(a.item->>'owner', $7::text) COLLATE "C" = $2::text
+					WHEN $8::bigint > 0 AND COALESCE(a.item->>'owner_kind', '') <> '' THEN
+						a.item->>'owner_kind' = 'user' AND a.item->'owner_user_id' = to_jsonb($8::bigint)
+					WHEN $8::bigint > 0 OR $5::boolean THEN btrim(a.item->>'owner', $7::text) COLLATE "C" = $2::text
 					ELSE $2::text = '' OR strpos(lower(a.item->>'owner'), lower($2)) > 0
 				END
 		), flagged AS (
@@ -203,11 +205,30 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 			'episode_number', CASE WHEN p.episode_id IS NOT NULL THEN (
 				SELECT count(*) FROM incident_episodes e WHERE e.incident_id = p.incident_id AND e.id <= p.episode_id
 			) END,
-			'title', p.title, 'service', p.service, 'item', p.item, 'overdue', p.overdue, 'due_soon', p.due_soon
+			'title', p.title, 'service', p.service, 'item', p.item, 'overdue', p.overdue, 'due_soon', p.due_soon,
+			'observation', CASE WHEN completed.at <= $9::timestamptz THEN (
+				SELECT jsonb_build_object('ends_at', bounds.ends_at, 'finished', bounds.ends_at <= $9::timestamptz,
+					'count', count(*), 'latest_at', max(later.started_at))
+				FROM incident_episodes later
+				WHERE later.incident_id = p.incident_id AND later.id > p.episode_id
+					AND later.started_at > completed.at AND later.started_at <= LEAST(bounds.ends_at, $9::timestamptz)
+			) END
 		) ORDER BY (p.status = 'open') DESC NULLS LAST, p.due NULLS LAST, p.postmortem_id DESC, p.ordinal), '[]'::jsonb),
 			(SELECT count(*) FROM matching)
-		FROM page p`,
-		filter.Status, filter.Owner, today, filter.Offset, filter.ExactOwner, weekEnd, ownerWhitespace).Scan(&items, &total)
+		FROM page p
+		CROSS JOIN LATERAL (
+			SELECT CASE WHEN p.status = 'done' AND p.episode_id IS NOT NULL
+				THEN (p.item->>'completed_at')::timestamptz END AS at
+		) completed
+		CROSS JOIN LATERAL (
+			SELECT completed.at + CASE p.item->>'observation_days'
+				WHEN '14' THEN interval '336 hours'
+				WHEN '30' THEN interval '720 hours'
+				ELSE interval '168 hours'
+			END AS ends_at
+		) bounds`,
+		filter.Status, filter.Owner, today, filter.Offset, filter.ExactOwner, weekEnd, ownerWhitespace,
+		filter.UserID, filter.Today).Scan(&items, &total)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read postmortem action items: %w", err)
 	}
