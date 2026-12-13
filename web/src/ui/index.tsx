@@ -87,8 +87,11 @@ export function PinnedPage({ header, children, scroll = 'page', fill = false, fo
   scrollKey?: unknown;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const previousKey = useRef(scrollKey);
   useEffect(() => {
-    // Not an expression body: scrollTo returns a promise in current browsers, and an effect may only return a cleanup.
+    // A new scroller already starts at the top. Only force layout when navigating inside the same one.
+    if (Object.is(previousKey.current, scrollKey)) return;
+    previousKey.current = scrollKey;
     scroller.current?.scrollTo({ top: 0 });
   }, [scrollKey]);
   return (

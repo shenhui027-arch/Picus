@@ -25,6 +25,14 @@ export function parseRangeSeconds(param: string | null): number {
   return rangePresets.some(preset => preset.seconds === seconds) ? seconds : defaultRangeSeconds;
 }
 
+/** An absolute window from `?from=&to=` (Unix seconds); undefined unless both are whole and in order. */
+export function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
+  if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
+  const start = Number(from);
+  const end = Number(to);
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end && end <= 8_640_000_000_000 ? { start, end } : undefined;
+}
+
 /** `start=…&end=…` plus any other parameters, ready to append after `?`. Empty values are left out. */
 export function queryString(range: TimeRange | null, extra: Record<string, string | number | undefined> = {}): string {
   const params = new URLSearchParams();

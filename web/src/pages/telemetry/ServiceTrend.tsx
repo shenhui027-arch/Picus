@@ -20,6 +20,7 @@ export function projectTrend(trend: ServiceSummary['trend'], range: TimeRange, w
   const scale = Math.max(peak, 0.05);
   const pixelsPerMs = (width - 4) / (end - start);
   let path = '';
+  const isolated: { ms: number; x: number; y: number }[] = [];
   // Prometheus evaluates on a regular grid starting at start_ms, including end_ms when aligned.
   const gaps = step > 0 && samples.length < 1 + Math.floor((end - start) / step);
   const points = samples.map(([ms, value], i) => {
@@ -28,9 +29,11 @@ export function projectTrend(trend: ServiceSummary['trend'], range: TimeRange, w
     const before = step > 0 && i > 0 && ms - samples[i - 1][0] <= step;
     const after = step > 0 && i + 1 < samples.length && samples[i + 1][0] - ms <= step;
     if (before || after) path += `${before ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
-    return { ms, value, x, y, isolated: !before && !after };
+    const point = { ms, value, x, y, isolated: !before && !after };
+    if (point.isolated) isolated.push(point);
+    return point;
   });
-  return { width, height, points, path, peak, gaps, step, radius: step ? pixelsPerMs * step / 2 : 2 };
+  return { width, height, points, isolated, path, peak, gaps, step, radius: step ? pixelsPerMs * step / 2 : 2 };
 }
 
 /** Inside a gap, hovering must not report a distant sample as the value under the cursor. */
@@ -38,8 +41,8 @@ export function trendIndex({ points, radius, width }: ReturnType<typeof projectT
   x = Math.max(2, Math.min(width - 2, x));
   let nearest = -1;
   let distance = radius;
-  for (const [i, point] of points.entries()) {
-    const delta = Math.abs(point.x - x);
+  for (let i = 0; i < points.length; i++) {
+    const delta = Math.abs(points[i].x - x);
     if (delta <= distance) {
       nearest = i;
       distance = delta;
@@ -76,7 +79,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
       className={colors[service.status] ?? 'text-ok'} fill="none">
       {compact && <title>{label}</title>}
       {path && <path d={path} stroke="currentColor" strokeWidth={compact ? 1.5 : 1.8} strokeLinejoin="round" />}
-      {points.map(point => point.isolated && (
+      {chart.isolated.map(point => (
         <circle key={point.ms} cx={point.x} cy={point.y} r={!step && points.length > 1 ? (compact ? 0.8 : 1.2) : 1.8} fill="currentColor" />
       ))}
       {selected && (

@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
-import { useId, useMemo } from 'react';
+import { memo, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
@@ -10,12 +10,13 @@ import { useTimezone } from '../../lib/session';
 import { Ago, gridRow, LegendItem, StatusDot, StatusPill, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
+import { serviceEntriesQuery } from '../devices/api';
 import { useHomeIncidents, type ActiveIncident, type Change, type HomeIncidents } from '../home/api';
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
 import { incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
-import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, useTimeRange, type TimeRange } from '../telemetry/common';
-import { fetchServices, type ServiceStatus, type ServiceSummary, type ServiceTrendWindow } from '../telemetry/servicesApi';
+import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, useTimeRange } from '../telemetry/common';
+import { fetchServices, identityKey, type ServiceStatus } from '../telemetry/servicesApi';
 import { ServiceTrend } from '../telemetry/ServiceTrend';
 import { type GraphQuery, type Layer, type NodeStatus, type TopoEdge, type TopoNode } from '../topology/api';
 import { goneState, layerOrder, severity as topoSeverity } from '../topology/labels';
@@ -42,34 +43,19 @@ const maxNodesPerLayer = 3;
 const emptyGraphQuery: GraphQuery = {};
 const observeChangePrefixes = ['topology.', 'datasource.', 'alertrule.'];
 
-function identityKey(name: string, namespace: string, environment: string): string {
-  return JSON.stringify([environment, namespace, name]);
-}
-
-function ServicesHealthPanel({
-  items,
-  range,
-  trendWindow,
-  total,
-  loading,
-  error,
-  onRetry,
-  partial,
-  pageByIdentity,
-}: {
-  items: ServiceSummary[];
-  range: TimeRange;
-  trendWindow?: ServiceTrendWindow;
-  total: number;
-  loading: boolean;
-  error?: boolean;
-  onRetry?: () => void;
-  partial: boolean;
-  pageByIdentity: Map<string, number>;
-}) {
+const ServicesHealthPanel = memo(function ServicesHealthPanel() {
   const { t } = useTranslation(['common', 'telemetry']);
-
-  const sorted = [...items]
+  const { range } = useTimeRange(defaultRangeSeconds);
+  const services = useQuery({
+    queryKey: ['telemetry', 'services', 'overview', range.start, range.end],
+    queryFn: () => fetchServices(range),
+    staleTime: 30_000,
+    retry: false,
+  });
+  // Rank the whole fleet by severity, error ratio and traffic. Resolve only the links that we show.
+  const items = services.data?.items;
+  const total = services.data?.total ?? items?.length ?? 0;
+  const sorted = useMemo(() => [...(items ?? [])]
     .sort((a, b) => {
       const rankDiff = serviceStatusRank[a.status] - serviceStatusRank[b.status];
       if (rankDiff !== 0) return rankDiff;
@@ -77,25 +63,25 @@ function ServicesHealthPanel({
       if (errDiff !== 0) return errDiff;
       return (b.rps ?? -1) - (a.rps ?? -1);
     })
-    .slice(0, maxServicesShown);
-
-  const abnormalCount = items.filter(item => item.status === 'down' || item.status === 'degraded').length;
+    .slice(0, maxServicesShown), [items]);
+  const entries = useQuery(serviceEntriesQuery(sorted.map(identityKey)));
+  const pageByIdentity = new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id]));
   const okCount = sorted.filter(item => item.status === 'ok').length;
   const shownAbnormal = sorted.filter(item => item.status === 'down' || item.status === 'degraded').length;
   const otherCount = Math.max(0, sorted.length - okCount - shownAbnormal);
 
   return (
     <OverviewPanel
-      loading={loading}
-      error={error}
-      empty={items.length === 0}
-      onRetry={onRetry}
-      partial={partial}
+      loading={services.isPending}
+      error={services.isError}
+      empty={!sorted.length}
+      onRetry={() => void services.refetch()}
+      partial={entries.isError || Boolean(services.data?.warnings.length)}
       title={t('common:overview.dashboard.servicesTitle')}
       count={total}
       action={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {abnormalCount > 0 && (
+          {shownAbnormal > 0 && (
             <Link to="/services?status=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
               <StatusDot tone="bad" size="xs" />
               <span>{t('common:overview.dashboard.abnormalServices')}</span>
@@ -117,7 +103,7 @@ function ServicesHealthPanel({
           <span className="text-right">{t('common:overview.dashboard.latencyP99')}</span>
         </li>
         {sorted.map((service, index) => {
-          const nodeId = pageByIdentity.get(identityKey(service.name, service.namespace, service.environment));
+          const nodeId = pageByIdentity.get(identityKey(service));
           const to = nodeId ? `/services/${nodeId}` : service.status === 'down' || service.status === 'degraded' ? '/services?status=abnormal' : '/services';
           const meta = [service.namespace, service.environment].filter(Boolean).join(' · ');
           const errClass =
@@ -127,7 +113,7 @@ function ServicesHealthPanel({
                 ? 'font-semibold text-warn'
                 : 'text-muted';
           return (
-            <li key={identityKey(service.name, service.namespace, service.environment)} className={cx(gridRow, index > 0 && 'border-t border-panel-2')}>
+            <li key={identityKey(service)} className={cx(gridRow, index > 0 && 'border-t border-panel-2')}>
               <Link
                 to={to}
                 data-quiet-focus
@@ -145,7 +131,7 @@ function ServicesHealthPanel({
                 </TagCell>
 
                 <span className="hidden @[520px]:flex @[520px]:justify-center">
-                  <ServiceTrend compact service={service} range={range} trendWindow={trendWindow} />
+                  <ServiceTrend compact service={service} range={range} trendWindow={services.data?.trend_window} />
                 </span>
 
                 <span className="col-span-2 flex items-center justify-between gap-3 text-xs tabular-nums @[520px]:contents">
@@ -174,7 +160,7 @@ function ServicesHealthPanel({
       ) : null}
     </OverviewPanel>
   );
-}
+});
 
 const layerChipKey: Record<Layer, string> = {
   application: 'app',
@@ -663,22 +649,6 @@ export function ObserveDashboard({
   const hasServices = countItems.services?.state === 'ok' && (countItems.services.counts?.total ?? 0) > 0;
   const hasTopology = countItems.topology?.state === 'ok' && (countItems.topology.counts?.total ?? 0) > 0;
 
-  const { range } = useTimeRange(defaultRangeSeconds);
-  const servicesQuery = useQuery({
-    queryKey: ['telemetry', 'services', 'overview', range.start, range.end],
-    queryFn: () => fetchServices(range),
-    enabled: hasServices,
-    staleTime: 30_000,
-    retry: false,
-    placeholderData: keepPreviousData,
-  });
-  const entriesQuery = useQuery({
-    queryKey: ['assets', 'services'],
-    queryFn: () => api<{ items: { id: number; name: string; namespace: string; environment: string }[] | null; total: number }>('/assets/services'),
-    enabled: hasServices,
-    staleTime: 30_000,
-    retry: 1,
-  });
   const graphQuery = useQuery({
     queryKey: ['topology', 'graph', emptyGraphQuery],
     queryFn: () => api<{ nodes: TopoNode[] | null; edges: TopoEdge[] | null }>('/topology/graph'),
@@ -689,16 +659,11 @@ export function ObserveDashboard({
   });
   const incidentsQuery = useHomeIncidents();
 
-  const pageByIdentity = useMemo(
-    () => new Map((entriesQuery.data?.items ?? []).map(entry => [identityKey(entry.name, entry.namespace, entry.environment), entry.id])),
-    [entriesQuery.data],
-  );
   const topoLayout = useMemo(
     () => buildTopologyLayout(graphQuery.data?.nodes ?? [], graphQuery.data?.edges ?? []),
     [graphQuery.data],
   );
 
-  const serviceItems = servicesQuery.data?.items ?? [];
   const incidents = incidentsQuery.data;
   const activeIncidents = incidents?.state === 'ok' ? (incidents.items ?? []).slice(0, 4) : [];
   const observeChanges = (changes ?? [])
@@ -708,19 +673,7 @@ export function ObserveDashboard({
 
   return (
     <div className="overview-grid overview-observe">
-      {hasServices && (
-        <ServicesHealthPanel
-          items={serviceItems}
-          range={range}
-          trendWindow={servicesQuery.data?.trend_window}
-          total={servicesQuery.data?.total ?? serviceItems.length}
-          loading={servicesQuery.isPending}
-          error={servicesQuery.isError}
-          partial={entriesQuery.isError || Boolean(servicesQuery.data?.warnings.length)}
-          onRetry={() => void servicesQuery.refetch()}
-          pageByIdentity={pageByIdentity}
-        />
-      )}
+      {hasServices && <ServicesHealthPanel />}
       <ObserveActivityPanel
         activeIncidents={activeIncidents}
         observeChanges={observeChanges}
