@@ -210,7 +210,6 @@ const maxListedDependencies = 3;
 function Dependencies({ service }: { service: ServiceSummary }) {
   const { t } = useTranslation('telemetry');
   const all = service.dependencies;
-  if (all.length === 0) return <span className="text-dim">{t('services.dependencies.none')}</span>;
   const label = (dependency: ServiceDependency) => [dependency.name, dependency.namespace, dependency.environment].filter(Boolean).join(' · ');
   const full = all.map(label).join(', ');
   // Problems first, then the ones we simply know nothing about.
@@ -342,6 +341,7 @@ interface ServiceCellProps {
   timeZone?: string;
   config?: TelemetryConfig;
   assistantRange: ReturnType<typeof rangeToIso>;
+  labels: Record<'requests' | 'errorRate' | 'p99' | 'instances' | 'dependencies' | 'noDependencies', string>;
 }
 
 /** Keep a native keyboard trigger until the first activation, then let Radix own focus and dismissal. */
@@ -393,7 +393,7 @@ function ServiceStatusButton({ service, range, metrics, timeZone }: Pick<Service
   );
 }
 
-const ServiceCells = memo(function ServiceCells({ service, range, metrics, timeZone, config, assistantRange }: ServiceCellProps) {
+const ServiceCells = memo(function ServiceCells({ service, range, metrics, timeZone, config, assistantRange, labels }: ServiceCellProps) {
   const { t } = useTranslation('telemetry');
   const rps = service.rps === null ? '—' : t('services.rate', { value: rateNumber(service.rps) });
   const errors = service.error_rate === null ? '—' : formatPercent(service.error_rate);
@@ -416,12 +416,12 @@ const ServiceCells = memo(function ServiceCells({ service, range, metrics, timeZ
         </div>
         {scope && <span className="block text-xs leading-4 text-muted">{scope}</span>}
         <div className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted @[640px]:hidden">
-          <span>{t('services.table.requests')} {rps}</span>
-          <span>{t('services.table.errorRate')} {errors}</span>
-          <span>{t('services.table.p99')} {p99}</span>
+          <span>{labels.requests} {rps}</span>
+          <span>{labels.errorRate} {errors}</span>
+          <span>{labels.p99} {p99}</span>
         </div>
-        <div className="text-xs text-muted @[800px]:hidden">{t('services.table.instances')} {instances}</div>
-        {service.dependencies.length > 0 && <div className="text-xs text-muted @[1000px]:hidden">{t('services.table.dependencies')} <Dependencies service={service} /></div>}
+        <div className="text-xs text-muted @[800px]:hidden">{labels.instances} {instances}</div>
+        {service.dependencies.length > 0 && <div className="text-xs text-muted @[1000px]:hidden">{labels.dependencies} <Dependencies service={service} /></div>}
       </Td>
       <Td className="text-center"><ServiceStatusButton key={serviceStatusKey(service)} service={service} range={range} metrics={metrics} timeZone={timeZone} /></Td>
       <Metric value={service.rps}>{rps}</Metric>
@@ -431,8 +431,42 @@ const ServiceCells = memo(function ServiceCells({ service, range, metrics, timeZ
       <Td className="hidden text-right @[800px]:table-cell">
         {service.instances === null ? <Tooltip content={t('services.instancesHint')}><span className="text-dim">—</span></Tooltip> : instances}
       </Td>
-      <Td className="hidden text-muted @[1000px]:table-cell"><Dependencies service={service} /></Td>
+      <Td className="hidden text-muted @[1000px]:table-cell">
+        {service.dependencies.length ? <Dependencies service={service} /> : <span className="text-dim">{labels.noDependencies}</span>}
+      </Td>
     </>
+  );
+});
+
+// Resolving asset links should not render the filters, statistics and table header again.
+const ServiceRows = memo(function ServiceRows({ rows, range, metrics, timeZone, config, origin, placeholder }:
+  Omit<ServiceCellProps, 'service' | 'assistantRange' | 'labels'> & { rows: ServiceSummary[]; origin: AssetOrigin; placeholder: boolean }) {
+  const { t } = useTranslation('telemetry');
+  const labels = useMemo(() => ({
+    requests: t('services.table.requests'),
+    errorRate: t('services.table.errorRate'),
+    p99: t('services.table.p99'),
+    instances: t('services.table.instances'),
+    dependencies: t('services.table.dependencies'),
+    noDependencies: t('services.dependencies.none'),
+  }), [t]);
+  const assistantRange = useMemo(() => rangeToIso(range), [range]);
+  const keys = useMemo(() => rows.map(identityKey), [rows]);
+  const entries = useQuery(serviceEntriesQuery(keys));
+  const pages = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id])), [entries.data]);
+  useAssetFocus(origin, !placeholder && !!entries.data);
+  return (
+    <ServicePages.Provider value={pages}>
+      {rows.map((service, index) => {
+        const key = keys[index];
+        return (
+          <Tr key={key} data-asset-row={pages.get(key)} className="group align-middle">
+            <ServiceCells service={service} range={range} metrics={metrics} timeZone={timeZone}
+              config={config} assistantRange={assistantRange} labels={labels} />
+          </Tr>
+        );
+      })}
+    </ServicePages.Provider>
   );
 });
 
@@ -500,9 +534,6 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   }, [data, filters, services.isPlaceholderData, services.dataUpdatedAt, queryClient, range, refreshSeq, params, setParams]);
   const traceMetrics = data?.trace_metrics;
   const rows = data?.items ?? [];
-  const assistantRange = useMemo(() => rangeToIso(range), [range]);
-  const entries = useQuery(serviceEntriesQuery(rows.map(identityKey)));
-  const pages = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id])), [entries.data]);
   const namespaces = data?.namespaces;
   const options = useMemo(() => {
     if (!namespaces) return [];
@@ -510,7 +541,6 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
     return names.length ? [{ value: '', label: t('common.all') }, ...names.map(name => ({ value: name, label: name }))] : [];
   }, [namespace, namespaces, t]);
 
-  useAssetFocus(origin, !!data && !services.isPlaceholderData && !!entries.data);
   const sortHeader = (key: ServiceSortKey, label: string, className = '') => {
     const active = sortKey === key;
     const desc = active ? !sortDesc : key !== 'name';
@@ -654,17 +684,8 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                 </Tr>
               </THead>
               <TBody inert={services.isPlaceholderData && (data.page !== filters.page || settled !== filters.q)}>
-                <ServicePages.Provider value={pages}>
-                  {rows.map(service => {
-                    const key = identityKey(service);
-                    return (
-                      <Tr key={key} data-asset-row={pages.get(key)} className="group align-middle">
-                        <ServiceCells service={service} range={range} metrics={traceMetrics} timeZone={timeZone}
-                          config={config} assistantRange={assistantRange} />
-                      </Tr>
-                    );
-                  })}
-                </ServicePages.Provider>
+                <ServiceRows rows={rows} range={range} metrics={traceMetrics} timeZone={timeZone}
+                  config={config} origin={origin} placeholder={services.isPlaceholderData} />
               </TBody>
             </Table>
           </Panel>
