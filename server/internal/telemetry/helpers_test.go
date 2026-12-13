@@ -15,7 +15,7 @@ import (
 )
 
 // fixedNow is the "current time" of every test module.
-var fixedNow = time.Unix(1790003600, 0)
+var fixedNow = time.Unix(1790003600, 0).UTC()
 
 func newModule(prom, loki, tempo string) *Module {
 	cfg := config.Config{Components: []config.Component{

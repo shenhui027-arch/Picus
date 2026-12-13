@@ -478,6 +478,9 @@ func TestGoldenRCAQueries(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 				t.Fatal(err)
 			}
+			// Compare baseline instants independently of the test machine's time zone.
+			body.Budget.Baseline.Start = body.Budget.Baseline.Start.UTC()
+			body.Budget.Baseline.End = body.Budget.Baseline.End.UTC()
 			checkGolden(t, "rca_"+c.name, map[string]any{"requests": log.sorted(), "missing": body.Missing, "budget": body.Budget})
 		})
 	}
