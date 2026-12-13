@@ -22,7 +22,7 @@ import { CandidateLink, RcaScope } from '../../investigate/RcaEvidence';
 import { NextCheck } from '../../investigate/NextCheck';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { formatAbsDateTime, formatMetricValue, referenceTopologyLabel } from '../format';
-import { cleanReportConclusion, formatVerificationNotice, investigationVerdictKey, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
+import { cleanReportConclusion, extractEvidenceRefText, formatVerificationNotice, investigationVerdictKey, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import type { PanelExportFormat } from '../exportPanel';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
@@ -689,6 +689,9 @@ export function PageBlockCard({
   const folded = Boolean(block.fold) && !staticMode;
   const showChartToggle = block.type === 'chart' && !folded && !preview && !staticMode;
   const chart = block.type === 'chart' || block.type === 'sparkline' ? block.data as ChartBlockData | undefined : undefined;
+  // Only the primary series identifies the cited query. Other refs may supply thresholds or events.
+  const queryRef = investigation && chart && block.refs?.[0]?.replace(/^prom:/, '');
+  const chartEvidence = queryRef && sources.get(queryRef)?.evidence ? queryRef : undefined;
   const coverageHint = chart?.coverage && <ChartCoverageHint data={chart} staticMode={staticMode || preview} />;
   const exploreUrl = block.type === 'chart' && !preview && !staticMode ? safeExploreUrl(chart?.explore_url) : null;
 
@@ -752,6 +755,7 @@ export function PageBlockCard({
           <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
             <h2 className="m-0 min-w-0 flex-1 truncate text-[14px] font-semibold leading-5 text-fg">
               <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
+              {chartEvidence && !preview && <RefChips compact refs={[chartEvidence]} />}
             </h2>
             {coverageHint}
             {checklistSummary ? (
@@ -1394,10 +1398,16 @@ export function PageView({
   const dash = useDashMetrics(rootRef, !investigation && !preview && !staticMode, restBlocks);
   const packedBlocks = useMemo(() => {
     if (!investigation) return packDashboardBlocks(restBlocks, emptyBlockKeys, dash.metrics);
-    const order = new Map(['impact', 'gaps', 'evidence', 'verification', 'actions'].map((key, index) => [key, index]));
+    const metrics = restBlocks.filter(b => b.type === 'chart' && !b.fold && !emptyBlockKeys.has(b.key));
+    const order = new Map([...metrics.map(b => b.key), 'impact', 'gaps', 'evidence', 'verification', 'actions']
+      .map((key, index) => [key, index]));
+    // Keep the lead chart full width when the count is odd, then pair the remaining signals.
     return [...restBlocks]
       .sort((a, b) => (order.get(a.key) ?? order.size) - (order.get(b.key) ?? order.size))
-      .map((block, index) => ({ block, span: 12, stretch: false, row: index + 1, col: 1, rowSpan: 1 }));
+      .map((block, index) => ({
+        block, span: index >= metrics.length % 2 && index < metrics.length ? 6 : 12,
+        stretch: false, row: index + 1, col: 1, rowSpan: 1,
+      }));
   }, [investigation, restBlocks, emptyBlockKeys, dash.metrics]);
   const packedSignature = packedBlocks.map(p => `${p.block.key}:${p.span}`).join(' ');
   const observeDash = dash.observe;
@@ -1411,8 +1421,10 @@ export function PageView({
   );
   const showSummary = headerSummary && !(investigation && header.verdict && hideTitle && summaryDuplicatesPageTitle &&
     !staticMode && !header.interpolations?.some(item => item.at === 'header.summary'));
+  const impact = investigation && header.impact?.trim() !== headerSummary.trim() &&
+    header.impact?.trim() !== promotedDetail?.body.trim() ? header.impact : undefined;
   const skipDuplicateHeader =
-    summaryDuplicatesPageTitle &&
+    summaryDuplicatesPageTitle && !impact &&
     headerPoints.length === 0 &&
     !header.verdict &&
     !promotedDetail &&
@@ -1424,6 +1436,7 @@ export function PageView({
     Boolean(
       headerTitle ||
         headerSummary ||
+        impact ||
         headerPoints.length > 0 ||
         promotedDetail ||
         keyEvidenceRows.length > 0 ||
@@ -1436,6 +1449,8 @@ export function PageView({
   const confirmedAt = confirmed && investigation ? formatAbsDateTime(header.confirmed_at, exportMeta?.timezone || snapshot.timezone) : '';
   const confirmedBy = confirmed && investigation ? header.confirmed_by?.trim() : '';
   const showReviewLinks = investigation && showHeader && !staticMode && !preview && header.verdict;
+  const showGapLink = !staticMode && (headerGapCount ?? 0) > 0 && presentBlockKeys.has('gaps') &&
+    (!investigation || promotedDetail || headerPoints.length > 0 || packedBlocks[0]?.block.type === 'chart');
   const ranking = blocks.find(block => block.key === 'candidates' && block.type === 'ranking')?.data as RankingBlockData | undefined;
   const rankedCandidates = ranking?.verdict === 'candidates' ? (ranking.items ?? []) as RcaCandidateItem[] : [];
   const verification = blocks.find(block => block.key === 'verification' && block.type === 'checklist')?.data as ChecklistBlockData | undefined;
@@ -1542,7 +1557,7 @@ export function PageView({
                         </span>
                       )}
                       {conclusionScope && <RcaScope data={conclusionScope} />}
-                      {!staticMode && (!investigation || promotedDetail || headerPoints.length > 0) && (headerGapCount ?? 0) > 0 && presentBlockKeys.has('gaps') && (
+                      {showGapLink && (
                         <button
                           type="button"
                           onClick={() => focusBlock('gaps')}
@@ -1586,6 +1601,12 @@ export function PageView({
                       )}
                     </p>
                   )}
+                  {impact && (
+                    <p className="m-0 mt-1 max-w-[76ch] text-[13px] leading-5 text-fg">
+                      <span className="me-2 font-medium text-muted">{t('doc.summary.impact')}</span>
+                      <InterpolatedText text={impact} interpolations={header.interpolations} at="header.impact" />
+                    </p>
+                  )}
                   {investigation && header.verdict === 'inconclusive' && !staticMode && (
                     <div className="mt-2">
                       <NextCheck blocks={blocks} onReadOnly={readOnlyActions ? () => focusBlock('actions') : undefined} />
@@ -1613,7 +1634,9 @@ export function PageView({
                         const hasInterp =
                           item.clean === item.raw &&
                           Boolean(header.interpolations?.some(interp => interp.at === at));
-                        const split = !hasInterp ? splitPointPrefix(item.clean) : null;
+                        const point = investigation && !hasInterp && !staticMode
+                          ? extractEvidenceRefText(item.clean) : { text: item.clean };
+                        const split = !hasInterp ? splitPointPrefix(point.text) : null;
                         return (
                           <li key={item.rawIdx} className="flex items-start gap-2 break-words">
                             <span
@@ -1628,11 +1651,12 @@ export function PageView({
                                 </>
                               ) : (
                                 <InterpolatedText
-                                  text={item.clean}
+                                  text={point.text}
                                   interpolations={item.clean === item.raw ? header.interpolations : undefined}
                                   at={at}
                                 />
                               )}
+                              <RefChips refs={point.refs} compact />
                             </span>
                           </li>
                         );

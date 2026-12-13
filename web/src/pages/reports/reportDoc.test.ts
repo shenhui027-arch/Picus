@@ -339,6 +339,27 @@ describe('reportDoc', () => {
     expect(confirmed.meta.footerNotice).toBeUndefined();
   });
 
+  it('keeps an observed zero, missing impact and an unknown chart source distinct in an investigation', () => {
+    const snap: PageSnapshot = {
+      header: { title: 'Checkout', verdict: 'inconclusive' },
+      sources: [{ ref: 'E1', kind: 'query_promql', min_role: 'viewer', meta: { samples: 0 } }],
+      blocks: [{
+        type: 'chart', key: 'metric-1', width: 'full', state: 'ok', refs: ['prom:E9'],
+        subject: { object: 'api-1' },
+        data: { kind: 'line', series: [
+          { label: 'Unavailable', points: [[1000, null]] },
+          { label: 'Errors', points: [[1000, 0], [2000, 0]] },
+        ] },
+      }],
+    };
+    const doc = buildReportDoc(snap, 'rca-investigation', 'en', 'UTC');
+    expect(doc.summary.impact).toBe('— (no quantified impact data)');
+    expect(doc.appendices[0].items[0].body).toContain('0 samples');
+    expect(doc.summary.points[0].text).toContain('Errors');
+    expect(doc.sections[0].figures[0].source).toContain('Source: Unknown');
+    expect(doc.sections[0].figures[0].source).not.toContain('A-1');
+  });
+
   it('numbers sections consecutively, numbers figures and tables continuously across sections, and builds 1:1 Appendix A', () => {
     const snap = makeRcaSnapshot();
     const doc = buildReportDoc(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');

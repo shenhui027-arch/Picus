@@ -74,6 +74,16 @@ function legacyEvidenceCounts(row: EvidenceRowData): Record<string, number> | un
   return undefined;
 }
 
+/** Preserve all distinct evidence references, including namespaced refs from merged reports. */
+export function extractEvidenceRefText(text: string): { text: string; refs?: string[] } {
+  const refs = new Set<string>();
+  const clean = text.replace(/\s*\[((?:m\d+:)?E\d+)\]/g, (_, ref: string) => {
+    refs.add(ref);
+    return '';
+  });
+  return refs.size ? { text: clean.trim(), refs: [...refs] } : { text };
+}
+
 // Older publication receipts exposed diagnostics to the model. Strip copied diagnostics
 // from stored conclusions while retaining the surrounding report prose.
 export function cleanReportConclusion(text: string, warnings?: SnapshotWarning[]): string {

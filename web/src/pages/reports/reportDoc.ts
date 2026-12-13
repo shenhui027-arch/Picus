@@ -8,7 +8,7 @@ import zhTwInvestigate from '../../locales/zh-TW/investigate.json';
 import zhTwReports from '../../locales/zh-TW/reports.json';
 import zhTwToolsets from '../../locales/zh-TW/toolsets.json';
 import { dateParts, formatAbsDateTime, referenceTopologyLabel, resolveExportTimezone } from './format';
-import { cleanReportConclusion, formatReportLabelParams, investigationVerdictKey } from './labels';
+import { cleanReportConclusion, extractEvidenceRefText, formatReportLabelParams, investigationVerdictKey } from './labels';
 import { POSTMORTEM_TIMING_PICKS } from './blocks/postmortemTables';
 import type {
   ActionListBlockData,
@@ -79,7 +79,8 @@ export interface ReportSummary {
 
 export interface ReportPoint {
   text: string;
-  ref?: string; // "图 2" / "表 1" / "E5"
+  refs?: string[]; // Evidence IDs, or the localized figure label for a generated point.
+  figureNumber?: number;
 }
 
 export interface ReportKpi {
@@ -122,7 +123,7 @@ export interface ReportTable {
 export interface ReportAppendix {
   letter: 'A' | 'B' | 'C' | 'D';
   title: string; // A 数据来源与口径 · B 证据清单 · C 局限与未确认项 · D 调查过程/修订记录
-  items: { id: string; title: string; body: string; query?: string; window?: string }[]; // id: "A-1"
+  items: { id: string; title: string; body: string; query?: string; window?: string; refs?: string[] }[]; // id: "A-1"
 }
 
 export interface ReportMeta {
@@ -757,7 +758,7 @@ function deriveFigureCaption(
 
   if (block.type === 'chart' || block.type === 'sparkline') {
     const chart = (block.data ?? {}) as ChartBlockData;
-    if (chart.field && typeof chart.field.value === 'number') {
+    if (chart.field && chart.field.state !== 'missing' && typeof chart.field.value === 'number') {
       return t.tr('doc.figure.gaugeCaption', {
         value: formatDocMetric(chart.field.value, chart.field.unit || chart.unit, t.isEn),
       });
@@ -773,7 +774,8 @@ function deriveFigureCaption(
       });
     }
     if (chart.series && chart.series.length > 0) {
-      const s0 = chart.series[0];
+      const s0 = chart.series.find(series => series.points.some(([, value]) => Number.isFinite(value)));
+      if (!s0) return block.title || t.tr('blocks.missingData');
       const valid = s0.points.filter(
         (pt): pt is [number, number] => typeof pt[0] === 'number' && typeof pt[1] === 'number' && Number.isFinite(pt[1]),
       );
@@ -856,7 +858,7 @@ function buildSourceLine(
     if (!appendixIds.includes(entry.id)) appendixIds.push(entry.id);
     if (!stepSec && entry.src.meta?.step_seconds) stepSec = entry.src.meta.step_seconds;
   }
-  const sourceLabel = seenDs.length > 0 ? seenDs.join(' · ') : t.tr('doc.appendix.datasources.platform');
+  const sourceLabel = seenDs.length > 0 ? seenDs.join(' · ') : t.tr('table.values.unknown');
   const parts: string[] = [t.tr('doc.figure.sourcePrefix', { source: sourceLabel })];
   if (stepSec && stepSec > 0) {
     parts.push(t.tr('doc.figure.stepNote', { step: formatDurationSec(stepSec, t.isEn) }));
@@ -866,12 +868,6 @@ function buildSourceLine(
     parts.push(t.tr('doc.figure.appendixRef', { id: appendixIds.join(', ') }));
   }
   return parts.join(' · ');
-}
-
-function extractEvidenceRefText(text: string): { clean: string; ref?: string } {
-  const m = /\[((?:E\d+|m\d+:E\d+))\]/.exec(text);
-  const clean = text.replace(/\s*\[(?:E\d+|m\d+:E\d+)\]/g, '').trim();
-  return { clean, ref: m?.[1] };
 }
 
 function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generatedIso: string | undefined, tz: string): string {
@@ -1060,8 +1056,9 @@ function buildRecommendations(
     if (b.type !== 'action_list' || !b.data) continue;
     const items = (b.data as ActionListBlockData).items ?? [];
     for (const item of items) {
-      if (!item.title?.trim()) continue;
-      recs.push({ text: item.title.trim(), risk: mapRecommendationRisk(item.kind) });
+      const text = item.title?.trim();
+      if (!text || recs.some(rec => rec.text === text)) continue;
+      recs.push({ text, risk: mapRecommendationRisk(item.kind) });
       if (recs.length >= 3) return recs;
     }
   }
@@ -1158,7 +1155,7 @@ export function buildReportDoc(
     if (meta?.step_seconds && meta.step_seconds > 0) {
       bodyParts.push(t.tr('doc.appendix.stepLabel', { step: formatDurationSec(meta.step_seconds, t.isEn) }));
     }
-    if (meta?.samples !== undefined && meta.samples > 0) {
+    if (meta?.samples !== undefined && meta.samples >= 0) {
       bodyParts.push(t.tr('doc.appendix.samplesLabel', { count: meta.samples }));
     }
     if (meta?.fetched_at) {
@@ -1167,10 +1164,11 @@ export function buildReportDoc(
     }
     return {
       id,
-      title,
+      title: /^(?:m\d+:)?E\d+$/.test(src.ref) ? [src.ref, title].join(' · ') : title,
       body: bodyParts.join(' · '),
       query: meta?.query || undefined,
       window: windowStr,
+      refs: [src.ref],
     };
   });
 
@@ -1483,21 +1481,37 @@ export function buildReportDoc(
 
   const points: ReportPoint[] = [];
   for (const rawPt of snap.header.points ?? []) {
-    const cleaned = cleanReportConclusion(rawPt, snap.warnings);
-    const { clean, ref } = extractEvidenceRefText(cleaned);
-    if (clean) points.push(ref ? { text: clean, ref } : { text: clean });
+    const cleaned = cleanReportConclusion(rawPt, snap.warnings).trim();
+    const point = extractEvidenceRefText(cleaned);
+    if (point.text) points.push(point);
     if (points.length >= 3) break;
   }
   if (points.length === 0) {
-    for (const fig of metaFigures) {
+    for (const fig of sections.flatMap(section => section.figures)) {
       if (points.length >= 3) break;
+      if (fig.block.state === 'missing') continue;
       const figRef = t.tr('doc.figure.prefix', { number: fig.number });
-      points.push({ text: fig.caption, ref: figRef });
+      points.push({ text: fig.caption, refs: [figRef], figureNumber: fig.number });
+    }
+  }
+
+  if (investigation && points.length === 0) {
+    for (const block of evidenceBlocks) {
+      const rows = (block.data as EvidenceBlockData | undefined)?.rows ?? [];
+      for (const row of rows) {
+        if (points.length >= 2) break;
+        if (row.state !== 'abnormal' || !(row.finding?.trim() || row.finding_key || row.observation)) continue;
+        const text = formatEvidenceFindingPure(row, t);
+        if (text !== conclusionText && !points.some(point => point.text === text)) {
+          points.push({ text, refs: [row.ref] });
+        }
+      }
     }
   }
 
   const kpis = buildKpis(kpiBlocks, t);
   let impact = snap.header.impact?.trim() || '';
+  if (!impact && investigation) impact = t.tr('doc.summary.impactUnknown');
   if (!impact) {
     const parts: string[] = [];
     if (coverObject && coverObject !== '—') parts.push(coverObject);
@@ -1526,17 +1540,22 @@ export function buildReportDoc(
   const appendixBItems: ReportAppendix['items'] = [];
   let normalCount = 0;
   let emptyCount = 0;
+  const normalRefs: string[] = [];
+  const emptyRefs: string[] = [];
   for (const evBlock of evidenceBlocks) {
     const rows = ((evBlock.data ?? {}) as EvidenceBlockData).rows ?? [];
     for (const row of rows) {
-      const count = row.count ?? row.refs?.length ?? 1;
+      const refs = [...new Set([row.ref, ...(row.refs ?? [])].filter(Boolean))];
+      const count = row.count ?? (refs.length || 1);
       const normState = (row.state ?? '').trim().toLowerCase();
       if (normState === 'normal') {
         normalCount += count;
+        normalRefs.push(...refs);
         continue;
       }
       if (normState === 'empty' || normState === 'no_data' || normState === 'nodata') {
         emptyCount += count;
+        emptyRefs.push(...refs);
         continue;
       }
       const hasFinding = Boolean(
@@ -1551,6 +1570,7 @@ export function buildReportDoc(
         id: row.ref || `B-${appendixBItems.length + 1}`,
         title: `${t.toolLabel(row.tool)} · ${stateLabel}`,
         body: formatEvidenceFindingPure(row, t),
+        refs,
       });
     }
   }
@@ -1558,14 +1578,16 @@ export function buildReportDoc(
     appendixBItems.push({
       id: `B-${appendixBItems.length + 1}`,
       title: t.tr('evidence.state.normal'),
-      body: t.tr('doc.appendix.normalFolded', { count: normalCount }),
+      body: [t.tr('doc.appendix.normalFolded', { count: normalCount }), normalRefs.join(', ')].filter(Boolean).join(' · '),
+      refs: normalRefs,
     });
   }
   if (emptyCount > 0) {
     appendixBItems.push({
       id: `B-${appendixBItems.length + 1}`,
       title: t.tr('evidence.state.empty'),
-      body: t.tr('doc.appendix.emptyFolded', { count: emptyCount }),
+      body: [t.tr('doc.appendix.emptyFolded', { count: emptyCount }), emptyRefs.join(', ')].filter(Boolean).join(' · '),
+      refs: emptyRefs,
     });
   }
   if (appendixBItems.length > 0) {

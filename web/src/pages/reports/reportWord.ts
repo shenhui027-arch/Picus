@@ -578,10 +578,10 @@ function buildSummaryElements(
     const children: DocxTextRun[] = [
       new docx.TextRun({ text: pt.text, size: 21, color: INK_100 }),
     ];
-    if (pt.ref) {
+    if (pt.refs?.length) {
       children.push(
         new docx.TextRun({
-          text: ` ${pt.ref}`,
+          text: ` ${pt.refs.join(', ')}`,
           superScript: true,
           size: 16,
           color: BRAND,
@@ -629,7 +629,7 @@ function buildSummaryElements(
             color: INK_70,
           }),
           new docx.TextRun({
-            text: tr('doc.summary.noActionNeeded'),
+            text: tr('doc.summary.noRecommendations'),
             size: 19,
             color: INK_50,
           }),
