@@ -391,8 +391,8 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
 });
 
 // Resolving asset links should not render the filters, statistics and table header again.
-const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metrics, timeZone, origin, placeholder, frozen }:
-  Omit<ServiceCellProps, 'service' | 'assistantRange' | 'labels'> & { rows: ServiceSummary[]; origin: AssetOrigin; placeholder: boolean; frozen: boolean }) {
+const ServiceRows = memo(function ServiceRows({ rows, nodesResolved, range, trendWindow, metrics, timeZone, origin, placeholder, frozen }:
+  Omit<ServiceCellProps, 'service' | 'assistantRange' | 'labels'> & { rows: ServiceSummary[]; nodesResolved: boolean; origin: AssetOrigin; placeholder: boolean; frozen: boolean }) {
   const { t } = useTranslation('telemetry');
   const labels = useMemo(() => ({
     t,
@@ -408,8 +408,15 @@ const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metric
   }), [t]);
   const assistantRange = useMemo(() => rangeToIso(range), [range]);
   const keys = useMemo(() => rows.map(identityKey), [rows]);
-  const entries = useQuery(serviceEntriesQuery(keys));
-  const pages = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id])), [entries.data]);
+  const entries = useQuery(serviceEntriesQuery(nodesResolved ? [] : keys));
+  const pages = useMemo(() => {
+    if (!nodesResolved) return new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id]));
+    const links = new Map<string, number>();
+    rows.forEach((service, index) => {
+      if (service.node_id) links.set(keys[index], service.node_id);
+    });
+    return links;
+  }, [nodesResolved, rows, keys, entries.data]);
   const { pathname, search } = useLocation();
   const links = useMemo(() => {
     const context = serviceContext(new URLSearchParams(search));
@@ -423,7 +430,7 @@ const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metric
     return { pages, from: pathname + search, search: context.toString(), fixed, jump: assetReturnState(pathname, search) };
   }, [pages, pathname, search, frozen, range]);
 
-  useAssetFocus(origin, !placeholder && !!entries.data);
+  useAssetFocus(origin, !placeholder && (nodesResolved || !!entries.data));
   return (
     <ServicePages.Provider value={links}>
       {rows.map((service, index) => {
@@ -719,7 +726,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
               </THead>
               <TBody inert={services.isPlaceholderData && (data.page !== filters.page || settled !== filters.q)}>
                 <ServiceGrafana.Provider value={config}>
-                  <ServiceRows rows={rows} range={shownRange} frozen={frozen} trendWindow={trendWindow} metrics={traceMetrics} timeZone={timeZone}
+                  <ServiceRows rows={rows} nodesResolved={!!data.nodes_resolved} range={shownRange} frozen={frozen} trendWindow={trendWindow} metrics={traceMetrics} timeZone={timeZone}
                     origin={origin} placeholder={services.isPlaceholderData} />
                 </ServiceGrafana.Provider>
               </TBody>

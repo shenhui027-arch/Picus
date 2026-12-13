@@ -19,6 +19,8 @@ export interface ServiceDependency {
 
 /** A service with trace metrics: identified by namespace, environment and name together. */
 export interface ServiceSummary {
+  /** Topology link for this exact scope when the page resolved its nodes. */
+  node_id?: number;
   name: string;
   namespace: string;
   /** `deployment.environment`; "demo" marks data from the bundled demo load. */
@@ -111,6 +113,8 @@ interface ServicesResult {
 export type ServiceStatusKey = ServiceStatus | 'trafficUnknown';
 
 export interface ServicePage extends ServicesResult {
+  /** Missing means the topology lookup still needs to run independently. */
+  nodes_resolved?: boolean;
   snapshot?: string;
   page: number;
   page_size: number;
@@ -166,10 +170,10 @@ export function servicePageQuery(range: TimeRange, filters: ReturnType<typeof se
     queryKey: ['telemetry', 'services', 'page', range.start, range.end, refreshSeq, filters, snapshot],
     queryFn: async ({ client, queryKey }: QueryFunctionContext) => {
       const { statuses, ...rest } = filters;
-      const page = await api<ServicePage>(`/telemetry/services?${queryString(range, { ...rest, status: statuses.join(','), snapshot })}`);
+      const page = await api<ServicePage>(`/telemetry/services?${queryString(range, { ...rest, status: statuses.join(','), snapshot, include_nodes: 1 })}`);
       // A filter, page change or refresh has no route preload. Start the lookup before
       // React builds the table, and skip requests whose page has already been left.
-      if (page.items?.length && client.getQueryCache().find({ queryKey })?.isActive()) {
+      if (!page.nodes_resolved && page.items?.length && client.getQueryCache().find({ queryKey })?.isActive()) {
         void client.prefetchQuery(serviceEntriesQuery(page.items.map(identityKey)));
       }
       return page;
@@ -185,13 +189,13 @@ export function servicePageQuery(range: TimeRange, filters: ReturnType<typeof se
 export const identityKey = ({ environment, namespace, name }: Pick<ServiceSummary, 'environment' | 'namespace' | 'name'>) =>
   JSON.stringify([environment, namespace, name]);
 
-/** Fetch just the visible links once metrics arrive, even if the page chunk is still loading. */
+/** Fall back to a separate lookup if the topology did not finish alongside the metrics. */
 export function preloadServicePage(client: QueryClient, search: string, end: number) {
   const params = new URLSearchParams(search);
   const range = fixedRange(params.get('from'), params.get('to')) ?? { start: end - parseRangeSeconds(params.get('range')), end };
   let active = true;
   void client.fetchQuery(servicePageQuery(range, serviceFilters(params))).then(data => {
-    if (active && !document.hidden && data.items?.length) void client.prefetchQuery(serviceEntriesQuery(data.items.map(identityKey)));
+    if (active && !document.hidden && !data.nodes_resolved && data.items?.length) void client.prefetchQuery(serviceEntriesQuery(data.items.map(identityKey)));
   }, () => { /* The page displays the cached query error and its retry action. */ });
   return () => { active = false; };
 }

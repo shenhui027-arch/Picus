@@ -31,6 +31,13 @@ func WithUser(ctx context.Context, user auth.User) context.Context {
 	return context.WithValue(ctx, userKey{}, user)
 }
 
+// HasUser reports whether the request has a signed-in or internal user.
+// A scoped API token alone does not grant access to session-only routes.
+func HasUser(ctx context.Context) bool {
+	_, ok := ctx.Value(userKey{}).(auth.User)
+	return ok
+}
+
 func userFromContext(next func(http.ResponseWriter, *http.Request, auth.User)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := r.Context().Value(userKey{}).(auth.User)

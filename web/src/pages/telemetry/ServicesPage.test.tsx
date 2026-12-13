@@ -115,6 +115,16 @@ it('keeps each service link scoped to its own identity and time range as asset I
   expect(resolved).toContain('href="/services/42?range=21600"');
   expect(resolved).toContain('namespace=shop');
   expect(resolved).not.toContain('namespace=lab');
+
+  // Inline identities belong to this response, even if a prior link lookup is still cached.
+  client.setQueryData(servicePageQuery(range, filters).queryKey, (page: object | undefined) => ({
+    ...page, nodes_resolved: true, items: [{ ...items[0], node_id: 77 }, items[1]],
+  }));
+  const inline = render();
+  expect(inline).toContain('href="/services/77?range=21600"');
+  expect(inline).not.toContain('href="/services/42?range=21600"');
+  expect(inline).toContain('namespace=lab');
+  expect(inline).not.toContain('namespace=shop');
 });
 
 it('renders every row and its keyboard trend with the correct rolling window before asset resolution', () => {
