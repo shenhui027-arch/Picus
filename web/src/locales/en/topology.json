@@ -473,6 +473,9 @@
     "unknown": "Unknown"
   },
   "canvas": {
+    "locate": "Locate",
+    "details": "Details",
+    "restoreView": "Restore view",
     "label": "Topology graph",
     "minimap": "Topology overview",
     "zoomIn": "Zoom in",

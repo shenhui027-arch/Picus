@@ -462,6 +462,9 @@
     "unknown": "狀態未知"
   },
   "canvas": {
+    "locate": "定位",
+    "details": "詳情",
+    "restoreView": "返回原視野",
     "label": "拓撲圖",
     "minimap": "拓撲縮圖",
     "zoomIn": "放大",

@@ -462,6 +462,9 @@
     "unknown": "状态未知"
   },
   "canvas": {
+    "locate": "定位",
+    "details": "详情",
+    "restoreView": "返回原视野",
     "label": "拓扑图",
     "minimap": "拓扑缩略图",
     "zoomIn": "放大",
