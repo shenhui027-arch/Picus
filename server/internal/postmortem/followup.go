@@ -161,7 +161,7 @@ func prepareActions(ctx context.Context, tx pgx.Tx, current Postmortem, items []
 			if old.ObservationDays == 0 {
 				old.ObservationDays = 7
 			}
-			if item.Text != old.Text || item.ObservationDays != old.ObservationDays {
+			if item.Text != old.Text || item.Evidence != old.Evidence || item.ObservationDays != old.ObservationDays {
 				item.Effect = ""
 				item.EffectNote = ""
 			}

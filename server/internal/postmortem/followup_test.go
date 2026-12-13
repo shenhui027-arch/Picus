@@ -57,6 +57,13 @@ func TestFollowUpLifecycle(t *testing.T) {
 	if err := prepareActions(t.Context(), nil, current, duplicate, user, now); err == nil {
 		t.Fatal("accepted duplicate action identity")
 	}
+	items[0].Evidence = "Revised evidence"
+	save(items)
+	if items[0].Effect != "" || items[0].ReviewedAt != nil || items[0].EffectNote != "" || !items[0].CompletedAt.Equal(completed) {
+		t.Fatalf("changed evidence kept old assessment: %+v", items)
+	}
+	items[0].Effect, items[0].EffectNote = "effective", "checked again"
+	save(items)
 	items[0].Status = "open"
 	save(items)
 	if items[0].Effect != "" || items[0].EffectNote != "" || items[0].ReviewedAt != nil || items[0].ReviewedBy != "" || items[0].CompletedAt != nil {
