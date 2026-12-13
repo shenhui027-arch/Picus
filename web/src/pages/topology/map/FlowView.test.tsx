@@ -231,6 +231,7 @@ it('auto-collapses lowest-traffic secondary systems when width overflows, skippi
   const collapsed = pickAutoCollapsedSystems(proj, { width: 900, height: 720 }, { x: 20, top: 28, bottom: 28 });
   expect(collapsed.has('sys-lo')).toBe(true);
   expect(collapsed.has('sys-hi')).toBe(false);
+  expect(pickAutoCollapsedSystems(proj, { width: 900, height: 720 }, { x: 20, top: 28, bottom: 28 }, 'lo-3').size).toBe(0);
 
   // Abnormal secondary lane stays expanded so the fault remains visible.
   const abnormalMap: MapView = {

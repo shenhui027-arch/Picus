@@ -63,7 +63,7 @@ import {
 import { useHomeIncidents } from '../../home/api';
 import { useResetLayout, useSaveLayout, useTopologyLayout } from './api';
 import { dropIntoOrder, flowLayoutScope, laneAt, layoutHints, positionsFromOrder } from './flowEdit';
-import { tracesHref } from '../../telemetry/links';
+import { observationWindow, tracesHref } from '../../telemetry/links';
 import { codeText, formatCompactMs, formatCompactRps } from '../format';
 import { motionMs, viewMotion } from '../motion';
 import '../topology.css';
@@ -845,17 +845,17 @@ export function pickAutoCollapsedSystems(
   // Lanes themselves are ordered stably; only the collapse choice looks at traffic.
   const traffic = (id: string) => structure.entryTrafficBySys.get(id) ?? 0;
   const byTraffic = [...activeLanes].sort((x, y) => traffic(y.id) - traffic(x.id) || compare(x.id, y.id));
-  const candidates = byTraffic.slice(1).reverse();
+  const candidates = byTraffic.slice(1).reverse().filter(sys =>
+    !structure.laneMembers.get(sys.id)?.some(m => m.status === 'bad' || m.status === 'warn' || m.key === focusKey));
   let bestSet = new Set<string>();
   const working = new Set<string>();
 
-  for (const sys of candidates) {
-    const members = structure.laneMembers.get(sys.id) ?? [];
-    const hasAbnormal = members.some(m => m.status === 'bad' || m.status === 'warn');
-    const hasFocus = Boolean(focusKey && members.some(m => m.key === focusKey));
-    if (hasAbnormal || hasFocus) continue;
-
-    working.add(sys.id);
+  // Test the quietest lane first. On large maps, group subsequent probes so opening
+  // the page never runs a full graph layout once per system.
+  const stride = Math.max(1, Math.ceil((candidates.length - 1) / 7));
+  for (let i = 0; i < candidates.length; i++) {
+    working.add(candidates[i].id);
+    if (i % stride !== 0 && i + 1 < candidates.length) continue;
     // Collapsing a lane doesn't change the order within any remaining lane.
     const nextW = buildFlowLayout(structure, { collapsedSystems: working, orderMemory: expanded.result.order }).bounds.width;
     if (nextW < bestW) {
@@ -968,6 +968,8 @@ const OrphanList = memo(function OrphanList({ items, onSelectNode }: { items: Ma
  * on click (§5.4). Reads only the component map; instance details stay in the existing node panel.
  */
 interface FlowViewProps {
+  historyKey?: string;
+  search?: string;
   map: MapView;
   onSelectNode: (nodeId: number | null) => void;
   selectedId?: number | null;
@@ -988,8 +990,16 @@ export const FlowView = memo(function FlowView(props: FlowViewProps) {
   );
 });
 
-function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, autoFocus = true, editing = false, onEditComponent, onAssignSystem }: FlowViewProps) {
+// Retain only the last canvas, scoped to its history entry. A new deep link starts fresh.
+let lastCanvas: {
+  key: string; signature: string; viewport: Viewport; width: number; height: number;
+  selectedSystem: string; enabledKinds: Set<ComponentKind>; showWeak: boolean; showDeployDots: boolean;
+  collapsedSystems: Set<string>; focusKey: string | null; forkChoices: Map<string, string>;
+} | undefined;
+
+function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, autoFocus = true, editing = false, onEditComponent, onAssignSystem, historyKey, search }: FlowViewProps) {
   const { t } = useTranslation('topology');
+  const { seconds, interval } = useMemo(() => observationWindow(new URLSearchParams(search)), [search]);
   const flow = useReactFlow<FlowCanvasNode, FlowCanvasEdge>();
   const colorMode = useColorMode();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -997,14 +1007,20 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   const searchListId = useId();
   const deploySwitchId = useId();
 
-  const [selectedSystem, setSelectedSystem] = useState<string>('all');
-  const [enabledKinds, setEnabledKinds] = useState<Set<ComponentKind>>(() => new Set(ALL_KINDS));
-  const [showWeak, setShowWeak] = useState(true);
-  const [showDeployDots, setShowDeployDots] = useState(false);
-  const [collapsedSystems, setCollapsedSystems] = useState<Set<string>>(() => new Set());
-  const [focusKey, setFocusKey] = useState<string | null>(null);
-  const [forkChoices, setForkChoices] = useState<Map<string, string>>(() => new Map());
-  const [dismissedAutoIncident, setDismissedAutoIncident] = useState(false);
+  const [saved] = useState(() => historyKey && historyKey === lastCanvas?.key ? lastCanvas : undefined);
+  const [selectedSystem, setSelectedSystem] = useState(saved?.selectedSystem ?? 'all');
+  const [enabledKinds, setEnabledKinds] = useState(() => saved?.enabledKinds ?? new Set(ALL_KINDS));
+  const [showWeak, setShowWeak] = useState(saved?.showWeak ?? true);
+  const [showDeployDots, setShowDeployDots] = useState(saved?.showDeployDots ?? false);
+  const [collapsedSystems, setCollapsedSystems] = useState(() => saved?.collapsedSystems ?? new Set<string>());
+  const [focusKey, setFocusKey] = useState<string | null>(() => {
+    if (saved) return saved.focusKey;
+    if (selectedId === null || incidentNodes) return null;
+    const key = map.components.find(c => c.node_ids.includes(selectedId))?.key;
+    return key && map.links.some(l => l.from === key || l.to === key) ? key : null;
+  });
+  const [forkChoices, setForkChoices] = useState(() => saved?.forkChoices ?? new Map<string, string>());
+  const [dismissedAutoIncident, setDismissedAutoIncident] = useState(Boolean(saved || (selectedId !== null && !incidentNodes)));
   const [hovered, setHovered] = useState<
     | { kind: 'node'; key: string; x: number; y: number }
     | { kind: 'edge'; edgeId: string; x: number; y: number }
@@ -1049,7 +1065,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     [map, selectedSystem, enabledKinds, showWeak, rawCompByKey],
   );
 
-  // Structural signature (§5.2): changes ONLY when nodes/links/collapsed/filters change, NOT on 30s status/metric polls.
+  // Collapse affects layout, not projection. Keep the projected graph stable across folds and metric polls.
   const structSig = useMemo(() => {
     const compSig = projection.connectedComps
       .map(c => `${c.key}:${c.name}:${c.role}:${c.depth}:${c.system_ids.join(',')}`)
@@ -1059,10 +1075,9 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       .map(l => `${l.from}>${l.to}:${l.mode}:${l.evidence}`)
       .sort(compare)
       .join('|');
-    const colSig = [...collapsedSystems].sort(compare).join(',');
     const sysSig = [...projection.systems].map(s => s.id).sort(compare).join(',');
-    return `${sysSig}##${compSig}##${linkSig}##${colSig}`;
-  }, [projection, collapsedSystems]);
+    return `${sysSig}##${compSig}##${linkSig}`;
+  }, [projection]);
 
   const stableStructure = useStableBy(projection, structSig);
 
@@ -1118,7 +1133,8 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       onAssignSystem(key, meta.sys.name);
       return;
     }
-    const movable = (k: string) => stableStructure.connectedComps.some(c => c.key === k);
+    const movableKeys = new Set(stableStructure.connectedComps.map(c => c.key));
+    const movable = (k: string) => movableKeys.has(k);
     const order = new Map<number, string[]>();
     for (const [rank, keys] of layoutPlan.result.order) order.set(rank, keys.filter(movable));
     const next = dropIntoOrder(order, layoutPlan.result.nodes, key, center);
@@ -1241,6 +1257,16 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   const userInteractedRef = useRef(false);
   const lastFitRef = useRef<{ width: number; height: number; hasPathBar: boolean } | null>(null);
 
+  useLayoutEffect(() => {
+    if (!historyKey || !flowReady || !viewportSize.width || !viewportSize.height) return;
+    return () => {
+      lastCanvas = {
+        key: historyKey, signature: structSig, viewport: flow.getViewport(), ...viewportSize,
+        selectedSystem, enabledKinds, showWeak, showDeployDots, collapsedSystems, focusKey, forkChoices,
+      };
+    };
+  }, [historyKey, flowReady, flow, viewportSize, structSig, selectedSystem, enabledKinds, showWeak, showDeployDots, collapsedSystems, focusKey, forkChoices]);
+
   useEffect(() => {
     userInteractedRef.current = false;
   }, [fitScope]);
@@ -1250,13 +1276,14 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     if (viewportSize.width <= 0 || selectedSystem !== 'all') return;
     if (autoCollapsedScopeRef.current === fitScope) return;
     autoCollapsedScopeRef.current = fitScope;
+    if (saved?.signature === structSig && saved.width === viewportSize.width && saved.height === viewportSize.height && saved.collapsedSystems === collapsedSystems) return;
     if (manualCollapseScopeRef.current === fitScope) return;
     const initial = collapsedSystems.size === 0 && hints.ranks.size === 0 ? layoutPlan : undefined;
     const autoSet = pickAutoCollapsedSystems(stableStructure, viewportSize, fitPadding, focusKey, MIN_FIT_ZOOM, initial);
     if (autoSet.size > 0) {
       setCollapsedSystems(autoSet);
     }
-  }, [viewportSize, selectedSystem, fitScope, stableStructure, fitPadding, focusKey, collapsedSystems, hints, layoutPlan]);
+  }, [viewportSize, selectedSystem, fitScope, stableStructure, fitPadding, focusKey, collapsedSystems, hints, layoutPlan, saved, structSig]);
 
   const initialFocusBounds = useMemo(() => {
     if (pathSelection) {
@@ -1285,6 +1312,12 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     if (alreadyFittedScope && (userInteractedRef.current || unchanged)) return;
 
     const frame = requestAnimationFrame(() => {
+      if (!last && saved?.signature === structSig && saved.width === viewportSize.width && saved.height === viewportSize.height) {
+        void flow.setViewport(saved.viewport);
+        autoFittedScopeRef.current = fitScope;
+        lastFitRef.current = { ...viewportSize, hasPathBar };
+        return;
+      }
       if (fitFlowViewport(
         flow, containerRef.current, layoutPlan.bounds, fitPadding,
         alreadyFittedScope && last?.hasPathBar !== hasPathBar ? motionMs('base') : 0, initialFocusBounds,
@@ -1294,7 +1327,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [flowReady, viewportSize, layoutPlan.bounds, fitScope, fitPadding, hasPathBar, initialFocusBounds, flow]);
+  }, [flowReady, viewportSize, layoutPlan.bounds, fitScope, fitPadding, hasPathBar, initialFocusBounds, flow, saved, structSig]);
 
   const hasPathEntry = useMemo(() => {
     if (activeEntry === null || crumbs[0]?.key !== activeEntry) return false;
@@ -2207,7 +2240,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                   )}
                   {entryServiceName && (
                     <Link
-                      to={tracesHref(entryServiceName)}
+                      to={tracesHref(entryServiceName, seconds, interval)}
                       className="motion-fast ml-auto inline-flex items-center gap-1 rounded-md border border-line-strong bg-panel-2/70 px-2 py-0.5 text-[11px] font-medium text-fg transition-colors hover:bg-panel-2"
                     >
                       <GitBranch size={12} aria-hidden />

@@ -731,10 +731,10 @@
       "new": "新發現"
     },
     "reason": {
-      "edge_offline": "Edge 離線，看不到",
-      "source_failed": "來源查詢失敗，看不到",
-      "source_stalled": "來源沒有按時執行，看不到",
-      "source_partial": "來源這一輪沒讀全，看不到"
+      "edge_offline": "Edge 離線，採集已中斷",
+      "source_failed": "資料來源查詢失敗",
+      "source_stalled": "資料來源未按時採集",
+      "source_partial": "本輪採集資料不完整"
     },
     "source": {
       "edge": "Edge",

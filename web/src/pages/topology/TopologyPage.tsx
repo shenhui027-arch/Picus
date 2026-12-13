@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import { ArrowRight, Ellipsis, PencilRuler, ScanSearch } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
@@ -155,6 +155,7 @@ function FlowViewPane({
   onEditComponent: (key: string) => void;
 }) {
   const { t } = useTranslation('topology');
+  const location = useLocation();
   const saveOverride = useSaveOverride();
   const assignSystem = (key: string, systemName: string) =>
     saveOverride.mutate(
@@ -193,6 +194,8 @@ function FlowViewPane({
         {scopedMap && hasContent && (
           <div className="topo-fade-in absolute inset-0">
             <FlowView
+              historyKey={location.key}
+              search={location.search}
               selectedId={selectedId}
               map={scopedMap}
               incidentNodes={incidentNodes}
