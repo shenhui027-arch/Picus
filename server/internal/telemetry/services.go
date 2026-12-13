@@ -144,6 +144,7 @@ type dependency struct {
 }
 
 type serviceItem struct {
+	NodeID         int64          `json:"node_id,omitempty"`
 	Name           string         `json:"name"`
 	Namespace      string         `json:"namespace"`
 	Environment    string         `json:"environment"`
@@ -186,6 +187,11 @@ func (m *Module) UseLiveness(lookup func(context.Context, []ServiceID) map[Servi
 	m.liveness = lookup
 }
 
+// UseServiceNodes wires the optional topology links for the signed-in console.
+func (m *Module) UseServiceNodes(lookup func(context.Context) (map[ServiceID]int64, error)) {
+	m.serviceNodes = lookup
+}
+
 // fetched holds everything one /services request reads from the stores.
 type fetched struct {
 	timing               serviceLoadTiming
@@ -219,7 +225,8 @@ type fetched struct {
 }
 
 func (m *Module) services(w http.ResponseWriter, r *http.Request, user auth.User) {
-	params, err := parseServicePage(r.URL.Query())
+	query := r.URL.Query()
+	params, err := parseServicePage(query)
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -238,9 +245,19 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, user auth.User
 	defer cancel()
 	start := time.Now()
 	var read serviceRead
-	token := r.URL.Query().Get("snapshot")
+	token := query.Get("snapshot")
+	var nodes chan map[ServiceID]int64
+	if params.enabled && !params.includeNames && query.Get("include_nodes") == "1" && m.serviceNodes != nil && httpapi.HasUser(ctx) {
+		nodes = make(chan map[ServiceID]int64, 1)
+		go func() {
+			ids, err := m.serviceNodes(ctx)
+			if err == nil {
+				nodes <- ids
+			}
+		}()
+	}
 	if token != "" {
-		if !params.enabled || r.URL.Query().Get("end") == "" {
+		if !params.enabled || query.Get("end") == "" {
 			m.fail(w, r, prometheusSource, badRequest("telemetry.invalid_page", "固定数据需要分页参数和截止时间"))
 			return
 		}
@@ -306,6 +323,15 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, user auth.User
 				warnings = append(slices.Clip(warnings), cause{Code: "error_trend_unavailable"})
 			}
 			record("page_trends", time.Since(start))
+		}
+		select {
+		case ids := <-nodes:
+			for i := range page {
+				item := &page[i]
+				item.NodeID = ids[ServiceID{Name: item.Name, Namespace: item.Namespace, Environment: item.Environment}]
+			}
+			body["nodes_resolved"] = true
+		default:
 		}
 	}
 	if params.includeNames {

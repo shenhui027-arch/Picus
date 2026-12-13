@@ -294,6 +294,7 @@ func run(log *slog.Logger, path string) error {
 	kubeModule := kube.New(pool, secretBox, devicesModule, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
 	telemetryModule.UseLiveness(topologyModule.ServiceLiveness)
+	telemetryModule.UseServiceNodes(topologyModule.ServiceNodeIDs)
 	devicesModule.OnRemove(topologyModule.ForgetDevice)
 	devicesModule.OnMerge(topologyModule.MergeDevice)
 	topologyModule.UseKube(kubeModule)
