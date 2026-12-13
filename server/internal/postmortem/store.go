@@ -158,7 +158,11 @@ func statuses(ctx context.Context, db querier, incidentIDs []int64) ([]statusIte
 	return items, nil
 }
 
-func readActionItems(ctx context.Context, db querier, status, owner, today string, offset int) ([]actionRow, int, error) {
+func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]actionRow, int, error) {
+	// Use the same whitespace as strings.TrimSpace for persisted owners.
+	const ownerWhitespace = " \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+	today := filter.Today.Format(time.DateOnly)
+	weekEnd := filter.Today.AddDate(0, 0, 7).Format(time.DateOnly)
 	var items []actionRow
 	var total int
 	err := db.QueryRow(ctx, `
@@ -171,9 +175,13 @@ func readActionItems(ctx context.Context, db querier, status, owner, today strin
 			LEFT JOIN incident_episodes e ON e.id = p.episode_id AND e.incident_id = p.incident_id
 			CROSS JOIN LATERAL jsonb_array_elements(p.action_items) WITH ORDINALITY AS a(item, ordinal)
 			WHERE p.status = 'confirmed'
-				AND ($2::text = '' OR strpos(lower(a.item->>'owner'), lower($2)) > 0)
+				AND CASE
+					WHEN $5::boolean THEN btrim(a.item->>'owner', $7::text) COLLATE "C" = $2::text
+					ELSE $2::text = '' OR strpos(lower(a.item->>'owner'), lower($2)) > 0
+				END
 		), flagged AS (
-			SELECT *, COALESCE(status = 'open' AND due < $3::text, false) AS overdue
+			SELECT *, COALESCE(status = 'open' AND due < $3::text, false) AS overdue,
+				COALESCE(status = 'open' AND due BETWEEN $3::text AND $6::text, false) AS due_soon
 			FROM items
 		), matching AS (
 			SELECT *
@@ -181,6 +189,7 @@ func readActionItems(ctx context.Context, db querier, status, owner, today strin
 			WHERE CASE $1::text
 				WHEN '' THEN true
 				WHEN 'overdue' THEN overdue
+				WHEN 'due_soon' THEN due_soon
 				ELSE status = $1
 			END
 		), page AS (
@@ -194,10 +203,11 @@ func readActionItems(ctx context.Context, db querier, status, owner, today strin
 			'episode_number', CASE WHEN p.episode_id IS NOT NULL THEN (
 				SELECT count(*) FROM incident_episodes e WHERE e.incident_id = p.incident_id AND e.id <= p.episode_id
 			) END,
-			'title', p.title, 'service', p.service, 'item', p.item, 'overdue', p.overdue
+			'title', p.title, 'service', p.service, 'item', p.item, 'overdue', p.overdue, 'due_soon', p.due_soon
 		) ORDER BY (p.status = 'open') DESC NULLS LAST, p.due NULLS LAST, p.postmortem_id DESC, p.ordinal), '[]'::jsonb),
 			(SELECT count(*) FROM matching)
-		FROM page p`, status, owner, today, offset).Scan(&items, &total)
+		FROM page p`,
+		filter.Status, filter.Owner, today, filter.Offset, filter.ExactOwner, weekEnd, ownerWhitespace).Scan(&items, &total)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read postmortem action items: %w", err)
 	}

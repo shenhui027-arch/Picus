@@ -57,6 +57,34 @@ it('links a filtered follow-up to its saved review and keeps completion evidence
   expect(html).not.toContain(i18n.t('postmortem:items.overdue'));
 });
 
+it('keeps the owner shortcut and deadline on the saved round, with mine scoped to the signed-in account', () => {
+  const client = new QueryClient();
+  const entry = {
+    incident_id: 21, postmortem_id: 44, episode_id: 302, episode_number: 2, title: primary.title, service: 'queue',
+    item: { owner: 'Pat', text: 'Check queue', status: 'open', due: '2026-11-05' }, overdue: false, due_soon: true,
+  };
+  client.setQueryData(['postmortems', 'action-items', { page: 1, owner: 'Pat', exactOwner: true, status: 'due_soon' }],
+    { total: 1, items: [entry] });
+  const due = renderList(client, 'view=actions&owner=Pat&owner_exact=true&action_status=due_soon');
+  expect(due).toContain(i18n.t('postmortem:followUps.dueSoonHint'));
+  expect(due).toContain(i18n.t('postmortem:followUps.onlyOwner', { owner: 'Pat' }));
+  expect(due).toContain('data-tone="warn"');
+  expect(due).toContain('postmortem_id=44');
+  expect(due).not.toContain(i18n.t('postmortem:followUps.mine'));
+
+  const mine = 'view=actions&action_status=mine&owner=Team&owner_exact=true';
+  expect(renderList(client, mine)).toContain(i18n.t('postmortem:followUps.noIdentity'));
+  client.setQueryData(['me'], { id: 2, username: 'Pat', display_name: 'Team' });
+  client.setQueryData(['postmortems', 'action-items', { page: 1, owner: '', status: 'mine', userId: 2 }],
+    { total: 1, items: [entry] });
+  const own = renderList(client, mine);
+  expect(own).toContain(i18n.t('postmortem:followUps.mineHint', { username: 'Pat' }));
+  expect(own).toContain('Check queue');
+  expect(own).not.toContain('Team');
+  client.setQueryData(['me'], { id: 3, username: 'Dan', display_name: 'Pat' });
+  expect(renderList(client, mine)).not.toContain('Check queue');
+});
+
 it('shows a group even without an investigation and separates the observation window from alerts still firing', () => {
   const client = new QueryClient();
   const activity = { id: 12, status: 'resolving', opened_at: start, last_triggered_at: start, trigger_count: 1, resolve_after: end };

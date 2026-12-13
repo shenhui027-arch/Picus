@@ -582,7 +582,8 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
         <h1
           className={cx(
             'm-0 [overflow-wrap:anywhere] text-[22px] font-semibold leading-[30px] tracking-tight text-fg',
-            page?.kind === 'investigation' && 'line-clamp-2 print:line-clamp-none',
+            // The sheet omits a repeated headline. Keep the only copy legible on touch screens.
+            investigation && page.snapshot.header.summary?.trim() !== pageTitle.trim() && 'line-clamp-2 print:line-clamp-none',
           )}
           title={page?.kind === 'investigation' ? pageTitle : undefined}
         >

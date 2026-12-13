@@ -2,7 +2,7 @@
 # Run locally on an approved lab host. No SSH, writes, restarts or credential output.
 set -eu
 usage() {
-  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container]" >&2
+  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container] | continuity postgres-container expected-edge-version" >&2
   exit 2
 }
 
@@ -33,24 +33,34 @@ case "${1:-}" in
       printf '%s\n' "$response" | grep -Eq "$pattern" || { echo "Unexpected Picus response at $path" >&2; exit 1; }
     done
     ;;
-  heartbeats)
-    [ "$#" -le 2 ] || usage
+  heartbeats|continuity)
+    version=''
+    if [ "$1" = continuity ]; then
+      [ "$#" = 3 ] || usage
+      version=$3
+      case "$version" in ''|*[!a-zA-Z0-9_.+-]*) usage;; esac
+    else
+      [ "$#" -le 2 ] || usage
+    fi
     db=${2-postgres}
     case "$db" in ''|-*|*[!a-zA-Z0-9_.-]*) usage;; esac
-    result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+    sample() {
+    result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v expected="$1"' sh "$version" <<'SQL'
 \set ON_ERROR_STOP on
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '5s';
 WITH expected(name) AS (VALUES ('hadoop101'), ('hadoop102'), ('hadoop103')),
 checks AS (
-  SELECT e.name, count(d.id) AS matches, max(d.last_seen_at) AS last_seen,
+  SELECT e.name, count(d.id) AS matches, max(d.id) AS device_id, max(d.last_seen_at) AS last_seen,
+         max(d.edge_version) AS version,
+         (:'expected' = '' OR coalesce(max(d.edge_version) = :'expected', false)) AS version_ok,
          count(d.id) = 1 AND coalesce(max(d.last_seen_at) > now() - interval '45 seconds'
                                      AND max(d.last_seen_at) <= now(), false) AS fresh
   FROM expected e LEFT JOIN devices d ON d.name = e.name GROUP BY e.name
 )
-SELECT string_agg(format('%s matches=%s last_seen=%s fresh=%s',
-                         name, matches, coalesce(last_seen::text, 'missing'), fresh),
-                  E'\n' ORDER BY name) AS summary, bool_and(fresh) AS all_fresh
+SELECT string_agg(format('%s id=%s matches=%s last_seen=%s fresh=%s version=%s',
+                         name, device_id, matches, coalesce(last_seen::text, 'missing'), fresh, version),
+                  E'\n' ORDER BY name) AS summary, bool_and(fresh AND version_ok) AS all_fresh
 FROM checks \gset
 ROLLBACK;
 \echo :summary
@@ -59,6 +69,16 @@ SQL
     )
     printf '%s\n' "$result"
     case "$result" in *all_fresh=t) ;; *) exit 1;; esac
+    }
+    sample
+    if [ "$1" = continuity ]; then
+      # Non-overlapping freshness windows require every heartbeat to advance.
+      ids=$(printf '%s\n' "$result" | awk '/^hadoop10[123] / {print $1, $2}')
+      sleep 45
+      sample
+      [ "$ids" = "$(printf '%s\n' "$result" | awk '/^hadoop10[123] / {print $1, $2}')" ] ||
+        { echo 'Device identity changed between samples' >&2; exit 1; }
+    fi
     ;;
   *) usage;;
 esac

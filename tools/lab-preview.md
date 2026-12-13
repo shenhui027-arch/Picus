@@ -51,9 +51,10 @@ python tools/lab-preflight.py --inventory
 ```sh
 sh lab-linux-check.sh platform 5280
 sh lab-linux-check.sh heartbeats postgres
+sh lab-linux-check.sh continuity postgres 0.1.4-rc.19
 ```
 
-第一条只访问回环地址，逐项输出健康检查、公开配置和首页的状态码与请求秒数。第二条在平台自带 PostgreSQL 容器内开启只读事务，按库时间检查 hadoop101、hadoop102、hadoop103 的记录数和最后心跳。每台必须恰有一条记录，心跳在过去 45 秒内且时间没有超前。静态快照应判为过期。三台分别检查本地服务后，再间隔 45 秒复查平台心跳，确认三条时间均有推进。
+第一条只访问回环地址，逐项输出健康检查、公开配置和首页的状态码与请求秒数。第二条在平台自带 PostgreSQL 容器内开启只读事务，按库时间检查 hadoop101、hadoop102、hadoop103 的记录数和最后心跳。每台必须恰有一条记录，心跳在过去 45 秒内且时间没有超前。静态快照应判为过期。第三条请填写实际预期的 Edge 版本。脚本间隔 45 秒读取两次，要求每台主机 ID 保持一致、版本精确匹配且两次心跳分别落在不重叠的新鲜度窗口内。两次采样之间不持有数据库事务。该检查只能确认两个时点的状态，不能排除中间有短时中断。
 
 ```sh
 sh lab-linux-check.sh edge
@@ -64,3 +65,5 @@ sh lab-linux-check.sh edge
 ### 跨主机结算演练
 
 运行 `python tools/lab-checkout.py --with-hosts` 生成 12 条模拟通知。结算、支付、账本分别位于 hadoop101、hadoop102 和 hadoop103，模拟 Redis 与账本同机。依赖顺序为结算 → 支付 → 账本 → Redis。脚本只生成本地样本，不连接这些主机。前四条应产生四个独立事件，重复投递不增加事件。Redis 恢复不应关闭其余告警。最后三条验证结算复发、上一轮迟到恢复和本轮恢复。扩展场景使用独立命名空间和指纹，避免把两套模拟告警合并为同一事件。
+
+运行 `python tools/lab-checkout.py --shared-cache` 生成独立的共享依赖场景。库存服务与支付服务同在 hadoop102，库存与账本都依赖 Redis。前五条通知应建立五个独立事件，第六条为重复通知。库存、Redis、账本依次恢复，其他事件仍需独立确认。结算再次告警时 Redis 没有再次告警，上一轮结算恢复通知不得关闭新一轮。共 14 条通知，使用独立的命名空间、事件键和指纹。依赖关系与先后顺序仅用于核查假设。

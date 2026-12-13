@@ -8,6 +8,56 @@
     background: var(--color-panel);
     overflow-wrap: anywhere;
   }
+  .report-review {
+    display: grid;
+    grid-template-columns: fit-content(9rem) minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: 20px;
+    row-gap: 4px;
+    margin-top: 12px;
+    padding-block: 8px;
+    border-block: 1px solid var(--color-line);
+    font-size: 13px;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+  .report-review > strong {
+    font-weight: 500;
+    color: var(--color-muted);
+  }
+  .report-review-value {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 16px;
+    min-width: 0;
+    color: var(--color-fg);
+  }
+  .report-review-value > button {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    max-width: 100%;
+    min-height: 28px;
+    font-weight: 500;
+    text-align: start;
+    cursor: pointer;
+    text-underline-offset: 3px;
+  }
+  .report-review-value > button.report-review-action { flex-wrap: nowrap; }
+  .report-review-value > button > span { min-width: 0; }
+  .report-review-value > button > svg { flex-shrink: 0; margin-inline-start: -6px; }
+  .report-review-value > button:hover { text-decoration: underline; }
+  .report-review-value > button:focus-visible { outline: 2px solid var(--color-accent-fg); outline-offset: 2px; }
+  @media (pointer: coarse) {
+    .report-review-value > button { min-height: 36px; }
+  }
+  @container dash (max-width: 560px) {
+    .report-review { column-gap: 12px; grid-template-columns: fit-content(4em) minmax(0, 1fr); row-gap: 8px; }
+    .report-review-value { column-gap: 12px; }
+    :lang(en) .report-review { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+  }
   .report-investigation-sheet :is(.report-stats-band, .report-stats-cell) {
     border: 0;
     padding: 0;

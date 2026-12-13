@@ -956,6 +956,10 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
   );
 }
 
+export function actionKind(kind: string) {
+  return kind === 'read_only' || kind === 'approval' ? kind : 'manual';
+}
+
 /** Suggested action items respecting approval boundaries (copy read-only, link approvals, label manual). */
 export function ActionListBlock({
   data,
@@ -973,7 +977,7 @@ export function ActionListBlock({
     <div className="flex flex-col gap-2">
       <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
         {items.map((item, idx) => {
-          const kind = item.kind === 'read_only' || item.kind === 'approval' ? item.kind : 'manual';
+          const kind = actionKind(item.kind);
           const badgeTone: Tone = kind === 'read_only' ? 'ok' : kind === 'approval' ? 'warn' : 'neutral';
           return (
             <li key={idx} className="flex flex-col gap-2 py-2.5 first:pt-0 last:pb-0">

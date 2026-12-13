@@ -7,6 +7,20 @@ checkout = runpy.run_path(str(Path(__file__).with_name("lab-checkout.py")))["che
 
 
 class CheckoutTest(unittest.TestCase):
+    def test_shared_dependency_does_not_imply_joint_recovery(self):
+        end = datetime.now(timezone.utc)
+        case = checkout(end, shared_cache=True)
+        self.assertEqual({e["client"] for e in case["dependencies"] if e["server"] == "lab-redis"},
+                         {"lab-inventory", "lab-ledger"})
+        alerts = [s["payload"]["alerts"][0] for s in case["steps"]]
+        self.assertEqual(len(alerts), 14)
+        self.assertEqual(len({a["fingerprint"] for a in alerts}), 5)
+        self.assertTrue(all(a["labels"]["namespace"] == "checkout-shared" for a in alerts))
+        recovered = {a["labels"]["service"]: a["endsAt"] for a in alerts if a["status"] == "resolved"}
+        self.assertLess(recovered["lab-inventory"], recovered["lab-redis"])
+        self.assertLess(recovered["lab-redis"], recovered["lab-ledger"])
+        self.assertGreater(alerts[-3]["startsAt"], recovered["lab-redis"])
+
     def test_three_hosts_keep_separate_alert_identities(self):
         end = datetime.now(timezone.utc)
         baseline = checkout(end)
