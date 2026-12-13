@@ -8,6 +8,7 @@ python tools/web-perf.py --base http://127.0.0.1:15380 --rounds 5 --out baseline
 加 --services 测量首个服务链接出现和点击跳转。--max-long-task-ms 限制各入口首屏长任务累计耗时的中位数。
 加 --min-services 1000 核验演练规模和报告导航计数，自动测服务页。--screenshots 目录 在计时后另存两种视口的首屏。
 加 --service-focus 单独复测拓扑、服务清单和六小时服务查询。结果中的请求时序只记录接口类别、耗时和字节数。
+配合 --service-focus 和 --min-services 可加 --history-prometheus http://127.0.0.1:端口 核验六小时历史。
 截图可能含业务信息，只应在隔离演练库中使用。
 可用 --max-js-kib 640 --max-data-ms 2500 检查每页中位数，比较时只约束新版。超出预算时仍写结果并返回非零。
 
@@ -40,6 +41,14 @@ TARGETS = {
 VIEWPORT = {"width": 1440, "height": 900}
 SERVICE_LINK = 'main tbody a[href^="/services/"]'
 NETWORK = {"offline": False, "latency": 60, "downloadThroughput": 1250000, "uploadThroughput": 500000}
+
+# 只有同一条计数序列在桶内至少有两个样本，才计入该桶的服务数。空闲服务也计入。
+HISTORY_STEP = 300
+HISTORY_BUCKETS = 72
+HISTORY_QUERY = (
+    'count(count by (service_namespace, service, deployment_environment) '
+    '(count_over_time(traces_spanmetrics_calls_total{service!=""}[5m]) >= 2))'
+)
 
 # 在浏览器的同一导航时钟上打点。首页必须出现数字，不能把失败占位符计作业务数据。
 OBSERVE = r"""
@@ -144,6 +153,65 @@ def check_fixture(browser, base, cookies, minimum):
         context.close()
 
 
+def history_coverage(payload, end, minimum):
+    if not isinstance(payload, dict) or payload.get("status") != "success" or payload.get("warnings", []) != []:
+        raise ValueError("历史覆盖率查询响应无效")
+
+    data = payload.get("data")
+    if not isinstance(data, dict) or data.get("resultType") != "matrix":
+        raise ValueError("历史覆盖率查询结果格式无效")
+
+    result = data.get("result")
+    if not isinstance(result, list) or len(result) > 1:
+        raise ValueError("历史覆盖率查询序列数量无效")
+
+    step = HISTORY_STEP
+    expected = HISTORY_BUCKETS
+    start = end - expected * step
+    counts = dict.fromkeys(range(start + step, end + 1, step))
+    if result:
+        series = result[0]
+        if not isinstance(series, dict) or series.get("metric") != {} or not isinstance(series.get("values"), list):
+            raise ValueError("历史覆盖率查询序列格式无效")
+
+        for sample in series["values"]:
+            if not isinstance(sample, list) or len(sample) != 2:
+                raise ValueError("历史覆盖率查询样本格式无效")
+            timestamp, value = sample
+            if type(timestamp) not in (int, float) or timestamp not in counts or counts[timestamp] is not None:
+                raise ValueError("历史覆盖率查询样本时间戳无效或重复")
+            if not isinstance(value, str) or re.fullmatch(r"[0-9]+", value) is None:
+                raise ValueError("历史覆盖率查询样本计数无效")
+            counts[timestamp] = int(value)
+
+    covered = sum(count is not None and count >= minimum for count in counts.values())
+    return {
+        "start": start,
+        "end": end,
+        "step_seconds": step,
+        "min_services": minimum,
+        "expected_buckets": expected,
+        "covered_buckets": covered,
+        "passed": covered == expected,
+        "buckets": [{"end": timestamp, "services": count} for timestamp, count in counts.items()],
+    }
+
+
+def check_history(playwright, source, end, minimum):
+    params = {"query": HISTORY_QUERY, "start": end - (HISTORY_BUCKETS - 1) * HISTORY_STEP,
+              "end": end, "step": HISTORY_STEP}
+    request = playwright.request.new_context()
+    try:
+        response = request.get(source + "/api/v1/query_range", params=params, max_redirects=0)
+        if not response.ok:
+            return {"passed": False, "error": f"HTTP {response.status}"}
+        return history_coverage(response.json(), end, minimum)
+    except (Error, ValueError) as exc:
+        return {"passed": False, "error": type(exc).__name__}
+    finally:
+        request.dispose()
+
+
 def capture(browser, base, cookies, targets, directory):
     results = []
     for width, height, theme in [(1440, 900, "dark"), (390, 844, "light")]:
@@ -232,6 +300,7 @@ def main():
     parser.add_argument("--services", action="store_true")
     parser.add_argument("--min-services", type=int)
     parser.add_argument("--service-focus", action="store_true")
+    parser.add_argument("--history-prometheus", type=local_url)
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--max-long-task-ms", type=int)
     parser.add_argument("--version", type=int)
@@ -247,6 +316,8 @@ def main():
     targets = {"/topology": TARGETS["/topology"]} if args.service_focus else TARGETS.copy()
     if args.min_services is not None and args.min_services < 1:
         parser.error("演练服务下限须为正数")
+    if args.history_prometheus and not (args.service_focus and args.min_services):
+        parser.error("--history-prometheus 需要同时指定 --service-focus 和 --min-services")
     if args.services or args.min_services or args.service_focus:
         targets["/services"] = SERVICE_LINK
     if args.service_focus:
@@ -271,6 +342,7 @@ def main():
         browser = playwright.chromium.launch()
         version = browser.version
         cookies = {base: login(browser, base, password) for base in bases}
+        history_end = int(time.time()) // HISTORY_STEP * HISTORY_STEP
         for index in range(args.rounds):
             for path, selector in targets.items():
                 for base in (bases if index % 2 == 0 else reversed(bases)):
@@ -280,6 +352,10 @@ def main():
         # Run checks after all timed navigations so they cannot warm the application cache.
         fixtures = [check_fixture(browser, base, cookies[base], args.min_services)
                     for base in bases] if args.min_services else []
+        history = None
+        if args.history_prometheus:
+            history = check_history(playwright, args.history_prometheus, history_end, args.min_services)
+            history.update(source=args.history_prometheus, query=HISTORY_QUERY)
         shots = capture(browser, bases[-1], cookies[bases[-1]], targets, args.screenshots) if args.screenshots else []
         browser.close()
 
@@ -294,6 +370,8 @@ def main():
             summary.append({"base": base, "path": path, "passed": len(good), "median": medians})
     report = {"chromium": version, "viewport": VIEWPORT, "network": NETWORK, "rounds": args.rounds,
               "summary": summary, "samples": samples, "fixtures": fixtures, "screenshots": shots}
+    if history is not None:
+        report["history"] = history
     limits = {}
     if args.max_js_kib:
         limits["js_bytes"] = args.max_js_kib * 1024
@@ -314,7 +392,9 @@ def main():
         report["budget"] = {"base": bases[-1], "limits": limits, "exceeded": exceeded}
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    invalid = False
+    invalid = history is not None and not history["passed"]
+    if history is not None:
+        print("六小时历史", {k: v for k, v in history.items() if k != "buckets"}, flush=True)
     for fixture in fixtures:
         print("演练样本", fixture, flush=True)
         if not fixture["dense"]:
