@@ -54,7 +54,7 @@ func TestServiceHistoryRollingBoundaries(t *testing.T) {
 	}
 	check := func(at time.Time, span time.Duration, want map[string]float64, wantScans int32) {
 		t.Helper()
-		data, err := m.fetchServices(t.Context(), api, base, timeRange{at.Add(-span), at})
+		data, err := m.fetchServices(t.Context(), api, base, timeRange{at.Add(-span), at}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
