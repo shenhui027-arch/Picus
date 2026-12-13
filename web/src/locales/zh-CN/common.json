@@ -1,4 +1,9 @@
 {
+  "assetReturn": {
+    "service": "返回服务详情",
+    "host": "返回主机详情",
+    "middleware": "返回实例详情"
+  },
   "loading": "正在载入",
   "retry": "重试",
   "copyFailed": "复制失败，请手动选中",
