@@ -138,7 +138,23 @@ type EpisodeSummary struct {
 	Status        *string    `json:"status"`
 }
 
+// HistoryItem is a confirmed earlier review. The incident or its service matches, not necessarily its cause.
+type HistoryItem struct {
+	IncidentID    int64        `json:"incident_id"`
+	PostmortemID  int64        `json:"postmortem_id"`
+	EpisodeID     int64        `json:"episode_id"`
+	EpisodeNumber int          `json:"episode_number"`
+	SameIncident  bool         `json:"same_incident"`
+	Service       string       `json:"service"`
+	Title         string       `json:"title"`
+	StartedAt     time.Time    `json:"started_at"`
+	RootCause     string       `json:"root_cause"`
+	ActionItems   []ActionItem `json:"action_items"`
+	Case          *CaseRef     `json:"case"`
+}
+
 type View struct {
+	History           []HistoryItem    `json:"history"`
 	Postmortem        *Postmortem      `json:"postmortem"`
 	Eligible          bool             `json:"eligible"`
 	LatestEpisodeID   int64            `json:"latest_episode_id"`
