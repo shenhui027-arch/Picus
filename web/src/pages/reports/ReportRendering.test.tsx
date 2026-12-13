@@ -686,6 +686,36 @@ it('consolidates an inconclusive verdict and links only unresolved checks withou
   expect(render(<PageView snapshot={snapshot} showHeader={false} />)).toContain('data-block-key="conclusion"');
 });
 
+it('keeps unique gap sources, separates query bounds and suggests the missing measurement only on an inconclusive run', () => {
+  const at = Date.parse(timestamp);
+  const blocks: ResolvedBlock[] = [
+    { type: 'ranking', key: 'candidates', width: 'full', state: 'ok', data: {
+      verdict: 'insufficient_evidence', missing_metrics: ['latency'], blind_spots: ['No traces'],
+    } },
+    { type: 'checklist', key: 'gaps', width: 'full', state: 'ok', fold: true, data: { items: [
+      { result: 'unknown', text: 'Common sources', refs: ['E2', 'E1'] },
+      { result: 'unknown', text: 'A specific source', refs: ['E1'] },
+    ] } },
+    { type: 'timeline', key: 'timeline', width: 'full', state: 'ok', data: { events: [
+      { kind: 'window_start', at, label: 'Query start', ref: 'E3' },
+      { kind: 'onset', at, label: 'Observed onset', ref: 'E4' },
+    ] } },
+  ];
+  const snapshot = { header: { title: '', verdict: 'inconclusive' as const, refs: ['E1', 'E2'] }, blocks, sources: [] };
+  const html = render(<PageView investigation snapshot={snapshot} />);
+  expect(html.match(/aria-label="2 references"/g)).toHaveLength(1);
+  expect(html).toContain('aria-label="Ref [1] · E1"');
+  expect(html).toContain(i18n.t('reports:detail.nextCheck.metrics', { metric: i18n.t('investigate:rca.metricName.latency') }));
+  expect(html).toContain(i18n.t('investigate:rca.blindSpots'));
+  expect(html).toContain('Observed onset');
+  expect(html).not.toContain('Query start');
+  expect(html).toContain(i18n.t('reports:timeline.queryBounds'));
+  expect(render(<PageView investigation snapshot={snapshot} staticMode />)).toContain('Query start');
+  const confirmed = render(<PageView investigation status="confirmed" snapshot={{ ...snapshot, header: { title: '', verdict: 'root_cause' } }} />);
+  expect(confirmed).toContain(i18n.t('reports:detail.confirmedCause'));
+  expect(confirmed).not.toContain(i18n.t('reports:detail.nextCheck.title'));
+});
+
 it('opens a short gap list once and keeps the source of a merged ranking on the investigation verdict', () => {
   const blocks: ResolvedBlock[] = [
     { type: 'callout', key: 'conclusion', title_key: 'pages.conclusion.insufficient_evidence', width: 'full', state: 'ok', data: {} },
