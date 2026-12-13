@@ -176,7 +176,7 @@
     "memberTotal": "含 {{count}} 個事件",
     "noTarget": "未提供物件或服務",
     "noInvestigation": "暫無調查資訊",
-    "investigationStatusTip": "檢視調查 · {{status}}",
+    "investigationStatusTip": "相關報告{{status}}，檢視調查範圍與歸屬",
     "alerts_one": "{{count}} 條告警",
     "alerts_other": "{{count}} 條告警",
     "startedAt": "{{time}} 開始",
@@ -184,7 +184,7 @@
     "recent": "最近的事件",
     "unknownInvestigation": "調查狀態讀取失敗",
     "reset": "重置篩選",
-    "openInvestigation": "檢視事件 #{{id}} 的調查，{{status}}",
+    "openInvestigation": "檢視事件 #{{id}} 的調查範圍，相關報告{{status}}",
     "triggers_one": "累計觸發 {{count}} 次",
     "triggers_other": "累計觸發 {{count}} 次"
   },

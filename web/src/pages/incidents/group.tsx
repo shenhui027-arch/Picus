@@ -122,11 +122,9 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
                 <IncidentStatusPill status={member.status} incident={member} />
               </span>
               <span className="incident-member-basis col-start-2 col-end-[-1] min-w-0 text-xs text-muted">
-                {member.id !== current && (
-                  <Link to={`/incidents/${member.id}#investigation`} state={origin} className="me-2 text-accent-fg hover:underline">
-                    {t('group.investigation', { id: member.id })}
-                  </Link>
-                )}
+                <Link to={`/incidents/${member.id}#investigation`} state={origin} className="incident-jump me-2">
+                  {t('group.investigation', { id: member.id })}
+                </Link>
                 {related && memberIds.has(related) && related !== current
                   ? <Link to={`/incidents/${related}`} state={origin} className="underline decoration-line-strong underline-offset-2 hover:text-fg">{text}</Link>
                   : text}

@@ -452,7 +452,11 @@
     "candidate": "根因候选",
     "openGaps": "待补充的证据",
     "keyEvidence": "关键异常证据",
-    "keyChecks": "反证核对"
+    "keyChecks": "反证核对",
+    "openInvestigation": "查看来源调查 #{{id}}",
+    "possibleNoFault": "可能无故障",
+    "rejectedRootCause": "已否定的根因",
+    "rejectedNoFault": "已否定的无故障判断"
   },
   "diff": {
     "title": "版本差异",

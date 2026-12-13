@@ -456,7 +456,11 @@
     "candidate": "Root cause candidate",
     "openGaps": "Missing evidence",
     "keyEvidence": "Key abnormal evidence",
-    "keyChecks": "Refutation checks"
+    "keyChecks": "Refutation checks",
+    "openInvestigation": "View source investigation #{{id}}",
+    "possibleNoFault": "Possibly no fault",
+    "rejectedRootCause": "Rejected root cause",
+    "rejectedNoFault": "Rejected no-fault finding"
   },
   "diff": {
     "title": "Version diff",
