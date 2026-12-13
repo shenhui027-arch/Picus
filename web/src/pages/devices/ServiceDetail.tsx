@@ -16,6 +16,7 @@ import {
   fetchApmProfiles,
   hasEbpfInstrumentation,
   useApmCapabilities,
+  type ApmCoverage,
   type ApmServiceSelector,
 } from '../telemetry/apmApi';
 import { defaultRangeSeconds, errorMessage, parseRangeSeconds, rangeToIso, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
@@ -75,8 +76,10 @@ export function ServiceDetail() {
   );
 }
 
-function ServiceMetadata({ service, now }: { service: Service; now: string }) {
-  const { t } = useTranslation(['devices', 'topology']);
+function ServiceMetadata({ service, now, coverage, coverageError, retry }: {
+  service: Service; now: string; coverage?: ApmCoverage; coverageError: Error | null; retry: () => void;
+}) {
+  const { t } = useTranslation(['devices', 'topology', 'telemetry']);
   const sources = (service.sources ?? []).map(sourceText);
   const callerOnly = service.reason?.code === 'not_traced' && service.sources?.includes('traces');
   return (
@@ -96,6 +99,26 @@ function ServiceMetadata({ service, now }: { service: Service; now: string }) {
           ),
         },
         { label: t('middleware.columns.sources'), value: sources.length ? sources.join(t('topology:list.separator')) : null },
+        {
+          label: t('history.traceSample'), fullWidth: true,
+          value: coverageError ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-warn">{errorMessage(coverageError)}</span>
+              <Button size="sm" onClick={retry}>{t('list.retry')}</Button>
+            </div>
+          ) : coverage ? (
+            <FactList layout="inline" facts={[
+              { label: t('history.inspected'), value: coverage.traces_inspected },
+              { label: t('history.incompleteTrace'), value: coverage.partial_traces },
+              { label: t('history.unavailable'), value: coverage.traces_unavailable },
+            ]} />
+          ) : t('common:loading'),
+          note: coverage && [
+            coverage.source,
+            t(coverage.search_limit_reached ? 'telemetry:apm.traceMatchesLimited' : 'telemetry:apm.traceMatches', { traces: coverage.traces_found }),
+            t('telemetry:apm.samplingUnknown'),
+          ].filter(Boolean).join(' · '),
+        },
         {
           label: t('middleware.columns.lastSeen'), fullWidth: true,
           value: service.last_seen_at ? <ObservedTime at={service.last_seen_at} now={now} /> : service.sources?.includes('manual') ? t('middleware.manual') : null,
@@ -206,7 +229,6 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
   const coverageQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'coverage', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmCoverage(selector, range),
-    placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,
   });
@@ -220,7 +242,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
     retry: false,
   });
 
-  const coverage = coverageQuery.data;
+  const coverage = coverageQuery.isError ? undefined : coverageQuery.data;
   const isEbpf = hasEbpfInstrumentation(coverage?.instrumentation);
 
   const subject = { kind: 'service' as const, id: service.name, name: service.name, range: rangeToIso(range) };
@@ -335,7 +357,8 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
 
           <div className="grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
             <div className="flex min-w-0 flex-col gap-4">
-              <ServiceMetadata service={service} now={now} />
+              <ServiceMetadata service={service} now={now} coverage={coverage} coverageError={coverageQuery.error}
+                retry={() => void coverageQuery.refetch()} />
               <RunsOn service={service} />
             </div>
             <div className="flex min-w-0 flex-col gap-4">

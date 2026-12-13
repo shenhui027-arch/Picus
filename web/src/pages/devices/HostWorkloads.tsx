@@ -2,7 +2,9 @@ import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Badge, BlockError, panelHeightClass, ScrollFade, Segmented, Tooltip, useArrivals } from '../../ui';
+import { Badge, BlockError, panelHeightClass, ScrollFade, SearchBox, Tooltip, useArrivals } from '../../ui';
+import { CountFilter } from '../../../packages/ui/src/history.js';
+import { FilterBar } from '../../../packages/ui/src/data.js';
 import { cx } from '../../ui/cx';
 import { HomePanel, SkeletonRows } from '../home/parts';
 import { reasonText, typeName } from '../topology/format';
@@ -23,6 +25,7 @@ const category = (node: AssetNode) => node.kind === 'service' ? 'services' : nod
 /** A runs_on edge links a topology node to this host. It does not establish process liveness. */
 export function HostWorkloads({ deviceId, offline }: { deviceId: number; offline: boolean }) {
   const { t } = useTranslation(['devices', 'topology']);
+  const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const query = useHostWorkloads(deviceId);
   const { data } = query;
@@ -31,13 +34,15 @@ export function HostWorkloads({ deviceId, offline }: { deviceId: number; offline
   const counts = { all: items.length, services: 0, middleware: 0, others: 0 };
   for (const { node } of items) counts[category(node)]++;
   const options = Object.entries(counts).filter(([, count]) => count > 0).map(([value, count]) => ({
-    value, label: <>{t(`workloads.${value}`)} <span className="tabular-nums">{count}</span></>,
+    value, label: t(`workloads.${value}`), count,
   }));
   const selected = options.some(option => option.value === filter) ? filter : 'all';
-  const shown = selected === 'all' ? items : items.filter(({ node }) => category(node) === selected);
+  const needle = search.trim().toLowerCase();
+  const shown = items.filter(({ node }) => (selected === 'all' || category(node) === selected) &&
+    (!needle || node.name.toLowerCase().includes(needle) || typeName(node.kind, node.subtype).toLowerCase().includes(needle)));
   const historical = offline || query.isError || shown.every(item => item.stale || item.node.stale);
   const title = t(counts.others ? 'workloads.mixedTitle' : 'workloads.title');
-  const summary = options.length === 2 && <span className="flex gap-1.5 text-[13px] text-muted">{options[1].label}</span>;
+  const summary = options.length === 2 && <span className="flex gap-1.5 text-[13px] text-muted">{options[1].label} {options[1].count}</span>;
   return (
     <HomePanel title={title} hint={t('workloads.hint')} action={summary} warning={data && query.isError ? t('stale') : undefined}>
       {data ? (
@@ -47,13 +52,18 @@ export function HostWorkloads({ deviceId, offline }: { deviceId: number; offline
           <Missing>{t('workloads.none')}</Missing>
         ) : (
           <>
-            {(options.length > 2 || historical) && (
+            {(options.length > 2 || items.length > 5 || search || historical) && (
               <div className="flex min-w-0 flex-col gap-2 border-b border-panel-2 px-4 py-2.5">
-                {options.length > 2 && <Segmented label={title} options={options} value={selected} onChange={setFilter} />}
-                {historical && <p className="text-xs leading-5 text-muted">{t('workloads.historical')}</p>}
+                <FilterBar label={title}>
+                  {options.length > 2 && <CountFilter label={title} options={options} value={selected} onChange={setFilter} />}
+                  {(items.length > 5 || search) && <SearchBox label={t('history.search')} placeholder={t('history.search')}
+                    value={search} onChange={setSearch} className="min-w-0 flex-[1_1_10rem]" />}
+                </FilterBar>
+                {historical && shown.length > 0 && <p className="text-xs leading-5 text-muted">{t('workloads.historical')}</p>}
               </div>
             )}
-            <ScrollFade key={selected} className={panelHeightClass('lg', 'max')}>
+            {!shown.length && <Missing>{t('history.noMatch')}</Missing>}
+            <ScrollFade key={selected + needle} className={panelHeightClass('lg', 'max')}>
               <ul>
                 {shown.map(({ node, via, stale, last_seen_at: seen }) => {
                   const why = node.reason ? reasonText(node.reason) : '';

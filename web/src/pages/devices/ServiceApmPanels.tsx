@@ -14,6 +14,9 @@ import {
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
+import { FilterBar, type SortDirection } from '../../../packages/ui/src/data.js';
+import { CountFilter, DetailTable, type DetailColumn } from '../../../packages/ui/src/history.js';
+import { InstanceHistory } from './InstanceHistory';
 import { CheckList, DetailGrid } from '../../../packages/ui/src/detail.js';
 import { useTimezone } from '../../lib/session';
 import { formatNumber } from '../../lib/format';
@@ -678,6 +681,16 @@ export function ServiceEndpointsTab({
   );
 }
 
+type InstanceMetric = Exclude<EndpointCol, 'name'>;
+type InstanceFilter = 'all' | 'flagged' | 'incomplete';
+
+function assessment(row: ApmRedRow, median: number) {
+  const highErrors = (row.error_rate ?? 0) >= 0.01;
+  const slow = median > 0 && (row.p99_ms ?? 0) > median * 1.6;
+  const incomplete = row.error_rate === null || row.p99_ms === null || !row.requests || !median;
+  return { highErrors, slow, incomplete, flagged: highErrors || slow };
+}
+
 /** Instances tab: RED breakdown per service instance with abnormal instances pinned at the top. */
 export function ServiceInstancesTab({
   selector,
@@ -696,12 +709,15 @@ export function ServiceInstancesTab({
   });
 
   const [selected, setSelected] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<InstanceFilter>('all');
+  const [sort, setSort] = useState<{ metric: InstanceMetric; direction: SortDirection }>();
   const { rows, medianP99 } = useMemo(() => {
     const items = query.data?.items ?? [];
     const p99s = items.map(r => r.p99_ms).filter((v): v is number => v !== null && v > 0).sort((a, b) => a - b);
     const middle = Math.floor(p99s.length / 2);
     const median = !p99s.length ? 0 : p99s.length % 2 ? p99s[middle] : (p99s[middle - 1] + p99s[middle]) / 2;
-    const isAbnormal = (r: ApmRedRow) => (r.error_rate ?? 0) >= 0.01 || (median > 0 && (r.p99_ms ?? 0) > median * 1.6);
+    const isAbnormal = (r: ApmRedRow) => assessment(r, median).flagged;
     const sorted = [...items].sort((a, b) => {
       const ab = isAbnormal(a) ? 1 : 0;
       const bb = isAbnormal(b) ? 1 : 0;
@@ -713,6 +729,26 @@ export function ServiceInstancesTab({
     return { rows: sorted, medianP99: median };
   }, [query.data]);
 
+  const needle = search.trim().toLowerCase();
+  const matched = rows.filter(row => !needle || row.labels.service_instance_id?.toLowerCase().includes(needle));
+  const shown = matched.filter(row => filter === 'all' || assessment(row, medianP99)[filter]);
+  if (sort) shown.sort((a, b) => {
+    const av = a[sort.metric];
+    const bv = b[sort.metric];
+    if (av === null || bv === null) return Number(av === null) - Number(bv === null);
+    return sort.direction === 'ascending' ? av - bv : bv - av;
+  });
+  const metricColumn = (key: InstanceMetric, label: string, className: string, format: (value: number) => string): DetailColumn<ApmRedRow> => ({
+    key, label, align: 'right', className,
+    sort: sort?.metric === key ? sort.direction : undefined,
+    onSort: direction => setSort({ metric: key, direction }),
+    render: row => {
+      const value = row[key];
+      if (value === null) return null;
+      const warned = key === 'error_rate' ? value >= 0.01 : key === 'p99_ms' && assessment(row, medianP99).slow;
+      return warned ? <span className={key === 'error_rate' && value >= 0.05 ? 'font-semibold text-bad' : 'font-semibold text-warn'}>{format(value)}</span> : format(value);
+    },
+  });
   const sampleWindow = query.data?.window;
   const active = rows.find(row => row.labels.service_instance_id === selected);
   const detail = useKept(active);
@@ -732,64 +768,45 @@ export function ServiceInstancesTab({
         ) : rows.length === 0 ? (
           <Missing>{t('service.apm.noInstances')}</Missing>
         ) : (
-          <div className="@container overflow-x-auto">
-            <Table aria-label={t('service.apm.tabs.instances')} className="[--picus-badge-min-width:4.5em]">
-              <THead>
-                <Tr>
-                  <Th>{t('service.apm.cols.instance')}</Th>
-                  <Th align="center">{t('service.apm.assessment')}</Th>
-                  <Th className="hidden @[640px]:table-cell text-right">{t('service.apm.cols.requests')}</Th>
-                  <Th className="hidden @[740px]:table-cell text-right">{t('service.apm.cols.rps')}</Th>
-                  <Th className="hidden @[440px]:table-cell text-right">{t('service.figures.errorRate')}</Th>
-                  <Th className="hidden @[900px]:table-cell text-right">P50</Th>
-                  <Th className="hidden @[800px]:table-cell text-right">P95</Th>
-                  <Th className="hidden @[540px]:table-cell text-right">P99</Th>
-                  <Th className="hidden text-right @[380px]:table-cell"><span className="sr-only">{t('service.jump.traces')}</span></Th>
-                </Tr>
-              </THead>
-              <TBody>
-                {rows.map(row => {
-                  const id = row.labels.service_instance_id ?? '—';
-                  const highErr = (row.error_rate ?? 0) >= 0.05;
-                  const warnErr = (row.error_rate ?? 0) >= 0.01;
-                  const highLat = medianP99 > 0 && (row.p99_ms ?? 0) > medianP99 * 1.6;
-                  const bad = warnErr || highLat;
-                  const incomplete = row.error_rate === null || row.p99_ms === null || row.requests === null || row.requests === 0 || !medianP99;
-                  return (
-                    <Tr key={id} className={bad ? 'bg-bad-soft/30' : undefined}>
-                      <Td className="max-w-[36cqi] @[640px]:max-w-[260px]">
-                        <button type="button" aria-haspopup="dialog" onClick={() => setSelected(id)} title={id}
-                          className="motion-fast block max-w-full cursor-pointer truncate rounded-sm text-left font-mono text-xs font-medium text-accent-fg transition-colors hover:text-accent-text hover:underline">{id}</button>
-                      </Td>
-                      <Td align="center">
-                        <Badge tone={highErr ? 'bad' : bad ? 'warn' : incomplete ? 'neutral' : 'ok'}>
-                          {warnErr ? t('service.apm.instanceAbnormal') : highLat ? t('service.apm.instanceSlow') : incomplete ? t('service.apm.instanceUnknown') : t('service.apm.instanceOk')}
-                        </Badge>
-                      </Td>
-                      <Td className="hidden @[640px]:table-cell text-right font-mono text-xs tabular-nums">{row.requests !== null ? formatNumber(row.requests, { maximumFractionDigits: 0 }) : '—'}</Td>
-                      <Td className="hidden @[740px]:table-cell text-right font-mono text-xs tabular-nums">{row.rps !== null ? `${row.rps.toFixed(row.rps < 1 ? 2 : 1)}/s` : '—'}</Td>
-                      <Td className={`hidden @[440px]:table-cell text-right font-mono text-xs tabular-nums ${highErr ? 'font-semibold text-bad' : warnErr ? 'font-semibold text-warn' : ''}`}>
-                        {row.error_rate !== null ? formatPercent(row.error_rate) : '—'}
-                      </Td>
-                      <Td className="hidden @[900px]:table-cell text-right font-mono text-xs tabular-nums">{row.p50_ms !== null ? formatDuration(row.p50_ms) : '—'}</Td>
-                      <Td className="hidden @[800px]:table-cell text-right font-mono text-xs tabular-nums">{row.p95_ms !== null ? formatDuration(row.p95_ms) : '—'}</Td>
-                      <Td className={`hidden @[540px]:table-cell text-right font-mono text-xs tabular-nums ${highLat ? 'font-semibold text-warn' : ''}`}>
-                        {row.p99_ms !== null ? formatDuration(row.p99_ms) : '—'}
-                      </Td>
-                      <Td className="hidden text-right @[380px]:table-cell">
-                        <Link
-                          to={traceLink(id)}
-                          className="text-xs text-accent-fg hover:underline"
-                        >
-                          {t('service.jump.traces')}
-                        </Link>
-                      </Td>
-                    </Tr>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </div>
+          <>
+            <FilterBar label={t('service.apm.tabs.instances')} className="border-b border-line px-4 py-2.5">
+              <CountFilter<InstanceFilter> label={t('service.apm.assessment')} value={filter} onChange={setFilter} options={[
+                { value: 'all', label: t('workloads.all'), count: matched.length },
+                { value: 'flagged', label: t('history.flagged'), count: matched.filter(row => assessment(row, medianP99).flagged).length },
+                { value: 'incomplete', label: t('history.incomplete'), count: matched.filter(row => assessment(row, medianP99).incomplete).length },
+              ]} />
+              <SearchBox label={t('history.searchInstance')} placeholder={t('history.searchInstance')}
+                value={search} onChange={setSearch} className="ml-auto min-w-0 max-w-xs flex-[1_1_12rem]" />
+            </FilterBar>
+            {!!query.data?.warnings?.length && <p className="px-4 pt-2 text-xs text-warn">{t('history.partial')}</p>}
+            {!shown.length ? <Missing>{t('history.noMatch')}</Missing> : (
+              <DetailTable label={t('service.apm.tabs.instances')} className="[--picus-badge-min-width:4.5em] [&_td]:text-xs"
+                rows={shown} rowKey={row => row.labels.service_instance_id} missing="—"
+                rowClassName={row => assessment(row, medianP99).flagged ? 'bg-bad-soft/30' : undefined}
+                columns={[
+                  { key: 'instance', label: t('service.apm.cols.instance'), className: 'max-w-[36cqi] @[640px]:max-w-[260px]',
+                    render: row => {
+                      const id = row.labels.service_instance_id;
+                      return id ? <button type="button" aria-haspopup="dialog" onClick={() => setSelected(id)} title={id}
+                        className="motion-fast block max-w-full cursor-pointer truncate rounded-sm text-left font-mono text-xs font-medium text-accent-fg transition-colors hover:text-accent-text hover:underline">{id}</button> : null;
+                    } },
+                  { key: 'status', label: t('service.apm.assessment'), align: 'center', render: row => {
+                    const { highErrors, slow, incomplete, flagged } = assessment(row, medianP99);
+                    return <Badge tone={(row.error_rate ?? 0) >= 0.05 ? 'bad' : flagged ? 'warn' : incomplete ? 'neutral' : 'ok'}>
+                      {highErrors ? t('service.apm.instanceAbnormal') : slow ? t('service.apm.instanceSlow') : incomplete ? t('service.apm.instanceUnknown') : t('service.apm.instanceOk')}
+                    </Badge>;
+                  } },
+                  metricColumn('requests', t('service.apm.cols.requests'), 'hidden @[660px]:table-cell', value => formatNumber(value, { maximumFractionDigits: 0 })),
+                  metricColumn('rps', t('service.apm.cols.rps'), 'hidden @[780px]:table-cell', value => `${value.toFixed(value < 1 ? 2 : 1)}/s`),
+                  metricColumn('error_rate', t('service.figures.errorRate'), 'hidden @[460px]:table-cell', formatPercent),
+                  metricColumn('p50_ms', 'P50', 'hidden @[1000px]:table-cell', formatDuration),
+                  metricColumn('p95_ms', 'P95', 'hidden @[880px]:table-cell', formatDuration),
+                  metricColumn('p99_ms', 'P99', 'hidden @[560px]:table-cell', formatDuration),
+                  { key: 'traces', label: <span className="sr-only">{t('service.jump.traces')}</span>, align: 'right', className: 'hidden @[380px]:table-cell',
+                    render: row => row.labels.service_instance_id ? <Link to={traceLink(row.labels.service_instance_id)} className="text-xs text-accent-fg hover:underline">{t('service.jump.traces')}</Link> : null },
+                ]} />
+            )}
+          </>
         )}
       </Panel>
       <Drawer open={!!active} onClose={() => setSelected(null)}
@@ -809,6 +826,7 @@ export function ServiceInstancesTab({
               { label: 'P50', value: detail.p50_ms === null ? null : formatDuration(detail.p50_ms) },
               { label: 'P95', value: detail.p95_ms === null ? null : formatDuration(detail.p95_ms) },
             ]} />
+            {active && <InstanceHistory key={active.labels.service_instance_id} selector={{ ...selector, instance: active.labels.service_instance_id }} range={range} />}
             <CheckList className="border-t border-line" aria-label={t('service.apm.assessment')} items={[
               { key: 'errors', label: t('service.figures.errorRate'),
                 status: detail.error_rate === null ? t('values.noData') : formatPercent(detail.error_rate), detail: t('service.apm.errorCheck') },

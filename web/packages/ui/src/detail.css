@@ -284,3 +284,43 @@
 @media (prefers-reduced-motion: reduce) {
   .picus-disclosure-toggle, .picus-disclosure-toggle svg:first-child, .picus-series-legend > button { transition: none; }
 }
+
+.picus-trend, .picus-trend-empty, .picus-filter-count {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.picus-trend, .picus-trend-empty {
+  min-width: 0;
+  font: 400 12px/1.5 var(--picus-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--picus-muted);
+}
+.picus-trend-caption { display: flex; flex-wrap: wrap; gap: 2px 8px; justify-content: space-between; }
+.picus-trend-caption > :last-child { margin-inline-start: auto; color: var(--picus-fg); }
+.picus-trend-plot { position: relative; height: 48px; margin-inline: 3px; color: var(--picus-accent-fg); }
+.picus-trend-plot svg, .picus-trend-plot input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.picus-trend-plot input { opacity: 0; cursor: crosshair; direction: ltr; }
+.picus-trend-plot:has(:focus-visible) { outline: 2px solid var(--picus-focus); outline-offset: 2px; }
+.picus-trend-plot > span {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: currentColor;
+}
+.picus-trend-gap { color: var(--picus-warn); }
+.picus-state-timeline { container-type: inline-size; }
+.picus-state-timeline .picus-timeline-symbol { background: var(--picus-panel-2); }
+.picus-detail-scroll { container-type: inline-size; }
+.picus-detail-table :is(th, td)[align="right"] { text-align: right; font-variant-numeric: tabular-nums; }
+@container (max-width: 300px) {
+  .picus-state-timeline .picus-timeline-item { grid-template-columns: 22px minmax(0, 1fr); }
+  .picus-state-timeline .picus-timeline-time { grid-column: 2; }
+}
