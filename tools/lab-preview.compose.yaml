@@ -75,7 +75,7 @@ services:
 
   repository:
     profiles: [fixtures]
-    image: picus-lab/repository:rc12
+    image: picus-lab/repository:fixture-v1
     container_name: picus-${PICUS_LAB_RC:?}-repository
     pull_policy: never
     restart: unless-stopped

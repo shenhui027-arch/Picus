@@ -7,7 +7,7 @@
 这份配置用于恢复已准备好的演练环境。初次安装 Picus 请用 [部署文档](../docs/部署.md)。不可使用生产数据或真实被管机器进行演练。
 
 - 本地 Docker Desktop 使用 Linux 容器。运行 `python tools/lab-preflight.py --inventory` 查看内存、交换空间、版本数量和配套资源。不要同时启动 VMware 虚拟机。
-- `tools/lab-preview.env` 只保存非敏感的镜像名、端口、版本和共享网络名。Compose 只使用本机已有镜像。需要示例仓库时在仓库根目录执行 `docker build -t picus-lab/repository:rc12 - < tools/lab-repository.Dockerfile`（Bash）。示例仓库仅由构建时生成的两个提交组成，不挂载用户仓库。
+- `tools/lab-preview.env` 只保存非敏感的镜像名、端口、版本和共享网络名。Compose 只使用本机已有镜像。需要示例仓库时在仓库根目录执行 `docker build -t picus-lab/repository:fixture-v1 - < tools/lab-repository.Dockerfile`（Bash）。示例仓库仅由构建时生成的两个提交组成，不挂载用户仓库。
 - 共享网络须已存在。演练专用的 Loki 与 Tempo 通过该网络访问。平台与数据库共用网络命名空间，数据库只监听回环地址。Prometheus 地址用 `http://prom:9090`。回放样本准备方法见 [性能验收](web-perf.md)。
 - 六个外部卷由本机演练管理员准备并核对归属。卷缺失时 Compose 会报错。不得为了通过检查而用空卷代替已保存的数据。
 
