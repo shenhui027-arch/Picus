@@ -32,35 +32,43 @@ export function projectTrend(trend: ServiceSummary['trend'], range: TimeRange, w
   const isolated: { ms: number; x: number; y: number }[] = [];
   // Prometheus evaluates on a regular grid starting at start_ms, including end_ms when aligned.
   const gaps = step > 0 && samples.length < 1 + Math.floor((end - start) / step);
-  const points = samples.map(([ms, value], i) => {
-    const x = 2 + (ms - start) * pixelsPerMs;
-    const y = height - 2 - (value / scale) * (height - 4);
+  const axes = { start, pixelsPerMs, scale, height };
+  for (let i = 0; i < samples.length; i++) {
+    const [ms, value] = samples[i];
     const before = step > 0 && i > 0 && ms - samples[i - 1][0] <= step;
     const after = step > 0 && i + 1 < samples.length && samples[i + 1][0] - ms <= step;
-    // Keep every sample for the keyboard and pointer. A flat run only needs
-    // its endpoints in the SVG, even for a long window of zero errors.
-    const flat = before && after && value === samples[i - 1][1] && value === samples[i + 1][1];
-    if (!flat && (before || after)) path += `${before ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
-    const point = { ms, value, x, y, isolated: !before && !after };
-    if (point.isolated) isolated.push(point);
-    return point;
-  });
-  return { width, height, points, isolated, path, peak, gaps, step, radius: step ? pixelsPerMs * step / 2 : 2 };
+    // Keep all samples for keyboard and pointer input, but project only the
+    // endpoints of flat runs. A long zero-error window needs just two vertices.
+    if (before && after && value === samples[i - 1][1] && value === samples[i + 1][1]) continue;
+    const point = trendPoint(axes, samples[i]);
+    if (before || after) path += `${before ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
+    else isolated.push(point);
+  }
+  return { ...axes, width, samples, isolated, path, peak, gaps, step, radius: step ? pixelsPerMs * step / 2 : 2 };
+}
+
+export function trendPoint({ start, pixelsPerMs, scale, height }: { start: number; pixelsPerMs: number; scale: number; height: number }, [ms, value]: [number, number]) {
+  return { ms, x: 2 + (ms - start) * pixelsPerMs, y: height - 2 - (value / scale) * (height - 4) };
 }
 
 /** Inside a gap, hovering must not report a distant sample as the value under the cursor. */
-export function trendIndex({ points, radius, width }: ReturnType<typeof projectTrend>, x: number) {
+export function trendIndex({ samples, start, pixelsPerMs, radius, width }: ReturnType<typeof projectTrend>, x: number) {
   x = Math.max(2, Math.min(width - 2, x));
-  let nearest = -1;
-  let distance = radius;
-  for (let i = 0; i < points.length; i++) {
-    const delta = Math.abs(points[i].x - x);
-    if (delta <= distance) {
-      nearest = i;
-      distance = delta;
-    }
+  const at = (i: number) => 2 + (samples[i][0] - start) * pixelsPerMs;
+  let lo = 0;
+  let hi = samples.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (at(mid) <= x) lo = mid + 1;
+    else hi = mid;
   }
-  return nearest;
+  const left = lo > 0 ? x - at(lo - 1) : Infinity;
+  const right = lo < samples.length ? at(lo) - x : Infinity;
+  if (left < right) return left <= radius ? lo - 1 : -1;
+  if (right > radius) return -1;
+  // Keep the later sample when two observations are equally close.
+  while (lo + 1 < samples.length && at(lo + 1) === at(lo)) lo++;
+  return lo;
 }
 
 interface ServiceTrendProps {
@@ -76,26 +84,27 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
   const chart = useMemo(() => projectTrend(service.trend, range, trendWindow, compact), [service.trend, range, trendWindow, compact]);
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
-  const { points, width, height, path, peak, gaps, step } = chart;
+  const { samples, width, height, path, peak, gaps, step } = chart;
   const { label, peakLabel, coverage } = useMemo(() => {
-    if (!points.length) return { label: t('services.sparkline.empty') };
+    if (!samples.length) return { label: t('services.sparkline.empty') };
     const peakLabel = t('services.sparkline.peak', { val: formatPercent(peak) });
     const coverage = !step ? t('services.sparkline.noStep') : gaps ? t('services.sparkline.gaps') : '';
-    const label = [t('services.sparkline.label', { name: service.name, count: points.length }), peakLabel, coverage].filter(Boolean).join(' · ');
+    const label = [t('services.sparkline.label', { name: service.name, count: samples.length }), peakLabel, coverage].filter(Boolean).join(' · ');
     return { label, peakLabel, coverage };
-  }, [t, points.length, peak, step, gaps, service.name]);
-  if (!points.length) return <span role="img" aria-label={label} className="text-dim">—</span>;
-  const last = points.length - 1;
+  }, [t, samples.length, peak, step, gaps, service.name]);
+  if (!samples.length) return <span role="img" aria-label={label} className="text-dim">—</span>;
+  const last = samples.length - 1;
   const cursor = hover ?? focus;
-  const selected = cursor === null ? undefined : points[Math.min(cursor, last)];
-  const describe = (point: typeof points[number]) => `${formatTime(point.ms, timeZone, 'date')} · ${formatPercent(point.value)}`;
+  const sample = cursor === null ? undefined : samples[Math.min(cursor, last)];
+  const selected = sample && trendPoint(chart, sample);
+  const describe = ([ms, value]: [number, number]) => `${formatTime(ms, timeZone, 'date')} · ${formatPercent(value)}`;
   const plot = (
     <svg role="img" aria-hidden={!compact} aria-label={label} width={width} height={height} viewBox={`0 0 ${width} ${height}`}
       className={colors[service.status] ?? 'text-ok'} fill="none">
       {compact && <title>{label}</title>}
       {path && <path d={path} stroke="currentColor" strokeWidth={compact ? 1.5 : 1.8} strokeLinejoin="round" />}
       {chart.isolated.map(point => (
-        <circle key={point.ms} cx={point.x} cy={point.y} r={!step && points.length > 1 ? (compact ? 0.8 : 1.2) : 1.8} fill="currentColor" />
+        <circle key={point.ms} cx={point.x} cy={point.y} r={!step && samples.length > 1 ? (compact ? 0.8 : 1.2) : 1.8} fill="currentColor" />
       ))}
       {selected && (
         <>
@@ -115,7 +124,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
     >
       {plot}
       <input type="range" className="pointer-events-none sr-only" min={0} max={last} value={Math.min(focus ?? last, last)}
-        aria-label={label} aria-valuetext={focus === null ? undefined : describe(points[Math.min(focus, last)])}
+        aria-label={label} aria-valuetext={focus === null ? undefined : describe(samples[Math.min(focus, last)])}
         onFocus={() => setFocus(last)}
         onChange={e => { setHover(null); setFocus(e.currentTarget.valueAsNumber); }}
         onBlur={() => setFocus(null)}
@@ -123,7 +132,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
       />
       {cursor !== null && (
         <div role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg shadow-lg tabular-nums">
-          {selected ? describe(selected) : t('services.sparkline.missing')}
+          {sample ? describe(sample) : t('services.sparkline.missing')}
           <span className="ml-1.5 text-muted">({peakLabel})</span>
           {!step && <div className="text-muted">{coverage}</div>}
         </div>
