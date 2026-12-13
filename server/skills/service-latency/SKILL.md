@@ -13,8 +13,14 @@ metadata:
 ---
 ## 适用场景
 
-先用 `get_service_overview` 咨询 `trace_metrics`，将下面的指标名、服务标签和匹配器占位符替换为它返回的字段。直方图的 `duration_unit=ms` 时，把分位数除以 1000 再报秒数。
-服务 P99 或平均延迟升高、用户感觉变慢，但不一定伴随报错。
+服务 P99 或平均延迟升高、用户感觉变慢，但不一定伴随报错。根据现场可用数据选择下面的步骤。
+
+## 先选能区分假设的证据
+
+- 先核对已有结果和站点说明。已有明确的指标、标签和单位时，优先用一次范围查询对齐调用方和相关依赖，覆盖异常前、本轮起点和最近采样。只有需要确定缺失的字段或部署时再发现指标。
+- 有固定耗时差时，优先定位一条慢请求，比对父子跨度、连接池等待和下游执行。若能区分等待发生的位置，用另一类独立信号验证，不用相同口径反复查询。
+- 复用已返回的数据及引用。若结果被截断，只读取未见的关键部分。站点明确未采集的数据源无需轮询。失败后只在能够修正参数、处理暂时异常或取得独立反证时重试。对新窗口、新实例或矛盾信号保留必要的补查。
+- 提交前检查本轮时间、支持与反对证据、引用和仍缺少的验证。若剩余假设只能靠未采集的数据区分，说明具体缺口和下一项核查，停止扩展无关查询。
 
 ## 先划分故障轮次
 
@@ -25,7 +31,7 @@ metadata:
 若本轮只有调用方复发，下游观测正常或缺失，把与上轮不一致的信号列为反证，区分“采样正常”和“没有采样”。缺少本轮请求级证据或独立验证时，提交 `inconclusive`，说明还需要哪段链路或哪项分解。即使能解释上轮，也不能用上轮的根因替代本轮结论。
 
 ## 步骤
-1. 用 `get_service_overview(service=<服务>)` 取 `p99_seconds`、`rps`、`error_rate` 和 `instances`。同名服务按 `namespace`、`environment` 选定部署。
+1. 需要服务概况时用 `get_service_overview(service=<服务>)` 取 `p99_seconds`、`rps`、`error_rate` 和 `instances`。按 `trace_metrics` 替换下面的字段与匹配器。同名服务按 `namespace`、`environment` 选定部署。直方图的 `duration_unit=ms` 时，把分位数除以 1000 再报秒数。
 2. 用 `query_promql` 看 P99 秒数：`histogram_quantile(0.99, sum by (le) (rate(<span_duration>{<service_label>="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",<inbound_matcher>}[5m])))`。未设置的命名空间或环境用空值。需要按接口比较时，把 `sum by (le)` 改为 `sum by (le, span_name)`。
 3. 用相同标签和窗口对 `<span_requests>` 做 `sum(rate(...[5m]))` 得到请求每秒 T；加 `<error_matcher>` 得到错误每秒 E。T 有正值时错误率为 E/T，E 无序列时按零错误处理。T 为 0 是无流量，T 无有效样本是无数据。无流量或缺直方图时不判断 P99，低流量时列出样本限制。
 4. 用 `log_overview` 的 `start`、`end`、`baseline_start`、`baseline_end` 比较异常前后等长、有界的窗口，核对超时、重试和连接池模板。`service` 会扩展依赖，只看目标流时用已核实的 `selector`。用 `log_samples(ref=<sample_ref>)` 或 `query_logql` 取原文，关键字查询也传明确的 `start`、`end`。
