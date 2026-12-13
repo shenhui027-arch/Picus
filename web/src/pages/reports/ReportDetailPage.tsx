@@ -383,8 +383,8 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
         className={cx(
           '@container/toolbar sticky top-0 z-20 -mx-(--page-gutter) -mt-(--page-inset) -mb-2 flex flex-wrap items-center justify-between gap-2 px-(--page-gutter) transition-[background-color,border-color,padding] motion-fast print:hidden',
           scrolled
-            ? 'border-b border-line bg-bg/92 py-2 backdrop-blur-md'
-            : 'border-b border-transparent bg-bg/80 pb-1 pt-4',
+            ? 'border-b border-line bg-bg py-2'
+            : 'border-b border-transparent bg-bg pb-1 pt-4',
         )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2 @max-[560px]/toolbar:basis-full">
