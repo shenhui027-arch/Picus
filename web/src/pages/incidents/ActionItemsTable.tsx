@@ -3,44 +3,66 @@ import { useEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Badge, Button, EmptyState, FilterSelect, IconButton, Input, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
-import { postmortemPath, type ActionRow, type useActionItems } from '../postmortem/api';
+import { postmortemPath, type ActionRow, type ActionSummary, type useActionItems } from '../postmortem/api';
 import { ActionFacts, PastReviews } from '../postmortem/FollowUp';
 import { useTimezone } from '../../lib/session';
 import { useIncidentOrigin } from './origin';
 
+export const actionStatuses = {
+  open: 'history.status.open',
+  overdue: 'items.overdue',
+  due_soon: 'followUps.dueSoon',
+  done: 'history.status.done',
+  review_due: 'followUps.reviewDue',
+  review_overdue: 'followUps.reviewOverdue',
+  recurring: 'followUps.recurring',
+  unavailable: 'followUps.unavailable',
+  effective: 'effect.effective',
+  ineffective: 'effect.ineffective',
+  inconclusive: 'effect.inconclusive',
+};
+
 function useActionFilter() {
   const [params, setParams] = useSearchParams();
-  return (status: string, owner: string, exact = false) => {
+  return (changes: Record<string, string>) => {
     const next = new URLSearchParams(params);
     next.delete('page');
-    if (status) next.set('action_status', status);
-    else next.delete('action_status');
-    if (owner.trim()) next.set('owner', owner.trim());
-    else next.delete('owner');
-    if (exact) next.set('owner_exact', 'true');
-    else next.delete('owner_exact');
+    if ('owner' in changes) {
+      next.delete('owner_exact');
+      next.delete('owner_kind');
+      next.delete('owner_user_id');
+    }
+    for (const [key, value] of Object.entries(changes)) {
+      if (value.trim()) next.set(key, value.trim());
+      else next.delete(key);
+    }
     setParams(next);
   };
 }
 
-export function ActionFilters({ status, owner, exactOwner, username }: {
-  status: string; owner: string; exactOwner: boolean; username: string;
+export function ActionFilters({ status, owner, exactOwner, ownerKind, ownerUserId, service, username, reset }: {
+  status: string; owner: string; exactOwner: boolean; ownerKind?: string; ownerUserId?: string;
+  service: string; username: string; reset: () => void;
 }) {
   const { t } = useTranslation('postmortem');
   const { t: list } = useTranslation('incidents');
   const apply = useActionFilter();
   const [input, setInput] = useState(owner);
+  const [serviceInput, setServiceInput] = useState(service);
   const mine = status === 'mine';
   if (mine && !username) return null;
+  const submit = (action_status: string) => apply({
+    action_status, service: serviceInput, ...(!mine && !exactOwner && { owner: input }),
+  });
   return (
-    <form role="search" className="incident-filters" onSubmit={event => {
+    <form role="search" className="incident-filters min-w-0 max-w-full" onSubmit={event => {
       event.preventDefault();
-      if (!mine && !exactOwner) apply(status, input);
+      submit(status);
     }}>
       {username && (
         <Tooltip disabled={mine} content={t('followUps.mineHint', { username })}>
           <Button aria-pressed={mine} variant={mine ? 'primary' : 'secondary'}
-            onClick={() => { setInput(''); apply(mine ? '' : 'mine', ''); }}>
+            onClick={() => apply({ action_status: mine ? '' : 'mine', owner: '' })}>
             {t('followUps.mine')}
           </Button>
         </Tooltip>
@@ -49,41 +71,68 @@ export function ActionFilters({ status, owner, exactOwner, username }: {
         <span className="text-xs text-muted [overflow-wrap:anywhere]">{t('followUps.mineHint', { username })}</span>
       ) : (
         <>
-          <FilterSelect label={list('filters.status')} value={status} onChange={value => apply(value, exactOwner ? owner : input, exactOwner)}
+          <FilterSelect label={list('filters.status')} value={status} onChange={submit}
             options={[
               { value: '', label: list('filters.all') },
-              { value: 'open', label: t('history.status.open') },
-              { value: 'overdue', label: t('items.overdue') },
-              { value: 'due_soon', label: t('followUps.dueSoon') },
-              { value: 'done', label: t('history.status.done') },
-              { value: 'review_due', label: t('followUps.reviewDue') },
-              { value: 'review_overdue', label: t('followUps.reviewOverdue') },
+              ...Object.entries(actionStatuses).map(([value, key]) => ({ value, label: t(key) })),
             ]} />
           {exactOwner ? (
-            <Button className="max-w-full" aria-label={t('followUps.clearOwner', { owner })} onClick={() => apply(status, '')}>
-              <span className="truncate">{t('items.owner')} · {owner}</span><X size={14} aria-hidden />
+            <Button className="max-w-full" aria-label={t('followUps.clearOwner', { owner })} onClick={() => apply({ owner: '' })}>
+              <span className="truncate">{ownerKind ? t(`effect.${ownerKind}`) : t('items.owner')} · {owner}{ownerUserId && ` #${ownerUserId}`}</span><X size={14} aria-hidden />
             </Button>
           ) : (
-            <div className="relative w-44 max-w-full @max-[480px]:flex-[1_1_136px]">
-              <Input type="search" value={input} maxLength={100} className="pe-9"
-                aria-label={t('items.owner')} placeholder={t('followUps.owner')}
-                onChange={event => {
-                  setInput(event.target.value);
-                  if (!event.target.value && owner) apply(status, '');
-                }} />
-              <IconButton type="submit" label={t('followUps.owner')} className="absolute end-0.5 top-0.5">
-                <Search size={15} aria-hidden />
-              </IconButton>
-            </div>
+            <Input type="search" value={input} maxLength={100} className="w-40 min-w-0 max-w-full @max-[480px]:flex-[1_1_128px]"
+              aria-label={t('items.owner')} placeholder={t('followUps.owner')}
+              onChange={event => {
+                setInput(event.target.value);
+                if (!event.target.value && owner) apply({ owner: '' });
+              }} />
           )}
         </>
       )}
-      {(status || owner) && (
-        <Button size="sm" variant="ghost" onClick={() => { setInput(''); apply('', ''); }}>
+      {service ? (
+        <Button className="max-w-full" aria-label={t('followUps.clearService', { service })} onClick={() => apply({ service: '' })}>
+          <span className="truncate">{list('detail.service')} · {service}</span><X size={14} aria-hidden />
+        </Button>
+      ) : (
+        <Input type="search" value={serviceInput} className="w-40 min-w-0 max-w-full @max-[480px]:flex-[1_1_128px]"
+          aria-label={list('detail.service')} placeholder={t('followUps.service')}
+          onChange={event => setServiceInput(event.target.value)} />
+      )}
+      {(!service || (!mine && !exactOwner)) && (
+        <IconButton type="submit" label={t('followUps.search')}><Search size={15} aria-hidden /></IconButton>
+      )}
+      {(status || owner || service) && (
+        <Button size="sm" variant="ghost" onClick={reset}>
           <RotateCcw size={13} aria-hidden />{list('list.reset')}
         </Button>
       )}
     </form>
+  );
+}
+
+function ReviewSummary({ summary, status }: { summary: ActionSummary; status: string }) {
+  const { t } = useTranslation('postmortem');
+  const apply = useActionFilter();
+  const metric = (key: Exclude<keyof ActionSummary, 'total'>) => (
+    <button type="button" aria-pressed={status === key}
+      className="motion-fast inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded px-2 transition-colors hover:bg-panel-2 aria-pressed:bg-accent-soft aria-pressed:text-accent-fg"
+      onClick={() => apply({ action_status: status === key ? '' : key })}>
+      {t(actionStatuses[key])}
+      <strong className={key === 'review_overdue' && summary[key] > 0 ? 'text-bad-text' : undefined}>{summary[key]}</strong>
+    </button>
+  );
+  return (
+    <section aria-label={t('followUps.analysis')} className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 border-b border-line px-2 py-2 text-[13px] tabular-nums">
+      <div className="flex flex-wrap items-center">
+        <span className="px-2 text-muted">{t('followUps.allStatuses', { count: summary.total })}</span>
+        {metric('review_due')}{metric('review_overdue')}{metric('recurring')}{metric('unavailable')}
+      </div>
+      <div className="flex flex-wrap items-center">
+        <span className="px-2 text-muted">{t('effect.review')}</span>
+        {metric('effective')}{metric('ineffective')}{metric('inconclusive')}
+      </div>
+    </section>
   );
 }
 
@@ -125,6 +174,9 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
   );
   return (
     <>
+      {status !== 'mine' && query.data.summary?.total > 0 && <ReviewSummary summary={query.data.summary} status={status} />}
+      {status === 'recurring' && <p className="px-3 py-2 text-xs text-muted">{t('followUps.recurringHint')}</p>}
+      {status === 'unavailable' && <p className="px-3 py-2 text-xs text-muted">{t('followUps.unavailableHint')}</p>}
       {status === 'due_soon' && <p className="px-3 py-2 text-xs text-muted">{t('followUps.dueSoonHint')}</p>}
       {(status === 'review_due' || status === 'review_overdue') && (
         <p className="px-3 py-2 text-xs text-muted">{t(status === 'review_due' ? 'followUps.reviewDueHint' : 'followUps.reviewOverdueHint')}</p>
@@ -146,11 +198,17 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
             {query.data.items.map((row, index) => {
               const { item, incident_id, postmortem_id, episode_number, title, service, overdue, due_soon } = row;
               const name = item.owner.trim();
-              const owner = name ? (
+              const ownerLabel = item.owner_kind ? `${t(`effect.${item.owner_kind}`)} · ${name}` : name;
+              const userId = item.owner_kind === 'user' ? item.owner_user_id : undefined;
+              const owner = item.owner_kind === 'user' && !userId ? ownerLabel : name ? (
                 <button type="button" className="relative z-10 min-h-6 max-w-full cursor-pointer text-start text-accent-fg underline-offset-2 hover:underline focus-visible:underline"
-                  aria-label={t('followUps.onlyOwner', { owner: name })}
-                  onClick={() => apply(status === 'mine' ? 'open' : status, name, true)}>
-                  {item.owner_kind && <span className="text-muted">{t(`effect.${item.owner_kind}`)} · </span>}{name}
+                  aria-label={t('followUps.onlyOwner', { owner: userId ? `${ownerLabel} #${userId}` : ownerLabel })}
+                  onClick={() => apply({
+                    action_status: status === 'mine' ? 'open' : status, owner: name, owner_exact: 'true',
+                    owner_kind: item.owner_kind || 'text',
+                    ...(userId ? { owner_user_id: String(userId) } : {}),
+                  })}>
+                  {item.owner_kind && <span className="text-muted">{t(`effect.${item.owner_kind}`)} · </span>}{name}{userId && ` #${userId}`}
                 </button>
               ) : t('history.unassigned');
               const due = item.due ? <time dateTime={item.due} className="tabular-nums">{item.due}</time> : t('items.noDue');
@@ -173,7 +231,13 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
                       className="incident-title after:absolute after:inset-0">
                       {item.text}<span className="sr-only"> · {source}</span>
                     </Link>
-                    {(item.type || service) && <div className="incident-meta">{[item.type && t(`items.types.${item.type}`), service].filter(Boolean).join(' · ')}</div>}
+                    {(item.type || service) && (
+                      <div className="incident-meta">
+                        {item.type && t(`items.types.${item.type}`)}
+                        {service && <button type="button" className="relative z-10 max-w-full cursor-pointer text-start text-accent-fg underline-offset-2 hover:underline focus-visible:underline"
+                          aria-label={t('followUps.onlyService', { service })} onClick={() => apply({ service })}>{service}</button>}
+                      </div>
+                    )}
                     {item.evidence && (
                       <p className="relative z-10 mt-1 w-fit max-w-full cursor-text select-text whitespace-pre-wrap text-[13px] leading-5">
                         <span className="me-2 text-muted">{t('items.evidence')}</span>{item.evidence}

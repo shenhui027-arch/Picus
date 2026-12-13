@@ -81,6 +81,12 @@ it('distinguishes a lone zero, unsampled time and legacy point-only data in both
     expect(old).toContain('Unknown sampling interval');
     expect(old).not.toContain('<path');
     expect(old.match(/<circle/g)).toHaveLength(2);
+    const sparse = render(compact, [[1_000_000, 0], [1_300_000, 0.05], [1_600_000, 0]]);
+    expect(sparse).toContain('3 samples · peak 5% · Some intervals have no samples');
+    const dots = sparse.match(/<path d="([^"]+)"/)?.[1];
+    // Every isolated sample has a visible round cap, with zero distance drawn between samples.
+    expect(dots).toBe(compact ? 'M2 18h0M32 2h0M62 18h0' : 'M2 26h0M60 2h0M118 26h0');
+    expect(sparse).toContain('stroke-linecap="round"');
   }
 });
 

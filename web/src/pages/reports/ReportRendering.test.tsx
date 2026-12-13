@@ -1157,6 +1157,7 @@ it('renders the filtered gallery page and links a report to both its snapshot an
 
   expect(html).toMatch(/<a\b[^>]*href="\/reports\/7"[^>]*>API connection pool exhausted<\/a>/);
   expect(html).toMatch(/<a\b(?=[^>]*\bhref="\/incidents\/23\?report=19")(?=[^>]*\baria-label="Open source object")[^>]*>/);
+  expect(html).toContain('href="/reports/7/v/2?read=1"');
   expect(html).toContain(i18n.t('reports:gallery.partialBadge'));
   expect(html).toContain(i18n.t('ui:pagination.range', { from: 25, to: 25, total: 25 }));
 });
@@ -1178,6 +1179,28 @@ it('keeps the full investigation title available when the heading wraps', async 
   expect(heading).toContain(`title="${title}"`);
   expect(heading).toContain(`>${title}</h1>`);
   expect(html).toContain('href="/incidents/23?report=19"');
+});
+
+it('uses a verified short heading for a fixed investigation without mutating its saved title', async () => {
+  const client = new QueryClient();
+  const title = 'api Database unreachable · No conclusion reached';
+  const snapshot = { header: { title, verdict: 'inconclusive' as const }, blocks: [], sources: [] };
+  client.setQueryData<PageDetail>(['pages', 'detail', 7, 1], {
+    id: 7, kind: 'investigation', source_type: 'report', source_id: 19, owner_id: 1,
+    visibility: 'platform', language: 'en', title, display_title: 'Database unreachable',
+    summary: '', object: 'api', status: 'inconclusive', current_version: 52,
+    version: 1, version_path: '/reports/7/v/1', published_at: timestamp, updated_at: timestamp,
+    path: '/reports/7', open_path: '/incidents/23?report=19', cover: null,
+    partial: false, can_manage_visibility: false, can_delete: false, snapshot,
+  });
+  const html = await renderRoute(client, '/reports/7/v/1?read=1');
+  expect(html).toMatch(/<h1\b[^>]*>Database unreachable<\/h1>/);
+  expect(html).not.toContain(title);
+  expect(html).toContain('href="/reports/7/v/1"');
+  expect(html).toContain('href="/reports/7?read=1"');
+  expect(html).not.toContain('/incidents/23');
+  expect(snapshot.header.title).toBe(title);
+  expect(client.getQueryState(['pages', 'detail', 7, 'current'])).toBeUndefined();
 });
 
 it('reads only the pinned snapshot and exposes the rendered chapters without source or management controls', async () => {

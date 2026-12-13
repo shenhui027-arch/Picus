@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, FileCode, FileText, Printer, Ruler } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, EmptyState, Segmented, Spinner, Tooltip, toast } from '../../ui';
@@ -51,6 +51,7 @@ export function ReportPrintView({
 }) {
   const { t, i18n } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const { state } = useLocation();
   const siteTz = useTimezone();
   const queryClient = useQueryClient();
   // The document keeps the report's language; the toolbar around it follows the console.
@@ -250,7 +251,7 @@ export function ReportPrintView({
       <div className="sticky top-0 z-10 border-b border-line bg-panel/95 px-4 py-2.5 backdrop-blur md:px-7 print:hidden">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Link to={backTo} className={buttonClass({ variant: 'ghost', size: 'sm' })}>
+            <Link to={backTo} state={state} className={buttonClass({ variant: 'ghost', size: 'sm' })}>
               <ArrowLeft size={13} aria-hidden />
               <span>{t('export.backToReport')}</span>
             </Link>
@@ -357,17 +358,17 @@ export function ReportPrintView({
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {isAlreadyLatest ? (
                       <>
-                        <Link to={backTo} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                        <Link to={backTo} state={state} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
                           {t('export.backToReport')}
                         </Link>
                         {is404 && (
-                          <Link to="/reports" className={buttonClass({ variant: 'ghost', size: 'sm' })}>
+                          <Link to={{ pathname: '/reports', search: state?.gallerySearch }} className={buttonClass({ variant: 'ghost', size: 'sm' })}>
                             {t('detail.backToGallery')}
                           </Link>
                         )}
                       </>
                     ) : (
-                      <Link to={`/reports/${pageId}`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                      <Link to={`/reports/${pageId}`} state={state} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
                         {t('detail.backToLatest')}
                       </Link>
                     )}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"picus/internal/agent"
+	"picus/internal/investigate"
 )
 
 // Run files.
@@ -620,7 +621,49 @@ func Markdown(o Outcome) string {
 			judged, cell(dash(sc.AlgoTop)), dash(agreementText[sc.Agreement]), related, judgmentText[sc.Stop], judgmentText[sc.Timeline],
 			m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(prefix+strings.Join(sc.Reasons, "；")), attempt)
 	}
+	writeCallCosts(&b, o.Results)
 	return b.String()
+}
+
+// Repeated calls can be intentional. Only compare canonical arguments
+// within the same run, without changing the score or suppressing a call.
+func repeatCounts(calls []CallTrace) (afterSuccess, afterFailure int) {
+	seen := make(map[[2]string]bool)
+	for _, c := range calls {
+		if c.Prefetch || c.Tool == investigate.SubmitName || c.Args == "" {
+			continue
+		}
+		key := [2]string{c.Tool, c.Args}
+		if success, ok := seen[key]; ok {
+			if success {
+				afterSuccess++
+			} else {
+				afterFailure++
+			}
+		}
+		seen[key] = c.Status == agent.StepOK
+	}
+	return
+}
+
+func writeCallCosts(b *strings.Builder, results []Result) {
+	header := false
+	for _, r := range results {
+		if r.SkipReason != "" || len(r.Calls) == 0 {
+			continue
+		}
+		if !header {
+			b.WriteString("\n## 单次调查开销\n\n每次运行内，按工具和完整参数匹配，区分上次成功或未成功。排除预取和提交，重复调用可能用于验证，不扣分。\n\n| 题目 | 次序 | 成功后同参 | 未成功后同参 | 失败调用 | 缓存读取 token | 未命中 token |\n|---|---|---|---|---|---|---|\n")
+			header = true
+		}
+		repeated, retries := repeatCounts(r.Calls)
+		m := r.Usage
+		cache := "— | —"
+		if m.CacheReported {
+			cache = fmt.Sprintf("%d | %d", m.CacheReadTokens, m.CacheMissTokens)
+		}
+		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %s |\n", cell(r.Name), max(r.Attempt, 1), repeated, retries, m.FailedCalls, cache)
+	}
 }
 
 var verdictText = map[string]string{

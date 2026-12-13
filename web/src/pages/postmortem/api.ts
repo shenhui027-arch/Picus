@@ -97,7 +97,29 @@ export function useActionOwners() {
 
 export const actionPageSize = 50;
 
-export function useActionItems(filter: { status: string; owner: string; page: number; exactOwner?: boolean; userId?: number }, enabled: boolean) {
+interface ActionFilter {
+  status: string;
+  owner: string;
+  page: number;
+  service?: string;
+  exactOwner?: boolean;
+  ownerKind?: string;
+  ownerUserId?: string;
+  userId?: number;
+}
+
+export interface ActionSummary {
+  total: number;
+  review_due: number;
+  review_overdue: number;
+  recurring: number;
+  unavailable: number;
+  effective: number;
+  ineffective: number;
+  inconclusive: number;
+}
+
+export function useActionItems(filter: ActionFilter, enabled: boolean) {
   return useQuery({
     queryKey: ['postmortems', 'action-items', filter] as const,
     queryFn: () => {
@@ -105,14 +127,18 @@ export function useActionItems(filter: { status: string; owner: string; page: nu
       if (filter.status) params.set('status', filter.status);
       if (filter.owner) params.set('owner', filter.owner);
       if (filter.exactOwner) params.set('owner_exact', 'true');
-      return api<{ items: ActionRow[]; total: number }>(`/postmortems/action-items?${params}`);
+      if (filter.ownerKind) params.set('owner_kind', filter.ownerKind);
+      if (filter.ownerUserId) params.set('owner_user_id', filter.ownerUserId);
+      if (filter.service) params.set('service', filter.service);
+      return api<{ items: ActionRow[]; total: number; summary: ActionSummary }>(`/postmortems/action-items?${params}`);
     },
     enabled,
     // Keep the page stable while paging, but never show another owner's rows under a new filter.
     placeholderData: (data, previous) => {
       const last = previous?.queryKey[2];
       return last && last.status === filter.status && last.owner === filter.owner &&
-        last.exactOwner === filter.exactOwner && last.userId === filter.userId ? data : undefined;
+        last.exactOwner === filter.exactOwner && last.userId === filter.userId && last.service === filter.service &&
+        last.ownerKind === filter.ownerKind && last.ownerUserId === filter.ownerUserId ? data : undefined;
     },
     refetchInterval: 60_000,
     retry: false,

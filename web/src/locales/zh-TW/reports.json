@@ -27,7 +27,7 @@
     "subtitle": "統一瀏覽根因調查、定時巡檢、健康簡報與對話生成的結構化報告。",
     "refresh": "重新整理",
     "searchLabel": "搜尋報告",
-    "searchPlaceholder": "搜尋標題、物件或摘要",
+    "searchPlaceholder": "搜尋標題、物件、摘要或 #編號",
     "timeWindowLabel": "時間範圍",
     "window": {
       "all": "全部時間",
@@ -484,7 +484,11 @@
     "investigationComplete": "調查已完成",
     "overview": "概覽",
     "outline": "報告目錄",
-    "observations": "觀測記錄"
+    "observations": "觀測記錄",
+    "backToCase": "返回案例",
+    "readVersion": "閱讀 v{{version}}",
+    "versionNumber": "版本號（1–{{latest}}）",
+    "goToVersion": "跳轉到版本"
   },
   "diff": {
     "title": "版本差異",

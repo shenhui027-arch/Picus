@@ -368,11 +368,15 @@ body {
     gap: var(--page-gap);
   }
 
+  .ui-search input::-webkit-search-cancel-button { appearance: none; }
+  .ui-search:focus-within > svg { color: var(--color-accent-text); }
+  .ui-page-header > :first-child > p { text-wrap: pretty; }
   .ui-page-heading {
-    font-size: 22px;
+    text-wrap: balance;
+    font-size: 21px;
     font-weight: 650;
     line-height: 32px;
-    letter-spacing: -.022em;
+    letter-spacing: -.015em;
     overflow-wrap: anywhere;
   }
 
@@ -426,6 +430,9 @@ body {
     color: var(--color-muted);
   }
   .picus-th { height: calc(var(--control-height) + 4px); }
+  .picus-th:is([aria-sort="ascending"], [aria-sort="descending"]) {
+    background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+  }
   .picus-td { vertical-align: middle; }
   :is(.picus-th, .picus-td):not([align="center"]):first-child { padding-inline-start: var(--panel-gutter); }
   :is(.picus-th, .picus-td):not([align="center"]):last-child { padding-inline-end: var(--panel-gutter); }
@@ -438,14 +445,6 @@ body {
     text-align: center;
     font-variant-numeric: tabular-nums;
     font-weight: 550;
-  }
-
-  /* Size a signal column by its longest translation, then stretch shorter labels to match. */
-  .picus-td:not([colspan]):has(> .picus-badge:only-child) { width: 1%; }
-  .picus-td > .picus-badge:only-child,
-  .picus-td[align="center"] > .picus-badge:only-child {
-    display: flex;
-    inline-size: auto;
   }
 
   .picus-button { line-height: 20px; font-weight: 550; padding-inline: 12px; }

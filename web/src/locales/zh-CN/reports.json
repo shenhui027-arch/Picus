@@ -27,7 +27,7 @@
     "subtitle": "统一浏览根因调查、定时巡检、健康简报与对话生成的结构化报告。",
     "refresh": "刷新",
     "searchLabel": "搜索报告",
-    "searchPlaceholder": "搜索标题、对象或摘要",
+    "searchPlaceholder": "搜索标题、对象、摘要或 #编号",
     "timeWindowLabel": "时间范围",
     "window": {
       "all": "全部时间",
@@ -484,7 +484,11 @@
     "investigationComplete": "调查已完成",
     "overview": "概览",
     "outline": "报告目录",
-    "observations": "观测记录"
+    "observations": "观测记录",
+    "backToCase": "返回案例",
+    "readVersion": "阅读 v{{version}}",
+    "versionNumber": "版本号（1–{{latest}}）",
+    "goToVersion": "跳转到版本"
   },
   "diff": {
     "title": "版本差异",

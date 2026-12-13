@@ -93,6 +93,16 @@
     "keepReviewed": "Items with reviews cannot be deleted"
   },
   "followUps": {
+    "analysis": "Follow-up effectiveness",
+    "allStatuses": "All statuses · {{count}}",
+    "recurring": "Possible recurrence",
+    "recurringHint": "Each follow-up counts once if the original incident had new episodes during observation. Check the cause before drawing conclusions.",
+    "unavailable": "Missing data",
+    "unavailableHint": "Completed items without a valid episode, completion time or observation window are excluded from review deadlines and outcomes.",
+    "service": "Exact service name",
+    "onlyService": "Show only follow-ups for {{service}}",
+    "clearService": "Clear service filter for {{service}}",
+    "search": "Filter follow-ups",
     "dueSoon": "Due soon",
     "dueSoonHint": "Open items due today or in the next 7 days, in the site time zone.",
     "mine": "My tasks",

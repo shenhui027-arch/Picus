@@ -154,6 +154,7 @@
 .guide-doc output { font-size: 13px; color: var(--picus-muted); }
 .guide-doc > table { margin-top: 18px; background: var(--picus-panel); }
 .guide-tones { table-layout: fixed; --picus-badge-min-width: 4.5em; }
+.guide-tones .picus-td > .picus-badge:only-child { inline-size: fit-content; }
 .guide-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(158px, 100%), 1fr)); gap: 18px 14px; }
 .guide-swatches code { font-size: 12px; color: var(--picus-muted); }
 .guide-swatches i { display: block; height: 56px; margin-bottom: 6px; border-radius: 8px; border: 1px solid var(--picus-line); }

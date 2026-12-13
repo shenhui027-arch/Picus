@@ -141,7 +141,7 @@ export function ActionFacts({ item, observation, timezone, incidentId, showRevie
         <div className="whitespace-pre-wrap text-fg">
           {t('effect.review')} · {t(`effect.${item.effect}`)} · {item.effect_note}
         </div>
-      ) : !observation?.review_due && <div>{t('effect.pending')}</div>)}
+      ) : observation && !observation.review_due && <div>{t('effect.pending')}</div>)}
       {item.effect && item.reviewed_by && item.reviewed_at && (
         <div>{t('effect.reviewer', { name: item.reviewed_by, when: when(item.reviewed_at) })}</div>
       )}
