@@ -561,6 +561,7 @@
     "algorithmTopLabel": "算法首选",
     "faultTimeline": "调查时间线",
     "jumpToEvidence": "证据",
+    "locateEvidence": "定位证据 {{ref}}",
     "jumpToGaps": "证据缺口",
     "jumpToChecks": "反证核验",
     "candidate": "根因候选",

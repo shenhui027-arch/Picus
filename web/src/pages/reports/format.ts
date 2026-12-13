@@ -65,6 +65,21 @@ export function sliceByUtf8Bytes(
 const inlineRefGroupPattern = /(?:\s*\[((?:E\d+|m\d+:E\d+)(?:\s*,\s*(?:E\d+|m\d+:E\d+))*)\])+/g;
 const singleRefPattern = /m\d+:E\d+|E\d+/g;
 
+/** Keep every delimiter and line break in a report, including grouped legacy citations. */
+export function inlineReferenceParts(text: string) {
+  const parts: { text: string; ref?: string }[] = [];
+  let cursor = 0;
+  for (const group of text.matchAll(inlineRefGroupPattern)) {
+    for (const token of group[0].matchAll(singleRefPattern)) {
+      const start = group.index + token.index;
+      parts.push({ text: text.slice(cursor, start) }, { text: token[0], ref: token[0] });
+      cursor = start + token[0].length;
+    }
+  }
+  parts.push({ text: text.slice(cursor) });
+  return parts;
+}
+
 /** Extracts inline `[E17][E25]` citations from legacy prose so they render as quiet hover chips. */
 export function extractInlineRefs(text: string): { clean: string; refs: string[] } {
   if (!text) return { clean: '', refs: [] };

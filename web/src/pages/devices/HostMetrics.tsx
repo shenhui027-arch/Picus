@@ -3,11 +3,12 @@ import { ChartLine } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { TrendLine } from '../../../packages/ui/src/history.js';
 import { FactList } from '../../../packages/ui/src/detail.js';
 import { errorText } from '../../lib/api';
-import { useIsAdmin } from '../../lib/session';
+import { useIsAdmin, useTimezone } from '../../lib/session';
 import { HomePanel, panelLink } from '../home/parts';
-import { errorMessage, type TimeRange } from '../telemetry/common';
+import { errorMessage, formatTime, formatUnit, type TimeRange } from '../telemetry/common';
 import { metricsHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, refreshCapabilities, seriesName, type MetricObject, type MetricPanel, type Target, type Unshown } from '../telemetry/metricsApi';
 import { BlockError, ChartSkeleton } from '../../ui';
@@ -86,9 +87,61 @@ export function ObjectMetrics({ object, title, target, range, onRetry }: { objec
   return <HomePanel title={title}>{body}</HomePanel>;
 }
 
+function HostTrend({ panel, sel, range, mount }: { panel: MetricPanel; sel: string; range: TimeRange; mount?: string }) {
+  const { t } = useTranslation(['devices', 'telemetry']);
+  const timezone = useTimezone();
+  const title = t(`telemetry:metrics.panels.${panel.id}`, { defaultValue: panel.title });
+  const metric = withSelector(panel.query, sel);
+  const query = useQuery(rangeQuery(metric, range));
+  if (query.isError) return <BlockError className="p-0!" message={`${title} · ${errorMessage(query.error)}`} onRetry={() => void query.refetch()} />;
+  if (!query.data) return <span aria-label={title} role="status" className="ui-skeleton h-16 rounded-md" />;
+  const candidates = (query.data.items ?? []).filter(item => !mount || item.labels.mountpoint === mount);
+  const label = mount ? t('detail.diskAt', { mountpoint: mount }) : title;
+  if (candidates.length > 1) return (
+    <Link className={panelLink} to={metricsHref(metric, undefined, { from: range.start, to: range.end })}>
+      {t('history.multiple', { metric: label, count: candidates.length })}
+    </Link>
+  );
+  const series = candidates[0];
+  return (
+    <div className="min-w-0">
+      <TrendLine label={series?.labels.mountpoint ? t('detail.diskAt', { mountpoint: series.labels.mountpoint }) : label}
+        points={series?.points ?? []} step={query.data.step * 1000} bounds={[0, 100]}
+        range={[range.start * 1000, range.end * 1000]} gapLabel={t('history.gap')} missing={t('history.noSamples')}
+        formatTime={at => formatTime(at, timezone, range.end - range.start >= 86400 ? 'date' : 'minute')}
+        formatValue={value => formatUnit(value, panel.unit)} />
+      {!!query.data.warnings?.length && <span className="text-xs text-warn">{t('history.partial')}</span>}
+    </div>
+  );
+}
+
+function HostHistory({ device, range }: { device: Device; range: TimeRange }) {
+  const { t } = useTranslation(['devices', 'telemetry']);
+  const coverage = useQuery(coverageQuery);
+  const target = coverage.data && deviceSelector(coverage.data, device.id, 'host');
+  const bound = target && 'sel' in target ? target : undefined;
+  const panels = useQuery({ ...panelsQuery('host', bound?.schema), enabled: !!bound && !coverage.data?.error && !coverage.isError });
+  if (coverage.isError || coverage.data?.error) return <BlockError className="p-0!" message={coverage.data?.error
+    ? errorText(coverage.data.error_code, coverage.data.error_params, coverage.data.error) : errorMessage(coverage.error)} onRetry={() => void coverage.refetch()} />;
+  if (target && 'unshown' in target) return <p className="text-xs text-muted">{t(`metrics.unshown.${target.unshown}`, { object: t('metrics.object.host') })}</p>;
+  if (panels.isError) return <BlockError className="p-0!" message={errorMessage(panels.error)} onRetry={() => void panels.refetch()} />;
+  if (!bound || !panels.data) return <div role="status" aria-label={t('common:loading')} className="ui-skeleton h-16 rounded-md" />;
+  return (
+    <div className="grid min-w-0 items-start gap-3 @[540px]:grid-cols-3 @[540px]:gap-6">
+      {hostPanels.slice(0, 3).map(id => {
+        const panel = panels.data.items?.find(item => item.id === id && item.unit === 'percent');
+        return panel ? <HostTrend key={id} panel={panel} range={range} sel={bound.sel}
+          mount={id === 'disk_usage' ? device.metrics?.disk_mountpoint : undefined} />
+          : <span key={id} className="text-xs text-muted">{t('history.unsupported', { metric: t(`telemetry:metrics.panels.${id}`) })}</span>;
+      })}
+    </div>
+  );
+}
+
 /** Edge readings and report times are snapshots, independent of the telemetry time picker. */
-export function ResourceSnapshot({ device, now }: { device: Device; now: string }) {
+export function ResourceSnapshot({ device, now, range, picker }: { device: Device; now: string; range: TimeRange; picker: React.ReactNode }) {
   const { t } = useTranslation('devices');
+  const timezone = useTimezone();
   const times = (
     <FactList layout="inline" className="text-xs" facts={[
       { label: t('info.lastSeen'), value: device.last_seen_at ? <ObservedTime at={device.last_seen_at} now={now} /> : t('values.never') },
@@ -98,6 +151,16 @@ export function ResourceSnapshot({ device, now }: { device: Device; now: string 
   return (
     <HomePanel title={t('detail.usage')} action={times}>
       <div className="px-4 py-3"><UsageReadings device={device} /></div>
+      <div className="space-y-2 border-t border-line px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <h3 className="text-[13px] font-medium">{t('history.title')}</h3>
+            <span className="text-xs tabular-nums text-muted">{formatTime(range.start * 1000, timezone, 'date')} – {formatTime(range.end * 1000, timezone, 'date')} {timezone}</span>
+          </div>
+          {picker}
+        </div>
+        <HostHistory device={device} range={range} />
+      </div>
     </HomePanel>
   );
 }

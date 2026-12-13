@@ -4,6 +4,7 @@ import { matchPath, Navigate, useLocation } from 'react-router';
 import i18n from '../i18n';
 import { IncidentsPage } from '../pages/incidents/IncidentsPage';
 import { incidentDetailQuery, incidentReportsQuery } from '../pages/incidents/detailQueries';
+import { topologyMapQuery } from '../pages/topology/map/api';
 import { lazyRetry as lazy } from './ErrorBoundary';
 
 /** Load first-render translations alongside the matched page chunk, after the access check. */
@@ -13,7 +14,10 @@ export function usePageTranslations() {
   useEffect(() => {
     const incident = matchPath('/incidents/:id', pathname);
     if (pathname === '/') void i18n.loadNamespaces('home');
-    else if (matchPath('/services/*', pathname)) void i18n.loadNamespaces('telemetry');
+    else if (matchPath('/topology', pathname)) {
+      void client.prefetchQuery(topologyMapQuery(null));
+      void i18n.loadNamespaces(['topology', 'topoRules']);
+    } else if (matchPath('/services/*', pathname)) void i18n.loadNamespaces('telemetry');
     else if (matchPath('/devices/hosts/:id', pathname)) void i18n.loadNamespaces(['devices', 'silences', 'terminal', 'topology', 'restarts']);
     else if (matchPath('/devices/*', pathname)) void i18n.loadNamespaces('devices');
     else if (matchPath('/incidents', pathname)) void i18n.loadNamespaces(['incidents', 'investigate']);

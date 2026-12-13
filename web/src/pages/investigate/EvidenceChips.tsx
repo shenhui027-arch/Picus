@@ -1,11 +1,31 @@
 import { createContext, useContext, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { cx } from '../../ui/cx';
 import { CitationChip, CitationChipGroup } from '../evidence/CitationChip';
 import type { EvidenceItem } from '../evidence/EvidenceDrawer';
+import { usePageRenderContext } from '../reports/blocks/RichText';
+import { inlineReferenceParts } from '../reports/format';
 
 export type ResolveEvidence = (code: string, citedText?: string) => EvidenceItem | null;
 
 export const InvestigateEvidenceContext = createContext<ResolveEvidence>(() => null);
+
+/** Only citations actually present in this report can jump to an evidence row. */
+export function CitedText({ text }: { text: string }) {
+  const { t } = useTranslation('investigate');
+  const { sources, onInspectRef } = usePageRenderContext();
+  return inlineReferenceParts(text).map(({ text, ref }, index) =>
+    ref && onInspectRef && sources.get(ref)?.finding !== undefined ? (
+      <button
+        key={index}
+        type="button"
+        className="rounded-sm font-mono text-[0.92em] font-medium text-accent-fg underline underline-offset-2"
+        aria-label={t('panel.locateEvidence', { ref })}
+        onClick={() => onInspectRef(ref)}
+      >{ref}</button>
+    ) : text,
+  );
+}
 
 /** Single citation chip wired to the current investigation report's evidence & steps. */
 export function InvestigateCitationChip({ code, citedText }: { code: string; citedText?: string }): ReactNode {

@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Expand, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../../ui';
@@ -318,6 +318,7 @@ export function BlockFold({
   count,
   badge,
   defaultOpen = false,
+  openRequest,
   tone = 'neutral',
   borderless = false,
   children,
@@ -326,16 +327,17 @@ export function BlockFold({
   count?: number;
   badge?: ReactNode;
   defaultOpen?: boolean;
+  openRequest?: object | null;
   tone?: 'neutral' | 'warn' | 'ok';
   borderless?: boolean;
   children: ReactNode;
 }) {
   const { staticMode, highlightedEvidence } = usePageRenderContext();
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(defaultOpen || Boolean(openRequest));
   const panelId = useId();
-  useEffect(() => {
-    if (defaultOpen) setOpen(true);
-  }, [defaultOpen, highlightedEvidence]);
+  useLayoutEffect(() => {
+    if (defaultOpen || openRequest) setOpen(true);
+  }, [defaultOpen, highlightedEvidence, openRequest]);
   const titleColor = tone === 'warn' ? 'text-warn' : tone === 'ok' ? 'text-ok' : 'text-muted';
   const wrapClass = borderless ? 'border-t border-line pt-2' : 'rounded-lg border border-panel-2 bg-bg/40';
   const headStaticClass = borderless

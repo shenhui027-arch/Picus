@@ -4,7 +4,7 @@
 
 ## 安装和使用
 
-把安装包放在项目目录，执行 `npm install ./picus-ui-0.4.0.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
+把安装包放在项目目录，执行 `npm install ./picus-ui-0.5.0.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
 
 ```tsx
 import { useState } from 'react';
@@ -36,6 +36,10 @@ export default function Example() {
 | Pagination | 页码从 1 开始，使用 `page/pageCount/onPageChange`。上页、下页、导航区名称由调用方提供。 |
 | Badge、StatusDot、DataState、Notice、Skeleton | 状态文字由调用方提供。缺失、空结果、错误、加载和过期分别用 missing、empty、error、loading、stale。保留旧数据时应标明更新时间，并提供重试。 |
 | DetailHeader、Disclosure、Timeline、TimelineItem、SeriesLegend | 详情支持标题级别、标题旁的 `status`、元信息和操作插槽。折叠保留内容状态。图例由宿主持有选择，单选隔离某系列，再次点击返回 null，显示全部。 |
+| TrendLine | 按真实时间间隔绘制单条趋势。传入升序的 `[时间, 数值或 null]` 序列 `points`、首尾采样时间 `range` 和同单位正步长 `step`。缺失或超过一个步长的间隔断线，单个样本保留为点。提供 `label`、`formatTime`、`formatValue`、`gapLabel`、`missing`。鼠标悬停、触摸拖动或方向键逐点读数。可选 `bounds` 指定最小显示范围。 |
+| StateTimeline | 传入 `label` 和按显示顺序排列的 `items`。每项包含唯一的 `key`、`time`、`status`，可配 `tone` 和 `detail`。宿主决定状态及其证据。 |
+| CountFilter | 受控的单选筛选组。沿用 Segmented 的键盘操作，每个选项另带 `count`，零值仍显示。 |
+| DetailTable | 传入 `label`、`rows`、`rowKey`、`columns` 和 `missing`。每列包含 `key`、`label` 和 `render`，表头与内容共享 `align` 和 `className`，可选 `sort` 与 `onSort`。宿主管理排序、筛选和详情选择，空值使用缺失提示。 |
 | DetailGrid | 使用 `fields` 描述详情字段。每项包含 `label`、`value`，可选 `key`、补充说明 `note` 和整行展示的 `fullWidth`。仅当值为 null 或 undefined 时使用 `missing`。内容宽度达到 560px 时排成两列，小于 260px 时标签在值上方。 |
 | CheckList | 传入 `items`，每项包含唯一的 `key`、核查对象 `label`、带文字的结果 `status` 和可选依据 `detail`。空数组不渲染。由宿主判断采集是否完整，并通过 `aria-label` 为列表命名。 |
 | FactList | 用原生 dl 配对展示字段。传入 facts 数组，每项含 label、value 和可选的稳定 key。默认 aligned 对齐多行，inline 适合紧凑摘要，标签和值一起换行。空数组不占位，缺失值请显式传入 MissingValue。 |
@@ -84,6 +88,6 @@ pnpm ui:pack
 pnpm ui:preview
 ```
 
-- `ui:dev` 启动独立文档站。`ui:preview` 生成可直接打开的 `ui-preview/index.html`，可用 `#review` 定位事件复核，用 `#checks` 对比完整和部分采集的实例详情，或用 `#evidence` 查看可切换指标、日志和缺失追踪的故障组示例。
+- `ui:dev` 启动独立文档站。`ui:preview` 生成可直接打开的 `ui-preview/index.html`，可用 `#history` 试用可筛选、排序的实例趋势和状态变化，用 `#review` 定位事件复核，用 `#checks` 对比完整和部分采集的实例详情，或用 `#evidence` 查看可切换指标、日志和缺失追踪的故障组示例。
 - `ui:build` 单独编译 ESM 和类型。`ui:pack` 会重新构建，在 web 目录生成版本化的 tgz。安装包不含演示页、测试、服务端或 React 副本。
-- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.4.0.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。
+- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.5.0.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。

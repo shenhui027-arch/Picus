@@ -125,6 +125,7 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
   const spinTimer = useRef<number>(undefined);
   useEffect(() => () => window.clearTimeout(spinTimer.current), []);
 
+  const picker = <TimeRangePicker seconds={seconds} fixed={fixed} onChange={setWindow} onFixed={setWindow} />;
   const host = hostNameOf(device);
   const iso = useMemo(() => tab === 'telemetry' ? rangeToIso(range) : undefined, [tab, range]);
   const subject = { kind: 'device' as const, id: String(device.id), name: device.name, range: iso };
@@ -156,7 +157,7 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
           k[0] === 'assets' ||
           k[0] === 'restarts' ||
           k[0] === 'host-security' ||
-          (tab === 'telemetry' && k[0] === 'telemetry' && !(reprobe && k[1] === 'capabilities') &&
+          ((tab === 'overview' || tab === 'telemetry') && k[0] === 'telemetry' && !(reprobe && k[1] === 'capabilities') &&
             // A moving window gets fresh query keys. Do not also fetch the old window.
             (!moving || !(k[1] === 'logs' || (k[1] === 'metrics' && k[2] === 'range')))),
       }),
@@ -195,7 +196,7 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
         </TabsList>
         <TabsContent value="overview" className={columns}>
           <div className="flex min-w-0 flex-col gap-4">
-            <ResourceSnapshot device={device} now={now} />
+            <ResourceSnapshot device={device} now={now} range={range} picker={picker} />
             <HostWorkloads deviceId={device.id} offline={device.status === 'offline'} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
@@ -208,7 +209,7 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
         </TabsContent>
         <TabsContent value="telemetry" className="space-y-4">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-            <TimeRangePicker seconds={seconds} fixed={fixed} onChange={setWindow} onFixed={setWindow} />
+            {picker}
             <span className="text-xs tabular-nums text-muted">
               {!fixed && `${formatTime(range.start * 1000, timezone, 'date')} – ${formatTime(range.end * 1000, timezone, 'date')} `}
               {timezone}

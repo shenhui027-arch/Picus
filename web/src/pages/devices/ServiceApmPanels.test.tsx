@@ -5,8 +5,10 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { ApmLatencyResult, ApmRedList, ApmRedRow } from '../telemetry/apmApi';
+import { TooltipProvider } from '../../ui';
 import { EdgePanel } from '../topology/EdgePanel';
 import { sampleGraph } from '../topology/testdata';
+import { instanceChanges, InstanceHistory } from './InstanceHistory';
 import { HeroSummaryStrip, requestRateSeries, ServiceEndpointsTab, ServiceInstancesTab, ServiceLatencyGrid, TopEndpointsPair } from './ServiceApmPanels';
 
 const historicalSummary: ApmLatencyResult = {
@@ -202,4 +204,60 @@ it('requests time series for both the service and call-edge charts', async () =>
     ['checkout', null, null, '0'],
     [null, sourceLabel, targetLabel, '0'],
   ]);
+});
+
+it('separates missing buckets, idle traffic and observed error changes without extending a previous state', () => {
+  const result = instanceChanges({
+    ...historicalSummary, window: [10_000, 435_000], step: 60,
+    series: {
+      ...historicalSummary.series,
+      requests: [[75_000, 12], [135_000, 21], [255_000, 0], [315_000, 10], [375_000, 30], [435_000, 14]],
+      error_rate: [[75_000, 0], [135_000, 0], [255_000, null], [375_000, 0.01], [435_000, 0.05]],
+    },
+  });
+  expect(result.first).toBe(75_000);
+  expect(result.changes.map(({ at, band, rate }) => [at, band, rate])).toEqual([
+    [435_000, 'high', 0.05], [375_000, 'elevated', 0.01], [315_000, 'noRate', null],
+    [255_000, 'noTraffic', null], [195_000, 'noSamples', null], [75_000, 'low', 0],
+  ]);
+});
+
+it('loads history only for the exact service identity and instance in the requested range', async () => {
+  const client = new QueryClient();
+  const selector = { service: 'worker', environment: 'prod', namespace: 'orders', instance: 'worker:2' };
+  renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <InstanceHistory selector={selector} range={{ start: 100, end: 400 }} />
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+  const fetchApi = vi.fn(async (_path: string) => Response.json(historicalSummary));
+  vi.stubGlobal('fetch', fetchApi);
+  try {
+    await client.getQueryCache().getAll().find(q => q.queryKey.includes('instance'))!.fetch();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  const target = new URL(fetchApi.mock.calls[0][0], 'http://localhost');
+  expect(Object.fromEntries(target.searchParams)).toEqual({ ...selector, start: '100', end: '400', summary: '0' });
+});
+
+it('keeps a partial instance response readable and never iterates a zero-length bucket', () => {
+  const client = new QueryClient();
+  const render = (step: number) => {
+    client.setQueryData(['telemetry', 'apm', 'latency', 'instance', 'worker', '', '', 'worker:2', 100, 160], {
+      ...historicalSummary, step, series: { requests: null, error_rate: [[160_000, 0.08]] },
+    });
+    return renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <TooltipProvider><InstanceHistory selector={{ service: 'worker', instance: 'worker:2' }} range={{ start: 100, end: 160 }} /></TooltipProvider>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+  };
+  expect(render(60)).toContain('8%');
+  expect(render(0)).toContain(i18n.t('devices:service.apm.noChartData'));
+  expect(instanceChanges({ ...historicalSummary, step: 0 }).changes).toEqual([]);
 });

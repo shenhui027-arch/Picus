@@ -84,7 +84,7 @@ func (m *Module) countNavPage(ctx context.Context, key string, user auth.User) (
 		item.Counts = map[string]int{"total": total}
 		return item, err
 	case "reports":
-		_, total, err = m.deps.Investigations.SearchReports(ctx, "", 0)
+		total, err = m.deps.VisibleReports(ctx, user)
 	case "assistant":
 		_, total, err = m.deps.Assistant.SearchConversations(ctx, user, "", 0)
 	case "approvals":

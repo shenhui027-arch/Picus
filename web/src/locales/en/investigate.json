@@ -571,6 +571,7 @@
     "algorithmTopLabel": "Algorithm top pick",
     "faultTimeline": "Investigation timeline",
     "jumpToEvidence": "Evidence",
+    "locateEvidence": "Locate evidence {{ref}}",
     "jumpToGaps": "Gaps",
     "jumpToChecks": "Checks",
     "candidate": "Proposed root cause",

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"net/http"
@@ -13,6 +14,24 @@ import (
 )
 
 const consoleGzipCacheLimit = 16 << 20
+
+// WriteLargeJSON answers with a large JSON body and negotiates gzip for GET requests.
+func WriteLargeJSON(w http.ResponseWriter, r *http.Request, value any) {
+	h := w.Header()
+	h.Add("Vary", "Accept-Encoding")
+	if r.Method != http.MethodGet || h.Get("Content-Encoding") != "" || !acceptsGzip(r.Header.Values("Accept-Encoding")) {
+		WriteJSON(w, http.StatusOK, value)
+		return
+	}
+
+	writer, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Content-Encoding", "gzip")
+	h.Del("Content-Length")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(writer).Encode(value)
+	_ = writer.Close()
+}
 
 func (s *Server) serveGzipAsset(w http.ResponseWriter, r *http.Request, name string, info fs.FileInfo) bool {
 	ext := path.Ext(name)

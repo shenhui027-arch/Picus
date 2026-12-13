@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import common from '../../locales/en/common.json';
 import devices from '../../locales/en/devices.json';
+import telemetry from '../../locales/en/telemetry.json';
 import topology from '../../locales/en/topology.json';
 import ui from '../../locales/en/ui.json';
 import { TooltipProvider } from '../../ui';
@@ -13,6 +14,7 @@ import type { Device, HostContainers, MiddlewareInstance } from './api';
 import { ContainersPanel } from './ContainersPanel';
 import { DevicesPage } from './DevicesPage';
 import { formatAt } from './format';
+import { ResourceSnapshot } from './HostMetrics';
 import { UsageSection } from './HostSections';
 
 vi.mock('../../i18n', async () => {
@@ -175,4 +177,43 @@ it('counts recorded container states beyond the preview and marks retained rows 
     expect(history).toContain(i18n.t('devices:containers.wasRunning', { count: 12 }));
     expect(history).not.toContain(devices.containers.unknown);
   }
+});
+
+it('keeps host snapshots separate from historical readings and matches the exact mount point', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { common, devices, telemetry } } });
+  const client = new QueryClient();
+  const device = { ...host, metrics: { at: now, cpu_percent: 10, memory_percent: 0, disk_percent: 40, disk_mountpoint: '/data' } };
+  const render = (state: 'bound' | 'ambiguous') => {
+    client.setQueryData(['telemetry', 'capabilities'], {
+      objects: [{ object: 'host', status: 'available' }],
+      hosts: [{ device_id: 27, state, schema: 'node_exporter', label: 'instance', value: 'hadoop102' }],
+    });
+    return renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter><TooltipProvider>
+            <ResourceSnapshot device={device} now={now} picker={null} range={{ start: 100, end: 200 }} />
+          </TooltipProvider></MemoryRouter>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+  };
+  client.setQueryData(['telemetry', 'metrics', 'panels', 'host', 'node_exporter'], {
+    items: [{ id: 'disk_usage', query: 'disk{$sel}', title: 'Disk', unit: 'percent' }],
+  });
+  client.setQueryData(['telemetry', 'metrics', 'range', 'disk{instance="hadoop102"}', 100, 200], {
+    step: 50, items: [
+      { labels: { mountpoint: '/' }, points: [[100_000, 91]] },
+      { labels: { mountpoint: '/data' }, points: [[100_000, 78], [200_000, 25]] },
+    ],
+  });
+  const html = render('bound');
+  expect(html).toContain('40%');
+  expect(html).toContain('25%');
+  expect(html).not.toContain('91%');
+  expect(html).toContain(devices.history.gap);
+  const ambiguous = render('ambiguous');
+  expect(ambiguous).toContain(devices.metrics.unshown.ambiguous);
+  expect(ambiguous).not.toContain('25%');
 });
