@@ -5,7 +5,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { MissingValue, TimeLabel } from '../../../packages/ui/src/data.js';
 import { formatDateTime, formatDuration } from '../../lib/format';
-import { useTimezone } from '../../lib/session';
+import { useMe, useTimezone } from '../../lib/session';
 import { Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui';
 import { reportTone } from '../investigate/reportTone';
 import { actionPageSize, postmortemPath, useActionItems, usePostmortemStatuses } from '../postmortem/api';
@@ -75,9 +75,16 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
   const severity = severities.find(value => value === params.get('severity')) ?? '';
   const requestedPage = Number(params.get('page'));
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
-  const actionStatus = ['open', 'done', 'overdue'].find(value => value === params.get('action_status')) ?? '';
-  const owner = params.get('owner') ?? '';
-  const actions = useActionItems({ status: actionStatus, owner, page }, isActions);
+  const { data: me } = useMe();
+  const username = me && me.id > 0 ? (me.username ?? '').trim() : '';
+  const actionStatus = ['open', 'done', 'overdue', 'due_soon', 'mine'].find(value => value === params.get('action_status')) ?? '';
+  const mine = actionStatus === 'mine';
+  const owner = mine ? '' : (params.get('owner') ?? '').trim();
+  const exactOwner = !!owner && params.get('owner_exact') === 'true';
+  const actions = useActionItems({
+    status: actionStatus, owner, page, exactOwner: exactOwner || undefined, userId: mine ? me?.id : undefined,
+  }, isActions && (!mine || !!username));
+  const resetActions = () => update({ owner: '', owner_exact: '', action_status: '', page: '' });
   const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page }, view === 'incidents');
   // Nothing in progress under the default view: the most recent incidents fill the page instead of an empty box.
   const calm = !groups.isPlaceholderData && view === 'incidents' && status === defaultStatus && severity === '' && page === 1 && groups.data?.total === 0;
@@ -375,7 +382,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
       <PinnedPage
         scroll={inConfig ? 'page' : 'card'}
         fill={paged}
-        scrollKey={`${view}:${page}`}
+        scrollKey={isActions ? JSON.stringify([view, page, actionStatus, owner, exactOwner]) : `${view}:${page}`}
         footer={paged && <Pagination page={page} pageSize={size} total={total} onPage={value => update({ page: String(value) })} />}
         header={(
           <>
@@ -425,7 +432,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
                   <TabsTrigger key={key} value={key}>{t(`views.${key}`)}</TabsTrigger>
                 ))}
               </TabsList>
-              {isActions ? <ActionFilters key={owner} status={actionStatus} owner={owner} /> : !settingViews.includes(view) && (
+              {isActions ? <ActionFilters key={owner} status={actionStatus} owner={owner} exactOwner={exactOwner} username={username} /> : !settingViews.includes(view) && (
                 <div className="incident-filters">
                   {!isAlerts && (
                     <FilterSelect
@@ -530,8 +537,12 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
           </>
         </TabsContent>
         <TabsContent value="actions" className="@container page-enter !pt-0">
-          {isActions && <ActionItemsTable query={actions} filtered={!!(actionStatus || owner)} returnRow={returnRow}
-            reset={() => update({ owner: '', action_status: '', page: '' })} />}
+          {isActions && (mine && !username
+            ? <EmptyState title={tReview('followUps.noIdentity')} action={
+              <Button size="sm" onClick={resetActions}>{t('list.reset')}</Button>
+            } />
+            : <ActionItemsTable query={actions} status={actionStatus} filtered={!!(actionStatus || owner)}
+              returnRow={returnRow} reset={resetActions} />)}
         </TabsContent>
         <TabsContent value="rules" className="page-enter !pt-0">
           {view === 'rules' && <AlertRulesSection embedded />}

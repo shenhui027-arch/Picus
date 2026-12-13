@@ -1,48 +1,81 @@
-import { RotateCcw, Search } from 'lucide-react';
+import { RotateCcw, Search, X } from 'lucide-react';
 import { useEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Badge, Button, EmptyState, FilterSelect, IconButton, Input, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Badge, Button, EmptyState, FilterSelect, IconButton, Input, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { postmortemPath, type ActionRow, type useActionItems } from '../postmortem/api';
 import { useIncidentOrigin } from './origin';
 
-export function ActionFilters({ status, owner }: { status: string; owner: string }) {
-  const { t } = useTranslation('postmortem');
-  const { t: list } = useTranslation('incidents');
+function useActionFilter() {
   const [params, setParams] = useSearchParams();
-  const [input, setInput] = useState(owner);
-  const apply = (value: string, name: string) => {
+  return (status: string, owner: string, exact = false) => {
     const next = new URLSearchParams(params);
     next.delete('page');
-    if (value) next.set('action_status', value);
+    if (status) next.set('action_status', status);
     else next.delete('action_status');
-    if (name.trim()) next.set('owner', name.trim());
+    if (owner.trim()) next.set('owner', owner.trim());
     else next.delete('owner');
-    setInput(name.trim());
+    if (exact) next.set('owner_exact', 'true');
+    else next.delete('owner_exact');
     setParams(next);
   };
+}
+
+export function ActionFilters({ status, owner, exactOwner, username }: {
+  status: string; owner: string; exactOwner: boolean; username: string;
+}) {
+  const { t } = useTranslation('postmortem');
+  const { t: list } = useTranslation('incidents');
+  const apply = useActionFilter();
+  const [input, setInput] = useState(owner);
+  const mine = status === 'mine';
+  if (mine && !username) return null;
   return (
-    <form role="search" className="incident-filters" onSubmit={event => { event.preventDefault(); apply(status, input); }}>
-      <FilterSelect label={list('filters.status')} value={status} onChange={value => apply(value, input)}
-        options={[
-          { value: '', label: list('filters.all') },
-          { value: 'overdue', label: t('items.overdue') },
-          { value: 'open', label: t('followUps.open') },
-          { value: 'done', label: t('history.status.done') },
-        ]} />
-      <div className="relative w-44 max-w-full">
-        <Input type="search" value={input} maxLength={100} className="pe-9"
-          aria-label={t('items.owner')} placeholder={t('followUps.owner')}
-          onChange={event => {
-            setInput(event.target.value);
-            if (!event.target.value && owner) apply(status, '');
-          }} />
-        <IconButton type="submit" label={t('followUps.owner')} className="absolute end-0.5 top-0.5">
-          <Search size={15} aria-hidden />
-        </IconButton>
-      </div>
+    <form role="search" className="incident-filters" onSubmit={event => {
+      event.preventDefault();
+      if (!mine && !exactOwner) apply(status, input);
+    }}>
+      {username && (
+        <Tooltip disabled={mine} content={t('followUps.mineHint', { username })}>
+          <Button aria-pressed={mine} variant={mine ? 'primary' : 'secondary'}
+            onClick={() => { setInput(''); apply(mine ? '' : 'mine', ''); }}>
+            {t('followUps.mine')}
+          </Button>
+        </Tooltip>
+      )}
+      {mine ? (
+        <span className="text-xs text-muted [overflow-wrap:anywhere]">{t('followUps.mineHint', { username })}</span>
+      ) : (
+        <>
+          <FilterSelect label={list('filters.status')} value={status} onChange={value => apply(value, exactOwner ? owner : input, exactOwner)}
+            options={[
+              { value: '', label: list('filters.all') },
+              { value: 'open', label: t('history.status.open') },
+              { value: 'overdue', label: t('items.overdue') },
+              { value: 'due_soon', label: t('followUps.dueSoon') },
+              { value: 'done', label: t('history.status.done') },
+            ]} />
+          {exactOwner ? (
+            <Button className="max-w-full" aria-label={t('followUps.clearOwner', { owner })} onClick={() => apply(status, '')}>
+              <span className="truncate">{t('items.owner')} · {owner}</span><X size={14} aria-hidden />
+            </Button>
+          ) : (
+            <div className="relative w-44 max-w-full @max-[480px]:flex-[1_1_136px]">
+              <Input type="search" value={input} maxLength={100} className="pe-9"
+                aria-label={t('items.owner')} placeholder={t('followUps.owner')}
+                onChange={event => {
+                  setInput(event.target.value);
+                  if (!event.target.value && owner) apply(status, '');
+                }} />
+              <IconButton type="submit" label={t('followUps.owner')} className="absolute end-0.5 top-0.5">
+                <Search size={15} aria-hidden />
+              </IconButton>
+            </div>
+          )}
+        </>
+      )}
       {(status || owner) && (
-        <Button size="sm" type="button" variant="ghost" onClick={() => apply('', '')}>
+        <Button size="sm" variant="ghost" onClick={() => { setInput(''); apply('', ''); }}>
           <RotateCcw size={13} aria-hidden />{list('list.reset')}
         </Button>
       )}
@@ -57,8 +90,9 @@ function actionKey({ postmortem_id, item }: ActionRow) {
   return JSON.stringify([postmortem_id, item.text, item.owner, item.due, item.type]);
 }
 
-export function ActionItemsTable({ query, filtered, reset, returnRow }: {
+export function ActionItemsTable({ query, status, filtered, reset, returnRow }: {
   query: ReturnType<typeof useActionItems>;
+  status: string;
   filtered: boolean;
   reset: () => void;
   returnRow: RefObject<string | null>;
@@ -66,6 +100,7 @@ export function ActionItemsTable({ query, filtered, reset, returnRow }: {
   const { t } = useTranslation('postmortem');
   const { t: list } = useTranslation('incidents');
   const origin = useIncidentOrigin();
+  const apply = useActionFilter();
   const retry = () => void query.refetch();
   useEffect(() => {
     if (!returnRow.current || query.isFetching || !query.data) return;
@@ -85,6 +120,7 @@ export function ActionItemsTable({ query, filtered, reset, returnRow }: {
   );
   return (
     <>
+      {status === 'due_soon' && <p className="px-3 py-2 text-xs text-muted">{t('followUps.dueSoonHint')}</p>}
       {query.isError && <StaleStrip message={list('list.stale')} onRetry={retry} retryLabel={t('retry')} />}
       {query.data.total === 0 ? (
         <EmptyState title={t(filtered ? 'followUps.noMatch' : 'followUps.empty')}
@@ -100,11 +136,18 @@ export function ActionItemsTable({ query, filtered, reset, returnRow }: {
           </Tr></THead>
           <TBody>
             {query.data.items.map((row, index) => {
-              const { item, incident_id, postmortem_id, episode_number, title, service, overdue } = row;
-              const owner = item.owner.trim() || t('history.unassigned');
+              const { item, incident_id, postmortem_id, episode_number, title, service, overdue, due_soon } = row;
+              const name = item.owner.trim();
+              const owner = name ? (
+                <button type="button" className="relative z-10 min-h-6 max-w-full cursor-pointer text-start text-accent-fg underline-offset-2 hover:underline focus-visible:underline"
+                  aria-label={t('followUps.onlyOwner', { owner: name })}
+                  onClick={() => apply(status === 'mine' ? 'open' : status, name, true)}>
+                  {name}
+                </button>
+              ) : t('history.unassigned');
               const due = item.due ? <time dateTime={item.due} className="tabular-nums">{item.due}</time> : t('items.noDue');
-              const state = <Badge tone={overdue ? 'bad' : item.status === 'done' ? 'ok' : 'neutral'}>
-                {overdue ? t('items.overdue') : t(`history.status.${item.status}`)}
+              const state = <Badge tone={overdue ? 'bad' : due_soon ? 'warn' : item.status === 'done' ? 'ok' : 'neutral'}>
+                {overdue ? t('items.overdue') : due_soon ? t('followUps.dueSoon') : t(`history.status.${item.status}`)}
               </Badge>;
               const source = episode_number == null
                 ? t('rounds.unassigned', { id: postmortem_id })
@@ -120,8 +163,12 @@ export function ActionItemsTable({ query, filtered, reset, returnRow }: {
                       {item.text}<span className="sr-only"> · {source}</span>
                     </Link>
                     {(item.type || service) && <div className="incident-meta">{[item.type && t(`items.types.${item.type}`), service].filter(Boolean).join(' · ')}</div>}
-                    {item.evidence && <p className="mt-1 whitespace-pre-wrap text-[13px] leading-5"><span className="me-2 text-muted">{t('items.evidence')}</span>{item.evidence}</p>}
-                    <div className="incident-compact">{state}<span>{owner}</span>{due}</div>
+                    {item.evidence && (
+                      <p className="relative z-10 mt-1 w-fit max-w-full cursor-text select-text whitespace-pre-wrap text-[13px] leading-5">
+                        <span className="me-2 text-muted">{t('items.evidence')}</span>{item.evidence}
+                      </p>
+                    )}
+                    <div className="incident-compact">{state}{owner}{due}</div>
                     <div className="incident-compact">{source} · {title}</div>
                   </Td>
                   <Td className={wide}>{source}<div className="incident-meta">{title}</div></Td>

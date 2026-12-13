@@ -92,7 +92,13 @@
     }
   },
   "followUps": {
-    "open": "Incomplete",
+    "dueSoon": "Due soon",
+    "dueSoonHint": "Open items due today or in the next 7 days, in the site time zone.",
+    "mine": "My tasks",
+    "mineHint": "Owner must exactly match your username {{username}}",
+    "noIdentity": "Unable to verify your username",
+    "onlyOwner": "Show only items owned by {{owner}}",
+    "clearOwner": "Clear owner filter for {{owner}}",
     "loading": "Loading follow-ups",
     "failed": "Couldn’t load follow-ups",
     "empty": "No follow-ups in confirmed postmortems",
