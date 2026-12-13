@@ -74,9 +74,10 @@ func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, user auth.U
 
 	status := query.Get("status")
 	switch status {
-	case "", "open", "done", "overdue", "due_soon", "mine", "review_due", "review_overdue":
+	case "", "open", "done", "overdue", "due_soon", "mine", "review_due", "review_overdue",
+		"effective", "ineffective", "inconclusive", "recurring", "unavailable":
 	default:
-		m.fail(w, r, invalid("status 只能是 open、done、overdue、due_soon、mine、review_due、review_overdue 或留空"))
+		m.fail(w, r, invalid("status 只能是 open、done、overdue、due_soon、mine、review_due、review_overdue、effective、ineffective、inconclusive、recurring、unavailable 或留空"))
 		return
 	}
 	owner := strings.TrimSpace(query.Get("owner"))
@@ -93,11 +94,15 @@ func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, user auth.U
 		}
 	}
 
-	filter := actionFilter{Status: status, Owner: owner, Offset: offset, Today: time.Now().In(m.deps.Location)}
+	filter := actionFilter{
+		Status: status, Owner: owner, Service: strings.TrimSpace(query.Get("service")),
+		OwnerKind: query.Get("owner_kind"), Offset: offset, Today: time.Now().In(m.deps.Location),
+	}
 	if status == "mine" {
 		username := strings.TrimSpace(user.Username)
-		if query.Has("owner") || query.Has("owner_exact") || user.ID <= 0 || username == "" {
-			m.fail(w, r, invalid("status=mine 需要登录用户，且不能指定 owner 或 owner_exact"))
+		if query.Has("owner") || query.Has("owner_exact") || query.Has("owner_kind") || query.Has("owner_user_id") ||
+			user.ID <= 0 || username == "" {
+			m.fail(w, r, invalid("status=mine 需要登录用户，且不能指定 owner、owner_exact、owner_kind 或 owner_user_id"))
 			return
 		}
 		filter.Status = "open"
@@ -118,12 +123,35 @@ func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, user auth.U
 			return
 		}
 	}
-	items, total, err := readActionItems(r.Context(), m.pool, filter)
+	switch filter.OwnerKind {
+	case "user", "team", "text":
+		if !filter.ExactOwner {
+			m.fail(w, r, invalid("owner_kind 需要指定 owner 和 owner_exact=true"))
+			return
+		}
+	case "":
+	default:
+		m.fail(w, r, invalid("owner_kind 只能是 user、team、text 或留空"))
+		return
+	}
+	if filter.OwnerKind == "user" {
+		id, err := strconv.ParseUint(query.Get("owner_user_id"), 10, 63)
+		if err != nil || id == 0 {
+			m.fail(w, r, invalid("owner_kind=user 需要指定正整数 owner_user_id"))
+			return
+		}
+		filter.OwnerUserID = int64(id)
+	} else if query.Has("owner_user_id") {
+		m.fail(w, r, invalid("owner_user_id 仅用于 owner_kind=user"))
+		return
+	}
+
+	items, total, summary, err := readActionItems(r.Context(), m.pool, filter)
 	if err != nil {
 		m.fail(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "summary": summary})
 }
 
 func (m *Module) byIncident(w http.ResponseWriter, r *http.Request, user auth.User) {

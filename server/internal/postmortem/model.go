@@ -92,9 +92,23 @@ type ActionReview struct {
 type actionFilter struct {
 	UserID        int64
 	Status, Owner string
+	Service       string
+	OwnerKind     string
+	OwnerUserID   int64
 	ExactOwner    bool
 	Today         time.Time
 	Offset        int
+}
+
+type actionSummary struct {
+	Total         int `json:"total"`
+	ReviewDue     int `json:"review_due"`
+	ReviewOverdue int `json:"review_overdue"`
+	Effective     int `json:"effective"`
+	Ineffective   int `json:"ineffective"`
+	Inconclusive  int `json:"inconclusive"`
+	Recurring     int `json:"recurring"`
+	Unavailable   int `json:"unavailable"`
 }
 
 type recurrence struct {
