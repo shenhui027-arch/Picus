@@ -33,7 +33,7 @@ export function HistoryExample() {
         ]} />
       </FilterBar>
       <DetailTable label="实例" rows={shown} rowKey={row => row.name} missing="—" columns={[
-        { key: 'name', label: '实例', render: row => <Button size="sm" aria-pressed={active === row} onClick={() => setSelected(row)}>{row.name}</Button> },
+        { key: 'name', label: '实例', render: row => <Button size="sm" variant={active === row ? 'primary' : 'secondary'} aria-pressed={active === row} onClick={() => setSelected(row)}>{row.name}</Button> },
         { key: 'count', label: '请求数', align: 'right', render: row => row.requests,
           sort: descending ? 'descending' : 'ascending', onSort: value => setDescending(value === 'descending') },
         { key: 'errors', label: '错误率', align: 'right', render: row => row.errors === null ? null : `${row.errors * 100}%` },
