@@ -6,6 +6,8 @@ python tools/web-perf.py --base http://127.0.0.1:15380 --rounds 5 --out baseline
 加 --report 1 --version 1 可同时测量指定报告的最新页和历史版本。正文块出现后点击返回画廊。
 加 --incident 5 可测量已有调查证据的事件。等证据行可见后点击展开，记录展开状态生效的时间。
 加 --services 测量首个服务链接出现和点击跳转。--max-long-task-ms 限制各入口首屏长任务累计耗时的中位数。
+加 --min-services 1000 核验演练规模和报告导航计数，自动测服务页。--screenshots 目录 在计时后另存两种视口的首屏。
+截图可能含业务信息，只应在隔离演练库中使用。结果中的拓扑时序仅记录接口类别、耗时和字节数。
 可用 --max-js-kib 640 --max-data-ms 2500 检查每页中位数，比较时只约束新版。超出预算时仍写结果并返回非零。
 
 data_ms 为导航至首个业务目标在视口中可见的帧，click_ms 为实际收到可信点击的时间，
@@ -21,6 +23,7 @@ import json
 import os
 import re
 import statistics
+import time
 from contextlib import suppress
 from pathlib import Path
 
@@ -98,23 +101,83 @@ def login(browser, base, password):
         context.close()
 
 
+def readonly_context(browser, base, cookies, viewport=VIEWPORT, theme="dark"):
+    context = browser.new_context(viewport=viewport, locale="zh-CN", color_scheme=theme,
+                                  reduced_motion="reduce", service_workers="block")
+    context.add_cookies(cookies)
+
+    def read_only(route):
+        if route.request.method == "GET" and route.request.url.startswith(base + "/"):
+            route.continue_()
+        else:
+            route.abort()
+
+    context.route("**/*", read_only)
+    context.add_init_script("localStorage.setItem('picus.theme', " + json.dumps(theme) + ")")
+    context.add_init_script("""
+        sessionStorage.setItem('picus.skipPasswordPrompt','1');
+        localStorage.setItem('picus.lang','zh-CN');
+    """)
+    return context
+
+
+def check_fixture(browser, base, cookies, minimum):
+    context = readonly_context(browser, base, cookies)
+    try:
+        def read(path):
+            response = context.request.get(base + "/api/v1/" + path, max_redirects=0)
+            if not response.ok:
+                raise RuntimeError(f"演练接口请求异常 HTTP {response.status}")
+            return response.json()
+
+        end = int(time.time()) - 3
+        services = read(f"telemetry/services?start={end-3600}&end={end}&page=1&page_size=25")
+        nodes = sum(n["kind"] == "service" for n in read("topology/graph")["nodes"])
+        gallery = read("pages")["total"]
+        reports = read("nav/counts")["items"]["reports"]
+        return {"base": base, "services": services["total"], "topology_services": nodes, "gallery": gallery,
+                "navigation": reports.get("counts", {}).get("total") if reports["state"] == "ok" else None,
+                "dense": min(nodes, services["total"]) >= minimum and len(services["items"]) == min(25, services["total"])}
+    finally:
+        context.close()
+
+
+def capture(browser, base, cookies, targets, directory):
+    results = []
+    for width, height, theme in [(1440, 900, "dark"), (390, 844, "light")]:
+        context = readonly_context(browser, base, cookies, {"width": width, "height": height}, theme)
+        try:
+            for path, selector in targets.items():
+                page = context.new_page()
+                page.set_default_timeout(15000)
+                name = (path.strip("/").replace("/", "-") or "home") + f"-{width}-{theme}.png"
+                result = {"path": path, "file": name}
+                results.append(result)
+                errors = []
+                page.on("pageerror", lambda _: errors.append(True))
+                try:
+                    page.goto(base + path, wait_until="domcontentloaded")
+                    page.locator(selector).first.wait_for(state="visible")
+                    page.evaluate("document.fonts.ready")
+                    page.screenshot(path=directory / name, animations="disabled")
+                    result["overflow"] = page.evaluate("document.documentElement.scrollWidth - innerWidth")
+                    if errors or result["overflow"] > 1:
+                        result["failed"] = "layout" if result["overflow"] > 1 else "script"
+                except Error as exc:
+                    result["failed"] = type(exc).__name__
+                finally:
+                    page.close()
+        finally:
+            context.close()
+    return results
+
+
 def measure(browser, base, cookies, path, selector):
-    context = browser.new_context(viewport=VIEWPORT, locale="zh-CN", reduced_motion="reduce", service_workers="block")
+    context = readonly_context(browser, base, cookies)
     stage = "navigation"
     page = None
     try:
-        context.add_cookies(cookies)
-
-        def read_only(route):
-            if route.request.method == "GET" and route.request.url.startswith(base + "/"):
-                route.continue_()
-            else:
-                route.abort()
-
-        context.route("**/*", read_only)
         context.add_init_script("""
-            sessionStorage.setItem('picus.skipPasswordPrompt','1');
-            localStorage.setItem('picus.lang','zh-CN');
             window.picusLongTasks = 0;
             new PerformanceObserver(list => {
                 for (const entry of list.getEntries()) window.picusLongTasks += entry.duration;
@@ -133,7 +196,14 @@ def measure(browser, base, cookies, path, selector):
         target.click()
         stage = "effect"
         page.wait_for_function("() => window.picusPerf?.effect_ms")
-        return page.evaluate("window.picusPerf")
+        result = page.evaluate("window.picusPerf")
+        if path == "/topology":
+            result["requests"] = page.evaluate("""() => performance.getEntriesByType('resource')
+                .filter(r => ['/api/v1/topology/map', '/api/v1/topology/graph'].includes(new URL(r.name).pathname))
+                .map(r => ({kind:new URL(r.name).pathname.split('/').pop(), start_ms:Math.round(r.startTime),
+                    wait_ms:Math.round(r.responseStart-r.startTime), end_ms:Math.round(r.responseEnd),
+                    bytes:r.encodedBodySize}))""")
+        return result
     except Error as exc:
         result = {"failed": stage, "error": type(exc).__name__}
         if page and not page.is_closed():
@@ -152,6 +222,8 @@ def main():
     parser.add_argument("--report", type=int)
     parser.add_argument("--incident", type=int)
     parser.add_argument("--services", action="store_true")
+    parser.add_argument("--min-services", type=int)
+    parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--max-long-task-ms", type=int)
     parser.add_argument("--version", type=int)
     parser.add_argument("--max-js-kib", type=int)
@@ -164,7 +236,9 @@ def main():
     if any(limit is not None and limit < 1 for limit in (args.max_js_kib, args.max_data_ms, args.max_long_task_ms)):
         parser.error("性能预算须为正数")
     targets = TARGETS.copy()
-    if args.services:
+    if args.min_services is not None and args.min_services < 1:
+        parser.error("演练服务下限须为正数")
+    if args.services or args.min_services:
         targets["/services"] = 'main tbody a[href^="/services/"]'
     if args.incident is not None:
         if args.incident < 1:
@@ -192,6 +266,10 @@ def main():
                     result = measure(browser, base, cookies[base], path, selector)
                     samples.append({"round": index + 1, "base": base, "path": path, **result})
                     print(index + 1, base, path, result, flush=True)
+        # Run checks after all timed navigations so they cannot warm the application cache.
+        fixtures = [check_fixture(browser, base, cookies[base], args.min_services)
+                    for base in bases] if args.min_services else []
+        shots = capture(browser, bases[-1], cookies[bases[-1]], targets, args.screenshots) if args.screenshots else []
         browser.close()
 
     summary = []
@@ -204,7 +282,7 @@ def main():
             }
             summary.append({"base": base, "path": path, "passed": len(good), "median": medians})
     report = {"chromium": version, "viewport": VIEWPORT, "network": NETWORK, "rounds": args.rounds,
-              "summary": summary, "samples": samples}
+              "summary": summary, "samples": samples, "fixtures": fixtures, "screenshots": shots}
     limits = {}
     if args.max_js_kib:
         limits["js_bytes"] = args.max_js_kib * 1024
@@ -225,7 +303,18 @@ def main():
         report["budget"] = {"base": bases[-1], "limits": limits, "exceeded": exceeded}
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    return int(bool(exceeded) or any("failed" in sample for sample in samples))
+    invalid = False
+    for fixture in fixtures:
+        print("演练样本", fixture, flush=True)
+        if not fixture["dense"]:
+            invalid = True
+    if fixtures and fixtures[-1]["gallery"] != fixtures[-1]["navigation"]:
+        print("报告画廊与导航计数不一致")
+        invalid = True
+    for shot in shots:
+        if "failed" in shot:
+            print("截图检查失败", shot)
+    return int(bool(exceeded or invalid) or any("failed" in sample for sample in samples + shots))
 
 
 if __name__ == "__main__":

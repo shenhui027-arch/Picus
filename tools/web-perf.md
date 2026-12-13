@@ -1,0 +1,31 @@
+# 控制台性能与截图回归
+
+使用本机隔离演练站点，预先创建可读的事件、调查证据、报告及版本。测试账号通过进程环境变量 `PICUS_LAB_USERNAME` 和 `PICUS_LAB_PASSWORD` 传入。不要把密码写入参数、测试数据或截图。
+
+## 千项服务基线
+
+将 `tools/web-perf-services.py` 放进演练 Prometheus 所在的隔离容器网络。用 Python 3.10 或更新版本运行，容器内监听 8100，无需向宿主机映射端口。以服务名 `picus-perf-exporter` 为例，在演练 Prometheus 的 `scrape_configs` 中追加以下配置。
+
+```yaml
+- job_name: picus-perf
+  scrape_interval: 10s
+  static_configs:
+    - targets: ['picus-perf-exporter:8100']
+```
+
+等至少三个抓取周期，检查 `count(traces_spanmetrics_calls_total{job="picus-perf"})` 为 2000。样本由 payments、orders 各 500 个同名服务组成，包含空闲、异常、延时上报和只有客户端记录的情况。采集器只提供计数序列。拓扑测试另需确认演练站点已发现或预置相应的服务节点，避免误用空图。演练数据不能混入实际业务。
+
+## 复测
+
+在已安装 Playwright 及 Chromium 的 Python 环境执行。地址、事件 ID、报告 ID 及版本按本机样本调整。两个站点应使用同一批数据和相同的账号权限。
+
+```sh
+python tools/web-perf.py --base http://127.0.0.1:15678 \
+  --compare http://127.0.0.1:15688 --rounds 5 --min-services 1000 \
+  --incident 5 --report 1 --version 1 --max-js-kib 640 --max-data-ms 2500 \
+  --screenshots .evaltmp/perf/screens --out .evaltmp/perf/run.json
+```
+
+省略 `--compare` 可只检查一个站点。浏览器逐轮交替访问，限制为 60 毫秒延迟、10 Mbps 下行，禁用缓存。首屏时间记录业务目标首次在视口中可见的时刻。操作生效时间从导航开始计算，包含自动化等待。拓扑记录地图和关系图已完成请求的时间与压缩传输量。
+
+性能预算只约束被验版本。规模检查要求每个站点的服务清单和拓扑服务节点数均达到指定下限，另核对被验站点的报告导航数与未筛选画廊总量。计时完成后才使用 1440 px 深色和 390 px 浅色视口保存被验版本截图。任一业务操作失败、样本不够、计数不符、预算超限、截图异常或整页横向溢出时退出码非零。截图包含演练业务数据，留在本机。跨版本视觉复审时对旧版单独执行一次，使用不同的输出目录。
