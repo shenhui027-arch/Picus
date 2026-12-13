@@ -179,6 +179,27 @@ export function Skeleton({ width, height, style, className, ...props }: Skeleton
   return <span aria-hidden="true" {...props} className={cx('picus-skeleton', className)} style={{ width, height, ...style }} />;
 }
 
+export type SkeletonRowsProps = Omit<ComponentProps<'div'>, 'children'> & {
+  label: string;
+  rows?: number;
+};
+
+/** Match the surrounding table density and announce the whole region once. */
+export function SkeletonRows({ label, rows = 3, className, ...props }: SkeletonRowsProps) {
+  return (
+    <div {...props} role="status" aria-label={label} className={cx('picus-skeleton-rows', className)}>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} aria-hidden="true">
+          <Skeleton width={['78%', '61%', '70%'][i % 3]} />
+          <Skeleton width="72%" />
+          <Skeleton width="86%" />
+          <Skeleton width="100%" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export type NoticeProps = Omit<ComponentProps<'div'>, 'title'> & {
   tone?: Tone;
   title?: ReactNode;

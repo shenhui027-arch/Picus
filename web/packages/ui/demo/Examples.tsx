@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Bell, BellOff } from 'lucide-react';
 import {
-  Badge, Button, DataState, Field, IconButton, Input, Notice, Pagination, Segmented, Skeleton,
+  Badge, Button, DataState, Field, IconButton, Input, Notice, Pagination, Segmented, Skeleton, SkeletonRows,
   StatusDot, Switch, Table, TableScroll, TBody, Td, Textarea, Th, THead, Tr, type Tone,
 } from '../src/index';
 import { Code } from './Code';
@@ -231,10 +231,12 @@ export function Feedback() {
         <Skeleton width="52%" height={15} />
         <Skeleton width="88%" height={12} />
       </div>
-      <Usage components="DataState, Notice, Skeleton">{`<>
+      <SkeletonRows label="正在加载服务" />
+      <Usage components="DataState, Notice, Skeleton, SkeletonRows">{`<>
   <DataState state="${state}" title="${title}" />
   <Notice tone="warn" title="当前为只读模式">更改配置需经审批。</Notice>
   <Skeleton width="52%" height={15} />
+  <SkeletonRows label="正在加载服务" />
 </>`}</Usage>
     </>
   );

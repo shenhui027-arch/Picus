@@ -30,6 +30,12 @@ metadata:
 
 若本轮只有调用方复发，下游观测正常或缺失，把与上轮不一致的信号列为反证，区分“采样正常”和“没有采样”。缺少本轮请求级证据或独立验证时，提交 `inconclusive`，说明还需要哪段链路或哪项分解。即使能解释上轮，也不能用上轮的根因替代本轮结论。
 
+## 依赖峰值晚于调用方时
+
+先用已有引用对齐调用方起点、依赖最后一个正常样本、首个异常样本和采样间隔。若两段时间在采样误差内重叠，保留先后未定。若依赖在调用方异常后仍有正常采样，后来的峰值只能作为可能的放大因素。没有采样时保留缺口。
+
+接下来只补能改变判断的证据。优先查看起点附近同一请求的父子耗时，已有结果能回答时直接引用。若缺少该时段的链路或实例分解，且没有独立信号指向其他原因，提交 `inconclusive`，给出需补采的对象和时段。不要为填满报告依次遍历所有数据源。出现独立的部署、重启、资源或链路异常证据时，再沿对应方向核实。
+
 ## 步骤
 1. 需要服务概况时用 `get_service_overview(service=<服务>)` 取 `p99_seconds`、`rps`、`error_rate` 和 `instances`。按 `trace_metrics` 替换下面的字段与匹配器。同名服务按 `namespace`、`environment` 选定部署。直方图的 `duration_unit=ms` 时，把分位数除以 1000 再报秒数。
 2. 用 `query_promql` 看 P99 秒数：`histogram_quantile(0.99, sum by (le) (rate(<span_duration>{<service_label>="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",<inbound_matcher>}[5m])))`。未设置的命名空间或环境用空值。需要按接口比较时，把 `sum by (le)` 改为 `sum by (le, span_name)`。

@@ -646,6 +646,31 @@ func repeatCounts(calls []CallTrace) (afterSuccess, afterFailure int) {
 	return
 }
 
+func callMix(calls []CallTrace) string {
+	counts := make(map[string]int)
+	for _, c := range calls {
+		if c.Prefetch || c.Tool == investigate.SubmitName || c.Tool == "" {
+			continue
+		}
+		counts[c.Tool]++
+	}
+	if len(counts) == 0 {
+		return "—"
+	}
+	tools := slices.Collect(maps.Keys(counts))
+	slices.SortFunc(tools, func(a, b string) int {
+		if counts[a] != counts[b] {
+			return counts[b] - counts[a]
+		}
+		return strings.Compare(a, b)
+	})
+	parts := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		parts = append(parts, fmt.Sprintf("%s × %d", tool, counts[tool]))
+	}
+	return strings.Join(parts, "、")
+}
+
 func writeCallCosts(b *strings.Builder, results []Result) {
 	header := false
 	for _, r := range results {
@@ -653,7 +678,7 @@ func writeCallCosts(b *strings.Builder, results []Result) {
 			continue
 		}
 		if !header {
-			b.WriteString("\n## 单次调查开销\n\n每次运行内，按工具和完整参数匹配，区分上次成功或未成功。排除预取和提交，重复调用可能用于验证，不扣分。\n\n| 题目 | 次序 | 成功后同参 | 未成功后同参 | 失败调用 | 缓存读取 token | 未命中 token |\n|---|---|---|---|---|---|---|\n")
+			b.WriteString("\n## 单次调查开销\n\n每次运行内，按工具和完整参数匹配，区分上次成功或未成功。排除预取和提交，重复调用可能用于验证，不扣分。工具分布按工具名统计当次调用，排除预取、提交和无工具名的记录，含失败和无参数的调用。\n\n| 题目 | 次序 | 成功后同参 | 未成功后同参 | 失败调用 | 缓存读取 token | 未命中 token | 工具分布 |\n|---|---|---|---|---|---|---|---|\n")
 			header = true
 		}
 		repeated, retries := repeatCounts(r.Calls)
@@ -662,7 +687,7 @@ func writeCallCosts(b *strings.Builder, results []Result) {
 		if m.CacheReported {
 			cache = fmt.Sprintf("%d | %d", m.CacheReadTokens, m.CacheMissTokens)
 		}
-		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %s |\n", cell(r.Name), max(r.Attempt, 1), repeated, retries, m.FailedCalls, cache)
+		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %s | %s |\n", cell(r.Name), max(r.Attempt, 1), repeated, retries, m.FailedCalls, cache, cell(callMix(r.Calls)))
 	}
 }
 
