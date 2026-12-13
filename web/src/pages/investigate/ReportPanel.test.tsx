@@ -110,6 +110,42 @@ it('keeps the conclusion visible but mounts evidence buttons only after grouping
   expect(grouped).toContain('id="evidence-row-1"');
 });
 
+it('preserves original findings and links only the cited evidence in this report, including folded aliases', () => {
+  const client = new QueryClient();
+  const finding = 'Unchanged  [E12]\n  last line';
+  const action = 'Review [E7, E13][E99] and compare E7';
+  client.setQueryData(['investigate', 'incident', '24'], {
+    report: {
+      id: 90, incident_id: 24, status: 'confirmed', run_id: null, reason_code: '', root_cause: 'A finding',
+      created_at: '2026-11-01T08:05:00Z', tool_calls: 2, duration_ms: 300,
+      evidence: [
+        { ref: 'E12', step_id: 0, tool: 'logs', finding },
+        { ref: 'E7', step_id: 42, tool: 'metrics', finding: 'Original record' },
+        { ref: 'E13', step_id: 42, tool: 'metrics', finding: 'Reused record' },
+      ],
+      actions: [{ kind: 'approval', title: action, request_id: 48 }],
+    },
+    history: [], auto: { model_configured: true },
+  });
+  client.setQueryData(['pages', 'by-source', 'report', 90], { items: [{ id: 91, path: '/reports/91' }] });
+  client.setQueryData(['pages', 'detail', 91, 'current'], {
+    snapshot: {
+      sources: [{ ref: 'E99', kind: 'logs' }],
+      blocks: [{ key: 'evidence', type: 'evidence', data: { rows: [{ ref: 'E7', refs: ['E13'], state: 'normal' }] } }],
+    },
+  });
+  const html = renderPanel(client, 24);
+  expect(html).toContain(finding);
+  expect(html).toContain(i18n.t('investigate:panel.normalEvidence', { count: 2 }));
+  expect(html).not.toContain('Original record');
+  expect(html).not.toContain('Reused record');
+  expect(html.replace(/<[^>]+>/g, '')).toContain(action);
+  expect(html).toContain('aria-label="Locate evidence E7"');
+  expect(html).toContain('aria-label="Locate evidence E13"');
+  expect(html).not.toContain('aria-label="Locate evidence E99"');
+  expect(html).toContain('href="/approvals?scope=all&amp;id=48"');
+});
+
 it('identifies the incident linked to a group report independently of the primary incident', () => {
   const client = new QueryClient();
   client.setQueryData(['me'], { role: 'viewer' });

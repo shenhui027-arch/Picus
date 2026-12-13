@@ -561,6 +561,7 @@
     "algorithmTopLabel": "演算法首選",
     "faultTimeline": "調查時間線",
     "jumpToEvidence": "證據",
+    "locateEvidence": "定位證據 {{ref}}",
     "jumpToGaps": "證據缺口",
     "jumpToChecks": "反證核驗",
     "candidate": "根因候選",

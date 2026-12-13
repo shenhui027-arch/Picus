@@ -27,6 +27,7 @@ import {
   SelectValue,
   SkeletonRows,
   StatusDot,
+  TagCell,
   Tooltip,
   type Tone,
 } from '../../ui';
@@ -79,7 +80,7 @@ import {
 } from './api';
 import { CompareEvidence } from './CompareEvidence';
 import { draftRejectedDetail } from './draftProblems';
-import { InvestigateCitationChip, InvestigateEvidenceContext, InvestigateRefChips } from './EvidenceChips';
+import { CitedText, InvestigateCitationChip, InvestigateEvidenceContext, InvestigateRefChips } from './EvidenceChips';
 import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence } from './LogEvidence';
 import { pastCasesOf } from './pastCaseData';
@@ -325,78 +326,75 @@ function EvidenceRows({
   report: Report;
   entries: { item: Evidence; index: number; state: EvidenceState }[];
   open: Set<number>;
-  highlightedRef: string | null;
+  highlightedRef: { ref: string } | null;
   onToggle: (index: number) => void;
 }) {
   const { t } = useTranslation('investigate');
   const readableTool = useToolDisplayName();
   const { t: tReports } = useTranslation('reports');
+  const target = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // A cited row can mount after its group or the snapshot has finished loading.
+    const button = target.current;
+    if (!button) return;
+    const frame = requestAnimationFrame(() => {
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [highlightedRef]);
+
   return (
     <ol className="investigation-evidence">
       {entries.map(({ item, index, state }) => {
         const expanded = open.has(index);
-        const cleanFinding = extractInlineRefs(item.finding);
-        const isHighlighted = highlightedRef !== null && item.ref === highlightedRef;
+        const isHighlighted = item.ref === highlightedRef?.ref;
         const toolLabel = readableTool(item.tool);
 
         return (
           <li
             key={`${item.ref}-${index}`}
             id={`evidence-row-${index}`}
-            className={cx(
-              'investigation-evidence-row',
-              isHighlighted && 'bg-selected',
-            )}
+            className={cx('investigation-evidence-row', isHighlighted && 'bg-selected')}
           >
-            <div className="flex w-full items-start gap-x-2 @[540px]:col-span-full @[540px]:grid @[540px]:grid-cols-subgrid">
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => onToggle(index)}
-                className="motion-fast flex min-w-0 flex-1 flex-wrap items-start gap-x-2 rounded text-left transition-colors hover:text-accent-fg @[540px]:col-span-3 @[540px]:gap-x-3 @[540px]:grid @[540px]:grid-cols-subgrid"
-              >
+            <div className="investigation-evidence-meta">
+              {item.ref && <InvestigateCitationChip code={item.ref} citedText={item.finding} />}
+            </div>
+            <button
+              type="button"
+              ref={isHighlighted ? target : undefined}
+              aria-expanded={expanded}
+              aria-controls={`evidence-detail-${index}`}
+              onClick={() => onToggle(index)}
+              className="investigation-evidence-toggle"
+            >
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[13px] font-medium leading-[22px] text-muted">
                 <Tooltip content={tReports('evidence.state.' + state)}>
-                  <span className="inline-flex h-[22px] shrink-0 items-center">
+                  <span className="inline-flex items-center gap-1 text-xs">
                     <StatusDot tone={evidenceTone[state]} size="sm" />
-                    <span className="sr-only">{tReports('evidence.state.' + state)}</span>
+                    <span className={state === 'abnormal' ? 'text-bad-text' : 'sr-only'}>{tReports('evidence.state.' + state)}</span>
                   </span>
                 </Tooltip>
                 <Tooltip content={item.tool} disabled={toolLabel === item.tool}>
-                  <span
-                    className={cx(
-                      'min-w-0 shrink self-start truncate text-[13px] font-medium leading-[22px] text-muted @[540px]:shrink-0',
-                      toolLabel === item.tool && 'font-mono',
-                    )}
-                  >
-                    {toolLabel}
-                  </span>
+                  <span className={cx('min-w-0', toolLabel === item.tool && 'font-mono')}>{toolLabel}</span>
                 </Tooltip>
-                <span className="order-last min-w-0 basis-full break-words pl-4 text-fg @[540px]:order-none @[540px]:flex-1 @[540px]:basis-0 @[540px]:pl-0">
-                  {cleanFinding.clean || item.finding}
-                </span>
-              </button>
-              <div className="flex max-w-[45%] flex-wrap items-center justify-end gap-1 pt-0.5 @[540px]:max-w-none">
-                {item.origin === 'draft' && <QuietMark label={t('evidenceDraft')} hint={t('evidenceDraftHint')} />}
-                <Truncated report={report} field={`evidence[${index}].finding`} />
-                {item.ref && <InvestigateCitationChip code={item.ref} citedText={cleanFinding.clean || item.finding} />}
-                <IconButton
-                  label={cleanFinding.clean || item.finding}
-                  tooltip={false}
-                  aria-expanded={expanded}
-                  onClick={() => onToggle(index)}
-                  className="!size-6"
-                >
-                  <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${expanded ? 'rotate-90' : ''}`} />
-                </IconButton>
-              </div>
+              </span>
+              <span className={cx('investigation-finding-text', !expanded && 'line-clamp-2 print:line-clamp-none')}>
+                {item.finding || tReports('evidence.noFinding')}
+              </span>
+              <ChevronRight size={15} aria-hidden className={cx('motion-base mt-1 shrink-0 text-muted transition-transform', expanded && 'rotate-90')} />
+            </button>
+            <div className="col-span-full flex flex-wrap gap-1.5 pt-1 empty:hidden [&>span]:ml-0">
+              {item.origin === 'draft' && <QuietMark label={t('evidenceDraft')} hint={t('evidenceDraftHint')} />}
+              <Truncated report={report} field={`evidence[${index}].finding`} />
             </div>
             {item.source && (
-              <Link to={item.source.link} target="_blank" rel="noreferrer" className="motion-fast ml-4 self-start @[540px]:col-span-full text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
+              <Link to={item.source.link} target="_blank" rel="noreferrer" className="motion-fast col-span-full self-start text-xs text-muted no-underline transition-colors hover:text-accent-fg">
                 {t('evidenceSource', { title: item.source.title })}{item.source.heading && ` › ${item.source.heading}`}
               </Link>
             )}
-            <div className="min-w-0 @[540px]:col-span-full">
-              <Expand open={expanded}>
+            <div className="col-span-full min-w-0">
+              <Expand id={`evidence-detail-${index}`} open={expanded}>
                 <div className="my-1 min-w-0 rounded-lg bg-bg px-2 py-2 @[540px]:px-3">
                   {expanded && (item.step_id > 0
                     ? <StepDetail reportId={report.id} item={item} />
@@ -423,7 +421,7 @@ const EvidenceSection = memo(function EvidenceSection({
   items: Evidence[];
   stateMap: Map<string, EvidenceState>;
   open: Set<number>;
-  highlightedRef: string | null;
+  highlightedRef: { ref: string } | null;
   onToggle: (index: number) => void;
 }) {
   const { t } = useTranslation('investigate');
@@ -436,8 +434,7 @@ const EvidenceSection = memo(function EvidenceSection({
   const normal = indexed.filter(e => e.state === 'normal');
   const empty = indexed.filter(e => e.state === 'empty');
 
-  const normalHasOpen = normal.some(e => open.has(e.index));
-  const emptyHasOpen = empty.some(e => open.has(e.index));
+  const targetState = highlightedRef && stateMap.get(highlightedRef.ref);
 
   return (
     <div className="flex flex-col gap-1">
@@ -455,7 +452,7 @@ const EvidenceSection = memo(function EvidenceSection({
           borderless
           title={t('panel.normalEvidence', { count: normal.length })}
           tone="ok"
-          defaultOpen={normalHasOpen}
+          openRequest={targetState === 'normal' ? highlightedRef : null}
         >
           <EvidenceRows
             report={report}
@@ -470,7 +467,7 @@ const EvidenceSection = memo(function EvidenceSection({
         <BlockFold
           borderless
           title={t('panel.emptyEvidence', { count: empty.length })}
-          defaultOpen={emptyHasOpen}
+          openRequest={targetState === 'empty' ? highlightedRef : null}
         >
           <EvidenceRows
             report={report}
@@ -537,7 +534,7 @@ function GapsFold({ report, gaps, open, onOpenChange }: { report: Report; gaps: 
       <div className="text-[13px] leading-5 text-warn">
         <Truncated report={report} field="gaps" />
         <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
-          {gaps.map((gap, index) => <li key={index}>{gap}<Truncated report={report} field={`gaps[${index}]`} /></li>)}
+          {gaps.map((gap, index) => <li key={index} className="whitespace-pre-wrap"><CitedText text={gap} /><Truncated report={report} field={`gaps[${index}]`} /></li>)}
           {system.map((gap, index) => <li key={`system-${index}`}>{systemGapText(gap, t)}</li>)}
         </ul>
       </div>
@@ -600,14 +597,14 @@ function Actions({ report }: { report: Report }) {
           const commandTruncated = report.truncated_fields?.includes(`actions[${index}].command`) ?? false;
           return (
             <li key={index} className="investigation-action">
-              <div className="flex flex-wrap items-start justify-between gap-x-2.5 gap-y-1.5">
-                <div className="flex min-w-0 flex-[1_1_220px] flex-wrap items-center gap-2">
-                  <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
-                  <span className="min-w-0 flex-1 break-words font-normal leading-5 text-fg">
-                    {action.title}
-                    <Truncated report={report} field={`actions[${index}].title`} />
-                  </span>
-                </div>
+              <TagCell>
+                <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
+              </TagCell>
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                <span className="min-w-0 flex-[1_1_220px] whitespace-pre-wrap font-medium text-fg">
+                  <CitedText text={action.title} />
+                  <Truncated report={report} field={`actions[${index}].title`} />
+                </span>
                 {action.request_id != null && !result && (
                   <Link to={`/approvals?scope=all&id=${action.request_id}`} className="shrink-0 text-xs text-accent-fg hover:underline">
                     {t('filed')} <span className="font-mono">#{action.request_id}</span>
@@ -631,7 +628,7 @@ function Actions({ report }: { report: Report }) {
           );
         })}
         {unlinked.map(result => (
-          <li key={`request-${result.id}`} className="investigation-action">
+          <li key={`request-${result.id}`} className="col-span-full flex flex-col gap-1">
             <span className="font-mono text-xs text-code-fg">{result.action}</span>
             <ActionOutcome result={result} />
           </li>
@@ -829,7 +826,7 @@ function ReportView({
   const [showFullConclusion, setShowFullConclusion] = useState(false);
   const [openGaps, setOpenGaps] = useState<boolean>();
   const [openEvidence, setOpenEvidence] = useState<Set<number>>(() => new Set());
-  const [highlightedRef, setHighlightedRef] = useState<string | null>(null);
+  const [highlightedRef, setHighlightedRef] = useState<{ ref: string } | null>(null);
 
   const evidence = useMemo(() => report.evidence ?? [], [report.evidence]);
   const ran = !active && status !== 'skipped';
@@ -894,7 +891,9 @@ function ReportView({
     for (const row of data.rows ?? []) {
       const s = row.state;
       if (s === 'abnormal' || s === 'normal' || s === 'empty' || s === 'unknown') {
-        for (const ref of row.refs?.length ? row.refs : [row.ref]) map.set(ref, s);
+        for (const ref of [row.ref, ...(row.refs ?? [])]) {
+          if (ref === row.ref || !map.has(ref)) map.set(ref, s);
+        }
       }
     }
     return map;
@@ -919,13 +918,8 @@ function ReportView({
       onInspectRef: (ref: string) => {
         const idx = evidence.findIndex(item => item.ref === ref);
         if (idx < 0) return;
-        setHighlightedRef(ref);
+        setHighlightedRef({ ref });
         setOpenEvidence(prev => new Set(prev).add(idx));
-        requestAnimationFrame(() => {
-          const row = document.getElementById(`evidence-row-${idx}`);
-          row?.querySelector('button')?.focus({ preventScroll: true });
-          row?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
-        });
       },
     };
   }, [evidence, evidenceStateMap, pageQuery.detail]);
@@ -945,6 +939,7 @@ function ReportView({
   );
 
   const toggleEvidenceRow = useCallback((index: number) => {
+    setHighlightedRef(null);
     setOpenEvidence(current => {
       const next = new Set(current);
       if (!next.delete(index)) next.add(index);
@@ -983,7 +978,7 @@ function ReportView({
 
   const hasLongConclusion =
     Boolean(conclusionFullText) &&
-    (extractInlineRefs(conclusionFullText).clean !== conclusionHeadline ||
+    (conclusionFullText !== conclusionHeadline ||
       Boolean(report.truncated_fields?.includes(hasRootCause ? 'root_cause' : 'no_fault')));
 
   const topologyData = (snapshotTopologyBlock?.data ?? null) as TopologyBlockData | null;
@@ -1143,7 +1138,7 @@ function ReportView({
                         </button>
                         <Expand open={showFullConclusion}>
                           <p className="mt-1 whitespace-pre-wrap text-[14px] leading-[22px] text-fg">
-                            {conclusionFullText}
+                            {report.manual_root_cause ? conclusionFullText : <CitedText text={conclusionFullText} />}
                           </p>
                         </Expand>
                       </div>
@@ -1248,8 +1243,8 @@ function ReportView({
                                 <Icon size={15} aria-label={label} className={iconColor} />
                               </span>
                             </Tooltip>
-                            <span className={cx('min-w-0 flex-1 break-words', result === 'unknown' ? 'text-muted' : 'text-fg')}>
-                              {c.check}
+                            <span className={cx('min-w-0 flex-1 whitespace-pre-wrap', result === 'unknown' ? 'text-muted' : 'text-fg')}>
+                              <CitedText text={c.check} />
                             </span>
                             <InvestigateRefChips refs={c.refs} citedText={c.check} className="mt-0.5 shrink-0" />
                           </li>
@@ -1261,7 +1256,7 @@ function ReportView({
                   <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
                     <BlockFold borderless title={t('rca.refutation')}>
                       <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
-                        <span className="min-w-0 flex-1 break-words">{refutation.clean}</span>
+                        <span className="min-w-0 flex-1 whitespace-pre-wrap"><CitedText text={report.refutation} /></span>
                         <InvestigateRefChips
                           refs={refutation.refs}
                           citedText={refutation.clean}

@@ -965,7 +965,7 @@ export function ActionListBlock({
             <li key={idx} className="flex flex-col gap-2 py-2.5 first:pt-0 last:pb-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={badgeTone}>{t(`actions.kind.${kind}`)}</Badge>
-                <span className={cx('min-w-0 flex-1 break-words text-[13px] font-medium leading-5 text-fg', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
+                <span className="min-w-0 flex-[1_1_220px] whitespace-pre-wrap text-[13px] font-medium leading-5 text-fg [overflow-wrap:anywhere]">
                   <InterpolatedText text={item.title} interpolations={interpolations} at={`items[${idx}].title`} />
                 </span>
                 <RefChips refs={item.refs} />
@@ -983,7 +983,7 @@ export function ActionListBlock({
               {item.command && (
                 <div className="flex items-center gap-2 rounded-md bg-code-bg px-3 py-2">
                   <Terminal size={12} aria-hidden className="shrink-0 text-dim" />
-                  <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-[12px] text-code-fg">
+                  <code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-[12px] text-code-fg [overflow-wrap:anywhere]">
                     {item.command}
                   </code>
                   {!staticMode && (
@@ -1199,7 +1199,11 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
             ×{mergedCount}
           </span>
         )}
-        <span className={cx('min-w-0 flex-1 break-words leading-5 text-fg', !staticMode && '@max-[460px]:order-last @max-[460px]:flex-none @max-[460px]:w-full line-clamp-2 print:line-clamp-none')}>
+        <span className={cx(
+          'min-w-0 flex-1 whitespace-pre-wrap leading-5 text-fg [overflow-wrap:anywhere]',
+          !staticMode && '@max-[460px]:order-last @max-[460px]:flex-none @max-[460px]:w-full',
+          !staticMode && hasDetail && !open && 'line-clamp-2 print:line-clamp-none',
+        )}>
           {formatFinding(row)}
         </span>
         {!staticMode && refs.every(ref => sources.get(ref)?.summaryOnly) && (
