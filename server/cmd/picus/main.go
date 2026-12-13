@@ -537,7 +537,7 @@ func run(log *slog.Logger, path string) error {
 
 	homeModule := home.New(home.Deps{
 		VisibleReports: pagesModule.VisibleCount,
-		Devices: devicesModule, Kube: kubeModule, Topology: topologyModule, Telemetry: telemetryModule,
+		Devices:        devicesModule, Kube: kubeModule, Topology: topologyModule, Telemetry: telemetryModule,
 		Sources: sources, Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule,
 		Workflows: workflowsModule, Inspections: inspectionsModule, Terminal: terminalModule, Audit: authService,
 		Assistant: assistantModule, Security: hostsecModule, SkillCount: skillsModule.Count, Pool: pool,
