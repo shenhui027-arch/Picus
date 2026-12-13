@@ -14,7 +14,7 @@ import {
   TableBlock,
   TextBlock,
 } from './blocks/CoreBlocks';
-import { topologyShape } from './blocks/dashLayout';
+import { isRcaRanking, topologyShape } from './blocks/dashLayout';
 import { PageRenderContext, usePageRenderContext } from './blocks/RichText';
 import { labelVisualLength } from './blocks/chart/buildOption';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
@@ -665,10 +665,7 @@ function DeckBlockBody({
   }
   if (block.type === 'ranking') {
     const rankData = data as RankingBlockData;
-    const isRca =
-      rankData.verdict !== undefined ||
-      (rankData.items ?? []).some(item => 'ranks' in item || 'object' in item);
-    return isRca ? <DeckRcaRankingTable data={rankData} /> : <RankingBlock data={rankData} />;
+    return isRcaRanking(rankData) ? <DeckRcaRankingTable data={rankData} /> : <RankingBlock data={rankData} />;
   }
   if (block.type === 'timeline') {
     return <DeckTimelineBlock data={data as TimelineBlockData} allowHorizontal={allowHorizontalTimeline} rowLimit={rowLimit} />;

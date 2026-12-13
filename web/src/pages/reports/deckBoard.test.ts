@@ -27,6 +27,24 @@ function table(key: string, rows: number): BoardItem {
 }
 
 describe('deckBoard', () => {
+  it('fits the printed candidate table and its short countercheck together without reserving expanded evidence', () => {
+    const candidates = {
+      type: 'ranking', key: 'candidates', width: 'full', state: 'ok',
+      data: { verdict: 'candidates', items: [
+        { object: 'payment', status: 'excluded' },
+        { object: 'ledger', status: 'adopted', supports: ['lag', 'queue'] },
+      ] },
+    } as ResolvedBlock;
+    const checks = {
+      type: 'checklist', key: 'verification', width: 'full', state: 'ok',
+      data: { items: [{ text: 'Queue tracks load', result: 'fail' }] },
+    } as ResolvedBlock;
+    expect(packBoards([{ block: candidates, title: 'Candidates' }, { block: checks, title: 'Checks' }]))
+      .toMatchObject([[{ block: { key: 'candidates' } }, { block: { key: 'verification' } }]]);
+    const long = { ...candidates, data: { items: [{ object: 'ledger', reason: '较长的说明'.repeat(80) }] } } as ResolvedBlock;
+    expect(deckBodyHeight(long, 6)!).toBeGreaterThan(220);
+  });
+
   it('packs small blocks side by side on one slide', () => {
     const out = packBoards([kv('a', 2), kv('b', 2)]);
     expect(out).toHaveLength(1);

@@ -19,6 +19,7 @@ import type { LineSeriesVisual } from './chart/buildOption';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
   canUseTimelineRail,
+  isRcaRanking,
   TIMELINE_VERTICAL_CAP,
   topologyShape,
 } from './dashLayout';
@@ -51,11 +52,6 @@ const seriesStrokes = [
 ];
 
 const rcaDims = ['strength', 'trace', 'order', 'change', 'log'] as const;
-
-function isRcaRanking(data: RankingBlockData): boolean {
-  if (data.verdict !== undefined) return true;
-  return (data.items ?? []).some(item => 'ranks' in item || 'object' in item);
-}
 
 function asSupport(item: RcaSupportItem | string): RcaSupportItem {
   return typeof item === 'string' ? { text: item } : item;
