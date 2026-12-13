@@ -1,7 +1,7 @@
 import i18next from 'i18next';
 import { expect, it } from 'vitest';
 import en from '../../locales/en/incidents.json';
-import { membershipEvidence, memberProgress } from './group';
+import { membershipEvidence, memberProgress, moveTarget } from './group';
 
 it('keeps unresolved incidents visible after the primary recovers and never totals a partial list', () => {
   const members = [
@@ -49,4 +49,9 @@ it('distinguishes direct, manual, bridged and investigation links without fillin
   expect(observed.related).toBeUndefined();
   expect(observed.text).toContain('#441');
   expect(observed.text).toContain('E1');
+});
+
+it('only accepts a different, exact group number for a move', () => {
+  expect(moveTarget(' #52 ', 49)).toBe(52);
+  for (const value of ['#49', '049', '0', '1e3', '9007199254740993']) expect(moveTarget(value, 49)).toBe(0);
 });

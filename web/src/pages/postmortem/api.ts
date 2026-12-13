@@ -162,6 +162,7 @@ export function usePostmortemStatuses(incidentIds: number[]) {
     },
     enabled: ids.length > 0,
     staleTime: 15_000,
+    refetchInterval: 15_000,
     retry: false,
   });
 }

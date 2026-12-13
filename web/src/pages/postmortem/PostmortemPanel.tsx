@@ -2,6 +2,7 @@ import { BookOpen, FileText, Sparkles } from 'lucide-react';
 import { useRef, useState, type ReactElement } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { useIncidentOrigin } from '../incidents/origin';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { useLeaveGuard } from '../../lib/leave';
@@ -28,6 +29,7 @@ const aiFieldNames: AiField[] = ['summary', 'root_cause', 'lessons'];
 function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incidentId: number }) {
   const { t } = useTranslation('postmortem');
   const canEdit = useCanOperate();
+  const origin = useIncidentOrigin();
   const timezone = useTimezone();
   const postmortem = view.postmortem as Postmortem;
   const confirmed = postmortem.status === 'confirmed';
@@ -94,13 +96,13 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
     try {
       const saved = await save.mutateAsync({ id: postmortem.id, body: saveBody(editor) });
       adopt(saved);
-      return saved.postmortem?.version ?? null;
+      return saved.eligible ? saved.postmortem?.version ?? null : null;
     } catch {
       return null;
     }
   };
   const runStep = async (step: typeof confirm, after?: (view: PostmortemView) => void) => {
-    if (conflict) return;
+    if (conflict || reopened || busy) return;
     reset();
     const version = await flush();
     if (version === null) return;
@@ -155,7 +157,14 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <PostmortemBadge status={postmortem.status} />
+        <PostmortemBadge status={postmortem.status} reopened={reopened} />
+        {view.durations && view.durations.episode_count > 1 && (
+          <span className="text-[13px] tabular-nums text-muted">
+            {view.durations.episode_number > 0
+              ? t('reviewEpisode', { number: view.durations.episode_number, total: view.durations.episode_count })
+              : t('unknownEpisode')}
+          </span>
+        )}
         {confirmed && postmortem.confirmed_at ? (
           <span className="text-[13px] text-muted">
             <Trans t={t} i18nKey="confirmedBy" values={{ name: postmortem.confirmed_by_name || t('someone'), when: formatDateTime(postmortem.confirmed_at, timezone, { dateStyle: 'medium', timeStyle: 'short' }) }} components={{ name: <span className="text-fg" /> }} />
@@ -240,13 +249,21 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
                 onChange={update => setForm(current => ({ ...current, timeline: update(current.timeline) }))}
               />
             </Section>
-            {textField('root_cause', t('fields.rootCause'), rootCauseMax, editable && canImport && (
-              <Button
-                variant="ghost" size="sm" className="ml-auto" disabled={busy || conflict}
-                onClick={() => (form.root_cause.trim() ? setAsking('import') : importConclusion())}
-              >
-                <Sparkles size={13} aria-hidden />{t('import.button', { state: t(`import.${investigationState}`) })}
-              </Button>
+            {textField('root_cause', t('fields.rootCause'), rootCauseMax, !!investigation && (
+              <>
+                <Link className="text-xs font-normal text-accent-fg hover:underline" state={origin}
+                  to={`/incidents/${incidentId}?report=${investigation.report_id}#investigation`}>
+                  {t('import.report', { id: investigation.report_id, state: t(`import.${investigationState}`) })}
+                </Link>
+                {editable && canImport && (
+                  <Button
+                    variant="ghost" size="sm" className="ml-auto" disabled={busy || conflict}
+                    onClick={() => (form.root_cause.trim() ? setAsking('import') : importConclusion())}
+                  >
+                    <Sparkles size={13} aria-hidden />{t('import.button')}
+                  </Button>
+                )}
+              </>
             ))}
             <Section title={t('fields.actionItems')}>
               <ActionItemsEditor
@@ -309,7 +326,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
 }
 
 /** The incident's postmortem: started from here once the incident is over, then written, confirmed and kept as a case. */
-export function PostmortemPanel({ incidentId }: { incidentId: number }) {
+export function PostmortemPanel({ incidentId, over }: { incidentId: number; over: boolean }) {
   const { t } = useTranslation('postmortem');
   const canEdit = useCanOperate();
   const view = usePostmortemView(incidentId);
@@ -331,13 +348,14 @@ export function PostmortemPanel({ incidentId }: { incidentId: number }) {
   if (!view.data) {
     return <Panel><EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void view.refetch()}>{t('retry')}</Button>}>{view.error?.message}</EmptyState></Panel>;
   }
+  const eligible = over && view.data.eligible;
   if (!view.data.postmortem) {
     return (
       <Panel className="page-enter">
         <EmptyState
           icon={<FileText size={20} />}
-          title={view.data.eligible ? t('empty.title') : t('empty.notOver')}
-          action={view.data.eligible && canEdit ? (
+          title={eligible ? t('empty.title') : t('empty.notOver')}
+          action={eligible && canEdit ? (
             <Button variant="primary" disabled={create.isPending} onClick={() => create.mutate()}>{create.isPending && <Spinner />}{t('empty.start')}</Button>
           ) : undefined}
         >
@@ -346,5 +364,5 @@ export function PostmortemPanel({ incidentId }: { incidentId: number }) {
       </Panel>
     );
   }
-  return <div className="page-enter"><PostmortemEditor key={view.data.postmortem.id} view={view.data} incidentId={incidentId} /></div>;
+  return <div className="page-enter"><PostmortemEditor key={view.data.postmortem.id} view={{ ...view.data, eligible }} incidentId={incidentId} /></div>;
 }

@@ -1,4 +1,5 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { incidentDetailQuery } from './detailQueries';
 import type { Coded } from '../../lib/coded';
@@ -213,6 +214,17 @@ export async function fetchActiveAlerts(params: { page?: number; page_size?: num
 
 type GroupAction = 'remove' | 'move' | 'primary';
 
+// Completed reports stop polling. A reopened incident or changed group can alter their
+// coverage, the report owner and the postmortem's eligibility without changing a report ID.
+export function refreshIncidentContext(client: QueryClient, id: number) {
+  void client.invalidateQueries({ queryKey: ['investigate', 'incident'] });
+  void client.invalidateQueries({ queryKey: ['investigate', 'report'] });
+  void client.invalidateQueries({ queryKey: ['investigate', 'related'] });
+  void client.invalidateQueries({ queryKey: ['postmortems', 'incident', id] });
+  void client.invalidateQueries({ queryKey: ['postmortems', 'status'] });
+  void client.invalidateQueries({ queryKey: ['home'] });
+}
+
 /** A person's correction of the incident's fault group. */
 export function useGroupAction(id: number) {
   const client = useQueryClient();
@@ -222,7 +234,7 @@ export function useGroupAction(id: number) {
     onSuccess: detail => {
       client.setQueryData(['incidents', 'detail', String(id)], detail);
       void client.invalidateQueries({ queryKey: ['incidents'] });
-      void client.invalidateQueries({ queryKey: ['investigate', 'incident'] });
+      refreshIncidentContext(client, id);
       void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
     },
   });
@@ -239,10 +251,30 @@ export function useIngestStatus() {
 }
 
 export function useIncident(id: string) {
-  return useQuery({
+  const client = useQueryClient();
+  const detail = useQuery({
     ...incidentDetailQuery(id),
     refetchInterval: refreshMs,
   });
+  const previous = useRef<IncidentDetail | undefined>(undefined);
+  useEffect(() => {
+    const before = previous.current;
+    const next = detail.data;
+    previous.current = next;
+    if (!before || !next || before.incident.id !== next.incident.id) return;
+    if (incidentContextChanged(before, next)) refreshIncidentContext(client, next.incident.id);
+  }, [client, detail.data]);
+  return detail;
+}
+
+export function incidentContextChanged(before: IncidentDetail, next: IncidentDetail) {
+  return before.incident.status !== next.incident.status
+    || before.incident.group_id !== next.incident.group_id
+    || before.group?.primary_id !== next.group?.primary_id
+    || before.group?.member_count !== next.group?.member_count
+    || before.group?.log?.[0]?.id !== next.group?.log?.[0]?.id
+    || before.timeline.find(entry => entry.kind === 'system' && entry.code === 'reopened')?.id
+      !== next.timeline.find(entry => entry.kind === 'system' && entry.code === 'reopened')?.id;
 }
 
 export function useIncidentAction(id: string) {
