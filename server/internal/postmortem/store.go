@@ -167,6 +167,19 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 	today := filter.Today.Format(time.DateOnly)
 	weekEnd := filter.Today.AddDate(0, 0, 7).Format(time.DateOnly)
 	midnight := time.Date(filter.Today.Year(), filter.Today.Month(), filter.Today.Day(), 0, 0, 0, 0, filter.Today.Location())
+	var dateFrom, dateUntil *time.Time
+	if filter.DateField == "completed" || filter.DateField == "observation_end" || filter.DateField == "reviewed" {
+		if filter.DateFrom != "" {
+			start, _ := time.Parse(time.DateOnly, filter.DateFrom)
+			local := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, filter.Today.Location())
+			dateFrom = &local
+		}
+		if filter.DateTo != "" {
+			last, _ := time.Parse(time.DateOnly, filter.DateTo)
+			until := time.Date(last.Year(), last.Month(), last.Day()+1, 0, 0, 0, 0, filter.Today.Location())
+			dateUntil = &until
+		}
+	}
 	var items []actionRow
 	var total int
 	var summary actionSummary
@@ -202,6 +215,24 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 					WHEN $8::bigint > 0 OR $5::boolean THEN btrim(a.item->>'owner', $7::text) COLLATE "C" = $2::text
 					ELSE $2::text = '' OR strpos(lower(a.item->>'owner'), lower($2)) > 0
 				END
+		), dated AS (
+			SELECT p.*
+			FROM items p
+			CROSS JOIN LATERAL (
+				SELECT CASE $14::text
+					WHEN 'completed' THEN NULLIF(item->>'completed_at', '')::timestamptz
+					WHEN 'observation_end' THEN ends_at
+					WHEN 'reviewed' THEN NULLIF(item->>'reviewed_at', '')::timestamptz
+				END AS at
+			) date_value
+			WHERE CASE
+				WHEN $15::text = '' AND $16::text = '' THEN true
+				WHEN $14 IN ('completed', 'observation_end', 'reviewed') THEN
+					date_value.at <> '0001-01-01T00:00:00Z'::timestamptz
+					AND ($17::timestamptz IS NULL OR date_value.at >= $17)
+					AND ($18::timestamptz IS NULL OR date_value.at < $18)
+				ELSE due IS NOT NULL AND ($15 = '' OR due >= $15) AND ($16 = '' OR due <= $16)
+			END
 		), flagged AS (
 			SELECT p.*, observable, review_due, COALESCE(status = 'open' AND due < $3::text, false) AS overdue,
 				COALESCE(status = 'open' AND due BETWEEN $3::text AND $6::text, false) AS due_soon,
@@ -211,7 +242,7 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 					SELECT 1 FROM incident_episodes later WHERE `+recurrenceWindow+`
 				) AS recurring,
 				status = 'done' AND NOT observable AS unavailable
-			FROM items p
+			FROM dated p
 			CROSS JOIN LATERAL (
 				SELECT ends_at IS NOT NULL AND completed_at <= $9::timestamptz AS observable,
 					COALESCE(ends_at <= $9::timestamptz AND COALESCE(item->>'effect', '') = '', false) AS review_due
@@ -277,7 +308,8 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 		FROM page p
 		LEFT JOIN numbered_episodes original ON original.incident_id = p.incident_id AND original.id = p.episode_id`,
 		filter.Status, filter.Owner, today, filter.Offset, filter.ExactOwner, weekEnd, ownerWhitespace,
-		filter.UserID, filter.Today, midnight, filter.Service, filter.OwnerKind, filter.OwnerUserID).Scan(&items, &total, &summary)
+		filter.UserID, filter.Today, midnight, filter.Service, filter.OwnerKind, filter.OwnerUserID,
+		filter.DateField, filter.DateFrom, filter.DateTo, dateFrom, dateUntil).Scan(&items, &total, &summary)
 	if err != nil {
 		return nil, 0, actionSummary{}, fmt.Errorf("read postmortem action items: %w", err)
 	}
