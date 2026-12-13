@@ -130,6 +130,41 @@ func reviewEpisode(episodes []episode, episodeID *int64, report *investigate.Rep
 	return selected, report
 }
 
+func latestEpisodeID(episodes []episode) int64 {
+	if len(episodes) == 0 {
+		return 0
+	}
+	return episodes[len(episodes)-1].ID
+}
+
+func previousEpisode(episodes []episode, p Postmortem) bool {
+	if p.EpisodeID != nil {
+		return latestEpisodeID(episodes) > *p.EpisodeID
+	}
+	return slices.ContainsFunc(episodes, func(ep episode) bool { return ep.StartedAt.After(p.CreatedAt) })
+}
+
+// savedEpisode finds a legacy draft's round from its creation time once the incident has reopened.
+func savedEpisode(episodes []episode, p Postmortem, report *investigate.Report) (int, *investigate.Report) {
+	episodeID := p.EpisodeID
+	previous := previousEpisode(episodes, p)
+	if episodeID == nil && (len(episodes) > 1 || previous) {
+		for i, ep := range slices.Backward(episodes) {
+			if !ep.StartedAt.After(p.CreatedAt) {
+				episodeID = &episodes[i].ID
+				break
+			}
+		}
+		if episodeID == nil {
+			return -1, nil
+		}
+	}
+	if previous && investigationEpisode(episodes, report) < 0 {
+		report = nil
+	}
+	return reviewEpisode(episodes, episodeID, report)
+}
+
 func episodeDurations(timeline []TimelineItem, inc incidents.Incident, episodes []episode, selected int, loc *time.Location) Durations {
 	if len(episodes) == 0 {
 		// Single-round incidents from before episode tracking retain their recorded timing.

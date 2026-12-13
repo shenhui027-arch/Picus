@@ -681,7 +681,7 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
       <Tabs value={tab} onValueChange={select} className="pt-2">
         <TabsList>
           <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
-          <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status} reopened={!over} />}</TabsTrigger>
+          <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status.status} previous={!over || status.previous} />}</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="page-enter !pt-0">{children}</TabsContent>
         <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">

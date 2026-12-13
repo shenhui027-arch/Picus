@@ -146,6 +146,34 @@ func (m *Module) incidentIn(ctx context.Context, tx pgx.Tx, id int64) (incidents
 	return incidentResult(m.deps.Incidents.IncidentIn(ctx, tx, id))
 }
 
+// lockEligibleEpisodes prevents the incident from reopening until the transaction ends.
+func (m *Module) lockEligibleEpisodes(ctx context.Context, tx pgx.Tx, id int64) (incidents.Incident, []episode, error) {
+	var lockedID int64
+	err := tx.QueryRow(ctx, `SELECT id FROM incidents WHERE id = $1 FOR SHARE`, id).Scan(&lockedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return incidents.Incident{}, nil, errIncidentNotFound
+	}
+	if err != nil {
+		return incidents.Incident{}, nil, err
+	}
+	inc, err := m.incidentIn(ctx, tx, id)
+	if err != nil {
+		return inc, nil, err
+	}
+	if !eligible(inc) {
+		return inc, nil, errIncidentOpen
+	}
+	episodes, err := readEpisodes(ctx, tx, id)
+	return inc, episodes, err
+}
+
+func episodeMatches(episodes []episode, latestID int64, previous bool) bool {
+	if latestID == 0 {
+		return len(episodes) <= 1 && !previous
+	}
+	return latestID == latestEpisodeID(episodes)
+}
+
 func incidentResult(inc incidents.Incident, err error) (incidents.Incident, error) {
 	if errors.Is(err, incidents.ErrNotFound) {
 		return inc, errIncidentNotFound
@@ -187,13 +215,14 @@ func (m *Module) view(ctx context.Context, user auth.User, incidentID int64) (Vi
 	if err != nil {
 		return View{}, err
 	}
+	episodes, err := readEpisodes(ctx, m.pool, incidentID)
+	if err != nil {
+		return View{}, err
+	}
+	v.LatestEpisodeID = latestEpisodeID(episodes)
 	if v.Postmortem != nil {
-		episodes, err := readEpisodes(ctx, m.pool, incidentID)
-		if err != nil {
-			return View{}, err
-		}
 		var selected int
-		selected, report = reviewEpisode(episodes, v.Postmortem.EpisodeID, report)
+		selected, report = savedEpisode(episodes, p, report)
 		d := episodeDurations(v.Postmortem.Timeline, inc, episodes, selected, m.deps.Location)
 		v.Durations = &d
 		if v.Page, err = m.pageRef(ctx, v.Postmortem.ID); err != nil {
@@ -313,7 +342,7 @@ const (
 
 // create opens the postmortem of a resolved or closed incident, with the incident's timeline and
 // the services it touched filled in.
-func (m *Module) create(ctx context.Context, user auth.User, incidentID int64) (Postmortem, error) {
+func (m *Module) create(ctx context.Context, user auth.User, incidentID, latestEpisodeID int64) (Postmortem, error) {
 	inc, err := m.incident(ctx, incidentID)
 	if err != nil {
 		return Postmortem{}, err
@@ -348,23 +377,17 @@ func (m *Module) create(ctx context.Context, user auth.User, incidentID int64) (
 		timeline = append(append(timeline[:head], omitted), timeline[len(timeline)-tail:]...)
 	}
 	services := m.affectedServices(ctx, user, inc)
-	report, err := m.conclusion(ctx, incidentID)
-	if err != nil {
-		return Postmortem{}, err
-	}
 
 	var p Postmortem
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		// Keep the incident alive through the insert: postmortems predate the incident foreign keys.
-		var lockedID int64
-		err := tx.QueryRow(ctx, `SELECT id FROM incidents WHERE id = $1 FOR KEY SHARE`, incidentID).Scan(&lockedID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errIncidentNotFound
-		}
+		_, episodes, err := m.lockEligibleEpisodes(ctx, tx, incidentID)
 		if err != nil {
 			return err
 		}
-		episodes, err := readEpisodes(ctx, tx, incidentID)
+		if !episodeMatches(episodes, latestEpisodeID, false) {
+			return errConflict
+		}
+		report, err := conclusionResult(m.deps.Investigations.ConclusionIn(ctx, tx, incidentID))
 		if err != nil {
 			return err
 		}
@@ -519,7 +542,7 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, e Editable)
 	return m.finish(p, err)
 }
 
-func (m *Module) confirm(ctx context.Context, user auth.User, id, version int64) (Postmortem, error) {
+func (m *Module) confirm(ctx context.Context, user auth.User, id, version, latestEpisodeID int64) (Postmortem, error) {
 	var p Postmortem
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		current, err := lock(ctx, tx, id)
@@ -529,12 +552,15 @@ func (m *Module) confirm(ctx context.Context, user auth.User, id, version int64)
 		if current.Version != version {
 			return errConflict
 		}
-		inc, err := m.incidentIn(ctx, tx, current.IncidentID)
+		_, episodes, err := m.lockEligibleEpisodes(ctx, tx, current.IncidentID)
 		if err != nil {
 			return err
 		}
-		if !eligible(inc) {
-			return errIncidentOpen
+		if !episodeMatches(episodes, latestEpisodeID, previousEpisode(episodes, current)) {
+			return errConflict
+		}
+		if selected, _ := savedEpisode(episodes, current, nil); selected < 0 && len(episodes) > 0 {
+			return errConflict
 		}
 		switch {
 		case current.Status == StatusConfirmed:
@@ -565,32 +591,44 @@ func (m *Module) finish(p Postmortem, err error) (Postmortem, error) {
 }
 
 // saveCase writes a confirmed postmortem into the knowledge base; saving again replaces the case.
-func (m *Module) saveCase(ctx context.Context, user auth.User, id int64) (int64, error) {
-	p, err := get(ctx, m.pool, id)
+func (m *Module) saveCase(ctx context.Context, user auth.User, id, version int64) (int64, error) {
+	var in knowledge.CaseInput
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		p, err := lock(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if p.Version != version {
+			return errConflict
+		}
+		if p.Status != StatusConfirmed {
+			return errNotConfirmed
+		}
+		inc, episodes, err := m.lockEligibleEpisodes(ctx, tx, p.IncidentID)
+		if err != nil {
+			return err
+		}
+		if previousEpisode(episodes, p) {
+			return errConflict
+		}
+		d, err := m.disposalIn(ctx, tx, p.IncidentID)
+		if err != nil {
+			return err
+		}
+		title, markdown := caseDocument(m.present(p), inc, m.impact(inc), d, m.deps.Location)
+		in = knowledge.CaseInput{IncidentID: p.IncidentID, Version: p.Version, Title: title, Markdown: markdown}
+		return nil
+	})
 	if errors.Is(err, errNotFound) {
 		return 0, errPostmortemGone
 	}
 	if err != nil {
 		return 0, err
 	}
-	if p.Status != StatusConfirmed {
-		return 0, errNotConfirmed
-	}
-	inc, err := m.incident(ctx, p.IncidentID)
-	if err != nil {
-		return 0, err
-	}
-	if !eligible(inc) {
-		return 0, errIncidentOpen
-	}
-	d, err := m.disposal(ctx, p.IncidentID)
-	if err != nil {
-		return 0, err
-	}
-	title, markdown := caseDocument(m.present(p), inc, m.impact(inc), d, m.deps.Location)
-	_, err = m.deps.Knowledge.SaveCase(ctx, user, knowledge.CaseInput{IncidentID: p.IncidentID, Version: p.Version, Title: title, Markdown: markdown})
+
+	_, err = m.deps.Knowledge.SaveCase(ctx, user, in)
 	if errors.Is(err, knowledge.ErrCaseVersionConflict) {
 		return 0, errCaseVersion
 	}
-	return p.IncidentID, err
+	return in.IncidentID, err
 }
