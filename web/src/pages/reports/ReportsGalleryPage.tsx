@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   CircleCheck,
   CircleMinus,
   CircleX,
@@ -15,7 +16,7 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary, lazyRetry } from '../../app/ErrorBoundary';
 import { useIsAdmin, useTimezone } from '../../lib/session';
@@ -102,6 +103,8 @@ function GalleryReport({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels(timezone);
+  const { search } = useLocation();
+  const reportState = { gallerySearch: search };
   const detailPath = item.path || `/reports/${item.id}`;
   const hasOrigin = Boolean(item.open_path && item.open_path !== detailPath);
   const title = resolveLabel(item.title_key, item.title) || `#${item.id}`;
@@ -122,10 +125,11 @@ function GalleryReport({
     <li className="gallery-report">
       <div className="gallery-copy">
         <h2>
-          <Link to={detailPath} title={title}>{title}</Link>
+          <Link to={detailPath} state={reportState} title={title}>{title}</Link>
         </h2>
         {summary && summary !== title.trim() && <p>{summary}</p>}
         <div className="gallery-context">
+          {title !== `#${item.id}` && <span className="tabular-nums">#{item.id}</span>}
           {context && <span className="truncate" title={context}>{context}</span>}
           {item.current_version > 1 && <span className="tabular-nums">v{item.current_version}</span>}
           <Tooltip content={visLabel}>
@@ -137,7 +141,7 @@ function GalleryReport({
           {(item.related ?? []).map(rel => (
             <Link
               key={`${rel.kind}-${rel.page_id}`}
-              to={`/reports/${rel.page_id}`}
+              to={`/reports/${rel.page_id}`} state={reportState}
               className="font-medium text-accent-fg hover:underline"
             >
               {t(rel.kind === 'investigation' ? 'doc.cover.relatedInvestigation' : 'doc.cover.relatedPostmortem')}
@@ -169,6 +173,16 @@ function GalleryReport({
       </div>
 
       <div className="gallery-actions">
+        <Tooltip content={t('detail.readVersion', { version: item.current_version })}>
+          <Link
+            to={`/reports/${item.id}/v/${item.current_version}?read=1`}
+            state={reportState}
+            aria-label={t('detail.readVersion', { version: item.current_version })}
+            className="ui-dismiss"
+          >
+            <BookOpen size={15} aria-hidden />
+          </Link>
+        </Tooltip>
         {hasOrigin && (
           <Tooltip content={t('gallery.openOrigin')}>
             <Link
@@ -224,11 +238,11 @@ export function ReportsGalleryPage({
   const [justDeleted, setJustDeleted] = useState<DeletedPageMemo | null>(null);
 
   useEffect(() => {
-    setDraftQuery(urlQuery);
+    setDraftQuery(current => current.trim() === urlQuery ? current : urlQuery);
   }, [urlQuery]);
 
   useEffect(() => {
-    if (draftQuery === urlQuery) return;
+    if (draftQuery.trim() === urlQuery) return;
     const timer = window.setTimeout(() => {
       setSearchParams(
         prev => {

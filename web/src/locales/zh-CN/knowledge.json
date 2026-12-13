@@ -197,7 +197,9 @@
     "owner": "维护人 {{owner}}",
     "importedBy": "由 {{user}} 于 {{time}} 导入",
     "fromIncident": "事件 #{{id}} 的复盘",
-    "fromReport": "来自调查报告 #{{id}}"
+    "fromReport": "来自调查报告 #{{id}}",
+    "backToSearch": "返回检索结果",
+    "readReport": "阅读报告 v{{version}}"
   },
   "attrs": {
     "service": "服务",

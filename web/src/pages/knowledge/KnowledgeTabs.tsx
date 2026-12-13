@@ -18,7 +18,7 @@ export function KnowledgeTabs({ activeTab }: { activeTab: KnowledgeTab }) {
     } else if (nextTab === 'repos') {
       next = new URLSearchParams({ tab: 'repos' });
     } else if (nextTab === 'search') {
-      next = withParams(params, { tab: 'search' });
+      next = withParams(params, { tab: 'search', page: '', view: '' });
     } else {
       next = withParams(params, {
         tab: 'documents',

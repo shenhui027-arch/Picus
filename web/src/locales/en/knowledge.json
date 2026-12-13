@@ -197,7 +197,9 @@
     "owner": "Owner {{owner}}",
     "importedBy": "Imported by {{user}} on {{time}}",
     "fromIncident": "Postmortem of incident #{{id}}",
-    "fromReport": "From investigation report #{{id}}"
+    "fromReport": "From investigation report #{{id}}",
+    "backToSearch": "Back to search results",
+    "readReport": "Read report v{{version}}"
   },
   "attrs": {
     "service": "Service",

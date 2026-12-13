@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useTimezone } from '../../lib/session';
 import {
@@ -26,11 +26,6 @@ import {
   Page,
   PageHeader,
   Segmented,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   ToggleChips,
   Tooltip,
   type Tone,
@@ -57,6 +52,7 @@ import {
   type SentenceDiffSegment,
 } from './diffText';
 import { formatMetricValue, positiveId } from './format';
+import { ReportVersionSelect } from './ReportVersionSelect';
 import { usePageLabels } from './labels';
 import type {
   BlockChange,
@@ -1002,6 +998,7 @@ export function ReportDiffPage() {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   const timezone = useTimezone();
+  const { state } = useLocation();
   const { id: rawId } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const previousIssue = searchParams.get('previous') === '1';
@@ -1029,9 +1026,9 @@ export function ReportDiffPage() {
         next.set('to', String(defaultTo));
         return next;
       },
-      { replace: true },
+      { replace: true, state },
     );
-  }, [page, parsedFrom, parsedTo, previousIssue, setSearchParams]);
+  }, [page, parsedFrom, parsedTo, previousIssue, setSearchParams, state]);
 
   const fromVersion = parsedFrom ?? (page && page.current_version >= 2 ? page.current_version - 1 : null);
   const toVersion = parsedTo ?? (page && page.current_version >= 2 ? page.current_version : null);
@@ -1048,20 +1045,6 @@ export function ReportDiffPage() {
   const target = needTargetFetch ? (targetDetail.isSuccess ? targetDetail.data : undefined) : page;
   const targetSnapshot = !target?.partial && target?.version === diff?.to ? target?.snapshot : undefined;
 
-  const versionOptions = useMemo(() => {
-    const set = new Set<number>();
-    if (page && page.current_version > 0) {
-      const maxCount = Math.min(20, page.current_version);
-      for (let i = 0; i < maxCount; i += 1) {
-        const v = page.current_version - i;
-        if (v >= 1) set.add(v);
-      }
-    }
-    if (fromVersion !== null) set.add(fromVersion);
-    if (toVersion !== null) set.add(toVersion);
-    return [...set].sort((a, b) => b - a);
-  }, [fromVersion, page, toVersion]);
-
   const setPair = (nextFrom: number | null, nextTo: number | null) => {
     setSearchParams(
       prev => {
@@ -1070,7 +1053,7 @@ export function ReportDiffPage() {
         if (nextTo !== null) next.set('to', String(nextTo));
         return next;
       },
-      { replace: true },
+      { replace: true, state },
     );
   };
 
@@ -1102,7 +1085,7 @@ export function ReportDiffPage() {
         <PageHeader
           title={t('detail.invalidTitle')}
           actions={
-            <Link to="/reports" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+            <Link to={{ pathname: '/reports', search: state?.gallerySearch }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
               <ArrowLeft size={13} aria-hidden />
               {t('detail.backToGallery')}
             </Link>
@@ -1114,13 +1097,14 @@ export function ReportDiffPage() {
   }
 
   const pageTitle = page
-    ? resolveLabel(page.title_key, page.title) || t('detail.loadingTitle', { id: pageId })
+    ? page.display_title || resolveLabel(page.title_key, page.title) || t('detail.loadingTitle', { id: pageId })
     : t('detail.loadingTitle', { id: pageId });
 
-  const backTarget =
-    !previousIssue && page && toVersion && toVersion !== page.current_version
-      ? `/reports/${pageId}/v/${toVersion}`
-      : `/reports/${pageId}`;
+  // The comparison target can be the latest version even when the reader came from an older one.
+  const backVersion = Number.isSafeInteger(state?.reportVersion) && state.reportVersion > 0
+    ? state.reportVersion
+    : !previousIssue && page && toVersion !== page.current_version ? toVersion : null;
+  const backTarget = backVersion ? `/reports/${pageId}/v/${backVersion}` : `/reports/${pageId}`;
 
   const isVersionUnavailable =
     diffQuery.error instanceof ApiError && diffQuery.error.code === 'pages.version_unavailable';
@@ -1138,7 +1122,7 @@ export function ReportDiffPage() {
       <header className="flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
-            to={backTarget}
+            to={backTarget} state={state}
             className="motion-fast inline-flex items-center gap-1.5 text-[12px] font-medium leading-4 text-muted transition-colors hover:text-fg"
           >
             <ArrowLeft size={13} aria-hidden />
@@ -1163,41 +1147,28 @@ export function ReportDiffPage() {
         <div className="flex flex-wrap items-center gap-2">
           {previousIssue && diff?.before_path && diff.after_path && (
             <>
-              <Link to={diff.before_path} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+              <Link to={diff.before_path} state={state} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
                 {t('diff.previousIssue')}{' '}
                 <span className="text-dim tabular-nums lining-nums">v{diff.from}</span>
               </Link>
-              <Link to={diff.after_path} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+              <Link to={diff.after_path} state={state} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
                 {t('diff.currentIssue')}{' '}
                 <span className="text-dim tabular-nums lining-nums">v{diff.to}</span>
               </Link>
             </>
           )}
-          {!previousIssue && fromVersion !== null && toVersion !== null && versionOptions.length > 0 && (
+          {!previousIssue && fromVersion !== null && toVersion !== null && page && page.current_version > 0 && (
             <>
               <div className="flex items-center gap-1.5">
                 <span className="text-[12px] leading-4 text-dim">{t('diff.fromLabel')}</span>
                 <div className="min-w-[8.5rem] shrink-0">
-                  <Select
-                    value={String(fromVersion)}
-                    onValueChange={val => setPair(Number.parseInt(val, 10), toVersion)}
-                  >
-                    <SelectTrigger
-                      className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap text-[12px] tabular-nums lining-nums"
-                      aria-label={t('diff.fromLabel')}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {versionOptions.map(v => (
-                        <SelectItem key={v} value={String(v)}>
-                          {page && v === page.current_version
-                            ? t('detail.versionLatest', { version: v })
-                            : `v${v}`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <ReportVersionSelect
+                    latest={page.current_version}
+                    value={fromVersion}
+                    label={t('diff.fromLabel')}
+                    className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap text-xs tabular-nums"
+                    onChange={v => setPair(v, toVersion)}
+                  />
                 </div>
               </div>
 
@@ -1212,26 +1183,13 @@ export function ReportDiffPage() {
               <div className="flex items-center gap-1.5">
                 <span className="text-[12px] leading-4 text-dim">{t('diff.toLabel')}</span>
                 <div className="min-w-[8.5rem] shrink-0">
-                  <Select
-                    value={String(toVersion)}
-                    onValueChange={val => setPair(fromVersion, Number.parseInt(val, 10))}
-                  >
-                    <SelectTrigger
-                      className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap text-[12px] tabular-nums lining-nums"
-                      aria-label={t('diff.toLabel')}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {versionOptions.map(v => (
-                        <SelectItem key={v} value={String(v)}>
-                          {page && v === page.current_version
-                            ? t('detail.versionLatest', { version: v })
-                            : `v${v}`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <ReportVersionSelect
+                    latest={page.current_version}
+                    value={toVersion}
+                    label={t('diff.toLabel')}
+                    className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap text-xs tabular-nums"
+                    onChange={v => setPair(fromVersion, v)}
+                  />
                 </div>
               </div>
             </>
@@ -1255,7 +1213,7 @@ export function ReportDiffPage() {
             tone="neutral"
             title={t('detail.notFoundTitle')}
             action={
-              <Link to="/reports" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+              <Link to={{ pathname: '/reports', search: state?.gallerySearch }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
                 <ArrowLeft size={13} aria-hidden />
                 {t('detail.backToGallery')}
               </Link>
@@ -1287,7 +1245,7 @@ export function ReportDiffPage() {
                     })}
                   </Button>
                 )}
-                <Link to={`/reports/${pageId}`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                <Link to={`/reports/${pageId}`} state={state} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
                   {t('detail.backToLatest')}
                 </Link>
               </div>
@@ -1301,7 +1259,7 @@ export function ReportDiffPage() {
           <EmptyState
             title={t('diff.singleVersionNotice')}
             action={
-              <Link to={`/reports/${pageId}`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+              <Link to={`/reports/${pageId}`} state={state} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
                 {t('diff.backToReport')}
               </Link>
             }
@@ -1356,7 +1314,7 @@ export function ReportDiffPage() {
               <p className="m-0 mt-1 text-[13px] leading-5 text-muted">{t('diff.noChangesHint')}</p>
             </div>
           </div>
-          <Link to={backTarget} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+          <Link to={backTarget} state={state} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
             <ArrowLeft size={13} aria-hidden />
             {t('diff.backToReport')}
           </Link>

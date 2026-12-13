@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { Button, EmptyState, Page, PageHeader, Panel, StatusPill } from '../../ui';
+import { usePagesGallery } from '../reports/api';
 import { useReviewReturn } from '../postmortem/ReviewReturn';
 import { postmortemPath } from '../postmortem/api';
 import { fileUrl, useDocument, type KnowledgeDocument } from './api';
@@ -22,6 +23,14 @@ export function DocumentPage() {
   const validId = Number.isInteger(id) && id > 0;
   const doc = useDocument(validId ? id : null);
   const [params] = useSearchParams();
+  const { state, search } = useLocation();
+  const sourceId = doc.data?.report_id ?? doc.data?.postmortem_id;
+  const source = doc.data?.report_id ? 'report' : 'postmortem';
+  const pages = usePagesGallery({ source, sourceId }, !!sourceId && doc.isSuccess);
+  // Only the gallery can resolve a visible page. Its ID differs from the report's source ID.
+  const report = pages.isSuccess && !pages.isPlaceholderData && sourceId
+    ? pages.data.items.find(item => item.source_type === source && item.source_id === sourceId)
+    : undefined;
   const date = useDateFormat();
   const { canDelete, canEdit } = useKnowledgeAccess();
   const navigate = useNavigate();
@@ -39,7 +48,11 @@ export function DocumentPage() {
     return section === null ? undefined : { section, ordinal: section };
   }, [section, ordinal]);
 
-  const back = useReviewReturn() ?? <Link to="/knowledge?tab=documents" className={actionLink}>{t('document.backToList')}</Link>;
+  const list = { pathname: '/knowledge', search: state?.knowledgeSearch || '?tab=documents' };
+  const isSearch = new URLSearchParams(list.search).get('tab') === 'search';
+  const back = useReviewReturn() ?? (
+    <Link to={list} className={actionLink}>{t(isSearch ? 'document.backToSearch' : 'document.backToList')}</Link>
+  );
   if (!validId || (doc.error instanceof ApiError && doc.error.status === 404)) {
     return (
       <Page>
@@ -77,9 +90,6 @@ export function DocumentPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {back}
-            {data.incident_id != null && (data.report_id
-              ? <Link to={`/incidents/${data.incident_id}`} className={actionLink}>{t('document.fromReport', { id: data.report_id })}</Link>
-              : <Link to={postmortemPath(data.incident_id, data.postmortem_id)} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>)}
             <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
             {canDelete && data.repo_id == null && <Button variant="danger" onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
           </div>
@@ -90,6 +100,25 @@ export function DocumentPage() {
           <p role="status" className="ui-reveal mb-3 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] leading-5 text-warn">{t('document.staleCitation')}</p>
         )}
         {data.repo_id == null && <Attributes doc={data} onEdit={editable ? () => setDialog({ kind: 'edit', id: data.id }) : undefined} />}
+        {data.incident_id != null && (
+          <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+            <Link
+              to={data.report_id ? `/incidents/${data.incident_id}?report=${data.report_id}#investigation` : postmortemPath(data.incident_id, data.postmortem_id)}
+              className="font-medium text-accent-fg hover:underline"
+            >
+              {data.report_id ? t('document.fromReport', { id: data.report_id }) : t('document.fromIncident', { id: data.incident_id })}
+            </Link>
+            {report && (
+              <Link
+                to={`/reports/${report.id}/v/${report.current_version}?read=1`}
+                state={{ ...state, caseDocument: data.id, caseSearch: search }}
+                className="font-medium text-accent-fg hover:underline"
+              >
+                {t('document.readReport', { version: report.current_version })}
+              </Link>
+            )}
+          </div>
+        )}
         {/* Document metadata: facts about this file, not explanation. */}
         <p className="mb-3 break-words border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
           {t('updatedOn', { date: date.day(data.updated_at) })} · <span className="break-all font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
@@ -98,7 +127,7 @@ export function DocumentPage() {
       </Panel>
       <DocumentLinks key={data.id} doc={data} />
       {dialog?.id === data.id && dialog.kind === 'edit' && <AttrsDialog doc={data} onClose={() => setDialog(null)} />}
-      {dialog?.id === data.id && dialog.kind === 'delete' && <DeleteDialog doc={data} onClose={() => setDialog(null)} onDeleted={() => navigate('/knowledge?tab=documents')} />}
+      {dialog?.id === data.id && dialog.kind === 'delete' && <DeleteDialog doc={data} onClose={() => setDialog(null)} onDeleted={() => navigate(list)} />}
     </Page>
   );
 }

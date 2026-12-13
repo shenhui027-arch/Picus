@@ -1,7 +1,7 @@
 import { ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { Badge, Button, EmptyState, Expand, gridRow, IconButton, InfoTip, PageHeader, PinnedPage, Switch, TagCell, ToggleChips, Tooltip } from '../../ui';
 import { docTypes, documentLink, fileUrl, hitLink, useDocument, useKnowledgeStats, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
@@ -240,6 +240,7 @@ export function DocsPage() {
 }
 
 function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boolean; first: boolean; to: string }) {
+  const { search } = useLocation();
   const { t } = useTranslation('knowledge');
   const date = useDateFormat();
   const [expanded, setExpanded] = useState(false);
@@ -284,7 +285,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
                 : <mark className="rounded-[3px] bg-mark/40 text-inherit">{chars.slice(section.hit_start, section.hit_end).join('')}</mark>}
               {chars.slice(section.hit_end).join('')}
             </p>
-            {section.truncated && <Link to={fullText} className="mt-2 inline-block text-accent-fg no-underline hover:underline">{t('docs.openOriginal')}</Link>}
+            {section.truncated && <Link to={fullText} state={{ knowledgeSearch: search }} className="mt-2 inline-block text-accent-fg no-underline hover:underline">{t('docs.openOriginal')}</Link>}
           </div>
         </Expand>
       )}
@@ -300,6 +301,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
 
 /** Documents one link away from the top hits; not results, so they open the document page instead of the preview. */
 function Neighbors({ items }: { items: SearchNeighbor[] }) {
+  const { search } = useLocation();
   const { t } = useTranslation('knowledge');
   return (
     <section aria-labelledby="docs-neighbors-title" className="border-t border-line">
@@ -307,7 +309,7 @@ function Neighbors({ items }: { items: SearchNeighbor[] }) {
       <ul className="m-0 grid list-none grid-cols-[auto_minmax(0,1fr)] gap-x-2 p-0 pb-1.5">
         {items.map(item => (
           <li key={item.document.id} className={gridRow}>
-            <Link to={`/knowledge/documents/${item.document.id}`} className={`${gridRow} motion-fast gap-y-0.5 px-4 py-2 text-fg no-underline transition-colors hover:bg-panel-2/50`}>
+            <Link to={`/knowledge/documents/${item.document.id}`} state={{ knowledgeSearch: search }} className={`${gridRow} motion-fast gap-y-0.5 px-4 py-2 text-fg no-underline transition-colors hover:bg-panel-2/50`}>
               <TagCell>
                 <TypeBadge type={item.document.type} />
               </TagCell>
@@ -323,6 +325,7 @@ function Neighbors({ items }: { items: SearchNeighbor[] }) {
 
 /** The chosen document, scrolled to the passage that matched. */
 function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undefined; terms: string[] }) {
+  const { search } = useLocation();
   const { t } = useTranslation('knowledge');
   const doc = useDocument(id);
   const date = useDateFormat();
@@ -346,7 +349,7 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
       <>
         <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-[18px]">
           <h2 className="min-w-0 flex-[1_1_240px] text-base font-semibold leading-6 [overflow-wrap:anywhere]">{data.title}</h2>
-          <Link to={fullText} className={actionLink}>{t('document.openFull')}</Link>
+          <Link to={fullText} state={{ knowledgeSearch: search }} className={actionLink}>{t('document.openFull')}</Link>
           <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
         </div>
           <p className="shrink-0 break-words px-5 pt-3 text-[13px] leading-5 text-muted">

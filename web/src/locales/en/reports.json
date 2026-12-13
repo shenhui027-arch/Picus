@@ -27,7 +27,7 @@
     "subtitle": "Structured pages from root-cause investigations, scheduled inspections, daily briefs, and conversations.",
     "refresh": "Refresh",
     "searchLabel": "Search reports",
-    "searchPlaceholder": "Search title, object, or summary",
+    "searchPlaceholder": "Title, object, summary or #ID",
     "timeWindowLabel": "Time range",
     "window": {
       "all": "All time",
@@ -489,7 +489,11 @@
     "investigationComplete": "Investigation complete",
     "overview": "Overview",
     "outline": "Report sections",
-    "observations": "Observations"
+    "observations": "Observations",
+    "backToCase": "Back to case",
+    "readVersion": "Read v{{version}}",
+    "versionNumber": "Version (1–{{latest}})",
+    "goToVersion": "Go to version"
   },
   "diff": {
     "title": "Version diff",
