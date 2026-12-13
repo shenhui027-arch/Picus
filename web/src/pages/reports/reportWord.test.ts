@@ -278,6 +278,23 @@ describe('reportWord', () => {
     expect(footerTexts).toContain('NUMPAGES');
   });
 
+  it('keeps the report choice and the cited refutation visible without attributing a completed run to a reviewer', async () => {
+    const doc = buildReportDoc({
+      header: { title: 'Checkout', verdict: 'root_cause', confirmed_by: 'Old reviewer', ...{ status: 'done' } },
+      sources: [],
+      blocks: [
+        { key: 'candidates', type: 'ranking', width: 'full', state: 'ok',
+          data: { verdict: 'candidates', items: [{ object: 'pool', status: 'adopted' }] } },
+        { key: 'verification', type: 'checklist', width: 'full', state: 'ok',
+          data: { items: [{ text: 'Checked cache', result: 'fail', refs: ['E7'] }] } },
+      ],
+    }, 'rca-investigation', 'zh-CN', 'UTC');
+    const blob = await buildReportDocx(doc, { language: 'zh-CN', timezone: 'UTC', renderFigure: async () => null });
+    const xml = new TextDecoder().decode((await unpackDocxEntries(blob)).get('word/document.xml'));
+    for (const label of ['调查已完成', '未经人工确认', '报告采纳', '已推翻', '[E7]']) expect(xml).toContain(label);
+    expect(xml).not.toContain('Old reviewer');
+  });
+
   it('prints the series table under a time-series figure, as the A4 view does', async () => {
     const doc = buildReportDoc(makeMinimalSnapshot('zh-CN'), 'general-analysis', 'zh-CN', 'Asia/Shanghai');
     const blob = await buildReportDocx(doc, {

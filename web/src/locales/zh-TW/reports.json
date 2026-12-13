@@ -470,8 +470,9 @@
     "keyChecks": "反證核對",
     "openInvestigation": "檢視來源調查 #{{id}}",
     "possibleNoFault": "可能無故障",
-    "rejectedRootCause": "已否定的根因",
-    "rejectedNoFault": "已否定的無故障判斷"
+    "rejectedRootCause": "已否定的根因候選",
+    "rejectedNoFault": "已否定的無故障判斷",
+    "investigationComplete": "調查已完成"
   },
   "diff": {
     "title": "版本差異",
@@ -716,6 +717,11 @@
     "unknown": "待確認",
     "passedSummary": "{{passed}}/{{total}} 通過"
   },
+  "refutation": {
+    "pass": "仍成立",
+    "fail": "已推翻",
+    "unknown": "無法判斷"
+  },
   "actions": {
     "kind": {
       "read_only": "只讀排查",
@@ -931,8 +937,8 @@
   },
   "ranking": {
     "adopted": "報告採納",
-    "excluded": "已排除",
-    "undecided": "待確認",
+    "excluded": "報告排除",
+    "undecided": "未定",
     "coverage": "{{count}}/{{total}} 維"
   },
   "timeline": {
@@ -1191,7 +1197,7 @@
     },
     "report": {
       "title": "調查報告",
-      "refutation_checks": "推翻核驗",
+      "refutation_checks": "反證核驗",
       "conclusion_details": "結論原文"
     },
     "conclusion": {
@@ -1382,7 +1388,8 @@
         "confirmed": "已確認"
       },
       "relatedInvestigation": "關聯調查報告",
-      "relatedPostmortem": "關聯復盤報告"
+      "relatedPostmortem": "關聯復盤報告",
+      "unreviewed": "未經人工確認"
     },
     "summary": {
       "title": "執行摘要",
@@ -1441,7 +1448,7 @@
       "impact": "影響範圍與程度",
       "timeline": "關鍵時間線",
       "rootCause": "根因與關鍵證據",
-      "ruledOut": "已排除的假設與核驗",
+      "ruledOut": "候選與反證核驗",
       "actions": "處置與建議措施",
       "errorSignals": "請求、錯誤與延遲走勢",
       "errorDistribution": "錯誤分佈明細",
@@ -1491,7 +1498,8 @@
       "improvementTracking": "改進措施跟蹤",
       "disposal": "處置與恢復",
       "improvements": "改進措施",
-      "lessons": "經驗"
+      "lessons": "經驗",
+      "investigationEvidence": "調查發現與證據"
     },
     "appendix": {
       "prefix": "附錄 {{letter}}",

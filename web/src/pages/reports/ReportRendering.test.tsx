@@ -707,6 +707,46 @@ it('keeps ranking, conflicting evidence and human review independent in the inve
   expect(view('awaiting_review', true, 'insufficient_baseline')).not.toContain(i18n.t('investigate:rca.compareCandidates', { count: 2 }));
 });
 
+it('keeps a finished investigation, the report choice and refutation separate from human confirmation across layouts', () => {
+  const data: VersionExport = {
+    ...frozenVersion, template_key: 'rca-investigation',
+    snapshot: {
+      header: { title: 'Checkout', verdict: 'root_cause', review: 'confirmed', confirmed_by: 'Stale reviewer', confirmed_at: timestamp },
+      blocks: [
+        { type: 'ranking', key: 'candidates', width: 'full', state: 'ok', data: { verdict: 'candidates', items: [
+          { object: 'cache', status: 'excluded' }, { object: 'pool', status: 'adopted' },
+        ] } },
+        { type: 'checklist', key: 'verification', width: 'full', state: 'ok', data: { items: [
+          { text: 'Check cache', result: 'fail' }, { text: 'Check queue', result: 'pass' }, { text: 'Check logs', result: 'unknown' },
+        ] } },
+      ],
+      sources: [],
+    },
+  };
+  const document = render(<ReportExportDocument data={data} />);
+  const slides = render(<ReportExportDocument data={data} layout="slides" />);
+  const offline = buildOfflineHtml('Checkout', data.version, data.language, document, '');
+  for (const html of [render(<PageView investigation status={data.status} snapshot={data.snapshot} />), document, slides, offline]) {
+    for (const key of ['detail.candidate', 'doc.cover.unreviewed', 'ranking.adopted', 'ranking.excluded', 'refutation.pass', 'refutation.fail', 'refutation.unknown']) {
+      expect(html).toContain(i18n.t(`reports:${key}`));
+    }
+    expect(html).not.toContain('Stale reviewer');
+    expect(html).not.toContain(i18n.t('reports:detail.confirmedCause'));
+  }
+  expect(offline).toContain(i18n.t('reports:detail.investigationComplete'));
+  const reviewed = { ...data, status: 'confirmed', snapshot: {
+    ...data.snapshot, header: { ...data.snapshot.header, confirmed_by: '' },
+  } };
+  const confirmationTime = buildVersionExportDoc(reviewed, 'en').cover.confirmedAt;
+  expect(confirmationTime).toBeTruthy();
+  for (const layout of ['document', 'slides'] as const) {
+    const html = render(<ReportExportDocument data={reviewed} layout={layout} />);
+    expect(html).toContain(confirmationTime);
+    expect(html).toContain(i18n.t('reports:detail.confirmedCause'));
+    expect(html).not.toContain(i18n.t('reports:doc.cover.unreviewed'));
+  }
+});
+
 it('retains citations when the investigation headline already appears as the page title', () => {
   const title = 'Rejected connections';
   const snapshot = { header: { title, summary: title, verdict: 'root_cause' as const, refs: ['E1'] }, blocks: [], sources: [] };
@@ -1055,7 +1095,7 @@ it('prefers the new headline and surfaces structured refutation with its evidenc
   expect(html).toContain('API pool saturation');
   expect(html).not.toContain('数据库连接池耗尽');
   expect(html).toContain('Checked for upstream failures');
-  expect(html).toContain(`aria-label="${i18n.t('reports:checklist.pass')}"`);
+  expect(html).toContain(i18n.t('reports:refutation.pass'));
   expect(html).toMatch(/<button\b[^>]*>E2<\/button>/);
 });
 

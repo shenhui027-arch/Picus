@@ -26,7 +26,7 @@ import { formatMetricValue, formatUnitLabel, resolveExportTimezone } from './for
 import { nowrapTableColumns, usePageLabels } from './labels';
 import { DECK_LAYOUT, DECK_SLOTS } from './layoutTokens';
 import type { Deck, DeckPage } from './reportDeck';
-import { prepareDocTimelineEvents, type ReportAppendix, type ReportFigure, type ReportKpi } from './reportDoc';
+import { prepareDocTimelineEvents, reportConfirmation, type ReportAppendix, type ReportFigure, type ReportKpi } from './reportDoc';
 
 /** A short table opens its rows toward the template's table rhythm instead of hugging the panel top. */
 /** A text slide this short (visual length, CJK counts 2) reads as one statement, set large. */
@@ -582,7 +582,7 @@ function DeckRcaRankingTable({ data }: { data: RankingBlockData }) {
       <tbody>
         {items.map((item, idx) => {
           const st = item.status === 'adopted' ? 'adopted' : item.status === 'excluded' ? 'excluded' : 'undecided';
-          const dotTone = st === 'adopted' ? 'is-ok' : st === 'excluded' ? 'is-neutral' : 'is-warn';
+          const dotTone = st === 'adopted' ? 'is-accent' : st === 'excluded' ? 'is-neutral' : 'is-warn';
           return (
             <tr key={item.id ?? idx}>
               <td className="report-deck-obj-col report-deck-mono">{item.object || t('blocks.unknown')}</td>
@@ -677,7 +677,7 @@ function DeckBlockBody({
     return <DeckWaterfallTable data={data as WaterfallBlockData} />;
   }
   if (block.type === 'checklist') {
-    return <ChecklistBlock data={data as ChecklistBlockData} interpolations={block.interpolations} />;
+    return <ChecklistBlock refutation={block.key === 'verification'} data={data as ChecklistBlockData} interpolations={block.interpolations} />;
   }
   if (block.type === 'action_list') {
     return <DeckActionListTable data={data as ActionListBlockData} />;
@@ -809,6 +809,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
 
           if (page.kind === 'cover') {
             const { cover } = page;
+            const confirmation = reportConfirmation(cover);
             return (
               <section
                 key={`slide-${pageNumber}`}
@@ -865,25 +866,10 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                         <dt>{t('doc.cover.status')}</dt>
                         <dd>{cover.reviewLabel || t('doc.cover.review.draft')}</dd>
                       </>
-                    ) : cover.review === 'confirmed' ? (
-                      <>
-                        <dt>{t('doc.cover.confirmedBy')}</dt>
-                        <dd>
-                          {[cover.reviewLabel || t('doc.cover.review.confirmed'), cover.confirmedBy, cover.confirmedAt]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </dd>
-                      </>
                     ) : (
                       <>
-                        <dt>{t(cover.confirmedBy ? 'doc.cover.confirmedBy' : 'doc.cover.generatedBy')}</dt>
-                        <dd>
-                          {cover.confirmedBy
-                            ? cover.confirmedAt
-                              ? `${cover.confirmedBy} · ${cover.confirmedAt}`
-                              : cover.confirmedBy
-                            : cover.generatedBy}
-                        </dd>
+                        <dt>{t(confirmation ? 'doc.cover.confirmedBy' : 'doc.cover.generatedBy')}</dt>
+                        <dd>{confirmation || cover.generatedBy}</dd>
                       </>
                     )}
                   </div>

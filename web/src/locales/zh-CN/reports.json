@@ -470,8 +470,9 @@
     "keyChecks": "反证核对",
     "openInvestigation": "查看来源调查 #{{id}}",
     "possibleNoFault": "可能无故障",
-    "rejectedRootCause": "已否定的根因",
-    "rejectedNoFault": "已否定的无故障判断"
+    "rejectedRootCause": "已否定的根因候选",
+    "rejectedNoFault": "已否定的无故障判断",
+    "investigationComplete": "调查已完成"
   },
   "diff": {
     "title": "版本差异",
@@ -716,6 +717,11 @@
     "unknown": "待确认",
     "passedSummary": "{{passed}}/{{total}} 通过"
   },
+  "refutation": {
+    "pass": "仍成立",
+    "fail": "已推翻",
+    "unknown": "无法判断"
+  },
   "actions": {
     "kind": {
       "read_only": "只读排查",
@@ -931,8 +937,8 @@
   },
   "ranking": {
     "adopted": "报告采纳",
-    "excluded": "已排除",
-    "undecided": "待确认",
+    "excluded": "报告排除",
+    "undecided": "未定",
     "coverage": "{{count}}/{{total}} 维"
   },
   "timeline": {
@@ -1191,7 +1197,7 @@
     },
     "report": {
       "title": "调查报告",
-      "refutation_checks": "推翻核验",
+      "refutation_checks": "反证核验",
       "conclusion_details": "结论原文"
     },
     "conclusion": {
@@ -1382,7 +1388,8 @@
         "confirmed": "已确认"
       },
       "relatedInvestigation": "关联调查报告",
-      "relatedPostmortem": "关联复盘报告"
+      "relatedPostmortem": "关联复盘报告",
+      "unreviewed": "未经人工确认"
     },
     "summary": {
       "title": "执行摘要",
@@ -1441,7 +1448,7 @@
       "impact": "影响范围与程度",
       "timeline": "关键时间线",
       "rootCause": "根因与关键证据",
-      "ruledOut": "已排除的假设与核验",
+      "ruledOut": "候选与反证核验",
       "actions": "处置与建议措施",
       "errorSignals": "请求、错误与延迟走势",
       "errorDistribution": "错误分布明细",
@@ -1491,7 +1498,8 @@
       "improvementTracking": "改进措施跟踪",
       "disposal": "处置与恢复",
       "improvements": "改进措施",
-      "lessons": "经验"
+      "lessons": "经验",
+      "investigationEvidence": "调查发现与证据"
     },
     "appendix": {
       "prefix": "附录 {{letter}}",

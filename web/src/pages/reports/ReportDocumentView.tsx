@@ -29,6 +29,7 @@ import { nowrapTableColumns, usePageLabels } from './labels';
 import { A4_LAYOUT } from './layoutTokens';
 import {
   prepareDocTimelineEvents,
+  reportConfirmation,
   type ReportDoc,
   type ReportFigure,
   type ReportSection,
@@ -376,7 +377,7 @@ function DocumentBlock({ block }: { block: ResolvedBlock }) {
       )}
       {block.type === 'timeline' && <DocumentTimeline data={data as TimelineBlockData} />}
       {block.type === 'kv' && <KvBlock data={data as KvBlockData} interpolations={block.interpolations} />}
-      {block.type === 'checklist' && <ChecklistBlock data={data as ChecklistBlockData} interpolations={block.interpolations} />}
+      {block.type === 'checklist' && <ChecklistBlock refutation={block.key === 'verification'} data={data as ChecklistBlockData} interpolations={block.interpolations} />}
       {block.type === 'text' && <TextBlock data={data as TextBlockData} refs={block.refs} interpolations={block.interpolations} />}
       {block.type === 'action_list' && <ActionListBlock data={data as ActionListBlockData} interpolations={block.interpolations} />}
       {block.type === 'scorecard' && <ScorecardBlock data={data as ScorecardBlockData} />}
@@ -551,6 +552,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
 
   const isLongDoc =
     doc.sections.length + doc.meta.figures.length + doc.meta.tables.length > 8;
+  const confirmation = reportConfirmation(doc.cover);
   const noticeText = doc.meta.footerNotice || (doc.meta.aiUnconfirmed ? t('doc.cover.aiUnconfirmed') : '');
   const showAiBanner = Boolean(noticeText);
   const showConclusionInSummary =
@@ -619,23 +621,10 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                   <dt>{t('doc.cover.status')}</dt>
                   <dd>{doc.cover.reviewLabel || t('doc.cover.review.draft')}</dd>
                 </div>
-              ) : doc.cover.review === 'confirmed' ? (
+              ) : confirmation ? (
                 <div className="report-doc-meta-item">
                   <dt>{t('doc.cover.confirmedBy')}</dt>
-                  <dd>
-                    {[doc.cover.reviewLabel || t('doc.cover.review.confirmed'), doc.cover.confirmedBy, doc.cover.confirmedAt]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </dd>
-                </div>
-              ) : doc.cover.confirmedBy ? (
-                <div className="report-doc-meta-item">
-                  <dt>{t('doc.cover.confirmedBy')}</dt>
-                  <dd>
-                    {doc.cover.confirmedAt
-                      ? `${doc.cover.confirmedBy} · ${doc.cover.confirmedAt}`
-                      : doc.cover.confirmedBy}
-                  </dd>
+                  <dd>{confirmation}</dd>
                 </div>
               ) : null}
             </dl>

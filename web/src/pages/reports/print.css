@@ -2088,6 +2088,7 @@ html.report-print-active body {
   background: var(--rpt-ink-muted);
 }
 
+.report-deck-status-dot.is-accent { background: var(--rpt-accent); }
 .report-deck-status-dot.is-ok { background: var(--rpt-ok); }
 .report-deck-status-dot.is-warn { background: var(--rpt-warn); }
 .report-deck-status-dot.is-bad { background: var(--rpt-bad); }
