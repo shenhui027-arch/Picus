@@ -297,7 +297,7 @@
 }
 .picus-trend-caption { display: flex; flex-wrap: wrap; gap: 2px 8px; justify-content: space-between; }
 .picus-trend-caption > :last-child { margin-inline-start: auto; color: var(--picus-fg); }
-.picus-trend-plot { position: relative; height: 48px; margin-inline: 3px; color: var(--picus-accent-fg); }
+.picus-trend-plot { position: relative; height: 48px; margin: 6px 3px; border-radius: 3px; color: var(--picus-accent-fg); }
 .picus-trend-plot svg, .picus-trend-plot input {
   position: absolute;
   inset: 0;
