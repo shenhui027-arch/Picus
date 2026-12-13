@@ -531,9 +531,9 @@ function GapsFold({ report, gaps, open, onOpenChange }: { report: Report; gaps: 
       open={open}
       onOpenChange={onOpenChange}
     >
-      <div className="text-[13px] leading-5 text-warn">
+      <div className="text-[13px] leading-5 text-fg">
         <Truncated report={report} field="gaps" />
-        <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
+        <ul className="m-0 flex list-disc flex-col gap-1.5 pl-5 marker:text-warn">
           {gaps.map((gap, index) => <li key={index} className="whitespace-pre-wrap"><CitedText text={gap} /><Truncated report={report} field={`gaps[${index}]`} /></li>)}
           {system.map((gap, index) => <li key={`system-${index}`}>{systemGapText(gap, t)}</li>)}
         </ul>
@@ -589,7 +589,7 @@ function Actions({ report }: { report: Report }) {
   return (
     <div id="inv-actions" tabIndex={-1} className="investigation-section">
       <Heading>{t('title')}<Truncated report={report} field="actions" />
-        {actions.some(action => action.request_id == null) && <span className="ms-2 text-xs font-normal text-muted">{t('notice')}</span>}
+        {actions.some(action => action.request_id == null) && <span className="ms-2 inline-block text-xs font-normal text-muted">{t('notice')}</span>}
       </Heading>
       <ul className="investigation-actions m-0 list-none p-0 text-[14px] leading-[22px]">
         {actions.map((action, index) => {
@@ -846,6 +846,7 @@ function ReportView({
 
   const gaps = report.gaps ?? [];
   const gapCount = gaps.length + (report.system_gaps?.length ?? 0);
+  const gapsExpanded = openGaps ?? ((status === 'awaiting_review' || status === 'inconclusive') && gapCount <= 3);
   const startedAt = report.started_at ?? report.created_at;
   const finishedAt = report.finished_at ?? report.created_at;
   const complete = status === 'awaiting_review' || status === 'confirmed' || status === 'rejected';
@@ -860,11 +861,13 @@ function ReportView({
   const timeWindow = formatWindow(report.window_start, report.window_end, timezone);
   const reportTarget = (
     <FactList className="investigation-target" layout="inline" facts={[
-      { label: t('panel.linkedIncident'), value: '#' + report.incident_id },
-      ...(typeof investigated === 'number' && investigated > 0 && investigated !== report.incident_id ? [{
-        label: t('panel.investigatedIncident'),
-        value: <Link state={state} to={`/incidents/${investigated}`} className="text-accent-fg hover:underline">#{investigated}</Link>,
-      }] : []),
+      ...(typeof investigated === 'number' && investigated > 0 && investigated !== report.incident_id ? [
+        { label: t('panel.linkedIncident'), value: '#' + report.incident_id },
+        {
+          label: t('panel.investigatedIncident'),
+          value: <Link state={state} to={`/incidents/${investigated}`} className="text-accent-fg hover:underline">#{investigated}</Link>,
+        },
+      ] : []),
       ...(timeWindow ? [{ label: t('window'), value: timeWindow }] : []),
       ...(report.trigger ? [{ label: t('panel.trigger'), value: t(`trigger.${report.trigger}`) }] : []),
     ]} />
@@ -979,9 +982,10 @@ function ReportView({
     return '';
   }, [report.headline, conclusionFullText]);
 
+  const conclusionBody = report.manual_root_cause ? conclusionFullText : extractInlineRefs(conclusionFullText ?? '').clean;
   const hasLongConclusion =
     Boolean(conclusionFullText) &&
-    (conclusionFullText !== conclusionHeadline ||
+    (conclusionBody !== conclusionHeadline ||
       Boolean(report.truncated_fields?.includes(hasRootCause ? 'root_cause' : 'no_fault')));
 
   const topologyData = (snapshotTopologyBlock?.data ?? null) as TopologyBlockData | null;
@@ -1000,6 +1004,8 @@ function ReportView({
   const hasTopology = Boolean(topologyData?.nodes?.length);
   const hasTimeline = Boolean(timeline?.events?.length);
 
+  const showGapJump = gapCount > 0 && !gapsExpanded;
+  const showSectionLinks = hasTimeline || evidence.length > 4 || hasActions || hasChecks || showGapJump || showReview;
   const runLabel = auto.model_configured === false ? t('panel.runAlgorithm') : status === 'skipped' ? t('start') : t('rerun');
   const startRun = <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={onCurrent} />;
   const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy' | 'manualBy') => (
@@ -1059,7 +1065,7 @@ function ReportView({
           <div className="investigation-runtime">
             {reportTarget}
             {ran && <Ago at={finishedAt} timezone={timezone} />}
-            {report.mode === 'algorithm_only' && status !== 'skipped' && <ModelHint admin={admin} />}
+            {report.mode === 'algorithm_only' && status !== 'skipped' && !(canRecord && reason) && <ModelHint admin={admin} />}
           </div>
         </header>
         <div className="investigation-body">
@@ -1151,50 +1157,61 @@ function ReportView({
 
                 {status === 'confirmed' && report.reviewed_at && reviewedBy(report.manual_root_cause ? 'manualBy' : 'confirmedBy')}
                 {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
-                {(status === 'inconclusive' || status === 'failed') && reason && (
-                  <p className={cx('investigation-headline', status === 'failed' && 'text-bad-text')}>
-                    {reason}
-                  </p>
+                {canRecord && reason && (
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <p className={cx('investigation-headline', status === 'failed' && 'text-bad-text')}>
+                      {reason}
+                    </p>
+                    {report.mode === 'algorithm_only' && <ModelHint admin={admin} />}
+                  </div>
                 )}
 
                 {complete && !hasFinding && <p className="text-muted">{t('panel.missingConclusion')}</p>}
-                {(report.object || hasTopology || impactKvData) && (
-                  <div className="investigation-scope">
-                    {report.object && (
-                      <span className="min-w-0 text-muted">
-                        {t('object')} <code className="text-code-fg">{report.object}</code><Truncated report={report} field="object" />
-                      </span>
-                    )}
-                    {impactKvData && <KvBlock data={impactKvData} />}
-                    {hasTopology ? (
-                      <button type="button" onClick={() => scrollToSection('inv-topology')} className="investigation-link">
-                        <Network size={13} aria-hidden />{t('panel.viewTopology')}
-                      </button>
-                    ) : report.object && (
-                      <Link to={`/topology?incident=${incidentId}`} className="investigation-link">
-                        <Network size={13} aria-hidden />{t('panel.viewTopology')}
-                      </Link>
-                    )}
+                <div className="investigation-context">
+                  {(report.object || hasTopology || impactKvData) && (
+                    <div className="investigation-scope">
+                      {report.object && (
+                        <span className="min-w-0 text-muted">
+                          {t('object')} <code className="text-code-fg">{report.object}</code><Truncated report={report} field="object" />
+                        </span>
+                      )}
+                      {impactKvData && <KvBlock data={impactKvData} />}
+                      {hasTopology ? (
+                        <button type="button" onClick={() => scrollToSection('inv-topology')} className="investigation-link">
+                          <Network size={13} aria-hidden />{t('panel.viewTopology')}
+                        </button>
+                      ) : report.object && (
+                        <Link to={`/topology?incident=${incidentId}`} className="investigation-link">
+                          <Network size={13} aria-hidden />{t('panel.viewTopology')}
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                  {showSectionLinks && (
+                    <nav className="investigation-summary" aria-label={t('panel.contents')}>
+                      {showGapJump && <button type="button" onClick={() => scrollToSection('inv-gaps', true)}>{t('panel.jumpToGaps')}</button>}
+                      {evidence.length > 0 && <button type="button" onClick={() => scrollToSection('inv-evidence')}>{t('panel.jumpToEvidence')}</button>}
+                      {hasChecks && <button type="button" onClick={() => scrollToSection('inv-checks')}>{t('panel.jumpToChecks')}</button>}
+                      {hasActions && (
+                        <button type="button" onClick={() => scrollToSection('inv-actions')}>
+                          {suggestionCount ? t('panel.suggestions') : t('actions.title')}
+                          {suggestionCount > 0 && <span>{suggestionCount}</span>}
+                        </button>
+                      )}
+                      {hasTimeline && <button type="button" onClick={() => scrollToSection('inv-timeline')}>{t('panel.faultTimeline')}</button>}
+                      {showReview && (
+                        <button type="button" onClick={() => scrollToSection('inv-review')}>
+                          {t(canRecord ? 'panel.jumpToRecord' : 'panel.jumpToReview')}
+                        </button>
+                      )}
+                    </nav>
+                  )}
+                </div>
+
+                {gapCount > 0 && (
+                  <div id="inv-gaps" tabIndex={-1} className="scroll-mt-4">
+                    <GapsFold report={report} gaps={gaps} open={gapsExpanded} onOpenChange={setOpenGaps} />
                   </div>
-                )}
-                {(hasTimeline || evidence.length > 4 || hasActions || gapCount > 0 || showReview) && (
-                  <nav className="investigation-summary" aria-label={t('panel.contents')}>
-                    {evidence.length > 0 && <button type="button" onClick={() => scrollToSection('inv-evidence')}>{t('panel.jumpToEvidence')} <span>{evidence.length}</span></button>}
-                    {gapCount > 0 && <button type="button" onClick={() => scrollToSection('inv-gaps', true)}>{t('panel.jumpToGaps')} <span>{gapCount}</span></button>}
-                    {hasChecks && <button type="button" onClick={() => scrollToSection('inv-checks')}>{t('panel.jumpToChecks')}</button>}
-                    {hasActions && (
-                      <button type="button" onClick={() => scrollToSection('inv-actions')}>
-                        {suggestionCount ? t('panel.suggestions') : t('actions.title')}
-                        {suggestionCount > 0 && <span>{suggestionCount}</span>}
-                      </button>
-                    )}
-                    {hasTimeline && <button type="button" onClick={() => scrollToSection('inv-timeline')}>{t('panel.faultTimeline')}</button>}
-                    {showReview && (
-                      <button type="button" onClick={() => scrollToSection('inv-review')}>
-                        {t(canRecord ? 'panel.jumpToRecord' : 'panel.jumpToReview')}
-                      </button>
-                    )}
-                  </nav>
                 )}
 
                 {evidence.length > 0 && (
@@ -1224,21 +1241,15 @@ function ReportView({
                 )}
                 {evidence.length === 0 && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
 
-                {gapCount > 0 && (
-                  <div id="inv-gaps" tabIndex={-1} className="scroll-mt-4">
-                    <GapsFold report={report} gaps={gaps} open={openGaps ?? ((status === 'awaiting_review' || status === 'inconclusive') && gapCount <= 3)} onOpenChange={setOpenGaps} />
-                  </div>
-                )}
-
                 {checksList.length > 0 ? (
-                  <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
+                  <div id="inv-checks" tabIndex={-1} className="investigation-section">
                     <Heading>
                       {t('panel.refutationChecks')}
                       <span className="ml-2 text-xs font-normal tabular-nums text-muted">
                         {tReports('checklist.passedSummary', { passed: checksList.filter(check => check.result === 'held').length, total: checksList.length })}
                       </span>
                     </Heading>
-                    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                    <ul className="m-0 flex list-none flex-col p-0">
                       {checksList.map((c, idx) => {
                         const result = c.result === 'held' ? 'pass' : c.result === 'refuted' ? 'fail' : 'unknown';
                         const Icon = result === 'pass' ? CheckCircle2 : result === 'fail' ? XCircle : HelpCircle;
@@ -1261,7 +1272,7 @@ function ReportView({
                     </ul>
                   </div>
                 ) : report.refutation ? (
-                  <div id="inv-checks" tabIndex={-1} className="scroll-mt-4">
+                  <div id="inv-checks" tabIndex={-1} className="investigation-section">
                     <BlockFold borderless title={t('rca.refutation')}>
                       <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
                         <span className="min-w-0 flex-1 whitespace-pre-wrap"><CitedText text={report.refutation} /></span>
@@ -1335,7 +1346,7 @@ function ReportView({
                   <div id="inv-timeline" tabIndex={-1} className="investigation-section">
                     <Heading>
                       {t('panel.faultTimeline')}
-                      {report.finished_at && <span className="ms-2 text-xs font-normal text-muted">{t('panel.snapshotAt', { id: report.incident_id, time: absolute(report.finished_at) })}</span>}
+                      {report.finished_at && <span className="ms-2 inline-block text-xs font-normal tabular-nums text-muted">{t('panel.snapshotAt', { time: absolute(report.finished_at) })}</span>}
                     </Heading>
                     <TimelineBlock data={timeline} />
                   </div>

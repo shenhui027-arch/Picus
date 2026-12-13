@@ -686,6 +686,27 @@ it('consolidates an inconclusive verdict and links only unresolved checks withou
   expect(render(<PageView snapshot={snapshot} showHeader={false} />)).toContain('data-block-key="conclusion"');
 });
 
+it('opens a short gap list once and keeps the source of a merged ranking on the investigation verdict', () => {
+  const blocks: ResolvedBlock[] = [
+    { type: 'callout', key: 'conclusion', title_key: 'pages.conclusion.insufficient_evidence', width: 'full', state: 'ok', data: {} },
+    { type: 'ranking', key: 'candidates', refs: ['E7'], width: 'full', state: 'missing', data: { verdict: 'insufficient_evidence' } },
+    { type: 'checklist', key: 'gaps', title_key: 'pages.stats.gaps', fold: true, width: 'full', state: 'ok', data: { items: [
+      { result: 'pass', text: 'Resolved' }, { result: 'unknown', label_key: 'pages.gaps.topology_unavailable' },
+      { result: 'unknown', text: 'Stored check' },
+    ] } },
+  ];
+  const snapshot = { header: { title: '', verdict: 'inconclusive' as const }, blocks, sources: [] };
+  const html = render(<PageView investigation snapshot={snapshot} />);
+  expect(html).not.toContain('data-block-key="candidates"');
+  expect(html).toContain('aria-label="Ref [1] · E7"');
+  expect(html).toContain(i18n.t('reports:detail.unresolved', { count: 2 }));
+  expect(html.split(i18n.t('reports:pages.gaps.topology_unavailable'))).toHaveLength(2);
+  expect(html).toContain('Stored check');
+  expect(blocks[2].fold).toBe(true);
+  const scoped = { ...blocks[1], data: { verdict: 'insufficient_evidence', missing_metrics: ['latency'] } };
+  expect(render(<PageView investigation snapshot={{ ...snapshot, blocks: [blocks[0], scoped] }} />)).toContain('data-block-key="candidates"');
+});
+
 it('shows the RCA evidence gap in both the ranking and the report', () => {
   const ranking = { verdict: 'insufficient_evidence', items: [] };
   const rankingHtml = render(<RankingBlock data={ranking} />);

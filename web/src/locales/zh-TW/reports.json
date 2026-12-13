@@ -450,6 +450,8 @@
     "incidentWindow": "調查時間窗",
     "inconclusive": "證據不足，未能確定根因",
     "candidate": "根因候選",
+    "evidenceGaps": "證據缺口",
+    "unresolved": "{{count}} 項待核對",
     "openGaps": "待補充的證據",
     "keyEvidence": "關鍵異常證據",
     "keyChecks": "反證核對",

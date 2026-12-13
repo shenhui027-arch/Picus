@@ -589,6 +589,7 @@ export function PageBlockCard({
   placement,
   stretch = false,
   openRequest = 0,
+  investigation = false,
 }: {
   block: ResolvedBlock;
   compact?: boolean;
@@ -599,11 +600,17 @@ export function PageBlockCard({
   placement?: CSSProperties;
   stretch?: boolean;
   openRequest?: number;
+  investigation?: boolean;
 }) {
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
   const { sources, timezone } = usePageRenderContext();
-  const [foldState, setFoldState] = useState({ request: 0, open: !block.fold });
+  const gapItems = investigation && block.type === 'checklist' && block.key === 'gaps'
+    ? (block.data as ChecklistBlockData | undefined)?.items : undefined;
+  const [foldState, setFoldState] = useState(() => ({
+    request: 0,
+    open: !block.fold || Boolean(gapItems && gapItems.length <= 3 && gapItems.some(item => item.result !== 'pass')),
+  }));
   const open = openRequest !== foldState.request || foldState.open;
   const [chartMode, setChartMode] = useState<'chart' | 'table'>('chart');
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -615,6 +622,9 @@ export function PageBlockCard({
     const items = ((block.data ?? {}) as ChecklistBlockData).items ?? [];
     if (items.length === 0) return null;
     const passed = items.filter(i => i.result === 'pass').length;
+    if (gapItems && passed < items.length) {
+      return { label: t('detail.unresolved', { count: items.length - passed }), toneClass: 'text-warn' };
+    }
     const failed = items.filter(i => i.result === 'fail').length;
     return {
       label: t('checklist.passedSummary', { passed, total: items.length }),
@@ -636,7 +646,9 @@ export function PageBlockCard({
   }
 
   const reference = referenceTopologyLabel(block, ref => sources.get(ref)?.meta, (key, params) => t(key, params ?? {}), timezone);
-  const heading = reference?.title ?? (block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }));
+  const heading = investigation && block.title_key === 'pages.stats.gaps' ? t('detail.evidenceGaps')
+    : investigation && block.title_key === 'pages.stats.evidence' ? t('blocks.defaultTitle.evidence')
+    : reference?.title ?? (block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }));
   const titleInterpolations = reference || block.title_key ? undefined : block.interpolations;
   const referenceNote = reference && <p className="mt-0 mb-2 text-[13px] leading-5 text-muted">{reference.note}</p>;
   const emptyNotice = !block.fold ? getEmptyBlockNotice(block, t, tInv) : null;
@@ -702,7 +714,7 @@ export function PageBlockCard({
             {block.truncated && <Badge tone="neutral">{t('blocks.truncated')}</Badge>}
           </button>
           <Expand open={open} id={bodyId}>
-            <div className="border-t border-line px-4 py-3">
+            <div className={investigation ? 'pb-3' : 'border-t border-line px-4 py-3'}>
               {referenceNote}
               {(coverageHint || exploreUrl) && (
                 <div className="mb-1 flex items-center justify-end gap-1.5">
@@ -1203,6 +1215,16 @@ export function PageView({
     const hasBodyCallout = afterCalloutMerge.some(b => b.type === 'callout' && !b.fold && b.state !== 'missing');
     const filtered: ResolvedBlock[] = [];
     for (const block of afterCalloutMerge) {
+      // Generated rankings with no extra scope repeat the inconclusive verdict. Keep their sources.
+      if (investigation && insufficientEvidence && block.key === 'candidates' && block.type === 'ranking' && !block.fold && !block.title) {
+        const rank = block.data as RankingBlockData | undefined;
+        if (rank?.verdict === 'insufficient_evidence' && !rank.items?.length && !rank.missing_metrics?.length &&
+            !rank.alert_metric && !rank.observed_metrics?.length && !rank.note && !rank.ambiguous_scope?.length &&
+            !rank.blind_spots?.length && !rank.affected?.length) {
+          extraRefs.push(...(block.refs ?? []));
+          continue;
+        }
+      }
       if (!preview && !hasBodyCallout && !detail && block.key === 'context' && block.type === 'text') {
         const textData = (block.data ?? {}) as TextBlockData;
         const textBody = textData.body ?? '';
@@ -1263,12 +1285,12 @@ export function PageView({
       insufficientEvidence,
       keyEvidenceRows: !detail && headerPoints.length === 0 && header.verdict ? evRows : [],
       previewGaps,
-      keyCheckItems: !detail && headerPoints.length === 0 && header.verdict && evRows.length === 0
+      keyCheckItems: !investigation && !detail && headerPoints.length === 0 && header.verdict && evRows.length === 0
         ? (previewGaps ? gapPreview : checks) : [],
       bodyBlocks: body,
       presentBlockKeys: keys,
     };
-  }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, preview, showHeader, status, header.review]);
+  }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, investigation, preview, showHeader, status, header.review]);
 
   // Extract leading stats blocks into a unified top KPI strip when they stand as the KPI row.
   const { prefaceBlocks, topStats, restBlocks, seriesColorMap, seriesPointsMap } = useMemo(() => {
@@ -1330,7 +1352,7 @@ export function PageView({
   const dash = useDashMetrics(rootRef, !investigation && !preview && !staticMode, restBlocks);
   const packedBlocks = useMemo(() => {
     if (!investigation) return packDashboardBlocks(restBlocks, emptyBlockKeys, dash.metrics);
-    const order = new Map(['impact', 'evidence', 'verification', 'gaps', 'actions'].map((key, index) => [key, index]));
+    const order = new Map(['impact', 'gaps', 'evidence', 'verification', 'actions'].map((key, index) => [key, index]));
     return [...restBlocks]
       .sort((a, b) => (order.get(a.key) ?? order.size) - (order.get(b.key) ?? order.size))
       .map((block, index) => ({ block, span: 12, stretch: false, row: index + 1, col: 1, rowSpan: 1 }));
@@ -1447,10 +1469,11 @@ export function PageView({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   {header.verdict && (
-                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px]">
+                    <div className={cx('flex flex-wrap items-center gap-2 text-[12px]', (!investigation || headerTitle || headerSummary) && 'mb-1.5')}>
                       {header.verdict === 'inconclusive' ? (
-                        <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold leading-6 text-fg">
-                          <AlertTriangle size={15} aria-hidden className="text-warn" />
+                        <span className={cx('inline-flex items-center gap-2 font-semibold text-fg', investigation && !headerSummary
+                          ? 'text-[17px] leading-6 @[720px]/dash:text-[19px]' : 'text-[15px] leading-6')}>
+                          <AlertTriangle size={investigation ? 18 : 15} aria-hidden className="shrink-0 text-warn" />
                           {t(insufficientEvidence ? 'detail.inconclusive' : 'table.values.inconclusive')}
                         </span>
                       ) : (
@@ -1461,7 +1484,7 @@ export function PageView({
                           {affectedObject}
                         </span>
                       )}
-                      {!staticMode && (headerGapCount ?? 0) > 0 && presentBlockKeys.has('gaps') && (
+                      {!staticMode && (!investigation || promotedDetail || headerPoints.length > 0) && (headerGapCount ?? 0) > 0 && presentBlockKeys.has('gaps') && (
                         <button
                           type="button"
                           onClick={() => focusBlock('gaps')}
@@ -1793,6 +1816,7 @@ export function PageView({
                 placement={dash.explicit ? gridPlacement(packed) : undefined}
                 stretch={packed.stretch}
                 openRequest={openRequests.get(packed.block.key)}
+                investigation={investigation}
               />
             ))}
           </div>

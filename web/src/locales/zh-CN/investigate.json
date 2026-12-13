@@ -572,7 +572,7 @@
     "investigatedIncident": "实际调查事件",
     "trigger": "发起方式",
     "contents": "调查报告目录",
-    "snapshotAt": "事件 #{{id}} · 截至 {{time}}",
+    "snapshotAt": "截至 {{time}}",
     "suggestions": "建议操作",
     "jumpToReview": "前往复核",
     "jumpToRecord": "前往补录",
