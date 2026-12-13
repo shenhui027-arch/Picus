@@ -1174,7 +1174,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   const { t } = useTranslation('reports');
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
-  const { staticMode, highlightedEvidence, sources } = usePageRenderContext();
+  const { staticMode, highlightedEvidence, sources, citation } = usePageRenderContext();
   const [open, setOpen] = useState(false);
   const dot = evidenceStateDot[row.state] ?? 'bg-warn';
   const hasDetail = Boolean(row.summary);
@@ -1245,6 +1245,20 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
             </button>
           );
         })}
+        {citation?.row === row && (
+          <button
+            type="button"
+            data-return-citation=""
+            data-export-hide=""
+            onClick={() => {
+              citation.origin.focus({ preventScroll: true });
+              citation.origin.scrollIntoView({ block: 'center' });
+            }}
+            className="min-h-7 text-xs text-accent-fg hover:underline focus-visible:outline-accent-fg print:hidden"
+          >
+            {t('blocks.returnCitation')}
+          </button>
+        )}
         {!staticMode && hasDetail && (
           <button
             type="button"

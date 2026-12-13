@@ -43,6 +43,7 @@ import {
   TextBlock,
 } from './CoreBlocks';
 import { resolveLineSeriesVisuals, resolveQueryWindow, safeExploreUrl } from './chart/buildOption';
+import { ReportOutline } from './ReportOutline';
 import { hasPhaseTimeline } from './phaseModel';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
 import { dashTier, packDashboardBlocks, widthCols, type DashMetrics, type PackedBlock } from './dashLayout';
@@ -674,6 +675,7 @@ export function PageBlockCard({
     const noticeTitle = showScope && !block.title ? tInv('analysisTitle') : heading;
     return (
       <section
+        tabIndex={investigation ? -1 : undefined}
         aria-label={noticeTitle}
         data-block-type={block.type}
         data-block-key={block.key}
@@ -754,7 +756,7 @@ export function PageBlockCard({
               {referenceNote}
               {(coverageHint || exploreUrl || chartEvidence) && (
                 <div className="mb-1 flex items-center justify-end gap-1.5">
-                  {chartEvidence && !preview && <RefChips compact refs={[chartEvidence]} />}
+                  {chartEvidence && !preview && <RefChips compact direct refs={[chartEvidence]} />}
                   {recordLink}
                   {coverageHint}
                   {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
@@ -769,7 +771,7 @@ export function PageBlockCard({
           <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
             <h2 className="m-0 min-w-0 flex-1 truncate text-[14px] font-semibold leading-5 text-fg">
               <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
-              {chartEvidence && !preview && <RefChips compact refs={[chartEvidence]} />}
+              {chartEvidence && !preview && <RefChips compact direct refs={[chartEvidence]} />}
             </h2>
             {coverageHint}
             {checklistSummary ? (
@@ -1026,6 +1028,7 @@ function InvestigationReview({ blocks, gapCount, inconclusive, focusBlock }: {
   const verification = blocks.find(block => block.key === 'verification' && block.type === 'checklist')?.data as ChecklistBlockData | undefined;
   const checks = verification?.items ?? [];
   const refuted = checks.some(item => item.result === 'fail');
+  const held = checks.filter(item => item.result === 'pass').length;
   const unknown = checks.filter(item => item.result === 'unknown').length;
   const gaps = blocks.find(block => block.key === 'gaps' && block.type === 'checklist');
   const actionBlock = blocks.find(block => block.key === 'actions' && block.type === 'action_list');
@@ -1041,7 +1044,7 @@ function InvestigationReview({ blocks, gapCount, inconclusive, focusBlock }: {
 
   return (
     <div className="report-review">
-      <strong>{t('detail.evidenceReview')}</strong>
+      <strong>{t('detail.observations')}</strong>
       <div className="report-review-value">
         {finding && (
           <span className="basis-full">
@@ -1059,24 +1062,37 @@ function InvestigationReview({ blocks, gapCount, inconclusive, focusBlock }: {
             <ChevronRight size={13} aria-hidden />
           </button>
         ) : <span className="text-muted">{t('detail.noEvidenceRows')}</span>}
-        {gapLabel && (gaps ? (
-          <button type="button" onClick={() => focusBlock(gaps.key)} className="text-accent-fg">
-            {gapLabel}<ChevronRight size={13} aria-hidden />
-          </button>
-        ) : <span className="text-warn">{gapLabel}</span>)}
       </div>
-      {(candidates.length > 0 || checks.length > 0) && (
+      {candidates.length > 0 && (
         <>
           <strong>{t('detail.crossCheck')}</strong>
           <div className="report-review-value">
             <CandidateLink items={candidates} onClick={() => focusBlock('candidates')} />
-            {checks.length > 0 && (
-              <button type="button" onClick={() => focusBlock('verification')} className={refuted ? 'text-warn' : 'text-accent-fg'}>
-                {refuted ? tInv('refuted') : t('detail.keyChecks')}
-                {unknown > 0 && <span className="text-muted">{t('refutation.unknown')} {unknown}</span>}
-                <ChevronRight size={13} aria-hidden />
+          </div>
+        </>
+      )}
+      {checks.length > 0 && (
+        <>
+          <strong>{t('detail.keyChecks')}</strong>
+          <div className="report-review-value">
+            <button type="button" onClick={() => focusBlock('verification')} className={refuted ? 'text-warn' : 'text-accent-fg'}>
+              {refuted && tInv('refuted')}
+              {held > 0 && <span>{t('refutation.pass')} {held}</span>}
+              {unknown > 0 && <span>{t('refutation.unknown')} {unknown}</span>}
+              <ChevronRight size={13} aria-hidden />
+            </button>
+          </div>
+        </>
+      )}
+      {gapLabel && (
+        <>
+          <strong>{t('detail.evidenceGaps')}</strong>
+          <div className="report-review-value">
+            {gaps ? (
+              <button type="button" onClick={() => focusBlock(gaps.key)} className="text-accent-fg">
+                {gapLabel}<ChevronRight size={13} aria-hidden />
               </button>
-            )}
+            ) : <span className="text-warn">{gapLabel}</span>}
           </div>
         </>
       )}
@@ -1166,6 +1182,7 @@ export function PageView({
   }, []);
 
   const [selectedEvent, setSelectedEvent] = useState<TimelineEvent>();
+  const eventOrigin = useRef<{ event: TimelineEvent; key: string } | null>(null);
   const focusBlock = useCallback((blockKey: string, eventID?: number) => {
     openBlocks([blockKey]);
     requestAnimationFrame(() => {
@@ -1180,12 +1197,14 @@ export function PageView({
         const button = eventID === undefined ? undefined :
           Array.from(target.querySelectorAll<HTMLButtonElement>(`[data-event-id="${eventID}"]`)).find(el => el.getClientRects().length);
         (button ?? target.querySelector<HTMLButtonElement>(':scope > button[aria-expanded]') ?? target).focus({ preventScroll: true });
-        (button ?? target).scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: button ? 'center' : 'nearest' });
+        (button ?? target).scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: button ? 'center' : investigation ? 'start' : 'nearest' });
       });
     });
-  }, [openBlocks]);
+  }, [openBlocks, investigation]);
 
-  const defaultInspectRef = useCallback((row: EvidenceRowData, blockKey: string) => {
+  const [citation, setCitation] = useState<{ row: EvidenceRowData; origin: HTMLElement }>();
+  const defaultInspectRef = useCallback((row: EvidenceRowData, blockKey: string, origin?: HTMLElement) => {
+    setCitation(origin ? { row, origin } : undefined);
     setHighlightedEvidence({ row });
     window.clearTimeout(highlightTimerRef.current);
     highlightTimerRef.current = window.setTimeout(() => setHighlightedEvidence(undefined), 2600);
@@ -1234,8 +1253,15 @@ export function PageView({
         const id = events.size;
         events.set(event, {
           id, chartKeys: matches.map(chart => chart.key),
-          showChart: () => { setSelectedEvent(event); focusBlock(target.key); },
-          showEvent: () => { setSelectedEvent(event); focusBlock(block.key, id); },
+          showChart: () => {
+            setSelectedEvent(event);
+            focusBlock(eventOrigin.current?.event === event ? eventOrigin.current.key : target.key);
+          },
+          showEvent: key => {
+            eventOrigin.current = { event, key };
+            setSelectedEvent(event);
+            focusBlock(block.key, id);
+          },
         });
       }
     }
@@ -1271,7 +1297,7 @@ export function PageView({
               meta: existing?.meta,
               openRecord: archive?.source_id && archive.step_id && onReadEvidence ? () => onReadEvidence(archive, row) : undefined,
               summaryOnly: Boolean(archive && !archive.step_id),
-              inspect: preview || staticMode ? undefined : () => defaultInspectRef(row, block.key),
+              inspect: preview || staticMode ? undefined : origin => defaultInspectRef(row, block.key, investigation ? origin : undefined),
             });
             registerRefIndex(ref);
           }
@@ -1308,6 +1334,7 @@ export function PageView({
       timezone: snapshot.timezone,
       onInspectRef,
       highlightedEvidence,
+      citation,
       eventLinks: chartLinks?.events,
       selectedEvent,
       staticMode,
@@ -1315,7 +1342,7 @@ export function PageView({
       prerenderedCharts,
       exportMeta,
     };
-  }, [blocks, investigation, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, staticMode, exportTheme, prerenderedCharts, exportMeta, chartLinks, selectedEvent, focusBlock, t]);
+  }, [blocks, investigation, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, citation, staticMode, exportTheme, prerenderedCharts, exportMeta, chartLinks, selectedEvent, focusBlock, t]);
 
   // Review on the document belongs to postmortems. Investigations have their own review status.
   const confirmed = status === 'confirmed' || (!investigation && !status && header.review === 'confirmed');
@@ -1323,13 +1350,19 @@ export function PageView({
   const rawSummary = resolveLabel(header.summary_key, header.summary);
   const headerSummary = cleanReportConclusion(rawSummary, warnings);
   const rawPoints = header.points ?? [];
-  const headerPoints = useMemo(
-    () =>
-      rawPoints
-        .map((pt, rawIdx) => ({ raw: pt, rawIdx, clean: cleanReportConclusion(pt, warnings) }))
-        .filter(item => item.clean.length > 0),
-    [rawPoints, warnings],
-  );
+  const headerPoints = useMemo(() => {
+    const seen = new Set([headerSummary.trim(), header.impact?.trim(), headerTitle.trim(), exportMeta?.reportTitle?.trim()]);
+    return rawPoints
+      .map((pt, rawIdx) => ({ raw: pt, rawIdx, clean: cleanReportConclusion(pt, warnings) }))
+      .filter(item => {
+        if (!item.clean) return false;
+        if (!investigation || staticMode || preview || header.interpolations?.some(value => value.at === `header.points[${item.rawIdx}]`)) return true;
+        const text = item.clean.trim();
+        if (seen.has(text) && !extractEvidenceRefText(text).refs?.length) return false;
+        seen.add(text);
+        return true;
+      });
+  }, [rawPoints, warnings, headerSummary, header.impact, headerTitle, exportMeta?.reportTitle, investigation, staticMode, preview, header.interpolations]);
 
   // Deduplicate a single-point/title-only callout that repeats header.summary verbatim,
   // fold its refs up, and promote incremental narrative/evidence details into the header.
@@ -1558,7 +1591,7 @@ export function PageView({
   const packedBlocks = useMemo(() => {
     if (!investigation) return packDashboardBlocks(restBlocks, emptyBlockKeys, dash.metrics);
     const metrics = restBlocks.filter(b => b.type === 'chart' && !b.fold && !emptyBlockKeys.has(b.key));
-    const order = new Map([...metrics.map(b => b.key), 'impact', 'gaps', 'evidence', 'verification', 'actions']
+    const order = new Map([...metrics.map(b => b.key), 'timeline', 'impact', 'evidence', 'candidates', 'verification', 'gaps', 'actions']
       .map((key, index) => [key, index]));
     // Keep the lead chart full width when the count is odd, then pair the remaining signals.
     return [...restBlocks]
@@ -1641,6 +1674,9 @@ export function PageView({
   return (
     <PageRenderContext.Provider value={contextValue}>
       <div ref={rootRef} className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', investigation && 'report-investigation-sheet', className)}>
+        {investigation && !preview && !staticMode && showHeader && hasHeaderContent && packedBlocks.length >= 3 && (
+          <ReportOutline blocks={packedBlocks} focusBlock={focusBlock} />
+        )}
         {!preview && partial && (
           <div role="status" className="flex items-center gap-2 rounded-lg border border-warn/35 bg-warn-soft/45 px-3.5 py-2 text-[12px] text-warn">
             <Lock size={14} aria-hidden className="shrink-0" />
@@ -1676,6 +1712,7 @@ export function PageView({
           showHeader &&
           hasHeaderContent && (
             <header
+              tabIndex={investigation && !staticMode ? -1 : undefined}
               className={cx(
                 'flex flex-col gap-2',
                 !investigation && 'rounded-lg border border-line bg-panel px-4 py-3.5',
