@@ -113,6 +113,14 @@ type ServiceEntry struct {
 	Environment string `json:"environment"`
 }
 
+// ServiceIdentity identifies a service in the topology.
+type ServiceIdentity struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Namespace   string `json:"namespace"`
+	Environment string `json:"environment"`
+}
+
 // ServiceFigures are the /services verdict's figures for one service.
 type ServiceFigures struct {
 	Source     string   `json:"source"`
@@ -202,7 +210,8 @@ type assetsCache struct {
 
 type assetSnapshot struct {
 	snapshot
-	middlewareCount func() int
+	middlewareCount   func() int
+	serviceIdentities func() []ServiceIdentity
 }
 
 type assetsEntry struct {
@@ -338,6 +347,18 @@ func (c *assetsCache) readSnapshot(ctx context.Context, load func(context.Contex
 			snapshot: snap,
 			middlewareCount: sync.OnceValue(func() int {
 				return len(build(snap, staleAfter, true, false).middlewareIDs)
+			}),
+			serviceIdentities: sync.OnceValue(func() []ServiceIdentity {
+				g := build(snap, staleAfter, true, false)
+				services := (&Assets{g: g}).Services()
+				identities := make([]ServiceIdentity, len(services))
+				for i, service := range services {
+					identities[i] = ServiceIdentity{
+						ID: service.ID, Name: service.Name,
+						Namespace: service.Namespace, Environment: service.Environment,
+					}
+				}
+				return identities
 			}),
 		}
 		c.mu.Lock()
@@ -590,6 +611,15 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 		}
 	}
 	return instance, true
+}
+
+// ServiceIdentities lists the visible service identities by name, namespace, and environment.
+func (m *Module) ServiceIdentities(ctx context.Context) ([]ServiceIdentity, error) {
+	reading, err := m.assets.readSnapshot(ctx, m.store.load, m.staleAfterFor)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(reading.serviceIdentities()), nil
 }
 
 // Services returns every service node, by name, namespace, environment.
