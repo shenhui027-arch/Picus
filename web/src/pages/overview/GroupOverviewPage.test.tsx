@@ -107,6 +107,7 @@ it('ranks all services before resolving the visible links, including a low-traff
       client.setQueryData(serviceEntriesQuery(visible.map(identityKey)).queryKey, { items: [{ ...items[30], id: 701 }] });
     });
     expect(html).toContain('href="/services/701"');
+    expect(html).toContain('href="/services?q=api-0&amp;namespace=shop&amp;status=abnormal"');
     expect(html.indexOf('api-30')).toBeLessThan(html.indexOf('api-0'));
     expect(html).not.toContain('api-29');
   } finally {

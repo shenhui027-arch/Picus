@@ -21,7 +21,7 @@ import {
 } from '../telemetry/apmApi';
 import { defaultRangeSeconds, errorMessage, fixedRange, parseRangeSeconds, rangeToIso, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
 import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
-import { metricsHref, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
+import { metricsHref, observationWindow, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
 import { serviceContext, serviceTopologyHref } from '../telemetry/serviceContext';
 import { reasonText } from '../topology/format';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
@@ -173,21 +173,22 @@ function Changes({ id }: { id: number }) {
   return <ChangesPanel query={changes} hint={t('service.changesHint')} />;
 }
 
-function Jumps({ service, range }: { service: Service; range: TimeRange }) {
+function Jumps({ service }: { service: Service }) {
   const { t } = useTranslation('devices');
   const [params] = useSearchParams();
   const traceMetrics = useTelemetryConfig().data?.trace_metrics;
   const traced = (service.sources ?? []).includes('traces');
-  const context = { namespace: service.namespace, environment: service.environment, from: range.start, to: range.end };
+  const { interval, seconds = defaultRangeSeconds } = observationWindow(params);
+  const context = { service: service.name, namespace: service.namespace, environment: service.environment, ...interval };
   return (
     <div className="flex flex-wrap gap-2">
-      <JumpLink to={traced && traceMetrics ? metricsHref(serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment), undefined, { service: service.name, ...context }) : null} reason={t('service.jump.metricsNone')}>
+      <JumpLink to={traced && traceMetrics ? metricsHref(serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment), seconds, context) : null} reason={t('service.jump.metricsNone')}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
-      <JumpLink to={scopedLogsHref({ service: service.name, ...context })}>
+      <JumpLink to={scopedLogsHref(context, seconds)}>
         <ScrollText size={14} aria-hidden />{t('service.jump.logs')}
       </JumpLink>
-      <JumpLink to={traced ? tracesHref(service.name, undefined, { ...context, serviceScope: true }) : null} reason={t('service.jump.tracesNone')}>
+      <JumpLink to={traced ? tracesHref(service.name, seconds, { ...context, serviceScope: true }) : null} reason={t('service.jump.tracesNone')}>
         <GitBranch size={14} aria-hidden />{t('service.jump.traces')}
       </JumpLink>
       <JumpLink to={serviceTopologyHref(service.id, params)}>
@@ -338,7 +339,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
           </>
         }
       />
-      <Jumps service={service} range={range} />
+      <Jumps service={service} />
 
       {stale && <StaleStrip onRetry={onRetry} />}
 
