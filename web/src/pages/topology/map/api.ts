@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../lib/api';
+import type { GraphSummary } from '../api';
 
 /** Mirrors server/internal/topology/topomap.go (GET /api/v1/topology/map). */
 export type MapTier = 'access' | 'app' | 'middleware' | 'data' | 'observability';
@@ -62,11 +63,17 @@ export interface MapView {
   stale_overrides?: number[];
 }
 
+/** A route prefetch and the mounted page share one request even if the page chunk arrives last. */
+export const topologyMapQuery = (app: number | null) => ({
+  queryKey: ['topology', 'map', app],
+  queryFn: () => api<MapView & { summary?: GraphSummary }>(`/topology/map${app ? `?app=${app}` : ''}`),
+  staleTime: 3000,
+});
+
 /** The component map, refreshed every 30 seconds; the previous map stays while the next loads. */
 export function useTopologyMap(app: number | null) {
   return useQuery({
-    queryKey: ['topology', 'map', app],
-    queryFn: () => api<MapView>(`/topology/map${app ? `?app=${app}` : ''}`),
+    ...topologyMapQuery(app),
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });

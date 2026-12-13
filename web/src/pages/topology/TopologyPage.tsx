@@ -2,11 +2,10 @@ import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, typ
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { ArrowRight, Ellipsis, PencilRuler, ScanSearch } from 'lucide-react';
-import i18n from '../../i18n';
 import { ApiError } from '../../lib/api';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import { Button, EmptyState, Popover, PopoverContent, PopoverTrigger, Segmented, Spinner, toast, Tooltip, useKept, WarningBanner } from '../../ui';
-import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type GraphQuery, type TopoNode } from './api';
+import { useDiscovery, useGraph, useImpact, useInvalidateTopology, useMiddlewareSnapshot, usePresenceWatch, useRunDiscovery, type GraphQuery, type TopoNode } from './api';
 import { formatAge, siteTime } from './format';
 import { openComponents, useComponentsRequest, useProfilesRequest } from './rules/api';
 import { useSaveOverride, useTopologyMap, type MapView } from './map/api';
@@ -15,9 +14,7 @@ import { FlowView } from './map/FlowView';
 import { pickIncidentHit } from './map/pathMode';
 import './topology.css';
 
-// Start the topology translations as soon as this route's module arrives.
 const namespaces = ['topology', 'topoRules'];
-if (i18n.isInitialized) void i18n.loadNamespaces(namespaces);
 
 const NewNodeDialog = lazyRetry(async () => ({ default: (await import('./NewNodeDialog')).NewNodeDialog }));
 const ComponentsDrawer = lazyRetry(async () => ({ default: (await import('./rules/ComponentsDrawer')).ComponentsDrawer }));
@@ -332,9 +329,7 @@ export function TopologyPage() {
   const [shownAllFrom, setShownAllFrom] = useState<number | null>(null);
   const shownAll = showAllAfter(shownAllFrom, incident);
   if (shownAll !== shownAllFrom) setShownAllFrom(shownAll);
-  const graph = useGraph(emptyGraphQuery);
-  // The incident's own nodes come from the server's match; without ?incident= this is the same query as the graph above.
-  const incidentGraph = useGraph(incident ? { incident } : emptyGraphQuery);
+  const incidentGraph = useGraph(incident ? { incident } : emptyGraphQuery, incident !== undefined);
   const incidentMatch = incident !== undefined && incidentGraph.data?.incident?.id === incident ? incidentGraph.data.incident : undefined;
   const matched = incidentMatch?.matched?.length ? incidentMatch.matched : null;
   // One request serves all views, node selection and the editor, including when data arrives before translations.
@@ -366,7 +361,8 @@ export function TopologyPage() {
   }, [params, update]);
 
   const impact = useImpact(selectedId);
-  const data = graph.data;
+  const data = mapQuery.data?.summary;
+  useMiddlewareSnapshot(mapQuery.isSuccess && !mapQuery.isPlaceholderData ? data : undefined);
   usePresenceWatch(data?.presence_cursor);
 
   const [offlineOpen, setOfflineOpen] = useState(false);
@@ -462,6 +458,8 @@ export function TopologyPage() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editKey, setEditKey] = useState<string | null>(null);
+  // Deploy needs host metrics. In the other views only relation editors need the full node list.
+  const graph = useGraph(emptyGraphQuery, resolvedView === 'deploy' || (canOperate && (editing || selectedId !== null)));
   const setMode = (value: PageViewMode) => {
     try {
       localStorage.setItem('picus:topo:view', value);
@@ -597,7 +595,7 @@ export function TopologyPage() {
       {incident && resolvedView === 'flow' && matched && mapQuery.data && !incidentHit && (
         <IncidentOffFlowNotice
           id={incident}
-          node={(incidentGraph.data?.nodes ?? data?.nodes)?.find(node => node.id === matched[0]) ?? null}
+          node={(incidentGraph.data?.nodes ?? graph.data?.nodes)?.find(node => node.id === matched[0]) ?? null}
           onOpenDeploy={() => update(next => { next.set('view', 'deploy'); })}
         />
       )}
@@ -638,7 +636,7 @@ export function TopologyPage() {
             <EditPanel
               map={mapQuery.data}
               selectedKey={editKey}
-              nodes={data?.nodes ?? noNodes}
+              nodes={graph.data?.nodes ?? noNodes}
               onDeselect={() => setEditKey(null)}
               onClose={() => {
                 setEditing(false);
@@ -654,7 +652,7 @@ export function TopologyPage() {
               boxSelected={noNodes}
               onClearBox={() => undefined}
               canOperate={canOperate}
-              candidates={data?.nodes ?? noNodes}
+              candidates={graph.data?.nodes ?? noNodes}
               onSelect={handleSelectFromMap}
               onLocate={id => handleSelectFromMap(id)}
             />

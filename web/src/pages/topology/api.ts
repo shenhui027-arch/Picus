@@ -123,19 +123,22 @@ export interface TopoEdge {
   apm_selectors?: Record<string, string>[] | null;
 }
 
-interface Graph {
-  /** Entire inventory at now, independent of the current graph filter. */
-  middleware_total?: number;
+interface Graph extends GraphSummary {
   nodes: TopoNode[] | null;
   edges: TopoEdge[] | null;
   total_nodes: number;
   total_edges: number;
   applications: { id: number; name: string }[] | null;
   incident?: IncidentTitle & { id: number; matched: number[] | null; reason: '' | 'no_match' | 'not_found' };
+  warnings: Coded[] | null;
+}
+
+export interface GraphSummary {
+  /** Entire inventory at now, independent of the current graph filter. */
+  middleware_total?: number;
   discovery: { last_finished_at: string | null; running: boolean; unmanaged: number };
   /** The database clock; relative times are measured against it. */
   now: string;
-  warnings: Coded[] | null;
   /** What waits for a person, and what is unknown or kept offline, across the whole topology. */
   offline: { nodes: number; edges: number; unknown: number; known_offline: number };
   /** The latest presence change; the page polls for changes after it. */
@@ -305,21 +308,26 @@ function graphPath(query: GraphQuery): string {
 const retryUnlessRefused = (count: number, error: Error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 2;
 
 /** The graph, refreshed every 30 seconds; the previous graph stays on screen while the next one loads. */
-export function useGraph(query: GraphQuery) {
-  const client = useQueryClient();
+export function useGraph(query: GraphQuery, enabled = true) {
   const graph = useQuery({
     queryKey: [...graphKey, query],
     queryFn: () => api<Graph>(graphPath(query)),
+    enabled,
+    staleTime: 3000,
     // A filter naming something that no longer exists (a stale link) is answered at once; retrying it only delays the message.
     retry: retryUnlessRefused,
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });
-  const snapshot = graph.isSuccess && !graph.isPlaceholderData ? graph.data : undefined;
+  useMiddlewareSnapshot(enabled && graph.isSuccess && !graph.isPlaceholderData ? graph.data : undefined);
+  return graph;
+}
+
+export function useMiddlewareSnapshot(snapshot: GraphSummary | undefined) {
+  const client = useQueryClient();
   useEffect(() => {
     if (snapshot) recordMiddlewareSnapshot(client, snapshot);
   }, [client, snapshot]);
-  return graph;
 }
 
 export function useNodeDetail(id: number | null) {

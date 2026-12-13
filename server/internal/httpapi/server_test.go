@@ -169,6 +169,62 @@ func TestConsoleAssetCompression(t *testing.T) {
 	}
 }
 
+func TestWriteLargeJSONCompression(t *testing.T) {
+	value := map[string]string{"topology": strings.Repeat("host → service\n", 512)}
+	plain := httptest.NewRecorder()
+	WriteJSON(plain, http.StatusOK, value)
+
+	for _, tc := range []struct {
+		name, accept, existing, wantEncoding string
+	}{
+		{name: "gzip", accept: "br, GZip; q=0.8", wantEncoding: "gzip"},
+		{name: "absent"},
+		{name: "refused", accept: "*;q=1, gzip;q=0"},
+		{name: "identity preferred", accept: "gzip;q=0.5, identity;q=1"},
+		{name: "already encoded", accept: "gzip", existing: "br", wantEncoding: "br"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/topology/graph", nil)
+			if tc.accept != "" {
+				r.Header.Set("Accept-Encoding", tc.accept)
+			}
+			w := httptest.NewRecorder()
+			w.Header().Set("Cache-Control", "no-store")
+			if tc.existing != "" {
+				w.Header().Set("Content-Encoding", tc.existing)
+			}
+			if tc.wantEncoding == "gzip" {
+				w.Header().Set("Content-Length", strconv.Itoa(plain.Body.Len()))
+			}
+			WriteLargeJSON(w, r, value)
+			h := w.Result().Header
+			if w.Code != http.StatusOK || h.Get("Content-Type") != plain.Header().Get("Content-Type") ||
+				h.Get("Cache-Control") != "no-store" || h.Get("Vary") != "Accept-Encoding" || h.Get("Content-Encoding") != tc.wantEncoding {
+				t.Fatalf("status %d, headers %v", w.Code, h)
+			}
+
+			body := w.Body.Bytes()
+			if tc.wantEncoding == "gzip" {
+				if h.Get("Content-Length") != "" || len(body) >= plain.Body.Len() {
+					t.Fatalf("compressed bytes %d, content length %q", len(body), h.Get("Content-Length"))
+				}
+				z, err := gzip.NewReader(w.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer z.Close()
+				body, err = io.ReadAll(z)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if string(body) != plain.Body.String() {
+				t.Fatalf("expected original JSON, got %d bytes", len(body))
+			}
+		})
+	}
+}
+
 func TestConsoleUsesSiteDefaultLanguage(t *testing.T) {
 	cfg, err := config.Parse([]byte("server:\n  default_language: en\n  report_language: zh-TW\n"))
 	if err != nil {

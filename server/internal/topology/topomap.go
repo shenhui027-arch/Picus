@@ -136,7 +136,7 @@ type MapHost struct {
 }
 
 func (m *Module) mapHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	g, _, _, _, err := m.loadGraph(r.Context(), true, false)
+	g, snap, _, data, err := m.loadGraph(r.Context(), true, false)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -152,7 +152,15 @@ func (m *Module) mapHandler(w http.ResponseWriter, r *http.Request, _ auth.User)
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.app_not_found", "应用不存在")
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, view)
+	summary, err := m.graphSummary(r.Context(), g, snap, data)
+	if err != nil {
+		// A missing scan history must not hide an otherwise usable map.
+		m.log.Warn("load topology map summary", "error", err)
+	}
+	httpapi.WriteLargeJSON(w, r, struct {
+		MapView
+		Summary map[string]any `json:"summary,omitempty"`
+	}{view, summary})
 }
 
 // buildMap derives the component map from the graph (keep limits it; nil = all). Steps, each a
