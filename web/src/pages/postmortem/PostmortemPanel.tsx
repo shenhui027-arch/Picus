@@ -12,7 +12,7 @@ import {
   reviewSelection, useCreatePostmortem, usePostmortemStep, usePostmortemView, useReloadPostmortem, useSavePostmortem,
   type AiField, type Postmortem, type PostmortemView,
 } from './api';
-import { createDraft, hasActionDetails, isDirty, isOutdated, keepChanges, newKey, saveBody, syncDraft, type Draft, type Form } from './draft';
+import { actionConflict, createDraft, hasActionDetails, isDirty, isOutdated, keepChanges, newKey, reviewInputsChanged, saveBody, syncDraft, type Draft, type Form } from './draft';
 import { ActionItemsEditor, AiMark, Disposal, ImpactFacts, LongText, ReadText, Section, TimelineEditor } from './parts';
 import { EpisodePicker } from './EpisodePicker';
 import { ReviewHistory } from './ReviewHistory';
@@ -41,6 +41,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const [preview, setPreview] = useState<{ draft: Draft; confirmed: boolean } | null>(null);
   const form = preview?.draft.form ?? editor.form;
   const editable = canEdit && !preview;
+  const actionsChanged = preview && actionConflict(editor, preview.draft);
   const setForm = (update: (current: Form) => Form) => setEditor(current => ({ ...current, form: update(current.form) }));
   // Each AI-filled field gets a new revision, so its new text eases in rather than snapping.
   const [revisions, setRevisions] = useState<Record<AiField, number>>({ summary: 0, root_cause: 0, lessons: 0 });
@@ -143,8 +144,12 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const hasText = aiFieldNames.some(field => form[field].trim() !== '');
   const blankLine = form.timeline.some(item => !item.omitted && !item.text.trim());
   const blankItem = form.action_items.some(item => !item.text.trim() && hasActionDetails(item));
+  const missingOwner = form.action_items.some(item => item.owner_kind === 'user' ? !item.owner_user_id : item.owner_kind === 'team' && !item.owner.trim());
+  const missingNote = form.action_items.some(item => item.status === 'done' && item.effect && !item.effect_note?.trim() &&
+    !reviewInputsChanged(item, editor.savedActions.find(old => old.id === item.id)));
   const rootCauseMissing = !form.root_cause.trim();
-  const saveReason = blankLine ? t('reason.blankLine') : blankItem ? t('reason.blankItem') : confirmed && rootCauseMissing ? t('reason.rootCause') : null;
+  const saveReason = blankLine ? t('reason.blankLine') : blankItem ? t('reason.blankItem') :
+    missingOwner ? t('effect.missingOwner') : missingNote ? t('effect.missingNote') : confirmed && rootCauseMissing ? t('reason.rootCause') : null;
   const confirmReason = reopened ? t('reason.reopened') : unknownEpisode ? t('unknownEpisode') : rootCauseMissing ? t('reason.rootCause') : saveReason;
   const draftReason = previous ? t('reason.previous') : reopened ? t('reason.reopened') : !view.ai.model_configured ? t('reason.noModel') : saveReason;
   const investigation = view.investigation;
@@ -241,9 +246,9 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
         )}
         {canEdit && (conflict || preview) && (
           <div className="ui-reveal flex basis-full flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-warn">
-            <span role="alert">{t(preview ? 'conflict.review' : 'conflict.text')}</span>
+            <span role="alert">{t(actionsChanged ? 'effect.conflict' : preview ? 'conflict.review' : 'conflict.text')}</span>
             <Button size="sm" disabled={!!reloading || busy} onClick={() => void reload('load')}>{reloading === 'load' && <Spinner />}{t(dirty ? 'conflict.discard' : 'conflict.reload')}</Button>
-            {dirty && <Button size="sm" disabled={!!reloading || busy} onClick={reviewOrKeep}>{reloading === 'review' && <Spinner />}{t(preview ? 'conflict.keep' : 'conflict.compare')}</Button>}
+            {dirty && <Button size="sm" disabled={!!reloading || busy} onClick={reviewOrKeep}>{reloading === 'review' && <Spinner />}{t(actionsChanged ? 'effect.keepOther' : preview ? 'conflict.keep' : 'conflict.compare')}</Button>}
           </div>
         )}
         {failed && !conflict && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{failed.message}</p>}
@@ -277,7 +282,8 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             ))}
             <Section title={t('fields.actionItems')}>
               <ActionItemsEditor
-                items={form.action_items} editable={editable} timezone={timezone} fresh={fresh} newKey={newKey}
+                items={form.action_items} confirmed={confirmed} saved={(preview?.draft ?? editor).savedActions}
+                observations={conflict && !preview ? undefined : view.observations} editable={editable} timezone={timezone} fresh={fresh} newKey={newKey}
                 onChange={update => setForm(current => ({ ...current, action_items: update(current.action_items) }))}
               />
             </Section>
