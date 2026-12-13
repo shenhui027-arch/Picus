@@ -572,7 +572,7 @@
     "investigatedIncident": "實際調查事件",
     "trigger": "發起方式",
     "contents": "調查報告目錄",
-    "snapshotAt": "事件 #{{id}} · 截至 {{time}}",
+    "snapshotAt": "截至 {{time}}",
     "suggestions": "建議操作",
     "jumpToReview": "前往復核",
     "jumpToRecord": "前往補錄",

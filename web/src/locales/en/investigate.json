@@ -582,7 +582,7 @@
     "investigatedIncident": "Investigated incident",
     "trigger": "Trigger",
     "contents": "Report sections",
-    "snapshotAt": "Incident #{{id}} · As of {{time}}",
+    "snapshotAt": "As of {{time}}",
     "suggestions": "Suggestions",
     "jumpToReview": "Go to review",
     "jumpToRecord": "Go to manual entry",

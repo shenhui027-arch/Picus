@@ -477,7 +477,7 @@ export function StatsBlock({
 
     if (isStrip) {
       return (
-        <div className="flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-3">
+        <div className="report-stats-band flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-3">
           <div className="min-w-0 flex-1">{dlBody}</div>
           {kpiItems.length === 0 && trailing}
         </div>
@@ -529,7 +529,7 @@ export function StatsBlock({
             const cellClass = cx(
               'flex min-w-0 flex-col justify-start gap-1.5 text-left',
               isStrip
-                ? cx('rounded-lg border border-line bg-panel', compact ? 'p-3' : 'p-3 @[480px]:p-4')
+                ? cx('report-stats-cell rounded-lg border border-line bg-panel', compact ? 'p-3' : 'p-3 @[480px]:p-4')
                 : 'border-t border-line py-2 first:border-t-0 @[520px]:border-t-0 @[520px]:py-1',
               clickable && 'motion-fast cursor-pointer transition-colors hover:border-line-strong hover:bg-panel-2/40',
             );
