@@ -189,10 +189,11 @@
       "slow_p99": "P99 延遲 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
       "metrics_stale": "入站樣本缺失或過期",
-      "no_inbound_requests": "未見入站呼叫",
+      "no_inbound_requests": "僅見非入站樣本",
       "error_rate_unavailable": "錯誤率查詢異常",
       "error_rate_missing": "缺少錯誤率樣本",
-      "request_rate_unavailable": "無法計算請求速率"
+      "request_rate_unavailable": "無法計算請求速率",
+      "historical": "僅在歷史記錄中出現"
     },
     "warnings": {
       "no_trace_metrics": "Prometheus 未返回可用的呼叫鏈指標，請檢查服務接入和指標生成配置。",
@@ -222,9 +223,16 @@
       "logs": "查日誌",
       "unavailable": "呼叫鏈搜尋失敗，無法確認採集情況",
       "idle": "近期入站樣本顯示請求速率為零。可對照更長時間的指標和呼叫鏈。",
-      "samples": "請對照呼叫鏈和入站指標，檢查服務是否上報、指標是否持續寫入。",
+      "samples": "近期沒有可用的入站樣本，無法確認請求量。先查同期呼叫鏈，若有入站呼叫，再核對指標生成和寫入。",
       "query": "請檢查入站請求計數和狀態碼標籤，確認查詢能否返回完整樣本。",
-      "failure": "請結合異常時段的呼叫鏈和日誌排查服務及下游依賴。"
+      "failure": "請結合異常時段的呼叫鏈和日誌排查服務及下游依賴。",
+      "history": "所選時段未見呼叫鏈指標。過去 {{days}} 天內曾有記錄，可檢視更早的呼叫鏈，核對服務名和部署環境。",
+      "outbound": "所選時段未見入站樣本。檢視呼叫類型，確認是否只有出站呼叫。若服務應接收請求，請核對服務端埋點。",
+      "lastSample": "最近入站指標樣本",
+      "notFound": "未查到",
+      "inbound": "查入站速率",
+      "byKind": "按呼叫類型查樣本",
+      "historyTraces": "查近 {{days}} 天呼叫鏈"
     },
     "rateUnit": "次/秒",
     "unverified": "暫時無法確認服務接入情況"

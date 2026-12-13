@@ -189,10 +189,11 @@
       "slow_p99": "P99 延迟 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
       "metrics_stale": "入站样本缺失或过期",
-      "no_inbound_requests": "未见入站调用",
+      "no_inbound_requests": "仅见非入站样本",
       "error_rate_unavailable": "错误率查询异常",
       "error_rate_missing": "缺少错误率样本",
-      "request_rate_unavailable": "无法计算请求速率"
+      "request_rate_unavailable": "无法计算请求速率",
+      "historical": "仅在历史记录中出现"
     },
     "warnings": {
       "no_trace_metrics": "Prometheus 未返回可用的调用链指标，请检查服务接入和指标生成配置。",
@@ -222,9 +223,16 @@
       "logs": "查日志",
       "unavailable": "调用链搜索失败，无法确认采集情况",
       "idle": "近期入站样本显示请求速率为零。可对照更长时间的指标和调用链。",
-      "samples": "请对照调用链和入站指标，检查服务是否上报、指标是否持续写入。",
+      "samples": "近期没有可用的入站样本，无法确认请求量。先查同期调用链，若有入站调用，再核对指标生成和写入。",
       "query": "请检查入站请求计数和状态码标签，确认查询能否返回完整样本。",
-      "failure": "请结合异常时段的调用链和日志排查服务及下游依赖。"
+      "failure": "请结合异常时段的调用链和日志排查服务及下游依赖。",
+      "history": "所选时段未见调用链指标。过去 {{days}} 天内曾有记录，可查看更早的调用链，核对服务名和部署环境。",
+      "outbound": "所选时段未见入站样本。查看调用类型，确认是否只有出站调用。若服务应接收请求，请核对服务端埋点。",
+      "lastSample": "最近入站指标样本",
+      "notFound": "未查到",
+      "inbound": "查入站速率",
+      "byKind": "按调用类型查样本",
+      "historyTraces": "查近 {{days}} 天调用链"
     },
     "rateUnit": "次/秒",
     "unverified": "暂时无法确认服务接入情况"

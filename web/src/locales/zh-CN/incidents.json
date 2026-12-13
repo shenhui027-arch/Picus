@@ -176,7 +176,7 @@
     "memberTotal": "含 {{count}} 个事件",
     "noTarget": "未提供对象或服务",
     "noInvestigation": "暂无调查信息",
-    "investigationStatusTip": "查看调查 · {{status}}",
+    "investigationStatusTip": "相关报告{{status}}，查看调查范围与归属",
     "alerts_one": "{{count}} 条告警",
     "alerts_other": "{{count}} 条告警",
     "startedAt": "{{time}} 开始",
@@ -184,7 +184,7 @@
     "recent": "最近的事件",
     "unknownInvestigation": "调查状态读取失败",
     "reset": "重置筛选",
-    "openInvestigation": "查看事件 #{{id}} 的调查，{{status}}",
+    "openInvestigation": "查看事件 #{{id}} 的调查范围，相关报告{{status}}",
     "triggers_one": "累计触发 {{count}} 次",
     "triggers_other": "累计触发 {{count}} 次"
   },

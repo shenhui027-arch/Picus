@@ -70,10 +70,10 @@
   "group": {
     "faultGroup": "Fault group",
     "viewReport": "View group report #{{id}}",
-    "ownHint": "Start from incident #{{id}} and keep the existing group report.",
+    "ownHint": "The investigation starts from incident #{{id}} and may use other group members as context. The new report belongs to this incident.",
     "coveredBy": "This investigation includes incident #{{id}}.",
     "joinedLate": "Incident #{{id}} joined after this investigation started and was excluded.",
-    "notShown": "Incident #{{id}} was already in the group. The investigation did not receive its details.",
+    "notShown": "Incident #{{id}} was in the group, but its details were unavailable to this investigation.",
     "joinedAfter_one": "{{count}} incident joined late and was not covered",
     "joinedAfter_other": "{{count}} incidents joined late and were not covered",
     "notDelivered_one": "Details were unavailable for {{count}} group member",
@@ -583,7 +583,10 @@
     "trigger": "Trigger",
     "contents": "Report sections",
     "snapshotAt": "Incident #{{id}} · As of {{time}}",
-    "suggestions": "Suggestions"
+    "suggestions": "Suggestions",
+    "jumpToReview": "Go to review",
+    "jumpToRecord": "Go to manual entry",
+    "readOnly": "Read only"
   },
   "historyOlder": "Older report",
   "historyNewer": "Newer report",

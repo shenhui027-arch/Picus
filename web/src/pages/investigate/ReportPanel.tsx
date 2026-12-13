@@ -797,10 +797,11 @@ function shortHeadline(text: string, maxRunes = 40): string {
 }
 
 function ReportView({
-  report, history, auto, incidentId, onPick, onCurrent, groupReportId, joinedAfter = 0, recurredAfter = 0, notDelivered = 0,
+  report, history, latestId, auto, incidentId, onPick, onCurrent, groupReportId, joinedAfter = 0, recurredAfter = 0, notDelivered = 0,
 }: {
   report: Report;
   history: HistoryEntry[];
+  latestId?: number;
   auto: AutoState;
   incidentId: string | number;
   onPick: (id: number | null) => void;
@@ -814,7 +815,8 @@ function ReportView({
   const { t: tReports } = useTranslation('reports');
   const reasonOf = useReason();
   const timezone = useTimezone();
-  const historical = history.length > 0 && history[0].id !== report.id;
+  const historical = latestId !== report.id;
+  const { state } = useLocation();
   const canOperate = useCanOperate() && !historical;
   const admin = useIsAdmin();
   const status = report.status;
@@ -851,6 +853,7 @@ function ReportView({
   const noFault = complete && !hasRootCause ? report.no_fault?.trim() ?? '' : '';
   const hasFinding = hasRootCause || Boolean(noFault);
   const needsReview = hasFinding && status === 'awaiting_review';
+  const showReview = canOperate && !reviewing && (canRecord || needsReview);
   const absolute = (iso: string) => formatClock(iso, timezone, true);
   const retrying = status === 'queued' && report.reason_code === 'retry_scheduled';
   const investigated = report.reason_params?.investigated;
@@ -860,7 +863,7 @@ function ReportView({
       { label: t('panel.linkedIncident'), value: '#' + report.incident_id },
       ...(typeof investigated === 'number' && investigated > 0 && investigated !== report.incident_id ? [{
         label: t('panel.investigatedIncident'),
-        value: <Link to={`/incidents/${investigated}`} className="text-accent-fg hover:underline">#{investigated}</Link>,
+        value: <Link state={state} to={`/incidents/${investigated}`} className="text-accent-fg hover:underline">#{investigated}</Link>,
       }] : []),
       ...(timeWindow ? [{ label: t('window'), value: timeWindow }] : []),
       ...(report.trigger ? [{ label: t('panel.trigger'), value: t(`trigger.${report.trigger}`) }] : []),
@@ -1038,7 +1041,7 @@ function ReportView({
             {title} <span className="text-[13px] font-normal tabular-nums text-muted">#{report.id}</span>
           </h2>
           {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : status === 'confirmed' ? 'panel.humanConfirmed' : `status.${status}`)}</Badge>}
-          {historical && <Badge tone="neutral">{t('historyReadOnly')}</Badge>}
+          {historical && <Badge tone="neutral">{t(latestId ? 'historyReadOnly' : 'panel.readOnly')}</Badge>}
           {report.mode === 'algorithm_only' && <Badge tone="neutral">{t('algorithmOnly')}</Badge>}
           <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
@@ -1061,7 +1064,7 @@ function ReportView({
         </header>
         <div className="investigation-body">
           {groupReportId && <button type="button" className="investigation-link self-start" onClick={onCurrent}>{t('group.coverage', { id: groupReportId })}</button>}
-          {history.length > 1 && <HistorySelect history={history} latestId={history[0].id} value={report.id} onChange={onPick} />}
+          {latestId && history.length > 1 && <HistorySelect history={history} latestId={latestId} value={report.id} onChange={onPick} />}
           {status === 'skipped' && (
             <>
               <p className="m-0 text-[13px] leading-5 text-muted">{reason || t('skippedFallback')}</p>
@@ -1174,7 +1177,7 @@ function ReportView({
                     )}
                   </div>
                 )}
-                {(hasTimeline || evidence.length > 4 || hasActions) && (
+                {(hasTimeline || evidence.length > 4 || hasActions || gapCount > 0 || showReview) && (
                   <nav className="investigation-summary" aria-label={t('panel.contents')}>
                     {evidence.length > 0 && <button type="button" onClick={() => scrollToSection('inv-evidence')}>{t('panel.jumpToEvidence')} <span>{evidence.length}</span></button>}
                     {gapCount > 0 && <button type="button" onClick={() => scrollToSection('inv-gaps', true)}>{t('panel.jumpToGaps')} <span>{gapCount}</span></button>}
@@ -1186,6 +1189,11 @@ function ReportView({
                       </button>
                     )}
                     {hasTimeline && <button type="button" onClick={() => scrollToSection('inv-timeline')}>{t('panel.faultTimeline')}</button>}
+                    {showReview && (
+                      <button type="button" onClick={() => scrollToSection('inv-review')}>
+                        {t(canRecord ? 'panel.jumpToRecord' : 'panel.jumpToReview')}
+                      </button>
+                    )}
                   </nav>
                 )}
 
@@ -1278,8 +1286,8 @@ function ReportView({
                 )}
 
                 {needsReview && !canOperate && <p className="text-xs text-muted">{t('candidateNotice')}</p>}
-                {canOperate && !reviewing && (canRecord || needsReview) && (
-                  <div className="investigation-review">
+                {showReview && (
+                  <div id="inv-review" tabIndex={-1} className="investigation-review">
                     <h3 className="mr-1 text-[14px] font-semibold">{t('review.title')}</h3>
                     {canRecord ? (
                       <Button size="sm" onClick={() => { record.reset(); setReviewing('manual'); }}>
@@ -1453,10 +1461,13 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
       <NeutralBox title={t('panel.reportTitle', { id: report.id })}>
         <div className="investigation-body items-start">
           <p role="status">{t('panel.linkedElsewhere', { incident: report.incident_id })}</p>
-          <Link className={buttonClass({ size: 'sm', variant: 'primary' })} state={location.state}
-            to={`/incidents/${report.incident_id}?report=${report.id}#investigation`}>
-            {t('panel.openLinked', { id: report.incident_id })}
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link className={buttonClass({ size: 'sm', variant: 'primary' })} state={location.state}
+              to={`/incidents/${report.incident_id}?report=${report.id}#investigation`}>
+              {t('panel.openLinked', { id: report.incident_id })}
+            </Link>
+            {reportId !== null && <button type="button" className="investigation-link" onClick={() => setViewId(null)}>{t('panel.showCurrent')}</button>}
+          </div>
         </div>
       </NeutralBox>
     );
@@ -1468,11 +1479,13 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
     return (
       <NeutralBox title={t('group.reportTitle')}>
         <div className="investigation-body items-start">
-          <div className="flex flex-wrap items-center gap-2 text-[13px]">
-            <ReportFacts groupId={group.group_id} reportId={covered.report_id} incidentId={covered.incident_id} />
-            <Badge tone={reportTone[covered.status]}>{t(`status.${covered.status}`, { defaultValue: covered.status })}</Badge>
+          <div className="flex flex-col gap-1.5">
+            <p className="investigation-headline">{t(coverKey, { id: incidentId })}</p>
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <ReportFacts groupId={group.group_id} reportId={covered.report_id} incidentId={covered.incident_id} />
+              <Badge tone={reportTone[covered.status]}>{t(covered.status === 'confirmed' ? 'panel.humanConfirmed' : `status.${covered.status}`)}</Badge>
+            </div>
           </div>
-          <p className="investigation-headline">{t(coverKey, { id: incidentId })}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Link className={buttonClass({ size: 'sm', variant: 'primary' })} state={location.state}
               to={`/incidents/${covered.incident_id}?report=${covered.report_id}#investigation`}>
@@ -1507,10 +1520,13 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
     );
   }
   const coverage = picked === null ? group : null;
-  const entries = picked !== null && !history.some(entry => entry.id === report.id) ? [...history, report] : history;
+  // A pinned report may fall outside the incident history returned by the server.
+  const entries = [...history];
+  if (reports.data.report && !entries.some(entry => entry.id === reports.data.report?.id)) entries.unshift(reports.data.report);
+  if (picked !== null && !entries.some(entry => entry.id === report.id)) entries.push(report);
   return (
     <ReportView
-      key={report.id} report={report} history={entries} auto={auto} incidentId={incidentId}
+      key={report.id} report={report} history={entries} latestId={reports.data.report?.id} auto={auto} incidentId={incidentId}
       onPick={id => setViewId(covered && id === null && reports.data.report ? reports.data.report.id : id)}
       onCurrent={() => setViewId(null)}
       groupReportId={covered?.report_id !== report.id ? covered?.report_id : undefined}

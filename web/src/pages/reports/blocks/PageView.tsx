@@ -1367,8 +1367,12 @@ export function PageView({
         (!hideTitle && conclusionRefs.length > 0),
     );
 
-  const candidate = header.verdict === 'root_cause' && status !== 'confirmed' && header.review !== 'confirmed';
-  const verdictBadgeTone = candidate ? 'neutral' : header.verdict === 'root_cause' ? 'ok' : 'info';
+  const confirmed = status === 'confirmed' || (!status && header.review === 'confirmed');
+  const verdictLabel = () => {
+    if (status === 'rejected') return t(header.verdict === 'root_cause' ? 'detail.rejectedRootCause' : 'detail.rejectedNoFault');
+    if (confirmed) return t(`verdict.${header.verdict}`);
+    return t(header.verdict === 'root_cause' ? 'detail.candidate' : 'detail.possibleNoFault');
+  };
 
   const targetKeysByPick: Record<string, string> = {
     evidence_count: 'evidence',
@@ -1450,7 +1454,7 @@ export function PageView({
                           {t(insufficientEvidence ? 'detail.inconclusive' : 'table.values.inconclusive')}
                         </span>
                       ) : (
-                        <Badge tone={verdictBadgeTone}>{candidate ? t('detail.candidate') : t(`verdict.${header.verdict}`)}</Badge>
+                        <Badge tone={confirmed ? 'ok' : 'neutral'}>{verdictLabel()}</Badge>
                       )}
                       {affectedObject && (
                         <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[12px] font-medium text-fg">

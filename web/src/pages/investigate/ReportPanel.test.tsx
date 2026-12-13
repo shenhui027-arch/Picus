@@ -215,6 +215,9 @@ it('keeps an explicit report pinned while resolving its current incident, even i
   });
   const linked = renderPanel(client, 808, 441);
   expect(linked).toContain(requested.root_cause);
+  expect(linked).toContain(i18n.t('investigate:panel.readOnly'));
+  expect(linked).not.toContain('id="inv-review"');
+  expect(linked).not.toContain(i18n.t('investigate:review.confirmButton'));
   expect(linked).not.toContain('href="/incidents/822?report=441#investigation"');
 });
 

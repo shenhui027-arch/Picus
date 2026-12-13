@@ -452,7 +452,11 @@
     "candidate": "根因候選",
     "openGaps": "待補充的證據",
     "keyEvidence": "關鍵異常證據",
-    "keyChecks": "反證核對"
+    "keyChecks": "反證核對",
+    "openInvestigation": "檢視來源調查 #{{id}}",
+    "possibleNoFault": "可能無故障",
+    "rejectedRootCause": "已否定的根因",
+    "rejectedNoFault": "已否定的無故障判斷"
   },
   "diff": {
     "title": "版本差異",
