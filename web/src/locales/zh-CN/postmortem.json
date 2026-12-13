@@ -69,6 +69,9 @@
     "onsetHint": "标为「异常」的最早一条记录作为故障起点，用来算发现用时"
   },
   "items": {
+    "evidence": "完成证据",
+    "clearEvidence": "保存后将清除这项完成证据。切回已完成可保留。",
+    "evidenceOptional": "完成证据（选填）",
     "empty": "没有后续改进",
     "text": "改进事项",
     "owner": "负责人",
@@ -87,6 +90,16 @@
       "detect": "检测",
       "process": "流程"
     }
+  },
+  "followUps": {
+    "open": "未完成",
+    "loading": "正在载入改进项",
+    "failed": "改进项读取失败",
+    "empty": "已确认的复盘中暂无改进项",
+    "noMatch": "没有符合筛选条件的改进项",
+    "owner": "搜索负责人",
+    "source": "来源复盘",
+    "count": "{{count}} 项改进"
   },
   "disposal": {
     "empty": "这次事件没有审批单或工作流运行",

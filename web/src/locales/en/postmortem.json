@@ -69,6 +69,9 @@
     "onsetHint": "The earliest entry marked Onset is taken as the fault onset for time to detect"
   },
   "items": {
+    "evidence": "Completion evidence",
+    "clearEvidence": "Saving will clear this evidence. Mark the item complete again to keep it.",
+    "evidenceOptional": "Completion evidence (optional)",
     "empty": "No follow-ups",
     "text": "Follow-up",
     "owner": "Owner",
@@ -87,6 +90,17 @@
       "detect": "Detect",
       "process": "Process"
     }
+  },
+  "followUps": {
+    "open": "Incomplete",
+    "loading": "Loading follow-ups",
+    "failed": "Couldn’t load follow-ups",
+    "empty": "No follow-ups in confirmed postmortems",
+    "noMatch": "No follow-ups match these filters",
+    "owner": "Search by owner",
+    "source": "Source postmortem",
+    "count_one": "{{count}} follow-up",
+    "count_other": "{{count}} follow-ups"
   },
   "disposal": {
     "empty": "No approval requests or workflow runs for this incident",

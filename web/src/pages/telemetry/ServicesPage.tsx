@@ -1,4 +1,4 @@
-import { createContext, memo, startTransition, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, memo, startTransition, Suspense, useContext, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Layers, Pause, Play, Plug, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { TFunction } from 'i18next';
@@ -147,9 +147,8 @@ const dependencyClasses: Partial<Record<ServiceDependency['status'], string>> = 
 };
 const maxListedDependencies = 3;
 
-function Dependencies({ service }: { service: ServiceSummary }) {
-  const { t } = useTranslation('telemetry');
-  const all = service.dependencies;
+function dependencySummary(all: ServiceDependency[], t: TFunction<'telemetry'>) {
+  if (!all.length) return null;
   const label = (dependency: ServiceDependency) => [dependency.name, dependency.namespace, dependency.environment].filter(Boolean).join(' · ');
   const full = all.map(label).join(', ');
   // Problems first, then the ones we simply know nothing about.
@@ -354,6 +353,7 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
   const errors = service.error_rate === null ? '—' : formatPercent(service.error_rate);
   const p99 = service.p99_seconds === null ? '—' : formatDuration(service.p99_seconds * 1000);
   const instances = service.instances === null ? '—' : formatNumber(service.instances);
+  const dependencies = dependencySummary(service.dependencies, t);
   const scope = [service.namespace, service.environment].filter(Boolean).join(' · ');
   return (
     <>
@@ -373,7 +373,7 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
           <span>{labels.p99} {p99}</span>
         </div>
         <div className="text-xs text-muted @[800px]:hidden">{labels.instances} {instances}</div>
-        {service.dependencies.length > 0 && <div className="text-xs text-muted @[1000px]:hidden">{labels.dependencies} <Dependencies service={service} /></div>}
+        {dependencies && <div className="text-xs text-muted @[1000px]:hidden">{labels.dependencies} {dependencies}</div>}
       </Td>
       <Td className="text-center"><ServiceStatusButton key={serviceStatusKey(service)} labels={labels} service={service} range={range} metrics={metrics} timeZone={timeZone} /></Td>
       <Metric value={service.rps}>{rps}</Metric>
@@ -384,7 +384,7 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
         {service.instances === null ? <Tooltip content={labels.instancesHint}><span className="text-dim" aria-label={labels.instancesHint}>—</span></Tooltip> : instances}
       </Td>
       <Td className="hidden text-muted @[1000px]:table-cell">
-        {service.dependencies.length ? <Dependencies service={service} /> : <span className="text-dim">{labels.noDependencies}</span>}
+        {dependencies ?? <span className="text-dim">{labels.noDependencies}</span>}
       </Td>
     </>
   );
@@ -512,7 +512,10 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
     enabled: settled === filters.q,
     placeholderData: keepPreviousData,
   });
-  const data = services.data;
+  // Let React yield while building a cold table. Keep the rows and their time
+  // window together, and never defer removals, cached pages or snapshot changes.
+  const readyToMount = useDeferredValue(!!services.data);
+  const data = readyToMount ? services.data : undefined;
   const expired = services.error instanceof ApiError && services.error.code === 'telemetry.snapshot_expired';
   useEffect(() => {
     if (!data || services.isPlaceholderData) return;

@@ -63,7 +63,19 @@ type ActionItem struct {
 	// Type is one of ActionTypes, or "" for items written before types existed.
 	Type string `json:"type,omitempty"`
 	// Due is the deadline as a calendar date (YYYY-MM-DD) in the site zone; "" when none was set.
-	Due string `json:"due,omitempty"`
+	Due      string `json:"due,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
+}
+
+type actionRow struct {
+	IncidentID    int64      `json:"incident_id"`
+	PostmortemID  int64      `json:"postmortem_id"`
+	EpisodeID     *int64     `json:"episode_id"`
+	EpisodeNumber *int       `json:"episode_number"`
+	Title         string     `json:"title"`
+	Service       string     `json:"service"`
+	Item          ActionItem `json:"item"`
+	Overdue       bool       `json:"overdue"`
 }
 
 // Durations are the selected episode's timings, with incident-wide context.

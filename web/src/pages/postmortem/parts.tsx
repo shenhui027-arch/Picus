@@ -36,6 +36,7 @@ import {
   type TimelinePhase,
 } from './api';
 import { fromFieldValue, toFieldValue } from '../../lib/zone';
+import { hasActionDetails } from './draft';
 
 /** Text that came from AI and is waiting for a person. */
 export function AiMark() {
@@ -243,7 +244,7 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
           const done = item.status === 'done';
           const overdue = isActionItemOverdue(item.due, item.status, timezone);
           const row = leaving.rowProps(item.key);
-          const missingText = !item.text.trim() && Boolean(item.owner.trim() || item.type || item.due?.trim());
+          const missingText = !item.text.trim() && hasActionDetails(item);
           const toggle = (
             <IconButton
               label={done ? t('items.reopen') : t('items.markDone')}
@@ -303,6 +304,17 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
                   >
                     <Trash2 size={14} aria-hidden />
                   </IconButton>
+                  {!done && item.evidence?.trim() && (
+                    <p role="status" className="ms-9 basis-full text-xs text-warn">{t('items.clearEvidence')}</p>
+                  )}
+                  {done && (
+                    <label className="ui-reveal ms-9 flex min-w-0 grow basis-full flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted">
+                      {t('items.evidenceOptional')}
+                      <Textarea rows={1} maxLength={500} value={item.evidence ?? ''}
+                        onChange={event => set(item.key, { evidence: event.target.value })}
+                        className="min-h-8 min-w-36 flex-1 resize-y text-[13px] text-fg [field-sizing:content]" />
+                    </label>
+                  )}
                 </>
               ) : (
                 <>
@@ -311,6 +323,11 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
                   {item.owner && <span className="shrink-0 text-xs text-muted">{item.owner}</span>}
                   {item.due && <span className="shrink-0 text-xs tabular-nums text-dim">{item.due}</span>}
                   {overdue && <Badge tone="bad">{t('items.overdue')}</Badge>}
+                  {done && item.evidence && (
+                    <p className="ms-9 basis-full whitespace-pre-wrap text-[13px] [overflow-wrap:anywhere]">
+                      <span className="me-2 text-muted">{t('items.evidence')}</span>{item.evidence}
+                    </p>
+                  )}
                 </>
               )}
             </li>

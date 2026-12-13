@@ -69,6 +69,9 @@
     "onsetHint": "標為「異常」的最早一條記錄作為故障起點，用來算發現用時"
   },
   "items": {
+    "evidence": "完成證據",
+    "clearEvidence": "儲存後將清除這項完成證據。切回已完成可保留。",
+    "evidenceOptional": "完成證據（選填）",
     "empty": "沒有後續改進",
     "text": "改進事項",
     "owner": "負責人",
@@ -87,6 +90,16 @@
       "detect": "檢測",
       "process": "流程"
     }
+  },
+  "followUps": {
+    "open": "未完成",
+    "loading": "正在載入改進項",
+    "failed": "改進項讀取失敗",
+    "empty": "已確認的復盤中暫無改進項",
+    "noMatch": "沒有符合篩選條件的改進項",
+    "owner": "搜尋負責人",
+    "source": "來源復盤",
+    "count": "{{count}} 項改進"
   },
   "disposal": {
     "empty": "這次事件沒有審批單或工作流執行",

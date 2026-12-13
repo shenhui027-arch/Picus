@@ -162,7 +162,10 @@ function GalleryReport({
             </Tooltip>
           )}
         </div>
-        <span className="gallery-age"><Ago at={item.updated_at} timezone={timezone} /></span>
+        <span className="gallery-age">
+          <span className="sr-only">{t('gallery.columns.updated')} </span>
+          <Ago at={item.updated_at} timezone={timezone} />
+        </span>
       </div>
 
       <div className="gallery-actions">
@@ -538,17 +541,25 @@ export function ReportsGalleryPage({
                 activeTab === 'brief' ? t('gallery.briefEmptyHint') : t('gallery.emptyHint')}
             </EmptyState>
           ) : (
-            <ul className="gallery-reports" aria-label={t('gallery.title')}>
-              {items.map(item => (
-                <GalleryReport
-                  key={item.id}
-                  item={item}
-                  timezone={timezone}
-                  onShare={setShareTarget}
-                  onDelete={setDeleteTarget}
-                />
-              ))}
-            </ul>
+            <div className="gallery-reports">
+              <div className="gallery-columns" aria-hidden>
+                <span>{t('gallery.columns.report')}</span>
+                <span>{t('gallery.columns.preview')}</span>
+                <span>{t('gallery.columns.status')}</span>
+                <span>{t('gallery.columns.updated')}</span>
+              </div>
+              <ul aria-label={t('gallery.title')}>
+                {items.map(item => (
+                  <GalleryReport
+                    key={item.id}
+                    item={item}
+                    timezone={timezone}
+                    onShare={setShareTarget}
+                    onDelete={setDeleteTarget}
+                  />
+                ))}
+              </ul>
+            </div>
           )}
 
           {result && result.total > result.page_size && (

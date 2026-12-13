@@ -98,6 +98,7 @@
   "views": {
     "incidents": "Incidents",
     "alerts": "Active alerts",
+    "actions": "Follow-ups",
     "rules": "Alert rules",
     "silences": "Silences",
     "policies": "Notification policies",
@@ -320,6 +321,7 @@
       "ai": "AI"
     },
     "backAlerts": "Back to active alerts",
+    "backActions": "Back to follow-ups",
     "resolvedAt": "Resolved {{time}}",
     "closedAt": "Closed {{time}}",
     "markedAt": "Marked resolved manually at {{time}}"

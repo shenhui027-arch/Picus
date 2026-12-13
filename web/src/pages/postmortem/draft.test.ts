@@ -2,6 +2,21 @@ import { expect, it } from 'vitest';
 import type { Postmortem } from './api';
 import { createDraft, isDirty, isOutdated, keepChanges, saveBody, syncDraft } from './draft';
 
+it('saves completion evidence only on completed follow-ups, including when status is toggled before saving', () => {
+  const draft = createDraft({
+    version: 7, action_items: [{ text: 'Add alert', owner: 'Pat', status: 'done', evidence: 'Ticket 73' }],
+  } as Postmortem);
+  const item = draft.form.action_items[0];
+  expect(isDirty(draft)).toBe(false);
+  item.evidence = '  Drill passed  ';
+  expect(isDirty(draft)).toBe(true);
+  expect(saveBody(draft).action_items[0].evidence).toBe('Drill passed');
+  item.status = 'open';
+  expect(saveBody(draft).action_items[0]).not.toHaveProperty('evidence');
+  item.status = 'done';
+  expect(saveBody(draft).action_items[0].evidence).toBe('Drill passed');
+});
+
 it('keeps a lessons-only edit on its original version until the newer root cause has been reviewed', () => {
   const initial: Postmortem = {
     id: 1, incident_id: 2, episode_id: null, status: 'draft', version: 1,

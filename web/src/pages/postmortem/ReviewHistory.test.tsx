@@ -17,7 +17,7 @@ it('shows confirmed history before recovery with distinct action statuses and li
     same_incident: false, service: 'worker', title: 'Slow jobs', root_cause: 'Lock contention',
     case: { document_id: 19, stale: true },
     action_items: [
-      { text: 'Reduce retries', status: 'done', owner: 'Lin', due: '2001-01-01' },
+      { text: 'Reduce retries', status: 'done', owner: 'Lin', due: '2001-01-01', evidence: 'Verified in drill #73' },
       { text: 'Update guide', status: 'open', owner: '' },
       { text: 'Rate limit', status: 'open', owner: 'Pat', due: '2001-01-02' },
     ],
@@ -40,6 +40,7 @@ it('shows confirmed history before recovery with distinct action statuses and li
   expect(html).toContain(t('history.sameService', { service: 'worker' }));
   expect(html).toContain(t('case.stale'));
   expect(html).toContain('Lock contention');
+  expect(html).toContain('Verified in drill #73');
   for (const status of ['done', 'open', 'overdue']) expect(html).toContain(t(`history.${status}`, { count: 1 }));
   expect(html).toContain(t('history.unassigned'));
   expect(html).toContain(t('items.noDue'));

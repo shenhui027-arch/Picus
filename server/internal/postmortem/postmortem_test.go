@@ -492,6 +492,70 @@ func TestReopenedDraftKeepsItsEpisode(t *testing.T) {
 	}
 }
 
+func TestActionItems(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	_, err := pool.Exec(ctx, `
+		INSERT INTO incidents (id,group_key,title,severity,status,service,started_at,last_seen_at)
+		OVERRIDING SYSTEM VALUE SELECT id, id::text, 'Delay', 'P2', 'resolved', 'queue', '2026-11-01', '2026-11-09'
+		FROM generate_series(1,2) id;
+		INSERT INTO incident_episodes (id,incident_id,group_key,started_at,ended_at,ended_by)
+		OVERRIDING SYSTEM VALUE SELECT id, 1, '1', at, at + interval '1 hour', 'manual'
+		FROM (VALUES (11,'2026-11-01'::timestamptz), (12,'2026-11-03'), (13,'2026-11-05')) AS e(id,at);
+		INSERT INTO postmortems (id,incident_id,episode_id,status,root_cause,action_items) OVERRIDING SYSTEM VALUE VALUES
+			(21,1,12,'confirmed','cause','[{"text":"Earlier alert","owner":"Pat_A","due":"2026-11-04","status":"open"},
+				{"text":"Runbook","owner":"Pat B","due":"2026-11-05","status":"open"}]'),
+			(22,1,13,'draft','','[{"text":"Candidate","owner":"Pat_A","due":"2026-11-01","status":"open"}]'),
+			(23,2,NULL,'confirmed','cause','[{"text":"Verify","owner":"","status":"open"}]');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(pool, Deps{Location: time.UTC}, slog.Default())
+	user := auth.User{Username: "ops", Role: "operator"}
+	done := ActionItem{Text: "Verify", Status: "done", Due: "2026-11-01", Evidence: "  ticket #73  "}
+	saved, err := m.save(ctx, user, 23, Editable{Version: 1, RootCause: "cause", ActionItems: []ActionItem{done}})
+	if err != nil || len(saved.ActionItems) != 1 || saved.ActionItems[0].Evidence != "ticket #73" {
+		t.Fatalf("save evidence = %+v, %v", saved, err)
+	}
+	read := func(status, owner string, offset, want int) []actionRow {
+		t.Helper()
+		rows, total, err := readActionItems(ctx, pool, status, owner, "2026-11-05", offset)
+		if err != nil || total != want || rows == nil || len(rows) != max(0, want-offset) {
+			t.Fatalf("%q %q offset %d = %+v, total %d, %v", status, owner, offset, rows, total, err)
+		}
+		return rows
+	}
+	items := read("", "", 0, 3)
+	if !items[0].Overdue || items[0].PostmortemID != 21 || items[0].EpisodeNumber == nil || *items[0].EpisodeNumber != 2 ||
+		items[1].Overdue || items[1].Item.Text != "Runbook" || items[2].Overdue || items[2].IncidentID != 2 ||
+		items[2].EpisodeID != nil || items[2].EpisodeNumber != nil || items[2].Item.Evidence != "ticket #73" {
+		t.Fatalf("confirmed actions = %+v", items)
+	}
+	read("open", "pat", 0, 2)
+	read("open", "PAT_", 0, 1)
+	read("overdue", "", 0, 1)
+	read("done", "", 1, 1)
+	read("", "%", 0, 0)
+	for _, query := range []string{"status=draft", "offset=-1", "offset=bad", "owner=" + strings.Repeat("a", 101)} {
+		out := httptest.NewRecorder()
+		m.actionItems(out, httptest.NewRequest("GET", "/?"+query, nil), auth.User{Role: "viewer"})
+		if out.Code != 400 {
+			t.Errorf("%s returned %d", query, out.Code)
+		}
+	}
+}
+
+func TestActionItemsEvidence(t *testing.T) {
+	item := ActionItem{Text: "Verify", Status: "done", Evidence: strings.Repeat("证", 500)}
+	if err := check(&Editable{ActionItems: []ActionItem{item}}); err != nil {
+		t.Fatal(err)
+	}
+	item.Evidence += "据"
+	wantRefusal(t, check(&Editable{ActionItems: []ActionItem{item}}), invalid(""))
+	item.Status, item.Evidence = "open", "ticket #73"
+	wantRefusal(t, check(&Editable{ActionItems: []ActionItem{item}}), invalid(""))
+}
+
 func TestConfirmedHistoryOfActiveRound(t *testing.T) {
 	ctx := t.Context()
 	pool := testDatabase.Pool(t)

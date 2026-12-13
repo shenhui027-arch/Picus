@@ -17,6 +17,12 @@
   },
   "gallery": {
     "title": "Reports Gallery",
+    "columns": {
+      "report": "Report",
+      "preview": "Overview",
+      "status": "Status",
+      "updated": "Updated"
+    },
     "inconclusive": "Inconclusive",
     "subtitle": "Structured pages from root-cause investigations, scheduled inspections, daily briefs, and conversations.",
     "refresh": "Refresh",
@@ -950,6 +956,7 @@
   },
   "ranking": {
     "comparison": "Compare candidates",
+    "measure": "Measure",
     "candidate": "Candidate",
     "adopted": "Selected by report",
     "excluded": "Ruled out by report",

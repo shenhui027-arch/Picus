@@ -23,6 +23,7 @@ import {
   TIMELINE_VERTICAL_CAP,
   topologyShape,
 } from './dashLayout';
+import { useNarrowWidth } from './useNarrowWidth';
 import { PhaseTimeline } from './PhaseTimeline';
 import { hasPhaseTimeline } from './phaseModel';
 import { BlockFold, RefChips, usePageRenderContext } from './RichText';
@@ -65,7 +66,6 @@ function signalRank(item: RcaCandidateItem, signal: string) {
 
 /** Only compare differing observations. A neutral signal's rank is a placeholder. */
 function CandidateComparison({ items }: { items: RcaCandidateItem[] }) {
-  const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
   const { timezone, exportMeta } = usePageRenderContext();
   const siteTz = useTimezone();
@@ -85,26 +85,57 @@ function CandidateComparison({ items }: { items: RcaCandidateItem[] }) {
     { label: tInv('against'), values: items.map(item => item.against?.length) },
   ].filter(column => column.values.some(value => value !== column.values[0]));
   if (!columns.length) return null;
+  const names = items.map(item => item.object || item.id || tInv('unknown'));
+  return <CandidateTable names={names} columns={columns} />;
+}
+
+function CandidateTable({ names, columns }: {
+  names: string[];
+  columns: { label: string; values: (string | number | undefined)[] }[];
+}) {
+  const { t } = useTranslation('reports');
+  const frame = useRef<HTMLDivElement>(null);
+  const compact = useNarrowWidth(frame, 576);
+  // On small screens keep two candidates side by side, with one observation per row.
+  const size = compact ? 2 : names.length;
   return (
-    <TableScroll aria-label={t('ranking.comparison')}>
-      <Table data-candidate-comparison="" density="compact">
-        <THead>
-          <Tr>
-            <Th scope="col" className="sticky left-0 bg-panel-2">{t('ranking.candidate')}</Th>
-            {columns.map(col => <Th key={col.label} scope="col" align="right">{col.label}</Th>)}
-          </Tr>
-        </THead>
-        <TBody>
-          {items.map((item, index) => (
-            <Tr key={item.id ?? index}>
-              <Th scope="row" className="sticky left-0 min-w-24 max-w-40 bg-panel text-left font-medium whitespace-normal! [overflow-wrap:anywhere]">
-                {item.object || item.id || tInv('unknown')}
-              </Th>
-              {columns.map(col => <Td key={col.label} className="text-right">{col.values[index] ?? '—'}</Td>)}
-            </Tr>
-          ))}
-        </TBody>
-      </Table>
+    <TableScroll ref={frame} aria-label={t('ranking.comparison')} className="space-y-3">
+      {Array.from({ length: Math.ceil(names.length / size) }, (_, group) => {
+        const start = group * size;
+        const labels = compact ? names.slice(start, start + size) : columns.map(col => col.label);
+        const rows = compact
+          ? columns.map(col => ({ label: col.label, values: col.values.slice(start, start + size) }))
+          : names.map((label, i) => ({ label, values: columns.map(col => col.values[i]) }));
+        return (
+          <Table key={start} data-candidate-comparison="" density="compact" className={compact ? 'table-fixed' : undefined}>
+            <THead>
+              <Tr>
+                <Th scope="col" className={compact ? 'px-2 whitespace-normal!' : 'sticky left-0 bg-panel-2'}>
+                  {t(compact ? 'ranking.measure' : 'ranking.candidate')}
+                </Th>
+                {labels.map((label, i) => (
+                  <Th key={i} scope="col" align="right" className={compact ? 'px-2 whitespace-normal! [overflow-wrap:anywhere]' : undefined}>
+                    {label}
+                  </Th>
+                ))}
+              </Tr>
+            </THead>
+            <TBody>
+              {rows.map(({ label, values }, i) => (
+                <Tr key={i}>
+                  <Th scope="row" className={cx('text-left font-medium whitespace-normal! [overflow-wrap:anywhere]',
+                    compact ? 'h-auto px-2 py-1 text-xs text-muted' : 'sticky left-0 min-w-24 max-w-40 bg-panel')}>
+                    {label}
+                  </Th>
+                  {values.map((value, j) => (
+                    <Td key={j} className={cx('text-right', compact && 'h-auto px-2 py-1 [overflow-wrap:anywhere]')}>{value ?? '—'}</Td>
+                  ))}
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+        );
+      })}
     </TableScroll>
   );
 }

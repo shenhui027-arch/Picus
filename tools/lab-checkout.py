@@ -1,10 +1,11 @@
 """输出隔离演练用的结算链路和 Alertmanager 通知，不连接任何站点。"""
 
+import argparse
 import json
 from datetime import datetime, timedelta, timezone
 
 
-def checkout(end):
+def checkout(end, *, with_hosts=False):
     def at(minutes):
         return (end - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
 
@@ -15,12 +16,19 @@ def checkout(end):
         ("lab-checkout", "CheckoutErrors", "结算错误率升高", 7),
     ]
 
+    if with_hosts:
+        services.append(("lab-redis", "RedisLatency", "Redis 命令延迟升高", 10))
+    hosts = ("hadoop103", "hadoop102", "hadoop101", "hadoop103")
+
     def notification(index, *, recovered=None, reopened=False):
         service, rule, title, start = services[index]
         labels = dict(alertname=rule, service=service, namespace="checkout-lab",
                       instance=f"{service}:8080", incident_key=f"lab-{rule}", severity="high")
+        if with_hosts:
+            labels.update(host_name=hosts[index], instance=f"{hosts[index]}:{6379 if index == 3 else 8080}",
+                          namespace="checkout-hosts", incident_key=f"lab-hosts-{rule}")
         alert = dict(status="resolved" if recovered is not None else "firing",
-                     fingerprint=f"checkout-lab-{index}", labels=labels,
+                     fingerprint=f"{labels['namespace']}-{index}", labels=labels,
                      annotations={"summary": f"[演练] {title}"},
                      startsAt=at(1 if reopened else start))
         if recovered is not None:
@@ -28,7 +36,7 @@ def checkout(end):
         return dict(groupLabels=labels, commonLabels=labels, commonAnnotations=alert["annotations"],
                     alerts=[alert])
 
-    return {
+    scenario = {
         "synthetic": True,
         "dependencies": [{"client": services[i][0], "server": services[i - 1][0]} for i in (2, 1)],
         "steps": [
@@ -40,7 +48,15 @@ def checkout(end):
             {"phase": "recovered", "payload": notification(2, reopened=True, recovered=0)},
         ],
     }
+    if with_hosts:
+        scenario["dependencies"].append({"client": "lab-ledger", "server": "lab-redis"})
+        scenario["steps"].insert(0, {"phase": "firing", "payload": notification(3)})
+        scenario["steps"].insert(5, {"phase": "resolved", "payload": notification(3, recovered=5)})
+    return scenario
 
 
 if __name__ == "__main__":
-    print(json.dumps(checkout(datetime.now(timezone.utc)), ensure_ascii=False, indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--with-hosts", action="store_true", help="加入三台演练主机和 Redis 延迟告警")
+    args = parser.parse_args()
+    print(json.dumps(checkout(datetime.now(timezone.utc), with_hosts=args.with_hosts), ensure_ascii=False, indent=2))

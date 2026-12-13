@@ -158,6 +158,52 @@ func statuses(ctx context.Context, db querier, incidentIDs []int64) ([]statusIte
 	return items, nil
 }
 
+func readActionItems(ctx context.Context, db querier, status, owner, today string, offset int) ([]actionRow, int, error) {
+	var items []actionRow
+	var total int
+	err := db.QueryRow(ctx, `
+		WITH items AS (
+			SELECT p.incident_id, p.id AS postmortem_id, e.id AS episode_id,
+				i.title, i.service, a.item, a.ordinal, a.item->>'status' AS status,
+				NULLIF(a.item->>'due', '') COLLATE "C" AS due
+			FROM postmortems p
+			JOIN incidents i ON i.id = p.incident_id
+			LEFT JOIN incident_episodes e ON e.id = p.episode_id AND e.incident_id = p.incident_id
+			CROSS JOIN LATERAL jsonb_array_elements(p.action_items) WITH ORDINALITY AS a(item, ordinal)
+			WHERE p.status = 'confirmed'
+				AND ($2::text = '' OR strpos(lower(a.item->>'owner'), lower($2)) > 0)
+		), flagged AS (
+			SELECT *, COALESCE(status = 'open' AND due < $3::text, false) AS overdue
+			FROM items
+		), matching AS (
+			SELECT *
+			FROM flagged
+			WHERE CASE $1::text
+				WHEN '' THEN true
+				WHEN 'overdue' THEN overdue
+				ELSE status = $1
+			END
+		), page AS (
+			SELECT *
+			FROM matching
+			ORDER BY (status = 'open') DESC NULLS LAST, due NULLS LAST, postmortem_id DESC, ordinal
+			LIMIT 50 OFFSET $4
+		)
+		SELECT COALESCE(jsonb_agg(jsonb_build_object(
+			'incident_id', p.incident_id, 'postmortem_id', p.postmortem_id, 'episode_id', p.episode_id,
+			'episode_number', CASE WHEN p.episode_id IS NOT NULL THEN (
+				SELECT count(*) FROM incident_episodes e WHERE e.incident_id = p.incident_id AND e.id <= p.episode_id
+			) END,
+			'title', p.title, 'service', p.service, 'item', p.item, 'overdue', p.overdue
+		) ORDER BY (p.status = 'open') DESC NULLS LAST, p.due NULLS LAST, p.postmortem_id DESC, p.ordinal), '[]'::jsonb),
+			(SELECT count(*) FROM matching)
+		FROM page p`, status, owner, today, offset).Scan(&items, &total)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read postmortem action items: %w", err)
+	}
+	return items, total, nil
+}
+
 // readHistory returns earlier confirmed rounds in the view's read-only snapshot.
 func readHistory(ctx context.Context, tx pgx.Tx, incidentID, episodeID int64, service string, startedAt time.Time, loc *time.Location) ([]HistoryItem, error) {
 	rows, err := tx.Query(ctx, `
