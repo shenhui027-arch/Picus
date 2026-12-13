@@ -37,7 +37,7 @@ import {
 } from './api';
 import { fromFieldValue, toFieldValue } from '../../lib/zone';
 import { hasActionDetails } from './draft';
-import { ActionOwner, EffectEditor } from './FollowUp';
+import { ActionOwner, EffectEditor, PastReviews } from './FollowUp';
 
 /** Text that came from AI and is waiting for a person. */
 export function AiMark() {
@@ -217,7 +217,8 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
 }
 
 /** Follow-up work: a line, type, who owns it, due date, and whether it is done. */
-export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, newKey, saved, observations, confirmed }: {
+export function ActionItemsEditor({ incidentId, items, onChange, editable, timezone, fresh, newKey, saved, observations, confirmed }: {
+  incidentId: number;
   saved: ActionItem[];
   observations: PostmortemView['observations'];
   confirmed: boolean;
@@ -246,6 +247,7 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
       <ul className="m-0 flex list-none flex-col p-0">
         {shown.map(item => {
           const original = item.id ? saved.find(action => action.id === item.id) : undefined;
+          const reviewed = !!original?.effect || !!original?.review_history?.length;
           const done = item.status === 'done';
           const overdue = isActionItemOverdue(item.due, item.status, timezone);
           const row = leaving.rowProps(item.key);
@@ -300,7 +302,8 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
                   />
                   {overdue && <Badge tone="bad">{t('items.overdue')}</Badge>}
                   <IconButton
-                    label={t('items.remove')} tone="danger" className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                    disabled={reviewed} label={t(reviewed ? 'items.keepReviewed' : 'items.remove')}
+                    tone="danger" className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
                     onClick={() => leaving.leave(item.key, () => onChange(current => current.filter(other => other.key !== item.key)))}
                   >
                     <Trash2 size={14} aria-hidden />
@@ -331,8 +334,11 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
                   )}
                 </>
               )}
-              {done && <EffectEditor item={item} saved={original} observation={item.id ? observations?.[item.id] : undefined}
+              {done && <EffectEditor incidentId={incidentId} item={item} saved={original} observation={item.id ? observations?.[item.id] : undefined}
                 editable={editable} confirmed={confirmed} timezone={timezone} set={patch => set(item.key, patch)} />}
+              {!!item.review_history?.length && (
+                <div className="ms-9 min-w-0 basis-full"><PastReviews item={item} timezone={timezone} /></div>
+              )}
             </li>
           );
         })}

@@ -238,3 +238,26 @@ it('shows later rounds as clues without assigning an effectiveness verdict', () 
   expect(html).toContain(i18n.t('postmortem:effect.team'));
   expect(html).not.toContain(i18n.t('postmortem:effect.ineffective'));
 });
+
+it.each(['review_due', 'review_overdue'])('keeps %s separate from the action deadline and links to the observed round', status => {
+  const client = new QueryClient();
+  const overdue = status === 'review_overdue';
+  const history = [{ text: 'Original', effect: 'inconclusive', effect_note: 'Check again', evidence: 'Ticket 12',
+    reviewed_by: 'Lin', reviewed_at: end, completed_at: start, observation_days: 7 }];
+  client.setQueryData(['postmortems', 'action-items', { page: 1, owner: 'Pat', status }], {
+    total: 1,
+    items: [{
+      incident_id: 21, postmortem_id: 44, episode_id: 302, episode_number: 2, title: primary.title, service: 'queue',
+      item: { id: 'a', owner: 'Pat', text: 'Limit retries', status: 'done', completed_at: start, review_history: history },
+      observation: { ends_at: end, finished: true, count: 1, review_due: true, review_overdue: overdue,
+        recurrences: [{ episode_id: 311, episode_number: 3, started_at: end, ended_at: null }] },
+    }],
+  });
+  const html = renderList(client, 'view=actions&owner=Pat&action_status=' + status);
+  expect(html).toContain(i18n.t(overdue ? 'postmortem:followUps.reviewOverdueHint' : 'postmortem:followUps.reviewDueHint'));
+  expect(html).toContain('href="/incidents/21?tab=postmortem&amp;episode_id=311"');
+  expect(html).toContain(i18n.t('postmortem:effect.noEnd'));
+  expect(html).toContain('Check again');
+  expect(html).toContain('Ticket 12');
+  expect(html).not.toContain(i18n.t('postmortem:effect.pending'));
+});

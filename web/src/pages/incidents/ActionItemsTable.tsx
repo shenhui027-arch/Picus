@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Badge, Button, EmptyState, FilterSelect, IconButton, Input, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { postmortemPath, type ActionRow, type useActionItems } from '../postmortem/api';
-import { ActionFacts } from '../postmortem/FollowUp';
+import { ActionFacts, PastReviews } from '../postmortem/FollowUp';
 import { useTimezone } from '../../lib/session';
 import { useIncidentOrigin } from './origin';
 
@@ -56,6 +56,8 @@ export function ActionFilters({ status, owner, exactOwner, username }: {
               { value: 'overdue', label: t('items.overdue') },
               { value: 'due_soon', label: t('followUps.dueSoon') },
               { value: 'done', label: t('history.status.done') },
+              { value: 'review_due', label: t('followUps.reviewDue') },
+              { value: 'review_overdue', label: t('followUps.reviewOverdue') },
             ]} />
           {exactOwner ? (
             <Button className="max-w-full" aria-label={t('followUps.clearOwner', { owner })} onClick={() => apply(status, '')}>
@@ -124,6 +126,9 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
   return (
     <>
       {status === 'due_soon' && <p className="px-3 py-2 text-xs text-muted">{t('followUps.dueSoonHint')}</p>}
+      {(status === 'review_due' || status === 'review_overdue') && (
+        <p className="px-3 py-2 text-xs text-muted">{t(status === 'review_due' ? 'followUps.reviewDueHint' : 'followUps.reviewOverdueHint')}</p>
+      )}
       {query.isError && <StaleStrip message={list('list.stale')} onRetry={retry} retryLabel={t('retry')} />}
       {query.data.total === 0 ? (
         <EmptyState title={t(filtered ? 'followUps.noMatch' : 'followUps.empty')}
@@ -159,7 +164,7 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
                 className="relative z-10 text-accent-fg underline-offset-2 hover:underline focus-visible:underline"
                 aria-label={t('effect.original', { id: incident_id })}>{title || t('effect.original', { id: incident_id })}</Link>;
               return (
-                <Tr key={`${postmortem_id}-${item.id ?? index}`} className="relative motion-fast transition-colors hover:bg-panel-2">
+                <Tr key={`${postmortem_id}-${item.id ?? index}`} className="relative motion-fast transition-colors hover:bg-panel-2 [&>td]:align-top">
                   <Td className="incident-subject">
                     <Link id={`follow-up-${index}`} to={postmortemPath(incident_id, postmortem_id)} state={origin}
                       onClick={event => {
@@ -174,9 +179,10 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
                         <span className="me-2 text-muted">{t('items.evidence')}</span>{item.evidence}
                       </p>
                     )}
-                    {item.status === 'done' && (
+                    {(item.status === 'done' || !!item.review_history?.length) && (
                       <div className="relative z-10 mt-1 w-fit max-w-full cursor-text select-text">
-                        <ActionFacts item={item} observation={row.observation} timezone={timezone} />
+                        {item.status === 'done' && <ActionFacts incidentId={incident_id} item={item} observation={row.observation} timezone={timezone} />}
+                        <PastReviews item={item} timezone={timezone} />
                       </div>
                     )}
                     <div className="incident-compact">{state}{owner}{due}</div>

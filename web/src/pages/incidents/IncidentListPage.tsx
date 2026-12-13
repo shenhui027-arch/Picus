@@ -77,7 +77,8 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const { data: me } = useMe();
   const username = me && me.id > 0 ? (me.username ?? '').trim() : '';
-  const actionStatus = ['open', 'done', 'overdue', 'due_soon', 'mine'].find(value => value === params.get('action_status')) ?? '';
+  const actionStatus = ['open', 'done', 'overdue', 'due_soon', 'mine', 'review_due', 'review_overdue']
+    .find(value => value === params.get('action_status')) ?? '';
   const mine = actionStatus === 'mine';
   const owner = mine ? '' : (params.get('owner') ?? '').trim();
   const exactOwner = !!owner && params.get('owner_exact') === 'true';

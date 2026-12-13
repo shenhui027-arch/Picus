@@ -282,6 +282,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             ))}
             <Section title={t('fields.actionItems')}>
               <ActionItemsEditor
+                incidentId={incidentId}
                 items={form.action_items} confirmed={confirmed} saved={(preview?.draft ?? editor).savedActions}
                 observations={conflict && !preview ? undefined : view.observations} editable={editable} timezone={timezone} fresh={fresh} newKey={newKey}
                 onChange={update => setForm(current => ({ ...current, action_items: update(current.action_items) }))}
