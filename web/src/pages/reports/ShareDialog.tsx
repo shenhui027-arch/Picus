@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { ExternalLink, Globe, Lock } from 'lucide-react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -37,15 +37,18 @@ export function ShareDialog({
   const updateVis = useUpdateVisibility(page.id);
   const radioRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const pageTitle = resolveLabel(page.title_key, page.title) || `#${page.id}`;
-  const currentUrl = fullUrl(page.path || `/reports/${page.id}`);
+  const [selection, setSelection] = useState<PageVisibility>();
+  const selected = selection ?? page.visibility;
+  const currentUrl = fullUrl(`${page.path || `/reports/${page.id}`}?read=1`);
   const pinnedVersion = version ?? page.current_version;
-  const versionUrl = fullUrl(`/reports/${page.id}/v/${pinnedVersion}`);
+  const versionUrl = fullUrl(`/reports/${page.id}/v/${pinnedVersion}?read=1`);
 
   const handleVisibility = (next: PageVisibility) => {
     if (!page.can_manage_visibility || next === page.visibility || updateVis.isPending) return;
     updateVis.mutate(next, {
-      onSuccess: () => {
-        toast({ title: t(`share.updated.${next}`), tone: 'ok' });
+      onSuccess: result => {
+        setSelection(undefined);
+        toast({ title: t(`share.updated.${result.visibility}`), tone: 'ok' });
       },
       onError: err => {
         toast({ title: describeError(err, t('share.updateFailed')), tone: 'bad' });
@@ -86,7 +89,7 @@ export function ShareDialog({
             <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={t('share.visibilityLabel')}>
               {options.map((opt, idx) => {
                 const Icon = opt.icon;
-                const active = page.visibility === opt.value;
+                const active = selected === opt.value;
                 return (
                   <button
                     key={opt.value}
@@ -98,12 +101,12 @@ export function ShareDialog({
                     aria-checked={active}
                     tabIndex={active ? 0 : -1}
                     disabled={!page.can_manage_visibility || updateVis.isPending}
-                    onClick={() => handleVisibility(opt.value)}
+                    onClick={() => setSelection(opt.value)}
                     onKeyDown={e => {
                       if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
                       e.preventDefault();
                       const nextIdx = (idx + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
-                      handleVisibility(options[nextIdx].value);
+                      setSelection(options[nextIdx].value);
                       radioRefs.current[nextIdx]?.focus();
                     }}
                     className={cx(
@@ -124,11 +127,14 @@ export function ShareDialog({
                 );
               })}
             </div>
+            <p className="m-0 text-xs leading-5 text-muted">
+              {t('share.accessHint', { audience: t(`share.visibility.${page.visibility}`) })}
+            </p>
           </div>
 
           <div className="space-y-2.5 rounded-[9px] border border-panel-2 bg-bg/60 p-3">
             <div>
-              <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-dim">
+              <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-muted">
                 <span>{t('share.latestLink')}</span>
                 <span className="font-mono text-dim">{`v${page.current_version}`}</span>
               </div>
@@ -142,7 +148,7 @@ export function ShareDialog({
 
             {pinnedVersion > 0 && (
               <div>
-                <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-dim">
+                <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-muted">
                   <span>{t('share.versionLink')}</span>
                   <span className="font-mono text-dim">{`v${pinnedVersion}`}</span>
                 </div>
@@ -175,6 +181,12 @@ export function ShareDialog({
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             {t('share.done')}
           </Button>
+          {page.can_manage_visibility && (
+            <Button variant="primary" disabled={updateVis.isPending || selected === page.visibility}
+              onClick={() => handleVisibility(selected)}>
+              {t('share.apply')}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

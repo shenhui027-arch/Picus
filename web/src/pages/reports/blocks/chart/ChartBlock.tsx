@@ -92,7 +92,7 @@ export default function ChartBlock({
 }) {
   const { t } = useTranslation('reports');
   const { resolveSliceLabel, resolveTimelineEvent } = usePageLabels();
-  const { timezone: pageTz, eventLinks, selectedEvent } = usePageRenderContext();
+  const { timezone: pageTz, eventLinks, selectedEvent, reading } = usePageRenderContext();
   const linkedEvent = selectedEvent && blockKey && eventLinks?.get(selectedEvent)?.chartKeys.includes(blockKey) ? selectedEvent : undefined;
   const events = blockKey && eventLinks ? [...eventLinks].filter(([, link]) => link.chartKeys.includes(blockKey)) : [];
   const timeline = linkedEvent ?? events[0]?.[0];
@@ -176,7 +176,7 @@ export default function ChartBlock({
     });
   };
 
-  const exploreUrl = safeExploreUrl(data.explore_url);
+  const exploreUrl = !reading && safeExploreUrl(data.explore_url);
 
   const showHighlightBar = Boolean(data.highlight?.text) || !hideToolbar;
   const degraded = compiled.degraded;

@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -19,6 +20,7 @@ import (
 	"github.com/prometheus/common/model"
 
 	"picus/internal/auth"
+	"picus/internal/httpapi"
 	"picus/internal/rcaeval"
 )
 
@@ -88,6 +90,64 @@ func readTestServicePage(t *testing.T, m *Module, target string) testServicePage
 		t.Fatal(err)
 	}
 	return result
+}
+
+func TestServicePageResolvesOnlyVisibleNodesAlongsideMetrics(t *testing.T) {
+	ready := make(chan struct{})
+	source := promFixture(fresh)
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-ready:
+			source.ServeHTTP(w, r)
+		case <-time.After(2 * time.Second):
+			t.Error("topology lookup did not start alongside metrics")
+			w.WriteHeader(http.StatusGatewayTimeout)
+		}
+	}))
+	t.Cleanup(prom.Close)
+	m := newModule(prom.URL, "", "")
+	m.UseServiceNodes(func(context.Context) (map[ServiceID]int64, error) {
+		close(ready)
+		return map[ServiceID]int64{
+			{"order-api", "电商", "demo"}:  42,
+			{"pay-api", "电商", "demo"}:    43,
+			{"pay-api", "other", "prod"}: 44,
+			{"shop-web", "电商", "demo"}:   45,
+		}, nil
+	})
+	target := testServiceRange + "&page=1&q=api&sort=name&order=asc&include_nodes=1"
+	user := auth.User{Role: "viewer"}
+	read := func(ctx context.Context) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		m.services(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, target, nil), user)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		return decode(t, rec)
+	}
+	ctx := httpapi.WithUser(t.Context(), user)
+	result := read(ctx)
+	items := result["items"].([]any)
+	if result["nodes_resolved"] != true || len(items) != 2 || items[0].(map[string]any)["node_id"] != float64(42) || items[1].(map[string]any)["node_id"] != nil {
+		t.Fatalf("unexpected inline service links: %v", result)
+	}
+	// A telemetry token has no user session. A shared metrics snapshot must not leak links.
+	var calls atomic.Int32
+	m.UseServiceNodes(func(ctx context.Context) (map[ServiceID]int64, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	if restricted := read(t.Context()); restricted["nodes_resolved"] != nil || restricted["items"].([]any)[0].(map[string]any)["node_id"] != nil || calls.Load() != 0 {
+		t.Fatal("session-only topology exposed to a telemetry-only caller")
+	}
+	// A slow lookup must not delay a cached page or suppress the client's fallback.
+	m.timeout = 2 * time.Second
+	start := time.Now()
+	if fallback := read(ctx); fallback["nodes_resolved"] != nil || time.Since(start) >= m.timeout {
+		t.Fatal("topology lookup held up the metrics or suppressed the fallback")
+	}
 }
 
 func TestServicesPageFiltersSortsAndSummarizes(t *testing.T) {

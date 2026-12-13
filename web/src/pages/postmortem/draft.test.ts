@@ -71,10 +71,14 @@ it('keeps the latest completion when a concurrent reopen invalidates a local rev
   draft.form.lessons = 'Retest';
   const latest = createDraft({ ...original, version: 5, action_items: [{
     ...original.action_items[0], completed_at: '2026-12-04T00:00:00Z',
+    review_history: [{ effect: 'effective', effect_note: 'Verified', reviewed_by: 'Lin', reviewed_at: '2026-12-03T00:00:00Z',
+      text: 'Adjust timeout', evidence: 'Ticket 12', completed_at: '2026-12-01T00:00:00Z', observation_days: 14 }],
   }] });
   expect(actionConflict(draft, latest)).toBe(true);
   const kept = keepChanges(draft, latest, true);
   expect(kept.form.action_items[0].completed_at).toBe('2026-12-04T00:00:00Z');
+  expect(kept.form.action_items[0].review_history?.[0].reviewed_by).toBe('Lin');
+  expect(saveBody(kept).action_items[0]).not.toHaveProperty('review_history');
   expect(saveBody(kept).action_items[0]).not.toHaveProperty('effect');
   expect(saveBody(kept).lessons).toBe('Retest');
 });

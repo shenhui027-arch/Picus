@@ -708,7 +708,7 @@ const TOPOLOGY_VERTICAL_PAD = 12;
 export function TopologyBlock({ data }: { data: TopologyBlockData }) {
   const { t } = useTranslation('reports');
   const { t: tTopology } = useTranslation('topology', { useSuspense: false });
-  const { staticMode } = usePageRenderContext();
+  const { staticMode, reading } = usePageRenderContext();
   const nodes = data.nodes ?? [];
   const edges = data.edges ?? [];
   const { hops, byHop, width: wideW, height: wideH, rowHeight: rowH, maxScale } = topologyShape(data);
@@ -883,7 +883,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
           })}
         </svg>
       </div>
-      {!staticMode && data.path && (
+      {!staticMode && !reading && data.path && (
         <div className="flex justify-end print:hidden" data-export-hide="">
           <Link to={data.path} className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline">
             <span>{t('topology.openFull')}</span>
@@ -904,7 +904,7 @@ export function WaterfallBlock({
   truncated?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const { staticMode } = usePageRenderContext();
+  const { staticMode, reading } = usePageRenderContext();
   const rows = data.rows ?? [];
   const isRanges = data.pick === 'ranges';
 
@@ -937,7 +937,7 @@ export function WaterfallBlock({
 
   return (
     <div className="flex flex-col gap-2">
-      {(data.trace_id || (!staticMode && data.path)) && (
+      {!reading && (data.trace_id || (!staticMode && data.path)) && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted">
           <span className="inline-flex items-baseline gap-2">
             {data.trace_id && <span className="font-mono">{data.trace_id.slice(0, 16)}</span>}

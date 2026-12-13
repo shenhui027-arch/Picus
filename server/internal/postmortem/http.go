@@ -74,9 +74,9 @@ func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, user auth.U
 
 	status := query.Get("status")
 	switch status {
-	case "", "open", "done", "overdue", "due_soon", "mine":
+	case "", "open", "done", "overdue", "due_soon", "mine", "review_due", "review_overdue":
 	default:
-		m.fail(w, r, invalid("status 只能是 open、done、overdue、due_soon、mine 或留空"))
+		m.fail(w, r, invalid("status 只能是 open、done、overdue、due_soon、mine、review_due、review_overdue 或留空"))
 		return
 	}
 	owner := strings.TrimSpace(query.Get("owner"))

@@ -70,7 +70,7 @@
   },
   "items": {
     "evidence": "完成证据",
-    "clearEvidence": "保存后将清除完成时间、证据和复核记录。切回已完成可保留。",
+    "clearEvidence": "重新打开后，完成时间和证据将清空，已有复核会保留在历史中。",
     "evidenceOptional": "完成证据（选填）",
     "empty": "没有后续改进",
     "text": "改进事项",
@@ -89,7 +89,8 @@
       "mitigate": "缓解",
       "detect": "检测",
       "process": "流程"
-    }
+    },
+    "keepReviewed": "已有复核记录，不能删除"
   },
   "followUps": {
     "dueSoon": "即将到期",
@@ -105,7 +106,11 @@
     "noMatch": "没有符合筛选条件的改进项",
     "owner": "搜索负责人",
     "source": "来源复盘",
-    "count": "{{count}} 项改进"
+    "count": "{{count}} 项改进",
+    "reviewDue": "复核到期",
+    "reviewOverdue": "复核逾期",
+    "reviewDueHint": "观察期已结束且尚无复核结论，含已逾期的改进项。",
+    "reviewOverdueHint": "观察期结束后的次日零时起，仍无复核结论即为逾期。按站点时间计算。"
   },
   "disposal": {
     "empty": "这次事件没有审批单或工作流运行",
@@ -248,8 +253,11 @@
     "note": "复核说明",
     "missingNote": "请填写复核说明",
     "onSave": "保存后开始观察",
-    "changed": "事项、完成证据或观察窗口已变更。保存将清除原复核，请重新复核。",
+    "changed": "事项、证据或观察窗口已变更。保存后需重新复核，原结论保留在历史中。",
     "conflict": "双方都改过改进项。保留其他修改会采用最新改进项，放弃本地改进项编辑。",
-    "keepOther": "采用最新改进项，保留其他修改"
+    "keepOther": "采用最新改进项，保留其他修改",
+    "history": "历史复核 · {{count}} 条",
+    "recent": "仅显示最近 {{count}} 轮",
+    "noEnd": "未记录结束时间"
   }
 }

@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useParams, useSearchParams } from 'react-route
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { Page, SkeletonRows } from '../../ui';
 import { usePageDetail, useVersionExport } from './api';
+import { positiveId } from './format';
 import { useGalleryQuery } from './galleryQuery';
 
 const ReportsGalleryPage = lazyRetry(async () => ({ default: (await import('./ReportsGalleryPage')).ReportsGalleryPage }));
@@ -21,11 +22,6 @@ function GalleryRoute() {
   return <Suspense fallback={<Loading />}><ReportsGalleryPage {...gallery} /></Suspense>;
 }
 
-function positiveId(raw?: string) {
-  if (!raw || !/^[1-9]\d*$/.test(raw)) return null;
-  return Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
-}
-
 function DetailRoute() {
   const { id, version } = useParams();
   const [params] = useSearchParams();
@@ -35,7 +31,7 @@ function DetailRoute() {
   const print = params.get('print') === '1';
   // Keep the queries above Suspense so the request starts while the route chunk downloads.
   const detail = usePageDetail(pageId, versionNum, !print || versionNum === null);
-  const printVersion = versionNum ?? detail.data?.version ?? null;
+  const printVersion = versionNum ?? (detail.isSuccess ? detail.data.version : null);
   const exportQuery = useVersionExport(pageId, printVersion, print);
   useTranslation(['investigate', 'toolsets'], { useSuspense: false });
   return (
@@ -49,7 +45,7 @@ function DetailRoute() {
           initialLayout={params.get('layout') === 'document' ? 'document' : 'slides'}
         />
       ) : print && pageId && detail.isPending ? <Loading /> : (
-        <ReportDetailPage pageId={pageId} versionNum={versionNum} detail={detail} />
+        <ReportDetailPage pageId={pageId} versionNum={versionNum} detail={detail} reading={params.get('read') === '1'} />
       )}
     </Suspense>
   );

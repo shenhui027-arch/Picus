@@ -90,7 +90,8 @@ function DetailSkeleton({ label }: { label: string }) {
   );
 }
 
-export function ReportDetailPage({ pageId, versionNum, detail }: {
+export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
+  reading: boolean;
   pageId: number | null;
   versionNum: number | null;
   detail: ReturnType<typeof usePageDetail>;
@@ -135,7 +136,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
     return () => observer.disconnect();
   }, [pageId, versionNum, detail.isPending]);
 
-  const page = detail.data;
+  const page = detail.isSuccess ? detail.data : undefined;
   const [record, setRecord] = useState<{ page: number; version: number; item: EvidenceItem } | null>(null);
   const readEvidence = useCallback((source: SnapshotSource, row: EvidenceRowData) => {
     if (!page || !source.source_id || !source.step_id || page.source_id !== source.source_id) return;
@@ -304,14 +305,14 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
   useEffect(() => {
     const bar = toolbarRef.current;
     const container = bar?.parentElement;
-    if (!investigation || !bar || !container) return;
+    if (!bar || !container) return;
     const resize = new ResizeObserver(() => container.style.setProperty('--report-toolbar', bar.offsetHeight + 'px'));
     resize.observe(bar);
     return () => {
       resize.disconnect();
       container.style.removeProperty('--report-toolbar');
     };
-  }, [investigation]);
+  }, [pageId]);
 
   if (pageId === null) {
     return (
@@ -341,7 +342,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
     !isVersionUnavailable &&
     ((detail.error instanceof ApiError && detail.error.code === 'pages.deleted') ||
       loadDeletedPages().some(item => item.id === pageId));
-  const hasOrigin = Boolean(page?.open_path && page.open_path !== page.path);
+  const hasOrigin = Boolean(!reading && page?.open_path && page.open_path !== page.path);
   const originLabel = page?.kind === 'investigation' && page.source_type === 'report'
     ? t('detail.openInvestigation', { id: page.source_id })
     : t('detail.openIncident');
@@ -378,7 +379,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
       : '';
 
   return (
-    <Page className="print:block print:px-0">
+    <Page className={cx('print:block print:px-0', reading && 'mx-auto w-full max-w-[920px]')}>
       <div ref={toolbarRef}
         className={cx(
           '@container/toolbar sticky top-0 z-20 -mx-(--page-gutter) -mt-(--page-inset) -mb-2 flex flex-wrap items-center justify-between gap-2 px-(--page-gutter) transition-[background-color,border-color,padding] motion-fast print:hidden',
@@ -387,7 +388,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
             : 'border-b border-transparent bg-bg pb-1 pt-4',
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2 @max-[560px]/toolbar:basis-full">
+        <div className={cx('flex min-w-0 flex-1 items-center gap-2', !reading && '@max-[560px]/toolbar:basis-full')}>
           <Link
             to="/reports"
             aria-label={t('detail.backToGallery')}
@@ -406,7 +407,15 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
           )}
         </div>
 
-        <div className="flex max-w-full flex-wrap items-center gap-1.5 @max-[560px]/toolbar:w-full">
+        {reading && page && (
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+            <span className="tabular-nums">{t('share.reading', { version: page.version })}</span>
+            <Link to={versionNum ? page.version_path : page.path} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+              {t('share.openReport')}
+            </Link>
+          </div>
+        )}
+        {!reading && <div className="flex max-w-full flex-wrap items-center gap-1.5 @max-[560px]/toolbar:w-full">
           {page && versionOptions.length > 0 && (
             <div className="min-w-0 @max-[560px]/toolbar:flex-1">
               <Select
@@ -588,7 +597,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-        </div>
+        </div>}
       </div>
 
       <header ref={titleRef} className="min-w-0">
@@ -596,7 +605,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
           className={cx(
             'm-0 [overflow-wrap:anywhere] text-[22px] font-semibold leading-[30px] tracking-tight text-fg',
             // The sheet omits a repeated headline. Keep the only copy legible on touch screens.
-            investigation && page.snapshot.header.summary?.trim() !== pageTitle.trim() && 'line-clamp-2 print:line-clamp-none',
+            !reading && investigation && page.snapshot.header.summary?.trim() !== pageTitle.trim() && 'line-clamp-2 print:line-clamp-none',
           )}
           title={page?.kind === 'investigation' ? pageTitle : undefined}
         >
@@ -627,7 +636,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
               </Badge>
             )}
             {statusBadge && <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>}
-            {(page.snapshot.header.related ?? []).map(rel => (
+            {!reading && (page.snapshot.header.related ?? []).map(rel => (
               <Link
                 key={`${rel.kind}-${rel.page_id}`}
                 to={`/reports/${rel.page_id}`}
@@ -643,7 +652,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
             {page.mode === 'algorithm_only' && (
               <>
                 <span>{tInvestigate('algorithmOnly')}</span>
-                {isAdmin && (
+                {isAdmin && !reading && (
                   <Link to="/settings/models" className="font-medium text-accent-fg hover:underline">{tInvestigate('modelsLink')}</Link>
                 )}
               </>
@@ -660,7 +669,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
               <span aria-hidden>·</span>
               <Ago at={page.published_at || page.updated_at} timezone={timezone} />
             </span>
-            <SubscriptionTargetBadge pageId={page.id} />
+            {!reading && <SubscriptionTargetBadge pageId={page.id} />}
           </div>
         )}
       </header>
@@ -679,17 +688,17 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
                   : t('detail.loadFailed')
             }
             action={
-              (is404 && versionNum !== null) || (isSoftDeleted && isAdmin) || !is404 ? (
+              (is404 && versionNum !== null) || (isSoftDeleted && isAdmin && !reading) || !is404 ? (
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   {is404 && versionNum !== null && (
                     <Link
-                      to={`/reports/${pageId}`}
+                      to={`/reports/${pageId}${reading ? '?read=1' : ''}`}
                       className={buttonClass({ variant: 'secondary', size: 'sm' })}
                     >
                       {t('detail.backToLatest')}
                     </Link>
                   )}
-                  {isSoftDeleted && isAdmin && (
+                  {isSoftDeleted && isAdmin && !reading && (
                     <Button
                       size="sm"
                       variant="secondary"
@@ -716,7 +725,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
         </div>
       ) : (
         <div className="space-y-4">
-          {isHistorical && (
+          {isHistorical && !reading && (
             <div
               role="status"
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/35 bg-warn-soft/35 px-3.5 py-2 text-xs text-warn"
@@ -758,7 +767,8 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
             key={`${page.id}:${page.version}`}
             snapshot={page.snapshot}
             investigation={investigation}
-            onReadEvidence={investigation ? readEvidence : undefined}
+            reading={reading}
+            onReadEvidence={investigation && !reading ? readEvidence : undefined}
             status={page.status}
             partial={page.partial}
             showHeader
@@ -775,23 +785,23 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
         </div>
       )}
 
-      {page && investigation && (
+      {page && investigation && !reading && (
         <EvidenceDrawer key={`${page.id}:${page.version}`} onClose={() => setRecord(null)}
           item={record?.page === page.id && record.version === page.version ? record.item : null} />
       )}
-      {page && shareOpen && (
+      {page && !reading && shareOpen && (
         <ReportDialog onOpenChange={setShareOpen}>
           <ShareDialog page={page} version={page.version} open onOpenChange={setShareOpen} />
         </ReportDialog>
       )}
-      {page && saveTplOpen && (
+      {page && !reading && saveTplOpen && (
         <ReportDialog trigger={moreActions} onOpenChange={setSaveTplOpen}>
           <SaveTemplateDialog page={page} open onOpenChange={setSaveTplOpen} />
         </ReportDialog>
       )}
 
       <ConfirmDialog
-        open={deleteOpen}
+        open={!reading && deleteOpen}
         onOpenChange={setDeleteOpen}
         title={t('gallery.confirmDeleteTitle')}
         confirm={t('gallery.delete')}

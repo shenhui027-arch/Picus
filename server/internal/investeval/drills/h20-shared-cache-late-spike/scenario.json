@@ -1,0 +1,38 @@
+{
+  "name": "h20-shared-cache-late-spike",
+  "source": "drill",
+  "kind": "合成：下游异常晚于复发",
+  "incident": {
+    "id": 60,
+    "group_key": "obj:[\"DependencyHighLatency\",\"service=checkout\"]",
+    "title": "结算请求延迟再次升高",
+    "description": "结算在本轮恢复后再次出现延迟，核实是否由共享缓存引起。",
+    "severity": "P3",
+    "status": "firing",
+    "service": "checkout",
+    "rule": "DependencyHighLatency",
+    "object_kind": "service",
+    "object": "checkout",
+    "labels": {
+      "alertname": "DependencyHighLatency",
+      "service": "checkout"
+    },
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-22T09:18:00Z",
+    "last_seen_at": "2026-11-22T09:19:00Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [],
+  "now": "2026-11-22T09:19:00Z",
+  "timezone": "UTC",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "inconclusive",
+    "objects": [],
+    "note": "结算在 09:18 已升高，Redis 到 09:19 才升高。账本与支付未同步异常，晚到的峰值不足以解释本轮起点，需核查同一请求的分段延迟。",
+    "from": "drill"
+  },
+  "site_notes": "checkout 调用 payment，payment 调用 ledger。ledger 和 inventory 均使用 redis。Prometheus 指标 lab_service_latency_ms 按 service_name 区分各服务，每分钟采样。未保留链路或日志。"
+}

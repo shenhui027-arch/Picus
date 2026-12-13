@@ -163,17 +163,28 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 	const ownerWhitespace = " \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 	today := filter.Today.Format(time.DateOnly)
 	weekEnd := filter.Today.AddDate(0, 0, 7).Format(time.DateOnly)
+	midnight := time.Date(filter.Today.Year(), filter.Today.Month(), filter.Today.Day(), 0, 0, 0, 0, filter.Today.Location())
 	var items []actionRow
 	var total int
 	err := db.QueryRow(ctx, `
 		WITH items AS (
 			SELECT p.incident_id, p.id AS postmortem_id, e.id AS episode_id,
 				i.title, i.service, a.item, a.ordinal, a.item->>'status' AS status,
-				NULLIF(a.item->>'due', '') COLLATE "C" AS due
+				NULLIF(a.item->>'due', '') COLLATE "C" AS due, completed.at AS completed_at,
+				completed.at + CASE COALESCE(NULLIF(a.item->>'observation_days', '0'), '7')
+					WHEN '7' THEN interval '168 hours'
+					WHEN '14' THEN interval '336 hours'
+					WHEN '30' THEN interval '720 hours'
+				END AS ends_at
 			FROM postmortems p
 			JOIN incidents i ON i.id = p.incident_id
 			LEFT JOIN incident_episodes e ON e.id = p.episode_id AND e.incident_id = p.incident_id
 			CROSS JOIN LATERAL jsonb_array_elements(p.action_items) WITH ORDINALITY AS a(item, ordinal)
+			CROSS JOIN LATERAL (
+				SELECT CASE WHEN a.item->>'status' = 'done' AND e.id IS NOT NULL
+					THEN NULLIF(NULLIF(a.item->>'completed_at', '')::timestamptz, '0001-01-01T00:00:00Z'::timestamptz)
+				END AS at
+			) completed
 			WHERE p.status = 'confirmed'
 				AND CASE
 					WHEN $8::bigint > 0 AND COALESCE(a.item->>'owner_kind', '') <> '' THEN
@@ -183,8 +194,12 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 				END
 		), flagged AS (
 			SELECT *, COALESCE(status = 'open' AND due < $3::text, false) AS overdue,
-				COALESCE(status = 'open' AND due BETWEEN $3::text AND $6::text, false) AS due_soon
+				COALESCE(status = 'open' AND due BETWEEN $3::text AND $6::text, false) AS due_soon,
+				review_due AND ends_at < $10::timestamptz AS review_overdue
 			FROM items
+			CROSS JOIN LATERAL (
+				SELECT COALESCE(ends_at <= $9::timestamptz AND COALESCE(item->>'effect', '') = '', false) AS review_due
+			) review
 		), matching AS (
 			SELECT *
 			FROM flagged
@@ -192,6 +207,8 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 				WHEN '' THEN true
 				WHEN 'overdue' THEN overdue
 				WHEN 'due_soon' THEN due_soon
+				WHEN 'review_due' THEN review_due
+				WHEN 'review_overdue' THEN review_overdue
 				ELSE status = $1
 			END
 		), page AS (
@@ -199,36 +216,38 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 			FROM matching
 			ORDER BY (status = 'open') DESC NULLS LAST, due NULLS LAST, postmortem_id DESC, ordinal
 			LIMIT 50 OFFSET $4
+		), numbered_episodes AS (
+			SELECT e.incident_id, e.id, e.started_at, e.ended_at,
+				row_number() OVER (PARTITION BY e.incident_id ORDER BY e.id) AS episode_number
+			FROM (SELECT DISTINCT incident_id FROM page WHERE episode_id IS NOT NULL) p
+			JOIN incident_episodes e ON e.incident_id = p.incident_id
 		)
 		SELECT COALESCE(jsonb_agg(jsonb_build_object(
 			'incident_id', p.incident_id, 'postmortem_id', p.postmortem_id, 'episode_id', p.episode_id,
-			'episode_number', CASE WHEN p.episode_id IS NOT NULL THEN (
-				SELECT count(*) FROM incident_episodes e WHERE e.incident_id = p.incident_id AND e.id <= p.episode_id
-			) END,
+			'episode_number', original.episode_number,
 			'title', p.title, 'service', p.service, 'item', p.item, 'overdue', p.overdue, 'due_soon', p.due_soon,
-			'observation', CASE WHEN completed.at <= $9::timestamptz THEN (
-				SELECT jsonb_build_object('ends_at', bounds.ends_at, 'finished', bounds.ends_at <= $9::timestamptz,
-					'count', count(*), 'latest_at', max(later.started_at))
-				FROM incident_episodes later
-				WHERE later.incident_id = p.incident_id AND later.id > p.episode_id
-					AND later.started_at > completed.at AND later.started_at <= LEAST(bounds.ends_at, $9::timestamptz)
+			'observation', CASE WHEN p.ends_at IS NOT NULL AND p.completed_at <= $9::timestamptz THEN (
+				SELECT jsonb_build_object(
+					'ends_at', p.ends_at, 'finished', p.ends_at <= $9::timestamptz,
+					'review_due', p.review_due, 'review_overdue', p.review_overdue,
+					'count', count(*), 'latest_at', max(r.started_at),
+					'recurrences', COALESCE(jsonb_agg(jsonb_build_object(
+						'episode_id', r.id, 'episode_number', r.episode_number, 'started_at', r.started_at, 'ended_at', r.ended_at
+					) ORDER BY r.started_at DESC, r.id DESC) FILTER (WHERE r.recurrence_order <= 5), '[]'::jsonb)
+				)
+				FROM (
+					SELECT later.*, row_number() OVER (ORDER BY later.started_at DESC, later.id DESC) AS recurrence_order
+					FROM numbered_episodes later
+					WHERE later.incident_id = p.incident_id AND later.id > p.episode_id
+						AND later.started_at > p.completed_at AND later.started_at <= LEAST(p.ends_at, $9::timestamptz)
+				) r
 			) END
 		) ORDER BY (p.status = 'open') DESC NULLS LAST, p.due NULLS LAST, p.postmortem_id DESC, p.ordinal), '[]'::jsonb),
 			(SELECT count(*) FROM matching)
 		FROM page p
-		CROSS JOIN LATERAL (
-			SELECT CASE WHEN p.status = 'done' AND p.episode_id IS NOT NULL
-				THEN (p.item->>'completed_at')::timestamptz END AS at
-		) completed
-		CROSS JOIN LATERAL (
-			SELECT completed.at + CASE p.item->>'observation_days'
-				WHEN '14' THEN interval '336 hours'
-				WHEN '30' THEN interval '720 hours'
-				ELSE interval '168 hours'
-			END AS ends_at
-		) bounds`,
+		LEFT JOIN numbered_episodes original ON original.incident_id = p.incident_id AND original.id = p.episode_id`,
 		filter.Status, filter.Owner, today, filter.Offset, filter.ExactOwner, weekEnd, ownerWhitespace,
-		filter.UserID, filter.Today).Scan(&items, &total)
+		filter.UserID, filter.Today, midnight).Scan(&items, &total)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read postmortem action items: %w", err)
 	}

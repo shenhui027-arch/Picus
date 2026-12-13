@@ -70,7 +70,7 @@
   },
   "items": {
     "evidence": "Completion evidence",
-    "clearEvidence": "Saving clears the completion time, evidence and review. Switch back to done to keep them.",
+    "clearEvidence": "Reopening clears the completion time and evidence. Previous reviews stay in the history.",
     "evidenceOptional": "Completion evidence (optional)",
     "empty": "No follow-ups",
     "text": "Follow-up",
@@ -89,7 +89,8 @@
       "mitigate": "Mitigate",
       "detect": "Detect",
       "process": "Process"
-    }
+    },
+    "keepReviewed": "Items with reviews cannot be deleted"
   },
   "followUps": {
     "dueSoon": "Due soon",
@@ -106,7 +107,11 @@
     "owner": "Search by owner",
     "source": "Source postmortem",
     "count_one": "{{count}} follow-up",
-    "count_other": "{{count}} follow-ups"
+    "count_other": "{{count}} follow-ups",
+    "reviewDue": "Review due",
+    "reviewOverdue": "Review overdue",
+    "reviewDueHint": "The observation window has ended without a review. Includes overdue reviews.",
+    "reviewOverdueHint": "Reviews are overdue from midnight after the observation window ends, in the site time zone."
   },
   "disposal": {
     "empty": "No approval requests or workflow runs for this incident",
@@ -249,8 +254,11 @@
     "note": "Review notes",
     "missingNote": "Explain your assessment",
     "onSave": "Observation starts when you save",
-    "changed": "The item, evidence or window changed. Saving clears the previous review. Review again after saving.",
+    "changed": "The item, evidence or window changed. Review again after saving. Previous reviews stay in the history.",
     "conflict": "Both versions changed follow-ups. Keeping other edits replaces your follow-up edits with the latest saved items.",
-    "keepOther": "Use latest follow-ups and keep other edits"
+    "keepOther": "Use latest follow-ups and keep other edits",
+    "history": "Past reviews · {{count}}",
+    "recent": "Showing the latest {{count}} episodes",
+    "noEnd": "No end time recorded"
   }
 }

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -590,6 +591,7 @@ func TestActionItemsMineAndObservation(t *testing.T) {
 				{"text":"Free text","status":"open","owner":"Pat","owner_kind":""},
 				{"text":"Lowercase","status":"open","owner":"pat"},
 				{"text":"Week","status":"done","completed_at":"2026-10-28T10:30:00Z"},
+				{"text":"Reviewed","status":"done","completed_at":"2026-10-28T10:30:00Z","effect":"effective","effect_note":"Checked"},
 				{"text":"Fortnight","status":"done","completed_at":"2026-10-28T10:30:00Z","observation_days":14},
 				{"text":"Month","status":"done","completed_at":"2026-11-07T10:30:00Z","observation_days":30},
 				{"text":"Future completion","status":"done","completed_at":"2026-11-08T10:30:00Z"},
@@ -610,7 +612,7 @@ func TestActionItemsMineAndObservation(t *testing.T) {
 		t.Fatalf("exact owner items = %+v, total %d, %v", exact, total, err)
 	}
 	done, total, err := readActionItems(ctx, pool, actionFilter{Status: "done", Today: now})
-	if err != nil || total != 6 || len(done) != 6 {
+	if err != nil || total != 7 || len(done) != 7 {
 		t.Fatalf("done items = %+v, total %d, %v", done, total, err)
 	}
 	byText := make(map[string]*observation, len(done))
@@ -620,6 +622,28 @@ func TestActionItemsMineAndObservation(t *testing.T) {
 	completed := time.Date(2026, time.October, 28, 10, 30, 0, 0, time.UTC)
 	week, fortnight, month := byText["Week"], byText["Fortnight"], byText["Month"]
 	weekEnd := completed.Add(7 * 24 * time.Hour)
+	for _, check := range []struct {
+		status string
+		at     time.Time
+		want   int
+	}{
+		{"review_due", weekEnd.Add(-time.Second), 0},
+		{"review_due", weekEnd, 1},
+		{"review_overdue", weekEnd, 0},
+		{"review_overdue", time.Date(2026, 11, 5, 0, 0, 0, 0, time.FixedZone("site", 8*3600)), 1},
+	} {
+		rows, total, err := readActionItems(ctx, pool, actionFilter{Status: check.status, Today: check.at})
+		if err != nil || total != check.want || len(rows) != total {
+			t.Fatalf("%s at %v: %d rows, total %d, %v", check.status, check.at, len(rows), total, err)
+		}
+		if total > 0 {
+			o := rows[0].Observation
+			if rows[0].Item.Text != "Week" || o == nil || !o.ReviewDue || o.ReviewOverdue != (check.status == "review_overdue") ||
+				len(o.Recurrences) != 2 || o.Recurrences[0].EpisodeID != 14 || o.Recurrences[0].EpisodeNumber != 5 {
+				t.Fatalf("%s observation: %+v", check.status, o)
+			}
+		}
+	}
 	if week == nil || !week.Finished || !week.EndsAt.Equal(weekEnd) || week.Count != 2 || week.LatestAt == nil || !week.LatestAt.Equal(weekEnd) {
 		t.Errorf("finished observation = %+v", week)
 	}
@@ -697,7 +721,7 @@ func TestConfirmedHistoryOfActiveRound(t *testing.T) {
 	}
 	prev, other := v.History[0], v.History[1]
 	if !prev.SameIncident || prev.EpisodeID != 12 || prev.EpisodeNumber != 2 || prev.Case != nil ||
-		!slices.Equal(prev.ActionItems, []ActionItem{{Text: "Alert earlier", Owner: "Pat", Due: "2026-11-04", Status: "open"}}) {
+		!reflect.DeepEqual(prev.ActionItems, []ActionItem{{Text: "Alert earlier", Owner: "Pat", Due: "2026-11-04", Status: "open"}}) {
 		t.Fatalf("previous round: %+v", prev)
 	}
 	if other.SameIncident || other.IncidentID != 2 || other.EpisodeNumber != 2 || other.RootCause != "cause 22" ||

@@ -2,7 +2,7 @@
 # Run locally on an approved lab host. No SSH, writes, restarts or credential output.
 set -eu
 usage() {
-  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container] | continuity|collection postgres-container expected-edge-version" >&2
+  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container] | continuity|collection postgres-container expected-edge-version | recovery postgres-container expected-edge-version hadoop10[123]" >&2
   exit 2
 }
 
@@ -33,7 +33,13 @@ case "${1:-}" in
       printf '%s\n' "$response" | grep -Eq "$pattern" || { echo "Unexpected Picus response at $path" >&2; exit 1; }
     done
     ;;
-  heartbeats|continuity|collection)
+  heartbeats|continuity|collection|recovery)
+    recovering=''
+    if [ "$1" = recovery ]; then
+      [ "$#" = 4 ] || usage
+      case "$4" in hadoop10[123]) recovering=$4;; *) usage;; esac
+      set -- collection "$2" "$3"
+    fi
     version=''
     if [ "$1" != heartbeats ]; then
       [ "$#" = 3 ] || usage
@@ -46,13 +52,14 @@ case "${1:-}" in
     case "$db" in ''|-*|*[!a-zA-Z0-9_.-]*) usage;; esac
     mode=$1
     sample() {
-    result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v expected="$1" -v mode="$2"' sh "$version" "$mode" <<'SQL'
+    result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v expected="$1" -v mode="$2" -v recovering="$3"' sh "$version" "$mode" "$recovering" <<'SQL'
 \set ON_ERROR_STOP on
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '5s';
 WITH expected(name) AS (VALUES ('hadoop101'), ('hadoop102'), ('hadoop103')),
 host AS (
   SELECT d.name, count(*) AS agents, max(a.id) AS agent_id,
+         bool_and(a.edge_version = :'expected' AND a.last_seen_at <= now() - interval '45 seconds') AS was_stale,
          bool_and(coalesce(a.edge_version = :'expected'
              AND a.last_seen_at > now() - interval '45 seconds' AND a.last_seen_at <= now()
              AND (a.metrics->>'at')::timestamptz > now() - interval '45 seconds'
@@ -75,24 +82,45 @@ host AS (
 SELECT string_agg(format('%s id=%s agent=%s matches=%s last_seen=%s fresh=%s version=%s collected=%s',
                          name, device_id, agent_id, matches, coalesce(last_seen::text, 'missing'), fresh, version,
                          CASE WHEN :'mode' = 'collection' THEN coalesce(agents = 1 AND sampled, false)::text ELSE 'unchecked' END),
-                  E'\n' ORDER BY name) AS summary, bool_and(fresh AND version_ok AND
-                    (:'mode' <> 'collection' OR coalesce(agents = 1 AND sampled, false))) AS all_fresh
+                  E'\n' ORDER BY name) AS summary, bool_and(version_ok AND CASE
+                    WHEN name = :'recovering' THEN coalesce(matches = 1 AND agents = 1 AND was_stale
+                         AND last_seen <= now() - interval '45 seconds', false)
+                    ELSE fresh AND (:'mode' <> 'collection' OR coalesce(agents = 1 AND sampled, false)) END) AS sample_ok,
+       (:'recovering' <> '') AS baseline
 FROM checks LEFT JOIN host USING (name) \gset
 ROLLBACK;
 \echo :summary
-\echo all_fresh=:all_fresh
+\if :baseline
+\echo stale_baseline=:sample_ok
+\else
+\echo all_fresh=:sample_ok
+\endif
 SQL
     )
     printf '%s\n' "$result"
-    case "$result" in *all_fresh=t) ;; *) exit 1;; esac
+    case "$result" in *all_fresh=t|*stale_baseline=t) ;; *) exit 1;; esac
     }
-    sample
-    if [ "$1" != heartbeats ]; then
-      # Non-overlapping freshness windows require every heartbeat to advance.
-      ids=$(printf '%s\n' "$result" | awk '/^hadoop10[123] / {print $1, $2, $3}')
+    identities() {
+      printf '%s\n' "$result" | awk '/^hadoop10[123] / {print $1, $2, $3}'
+    }
+    if [ -n "$recovering" ]; then
+      echo "Checking stale heartbeat for $recovering before recovery"
+      sample
+      previous=$(identities)
+      recovering=''
+      echo 'Waiting 45 seconds for recovery'
       sleep 45
       sample
-      [ "$ids" = "$(printf '%s\n' "$result" | awk '/^hadoop10[123] / {print $1, $2, $3}')" ] ||
+      [ "$previous" = "$(identities)" ] || { echo 'Identity changed during recovery' >&2; exit 1; }
+    else
+      sample
+    fi
+    if [ "$1" != heartbeats ]; then
+      # Non-overlapping freshness windows require every heartbeat to advance.
+      ids=$(identities)
+      sleep 45
+      sample
+      [ "$ids" = "$(identities)" ] ||
         { echo 'Device identity changed between samples' >&2; exit 1; }
     fi
     ;;

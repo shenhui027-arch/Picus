@@ -2610,6 +2610,10 @@ html.report-print-active body {
 
   /* Let the print engine paginate text and repeat table headers in normal flow. */
   .report-doc-body,
+  .report-doc-summary-rows,
+  .report-doc-toc,
+  .report-doc-toc-list,
+  .report-doc-block[data-block-type='text'] > div,
   .report-doc-section,
   .report-doc-appendices,
   .report-doc-timeline-wrap,
@@ -2620,6 +2624,18 @@ html.report-print-active body {
     display: block;
   }
 
+  .report-doc-summary-row + .report-doc-summary-row { margin-top: 5pt; }
+  .report-doc-toc-label { display: block; break-after: avoid; }
+  .report-doc-toc-list li { margin-top: 3pt; break-inside: avoid; }
+  .report-doc :is(.report-doc-title, .report-doc-section-title, .report-doc-row-val, .report-doc-block, .report-doc-table-wrap) {
+    overflow-wrap: anywhere;
+  }
+  .report-doc [data-block-type='text'] :is(.flex-col, .block) {
+    display: block;
+    orphans: 2;
+    widows: 2;
+  }
+  .report-doc [data-block-type='text'] span.block + span.block { margin-top: 3pt; }
   .report-doc-section + .report-doc-section { margin-top: var(--rpt-a4-sec-gap); }
   .report-doc-section > * + * { margin-top: var(--rpt-a4-block-gap); }
   .report-doc-appendix + .report-doc-appendix { margin-top: 18pt; }
@@ -2659,17 +2675,15 @@ html.report-print-active body {
   .report-doc-figure,
   .report-doc-figure-pair,
   .report-doc-cover,
-  .report-doc-toc,
   .report-doc-points li,
   .report-doc-recommendations li,
   .report-doc-kpis,
   .report-phase-bar,
   .report-doc-block[data-block-type='callout'],
-  .report-doc-block[data-block-type='kv'],
+  .report-doc-block[data-block-type='kv'] dl > div,
   .report-doc-block[data-block-type='scorecard'],
   .report-doc-block[data-block-type='log_excerpt'] .overflow-x-auto > div,
-  .report-doc-block[data-block-type='stats'],
-  .report-doc-table-wrap[data-block-type='comparison'] {
+  .report-doc-block[data-block-type='stats'] {
     break-inside: avoid;
     page-break-inside: avoid;
   }

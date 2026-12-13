@@ -1180,6 +1180,54 @@ it('keeps the full investigation title available when the heading wraps', async 
   expect(html).toContain('href="/incidents/23?report=19"');
 });
 
+it('reads only the pinned snapshot and exposes the rendered chapters without source or management controls', async () => {
+  const client = new QueryClient();
+  const blocks = Array.from({ length: 5 }, (_, index): ResolvedBlock => ({
+    key: `section-${index}`, title: `Chapter ${index}`, type: 'text', width: 'full', state: 'ok',
+    data: { body: `Snapshot paragraph ${index}` },
+  }));
+  client.setQueryData<PageDetail>(['pages', 'detail', 7, 2], {
+    id: 7, kind: 'brief', source_type: 'brief', source_id: 19, owner_id: 1,
+    visibility: 'platform', language: 'en', title: 'Handover', summary: '', object: 'checkout', status: 'done',
+    current_version: 3, version: 2, version_path: '/reports/7/v/2', published_at: timestamp,
+    updated_at: timestamp, path: '/reports/7', open_path: '/incidents/23', cover: null,
+    partial: true, can_manage_visibility: true, can_delete: true,
+    snapshot: { header: { title: 'Handover' }, blocks, sources: [] },
+  });
+  const html = await renderRoute(client, '/reports/7/v/2?read=1');
+  expect(html).toContain('href="/reports/7/v/2"');
+  expect(html).toContain(i18n.t('reports:detail.partialNotice'));
+  expect(html).toContain('Snapshot paragraph 4');
+  expect([...html.matchAll(/data-section-target="([^"]*)"/g)].map(match => match[1]))
+    .toEqual(['', ...blocks.map(block => block.key)]);
+  expect(html).not.toContain('/incidents/23');
+  expect(html).not.toContain(i18n.t('reports:detail.moreActions'));
+  expect(client.getQueryCache().findAll({ queryKey: ['pages', 'subscription'] })).toHaveLength(0);
+});
+
+it('rejects malformed comparison links without resolving a different page or revision', async () => {
+  const client = new QueryClient();
+  for (const path of ['/reports/7x/diff?from=1&to=2', '/reports/7/diff?from=1x&to=2', '/reports/7/diff?from=1&to=9007199254740992']) {
+    const html = await renderRoute(client, path);
+    expect(html).toContain(i18n.t('reports:detail.invalidTitle'));
+  }
+  expect(client.getQueryCache().findAll({ queryKey: ['pages', 'detail', 7] })).toHaveLength(0);
+});
+
+it('shows a renamed text section and folds a run of unchanged paragraphs around a new finding', async () => {
+  const client = new QueryClient();
+  const body = 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.';
+  const before: ResolvedBlock = { key: 'notes', title: 'Initial notes', type: 'text', state: 'ok', width: 'full', data: { body } };
+  const after = { ...before, title: 'Final notes', data: { body: body + '\n\nNew finding.' } };
+  client.setQueryData(['pages', 'detail', 7, 'current'], { title: 'Handover', current_version: 3 });
+  client.setQueryData<VersionDiff>(['pages', 'diff', 7, 2, 3], {
+    from: 2, to: 3, blocks: [{ key: 'notes', before, after, changes: ['changed'] }],
+  });
+  const html = await renderRoute(client, '/reports/7/diff?from=2&to=3');
+  expect(html).toMatch(/<del[^>]*>Initial notes<\/del>.*<ins[^>]*>Final notes<\/ins>/s);
+  expect(html).toMatch(/<details[^>]*>.*First paragraph.*Third paragraph.*<\/details>.*New finding/s);
+});
+
 it('prints the pinned version independently of the current report and gallery', async () => {
   const client = new QueryClient();
   client.setQueryData(['pages', 'export', 7, 2], frozenVersion);

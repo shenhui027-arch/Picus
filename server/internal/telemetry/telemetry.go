@@ -37,6 +37,7 @@ type Module struct {
 	loc               *time.Location
 	sockets           Sockets // what the Edges see listening; nil when not connected
 	liveness          func(context.Context, []ServiceID) map[ServiceID]Liveness
+	serviceNodes      func(context.Context) (map[ServiceID]int64, error)
 	apm               config.APM
 	lokiServiceLabels []string
 	lokiLabelProbe    *sourceProbe[string]

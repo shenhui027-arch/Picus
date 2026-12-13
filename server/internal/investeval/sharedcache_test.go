@@ -8,7 +8,20 @@ import (
 )
 
 func TestSharedCacheRecurrenceNeedsRequestEvidence(t *testing.T) {
-	s, err := loadScenario(drillFiles, "drills/h18-shared-cache-independent-recovery", "h18-shared-cache-independent-recovery")
+	for _, tc := range []struct{ name, atStart, after string }{
+		{"h18-shared-cache-independent-recovery", "20", "20"},
+		{"h19-shared-cache-sampling-gap", "", ""},
+		{"h20-shared-cache-late-spike", "20", "460"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkCacheEvidence(t, tc.name, tc.atStart, tc.after)
+		})
+	}
+}
+
+func checkCacheEvidence(t *testing.T, name, atStart, after string) {
+	t.Helper()
+	s, err := loadScenario(drillFiles, "drills/"+name, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,11 +53,12 @@ func TestSharedCacheRecurrenceNeedsRequestEvidence(t *testing.T) {
 		"13": {"inventory": "20", "redis": "320", "ledger": "320"},
 		"14": {"redis": "20", "ledger": "320"},
 		"17": {"checkout": "20"},
-		"18": {"checkout": "320", "payment": "20", "redis": "20"},
+		"18": {"checkout": "320", "payment": "20", "redis": atStart},
+		"19": {"checkout": "320", "ledger": "20", "redis": after},
 	} {
 		for service, value := range want {
 			if values[service]["2026-11-22T09:"+minute+":00Z"] != value {
-				t.Errorf("missing recovery evidence for %s at 09:%s", service, minute)
+				t.Errorf("unexpected recovery evidence for %s at 09:%s", service, minute)
 			}
 		}
 	}

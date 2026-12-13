@@ -622,6 +622,20 @@ func (m *Module) ServiceIdentities(ctx context.Context) ([]ServiceIdentity, erro
 	return slices.Clone(reading.serviceIdentities()), nil
 }
 
+// ServiceNodeIDs uses the same visible identities as the asset links endpoint.
+func (m *Module) ServiceNodeIDs(ctx context.Context) (map[telemetry.ServiceID]int64, error) {
+	reading, err := m.assets.readSnapshot(ctx, m.store.load, m.staleAfterFor)
+	if err != nil {
+		return nil, err
+	}
+	identities := reading.serviceIdentities()
+	ids := make(map[telemetry.ServiceID]int64, len(identities))
+	for _, item := range identities {
+		ids[telemetry.ServiceID{Name: item.Name, Namespace: item.Namespace, Environment: item.Environment}] = item.ID
+	}
+	return ids, nil
+}
+
 // Services returns every service node, by name, namespace, environment.
 func (a *Assets) Services() []ServiceEntry {
 	items := []ServiceEntry{}

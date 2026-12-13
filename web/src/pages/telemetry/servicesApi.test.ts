@@ -15,7 +15,7 @@ it('sends normalized filters and paging together, leaving existing dashboard cal
   expect(await fetchServiceNames(range)).toEqual(['checkout']);
   const [page, dashboard, names] = fetchApi.mock.calls.map(([path]) => Object.fromEntries(new URL(path, 'http://localhost').searchParams));
   expect(page).toEqual({
-    start: '100', end: '200', page: '2', page_size: '25', q: 'a&b', namespace: 'shop/a', status: 'down,degraded', sort: 'rps', order: 'asc',
+    start: '100', end: '200', page: '2', page_size: '25', q: 'a&b', namespace: 'shop/a', status: 'down,degraded', sort: 'rps', order: 'asc', include_nodes: '1',
   });
   expect(dashboard).toEqual({ start: '100', end: '200' });
   expect(names).toMatchObject({ page_size: '1', include_names: '1' });
@@ -43,6 +43,25 @@ it('reuses the first page and its visible links when the route chunk arrives', a
   const url = new URL(fetchApi.mock.calls[1][0], 'http://localhost');
   expect(url.pathname).toBe('/api/v1/assets/services');
   expect([...url.searchParams]).toEqual([['identity', '["prod","shop","api&a"]'], ['fields', 'identity']]);
+});
+
+it('uses inline service links from the first response and the next refresh without extra requests', async () => {
+  const client = new QueryClient();
+  const service = { name: 'api', namespace: 'shop', environment: 'prod' };
+  const fetchApi = vi.fn(async (_path: string) => Response.json({ nodes_resolved: true, items: [{ ...service, node_id: 42 }] }));
+  vi.stubGlobal('fetch', fetchApi);
+  vi.stubGlobal('document', { hidden: false });
+  preloadServicePage(client, '', 5000);
+  const query = (end: number) => servicePageQuery({ start: end - 3600, end }, serviceFilters(new URLSearchParams()));
+  const observer = new QueryObserver(client, query(5000));
+  const unsubscribe = observer.subscribe(() => {});
+  expect((await client.fetchQuery(query(5000))).items[0].node_id).toBe(42);
+  observer.setOptions(query(5030));
+  await client.fetchQuery(query(5030));
+  unsubscribe();
+  expect(fetchApi.mock.calls.map(([path]) => new URL(path, 'http://localhost').pathname)).toEqual([
+    '/api/v1/telemetry/services', '/api/v1/telemetry/services',
+  ]);
 });
 
 it('starts visible identity lookups before notifying the table on page changes and skips obsolete responses', async () => {
