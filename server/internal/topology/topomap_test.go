@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -345,6 +346,32 @@ func TestMapSystems(t *testing.T) {
 	}
 }
 
+func BenchmarkBuildMap(b *testing.B) {
+	for _, size := range []int{50, 500} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			f := newFixture()
+			for i := range size {
+				host, suffix := int64(3*i+1), strconv.Itoa(i)
+				f.node(host, "host", "host-"+suffix, 0)
+				service := mapFixtureNode(f, host+1, MapKindService, "service-"+suffix, "", 0)
+				member := mapFixtureNode(f, host+2, MapKindMiddleware, "db-"+suffix, "postgresql", host)
+				f.edge(host, host+1, host, relationRunsOn, nil, 0)
+				f.edge(host+1, host+1, host+2, relationDependsOn, nil, 0)
+				if i%2 == 0 {
+					service["service.instance.id"], member["service.instance.id"] = suffix, suffix
+				}
+			}
+			g := build(f.snap, staleAfter, true, false)
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := len(buildMap(g, nil).Components); got != size+size/2 {
+					b.Fatalf("components = %d, want %d", got, size+size/2)
+				}
+			}
+		})
+	}
+}
+
 func TestMapServiceMergesIntoUniqueMiddlewareUnit(t *testing.T) {
 	f := newFixture()
 	service := mapFixtureNode(f, 1, MapKindService, "haproxy", "", 0)
@@ -383,6 +410,40 @@ func TestMapServiceMergesIntoUniqueMiddlewareUnit(t *testing.T) {
 
 	service["service.instance.id"], other["service.instance.id"] = "proxy-b-instance", "proxy-b-instance"
 	assertMerged(buildMapFor(build(f.snap, staleAfter, true, false), nil, system), "unit:4")
+}
+
+func TestMapServiceUnitEvidence(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "server", 0)
+	service := mapFixtureNode(f, 2, MapKindService, "api", "", 0)
+	local := mapFixtureNode(f, 3, MapKindMiddleware, "local", "redis", 1)
+	remote := mapFixtureNode(f, 4, MapKindMiddleware, "remote", "redis", 0)
+	f.node(5, "container", "container", 1)
+	f.snap.nodes[4].Key = "container-id"
+	f.edge(1, 2, 1, relationRunsOn, nil, 0)
+	g := build(f.snap, staleAfter, true, false)
+	check := func(want string) {
+		t.Helper()
+		components, keys := mapComponents(g, nil)
+		if got := mapServiceUnits(g, components, keys)["service://api"]; got != want {
+			t.Fatalf("service alias = %q, want %q", got, want)
+		}
+	}
+	service[discover.AttrProcess], local[discover.AttrProcess] = "worker", "worker"
+	check("unit:3")
+	service[discover.AttrAddress], remote[discover.AttrAddress] = "10.0.0.4:6379", "10.0.0.4:6379"
+	check("unit:4")
+	g.nodes[4].stale = true
+	check("unit:3")
+	g.nodes[4].stale = false
+	g.placements[5] = 2
+	remote[discover.AttrContainerID] = "container-id"
+	check("unit:4")
+	g.edges = append(g.edges, &gedge{From: 2, To: 3, Relation: relationRunsOn})
+	check("") // competing exact evidence must never choose an arbitrary unit
+	g.containers[5].stale = true
+	delete(service, discover.AttrAddress)
+	check("unit:3")
 }
 
 func TestMapSystemsGroupAsyncConsumersByDestinationOrNamespace(t *testing.T) {
@@ -483,6 +544,24 @@ func TestMapDepthWithCycle(t *testing.T) {
 		}
 		slices.Reverse(links)
 	}
+}
+
+func TestGraphSummaryUsesSnapshotRuns(t *testing.T) {
+	m := &Module{}
+	snap := snapshot{now: testNow, cursor: 19, runs: []run{{}}}
+	g := build(snap, staleAfter, true, false)
+	check := func(want *time.Time) {
+		t.Helper()
+		summary := m.graphSummary(g, snap, statusData{})
+		discovery := summary["discovery"].(map[string]any)
+		if got := discovery["last_finished_at"]; !reflect.DeepEqual(got, want) || summary["presence_cursor"] != snap.cursor {
+			t.Fatalf("summary = %v, want last finished %v and cursor %d", summary, want, snap.cursor)
+		}
+	}
+	check(nil)
+	earlier := testNow.Add(-time.Hour)
+	snap.runs = append(snap.runs, run{FinishedAt: &testNow, OK: false}, run{FinishedAt: &earlier, OK: true})
+	check(&testNow)
 }
 
 func TestMapSummaryAndOrder(t *testing.T) {
