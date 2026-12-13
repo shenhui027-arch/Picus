@@ -12,9 +12,25 @@ func (s Step) Citable() bool { return s.Kind == StepTool && s.Status == StepOK &
 
 // EvidenceOrigin follows reused results and result pages to the original tool call.
 func EvidenceOrigin(step Step, byRef map[string]Step) (Step, bool) {
+	return evidenceOrigin(step, byRef, nil)
+}
+
+// EvidencePath returns the step IDs from the cited call through the original tool call.
+func EvidencePath(step Step, byRef map[string]Step) ([]int64, bool) {
+	var path []int64
+	if _, ok := evidenceOrigin(step, byRef, &path); !ok {
+		return nil, false
+	}
+	return path, true
+}
+
+func evidenceOrigin(step Step, byRef map[string]Step, path *[]int64) (Step, bool) {
 	first := step
 	seen := map[string]bool{step.Ref: true}
 	for {
+		if path != nil {
+			*path = append(*path, step.ID)
+		}
 		ref := step.Origin
 		if ref == "" {
 			if step.Name != readResultToolName {
