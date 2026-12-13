@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 
 export type PostmortemStatus = 'draft' | 'confirmed';
@@ -51,21 +51,28 @@ export interface ActionRow extends Pick<HistoryItem, 'incident_id' | 'postmortem
   episode_number: number | null;
   item: ActionItem;
   overdue: boolean;
+  due_soon: boolean;
 }
 
 export const actionPageSize = 50;
 
-export function useActionItems(filter: { status: string; owner: string; page: number }, enabled: boolean) {
+export function useActionItems(filter: { status: string; owner: string; page: number; exactOwner?: boolean; userId?: number }, enabled: boolean) {
   return useQuery({
-    queryKey: ['postmortems', 'action-items', filter],
+    queryKey: ['postmortems', 'action-items', filter] as const,
     queryFn: () => {
       const params = new URLSearchParams({ offset: String((filter.page - 1) * actionPageSize) });
       if (filter.status) params.set('status', filter.status);
       if (filter.owner) params.set('owner', filter.owner);
+      if (filter.exactOwner) params.set('owner_exact', 'true');
       return api<{ items: ActionRow[]; total: number }>(`/postmortems/action-items?${params}`);
     },
     enabled,
-    placeholderData: keepPreviousData,
+    // Keep the page stable while paging, but never show another owner's rows under a new filter.
+    placeholderData: (data, previous) => {
+      const last = previous?.queryKey[2];
+      return last && last.status === filter.status && last.owner === filter.owner &&
+        last.exactOwner === filter.exactOwner && last.userId === filter.userId ? data : undefined;
+    },
     refetchInterval: 60_000,
     retry: false,
   });

@@ -92,7 +92,13 @@
     }
   },
   "followUps": {
-    "open": "未完成",
+    "dueSoon": "即将到期",
+    "dueSoonHint": "按站点时间，含今天及接下来 7 天到期的待办。",
+    "mine": "我的待办",
+    "mineHint": "负责人须与登录用户名 {{username}} 完全一致",
+    "noIdentity": "无法确认当前登录用户名",
+    "onlyOwner": "只看 {{owner}} 的改进项",
+    "clearOwner": "清除负责人筛选 {{owner}}",
     "loading": "正在载入改进项",
     "failed": "改进项读取失败",
     "empty": "已确认的复盘中暂无改进项",
