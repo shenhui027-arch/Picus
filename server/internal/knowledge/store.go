@@ -51,6 +51,8 @@ type Document struct {
 	// IncidentID is the incident a case was written from; nil for every other document.
 	IncidentID  *int64 `json:"incident_id"`
 	CaseVersion *int64 `json:"-"`
+	// PostmortemID is the postmortem a case was saved from, when its path includes one.
+	PostmortemID *int64 `json:"postmortem_id,omitempty"`
 	// ReportID is the investigation report a case was saved from (SourceConfirmed, SourceRejected); 0 otherwise.
 	ReportID    int64  `json:"report_id,omitempty"`
 	RepoID      *int64 `json:"repo_id"`
@@ -80,6 +82,7 @@ type newDocument struct {
 	verifiedAt                                                            *string // YYYY-MM-DD
 	original                                                              []byte
 	incidentID                                                            *int64
+	postmortemID                                                          int64
 	caseVersion                                                           *int64
 	updatedAt                                                             time.Time
 	chunks                                                                []chunk
@@ -102,6 +105,38 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 		return Document{}, false, fmt.Errorf("begin import: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
+	if doc.postmortemID > 0 {
+		// Hold both rows so editing or reopening cannot invalidate this case before commit.
+		var episodeID *int64
+		err := tx.QueryRow(ctx, `SELECT episode_id FROM postmortems
+			WHERE id = $1 AND incident_id = $2 AND status = 'confirmed' AND version = $3 FOR SHARE`,
+			doc.postmortemID, doc.incidentID, doc.caseVersion).Scan(&episodeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Document{}, false, ErrCaseVersionConflict
+		}
+		if err != nil {
+			return Document{}, false, fmt.Errorf("lock case postmortem: %w", err)
+		}
+		var incidentID int64
+		err = tx.QueryRow(ctx, `SELECT id FROM incidents WHERE id = $1 AND status IN ('resolved', 'closed') FOR SHARE`,
+			doc.incidentID).Scan(&incidentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Document{}, false, ErrCaseVersionConflict
+		}
+		if err != nil {
+			return Document{}, false, fmt.Errorf("lock case incident: %w", err)
+		}
+		var current bool
+		err = tx.QueryRow(ctx, `SELECT max(id) IS NOT DISTINCT FROM $2 FROM incident_episodes WHERE incident_id = $1`,
+			incidentID, episodeID).Scan(&current)
+		if err != nil {
+			return Document{}, false, fmt.Errorf("check case episode: %w", err)
+		}
+		if !current {
+			return Document{}, false, ErrCaseVersionConflict
+		}
+	}
 
 	var id int64
 	var replaced bool

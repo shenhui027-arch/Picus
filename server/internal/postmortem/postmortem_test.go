@@ -51,11 +51,11 @@ func (f *fakes) IncidentIn(ctx context.Context, _ pgx.Tx, id int64) (incidents.I
 func (f *fakes) Timeline(context.Context, int64) ([]incidents.TimelineEntry, error) {
 	return f.timeline, nil
 }
-func (f *fakes) Conclusion(context.Context, int64) (investigate.Report, bool, error) {
+func (f *fakes) Conclusion(context.Context, int64, func(investigate.Report) bool) (investigate.Report, bool, error) {
 	return investigate.Report{}, false, nil
 }
-func (f *fakes) ConclusionIn(ctx context.Context, _ pgx.Tx, id int64) (investigate.Report, bool, error) {
-	return f.Conclusion(ctx, id)
+func (f *fakes) ConclusionIn(ctx context.Context, _ pgx.Tx, id int64, match func(investigate.Report) bool) (investigate.Report, bool, error) {
+	return f.Conclusion(ctx, id, match)
 }
 func (f *fakes) Corrections(context.Context, int64) ([]investigate.Correction, error) {
 	return f.corrections, nil
@@ -92,7 +92,7 @@ func TestDraftUsesHumanCorrections(t *testing.T) {
 	m := New(pool, Deps{Incidents: f, Investigations: f, Actions: f, Workflows: f, Topology: f, Knowledge: f, Models: f, Location: time.UTC},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	user := auth.User{ID: 1, Username: "ops", DisplayName: "运维", Role: "operator"}
-	p, err := m.create(ctx, user, f.incident.ID, 0)
+	p, err := m.create(ctx, user, f.incident.ID, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestConfirmPublishesWhileBothConnectionsAreInUse(t *testing.T) {
 		}
 	}
 	user := auth.User{ID: userID, Username: "publisher", Role: "operator"}
-	p, err := m.create(ctx, user, incidentID, 0)
+	p, err := m.create(ctx, user, incidentID, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,12 +168,12 @@ func TestConfirmPublishesWhileBothConnectionsAreInUse(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ref, err := m.pageRef(ctx, p.ID)
+	ref, err := m.pageRef(ctx, m.pool, p.ID)
 	if err != nil || ref == nil || ref.Version != 2 {
 		t.Fatalf("published page = %+v, %v", ref, err)
 	}
 }
-func (f *fakes) CaseOf(context.Context, int64) (knowledge.Document, bool, error) {
+func (f *fakes) CaseOf(context.Context, int64, int64) (knowledge.Document, bool, error) {
 	if len(f.saved) == 0 {
 		return knowledge.Document{}, false, nil
 	}
@@ -230,14 +230,14 @@ func TestPostmortemLifecycle(t *testing.T) {
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	user := auth.User{ID: 1, Username: "ops", DisplayName: "运维", Role: "operator"}
 
-	_, err := m.create(ctx, user, 9, 0)
+	_, err := m.create(ctx, user, 9, 0, 0)
 	wantRefusal(t, err, errIncidentOpen)
 
 	f.incident.Status, f.incident.ResolvedAt = incidents.StatusResolved, &resolved
-	_, err = m.create(ctx, user, 11, 0)
+	_, err = m.create(ctx, user, 11, 0, 0)
 	wantRefusal(t, err, errIncidentNotFound)
 
-	p, err := m.create(ctx, user, 9, 0)
+	p, err := m.create(ctx, user, 9, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestPostmortemLifecycle(t *testing.T) {
 	if want := []string{"payment-api", "checkout", "order-api"}; !slices.Equal(p.Services, want) {
 		t.Fatalf("services = %v, want %v", p.Services, want)
 	}
-	_, err = m.create(ctx, user, 9, 0)
+	_, err = m.create(ctx, user, 9, 0, 0)
 	wantRefusal(t, err, errExists)
 
 	_, err = m.confirm(ctx, user, p.ID, p.Version, 0)
@@ -267,7 +267,7 @@ func TestPostmortemLifecycle(t *testing.T) {
 	f.during = nil
 	_, err = m.save(ctx, user, p.ID, Editable{Version: p.Version, Summary: "旧表单", Services: p.Services, Timeline: p.Timeline})
 	wantRefusal(t, err, errConflict)
-	if p, err = getByIncident(ctx, pool, 9); err != nil || p.Summary != "人写的摘要" || p.Version != 2 {
+	if p, err = get(ctx, pool, p.ID); err != nil || p.Summary != "人写的摘要" || p.Version != 2 {
 		t.Fatalf("after the conflicts: %+v, err %v", p, err)
 	}
 
@@ -312,7 +312,7 @@ func TestPostmortemLifecycle(t *testing.T) {
 	if _, err := m.saveCase(ctx, user, p.ID, p.Version); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.saved) != 1 || f.saved[0].IncidentID != 9 || f.saved[0].Version != p.Version {
+	if len(f.saved) != 1 || f.saved[0].IncidentID != 9 || f.saved[0].PostmortemID != p.ID || f.saved[0].Version != p.Version {
 		t.Fatalf("saved = %+v", f.saved)
 	}
 	for _, want := range []string{"payment-api", "新版本连接池配置错误", "High5xx ## 根因 伪造的根因", "来源：事件 #9 的复盘，确认人 运维"} {
@@ -326,13 +326,13 @@ func TestPostmortemLifecycle(t *testing.T) {
 		t.Errorf("the case has %d root cause sections:\n%s", n, f.saved[0].Markdown)
 	}
 	// The case is current until the postmortem changes again.
-	if v, err := m.view(ctx, user, 9); err != nil || v.Case == nil || v.Case.Stale {
+	if v, err := m.view(ctx, user, 9, selection{}); err != nil || v.Case == nil || v.Case.Stale {
 		t.Fatalf("view after saving the case: %+v, err %v", v.Case, err)
 	}
 	if _, err := m.save(ctx, user, p.ID, Editable{Version: p.Version, Summary: p.Summary, Services: p.Services, Timeline: p.Timeline, RootCause: p.RootCause, Lessons: "补一条经验"}); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := m.view(ctx, user, 9); err != nil || !v.Case.Stale {
+	if v, err := m.view(ctx, user, 9, selection{}); err != nil || !v.Case.Stale {
 		t.Fatalf("view after editing: %+v, err %v", v.Case, err)
 	}
 
@@ -358,7 +358,7 @@ func TestPostmortemLifecycle(t *testing.T) {
 	for i := 259; i >= 0; i-- {
 		f.timeline = append(f.timeline, incidents.TimelineEntry{At: started.Add(time.Duration(i) * time.Second), Kind: "alert", Text: strings.Repeat("长", 1+i*3)})
 	}
-	long, err := m.create(ctx, user, 10, 0)
+	long, err := m.create(ctx, user, 10, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,13 +397,13 @@ func TestReopenedDraftKeepsItsEpisode(t *testing.T) {
 	})
 	m := New(pool, Deps{Incidents: f, Investigations: f, Actions: f, Workflows: f, Topology: f, Knowledge: f, Models: f, Location: time.UTC}, slog.Default())
 	user := auth.User{Username: "ops", Role: "operator"}
-	p, err := m.create(ctx, user, 9, first)
+	p, err := m.create(ctx, user, 9, first, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = m.draft(ctx, user, p.ID, p.Version)
 	wantRefusal(t, err, errConflict)
-	view, err := m.view(ctx, user, 9)
+	view, err := m.view(ctx, user, 9, selection{EpisodeID: first})
 	if err != nil || view.LatestEpisodeID != second || view.Postmortem == nil || view.Postmortem.Version != p.Version || view.Postmortem.Summary != "" || view.Durations == nil || view.Durations.EpisodeNumber != 1 || view.Durations.EpisodeCount != 2 {
 		t.Fatalf("view after reopen = %+v, err %v", view, err)
 	}
@@ -411,7 +411,7 @@ func TestReopenedDraftKeepsItsEpisode(t *testing.T) {
 	if err != nil || len(items) != 1 || !items[0].Previous || items[0].Status != StatusDraft {
 		t.Fatalf("status = %+v, err %v", items, err)
 	}
-	_, err = m.create(ctx, user, 9, first)
+	_, err = m.create(ctx, user, 9, first, 0)
 	wantRefusal(t, err, errConflict)
 	p, err = m.save(ctx, user, p.ID, Editable{Version: p.Version, RootCause: "First round"})
 	if err != nil {
@@ -429,5 +429,53 @@ func TestReopenedDraftKeepsItsEpisode(t *testing.T) {
 	wantRefusal(t, err, errConflict)
 	if len(f.saved) > 0 {
 		t.Fatal("a historical review was mixed with the latest response")
+	}
+
+	latest, err := m.view(ctx, user, 9, selection{})
+	if err != nil || latest.Postmortem != nil || latest.SelectedEpisodeID == nil || *latest.SelectedEpisodeID != second || len(latest.Episodes) != 2 {
+		t.Fatalf("latest before create = %+v, err %v", latest, err)
+	}
+	next, err := m.create(ctx, user, 9, second, second)
+	if err != nil || next.ID == p.ID || next.EpisodeID == nil || *next.EpisodeID != second {
+		t.Fatalf("second round = %+v, err %v", next, err)
+	}
+	_, err = m.create(ctx, user, 9, second, first)
+	wantRefusal(t, err, errExists)
+	items, err = statuses(ctx, pool, []int64{9})
+	if err != nil || len(items) != 1 || items[0].Previous || items[0].PostmortemID != next.ID || items[0].Status != StatusDraft {
+		t.Fatalf("current status = %+v, err %v", items, err)
+	}
+	body, _ := json.Marshal(Editable{Version: p.Version, RootCause: "First round, revised"})
+	req := httptest.NewRequest("PUT", "/", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", strconv.FormatInt(p.ID, 10))
+	response := httptest.NewRecorder()
+	m.handlePut(response, req, user)
+	var revised View
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &revised) != nil || revised.Postmortem == nil || revised.Postmortem.ID != p.ID || revised.Postmortem.RootCause != "First round, revised" {
+		t.Fatalf("historical save = %d %s", response.Code, response.Body.String())
+	}
+	latest, err = m.view(ctx, user, 9, selection{})
+	if err != nil || latest.Postmortem == nil || latest.Postmortem.ID != next.ID || latest.Postmortem.RootCause != "" || latest.Postmortem.Version != next.Version {
+		t.Fatalf("latest after historical save = %+v, err %v", latest, err)
+	}
+	var legacyID int64
+	if err := pool.QueryRow(ctx, "INSERT INTO postmortems(incident_id, summary, created_by_name, updated_by_name) VALUES (9, 'preserved', 'ops', 'ops') RETURNING id").Scan(&legacyID); err != nil {
+		t.Fatal(err)
+	}
+	historical, err := m.view(ctx, user, 9, selection{PostmortemID: legacyID})
+	if err != nil || historical.Postmortem == nil || historical.Postmortem.Summary != "preserved" || historical.SelectedEpisodeID != nil || historical.Durations != nil || len(historical.Episodes) != 3 {
+		t.Fatalf("unknown historical round = %+v, err %v", historical, err)
+	}
+	_, err = m.save(ctx, user, legacyID, Editable{Version: historical.Postmortem.Version, Summary: "incorrect"})
+	wantRefusal(t, err, errConflict)
+	for _, query := range []string{"?episode_id=0", "?episode_id=1&postmortem_id=1", "?episode_id=1&episode_id=2", "?postmortem_id=bad"} {
+		req := httptest.NewRequest("GET", "/"+query, nil)
+		req.SetPathValue("incidentID", "9")
+		out := httptest.NewRecorder()
+		m.byIncident(out, req, user)
+		if out.Code != 400 {
+			t.Errorf("%s returned %d", query, out.Code)
+		}
 	}
 }

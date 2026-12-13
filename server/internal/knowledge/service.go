@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -246,8 +247,16 @@ func (m *Module) present(d Document) Document {
 	d.ImportedAt = d.ImportedAt.In(m.loc).Truncate(time.Second)
 	if d.Type == "case" {
 		d.ReportID = ReportOfPath(d.Path)
-		if d.IncidentID != nil && d.Path == casePath(*d.IncidentID) {
-			d.SourceCode = "knowledge.source_postmortem"
+		if d.IncidentID != nil {
+			if d.Path == casePath(*d.IncidentID, 0) {
+				d.SourceCode = "knowledge.source_postmortem"
+			} else if _, suffix, ok := strings.Cut(d.Path, "-postmortem-"); ok {
+				id, err := strconv.ParseInt(strings.TrimSuffix(suffix, ".md"), 10, 64)
+				if err == nil && id > 0 && d.Path == casePath(*d.IncidentID, id) {
+					d.PostmortemID = &id
+					d.SourceCode = "knowledge.source_postmortem"
+				}
+			}
 		}
 	}
 	d.NeedsReview = d.UpdatedAt.Before(m.now().Add(-reviewAfter))

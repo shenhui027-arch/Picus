@@ -48,7 +48,7 @@ type pageInput struct {
 
 // publishPage publishes the postmortem's page inside the caller's transaction. It is a no-op
 // while pages are off (m.pages == nil).
-func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p *Postmortem, user auth.User) error {
+func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p Postmortem, user auth.User) error {
 	if m.pages == nil {
 		return nil
 	}
@@ -56,25 +56,18 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p *Postmortem, user
 	if err != nil {
 		return fmt.Errorf("postmortem %d: read page incident: %w", p.ID, err)
 	}
-	report, err := conclusionResult(m.deps.Investigations.ConclusionIn(ctx, tx, p.IncidentID))
-	if err != nil {
-		return fmt.Errorf("postmortem %d: read investigation conclusion: %w", p.ID, err)
-	}
 	episodes, err := readEpisodes(ctx, tx, p.IncidentID)
 	if err != nil {
 		return fmt.Errorf("postmortem %d: %w", p.ID, err)
 	}
-	selected, report := savedEpisode(episodes, *p, report)
-	// Older drafts acquire the same binding when they first publish with episode timings.
-	if p.EpisodeID == nil && selected >= 0 {
-		p.EpisodeID = &episodes[selected].ID
-		if _, err := tx.Exec(ctx, `UPDATE postmortems SET episode_id = $2 WHERE id = $1`, p.ID, p.EpisodeID); err != nil {
-			return fmt.Errorf("postmortem %d: bind episode: %w", p.ID, err)
-		}
+	selected, _ := savedEpisode(episodes, p, nil)
+	report, err := m.conclusion(ctx, tx, p.IncidentID, episodes, selected)
+	if err != nil {
+		return fmt.Errorf("postmortem %d: read investigation conclusion: %w", p.ID, err)
 	}
-	in := pageInput{Postmortem: *p, Incident: inc, Report: report,
+	in := pageInput{Postmortem: p, Incident: inc, Report: report,
 		Timing: episodeDurations(p.Timeline, inc, episodes, selected, m.deps.Location)}
-	in.Disposal, err = m.disposalIn(ctx, tx, p.IncidentID)
+	in.Disposal, err = m.disposalIn(ctx, tx, p.IncidentID, episodes, selected)
 	if err != nil {
 		return fmt.Errorf("postmortem %d: read disposal: %w", p.ID, err)
 	}
@@ -98,7 +91,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p *Postmortem, user
 	err = m.pages.Publish(ctx, tx, pages.Publication{
 		Kind: "postmortem", SourceType: "postmortem", SourceID: p.ID, Status: p.Status,
 		Language: language, Object: cmp.Or(inc.Object, inc.Service), TemplateKey: pages.PostmortemTemplateKey,
-		MinRole: "viewer", CreatedBy: &user.ID, PublishKey: pagePublishKey(*p), Actor: user.Username,
+		MinRole: "viewer", CreatedBy: &user.ID, PublishKey: pagePublishKey(p), Actor: user.Username,
 		Document: doc, Snapshot: snapshot,
 	})
 	if err != nil {
@@ -109,13 +102,13 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p *Postmortem, user
 
 // pageRef is the published page of a postmortem for the view; nil before its first publication.
 //
-// nil, nil when m.pages == nil; else m.pages.PageOf(ctx, m.pool, "postmortem", id)
+// nil, nil when m.pages == nil; else m.pages.PageOf(ctx, db, "postmortem", id)
 // and &PageRef{PageID, Version} when found.
-func (m *Module) pageRef(ctx context.Context, postmortemID int64) (*PageRef, error) {
+func (m *Module) pageRef(ctx context.Context, db querier, postmortemID int64) (*PageRef, error) {
 	if m.pages == nil {
 		return nil, nil
 	}
-	id, version, found, err := m.pages.PageOf(ctx, m.pool, "postmortem", postmortemID)
+	id, version, found, err := m.pages.PageOf(ctx, db, "postmortem", postmortemID)
 	if err != nil || !found {
 		return nil, err
 	}

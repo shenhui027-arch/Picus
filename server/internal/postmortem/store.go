@@ -51,10 +51,6 @@ func get(ctx context.Context, db querier, id int64) (Postmortem, error) {
 	return scan(db.QueryRow(ctx, `SELECT `+columns+` FROM postmortems WHERE id = $1`, id))
 }
 
-func getByIncident(ctx context.Context, db querier, incidentID int64) (Postmortem, error) {
-	return scan(db.QueryRow(ctx, `SELECT `+columns+` FROM postmortems WHERE incident_id = $1`, incidentID))
-}
-
 // lock reads the postmortem and holds its row until the transaction ends.
 func lock(ctx context.Context, tx pgx.Tx, id int64) (Postmortem, error) {
 	return scan(tx.QueryRow(ctx, `SELECT `+columns+` FROM postmortems WHERE id = $1 FOR UPDATE`, id))
@@ -87,6 +83,33 @@ func readEpisodes(ctx context.Context, db querier, incidentID int64) ([]episode,
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[episode])
 }
 
+func readEpisodeSummaries(ctx context.Context, db querier, incidentID int64) ([]EpisodeSummary, error) {
+	rows, err := db.Query(ctx, `
+		SELECT e.id AS episode_id, row_number() OVER (ORDER BY e.id), e.started_at, e.ended_at,
+			p.id AS postmortem_id, p.status
+		FROM incident_episodes e
+		LEFT JOIN postmortems p ON p.incident_id = e.incident_id AND p.episode_id = e.id
+		WHERE e.incident_id = $1
+		UNION ALL
+		SELECT NULL, NULL, NULL, NULL, p.id, p.status
+		FROM postmortems p
+		WHERE p.incident_id = $1 AND NOT EXISTS (
+			SELECT 1 FROM incident_episodes e WHERE e.incident_id = p.incident_id AND e.id = p.episode_id
+		)
+		ORDER BY episode_id NULLS LAST, postmortem_id DESC`, incidentID)
+	if err != nil {
+		return nil, fmt.Errorf("read postmortem episode summaries: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[EpisodeSummary])
+	if err != nil {
+		return nil, fmt.Errorf("read postmortem episode summaries: %w", err)
+	}
+	if items == nil {
+		items = []EpisodeSummary{}
+	}
+	return items, nil
+}
+
 func update(ctx context.Context, tx pgx.Tx, id int64, e Editable, by string) (Postmortem, error) {
 	return scan(tx.QueryRow(ctx,
 		`UPDATE postmortems SET summary = $2, services = $3, timeline = $4, root_cause = $5, lessons = $6,
@@ -104,16 +127,22 @@ func confirm(ctx context.Context, tx pgx.Tx, id int64, by string) (Postmortem, e
 }
 
 type statusItem struct {
-	IncidentID int64  `json:"incident_id"`
-	Status     string `json:"status"`
-	Previous   bool   `json:"previous"`
+	IncidentID   int64  `json:"incident_id"`
+	PostmortemID int64  `json:"postmortem_id"`
+	Status       string `json:"status"`
+	Previous     bool   `json:"previous"`
 }
 
 func statuses(ctx context.Context, db querier, incidentIDs []int64) ([]statusItem, error) {
-	rows, err := db.Query(ctx, `SELECT p.incident_id, p.status, EXISTS (
-		SELECT 1 FROM incident_episodes e WHERE e.incident_id = p.incident_id AND
-			(e.id > p.episode_id OR (p.episode_id IS NULL AND e.started_at > p.created_at))
-	) FROM postmortems p WHERE p.incident_id = ANY($1) ORDER BY p.incident_id`, incidentIDs)
+	rows, err := db.Query(ctx, `
+		SELECT DISTINCT ON (p.incident_id) p.incident_id, p.id, p.status, EXISTS (
+			SELECT 1 FROM incident_episodes later
+			WHERE later.incident_id = p.incident_id AND (e.id IS NULL OR later.id > e.id)
+		)
+		FROM postmortems p
+		LEFT JOIN incident_episodes e ON e.incident_id = p.incident_id AND e.id = p.episode_id
+		WHERE p.incident_id = ANY($1)
+		ORDER BY p.incident_id, e.id DESC NULLS LAST, p.id DESC`, incidentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list postmortem statuses: %w", err)
 	}

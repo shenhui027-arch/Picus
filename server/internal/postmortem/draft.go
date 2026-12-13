@@ -236,21 +236,36 @@ func (m *Module) draft(ctx context.Context, user auth.User, id, version int64) (
 	if !eligible(inc) {
 		return Postmortem{}, errIncidentOpen
 	}
-	corrections, err := m.deps.Investigations.Corrections(ctx, p.IncidentID)
+	selected, err := writableEpisode(ctx, m.pool, episodes, p)
 	if err != nil {
 		return Postmortem{}, err
 	}
-	var conclusion *investigate.Report
-	if manualRootCause(corrections) == "" {
-		if report, ok, err := m.deps.Investigations.Conclusion(ctx, p.IncidentID); err != nil {
+	conclusion, err := m.conclusion(ctx, nil, p.IncidentID, episodes, selected)
+	if err != nil {
+		return Postmortem{}, err
+	}
+	var corrections []investigate.Correction
+	if len(episodes) <= 1 || conclusion != nil {
+		corrections, err = m.deps.Investigations.Corrections(ctx, p.IncidentID)
+		if err != nil {
 			return Postmortem{}, err
-		} else if ok {
-			_, conclusion = savedEpisode(episodes, p, &report)
+		}
+		if len(episodes) > 1 {
+			corrections = slices.DeleteFunc(slices.Clone(corrections), func(c investigate.Correction) bool { return c.ReportID != conclusion.ID })
 		}
 	}
-	disposal, err := m.disposal(ctx, p.IncidentID)
+	disposal, err := m.disposalIn(ctx, nil, p.IncidentID, episodes, selected)
 	if err != nil {
 		return Postmortem{}, err
+	}
+	// If the incident reopened while materials were read, the old latest round has acquired
+	// an upper bound. Do not send the stale material to the model.
+	currentEpisodes, err := readEpisodes(ctx, m.pool, p.IncidentID)
+	if err != nil {
+		return Postmortem{}, err
+	}
+	if latestEpisodeID(currentEpisodes) != latestEpisodeID(episodes) {
+		return Postmortem{}, errConflict
 	}
 	m.mu.Lock()
 	if _, ok := m.drafting[id]; ok {
@@ -272,7 +287,11 @@ func (m *Module) draft(ctx context.Context, user auth.User, id, version int64) (
 		m.mu.Unlock()
 	}()
 
-	result, model, err := m.ask(ctx, draftMessage(inc, p, conclusion, corrections, disposal, m.deps.Location))
+	material := p
+	material.Timeline = slices.DeleteFunc(slices.Clone(p.Timeline), func(item TimelineItem) bool {
+		return item.Source != "" && !inEpisode(episodes, selected, item.At)
+	})
+	result, model, err := m.ask(ctx, draftMessage(episodeIncident(inc, episodes, selected), material, conclusion, corrections, disposal, m.deps.Location))
 	if err != nil {
 		return Postmortem{}, err
 	}
@@ -286,12 +305,15 @@ func (m *Module) draft(ctx context.Context, user auth.User, id, version int64) (
 		if current.Version != p.Version {
 			return errConflict
 		}
-		_, currentEpisodes, err := m.lockEligibleEpisodes(ctx, tx, current.IncidentID)
+		_, currentEpisodes, err := m.lockEligibleEpisodes(ctx, tx, current.IncidentID, false)
 		if err != nil {
 			return err
 		}
 		if latestEpisodeID(currentEpisodes) != latestEpisodeID(episodes) || previousEpisode(currentEpisodes, current) {
 			return errConflict
+		}
+		if _, err := writableEpisode(ctx, tx, currentEpisodes, current); err != nil {
+			return err
 		}
 		if current.Status == StatusConfirmed {
 			return errConfirmedNoDraft

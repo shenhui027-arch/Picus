@@ -1,6 +1,7 @@
 package postmortem
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -116,20 +117,6 @@ func investigationEpisode(episodes []episode, report *investigate.Report) int {
 	return match
 }
 
-func reviewEpisode(episodes []episode, episodeID *int64, report *investigate.Report) (int, *investigate.Report) {
-	match := investigationEpisode(episodes, report)
-	selected := len(episodes) - 1
-	if episodeID != nil {
-		selected = slices.IndexFunc(episodes, func(ep episode) bool { return ep.ID == *episodeID })
-	} else if match >= 0 {
-		selected = match
-	}
-	if match >= 0 && match != selected {
-		report = nil
-	}
-	return selected, report
-}
-
 func latestEpisodeID(episodes []episode) int64 {
 	if len(episodes) == 0 {
 		return 0
@@ -137,32 +124,69 @@ func latestEpisodeID(episodes []episode) int64 {
 	return episodes[len(episodes)-1].ID
 }
 
-func previousEpisode(episodes []episode, p Postmortem) bool {
-	if p.EpisodeID != nil {
-		return latestEpisodeID(episodes) > *p.EpisodeID
+func episodeIndex(episodes []episode, id *int64) int {
+	if id == nil {
+		return -1
 	}
-	return slices.ContainsFunc(episodes, func(ep episode) bool { return ep.StartedAt.After(p.CreatedAt) })
+	return slices.IndexFunc(episodes, func(ep episode) bool { return ep.ID == *id })
 }
 
-// savedEpisode finds a legacy draft's round from its creation time once the incident has reopened.
+func previousEpisode(episodes []episode, p Postmortem) bool {
+	return len(episodes) > 0 && (p.EpisodeID == nil || *p.EpisodeID != latestEpisodeID(episodes))
+}
+
+// savedEpisode uses only the binding on the postmortem. The old incident-level behavior is
+// available when the incident has no episode records.
 func savedEpisode(episodes []episode, p Postmortem, report *investigate.Report) (int, *investigate.Report) {
-	episodeID := p.EpisodeID
-	previous := previousEpisode(episodes, p)
-	if episodeID == nil && (len(episodes) > 1 || previous) {
-		for i, ep := range slices.Backward(episodes) {
-			if !ep.StartedAt.After(p.CreatedAt) {
-				episodeID = &episodes[i].ID
-				break
-			}
-		}
-		if episodeID == nil {
-			return -1, nil
-		}
-	}
-	if previous && investigationEpisode(episodes, report) < 0 {
+	selected := episodeIndex(episodes, p.EpisodeID)
+	if len(episodes) > 0 && (selected < 0 || investigationEpisode(episodes, report) != selected) {
 		report = nil
 	}
-	return reviewEpisode(episodes, episodeID, report)
+	return selected, report
+}
+
+// writableEpisode permits a legacy incident-level review only when its identity is unambiguous.
+func writableEpisode(ctx context.Context, db querier, episodes []episode, p Postmortem) (int, error) {
+	selected, _ := savedEpisode(episodes, p, nil)
+	if selected >= 0 {
+		return selected, nil
+	}
+	if len(episodes) > 0 || p.EpisodeID != nil {
+		return -1, errConflict
+	}
+	var others bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM postmortems WHERE incident_id = $1 AND id <> $2
+	)`, p.IncidentID, p.ID).Scan(&others)
+	if err != nil {
+		return -1, err
+	}
+	if others {
+		return -1, errConflict
+	}
+	return -1, nil
+}
+
+// inEpisode partitions new timeline and disposal records at the next round's start.
+// The first round also owns records that precede the incident's first alert.
+func inEpisode(episodes []episode, selected int, at time.Time) bool {
+	if len(episodes) == 0 {
+		return true
+	}
+	return selected >= 0 &&
+		(selected == 0 || !at.Before(episodes[selected].StartedAt)) &&
+		(selected+1 == len(episodes) || at.Before(episodes[selected+1].StartedAt))
+}
+
+func episodeIncident(inc incidents.Incident, episodes []episode, selected int) incidents.Incident {
+	if selected >= 0 {
+		ep := episodes[selected]
+		inc.StartedAt, inc.ResolvedAt = ep.StartedAt, ep.RecoveredAt
+		if selected+1 < len(episodes) {
+			inc.ClosedAt = nil
+		}
+	}
+	return inc
 }
 
 func episodeDurations(timeline []TimelineItem, inc incidents.Incident, episodes []episode, selected int, loc *time.Location) Durations {

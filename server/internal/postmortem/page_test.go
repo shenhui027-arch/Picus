@@ -190,12 +190,12 @@ func TestEpisodeTimingInFrozenPage(t *testing.T) {
 		recoverSecs any
 		spanSecs    any
 	}{
-		{"single round", []episode{firstRound}, nil, nil, 1, first, firstOnset, &firstEnd, 300.0, 300.0},
-		{"latest round excludes resolved gap", []episode{firstRound, secondRound}, nil, nil, 2, second, secondOnset, &finalEnd, 300.0, 2700.0},
-		{"known investigation round", []episode{firstRound, secondRound}, nil, oldReport, 1, first, firstOnset, &firstEnd, 300.0, 2700.0},
-		{"explicit investigation round", []episode{firstRound, secondRound}, nil, secondReport, 2, second, secondOnset, &finalEnd, 300.0, 2700.0},
+		{"single round", []episode{firstRound}, &firstRound.ID, nil, 1, first, firstOnset, &firstEnd, 300.0, 300.0},
+		{"latest round excludes resolved gap", []episode{firstRound, secondRound}, &secondRound.ID, nil, 2, second, secondOnset, &finalEnd, 300.0, 2700.0},
+		{"known investigation round", []episode{firstRound, secondRound}, &firstRound.ID, oldReport, 1, first, firstOnset, &firstEnd, 300.0, 2700.0},
+		{"explicit investigation round", []episode{firstRound, secondRound}, &secondRound.ID, secondReport, 2, second, secondOnset, &finalEnd, 300.0, 2700.0},
 		{"saved binding wins", []episode{firstRound, secondRound}, &firstRound.ID, secondReport, 1, first, firstOnset, &firstEnd, 300.0, 2700.0},
-		{"closed without recovery", []episode{firstRound, closedRound}, nil, nil, 2, second, secondOnset, nil, nil, nil},
+		{"closed without recovery", []episode{firstRound, closedRound}, &closedRound.ID, nil, 2, second, secondOnset, nil, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := Postmortem{ID: 7, IncidentID: 84, Status: StatusDraft, Timeline: []TimelineItem{
@@ -207,9 +207,10 @@ func TestEpisodeTimingInFrozenPage(t *testing.T) {
 				{At: finalEnd, Phase: PhaseRecover, Text: "Tagged as recovery"},
 			}}
 			inc := incidents.Incident{ID: p.IncidentID, StartedAt: first, ResolvedAt: tc.recoverAt, ClosedAt: &finalEnd}
-			selected, report := reviewEpisode(tc.episodes, tc.bound, tc.report)
-			if tc.bound != nil && report != nil {
-				t.Fatal("investigation from another round was attached to the saved binding")
+			p.EpisodeID = tc.bound
+			selected, report := savedEpisode(tc.episodes, p, tc.report)
+			if (report != nil) != (tc.report != nil && tc.name != "saved binding wins") {
+				t.Fatal("investigation association does not match the saved binding")
 			}
 			d := episodeDurations(p.Timeline, inc, tc.episodes, selected, time.UTC)
 			detectSecs := tc.alert.Sub(tc.onset).Seconds()
@@ -268,7 +269,7 @@ func TestLegacyReviewCannotDriftToLaterInvestigation(t *testing.T) {
 	episodes := []episode{{ID: 14, StartedAt: start, EndedAt: &firstEnd}, {ID: 28, StartedAt: start.Add(time.Hour)}}
 	old := Postmortem{CreatedAt: firstEnd}
 	for _, report := range []*investigate.Report{{CreatedAt: start.Add(2 * time.Hour)}, {CreatedAt: firstEnd.Add(time.Minute)}} {
-		if selected, attached := savedEpisode(episodes, old, report); selected != 0 || attached != nil {
+		if selected, attached := savedEpisode(episodes, old, report); selected != -1 || attached != nil {
 			t.Fatalf("legacy review selected %d with report %+v", selected, attached)
 		}
 	}

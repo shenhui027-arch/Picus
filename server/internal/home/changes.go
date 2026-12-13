@@ -54,9 +54,11 @@ type Change struct {
 	Actor     string `json:"actor"`
 	ActorName string `json:"actor_name"`
 	// ID opens the source. action: the request id. workflow: the run id. config: the numeric id of the
-	// audit target when it has one, else 0 (for a postmortem, its incident's id: the postmortem lives on
-	// the incident's page). terminal: the window id. edge: 0.
+	// audit target when it has one, else 0. For a postmortem, ID is its incident's id.
+	// terminal: the window id. edge: 0.
 	ID int64 `json:"id"`
+	// PostmortemID selects the exact postmortem on its incident's page.
+	PostmortemID int64 `json:"postmortem_id,omitempty"`
 	// ParentID is the workflow id of a workflow run, else 0.
 	ParentID int64 `json:"parent_id"`
 	// edge scope changes: which grants changed (actions, terminal, containers).
@@ -270,9 +272,9 @@ func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) Chang
 	}
 	if configOK {
 		for _, entry := range entries {
-			subject, id := configSubject(entry)
+			subject, id, postmortemID := configSubject(entry)
 			body.Items = append(body.Items, Change{Kind: ChangeConfig, At: entry.At, Action: entry.Action,
-				Subject: subject, Actor: entry.Actor, ID: id})
+				Subject: subject, Actor: entry.Actor, ID: id, PostmortemID: postmortemID})
 		}
 	}
 	if terminalOK {
@@ -299,22 +301,21 @@ func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) Chang
 	return body
 }
 
-// configSubject reads what an audit entry was about: a name to show and an id to open. Targets are
-// written for the audit page and some say more than the feed may show (an MCP server's command line,
-// the address an Edge enrolled from), so only the name and the id are taken, never the rest.
-func configSubject(entry auth.AuditEntry) (string, int64) {
+// configSubject returns the subject name, the source id, and the postmortem id when present.
+// Audit targets can contain private details, such as the address an Edge enrolled from.
+func configSubject(entry auth.AuditEntry) (string, int64, int64) {
 	head, rest, _ := strings.Cut(entry.Target, " ")
 	cut := strings.IndexAny(head, ":/")
 	if cut < 0 {
 		if entry.Action == "llm.defaults.set" || entry.Action == "investigation.settings" {
-			return "", 0 // there is only one of these, and the action already names it
+			return "", 0, 0 // there is only one of these, and the action already names it
 		}
-		return entry.Target, 0 // a bare name: a data source, a user, a cluster
+		return entry.Target, 0, 0 // a bare name: a data source, a user, a cluster
 	}
 	kind, ref := head[:cut], head[cut+1:]
 	id, err := strconv.ParseInt(ref, 10, 64)
 	if err != nil {
-		return ref, 0 // imbot_platform:feishu
+		return ref, 0, 0 // imbot_platform:feishu
 	}
 	var detail struct {
 		Name string `json:"name"`
@@ -330,9 +331,10 @@ func configSubject(entry auth.AuditEntry) (string, int64) {
 		_, name, _ = strings.Cut(rest, " ")
 	case "postmortem": // postmortem:1 incident:7
 		_, incident, _ := strings.Cut(rest, ":")
-		id, _ = strconv.ParseInt(incident, 10, 64)
+		incidentID, _ := strconv.ParseInt(incident, 10, 64)
+		return name, incidentID, id
 	}
-	return name, id
+	return name, id, 0
 }
 
 func systemActor(actor string) bool {
