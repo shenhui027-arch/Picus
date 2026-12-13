@@ -15,6 +15,7 @@ type versionDiff struct {
 	To         int           `json:"to"`
 	BeforePath string        `json:"before_path,omitempty"`
 	AfterPath  string        `json:"after_path,omitempty"`
+	Partial    bool          `json:"partial,omitempty"`
 	Header     *headerDiff   `json:"header,omitempty"`
 	Blocks     []blockChange `json:"blocks"`
 }
@@ -40,7 +41,12 @@ type blockChange struct {
 }
 
 func compareVersions(before, after pageDetail) versionDiff {
-	out := versionDiff{From: before.Version, To: after.Version, Blocks: []blockChange{}}
+	out := versionDiff{
+		From:    before.Version,
+		To:      after.Version,
+		Partial: before.Partial || after.Partial,
+		Blocks:  []blockChange{},
+	}
 	if before.headerVisible && after.headerVisible {
 		hideBadge := func(b ResolvedField) bool {
 			return before.hiddenBadges[badgeID(b)] || after.hiddenBadges[badgeID(b)]

@@ -164,6 +164,49 @@ func TestVersionDiffAndExportExcludeRestrictedBlocks(t *testing.T) {
 	}
 }
 
+func TestVersionDiffReportsPartialResults(t *testing.T) {
+	snapshot := Snapshot{Blocks: []ResolvedBlock{
+		{Type: "text", Key: "restricted", Title: "restricted title", Refs: []string{"E2"}, State: "ok"},
+	}}
+	var complete, partial pageDetail
+	complete.filterVersion(snapshot, []string{"E2"})
+	partial.filterVersion(snapshot, nil)
+
+	for _, tc := range []struct {
+		name          string
+		before, after pageDetail
+		wantPartial   bool
+	}{
+		{"complete", complete, complete, false},
+		{"partial before", partial, complete, true},
+		{"partial after", complete, partial, true},
+		{"both partial", partial, partial, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diff := compareVersions(tc.before, tc.after)
+			if diff.Header != nil || len(diff.Blocks) != 0 {
+				t.Fatalf("visibility alone affected the diff: %+v", diff)
+			}
+			wire, err := json.Marshal(diff)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result struct {
+				Partial *bool `json:"partial"`
+			}
+			if err := json.Unmarshal(wire, &result); err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantPartial && (result.Partial == nil || !*result.Partial) {
+				t.Fatalf("expected partial: true in %s", wire)
+			}
+			if !tc.wantPartial && result.Partial != nil {
+				t.Fatalf("expected partial to be omitted in %s", wire)
+			}
+		})
+	}
+}
+
 func TestVersionExportUsesFrozenPublicationTime(t *testing.T) {
 	publishedAt := time.Date(2026, 11, 24, 2, 0, 0, 0, time.UTC)
 	exportedAt := publishedAt.Add(24 * time.Hour)
