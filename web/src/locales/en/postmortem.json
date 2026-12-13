@@ -168,6 +168,23 @@
     "type": "Invalid follow-up type",
     "due": "The due date must be a valid date"
   },
+  "history": {
+    "title": "Confirmed past reviews",
+    "empty": "No earlier confirmed reviews found",
+    "round": "Incident #{{id}} · Episode {{number}}",
+    "sameIncident": "Earlier episode of this incident",
+    "sameService": "Same service · {{service}}",
+    "cause": "Cause at the time",
+    "done": "{{count}} done",
+    "open": "{{count}} pending",
+    "overdue": "{{count}} overdue",
+    "status": {
+      "done": "Done",
+      "open": "Pending"
+    },
+    "unassigned": "No owner",
+    "back": "Back to incident #{{id}} review"
+  },
   "rounds": {
     "choose": "Select episode",
     "number": "Episode {{number}}",

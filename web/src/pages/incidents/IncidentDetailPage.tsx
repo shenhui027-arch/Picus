@@ -37,9 +37,12 @@ import {
   type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
+import { useAssetReturn } from '../devices/AssetReturn';
 import { ReportPanel } from '../investigate/ReportPanel';
+import { useReviewReturn } from '../postmortem/ReviewReturn';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/PostmortemBadge';
+import { observationWindow } from '../telemetry/links';
 import { useSilences } from '../silences/api';
 import { alertSeed, SilenceDialog } from '../silences/SilenceDialog';
 import { AlertsPanel } from './AlertList';
@@ -170,6 +173,10 @@ function GroupKey({ value, compact = false }: { value: string; compact?: boolean
 function BackLink() {
   const { t } = useTranslation('incidents');
   const origin = useIncidentOrigin();
+  const back = useAssetReturn();
+  const review = useReviewReturn();
+  if (back) return back;
+  if (review) return review;
   const fromAlerts = origin && new URLSearchParams(origin.from.split('?')[1]).get('view') === 'alerts';
   return (
     <Link to={origin?.from ?? '/incidents'} className="motion-fast inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg">
@@ -296,6 +303,7 @@ function HeaderActions({
   const { t } = useTranslation('incidents');
   const { t: tSilence } = useTranslation('silences');
   const navigate = useNavigate();
+  const [params] = useSearchParams();
   const me = useMe();
   const silences = useSilences();
   const action = useIncidentAction(String(incident.id));
@@ -416,7 +424,15 @@ function HeaderActions({
             <BellOff size={14} aria-hidden />
             <span>{tSilence('button.label')}</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => void navigate(`/topology?incident=${incident.id}`)}>
+          <DropdownMenuItem onSelect={() => {
+            const query = new URLSearchParams({ incident: String(incident.id) });
+            const { interval, seconds } = observationWindow(params);
+            if (interval) {
+              query.set('from', String(interval.from));
+              query.set('to', String(interval.to));
+            } else if (seconds) query.set('range', String(seconds));
+            void navigate(`/topology?${query}`);
+          }}>
             <Network size={14} aria-hidden />
             <span>{t('detail.topology')}</span>
           </DropdownMenuItem>
@@ -654,7 +670,7 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
   const status = marks.data?.get(incident.id);
   const [visited, setVisited] = useState(false);
   // A direct review link still needs an authoritative response when the incident has reopened.
-  const available = visited || over || status !== undefined || params.get('tab') === postmortemTab;
+  const available = visited || over || !!incident.service?.trim() || status !== undefined || params.get('tab') === postmortemTab;
   const tab = available && params.get('tab') === postmortemTab ? postmortemTab : 'overview';
   // Fetch the editor only on first visit, then preserve unsaved changes across tab switches.
   useEffect(() => {

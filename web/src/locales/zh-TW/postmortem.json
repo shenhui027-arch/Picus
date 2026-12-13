@@ -168,6 +168,23 @@
     "type": "改進措施類型無效",
     "due": "期限要是有效日期"
   },
+  "history": {
+    "title": "歷史已確認復盤",
+    "empty": "沒有找到更早的已確認復盤",
+    "round": "事件 #{{id}} · 第 {{number}} 輪",
+    "sameIncident": "同一事件的早期輪次",
+    "sameService": "同一服務 · {{service}}",
+    "cause": "當時的根因",
+    "done": "完成 {{count}}",
+    "open": "待辦 {{count}}",
+    "overdue": "逾期 {{count}}",
+    "status": {
+      "done": "已完成",
+      "open": "待辦"
+    },
+    "unassigned": "未指定負責人",
+    "back": "返回事件 #{{id}} 的復盤"
+  },
   "rounds": {
     "choose": "選擇復盤輪次",
     "number": "第 {{number}} 輪",
