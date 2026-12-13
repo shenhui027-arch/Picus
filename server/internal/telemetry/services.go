@@ -215,7 +215,7 @@ type fetched struct {
 	trendUnavailable     bool
 }
 
-func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) services(w http.ResponseWriter, r *http.Request, user auth.User) {
 	params, err := parseServicePage(r.URL.Query())
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
@@ -234,7 +234,28 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	var snapshot *serviceSnapshot
-	if params.enabled || params.includeNames {
+	token := r.URL.Query().Get("snapshot")
+	if token != "" {
+		if !params.enabled || r.URL.Query().Get("end") == "" {
+			m.fail(w, r, prometheusSource, badRequest("telemetry.invalid_page", "固定数据需要分页参数和截止时间"))
+			return
+		}
+		scope := m.pinScope(base, tr, user.ID)
+		if token == "create" {
+			snapshot, err = m.cachedServiceSnapshot(ctx, prom, base, tr, true)
+			if err == nil && scope == m.pinScope(base, tr, user.ID) {
+				token = m.serviceSnapshots.pin(scope, snapshot)
+			} else {
+				snapshot = nil
+			}
+		} else {
+			snapshot = m.serviceSnapshots.pinnedSnapshot(scope, token)
+		}
+		if err == nil && snapshot == nil {
+			httpapi.WriteErrorCode(w, http.StatusGone, "telemetry.snapshot_expired", "固定数据已失效，请刷新服务列表")
+			return
+		}
+	} else if params.enabled || params.includeNames {
 		snapshot, err = m.cachedServiceSnapshot(ctx, prom, base, tr, !params.enabled)
 	} else {
 		snapshot, _, err = m.loadServiceSnapshot(ctx, prom, base, tr, true)
@@ -247,7 +268,9 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	warnings := snapshot.warnings
 	if params.enabled {
 		page := params.apply(body, snapshot.items)
-		if !m.pageTrends(ctx, prom, tr, snapshot, page) {
+		if token != "" {
+			body["snapshot"] = token
+		} else if !m.pageTrends(ctx, prom, tr, snapshot, page) {
 			warnings = append(slices.Clip(warnings), cause{Code: "error_trend_unavailable"})
 		}
 	}
