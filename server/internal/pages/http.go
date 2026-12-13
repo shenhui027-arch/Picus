@@ -147,6 +147,29 @@ func readFilter(r *http.Request) (galleryFilter, bool) {
 	return f, utf8.RuneCountInString(f.query) <= 100 && (f.from == nil || f.to == nil || f.from.Before(*f.to))
 }
 
+func matchesGalleryQuery(p pageSummary, query string) bool {
+	if query == "" {
+		return true
+	}
+	if raw, ok := strings.CutPrefix(query, "#"); ok {
+		raw = strings.TrimLeft(raw, "0")
+		if raw != "" && strings.Trim(raw, "0123456789") == "" {
+			id, valid := positiveID(raw)
+			return valid && p.ID == id
+		}
+	}
+	haystack := strings.ToLower(p.Title + "\n" + p.Summary + "\n" + p.Object)
+	if strings.Contains(haystack, query) {
+		return true
+	}
+	for term := range strings.FieldsSeq(query) {
+		if !strings.Contains(haystack, term) {
+			return false
+		}
+	}
+	return true
+}
+
 const summaryColumns = `p.id, p.kind, p.source_type, p.source_id, p.owner_id, p.visibility, p.language,
 	p.title, p.summary, p.object, p.status, p.current_version, p.updated_at, i.id, COALESCE(r.mode, '')`
 
@@ -250,8 +273,7 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 			p.Title, p.Summary, p.Object = "", "", ""
 			p.TitleKey, p.SummaryKey = "", ""
 		}
-		haystack := strings.ToLower(p.Title + "\n" + p.Summary + "\n" + p.Object)
-		if !strings.Contains(haystack, f.query) {
+		if !matchesGalleryQuery(p, f.query) {
 			continue
 		}
 		out.Counts["all"]++
@@ -359,7 +381,7 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 		v.version, v.resolved, v.template_key, v.template_version, v.created_at, v.status, v.object, v.language, v.cover,
 		p.workflow_id, p.publish_step, CASE WHEN $5::integer = 0 THEN `+reportGapCountSQL+` END,
 		COALESCE(r.root_cause <> '', false), COALESCE(r.no_fault <> '', false),
-		CASE WHEN $5::integer = 0 AND v.version = p.current_version THEN `+inconclusiveReportNameSQL+` END,
+		CASE WHEN v.status = 'inconclusive' THEN `+inconclusiveReportNameSQL+` END,
 		CASE WHEN p.kind = 'investigation' AND v.version = p.current_version THEN i.title END,
 		`+allowedSourceRefs("v.resolved::jsonb->'sources'")+`
 		FROM pages p `+sourceJoins+` JOIN page_versions v ON v.page_id = p.id
@@ -376,7 +398,7 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 		return p, err
 	}
 	p.filterVersion(snapshot, allowed)
-	if p.headerVisible {
+	if p.headerVisible && (version == 0 || p.Summary != p.Title) {
 		p.DisplayTitle, _ = shortInconclusiveTitle(p.pageSummary, reportName)
 	}
 	if p.Kind == "investigation" {

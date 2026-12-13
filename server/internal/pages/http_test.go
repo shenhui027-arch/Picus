@@ -70,6 +70,51 @@ func TestFilterSnapshotHidesDerivedData(t *testing.T) {
 	}
 }
 
+func TestMatchesGalleryQuery(t *testing.T) {
+	p := pageSummary{ID: 42, SourceID: 7,
+		Title: "Grafana 数据源 不可用 · 未得出结论", Summary: "已核验  连接 #retry #7 #+7 #0 #9223372036854775808", Object: "Prometheus"}
+	for _, tc := range []struct {
+		query string
+		want  bool
+	}{
+		{" Grafana 数据源 不可用 · 未得出结论 ", true},
+		{"已核验  连接", true},
+		{"METHEUS", true},
+		{"prometheus   不可用  已核验", true},
+		{"PROMETHEUS\tGrafana", true},
+		{"grafana 缺少的词", false},
+		{"  #42  ", true},
+		{"#00042", true},
+		{"#7", false},
+		{"#9223372036854775808", false},
+		{"grafana #7", true},
+		{"#ReTry", true},
+		{"#+7", true},
+		{"#0", true},
+		{"  ", true},
+	} {
+		req := httptest.NewRequest("GET", "/api/v1/pages?q="+url.QueryEscape(tc.query), nil)
+		f, ok := readFilter(req)
+		if !ok {
+			t.Fatalf("readFilter rejected query %q", tc.query)
+		}
+		if got := matchesGalleryQuery(p, f.query); got != tc.want {
+			t.Errorf("matchesGalleryQuery(%q) = %v, want %v", tc.query, got, tc.want)
+		}
+	}
+	p.Title, p.Summary, p.Object = "", "", ""
+	for _, query := range []string{"grafana", "grafana prometheus", "#retry"} {
+		if matchesGalleryQuery(p, query) {
+			t.Errorf("search %q matched a page with a hidden header", query)
+		}
+	}
+	for _, query := range []string{"", "#42"} {
+		if !matchesGalleryQuery(p, query) {
+			t.Errorf("search %q did not match a visible page with a hidden header", query)
+		}
+	}
+}
+
 func TestGalleryInconclusiveReportTitle(t *testing.T) {
 	ctx := t.Context()
 	pool := testDatabase.Pool(t)
@@ -77,12 +122,13 @@ func TestGalleryInconclusiveReportTitle(t *testing.T) {
 	viewer := auth.User{Role: "viewer"}
 	for _, tc := range []struct {
 		name, lang, incident, alert, currentAlert, object, headline, want, key string
-		shortens                                                               bool
+		shortens, historicalHeadline                                           bool
 	}{
 		{name: "incident", lang: "zh-CN", incident: "数据源 Alertmanager 不可用", object: "alertmanager", want: "数据源 Alertmanager 不可用", shortens: true},
 		{name: "alert", lang: "zh-TW", incident: "逾時", alert: "HighLatency", object: "checkout", want: "HighLatency", shortens: true},
 		{name: "object prefix", lang: "en", incident: "checkout timed out", object: "checkout", want: "checkout timed out", shortens: true},
 		{name: "saved headline", lang: "en", incident: "Timeout", headline: "Timeout · No conclusion reached", want: "Timeout · No conclusion reached"},
+		{name: "historical headline", lang: "en", incident: "Timeout", want: "Timeout", shortens: true, historicalHeadline: true},
 		{name: "renamed alert", lang: "en", alert: "Timeout", currentAlert: "HighLatency", want: "Timeout · No conclusion reached"},
 		{name: "no subject", lang: "en", key: "pages.report.title"},
 	} {
@@ -111,10 +157,15 @@ func TestGalleryInconclusiveReportTitle(t *testing.T) {
 				published := Publication{Kind: "investigation", SourceType: "report", SourceID: id,
 					Status: "inconclusive", Language: tc.lang, Object: tc.object, Actor: "system",
 					PublishKey: "initial", Document: doc, Snapshot: snapshot}
+				if tc.historicalHeadline {
+					published.Document.Header.Summary = doc.Header.Title
+					published.Snapshot.Header.Summary = snapshot.Header.Title
+				}
 				if err := s.Publish(ctx, tx, published); err != nil {
 					return err
 				}
 				published.PublishKey = "second"
+				published.Document, published.Snapshot = doc, snapshot
 				return s.Publish(ctx, tx, published)
 			}); err != nil {
 				t.Fatal(err)
@@ -144,10 +195,16 @@ func TestGalleryInconclusiveReportTitle(t *testing.T) {
 				t.Fatalf("detail display title = %q, want %q", detail.DisplayTitle, wantDisplayTitle)
 			}
 			for _, version := range []int64{1, int64(detail.Version)} {
+				wantVersionDisplayTitle := wantDisplayTitle
+				if version == 1 && tc.historicalHeadline {
+					wantVersionDisplayTitle = ""
+				}
 				saved, err := readVersion(ctx, pool, item.ID, version, viewer)
-				if err != nil || saved.Title != snapshot.Header.Title || saved.DisplayTitle != "" {
-					t.Fatalf("version %d title = %q, display title = %q, want %q and empty (%v)",
-						version, saved.Title, saved.DisplayTitle, snapshot.Header.Title, err)
+				if err != nil || saved.Title != snapshot.Header.Title || saved.Snapshot.Header.Title != snapshot.Header.Title ||
+					saved.DisplayTitle != wantVersionDisplayTitle {
+					t.Fatalf("version %d title = %q, snapshot title = %q, display title = %q, want %q, %q, %q (%v)",
+						version, saved.Title, saved.Snapshot.Header.Title, saved.DisplayTitle,
+						snapshot.Header.Title, snapshot.Header.Title, wantVersionDisplayTitle, err)
 				}
 			}
 		})
