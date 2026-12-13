@@ -1,7 +1,7 @@
 import i18n from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { pickScale, type ValueScale } from './blocks/chart/reportChartTheme';
-import type { EvidenceRowData, Interpolation, ResolvedBlock, SnapshotSource } from './types';
+import type { ChartBlockData, EvidenceRowData, Interpolation, ResolvedBlock, SnapshotSource } from './types';
 
 export { pickScale, type ValueScale };
 
@@ -13,6 +13,13 @@ function withMinus(text: string): string {
 
 export function evidenceRowCount(row: EvidenceRowData): number {
   return row.count ?? row.refs?.length ?? 1;
+}
+
+/** Frozen reports store RFC 3339 dates. Preview and legacy charts use millisecond pairs. */
+export function chartWindow(window: ChartBlockData['window']): [number, number] | undefined {
+  if (!window) return;
+  const [start, end] = Array.isArray(window) ? window : [Date.parse(window.start), Date.parse(window.end)];
+  if (Number.isFinite(start) && Number.isFinite(end) && start < end) return [start, end];
 }
 
 export interface TextSegment {

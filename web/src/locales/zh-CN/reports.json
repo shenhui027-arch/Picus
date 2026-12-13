@@ -663,6 +663,8 @@
   "blocks": {
     "interpolatedValue": "已校对实测数值：{{value}}",
     "openRecord": "查看返回记录",
+    "goToChart": "查看图表",
+    "goToTimeline": "定位时间线",
     "summaryOnly": "仅有摘要",
     "clickToInspectRef": "定位到依据",
     "reference": "引用",
@@ -936,6 +938,8 @@
     }
   },
   "ranking": {
+    "comparison": "候选对比",
+    "candidate": "候选对象",
     "adopted": "报告采纳",
     "excluded": "报告排除",
     "undecided": "未定",
