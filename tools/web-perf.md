@@ -2,6 +2,8 @@
 
 使用本机隔离演练站点，预先创建可读的事件、调查证据、报告及版本。测试账号通过进程环境变量 `PICUS_LAB_USERNAME` 和 `PICUS_LAB_PASSWORD` 传入。不要把密码写入参数、测试数据或截图。
 
+Windows 上使用 Docker Desktop 和 WSL 时，建议在高负载任务前执行 `python tools/lab-preflight.py`。脚本只读检查 VMware 进程、已运行的 WSL 和本机 Docker 上下文，可用内存低于 3 GiB 或已配置的交换空间剩余不足 1 GiB 时返回非零。阈值是本机演练的调度建议，不是产品运行要求。预检通过时按容器名称统计预览应用，不包括配套数据库，也不会自动停止或删除容器。
+
 ## 千项服务基线
 
 将 `tools/web-perf-services.py` 放进演练 Prometheus 所在的隔离容器网络。用 Python 3.10 或更新版本运行，容器内监听 8100，无需向宿主机映射端口。以服务名 `picus-perf-exporter` 为例，在演练 Prometheus 的 `scrape_configs` 中追加以下配置。
@@ -28,6 +30,15 @@ python tools/web-perf.py --base http://127.0.0.1:15688 \
 服务首屏以首个可点击的服务详情链接进入视口为准。每个样本的 `requests` 记录点击前发起且采样时已完成的关键请求。`metrics` 表示服务指标，`identities` 表示当前页的资产链接查询。比较版本时同时检查首轮和后续轮次，禁用浏览器缓存不会清除服务端的历史发现缓存。
 
 ### 六小时历史验收
+
+需要快速重放时，先在隔离环境生成历史，再用同一版本的 promtool 导入全新数据目录。以下命令在 Bash 执行。请为中间文件预留约 400 MiB，并确保目标目录没有运行中的 Prometheus。
+
+```sh
+python tools/web-perf-services.py --history > history.om
+promtool tsdb create-blocks-from openmetrics history.om ./replay-data
+```
+
+用 `--replay` 启动上述采集器，再用 `--storage.tsdb.path=./replay-data` 启动演练 Prometheus，保持 job 和目标地址与示例完全相同。历史每 30 秒一个样本，覆盖 6 小时 15 分钟。实时抓取延续相同计数器，导入耗时过长时须检查衔接处是否有空桶。不要将回放写入现有业务目录。
 
 `fixtures[].dense` 只核验服务清单和拓扑规模。仅抓取三个周期可做首屏冒烟测试，无法证明六小时内持续有千项服务。要检查历史覆盖率，给上面的命令追加 `--history-prometheus http://127.0.0.1:19090`，端口换成被测站点共用的独立演练 Prometheus。仅支持本机回环 HTTP，查询不携带站点登录信息，不跟随重定向。省略该参数时保留原流程，结果中没有 `history` 即表示历史未核验。
 
