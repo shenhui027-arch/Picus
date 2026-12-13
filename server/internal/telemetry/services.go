@@ -372,14 +372,9 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		}
 	}
 	seconds := tr.seconds()
-	lookback := max(seconds, int(knownLookback.Seconds()))
-	seen := func(trace traceMetrics, selector string, seconds int) string {
-		return fmt.Sprintf(`group by (%s) (last_over_time(%s{%s}[%ds]))`, trace.serviceDims(), trace.span.requests, selector, seconds)
-	}
 	discover := func(trace traceMetrics) string {
-		// A service that only calls others (a job, a load generator) has no inbound spans but is
-		// still traced: it is listed with outboundOnly as its value instead of falling to a component.
-		return fmt.Sprintf(`%s or %g * %s`, seen(trace, k, seconds), outboundOnly, seen(trace, "", seconds))
+		// A service that only calls others is still traced, marked with outboundOnly.
+		return fmt.Sprintf(`%s or %g * %s`, serviceSeen(trace, k, seconds, 0), outboundOnly, serviceSeen(trace, "", seconds, 0))
 	}
 	discovered := func(v model.Vector) {
 		data.all = v
@@ -398,28 +393,31 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		}
 	}
 	group.Go(func() error {
-		if lookback > seconds {
-			// Zero identifies services found only in the extended lookback.
-			withHistory := func(trace traceMetrics) string {
-				return discover(trace) + " or 0 * (" + seen(trace, "", lookback) + ")"
-			}
-			vector, err := spanVector(withHistory)
-			if err == nil {
-				discovered(vector)
-				return nil
+		vector, err := spanVector(discover)
+		if err != nil {
+			return err
+		}
+		if seconds < historySeconds {
+			// Merge both current dialects first: old inbound spans must never hide a current caller.
+			edges, err := spanVector(func(trace traceMetrics) string { return serviceHistoryEdges(trace, seconds) })
+			var middle model.Vector
+			if err == nil && seconds < historyMiddleSeconds {
+				middle, err = m.fixedServiceHistory(ctx, prom, base, dialects, tr.end, probeErr == nil)
 			}
 			if ctx.Err() != nil {
-				return err
+				return ctx.Err()
 			}
-			// Older blocks can fail to read while the window itself is fine: list what the window
-			// shows and warn that services seen only earlier may be missing.
-			data.historyErr = err
+			if err != nil {
+				// Old blocks may be unreadable even when the selected window is healthy.
+				data.historyErr = err
+			} else {
+				identity := func(s *model.Sample) serviceIdentity { return trace.identity(s.Metric) }
+				vector = mergeTraceRows(vector, edges, identity)
+				vector = mergeTraceRows(vector, middle, identity)
+			}
 		}
-		vector, err := spanVector(discover)
-		if err == nil {
-			discovered(vector)
-		}
-		return err
+		discovered(vector)
+		return nil
 	})
 	spanInstant(func(trace traceMetrics) string {
 		return fmt.Sprintf(`max by (%s) (timestamp(%s{%s}))`, trace.serviceDims(), trace.span.requests, k)
