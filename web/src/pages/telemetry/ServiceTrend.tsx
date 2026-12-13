@@ -81,10 +81,24 @@ interface ServiceTrendProps {
 
 export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWindow, timeZone, compact = false }: ServiceTrendProps) {
   const { t } = useTranslation('telemetry');
-  const chart = useMemo(() => projectTrend(service.trend, range, trendWindow, compact), [service.trend, range, trendWindow, compact]);
+  const chart = useMemo(() => projectTrend(service.trend, range, trendWindow, compact),
+    [service.trend, range.start, range.end, trendWindow?.start_ms, trendWindow?.end_ms, trendWindow?.step_seconds, compact]);
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
-  const { samples, width, height, path, peak, gaps, step } = chart;
+  const { samples, width, height, path, peak, gaps, step, isolated } = chart;
+  // A round cap on each zero-length subpath draws independent dots without
+  // joining gaps. Keep the static trace intact as the pointer or slider moves.
+  const trace = useMemo(() => {
+    const radius = !step && samples.length > 1 ? (compact ? 0.8 : 1.2) : 1.8;
+    return (
+      <>
+        {path && <path d={path} stroke="currentColor" strokeWidth={compact ? 1.5 : 1.8} strokeLinejoin="round" />}
+        {isolated.length > 2
+          ? <path d={isolated.map(({ x, y }) => `M${x} ${y}h0`).join('')} stroke="currentColor" strokeWidth={radius * 2} strokeLinecap="round" />
+          : isolated.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={radius} fill="currentColor" />)}
+      </>
+    );
+  }, [path, isolated, step, samples.length, compact]);
   const { label, peakLabel, coverage } = useMemo(() => {
     if (!samples.length) return { label: t('services.sparkline.empty') };
     const peakLabel = t('services.sparkline.peak', { val: formatPercent(peak) });
@@ -102,10 +116,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
     <svg role="img" aria-hidden={!compact} aria-label={label} width={width} height={height} viewBox={`0 0 ${width} ${height}`}
       className={colors[service.status] ?? 'text-ok'} fill="none">
       {compact && <title>{label}</title>}
-      {path && <path d={path} stroke="currentColor" strokeWidth={compact ? 1.5 : 1.8} strokeLinejoin="round" />}
-      {chart.isolated.map(point => (
-        <circle key={point.ms} cx={point.x} cy={point.y} r={!step && samples.length > 1 ? (compact ? 0.8 : 1.2) : 1.8} fill="currentColor" />
-      ))}
+      {trace}
       {selected && (
         <>
           <line x1={selected.x} x2={selected.x} y1={2} y2={height - 2} className="stroke-line-strong" strokeDasharray="2 2" />

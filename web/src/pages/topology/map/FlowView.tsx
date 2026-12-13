@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useId,
   useLayoutEffect,
@@ -114,9 +115,8 @@ const FlowActionsContext = createContext<FlowActions>({
 type ComponentNodeData = {
   component: MapComponent;
   width: number;
-  techLine: string;
-  metricText?: string;
-  reasonLabel?: string;
+  techLine?: string;
+  traffic?: Pick<MapLink, 'rps' | 'p95_ms'>;
   selected: boolean;
   onPath: boolean;
   isNew: boolean;
@@ -159,6 +159,14 @@ type FlowCanvasNode =
 
 type FlowCanvasEdge = Edge<FlowEdgeData, 'flow'>;
 
+const miniMapStyle = { width: 176, height: 112 };
+function miniMapColor(node: FlowCanvasNode) {
+  if (node.type !== 'component') return 'transparent';
+  if (node.data.component.status === 'bad') return 'var(--color-bad)';
+  if (node.data.component.status === 'warn') return 'var(--color-warn)';
+  return tierTokens(tierTone(node.data.component)).line;
+}
+
 // The layout already fixes both dimensions. Supply the same anchors used in the DOM so
 // React Flow can cull offscreen cards before its first measurement, including after selection.
 const anchors = [
@@ -175,16 +183,20 @@ function HiddenHandles() {
 }
 
 const FlowComponentNode = memo(function FlowComponentNode({ data }: NodeProps<Node<ComponentNodeData, 'component'>>) {
+  const { t } = useTranslation('topology');
   const { onClickComponent } = useContext(FlowActionsContext);
+  // Only format the secondary line for cards inside React Flow's viewport.
+  const { component, traffic } = data;
+  const reason = component.reason;
   return (
     <div className="flow-node-shell h-full w-full">
       <HiddenHandles />
       <ComponentCard
         component={data.component}
         width={data.width}
-        techLine={data.techLine}
-        metricText={data.metricText}
-        reasonLabel={data.reasonLabel}
+        techLine={data.techLine ?? componentTechLine(component, t)}
+        metricText={traffic && linkMetricsText(traffic)}
+        reasonLabel={reason ? codeText('reason', reason.code, reason.params ?? undefined) : undefined}
         selected={data.selected}
         onPath={data.onPath}
         isNew={data.isNew}
@@ -610,6 +622,8 @@ export function projectFlowMap(
   };
 }
 
+const collapsedCardWidth = 232;
+
 /** Computes stable layered geometry and tight graph bounds from a FlowProjection. Pure. */
 export function buildFlowLayout(
   structure: FlowProjection,
@@ -639,7 +653,7 @@ export function buildFlowLayout(
     if (collapsedSystems.has(sys.id)) {
       const colId = `collapsed:${sys.id}`;
       collapsedNodes.push({ id: colId, sys, groupKey });
-      layeredNodes.push({ key: colId, w: 232, h: 48, rank: 0, group: groupKey });
+      layeredNodes.push({ key: colId, w: collapsedCardWidth, h: 48, rank: 0, group: groupKey });
       for (const m of members) collapsedMemberToNode.set(m.key, colId);
       laneGroupMeta.set(groupKey, { sys, members, hubKeys: [] });
       return;
@@ -852,12 +866,35 @@ export function pickAutoCollapsedSystems(
   let bestSet = new Set<string>();
   const working = new Set<string>();
 
+  // Every surviving rank must fit its widest card. If even this lower bound cannot
+  // improve the current fit, skip routing the entire graph. Stubs and shared frames
+  // may add width, so still measure any potentially winning fold with the real layout.
+  if (!candidates.length) return bestSet;
+  const owner = new Map<string, string>();
+  for (const { sys, members } of expanded.laneGroupMeta.values()) {
+    for (const member of members) owner.set(member.key, sys.id);
+  }
+  for (const user of expanded.userNodes) owner.set(user.id, expanded.laneGroupMeta.get(user.groupKey)!.sys.id);
+  const canShrink = () => {
+    let width = GROUP_PAD.left + GROUP_PAD.right - RANK_GAP;
+    for (const [rank, keys] of expanded.result.order) {
+      let widest = rank === 0 ? collapsedCardWidth : 0;
+      for (const key of keys) {
+        const system = owner.get(key);
+        if (!system || !working.has(system)) widest = Math.max(widest, expanded.result.nodes.get(key)!.w);
+      }
+      if (widest) width += widest + RANK_GAP;
+    }
+    return width < bestW;
+  };
+
   // Test the quietest lane first. On large maps, group subsequent probes so opening
   // the page never runs a full graph layout once per system.
   const stride = Math.max(1, Math.ceil((candidates.length - 1) / 7));
   for (let i = 0; i < candidates.length; i++) {
     working.add(candidates[i].id);
     if (i % stride !== 0 && i + 1 < candidates.length) continue;
+    if (!canShrink()) continue;
     // Collapsing a lane doesn't change the order within any remaining lane.
     const nextW = buildFlowLayout(structure, {
       collapsedSystems: working, orderMemory: expanded.result.order, measured: expanded.result.nodes,
@@ -894,6 +931,32 @@ function componentTechLine(
   }
   return parts.join(' · ');
 }
+
+// Radix registers closed options too. Populate the full list on first focus for
+// keyboard typeahead, or on open for pointer users. Keep it mounted thereafter.
+const SystemPicker = memo(function SystemPicker({ systems, value, onChange }: {
+  systems: MapSystem[]; value: string; onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation('topology');
+  const [ready, setReady] = useState(false);
+  const options = ready ? systems : systems.filter(sys => sys.id === value);
+  return (
+    <Select value={value} onValueChange={onChange} onOpenChange={open => { if (open) setReady(true); }}>
+      <SelectTrigger onFocus={() => setReady(true)} aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 text-dim">{t('map.systemLabel')}</span>
+          <span className="truncate"><SelectValue /></span>
+        </span>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">{t('filter.all')}</SelectItem>
+        {options.map(sys => (
+          <SelectItem key={sys.id} value={sys.id}>{sys.name}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+});
 
 // The count is always visible. Let the popover mount its potentially large list only when open.
 const CoverageList = memo(function CoverageList({ components, onSelect }: { components: MapComponent[]; onSelect: (key: string) => void }) {
@@ -1054,7 +1117,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   // 1. Project map data into visible components, links, hubs, shared middleware, and orphans.
   const projection = useMemo(
     () => projectFlowMap(map, { selectedSystem, enabledKinds, showWeak }, rawCompByKey),
-    [map, selectedSystem, enabledKinds, showWeak, rawCompByKey],
+    [map.systems, map.components, map.links, map.orphans, selectedSystem, enabledKinds, showWeak, rawCompByKey],
   );
 
   // Collapse affects layout, not projection. Keep the projected graph stable across folds and metric polls.
@@ -1072,6 +1135,10 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   }, [projection]);
 
   const stableStructure = useStableBy(projection, structSig);
+  // Let initial fitting and auto-folding settle before mounting a minimap node
+  // for every card in what may be a much larger, temporary expanded graph.
+  const needsMiniMap = stableStructure.connectedComps.length > 36;
+  const miniMapReady = useDeferredValue(flowReady && needsMiniMap);
 
   // Track newly arrived component keys across structural updates.
   const prevKeysRef = useRef<Set<string> | null>(null);
@@ -1479,14 +1546,14 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     }
 
     // Aggregate incoming/outgoing traffic metrics per component from live links.
-    const compTraffic = new Map<string, { rps?: number; p95?: number }>();
+    const compTraffic = new Map<string, Pick<MapLink, 'rps' | 'p95_ms'>>();
     for (const l of projection.visibleLinks) {
       if (l.rps !== undefined) {
         const prev = compTraffic.get(l.to) ?? {};
-        compTraffic.set(l.to, { rps: (prev.rps ?? 0) + l.rps, p95: prev.p95 ?? l.p95_ms });
+        compTraffic.set(l.to, { rps: (prev.rps ?? 0) + l.rps, p95_ms: prev.p95_ms ?? l.p95_ms });
         if (rawCompByKey.get(l.from)?.role === 'entry') {
           const prevEntry = compTraffic.get(l.from) ?? {};
-          compTraffic.set(l.from, { rps: (prevEntry.rps ?? 0) + l.rps, p95: prevEntry.p95 ?? l.p95_ms });
+          compTraffic.set(l.from, { rps: (prevEntry.rps ?? 0) + l.rps, p95_ms: prevEntry.p95_ms ?? l.p95_ms });
         }
       }
     }
@@ -1504,11 +1571,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
         if (ls === 'bad') { hubTone = 'bad'; break; }
         if (ls === 'warn') hubTone = 'warn';
       }
-      const traffic = compTraffic.get(comp.key);
-      const metricText = traffic?.rps !== undefined
-        ? [formatCompactRps(traffic.rps), traffic.p95 !== undefined ? `P95 ${formatCompactMs(traffic.p95)}` : null].filter(Boolean).join(' · ')
-        : undefined;
-      const reasonLabel = live.reason ? codeText('reason', live.reason.code, live.reason.params ?? undefined) : undefined;
 
       out.push({
         id: comp.key,
@@ -1523,9 +1585,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
         data: {
           component: live,
           width: box.w,
-          techLine: componentTechLine(live, t),
-          metricText,
-          reasonLabel,
+          traffic: compTraffic.get(comp.key),
           selected: false,
           onPath: false,
           isNew: newKeys.has(comp.key),
@@ -1642,7 +1702,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       const errorLabel = (worstStatus === 'bad' || worstStatus === 'warn') && maxErr !== undefined && maxErr >= 0.005
         ? `${(maxErr * 100).toFixed(1)}%`
         : undefined;
-      const metricLabel = agg.items.length === 1 ? linkMetricsText({ rps: totalRps, p95_ms: livePrimary.p95_ms }) : '';
+      const metricLabel = onPath && agg.items.length === 1 ? linkMetricsText({ rps: totalRps, p95_ms: livePrimary.p95_ms }) : '';
       const stubGeom = layoutPlan.result.stubs.get(id);
       const revealFull = !stubGeom || onPath || touchesHover || focusKey === agg.from || focusKey === agg.to;
       const stubData = !revealFull && stubGeom
@@ -1923,20 +1983,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       <div className="flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
         {/* Unified Flow Toolbar (§5.1) */}
         <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-(--page-gutter) py-2">
-          <Select value={selectedSystem} onValueChange={setSelectedSystem}>
-            <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="shrink-0 text-dim">{t('map.systemLabel')}</span>
-                <span className="truncate"><SelectValue /></span>
-              </span>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t('filter.all')}</SelectItem>
-              {map.systems.map(sys => (
-                <SelectItem key={sys.id} value={sys.id}>{sys.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <SystemPicker systems={map.systems} value={selectedSystem} onChange={setSelectedSystem} />
 
           {/* Component search combobox */}
           <div className="relative w-[210px] max-sm:min-w-0 max-sm:flex-[1_1_116px]">
@@ -2308,20 +2355,14 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
             aria-label={t('canvas.label')}
           >
             <ZoomDetail target={containerRef} />
-            {stableStructure.connectedComps.length > 36 && (
-              <MiniMap
+            {needsMiniMap && miniMapReady && (
+              <MiniMap<FlowCanvasNode>
                 pannable
                 zoomable
                 className="max-sm:hidden"
-                style={{ width: 176, height: 112 }}
+                style={miniMapStyle}
                 ariaLabel={t('canvas.minimap')}
-                nodeColor={node => {
-                  const n = node as FlowCanvasNode;
-                  if (n.type !== 'component') return 'transparent';
-                  if (n.data.component.status === 'bad') return 'var(--color-bad)';
-                  if (n.data.component.status === 'warn') return 'var(--color-warn)';
-                  return tierTokens(tierTone(n.data.component)).line;
-                }}
+                nodeColor={miniMapColor}
               />
             )}
           </ReactFlow>
