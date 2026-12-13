@@ -519,7 +519,10 @@ func TestActionItems(t *testing.T) {
 	}
 	read := func(status, owner string, offset, want int) []actionRow {
 		t.Helper()
-		rows, total, err := readActionItems(ctx, pool, status, owner, "2026-11-05", offset)
+		rows, total, err := readActionItems(ctx, pool, actionFilter{
+			Status: status, Owner: owner, Offset: offset,
+			Today: time.Date(2026, 11, 5, 0, 30, 0, 0, time.FixedZone("site", 8*60*60)),
+		})
 		if err != nil || total != want || rows == nil || len(rows) != max(0, want-offset) {
 			t.Fatalf("%q %q offset %d = %+v, total %d, %v", status, owner, offset, rows, total, err)
 		}
@@ -527,7 +530,7 @@ func TestActionItems(t *testing.T) {
 	}
 	items := read("", "", 0, 3)
 	if !items[0].Overdue || items[0].PostmortemID != 21 || items[0].EpisodeNumber == nil || *items[0].EpisodeNumber != 2 ||
-		items[1].Overdue || items[1].Item.Text != "Runbook" || items[2].Overdue || items[2].IncidentID != 2 ||
+		items[0].DueSoon || items[1].Overdue || !items[1].DueSoon || items[1].Item.Text != "Runbook" || items[2].Overdue || items[2].IncidentID != 2 ||
 		items[2].EpisodeID != nil || items[2].EpisodeNumber != nil || items[2].Item.Evidence != "ticket #73" {
 		t.Fatalf("confirmed actions = %+v", items)
 	}
@@ -536,7 +539,39 @@ func TestActionItems(t *testing.T) {
 	read("overdue", "", 0, 1)
 	read("done", "", 1, 1)
 	read("", "%", 0, 0)
-	for _, query := range []string{"status=draft", "offset=-1", "offset=bad", "owner=" + strings.Repeat("a", 101)} {
+	_, err = pool.Exec(ctx, `UPDATE postmortems SET action_items = action_items || '[
+		{"text":"Week","owner":" Pat ","due":"2026-11-12","status":"open"},
+		{"text":"Later","owner":"pat","due":"2026-11-13","status":"open"},
+		{"text":"No date","owner":"Team","status":"open"},
+		{"text":"Done","owner":"Pat","due":"2026-11-05","status":"done"}
+	]'::jsonb WHERE id = 21`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	soon := read("due_soon", "", 0, 2)
+	if soon[0].Item.Text != "Runbook" || soon[1].Item.Text != "Week" || !soon[1].DueSoon {
+		t.Fatalf("due soon = %+v", soon)
+	}
+	for _, query := range []string{"status=mine", "status=open&owner=Pat&owner_exact=true"} {
+		out := httptest.NewRecorder()
+		m.actionItems(out, httptest.NewRequest("GET", "/?"+query, nil), auth.User{
+			ID: 1, Username: "Pat", DisplayName: "Team", Role: "viewer",
+		})
+		var got struct {
+			Items []actionRow
+			Total int
+		}
+		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &got) != nil || got.Total != 1 ||
+			len(got.Items) != 1 || got.Items[0].Item.Text != "Week" {
+			t.Errorf("%s returned %d %s", query, out.Code, out.Body)
+		}
+	}
+}
+
+func TestInvalidActionFilters(t *testing.T) {
+	m := New(nil, Deps{Location: time.UTC}, slog.Default())
+	for _, query := range []string{"status=draft", "offset=-1", "offset=bad", "owner=" + strings.Repeat("a", 101),
+		"status=mine", "owner_exact=true", "owner_exact=bad", "status=mine&owner=Pat"} {
 		out := httptest.NewRecorder()
 		m.actionItems(out, httptest.NewRequest("GET", "/?"+query, nil), auth.User{Role: "viewer"})
 		if out.Code != 400 {

@@ -67,6 +67,13 @@ type ActionItem struct {
 	Evidence string `json:"evidence,omitempty"`
 }
 
+type actionFilter struct {
+	Status, Owner string
+	ExactOwner    bool
+	Today         time.Time
+	Offset        int
+}
+
 type actionRow struct {
 	IncidentID    int64      `json:"incident_id"`
 	PostmortemID  int64      `json:"postmortem_id"`
@@ -76,6 +83,7 @@ type actionRow struct {
 	Service       string     `json:"service"`
 	Item          ActionItem `json:"item"`
 	Overdue       bool       `json:"overdue"`
+	DueSoon       bool       `json:"due_soon"`
 }
 
 // Durations are the selected episode's timings, with incident-wide context.

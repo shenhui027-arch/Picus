@@ -64,7 +64,7 @@ func (m *Module) statuses(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, user auth.User) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		m.fail(w, r, invalid("查询参数格式无效"))
@@ -73,9 +73,9 @@ func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, _ auth.User
 
 	status := query.Get("status")
 	switch status {
-	case "", "open", "done", "overdue":
+	case "", "open", "done", "overdue", "due_soon", "mine":
 	default:
-		m.fail(w, r, invalid("status 只能是 open、done、overdue 或留空"))
+		m.fail(w, r, invalid("status 只能是 open、done、overdue、due_soon、mine 或留空"))
 		return
 	}
 	owner := strings.TrimSpace(query.Get("owner"))
@@ -92,8 +92,31 @@ func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 	}
 
-	today := time.Now().In(m.deps.Location).Format(time.DateOnly)
-	items, total, err := readActionItems(r.Context(), m.pool, status, owner, today, offset)
+	filter := actionFilter{Status: status, Owner: owner, Offset: offset, Today: time.Now().In(m.deps.Location)}
+	if status == "mine" {
+		username := strings.TrimSpace(user.Username)
+		if query.Has("owner") || query.Has("owner_exact") || user.ID <= 0 || username == "" {
+			m.fail(w, r, invalid("status=mine 需要登录用户，且不能指定 owner 或 owner_exact"))
+			return
+		}
+		filter.Status = "open"
+		filter.Owner = username
+		filter.ExactOwner = true
+	} else if query.Has("owner_exact") {
+		switch query.Get("owner_exact") {
+		case "true":
+			if owner == "" {
+				m.fail(w, r, invalid("owner_exact=true 需要指定 owner"))
+				return
+			}
+			filter.ExactOwner = true
+		case "false":
+		default:
+			m.fail(w, r, invalid("owner_exact 只能是 true 或 false"))
+			return
+		}
+	}
+	items, total, err := readActionItems(r.Context(), m.pool, filter)
 	if err != nil {
 		m.fail(w, r, err)
 		return
