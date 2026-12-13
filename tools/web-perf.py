@@ -290,6 +290,14 @@ def measure(browser, base, cookies, path, selector):
         context.close()
 
 
+def tail_latency(samples):
+    # Nearest rank avoids interpolating a latency never observed in the browser.
+    values = sorted(row["data_ms"] for row in samples)
+    if not values:
+        return {}
+    return {"p95_data_ms": values[(95 * len(values) - 1) // 100], "peak_data_ms": values[-1]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", type=local_url, required=True)
@@ -306,12 +314,14 @@ def main():
     parser.add_argument("--version", type=int)
     parser.add_argument("--max-js-kib", type=int)
     parser.add_argument("--max-data-ms", type=int)
+    parser.add_argument("--max-p95-data-ms", type=int)
+    parser.add_argument("--max-peak-data-ms", type=int)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     password = os.environ.pop("PICUS_LAB_PASSWORD", "")
     if not password or args.rounds < 1 or args.base == args.compare:
         parser.error("请设置 PICUS_LAB_PASSWORD，轮次须为正数，对比地址须不同")
-    if any(limit is not None and limit < 1 for limit in (args.max_js_kib, args.max_data_ms, args.max_long_task_ms)):
+    if any(limit is not None and limit < 1 for limit in (args.max_js_kib, args.max_data_ms, args.max_p95_data_ms, args.max_peak_data_ms, args.max_long_task_ms)):
         parser.error("性能预算须为正数")
     targets = {"/topology": TARGETS["/topology"]} if args.service_focus else TARGETS.copy()
     if args.min_services is not None and args.min_services < 1:
@@ -367,7 +377,7 @@ def main():
                 key: statistics.median(s[key] for s in good)
                 for key in ("data_ms", "click_ms", "effect_ms", "js_bytes", "js_decoded_bytes", "long_task_ms") if good
             }
-            summary.append({"base": base, "path": path, "passed": len(good), "median": medians})
+            summary.append({"base": base, "path": path, "passed": len(good), "median": medians, **tail_latency(good)})
     report = {"chromium": version, "viewport": VIEWPORT, "network": NETWORK, "rounds": args.rounds,
               "summary": summary, "samples": samples, "fixtures": fixtures, "screenshots": shots}
     if history is not None:
@@ -379,13 +389,17 @@ def main():
         limits["data_ms"] = args.max_data_ms
     if args.max_long_task_ms:
         limits["long_task_ms"] = args.max_long_task_ms
+    if args.max_p95_data_ms:
+        limits["p95_data_ms"] = args.max_p95_data_ms
+    if args.max_peak_data_ms:
+        limits["peak_data_ms"] = args.max_peak_data_ms
     exceeded = []
     if limits:
         for row in summary:
             if row["base"] != bases[-1] or row["passed"] != args.rounds:
                 continue
             for key, limit in limits.items():
-                actual = row["median"][key]
+                actual = row[key] if key in row else row["median"][key]
                 if actual > limit:
                     exceeded.append({"path": row["path"], "metric": key, "actual": actual})
                     print(f'{row["path"]} {key} {actual} > {limit}', flush=True)

@@ -4,7 +4,17 @@ import runpy
 import unittest
 from pathlib import Path
 
-coverage = runpy.run_path(str(Path(__file__).with_name("web-perf.py")))["history_coverage"]
+perf = runpy.run_path(str(Path(__file__).with_name("web-perf.py")))
+coverage = perf["history_coverage"]
+
+
+class LatencyTest(unittest.TestCase):
+    def test_nearest_rank_preserves_slow_outliers(self):
+        tail = perf["tail_latency"]
+        rows = [{"data_ms": value} for value in [2723] + list(range(1, 20))]
+        self.assertEqual(tail(rows), {"p95_data_ms": 19, "peak_data_ms": 2723})
+        self.assertEqual(tail(rows[:13])["p95_data_ms"], 2723)
+        self.assertEqual(tail([]), {})
 
 
 def history(samples):
