@@ -115,6 +115,7 @@ type Deps struct {
 	Sources        Sources
 	Incidents      Incidents
 	Investigations Investigations
+	VisibleReports func(context.Context, auth.User) (int, error)
 	Actions        Actions
 	Workflows      Workflows
 	Inspections    Inspections

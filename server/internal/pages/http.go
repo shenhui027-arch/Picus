@@ -171,6 +171,33 @@ func scanSummary(row pgx.Row, p *pageSummary, incidentID **int64, extra ...any) 
 	return row.Scan(append(fields, extra...)...)
 }
 
+// VisibleCount follows the unfiltered gallery, including partially visible pages.
+// Navigation needs only the block permissions, never titles, covers or snapshots.
+func (s *Service) VisibleCount(ctx context.Context, u auth.User) (int, error) {
+	rows, err := s.pool.Query(ctx, `SELECT p.access->'blocks', `+allowedSourceRefs("p.access->'sources'")+`
+		FROM pages p `+sourceJoins+` WHERE p.deleted_at IS NULL AND `+pageScope,
+		rolesOf(u), u.ID, u.Can("admin"))
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var access snapshotAccess
+		var allowed []string
+		if err := rows.Scan(&access.Blocks, &allowed); err != nil {
+			return 0, err
+		}
+		for _, refs := range access.Blocks {
+			if coversRefs(allowed, refs) {
+				total++
+				break
+			}
+		}
+	}
+	return total, rows.Err()
+}
+
 func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 	f, ok := readFilter(r)
 	if !ok {

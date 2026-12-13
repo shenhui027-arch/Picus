@@ -223,8 +223,23 @@ func TestGalleryLifecycle(t *testing.T) {
 		return w
 	}
 	detail := "/api/v1/pages/" + strconv.FormatInt(in.PageID, 10)
+	checkTotal := func(user auth.User, want int) {
+		t.Helper()
+		w := call(200, "GET", "/api/v1/pages", "", user, s.gallery)
+		var gallery galleryResult
+		if err := json.Unmarshal(w.Body.Bytes(), &gallery); err != nil {
+			t.Fatal(err)
+		}
+		total, err := s.VisibleCount(ctx, user)
+		if err != nil || total != gallery.Total || total != want {
+			t.Fatalf("%s: navigation=%d, gallery=%d, want %d, err=%v", user.Username, total, gallery.Total, want, err)
+		}
+	}
+	checkTotal(viewer, 0)
+	checkTotal(owner, 1)
 	call(404, "GET", detail, "", viewer, s.detail)
 	call(200, "PATCH", detail+"/visibility", `{"visibility":"platform"}`, owner, s.visibility)
+	checkTotal(viewer, 1)
 	call(403, "PATCH", detail+"/visibility", `{"visibility":"private"}`, viewer, s.visibility)
 
 	read := call(200, "GET", detail, "", viewer, s.detail)
@@ -260,7 +275,9 @@ func TestGalleryLifecycle(t *testing.T) {
 	}
 	call(204, "DELETE", detail, "", owner, s.remove)
 	call(404, "GET", detail, "", admin, s.detail)
+	checkTotal(admin, 0)
 	call(204, "POST", detail+"/restore", "", admin, s.restore)
+	checkTotal(viewer, 1)
 	call(200, "GET", detail, "", viewer, s.detail)
 	call(204, "DELETE", detail, "", owner, s.remove)
 	if _, err := pool.Exec(ctx, `UPDATE pages SET deleted_at = now() - interval '8 days' WHERE id = $1`, in.PageID); err != nil {
