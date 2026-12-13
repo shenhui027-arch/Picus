@@ -244,6 +244,17 @@ type serviceSnapshotEntry struct {
 	value   *serviceSnapshot
 }
 
+// Only a load (possibly shared by concurrent readers) has these timings.
+// A cache hit must never report the cost of building a previous snapshot.
+type serviceLoadTiming struct {
+	fetch, probe, discovery, historyEdges, historyMiddle, logs, assemble time.Duration
+}
+
+type serviceRead struct {
+	snapshot *serviceSnapshot
+	timing   *serviceLoadTiming
+}
+
 // Cached verdicts are immutable. Sorting and attaching trends only touch response copies.
 type serviceSnapshotCache struct {
 	mu      sync.Mutex
@@ -309,16 +320,21 @@ func (c *serviceSnapshotCache) save(key string, value *serviceSnapshot) {
 	c.entries = append(c.entries, serviceSnapshotEntry{key, time.Now().Add(serviceSnapshotTTL), value})
 }
 
-func (m *Module) loadServiceSnapshot(ctx context.Context, prom v1.API, base config.Component, tr timeRange, fullTrends bool) (*serviceSnapshot, *fetched, error) {
+func (m *Module) loadServiceSnapshot(ctx context.Context, prom v1.API, base config.Component, tr timeRange, fullTrends bool) (serviceRead, *fetched, error) {
+	start := time.Now()
 	data, err := m.fetchServices(ctx, prom, base, tr, fullTrends)
 	if err != nil {
-		return nil, nil, err
+		return serviceRead{}, nil, err
 	}
+	data.timing.fetch = time.Since(start)
+	start = time.Now()
 	items, components, warnings := m.assembleServices(data)
-	return &serviceSnapshot{items: items, components: components, warnings: warnings, trace: traceMetricSet{data.trace, data.alt}}, data, nil
+	data.timing.assemble = time.Since(start)
+	snapshot := &serviceSnapshot{items: items, components: components, warnings: warnings, trace: traceMetricSet{data.trace, data.alt}}
+	return serviceRead{snapshot, &data.timing}, data, nil
 }
 
-func (m *Module) cachedServiceSnapshot(ctx context.Context, prom v1.API, base config.Component, tr timeRange, fullTrends bool) (*serviceSnapshot, error) {
+func (m *Module) cachedServiceSnapshot(ctx context.Context, prom v1.API, base config.Component, tr timeRange, fullTrends bool) (serviceRead, error) {
 	cache := m.serviceSnapshots
 	if cache == nil {
 		value, _, err := m.loadServiceSnapshot(ctx, prom, base, tr, fullTrends)
@@ -328,11 +344,11 @@ func (m *Module) cachedServiceSnapshot(ctx context.Context, prom v1.API, base co
 	directory := activeDialects.Load()
 	key := serviceScope(base, loki, tr, directory) + strconv.FormatBool(fullTrends)
 	if value := cache.read(key); value != nil {
-		return value, nil
+		return serviceRead{snapshot: value}, nil
 	}
 	result := cache.flight.DoChan(key, func() (any, error) {
 		if value := cache.read(key); value != nil {
-			return value, nil
+			return serviceRead{snapshot: value}, nil
 		}
 		// A page change may cancel one client while other requests need the same results.
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.timeout)
@@ -352,17 +368,17 @@ func (m *Module) cachedServiceSnapshot(ctx context.Context, prom v1.API, base co
 		socketsComplete := m.sockets == nil || data.socketsErr == nil
 		if lokiComplete && socketsComplete && data.traceProbeErr == nil && data.historyErr == nil &&
 			!data.errorRateUnavailable && !data.trendUnavailable && loadCtx.Err() == nil && directory == activeDialects.Load() {
-			cache.save(key, value)
+			cache.save(key, value.snapshot)
 		}
 		return value, nil
 	})
 	select {
 	case got := <-result:
 		if got.Err != nil {
-			return nil, got.Err
+			return serviceRead{}, got.Err
 		}
-		return got.Val.(*serviceSnapshot), nil
+		return got.Val.(serviceRead), nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return serviceRead{}, ctx.Err()
 	}
 }

@@ -199,6 +199,8 @@ func (m *Module) present(p Postmortem) Postmortem {
 		at := p.ConfirmedAt.In(loc)
 		p.ConfirmedAt = &at
 	}
+	p.ActionItems = slices.Clone(p.ActionItems)
+	identifyLegacy(p.ActionItems)
 	p.Timeline = slices.Clone(p.Timeline)
 	for i := range p.Timeline {
 		p.Timeline[i].At = p.Timeline[i].At.In(loc)
@@ -274,6 +276,9 @@ func (m *Module) readView(ctx context.Context, tx pgx.Tx, incidentID int64, sel 
 		}
 		pm := m.present(p)
 		v.Postmortem = &pm
+		if selected >= 0 {
+			v.Observations = observeActions(pm.ActionItems, episodes[selected+1:], time.Now().UTC())
+		}
 		if v.Page, err = m.pageRef(ctx, tx, p.ID); err != nil {
 			return View{}, err
 		}
@@ -668,6 +673,9 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, e Editable)
 			if strings.TrimSpace(e.RootCause) == "" {
 				return errRootCause
 			}
+		}
+		if err := prepareActions(ctx, tx, current, e.ActionItems, user, time.Now().UTC()); err != nil {
+			return err
 		}
 		if p, err = update(ctx, tx, id, e, actor(user)); err != nil {
 			return err

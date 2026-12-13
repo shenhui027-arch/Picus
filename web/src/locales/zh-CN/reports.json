@@ -474,14 +474,17 @@
     "openGaps": "待补充的证据",
     "evidenceReview": "取证情况",
     "noEvidenceRows": "暂无证据明细",
-    "crossCheck": "候选核验",
+    "crossCheck": "候选推断",
     "keyEvidence": "关键异常证据",
     "keyChecks": "反证核对",
     "openInvestigation": "查看来源调查 #{{id}}",
     "possibleNoFault": "可能无故障",
     "rejectedRootCause": "已否定的根因候选",
     "rejectedNoFault": "已否定的无故障判断",
-    "investigationComplete": "调查已完成"
+    "investigationComplete": "调查已完成",
+    "overview": "概览",
+    "outline": "报告目录",
+    "observations": "观测记录"
   },
   "diff": {
     "title": "版本差异",
@@ -714,7 +717,9 @@
       "waterfall": "耗时瀑布",
       "log_excerpt": "日志片段",
       "chart": "图表分析"
-    }
+    },
+    "previewEvidence": "查看依据摘要",
+    "returnCitation": "返回引用处"
   },
   "agreement": {
     "top": "与算法首选一致",

@@ -2,8 +2,8 @@ import { BarChart3, ExternalLink, History, Table as TableIcon } from 'lucide-rea
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../../../lib/session';
-import { formatClock } from '../../../../lib/format';
-import { IconButton, Tooltip } from '../../../../ui';
+import { dayKey, formatClock } from '../../../../lib/format';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Tooltip } from '../../../../ui';
 import { cx } from '../../../../ui/cx';
 import { EChart } from '../../../../ui/chart/EChart';
 import { formatMetricValue, formatUnitLabel } from '../../format';
@@ -94,9 +94,12 @@ export default function ChartBlock({
   const { resolveSliceLabel, resolveTimelineEvent } = usePageLabels();
   const { timezone: pageTz, eventLinks, selectedEvent } = usePageRenderContext();
   const linkedEvent = selectedEvent && blockKey && eventLinks?.get(selectedEvent)?.chartKeys.includes(blockKey) ? selectedEvent : undefined;
-  const timeline = linkedEvent ?? (blockKey && eventLinks && [...eventLinks].find(([, link]) => link.chartKeys.includes(blockKey))?.[0]);
+  const events = blockKey && eventLinks ? [...eventLinks].filter(([, link]) => link.chartKeys.includes(blockKey)) : [];
+  const timeline = linkedEvent ?? events[0]?.[0];
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
+  const multipleDays = events.length > 1 && events.some(([event]) => dayKey(event.at, timezone) !== dayKey(events[0][0].at, timezone));
+  const pendingEvent = useRef<(() => void) | undefined>(undefined);
   const [localTable, setLocalTable] = useState(false);
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -182,21 +185,50 @@ export default function ChartBlock({
 
   return (
     <div ref={hostRef} className="flex flex-col gap-2">
-      {timeline && (
-        <button
-          type="button"
-          data-export-hide=""
-          data-timeline-at={timeline.at}
-          onClick={eventLinks?.get(timeline)?.showEvent}
-          className="inline-flex min-h-6 max-w-full items-center gap-1.5 self-start text-left text-xs text-accent-fg hover:underline focus-visible:outline-accent-fg print:hidden"
-        >
-          <History size={13} className="shrink-0" aria-hidden />
-          <span className="shrink-0">{t('blocks.goToTimeline')}</span>
-          <time className="shrink-0 tabular-nums" dateTime={new Date(timeline.at).toISOString()} title={formatClock(timeline.at, timezone, true)}>
-            {formatClock(timeline.at, timezone)}
-          </time>
-          <span className="truncate text-muted">{resolveTimelineEvent(timeline)}</span>
-        </button>
+      {timeline && blockKey && (
+        <div data-export-hide="" className="flex flex-wrap items-center gap-x-3 text-xs print:hidden">
+          <button
+            type="button"
+            data-timeline-at={timeline.at}
+            onClick={() => eventLinks?.get(timeline)?.showEvent(blockKey)}
+            className="inline-flex min-h-7 min-w-0 flex-1 items-center gap-1.5 text-left text-accent-fg hover:underline focus-visible:outline-accent-fg"
+          >
+            <History size={13} className="shrink-0" aria-hidden />
+            <span className="shrink-0">{t('blocks.goToTimeline')}</span>
+            <time className="shrink-0 tabular-nums" dateTime={new Date(timeline.at).toISOString()} title={formatClock(timeline.at, timezone, true)}>
+              {formatClock(timeline.at, timezone)}
+            </time>
+            <span className="truncate text-muted">{resolveTimelineEvent(timeline)}</span>
+          </button>
+          {events.length > 1 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" data-event-picker="" className="min-h-7 text-accent-fg hover:underline focus-visible:outline-accent-fg">
+                  {t('chart.eventsCount', { count: events.length })}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-80"
+                onCloseAutoFocus={event => {
+                  if (!pendingEvent.current) return;
+                  event.preventDefault();
+                  pendingEvent.current();
+                  pendingEvent.current = undefined;
+                }}
+              >
+                {events.map(([event, link]) => (
+                  <DropdownMenuItem key={link.id} onSelect={() => { pendingEvent.current = () => link.showEvent(blockKey); }}
+                    className="items-baseline! py-2 text-xs whitespace-normal">
+                    <time className="shrink-0 tabular-nums text-muted" dateTime={new Date(event.at).toISOString()}>
+                      {formatClock(event.at, timezone, multipleDays)}
+                    </time>
+                    <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">{resolveTimelineEvent(event)}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
       )}
       {showHighlightBar && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-dim">

@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Badge, Button, EmptyState, FilterSelect, IconButton, Input, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { postmortemPath, type ActionRow, type useActionItems } from '../postmortem/api';
+import { ActionFacts } from '../postmortem/FollowUp';
+import { useTimezone } from '../../lib/session';
 import { useIncidentOrigin } from './origin';
 
 function useActionFilter() {
@@ -87,7 +89,7 @@ const wide = 'hidden @[760px]:table-cell';
 
 // A save can reorder the list. Only restore focus when one follow-up still matches.
 function actionKey({ postmortem_id, item }: ActionRow) {
-  return JSON.stringify([postmortem_id, item.text, item.owner, item.due, item.type]);
+  return JSON.stringify(item.id ? [postmortem_id, item.id] : [postmortem_id, item.text, item.owner, item.due, item.type]);
 }
 
 export function ActionItemsTable({ query, status, filtered, reset, returnRow }: {
@@ -100,6 +102,7 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
   const { t } = useTranslation('postmortem');
   const { t: list } = useTranslation('incidents');
   const origin = useIncidentOrigin();
+  const timezone = useTimezone();
   const apply = useActionFilter();
   const retry = () => void query.refetch();
   useEffect(() => {
@@ -142,7 +145,7 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
                 <button type="button" className="relative z-10 min-h-6 max-w-full cursor-pointer text-start text-accent-fg underline-offset-2 hover:underline focus-visible:underline"
                   aria-label={t('followUps.onlyOwner', { owner: name })}
                   onClick={() => apply(status === 'mine' ? 'open' : status, name, true)}>
-                  {name}
+                  {item.owner_kind && <span className="text-muted">{t(`effect.${item.owner_kind}`)} · </span>}{name}
                 </button>
               ) : t('history.unassigned');
               const due = item.due ? <time dateTime={item.due} className="tabular-nums">{item.due}</time> : t('items.noDue');
@@ -152,8 +155,11 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
               const source = episode_number == null
                 ? t('rounds.unassigned', { id: postmortem_id })
                 : t('history.round', { id: incident_id, number: episode_number });
+              const incident = <Link to={`/incidents/${incident_id}`} state={origin}
+                className="relative z-10 text-accent-fg underline-offset-2 hover:underline focus-visible:underline"
+                aria-label={t('effect.original', { id: incident_id })}>{title || t('effect.original', { id: incident_id })}</Link>;
               return (
-                <Tr key={`${postmortem_id}-${index}`} className="relative motion-fast transition-colors hover:bg-panel-2">
+                <Tr key={`${postmortem_id}-${item.id ?? index}`} className="relative motion-fast transition-colors hover:bg-panel-2">
                   <Td className="incident-subject">
                     <Link id={`follow-up-${index}`} to={postmortemPath(incident_id, postmortem_id)} state={origin}
                       onClick={event => {
@@ -168,10 +174,15 @@ export function ActionItemsTable({ query, status, filtered, reset, returnRow }: 
                         <span className="me-2 text-muted">{t('items.evidence')}</span>{item.evidence}
                       </p>
                     )}
+                    {item.status === 'done' && (
+                      <div className="relative z-10 mt-1 w-fit max-w-full cursor-text select-text">
+                        <ActionFacts item={item} observation={row.observation} timezone={timezone} />
+                      </div>
+                    )}
                     <div className="incident-compact">{state}{owner}{due}</div>
-                    <div className="incident-compact">{source} · {title}</div>
+                    <div className="incident-compact">{source} · {incident}</div>
                   </Td>
-                  <Td className={wide}>{source}<div className="incident-meta">{title}</div></Td>
+                  <Td className={wide}>{source}<div className="incident-meta">{incident}</div></Td>
                   <Td className={wide}>{owner}</Td>
                   <Td className={`${wide} text-right`}>{due}</Td>
                   <Td className={`${wide} text-right`}>{state}</Td>

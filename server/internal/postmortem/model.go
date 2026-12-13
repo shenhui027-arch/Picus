@@ -57,9 +57,18 @@ const (
 var ActionTypes = []string{ActionPrevent, ActionMitigate, ActionDetect, ActionProcess}
 
 type ActionItem struct {
-	Text   string `json:"text"`
-	Owner  string `json:"owner"`
-	Status string `json:"status"` // "open" or "done"
+	ID              string     `json:"id,omitempty"`
+	OwnerKind       string     `json:"owner_kind,omitempty"` // user, team, or empty for free text
+	OwnerUserID     int64      `json:"owner_user_id,omitempty"`
+	CompletedAt     *time.Time `json:"completed_at,omitempty"`
+	ObservationDays int        `json:"observation_days,omitempty"`
+	Effect          string     `json:"effect,omitempty"` // effective, ineffective, inconclusive
+	EffectNote      string     `json:"effect_note,omitempty"`
+	ReviewedAt      *time.Time `json:"reviewed_at,omitempty"`
+	ReviewedBy      string     `json:"reviewed_by,omitempty"`
+	Text            string     `json:"text"`
+	Owner           string     `json:"owner"`
+	Status          string     `json:"status"` // "open" or "done"
 	// Type is one of ActionTypes, or "" for items written before types existed.
 	Type string `json:"type,omitempty"`
 	// Due is the deadline as a calendar date (YYYY-MM-DD) in the site zone; "" when none was set.
@@ -68,22 +77,31 @@ type ActionItem struct {
 }
 
 type actionFilter struct {
+	UserID        int64
 	Status, Owner string
 	ExactOwner    bool
 	Today         time.Time
 	Offset        int
 }
 
+type observation struct {
+	EndsAt   time.Time  `json:"ends_at"`
+	Finished bool       `json:"finished"`
+	Count    int        `json:"count"`
+	LatestAt *time.Time `json:"latest_at,omitempty"`
+}
+
 type actionRow struct {
-	IncidentID    int64      `json:"incident_id"`
-	PostmortemID  int64      `json:"postmortem_id"`
-	EpisodeID     *int64     `json:"episode_id"`
-	EpisodeNumber *int       `json:"episode_number"`
-	Title         string     `json:"title"`
-	Service       string     `json:"service"`
-	Item          ActionItem `json:"item"`
-	Overdue       bool       `json:"overdue"`
-	DueSoon       bool       `json:"due_soon"`
+	Observation   *observation `json:"observation,omitempty"`
+	IncidentID    int64        `json:"incident_id"`
+	PostmortemID  int64        `json:"postmortem_id"`
+	EpisodeID     *int64       `json:"episode_id"`
+	EpisodeNumber *int         `json:"episode_number"`
+	Title         string       `json:"title"`
+	Service       string       `json:"service"`
+	Item          ActionItem   `json:"item"`
+	Overdue       bool         `json:"overdue"`
+	DueSoon       bool         `json:"due_soon"`
 }
 
 // Durations are the selected episode's timings, with incident-wide context.
@@ -174,19 +192,20 @@ type HistoryItem struct {
 }
 
 type View struct {
-	History           []HistoryItem    `json:"history"`
-	Postmortem        *Postmortem      `json:"postmortem"`
-	Eligible          bool             `json:"eligible"`
-	LatestEpisodeID   int64            `json:"latest_episode_id"`
-	SelectedEpisodeID *int64           `json:"selected_episode_id"`
-	Episodes          []EpisodeSummary `json:"episodes"`
-	Impact            Impact           `json:"impact"`
-	Durations         *Durations       `json:"durations"` // nil without a postmortem
-	Page              *PageRef         `json:"page"`      // the published postmortem report; nil before its first publication
-	Investigation     *Investigation   `json:"investigation"`
-	Disposal          Disposal         `json:"disposal"`
-	Case              *CaseRef         `json:"case"`
-	AI                AIState          `json:"ai"`
+	Observations      map[string]observation `json:"observations,omitempty"`
+	History           []HistoryItem          `json:"history"`
+	Postmortem        *Postmortem            `json:"postmortem"`
+	Eligible          bool                   `json:"eligible"`
+	LatestEpisodeID   int64                  `json:"latest_episode_id"`
+	SelectedEpisodeID *int64                 `json:"selected_episode_id"`
+	Episodes          []EpisodeSummary       `json:"episodes"`
+	Impact            Impact                 `json:"impact"`
+	Durations         *Durations             `json:"durations"` // nil without a postmortem
+	Page              *PageRef               `json:"page"`      // the published postmortem report; nil before its first publication
+	Investigation     *Investigation         `json:"investigation"`
+	Disposal          Disposal               `json:"disposal"`
+	Case              *CaseRef               `json:"case"`
+	AI                AIState                `json:"ai"`
 }
 
 type Impact struct {

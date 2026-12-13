@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
@@ -29,11 +30,20 @@ func serviceTrendQuery(trace traceMetrics, window string, ids []serviceIdentity)
 	groups := make(map[string][]string)
 	for _, id := range ids {
 		scope := fmt.Sprintf(`service_namespace=%q,deployment_environment=%q`, id.namespace, id.environment)
-		groups[scope] = append(groups[scope], regexp.QuoteMeta(id.name))
+		groups[scope] = append(groups[scope], id.name)
 	}
 	parts := make([]string, 0, len(groups))
 	for _, scope := range slices.Sorted(maps.Keys(groups)) {
-		selector := fmt.Sprintf(`%s,%s,%s=~%q`, traceInboundKinds, scope, trace.service, strings.Join(groups[scope], "|"))
+		names := groups[scope]
+		var selector string
+		if len(names) == 1 {
+			selector = fmt.Sprintf(`%s,%s,%s=%q`, traceInboundKinds, scope, trace.service, names[0])
+		} else {
+			for i, name := range names {
+				names[i] = regexp.QuoteMeta(name)
+			}
+			selector = fmt.Sprintf(`%s,%s,%s=~%q`, traceInboundKinds, scope, trace.service, strings.Join(names, "|"))
+		}
 		parts = append(parts, serviceErrorRate(trace, selector, window))
 	}
 	return strings.Join(parts, " or ")
@@ -80,10 +90,7 @@ type serviceTrendCache struct {
 	flight singleflight.Group
 }
 
-func (m *Module) pageTrends(ctx context.Context, prom v1.API, tr timeRange, snapshot *serviceSnapshot, page []serviceItem) bool {
-	if len(page) == 0 {
-		return true
-	}
+func (m *Module) pageTrends(ctx context.Context, prom v1.API, tr timeRange, snapshot *serviceSnapshot, page []serviceItem) (*time.Duration, bool) {
 	ids := make([]serviceIdentity, len(page))
 	for i, item := range page {
 		ids[i] = serviceIdentity{item.Namespace, item.Environment, item.Name}
@@ -103,9 +110,11 @@ func (m *Module) pageTrends(ctx context.Context, prom v1.API, tr timeRange, snap
 		}
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.timeout)
 		defer cancel()
+		start := time.Now()
 		points, err := m.serviceTrends(loadCtx, prom, tr, snapshot.trace, missing)
+		elapsed := time.Since(start)
 		if err != nil {
-			return nil, err
+			return &elapsed, err
 		}
 		cache.mu.Lock()
 		defer cache.mu.Unlock()
@@ -117,12 +126,13 @@ func (m *Module) pageTrends(ctx context.Context, prom v1.API, tr timeRange, snap
 				cache.points[id] = points[id]
 			}
 		}
-		return nil, nil
+		return &elapsed, nil
 	})
 	select {
 	case got := <-result:
+		elapsed, _ := got.Val.(*time.Duration)
 		if got.Err != nil {
-			return false
+			return elapsed, false
 		}
 		cache.mu.Lock()
 		defer cache.mu.Unlock()
@@ -131,8 +141,8 @@ func (m *Module) pageTrends(ctx context.Context, prom v1.API, tr timeRange, snap
 				page[i].Trend = trend
 			}
 		}
-		return true
+		return elapsed, true
 	case <-ctx.Done():
-		return false
+		return nil, false
 	}
 }

@@ -16,6 +16,12 @@ metadata:
 先用 `get_service_overview` 咨询 `trace_metrics`，将下面的指标名、服务标签和匹配器占位符替换为它返回的字段。直方图的 `duration_unit=ms` 时，把分位数除以 1000 再报秒数。
 服务 P99 或平均延迟升高、用户感觉变慢，但不一定伴随报错。
 
+## 先划分故障轮次
+
+以本轮告警开始时间为界，分别列出异常、恢复和再次异常的时间。上轮的异常先后顺序只能提出假设，不能替本轮确认根因。核对共同依赖的各调用方是否独立恢复、本轮慢请求是否实际经过该依赖、耗时是否落在对应调用区间。
+
+若本轮只有调用方复发，下游观测正常或缺失，把与上轮不一致的信号列为反证，区分“采样正常”和“没有采样”。缺少本轮请求级证据或独立验证时，提交 `inconclusive`，说明还需要哪段链路或哪项分解。即使能解释上轮，也不能用上轮的根因替代本轮结论。
+
 ## 步骤
 1. 用 `get_service_overview(service=<服务>)` 取 `p99_seconds`、`rps`、`error_rate` 和 `instances`。同名服务按 `namespace`、`environment` 选定部署。
 2. 用 `query_promql` 看 P99 秒数：`histogram_quantile(0.99, sum by (le) (rate(<span_duration>{<service_label>="<服务>",service_namespace="<命名空间>",deployment_environment="<环境>",<inbound_matcher>}[5m])))`。未设置的命名空间或环境用空值。需要按接口比较时，把 `sum by (le)` 改为 `sum by (le, span_name)`。

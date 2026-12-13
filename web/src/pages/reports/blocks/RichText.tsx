@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Expand, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../../ui';
@@ -13,7 +13,7 @@ export interface RefSourceMeta {
   kind: string;
   finding?: string;
   state?: string;
-  inspect?: () => void;
+  inspect?: (origin?: HTMLElement) => void;
   openRecord?: () => void;
   chart?: { key: string; title: string; open: () => void };
   summaryOnly?: boolean;
@@ -25,7 +25,7 @@ export interface TimelineLink {
   id: number;
   chartKeys: string[];
   showChart: () => void;
-  showEvent: () => void;
+  showEvent: (key: string) => void;
 }
 
 export interface PageRenderContextValue {
@@ -36,6 +36,7 @@ export interface PageRenderContextValue {
   timezone?: string;
   onInspectRef?: (ref: string) => void;
   highlightedEvidence?: { row: EvidenceRowData };
+  citation?: { row: EvidenceRowData; origin: HTMLElement };
   eventLinks?: Map<TimelineEvent, TimelineLink>;
   selectedEvent?: TimelineEvent;
   staticMode?: boolean;
@@ -98,35 +99,41 @@ export function InterpolatedText({
 }
 
 /** A snapshot source can outlive the corresponding evidence, including on the incident page. */
-export function referenceAction(ref: string, meta?: RefSourceMeta, onInspectRef?: (ref: string) => void) {
+export function referenceAction(ref: string, meta?: RefSourceMeta, onInspectRef?: (ref: string) => void, origin?: RefObject<HTMLElement | null>) {
   if (onInspectRef && (meta?.evidence || meta?.finding !== undefined)) return () => onInspectRef(ref);
-  return meta?.inspect;
+  const inspect = meta?.inspect;
+  return inspect && (() => inspect(origin?.current ?? undefined));
 }
 
 /** Keep a single reading target per citation group, including on narrow screens. */
 export function RefChips({
   refs,
   sourceRow = false,
+  direct = false,
   compact = false,
   className,
 }: {
   refs?: string[] | null;
   sourceRow?: boolean;
+  direct?: boolean;
   compact?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation('reports');
-  const { sources, refIndexMap, onInspectRef, staticMode } = usePageRenderContext();
+  const { sources, refIndexMap, onInspectRef, staticMode, investigation } = usePageRenderContext();
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const selection = useRef<(() => void) | undefined>(undefined);
   if (!refs?.length || staticMode) return null;
   const unique = [...new Set(refs.filter(ref => ref && !ref.startsWith('workflow_step:')))];
   if (!unique.length) return null;
 
   const inspectLabel = t(sourceRow ? 'blocks.openRecord' : 'blocks.clickToInspectRef');
-  const actionFor = (ref: string) => sourceRow ? sources.get(ref)?.openRecord : referenceAction(ref, sources.get(ref), onInspectRef);
+  const actionFor = (ref: string) => sourceRow ? sources.get(ref)?.openRecord
+    : referenceAction(ref, sources.get(ref), onInspectRef, trigger);
+  const inline = investigation && !sourceRow && !direct && !onInspectRef && unique.some(ref => sources.get(ref)?.evidence);
   const first = unique[0];
   const index = refIndexMap ? refIndexMap.get(first) : /^(?:m\d+:)?E(\d+)$/.exec(first)?.[1];
   const single = unique.length === 1;
@@ -141,7 +148,7 @@ export function RefChips({
   );
 
   const inspect = single && actionFor(first);
-  if (inspect) {
+  if (inspect && !inline) {
     const meta = sources.get(first);
     const finding = meta?.evidence ? formatFinding(meta.evidence) : meta?.finding;
     return (
@@ -152,7 +159,7 @@ export function RefChips({
           <span className="text-accent-fg">{inspectLabel}</span>
         </span>
       }>
-        <button type="button" data-export-hide="" className={triggerClass} onClick={inspect}
+        <button ref={trigger} type="button" data-export-hide="" className={triggerClass} onClick={inspect}
           aria-label={`${label} · ${first} · ${inspectLabel}`}>
           {caption}
         </button>
@@ -160,19 +167,20 @@ export function RefChips({
     );
   }
 
-  const title = t('blocks.allRefs', { count: unique.length });
+  const title = inline && single ? t('blocks.previewEvidence') : t('blocks.allRefs', { count: unique.length });
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" data-export-hide="" className={cx(triggerClass, 'group/ref')}
-          aria-label={single ? `${label} · ${first}` : label}>
+        <button ref={trigger} type="button" data-export-hide="" className={cx(triggerClass, 'group/ref')}
+          aria-label={single ? [label, first, inline && t('blocks.previewEvidence')].filter(Boolean).join(' · ') : label}>
           {caption}
           <ChevronDown size={12} aria-hidden className="motion-fast transition-transform group-data-[state=open]/ref:rotate-180" />
         </button>
       </PopoverTrigger>
       <PopoverContent
         aria-label={title}
-        className="flex max-h-[min(24rem,var(--radix-popover-content-available-height))] w-80 flex-col p-1.5"
+        data-inline-evidence={inline || undefined}
+        className="flex max-h-[min(26rem,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] flex-col p-1.5 [overflow-wrap:anywhere]"
         onCloseAutoFocus={event => {
           if (!selection.current) return;
           event.preventDefault();
@@ -180,7 +188,15 @@ export function RefChips({
           selection.current = undefined;
         }}
       >
-        <p className="m-0 border-b border-line px-2 py-1.5 text-[12px] font-medium text-muted">{title}</p>
+        <div className="flex items-center justify-between gap-2 border-b border-line px-2 py-1.5 text-xs font-medium text-muted">
+          {title}
+          {inline && (
+            <button type="button" data-return-citation="" onClick={() => setOpen(false)}
+              className="min-h-7 text-accent-fg hover:underline focus-visible:outline-accent-fg">
+              {t('blocks.returnCitation')}
+            </button>
+          )}
+        </div>
         <ul className="m-0 min-h-0 list-none divide-y divide-line overflow-y-auto overscroll-contain p-0">
           {unique.map(ref => {
             const meta = sources.get(ref);
@@ -194,7 +210,13 @@ export function RefChips({
                   <code className="break-all text-[12px] text-fg">{ref}</code>
                   {meta?.kind && <span className="break-words text-muted">{toolLabel(meta.kind)}</span>}
                 </span>
-                {finding && <span className="line-clamp-3 break-words text-muted">{finding}</span>}
+                {inline && meta?.evidence && (
+                  <span className="font-medium text-muted">{t(`evidence.state.${meta.evidence.state}`, { defaultValue: meta.evidence.state })}</span>
+                )}
+                {finding && <span className={inline ? 'whitespace-pre-wrap text-[13px] leading-5 text-fg' : 'line-clamp-3 break-words text-muted'}>{finding}</span>}
+                {inline && meta?.evidence?.summary && meta.evidence.summary !== finding && (
+                  <span className="my-1 whitespace-pre-wrap text-muted">{meta.evidence.summary}</span>
+                )}
                 {meta?.summaryOnly && <span className="text-muted">{t('blocks.summaryOnly')}</span>}
                 {action ? (
                   <span className="inline-flex items-center gap-1 text-accent-fg">
@@ -209,6 +231,7 @@ export function RefChips({
                 {action ? (
                   <button
                     type="button"
+                    data-open-evidence={inline ? ref : undefined}
                     className={cx(rowClass, 'cursor-pointer rounded hover:bg-panel-2 focus-visible:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-fg')}
                     onClick={() => {
                       selection.current = action;

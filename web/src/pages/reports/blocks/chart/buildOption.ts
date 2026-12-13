@@ -1121,20 +1121,18 @@ function buildLineOrAreaOption(
               return header ? `${safeRichText(header)}\n${lines.join('\n')}` : lines.join('\n');
             },
           },
-      legend: showBottomLegend
-        ? {
-            bottom: 0,
-            left: 0,
-            type: 'scroll',
-            itemWidth: 12,
-            itemHeight: 2,
-            selected,
-            textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
-          }
-        : hiddenSeries && hiddenSeries.size > 0
-          ? { show: false, selected }
-          : undefined,
-      visualMap: visualMaps.length === 1 ? visualMaps[0] : visualMaps.length > 1 ? visualMaps : undefined,
+      ...(showBottomLegend ? {
+        legend: {
+          bottom: 0,
+          left: 0,
+          type: 'scroll',
+          itemWidth: 12,
+          itemHeight: 2,
+          selected,
+          textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
+        },
+      } : hiddenSeries?.size ? { legend: { show: false, selected } } : {}),
+      ...(visualMaps.length ? { visualMap: visualMaps.length === 1 ? visualMaps[0] : visualMaps } : {}),
       grid: isSinglePanel ? grids[0] : grids,
       xAxis: isSinglePanel ? xAxes[0] : xAxes,
       yAxis: isSinglePanel ? yAxes[0] : yAxes,

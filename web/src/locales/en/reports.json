@@ -479,14 +479,17 @@
     "openGaps": "Missing evidence",
     "evidenceReview": "Evidence",
     "noEvidenceRows": "No evidence details available",
-    "crossCheck": "Cross-checks",
+    "crossCheck": "Hypotheses",
     "keyEvidence": "Key abnormal evidence",
     "keyChecks": "Refutation checks",
     "openInvestigation": "View source investigation #{{id}}",
     "possibleNoFault": "Possibly no fault",
     "rejectedRootCause": "Rejected root cause candidate",
     "rejectedNoFault": "Rejected no-fault finding",
-    "investigationComplete": "Investigation complete"
+    "investigationComplete": "Investigation complete",
+    "overview": "Overview",
+    "outline": "Report sections",
+    "observations": "Observations"
   },
   "diff": {
     "title": "Version diff",
@@ -719,7 +722,9 @@
       "waterfall": "Latency waterfall",
       "log_excerpt": "Log excerpt",
       "chart": "Chart"
-    }
+    },
+    "previewEvidence": "Preview evidence",
+    "returnCitation": "Back to citation"
   },
   "agreement": {
     "top": "Matches top pick",

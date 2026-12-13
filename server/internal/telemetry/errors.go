@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -175,7 +176,8 @@ func ConnectionCause(err error) string {
 	var netErr net.Error
 	text := strings.ToLower(err.Error())
 	switch {
-	case errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(text, "connection refused"):
+	// Winsock returns WSAECONNREFUSED, distinct from Go's synthetic Windows ECONNREFUSED.
+	case errors.Is(err, syscall.ECONNREFUSED) || (runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10061))) || strings.Contains(text, "connection refused"):
 		return "refused"
 	case errors.As(err, &dns):
 		return "dns"

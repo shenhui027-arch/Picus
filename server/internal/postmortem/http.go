@@ -18,6 +18,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	const base = "/api/v1/postmortems"
 	r.Handle("GET "+base+"/status", "viewer", m.statuses)
 	r.Handle("GET "+base+"/action-items", "viewer", m.actionItems)
+	r.Handle("GET "+base+"/action-owners", "operator", m.actionOwners)
 	r.Handle("GET "+base+"/incident/{incidentID}", "viewer", m.byIncident)
 	r.Handle("POST "+base, "operator", m.handleCreate)
 	r.Handle("PUT "+base+"/{id}", "operator", m.handlePut)
@@ -101,6 +102,7 @@ func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, user auth.U
 		}
 		filter.Status = "open"
 		filter.Owner = username
+		filter.UserID = user.ID
 		filter.ExactOwner = true
 	} else if query.Has("owner_exact") {
 		switch query.Get("owner_exact") {
