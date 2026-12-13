@@ -236,6 +236,17 @@ it('auto-collapses lowest-traffic secondary systems when width overflows, skippi
   expect(buildFlowLayout(proj, { ...folded, measured: expanded.result.nodes })).toEqual(buildFlowLayout(proj, folded));
   expect(pickAutoCollapsedSystems(proj, { width: 900, height: 720 }, { x: 20, top: 28, bottom: 28 }, 'lo-3').size).toBe(0);
 
+  // Folding just one of two equally long lanes cannot save a column. A later
+  // probe must still consider both, while the busiest lane stays expanded.
+  const tied = projectFlowMap({
+    ...map,
+    systems: [...map.systems, { ...map.systems[1], id: 'sys-mid', entry_ids: ['mid-0'] }],
+    components: [...map.components, ...Array.from({ length: 6 }, (_, i) => mk(`mid-${i}`, 'sys-mid', i))],
+    links: [...map.links, ...Array.from({ length: 5 }, (_, i) => mkLink(`mid-${i}`, `mid-${i + 1}`, 2))],
+  }, { selectedSystem: 'all', enabledKinds: new Set(['service']), showWeak: true });
+  expect(pickAutoCollapsedSystems(tied, { width: 900, height: 720 }, { x: 20, top: 28, bottom: 28 }))
+    .toEqual(new Set(['sys-lo', 'sys-mid']));
+
   // Abnormal secondary lane stays expanded so the fault remains visible.
   const abnormalMap: MapView = {
     ...map,
