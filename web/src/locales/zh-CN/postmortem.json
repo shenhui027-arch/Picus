@@ -48,8 +48,7 @@
     "disposal": "处置",
     "actionItems": "后续改进",
     "lessons": "经验",
-    "phase": "阶段",
-    "incidentDisposal": "事件全部处置"
+    "phase": "阶段"
   },
   "impact": {
     "services": "受影响的服务",
@@ -168,5 +167,19 @@
     "phase": "时间线阶段无效",
     "type": "改进措施类型无效",
     "due": "期限要是有效日期"
+  },
+  "rounds": {
+    "choose": "选择复盘轮次",
+    "number": "第 {{number}} 轮",
+    "unassigned": "未归属复盘 #{{id}}",
+    "empty": "未复盘",
+    "noReview": "本轮尚未复盘",
+    "readOnly": "这份复盘没有明确的轮次，只能查看。",
+    "compare": "比较轮次",
+    "with": "对比{{round}}",
+    "close": "结束比较",
+    "saved": "比较已保存的复盘",
+    "field": "项目",
+    "latest": "查看最新轮次"
   }
 }

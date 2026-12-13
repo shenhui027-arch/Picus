@@ -113,11 +113,22 @@ export interface DisposalRun {
   finished_at: string | null;
 }
 
+export interface EpisodeSummary {
+  episode_id: number | null;
+  episode_number: number | null;
+  started_at: string | null;
+  ended_at: string | null;
+  postmortem_id: number | null;
+  status: PostmortemStatus | null;
+}
+
 export interface PostmortemView {
+  selected_episode_id: number | null;
+  episodes: EpisodeSummary[];
   postmortem: Postmortem | null;
   /** Latest incident episode observed by this reader, regardless of the reviewed episode. */
   latest_episode_id: number;
-  /** The incident is resolved or closed, so a postmortem may be started. False with a postmortem present: the incident was reopened. */
+  /** The event is over and this selection can be reviewed. Unassigned history is read-only. */
   eligible: boolean;
   impact: { started_at: string; ended_at: string | null; duration_seconds: number | null };
   durations: Durations | null;
@@ -129,25 +140,48 @@ export interface PostmortemView {
   ai: { model_configured: boolean };
 }
 
-const viewKey = (incidentId: number) => ['postmortems', 'incident', incidentId];
+export function postmortemPath(incidentId: number, id?: number) {
+  return `/incidents/${incidentId}?tab=postmortem${id ? `&postmortem_id=${id}` : ''}`;
+}
 
-const fetchView = (incidentId: number) => api<PostmortemView>(`/postmortems/incident/${incidentId}`);
+export function reviewSelection(params: URLSearchParams) {
+  const selection = new URLSearchParams();
+  for (const name of ['episode_id', 'postmortem_id']) {
+    for (const value of params.getAll(name)) selection.append(name, value);
+  }
+  return selection.toString();
+}
 
-export function usePostmortemView(incidentId: number, enabled = true) {
+export function episodeSelection(episode: EpisodeSummary) {
+  return episode.episode_id === null ? `postmortem_id=${episode.postmortem_id}` : `episode_id=${episode.episode_id}`;
+}
+
+const viewKey = (incidentId: number, selection = '') =>
+  ['postmortems', 'incident', incidentId, ...(selection ? [selection] : [])];
+
+const fetchView = (incidentId: number, selection: string) =>
+  api<PostmortemView>(`/postmortems/incident/${incidentId}${selection ? '?' + selection : ''}`);
+
+export function usePostmortemView(incidentId: number, selection: string, enabled = true) {
+  const client = useQueryClient();
   return useQuery({
-    queryKey: viewKey(incidentId),
-    queryFn: () => fetchView(incidentId),
+    queryKey: viewKey(incidentId, selection),
+    initialData: () => {
+      const latest = client.getQueryData<PostmortemView>(viewKey(incidentId));
+      return latest?.postmortem && selection === `postmortem_id=${latest.postmortem.id}` ? latest : undefined;
+    },
+    queryFn: () => fetchView(incidentId, selection),
     enabled: enabled && incidentId > 0,
     retry: false,
   });
 }
 
-/** Fetches the view afresh, ignoring the cache, and puts it there. */
-export function useReloadPostmortem(incidentId: number) {
+/** Reload the reviewed record even if the incident has reopened since the editor loaded. */
+export function useReloadPostmortem(incidentId: number, id: number) {
   const client = useQueryClient();
   return async () => {
-    const view = await fetchView(incidentId);
-    client.setQueryData(viewKey(incidentId), view);
+    const view = await fetchView(incidentId, `postmortem_id=${id}`);
+    client.setQueriesData<PostmortemView>({ queryKey: viewKey(incidentId) }, old => old?.postmortem?.id === id ? view : old);
     void client.invalidateQueries({ queryKey: ['postmortems', 'status'] });
     return view;
   };
@@ -159,7 +193,7 @@ export function usePostmortemStatuses(incidentIds: number[]) {
   return useQuery({
     queryKey: ['postmortems', 'status', ids],
     queryFn: async () => {
-      const result = await api<{ items: { incident_id: number; status: PostmortemStatus; previous: boolean }[] }>(`/postmortems/status?incident_ids=${ids.join(',')}`);
+      const result = await api<{ items: { incident_id: number; postmortem_id: number; status: PostmortemStatus; previous: boolean }[] }>(`/postmortems/status?incident_ids=${ids.join(',')}`);
       return new Map(result.items.map(item => [item.incident_id, item]));
     },
     enabled: ids.length > 0,
@@ -181,7 +215,12 @@ function useViewMutation<T>(incidentId: number, request: (input: T) => Promise<P
       }
     },
     onSuccess: view => {
-      client.setQueryData(viewKey(incidentId), view);
+      // A late response belongs only to the record it wrote. Other rounds refresh their marks.
+      const key = viewKey(incidentId);
+      const id = view.postmortem?.id;
+      client.setQueriesData<PostmortemView>({ queryKey: key }, old =>
+        old && (old.postmortem?.id === id || (!old.postmortem && old.selected_episode_id === view.selected_episode_id)) ? view : old);
+      void client.invalidateQueries({ queryKey: key });
       void client.invalidateQueries({ queryKey: ['postmortems', 'status'] });
       void client.invalidateQueries({ queryKey: ['knowledge'] });
     },
@@ -189,7 +228,11 @@ function useViewMutation<T>(incidentId: number, request: (input: T) => Promise<P
 }
 
 export function useCreatePostmortem(incidentId: number) {
-  return useViewMutation<number>(incidentId, latestEpisodeId => api<PostmortemView>('/postmortems', { method: 'POST', body: { incident_id: incidentId, latest_episode_id: latestEpisodeId } }));
+  return useViewMutation<Pick<PostmortemView, 'latest_episode_id' | 'selected_episode_id'>>(incidentId, view =>
+    api<PostmortemView>('/postmortems', {
+      method: 'POST',
+      body: { incident_id: incidentId, latest_episode_id: view.latest_episode_id, episode_id: view.selected_episode_id },
+    }));
 }
 
 export function useSavePostmortem(incidentId: number) {
