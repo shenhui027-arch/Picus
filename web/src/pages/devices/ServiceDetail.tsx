@@ -19,9 +19,10 @@ import {
   type ApmCoverage,
   type ApmServiceSelector,
 } from '../telemetry/apmApi';
-import { defaultRangeSeconds, errorMessage, parseRangeSeconds, rangeToIso, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
+import { defaultRangeSeconds, errorMessage, fixedRange, parseRangeSeconds, rangeToIso, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
 import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
+import { serviceContext, serviceTopologyHref } from '../telemetry/serviceContext';
 import { reasonText } from '../topology/format';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
 import { AssetHeader, Crumbs, JumpLink, Missing, NodeStatus, ObservedTime, Rows, sourceText, TypeChip } from './blocks';
@@ -44,7 +45,10 @@ export function ServiceDetail() {
   const { t } = useTranslation(['devices', 'topology']);
   const id = Number(useParams().id);
   const query = useService(id);
-  const crumbs = [{ label: t('service.list'), to: '/services' }];
+  const [params] = useSearchParams();
+  const search = serviceContext(params).toString();
+  const list = search ? `/services?${search}` : '/services';
+  const crumbs = [{ label: t('service.list'), to: list }];
 
   if (query.data) {
     const { service, now } = query.data;
@@ -65,7 +69,7 @@ export function ServiceDetail() {
         </div>
       ) : missing || !Number.isInteger(id) || id <= 0 ? (
         <Panel>
-          <EmptyState icon={<Server size={18} strokeWidth={1.8} />} title={t('service.notFound')} action={<Link to="/services" className={buttonClass()}>{t('service.backToList')}</Link>} />
+          <EmptyState icon={<Server size={18} strokeWidth={1.8} />} title={t('service.notFound')} action={<Link to={list} className={buttonClass()}>{t('service.backToList')}</Link>} />
         </Panel>
       ) : (
         <Panel>
@@ -80,6 +84,7 @@ function ServiceMetadata({ service, now, coverage, coverageError, retry }: {
   service: Service; now: string; coverage?: ApmCoverage; coverageError: Error | null; retry: () => void;
 }) {
   const { t } = useTranslation(['devices', 'topology', 'telemetry']);
+  const [params] = useSearchParams();
   const sources = (service.sources ?? []).map(sourceText);
   const callerOnly = service.reason?.code === 'not_traced' && service.sources?.includes('traces');
   return (
@@ -95,7 +100,7 @@ function ServiceMetadata({ service, now, coverage, coverageError, retry }: {
         {
           label: t('service.application'),
           value: service.application && (
-            <Link to={`/topology?node=${service.application.id}`} className="motion-fast font-mono text-xs text-accent-fg transition-colors hover:text-accent-text">{service.application.name}</Link>
+            <Link to={serviceTopologyHref(service.application.id, params)} className="motion-fast font-mono text-xs text-accent-fg transition-colors hover:text-accent-text">{service.application.name}</Link>
           ),
         },
         { label: t('middleware.columns.sources'), value: sources.length ? sources.join(t('topology:list.separator')) : null },
@@ -130,10 +135,11 @@ function ServiceMetadata({ service, now, coverage, coverageError, retry }: {
 
 function RelationRow({ relation }: { relation: AssetRelation }) {
   const { t } = useTranslation(['devices', 'topology']);
+  const [params] = useSearchParams();
   const { node } = relation;
   return (
     <li className="border-t border-panel-2 first:border-t-0">
-      <Link to={nodeHref(node)} data-quiet-focus className="group motion-fast flex items-center gap-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2">
+      <Link to={nodeHref(node, params)} data-quiet-focus className="group motion-fast flex items-center gap-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2">
         <TypeChip node={node} />
         <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-fg">{node.name}</span>
         {(relation.stale || node.stale) && <Badge tone="warn">{t('middleware.stale')}</Badge>}
@@ -169,6 +175,7 @@ function Changes({ id }: { id: number }) {
 
 function Jumps({ service, range }: { service: Service; range: TimeRange }) {
   const { t } = useTranslation('devices');
+  const [params] = useSearchParams();
   const traceMetrics = useTelemetryConfig().data?.trace_metrics;
   const traced = (service.sources ?? []).includes('traces');
   const context = { namespace: service.namespace, environment: service.environment, from: range.start, to: range.end };
@@ -183,7 +190,7 @@ function Jumps({ service, range }: { service: Service; range: TimeRange }) {
       <JumpLink to={traced ? tracesHref(service.name, undefined, { ...context, serviceScope: true }) : null} reason={t('service.jump.tracesNone')}>
         <GitBranch size={14} aria-hidden />{t('service.jump.traces')}
       </JumpLink>
-      <JumpLink to={`/topology?node=${service.id}`}>
+      <JumpLink to={serviceTopologyHref(service.id, params)}>
         <Waypoints size={14} aria-hidden />{t('middleware.jump.topology')}
       </JumpLink>
     </div>
@@ -194,7 +201,18 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
   const { t } = useTranslation(['devices', 'topology', 'telemetry']);
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
-  const [zoomRange, setZoomRange] = useState<TimeRange | undefined>(undefined);
+  const zoomRange = fixedRange(params.get('from'), params.get('to'));
+  const setZoomRange = (window?: TimeRange) => {
+    const next = new URLSearchParams(params);
+    if (window) {
+      next.set('from', String(window.start));
+      next.set('to', String(window.end));
+    } else {
+      next.delete('from');
+      next.delete('to');
+    }
+    setParams(next, { replace: true, state });
+  };
   const { range, seconds, setSeconds } = useTimeRange(parseRangeSeconds(params.get('range')), zoomRange);
   const [templateEndpoint, setTemplateEndpoint] = useState<string | undefined>(undefined);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -249,10 +267,11 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
   usePageSubject(subject);
 
   const handleRangeChange = (nextSeconds: number) => {
-    setZoomRange(undefined);
     setSeconds(nextSeconds);
     setParams(prev => {
       const next = new URLSearchParams(prev);
+      next.delete('from');
+      next.delete('to');
       if (nextSeconds === defaultRangeSeconds) next.delete('range');
       else next.set('range', String(nextSeconds));
       return next;

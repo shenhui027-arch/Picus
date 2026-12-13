@@ -10,15 +10,7 @@ import { fromFieldValue, toFieldValue } from '../../lib/zone';
 import { useIsAdmin, useTimezone } from '../../lib/session';
 import { Button, buttonClass, EmptyState, IconButton, Input, Popover, PopoverContent, PopoverTrigger, Tooltip, type Tone } from '../../ui';
 import { defaultRangeSeconds, rangePresets, type TimeRange } from './query';
-export { defaultRangeSeconds, parseRangeSeconds, queryString, rangePresets, type TimeRange } from './query';
-
-/** An absolute window from `?from=&to=` (Unix seconds); undefined unless both are whole and in order. */
-export function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
-  if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
-  const start = Number(from);
-  const end = Number(to);
-  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end && end <= 8_640_000_000_000 ? { start, end } : undefined;
-}
+export { defaultRangeSeconds, fixedRange, parseRangeSeconds, queryString, rangePresets, type TimeRange } from './query';
 
 /** The server refuses a window wider than this. */
 export const maxRangeSeconds = 31 * 24 * 60 * 60;

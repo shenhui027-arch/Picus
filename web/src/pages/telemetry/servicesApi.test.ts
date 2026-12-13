@@ -75,3 +75,16 @@ it('distinguishes zero inbound traffic from unobserved traffic and unavailable m
   }
   expect(serviceStatusKey({ status: 'down', reason_code: 'service_offline' })).toBe('down');
 });
+
+it('preloads a fixed service window using its original end even when opening the link later', async () => {
+  const client = new QueryClient();
+  const fetchApi = vi.fn(async (_path: string) => Response.json({ items: [] }));
+  vi.stubGlobal('fetch', fetchApi);
+  vi.stubGlobal('document', { hidden: false });
+  const search = '?range=21600&from=1000&to=1300&q=checkout';
+  preloadServicePage(client, search, 50000);
+  await client.fetchQuery(servicePageQuery({ start: 1000, end: 1300 }, serviceFilters(new URLSearchParams(search))));
+  expect(fetchApi).toHaveBeenCalledOnce();
+  const params = new URL(fetchApi.mock.calls[0][0], 'http://localhost').searchParams;
+  expect(Object.fromEntries(params)).toMatchObject({ start: '1000', end: '1300', q: 'checkout' });
+});

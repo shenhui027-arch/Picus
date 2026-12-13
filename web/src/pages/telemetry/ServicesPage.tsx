@@ -1,4 +1,4 @@
-import { createContext, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, memo, startTransition, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Layers, Pause, Play, Plug, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -7,11 +7,12 @@ import { ApiError, errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { AskAssistant, Badge, Button, Drawer, EmptyState, FilterSelect, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type Tone } from '../../ui';
+import { AskAssistant, Badge, Button, Drawer, EmptyState, FilterBox, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation } from './apmApi';
-import { defaultRangeSeconds, formatDuration, formatPercent, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
+import { defaultRangeSeconds, fixedRange, formatDuration, formatPercent, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, serviceSamplesQuery, tracesHref } from './links';
 import { identityKey, servicePageQuery, ServiceRangeEnd, serviceFilters, serviceStatusKey, serviceStatusKeys, type ServiceDependency, type ServicePage, type ServiceSortKey, type ServiceStatus, type ServiceStatusKey, type ServiceSummary, type ServiceTrendWindow } from './servicesApi';
+import { serviceContext } from './serviceContext';
 import { ServiceTrend } from './ServiceTrend';
 import { ServiceComponents } from './ServiceComponents';
 import { serviceEntriesQuery } from '../devices/api';
@@ -253,16 +254,16 @@ function ServiceStats({ data }: { data: ServicePage }) {
 }
 
 // The asset lookup finishes after the metrics. Only links need to re-render when it resolves.
-const ServicePages = createContext<ReadonlyMap<string, number>>(new Map());
+const ServicePages = createContext<{ pages: ReadonlyMap<string, number>; from: string; search: string; fixed?: TimeRange } | null>(null);
 
 function ServiceLink({ service, seconds }: { service: ServiceSummary; seconds: number }) {
-  const { pathname, search } = useLocation();
   const { name, namespace, environment } = service;
-  const id = useContext(ServicePages).get(identityKey(service));
+  const { pages, from, search, fixed } = useContext(ServicePages)!;
+  const id = pages.get(identityKey(service));
   return (
     <Link
-      to={id ? `/services/${id}?range=${seconds}` : tracesHref(name, seconds, { namespace, environment, serviceScope: true })}
-      state={id ? { from: pathname + search, rowId: id } : undefined}
+      to={id ? `/services/${id}?${search}` : tracesHref(name, seconds, { namespace, environment, serviceScope: true, from: fixed?.start, to: fixed?.end })}
+      state={id ? { from, rowId: id } : undefined}
       className="min-w-0 font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg"
     >{name}</Link>
   );
@@ -374,8 +375,8 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
 });
 
 // Resolving asset links should not render the filters, statistics and table header again.
-const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metrics, timeZone, config, origin, placeholder }:
-  Omit<ServiceCellProps, 'service' | 'assistantRange' | 'labels'> & { rows: ServiceSummary[]; origin: AssetOrigin; placeholder: boolean }) {
+const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metrics, timeZone, config, origin, placeholder, frozen }:
+  Omit<ServiceCellProps, 'service' | 'assistantRange' | 'labels'> & { rows: ServiceSummary[]; origin: AssetOrigin; placeholder: boolean; frozen: boolean }) {
   const { t } = useTranslation('telemetry');
   const labels = useMemo(() => ({
     requests: t('services.table.requests'),
@@ -389,10 +390,29 @@ const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metric
   const keys = useMemo(() => rows.map(identityKey), [rows]);
   const entries = useQuery(serviceEntriesQuery(keys));
   const pages = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id])), [entries.data]);
-  useAssetFocus(origin, !placeholder && !!entries.data);
+  const { pathname, search } = useLocation();
+  const links = useMemo(() => {
+    const context = serviceContext(new URLSearchParams(search));
+    const fixed = frozen ? range : undefined;
+    if (fixed) {
+      context.set('from', String(fixed.start));
+      context.set('to', String(fixed.end));
+    } else {
+      context.set('range', String(range.end - range.start));
+    }
+    return { pages, from: pathname + search, search: context.toString(), fixed };
+  }, [pages, pathname, search, frozen, range]);
+
+  // Keep the first paint small, then let React yield to input while mounting the remaining charts and controls.
+  const [limit, setLimit] = useState(5);
+  useEffect(() => {
+    if (limit >= rows.length) return;
+    startTransition(() => setLimit(rows.length));
+  }, [limit, rows.length]);
+  useAssetFocus(origin, !placeholder && !!entries.data && limit >= rows.length);
   return (
-    <ServicePages.Provider value={pages}>
-      {rows.map((service, index) => {
+    <ServicePages.Provider value={links}>
+      {rows.slice(0, limit).map((service, index) => {
         const key = keys[index];
         return (
           <Tr key={key} data-asset-row={pages.get(key)} className="group align-middle">
@@ -401,6 +421,10 @@ const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metric
           </Tr>
         );
       })}
+      {/* Reserve the remaining compact rows so pagination doesn't flash into the first viewport. */}
+      {limit < rows.length && (
+        <tr aria-hidden><td colSpan={8} style={{ height: (rows.length - limit) * 51 }} /></tr>
+      )}
     </ServicePages.Provider>
   );
 });
@@ -412,10 +436,11 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
   const [params, setParams] = useSearchParams();
-  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), undefined, useContext(ServiceRangeEnd));
+  const fixed = fixedRange(params.get('from'), params.get('to'));
+  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed, useContext(ServiceRangeEnd));
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [pin, setPin] = useState<{ range: TimeRange; token: string }>();
-  const snapshot = pin?.range === range ? pin.token : undefined;
+  const snapshot = pin?.range.start === range.start && pin.range.end === range.end ? pin.token : undefined;
   const search = params.get('q') ?? '';
   const filters = useMemo(() => serviceFilters(params), [params]);
   const { namespace, sort: sortKey, statuses } = filters;
@@ -441,19 +466,34 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const setStatuses = (value: ServiceStatusKey[]) => {
     update({ status: value.length === 2 && value.includes('down') && value.includes('degraded') ? 'abnormal' : value.join(',') });
   };
-  const changeRange = (value: number) => {
+  const changeRange = (value: number) => startTransition(() => {
     setPin(undefined);
     setSeconds(value);
-    update({ range: value === defaultRangeSeconds ? '' : String(value) });
-  };
+    update({ range: value === defaultRangeSeconds ? '' : String(value), from: '', to: '' });
+  });
+  const freeze = () => startTransition(() => {
+    setPin({ range, token: 'create' });
+    // Returning from a detail restores the time window, without putting a private snapshot token in the URL.
+    const next = new URLSearchParams(params);
+    next.set('from', String(range.start));
+    next.set('to', String(range.end));
+    setParams(next, { replace: true });
+  });
   const manualRefresh = () => {
     setPin(undefined);
     refresh();
     setRefreshSeq(n => n + 1);
   };
+  const resume = () => startTransition(() => {
+    const next = new URLSearchParams(params);
+    next.delete('from');
+    next.delete('to');
+    setParams(next, { replace: true });
+    manualRefresh();
+  });
   const clearFilters = () => update({ q: '', namespace: '', status: '' });
 
-  useAutoRefresh(refresh, snapshot ? 0 : refreshIntervalSeconds);
+  useAutoRefresh(refresh, snapshot || fixed ? 0 : refreshIntervalSeconds);
 
   const queryClient = useQueryClient();
   const services = useQuery({
@@ -476,14 +516,23 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
     else next.delete('page');
     setParams(next, { replace: true });
   }, [data, filters, services.isPlaceholderData, services.dataUpdatedAt, queryClient, range, refreshSeq, snapshot, params, setParams]);
+  // Keep links and evidence on the displayed response until the new window arrives.
+  const trendWindow = data?.trend_window;
+  const shownStart = trendWindow ? trendWindow.start_ms / 1000 : range.start;
+  const shownEnd = trendWindow ? trendWindow.end_ms / 1000 : range.end;
+  const shownRange = useMemo(() => ({ start: shownStart, end: shownEnd }), [shownStart, shownEnd]);
   const traceMetrics = data?.trace_metrics;
   const rows = data?.items ?? [];
+  const [showNamespaces, setShowNamespaces] = useState(false);
   const namespaces = data?.namespaces;
   const options = useMemo(() => {
-    if (!namespaces) return [];
+    if (!namespaces) return null;
     const names = namespace && !namespaces.includes(namespace) ? [namespace, ...namespaces] : namespaces;
-    return names.length ? [{ value: '', label: t('common.all') }, ...names.map(name => ({ value: name, label: name }))] : [];
-  }, [namespace, namespaces, t]);
+    if (!names.length) return null;
+    // Keep the closed control light even when every service has its own namespace.
+    if (!showNamespaces) return <option value={namespace}>{namespace || t('common.all')}</option>;
+    return <><option value="">{t('common.all')}</option>{names.map(name => <option key={name} value={name}>{name}</option>)}</>;
+  }, [namespace, namespaces, showNamespaces, t]);
 
   const sortHeader = (key: ServiceSortKey, label: string, className = '') => {
     const active = sortKey === key;
@@ -521,18 +570,18 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
           ) : t('services.title')}
           actions={
             <>
-              <TimeRangePicker seconds={seconds} onChange={changeRange} />
-              <ServiceDrawerButton range={range} rows={rows} />
-              {data?.requests_query && <GrafanaExploreLink config={config} source="prometheus" query={data.requests_query} range={range} />}
-              {snapshot ? (
-                <Button onClick={manualRefresh} title={t('services.resume')}>
+              <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
+              <ServiceDrawerButton range={shownRange} rows={rows} />
+              {data?.requests_query && <GrafanaExploreLink config={config} source="prometheus" query={data.requests_query} range={shownRange} />}
+              {snapshot || fixed ? (
+                <Button onClick={resume} title={t('services.resume')}>
                   <Play size={14} aria-hidden />
                   {t('services.resume')}
                 </Button>
               ) : (
                 <>
                   {data && data.service_count > data.page_size && (
-                    <Button onClick={() => setPin({ range, token: 'create' })} disabled={services.isFetching} title={t('services.freezeHint')}>
+                    <Button onClick={freeze} disabled={services.isFetching} title={t('services.freezeHint')}>
                       <Pause size={14} aria-hidden />{t('services.freeze')}
                     </Button>
                   )}
@@ -566,15 +615,18 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                         .map(status => ({ value: status, label: <ChipCount label={t(`services.status.${status}`)} count={count(status)} dot={statusDot[status]} /> })),
                     ]}
                   />
-                  {options.length > 0 && <span aria-hidden className="mx-1 hidden h-4 w-px bg-line-strong xl:block" />}
-                  {options.length > 0 && (
-                    <FilterSelect
-                      label={t('services.namespaceFilter')}
-                      value={namespace}
-                      className="min-w-0 max-w-full sm:max-w-64 [&_button]:min-w-0 [&_button>span]:truncate"
-                      onChange={value => update({ namespace: value })}
-                      options={options}
-                    />
+                  {options && (
+                    <FilterBox label={t('services.namespaceFilter')} className="relative min-w-0 sm:max-w-64 has-focus-visible:outline-2 has-focus-visible:outline-accent-fg">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+                        <span aria-hidden className="truncate">{namespace || t('common.all')}</span>
+                        <ChevronDown size={14} aria-hidden className="shrink-0 text-muted" />
+                        <select onPointerDown={() => setShowNamespaces(true)} onFocus={() => setShowNamespaces(true)}
+                          value={namespace} aria-label={t('services.namespaceFilter')} onChange={e => update({ namespace: e.target.value })}
+                          className="absolute inset-0 h-full w-full cursor-pointer opacity-0">
+                          {options}
+                        </select>
+                      </span>
+                    </FilterBox>
                   )}
                   {snapshot && !services.isError && (
                     <span role="status" className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted">
@@ -590,7 +642,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
       }
     >
       {expired ? (
-        <Panel><EmptyState title={t('services.expired')} action={<Button onClick={manualRefresh}>{t('services.resume')}</Button>} /></Panel>
+        <Panel><EmptyState title={t('services.expired')} action={<Button onClick={resume}>{t('services.resume')}</Button>} /></Panel>
       ) : services.isError && !data ? (
         <Panel>
           <SourceErrorState error={services.error} onRetry={manualRefresh} />
@@ -616,7 +668,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                 <p key={warning.code}>{t(`services.warnings.${warning.code}`, { ...warningValues(warning.params), defaultValue: warning.code })}</p>
               ))}
               <div className="mt-1 flex flex-wrap gap-x-4 text-accent-fg">
-                {data.requests_query && <Link to={metricsHref(data.requests_query, undefined, { from: range.start, to: range.end })}>{t('services.check.metrics')}</Link>}
+                {data.requests_query && <Link to={metricsHref(data.requests_query, undefined, { from: shownStart, to: shownEnd })}>{t('services.check.metrics')}</Link>}
                 <button type="button" onClick={manualRefresh}>{t('common.retry')}</button>
               </div>
             </div>
@@ -650,7 +702,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                 </Tr>
               </THead>
               <TBody inert={services.isPlaceholderData && (data.page !== filters.page || settled !== filters.q)}>
-                <ServiceRows rows={rows} range={range} trendWindow={data.trend_window} metrics={traceMetrics} timeZone={timeZone}
+                <ServiceRows key={data.page} rows={rows} range={shownRange} frozen={!!fixed || !!snapshot} trendWindow={trendWindow} metrics={traceMetrics} timeZone={timeZone}
                   config={config} origin={origin} placeholder={services.isPlaceholderData} />
               </TBody>
             </Table>
