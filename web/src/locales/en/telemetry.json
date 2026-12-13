@@ -189,10 +189,11 @@
       "slow_p99": "P99 latency {{seconds}} s",
       "downstream_down": "Downstream {{names}} down",
       "metrics_stale": "Missing or stale samples",
-      "no_inbound_requests": "No inbound calls observed",
+      "no_inbound_requests": "Only non-inbound samples",
       "error_rate_unavailable": "Error rate query failed or incomplete",
       "error_rate_missing": "Missing error rate",
-      "request_rate_unavailable": "Request rate unavailable"
+      "request_rate_unavailable": "Request rate unavailable",
+      "historical": "Only seen in earlier data"
     },
     "warnings": {
       "no_trace_metrics": "Prometheus returned no usable span metrics. Check service instrumentation and span metric generation.",
@@ -222,9 +223,16 @@
       "logs": "Logs",
       "unavailable": "Trace search failed. Collection status is unknown.",
       "idle": "Recent inbound samples show zero requests per second. Check metrics and traces over a longer period.",
-      "samples": "Compare traces with inbound metrics to check trace ingestion and metric writes.",
+      "samples": "Without recent inbound samples, traffic is unknown. Look for inbound traces in this range, then check metric generation and writes.",
       "query": "Check request counters and status labels for missing or incomplete samples.",
-      "failure": "Check traces and logs for the affected service and its dependencies."
+      "failure": "Check traces and logs for the affected service and its dependencies.",
+      "history": "No span metrics appeared in this range. Check earlier traces from the past {{days}} days for a change in service name or environment.",
+      "outbound": "Check span kinds to see whether this service only makes outbound calls. If it also handles requests, check server instrumentation.",
+      "lastSample": "Latest inbound metric sample",
+      "notFound": "Not found",
+      "inbound": "Inbound rate",
+      "byKind": "Samples by span kind",
+      "historyTraces": "Traces from the past {{days}} days"
     },
     "rateUnit": "req/s",
     "unverified": "Service instrumentation could not be verified."

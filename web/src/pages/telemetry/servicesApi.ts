@@ -27,6 +27,8 @@ export interface ServiceSummary {
   /** Why the status is what it is, as a code with its values; absent when ok. */
   reason_code?: string;
   reason_params?: Record<string, unknown>;
+  /** Timestamp of the inbound counter sample used for freshness, not a request time. */
+  last_inbound_sample?: string;
   /** Null when data is missing; a fresh idle service has rps = 0. */
   rps: number | null;
   /** Null when data is missing or there are no requests. */

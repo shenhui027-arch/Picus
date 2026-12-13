@@ -7,10 +7,10 @@ import { errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { AskAssistant, Badge, Button, EmptyState, FilterSelect, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type Tone } from '../../ui';
+import { AskAssistant, Badge, Button, Drawer, EmptyState, FilterSelect, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation } from './apmApi';
 import { defaultRangeSeconds, formatDuration, formatPercent, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
-import { metricsHref, scopedLogsHref, serviceCallsQuery, tracesHref } from './links';
+import { metricsHref, scopedLogsHref, serviceCallsQuery, serviceSamplesQuery, tracesHref } from './links';
 import { identityKey, servicePageQuery, ServiceRangeEnd, serviceFilters, serviceStatusKey, serviceStatusKeys, type ServiceDependency, type ServicePage, type ServiceSortKey, type ServiceStatus, type ServiceStatusKey, type ServiceSummary } from './servicesApi';
 import { ServiceComponents } from './ServiceComponents';
 import { serviceEntriesQuery } from '../devices/api';
@@ -140,7 +140,7 @@ function Sparkline({ service, timeZone }: { service: ServiceSummary; timeZone?: 
 }
 
 /** Query Tempo only when a row is opened. Search coverage is independent of the Prometheus verdict. */
-function ServiceEvidence({ service, range, metrics }: { service: ServiceSummary; range: TimeRange; metrics?: TraceMetricNames }) {
+function ServiceEvidence({ service, range, metrics, timeZone }: Pick<ServiceCellProps, 'service' | 'range' | 'metrics' | 'timeZone'>) {
   const { t } = useTranslation('telemetry');
   const { name, namespace, environment } = service;
   const scope = { service: name, namespace, environment, from: range.start, to: range.end };
@@ -152,17 +152,37 @@ function ServiceEvidence({ service, range, metrics }: { service: ServiceSummary;
   });
   const result = coverage.data;
   const status = serviceStatusKey(service);
-  const check = status === 'idle' ? 'idle' : status === 'trafficUnknown' || service.reason_code === 'metrics_stale' ? 'samples'
+  const historyDays = service.reason_params?.history_days;
+  const historical = typeof historyDays === 'number';
+  const trafficUnknown = status === 'trafficUnknown';
+  const check = historical ? 'history' : service.reason_code === 'no_inbound_requests' ? 'outbound'
+    : status === 'idle' ? 'idle' : trafficUnknown || service.reason_code === 'metrics_stale' ? 'samples'
     : status === 'unknown' ? 'query' : status === 'down' || status === 'degraded' ? 'failure' : undefined;
   return (
-    <div className="flex flex-col gap-2 text-xs leading-5 [overflow-wrap:anywhere]">
+    <div className={`flex flex-col leading-5 [overflow-wrap:anywhere] ${trafficUnknown ? 'gap-3 p-4 text-sm sm:p-5' : 'gap-2 text-xs'}`}>
       <strong className="font-medium text-fg">{[name, namespace, environment].filter(Boolean).join(' · ')}</strong>
-      {check && <span>{t(`services.check.${check}`)}</span>}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium text-accent-fg">
-        {metrics && <Link to={metricsHref(serviceCallsQuery(metrics, name, namespace, environment), undefined, scope)}>{t('services.check.metrics')}</Link>}
+      {trafficUnknown && (
+        <span className="text-xs text-muted tabular-nums">
+          {formatTime(range.start * 1000, timeZone, 'date')} – {formatTime(range.end * 1000, timeZone, 'date')}
+        </span>
+      )}
+      {check && <span>{t(`services.check.${check}`, { days: historyDays })}</span>}
+      {(trafficUnknown || service.last_inbound_sample) && (
+        <div className="flex flex-wrap justify-between gap-x-3 text-xs tabular-nums text-muted">
+          <span>{t('services.check.lastSample')}</span>
+          {service.last_inbound_sample
+            ? <time dateTime={service.last_inbound_sample}>{formatTime(Date.parse(service.last_inbound_sample), timeZone, 'date')}</time>
+            : <span>{t('services.check.notFound')}</span>}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium text-accent-fg [&_a]:inline-flex [&_a]:items-center pointer-coarse:[&_a]:min-h-11">
+        {metrics && <Link to={metricsHref(serviceCallsQuery(metrics, name, namespace, environment), undefined, scope)}>{t('services.check.inbound')}</Link>}
+        {trafficUnknown && metrics && <Link to={metricsHref(serviceSamplesQuery(metrics, name, namespace, environment), undefined, scope)}>{t('services.check.byKind')}</Link>}
+        {historical && <Link to={tracesHref(name, undefined, { ...scope, from: range.end - historyDays * 86400, serviceScope: true })}>{t('services.check.historyTraces', { days: historyDays })}</Link>}
         <Link to={tracesHref(name, undefined, { ...scope, serviceScope: true })}>{t('services.check.traces')}</Link>
         <Link to={scopedLogsHref(scope)}>{t('services.check.logs')}</Link>
       </div>
+      {trafficUnknown && <div><ServiceDrawerButton instrumentation /></div>}
       {result ? (
         <>
           <span>{t(result.search_limit_reached ? 'apm.traceMatchesLimited' : 'apm.traceMatches', { traces: result.traces_found })} · {t('apm.samplingUnknown')}</span>
@@ -236,6 +256,7 @@ function ChipCount({ label, count, dot }: { label: string; count: number; dot?: 
 }
 
 function serviceReasonKey(code: string, params: Record<string, unknown> | undefined) {
+  if (code === 'no_recent_samples' && typeof params?.history_days === 'number') return 'historical';
   if ((code === 'no_recent_samples' || code === 'metrics_stale') && typeof params?.minutes === 'number') return 'no_recent_samples_ago';
   return code === 'service_offline' && typeof params?.since === 'string' ? 'service_offline_since' : code;
 }
@@ -327,6 +348,8 @@ interface ServiceCellProps {
 function ServiceStatusButton({ service, range, metrics, timeZone }: Pick<ServiceCellProps, 'service' | 'range' | 'metrics' | 'timeZone'>) {
   const { t } = useTranslation('telemetry');
   const [activated, setActivated] = useState(false);
+  const trafficUnknown = serviceStatusKey(service) === 'trafficUnknown';
+  const mounted = useKept(activated || null);
   const { reason_code: code, reason_params: params } = service;
   const reason = code && t(`services.reasons.${serviceReasonKey(code, params)}`, { ...reasonValues(params, timeZone), defaultValue: code });
   // On wide screens the same value is already shown in the highlighted metric column.
@@ -334,7 +357,7 @@ function ServiceStatusButton({ service, range, metrics, timeZone }: Pick<Service
   const button = (
     <button
       type="button"
-      {...(!activated && { 'aria-haspopup': 'dialog' as const, 'aria-expanded': false, onClick: () => setActivated(true) })}
+      {...((trafficUnknown || !activated) && { 'aria-haspopup': 'dialog' as const, 'aria-expanded': activated, onClick: () => setActivated(true) })}
       className="group/status inline-flex min-h-8 max-w-full flex-col items-center justify-center gap-0.5 rounded motion-fast transition-colors hover:text-accent-fg pointer-coarse:min-h-11"
     >
       <span className="sr-only">{t('services.check.label', { name: service.name })}</span>
@@ -345,13 +368,26 @@ function ServiceStatusButton({ service, range, metrics, timeZone }: Pick<Service
       {reason && <span className={`text-balance text-xs text-muted [overflow-wrap:anywhere] ${repeated ? '@[640px]:sr-only' : ''}`}>{reason}</span>}
     </button>
   );
+  if (trafficUnknown) {
+    return (
+      <>
+        {button}
+        {mounted && (
+          <Drawer open={activated} onClose={() => setActivated(false)} width="w-[min(28rem,100vw)]"
+            title={t('services.status.trafficUnknown')} meta={<span className="text-sm text-muted">{reason}</span>}>
+            <ServiceEvidence service={service} range={range} metrics={metrics} timeZone={timeZone} />
+          </Drawer>
+        )}
+      </>
+    );
+  }
   if (!activated) return button;
   return (
     <Popover defaultOpen>
       <PopoverTrigger asChild>{button}</PopoverTrigger>
       <PopoverContent align="center" className="w-[min(20rem,calc(100vw-2rem))]">
         {reason && <p className="mb-1 text-xs font-medium [overflow-wrap:anywhere]">{reason}</p>}
-        <ServiceEvidence service={service} range={range} metrics={metrics} />
+        <ServiceEvidence service={service} range={range} metrics={metrics} timeZone={timeZone} />
       </PopoverContent>
     </Popover>
   );
@@ -387,7 +423,7 @@ const ServiceCells = memo(function ServiceCells({ service, range, metrics, timeZ
         <div className="text-xs text-muted @[800px]:hidden">{t('services.table.instances')} {instances}</div>
         {service.dependencies.length > 0 && <div className="text-xs text-muted @[1000px]:hidden">{t('services.table.dependencies')} <Dependencies service={service} /></div>}
       </Td>
-      <Td className="text-center"><ServiceStatusButton service={service} range={range} metrics={metrics} timeZone={timeZone} /></Td>
+      <Td className="text-center"><ServiceStatusButton key={serviceStatusKey(service)} service={service} range={range} metrics={metrics} timeZone={timeZone} /></Td>
       <Metric value={service.rps}>{rps}</Metric>
       <Metric value={service.error_rate} highlight={service.reason_code === 'error_rate' ? service.status : undefined}>{errors}</Metric>
       <Metric value={service.p99_seconds} highlight={service.reason_code === 'slow_p99' ? service.status : undefined}>{p99}</Metric>

@@ -124,6 +124,12 @@ export function exploreLogQuery(params: URLSearchParams, serviceLabel = 'service
   return query;
 }
 
+/** Inspect sample presence across span kinds, including counters whose rate cannot be calculated. */
+export function serviceSamplesQuery(metrics: TraceMetricNames, service: string, namespace: string, environment: string) {
+  const identity = [exactly(metrics.service_label, service), exactly('service_namespace', namespace), exactly('deployment_environment', environment)];
+  return `count by (span_kind) (${metrics.span_requests}{${identity.join(',')}})`;
+}
+
 /** Calls a service handled, by outcome; the span kinds are the ones the services page counts as "handled". A namespace or environment narrows it to that identity. */
 export function serviceCallsQuery(metrics: TraceMetricNames, service: string, namespace = '', environment = '', byStatus = true): string {
   const identity = [namespace && `service_namespace=${quoted(namespace)}`, environment && `deployment_environment=${quoted(environment)}`].filter(Boolean).map(label => `,${label}`).join('');

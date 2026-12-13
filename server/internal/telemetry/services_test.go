@@ -351,6 +351,7 @@ func lokiFixture(demoStatus int, demoBody string) *httptest.Server {
 const demoLabelValues = `{"status":"success","data":["demo-worker","shop-web"]}`
 
 type serviceResult struct {
+	LastSampleAt *time.Time     `json:"last_inbound_sample"`
 	Name         string         `json:"name"`
 	Namespace    string         `json:"namespace"`
 	Environment  *string        `json:"environment"`
@@ -734,7 +735,7 @@ func TestHistoricalTraceDeduplicatesHealthyScrape(t *testing.T) {
 	loki := lokiStreamsFixture(t, []string{name}, []map[string]string{{"service_name": name, "deployment_environment": "prod"}})
 	t.Cleanup(loki.Close)
 	out := getServices(t, newModule(prom.URL, loki.URL, ""))
-	if item := out.byName()[name]; out.Total != 1 || item.Status != statusIdle || item.ReasonCode != "no_recent_samples" || len(out.Components) != 0 {
+	if item := out.byName()[name]; out.Total != 1 || item.Status != statusIdle || item.ReasonCode != "no_recent_samples" || item.ReasonParams["history_days"] != float64(7) || item.LastSampleAt != nil || len(out.Components) != 0 {
 		t.Fatalf("service = %+v, components = %+v", item, out.Components)
 	}
 }
@@ -784,7 +785,11 @@ func TestTracedServiceDeduplicatesHealthyScrapeWithoutTraffic(t *testing.T) {
 			loki := lokiStreamsFixture(t, nil, []map[string]string{})
 			t.Cleanup(loki.Close)
 			out := getServices(t, newModule(prom.URL, loki.URL, ""))
-			if item := out.byName()[name]; item.ReasonCode != tc.reason || len(out.Components) != 0 {
+			item := out.byName()[name]
+			if (tc.lastSample == 0) != (item.LastSampleAt == nil) || (item.LastSampleAt != nil && item.LastSampleAt.Unix() != int64(tc.lastSample)) {
+				t.Fatalf("last inbound sample = %v, want %v", item.LastSampleAt, tc.lastSample)
+			}
+			if item.ReasonCode != tc.reason || len(out.Components) != 0 {
 				t.Fatalf("service = %+v, components = %+v", item, out.Components)
 			}
 		})
