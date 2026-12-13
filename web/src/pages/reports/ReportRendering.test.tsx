@@ -18,6 +18,7 @@ import { PageView } from './blocks/PageView';
 import { CoverPreview } from './blocks/Thumbnails';
 import type { ChartBlockDataExt } from './blocks/chart/buildOption';
 import { RankingBlock } from './blocks/VisualBlocks';
+import * as sizing from './blocks/useNarrowWidth';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
 import { buildOfflineHtml } from './exportHtml';
 import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
@@ -544,6 +545,9 @@ it('paginates 16:9 evidence appendix entries and keeps full folded counts in bot
   expect(pages[1]).toContain(emptyTotal);
 
   const continuous = render(<ReportExportDocument data={data} />);
+  const appendix = continuous.split('data-appendix="B"')[1].split('</section>')[0];
+  expect([...appendix.matchAll(/<tr id="ref-B-\d+"><td[^>]*>(abnormal-\d+)<\/td>/g)].map(([, id]) => id))
+    .toEqual(findings.map(row => row.ref));
   expect(continuous).toContain(normalTotal);
   expect(continuous).toContain(emptyTotal);
   expect(data.snapshot).toEqual(original);
@@ -815,6 +819,24 @@ it('compares only differing candidate observations and excludes neutral placehol
   expect(table).toContain(i18n.t('investigate:rca.signal.trace'));
   expect(table).not.toContain(i18n.t('investigate:rca.signal.log'));
   expect(table.match(/<td[^>]*>([^<]+)<\/td>/g)?.map(cell => cell.replace(/<[^>]+>/g, ''))).toEqual(['#1', '—', '0', '#2', '#1', '1']);
+});
+
+it('pairs narrow candidate columns without losing an odd candidate or treating a neutral rank as observed', () => {
+  const width = vi.spyOn(sizing, 'useNarrowWidth').mockReturnValueOnce(true);
+  try {
+    const html = render(<RankingBlock data={{ verdict: 'candidates', items: [
+      { object: 'checkout', ranks: { strength: 1, trace: 3 }, neutral_signals: ['trace'] },
+      { object: 'orders', ranks: { strength: 2, trace: 1 } },
+      { object: 'ledger', ranks: { strength: 3, trace: 2 } },
+    ] }} />);
+    const tables = [...html.matchAll(/<table\b[^>]*data-candidate-comparison[^>]*>([\s\S]*?)<\/table>/g)].map(([, table]) => table);
+    expect(tables.map(table => [...table.matchAll(/<th scope="col"[^>]*>([^<]+)<\/th>/g)].slice(1).map(([, label]) => label)))
+      .toEqual([['checkout', 'orders'], ['ledger']]);
+    expect(tables.map(table => [...table.matchAll(/<td[^>]*>([^<]+)<\/td>/g)].map(([, value]) => value)))
+      .toEqual([['#1', '#2', '—', '#1'], ['#3', '#2']]);
+  } finally {
+    width.mockRestore();
+  }
 });
 
 it('retains citations when the investigation headline already appears as the page title', () => {

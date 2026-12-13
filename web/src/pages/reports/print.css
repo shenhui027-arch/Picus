@@ -2608,11 +2608,6 @@ html.report-print-active body {
     margin-bottom: 0;
   }
 
-  .report-doc-appendices {
-    break-before: page;
-    page-break-before: always;
-  }
-
   /* Let the print engine paginate text and repeat table headers in normal flow. */
   .report-doc-body,
   .report-doc-section,
@@ -2686,6 +2681,13 @@ html.report-print-active body {
   .report-doc tbody tr {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  /* Keep the first and last pair of rows together when the page has room. */
+  .report-doc tbody tr:first-child,
+  .report-doc tbody tr:nth-last-child(2) {
+    break-after: avoid;
+    page-break-after: avoid;
   }
 
   /* Legacy browser fallback for running header & footer (no page numbers) */

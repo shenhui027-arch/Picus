@@ -17,6 +17,12 @@
   },
   "gallery": {
     "title": "報告畫廊",
+    "columns": {
+      "report": "報告",
+      "preview": "概覽",
+      "status": "狀態",
+      "updated": "更新時間"
+    },
     "inconclusive": "未得出結論",
     "subtitle": "統一瀏覽根因調查、定時巡檢、健康簡報與對話生成的結構化報告。",
     "refresh": "重新整理",
@@ -939,6 +945,7 @@
   },
   "ranking": {
     "comparison": "候選對比",
+    "measure": "對比項",
     "candidate": "候選物件",
     "adopted": "報告採納",
     "excluded": "報告排除",
