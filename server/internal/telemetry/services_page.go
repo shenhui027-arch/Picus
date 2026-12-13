@@ -102,7 +102,7 @@ type servicePageStats struct {
 	P99Seconds     *float64 `json:"p99_seconds"`
 }
 
-func (p servicePage) apply(body map[string]any, items []serviceItem) {
+func (p servicePage) apply(body map[string]any, items []serviceItem) []serviceItem {
 	visible := make([]*serviceItem, 0, len(items))
 	counts := map[string]int{statusDown: 0, statusDegraded: 0, statusUnknown: 0, statusOK: 0, statusIdle: 0, statusTrafficUnknown: 0}
 	var stats servicePageStats
@@ -172,6 +172,7 @@ func (p servicePage) apply(body map[string]any, items []serviceItem) {
 	body["namespaces"] = serviceLabels(items, func(item serviceItem) string { return item.Namespace })
 	body["status_counts"] = counts
 	body["stats"] = stats
+	return pageItems
 }
 
 func (p servicePage) compare(a, b *serviceItem) int {
@@ -232,7 +233,8 @@ type serviceSnapshot struct {
 	items      []serviceItem
 	components []componentItem
 	warnings   []cause
-	trace      traceMetrics
+	trace      traceMetricSet
+	trends     serviceTrendCache
 }
 
 type serviceSnapshotEntry struct {
@@ -241,7 +243,7 @@ type serviceSnapshotEntry struct {
 	value   *serviceSnapshot
 }
 
-// A cached snapshot is immutable. Only the filtered slice built for each response is sorted.
+// Cached verdicts are immutable. Sorting and attaching trends only touch response copies.
 type serviceSnapshotCache struct {
 	mu      sync.Mutex
 	entries []serviceSnapshotEntry
@@ -272,25 +274,25 @@ func (c *serviceSnapshotCache) save(key string, value *serviceSnapshot) {
 	c.entries = append(c.entries, serviceSnapshotEntry{key, time.Now().Add(serviceSnapshotTTL), value})
 }
 
-func (m *Module) loadServiceSnapshot(ctx context.Context, prom v1.API, base config.Component, tr timeRange) (*serviceSnapshot, *fetched, error) {
-	data, err := m.fetchServices(ctx, prom, base, tr)
+func (m *Module) loadServiceSnapshot(ctx context.Context, prom v1.API, base config.Component, tr timeRange, fullTrends bool) (*serviceSnapshot, *fetched, error) {
+	data, err := m.fetchServices(ctx, prom, base, tr, fullTrends)
 	if err != nil {
 		return nil, nil, err
 	}
 	items, components, warnings := m.assembleServices(data)
-	return &serviceSnapshot{items, components, warnings, data.trace}, data, nil
+	return &serviceSnapshot{items: items, components: components, warnings: warnings, trace: traceMetricSet{data.trace, data.alt}}, data, nil
 }
 
-func (m *Module) cachedServiceSnapshot(ctx context.Context, prom v1.API, base config.Component, tr timeRange) (*serviceSnapshot, error) {
+func (m *Module) cachedServiceSnapshot(ctx context.Context, prom v1.API, base config.Component, tr timeRange, fullTrends bool) (*serviceSnapshot, error) {
 	cache := m.serviceSnapshots
 	if cache == nil {
-		value, _, err := m.loadServiceSnapshot(ctx, prom, base, tr)
+		value, _, err := m.loadServiceSnapshot(ctx, prom, base, tr, fullTrends)
 		return value, err
 	}
 	loki := m.source(lokiSource.name)
 	sourceHash := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", base.URL, base.AuthHeader, loki.URL, loki.AuthHeader))
 	directory := activeDialects.Load()
-	key := fmt.Sprintf("%p/%s/%s/%x", directory, tr.start.UTC().Format(time.RFC3339Nano),
+	key := fmt.Sprintf("%p/%t/%s/%s/%x", directory, fullTrends, tr.start.UTC().Format(time.RFC3339Nano),
 		tr.end.UTC().Format(time.RFC3339Nano), sourceHash)
 	if value := cache.read(key); value != nil {
 		return value, nil
@@ -309,7 +311,7 @@ func (m *Module) cachedServiceSnapshot(ctx context.Context, prom v1.API, base co
 			}
 			return m.source(name)
 		}
-		value, data, err := module.loadServiceSnapshot(loadCtx, prom, base, tr)
+		value, data, err := module.loadServiceSnapshot(loadCtx, prom, base, tr, fullTrends)
 		if err != nil {
 			return nil, err
 		}
