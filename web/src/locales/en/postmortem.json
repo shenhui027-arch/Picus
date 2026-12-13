@@ -269,6 +269,24 @@
     "keepOther": "Use latest follow-ups and keep other edits",
     "history": "Past reviews · {{count}}",
     "recent": "Showing the latest {{count}} episodes",
-    "noEnd": "No end time recorded"
+    "noEnd": "No end time recorded",
+    "openRound": "View episode {{number}}",
+    "back": "Back to original follow-up"
+  },
+  "dates": {
+    "range": "Date range",
+    "field": "Filter by",
+    "due": "Due date",
+    "completed": "Completion date",
+    "observation_end": "Observation end",
+    "reviewed": "Review date",
+    "from": "Start date",
+    "to": "End date",
+    "since": "From {{date}}",
+    "until": "Through {{date}}",
+    "reversed": "End date must be on or after the start date.",
+    "hint": "Both dates are inclusive in the site time zone. Items missing this date are excluded.",
+    "clear": "Clear dates",
+    "apply": "Apply"
   }
 }

@@ -1,5 +1,6 @@
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { Disclosure } from '../../../packages/ui/src/detail';
 import { dayKey, formatDateTime } from '../../lib/format';
 import { Button, FilterSelect, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '../../ui';
@@ -60,7 +61,7 @@ export function ActionOwner({ item, set }: Edit) {
   );
 }
 
-type Facts = { item: ActionItem; observation?: Observation; timezone?: string; incidentId: number };
+type Facts = { item: ActionItem; observation?: Observation; timezone?: string; incidentId: number; reviewId?: number };
 
 export function PastReviews({ item, timezone }: Pick<Facts, 'item' | 'timezone'>) {
   const { t } = useTranslation('postmortem');
@@ -91,14 +92,27 @@ export function PastReviews({ item, timezone }: Pick<Facts, 'item' | 'timezone'>
   );
 }
 
-export function ActionFacts({ item, observation, timezone, incidentId, showReview = true }: Facts & { showReview?: boolean }) {
+export function ActionFacts({ item, observation, timezone, incidentId, reviewId, showReview = true }: Facts & { showReview?: boolean }) {
   const { t } = useTranslation('postmortem');
   const origin = useIncidentOrigin();
+  const { hash, state } = useLocation();
+  const [params] = useSearchParams();
+  const anchor = reviewId && item.id ? `follow-up-${reviewId}-${encodeURIComponent(item.id)}` : undefined;
+  const returning = !!anchor && hash === `#${anchor}`;
+  useEffect(() => {
+    if (returning && anchor) document.getElementById(anchor)?.focus();
+  }, [anchor, returning]);
+  const back = anchor ? { clueReturn: {
+    incident: incidentId, review: reviewId, action: item.id,
+    from: origin?.from, assetFrom: state?.assetFrom, reviewReturn: state?.reviewReturn,
+    window: { range: params.get('range'), from: params.get('from'), to: params.get('to') },
+  } } : origin;
   const when = (at: string) => formatDateTime(at, timezone, { dateStyle: 'medium', timeStyle: 'short' });
   const recurrences = observation?.recurrences;
   const clues = observation && <span className="text-warn">{t('effect.clues', { count: observation.count })}</span>;
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+    <div id={anchor} tabIndex={anchor ? -1 : undefined}
+      className="flex min-w-0 scroll-mt-24 flex-col gap-0.5 rounded text-xs leading-5 text-muted [overflow-wrap:anywhere]">
       <div className="flex flex-wrap gap-x-2 tabular-nums">
         {!item.effect && observation?.review_due && (
           <span className={observation.review_overdue ? 'font-medium text-bad-text' : 'font-medium text-warn'}>
@@ -111,14 +125,15 @@ export function ActionFacts({ item, observation, timezone, incidentId, showRevie
         })}</span>}
       </div>
       {observation && recurrences?.length ? (
-        <Disclosure title={clues} className="!border-0">
+        <Disclosure title={clues} className="!border-0" defaultOpen={returning || (!reviewId && params.get('action_status') === 'recurring')}>
           {observation.count > recurrences.length && <div>{t('effect.recent', { count: recurrences.length })}</div>}
           <ol className="m-0 list-none p-0">
             {recurrences.map(round => (
               <li key={round.episode_id} className="flex flex-wrap items-baseline gap-x-2 py-0.5 tabular-nums">
-                <Link to={`/incidents/${incidentId}?tab=postmortem&episode_id=${round.episode_id}`} state={origin}
-                  className="text-accent-fg underline-offset-2 hover:underline focus-visible:underline">
-                  {t('rounds.number', { number: round.episode_number })}
+                <Link to={`/incidents/${incidentId}?tab=postmortem&episode_id=${round.episode_id}`}
+                  state={{ ...back, clueEpisode: round.episode_id }}
+                  className="inline-flex min-h-6 items-center text-accent-fg underline-offset-2 hover:underline focus-visible:underline">
+                  {t('effect.openRound', { number: round.episode_number })}
                 </Link>
                 <time dateTime={round.started_at}>{when(round.started_at)}</time>
                 <span>– {round.ended_at ? (
@@ -149,7 +164,7 @@ export function ActionFacts({ item, observation, timezone, incidentId, showRevie
   );
 }
 
-export function EffectEditor({ item, set, observation, saved, timezone, confirmed, editable, incidentId }: Facts & Edit & {
+export function EffectEditor({ item, set, observation, saved, timezone, confirmed, editable, incidentId, reviewId }: Facts & Edit & {
   saved?: ActionItem; editable: boolean; confirmed: boolean;
 }) {
   const { t } = useTranslation('postmortem');
@@ -161,7 +176,7 @@ export function EffectEditor({ item, set, observation, saved, timezone, confirme
   return (
     <div className="ms-9 flex min-w-0 basis-full flex-col gap-2 pb-2">
       {justDone || changed ? <span className="text-xs text-muted">{t(justDone ? 'effect.onSave' : 'effect.changed')}</span> : (
-        <ActionFacts incidentId={incidentId} item={modified ? { ...item, reviewed_by: undefined } : item} observation={observation} timezone={timezone} showReview={!reviewable} />
+        <ActionFacts incidentId={incidentId} reviewId={reviewId} item={modified ? { ...item, reviewed_by: undefined } : item} observation={observation} timezone={timezone} showReview={!reviewable} />
       )}
       {editable && (justDone || item.completed_at) && (
         <div className="flex flex-wrap items-center gap-2">

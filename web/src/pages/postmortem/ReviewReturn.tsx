@@ -6,17 +6,24 @@ import { Link, useLocation } from 'react-router';
 export function useReviewReturn() {
   const { t } = useTranslation('postmortem');
   const { state } = useLocation();
-  const back = state?.reviewReturn;
-  if (!back || ![back.incident, back.episode, back.review].every(id => Number.isSafeInteger(id) && id > 0)) return null;
-  const params = new URLSearchParams({ tab: 'postmortem', episode_id: String(back.episode) });
+  const clue = state?.clueReturn;
+  const back = clue ?? state?.reviewReturn;
+  if (!back || ![back.incident, back.review].every(id => Number.isSafeInteger(id) && id > 0)) return null;
+  if (clue ? typeof clue.action !== 'string' || !/^[\w-]+$/.test(clue.action)
+    : !Number.isSafeInteger(back.episode) || back.episode <= 0) return null;
+  const params = new URLSearchParams({ tab: 'postmortem' });
+  if (clue) params.set('postmortem_id', String(back.review));
+  else params.set('episode_id', String(back.episode));
+  const anchor = clue ? `follow-up-${back.review}-${clue.action}` : `review-history-${back.review}`;
   for (const key of ['range', 'from', 'to']) {
     const value = back.window?.[key];
     if (typeof value === 'string' && value) params.set(key, value);
   }
   return (
     <Link className="motion-fast inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg"
-      to={`/incidents/${back.incident}?${params}#review-history-${back.review}`} state={{ from: back.from, assetFrom: back.assetFrom }}>
-      <ChevronLeft size={14} aria-hidden />{t('history.back', { id: back.incident })}
+      to={`/incidents/${back.incident}?${params}#${anchor}`}
+      state={{ from: back.from, assetFrom: back.assetFrom, reviewReturn: clue?.reviewReturn }}>
+      <ChevronLeft size={14} aria-hidden />{clue ? t('effect.back') : t('history.back', { id: back.incident })}
     </Link>
   );
 }

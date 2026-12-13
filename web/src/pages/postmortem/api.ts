@@ -102,6 +102,9 @@ interface ActionFilter {
   owner: string;
   page: number;
   service?: string;
+  dateField?: string;
+  dateFrom?: string;
+  dateTo?: string;
   exactOwner?: boolean;
   ownerKind?: string;
   ownerUserId?: string;
@@ -130,6 +133,9 @@ export function useActionItems(filter: ActionFilter, enabled: boolean) {
       if (filter.ownerKind) params.set('owner_kind', filter.ownerKind);
       if (filter.ownerUserId) params.set('owner_user_id', filter.ownerUserId);
       if (filter.service) params.set('service', filter.service);
+      if (filter.dateField) params.set('date_field', filter.dateField);
+      if (filter.dateFrom) params.set('date_from', filter.dateFrom);
+      if (filter.dateTo) params.set('date_to', filter.dateTo);
       return api<{ items: ActionRow[]; total: number; summary: ActionSummary }>(`/postmortems/action-items?${params}`);
     },
     enabled,
@@ -137,6 +143,7 @@ export function useActionItems(filter: ActionFilter, enabled: boolean) {
     placeholderData: (data, previous) => {
       const last = previous?.queryKey[2];
       return last && last.status === filter.status && last.owner === filter.owner &&
+        last.dateField === filter.dateField && last.dateFrom === filter.dateFrom && last.dateTo === filter.dateTo &&
         last.exactOwner === filter.exactOwner && last.userId === filter.userId && last.service === filter.service &&
         last.ownerKind === filter.ownerKind && last.ownerUserId === filter.ownerUserId ? data : undefined;
     },
