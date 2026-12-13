@@ -158,6 +158,7 @@ export interface IncidentActionInput {
   /** Only for acknowledge: take the incident over from another assignee. */
   takeover?: boolean;
   confirm_firing?: boolean;
+  note?: string;
 }
 
 export const pageSize = 20;
