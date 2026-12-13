@@ -616,6 +616,8 @@ export function buildFlowLayout(
   options: {
     collapsedSystems: ReadonlySet<string>;
     orderMemory?: Map<number, string[]>;
+    /** Auto-fold probes use the same cards as the expanded layout. */
+    measured?: ReadonlyMap<string, { w: number }>;
     /** Columns the user placed components in (edit mode); they win over call depth. */
     rankHints?: ReadonlyMap<string, number>;
   },
@@ -674,7 +676,7 @@ export function buildFlowLayout(
       const r = hinted !== undefined && hinted >= 0 ? hinted : auto;
       laneMaxRank = Math.max(laneMaxRank, r);
       globalMaxRank = Math.max(globalMaxRank, r);
-      const w = measureCardWidth(m.name, { isEntry: m.role === 'entry' });
+      const w = options.measured?.get(m.key)?.w ?? measureCardWidth(m.name, { isEntry: m.role === 'entry' });
       layeredNodes.push({ key: m.key, w, h: CARD_HEIGHT, rank: r, group: groupKey });
     }
 
@@ -682,7 +684,7 @@ export function buildFlowLayout(
     if (laneHubComps.length > 0) {
       globalMaxRank = Math.max(globalMaxRank, hubRank);
       for (const m of laneHubComps) {
-        const w = measureCardWidth(m.name, { isEntry: false });
+        const w = options.measured?.get(m.key)?.w ?? measureCardWidth(m.name, { isEntry: false });
         layeredNodes.push({ key: m.key, w, h: CARD_HEIGHT, rank: hubRank, group: groupKey });
       }
     }
@@ -707,7 +709,7 @@ export function buildFlowLayout(
   const sharedRank = globalMaxRank + 1;
   const sharedList = structure.connectedComps.filter(c => structure.sharedKeys.has(c.key));
   for (const comp of sharedList) {
-    const w = measureCardWidth(comp.name, { isEntry: false });
+    const w = options.measured?.get(comp.key)?.w ?? measureCardWidth(comp.name, { isEntry: false });
     layeredNodes.push({ key: comp.key, w, h: CARD_HEIGHT, rank: sharedRank });
   }
 
@@ -857,7 +859,9 @@ export function pickAutoCollapsedSystems(
     working.add(candidates[i].id);
     if (i % stride !== 0 && i + 1 < candidates.length) continue;
     // Collapsing a lane doesn't change the order within any remaining lane.
-    const nextW = buildFlowLayout(structure, { collapsedSystems: working, orderMemory: expanded.result.order }).bounds.width;
+    const nextW = buildFlowLayout(structure, {
+      collapsedSystems: working, orderMemory: expanded.result.order, measured: expanded.result.nodes,
+    }).bounds.width;
     if (nextW < bestW) {
       bestW = nextW;
       bestSet = new Set(working);

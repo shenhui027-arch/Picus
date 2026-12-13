@@ -6,7 +6,7 @@ import { TooltipProvider } from '../../ui';
 import { serviceEntriesQuery } from '../devices/api';
 import { serviceContext, serviceTopologyHref } from './serviceContext';
 import { ServicesRoutes } from './ServicesPage';
-import { projectTrend, ServiceTrend, trendIndex } from './ServiceTrend';
+import { projectTrend, ServiceTrend, trendIndex, trendPoint } from './ServiceTrend';
 import { identityKey, serviceFilters, servicePageQuery, ServiceRangeEnd, type ServiceSummary } from './servicesApi';
 
 vi.mock('../../i18n', async () => {
@@ -24,10 +24,10 @@ it('plots only sampled intervals in the response window, even when the next page
   for (const compact of [true, false]) {
     const chart = projectTrend(trend, next, window, compact);
     expect(projectTrend([...trend].reverse(), next, window, compact)).toEqual(chart);
-    const [first, second, isolated, fourth] = chart.points;
-    expect(chart.points).toHaveLength(5);
+    const [first, second, isolated, fourth] = chart.samples.map(sample => trendPoint(chart, sample));
+    expect(chart.samples).toHaveLength(5);
     expect(chart.path.match(/[ML]/g)).toEqual(['M', 'L', 'M', 'L']);
-    expect(isolated.isolated).toBe(true);
+    expect(chart.isolated).toEqual([isolated]);
     expect(first.x).toBeGreaterThan(2);
     expect(fourth.x - isolated.x).toBeCloseTo(4 * (second.x - first.x));
     expect(first.y).toBe(chart.height - 2);
@@ -38,9 +38,25 @@ it('plots only sampled intervals in the response window, even when the next page
     expect(complete.gaps).toBe(false);
     expect(complete.path.match(/M/g)).toHaveLength(1);
     expect(complete.path.match(/L/g)).toHaveLength(1);
-    expect(complete.points).toHaveLength(11);
+    expect(complete.samples).toHaveLength(11);
     expect(trendIndex(complete, complete.width / 2)).toBe(5);
     expect(trendIndex(complete, complete.width)).toBe(10);
+  }
+});
+
+it('keeps every dense sample reachable, including ties, repeated times and the edges of a gap', () => {
+  const range = { start: 1000, end: 22600 };
+  const window = { start_ms: 1_000_000, end_ms: 22_600_000, step_seconds: 60 };
+  const samples: ServiceSummary['trend'] = Array.from({ length: 361 }, (_, i) => [window.start_ms + i * 60_000, 0]);
+  samples.splice(100, 3);
+  samples.splice(180, 0, [...samples[180]]);
+  const chart = projectTrend(samples, range, window);
+  const xs = samples.map(sample => trendPoint(chart, sample).x);
+  for (const x of [...xs, ...xs.map((value, i) => (value + (xs[i + 1] ?? value)) / 2)]) {
+    const distances = xs.map(value => Math.abs(x - value));
+    const distance = Math.min(...distances);
+    const expected = distance > chart.radius ? -1 : distances.lastIndexOf(distance);
+    expect(trendIndex(chart, x)).toBe(expected);
   }
 });
 
