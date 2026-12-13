@@ -13,6 +13,10 @@ import (
 
 const casePathPrefix = "cases/incident-"
 
+// PostmortemCaseSQL exposes the saved cases bound to postmortems for snapshot queries.
+const PostmortemCaseSQL = `SELECT incident_id, postmortem_id, id, title, imported_at, case_version
+	FROM knowledge_documents WHERE doc_type = 'case' AND postmortem_id IS NOT NULL`
+
 // ErrCaseVersionConflict means a newer version of this incident's case is already stored.
 var ErrCaseVersionConflict = errors.New("a newer case version already exists")
 

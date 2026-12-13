@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/incidents"
+	"picus/internal/knowledge"
 )
 
 var errNotFound = errors.New("postmortem not found")
@@ -152,6 +154,54 @@ func statuses(ctx context.Context, db querier, incidentIDs []int64) ([]statusIte
 	}
 	if items == nil {
 		items = []statusItem{}
+	}
+	return items, nil
+}
+
+// readHistory returns earlier confirmed rounds in the view's read-only snapshot.
+func readHistory(ctx context.Context, tx pgx.Tx, incidentID, episodeID int64, service string, startedAt time.Time, loc *time.Location) ([]HistoryItem, error) {
+	rows, err := tx.Query(ctx, `
+		WITH candidates AS (
+			SELECT p.incident_id, p.id AS postmortem_id, e.id AS episode_id, p.version,
+				i.id = $1 AS same_incident, CASE WHEN i.id = $1 THEN e.id END AS same_incident_episode_id,
+				i.service, i.title, e.started_at, p.root_cause, p.action_items
+			FROM postmortems p
+			JOIN incident_episodes e ON e.id = p.episode_id AND e.incident_id = p.incident_id
+			JOIN incidents i ON i.id = p.incident_id
+			WHERE p.status = 'confirmed' AND (
+				(i.id = $1 AND e.id < $2) OR
+				($5 AND i.id <> $1 AND i.service = $3 AND e.started_at < $4)
+			)
+			ORDER BY same_incident DESC, same_incident_episode_id DESC, e.started_at DESC, e.id DESC
+			LIMIT 6
+		)
+		SELECT c.incident_id, c.postmortem_id, c.episode_id,
+			(SELECT count(*) FROM incident_episodes e WHERE e.incident_id = c.incident_id AND e.id <= c.episode_id),
+			c.same_incident, c.service, c.title, c.started_at, c.root_cause, c.action_items,
+			CASE WHEN d.id IS NOT NULL THEN jsonb_build_object(
+				'document_id', d.id, 'title', d.title, 'saved_at', d.imported_at,
+				'stale', d.case_version IS DISTINCT FROM c.version
+			) END
+		FROM candidates c
+		LEFT JOIN (`+knowledge.PostmortemCaseSQL+`) d ON d.incident_id = c.incident_id AND d.postmortem_id = c.postmortem_id
+		ORDER BY c.same_incident DESC, c.same_incident_episode_id DESC, c.started_at DESC, c.episode_id DESC`,
+		incidentID, episodeID, service, startedAt, strings.TrimSpace(service) != "")
+	if err != nil {
+		return nil, fmt.Errorf("read postmortem history: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[HistoryItem])
+	if err != nil {
+		return nil, fmt.Errorf("read postmortem history: %w", err)
+	}
+	for i := range items {
+		item := &items[i]
+		item.StartedAt = item.StartedAt.In(loc)
+		if item.ActionItems == nil {
+			item.ActionItems = []ActionItem{}
+		}
+		if item.Case != nil {
+			item.Case.SavedAt = item.Case.SavedAt.In(loc)
+		}
 	}
 	return items, nil
 }

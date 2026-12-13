@@ -7,7 +7,7 @@ import zhToolsets from '../../locales/zh-CN/toolsets.json';
 import zhTwInvestigate from '../../locales/zh-TW/investigate.json';
 import zhTwReports from '../../locales/zh-TW/reports.json';
 import zhTwToolsets from '../../locales/zh-TW/toolsets.json';
-import { dateParts, formatAbsDateTime, referenceTopologyLabel, resolveExportTimezone } from './format';
+import { chartWindow, dateParts, formatAbsDateTime, referenceTopologyLabel, resolveExportTimezone } from './format';
 import { cleanReportConclusion, extractEvidenceRefText, formatReportLabelParams, investigationVerdictKey } from './labels';
 import { POSTMORTEM_TIMING_PICKS } from './blocks/postmortemTables';
 import type {
@@ -286,10 +286,6 @@ type ResolvedHeaderExt = ResolvedHeader & {
 
 type PageSnapshotExt = PageSnapshot & {
   header: ResolvedHeaderExt;
-};
-
-type ChartBlockDataExt = ChartBlockData & {
-  window?: [number, number];
 };
 
 /* ---------- Pure i18n & formatting helpers ---------- */
@@ -817,9 +813,9 @@ function buildFigureSubcaption(block: ResolvedBlock, tz: string): string | undef
     const window = formatPeriodPair(start, end, tz);
     if (window) parts.push(`${window.start}–${window.end}`);
   } else if (block.type === 'chart' || block.type === 'sparkline') {
-    const chart = (block.data ?? {}) as ChartBlockDataExt;
-    if (chart.window) {
-      const p = formatPeriodPair(new Date(chart.window[0]).toISOString(), new Date(chart.window[1]).toISOString(), tz);
+    const window = chartWindow((block.data as ChartBlockData | undefined)?.window);
+    if (window) {
+      const p = formatPeriodPair(new Date(window[0]).toISOString(), new Date(window[1]).toISOString(), tz);
       if (p) parts.push(`${p.start}–${p.end}`);
     }
   }
@@ -1398,10 +1394,11 @@ export function buildReportDoc(
     if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) {
       for (const b of localizedBlocks) {
         if ((b.type === 'chart' || b.type === 'sparkline') && b.data) {
-          const cd = b.data as ChartBlockDataExt;
-          if (cd.window) {
-            minMs = Math.min(minMs, cd.window[0]);
-            maxMs = Math.max(maxMs, cd.window[1]);
+          const cd = b.data as ChartBlockData;
+          const window = chartWindow(cd.window);
+          if (window) {
+            minMs = Math.min(minMs, window[0]);
+            maxMs = Math.max(maxMs, window[1]);
           } else if (cd.coverage?.observed) {
             minMs = Math.min(minMs, cd.coverage.observed[0]);
             maxMs = Math.max(maxMs, cd.coverage.observed[1]);

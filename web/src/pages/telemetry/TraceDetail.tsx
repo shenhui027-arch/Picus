@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, GitCompareArrows, ListTree, Route, ScrollText, Search, ShieldCheck, Table as TableIcon, BarChart3, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { ExploreLink } from './exploreNavigation';
 import { useTimezone } from '../../lib/session';
 import { Badge, BlockError, Button, CopyButton, Drawer, EmptyState, IconButton, Panel, SearchBox, Segmented, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { hasEbpfInstrumentation } from './apmApi';
@@ -501,12 +501,12 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
 
         {view === 'logs' && (
           <div className="flex flex-col gap-2 p-4">
-            <Link
+            <ExploreLink
               to={`/explore?tab=logs&${logsParams.toString()}`}
               className="self-end text-xs font-medium text-accent-fg motion-fast transition-colors hover:underline"
             >
               {t('traces.detail.viewLogs')}
-            </Link>
+            </ExploreLink>
             {traceLogsQuery.isPending ? (
               <Skeleton height={160} />
             ) : traceLogsQuery.isError ? (

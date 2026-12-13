@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
+import { useAssetReturn } from '../devices/AssetReturn';
+import { useExploreOrigin } from './exploreNavigation';
 import { PageHeader, Tabs, TabsList, TabsTrigger } from '../../ui';
 import { fixedRange, useTelemetryConfig } from './common';
 import { facetValue } from './logqlFacets';
@@ -73,8 +75,10 @@ export function ExploreHeader({
   children?: ReactNode;
 }) {
   const { t } = useTranslation('telemetry');
+  const back = useAssetReturn();
   return (
     <div className="@container flex min-w-0 flex-col gap-2.5 border-b border-line px-4 pb-3 pt-4 md:px-7">
+      {back}
       <PageHeader title={t('explore.title')} actions={links} className="[&>div:first-child]:basis-auto" />
       <ExploreTabs activeTab={tab} />
       <div className="flex flex-wrap items-start gap-2">
@@ -94,13 +98,14 @@ export function ExploreHeader({
 export function ExploreTabs({ activeTab }: { activeTab: ExploreTab }) {
   const { t } = useTranslation('telemetry');
   const navigate = useNavigate();
+  const origin = useExploreOrigin();
   const [params] = useSearchParams();
   const serviceLabel = useTelemetryConfig().data?.loki_service_label;
 
   function switchTab(nextValue: string) {
     const nextTab = nextValue === 'logs' || nextValue === 'traces' ? nextValue : 'metrics';
     const next = exploreTabParams(params, activeTab, nextTab, serviceLabel);
-    void navigate({ pathname: '/explore', search: `?${next.toString()}` });
+    void navigate({ pathname: '/explore', search: `?${next.toString()}` }, { state: origin });
   }
 
   return (

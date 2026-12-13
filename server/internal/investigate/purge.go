@@ -64,17 +64,35 @@ func (m *Module) purgeBatch(ctx context.Context) (int, error) {
 			if err := json.Unmarshal(r.Evidence, &evidence); err != nil {
 				return 0, fmt.Errorf("read evidence of investigation %d: %w", r.ID, err)
 			}
+			var pagedEvidence []Evidence
 			for _, e := range evidence {
 				if e.StepID > 0 {
 					keep = append(keep, e.StepID)
+					if e.Tool == "read_result" {
+						pagedEvidence = append(pagedEvidence, e)
+					}
 				}
 			}
-			if len(r.Checks) > 0 {
+			if len(r.Checks) > 0 || len(pagedEvidence) > 0 {
 				steps, err := m.runner.Steps(ctx, *r.RunID)
 				if err != nil {
 					return 0, err
 				}
-				byRef, _ := citable(steps)
+				byRef := make(map[string]agent.Step)
+				for _, step := range steps {
+					if step.RunID == *r.RunID && step.Citable() {
+						byRef[step.Ref] = step
+					}
+				}
+				for _, e := range pagedEvidence {
+					step, ok := byRef[e.Ref]
+					if !ok || step.ID != e.StepID || step.Name != e.Tool {
+						continue
+					}
+					if path, ok := agent.EvidencePath(step, byRef); ok {
+						keep = append(keep, path[1:]...)
+					}
+				}
 				for _, c := range r.Checks {
 					for _, ref := range c.Refs {
 						if step, ok := byRef[ref]; ok {

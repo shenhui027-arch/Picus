@@ -668,6 +668,8 @@
   "blocks": {
     "interpolatedValue": "Verified measured value: {{value}}",
     "openRecord": "View recorded result",
+    "goToChart": "Go to chart",
+    "goToTimeline": "Go to timeline",
     "summaryOnly": "Summary only",
     "clickToInspectRef": "Go to evidence",
     "reference": "Reference",
@@ -947,6 +949,8 @@
     }
   },
   "ranking": {
+    "comparison": "Compare candidates",
+    "candidate": "Candidate",
     "adopted": "Selected by report",
     "excluded": "Ruled out by report",
     "undecided": "Undecided",

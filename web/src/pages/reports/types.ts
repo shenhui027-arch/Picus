@@ -620,6 +620,8 @@ export interface ChartHighlight {
 }
 
 export interface ChartBlockData {
+  window?: [number, number] | { start: string; end: string };
+  annotations?: { at: number | string; kind?: string; label?: string }[];
   kind?: ChartKind;
   unit?: string;
   scale?: 'percent_fixed' | string;

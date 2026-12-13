@@ -224,6 +224,21 @@ func reportChartPeriod(r Report) *pages.Period {
 	return &pages.Period{Start: r.WindowStart.UTC().Format(time.RFC3339Nano), End: r.WindowEnd.UTC().Format(time.RFC3339Nano)}
 }
 
+func reportChartStep(e Evidence, byRef map[string]agent.Step, byID map[int64]agent.Step) (agent.Step, bool) {
+	if step, ok := byRef[e.Ref]; ok {
+		source, traced := origin(step, byRef)
+		if traced && (e.StepID == 0 || e.StepID == source.ID || (step.Name == "read_result" && e.StepID == step.ID)) {
+			return source, true
+		}
+		return agent.Step{}, false
+	}
+	// Purging may remove a reused reference while retaining its original call.
+	if step, ok := byID[e.StepID]; e.StepID > 0 && ok && e.Tool == "query_promql" && step.Name == e.Tool && step.Origin == "" {
+		return step, true
+	}
+	return agent.Step{}, false
+}
+
 // reportChartSources reads the same telemetry endpoint as query_promql, before taking publication locks.
 // alertSignal, when set, is charted only if no cited range query is: see pages.AlertChartRef.
 func (m *Module) reportChartSources(ctx context.Context, report Report, steps []agent.Step, frozen map[string]pages.Source, alertSignal string) (map[string]pages.Source, int) {
@@ -236,7 +251,17 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 	if m.pageSources != nil {
 		sourceLabel = m.pageSources.Source("Prometheus").Label
 	}
-	byRef, _ := citable(steps)
+	byRef := make(map[string]agent.Step)
+	byID := make(map[int64]agent.Step)
+	for _, step := range steps {
+		if !step.Citable() || (report.RunID != nil && step.RunID != *report.RunID) {
+			continue
+		}
+		byRef[step.Ref] = step
+		if step.ID > 0 {
+			byID[step.ID] = step
+		}
+	}
 	type candidate struct {
 		ref, minRole string
 		query        pages.ReportChartQuery
@@ -254,7 +279,7 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 		if frozen[ref].Ref != "" || frozen[e.Ref].Ref != "" {
 			continue
 		}
-		step, ok := origin(byRef[e.Ref], byRef)
+		step, ok := reportChartStep(e, byRef, byID)
 		if !ok || step.Name != "query_promql" {
 			continue
 		}
@@ -612,18 +637,18 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		switch {
 		case resolved && source.Ref != "":
 			sources[evidence.Ref] = pageStep(evidence.Ref, source, r.ID)
-			if evidence.StepID > 0 && r.RunID != nil {
-				// A result page can have its own archive while describing the original tool.
-				if source.ID == evidence.StepID && source.RunID == *r.RunID ||
-					step.Name == "read_result" && step.ID == evidence.StepID && step.RunID == *r.RunID {
-					evidenceSteps[evidence.Ref] = evidence.StepID
-				}
-			}
 		case evidence.Tool != "":
 			// Historical reports keep their original citation, finding and tool after steps expire.
 			sources[evidence.Ref] = pages.Source{Ref: evidence.Ref, Kind: evidence.Tool, State: "unknown", MinRole: "viewer", SourceType: "report", SourceID: r.ID}
 		default:
 			continue
+		}
+		if evidence.StepID > 0 && r.RunID != nil {
+			// A result page can retain its own archive after the original call expires.
+			if (resolved && source.Ref != "" && source.ID == evidence.StepID && source.RunID == *r.RunID) ||
+				(evidence.Tool == "read_result" && step.Name == evidence.Tool && step.ID == evidence.StepID && step.RunID == *r.RunID) {
+				evidenceSteps[evidence.Ref] = evidence.StepID
+			}
 		}
 		p.Refs = append(p.Refs, evidence.Ref)
 		p.Evidence = append(p.Evidence, pages.EvidenceRow{Ref: evidence.Ref, Finding: evidence.Finding})

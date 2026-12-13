@@ -741,6 +741,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
           )}
 
           <PageView
+            key={`${page.id}:${page.version}`}
             snapshot={page.snapshot}
             investigation={investigation}
             onReadEvidence={investigation ? readEvidence : undefined}

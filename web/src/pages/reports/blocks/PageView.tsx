@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Copy, ExternalLink, FileCode, HelpCircle, Image, Lock, MoreHorizontal, Table as TableIcon, XCircle } from 'lucide-react';
+import { AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Copy, ExternalLink, FileCode, FileText, HelpCircle, Image, Lock, MoreHorizontal, Table as TableIcon, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -41,10 +41,11 @@ import {
   TableBlock,
   TextBlock,
 } from './CoreBlocks';
-import { resolveLineSeriesVisuals, safeExploreUrl } from './chart/buildOption';
+import { resolveLineSeriesVisuals, resolveQueryWindow, safeExploreUrl } from './chart/buildOption';
+import { hasPhaseTimeline } from './phaseModel';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
 import { dashTier, packDashboardBlocks, widthCols, type DashMetrics, type PackedBlock } from './dashLayout';
-import { InterpolatedText, PageRenderContext, RefChips, referenceAction, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
+import { InterpolatedText, PageRenderContext, RefChips, referenceAction, SafeMarkdown, usePageRenderContext, type RefSourceMeta, type TimelineLink } from './RichText';
 import {
   ChartBlock,
   isQueryBoundary,
@@ -79,6 +80,7 @@ import type {
   TableBlockData,
   TextBlockData,
   TimelineBlockData,
+  TimelineEvent,
   TopologyBlockData,
   WaterfallBlockData,
 } from '../types';
@@ -616,7 +618,9 @@ export function PageBlockCard({
     open: !block.fold || Boolean(gapItems && gapItems.length <= 3 && gapItems.some(item => item.result !== 'pass')),
   }));
   const open = openRequest !== foldState.request || foldState.open;
-  const [chartMode, setChartMode] = useState<'chart' | 'table'>('chart');
+  const [tableRequest, setTableRequest] = useState<number>();
+  const chartMode = tableRequest === openRequest ? 'table' : 'chart';
+  const setChartMode = (mode: 'chart' | 'table') => setTableRequest(mode === 'table' ? openRequest : undefined);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const bodyId = useId();
 
@@ -692,6 +696,14 @@ export function PageBlockCard({
   // Only the primary series identifies the cited query. Other refs may supply thresholds or events.
   const queryRef = investigation && chart && block.refs?.[0]?.replace(/^prom:/, '');
   const chartEvidence = queryRef && sources.get(queryRef)?.evidence ? queryRef : undefined;
+  const openRecord = chartEvidence && sources.get(chartEvidence)?.openRecord;
+  const recordLink = openRecord && (
+    <span data-export-hide="" className="print:hidden">
+      <IconButton label={`${t('blocks.openRecord')} · ${chartEvidence}`} onClick={openRecord}>
+        <FileText size={14} aria-hidden />
+      </IconButton>
+    </span>
+  );
   const coverageHint = chart?.coverage && <ChartCoverageHint data={chart} staticMode={staticMode || preview} />;
   const exploreUrl = block.type === 'chart' && !preview && !staticMode ? safeExploreUrl(chart?.explore_url) : null;
 
@@ -740,8 +752,10 @@ export function PageBlockCard({
           <Expand open={open} id={bodyId}>
             <div className={investigation ? 'pb-3' : 'border-t border-line px-4 py-3'}>
               {referenceNote}
-              {(coverageHint || exploreUrl) && (
+              {(coverageHint || exploreUrl || chartEvidence) && (
                 <div className="mb-1 flex items-center justify-end gap-1.5">
+                  {chartEvidence && !preview && <RefChips compact refs={[chartEvidence]} />}
+                  {recordLink}
                   {coverageHint}
                   {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
                 </div>
@@ -774,6 +788,7 @@ export function PageBlockCard({
                 </Tooltip>
               )
             )}
+            {recordLink}
             {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
             {!preview && !staticMode && (
               <PanelMoreMenu
@@ -1057,7 +1072,8 @@ export function PageView({
     });
   }, []);
 
-  const focusBlock = useCallback((blockKey: string) => {
+  const [selectedEvent, setSelectedEvent] = useState<TimelineEvent>();
+  const focusBlock = useCallback((blockKey: string, eventID?: number) => {
     openBlocks([blockKey]);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -1068,8 +1084,10 @@ export function PageView({
         );
         if (!target) return;
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        (target.querySelector<HTMLButtonElement>(':scope > button[aria-expanded]') ?? target).focus({ preventScroll: true });
-        target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+        const button = eventID === undefined ? undefined :
+          Array.from(target.querySelectorAll<HTMLButtonElement>(`[data-event-id="${eventID}"]`)).find(el => el.getClientRects().length);
+        (button ?? target.querySelector<HTMLButtonElement>(':scope > button[aria-expanded]') ?? target).focus({ preventScroll: true });
+        (button ?? target).scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: button ? 'center' : 'nearest' });
       });
     });
   }, [openBlocks]);
@@ -1091,6 +1109,45 @@ export function PageView({
       });
     });
   }, [openBlocks]);
+
+  const chartLinks = useMemo(() => {
+    if (!investigation || preview || staticMode) return;
+    const charts = blocks.flatMap(block => {
+      if (block.type !== 'chart' || block.state !== 'ok') return [];
+      const data = block.data as ChartBlockData | undefined;
+      if (!data || !['line', 'area'].includes(data.kind ?? 'line')) return [];
+      let first = Infinity, last = -Infinity;
+      for (const series of data.series ?? []) {
+        for (const [at, value] of series.points) {
+          if (!Number.isFinite(at) || !Number.isFinite(value)) continue;
+          first = Math.min(first, at);
+          last = Math.max(last, at);
+        }
+      }
+      if (first > last) return [];
+      const [start, end] = resolveQueryWindow(data, first, last);
+      return [{ key: block.key, title: block.title, ref: block.refs?.[0]?.replace(/^prom:/, ''), start, end }];
+    });
+    const events = new Map<TimelineEvent, TimelineLink>();
+    for (const block of blocks) {
+      if (block.type !== 'timeline') continue;
+      const rows = (block.data as TimelineBlockData | undefined)?.events ?? [];
+      if (hasPhaseTimeline(rows)) continue;
+      for (const event of rows) {
+        if (isQueryBoundary(event)) continue;
+        const matches = charts.filter(chart => chart.start <= event.at && chart.end >= event.at);
+        const target = matches.find(chart => event.ref && chart.ref === event.ref) ?? matches[0];
+        if (!target) continue;
+        const id = events.size;
+        events.set(event, {
+          id, chartKeys: matches.map(chart => chart.key),
+          showChart: () => { setSelectedEvent(event); focusBlock(target.key); },
+          showEvent: () => { setSelectedEvent(event); focusBlock(block.key, id); },
+        });
+      }
+    }
+    return { charts, events };
+  }, [blocks, focusBlock, investigation, preview, staticMode]);
 
   const contextValue = useMemo(() => {
     const sources = new Map<string, RefSourceMeta>();
@@ -1128,9 +1185,16 @@ export function PageView({
         }
       }
     }
-    for (const src of snapshot.sources ?? []) {
-      registerRefIndex(src.ref);
+    for (const chart of chartLinks?.charts ?? []) {
+      const source = chart.ref && sources.get(chart.ref);
+      if (source && source.evidence && !source.chart) {
+        source.chart = { key: chart.key, title: chart.title || t('blocks.defaultTitle.chart'), open: () => {
+          setSelectedEvent(undefined);
+          focusBlock(chart.key);
+        } };
+      }
     }
+    for (const src of snapshot.sources ?? []) registerRefIndex(src.ref);
     for (const ref of header.refs ?? []) {
       registerRefIndex(ref);
     }
@@ -1151,12 +1215,14 @@ export function PageView({
       timezone: snapshot.timezone,
       onInspectRef,
       highlightedEvidence,
+      eventLinks: chartLinks?.events,
+      selectedEvent,
       staticMode,
       exportTheme,
       prerenderedCharts,
       exportMeta,
     };
-  }, [blocks, investigation, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, staticMode, exportTheme, prerenderedCharts, exportMeta]);
+  }, [blocks, investigation, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, staticMode, exportTheme, prerenderedCharts, exportMeta, chartLinks, selectedEvent, focusBlock, t]);
 
   // Review on the document belongs to postmortems. Investigations have their own review status.
   const confirmed = status === 'confirmed' || (!investigation && !status && header.review === 'confirmed');

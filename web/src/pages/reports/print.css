@@ -2613,6 +2613,40 @@ html.report-print-active body {
     page-break-before: always;
   }
 
+  /* Let the print engine paginate text and repeat table headers in normal flow. */
+  .report-doc-body,
+  .report-doc-section,
+  .report-doc-appendices,
+  .report-doc-timeline-wrap,
+  .report-doc-timeline,
+  .report-doc [data-block-type='ranking'] ol,
+  .report-doc [data-block-type='action_list'] ul,
+  .report-doc [data-block-type='checklist'] ul {
+    display: block;
+  }
+
+  .report-doc-section + .report-doc-section { margin-top: var(--rpt-a4-sec-gap); }
+  .report-doc-section > * + * { margin-top: var(--rpt-a4-block-gap); }
+  .report-doc-appendix + .report-doc-appendix { margin-top: 18pt; }
+  .report-doc-timeline-item + .report-doc-timeline-item { margin-top: 4pt; }
+  .report-doc-timeline-date { margin-bottom: 5pt; }
+
+  .report-doc-summary {
+    break-inside: auto;
+    page-break-inside: auto;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+
+  .report-doc :is(p, li, pre, td) {
+    orphans: 2;
+    widows: 2;
+    overflow-wrap: anywhere;
+  }
+
+  .report-doc-summary-heading,
+  .report-doc-timeline-date,
+  .report-doc-appendix-note,
   .report-doc-section-title,
   .report-doc-table-caption,
   .report-doc-figure-caption,
@@ -2629,18 +2663,17 @@ html.report-print-active body {
 
   .report-doc-figure,
   .report-doc-figure-pair,
-  .report-doc-summary,
+  .report-doc-cover,
+  .report-doc-toc,
+  .report-doc-points li,
+  .report-doc-recommendations li,
   .report-doc-kpis,
   .report-phase-bar,
   .report-doc-block[data-block-type='callout'],
   .report-doc-block[data-block-type='kv'],
   .report-doc-block[data-block-type='scorecard'],
-  .report-doc-block[data-block-type='log_excerpt'],
+  .report-doc-block[data-block-type='log_excerpt'] .overflow-x-auto > div,
   .report-doc-block[data-block-type='stats'],
-  .report-doc-block[data-block-type='text'],
-  .report-doc-block[data-block-type='action_list'],
-  .report-doc-block[data-block-type='checklist'],
-  .report-doc-block[data-block-type='waterfall'],
   .report-doc-table-wrap[data-block-type='comparison'] {
     break-inside: avoid;
     page-break-inside: avoid;

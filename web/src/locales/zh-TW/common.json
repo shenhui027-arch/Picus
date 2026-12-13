@@ -1,4 +1,10 @@
 {
+  "assetReturn": {
+    "list": "返回服務列表",
+    "service": "返回服務詳情",
+    "host": "返回主機詳情",
+    "middleware": "返回實例詳情"
+  },
   "loading": "正在載入",
   "retry": "重試",
   "copyFailed": "複製失敗，請手動選中",

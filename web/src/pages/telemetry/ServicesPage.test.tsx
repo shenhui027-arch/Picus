@@ -23,6 +23,7 @@ it('plots only sampled intervals in the response window, even when the next page
   const trend: ServiceSummary['trend'] = [[1_060_000, 0], [1_120_000, 0.1], [1_180_000, NaN], [1_240_000, 0], [1_480_000, 0], [1_540_000, 0.05]];
   for (const compact of [true, false]) {
     const chart = projectTrend(trend, next, window, compact);
+    expect(projectTrend([...trend].reverse(), next, window, compact)).toEqual(chart);
     const [first, second, isolated, fourth] = chart.points;
     expect(chart.points).toHaveLength(5);
     expect(chart.path.match(/[ML]/g)).toEqual(['M', 'L', 'M', 'L']);
@@ -95,6 +96,36 @@ it('keeps each service link scoped to its own identity and time range as asset I
   expect(resolved).toContain('href="/services/42?range=21600"');
   expect(resolved).toContain('namespace=shop');
   expect(resolved).not.toContain('namespace=lab');
+});
+
+it('renders every row and its keyboard trend with the correct rolling window before asset resolution', () => {
+  const client = new QueryClient();
+  const range = { start: 1000, end: 22600 };
+  const filters = serviceFilters(new URLSearchParams('range=21600'));
+  const items: ServiceSummary[] = Array.from({ length: filters.page_size }, (_, index) => ({
+    name: `api-${index}`, namespace: 'team/web', environment: 'prod', status: 'ok', rps: 0, error_rate: null,
+    p99_seconds: null, instances: null, trend: [[1_000_000, 0]], dependencies: [],
+  }));
+  client.setQueryData(servicePageQuery(range, filters).queryKey, {
+    items, service_count: 1000, total: 1000, page: 1, page_size: filters.page_size, namespaces: [], components: [],
+    window_seconds: 300, status_counts: { ok: 1000 }, warnings: [],
+    stats: { count: 1000, rps: 0, error_rate: null, p99_seconds: null },
+  });
+  const html = renderToStaticMarkup(
+    <MemoryRouter initialEntries={['/?range=21600']}>
+      <QueryClientProvider client={client}>
+        <ServiceRangeEnd.Provider value={range.end}>
+          <TooltipProvider><ServicesRoutes /></TooltipProvider>
+        </ServiceRangeEnd.Provider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  const links = [...html.matchAll(/href="(\/explore\?[^"]+)"/g)].map(match => new URL(match[1].replaceAll('&amp;', '&'), 'http://localhost'));
+  expect(links.map(link => link.searchParams.get('service'))).toEqual(items.map(item => item.name));
+  expect(Object.fromEntries(links[24].searchParams)).toEqual({
+    tab: 'traces', service: 'api-24', namespace: 'team/web', environment: 'prod', service_scope: '1', range: '21600',
+  });
+  expect(html.match(/type="range"/g)).toHaveLength(25);
 });
 
 it('keeps a shared historical service page through detail and flow without leaking route-only parameters', () => {

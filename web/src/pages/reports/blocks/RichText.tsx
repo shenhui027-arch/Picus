@@ -6,7 +6,7 @@ import { Expand, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../
 import { cx } from '../../../ui/cx';
 import { formatMetricValue, parseSafeInlineMarkdown, sliceByUtf8Bytes } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel } from '../labels';
-import type { EvidenceRowData, Interpolation, PanelExportMeta, SnapshotSource } from '../types';
+import type { EvidenceRowData, Interpolation, PanelExportMeta, SnapshotSource, TimelineEvent } from '../types';
 import type { PrerenderedChart } from './chart/ssrChart';
 
 export interface RefSourceMeta {
@@ -15,9 +15,17 @@ export interface RefSourceMeta {
   state?: string;
   inspect?: () => void;
   openRecord?: () => void;
+  chart?: { key: string; title: string; open: () => void };
   summaryOnly?: boolean;
   evidence?: EvidenceRowData;
   meta?: SnapshotSource['meta'];
+}
+
+export interface TimelineLink {
+  id: number;
+  chartKeys: string[];
+  showChart: () => void;
+  showEvent: () => void;
 }
 
 export interface PageRenderContextValue {
@@ -28,6 +36,8 @@ export interface PageRenderContextValue {
   timezone?: string;
   onInspectRef?: (ref: string) => void;
   highlightedEvidence?: { row: EvidenceRowData };
+  eventLinks?: Map<TimelineEvent, TimelineLink>;
+  selectedEvent?: TimelineEvent;
   staticMode?: boolean;
   exportTheme?: 'light' | 'dark';
   prerenderedCharts?: Map<string, PrerenderedChart>;

@@ -1,5 +1,6 @@
 import { Fragment, startTransition, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useNavigationType } from 'react-router';
+import { ExploreLink, useExploreParams } from './exploreNavigation';
 import { GitBranch, MinusCircle, PanelLeftClose, PanelLeftOpen, Undo2 } from 'lucide-react';
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -400,9 +401,9 @@ function LogRow({
               ))}
             </dl>
             {traceId && (
-              <Link to={`/explore?${traceSearch}&trace=${encodeURIComponent(traceId)}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
+              <ExploreLink to={`/explore?${traceSearch}&trace=${encodeURIComponent(traceId)}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
                 {t('logs.table.viewTrace')}
-              </Link>
+              </ExploreLink>
             )}
           </td>
         </tr>
@@ -477,12 +478,12 @@ function LogTable({ logs, traceSearch, onReset }: { logs: UseQueryResult<LogQuer
         width="w-[min(920px,100vw)]"
         actions={
           drawerTraceId && (
-            <Link
+            <ExploreLink
               to={`/explore?${traceSearch}&trace=${encodeURIComponent(drawerTraceId)}`}
               className={buttonClass({ size: 'sm' })}
             >
               {t('logs.table.viewTrace')}
-            </Link>
+            </ExploreLink>
           )
         }
       >
@@ -498,7 +499,7 @@ function LogTable({ logs, traceSearch, onReset }: { logs: UseQueryResult<LogQuer
 
 export function LogsPage() {
   const { t } = useTranslation('telemetry');
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useExploreParams();
   const location = useLocation();
   const navigate = useNavigate();
   const navigationType = useNavigationType();

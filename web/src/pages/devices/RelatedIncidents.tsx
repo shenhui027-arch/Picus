@@ -1,6 +1,8 @@
 import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
+import { observationWindow } from '../telemetry/links';
+import { useAssetJump } from './AssetReturn';
 import { useTimezone } from '../../lib/session';
 import { BlockError, Button, panelHeightClass, ScrollFade, Tooltip, useArrivals } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -13,7 +15,7 @@ import { Missing } from './blocks';
 
 const open = (incident: RelatedIncident) => incident.status === 'firing' || incident.status === 'acknowledged';
 
-function Row({ incident, arrived }: { incident: RelatedIncident; arrived: boolean }) {
+function Row({ incident, arrived, jump, time }: { incident: RelatedIncident; arrived: boolean; jump: ReturnType<typeof useAssetJump>; time: string }) {
   const { t } = useTranslation('devices');
   const { t: ti } = useTranslation('incidents');
   const timezone = useTimezone();
@@ -24,7 +26,8 @@ function Row({ incident, arrived }: { incident: RelatedIncident; arrived: boolea
   return (
     <li className={cx('border-t border-panel-2 first:border-t-0', arrived && 'ui-reveal')}>
       <Link
-        to={`/incidents/${incident.id}`}
+        to={`/incidents/${incident.id}${time}`}
+        state={jump}
         data-quiet-focus
         className="motion-fast grid grid-cols-[30px_minmax(0,1fr)] items-start gap-x-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 @[360px]:grid-cols-[30px_minmax(0,1fr)_auto]"
       >
@@ -44,13 +47,17 @@ function Row({ incident, arrived }: { incident: RelatedIncident; arrived: boolea
 }
 
 function Group({ label, items, arrived }: { label: string; items: RelatedIncident[]; arrived: (id: number) => boolean }) {
+  const jump = useAssetJump();
+  const [params] = useSearchParams();
+  const { interval, seconds } = observationWindow(params);
+  const time = interval ? `?from=${interval.from}&to=${interval.to}` : seconds ? `?range=${seconds}` : '';
   if (items.length === 0) return null;
   return (
     <div className="flex flex-col">
       <h3 className="flex items-center gap-1.5 border-b border-panel-2 bg-panel-2/40 px-4 py-1.5 text-xs font-medium text-muted">
         {label}<span className="tabular-nums">{items.length}</span>
       </h3>
-      <ul>{items.map(item => <Row key={item.id} incident={item} arrived={arrived(item.id)} />)}</ul>
+      <ul>{items.map(item => <Row key={item.id} incident={item} jump={jump} time={time} arrived={arrived(item.id)} />)}</ul>
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronLeft, ChevronRight, GitCompareArrows, SlidersHorizontal, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useSearchParams } from 'react-router';
+import { useExploreParams } from './exploreNavigation';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, FilterBox, FilterSelect, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Segmented, Tooltip } from '../../ui';
 import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaLink, Pager, parseRangeSeconds, SourceErrorState, TimeRangePicker, useCursorPages, useTimeRange, type TimeRange } from './common';
@@ -19,7 +19,7 @@ const traceSorts: TraceSort[] = ['priority', 'slowest', 'newest'];
 
 export function TracesPage() {
   const { t } = useTranslation('telemetry');
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useExploreParams();
   const fixed = fixedRange(params.get('from'), params.get('to'));
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
   const timeZone = useTimezone();

@@ -1154,7 +1154,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   }, [layoutPlan.result]);
 
   // Active incident auto-entry into Path Mode (§5.4).
-  const homeIncidents = useHomeIncidents();
+  const homeIncidents = useHomeIncidents(autoFocus && !incidentNodes && !dismissedAutoIncident && focusKey === null);
   useEffect(() => {
     if (focusKey !== null || dismissedAutoIncident) return;
     if (incidentNodes) {

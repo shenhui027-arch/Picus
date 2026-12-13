@@ -1,7 +1,7 @@
 import { formatClock, formatDateTime, formatNumber } from '../../../../lib/format';
 import type { EChartsCoreOption } from '../../../../ui/chart/echartsCore';
 import type { ChartTheme } from '../../../../ui/chart/theme';
-import { cleanSeriesLabel, formatMetricValue, formatScaledValue, formatUnitLabel } from '../../format';
+import { chartWindow, cleanSeriesLabel, formatMetricValue, formatScaledValue, formatUnitLabel } from '../../format';
 import type { ChartBlockData, ChartKind, ChartSeries } from '../../types';
 import {
   classifySeries,
@@ -25,8 +25,6 @@ export interface ChartSeriesExt extends ChartSeries {
 }
 
 export interface ChartBlockDataExt extends ChartBlockData {
-  window?: [number, number];
-  annotations?: ChartAnnotation[];
   series?: ChartSeriesExt[];
 }
 
@@ -89,6 +87,7 @@ export interface ChartCompileLabels {
 export const NARROW_CHART_WIDTH = 360;
 
 export interface CompileChartOpts {
+  selectedAt?: number;
   timezone?: string;
   compact?: boolean;
   /** The chart's container is under NARROW_CHART_WIDTH: thin the axes and let labels fit instead of rotating. */
@@ -333,15 +332,8 @@ export function insertGapNulls(points: [number, number | null][], stepMs: number
 
 /** Resolves the intended query window [start, end] in ms from chart metadata or point timestamps. */
 export function resolveQueryWindow(data: ChartBlockDataExt, pointMin: number, pointMax: number): [number, number] {
-  if (
-    Array.isArray(data.window) &&
-    data.window.length === 2 &&
-    Number.isFinite(data.window[0]) &&
-    Number.isFinite(data.window[1]) &&
-    data.window[1] > data.window[0]
-  ) {
-    return [data.window[0], data.window[1]];
-  }
+  const window = chartWindow(data.window);
+  if (window) return window;
   const queriedRanges = (data.series ?? [])
     .map(s => s.coverage?.queried)
     .filter((q): q is [number, number] => Array.isArray(q) && q.length === 2 && q[1] > q[0]);
@@ -556,8 +548,8 @@ function buildLineOrAreaOption(
 
   // Handle completely empty observation window gracefully (§3.6 special data: empty)
   if (series.length === 0 || validValues.length === 0 || timestamps.length === 0) {
-    const hasWin = Array.isArray(data.window) && data.window.length === 2;
-    const winText = hasWin ? formatWindowSpan(data.window![0], data.window![1], timezone) : '';
+    const window = chartWindow(data.window);
+    const winText = window ? formatWindowSpan(window[0], window[1], timezone) : '';
     const headline = winText
       ? (labels?.noSamplesInWindow ? labels.noSamplesInWindow(winText) : `No samples in ${winText}`)
       : (labels?.noData ?? 'No observation data');
@@ -569,7 +561,7 @@ function buildLineOrAreaOption(
         shape: 'empty',
         headline,
         sampleCount: 0,
-        window: hasWin ? data.window : undefined,
+        window,
       },
     };
   }
@@ -590,7 +582,7 @@ function buildLineOrAreaOption(
   const isSinglePanel = panelAxes.length === 1;
 
   // Single-panel degraded checks: zero & flat replace the big coordinate system (§3.6)
-  if (isSinglePanel) {
+  if (isSinglePanel && opts.selectedAt === undefined) {
     const primaryName = series.length === 1 ? visuals[0]?.name : undefined;
     const totalSamples = visuals.reduce((acc, v) => acc + v.validCount, 0);
     const primaryUnit = visuals[0]?.unit || unit;
@@ -703,11 +695,18 @@ function buildLineOrAreaOption(
 
   const hlStart = typeof data.highlight?.start === 'number' ? data.highlight.start : null;
   const hlEnd = typeof data.highlight?.end === 'number' ? data.highlight.end : null;
-  const annotations: ChartAnnotation[] = [...(data.annotations ?? [])];
+  const annotations = (data.annotations ?? []).map(event => ({
+    ...event, at: typeof event.at === 'string' ? Date.parse(event.at) : event.at,
+  }));
   if (hlStart !== null && hlEnd === null) {
     annotations.push({ at: hlStart, kind: 'alert', label: data.highlight?.text });
   }
   const eventMarkLines = buildClusteredEventMarkLines(annotations, spanMs, rt, labels);
+  if (!isStatic && opts.selectedAt !== undefined && opts.selectedAt >= winStart && opts.selectedAt <= winEnd) {
+    eventMarkLines.push({
+      xAxis: opts.selectedAt, lineStyle: { color: rt.colors.text, width: 1.5, type: 'dashed' }, label: { show: false },
+    });
+  }
 
   const coverageAreas: [Record<string, unknown>, Record<string, unknown>][] = [];
   if (pointMinT - winStart > spanMs * 0.15) {

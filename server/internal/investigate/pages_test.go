@@ -401,6 +401,7 @@ func TestReportSnapshotLinksOnlyTheCitedArchive(t *testing.T) {
 			{Ref: "E3", Tool: "query_promql", Finding: "历史摘要"},
 			{Ref: "E4", StepID: 33, Tool: "read_result"},
 			{Ref: "E5", StepID: 34, Tool: "read_result"},
+			{Ref: "E6", StepID: 35, Tool: "read_result"},
 		}}
 	steps := []agent.Step{
 		{ID: 31, RunID: run, Kind: agent.StepTool, Status: agent.StepOK, Name: "query_logql", Ref: "E1",
@@ -410,6 +411,8 @@ func TestReportSnapshotLinksOnlyTheCitedArchive(t *testing.T) {
 			Arguments: json.RawMessage(`{"ref":"E1"}`)},
 		{ID: 34, RunID: run + 1, Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E5",
 			Arguments: json.RawMessage(`{"ref":"E1"}`)},
+		{ID: 35, RunID: run, Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E6",
+			Arguments: json.RawMessage(`{"ref":"E7"}`), Result: "archived-detail-only"},
 	}
 	_, snapshot, err := buildReportPage(r, steps, "服务告警", "api", "zh-CN", nil, pages.ReportPage{}, false, nil, nil)
 	if err != nil {
@@ -431,6 +434,7 @@ func TestReportSnapshotLinksOnlyTheCitedArchive(t *testing.T) {
 		{"E3", "query_promql", 0},
 		{"E4", "query_logql", 33},
 		{"E5", "query_logql", 0},
+		{"E6", "read_result", 35},
 	} {
 		idx := slices.IndexFunc(saved.Sources, func(s pages.Source) bool { return s.Ref == want.ref })
 		if idx < 0 {
@@ -1134,6 +1138,52 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 	points := line["points"].([]any)
 	if len(points) != 204 || points[203].([]any)[1] != float64(203) {
 		t.Fatalf("frozen points = %d, want 204 with last value 203", len(points))
+	}
+}
+
+func TestReportChartUsesOnlyRetainedCitedStepsOfThisRun(t *testing.T) {
+	run := int64(91)
+	query := agent.Step{ID: 31, RunID: run, Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E1",
+		Result: `{"query":"node_load1","mode":"range","window":{"start":"2026-11-26T10:00:00Z","end":"2026-11-26T10:10:00Z"},"step_seconds":15}`}
+	page := agent.Step{ID: 32, RunID: run, Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E2",
+		Arguments: json.RawMessage(`{"ref":"E1"}`)}
+	foreign := query
+	foreign.RunID++
+	conflict := query
+	conflict.ID, conflict.Ref = 33, "E3"
+	for _, tc := range []struct {
+		name     string
+		evidence Evidence
+		steps    []agent.Step
+		want     int
+	}{
+		{"result page", Evidence{Ref: "E2", StepID: 32, Tool: "read_result"}, []agent.Step{page, query}, 1},
+		{"purged alias", Evidence{Ref: "E3", StepID: 31, Tool: "query_promql"}, []agent.Step{query}, 1},
+		{"purged original", Evidence{Ref: "E2", StepID: 32, Tool: "read_result"}, []agent.Step{page, conflict}, 0},
+		{"foreign original", Evidence{Ref: "E2", StepID: 32, Tool: "read_result"}, []agent.Step{page, foreign}, 0},
+		{"conflicting ref", Evidence{Ref: "E3", StepID: 31, Tool: "query_promql"}, []agent.Step{query, conflict}, 0},
+		{"missing ID", Evidence{Ref: "E3", Tool: "query_promql"}, []agent.Step{query}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			m := Module{api: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				calls++
+				if req.URL.Query().Get("query") != "node_load1" {
+					t.Fatal("unexpected query")
+				}
+				fmt.Fprint(w, `{"items":[{"points":[[1795687200000,1],[1795687215000,2]]}]}`)
+			})}
+			r := Report{ID: 12, RunID: &run, Evidence: []Evidence{tc.evidence}}
+			charts, failed := m.reportChartSources(context.Background(), r, tc.steps, nil, "")
+			ref := "prom:" + tc.evidence.Ref
+			if calls != tc.want || len(charts) != tc.want || failed != 0 || tc.want > 0 && charts[ref].Ref != ref {
+				t.Fatalf("calls = %d, charts = %v, failed = %d", calls, charts, failed)
+			}
+			more, _ := m.reportChartSources(context.Background(), r, tc.steps, charts, "")
+			if calls != tc.want || len(more) != 0 {
+				t.Fatal("replayed a frozen or unavailable chart")
+			}
+		})
 	}
 }
 

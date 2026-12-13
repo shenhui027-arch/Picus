@@ -40,7 +40,8 @@ import {
 } from '../telemetry/apmApi';
 import { errorMessage, formatDuration, formatPercent, formatTime, type TimeRange } from '../telemetry/common';
 import { LatencyHeatmap } from '../telemetry/LatencyHeatmap';
-import { tracesHref } from '../telemetry/links';
+import { observationWindow, tracesHref } from '../telemetry/links';
+import { useAssetJump } from './AssetReturn';
 import { TimeSeriesChart, type ChartSeries } from '../telemetry/TimeSeriesChart';
 
 function latestPoint(series?: [number, number | null][]): number | null {
@@ -237,6 +238,7 @@ export function ServiceLatencyGrid({
 }) {
   const { t } = useTranslation(['devices', 'telemetry']);
   const navigate = useNavigate();
+  const jump = useAssetJump();
   const query = useQuery({
     queryKey: [
       'telemetry',
@@ -359,6 +361,7 @@ export function ServiceLatencyGrid({
                   maxDurationMs: cell.maxMs,
                   scope: 'span',
                 }),
+                { state: jump },
               );
             }}
           />
@@ -515,6 +518,9 @@ export function ServiceEndpointsTab({
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<EndpointCol>('requests');
   const [desc, setDesc] = useState(true);
+  const [params] = useSearchParams();
+  const { interval, seconds } = observationWindow(params);
+  const jump = useAssetJump();
   const [selectedEndpoint, setSelectedEndpoint] = useState<string | null>(null);
   const activeEndpoint = selectedEndpoint ?? initialEndpoint ?? null;
 
@@ -658,9 +664,10 @@ export function ServiceEndpointsTab({
                 {t('service.apm.alertTemplates')}
               </Button>
               <Link
-                to={tracesHref(selector.service, undefined, {
+                state={jump}
+                to={tracesHref(selector.service, seconds ?? range.end - range.start, {
                   namespace: selector.namespace, environment: selector.environment, serviceScope: true,
-                  endpoint: activeEndpoint, from: range.start, to: range.end,
+                  endpoint: activeEndpoint, ...interval,
                 })}
                 className={buttonClass({ size: 'sm' })}
               >
@@ -752,9 +759,12 @@ export function ServiceInstancesTab({
   const sampleWindow = query.data?.window;
   const active = rows.find(row => row.labels.service_instance_id === selected);
   const detail = useKept(active);
-  const traceLink = (id: string) => tracesHref(selector.service, undefined, {
+  const [params] = useSearchParams();
+  const { interval, seconds } = observationWindow(params);
+  const jump = useAssetJump();
+  const traceLink = (id: string) => tracesHref(selector.service, seconds ?? range.end - range.start, {
     namespace: selector.namespace, environment: selector.environment, serviceScope: true,
-    instance: id, from: range.start, to: range.end,
+    instance: id, ...interval,
   });
 
   return (
@@ -803,7 +813,7 @@ export function ServiceInstancesTab({
                   metricColumn('p95_ms', 'P95', 'hidden @[880px]:table-cell', formatDuration),
                   metricColumn('p99_ms', 'P99', 'hidden @[560px]:table-cell', formatDuration),
                   { key: 'traces', label: <span className="sr-only">{t('service.jump.traces')}</span>, align: 'right', className: 'hidden @[380px]:table-cell',
-                    render: row => row.labels.service_instance_id ? <Link to={traceLink(row.labels.service_instance_id)} className="text-xs text-accent-fg hover:underline">{t('service.jump.traces')}</Link> : null },
+                    render: row => row.labels.service_instance_id ? <Link state={jump} to={traceLink(row.labels.service_instance_id)} className="text-xs text-accent-fg hover:underline">{t('service.jump.traces')}</Link> : null },
                 ]} />
             )}
           </>
@@ -812,7 +822,7 @@ export function ServiceInstancesTab({
       <Drawer open={!!active} onClose={() => setSelected(null)}
         title={<span className="[overflow-wrap:anywhere]">{detail?.labels.service_instance_id}</span>}
         meta={<span className="text-xs text-muted [overflow-wrap:anywhere]">{selector.service}</span>}
-        footer={detail && <Link className={buttonClass()} to={traceLink(detail.labels.service_instance_id)}>{t('service.jump.traces')}</Link>}>
+        footer={detail && <Link state={jump} className={buttonClass()} to={traceLink(detail.labels.service_instance_id)}>{t('service.jump.traces')}</Link>}>
         {detail && (
           <div className="space-y-4 p-4 sm:p-5">
             <DetailGrid missing={t('values.noData')} fields={[
@@ -945,6 +955,7 @@ export function ApmAlertTemplatesDrawer({
 }) {
   const { t } = useTranslation('devices');
   const navigate = useNavigate();
+  const jump = useAssetJump();
   const query = useQuery({
     queryKey: [
       'telemetry',
@@ -976,7 +987,7 @@ export function ApmAlertTemplatesDrawer({
     if (onSelectTemplate) {
       onSelectTemplate(seed);
     } else {
-      void navigate('/incidents?view=rules', { state: { ruleSeed: seed } });
+      void navigate('/incidents?view=rules', { state: { ...jump, ruleSeed: seed } });
     }
   };
 

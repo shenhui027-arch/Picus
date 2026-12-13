@@ -334,6 +334,21 @@ it('breaks lines across sampling gaps, uses endLabel for <=4 series, and cluster
   expect(markLineData.some(item => typeof item.xAxis === 'number')).toBe(true);
 });
 
+it('marks the exact selected instant separately from clustered frozen event lines', () => {
+  const start = Date.parse('2026-11-26T10:00:00Z');
+  const data: ChartBlockData = {
+    kind: 'line', window: { start: '2026-11-26T10:00:00Z', end: '2026-11-26T10:10:00Z' },
+    annotations: [{ at: '2026-11-26T10:01:00Z', kind: 'restart' }],
+    series: [{ label: 'CPU', points: [[start + 30000, 1], [start + 120000, 7]] }],
+  };
+  const compiled = compileChartOption(data, reportChartTheme('screen-dark'), {
+    resolveSliceLabel: () => '', selectedAt: start + 61000,
+  });
+  expect(compiled?.option.xAxis).toMatchObject({ min: start, max: start + 600000 });
+  const lines = (compiled?.option.series as { markLine: { data: { xAxis: number }[] } }[])[0].markLine.data;
+  expect(lines.map(line => line.xAxis)).toEqual([start + 60000, start + 61000]);
+});
+
 it('replaces gauge with bullet bar and 2-4 slice pie/donut with 100% proportional bar', () => {
   const rt = reportChartTheme('screen-dark');
   const opts = { resolveSliceLabel: (k?: string, fb?: string) => fb ?? k ?? '' };

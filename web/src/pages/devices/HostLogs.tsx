@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ScrollText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { useAssetJump } from './AssetReturn';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { BlockError, StatusPill, Tooltip } from '../../ui';
@@ -15,6 +16,7 @@ const shown = 8;
 
 /** The latest lines this machine logged in the page's range, with how many there were in all. */
 export function HostLogs({ host, range }: { host: string; range: TimeRange }) {
+  const jump = useAssetJump();
   const { t } = useTranslation(['devices', 'telemetry']);
   const timeZone = useTimezone();
   const config = useTelemetryConfig();
@@ -30,7 +32,7 @@ export function HostLogs({ host, range }: { host: string; range: TimeRange }) {
       title={t('logs.title')}
       count={total}
       warning={logs.data && logs.isError ? errorMessage(logs.error) : undefined}
-      action={<Link to={scopedLogsHref({ host, from: range.start, to: range.end })} className={`${panelLink} inline-flex items-center gap-1.5`}><ScrollText size={14} aria-hidden />{t('logs.open')}</Link>}
+      action={<Link state={jump} to={scopedLogsHref({ host, from: range.start, to: range.end })} className={`${panelLink} inline-flex items-center gap-1.5`}><ScrollText size={14} aria-hidden />{t('logs.open')}</Link>}
     >
       {config.isError && !config.data ? (
         <BlockError message={errorMessage(config.error)} onRetry={() => void config.refetch()} />

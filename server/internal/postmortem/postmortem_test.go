@@ -491,3 +491,56 @@ func TestReopenedDraftKeepsItsEpisode(t *testing.T) {
 		}
 	}
 }
+
+func TestConfirmedHistoryOfActiveRound(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	_, err := pool.Exec(ctx, `
+		INSERT INTO incidents (id,group_key,title,severity,status,service,started_at,last_seen_at)
+		OVERRIDING SYSTEM VALUE SELECT id, id::text, 'Delay', 'P2', status, service, '2026-11-01', '2026-11-09'
+		FROM (VALUES (1,'firing','queue'), (2,'resolved','queue'), (3,'resolved','queue-worker'), (4,'resolved','')) AS i(id,status,service);
+		INSERT INTO incident_episodes (id,incident_id,group_key,started_at,ended_at,ended_by)
+		OVERRIDING SYSTEM VALUE SELECT id, incident, incident::text, at, at + interval '1 hour', 'manual'
+		FROM (VALUES (11,1,'2026-11-01'::timestamptz), (12,1,'2026-11-03'), (21,2,'2026-11-05'),
+			(22,2,'2026-11-06'), (23,2,'2026-11-07'), (24,2,'2026-11-10'), (31,3,'2026-11-04'), (41,4,'2026-11-04')) AS e(id,incident,at);
+		INSERT INTO incident_episodes (id,incident_id,group_key,started_at) OVERRIDING SYSTEM VALUE VALUES (13,1,'1','2026-11-09');
+		INSERT INTO postmortems (incident_id,episode_id,status,root_cause,action_items)
+		SELECT incident_id, id, CASE WHEN id = 23 THEN 'draft' ELSE 'confirmed' END, 'cause ' || id,
+			CASE WHEN id = 12 THEN '[{"text":"Alert earlier","owner":"Pat","due":"2026-11-04","status":"open"}]'::jsonb ELSE '[]'::jsonb END
+		FROM incident_episodes WHERE id NOT IN (11,13,21);
+		INSERT INTO knowledge_documents (title,doc_type,format,path,body,original,size_bytes,sha256,updated_at,imported_by,incident_id,postmortem_id,case_version)
+		SELECT 'Queue case','case','markdown','cases/queue.md','','',0,'',now(),'ops',incident_id,id,NULL FROM postmortems WHERE episode_id = 22;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakes{incident: incidents.Incident{ID: 1, Service: "queue", Status: incidents.StatusFiring}}
+	m := New(pool, Deps{Incidents: f, Investigations: f, Actions: f, Workflows: f, Knowledge: f, Models: f, Location: time.UTC}, slog.Default())
+	view := func(sel selection) View {
+		t.Helper()
+		v, err := m.view(ctx, auth.User{Role: "viewer"}, 1, sel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	v := view(selection{})
+	if v.Eligible || v.Postmortem != nil || len(v.History) != 2 {
+		t.Fatalf("active round: %+v", v)
+	}
+	prev, other := v.History[0], v.History[1]
+	if !prev.SameIncident || prev.EpisodeID != 12 || prev.EpisodeNumber != 2 || prev.Case != nil ||
+		!slices.Equal(prev.ActionItems, []ActionItem{{Text: "Alert earlier", Owner: "Pat", Due: "2026-11-04", Status: "open"}}) {
+		t.Fatalf("previous round: %+v", prev)
+	}
+	if other.SameIncident || other.IncidentID != 2 || other.EpisodeNumber != 2 || other.RootCause != "cause 22" ||
+		other.Case == nil || !other.Case.Stale || other.Case.DocumentID == 0 || other.ActionItems == nil {
+		t.Fatalf("same service: %+v", other)
+	}
+	if history := view(selection{PostmortemID: prev.PostmortemID}).History; history == nil || len(history) != 0 {
+		t.Fatalf("current or later round leaked: %+v", history)
+	}
+	f.incident.Service = ""
+	if history := view(selection{}).History; len(history) != 1 || !history[0].SameIncident {
+		t.Fatalf("blank service matched another incident: %+v", history)
+	}
+}

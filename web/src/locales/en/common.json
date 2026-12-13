@@ -1,4 +1,10 @@
 {
+  "assetReturn": {
+    "list": "Back to services",
+    "service": "Back to service",
+    "host": "Back to host",
+    "middleware": "Back to instance"
+  },
   "loading": "Loading",
   "retry": "Retry",
   "copyFailed": "Couldn't copy. Select the text to copy it manually.",

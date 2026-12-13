@@ -162,6 +162,33 @@ it('shows distinct request count and rate columns with rounded counts in both ta
   }
 });
 
+it('keeps the service instance identity and the selected time mode when exploring traces', () => {
+  const selector = { service: 'checkout', namespace: 'shop', environment: 'prod' };
+  const range = { start: 1000, end: 22600 };
+  const client = new QueryClient();
+  client.setQueryData(['telemetry', 'apm', 'instances', 'checkout', 'shop', 'prod', 1000, 22600], {
+    items: [{ labels: { service_instance_id: 'node&2' }, requests: 1, rps: 1, error_rate: 0, p50_ms: null, p95_ms: null, p99_ms: null }],
+    total: 1, matched: 1, window: [1_000_000, 22_600_000], warnings: [],
+  });
+  for (const time of [{ range: '21600' }, { from: '1000', to: '22600' }]) {
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[`/services/7?tab=instances&q=list-only&${new URLSearchParams(Object.entries(time))}`]}>
+            <ServiceInstancesTab selector={selector} range={range} />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+    const href = html.match(/href="(\/explore\?[^"]+)"/)?.[1];
+    expect(href).toBeDefined();
+    const target = new URL(href!.replaceAll('&amp;', '&'), 'http://localhost');
+    expect(Object.fromEntries(target.searchParams)).toEqual({
+      ...selector, tab: 'traces', service_scope: '1', instance: 'node&2', ...time,
+    });
+  }
+});
+
 it('requests time series for both the service and call-edge charts', async () => {
   const queryClient = new QueryClient();
   const { edges, nodes } = sampleGraph();

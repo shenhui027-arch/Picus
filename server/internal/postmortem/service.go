@@ -255,6 +255,7 @@ func (m *Module) readView(ctx context.Context, tx pgx.Tx, incidentID int64, sel 
 	selected := episodeIndex(episodes, summary.EpisodeID)
 	readOnly := selected < 0 && (len(episodes) > 0 || len(summaries) > 1)
 	v := View{
+		History:         []HistoryItem{},
 		Eligible:        eligible(inc) && !readOnly && (selected < 0 || episodes[selected].EndedAt != nil),
 		LatestEpisodeID: latestEpisodeID(episodes), SelectedEpisodeID: summary.EpisodeID, Episodes: summaries,
 		Impact: m.impact(episodeIncident(inc, episodes, selected)), Disposal: emptyDisposal(),
@@ -283,6 +284,12 @@ func (m *Module) readView(ctx context.Context, tx pgx.Tx, incidentID int64, sel 
 	}
 	if readOnly {
 		return v, nil
+	}
+	if selected >= 0 {
+		v.History, err = readHistory(ctx, tx, incidentID, episodes[selected].ID, inc.Service, episodes[selected].StartedAt, m.deps.Location)
+		if err != nil {
+			return View{}, err
+		}
 	}
 	report, err := m.conclusion(ctx, tx, incidentID, episodes, selected)
 	if err != nil {
