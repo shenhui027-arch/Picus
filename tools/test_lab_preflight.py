@@ -38,6 +38,7 @@ class PreflightTest(unittest.TestCase):
 
     def test_groups_match_lab_names_without_guessing_versions(self):
         for name, group in [
+            ("buildx_buildkit_picus-edge-release0", ("", "shared")),
             ("picus-triage-rc11-preview", ("rc11", "preview")),
             ("picus-triage-rc11-preview-pg", ("rc11", "support")),
             ("picus-rc.12-prom", ("rc12", "support")),

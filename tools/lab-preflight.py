@@ -30,6 +30,8 @@ def used_mib(value):
 
 
 def container_group(name):
+    if name.startswith("buildx_buildkit_picus-"):
+        return "", "shared"
     if not name.startswith("picus-"):
         return "", "other"
     release = re.search(r"(?<=-)(?:v?([0-9]+\.[0-9]+\.[0-9]+)(?:-rc\.?([0-9]+))?|rc\.?([0-9]+))(?=-|$)", name)
@@ -63,10 +65,11 @@ def report(rows, inventory):
         groups[group] = (count + 1, total, missing)
 
     previews = {version: group[0] for (version, role), group in groups.items() if role == "preview"}
-    print(f"容器运行中 {len(rows)} 个，其中 Picus 预览应用 {sum(previews.values())} 个", flush=True)
-    versions = sorted(version for version in previews if version)
+    unversioned = previews.pop("", 0)
+    print(f"运行中容器 {len(rows)} 个，Picus 版本预览 {sum(previews.values())} 个，未标版本应用 {unversioned} 个", flush=True)
+    versions = sorted(previews)
     if len(versions) >= 2:
-        print(f"警示：多个版本的 Picus 预览应用正在同时运行（{', '.join(versions)}）", flush=True)
+        print(f"多个版本的 Picus 预览应用正在同时运行（{', '.join(versions)}）", flush=True)
     if inventory:
         labels = {"preview": "预览应用", "support": "配套服务", "shared": "共享基础设施", "other": "其他容器"}
         for (version, role), (count, total, missing) in sorted(groups.items()):
