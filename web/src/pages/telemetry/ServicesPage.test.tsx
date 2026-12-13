@@ -37,6 +37,9 @@ it('plots only sampled intervals in the response window, even when the next page
     const complete = projectTrend(Array.from({ length: 11 }, (_, i) => [window.start_ms + i * 60_000, 0]), next, window, compact);
     expect(complete.gaps).toBe(false);
     expect(complete.path.match(/M/g)).toHaveLength(1);
+    expect(complete.path.match(/L/g)).toHaveLength(1);
+    expect(complete.points).toHaveLength(11);
+    expect(trendIndex(complete, complete.width / 2)).toBe(5);
     expect(trendIndex(complete, complete.width)).toBe(10);
   }
 });

@@ -226,18 +226,6 @@ function orderBucket(
     }
   }
 
-  // Neighbour map for placing new nodes next to their busiest neighbour.
-  const neighbours = new Map<string, Map<string, number>>();
-  for (const link of bucketLinks) {
-    if (!nodeMap.has(link.from) || !nodeMap.has(link.to)) continue;
-    const m1 = neighbours.get(link.from) ?? new Map<string, number>();
-    m1.set(link.to, (m1.get(link.to) ?? 0) + link.weight);
-    neighbours.set(link.from, m1);
-    const m2 = neighbours.get(link.to) ?? new Map<string, number>();
-    m2.set(link.from, (m2.get(link.from) ?? 0) + link.weight);
-    neighbours.set(link.to, m2);
-  }
-
   const result = new Map<number, string[]>();
   const rankKeys = [...byRank.keys()].sort((a, b) => a - b);
 
@@ -255,6 +243,20 @@ function orderBucket(
     } else {
       result.set(rank, dagreOrder.get(rank) ?? [...presentSet].sort(compare));
     }
+  }
+
+  if (!pendingNew.size) return result;
+
+  // Neighbour map for placing new nodes next to their busiest neighbour.
+  const neighbours = new Map<string, Map<string, number>>();
+  for (const link of bucketLinks) {
+    if (!nodeMap.has(link.from) || !nodeMap.has(link.to)) continue;
+    const m1 = neighbours.get(link.from) ?? new Map<string, number>();
+    m1.set(link.to, (m1.get(link.to) ?? 0) + link.weight);
+    neighbours.set(link.from, m1);
+    const m2 = neighbours.get(link.to) ?? new Map<string, number>();
+    m2.set(link.from, (m2.get(link.from) ?? 0) + link.weight);
+    neighbours.set(link.to, m2);
   }
 
   // Second pass: insert new nodes into remembered ranks next to their busiest neighbour without disturbing existing order.
@@ -443,12 +445,19 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
     const regionLocalBoxes = new Map<string, { x: number; y: number; w: number; h: number }>();
     const regionLocalByRankIdx = new Map<string, Map<number, { y: number; h: number }[]>>();
 
+    // Partition once, preserving the canonical order within each lane.
+    const linksByGroup = new Map<string, typeof canonicalLinks>();
+    for (const link of canonicalLinks) {
+      const group = nodeByKey.get(link.from)!.group;
+      if (group === undefined || group !== nodeByKey.get(link.to)!.group) continue;
+      const list = linksByGroup.get(group);
+      if (list) list.push(link);
+      else linksByGroup.set(group, [link]);
+    }
     let maxGroupRankIdx = -1;
     for (const groupName of groupNames) {
       const members = byGroup.get(groupName)!;
-      const memberSet = new Set(members.map(n => n.key));
-      const internalLinks = canonicalLinks.filter(l => memberSet.has(l.from) && memberSet.has(l.to));
-      const bucketOrder = orderBucket(members, internalLinks, rankToIdx, options);
+      const bucketOrder = orderBucket(members, linksByGroup.get(groupName) ?? [], rankToIdx, options);
 
       const groupRanks = [...bucketOrder.keys()].sort((a, b) => a - b);
       const colHeights = groupRanks.map(r => {
@@ -819,9 +828,15 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
         else sideByRank.set(n.rank, [n]);
       }
       const peersOf = new Map<string, string[]>();
+      const addPeer = (key: string, peer: string) => {
+        if (!sideNodeSet.has(key)) return;
+        const peers = peersOf.get(key);
+        if (peers) peers.push(peer);
+        else peersOf.set(key, [peer]);
+      };
       for (const link of canonicalLinks) {
-        peersOf.set(link.to, [...(peersOf.get(link.to) ?? []), link.from]);
-        peersOf.set(link.from, [...(peersOf.get(link.from) ?? []), link.to]);
+        addPeer(link.to, link.from);
+        addPeer(link.from, link.to);
       }
       for (const r of [...sideByRank.keys()].sort((a, b) => a - b)) {
         const idx = rankToIdx.get(r)!;

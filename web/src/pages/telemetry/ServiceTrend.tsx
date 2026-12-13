@@ -37,7 +37,10 @@ export function projectTrend(trend: ServiceSummary['trend'], range: TimeRange, w
     const y = height - 2 - (value / scale) * (height - 4);
     const before = step > 0 && i > 0 && ms - samples[i - 1][0] <= step;
     const after = step > 0 && i + 1 < samples.length && samples[i + 1][0] - ms <= step;
-    if (before || after) path += `${before ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
+    // Keep every sample for the keyboard and pointer. A flat run only needs
+    // its endpoints in the SVG, even for a long window of zero errors.
+    const flat = before && after && value === samples[i - 1][1] && value === samples[i + 1][1];
+    if (!flat && (before || after)) path += `${before ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
     const point = { ms, value, x, y, isolated: !before && !after };
     if (point.isolated) isolated.push(point);
     return point;

@@ -1,4 +1,4 @@
-import { useQueries, type QueryClient } from '@tanstack/react-query';
+import { useQueries, type QueryClient, type QueryFunctionContext } from '@tanstack/react-query';
 import { createContext } from 'react';
 import { api } from '../../lib/api';
 import type { Coded } from '../../lib/coded';
@@ -164,9 +164,15 @@ export const ServiceRangeEnd = createContext<number | undefined>(undefined);
 export function servicePageQuery(range: TimeRange, filters: ReturnType<typeof serviceFilters>, refreshSeq = 0, snapshot?: string) {
   return {
     queryKey: ['telemetry', 'services', 'page', range.start, range.end, refreshSeq, filters, snapshot],
-    queryFn: () => {
+    queryFn: async ({ client, queryKey }: QueryFunctionContext) => {
       const { statuses, ...rest } = filters;
-      return api<ServicePage>(`/telemetry/services?${queryString(range, { ...rest, status: statuses.join(','), snapshot })}`);
+      const page = await api<ServicePage>(`/telemetry/services?${queryString(range, { ...rest, status: statuses.join(','), snapshot })}`);
+      // A filter, page change or refresh has no route preload. Start the lookup before
+      // React builds the table, and skip requests whose page has already been left.
+      if (page.items?.length && client.getQueryCache().find({ queryKey })?.isActive()) {
+        void client.prefetchQuery(serviceEntriesQuery(page.items.map(identityKey)));
+      }
+      return page;
     },
     staleTime: 30_000,
     ...(snapshot ? { gcTime: 0, refetchOnWindowFocus: false } : {}),
