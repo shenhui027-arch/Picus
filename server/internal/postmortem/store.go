@@ -158,14 +158,18 @@ func statuses(ctx context.Context, db querier, incidentIDs []int64) ([]statusIte
 	return items, nil
 }
 
-func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]actionRow, int, error) {
+func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]actionRow, int, actionSummary, error) {
 	// Use the same whitespace as strings.TrimSpace for persisted owners.
 	const ownerWhitespace = " \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+	// Use the same observation boundaries for the summary and the page details.
+	const recurrenceWindow = `later.incident_id = p.incident_id AND later.id > p.episode_id
+		AND later.started_at > p.completed_at AND later.started_at <= LEAST(p.ends_at, $9::timestamptz)`
 	today := filter.Today.Format(time.DateOnly)
 	weekEnd := filter.Today.AddDate(0, 0, 7).Format(time.DateOnly)
 	midnight := time.Date(filter.Today.Year(), filter.Today.Month(), filter.Today.Day(), 0, 0, 0, 0, filter.Today.Location())
 	var items []actionRow
 	var total int
+	var summary actionSummary
 	err := db.QueryRow(ctx, `
 		WITH items AS (
 			SELECT p.incident_id, p.id AS postmortem_id, e.id AS episode_id,
@@ -186,19 +190,31 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 				END AS at
 			) completed
 			WHERE p.status = 'confirmed'
+				AND ($11::text = '' OR i.service COLLATE "C" = $11)
 				AND CASE
+					WHEN $12::text = 'user' THEN
+						a.item->>'owner_kind' = 'user' AND a.item->'owner_user_id' = to_jsonb($13::bigint)
+					WHEN $12::text IN ('team', 'text') THEN
+						COALESCE(a.item->>'owner_kind', '') = CASE WHEN $12 = 'team' THEN 'team' ELSE '' END
+						AND btrim(a.item->>'owner', $7::text) COLLATE "C" = $2::text
 					WHEN $8::bigint > 0 AND COALESCE(a.item->>'owner_kind', '') <> '' THEN
 						a.item->>'owner_kind' = 'user' AND a.item->'owner_user_id' = to_jsonb($8::bigint)
 					WHEN $8::bigint > 0 OR $5::boolean THEN btrim(a.item->>'owner', $7::text) COLLATE "C" = $2::text
 					ELSE $2::text = '' OR strpos(lower(a.item->>'owner'), lower($2)) > 0
 				END
 		), flagged AS (
-			SELECT *, COALESCE(status = 'open' AND due < $3::text, false) AS overdue,
+			SELECT p.*, observable, review_due, COALESCE(status = 'open' AND due < $3::text, false) AS overdue,
 				COALESCE(status = 'open' AND due BETWEEN $3::text AND $6::text, false) AS due_soon,
-				review_due AND ends_at < $10::timestamptz AS review_overdue
-			FROM items
+				review_due AND ends_at < $10::timestamptz AS review_overdue,
+				CASE WHEN observable THEN item->>'effect' END AS effect,
+				observable AND EXISTS (
+					SELECT 1 FROM incident_episodes later WHERE `+recurrenceWindow+`
+				) AS recurring,
+				status = 'done' AND NOT observable AS unavailable
+			FROM items p
 			CROSS JOIN LATERAL (
-				SELECT COALESCE(ends_at <= $9::timestamptz AND COALESCE(item->>'effect', '') = '', false) AS review_due
+				SELECT ends_at IS NOT NULL AND completed_at <= $9::timestamptz AS observable,
+					COALESCE(ends_at <= $9::timestamptz AND COALESCE(item->>'effect', '') = '', false) AS review_due
 			) review
 		), matching AS (
 			SELECT *
@@ -209,6 +225,11 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 				WHEN 'due_soon' THEN due_soon
 				WHEN 'review_due' THEN review_due
 				WHEN 'review_overdue' THEN review_overdue
+				WHEN 'effective' THEN effect = $1
+				WHEN 'ineffective' THEN effect = $1
+				WHEN 'inconclusive' THEN effect = $1
+				WHEN 'recurring' THEN recurring
+				WHEN 'unavailable' THEN unavailable
 				ELSE status = $1
 			END
 		), page AS (
@@ -226,7 +247,7 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 			'incident_id', p.incident_id, 'postmortem_id', p.postmortem_id, 'episode_id', p.episode_id,
 			'episode_number', original.episode_number,
 			'title', p.title, 'service', p.service, 'item', p.item, 'overdue', p.overdue, 'due_soon', p.due_soon,
-			'observation', CASE WHEN p.ends_at IS NOT NULL AND p.completed_at <= $9::timestamptz THEN (
+			'observation', CASE WHEN p.observable THEN (
 				SELECT jsonb_build_object(
 					'ends_at', p.ends_at, 'finished', p.ends_at <= $9::timestamptz,
 					'review_due', p.review_due, 'review_overdue', p.review_overdue,
@@ -238,20 +259,29 @@ func readActionItems(ctx context.Context, db querier, filter actionFilter) ([]ac
 				FROM (
 					SELECT later.*, row_number() OVER (ORDER BY later.started_at DESC, later.id DESC) AS recurrence_order
 					FROM numbered_episodes later
-					WHERE later.incident_id = p.incident_id AND later.id > p.episode_id
-						AND later.started_at > p.completed_at AND later.started_at <= LEAST(p.ends_at, $9::timestamptz)
+					WHERE `+recurrenceWindow+`
 				) r
 			) END
 		) ORDER BY (p.status = 'open') DESC NULLS LAST, p.due NULLS LAST, p.postmortem_id DESC, p.ordinal), '[]'::jsonb),
-			(SELECT count(*) FROM matching)
+			(SELECT count(*) FROM matching),
+			(SELECT jsonb_build_object(
+				'total', count(*),
+				'review_due', count(*) FILTER (WHERE review_due),
+				'review_overdue', count(*) FILTER (WHERE review_overdue),
+				'effective', count(*) FILTER (WHERE effect = 'effective'),
+				'ineffective', count(*) FILTER (WHERE effect = 'ineffective'),
+				'inconclusive', count(*) FILTER (WHERE effect = 'inconclusive'),
+				'recurring', count(*) FILTER (WHERE recurring),
+				'unavailable', count(*) FILTER (WHERE unavailable)
+			) FROM flagged)
 		FROM page p
 		LEFT JOIN numbered_episodes original ON original.incident_id = p.incident_id AND original.id = p.episode_id`,
 		filter.Status, filter.Owner, today, filter.Offset, filter.ExactOwner, weekEnd, ownerWhitespace,
-		filter.UserID, filter.Today, midnight).Scan(&items, &total)
+		filter.UserID, filter.Today, midnight, filter.Service, filter.OwnerKind, filter.OwnerUserID).Scan(&items, &total, &summary)
 	if err != nil {
-		return nil, 0, fmt.Errorf("read postmortem action items: %w", err)
+		return nil, 0, actionSummary{}, fmt.Errorf("read postmortem action items: %w", err)
 	}
-	return items, total, nil
+	return items, total, summary, nil
 }
 
 // readHistory returns earlier confirmed rounds in the view's read-only snapshot.

@@ -520,7 +520,7 @@ func TestActionItems(t *testing.T) {
 	}
 	read := func(status, owner string, offset, want int) []actionRow {
 		t.Helper()
-		rows, total, err := readActionItems(ctx, pool, actionFilter{
+		rows, total, _, err := readActionItems(ctx, pool, actionFilter{
 			Status: status, Owner: owner, Offset: offset,
 			Today: time.Date(2026, 11, 5, 0, 30, 0, 0, time.FixedZone("site", 8*60*60)),
 		})
@@ -602,16 +602,16 @@ func TestActionItemsMineAndObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, time.November, 7, 10, 30, 0, 0, time.UTC)
-	mine, total, err := readActionItems(ctx, pool, actionFilter{Status: "open", Owner: "Pat", ExactOwner: true, UserID: 5, Today: now})
+	mine, total, _, err := readActionItems(ctx, pool, actionFilter{Status: "open", Owner: "Pat", ExactOwner: true, UserID: 5, Today: now})
 	if err != nil || total != 3 || len(mine) != 3 || mine[0].Item.Text != "Assigned" || mine[1].Item.Text != "Legacy" ||
 		mine[2].Item.Text != "Free text" || mine[0].Observation != nil {
 		t.Fatalf("mine items = %+v, total %d, %v", mine, total, err)
 	}
-	exact, total, err := readActionItems(ctx, pool, actionFilter{Status: "open", Owner: "Pat", ExactOwner: true, Today: now})
+	exact, total, _, err := readActionItems(ctx, pool, actionFilter{Status: "open", Owner: "Pat", ExactOwner: true, Today: now})
 	if err != nil || total != 4 || len(exact) != 4 || exact[0].Item.Text != "Another user" || exact[1].Item.Text != "Team" {
 		t.Fatalf("exact owner items = %+v, total %d, %v", exact, total, err)
 	}
-	done, total, err := readActionItems(ctx, pool, actionFilter{Status: "done", Today: now})
+	done, total, _, err := readActionItems(ctx, pool, actionFilter{Status: "done", Today: now})
 	if err != nil || total != 7 || len(done) != 7 {
 		t.Fatalf("done items = %+v, total %d, %v", done, total, err)
 	}
@@ -632,7 +632,7 @@ func TestActionItemsMineAndObservation(t *testing.T) {
 		{"review_overdue", weekEnd, 0},
 		{"review_overdue", time.Date(2026, 11, 5, 0, 0, 0, 0, time.FixedZone("site", 8*3600)), 1},
 	} {
-		rows, total, err := readActionItems(ctx, pool, actionFilter{Status: check.status, Today: check.at})
+		rows, total, _, err := readActionItems(ctx, pool, actionFilter{Status: check.status, Today: check.at})
 		if err != nil || total != check.want || len(rows) != total {
 			t.Fatalf("%s at %v: %d rows, total %d, %v", check.status, check.at, len(rows), total, err)
 		}
@@ -661,10 +661,69 @@ func TestActionItemsMineAndObservation(t *testing.T) {
 	}
 }
 
+func TestActionSummary(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	_, err := pool.Exec(ctx, `
+		INSERT INTO incidents (id,group_key,title,severity,status,service,started_at,last_seen_at)
+		OVERRIDING SYSTEM VALUE SELECT id, id::text, 'Delay', 'P2', 'resolved', service, '2026-10-01', '2026-11-01'
+		FROM (VALUES (1,'queue'), (2,'Queue')) AS i(id,service);
+		INSERT INTO incident_episodes (id,incident_id,group_key,started_at,ended_at,ended_by)
+		OVERRIDING SYSTEM VALUE SELECT id, 1, '1', at, at + interval '1 hour', 'manual'
+		FROM (VALUES (11,'2026-10-01'::timestamptz), (12,'2026-10-04'), (13,'2026-10-05')) AS e(id,at);
+		INSERT INTO postmortems (incident_id,episode_id,status,action_items) VALUES
+			(1,11,'confirmed', (SELECT jsonb_agg(jsonb_build_object('text', n::text, 'status','open')) FROM generate_series(1,50) n) || '[
+				{"text":"Renamed","status":"done","owner":"Old","owner_kind":"user","owner_user_id":5,"completed_at":"2026-10-02T00:00:00Z","effect":"effective","review_history":[{"effect":"ineffective"}]},
+				{"text":"Other","status":"done","owner":"Pat","owner_kind":"user","owner_user_id":6,"completed_at":"2026-10-02T00:00:00Z","effect":"ineffective"},
+				{"text":"Team","status":"done","owner":"Pat","owner_kind":"team","completed_at":"2026-10-02T00:00:00Z","effect":"inconclusive"},
+				{"text":"Legacy","status":"done","owner":" Pat ","completed_at":"2026-10-02T00:00:00Z"},
+				{"text":"Unknown","status":"done","effect":"effective"}
+			]'::jsonb),
+			(1,12,'draft','[{"text":"Draft","status":"open"}]'),
+			(2,NULL,'confirmed','[{"text":"Other service","status":"done","owner":"Pat"}]');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(pool, Deps{Location: time.UTC}, slog.Default())
+	check := func(query string, wantTotal, wantRows int, wantSummary actionSummary) []actionRow {
+		t.Helper()
+		out := httptest.NewRecorder()
+		m.actionItems(out, httptest.NewRequest("GET", "/?service=queue&"+query, nil), auth.User{Role: "viewer"})
+		var got struct {
+			Items   []actionRow
+			Total   int
+			Summary actionSummary
+		}
+		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &got) != nil || got.Total != wantTotal ||
+			len(got.Items) != wantRows || got.Summary != wantSummary {
+			t.Fatalf("%s returned %d %s", query, out.Code, out.Body)
+		}
+		return got.Items
+	}
+	all := actionSummary{Total: 55, ReviewDue: 1, ReviewOverdue: 1, Effective: 1, Ineffective: 1, Inconclusive: 1, Recurring: 4, Unavailable: 1}
+	check("", 55, 50, all)
+	check("offset=50", 55, 5, all)
+	check("offset=100", 55, 0, all)
+	for _, status := range []string{"effective", "ineffective", "inconclusive", "review_due", "review_overdue", "unavailable"} {
+		check("status="+status, 1, 1, all)
+	}
+	for _, row := range check("status=recurring", 4, 4, all) {
+		if row.Observation == nil || row.Observation.Count != 2 {
+			t.Fatalf("recurrence count per action = %+v", row)
+		}
+	}
+	const owner = "owner=Pat&owner_exact=true&owner_kind="
+	check(owner+"user&owner_user_id=5", 1, 1, actionSummary{Total: 1, Effective: 1, Recurring: 1})
+	check(owner+"team", 1, 1, actionSummary{Total: 1, Inconclusive: 1, Recurring: 1})
+	check(owner+"text", 1, 1, actionSummary{Total: 1, ReviewDue: 1, ReviewOverdue: 1, Recurring: 1})
+}
+
 func TestInvalidActionFilters(t *testing.T) {
 	m := New(nil, Deps{Location: time.UTC}, slog.Default())
 	for _, query := range []string{"status=draft", "offset=-1", "offset=bad", "owner=" + strings.Repeat("a", 101),
-		"status=mine", "owner_exact=true", "owner_exact=bad", "status=mine&owner=Pat"} {
+		"status=mine", "owner_exact=true", "owner_exact=bad", "status=mine&owner=Pat",
+		"owner_kind=text&owner=Pat", "owner_kind=team&owner=Pat&owner_exact=true&owner_user_id=2",
+		"owner_user_id=2", "owner_kind=user&owner_exact=true&owner=Pat&owner_user_id=0", "owner_kind=unknown"} {
 		out := httptest.NewRecorder()
 		m.actionItems(out, httptest.NewRequest("GET", "/?"+query, nil), auth.User{Role: "viewer"})
 		if out.Code != 400 {
