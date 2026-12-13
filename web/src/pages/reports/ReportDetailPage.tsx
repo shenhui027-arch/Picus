@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookmarkPlus,
+  BookOpen,
   ChevronDown,
   Download,
   ExternalLink,
@@ -21,7 +22,7 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { useIsAdmin, useTimezone } from '../../lib/session';
@@ -39,11 +40,6 @@ import {
   IconButton,
   Page,
   PageHeader,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Spinner,
   Tooltip,
   toast,
@@ -55,6 +51,7 @@ import { EvidenceDrawer, type EvidenceItem } from '../evidence/EvidenceDrawer';
 import { reportCitation } from '../investigate/reportEvidence';
 import type { EvidenceRowData, SnapshotSource } from './types';
 import { dateParts } from './format';
+import { ReportVersionSelect } from './ReportVersionSelect';
 import { ReportLanguageBadge } from './ReportLanguageBadge';
 import {
   describeError,
@@ -102,6 +99,14 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
   const toolLabel = useEvidenceToolLabel();
   const timezone = useTimezone();
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const gallery = { pathname: '/reports', search: state?.gallerySearch ?? '' };
+  const fromCase = state?.caseDocument;
+  const hasCase = Number.isSafeInteger(fromCase) && fromCase > 0;
+  const back = hasCase
+    ? { pathname: `/knowledge/documents/${fromCase}`, search: state.caseSearch }
+    : gallery;
+  const backLabel = hasCase ? t('detail.backToCase') : t('detail.backToGallery');
   const queryClient = useQueryClient();
   const isAdmin = useIsAdmin();
   const deletePage = useDeletePage();
@@ -150,37 +155,12 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
     ? resolveLabel(page.title_key, page.title) || t('detail.loadingTitle', { id: pageId ?? '' })
     : t('detail.loadingTitle', { id: pageId ?? '' });
   const pageTitle = page?.display_title || savedTitle;
-  const versionOptions = useMemo(() => {
-    if (!page || page.current_version <= 0) return [];
-    const maxCount = Math.min(20, page.current_version);
-    const list: number[] = [];
-    for (let i = 0; i < maxCount; i += 1) {
-      const v = page.current_version - i;
-      if (v >= 1) list.push(v);
-    }
-    if (versionNum && !list.includes(versionNum)) {
-      list.push(versionNum);
-    }
-    return list;
-  }, [page, versionNum]);
-
   const sourceSummary = useMemo(() => {
     if (!page) return '';
     const names = [...new Set((page.snapshot.sources ?? []).map(s => toolLabel(s.kind)).filter(Boolean))];
     if (names.length <= 3) return names.join(' · ');
     return `${names.slice(0, 3).join(' · ')} +${names.length - 3}`;
   }, [page, toolLabel]);
-
-  const handleVersionChange = (nextVal: string) => {
-    if (!page) return;
-    const targetV = Number.parseInt(nextVal, 10);
-    if (!Number.isFinite(targetV) || targetV <= 0) return;
-    if (targetV === page.current_version) {
-      navigate(`/reports/${page.id}`);
-    } else {
-      navigate(`/reports/${page.id}/v/${targetV}`);
-    }
-  };
 
   const handleConfirmDelete = () => {
     if (!page) return;
@@ -193,7 +173,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
         });
         toast({ title: t('gallery.deletedToast', { title: pageTitle }), tone: 'ok' });
         setDeleteOpen(false);
-        navigate('/reports');
+        navigate(gallery);
       },
       onError: err => {
         toast({ title: describeError(err, t('gallery.deleteFailed')), tone: 'bad' });
@@ -321,11 +301,11 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
           title={t('detail.invalidTitle')}
           actions={
             <Link
-              to="/reports"
+              to={back} state={state}
               className={buttonClass({ variant: 'secondary', size: 'sm' })}
             >
               <ArrowLeft size={13} aria-hidden />
-              {t('detail.backToGallery')}
+              {backLabel}
             </Link>
           }
         />
@@ -347,6 +327,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
     ? t('detail.openInvestigation', { id: page.source_id })
     : t('detail.openIncident');
   const isHistorical = Boolean(page && versionNum !== null && page.version < page.current_version);
+  const comparisonState = { ...state, reportVersion: versionNum };
   const canCompare = Boolean(page && page.current_version >= 2);
   const compareFrom = page ? (page.version > 1 ? page.version - 1 : 1) : 1;
   const compareTo = page ? (page.version > 1 ? page.version : page.current_version) : 1;
@@ -388,14 +369,14 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
             : 'border-b border-transparent bg-bg pb-1 pt-4',
         )}
       >
-        <div className={cx('flex min-w-0 flex-1 items-center gap-2', !reading && '@max-[560px]/toolbar:basis-full')}>
+        <div className={cx('flex min-w-0 flex-1 items-center gap-2', reading ? 'basis-28' : '@max-[560px]/toolbar:basis-full')}>
           <Link
-            to="/reports"
-            aria-label={t('detail.backToGallery')}
+            to={back} state={state}
+            aria-label={backLabel}
             className="motion-fast inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
           >
             <ArrowLeft size={13} aria-hidden />
-            <span>{t('detail.backToGallery')}</span>
+            <span>{backLabel}</span>
           </Link>
           {scrolled && page && (
             <>
@@ -410,42 +391,24 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
         {reading && page && (
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
             <span className="tabular-nums">{t('share.reading', { version: page.version })}</span>
-            <Link to={versionNum ? page.version_path : page.path} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+            <Link to={versionNum ? page.version_path : page.path} state={state} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
               {t('share.openReport')}
             </Link>
           </div>
         )}
         {!reading && <div className="flex max-w-full flex-wrap items-center gap-1.5 @max-[560px]/toolbar:w-full">
-          {page && versionOptions.length > 0 && (
+          {page && page.current_version > 0 && (
             <div className="min-w-0 @max-[560px]/toolbar:flex-1">
-              <Select
-                value={String(page.version)}
-                onValueChange={handleVersionChange}
-              >
-                <SelectTrigger
-                  className={cx(
-                    'w-auto whitespace-nowrap font-mono text-xs @max-[560px]/toolbar:max-w-full @max-[560px]/toolbar:px-2 @[560px]/toolbar:min-w-[7.5rem]',
-                    scrolled ? 'h-7' : 'h-8',
-                  )}
-                  aria-label={`${t('detail.versionLabel')} v${page.version}`}
-                >
-                  <SelectValue>
-                    <span className="@[340px]/toolbar:hidden">v{page.version}</span>
-                    <span className="@max-[340px]/toolbar:hidden">
-                      {page.version === page.current_version ? t('detail.versionLatest', { version: page.version }) : `v${page.version}`}
-                    </span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {versionOptions.map(v => (
-                    <SelectItem key={v} value={String(v)}>
-                      {v === page.current_version
-                        ? t('detail.versionLatest', { version: v })
-                        : `v${v}`}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ReportVersionSelect
+                latest={page.current_version}
+                value={page.version}
+                label={t('detail.versionLabel')}
+                onChange={v => navigate(v === page.current_version ? page.path : `/reports/${page.id}/v/${v}`, { state })}
+                className={cx(
+                  'w-auto whitespace-nowrap text-xs tabular-nums @max-[560px]/toolbar:max-w-full @max-[560px]/toolbar:px-2 @[560px]/toolbar:min-w-[7.5rem]',
+                  scrolled ? 'h-7' : 'h-8',
+                )}
+              />
             </div>
           )}
 
@@ -479,7 +442,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-72">
                 <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
-                  <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=document`}>
+                  <Link state={state} to={`/reports/${page.id}/v/${page.version}?print=1&layout=document`}>
                     <Printer size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
                     <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
                       <span className="font-medium">{t('export.pdfDoc')}</span>
@@ -499,7 +462,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
                   </div>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
-                  <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=slides`}>
+                  <Link state={state} to={`/reports/${page.id}/v/${page.version}?print=1&layout=slides`}>
                     <Presentation size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
                     <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
                       <span>{t('export.pdfSlides')}</span>
@@ -544,17 +507,23 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
                 </DropdownMenuTrigger>
               </Tooltip>
               <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem asChild>
+                  <Link to={`${page.version_path}?read=1`} state={state}>
+                    <BookOpen size={14} aria-hidden className="text-muted" />
+                    {t('detail.readVersion', { version: page.version })}
+                  </Link>
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={!canCompare}
                   onSelect={() => {
-                    if (canCompare) navigate(`/reports/${page.id}/diff?from=${compareFrom}&to=${compareTo}`);
+                    if (canCompare) navigate(`/reports/${page.id}/diff?from=${compareFrom}&to=${compareTo}`, { state: comparisonState });
                   }}
                 >
                   <GitCompare size={14} aria-hidden className="text-muted" />
                   <span>{t('diff.compareButton')}</span>
                 </DropdownMenuItem>
                 {page.brief_series && (
-                  <DropdownMenuItem onSelect={() => navigate(`/reports/${page.id}/diff?previous=1`)}>
+                  <DropdownMenuItem onSelect={() => navigate(`/reports/${page.id}/diff?previous=1`, { state: comparisonState })}>
                     <GitCompare size={14} aria-hidden className="text-muted" />
                     <span>{t('diff.comparePreviousIssue')}</span>
                   </DropdownMenuItem>
@@ -639,7 +608,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
             {!reading && (page.snapshot.header.related ?? []).map(rel => (
               <Link
                 key={`${rel.kind}-${rel.page_id}`}
-                to={`/reports/${rel.page_id}`}
+                state={state} to={`/reports/${rel.page_id}`}
                 className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline"
               >
                 <ExternalLink size={12} aria-hidden />
@@ -692,7 +661,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   {is404 && versionNum !== null && (
                     <Link
-                      to={`/reports/${pageId}${reading ? '?read=1' : ''}`}
+                      state={state} to={`/reports/${pageId}${reading ? '?read=1' : ''}`}
                       className={buttonClass({ variant: 'secondary', size: 'sm' })}
                     >
                       {t('detail.backToLatest')}
@@ -725,7 +694,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
         </div>
       ) : (
         <div className="space-y-4">
-          {isHistorical && !reading && (
+          {isHistorical && (
             <div
               role="status"
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/35 bg-warn-soft/35 px-3.5 py-2 text-xs text-warn"
@@ -738,14 +707,14 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
                 })}
               </span>
               <div className="flex flex-wrap items-center gap-3">
-                <Link
-                  to={`/reports/${page.id}/diff?from=${page.version}&to=${page.current_version}`}
+                {!reading && <Link
+                  state={comparisonState} to={`/reports/${page.id}/diff?from=${page.version}&to=${page.current_version}`}
                   className="font-medium text-accent-fg underline-offset-2 hover:underline"
                 >
                   {t('detail.compareWithLatest')}
-                </Link>
+                </Link>}
                 <Link
-                  to={`/reports/${page.id}`}
+                  state={state} to={`/reports/${page.id}${reading ? '?read=1' : ''}`}
                   className="font-medium text-fg underline-offset-2 hover:underline"
                 >
                   {t('detail.backToLatest')}

@@ -27,43 +27,45 @@ export function KnowledgeListPage() {
   // In the URL like the other filters, so a reload keeps it and the back button undoes it; an unknown value counts as "all".
   const typeParam = params.get('type');
   const type: DocType | '' = docTypes.find(value => value === typeParam) ?? '';
-  const [input, setInput] = useState('');
-  const [q, setQ] = useState('');
-  const [page, setPage] = useState(1);
-  // Filters reached through the address (back, forward, a link) start from their first page.
-  useEffect(() => setPage(1), [type, attrs.service, attrs.environment]);
+  const q = params.get('q') ?? '';
+  const [input, setInput] = useState(q);
+  const pageNum = Number(params.get('page'));
+  const page = Number.isSafeInteger(pageNum) && pageNum > 0 ? pageNum : 1;
+  const setPage = (next: number, replace = false) =>
+    setParams(current => withParams(current, { page: next > 1 ? String(next) : '' }), { replace });
+  const documentState = { knowledgeSearch: params.toString() };
   const [importing, setImporting] = useState(false);
   const [pack, setPack] = useState<'export' | 'import' | null>(null);
   // A pack import left running when its dialog closed; followed here until it ends.
   const [packRunning, setPackRunning] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
   const [unresolved, setUnresolved] = useState(false);
-  const [viewOverride, setViewOverride] = useState<'cards' | 'table' | null>(null);
+  const view = params.get('view');
   const list = useDocumentList({ type, q, page, ...attrs });
   // A page emptied by a delete goes back to the last page that still has rows.
   const lastPage = Math.max(1, Math.ceil((list.data?.total ?? 0) / listPageSize));
   useEffect(() => {
-    if (list.data && !list.isPlaceholderData && page > lastPage) setPage(lastPage);
-  }, [list.data, list.isPlaceholderData, page, lastPage]);
+    if (list.data && !list.isPlaceholderData && page > lastPage) setPage(lastPage, true);
+  }, [list.data, list.isPlaceholderData, page, lastPage, setParams]);
 
   function chooseAttrs(change: Partial<AttrFilter>) {
-    setParams(current => withParams(current, change));
-    setPage(1);
+    setParams(current => withParams(current, { ...change, page: '' }));
   }
 
+  useEffect(() => setInput(current => current.trim() === q ? current : q), [q]);
   useEffect(() => {
+    if (input.trim() === q) return;
     const handle = setTimeout(() => {
-      setQ(input.trim());
-      setPage(1);
+      setParams(current => withParams(current, { q: input.trim(), page: '' }), { replace: true });
     }, 300);
     return () => clearTimeout(handle);
-  }, [input]);
+  }, [input, q, setParams]);
 
   const s = stats.data;
   const total = list.data?.total ?? 0;
   const items = list.data?.items ?? [];
   const filtered = type !== '' || q !== '' || attrs.service !== '' || attrs.environment !== '';
-  const viewMode = viewOverride ?? (page === 1 && total <= 12 ? 'cards' : 'table');
+  const viewMode = view === 'cards' || view === 'table' ? view : page === 1 && total <= 12 ? 'cards' : 'table';
   const useCardGrid = !list.isError && !list.isPending && items.length > 0 && viewMode === 'cards';
   const pagination = !list.isError && !list.isPending && items.length > 0 && total > 0 ? (
     <Pagination page={page} pageSize={listPageSize} total={total} onPage={setPage} />
@@ -144,8 +146,7 @@ export function KnowledgeListPage() {
             label={t('list.filter.type')}
             value={type}
             onChange={value => {
-              setParams(current => withParams(current, { type: value }));
-              setPage(1);
+              setParams(current => withParams(current, { type: value, page: '' }));
             }}
             options={[
               { value: '', label: t('list.filter.all') },
@@ -170,7 +171,7 @@ export function KnowledgeListPage() {
           )}
           <Segmented<'cards' | 'table'>
             value={viewMode}
-            onChange={setViewOverride}
+            onChange={value => setParams(current => withParams(current, { view: value }), { replace: true })}
             label={t('list.viewMode.label')}
             options={[
               {
@@ -209,7 +210,7 @@ export function KnowledgeListPage() {
           filtered ? (
             <EmptyState
               title={t('list.empty.filtered')}
-              action={<Button onClick={() => { setInput(''); setQ(''); setPage(1); setParams(current => withParams(current, { type: '', service: '', environment: '' })); }}>{t('docs.empty.clearType')}</Button>}
+              action={<Button onClick={() => { setInput(''); setParams(current => withParams(current, { q: '', page: '', type: '', service: '', environment: '' })); }}>{t('docs.empty.clearType')}</Button>}
             />
           ) : (
             <EmptyState
@@ -229,7 +230,7 @@ export function KnowledgeListPage() {
                     <div className="min-h-[56px] min-w-0 flex-1">
                       <Tooltip content={doc.title}>
                         <Link
-                          to={`/knowledge/documents/${doc.id}`}
+                          to={`/knowledge/documents/${doc.id}`} state={documentState}
                           className="line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-fg no-underline motion-fast transition-colors hover:text-accent-fg"
                         >
                           {doc.title}
@@ -244,7 +245,7 @@ export function KnowledgeListPage() {
                     <AttrTags doc={doc} spaced={false} />
                     {doc.incident_id != null && (
                       <Link
-                        to={doc.report_id ? `/incidents/${doc.incident_id}` : postmortemPath(doc.incident_id, doc.postmortem_id)}
+                        to={doc.report_id ? `/incidents/${doc.incident_id}?report=${doc.report_id}#investigation` : postmortemPath(doc.incident_id, doc.postmortem_id)}
                         className="text-dim hover:text-accent-fg"
                       >
                         {doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}
@@ -291,12 +292,12 @@ export function KnowledgeListPage() {
                 {items.map(doc => (
                   <Tr key={doc.id}>
                     <Td className="py-2">
-                      <Link to={`/knowledge/documents/${doc.id}`} className="motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg">{doc.title}</Link>
+                      <Link to={`/knowledge/documents/${doc.id}`} state={documentState} className="motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg">{doc.title}</Link>
                       <span className="block break-all font-mono text-xs leading-[18px] text-dim">
                         {doc.path}
                         <AttrTags doc={doc} />
                         {doc.incident_id != null && (
-                          <> · <Link to={doc.report_id ? `/incidents/${doc.incident_id}` : postmortemPath(doc.incident_id, doc.postmortem_id)} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}</Link></>
+                          <> · <Link to={doc.report_id ? `/incidents/${doc.incident_id}?report=${doc.report_id}#investigation` : postmortemPath(doc.incident_id, doc.postmortem_id)} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}</Link></>
                         )}
                       </span>
                     </Td>
