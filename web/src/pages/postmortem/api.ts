@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 
 export type PostmortemStatus = 'draft' | 'confirmed';
@@ -43,6 +43,32 @@ export interface ActionItem {
   owner: string;
   due?: string;
   status: 'open' | 'done';
+  evidence?: string;
+}
+
+export interface ActionRow extends Pick<HistoryItem, 'incident_id' | 'postmortem_id' | 'title' | 'service'> {
+  episode_id: number | null;
+  episode_number: number | null;
+  item: ActionItem;
+  overdue: boolean;
+}
+
+export const actionPageSize = 50;
+
+export function useActionItems(filter: { status: string; owner: string; page: number }, enabled: boolean) {
+  return useQuery({
+    queryKey: ['postmortems', 'action-items', filter],
+    queryFn: () => {
+      const params = new URLSearchParams({ offset: String((filter.page - 1) * actionPageSize) });
+      if (filter.status) params.set('status', filter.status);
+      if (filter.owner) params.set('owner', filter.owner);
+      return api<{ items: ActionRow[]; total: number }>(`/postmortems/action-items?${params}`);
+    },
+    enabled,
+    placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
+    retry: false,
+  });
 }
 
 export interface Durations {
@@ -240,6 +266,7 @@ function useViewMutation<T>(incidentId: number, request: (input: T) => Promise<P
         query.queryKey[2] === incidentId || !!(query.state.data as PostmortemView | undefined)?.history?.some(item => item.postmortem_id === id),
       });
       void client.invalidateQueries({ queryKey: ['postmortems', 'status'] });
+      void client.invalidateQueries({ queryKey: ['postmortems', 'action-items'] });
       void client.invalidateQueries({ queryKey: ['knowledge'] });
     },
   });

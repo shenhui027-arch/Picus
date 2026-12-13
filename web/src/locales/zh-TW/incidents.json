@@ -98,6 +98,7 @@
   "views": {
     "incidents": "事件",
     "alerts": "活動告警",
+    "actions": "改進項",
     "rules": "告警規則",
     "silences": "靜默",
     "policies": "通知策略",
@@ -317,6 +318,7 @@
       "ai": "AI"
     },
     "backAlerts": "返回活動告警",
+    "backActions": "返回改進項",
     "resolvedAt": "{{time}} 恢復",
     "closedAt": "{{time}} 關閉",
     "markedAt": "{{time}} 人工標記恢復"

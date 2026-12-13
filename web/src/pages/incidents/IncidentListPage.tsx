@@ -8,7 +8,8 @@ import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui';
 import { reportTone } from '../investigate/reportTone';
-import { postmortemPath, usePostmortemStatuses } from '../postmortem/api';
+import { actionPageSize, postmortemPath, useActionItems, usePostmortemStatuses } from '../postmortem/api';
+import { ActionFilters, ActionItemsTable } from './ActionItemsTable';
 import { PostmortemBadge } from '../postmortem/PostmortemBadge';
 import { cx } from '../../ui/cx';
 import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, useInvestigationStatuses, type ActiveAlert, type IncidentGroup } from './api';
@@ -28,7 +29,7 @@ const PoliciesView = lazyRetry(async () => ({ default: (await import('../alertpo
 const InhibitsView = lazyRetry(async () => ({ default: (await import('../alertpolicy/InhibitsView')).InhibitsView }));
 const IntervalsView = lazyRetry(async () => ({ default: (await import('../alertpolicy/IntervalsView')).IntervalsView }));
 
-const dutyViews = ['incidents', 'alerts', 'rules', 'silences'] as const;
+const dutyViews = ['incidents', 'alerts', 'actions', 'rules', 'silences'] as const;
 const configViews = ['policies', 'channels', 'inhibits', 'intervals', 'fusion', 'investigation'] as const;
 const views = [...dutyViews, ...configViews] as const;
 /** Views that set rules/silences/routing rather than list incidents/alerts: no list filters, no pagination. */
@@ -58,11 +59,13 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
 }) {
   const { t } = useTranslation('incidents');
   const { t: tInv } = useTranslation('investigate');
+  const { t: tReview } = useTranslation('postmortem');
   const timezone = useTimezone();
   const [params, setParams] = useSearchParams();
   const origin = useIncidentOrigin();
   const view = views.find(value => value === params.get('view')) ?? 'incidents';
   const isAlerts = view === 'alerts';
+  const isActions = view === 'actions';
   const inConfig = (configViews as readonly string[]).includes(view);
   const [lastConfigView, setLastConfigView] = useState<string>('policies');
   useEffect(() => {
@@ -70,7 +73,11 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
   }, [inConfig, view]);
   const status = statusOptions.find(value => value === params.get('status')) ?? defaultStatus;
   const severity = severities.find(value => value === params.get('severity')) ?? '';
-  const page = Math.max(1, Number(params.get('page')) || 1);
+  const requestedPage = Number(params.get('page'));
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const actionStatus = ['open', 'done', 'overdue'].find(value => value === params.get('action_status')) ?? '';
+  const owner = params.get('owner') ?? '';
+  const actions = useActionItems({ status: actionStatus, owner, page }, isActions);
   const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page }, view === 'incidents');
   // Nothing in progress under the default view: the most recent incidents fill the page instead of an empty box.
   const calm = !groups.isPlaceholderData && view === 'incidents' && status === defaultStatus && severity === '' && page === 1 && groups.data?.total === 0;
@@ -90,7 +97,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
     placeholderData: keepPreviousData,
     retry: false,
   });
-  const result = isAlerts ? alerts.data : listed;
+  const result = isActions ? undefined : isAlerts ? alerts.data : listed;
   useEffect(() => {
     if (!returnRow.current || !result) return;
     const link = document.getElementById(returnRow.current);
@@ -102,18 +109,19 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
   const notConfigured = ingest.data?.configured === false;
 
   // A page past the end (stale link, or rows were cleaned up) has nothing to show: move to the last page.
-  const activeList = isAlerts ? alerts : groups;
+  const activeList = isActions ? actions : isAlerts ? alerts : groups;
+  const size = isActions ? actionPageSize : pageSize;
   const total = activeList.data?.total ?? 0;
   const stale = activeList.isPlaceholderData;
   useEffect(() => {
-    const last = Math.max(1, Math.ceil(total / pageSize));
+    const last = Math.max(1, Math.ceil(total / size));
     if (activeList.data && !stale && page > last) {
       const next = new URLSearchParams(params);
       if (last === 1) next.delete('page');
       else next.set('page', String(last));
       setParams(next, { replace: true });
     }
-  }, [activeList.data, stale, total, page, params, setParams]);
+  }, [activeList.data, stale, total, size, page, params, setParams]);
 
   function update(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
@@ -360,20 +368,15 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
     />
   );
 
-  const groupsFooter = groups.data && groups.data.total > pageSize && (
-    <Pagination page={page} pageSize={pageSize} total={groups.data.total} onPage={value => update({ page: String(value) })} />
-  );
-  const alertsFooter = alerts.data && alerts.data.total > pageSize && (
-    <Pagination page={page} pageSize={pageSize} total={alerts.data.total} onPage={value => update({ page: String(value) })} />
-  );
+  const paged = !settingViews.includes(view) && total > size;
 
   return (
     <Tabs className="incident-list flex min-h-0 flex-col md:h-full" value={view} onValueChange={value => update({ view: value, page: '' })}>
       <PinnedPage
         scroll={inConfig ? 'page' : 'card'}
-        fill={(isAlerts && (alerts.data?.total ?? 0) > pageSize) || (view === 'incidents' && (groups.data?.total ?? 0) > pageSize)}
+        fill={paged}
         scrollKey={`${view}:${page}`}
-        footer={isAlerts ? alertsFooter : view === 'incidents' ? groupsFooter : undefined}
+        footer={paged && <Pagination page={page} pageSize={size} total={total} onPage={value => update({ page: String(value) })} />}
         header={(
           <>
             <PageHeader
@@ -389,6 +392,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
                     </span>
                   )}
                   {isAlerts && alerts.data && !stale && <span className="incident-count">{t('list.alerts', { count: alerts.data.total })}</span>}
+                  {isActions && actions.data && !stale && <span className="incident-count">{tReview('followUps.count', { count: total })}</span>}
                 </span>
               )}
               actions={
@@ -421,7 +425,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
                   <TabsTrigger key={key} value={key}>{t(`views.${key}`)}</TabsTrigger>
                 ))}
               </TabsList>
-              {!settingViews.includes(view) && (
+              {isActions ? <ActionFilters key={owner} status={actionStatus} owner={owner} /> : !settingViews.includes(view) && (
                 <div className="incident-filters">
                   {!isAlerts && (
                     <FilterSelect
@@ -524,6 +528,10 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
               </Table>
             )}
           </>
+        </TabsContent>
+        <TabsContent value="actions" className="@container page-enter !pt-0">
+          {isActions && <ActionItemsTable query={actions} filtered={!!(actionStatus || owner)} returnRow={returnRow}
+            reset={() => update({ owner: '', action_status: '', page: '' })} />}
         </TabsContent>
         <TabsContent value="rules" className="page-enter !pt-0">
           {view === 'rules' && <AlertRulesSection embedded />}

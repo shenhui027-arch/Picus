@@ -39,6 +39,24 @@ const primary = {
   alert_count: 3, started_at: start, flapping: { flapping: false }, reasons: [], source: 'manual',
 };
 
+it('links a filtered follow-up to its saved review and keeps completion evidence as plain text', () => {
+  const client = new QueryClient();
+  client.setQueryData(['postmortems', 'action-items', { page: 2, owner: 'Pat', status: 'done' }], {
+    total: 51,
+    items: [{
+      incident_id: 21, postmortem_id: 44, episode_id: 302, episode_number: 2, title: primary.title, service: 'queue',
+      item: { owner: 'Pat', text: 'Reduce retries', status: 'done', evidence: 'Ticket <73>' }, overdue: false,
+    }],
+  });
+  const html = renderList(client, 'view=actions&owner=Pat&action_status=done&page=2');
+  expect(html).toContain('href="/incidents/21?tab=postmortem&amp;postmortem_id=44"');
+  expect(html).toContain(i18n.t('postmortem:history.round', { id: 21, number: 2 }));
+  expect(html).toContain('Ticket &lt;73&gt;');
+  expect(html).toContain(i18n.t('postmortem:history.status.done'));
+  expect(html).toContain('value="Pat"');
+  expect(html).not.toContain(i18n.t('postmortem:items.overdue'));
+});
+
 it('shows a group even without an investigation and separates the observation window from alerts still firing', () => {
   const client = new QueryClient();
   const activity = { id: 12, status: 'resolving', opened_at: start, last_triggered_at: start, trigger_count: 1, resolve_after: end };

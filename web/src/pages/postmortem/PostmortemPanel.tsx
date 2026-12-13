@@ -12,7 +12,7 @@ import {
   reviewSelection, useCreatePostmortem, usePostmortemStep, usePostmortemView, useReloadPostmortem, useSavePostmortem,
   type AiField, type Postmortem, type PostmortemView,
 } from './api';
-import { createDraft, isDirty, isOutdated, keepChanges, newKey, saveBody, syncDraft, type Draft, type Form } from './draft';
+import { createDraft, hasActionDetails, isDirty, isOutdated, keepChanges, newKey, saveBody, syncDraft, type Draft, type Form } from './draft';
 import { ActionItemsEditor, AiMark, Disposal, ImpactFacts, LongText, ReadText, Section, TimelineEditor } from './parts';
 import { EpisodePicker } from './EpisodePicker';
 import { ReviewHistory } from './ReviewHistory';
@@ -142,11 +142,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const aiOn = (field: AiField) => !confirmed && form.ai_fields.includes(field);
   const hasText = aiFieldNames.some(field => form[field].trim() !== '');
   const blankLine = form.timeline.some(item => !item.omitted && !item.text.trim());
-  const blankItem = form.action_items.some(
-    item =>
-      !item.text.trim() &&
-      (item.owner.trim() !== '' || Boolean(item.type) || Boolean(item.due?.trim())),
-  );
+  const blankItem = form.action_items.some(item => !item.text.trim() && hasActionDetails(item));
   const rootCauseMissing = !form.root_cause.trim();
   const saveReason = blankLine ? t('reason.blankLine') : blankItem ? t('reason.blankItem') : confirmed && rootCauseMissing ? t('reason.rootCause') : null;
   const confirmReason = reopened ? t('reason.reopened') : unknownEpisode ? t('unknownEpisode') : rootCauseMissing ? t('reason.rootCause') : saveReason;

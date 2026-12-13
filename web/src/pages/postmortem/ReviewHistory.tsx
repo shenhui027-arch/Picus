@@ -80,6 +80,9 @@ export function ReviewHistory({ incidentId, view }: { incidentId: number; view: 
                             <span>{action.owner.trim() || t('history.unassigned')}</span>
                             <span className="tabular-nums">{action.due || t('items.noDue')}</span>
                           </div>
+                          {action.evidence && (
+                            <p className="mt-1 whitespace-pre-wrap"><span className="me-2 text-muted">{t('items.evidence')}</span>{action.evidence}</p>
+                          )}
                         </div>
                       </li>
                     ))}

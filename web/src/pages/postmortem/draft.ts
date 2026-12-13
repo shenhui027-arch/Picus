@@ -1,4 +1,4 @@
-import type { Editable, Postmortem } from './api';
+import type { ActionItem, Editable, Postmortem } from './api';
 import type { Keyed } from './parts';
 
 let lastKey = 0;
@@ -28,6 +28,10 @@ export function createDraft(postmortem: Postmortem): Draft {
   return { base: { ...toEditable(form), version: postmortem.version }, form };
 }
 
+export function hasActionDetails(item: ActionItem) {
+  return Boolean(item.owner.trim() || item.type || item.due?.trim() || (item.status === 'done' && item.evidence?.trim()));
+}
+
 /** What a save sends: rows without their keys, the timeline in order, follow-ups with no text left out. */
 function toEditable(form: Form): Editable {
   return {
@@ -47,13 +51,14 @@ function toEditable(form: Form): Editable {
     root_cause: form.root_cause,
     lessons: form.lessons,
     action_items: form.action_items
-      .filter(item => item.text.trim() || item.owner.trim() || Boolean(item.type) || Boolean(item.due?.trim()))
-      .map(({ text, type, owner, due, status }) => ({
+      .filter(item => item.text.trim() || hasActionDetails(item))
+      .map(({ text, type, owner, due, status, evidence }) => ({
         text: text.trim(),
         ...(type ? { type } : {}),
         owner: owner.trim(),
         ...(due?.trim() ? { due: due.trim() } : {}),
         status,
+        ...(status === 'done' && evidence?.trim() ? { evidence: evidence.trim() } : {}),
       })),
     ai_fields: [...form.ai_fields].sort(),
   };
