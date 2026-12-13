@@ -23,7 +23,7 @@ import {
 } from './dashLayout';
 import { PhaseTimeline } from './PhaseTimeline';
 import { hasPhaseTimeline } from './phaseModel';
-import { RefChips, usePageRenderContext } from './RichText';
+import { BlockFold, RefChips, usePageRenderContext } from './RichText';
 import type {
   ChartBlockData,
   ChartSeries,
@@ -430,21 +430,37 @@ function eventDotClass(kind: string): string {
   }
 }
 
+export function isQueryBoundary(event: { kind: string }) {
+  return event.kind === 'window_start' || event.kind === 'window_end';
+}
+
 /** Keep cited events in a single reading order; adjacent events share a minute label. */
 export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
-  const { timezone: pageTz, staticMode, exportMeta } = usePageRenderContext();
+  const { timezone: pageTz, staticMode, exportMeta, investigation } = usePageRenderContext();
   const siteTz = useTimezone();
   const timezone = exportMeta?.timezone || pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [showAll, setShowAll] = useState(false);
-  const events = data.events ?? [];
-  if (events.length === 0) {
+  const all = data.events ?? [];
+  if (all.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
-  if (hasPhaseTimeline(events)) {
+  if (hasPhaseTimeline(all)) {
     return <PhaseTimeline data={data} variant="dashboard" />;
   }
+
+  // Query boundaries are metadata. Keep both clocks when sources differ even by a second.
+  const windows = new Map<string, { at: number; label: string; refs: string[] }>();
+  const events = !investigation || staticMode ? all : all.filter(event => {
+    if (!isQueryBoundary(event)) return true;
+    const label = resolveTimelineEvent(event);
+    const key = [event.at, event.kind, label].join('|');
+    const row = windows.get(key) ?? { at: event.at, label, refs: [] };
+    if (event.ref) row.refs.push(event.ref);
+    windows.set(key, row);
+    return false;
+  });
 
   const distinctDays = new Set<string>();
   const distinctYears = new Set<string>();
@@ -463,7 +479,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
     return sameDay ? abs.slice(11, 16) : sameYear ? abs.slice(5, 16) : abs;
   };
 
-  const useHorizontal = canUseTimelineRail(events);
+  const useHorizontal = events.length > 0 && canUseTimelineRail(events);
   const showHoriz = events.length >= 5 ? 'hidden @[560px]:block' : 'hidden @[460px]:block';
   const showVert = events.length >= 5 ? '@[560px]:hidden' : '@[460px]:hidden';
   const verticalCap = TIMELINE_VERTICAL_CAP;
@@ -539,7 +555,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
               <span className="min-w-0 flex-1 break-words text-fg @[400px]:flex @[400px]:max-w-[76ch] @[400px]:items-start @[400px]:gap-3">
                 <span className="min-w-0 flex-1">{label}</span>
                 {event.ref && (
-                  <RefChips refs={[event.ref]} className="text-muted! hover:text-accent-fg! focus-visible:text-accent-fg! @[400px]:min-w-20" />
+                  <RefChips refs={[event.ref]} compact={investigation} className="text-muted! hover:text-accent-fg! focus-visible:text-accent-fg! @[400px]:min-w-20" />
                 )}
               </span>
             </li>
@@ -559,6 +575,19 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
         </button>
       )}
 
+      {windows.size > 0 && (
+        <BlockFold title={t('timeline.queryBounds')} borderless defaultOpen={!events.length}>
+          <ul className="m-0 list-none p-0">
+            {[...windows].map(([key, row]) => (
+              <li key={key} className="flex flex-wrap items-baseline gap-x-2 text-xs leading-6 text-muted">
+                <time dateTime={new Date(row.at).toISOString()} className="tabular-nums">{formatClock(row.at, timezone, true)}</time>
+                <span>{row.label}</span>
+                <RefChips refs={row.refs} />
+              </li>
+            ))}
+          </ul>
+        </BlockFold>
+      )}
       {(data.omitted ?? 0) > 0 && (
         <p className="m-0 text-[11px] text-dim">{t('timeline.omitted', { count: data.omitted })}</p>
       )}

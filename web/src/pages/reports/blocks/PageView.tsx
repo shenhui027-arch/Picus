@@ -18,6 +18,8 @@ import {
 } from '../../../ui';
 import { readChartTheme } from '../../../ui/chart/theme';
 import { cx } from '../../../ui/cx';
+import { RcaScope } from '../../investigate/RcaEvidence';
+import { NextCheck } from '../../investigate/NextCheck';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { formatMetricValue, referenceTopologyLabel } from '../format';
 import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
@@ -45,6 +47,7 @@ import { dashTier, packDashboardBlocks, widthCols, type DashMetrics, type Packed
 import { InterpolatedText, PageRenderContext, RefChips, referenceAction, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
 import {
   ChartBlock,
+  isQueryBoundary,
   LogExcerptBlock,
   RankingBlock,
   SparklineBlock,
@@ -616,7 +619,14 @@ export function PageBlockCard({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const bodyId = useId();
 
-  const countLabel = blockCountLabel(block);
+  const evidence = investigation && block.fold && block.type === 'evidence' ? block.data as EvidenceBlockData | undefined : undefined;
+  const evidenceCounts = evidence?.counts;
+  const evidenceSummary = (['abnormal', 'error', 'empty'] as const)
+    .filter(state => evidenceCounts?.[state])
+    .map(state => [t(`evidence.state.${state}`), evidenceCounts?.[state]].join(' '));
+  const timeline = investigation && !staticMode && block.type === 'timeline' ? (block.data as TimelineBlockData | undefined)?.events : undefined;
+  const countLabel = timeline ? String(timeline.filter(event => !isQueryBoundary(event)).length)
+    : evidenceSummary.length && evidence?.total ? t('deck.tableRowsCount', { count: evidence.total }) : blockCountLabel(block);
   const checklistSummary = (() => {
     if (block.type !== 'checklist') return null;
     const items = ((block.data ?? {}) as ChecklistBlockData).items ?? [];
@@ -653,19 +663,23 @@ export function PageBlockCard({
   const referenceNote = reference && <p className="mt-0 mb-2 text-[13px] leading-5 text-muted">{reference.note}</p>;
   const emptyNotice = !block.fold ? getEmptyBlockNotice(block, t, tInv) : null;
   if (emptyNotice) {
-    const verdictNote = block.type === 'ranking' ? rcaVerdictNote((block.data ?? {}) as RankingBlockData) : null;
+    const rank = block.type === 'ranking' ? block.data as RankingBlockData | undefined : undefined;
+    const verdictNote = rank ? rcaVerdictNote(rank) : null;
+    const showScope = investigation && !staticMode && rank && (rank.blind_spots?.length || rank.affected?.length);
+    const noticeTitle = showScope && !block.title ? tInv('analysisTitle') : heading;
     return (
       <section
-        aria-label={heading}
+        aria-label={noticeTitle}
         data-block-type={block.type}
         data-block-key={block.key}
         className={cx('flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 px-0.5 text-[13px] leading-5 text-muted', colClass, placement && placedClass)}
         style={placement}
       >
         <span className="font-medium text-fg/85">
-          <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
+          <InterpolatedText text={noticeTitle} interpolations={titleInterpolations} at="title" />
         </span>
         <span>{emptyNotice}</span>
+        {showScope ? <RcaScope data={rank} /> : null}
         <RefChips refs={block.refs} />
         {verdictNote && <span className="basis-full truncate text-[12px] text-dim" title={verdictNote}>{verdictNote}</span>}
       </section>
@@ -682,6 +696,7 @@ export function PageBlockCard({
       aria-label={heading}
       data-block-type={block.type}
       data-block-key={block.key}
+      tabIndex={investigation ? -1 : undefined}
       data-dash-span={typeof spanCols === 'number' && !folded ? spanCols : undefined}
       style={placement}
       className={cx(
@@ -709,7 +724,12 @@ export function PageBlockCard({
                 {checklistSummary.label}
               </span>
             ) : (
-              countLabel && <span className="text-[12px] tabular-nums lining-nums text-dim">{countLabel}</span>
+              countLabel && (
+                <span className={evidenceSummary.length ? 'flex max-w-[65%] flex-wrap justify-end gap-x-3 text-xs tabular-nums text-muted' : 'text-[12px] tabular-nums lining-nums text-dim'}>
+                  {evidenceSummary.length > 0 && <span>{evidenceSummary.join(' · ')}</span>}
+                  <span>{countLabel}</span>
+                </span>
+              )
             )}
             {block.truncated && <Badge tone="neutral">{t('blocks.truncated')}</Badge>}
           </button>
@@ -1043,7 +1063,7 @@ export function PageView({
         );
         if (!target) return;
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        target.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus({ preventScroll: true });
+        (target.querySelector<HTMLButtonElement>(':scope > button[aria-expanded]') ?? target).focus({ preventScroll: true });
         target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
       });
     });
@@ -1121,6 +1141,7 @@ export function PageView({
     return {
       sources,
       refIndexMap,
+      investigation,
       period: header.period,
       timezone: snapshot.timezone,
       onInspectRef,
@@ -1130,7 +1151,7 @@ export function PageView({
       prerenderedCharts,
       exportMeta,
     };
-  }, [blocks, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, staticMode, exportTheme, prerenderedCharts, exportMeta]);
+  }, [blocks, investigation, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, staticMode, exportTheme, prerenderedCharts, exportMeta]);
 
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
   const rawSummary = resolveLabel(header.summary_key, header.summary);
@@ -1287,7 +1308,18 @@ export function PageView({
       previewGaps,
       keyCheckItems: !investigation && !detail && headerPoints.length === 0 && header.verdict && evRows.length === 0
         ? (previewGaps ? gapPreview : checks) : [],
-      bodyBlocks: body,
+      // Generated gap rows often repeat the entire conclusion bibliography. Keep distinct citations inline.
+      bodyBlocks: investigation && !preview && showHeader && header.verdict && gaps && mergedRefs.length > 0
+        ? body.map(block => {
+            if (block !== gaps) return block;
+            const data = block.data as ChecklistBlockData;
+            const items = data?.items?.map(item => {
+              const refs = new Set(item.refs);
+              return refs.size === mergedRefs.length && mergedRefs.every(ref => refs.has(ref))
+                ? { ...item, refs: undefined } : item;
+            });
+            return { ...block, data: { ...data, items } };
+          }) : body,
       presentBlockKeys: keys,
     };
   }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, investigation, preview, showHeader, status, header.review]);
@@ -1390,8 +1422,11 @@ export function PageView({
     );
 
   const confirmed = status === 'confirmed' || (!status && header.review === 'confirmed');
+  const readOnlyActions = investigation && blocks.some(block => block.type === 'action_list' && block.key === 'actions' &&
+    (block.data as ActionListBlockData | undefined)?.items?.some(item => item.kind === 'read_only'));
   const verdictLabel = () => {
     if (status === 'rejected') return t(header.verdict === 'root_cause' ? 'detail.rejectedRootCause' : 'detail.rejectedNoFault');
+    if (confirmed && investigation) return t(header.verdict === 'root_cause' ? 'detail.confirmedCause' : 'detail.confirmedNoFault');
     if (confirmed) return t(`verdict.${header.verdict}`);
     return t(header.verdict === 'root_cause' ? 'detail.candidate' : 'detail.possibleNoFault');
   };
@@ -1527,6 +1562,11 @@ export function PageView({
                         <RefChips refs={conclusionRefs} />
                       )}
                     </p>
+                  )}
+                  {investigation && header.verdict === 'inconclusive' && !staticMode && (
+                    <div className="mt-2">
+                      <NextCheck blocks={blocks} onReadOnly={readOnlyActions ? () => focusBlock('actions') : undefined} />
+                    </div>
                   )}
                   {headerPoints.length > 0 && (
                     <ul className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-5 text-muted">

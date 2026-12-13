@@ -450,6 +450,17 @@
     "incidentWindow": "調查時間窗",
     "inconclusive": "證據不足，未能確定根因",
     "candidate": "根因候選",
+    "confirmedCause": "人工確認的根因",
+    "confirmedNoFault": "已人工確認無故障",
+    "nextCheck": {
+      "title": "下一步",
+      "metrics": "核對告警前後的{{metric}}取樣是否完整，再與正常時段對比。",
+      "source": "先核對取證失敗的資料來源能否存取，再查同一時段的記錄。",
+      "topology": "核對告警物件的上下游依賴，比較各服務首次異常的時間。",
+      "compare": "對照異常記錄和首次告警時間，檢查同一時段的變更。",
+      "collect": "對比告警前後的指標和日誌，定位最早出現異常的物件。",
+      "readOnly": "檢視只讀排查建議"
+    },
     "evidenceGaps": "證據缺口",
     "unresolved": "{{count}} 項待核對",
     "openGaps": "待補充的證據",
@@ -923,6 +934,7 @@
     "coverage": "{{count}}/{{total}} 維"
   },
   "timeline": {
+    "queryBounds": "查詢視窗邊界",
     "omitted": "其餘 {{count}} 個事件已摺疊",
     "showMore_one": "展開其餘 {{count}} 條",
     "showMore_other": "展開其餘 {{count}} 條",

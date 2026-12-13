@@ -454,6 +454,17 @@
     "incidentWindow": "Investigation window",
     "inconclusive": "Inconclusive · Insufficient evidence",
     "candidate": "Root cause candidate",
+    "confirmedCause": "Human-confirmed root cause",
+    "confirmedNoFault": "No fault confirmed by reviewer",
+    "nextCheck": {
+      "title": "Next check",
+      "metrics": "Check {{metric}} sample coverage around the alert, then compare with a healthy period.",
+      "source": "Check access to the failed data source, then review the same time range.",
+      "topology": "Check upstream and downstream dependencies and compare when each service first showed an anomaly.",
+      "compare": "Compare the anomalies with the first alert and check changes in the same period.",
+      "collect": "Compare metrics and logs around the alert to find where the anomaly appeared first.",
+      "readOnly": "View read-only checks"
+    },
     "evidenceGaps": "Evidence gaps",
     "unresolved_one": "{{count}} unresolved",
     "unresolved_other": "{{count}} unresolved",
@@ -934,6 +945,7 @@
     "coverage": "{{count}}/{{total}} dims"
   },
   "timeline": {
+    "queryBounds": "Query window boundaries",
     "omitted": "{{count}} more events folded",
     "showMore_one": "Show {{count}} more event",
     "showMore_other": "Show {{count}} more events",
