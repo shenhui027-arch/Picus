@@ -143,7 +143,7 @@
     "showAll": "看全部"
   },
   "warning": {
-    "status_source_unavailable": "{{source}} 讀不到，相關節點的狀態未知",
+    "status_source_unavailable": "{{source}} 資料讀取失敗，相關節點的狀態未知",
     "incidentNoMatch": "沒有找到與事件 #{{id}} 有關的節點",
     "incidentNotFound": "事件 #{{id}} 不存在"
   },
@@ -279,7 +279,7 @@
     "no_calls": "最近沒有呼叫",
     "members_unhealthy": "{{count}}/{{total}} 個服務異常",
     "unmanaged": "未納管",
-    "source_unavailable": "{{source}} 讀不到",
+    "source_unavailable": "{{source}} 資料讀取失敗",
     "replicas_ready": "{{ready}}/{{desired}} 就緒",
     "job_failed": "任務失敗",
     "workload_idle": "副本數為 0",
@@ -325,7 +325,7 @@
     "failure_rate": "失敗率",
     "interfaces": "介面數",
     "neighbors": "鄰居數",
-    "missing": "讀不到",
+    "missing": "無法讀取",
     "ready": "就緒",
     "pods": "Pod",
     "restarts": "重啟"
@@ -556,12 +556,12 @@
     "failed": "讀取失敗"
   },
   "note": {
-    "section_missing": "{{section}}讀不到（{{reason}}）",
+    "section_missing": "{{section}}讀取失敗（{{reason}}）",
     "section_truncated": "{{section}}太多，丟掉了 {{dropped}} 條",
     "public_peers_skipped": "跳過了 {{count}} 個公網對端",
     "neighbor_unidentified": "有 {{count}} 個 {{protocol}} 鄰居認不出是誰",
     "neighbor_unidentified_device": "{{device}} 有 {{count}} 個 {{protocol}} 鄰居認不出是誰",
-    "table_missing": "{{device}} 的{{table}}讀不到",
+    "table_missing": "{{device}} 的{{table}}讀取失敗",
     "table_truncated": "{{device}} 的{{table}}太長，只讀了一部分",
     "probe_summary": "探測了 {{probed}} 個位址，{{responders}} 個應答",
     "walk_failed": "{{address}} 讀取失敗",

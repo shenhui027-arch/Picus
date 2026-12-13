@@ -236,7 +236,7 @@
     "timeline": {
       "empty": "該會話未採集到命令事件",
       "loading": "正在載入命令時間線",
-      "failed": "命令時間線沒有載入出來",
+      "failed": "命令時間線載入失敗",
       "exitCode": "退出碼 {{code}}",
       "gap": {
         "hook_unavailable": "未啟用命令採集鉤子",

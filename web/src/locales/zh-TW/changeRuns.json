@@ -97,7 +97,7 @@
   },
   "list": {
     "empty": "還沒有技能執行",
-    "loadFailed": "執行列表沒有載入出來",
+    "loadFailed": "執行列表載入失敗",
     "all": "全部",
     "waitingColumn": "待審批",
     "columns": {

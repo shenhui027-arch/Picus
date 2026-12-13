@@ -61,7 +61,7 @@
     "noReason": "沒有足以並組的關聯",
     "topology": {
       "none": "沒有拓撲資料，拓撲關係按未知處理",
-      "unavailable": "拓撲暫時讀不到，拓撲關係按未知處理"
+      "unavailable": "拓撲資料暫不可用，拓撲關係按未知處理"
     },
     "unsavedHint": "按頁面上尚未儲存的規則計算",
     "labelsRequired": "兩條告警都要有標籤"

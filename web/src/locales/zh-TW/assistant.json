@@ -52,7 +52,7 @@
   },
   "errors": {
     "no_stream": "伺服器沒有返回資料流",
-    "no_model": "還沒有可用的模型",
+    "no_model": "暫無可用模型",
     "too_many": "同時進行的回覆太多，請等其中一個結束",
     "not_retryable": "只有失敗、已停止或撞上限的最後一條回覆可以重試",
     "not_found": "找不到這個會話",
@@ -84,10 +84,10 @@
     "send": "傳送",
     "sendHint": "Enter 傳送 · Shift+Enter 換行",
     "stop": "停止生成",
-    "noModel": "還沒有可用的模型",
+    "noModel": "暫無可用模型",
     "setup": "去設定",
     "askAdmin": "還沒有可用的模型，請聯絡管理員設定",
-    "modelsFailed": "讀不到模型列表：{{error}}",
+    "modelsFailed": "模型列表讀取失敗：{{error}}",
     "steerFailed": "補充的內容沒有送達"
   },
   "model": {
@@ -122,7 +122,7 @@
     "title": "可用工具",
     "readOnly": "全部唯讀",
     "loading": "正在讀取…",
-    "failed": "讀不到工具清單：{{error}}",
+    "failed": "工具清單讀取失敗：{{error}}",
     "empty": "當前沒有可用的工具"
   },
   "usage": {
@@ -275,7 +275,7 @@
     "search": "搜尋會話",
     "noRecent": "還沒有會話",
     "noMatch": "沒有匹配的會話",
-    "recentFailed": "讀不到最近會話：{{error}}",
+    "recentFailed": "最近會話讀取失敗：{{error}}",
     "expand": "在獨立頁面開啟",
     "close": "關閉"
   },

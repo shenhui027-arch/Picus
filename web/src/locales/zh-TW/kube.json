@@ -4,8 +4,8 @@
   "retry": "重試",
   "refresh": "重新整理",
   "empty": {
-    "admin": "還沒有接入叢集",
-    "viewer": "還沒有接入叢集，請聯絡管理員新增",
+    "admin": "尚未接入叢集",
+    "viewer": "尚未接入叢集，請聯絡管理員新增",
     "add": "去新增叢集"
   },
   "cluster": {
@@ -29,7 +29,7 @@
   "list": {
     "truncated": "叢集裡的物件超過單次讀取上限，列表不完整",
     "stale": "重新整理失敗，顯示的是上一次讀到的內容",
-    "missing": "部分類型讀不到：{{items}}",
+    "missing": "部分資源類型讀取失敗：{{items}}",
     "missingItem": "{{kind}}（{{reason}}）",
     "missingSeparator": "；",
     "noMatch": "沒有符合條件的物件"
@@ -150,7 +150,7 @@
     "capacity": "容量",
     "cores": "核",
     "memory": "記憶體 {{value}}",
-    "unreadable": "讀不到",
+    "unreadable": "無法讀取",
     "partial": "只讀到一部分",
     "partialList": "物件超過單次讀取上限，這裡只是一部分",
     "workloadHealth": "工作負載健康",
@@ -266,7 +266,7 @@
     "title": "Kubernetes 叢集",
     "add": "新增叢集",
     "edit": "編輯",
-    "empty": "還沒有接入叢集",
+    "empty": "尚未接入叢集",
     "deviceGone": "這台 Edge 已不存在",
     "columns": {
       "mode": "接入方式",

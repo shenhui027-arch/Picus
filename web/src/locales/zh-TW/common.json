@@ -95,7 +95,7 @@
       "highRisk": "高危 {{count}}",
       "findings": "待處理",
       "pending": "待審批",
-      "abnormal": "存在异常",
+      "abnormal": "存在異常",
       "attention": "需關注",
       "unknownMajority": "多數未知",
       "partial": "部分未知",
@@ -103,7 +103,7 @@
     },
     "metrics": {
       "affected": "受影響 {{count}}",
-      "components": "未接入呼叫鏈元件 {{count}}",
+      "components": "未接入呼叫鏈 {{count}}",
       "devicesBreakdown": "主機 {{hosts}} · 中介軟體 {{middleware}}",
       "securityBreakdown": "嚴重/高危發現 {{count}} 條",
       "discoveredComponents": "發現 {{count}} 個元件待接入呼叫鏈"
@@ -134,7 +134,7 @@
       },
       "devices": {
         "unit": "項資產",
-        "subtitle": "主機與中介軟體狀態與巡檢詳情",
+        "subtitle": "主機與中介軟體的狀態和巡檢記錄",
         "absentHint": "安裝 Edge 或錄入納管主機與中介軟體",
         "emptyHint": "暫無已納管主機或中介軟體"
       },
