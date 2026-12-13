@@ -1,7 +1,7 @@
 import i18n from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { pickScale, type ValueScale } from './blocks/chart/reportChartTheme';
-import type { ChartBlockData, EvidenceRowData, Interpolation, ResolvedBlock, SnapshotSource } from './types';
+import type { ChartBlockData, EvidenceBlockData, EvidenceRowData, Interpolation, ResolvedBlock, SnapshotSource } from './types';
 
 export { pickScale, type ValueScale };
 
@@ -13,6 +13,16 @@ function withMinus(text: string): string {
 
 export function evidenceRowCount(row: EvidenceRowData): number {
   return row.count ?? row.refs?.length ?? 1;
+}
+
+/** Grouped rows can represent several source records. Counts describe observations, never confidence. */
+export function evidenceBreakdown(data?: EvidenceBlockData) {
+  if (!data) return [];
+  const rows = data.rows ?? [];
+  return (['abnormal', 'error', 'empty', 'unknown', 'partial', 'normal', 'ok'] as const).flatMap(state => {
+    const count = data.counts?.[state] ?? rows.reduce((n, row) => n + (row.state === state ? evidenceRowCount(row) : 0), 0);
+    return count > 0 ? [{ state, count }] : [];
+  });
 }
 
 /** Frozen reports store RFC 3339 dates. Preview and legacy charts use millisecond pairs. */

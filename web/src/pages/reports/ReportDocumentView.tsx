@@ -668,6 +668,13 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                 <span className="report-doc-row-val">{doc.summary.impact}</span>
               </div>
 
+              {doc.summary.evidenceReview && (
+                <div className="report-doc-summary-row">
+                  <span className="report-doc-row-label">{t('detail.evidenceReview')}</span>
+                  <span className="report-doc-row-val report-doc-tabular">{doc.summary.evidenceReview}</span>
+                </div>
+              )}
+
               <div className="report-doc-summary-row">
                 <span className="report-doc-row-label">{t('doc.summary.recommendations')}</span>
                 <div className="report-doc-row-val">
