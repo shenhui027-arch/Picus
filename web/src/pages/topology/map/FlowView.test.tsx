@@ -122,6 +122,35 @@ it('maps zoom levels to full (>=0.85), mid (0.5..0.85), and far (<0.5) detail ti
   expect(zoomDetailTier(0.45)).toBe('far');
 });
 
+it('counts shared entries once per system and keeps lane order independent of traffic', () => {
+  const map: MapView = {
+    systems: [
+      { id: 'small', name: 'Small', derived: false, entry_ids: ['gateway', 'gateway', 'small-api'] },
+      { id: 'large', name: 'Large', derived: false, entry_ids: ['gateway'] },
+    ],
+    components: [
+      { ...comp('gateway'), system_ids: ['small', 'large'] },
+      { ...comp('small-api'), system_ids: ['small'] },
+      { ...comp('large-api'), system_ids: ['large'] },
+      { ...comp('large-worker'), system_ids: ['large'] },
+    ],
+    links: [
+      { from: 'gateway', to: 'large-api', rps: 4 },
+      { from: 'large-api', to: 'large-worker', rps: 3 },
+      { from: 'small-api', to: 'gateway', rps: 90 },
+    ].map(link => ({ ...link, mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: [] })),
+    hosts: [], orphans: [], coverage: { with_health: 4, total: 4 },
+  };
+  const options = { selectedSystem: 'all', enabledKinds: new Set<MapComponent['kind']>(['service']), showWeak: true };
+  const result = projectFlowMap(map, options);
+  expect(result.systems.map(sys => sys.id)).toEqual(['large', 'small']);
+  expect(result.entryTrafficBySys).toEqual(new Map([['large', 4], ['small', 94]]));
+  expect(result.primaryEntryBySys.get('large')).toBe('gateway');
+  expect(result.primaryEntryBySys.get('small')).toBe('small-api');
+  const scoped = projectFlowMap(map, { ...options, selectedSystem: 'small' });
+  expect(scoped.entryTrafficBySys).toEqual(new Map([['small', 90]]));
+});
+
 it('auto-collapses lowest-traffic secondary systems when width overflows, skipping abnormal lanes', () => {
   const mk = (key: string, sysId: string, depth: number, status: MapComponent['status'] = 'ok'): MapComponent => ({
     ...comp(key),

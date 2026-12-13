@@ -470,15 +470,12 @@ export function projectFlowMap(
     enabledKinds: ReadonlySet<ComponentKind>;
     showWeak: boolean;
   },
+  compByKey = new Map(map.components.map(c => [c.key, c])),
 ): FlowProjection {
   const { selectedSystem, enabledKinds, showWeak } = options;
-  const compByKey = new Map(map.components.map(c => [c.key, c]));
   const systems = selectedSystem === 'all'
     ? map.systems
     : map.systems.filter(s => s.id === selectedSystem);
-
-  const activeSystemIds = new Set(systems.map(s => s.id));
-  const sysEntrySet = new Set(systems.flatMap(s => s.entry_ids));
 
   const kindFiltered = map.components.filter(c => enabledKinds.has(c.kind));
   const kindKeys = new Set(kindFiltered.map(c => c.key));
@@ -491,12 +488,10 @@ export function projectFlowMap(
     return true;
   });
 
-  const inScopeKeys = new Set<string>();
-  if (selectedSystem === 'all') {
-    for (const c of kindFiltered) inScopeKeys.add(c.key);
-  } else {
+  const inScopeKeys = selectedSystem === 'all' ? kindKeys : new Set<string>();
+  if (selectedSystem !== 'all') {
     for (const c of kindFiltered) {
-      if (c.system_ids.some(sid => activeSystemIds.has(sid))) inScopeKeys.add(c.key);
+      if (systems.length > 0 && c.system_ids.includes(selectedSystem)) inScopeKeys.add(c.key);
     }
     for (const l of rawVisibleLinks) {
       if (inScopeKeys.has(l.from) && compByKey.get(l.to)?.role === 'shared') inScopeKeys.add(l.to);
@@ -504,7 +499,7 @@ export function projectFlowMap(
     }
   }
 
-  const visibleLinks = rawVisibleLinks.filter(l => inScopeKeys.has(l.from) && inScopeKeys.has(l.to));
+  const visibleLinks = selectedSystem === 'all' ? rawVisibleLinks : rawVisibleLinks.filter(l => inScopeKeys.has(l.from) && inScopeKeys.has(l.to));
   const connectedKeys = new Set<string>();
   const outDegree = new Map<string, number>();
   for (const l of visibleLinks) {
@@ -528,9 +523,6 @@ export function projectFlowMap(
       connectedComps.push(comp);
     }
   }
-  for (const list of trayGroups.values()) {
-    list.sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || compare(a.name, b.name));
-  }
 
   // Shared middleware column (when showing multiple systems and component serves >=2 systems or has role==='shared').
   const multiSystem = selectedSystem === 'all' && systems.length > 1;
@@ -543,24 +535,32 @@ export function projectFlowMap(
     }
   }
 
-  // Systems ordered by entry outgoing traffic descending, then member count, then ID.
-  const entryTrafficBySys = new Map<string, number>();
-  for (const sys of systems) {
-    let rps = 0;
-    const entries = new Set(sys.entry_ids);
-    for (const l of visibleLinks) {
-      if (entries.has(l.from) && l.rps !== undefined) rps += l.rps;
-    }
-    entryTrafficBySys.set(sys.id, rps);
+  // Index memberships once. The lane order uses all members, including shared components,
+  // and stays independent of traffic changes on each refresh.
+  const memberKeys = new Map(systems.map(sys => [sys.id, new Set<string>()]));
+  for (const comp of connectedComps) {
+    for (const id of comp.system_ids) memberKeys.get(id)?.add(comp.key);
   }
+  const orderedSystems = [...systems].sort((a, b) =>
+    memberKeys.get(b.id)!.size - memberKeys.get(a.id)!.size || compare(a.id, b.id),
+  );
 
-  // Lane order must not follow live traffic: RPS changes every refresh and would reshuffle lanes.
-  const orderedSystems = [...systems].sort((a, b) => {
-    const ca = connectedComps.filter(c => c.system_ids.includes(a.id)).length;
-    const cb = connectedComps.filter(c => c.system_ids.includes(b.id)).length;
-    if (ca !== cb) return cb - ca;
-    return compare(a.id, b.id);
-  });
+  const entryTrafficBySys = new Map<string, number>();
+  const systemsByEntry = new Map<string, string[]>();
+  for (const sys of systems) {
+    entryTrafficBySys.set(sys.id, 0);
+    for (const key of new Set(sys.entry_ids)) {
+      const ids = systemsByEntry.get(key);
+      if (ids) ids.push(sys.id);
+      else systemsByEntry.set(key, [sys.id]);
+    }
+  }
+  for (const link of visibleLinks) {
+    if (link.rps === undefined) continue;
+    for (const id of systemsByEntry.get(link.from) ?? []) {
+      entryTrafficBySys.set(id, entryTrafficBySys.get(id)! + link.rps);
+    }
+  }
 
   // Assign each non-shared connected component to its primary swimlane system.
   const laneMembers = new Map<string, MapComponent[]>();
@@ -574,10 +574,8 @@ export function projectFlowMap(
 
   const primaryEntryBySys = new Map<string, string>();
   for (const sys of orderedSystems) {
-    const sysMemberKeys = new Set<string>([
-      ...connectedComps.filter(c => c.system_ids.includes(sys.id)).map(c => c.key),
-      ...(laneMembers.get(sys.id) ?? []).map(c => c.key),
-    ]);
+    const sysMemberKeys = memberKeys.get(sys.id)!;
+    for (const member of laneMembers.get(sys.id)!) sysMemberKeys.add(member.key);
     const candidates = sys.entry_ids.filter(eid => sysMemberKeys.has(eid));
     const preferred =
       sys.derived && sys.id.startsWith('derived:')
@@ -593,7 +591,7 @@ export function projectFlowMap(
 
   return {
     systems: orderedSystems,
-    sysEntrySet,
+    sysEntrySet: new Set(systemsByEntry.keys()),
     primaryEntryBySys,
     entryTrafficBySys,
     connectedComps,
@@ -888,6 +886,58 @@ function componentTechLine(
   return parts.join(' · ');
 }
 
+// The count is always visible. Let the popover mount its potentially large list only when open.
+const CoverageList = memo(function CoverageList({ components, onSelect }: { components: MapComponent[]; onSelect: (key: string) => void }) {
+  const { t } = useTranslation('topology');
+  const unknownComps = components.filter(c => c.status === 'unknown').sort((a, b) => compare(a.name, b.name));
+  return unknownComps.length === 0 ? (
+    <p className="text-xs text-muted">{t('map.coverageAllKnown')}</p>
+  ) : (
+    <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
+      {unknownComps.map(comp => (
+        <li key={comp.key}>
+          <button
+            type="button"
+            onClick={() => onSelect(comp.key)}
+            className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
+          >
+            <span className="min-w-0 flex-1 truncate text-fg">{comp.name}</span>
+            <span className="shrink-0 text-[11px] text-dim">
+              {comp.reason
+                ? codeText('reason', comp.reason.code, comp.reason.params ?? undefined)
+                : t('map.coverageUnknown')}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+});
+
+const OrphanList = memo(function OrphanList({ items, onSelectNode }: { items: MapComponent[]; onSelectNode: (id: number) => void }) {
+  const { t } = useTranslation('topology');
+  const sorted = [...items].sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || compare(a.name, b.name));
+  const labels = new Map(ALL_KINDS.map(kind => [kind, t(`kind.${kind}`)]));
+  return (
+    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+      {sorted.map(comp => (
+        <li key={comp.key}>
+          <button
+            type="button"
+            onClick={() => {
+              if (comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
+            }}
+            className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
+          >
+            <span className="min-w-0 flex-1 truncate">{comp.name}</span>
+            <span className="shrink-0 text-[11px] text-dim">{comp.family || labels.get(comp.kind)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+});
+
 /**
  * The flow view (链路, ?view=flow, the default): one swimlane per system, a "users" start per entry,
  * shared middleware in a column on the right, hubs folded to a badge, orphans in a tray, path mode
@@ -905,13 +955,13 @@ interface FlowViewProps {
   onAssignSystem?: (key: string, systemName: string) => void;
 }
 
-export function FlowView(props: FlowViewProps) {
+export const FlowView = memo(function FlowView(props: FlowViewProps) {
   return (
     <ReactFlowProvider>
       <FlowViewInner {...props} />
     </ReactFlowProvider>
   );
-}
+});
 
 function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, editing = false, onEditComponent, onAssignSystem }: FlowViewProps) {
   const { t } = useTranslation('topology');
@@ -970,8 +1020,8 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
 
   // 1. Project map data into visible components, links, hubs, shared middleware, and orphans.
   const projection = useMemo(
-    () => projectFlowMap(map, { selectedSystem, enabledKinds, showWeak }),
-    [map, selectedSystem, enabledKinds, showWeak],
+    () => projectFlowMap(map, { selectedSystem, enabledKinds, showWeak }, rawCompByKey),
+    [map, selectedSystem, enabledKinds, showWeak, rawCompByKey],
   );
 
   // Structural signature (§5.2): changes ONLY when nodes/links/collapsed/filters change, NOT on 30s status/metric polls.
@@ -1021,12 +1071,13 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
   const layoutPlan = useMemo(() => {
     const plan = buildFlowLayout(stableStructure, {
       collapsedSystems,
-      orderMemory: hints.memory.size > 0 ? hints.memory : orderMemoryRef.current.get(scopeKey),
+      // A new fold keeps the order of surviving lanes, just like its width calculation.
+      orderMemory: hints.memory.size > 0 ? hints.memory : orderMemoryRef.current.get(scopeKey) ?? orderMemoryRef.current.get(`${selectedSystem}|`),
       rankHints: hints.ranks,
     });
     orderMemoryRef.current.set(scopeKey, plan.result.order);
     return plan;
-  }, [stableStructure, collapsedSystems, scopeKey, hints]);
+  }, [stableStructure, collapsedSystems, scopeKey, hints, selectedSystem]);
 
   // Dragging in edit mode: the card follows the pointer; on release it takes a column and a place.
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -1130,16 +1181,10 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
     return pathCrumbs(projection.visibleLinks, activeEntry, focusKey, forkChoices);
   }, [focusKey, activeEntry, projection.visibleLinks, forkChoices]);
 
-  // Abnormal summary (including link statuses) & unknown health list for coverage popover.
+  // The summary always includes abnormal links, even if all components look healthy.
   const healthSummary = useMemo(
     () => summarizeMapHealth(map.components, map.links, map.coverage),
     [map.components, map.links, map.coverage],
-  );
-  const unknownComps = useMemo(
-    () => map.components
-      .filter(c => c.status === 'unknown')
-      .sort((a, b) => compare(a.name, b.name)),
-    [map.components],
   );
   const summaryFocusKey = healthSummary.primaryCompKey
     ?? (healthSummary.primaryLink
@@ -1164,7 +1209,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
     [hasPathBar, totalOrphans],
   );
 
-  const fitScope = `${selectedSystem}|${[...map.systems].map(s => s.id).sort(compare).join(',')}`;
+  const fitScope = useMemo(() => `${selectedSystem}|${map.systems.map(s => s.id).sort(compare).join(',')}`, [selectedSystem, map.systems]);
   const autoFittedScopeRef = useRef<string | null>(null);
   const autoCollapsedScopeRef = useRef<string | null>(null);
   const manualCollapseScopeRef = useRef<string | null>(null);
@@ -1751,13 +1796,16 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
   const trimmedSearch = searchQuery.trim().toLowerCase();
   const searchMatches = useMemo(() => {
     if (!trimmedSearch) return [];
-    return map.components
-      .filter(c =>
-        c.name.toLowerCase().includes(trimmedSearch) ||
-        c.family.toLowerCase().includes(trimmedSearch) ||
-        c.abbr.toLowerCase().includes(trimmedSearch),
-      )
-      .slice(0, 8);
+    const matches: MapComponent[] = [];
+    for (const c of map.components) {
+      if (c.name.toLowerCase().includes(trimmedSearch) ||
+          c.family.toLowerCase().includes(trimmedSearch) ||
+          c.abbr.toLowerCase().includes(trimmedSearch)) {
+        matches.push(c);
+        if (matches.length === 8) break;
+      }
+    }
+    return matches;
   }, [map.components, trimmedSearch]);
 
   const searchOpen = searchFocused && trimmedSearch !== '';
@@ -1940,28 +1988,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
                   {map.coverage.with_health}/{map.coverage.total}
                 </span>
               </div>
-              {unknownComps.length === 0 ? (
-                <p className="text-xs text-muted">{t('map.coverageAllKnown')}</p>
-              ) : (
-                <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
-                  {unknownComps.map(comp => (
-                    <li key={comp.key}>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectKey(comp.key)}
-                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-fg">{comp.name}</span>
-                        <span className="shrink-0 text-[11px] text-dim">
-                          {comp.reason
-                            ? codeText('reason', comp.reason.code, comp.reason.params ?? undefined)
-                            : t('map.coverageUnknown')}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <CoverageList components={map.components} onSelect={handleSelectKey} />
             </PopoverContent>
           </Popover>
 
@@ -2364,22 +2391,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
                               </Link>
                             )}
                           </div>
-                          <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-                            {items.map(comp => (
-                              <li key={comp.key}>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
-                                  }}
-                                  className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
-                                >
-                                  <span className="min-w-0 flex-1 truncate">{comp.name}</span>
-                                  <span className="shrink-0 text-[11px] text-dim">{comp.family || t(`kind.${comp.kind}`)}</span>
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
+                          <OrphanList items={items} onSelectNode={onSelectNode} />
                         </div>
                       );
                     })}

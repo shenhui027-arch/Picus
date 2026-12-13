@@ -197,7 +197,7 @@ function FlowViewPane({
               onSelectNode={onSelect}
               editing={editing}
               onEditComponent={onEditComponent}
-              onAssignSystem={assignSystem}
+              onAssignSystem={editing ? assignSystem : undefined}
             />
           </div>
         )}
