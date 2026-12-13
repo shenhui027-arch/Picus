@@ -671,6 +671,51 @@ it('keeps an unconfirmed or rejected no-fault finding distinct from a confirmed 
   expect(view('confirmed')).toContain(confirmed);
 });
 
+it('keeps ranking, conflicting evidence and human review independent in the investigation header', () => {
+  const view = (status: string, mixed: boolean, verdict = 'candidates') => {
+    const blocks: ResolvedBlock[] = [
+      { type: 'ranking', key: 'candidates', width: 'full', state: 'ok', data: { verdict, items: [
+        { id: 'C1', object: 'payment', status: 'excluded', against: ['Trace was healthy'] },
+        { id: 'C2', object: 'ledger', status: 'adopted', supports: ['Timeout'], against: mixed ? ['Normal logs'] : [] },
+      ] } },
+      { type: 'checklist', key: 'verification', width: 'full', state: 'ok', data: { items: [
+        { text: 'Conflicting evidence', result: mixed ? 'fail' : 'unknown' },
+      ] } },
+      { type: 'action_list', key: 'actions', width: 'full', state: 'ok', data: { items: [{ kind: 'manual', title: 'Review retries' }] } },
+    ];
+    const html = render(<PageView investigation status={status}
+      snapshot={{ header: { title: 'Payments', verdict: 'root_cause', summary: 'Human confirmed',
+        confirmed_by: 'Primary reviewer', confirmed_at: timestamp, review: 'confirmed' }, blocks, sources: [] }} />);
+    return html.slice(0, html.indexOf('</header>'));
+  };
+  const pending = view('awaiting_review', true);
+  expect(pending).toContain(i18n.t('reports:detail.pendingCause'));
+  expect(pending).not.toContain('Primary reviewer');
+  expect(view('', false)).not.toContain(i18n.t('reports:detail.confirmedCause'));
+  expect(pending).not.toContain(i18n.t('reports:detail.confirmedCause'));
+  expect(pending).toContain(i18n.t('investigate:rca.compareCandidates', { count: 2 }));
+  expect(pending).toContain('ledger');
+  expect(pending).toContain(i18n.t('investigate:rca.mixedEvidence'));
+  expect(pending).toContain(i18n.t('investigate:rca.refuted'));
+  expect(pending).toContain(i18n.t('reports:blocks.defaultTitle.action_list'));
+  const confirmed = view('confirmed', false);
+  expect(confirmed).toContain(i18n.t('reports:detail.confirmedCause'));
+  expect(confirmed).toContain('Primary reviewer');
+  expect(confirmed).not.toContain(i18n.t('investigate:rca.mixedEvidence'));
+  expect(confirmed).not.toContain(i18n.t('investigate:rca.refuted'));
+  expect(view('rejected', true)).toContain(i18n.t('reports:detail.rejectedRootCause'));
+  expect(view('awaiting_review', true, 'insufficient_baseline')).not.toContain(i18n.t('investigate:rca.compareCandidates', { count: 2 }));
+});
+
+it('retains citations when the investigation headline already appears as the page title', () => {
+  const title = 'Rejected connections';
+  const snapshot = { header: { title, summary: title, verdict: 'root_cause' as const, refs: ['E1'] }, blocks: [], sources: [] };
+  const html = render(<PageView investigation hideTitle exportMeta={{ reportTitle: title }} snapshot={snapshot} />);
+  expect(html).not.toContain(title);
+  expect(html).toContain('aria-label="Ref [1] · E1"');
+  expect(render(<PageView investigation hideTitle exportMeta={{ reportTitle: 'Service' }} snapshot={snapshot} />)).toContain(title);
+});
+
 it('consolidates an inconclusive verdict and links only unresolved checks without changing the saved blocks', () => {
   const blocks: ResolvedBlock[] = [
     { type: 'callout', key: 'conclusion', title_key: 'pages.conclusion.insufficient_evidence', width: 'full', state: 'ok', data: { points: [] } },
@@ -733,6 +778,11 @@ it('opens a short gap list once and keeps the source of a merged ranking on the 
   expect(html.split(i18n.t('reports:pages.gaps.topology_unavailable'))).toHaveLength(2);
   expect(html).toContain('Stored check');
   expect(blocks[2].fold).toBe(true);
+  const blind = { ...blocks[1], data: { verdict: 'insufficient_evidence', blind_spots: ['No spans'] } };
+  const withScope = render(<PageView investigation snapshot={{ ...snapshot, blocks: [blocks[0], blind] }} />);
+  expect(withScope).toContain(i18n.t('investigate:rca.blindSpots'));
+  expect(withScope).toContain('aria-label="Ref [1] · E7"');
+  expect(withScope).not.toContain('data-block-key="candidates"');
   const scoped = { ...blocks[1], data: { verdict: 'insufficient_evidence', missing_metrics: ['latency'] } };
   expect(render(<PageView investigation snapshot={{ ...snapshot, blocks: [blocks[0], scoped] }} />)).toContain('data-block-key="candidates"');
 });

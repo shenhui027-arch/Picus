@@ -454,6 +454,8 @@
     "incidentWindow": "Investigation window",
     "inconclusive": "Inconclusive · Insufficient evidence",
     "candidate": "Root cause candidate",
+    "pendingCause": "Root cause candidate · Awaiting human review",
+    "pendingNoFault": "Possibly no fault · Awaiting human review",
     "confirmedCause": "Human-confirmed root cause",
     "confirmedNoFault": "No fault confirmed by reviewer",
     "nextCheck": {

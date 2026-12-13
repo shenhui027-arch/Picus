@@ -5,7 +5,7 @@
     "queued": "Queued",
     "retrying": "Queued to retry",
     "investigating": "Investigating",
-    "awaiting_review": "Needs confirmation",
+    "awaiting_review": "Awaiting human review",
     "confirmed": "Confirmed",
     "rejected": "Rejected",
     "inconclusive": "Inconclusive",
@@ -178,7 +178,6 @@
       "finishedAt": "Finished {{time}}"
     }
   },
-  "candidateNotice": "This finding requires human confirmation.",
   "viewProcess": "View the investigation",
   "onlyFailedCalls": "Failed calls only",
   "review": {
@@ -438,6 +437,9 @@
     },
     "firstFailure": "First failure",
     "onset": "Earliest change",
+    "compareCandidates": "Compare {{count}} candidates",
+    "mixedEvidence": "Evidence for and against",
+    "refuted": "Top candidate refuted",
     "supports": "For",
     "against": "Against",
     "refutation": "Refutation attempt",
