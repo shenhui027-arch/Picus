@@ -1,5 +1,5 @@
 import { BarChart3, ExternalLink, History, Table as TableIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../../../lib/session';
 import { formatClock } from '../../../../lib/format';
@@ -9,6 +9,7 @@ import { EChart } from '../../../../ui/chart/EChart';
 import { formatMetricValue, formatUnitLabel } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
+import { useNarrowWidth } from '../useNarrowWidth';
 import { usePageRenderContext } from '../RichText';
 import {
   compileChartOption,
@@ -73,21 +74,6 @@ function FlatMiniSparkline({
   );
 }
 
-/** Whether the element is laid out narrower than NARROW_CHART_WIDTH; follows resizes. */
-function useNarrowWidth(ref: RefObject<HTMLElement | null>): boolean {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const update = (width: number) => setNarrow(width > 0 && width < NARROW_CHART_WIDTH);
-    update(el.getBoundingClientRect().width);
-    const observer = new ResizeObserver(entries => update(entries[0]?.contentRect.width ?? 0));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref]);
-  return narrow;
-}
-
 /** Lazy-loaded full-size ECharts chart renderer with end labels / interactive legend and table toggle. */
 export default function ChartBlock({
   data,
@@ -114,7 +100,7 @@ export default function ChartBlock({
   const [localTable, setLocalTable] = useState(false);
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const narrow = useNarrowWidth(hostRef);
+  const narrow = useNarrowWidth(hostRef, NARROW_CHART_WIDTH);
 
   const showTable = viewMode ? viewMode === 'table' : localTable;
   const toggleTable = () => {

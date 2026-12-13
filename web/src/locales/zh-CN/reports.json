@@ -17,6 +17,12 @@
   },
   "gallery": {
     "title": "报告画廊",
+    "columns": {
+      "report": "报告",
+      "preview": "概览",
+      "status": "状态",
+      "updated": "更新时间"
+    },
     "inconclusive": "未得出结论",
     "subtitle": "统一浏览根因调查、定时巡检、健康简报与对话生成的结构化报告。",
     "refresh": "刷新",
@@ -939,6 +945,7 @@
   },
   "ranking": {
     "comparison": "候选对比",
+    "measure": "对比项",
     "candidate": "候选对象",
     "adopted": "报告采纳",
     "excluded": "报告排除",
