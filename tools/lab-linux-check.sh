@@ -1,0 +1,56 @@
+#!/bin/sh
+# Run locally on an approved lab host. No SSH, writes, restarts or credential output.
+set -eu
+usage() {
+  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container]" >&2
+  exit 2
+}
+
+case "${1:-}" in
+  edge)
+    [ "$#" = 1 ] || usage
+    systemctl is-active --quiet picus-edge || { echo 'picus-edge inactive' >&2; exit 1; }
+    pid=$(systemctl show picus-edge -p MainPID | cut -d= -f2)
+    case "$pid" in ''|0|*[!0-9]*) echo 'Missing Edge PID' >&2; exit 1;; esac
+    ps -p "$pid" -o pid,etime,rss,comm
+    ;;
+  platform)
+    [ "$#" -le 2 ] || usage
+    port=${2-5280}
+    case "$port" in ''|0*|*[!0-9]*|??????*) usage;; esac
+    [ "$port" -le 65535 ] || usage
+    for path in /healthz /api/v1/system/public /; do
+      result=$(curl -q -sS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code} %{time_total}' "http://127.0.0.1:$port$path")
+      echo "$path $result"
+      [ "${result%% *}" = 200 ] || exit 1
+    done
+    ;;
+  heartbeats)
+    [ "$#" -le 2 ] || usage
+    db=${2-postgres}
+    case "$db" in ''|-*|*[!a-zA-Z0-9_.-]*) usage;; esac
+    result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+\set ON_ERROR_STOP on
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '5s';
+WITH expected(name) AS (VALUES ('hadoop101'), ('hadoop102'), ('hadoop103')),
+checks AS (
+  SELECT e.name, count(d.id) AS matches, max(d.last_seen_at) AS last_seen,
+         count(d.id) = 1 AND coalesce(max(d.last_seen_at) > now() - interval '45 seconds'
+                                     AND max(d.last_seen_at) <= now(), false) AS fresh
+  FROM expected e LEFT JOIN devices d ON d.name = e.name GROUP BY e.name
+)
+SELECT string_agg(format('%s matches=%s last_seen=%s fresh=%s',
+                         name, matches, coalesce(last_seen::text, 'missing'), fresh),
+                  E'\n' ORDER BY name) AS summary, bool_and(fresh) AS all_fresh
+FROM checks \gset
+ROLLBACK;
+\echo :summary
+\echo all_fresh=:all_fresh
+SQL
+    )
+    printf '%s\n' "$result"
+    case "$result" in *all_fresh=t) ;; *) exit 1;; esac
+    ;;
+  *) usage;;
+esac
