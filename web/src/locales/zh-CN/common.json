@@ -1,5 +1,6 @@
 {
   "assetReturn": {
+    "list": "返回服务列表",
     "service": "返回服务详情",
     "host": "返回主机详情",
     "middleware": "返回实例详情"

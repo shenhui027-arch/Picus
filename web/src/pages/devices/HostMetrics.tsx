@@ -3,6 +3,7 @@ import { ChartLine } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { useAssetJump } from './AssetReturn';
 import { TrendLine } from '../../../packages/ui/src/history.js';
 import { FactList } from '../../../packages/ui/src/detail.js';
 import { errorText } from '../../lib/api';
@@ -88,6 +89,7 @@ export function ObjectMetrics({ object, title, target, range, onRetry }: { objec
 }
 
 function HostTrend({ panel, sel, range, mount }: { panel: MetricPanel; sel: string; range: TimeRange; mount?: string }) {
+  const jump = useAssetJump();
   const { t } = useTranslation(['devices', 'telemetry']);
   const timezone = useTimezone();
   const title = t(`telemetry:metrics.panels.${panel.id}`, { defaultValue: panel.title });
@@ -98,7 +100,7 @@ function HostTrend({ panel, sel, range, mount }: { panel: MetricPanel; sel: stri
   const candidates = (query.data.items ?? []).filter(item => !mount || item.labels.mountpoint === mount);
   const label = mount ? t('detail.diskAt', { mountpoint: mount }) : title;
   if (candidates.length > 1) return (
-    <Link className={panelLink} to={metricsHref(metric, undefined, { from: range.start, to: range.end })}>
+    <Link className={panelLink} state={jump} to={metricsHref(metric, undefined, { from: range.start, to: range.end })}>
       {t('history.multiple', { metric: label, count: candidates.length })}
     </Link>
   );

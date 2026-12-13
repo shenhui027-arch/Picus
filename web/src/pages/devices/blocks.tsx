@@ -2,6 +2,7 @@ import { ChevronRight, CircleDashed, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
+import { useAssetJump } from './AssetReturn';
 import { TimeLabel } from '../../../packages/ui/src/data.js';
 import { DetailHeader, FactList } from '../../../packages/ui/src/detail.js';
 import { formatAgo, formatClock } from '../../lib/format';
@@ -118,16 +119,18 @@ const iconLink = 'motion-fast grid size-7 shrink-0 place-items-center rounded-md
 
 /** An icon that goes to another page, named by its tooltip. */
 export function IconLink({ to, label, children }: { to: string; label: string; children: ReactNode }) {
+  const jump = useAssetJump();
   return (
     <Tooltip content={label}>
-      <Link to={to} aria-label={label} className={iconLink}>{children}</Link>
+      <Link to={to} state={to.startsWith('/explore?') ? jump : undefined} aria-label={label} className={iconLink}>{children}</Link>
     </Tooltip>
   );
 }
 
 /** A way to another page; without `to` it is shown disabled with `reason` on hover, never as a link that leads nowhere. */
 export function JumpLink({ to, reason, children }: { to: string | null; reason?: string; children: ReactNode }) {
-  if (to) return <Link to={to} className={buttonClass()}>{children}</Link>;
+  const jump = useAssetJump();
+  if (to) return <Link to={to} state={to.startsWith('/explore?') ? jump : undefined} className={buttonClass()}>{children}</Link>;
   return (
     <Tooltip content={reason}>
       <span role="link" tabIndex={0} aria-disabled="true" className={cx(buttonClass(), 'cursor-not-allowed border-line text-dim opacity-60 hover:bg-panel active:scale-100')}>{children}</span>

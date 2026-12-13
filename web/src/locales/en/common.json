@@ -1,5 +1,6 @@
 {
   "assetReturn": {
+    "list": "Back to services",
     "service": "Back to service",
     "host": "Back to host",
     "middleware": "Back to instance"

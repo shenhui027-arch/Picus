@@ -156,10 +156,11 @@ export function useHomeAssets() {
   });
 }
 
-export function useHomeIncidents() {
+export function useHomeIncidents(enabled = true) {
   const client = useQueryClient();
   return useQuery({
     queryKey: incidentsKey,
+    enabled,
     queryFn: async (): Promise<HomeIncidents> => {
       const next = await api<HomeIncidents>('/home/incidents');
       const previous = client.getQueryData<HomeIncidents>(incidentsKey);

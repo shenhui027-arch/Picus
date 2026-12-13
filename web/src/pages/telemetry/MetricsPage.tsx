@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { keepPreviousData, useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useSearchParams } from 'react-router';
+import { useExploreParams } from './exploreNavigation';
 import { errorText } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { useIsAdmin } from '../../lib/session';
@@ -171,7 +171,7 @@ export function MetricsPage() {
   const { t } = useTranslation('telemetry');
   const queryClient = useQueryClient();
   const isAdmin = useIsAdmin();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useExploreParams();
   const fixed = useMemo(() => fixedRange(params.get('from'), params.get('to')), [params]);
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
   const [refreshSeconds, setRefreshSeconds] = useState(60);
