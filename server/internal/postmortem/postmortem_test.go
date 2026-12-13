@@ -469,6 +469,18 @@ func TestReopenedDraftKeepsItsEpisode(t *testing.T) {
 	}
 	_, err = m.save(ctx, user, legacyID, Editable{Version: historical.Postmortem.Version, Summary: "incorrect"})
 	wantRefusal(t, err, errConflict)
+	if _, err := pool.Exec(ctx, "UPDATE postmortems SET episode_id = NULL WHERE incident_id = 9"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM incident_episodes WHERE incident_id = 9"); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := m.view(ctx, user, 9, selection{})
+	if err != nil || archived.Eligible || archived.Postmortem != nil || len(archived.Episodes) != 3 {
+		t.Fatalf("multiple unbound reviews: %+v, %v", archived, err)
+	}
+	_, err = m.save(ctx, user, next.ID, Editable{Version: next.Version, Summary: "incorrect"})
+	wantRefusal(t, err, errConflict)
 	for _, query := range []string{"?episode_id=0", "?episode_id=1&postmortem_id=1", "?episode_id=1&episode_id=2", "?postmortem_id=bad"} {
 		req := httptest.NewRequest("GET", "/"+query, nil)
 		req.SetPathValue("incidentID", "9")

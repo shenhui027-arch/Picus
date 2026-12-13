@@ -111,3 +111,54 @@ func TestSaveCaseIsFoundByServiceAndReplacedOnResave(t *testing.T) {
 		}
 	}
 }
+
+func TestPostmortemCasesKeepLegacyLinksAndSeparateRounds(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := t.Context()
+	user := auth.User{Username: "operator"}
+	var incident int64
+	if err := e.pool.QueryRow(ctx, `INSERT INTO incidents (group_key,title,severity,status,started_at,last_seen_at,resolved_at)
+        VALUES ('case-test','Queue','P1','resolved',now()-interval '2 hours',now(),now()) RETURNING id`).Scan(&incident); err != nil {
+		t.Fatal(err)
+	}
+	review := func(at time.Time) int64 {
+		t.Helper()
+		var id int64
+		if err := e.pool.QueryRow(ctx, `WITH ep AS (
+            INSERT INTO incident_episodes (incident_id,group_key,started_at,ended_at,ended_by)
+            VALUES ($1,'case-test',$2::timestamptz,$2::timestamptz+interval '1 minute','manual') RETURNING id)
+            INSERT INTO postmortems(incident_id,episode_id,status) SELECT $1,id,'confirmed' FROM ep RETURNING id`, incident, at).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := review(time.Now().Add(-time.Hour))
+	input := CaseInput{IncidentID: incident, Version: 1, Title: "First", Markdown: "# First\n\nQueue failure."}
+	original, err := e.module.SaveCase(ctx, user, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A migrated document already has external and Markdown references to its original path.
+	if _, err := e.pool.Exec(ctx, "UPDATE knowledge_documents SET postmortem_id=$1 WHERE id=$2", first, original.ID); err != nil {
+		t.Fatal(err)
+	}
+	input.PostmortemID = first
+	input.Markdown = "# First\n\nQueue restored."
+	updated, err := e.module.SaveCase(ctx, user, input)
+	if err != nil || updated.ID != original.ID || updated.Path != original.Path || updated.PostmortemID == nil || *updated.PostmortemID != first {
+		t.Fatalf("migrated case: %+v, %v", updated, err)
+	}
+	second := review(time.Now().Add(-time.Minute))
+	if _, err := e.module.SaveCase(ctx, user, input); !errors.Is(err, ErrCaseVersionConflict) {
+		t.Fatalf("late save: %v", err)
+	}
+	input.PostmortemID = second
+	input.Markdown = "# Second\n\nRetry storm."
+	latest, err := e.module.SaveCase(ctx, user, input)
+	if err != nil || latest.ID == original.ID || latest.Path == original.Path || latest.PostmortemID == nil || *latest.PostmortemID != second {
+		t.Fatalf("second case: %+v, %v", latest, err)
+	}
+	if d, ok, err := e.module.CaseOf(ctx, incident, first); err != nil || !ok || d.ID != original.ID {
+		t.Fatalf("first case after reopen: %+v, %v", d, err)
+	}
+}

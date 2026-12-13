@@ -65,9 +65,14 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 
 // CaseOf returns the case document saved from a postmortem, if it still exists.
 func (m *Module) CaseOf(ctx context.Context, incidentID, postmortemID int64) (Document, bool, error) {
+	const query = `SELECT ` + documentColumns + ` FROM knowledge_documents d WHERE d.incident_id = $1 AND d.doc_type = 'case'`
 	var d Document
-	err := m.store.pool.QueryRow(ctx, `SELECT `+documentColumns+` FROM knowledge_documents d WHERE d.incident_id = $1 AND d.doc_type = 'case' AND d.path = $2`,
-		incidentID, casePath(incidentID, postmortemID)).Scan(documentFields(&d)...)
+	var err error
+	if postmortemID > 0 {
+		err = m.store.pool.QueryRow(ctx, query+` AND d.postmortem_id = $2`, incidentID, postmortemID).Scan(documentFields(&d)...)
+	} else {
+		err = m.store.pool.QueryRow(ctx, query+` AND d.path = $2`, incidentID, casePath(incidentID, 0)).Scan(documentFields(&d)...)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Document{}, false, nil
 	}

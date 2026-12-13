@@ -209,7 +209,7 @@ func TestEpisodeTimingInFrozenPage(t *testing.T) {
 			inc := incidents.Incident{ID: p.IncidentID, StartedAt: first, ResolvedAt: tc.recoverAt, ClosedAt: &finalEnd}
 			p.EpisodeID = tc.bound
 			selected, report := savedEpisode(tc.episodes, p, tc.report)
-			if (report != nil) != (tc.report != nil && tc.name != "saved binding wins") {
+			if (report != nil) != (tc.report != nil && (tc.report == oldReport && tc.number == 1 || tc.report == secondReport && tc.number == 2)) {
 				t.Fatal("investigation association does not match the saved binding")
 			}
 			d := episodeDurations(p.Timeline, inc, tc.episodes, selected, time.UTC)
