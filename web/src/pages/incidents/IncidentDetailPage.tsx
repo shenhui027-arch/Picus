@@ -23,6 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
+  Field,
   Input,
   Labels,
   Panel,
@@ -32,6 +33,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  Textarea,
   Tooltip,
   toast,
   type Tone,
@@ -89,7 +91,7 @@ function Activity({ entries }: { entries: TimelineEntry[] }) {
               >
                 <span className="sr-only">{kind} </span>
                 {entry.kind === 'human' && entry.actor && <strong className="font-semibold text-fg">{entry.actor} </strong>}
-                {timelineLine(entry, t)}
+                <span className="whitespace-pre-line">{timelineLine(entry, t)}</span>
               </TimelineItem>
             );
           })}
@@ -172,9 +174,10 @@ function GroupKey({ value, compact = false }: { value: string; compact?: boolean
 function BackLink() {
   const { t } = useTranslation('incidents');
   const origin = useIncidentOrigin();
+  const fromAlerts = origin && new URLSearchParams(origin.from.split('?')[1]).get('view') === 'alerts';
   return (
     <Link to={origin?.from ?? '/incidents'} className="motion-fast inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg">
-      <ChevronLeft size={14} aria-hidden />{origin && isHomeOrigin(origin.from) ? t('common:nav.home') : t('detail.back')}
+      <ChevronLeft size={14} aria-hidden />{origin && isHomeOrigin(origin.from) ? t('common:nav.home') : t(fromAlerts ? 'detail.backAlerts' : 'detail.back')}
     </Link>
   );
 }
@@ -386,27 +389,28 @@ function HeaderActions({
   const silences = useSilences();
   const action = useIncidentAction(String(incident.id));
 
-  const [confirmingClose, setConfirmingClose] = useState(false);
+  const [finishing, setFinishing] = useState<'resolve' | 'close' | null>(null);
+  const [note, setNote] = useState('');
   const [confirmingTakeover, setConfirmingTakeover] = useState(false);
-  const [confirmingFiring, setConfirmingFiring] = useState<number | null>(null);
   const [silenceOpen, setSilenceOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
 
   const canOperate = useCanOperate();
-  const firingConflict = action.error instanceof ApiError && action.error.status === 409 && action.error.code === 'incidents.alerts_still_firing';
-  const actionError = action.isError && !firingConflict ? action.error.message : undefined;
+  const conflictCount = action.error instanceof ApiError && action.error.status === 409 && action.error.code === 'incidents.alerts_still_firing'
+    && typeof action.error.details?.count === 'number' ? action.error.details.count : null;
+  const actionError = action.isError && conflictCount === null ? action.error.message : undefined;
+  const closing = finishing === 'close';
+  const firing = conflictCount ?? incident.firing_count;
+  const resetFinish = () => {
+    setFinishing(null);
+    setNote('');
+    action.reset();
+  };
   const run = (input: IncidentActionInput) =>
     action.mutate(input, {
       onSuccess: () => {
-        setConfirmingClose(false);
         setConfirmingTakeover(false);
-        setConfirmingFiring(null);
-      },
-      onError: error => {
-        if (input.action === 'resolve' && error instanceof ApiError && error.status === 409 && error.code === 'incidents.alerts_still_firing'
-            && typeof error.details?.count === 'number') {
-          setConfirmingFiring(error.details.count);
-        }
+        resetFinish();
       },
     });
 
@@ -421,6 +425,7 @@ function HeaderActions({
   const ackDisabledReason = reasonFor(ackReason);
   const resolveDisabledReason = reasonFor(resolvedReason);
   const closeDisabledReason = reasonFor(closedReason);
+  const finishDisabled = closing ? closeDisabledReason : resolveDisabledReason;
   const silenceDisabled = silences.data?.configured === false || !canOperate || silences.isPending;
 
   // Primary action: Acknowledge when firing & unassigned, Resolve when active & assigned; hidden once resolved/closed.
@@ -448,9 +453,9 @@ function HeaderActions({
         <WithReason reason={resolveDisabledReason}>
           <Button
             size="sm"
-            variant="success"
+            variant={reviewPending ? 'secondary' : 'success'}
             disabled={!!resolveDisabledReason || action.isPending}
-            onClick={() => run({ action: 'resolve' })}
+            onClick={() => { action.reset(); setFinishing('resolve'); }}
           >
             {t('actions.resolve')}
           </Button>
@@ -470,7 +475,7 @@ function HeaderActions({
           {primaryIsAck ? (
             <DropdownMenuItem
               disabled={!!resolveDisabledReason || action.isPending}
-              onSelect={() => run({ action: 'resolve' })}
+              onSelect={() => { action.reset(); setFinishing('resolve'); }}
             >
               {t('actions.resolve')}
             </DropdownMenuItem>
@@ -485,7 +490,7 @@ function HeaderActions({
           <DropdownMenuItem
             disabled={!!closeDisabledReason || action.isPending}
             tone="danger"
-            onSelect={() => setConfirmingClose(true)}
+            onSelect={() => { action.reset(); setFinishing('close'); }}
           >
             {t('actions.close')}
           </DropdownMenuItem>
@@ -507,28 +512,36 @@ function HeaderActions({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {actionError && confirmingFiring === null && <p role="alert" className="basis-full text-[13px] text-bad">{actionError}</p>}
+      {actionError && !finishing && !confirmingTakeover && <p role="alert" className="basis-full text-[13px] text-bad">{actionError}</p>}
 
-      <ConfirmDialog
-        open={confirmingFiring !== null}
-        onOpenChange={open => {
-          if (!open) {
-            setConfirmingFiring(null);
-            action.reset();
-          }
-        }}
-        title={t('actions.resolve')}
-        confirm={t('actions.confirmResolve')}
-        tone="primary"
-        pending={action.isPending}
-        error={actionError}
-        onConfirm={() => run({ action: 'resolve', confirm_firing: true })}
-      >
-        {t('errors.alerts_still_firing', { count: confirmingFiring ?? 0 })}
-      </ConfirmDialog>
+      <Dialog open={finishing !== null} onOpenChange={open => { if (!open && !action.isPending) resetFinish(); }}>
+        <DialogContent size="sm" title={t(closing ? 'actions.close' : 'actions.resolve') + ' · #' + incident.id}
+          description={t(closing ? 'actions.closePrompt' : 'actions.resolvePrompt')}>
+          {firing > 0 && (
+            <p role="alert" className="m-0 flex items-start gap-2 text-[13px] text-bad-text">
+              <Bell size={15} className="mt-0.5 shrink-0" aria-hidden />
+              {t(closing ? 'group.firingAlerts' : 'errors.alerts_still_firing', { count: firing })}
+            </p>
+          )}
+          <Field label={t('actions.note')}>
+            {control => <Textarea {...control} rows={3} maxLength={500} value={note} disabled={action.isPending}
+              placeholder={t('actions.noteHint')} onChange={event => setNote(event.target.value)} />}
+          </Field>
+          {(actionError || finishDisabled) && <p role="alert" className="m-0 text-[13px] text-bad">{actionError || finishDisabled}</p>}
+          <DialogFooter>
+            <Button data-autofocus disabled={action.isPending} onClick={resetFinish}>{t('actions.cancel')}</Button>
+            <Button variant={closing || firing > 0 ? 'danger' : 'primary'} loading={action.isPending}
+              disabled={!!finishDisabled}
+              onClick={() => finishing && run({ action: finishing, note: note.trim() || undefined, confirm_firing: !closing && firing > 0 ? true : undefined })}>
+              {t(closing ? 'actions.confirmClose' : firing > 0 ? 'actions.resolveAnyway' : 'actions.confirmResolve')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={confirmingTakeover}
+        error={actionError}
         onOpenChange={setConfirmingTakeover}
         title={takeover ? t('actions.takeover') : t('actions.acknowledge')}
         confirm={t('actions.confirmTakeover')}
@@ -537,18 +550,6 @@ function HeaderActions({
         onConfirm={() => run({ action: 'acknowledge', takeover: true })}
       >
         {t('actions.takeoverPrompt', { name: assigneeName(incident) })}
-      </ConfirmDialog>
-
-      <ConfirmDialog
-        open={confirmingClose}
-        onOpenChange={setConfirmingClose}
-        title={t('actions.close')}
-        confirm={t('actions.confirmClose')}
-        tone="danger"
-        pending={action.isPending}
-        onConfirm={() => run({ action: 'close' })}
-      >
-        {t('actions.closePrompt')}
       </ConfirmDialog>
 
       {!silenceDisabled && (
@@ -615,8 +616,12 @@ export function IncidentDetailPage() {
   const alerts = detail.data.alerts ?? [];
   const self = group?.members.find(member => member.id === incident.id);
   const labels = Object.entries(incident.labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
-  const recoveryUnknown = timeline.find(entry => entry.code === 'auto_reconciled' || entry.code === 'auto_resolved' || entry.code === 'reopened')?.code === 'auto_reconciled';
+  const resolution = timeline.find(entry => entry.code === 'auto_reconciled' || entry.code === 'auto_resolved'
+    || entry.code === 'marked_resolved' || entry.code === 'marked_resolved_while_firing' || entry.code === 'reopened')?.code;
+  const recoveryUnknown = resolution === 'auto_reconciled';
+  const manual = resolution === 'marked_resolved' || resolution === 'marked_resolved_while_firing';
   const duration = formatDuration(incidentDuration(incident));
+  const over = incident.status === 'resolved' || incident.status === 'closed';
 
   return (
     <div className="incident-detail">
@@ -642,6 +647,7 @@ export function IncidentDetailPage() {
                 <SeverityBadge severity={incident.severity} />
                 <IncidentStatusPill status={incident.status} incident={incident} />
                 <span className="tabular-nums">#{incident.id}</span>
+                {incident.group_id > 0 && (!group || group.member_count <= 1) && <span>{t('group.title', { id: incident.group_id })}</span>}
                 {self && <FlappingBadge member={self} />}
                 {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
                 {incident.object ? (
@@ -655,6 +661,12 @@ export function IncidentDetailPage() {
                     <span>{recoveryUnknown ? t('detail.reconciledRecovery') : t('detail.durationChip', { duration })}</span>
                   </span>
                 </Tooltip>
+                {over && incident.resolved_at && !recoveryUnknown && (
+                  <time className="tabular-nums" dateTime={incident.resolved_at}>{manual
+                    ? t('detail.markedAt', { time: formatTime(incident.resolved_at, timezone) })
+                    : t('detail.resolvedAt', { time: formatTime(incident.resolved_at, timezone) })}</time>
+                )}
+                {incident.closed_at && <time className="tabular-nums" dateTime={incident.closed_at}>{t('detail.closedAt', { time: formatTime(incident.closed_at, timezone) })}</time>}
                 <span className={cx('inline-flex items-center gap-1.5', incident.firing_count > 0 && 'text-bad-text')}>
                   <Bell size={13} aria-hidden />
                   {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}

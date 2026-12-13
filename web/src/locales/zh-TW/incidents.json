@@ -118,7 +118,8 @@
     "lastTriggered": "最近 {{time}}",
     "status": {
       "firing": "告警中",
-      "resolving": "已恢復，觀察中"
+      "resolving": "恢復觀察中",
+      "resolved": "已恢復"
     },
     "relatedFault": "故障組 #{{group}} · {{title}}",
     "viewAnalysis": "報告 #{{report}} · 事件 #{{incident}}",
@@ -134,7 +135,9 @@
       "lastTriggered": "最近觸發",
       "relatedFault": "所屬故障"
     },
-    "cycleStart": "本輪始於 {{time}}"
+    "cycleStart": "本輪始於 {{time}}",
+    "observeUntil": "觀察至 {{time}}",
+    "incident": "事件 #{{id}} · {{status}}"
   },
   "status": {
     "active": "處理中",
@@ -170,7 +173,7 @@
       "status": "狀態",
       "duration": "持續時間",
       "assignee": "負責人",
-      "investigation": "調查"
+      "investigation": "調查 / 復盤"
     },
     "groupCount": "共 {{count}} 組故障",
     "memberTotal": "含 {{count}} 個事件",
@@ -186,7 +189,9 @@
     "reset": "重置篩選",
     "openInvestigation": "檢視事件 #{{id}} 的調查範圍，相關報告{{status}}",
     "triggers_one": "累計觸發 {{count}} 次",
-    "triggers_other": "累計觸發 {{count}} 次"
+    "triggers_other": "累計觸發 {{count}} 次",
+    "postmortem": "檢視復盤",
+    "openPostmortem": "檢視事件 #{{id}} 的復盤"
   },
   "detail": {
     "back": "返回事件列表",
@@ -308,7 +313,11 @@
       "human": "人工",
       "system": "系統",
       "ai": "AI"
-    }
+    },
+    "backAlerts": "返回活動告警",
+    "resolvedAt": "{{time}} 恢復",
+    "closedAt": "{{time}} 關閉",
+    "markedAt": "{{time}} 人工標記恢復"
   },
   "actions": {
     "acknowledge": "認領",
@@ -320,13 +329,17 @@
     "confirmClose": "確認關閉",
     "confirmResolve": "確認恢復",
     "takeoverPrompt": "當前負責人是 {{name}}，確認接手？",
-    "closePrompt": "關閉後不能再改動，確認？",
+    "closePrompt": "關閉後無法重開。後續告警將建立新事件。",
     "reason": {
       "closed": "事件已關閉",
       "alreadyMine": "你已經是這個事件的負責人",
       "alreadyResolved": "事件已經是已恢復狀態",
       "forbidden": "只有維運及以上角色可以操作事件"
-    }
+    },
+    "resolvePrompt": "請先核實服務已恢復。標記恢復後可進行復盤，告警再次觸發時事件會重開。",
+    "resolveAnyway": "仍標記已恢復",
+    "note": "處置備註（選填）",
+    "noteHint": "記錄處置措施和驗證結果，儲存到事件記錄"
   },
   "errors": {
     "not_found": "事件不存在",

@@ -26,11 +26,13 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <StatusPill tone={alert.status === 'firing' ? 'bad' : 'ok'}>{t(`detail.alertList.status.${alert.status}`)}</StatusPill>
                 <span className="min-w-0 flex-1 font-medium">{alert.name || t('detail.alertList.unnamed')}</span>
-                <time dateTime={alert.starts_at} className="shrink-0 tabular-nums text-xs text-dim">{formatTime(alert.starts_at, timezone)}</time>
               </div>
-              {recoveryUnknown && (
-                <span className="text-xs text-muted">{t('detail.reconciledRecovery')}</span>
-              )}
+              <div className="flex flex-wrap gap-x-3 text-xs tabular-nums text-muted">
+                <time dateTime={alert.starts_at}>{t('list.startedAt', { time: formatTime(alert.starts_at, timezone) })}</time>
+                {recoveryUnknown ? <span>{t('detail.reconciledRecovery')}</span> : alert.status === 'resolved' && alert.ends_at && (
+                  <time dateTime={alert.ends_at}>{t('detail.resolvedAt', { time: formatTime(alert.ends_at, timezone) })}</time>
+                )}
+              </div>
               {note.summary && <p className="break-words">{note.summary}</p>}
               {note.description && (
                 <p className="whitespace-pre-line break-words text-muted">{note.description}</p>
