@@ -7,7 +7,8 @@ python tools/web-perf.py --base http://127.0.0.1:15380 --rounds 5 --out baseline
 加 --incident 5 可测量已有调查证据的事件。等证据行可见后点击展开，记录展开状态生效的时间。
 加 --services 测量首个服务链接出现和点击跳转。--max-long-task-ms 限制各入口首屏长任务累计耗时的中位数。
 加 --min-services 1000 核验演练规模和报告导航计数，自动测服务页。--screenshots 目录 在计时后另存两种视口的首屏。
-截图可能含业务信息，只应在隔离演练库中使用。结果中的拓扑时序仅记录接口类别、耗时和字节数。
+加 --service-focus 单独复测拓扑、服务清单和六小时服务查询。结果中的请求时序只记录接口类别、耗时和字节数。
+截图可能含业务信息，只应在隔离演练库中使用。
 可用 --max-js-kib 640 --max-data-ms 2500 检查每页中位数，比较时只约束新版。超出预算时仍写结果并返回非零。
 
 data_ms 为导航至首个业务目标在视口中可见的帧，click_ms 为实际收到可信点击的时间，
@@ -37,6 +38,7 @@ TARGETS = {
     "/topology": 'main .react-flow__node:not([data-id^="collapsed:"]) button.flow-card[aria-pressed=false]',
 }
 VIEWPORT = {"width": 1440, "height": 900}
+SERVICE_LINK = 'main tbody a[href^="/services/"]'
 NETWORK = {"offline": False, "latency": 60, "downloadThroughput": 1250000, "uploadThroughput": 500000}
 
 # 在浏览器的同一导航时钟上打点。首页必须出现数字，不能把失败占位符计作业务数据。
@@ -150,7 +152,7 @@ def capture(browser, base, cookies, targets, directory):
             for path, selector in targets.items():
                 page = context.new_page()
                 page.set_default_timeout(15000)
-                name = (path.strip("/").replace("/", "-") or "home") + f"-{width}-{theme}.png"
+                name = (path.strip("/").replace("/", "-").replace("?", "-") or "home") + f"-{width}-{theme}.png"
                 result = {"path": path, "file": name}
                 results.append(result)
                 errors = []
@@ -197,12 +199,18 @@ def measure(browser, base, cookies, path, selector):
         stage = "effect"
         page.wait_for_function("() => window.picusPerf?.effect_ms")
         result = page.evaluate("window.picusPerf")
-        if path == "/topology":
-            result["requests"] = page.evaluate("""() => performance.getEntriesByType('resource')
-                .filter(r => ['/api/v1/topology/map', '/api/v1/topology/graph'].includes(new URL(r.name).pathname))
-                .map(r => ({kind:new URL(r.name).pathname.split('/').pop(), start_ms:Math.round(r.startTime),
+        if path == "/topology" or selector == SERVICE_LINK:
+            result["requests"] = page.evaluate("""() => {
+                const kinds = {
+                    '/api/v1/topology/map': 'map', '/api/v1/topology/graph': 'graph',
+                    '/api/v1/telemetry/services': 'metrics', '/api/v1/assets/services': 'identities'
+                };
+                return performance.getEntriesByType('resource')
+                .filter(r => r.startTime <= window.picusPerf.click_ms && kinds[new URL(r.name).pathname])
+                .map(r => ({kind:kinds[new URL(r.name).pathname], start_ms:Math.round(r.startTime),
                     wait_ms:Math.round(r.responseStart-r.startTime), end_ms:Math.round(r.responseEnd),
-                    bytes:r.encodedBodySize}))""")
+                    bytes:r.encodedBodySize}))
+            }""")
         return result
     except Error as exc:
         result = {"failed": stage, "error": type(exc).__name__}
@@ -223,6 +231,7 @@ def main():
     parser.add_argument("--incident", type=int)
     parser.add_argument("--services", action="store_true")
     parser.add_argument("--min-services", type=int)
+    parser.add_argument("--service-focus", action="store_true")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--max-long-task-ms", type=int)
     parser.add_argument("--version", type=int)
@@ -235,11 +244,13 @@ def main():
         parser.error("请设置 PICUS_LAB_PASSWORD，轮次须为正数，对比地址须不同")
     if any(limit is not None and limit < 1 for limit in (args.max_js_kib, args.max_data_ms, args.max_long_task_ms)):
         parser.error("性能预算须为正数")
-    targets = TARGETS.copy()
+    targets = {"/topology": TARGETS["/topology"]} if args.service_focus else TARGETS.copy()
     if args.min_services is not None and args.min_services < 1:
         parser.error("演练服务下限须为正数")
-    if args.services or args.min_services:
-        targets["/services"] = 'main tbody a[href^="/services/"]'
+    if args.services or args.min_services or args.service_focus:
+        targets["/services"] = SERVICE_LINK
+    if args.service_focus:
+        targets["/services?range=21600"] = SERVICE_LINK
     if args.incident is not None:
         if args.incident < 1:
             parser.error("事件编号须为正数")
