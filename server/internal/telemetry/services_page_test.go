@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/prometheus/common/model"
 
 	"picus/internal/auth"
 	"picus/internal/rcaeval"
@@ -390,4 +393,77 @@ func TestServicePageRetriesPartialTrendsWithoutLosingStaleHistory(t *testing.T) 
 	}) {
 		t.Fatalf("unpaginated response should retain full trends: %+v", full)
 	}
+}
+
+func TestServicePageTimingDoesNotReplayCachedReads(t *testing.T) {
+	prom := httptest.NewServer(promFixture(fresh))
+	t.Cleanup(prom.Close)
+	m := newModule(prom.URL, "", "")
+	const target = "/?start=1789982000&end=1790003600&page=1"
+	read := func(target string) map[string]bool {
+		t.Helper()
+		rec := call(m.services, target)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+		}
+		seen := map[string]bool{}
+		for _, metric := range strings.Split(rec.Header().Get("Server-Timing"), ", ") {
+			name, raw, ok := strings.Cut(metric, ";dur=")
+			d, err := strconv.ParseFloat(raw, 64)
+			if !ok || err != nil || d < 0 || math.IsNaN(d) || math.IsInf(d, 0) || seen[name] {
+				t.Fatalf("invalid or duplicate timing %q", metric)
+			}
+			seen[name] = true
+		}
+		if !seen["snapshot"] || !seen["page"] {
+			t.Fatalf("missing page timing: %v", seen)
+		}
+		return seen
+	}
+	cold, warm := read(target), read(target)
+	for _, stage := range []string{"fetch", "prom_discovery", "prom_history_edges", "history_middle", "assemble", "prom_trends"} {
+		if !cold[stage] || warm[stage] {
+			t.Fatalf("unexpected timing for %s, cold=%v warm=%v", stage, cold, warm)
+		}
+	}
+	if empty := read(target + "&q=no-match"); empty["page_trends"] || empty["prom_trends"] {
+		t.Fatalf("empty page reported trend work: %v", empty)
+	}
+}
+
+func BenchmarkServicePage6h1000(b *testing.B) {
+	m := newModule("", "", "")
+	trace := traceMetrics{service: "service"}
+	data := &fetched{trace: trace, end: fixedNow, lastSample: make(map[serviceIdentity]float64), rps: make(map[serviceIdentity]float64), errorRate: make(map[serviceIdentity]float64)}
+	var matrix model.Matrix
+	for i := range 1000 {
+		id := serviceIdentity{"shop", "prod", fmt.Sprintf("api-%03d", i)}
+		labels := model.Metric{"service": model.LabelValue(id.name), "service_namespace": "shop", "deployment_environment": "prod"}
+		data.all = append(data.all, &model.Sample{Metric: labels, Value: 1})
+		data.lastSample[id], data.rps[id], data.errorRate[id] = float64(fixedNow.Unix()), float64(i+1), 0
+		if i < defaultServicePageSize {
+			stream := &model.SampleStream{Metric: labels}
+			for j := range 31 {
+				stream.Values = append(stream.Values, model.SamplePair{Timestamp: model.Time(fixedNow.Add(time.Duration(j-30) * 12 * time.Minute).UnixMilli()), Value: model.SampleValue(j % 2)})
+			}
+			matrix = append(matrix, stream)
+		}
+	}
+	b.Run("assemble", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			items, _, _ := m.assembleServices(data)
+			if len(items) != 1000 || items[0].Status != statusOK {
+				b.Fatal("unexpected service verdicts")
+			}
+		}
+	})
+	b.Run("trends", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if got := trendPoints(trace, matrix); len(got) != defaultServicePageSize || len(got[serviceIdentity{"shop", "prod", "api-000"}]) != 31 {
+				b.Fatal("incomplete trend page")
+			}
+		}
+	})
 }
