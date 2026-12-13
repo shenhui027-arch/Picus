@@ -9,8 +9,16 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          // Coalesce common chart dependencies. Keep helpers shared by only two features on demand.
-          groups: [{ name: 'echarts-shared', test: /[\\/]node_modules[\\/](echarts|zrender)[\\/]/, minShareCount: 3 }],
+          groups: [
+            // Keep the shell separate so route-only dependencies stay lazy.
+            { name: 'framework', tags: ['$initial'], test: /[\\/]node_modules[\\/](react-dom|react-router|@tanstack)[\\/]/ },
+            { name: 'shell', tags: ['$initial'] },
+            { name: 'icons', test: /[\\/]node_modules[\\/]lucide-react[\\/]/, minShareCount: 2 },
+            { name: 'telemetry-shared', test: /[\\/]telemetry[\\/](common|apmApi|ServiceTrend)\.tsx?$/ },
+            { name: 'telemetry-links', test: /[\\/]telemetry[\\/](links|serviceContext)\.ts$/ },
+            { name: 'topology-shared', test: /[\\/]topology[\\/](api|rules[\\/]api|format|motion|map[\\/]visual)\.ts$/ },
+            { name: 'echarts-shared', test: /[\\/]node_modules[\\/](echarts|zrender)[\\/]/, minShareCount: 3 },
+          ],
         },
       },
     },

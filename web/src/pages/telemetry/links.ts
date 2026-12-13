@@ -1,4 +1,5 @@
-import { fixedRange, parseRangeSeconds, rangePresets, type TraceMetricNames } from './common';
+import type { TraceMetricNames } from './common';
+import { fixedRange, parseRangeSeconds, rangePresets } from './query';
 
 /**
  * Queries and links into the monitoring pages, built in one place so every page that points at
