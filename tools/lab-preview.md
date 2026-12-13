@@ -51,10 +51,11 @@ python tools/lab-preflight.py --inventory
 ```sh
 sh lab-linux-check.sh platform 5280
 sh lab-linux-check.sh heartbeats postgres
-sh lab-linux-check.sh continuity postgres 0.1.4-rc.19
+sh lab-linux-check.sh continuity postgres 0.1.4-rc.20
+sh lab-linux-check.sh collection postgres 0.1.4-rc.20
 ```
 
-第一条只访问回环地址，逐项输出健康检查、公开配置和首页的状态码与请求秒数。第二条在平台自带 PostgreSQL 容器内开启只读事务，按库时间检查 hadoop101、hadoop102、hadoop103 的记录数和最后心跳。每台必须恰有一条记录，心跳在过去 45 秒内且时间没有超前。静态快照应判为过期。第三条请填写实际预期的 Edge 版本。脚本间隔 45 秒读取两次，要求每台主机 ID 保持一致、版本精确匹配且两次心跳分别落在不重叠的新鲜度窗口内。两次采样之间不持有数据库事务。该检查只能确认两个时点的状态，不能排除中间有短时中断。
+第一条只访问回环地址，逐项输出健康检查、公开配置和首页的状态码与请求秒数。第二条在平台自带 PostgreSQL 容器内开启只读事务，按库时间检查 hadoop101、hadoop102、hadoop103 的记录数和最后心跳。每台必须恰有一条记录，心跳在过去 45 秒内且时间没有超前。静态快照应判为过期。后两条请填写实际预期的 Edge 版本。脚本间隔 45 秒读取两次，要求每台主机 ID 保持一致、版本精确匹配且两次心跳分别落在不重叠的新鲜度窗口内。两次采样之间不持有数据库事务。第四条还检查每台机器仅有一个主机版 Edge，采集器 ID 跨窗口一致，版本匹配、采样时间和心跳均在窗口内，CPU、内存和磁盘用量均有数值。零值有效。Kubernetes 采集器不能代替主机采集器。缺少任一数值需检查采集权限或设备情况。这些检查只能确认两个时点的状态，不能排除中间有短时中断。
 
 ```sh
 sh lab-linux-check.sh edge
