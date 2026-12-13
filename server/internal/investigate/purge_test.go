@@ -59,6 +59,33 @@ func TestPurgeKeepsTheReportAndWhatItPointsAt(t *testing.T) {
 	keep[before[candidates].ID] = true
 
 	ctx := context.Background()
+	// One citation reaches its original query through a reused call. A sibling page is unrelated.
+	var pageID, originalID int64
+	for i, step := range []struct{ name, ref, origin, args string }{
+		{"query_promql", "E501", "", `{}`},
+		{"query_promql", "E502", "E501", `{}`},
+		{"read_result", "E503", "", `{"ref":"E502"}`},
+		{"read_result", "E504", "", `{"ref":"E502"}`},
+	} {
+		var id int64
+		if err := testPool.QueryRow(ctx, `INSERT INTO agent_steps (run_id, seq, kind, name, ref, origin, arguments, status, started_at)
+			VALUES ($1, $2, 'tool', $3, $4, $5, $6, 'ok', now()) RETURNING id`,
+			old.RunID, 501+i, step.name, step.ref, step.origin, step.args).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			originalID = id
+		}
+		if i < 3 {
+			pageID = id
+			keep[id] = true
+		}
+	}
+	old.Evidence = append(old.Evidence, Evidence{Ref: "E503", Tool: "read_result", StepID: pageID})
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET evidence = $2 WHERE id = $1`, old.ID, old.Evidence); err != nil {
+		t.Fatal(err)
+	}
+	before = stepsOf(old)
 	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET finished_at = now() - interval '91 days' WHERE id = $1`, old.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +115,9 @@ func TestPurgeKeepsTheReportAndWhatItPointsAt(t *testing.T) {
 	id := old.Evidence[0].StepID
 	if status, body := read(recent.ID, id); status != http.StatusNotFound {
 		t.Fatalf("cross-report read: %d %s", status, body)
+	}
+	if status, body := read(old.ID, originalID); status != http.StatusNotFound {
+		t.Fatalf("retention must not grant direct access to an uncited step: %d %s", status, body)
 	}
 	if !slices.ContainsFunc(old.Evidence, func(e Evidence) bool { return e.StepID == before[candidates].ID }) {
 		if status, body := read(old.ID, before[candidates].ID); status != http.StatusNotFound {
