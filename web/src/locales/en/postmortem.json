@@ -70,6 +70,7 @@
   },
   "items": {
     "evidence": "Completion evidence",
+    "clearEvidence": "Saving will clear this evidence. Mark the item complete again to keep it.",
     "evidenceOptional": "Completion evidence (optional)",
     "empty": "No follow-ups",
     "text": "Follow-up",

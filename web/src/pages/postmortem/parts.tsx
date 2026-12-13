@@ -304,6 +304,9 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
                   >
                     <Trash2 size={14} aria-hidden />
                   </IconButton>
+                  {!done && item.evidence?.trim() && (
+                    <p role="status" className="ms-9 basis-full text-xs text-warn">{t('items.clearEvidence')}</p>
+                  )}
                   {done && (
                     <label className="ui-reveal ms-9 flex min-w-0 grow basis-full flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted">
                       {t('items.evidenceOptional')}

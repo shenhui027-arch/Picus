@@ -70,6 +70,7 @@
   },
   "items": {
     "evidence": "完成證據",
+    "clearEvidence": "儲存後將清除這項完成證據。切回已完成可保留。",
     "evidenceOptional": "完成證據（選填）",
     "empty": "沒有後續改進",
     "text": "改進事項",

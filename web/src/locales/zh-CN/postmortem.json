@@ -70,6 +70,7 @@
   },
   "items": {
     "evidence": "完成证据",
+    "clearEvidence": "保存后将清除这项完成证据。切回已完成可保留。",
     "evidenceOptional": "完成证据（选填）",
     "empty": "没有后续改进",
     "text": "改进事项",
