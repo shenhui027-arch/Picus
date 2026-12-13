@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useTimezone } from '../../lib/session';
@@ -99,11 +100,14 @@ export function RelatedIncidents({ path, scope, className }: { path: string; sco
         paged ? <Missing>{t('incidents.noMore')}</Missing> : <Quiet>{t('incidents.none', { count: days ?? 7 })}</Quiet>
       )}
       {items.length > 0 && (
-        <ScrollFade key={pages.cursor} className={panelHeightClass(scope === 'host' ? 'sm' : 'lg', 'max')}>
-          <Group label={t('incidents.active')} items={active} arrived={arrived} />
-          <Group label={t('incidents.ambiguous')} items={uncertain} arrived={arrived} />
-          <Group label={days ? t('host.recentDays', { days }) : t('incidents.recent')} items={recent} arrived={arrived} />
-        </ScrollFade>
+        // Rows load incident translations after the response. Keep the surrounding page and its open drawers mounted.
+        <Suspense fallback={<SkeletonRows rows={3} lead />}>
+          <ScrollFade key={pages.cursor} className={panelHeightClass(scope === 'host' ? 'sm' : 'lg', 'max')}>
+            <Group label={t('incidents.active')} items={active} arrived={arrived} />
+            <Group label={t('incidents.ambiguous')} items={uncertain} arrived={arrived} />
+            <Group label={days ? t('host.recentDays', { days }) : t('incidents.recent')} items={recent} arrived={arrived} />
+          </ScrollFade>
+        </Suspense>
       )}
     </HomePanel>
   );
