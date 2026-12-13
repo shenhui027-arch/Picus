@@ -102,7 +102,6 @@
       "ready": "Connected"
     },
     "metrics": {
-      "down": "{{count}} down",
       "affected": "{{count}} affected",
       "components": "{{count}} untraced components",
       "devicesBreakdown": "Hosts {{hosts}} · Middleware {{middleware}}",

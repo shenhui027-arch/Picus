@@ -11,8 +11,8 @@
     "active": "进行中"
   },
   "list": {
-    "failed": "时间窗列表没有加载出来",
-    "detailFailed": "详情没有加载出来",
+    "failed": "时间窗列表加载失败",
+    "detailFailed": "详情加载失败",
     "device": "设备",
     "requester": "申请人",
     "approver": "审批人",
@@ -236,7 +236,7 @@
     "timeline": {
       "empty": "该会话未采集到命令事件",
       "loading": "正在载入命令时间线",
-      "failed": "命令时间线没有加载出来",
+      "failed": "命令时间线加载失败",
       "exitCode": "退出码 {{code}}",
       "gap": {
         "hook_unavailable": "未启用命令采集钩子",

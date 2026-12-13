@@ -95,14 +95,13 @@
       "highRisk": "高危 {{count}}",
       "findings": "待處理",
       "pending": "待審批",
-      "abnormal": "有故障",
+      "abnormal": "存在异常",
       "attention": "需關注",
       "unknownMajority": "多數未知",
       "partial": "部分未知",
       "ready": "已接入"
     },
     "metrics": {
-      "down": "故障 {{count}}",
       "affected": "受影響 {{count}}",
       "components": "未接入呼叫鏈元件 {{count}}",
       "devicesBreakdown": "主機 {{hosts}} · 中介軟體 {{middleware}}",
@@ -134,7 +133,7 @@
         "emptyHint": "尚未配置可查詢資料來源"
       },
       "devices": {
-        "unit": "台物件",
+        "unit": "項資產",
         "subtitle": "主機與中介軟體狀態與巡檢詳情",
         "absentHint": "安裝 Edge 或錄入納管主機與中介軟體",
         "emptyHint": "暫無已納管主機或中介軟體"
@@ -146,7 +145,7 @@
         "emptyHint": "暫無已接入的 Kubernetes 叢集"
       },
       "security": {
-        "unit": "條未關閉發現",
+        "unit": "項待處理風險",
         "subtitle": "主機漏洞、配置基線與異常告警",
         "absentHint": "主機安全掃描尚未接入資料來源",
         "emptyHint": "當前無未關閉的主機安全風險"

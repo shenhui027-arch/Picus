@@ -7,7 +7,7 @@
     "notYours": "这个窗口只能由申请人使用",
     "notYoursNote": "你可以在列表里查看它的会话与传输记录。",
     "notFound": "找不到这个终端窗口",
-    "failed": "终端窗口没有加载出来",
+    "failed": "终端窗口加载失败",
     "retry": "重试"
   },
   "recording": {

@@ -52,7 +52,7 @@ export function OverviewCard({
         </span>
         <span className="overview-module-state">
           {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
-          <span className="min-w-0 truncate text-muted">{detail || footer}</span>
+          <span className="min-w-0 line-clamp-2 text-muted [overflow-wrap:anywhere]">{detail || footer}</span>
         </span>
       </Link>
     </Tooltip>

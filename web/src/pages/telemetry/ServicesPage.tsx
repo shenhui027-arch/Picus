@@ -1,9 +1,9 @@
 import { createContext, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Layers, Plug, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Layers, Pause, Play, Plug, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
-import { errorText } from '../../lib/api';
+import { ApiError, errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
@@ -479,6 +479,8 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const [params, setParams] = useSearchParams();
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), undefined, useContext(ServiceRangeEnd));
   const [refreshSeq, setRefreshSeq] = useState(0);
+  const [pin, setPin] = useState<{ range: TimeRange; token: string }>();
+  const snapshot = pin?.range === range ? pin.token : undefined;
   const search = params.get('q') ?? '';
   const filters = useMemo(() => serviceFilters(params), [params]);
   const { namespace, sort: sortKey, statuses } = filters;
@@ -505,33 +507,40 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
     update({ status: value.length === 2 && value.includes('down') && value.includes('degraded') ? 'abnormal' : value.join(',') });
   };
   const changeRange = (value: number) => {
+    setPin(undefined);
     setSeconds(value);
     update({ range: value === defaultRangeSeconds ? '' : String(value) });
   };
   const manualRefresh = () => {
+    setPin(undefined);
     refresh();
     setRefreshSeq(n => n + 1);
   };
   const clearFilters = () => update({ q: '', namespace: '', status: '' });
 
-  useAutoRefresh(refresh, refreshIntervalSeconds);
+  useAutoRefresh(refresh, snapshot ? 0 : refreshIntervalSeconds);
 
   const queryClient = useQueryClient();
   const services = useQuery({
-    ...servicePageQuery(range, filters, refreshSeq),
+    ...servicePageQuery(range, filters, refreshSeq, snapshot),
     enabled: settled === filters.q,
     placeholderData: keepPreviousData,
   });
   const data = services.data;
+  const expired = services.error instanceof ApiError && services.error.code === 'telemetry.snapshot_expired';
   useEffect(() => {
-    if (!data || services.isPlaceholderData || data.page === filters.page) return;
+    if (!data || services.isPlaceholderData) return;
+    const token = data.snapshot;
+    if (snapshot === 'create' && token) setPin({ range, token });
+    if (data.page === filters.page && token === snapshot) return;
     // An out-of-range request already returned the last page. Correcting the URL must not fetch it again.
-    queryClient.setQueryData(servicePageQuery(range, { ...filters, page: data.page }, refreshSeq).queryKey, data, { updatedAt: services.dataUpdatedAt });
+    queryClient.setQueryData(servicePageQuery(range, { ...filters, page: data.page }, refreshSeq, token).queryKey, data, { updatedAt: services.dataUpdatedAt });
+    if (data.page === filters.page) return;
     const next = new URLSearchParams(params);
     if (data.page > 1) next.set('page', String(data.page));
     else next.delete('page');
     setParams(next, { replace: true });
-  }, [data, filters, services.isPlaceholderData, services.dataUpdatedAt, queryClient, range, refreshSeq, params, setParams]);
+  }, [data, filters, services.isPlaceholderData, services.dataUpdatedAt, queryClient, range, refreshSeq, snapshot, params, setParams]);
   const traceMetrics = data?.trace_metrics;
   const rows = data?.items ?? [];
   const namespaces = data?.namespaces;
@@ -580,10 +589,24 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
               <TimeRangePicker seconds={seconds} onChange={changeRange} />
               <ServiceDrawerButton range={range} rows={rows} />
               {data?.requests_query && <GrafanaExploreLink config={config} source="prometheus" query={data.requests_query} range={range} />}
-              <Button onClick={manualRefresh}>
-                <RefreshCw size={14} aria-hidden className={services.isFetching ? 'animate-spin' : ''} />
-                {t('common.refresh')}
-              </Button>
+              {snapshot ? (
+                <Button onClick={manualRefresh} title={t('services.resume')}>
+                  <Play size={14} aria-hidden />
+                  {t('services.resume')}
+                </Button>
+              ) : (
+                <>
+                  {data && data.service_count > data.page_size && (
+                    <Button onClick={() => setPin({ range, token: 'create' })} disabled={services.isFetching} title={t('services.freezeHint')}>
+                      <Pause size={14} aria-hidden />{t('services.freeze')}
+                    </Button>
+                  )}
+                  <Button onClick={manualRefresh}>
+                    <RefreshCw size={14} aria-hidden className={services.isFetching ? 'animate-spin' : ''} />
+                    {t('common.refresh')}
+                  </Button>
+                </>
+              )}
             </>
           }
         />
@@ -618,6 +641,12 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                       options={options}
                     />
                   )}
+                  {snapshot && !services.isError && (
+                    <span role="status" className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted">
+                      <Pause size={12} aria-hidden />
+                      {snapshot === 'create' ? t('services.freezing') : t('services.frozen', { time: formatTime(range.end * 1000, timeZone) })}
+                    </span>
+                  )}
                   <span className="ml-auto"><ServiceDrawerButton instrumentation /></span>
                 </div>
             </>
@@ -625,7 +654,9 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
         </>
       }
     >
-      {services.isError && !data ? (
+      {expired ? (
+        <Panel><EmptyState title={t('services.expired')} action={<Button onClick={manualRefresh}>{t('services.resume')}</Button>} /></Panel>
+      ) : services.isError && !data ? (
         <Panel>
           <SourceErrorState error={services.error} onRetry={manualRefresh} />
         </Panel>

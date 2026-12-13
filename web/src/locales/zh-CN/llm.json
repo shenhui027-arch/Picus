@@ -5,7 +5,7 @@
     "chat": "对话",
     "investigation": "事件调查",
     "none": "不设置",
-    "noModels": "还没有可用的模型"
+    "noModels": "暂无可用模型"
   },
   "providers": {
     "label": "提供方",
@@ -136,7 +136,7 @@
   "viewer": {
     "title": "可用模型",
     "adminOnly": "只有管理员可以修改",
-    "empty": "还没有可用的模型"
+    "empty": "暂无可用模型"
   },
   "presets": {
     "anthropic": "Anthropic",
@@ -190,7 +190,7 @@
     "ok": "连接正常",
     "empty_reply": "连接成功，但模型没有返回内容，请确认模型名是否正确",
     "key_lost": "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥",
-    "no_model": "还没有可用的模型",
+    "no_model": "暂无可用模型",
     "timeout": "模型响应超时，请稍后重试，或换一个更快的模型",
     "canceled": "已取消",
     "truncated": "模型的响应中途断开，请重试",

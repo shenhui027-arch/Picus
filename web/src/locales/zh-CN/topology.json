@@ -143,7 +143,7 @@
     "showAll": "看全部"
   },
   "warning": {
-    "status_source_unavailable": "{{source}} 读不到，相关节点的状态未知",
+    "status_source_unavailable": "{{source}} 数据读取失败，相关节点的状态未知",
     "incidentNoMatch": "没有找到与事件 #{{id}} 有关的节点",
     "incidentNotFound": "事件 #{{id}} 不存在"
   },
@@ -279,7 +279,7 @@
     "no_calls": "最近没有调用",
     "members_unhealthy": "{{count}}/{{total}} 个服务异常",
     "unmanaged": "未纳管",
-    "source_unavailable": "{{source}} 读不到",
+    "source_unavailable": "{{source}} 数据读取失败",
     "replicas_ready": "{{ready}}/{{desired}} 就绪",
     "job_failed": "任务失败",
     "workload_idle": "副本数为 0",
@@ -325,7 +325,7 @@
     "failure_rate": "失败率",
     "interfaces": "接口数",
     "neighbors": "邻居数",
-    "missing": "读不到",
+    "missing": "无法读取",
     "ready": "就绪",
     "pods": "Pod",
     "restarts": "重启"
@@ -556,12 +556,12 @@
     "failed": "读取失败"
   },
   "note": {
-    "section_missing": "{{section}}读不到（{{reason}}）",
+    "section_missing": "{{section}}读取失败（{{reason}}）",
     "section_truncated": "{{section}}太多，丢掉了 {{dropped}} 条",
     "public_peers_skipped": "跳过了 {{count}} 个公网对端",
     "neighbor_unidentified": "有 {{count}} 个 {{protocol}} 邻居认不出是谁",
     "neighbor_unidentified_device": "{{device}} 有 {{count}} 个 {{protocol}} 邻居认不出是谁",
-    "table_missing": "{{device}} 的{{table}}读不到",
+    "table_missing": "{{device}} 的{{table}}读取失败",
     "table_truncated": "{{device}} 的{{table}}太长，只读了一部分",
     "probe_summary": "探测了 {{probed}} 个地址，{{responders}} 个应答",
     "walk_failed": "{{address}} 读取失败",

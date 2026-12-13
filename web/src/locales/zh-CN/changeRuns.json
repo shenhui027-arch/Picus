@@ -97,7 +97,7 @@
   },
   "list": {
     "empty": "还没有技能运行",
-    "loadFailed": "运行列表没有加载出来",
+    "loadFailed": "运行列表加载失败",
     "all": "全部",
     "waitingColumn": "待审批",
     "columns": {
@@ -167,7 +167,7 @@
     "frozen": "后续步骤已冻结",
     "nothingWritten": "所有主机均未写入",
     "notFound": "运行不存在",
-    "loadFailed": "运行详情没有加载出来",
+    "loadFailed": "运行详情加载失败",
     "backToRuns": "返回运行列表",
     "openSkill": "查看技能",
     "openGroupApproval": "查看整组审批",
