@@ -2,7 +2,13 @@
 
 使用本机隔离演练站点，预先创建可读的事件、调查证据、报告及版本。测试账号通过进程环境变量 `PICUS_LAB_USERNAME` 和 `PICUS_LAB_PASSWORD` 传入。不要把密码写入参数、测试数据或截图。
 
-Windows 上使用 Docker Desktop 和 WSL 时，建议在高负载任务前执行 `python tools/lab-preflight.py`。脚本只读检查 VMware 进程、已运行的 WSL 和本机 Docker 上下文，可用内存低于 3 GiB 或已配置的交换空间剩余不足 1 GiB 时返回非零。阈值是本机演练的调度建议，不是产品运行要求。预检通过时按容器名称统计预览应用，不包括配套数据库，也不会自动停止或删除容器。
+## Windows 演练资源预检
+
+在 Docker Desktop 上运行整栈门禁或离线构建前，先执行 `python tools/lab-preflight.py`。检测到 VMware 虚拟机进程、Docker Desktop 的 WSL 发行版未运行或 Docker 上下文未指向本机 Desktop 时，脚本会退出并返回非零。WSL 可用内存低于 3 GiB，或已配置交换空间且剩余不足 1 GiB 时，也会返回非零。阈值仅用于本机演练调度。
+
+用 `python tools/lab-preflight.py --inventory` 查看哪些组占用内存。脚本只采一次 `docker stats --no-stream`，按组汇总容器数和内存用量，取 `MemUsage` 斜线左侧的读数并换算为 MiB。样本缺失时会标明缺失并返回非零。资源不足时仍会先显示清单，再返回非零。两种模式都只读，不会启停、删除容器或调整资源。
+
+分组依据是运行中容器的名称。以 `picus-` 开头、以 `-preview` 或 `-app` 结尾的计为预览应用。脚本按名称中的版本标记（如 `rc11`、`rc.12` 或 `v0.1.0`）区分应用和配套资源，多个已知版本的应用同时运行时会提示。未标版本的应用和数据库单独汇总，其余未标版本的 Picus 容器和 Picus 专用 BuildKit 构建器归入共享基础设施。其他项目仅展示合计。版本标记未与镜像或应用的实际版本核对。
 
 ## 千项服务基线
 

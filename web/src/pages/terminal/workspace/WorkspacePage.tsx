@@ -37,7 +37,12 @@ function BackLink({ primary }: { primary?: boolean }) {
 function Unusable({ window: win }: { window: WindowDetail }) {
   const { t } = useTranslation('terminalWorkspace');
   const ended = win.status !== 'active';
-  const note = ended && win.end_reason ? t(`windowEnd.${win.end_reason}`, { defaultValue: win.end_reason }) : ended ? t('state.expiredNote') : t('state.notYoursNote');
+  let note = t('state.notYoursNote');
+  if (ended) {
+    note = !win.end_reason || win.end_reason === 'expired'
+      ? t('state.expiredNote')
+      : t(`windowEnd.${win.end_reason}`, { defaultValue: '' });
+  }
   return (
     <Card title={t(ended ? 'state.ended' : 'state.notYours')} note={note} action={<BackLink primary />} />
   );

@@ -37,8 +37,8 @@
 .investigation-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 20px clamp(18px, 2.4cqi, 32px);
+  gap: 14px;
+  padding: 18px clamp(18px, 2.4cqi, 32px);
 }
 .investigation-body > * { min-width: 0; max-width: 100%; }
 .investigation-heading {
@@ -68,7 +68,15 @@
   min-width: 0;
   font-size: 13px;
 }
-.investigation-scope { flex-wrap: wrap; gap: 6px 20px; margin-block-start: -8px; }
+.investigation-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-block: -6px -4px;
+}
+.investigation-context:empty { display: none; }
+.investigation-scope { flex: 1 1 auto; flex-wrap: wrap; gap: 6px 20px; }
 /* The key/value block is an inline-size query container, so its intrinsic width is zero. */
 .investigation-scope > div { flex: 1 1 26rem; min-width: 0; max-width: 100%; }
 .investigation-scope code { margin-inline-start: 5px; font-size: 12px; overflow-wrap: anywhere; }
@@ -84,8 +92,7 @@
   text-underline-offset: 3px;
 }
 .investigation-summary {
-  margin-block: -8px -6px;
-  gap: 2px 20px;
+  gap: 2px 18px;
   font-size: 13px;
 }
 .investigation-summary button { display: inline-flex; align-items: baseline; gap: 5px; }
@@ -103,7 +110,7 @@
 .investigation-actions > li:first-child { padding-block-start: 3px; }
 .investigation-actions > li:last-child { padding-block-end: 0; }
 .investigation-gaps { color: var(--color-warn); border-color: var(--color-line); border-block-end: none; }
-.investigation-gaps .picus-disclosure-toggle { min-height: 34px; }
+.investigation-gaps .picus-disclosure-toggle { min-height: 40px; padding-inline: 0; font-size: 14px; }
 .investigation-gaps .picus-disclosure-body:not([hidden]) { padding-block: 0; }
 .investigation-gaps .picus-disclosure-summary {
   color: var(--color-muted);
@@ -144,7 +151,7 @@
   grid-template-columns: subgrid;
   align-items: start;
   min-width: 0;
-  padding-block: 9px;
+  padding-block: 8px;
   scroll-margin-block: 20px;
   transition: background-color var(--motion-fast);
 }
@@ -215,10 +222,14 @@
   .investigation-runtime { gap: 4px 10px; }
   .investigation-body { gap: 14px; }
   .investigation-evidence-row { font-size: 13px; }
-  .investigation-review h3 { flex-basis: 100%; }
+  .investigation-review h3 { margin-inline-end: 2px; }
   .investigation-headline { font-size: 16px; line-height: 24px; }
-  .investigation-summary { gap: 0 14px; margin-block: -4px; }
-  .investigation-scope { margin-block-start: -4px; gap: 4px 12px; }
+  .investigation-summary { gap: 0 14px; }
+  .investigation-context { gap: 0 12px; }
+  .investigation-scope { gap: 4px 12px; }
+  .investigation-evidence-row { padding-block: 6px; }
+  .investigation-evidence-toggle { row-gap: 2px; }
+  .investigation-action { gap: 4px; }
   .investigation-section, .investigation-review { padding-block-start: 11px; }
   .investigation-gaps .picus-disclosure-summary { display: none; }
 }

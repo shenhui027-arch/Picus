@@ -1,0 +1,98 @@
+# 单套本机演练。外部卷须由使用者先准备，缺失时拒绝创建空环境。
+name: picus-preview
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: picus-${PICUS_LAB_RC:?}-preview-pg
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 560m
+    cpus: 1.5
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
+    environment:
+      POSTGRES_USER: picus
+      POSTGRES_DB: picus_qa3
+      POSTGRES_PASSWORD_FILE: /run/picus/pgpw
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - db-config:/run/picus:ro
+    networks: [default, signals]
+    ports:
+      - "127.0.0.1:${PICUS_LAB_PORT:?}:8080"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "picus", "-d", "picus_qa3"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+  app:
+    image: ${PICUS_LAB_IMAGE:?}
+    container_name: picus-${PICUS_LAB_RC:?}-preview
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: service:db
+    depends_on:
+      db:
+        condition: service_healthy
+      prom:
+        condition: service_started
+    mem_limit: 480m
+    cpus: 2
+    command: ["--config", "/etc/picus/application.yaml"]
+    volumes:
+      - app-config:/etc/picus:ro
+      - state:/data
+      - rules:/rules
+  exporter:
+    image: python:3.12-alpine
+    container_name: picus-${PICUS_LAB_RC:?}-exporter
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.5
+    networks:
+      default:
+        aliases: [picus-perf-exporter]
+    volumes:
+      - ./web-perf-services.py:/code.py:ro
+    command: ["python", "/code.py", "--replay"]
+  prom:
+    image: prom/prometheus:v3.5.0
+    container_name: picus-${PICUS_LAB_RC:?}-prom
+    pull_policy: never
+    restart: unless-stopped
+    depends_on: [exporter]
+    mem_limit: 360m
+    cpus: 1
+    volumes:
+      - history:/prometheus
+    ports:
+      - "127.0.0.1:${PICUS_LAB_PROM_PORT:?}:9090"
+    command:
+      - --config.file=/prometheus/prom.yml
+      - --storage.tsdb.path=/prometheus/data
+      - --storage.tsdb.retention.time=12h
+
+  repository:
+    profiles: [fixtures]
+    image: picus-lab/repository:rc12
+    container_name: picus-${PICUS_LAB_RC:?}-repository
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 64m
+    cpus: 0.5
+    read_only: true
+    tmpfs: ["/tmp:mode=1777,size=8m"]
+
+networks:
+  signals:
+    external: true
+    name: ${PICUS_LAB_SIGNALS:?}
+
+volumes:
+  postgres: {external: true, name: picus-preview-postgres}
+  db-config: {external: true, name: picus-preview-db-config}
+  app-config: {external: true, name: picus-preview-app-config}
+  state: {external: true, name: picus-preview-state}
+  rules: {external: true, name: picus-preview-rules}
+  history: {external: true, name: picus-preview-history}
