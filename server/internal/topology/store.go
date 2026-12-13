@@ -1034,13 +1034,6 @@ func (s *store) deferRun(ctx context.Context, source, scope, label, reason strin
 	return err
 }
 
-// lastFinished is when any source last finished a run, nil before the first.
-func (s *store) lastFinished(ctx context.Context) (*time.Time, error) {
-	var at *time.Time
-	err := s.pool.QueryRow(ctx, `SELECT max(finished_at) FROM topology_runs`).Scan(&at)
-	return at, err
-}
-
 // markSNMP records the outcome of this round's poll of the network devices in ids.
 func (s *store) markSNMP(ctx context.Context, ids []int64, profileID int64, problem *reason) error {
 	if len(ids) == 0 {
