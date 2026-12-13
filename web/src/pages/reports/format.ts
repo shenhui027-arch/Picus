@@ -5,6 +5,11 @@ import type { ChartBlockData, EvidenceBlockData, EvidenceRowData, Interpolation,
 
 export { pickScale, type ValueScale };
 
+export function positiveId(raw?: string | null) {
+  if (!raw || !/^[1-9]\d*$/.test(raw)) return null;
+  return Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
+}
+
 const MINUS = '\u2212';
 
 function withMinus(text: string): string {

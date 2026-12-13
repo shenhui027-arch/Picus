@@ -40,6 +40,7 @@ export interface PageRenderContextValue {
   eventLinks?: Map<TimelineEvent, TimelineLink>;
   selectedEvent?: TimelineEvent;
   staticMode?: boolean;
+  reading?: boolean;
   exportTheme?: 'light' | 'dark';
   prerenderedCharts?: Map<string, PrerenderedChart>;
   exportMeta?: PanelExportMeta;
@@ -64,7 +65,7 @@ export function InterpolatedText({
   at?: string;
 }) {
   const { t } = useTranslation('reports');
-  const { staticMode } = usePageRenderContext();
+  const { staticMode, reading } = usePageRenderContext();
   const segments = sliceByUtf8Bytes(text, interpolations, at);
   if (segments.length === 0) return null;
 
@@ -78,14 +79,14 @@ export function InterpolatedText({
         const tip = `${meta.ref} · ${meta.pick} = ${formatMetricValue(meta.value, meta.unit)}`;
         const valueNode = (
           <span
-            tabIndex={staticMode ? undefined : 0}
+            tabIndex={staticMode || reading ? undefined : 0}
             aria-label={t('blocks.interpolatedValue', { value: segment.text })}
             className="mx-0.5 inline-block rounded bg-panel-2/85 px-1 py-px font-semibold tabular-nums lining-nums text-fg outline-offset-2"
           >
             {segment.text}
           </span>
         );
-        if (staticMode) {
+        if (staticMode || reading) {
           return <span key={index}>{valueNode}</span>;
         }
         return (
@@ -120,7 +121,7 @@ export function RefChips({
   className?: string;
 }) {
   const { t } = useTranslation('reports');
-  const { sources, refIndexMap, onInspectRef, staticMode, investigation } = usePageRenderContext();
+  const { sources, refIndexMap, onInspectRef, staticMode, investigation, reading } = usePageRenderContext();
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
   const [open, setOpen] = useState(false);
@@ -148,6 +149,13 @@ export function RefChips({
   );
 
   const inspect = single && actionFor(first);
+  if (reading && !inline && single) {
+    return inspect ? (
+      <button type="button" className={triggerClass} ref={trigger} onClick={inspect} aria-label={`${label} · ${inspectLabel}`}>
+        {caption}
+      </button>
+    ) : <span className="ms-1 text-xs tabular-nums text-muted">{caption}</span>;
+  }
   if (inspect && !inline) {
     const meta = sources.get(first);
     const finding = meta?.evidence ? formatFinding(meta.evidence) : meta?.finding;
@@ -172,7 +180,7 @@ export function RefChips({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button ref={trigger} type="button" data-export-hide="" className={cx(triggerClass, 'group/ref')}
-          aria-label={single ? [label, first, inline && t('blocks.previewEvidence')].filter(Boolean).join(' · ') : label}>
+          aria-label={single ? [label, !reading && first, inline && t('blocks.previewEvidence')].filter(Boolean).join(' · ') : label}>
           {caption}
           <ChevronDown size={12} aria-hidden className="motion-fast transition-transform group-data-[state=open]/ref:rotate-180" />
         </button>
@@ -207,8 +215,8 @@ export function RefChips({
               <>
                 <span className="flex flex-wrap items-center gap-x-2">
                   {refIndex && <span className="font-semibold tabular-nums text-accent-fg">[{refIndex}]</span>}
-                  <code className="break-all text-[12px] text-fg">{ref}</code>
-                  {meta?.kind && <span className="break-words text-muted">{toolLabel(meta.kind)}</span>}
+                  {!reading && <code className="break-all text-[12px] text-fg">{ref}</code>}
+                  {!reading && meta?.kind && <span className="break-words text-muted">{toolLabel(meta.kind)}</span>}
                 </span>
                 {inline && meta?.evidence && (
                   <span className="font-medium text-muted">{t(`evidence.state.${meta.evidence.state}`, { defaultValue: meta.evidence.state })}</span>
@@ -265,11 +273,11 @@ export function SafeMarkdown({
   className?: string;
 }) {
   const { t } = useTranslation('reports');
-  const { staticMode } = usePageRenderContext();
+  const { staticMode, reading } = usePageRenderContext();
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
   const textRef = useRef<HTMLDivElement>(null);
-  const isCollapsible = collapsible && !staticMode;
+  const isCollapsible = collapsible && !staticMode && !reading;
 
   useEffect(() => {
     const el = textRef.current;
@@ -303,7 +311,7 @@ export function SafeMarkdown({
                 </code>
               );
             case 'link':
-              if (staticMode) {
+              if (staticMode || reading) {
                 return (
                   <span key={idx} className="font-medium text-accent-fg">
                     {token.label}

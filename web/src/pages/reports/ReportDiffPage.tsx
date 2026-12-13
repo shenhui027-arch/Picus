@@ -56,7 +56,7 @@ import {
   type PointDiffItem,
   type SentenceDiffSegment,
 } from './diffText';
-import { formatMetricValue } from './format';
+import { formatMetricValue, positiveId } from './format';
 import { usePageLabels } from './labels';
 import type {
   BlockChange,
@@ -385,52 +385,65 @@ function TextBodyDiffView({
   beforeLabel: string;
   afterLabel: string;
 }) {
+  const { t } = useTranslation('reports');
   const paragraphs = useMemo(() => diffParagraphs(beforeBody, afterBody), [beforeBody, afterBody]);
   if (paragraphs.length === 0) return null;
 
-  if (viewMode === 'unified') {
+  // Align matching paragraphs even after a one-sided insertion.
+  const row = (segments: SentenceDiffSegment[], index: number) => {
+    if (viewMode === 'unified') return <p key={index} className="m-0"><SentenceDiffInline segments={segments} /></p>;
     return (
-      <div className="space-y-2.5 text-[14px] leading-[22px]">
-        {paragraphs.map((segs, idx) => (
-          <p key={idx} className="m-0 break-words">
-            <SentenceDiffInline segments={segs} />
-          </p>
-        ))}
+      <div key={index} className="grid gap-x-5 gap-y-1.5 @min-[640px]/diff:grid-cols-2">
+        {(['before', 'after'] as const).map(side => {
+          const before = side === 'before';
+          if (!segments.some(s => s.kind !== (before ? 'added' : 'removed'))) {
+            return <div key={side} aria-hidden className="hidden @min-[640px]/diff:block" />;
+          }
+          return (
+            <p key={side} className="m-0 min-w-0">
+              <span className={cx('me-2 text-xs font-semibold @min-[640px]/diff:hidden', before ? 'text-bad-text' : 'text-ok')}>
+                {before ? beforeLabel : afterLabel}
+              </span>
+              <SentenceDiffSide segments={segments} side={side} />
+            </p>
+          );
+        })}
       </div>
     );
+  };
+
+  const rows = [];
+  for (let i = 0; i < paragraphs.length;) {
+    const start = i;
+    while (i < paragraphs.length && !hasSentenceChanges(paragraphs[i])) i++;
+    const count = i - start;
+    if (count >= 3 && count < paragraphs.length) {
+      rows.push(
+        <details key={start} className="space-y-2">
+          <summary className="cursor-pointer rounded bg-panel-2/50 px-3 py-1.5 text-xs font-medium text-muted hover:text-fg">
+            {t('diff.unchangedParagraphs', { count })}
+          </summary>
+          {paragraphs.slice(start, i).map((segments, index) => row(segments, start + index))}
+        </details>,
+      );
+    } else {
+      for (let j = start; j < i; j++) rows.push(row(paragraphs[j], j));
+    }
+    if (i < paragraphs.length) {
+      rows.push(row(paragraphs[i], i));
+      i++;
+    }
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <div className="min-w-0 border-l-2 border-l-bad pl-3">
-        <p className="m-0 mb-2 text-[12px] font-semibold leading-4 text-bad-text">{`− ${beforeLabel}`}</p>
-        <div className="space-y-2 text-[14px] leading-[22px]">
-          {paragraphs.map((segs, idx) => {
-            const hasBefore = segs.some(s => s.kind !== 'added');
-            if (!hasBefore) return null;
-            return (
-              <p key={idx} className="m-0 break-words">
-                <SentenceDiffSide segments={segs} side="before" />
-              </p>
-            );
-          })}
+    <div className="@container/diff space-y-2.5 text-[14px] leading-[22px] [overflow-wrap:anywhere]">
+      {viewMode === 'side-by-side' && (
+        <div className="hidden grid-cols-2 gap-5 text-xs font-semibold @min-[640px]/diff:grid">
+          <span className="text-bad-text">{`− ${beforeLabel}`}</span>
+          <span className="text-ok">{`+ ${afterLabel}`}</span>
         </div>
-      </div>
-
-      <div className="min-w-0 border-l-2 border-l-ok pl-3">
-        <p className="m-0 mb-2 text-[12px] font-semibold leading-4 text-ok">{`+ ${afterLabel}`}</p>
-        <div className="space-y-2 text-[14px] leading-[22px]">
-          {paragraphs.map((segs, idx) => {
-            const hasAfter = segs.some(s => s.kind !== 'removed');
-            if (!hasAfter) return null;
-            return (
-              <p key={idx} className="m-0 break-words">
-                <SentenceDiffSide segments={segs} side="after" />
-              </p>
-            );
-          })}
-        </div>
-      </div>
+      )}
+      {rows}
     </div>
   );
 }
@@ -862,7 +875,15 @@ function BlockDiffCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="m-0 truncate text-[14px] font-semibold leading-5 text-fg">{heading}</h2>
+          <h2 className="m-0 min-w-0 text-[14px] font-semibold leading-5 text-fg [overflow-wrap:anywhere]">
+            {localizedBefore && localizedAfter && localizedBefore.title !== localizedAfter.title ? (
+              <>
+                <del className="text-bad-text">{localizedBefore.title || typeLabel}</del>
+                <ArrowRight className="mx-1.5 inline text-dim" size={14} aria-hidden />
+                <ins className="text-ok no-underline">{heading}</ins>
+              </>
+            ) : heading}
+          </h2>
           {typeLabel && typeLabel !== heading && (
             <span className="text-[12px] leading-4 text-dim">{typeLabel}</span>
           )}
@@ -987,24 +1008,14 @@ export function ReportDiffPage() {
   const [viewMode, setViewMode] = useState<DiffViewMode>('side-by-side');
   const [changeFilter, setChangeFilter] = useState<ChangeFilter>('all');
 
-  const pageId = useMemo(() => {
-    const n = Number.parseInt(rawId ?? '', 10);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }, [rawId]);
-
   const rawFrom = searchParams.get('from');
   const rawTo = searchParams.get('to');
-  const parsedFrom = useMemo(() => {
-    const n = Number.parseInt(rawFrom ?? '', 10);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }, [rawFrom]);
-  const parsedTo = useMemo(() => {
-    const n = Number.parseInt(rawTo ?? '', 10);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }, [rawTo]);
-
+  const parsedFrom = positiveId(rawFrom);
+  const parsedTo = positiveId(rawTo);
+  const invalidPair = !previousIssue && ((rawFrom !== null && !parsedFrom) || (rawTo !== null && !parsedTo));
+  const pageId = invalidPair ? null : positiveId(rawId);
   const detail = usePageDetail(pageId, null);
-  const page = detail.data;
+  const page = detail.isSuccess ? detail.data : undefined;
 
   useEffect(() => {
     if (previousIssue || !page || page.current_version < 2) return;
@@ -1025,14 +1036,17 @@ export function ReportDiffPage() {
   const fromVersion = parsedFrom ?? (page && page.current_version >= 2 ? page.current_version - 1 : null);
   const toVersion = parsedTo ?? (page && page.current_version >= 2 ? page.current_version : null);
 
-  const diffQuery = usePageDiff(pageId, fromVersion, toVersion, previousIssue);
+  const diffQuery = usePageDiff(page ? pageId : null, fromVersion, toVersion, previousIssue);
+  const diff = page && diffQuery.isSuccess ? diffQuery.data : undefined;
   const needTargetFetch =
-    !previousIssue &&
+    !!diff && !isEmptyDiff(diff) && !previousIssue && !page?.partial &&
     toVersion !== null &&
     page !== undefined &&
     toVersion !== page.current_version;
   const targetDetail = usePageDetail(pageId, toVersion, needTargetFetch);
-  const targetSnapshot = needTargetFetch ? targetDetail.data?.snapshot : page?.snapshot;
+  // A missing diff entry can also mean a source was filtered in one revision.
+  const target = needTargetFetch ? (targetDetail.isSuccess ? targetDetail.data : undefined) : page;
+  const targetSnapshot = !target?.partial && target?.version === diff?.to ? target?.snapshot : undefined;
 
   const versionOptions = useMemo(() => {
     const set = new Set<number>();
@@ -1060,7 +1074,7 @@ export function ReportDiffPage() {
     );
   };
 
-  const diff = diffQuery.isError ? undefined : diffQuery.data;
+  useEffect(() => setChangeFilter('all'), [pageId, fromVersion, toVersion, previousIssue]);
   const counts = useMemo(() => {
     const c: Record<BlockChangeKind, number> = { added: 0, removed: 0, changed: 0, moved: 0 };
     for (const b of diff?.blocks ?? []) {
@@ -1077,7 +1091,7 @@ export function ReportDiffPage() {
   }, [changeFilter, diff]);
 
   const unchangedBlocks = useMemo(() => {
-    if (!diff || !targetSnapshot?.blocks) return [];
+    if (!diff || !targetSnapshot?.blocks || isEmptyDiff(diff)) return [];
     const rawUnchanged = collectUnchangedBlocks(diff.blocks, targetSnapshot.blocks);
     return localizeSnapshotBlocks(rawUnchanged, targetSnapshot.warnings, resolveLabel, t);
   }, [diff, targetSnapshot, resolveLabel, t]);
@@ -1120,7 +1134,7 @@ export function ReportDiffPage() {
       !isPreviousIssueUnavailable);
 
   return (
-    <Page>
+    <Page className="[overflow-wrap:anywhere]">
       <header className="flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
@@ -1133,7 +1147,7 @@ export function ReportDiffPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="m-0 break-words text-[22px] font-semibold leading-[30px] tracking-tight text-fg">
+          <h1 className="m-0 min-w-0 [overflow-wrap:anywhere] text-[22px] font-semibold leading-[30px] tracking-tight text-fg">
             {pageTitle}
           </h1>
           <Badge tone="accent">
@@ -1315,20 +1329,20 @@ export function ReportDiffPage() {
             {t('diff.identicalVersionsHint')}
           </EmptyState>
         </div>
-      ) : detail.isPending || diffQuery.isPending ? (
+      ) : detail.isPending || (!detail.isError && diffQuery.isPending) ? (
         <DiffSkeleton label={t('common:loading')} />
-      ) : diffQuery.isError ? (
+      ) : detail.isError || diffQuery.isError ? (
         <div className="rounded-lg border border-line bg-panel">
           <EmptyState
             tone="bad"
             title={t('diff.loadFailed')}
             action={
-              <Button size="sm" variant="primary" onClick={() => void diffQuery.refetch()}>
+              <Button size="sm" variant="primary" onClick={() => void (detail.isError ? detail : diffQuery).refetch()}>
                 {t('gallery.retry')}
               </Button>
             }
           >
-            {describeError(diffQuery.error, t('detail.notFoundHint'))}
+            {describeError(detail.error ?? diffQuery.error, t('detail.notFoundHint'))}
           </EmptyState>
         </div>
       ) : !diff ? null : isEmptyDiff(diff) ? (

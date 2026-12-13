@@ -969,7 +969,7 @@ export function ActionListBlock({
   interpolations?: Interpolation[];
 }) {
   const { t } = useTranslation('reports');
-  const { staticMode } = usePageRenderContext();
+  const { staticMode, reading } = usePageRenderContext();
   const items = data.items ?? [];
   if (items.length === 0) return null;
 
@@ -987,7 +987,7 @@ export function ActionListBlock({
                   <InterpolatedText text={item.title} interpolations={interpolations} at={`items[${idx}].title`} />
                 </span>
                 <RefChips refs={item.refs} />
-                {!staticMode && kind === 'approval' && (item.path || item.request_id) && (
+                {!staticMode && !reading && kind === 'approval' && (item.path || item.request_id) && (
                   <Link
                     to={item.path ?? `/approvals?scope=all&id=${item.request_id}`}
                     data-export-hide=""
@@ -998,7 +998,7 @@ export function ActionListBlock({
                   </Link>
                 )}
               </div>
-              {item.command && (
+              {!reading && item.command && (
                 <div className="flex items-center gap-2 rounded-md bg-code-bg px-3 py-2">
                   <Terminal size={12} aria-hidden className="shrink-0 text-dim" />
                   <code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-[12px] text-code-fg [overflow-wrap:anywhere]">

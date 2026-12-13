@@ -128,8 +128,12 @@ export function useUpdateVisibility(id: number) {
         method: 'PATCH',
         body: { visibility },
       }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['pages'] });
+    onSuccess: result => {
+      client.setQueriesData<PageDetail>({ queryKey: ['pages', 'detail', id] }, page =>
+        page && { ...page, ...result });
+      client.setQueriesData<GalleryResult>({ queryKey: ['pages', 'gallery'] }, gallery =>
+        gallery && { ...gallery, items: gallery.items.map(item => item.id === id ? { ...item, ...result } : item) });
+      void client.invalidateQueries({ queryKey: ['pages', 'gallery'] });
       void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
     },
   });

@@ -612,7 +612,7 @@ export function PageBlockCard({
 }) {
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
-  const { sources, timezone } = usePageRenderContext();
+  const { sources, timezone, reading, exportMeta } = usePageRenderContext();
   const gapItems = investigation && block.type === 'checklist' && block.key === 'gaps'
     ? (block.data as ChecklistBlockData | undefined)?.items : undefined;
   const [foldState, setFoldState] = useState(() => ({
@@ -675,7 +675,7 @@ export function PageBlockCard({
     const noticeTitle = showScope && !block.title ? tInv('analysisTitle') : heading;
     return (
       <section
-        tabIndex={investigation ? -1 : undefined}
+        tabIndex={investigation || exportMeta ? -1 : undefined}
         aria-label={noticeTitle}
         data-block-type={block.type}
         data-block-key={block.key}
@@ -707,14 +707,14 @@ export function PageBlockCard({
     </span>
   );
   const coverageHint = chart?.coverage && <ChartCoverageHint data={chart} staticMode={staticMode || preview} />;
-  const exploreUrl = block.type === 'chart' && !preview && !staticMode ? safeExploreUrl(chart?.explore_url) : null;
+  const exploreUrl = block.type === 'chart' && !reading && !preview && !staticMode ? safeExploreUrl(chart?.explore_url) : null;
 
   return (
     <section
       aria-label={heading}
       data-block-type={block.type}
       data-block-key={block.key}
-      tabIndex={investigation ? -1 : undefined}
+      tabIndex={investigation || exportMeta ? -1 : undefined}
       data-dash-span={typeof spanCols === 'number' && !folded ? spanCols : undefined}
       style={placement}
       className={cx(
@@ -792,7 +792,7 @@ export function PageBlockCard({
             )}
             {recordLink}
             {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
-            {!preview && !staticMode && (
+            {!reading && !preview && !staticMode && (
               <PanelMoreMenu
                 block={block}
                 getPanelEl={() => bodyRef.current}
@@ -1124,6 +1124,7 @@ function InvestigationReview({ blocks, gapCount, inconclusive, focusBlock }: {
 export function PageView({
   snapshot,
   investigation = false,
+  reading = false,
   partial = false,
   showHeader = true,
   hideTitle = false,
@@ -1141,6 +1142,7 @@ export function PageView({
 }: {
   snapshot: PageSnapshot;
   investigation?: boolean;
+  reading?: boolean;
   partial?: boolean;
   showHeader?: boolean;
   hideTitle?: boolean;
@@ -1197,10 +1199,10 @@ export function PageView({
         const button = eventID === undefined ? undefined :
           Array.from(target.querySelectorAll<HTMLButtonElement>(`[data-event-id="${eventID}"]`)).find(el => el.getClientRects().length);
         (button ?? target.querySelector<HTMLButtonElement>(':scope > button[aria-expanded]') ?? target).focus({ preventScroll: true });
-        (button ?? target).scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: button ? 'center' : investigation ? 'start' : 'nearest' });
+        (button ?? target).scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: button ? 'center' : 'start' });
       });
     });
-  }, [openBlocks, investigation]);
+  }, [openBlocks]);
 
   const [citation, setCitation] = useState<{ row: EvidenceRowData; origin: HTMLElement }>();
   const defaultInspectRef = useCallback((row: EvidenceRowData, blockKey: string, origin?: HTMLElement) => {
@@ -1330,6 +1332,7 @@ export function PageView({
       sources,
       refIndexMap,
       investigation,
+      reading,
       period: header.period,
       timezone: snapshot.timezone,
       onInspectRef,
@@ -1342,7 +1345,7 @@ export function PageView({
       prerenderedCharts,
       exportMeta,
     };
-  }, [blocks, investigation, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, citation, staticMode, exportTheme, prerenderedCharts, exportMeta, chartLinks, selectedEvent, focusBlock, t]);
+  }, [blocks, investigation, reading, snapshot.sources, snapshot.timezone, header.period, header.refs, defaultInspectRef, onInspectRef, onReadEvidence, preview, highlightedEvidence, citation, staticMode, exportTheme, prerenderedCharts, exportMeta, chartLinks, selectedEvent, focusBlock, t]);
 
   // Review on the document belongs to postmortems. Investigations have their own review status.
   const confirmed = status === 'confirmed' || (!investigation && !status && header.review === 'confirmed');
@@ -1668,14 +1671,19 @@ export function PageView({
     packedBlocks.length === 1 &&
     Boolean(headerTitle) &&
     packedBlocks[0].block.title === headerTitle;
+  const showOutline = !preview && !staticMode && showHeader && (investigation
+    ? (hasHeaderContent || reading) && packedBlocks.length >= 3
+    : Boolean(exportMeta) && packedBlocks.filter(({ block }) => block.type !== 'callout' || block.fold).length >= 5);
   const previewTitle = isSingleCardMatchesHeader ? '' : headerTitle;
   const showPreviewHeader = Boolean(eyebrow || meta || previewTitle || headerSummary);
 
   return (
     <PageRenderContext.Provider value={contextValue}>
-      <div ref={rootRef} className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', investigation && 'report-investigation-sheet', className)}>
-        {investigation && !preview && !staticMode && showHeader && hasHeaderContent && packedBlocks.length >= 3 && (
-          <ReportOutline blocks={packedBlocks} focusBlock={focusBlock} />
+      <div ref={rootRef} tabIndex={showOutline && !hasHeaderContent ? -1 : undefined}
+        className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', investigation && 'report-investigation-sheet',
+          showOutline && 'report-with-outline', reading && 'report-reader', className)}>
+        {showOutline && (
+          <ReportOutline blocks={packedBlocks} investigation={investigation} focusBlock={focusBlock} />
         )}
         {!preview && partial && (
           <div role="status" className="flex items-center gap-2 rounded-lg border border-warn/35 bg-warn-soft/45 px-3.5 py-2 text-[12px] text-warn">
@@ -1712,7 +1720,7 @@ export function PageView({
           showHeader &&
           hasHeaderContent && (
             <header
-              tabIndex={investigation && !staticMode ? -1 : undefined}
+              tabIndex={(investigation && !staticMode) || showOutline ? -1 : undefined}
               className={cx(
                 'flex flex-col gap-2',
                 !investigation && 'rounded-lg border border-line bg-panel px-4 py-3.5',
@@ -1926,7 +1934,7 @@ export function PageView({
               const showEyebrow = Boolean(rawTitle && rawTitle !== genericTitle);
               const data = (b.data ?? {}) as StatsBlockData;
               const exportTitle = rawTitle || genericTitle;
-              const interactive = !preview && !staticMode;
+              const interactive = !reading && !preview && !staticMode;
               // A plain band carries its own actions at the end, so no empty toolbar row sits above it.
               const inlineActions = !showEyebrow && isPlainStatsBand(data);
               const refs = showReviewLinks && b.refs?.length === conclusionRefs.length && b.refs.every(ref => conclusionRefs.includes(ref))
@@ -2032,7 +2040,7 @@ export function PageView({
           const hasOwnCardMenu = topStats.some(b => !isSeriesRollupItems(((b.data ?? {}) as StatsBlockData).items ?? []));
           return (
             <div className="group/kpi relative">
-              {!hasOwnCardMenu && !preview && !staticMode && (
+              {!hasOwnCardMenu && !reading && !preview && !staticMode && (
                 <div
                   data-export-hide=""
                   className="absolute right-1.5 top-1.5 z-10 rounded-md bg-panel/90 opacity-0 backdrop-blur-xs transition-opacity motion-fast group-hover/kpi:opacity-100 group-focus-within/kpi:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100 print:hidden"

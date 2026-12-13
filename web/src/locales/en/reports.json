@@ -524,8 +524,8 @@
     "fieldPoints": "Key points",
     "numericChanges": "Numeric changes",
     "identicalVersionsHint": "Choose two different versions to inspect what changed.",
-    "unchangedBadge": "{{count}} unchanged",
-    "unchangedSummary": "{{count}} unchanged blocks (collapsed)",
+    "unchangedBadge": "Other visible blocks ({{count}})",
+    "unchangedSummary": "Other visible blocks in the target ({{count}})",
     "showUnchanged": "Show all",
     "expandBlock": "Expand",
     "movedFromTo": "#{{from}} → #{{to}}",
@@ -546,7 +546,8 @@
       "changed": "~{{count}} changed",
       "moved": "↕{{count}} moved"
     },
-    "emptyFiltered": "No blocks match this change filter"
+    "emptyFiltered": "No blocks match this change filter",
+    "unchangedParagraphs": "Unchanged paragraphs ({{count}})"
   },
   "subscription": {
     "subscribe": "Subscribe",
@@ -639,22 +640,26 @@
     "readOnlyVisibility": "Owner or admin only",
     "visibility": {
       "private": "Private (owner & admins)",
-      "privateHint": "Visible only to you and platform admins in the gallery.",
+      "privateHint": "Only the report owner and administrators can open it.",
       "platform": "Platform-wide",
-      "platformHint": "Visible to every signed-in user on the platform."
+      "platformHint": "Signed-in members see only the data they can access."
     },
     "updated": {
       "private": "Visibility set to private",
       "platform": "Visibility set to platform-wide"
     },
     "updateFailed": "Could not update visibility",
-    "latestLink": "Permalink (always latest version)",
-    "versionLink": "Pinned version link",
+    "latestLink": "Read the latest version",
+    "versionLink": "Read this version while retained",
     "copyLink": "Copy link",
     "copyVersionLink": "Copy version link",
     "sourceObjectHint": "Generated automatically from a platform entity",
     "openSource": "Open source object",
-    "done": "Done"
+    "done": "Done",
+    "apply": "Update visibility",
+    "accessHint": "Current audience: {{audience}}. Recipients must sign in and have access. Copying a link keeps permissions unchanged.",
+    "reading": "Reading · v{{version}}",
+    "openReport": "Open full report"
   },
   "restore": {
     "trigger": "Restore deleted",
