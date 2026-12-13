@@ -506,15 +506,16 @@ export interface ServiceDetail extends ServiceEntry {
 }
 
 /** Only request topology links for the identities on the visible page. */
-export function useServiceEntries(identities: string[]) {
+export function serviceEntriesQuery(identities: string[]) {
+  type Identity = Pick<ServiceEntry, 'id' | 'name' | 'namespace' | 'environment'>;
   const unique = [...new Set(identities)].sort();
-  return useQuery({
+  return {
     queryKey: ['assets', 'services', unique],
-    queryFn: () => api<{ items: ServiceEntry[] | null; total: number }>(`/assets/services?${new URLSearchParams(unique.map(identity => ['identity', identity]))}`),
+    queryFn: () => api<{ items: Identity[] | null; total: number }>(`/assets/services?${new URLSearchParams(unique.map(identity => ['identity', identity]))}&fields=identity`),
     enabled: unique.length > 0,
     staleTime: 30_000,
     retry: 1,
-  });
+  };
 }
 
 export function useService(id: number) {

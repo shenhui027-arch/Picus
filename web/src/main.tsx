@@ -9,7 +9,7 @@ import { ErrorBoundary, lazyRetry } from './app/ErrorBoundary';
 import { allNavItems, canVisitPath } from './app/nav';
 import { ApiError, isPasswordChangeRequired } from './lib/api';
 import { followPasswordChangeRequired, followSessionExpired, usePasswordPromptSkipped, useMe } from './lib/session';
-import { isBuilt, pages, usePageTranslations } from './app/pages';
+import { isBuilt, pages, PagePreload } from './app/pages';
 import { ComingPage } from './pages/ComingPage';
 import { Button, EmptyState, Toaster, TooltipProvider } from './ui';
 import './styles.css';
@@ -108,11 +108,12 @@ function Arrival({ waited, children }: { waited: RefObject<boolean>; children: R
 
 function RoutePage({ page: Page }: { page: ComponentType }) {
   const waited = useRef(false);
-  usePageTranslations();
   return (
-    <Suspense fallback={<RouteWaiting waited={waited} />}>
-      <Arrival waited={waited}><Page /></Arrival>
-    </Suspense>
+    <PagePreload>
+      <Suspense fallback={<RouteWaiting waited={waited} />}>
+        <Arrival waited={waited}><Page /></Arrival>
+      </Suspense>
+    </PagePreload>
   );
 }
 
