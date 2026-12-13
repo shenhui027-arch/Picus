@@ -974,7 +974,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                           {page.points.map((pt, pIdx) => (
                             <li key={pIdx}>
                               <span>{pt.text}</span>
-                              {pt.ref && <sup className="report-deck-ref">{pt.ref}</sup>}
+                              {pt.refs && <sup className="report-deck-ref">{pt.refs.join(', ')}</sup>}
                             </li>
                           ))}
                         </ul>
@@ -996,7 +996,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                                   ))}
                                 </ol>
                               ) : (
-                                <span>{t('doc.summary.noActionNeeded')}</span>
+                                <span>{t('doc.summary.noRecommendations')}</span>
                               )}
                             </div>
                           </div>

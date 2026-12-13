@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../ui';
 import { serviceEntriesQuery } from '../devices/api';
+import { serviceContext, serviceTopologyHref } from './serviceContext';
 import { ServicesRoutes } from './ServicesPage';
 import { projectTrend, ServiceTrend, trendIndex } from './ServiceTrend';
 import { identityKey, serviceFilters, servicePageQuery, ServiceRangeEnd, type ServiceSummary } from './servicesApi';
@@ -94,4 +95,36 @@ it('keeps each service link scoped to its own identity and time range as asset I
   expect(resolved).toContain('href="/services/42?range=21600"');
   expect(resolved).toContain('namespace=shop');
   expect(resolved).not.toContain('namespace=lab');
+});
+
+it('keeps a shared historical service page through detail and flow without leaking route-only parameters', () => {
+  const client = new QueryClient();
+  const range = { start: 1000, end: 22600 };
+  const filters = new URLSearchParams('range=21600&from=1000&to=22600&q=a%26b&namespace=team%2Fweb&status=abnormal&sort=rps&order=asc&page=2');
+  const service = {
+    name: 'a&b', namespace: 'team/web', environment: 'prod', status: 'down', rps: 1, error_rate: 1,
+    p99_seconds: null, instances: 1, trend: [], dependencies: [],
+  };
+  client.setQueryData(servicePageQuery(range, serviceFilters(filters)).queryKey, {
+    items: [service], service_count: 1000, total: 26, page: 2, page_size: 25, namespaces: [], components: [],
+    window_seconds: 300, status_counts: { down: 26 }, warnings: [],
+    stats: { count: 26, rps: 26, error_rate: 1, p99_seconds: null },
+  });
+  client.setQueryData(serviceEntriesQuery([identityKey(service)]).queryKey, { items: [{ ...service, id: 42 }] });
+  const html = renderToStaticMarkup(
+    <MemoryRouter initialEntries={[`/?${filters}&unrelated=1`]}>
+      <QueryClientProvider client={client}>
+        <TooltipProvider><ServicesRoutes /></TooltipProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  const link = html.match(/href="(\/services\/42\?[^"]+)"/)?.[1];
+  expect(link).toBeDefined();
+  const detail = new URL(link!.replaceAll('&amp;', '&'), 'http://localhost');
+  expect(detail.searchParams.toString()).toBe(filters.toString());
+  detail.searchParams.set('tab', 'dependencies');
+  const flow = new URL(serviceTopologyHref(42, detail.searchParams), detail);
+  expect(flow.pathname).toBe('/topology');
+  expect(Object.fromEntries(flow.searchParams)).toEqual({ ...Object.fromEntries(filters), view: 'flow', node: '42' });
+  expect(serviceContext(flow.searchParams).toString()).toBe(filters.toString());
 });

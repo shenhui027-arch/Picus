@@ -2,14 +2,15 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { Plus, ScanSearch, X } from 'lucide-react';
 import { useTimezone } from '../../lib/session';
 import { Ago, AskAssistant, Badge, Button, buttonClass, ConfirmDialog, EmptyState, IconButton, InfoTip, ScrollFade, Spinner, StatusDot, toast, Tooltip } from '../../ui';
 import { useTelemetryConfig } from '../telemetry/common';
-import { metricsHref, scopedLogsHref, serverCallsQuery, serviceCallsQuery, tracesHref, withSelector } from '../telemetry/links';
+import { serviceContext } from '../telemetry/serviceContext';
+import { metricsHref, observationWindow, scopedLogsHref, serverCallsQuery, serviceCallsQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
 import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type NodeDetail, type NodeKind, type Presence, type PresenceChange, type TopoNode } from './api';
 import { catalogEntry, useCatalog } from './catalog';
@@ -297,6 +298,10 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
   usePageSubject(subject);
   const hostCpu = useHostCpuQuery(detail.links.device_id);
   const traceMetrics = useTelemetryConfig().data?.trace_metrics;
+  const [params] = useSearchParams();
+  const context = serviceContext(params).toString();
+  const search = context ? `?${context}` : '';
+  const { interval, seconds } = observationWindow(params);
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
   // An instance a container publishes on the host says which container it runs in.
   const containerId = typeof node.attrs?.container_id === 'string' ? node.attrs.container_id : '';
@@ -421,12 +426,12 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
 
       {(detail.links.device_id !== undefined || detail.links.service || metrics || middlewarePage || kubeLink || deletable) && (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
-          {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}`} className={buttonClass()}>{t('panel.deviceDetail')}</Link>}
+          {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}${search}`} className={buttonClass()}>{t('panel.deviceDetail')}</Link>}
           {middlewarePage && <Link to={middlewarePage} className={buttonClass()}>{t('panel.middlewareDetail')}</Link>}
-          {node.kind === 'service' && <Link to={`/services/${node.id}`} className={buttonClass()}>{t('panel.serviceDetail')}</Link>}
-          {metrics && <Link to={metricsHref(metrics, undefined, detail.links.service ? { service: detail.links.service, ...identity } : undefined)} className={buttonClass()}>{t('panel.metrics')}</Link>}
-          {detail.links.service && <Link to={scopedLogsHref({ service: detail.links.service, ...identity })} className={buttonClass()}>{t('panel.serviceLogs')}</Link>}
-          {detail.links.service && <Link to={tracesHref(detail.links.service, undefined, { ...identity, serviceScope: true })} className={buttonClass()}>{t('panel.serviceTraces')}</Link>}
+          {node.kind === 'service' && <Link to={`/services/${node.id}${search}`} className={buttonClass()}>{t('panel.serviceDetail')}</Link>}
+          {metrics && <Link to={metricsHref(metrics, seconds, detail.links.service ? { service: detail.links.service, ...identity, ...interval } : interval)} className={buttonClass()}>{t('panel.metrics')}</Link>}
+          {detail.links.service && <Link to={scopedLogsHref({ service: detail.links.service, ...identity, ...interval }, seconds)} className={buttonClass()}>{t('panel.serviceLogs')}</Link>}
+          {detail.links.service && <Link to={tracesHref(detail.links.service, seconds, { ...identity, ...interval, serviceScope: true })} className={buttonClass()}>{t('panel.serviceTraces')}</Link>}
           {kubeLink && <Link to={kubeLink} className={buttonClass()}>{t('panel.kubeWorkload')}</Link>}
           {deletable && <DeleteNode key={node.id} id={node.id} name={node.name} onDeleted={() => onSelect(null)} />}
         </div>

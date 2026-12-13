@@ -1,7 +1,8 @@
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
+import { serviceContext } from '../telemetry/serviceContext';
 import { Badge, BlockError, panelHeightClass, ScrollFade, SearchBox, Tooltip, useArrivals } from '../../ui';
 import { CountFilter } from '../../../packages/ui/src/history.js';
 import { FilterBar } from '../../../packages/ui/src/data.js';
@@ -12,18 +13,27 @@ import { useHostWorkloads, type AssetNode } from './api';
 import { Missing, NodeStatus, ObservedTime } from './blocks';
 
 /** Where a node opens: a service, a middleware instance or a managed host its own page, anything else its place on the topology. */
-export function nodeHref(node: Pick<AssetNode, 'id' | 'kind' | 'device_id'>): string {
+export function nodeHref(node: Pick<AssetNode, 'id' | 'kind' | 'device_id'>, params?: URLSearchParams): string {
   if (node.kind === 'middleware') return `/devices/middleware/${node.id}`;
-  if (node.kind === 'service') return `/services/${node.id}`;
-  if (node.kind === 'host' && node.device_id) return `/devices/hosts/${node.device_id}`;
+  const context = params && serviceContext(params).toString();
+  const search = context ? `?${context}` : '';
+  if (node.kind === 'service') return `/services/${node.id}${search}`;
+  if (node.kind === 'host' && node.device_id) return `/devices/hosts/${node.device_id}${search}`;
   // Containers are folded into their host on the canvas unless asked for.
-  return `/topology?${new URLSearchParams({ node: String(node.id), ...(node.kind === 'container' ? { containers: '1' } : {}) })}`;
+  const target = new URLSearchParams(context);
+  target.set('node', String(node.id));
+  if (node.kind === 'container') {
+    target.set('view', 'deploy');
+    target.set('containers', '1');
+  }
+  return `/topology?${target}`;
 }
 
 const category = (node: AssetNode) => node.kind === 'service' ? 'services' : node.kind === 'middleware' ? 'middleware' : 'others';
 
 /** A runs_on edge links a topology node to this host. It does not establish process liveness. */
 export function HostWorkloads({ deviceId, offline }: { deviceId: number; offline: boolean }) {
+  const [params] = useSearchParams();
   const { t } = useTranslation(['devices', 'topology']);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
@@ -70,7 +80,7 @@ export function HostWorkloads({ deviceId, offline }: { deviceId: number; offline
                   const old = historical || stale || node.stale;
                   return (
                     <li key={node.id} className={cx('border-t border-panel-2 first:border-t-0', arrived(node.id) && 'ui-reveal')}>
-                      <Link to={nodeHref(node)} data-quiet-focus className="group motion-fast flex min-w-0 items-center gap-2 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2">
+                      <Link to={nodeHref(node, params)} data-quiet-focus className="group motion-fast flex min-w-0 items-center gap-2 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2">
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                           <Tooltip content={<span className="font-mono [overflow-wrap:anywhere]">{node.name}</span>}>
                             <span className="line-clamp-2 font-mono font-medium text-fg [overflow-wrap:anywhere]">{node.name}</span>

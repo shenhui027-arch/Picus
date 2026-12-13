@@ -36,8 +36,8 @@ type Incidents interface {
 }
 
 type Investigations interface {
-	Conclusion(ctx context.Context, incidentID int64) (investigate.Report, bool, error)
-	ConclusionIn(ctx context.Context, tx pgx.Tx, incidentID int64) (investigate.Report, bool, error)
+	Conclusion(ctx context.Context, incidentID int64, match func(investigate.Report) bool) (investigate.Report, bool, error)
+	ConclusionIn(ctx context.Context, tx pgx.Tx, incidentID int64, match func(investigate.Report) bool) (investigate.Report, bool, error)
 	Corrections(ctx context.Context, incidentID int64) ([]investigate.Correction, error)
 }
 
@@ -57,7 +57,7 @@ type Topology interface {
 
 type Knowledge interface {
 	SaveCase(ctx context.Context, user auth.User, in knowledge.CaseInput) (knowledge.Document, error)
-	CaseOf(ctx context.Context, incidentID int64) (knowledge.Document, bool, error)
+	CaseOf(ctx context.Context, incidentID, postmortemID int64) (knowledge.Document, bool, error)
 }
 
 type Models interface {
@@ -146,14 +146,24 @@ func (m *Module) incidentIn(ctx context.Context, tx pgx.Tx, id int64) (incidents
 	return incidentResult(m.deps.Incidents.IncidentIn(ctx, tx, id))
 }
 
-// lockEligibleEpisodes prevents the incident from reopening until the transaction ends.
-func (m *Module) lockEligibleEpisodes(ctx context.Context, tx pgx.Tx, id int64) (incidents.Incident, []episode, error) {
-	var lockedID int64
-	err := tx.QueryRow(ctx, `SELECT id FROM incidents WHERE id = $1 FOR SHARE`, id).Scan(&lockedID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return incidents.Incident{}, nil, errIncidentNotFound
+// lockIncident prevents the incident from reopening until the transaction ends.
+func lockIncident(ctx context.Context, tx pgx.Tx, id int64, exclusive bool) error {
+	query := `SELECT id FROM incidents WHERE id = $1 FOR SHARE`
+	if exclusive {
+		query = `SELECT id FROM incidents WHERE id = $1 FOR UPDATE`
 	}
-	if err != nil {
+	var lockedID int64
+	err := tx.QueryRow(ctx, query, id).Scan(&lockedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errIncidentNotFound
+	}
+	return err
+}
+
+// lockEligibleEpisodes checks eligibility after locking the incident. Creation takes an
+// exclusive lock to serialize the existence check for incidents without episodes.
+func (m *Module) lockEligibleEpisodes(ctx context.Context, tx pgx.Tx, id int64, exclusive bool) (incidents.Incident, []episode, error) {
+	if err := lockIncident(ctx, tx, id, exclusive); err != nil {
 		return incidents.Incident{}, nil, err
 	}
 	inc, err := m.incidentIn(ctx, tx, id)
@@ -196,59 +206,139 @@ func (m *Module) present(p Postmortem) Postmortem {
 	return p
 }
 
-func (m *Module) view(ctx context.Context, user auth.User, incidentID int64) (View, error) {
-	inc, err := m.incident(ctx, incidentID)
+func (m *Module) view(ctx context.Context, user auth.User, incidentID int64, sel selection) (View, error) {
+	var v View
+	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		v, err = m.readView(ctx, tx, incidentID, sel)
+		return err
+	})
 	if err != nil {
 		return View{}, err
 	}
-	v := View{Eligible: eligible(inc)}
-	p, err := getByIncident(ctx, m.pool, incidentID)
-	switch {
-	case err == nil:
-		pm := m.present(p)
-		v.Postmortem = &pm
-	case !errors.Is(err, errNotFound):
-		return View{}, err
+	if p := v.Postmortem; p != nil {
+		if doc, ok, err := m.deps.Knowledge.CaseOf(ctx, incidentID, p.ID); err != nil {
+			return View{}, err
+		} else if ok {
+			v.Case = &CaseRef{
+				DocumentID: doc.ID, Title: doc.Title, SavedAt: doc.ImportedAt,
+				Stale: doc.CaseVersion == nil || *doc.CaseVersion != p.Version,
+			}
+		}
 	}
-	v.Impact = m.impact(inc)
-	report, err := m.conclusion(ctx, incidentID)
-	if err != nil {
-		return View{}, err
-	}
-	episodes, err := readEpisodes(ctx, m.pool, incidentID)
-	if err != nil {
-		return View{}, err
-	}
-	v.LatestEpisodeID = latestEpisodeID(episodes)
-	if v.Postmortem != nil {
-		var selected int
-		selected, report = savedEpisode(episodes, p, report)
-		d := episodeDurations(v.Postmortem.Timeline, inc, episodes, selected, m.deps.Location)
-		v.Durations = &d
-		if v.Page, err = m.pageRef(ctx, v.Postmortem.ID); err != nil {
+	if v.Eligible && (v.SelectedEpisodeID == nil || *v.SelectedEpisodeID == v.LatestEpisodeID) {
+		if v.AI.ModelConfigured, err = m.modelConfigured(ctx); err != nil {
 			return View{}, err
 		}
+	}
+	return v, nil
+}
+
+// readView keeps the selected episode and the bounds of its materials in the same snapshot.
+func (m *Module) readView(ctx context.Context, tx pgx.Tx, incidentID int64, sel selection) (View, error) {
+	inc, err := m.incidentIn(ctx, tx, incidentID)
+	if err != nil {
+		return View{}, err
+	}
+	summaries, err := readEpisodeSummaries(ctx, tx, incidentID)
+	if err != nil {
+		return View{}, err
+	}
+	summary, err := selectSummary(summaries, sel)
+	if err != nil {
+		return View{}, err
+	}
+	episodes, err := readEpisodes(ctx, tx, incidentID)
+	if err != nil {
+		return View{}, err
+	}
+	selected := episodeIndex(episodes, summary.EpisodeID)
+	readOnly := selected < 0 && (len(episodes) > 0 || len(summaries) > 1)
+	v := View{
+		Eligible:        eligible(inc) && !readOnly && (selected < 0 || episodes[selected].EndedAt != nil),
+		LatestEpisodeID: latestEpisodeID(episodes), SelectedEpisodeID: summary.EpisodeID, Episodes: summaries,
+		Impact: m.impact(episodeIncident(inc, episodes, selected)), Disposal: emptyDisposal(),
+	}
+	for i := range v.Episodes {
+		v.Episodes[i].StartedAt = inZone(v.Episodes[i].StartedAt, m.deps.Location)
+		v.Episodes[i].EndedAt = inZone(v.Episodes[i].EndedAt, m.deps.Location)
+	}
+	if summary.PostmortemID != nil {
+		p, err := get(ctx, tx, *summary.PostmortemID)
+		if errors.Is(err, errNotFound) {
+			return View{}, errPostmortemGone
+		}
+		if err != nil {
+			return View{}, err
+		}
+		pm := m.present(p)
+		v.Postmortem = &pm
+		if v.Page, err = m.pageRef(ctx, tx, p.ID); err != nil {
+			return View{}, err
+		}
+		if !readOnly {
+			d := episodeDurations(pm.Timeline, inc, episodes, selected, m.deps.Location)
+			v.Durations = &d
+		}
+	}
+	if readOnly {
+		return v, nil
+	}
+	report, err := m.conclusion(ctx, tx, incidentID, episodes, selected)
+	if err != nil {
+		return View{}, err
 	}
 	if report != nil {
 		v.Investigation = &Investigation{ReportID: report.ID, Status: report.Status, RootCause: report.RootCause, NoFault: report.NoFault, Object: report.Object, ModelName: report.ModelName}
 	}
-	if v.Disposal, err = m.disposal(ctx, incidentID); err != nil {
-		return View{}, err
-	}
-	if doc, ok, err := m.deps.Knowledge.CaseOf(ctx, incidentID); err != nil {
-		return View{}, err
-	} else if ok {
-		v.Case = &CaseRef{DocumentID: doc.ID, Title: doc.Title, SavedAt: doc.ImportedAt}
-		v.Case.Stale = v.Postmortem != nil && (doc.CaseVersion == nil || *doc.CaseVersion != v.Postmortem.Version)
-	}
-	if v.AI.ModelConfigured, err = m.modelConfigured(ctx); err != nil {
+	if v.Disposal, err = m.disposalIn(ctx, tx, incidentID, episodes, selected); err != nil {
 		return View{}, err
 	}
 	return v, nil
 }
 
-func (m *Module) conclusion(ctx context.Context, incidentID int64) (*investigate.Report, error) {
-	return conclusionResult(m.deps.Investigations.Conclusion(ctx, incidentID))
+func selectSummary(summaries []EpisodeSummary, sel selection) (EpisodeSummary, error) {
+	switch {
+	case sel.EpisodeID != 0:
+		for _, summary := range summaries {
+			if summary.EpisodeID != nil && *summary.EpisodeID == sel.EpisodeID {
+				return summary, nil
+			}
+		}
+	case sel.PostmortemID != 0:
+		for _, summary := range summaries {
+			if summary.PostmortemID != nil && *summary.PostmortemID == sel.PostmortemID {
+				return summary, nil
+			}
+		}
+	default:
+		for _, summary := range slices.Backward(summaries) {
+			if summary.EpisodeID != nil {
+				return summary, nil
+			}
+		}
+		if len(summaries) == 1 {
+			return summaries[0], nil
+		}
+		return EpisodeSummary{}, nil
+	}
+	return EpisodeSummary{}, errPostmortemGone
+}
+
+func (m *Module) conclusion(ctx context.Context, tx pgx.Tx, incidentID int64, episodes []episode, selected int) (*investigate.Report, error) {
+	var match func(investigate.Report) bool
+	if len(episodes) != 0 {
+		if selected < 0 {
+			return nil, nil
+		}
+		match = func(report investigate.Report) bool {
+			return investigationEpisode(episodes, &report) == selected
+		}
+	}
+	if tx == nil {
+		return conclusionResult(m.deps.Investigations.Conclusion(ctx, incidentID, match))
+	}
+	return conclusionResult(m.deps.Investigations.ConclusionIn(ctx, tx, incidentID, match))
 }
 
 func conclusionResult(report investigate.Report, ok bool, err error) (*investigate.Report, error) {
@@ -273,13 +363,12 @@ func (m *Module) impact(inc incidents.Incident) Impact {
 	return out
 }
 
-// disposal lists what was done about the incident. An action's title is its catalog id: the
-// catalog has no display names.
-func (m *Module) disposal(ctx context.Context, incidentID int64) (Disposal, error) {
-	return m.disposalIn(ctx, nil, incidentID)
+func emptyDisposal() Disposal {
+	return Disposal{Actions: []DisposalAction{}, WorkflowRuns: []DisposalRun{}}
 }
 
-func (m *Module) disposalIn(ctx context.Context, tx pgx.Tx, incidentID int64) (Disposal, error) {
+// disposalIn lists what was done during the selected episode. An action's title is its catalog id.
+func (m *Module) disposalIn(ctx context.Context, tx pgx.Tx, incidentID int64, episodes []episode, selected int) (Disposal, error) {
 	var requests []actions.Request
 	var runs []workflows.Run
 	var err error
@@ -299,15 +388,21 @@ func (m *Module) disposalIn(ctx context.Context, tx pgx.Tx, incidentID int64) (D
 	if err != nil {
 		return Disposal{}, err
 	}
-	d := Disposal{Actions: []DisposalAction{}, WorkflowRuns: []DisposalRun{}}
+	d := emptyDisposal()
 	loc := m.deps.Location
 	for _, r := range requests {
+		if !inEpisode(episodes, selected, r.CreatedAt) {
+			continue
+		}
 		d.Actions = append(d.Actions, DisposalAction{
 			ID: r.ID, Action: r.Action, Title: r.Action, DeviceName: r.DeviceName, Status: r.Status, Source: r.Source,
 			RequestedByName: r.RequestedByName, DecidedByName: r.DecidedByName, CreatedAt: r.CreatedAt.In(loc), FinishedAt: inZone(r.FinishedAt, loc),
 		})
 	}
 	for _, r := range runs {
+		if !inEpisode(episodes, selected, r.CreatedAt) {
+			continue
+		}
 		d.WorkflowRuns = append(d.WorkflowRuns, DisposalRun{
 			ID: r.ID, WorkflowID: r.WorkflowID, WorkflowName: r.WorkflowName, Status: r.Status, TriggerKind: r.TriggerKind,
 			TriggeredBy: r.TriggeredBy, CreatedAt: r.CreatedAt.In(loc), FinishedAt: inZone(r.FinishedAt, loc),
@@ -342,7 +437,7 @@ const (
 
 // create opens the postmortem of a resolved or closed incident, with the incident's timeline and
 // the services it touched filled in.
-func (m *Module) create(ctx context.Context, user auth.User, incidentID, latestEpisodeID int64) (Postmortem, error) {
+func (m *Module) create(ctx context.Context, user auth.User, incidentID, latestEpisodeID, episodeID int64) (Postmortem, error) {
 	inc, err := m.incident(ctx, incidentID)
 	if err != nil {
 		return Postmortem{}, err
@@ -354,48 +449,65 @@ func (m *Module) create(ctx context.Context, user auth.User, incidentID, latestE
 	if err != nil {
 		return Postmortem{}, err
 	}
-	timeline := make([]TimelineItem, 0, len(entries))
-	// The history comes newest first; a postmortem reads oldest first.
-	for _, e := range slices.Backward(entries) {
-		text := strings.TrimSpace(e.Line())
-		if text == "" {
-			continue
-		}
-		item := TimelineItem{At: e.At, Text: text, Phase: autoPhase(e), Source: e.Kind}
-		if e.Kind == "human" {
-			item.Actor = e.Actor
-		}
-		if tooLong(text, maxTimelineText) {
-			item.Text = textutil.CutRunes(text, maxTimelineText)
-			item.Truncated = true
-		}
-		timeline = append(timeline, item)
-	}
-	if len(timeline) > maxTimelineItems {
-		const head, tail = 60, 139
-		omitted := TimelineItem{At: timeline[head].At, Omitted: len(timeline) - head - tail}
-		timeline = append(append(timeline[:head], omitted), timeline[len(timeline)-tail:]...)
-	}
 	services := m.affectedServices(ctx, user, inc)
 
 	var p Postmortem
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		_, episodes, err := m.lockEligibleEpisodes(ctx, tx, incidentID)
+		_, episodes, err := m.lockEligibleEpisodes(ctx, tx, incidentID, true)
 		if err != nil {
 			return err
+		}
+		selected := len(episodes) - 1
+		if episodeID != 0 {
+			selected = episodeIndex(episodes, &episodeID)
+			if selected < 0 {
+				return errPostmortemGone
+			}
 		}
 		if !episodeMatches(episodes, latestEpisodeID, false) {
 			return errConflict
 		}
-		report, err := conclusionResult(m.deps.Investigations.ConclusionIn(ctx, tx, incidentID))
-		if err != nil {
-			return err
+		var boundEpisodeID *int64
+		if selected >= 0 {
+			if episodes[selected].EndedAt == nil {
+				return errIncidentOpen
+			}
+			boundEpisodeID = &episodes[selected].ID
+		} else {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM postmortems WHERE incident_id = $1 AND episode_id IS NULL)`, incidentID).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				return errExists
+			}
 		}
-		var episodeID *int64
-		if selected, _ := reviewEpisode(episodes, nil, report); selected >= 0 {
-			episodeID = &episodes[selected].ID
+		timeline := make([]TimelineItem, 0, min(len(entries), maxTimelineItems))
+		// The history comes newest first; a postmortem reads oldest first.
+		for _, e := range slices.Backward(entries) {
+			if !inEpisode(episodes, selected, e.At) {
+				continue
+			}
+			text := strings.TrimSpace(e.Line())
+			if text == "" {
+				continue
+			}
+			item := TimelineItem{At: e.At, Text: text, Phase: autoPhase(e), Source: e.Kind}
+			if e.Kind == "human" {
+				item.Actor = e.Actor
+			}
+			if tooLong(text, maxTimelineText) {
+				item.Text = textutil.CutRunes(text, maxTimelineText)
+				item.Truncated = true
+			}
+			timeline = append(timeline, item)
 		}
-		if p, err = insert(ctx, tx, incidentID, episodeID, services, timeline, actor(user)); err != nil {
+		if len(timeline) > maxTimelineItems {
+			const head, tail = 60, 139
+			omitted := TimelineItem{At: timeline[head].At, Omitted: len(timeline) - head - tail}
+			timeline = append(append(timeline[:head], omitted), timeline[len(timeline)-tail:]...)
+		}
+		if p, err = insert(ctx, tx, incidentID, boundEpisodeID, services, timeline, actor(user)); err != nil {
 			return err
 		}
 		return auth.AuditIn(ctx, tx, user.Username, "postmortem.create", target(p))
@@ -523,6 +635,16 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, e Editable)
 		if current.Version != e.Version {
 			return errConflict
 		}
+		if err := lockIncident(ctx, tx, current.IncidentID, false); err != nil {
+			return err
+		}
+		episodes, err := readEpisodes(ctx, tx, current.IncidentID)
+		if err != nil {
+			return err
+		}
+		if _, err := writableEpisode(ctx, tx, episodes, current); err != nil {
+			return err
+		}
 		if current.Status == StatusConfirmed {
 			if len(e.AIFields) > 0 {
 				return errAINeedsConfirm
@@ -537,7 +659,7 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, e Editable)
 		if err := auth.AuditDetailIn(ctx, tx, user.Username, "postmortem.update", target(p), map[string]any{"confirmed": p.Status == StatusConfirmed}); err != nil {
 			return err
 		}
-		return m.publishPage(ctx, tx, &p, user)
+		return m.publishPage(ctx, tx, p, user)
 	})
 	return m.finish(p, err)
 }
@@ -552,15 +674,15 @@ func (m *Module) confirm(ctx context.Context, user auth.User, id, version, lates
 		if current.Version != version {
 			return errConflict
 		}
-		_, episodes, err := m.lockEligibleEpisodes(ctx, tx, current.IncidentID)
+		_, episodes, err := m.lockEligibleEpisodes(ctx, tx, current.IncidentID, false)
 		if err != nil {
 			return err
 		}
 		if !episodeMatches(episodes, latestEpisodeID, previousEpisode(episodes, current)) {
 			return errConflict
 		}
-		if selected, _ := savedEpisode(episodes, current, nil); selected < 0 && len(episodes) > 0 {
-			return errConflict
+		if _, err := writableEpisode(ctx, tx, episodes, current); err != nil {
+			return err
 		}
 		switch {
 		case current.Status == StatusConfirmed:
@@ -574,7 +696,7 @@ func (m *Module) confirm(ctx context.Context, user auth.User, id, version, lates
 		if err := auth.AuditDetailIn(ctx, tx, user.Username, "postmortem.confirm", target(p), map[string]any{"ai_fields": current.AIFields}); err != nil {
 			return err
 		}
-		return m.publishPage(ctx, tx, &p, user)
+		return m.publishPage(ctx, tx, p, user)
 	})
 	return m.finish(p, err)
 }
@@ -604,19 +726,24 @@ func (m *Module) saveCase(ctx context.Context, user auth.User, id, version int64
 		if p.Status != StatusConfirmed {
 			return errNotConfirmed
 		}
-		inc, episodes, err := m.lockEligibleEpisodes(ctx, tx, p.IncidentID)
+		inc, episodes, err := m.lockEligibleEpisodes(ctx, tx, p.IncidentID, false)
 		if err != nil {
 			return err
 		}
 		if previousEpisode(episodes, p) {
 			return errConflict
 		}
-		d, err := m.disposalIn(ctx, tx, p.IncidentID)
+		selected, err := writableEpisode(ctx, tx, episodes, p)
 		if err != nil {
 			return err
 		}
+		d, err := m.disposalIn(ctx, tx, p.IncidentID, episodes, selected)
+		if err != nil {
+			return err
+		}
+		inc = episodeIncident(inc, episodes, selected)
 		title, markdown := caseDocument(m.present(p), inc, m.impact(inc), d, m.deps.Location)
-		in = knowledge.CaseInput{IncidentID: p.IncidentID, Version: p.Version, Title: title, Markdown: markdown}
+		in = knowledge.CaseInput{IncidentID: p.IncidentID, PostmortemID: p.ID, Version: p.Version, Title: title, Markdown: markdown}
 		return nil
 	})
 	if errors.Is(err, errNotFound) {

@@ -86,7 +86,7 @@ func (p *pageSummary) link(u auth.User, incidentID *int64) {
 	p.OpenPath = p.Path
 	switch {
 	case incidentID != nil && p.Kind == "postmortem":
-		p.OpenPath = "/incidents/" + strconv.FormatInt(*incidentID, 10) + "?tab=postmortem"
+		p.OpenPath = "/incidents/" + strconv.FormatInt(*incidentID, 10) + "?tab=postmortem&postmortem_id=" + strconv.FormatInt(p.SourceID, 10)
 	case incidentID != nil:
 		p.OpenPath = "/incidents/" + strconv.FormatInt(*incidentID, 10) + "?report=" + strconv.FormatInt(p.SourceID, 10)
 	}

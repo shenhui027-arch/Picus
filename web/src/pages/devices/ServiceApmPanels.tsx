@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { FilterBar, type SortDirection } from '../../../packages/ui/src/data.js';
 import { CountFilter, DetailTable, type DetailColumn } from '../../../packages/ui/src/history.js';
 import { InstanceHistory } from './InstanceHistory';
@@ -844,6 +844,7 @@ export function ServiceInstancesTab({
 /** Dependencies tab merging topology relations with live service-graph edge RED telemetry. */
 export function ServiceDependenciesTab({ service, range }: { service: Service; range: TimeRange }) {
   const { t } = useTranslation('devices');
+  const [params] = useSearchParams();
   const downstreamEdges = useQuery({
     queryKey: ['telemetry', 'apm', 'edges', 'out', service.name, range.start, range.end],
     queryFn: () => fetchApmEdges({ client: service.name }, range, 'requests', 50),
@@ -893,7 +894,7 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
             const metric = metricsMap.get(rel.node.name);
             return (
               <li key={`${rel.relation}:${rel.node.id}`}>
-                <Link to={nodeHref(rel.node)} className="group flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-panel-2">
+                <Link to={nodeHref(rel.node, params)} className="group flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-panel-2">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <TypeChip node={rel.node} />
                     <span className="truncate font-mono font-medium text-fg">{rel.node.name}</span>

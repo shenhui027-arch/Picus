@@ -160,7 +160,8 @@ const monthSQL = monthEpisodeReportsSQL + `, episode_metrics AS (
 	FROM days d CROSS JOIN (VALUES ('P1'), ('P2'), ('P3'), ('P4')) AS s(severity)
 	LEFT JOIN daily_counts c ON c.day = d.day AND c.severity = s.severity
 ), major_durations AS (
-	SELECT e.incident_id, round(sum(extract(epoch FROM COALESCE(e.ended_at, p.period_end) - e.started_at)) / 60) AS duration_minutes
+	SELECT e.incident_id, max(e.id) AS episode_id,
+		round(sum(extract(epoch FROM COALESCE(e.ended_at, p.period_end) - e.started_at)) / 60) AS duration_minutes
 	FROM episodes e JOIN incidents i ON i.id = e.incident_id CROSS JOIN period p
 	WHERE e.current_period AND i.severity IN ('P1', 'P2')
 	GROUP BY e.incident_id
@@ -169,7 +170,7 @@ const monthSQL = monthEpisodeReportsSQL + `, episode_metrics AS (
 		COALESCE(NULLIF(m.object, ''), m.service) AS service, m.duration_minutes,
 		left(r.summary, 160) AS root_cause, pm.status AS postmortem, m.status
 	FROM (
-		SELECT i.id, i.started_at, i.title, i.severity, i.object, i.service, d.duration_minutes, i.status
+		SELECT i.id, i.started_at, i.title, i.severity, i.object, i.service, d.episode_id, d.duration_minutes, i.status
 		FROM major_durations d JOIN incidents i ON i.id = d.incident_id
 		ORDER BY i.severity, i.started_at, i.id LIMIT 20
 	) m
@@ -179,7 +180,7 @@ const monthSQL = monthEpisodeReportsSQL + `, episode_metrics AS (
 		WHERE r.incident_id = m.id AND r.current_period
 		ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
 	) r ON true
-	LEFT JOIN postmortems pm ON pm.incident_id = m.id
+	LEFT JOIN postmortems pm ON pm.incident_id = m.id AND pm.episode_id = m.episode_id
 )
 SELECT (to_jsonb(episode_metrics) || to_jsonb(adoption) || to_jsonb(compression) || jsonb_build_object(
 	'window', jsonb_build_object('start', p.period_start, 'end', p.period_end),
@@ -219,18 +220,16 @@ SELECT jsonb_build_object(
 		'label', label, 'value', value, 'unit', 'count') ORDER BY value DESC, label), '[]'::jsonb) FROM counts)
 )::text FROM period p`
 
-// monthActionsSQL includes every action of an incident with an episode this period, and
-// unfinished actions from older postmortems. Open items precede completed ones.
+// monthActionsSQL includes all actions of this period's episodes and unfinished actions
+// from earlier episodes or older unbound postmortems. Open items precede completed ones.
 const monthActionsSQL = monthWindowSQL + `, actions AS (
 	SELECT pm.id, pm.updated_at, a.position, left(a.item->>'text', 200) AS text,
 		COALESCE(a.item->>'owner', '') AS owner, a.item->>'status' AS status, left(i.title, 80) AS incident
 	FROM postmortems pm JOIN incidents i ON i.id = pm.incident_id CROSS JOIN period p
+	LEFT JOIN incident_episodes e ON e.id = pm.episode_id AND e.incident_id = i.id
 	CROSS JOIN LATERAL jsonb_array_elements(pm.action_items) WITH ORDINALITY AS a(item, position)
-	WHERE (pm.created_at < p.period_start AND a.item->>'status' = 'open')
-	   OR EXISTS (
-		SELECT FROM incident_episodes e
-		WHERE e.incident_id = i.id AND e.started_at >= p.period_start AND e.started_at < p.period_end
-	)
+	WHERE (e.started_at >= p.period_start AND e.started_at < p.period_end)
+	   OR (COALESCE(e.started_at, pm.created_at) < p.period_start AND a.item->>'status' = 'open')
 ), action_rows AS (
 	SELECT * FROM actions ORDER BY (status <> 'open'), updated_at DESC, id DESC, position LIMIT 20
 )

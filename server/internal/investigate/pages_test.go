@@ -399,11 +399,17 @@ func TestReportSnapshotLinksOnlyTheCitedArchive(t *testing.T) {
 		Evidence: []Evidence{
 			{Ref: "E2", StepID: 31, Tool: "query_logql", Finding: "连接超时"},
 			{Ref: "E3", Tool: "query_promql", Finding: "历史摘要"},
+			{Ref: "E4", StepID: 33, Tool: "read_result"},
+			{Ref: "E5", StepID: 34, Tool: "read_result"},
 		}}
 	steps := []agent.Step{
 		{ID: 31, RunID: run, Kind: agent.StepTool, Status: agent.StepOK, Name: "query_logql", Ref: "E1",
 			Result: "digest", FullResult: `{"items":["archived-detail-only"]}`},
 		{ID: 32, RunID: run, Kind: agent.StepTool, Status: agent.StepOK, Name: "query_logql", Ref: "E2", Origin: "E1"},
+		{ID: 33, RunID: run, Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E4",
+			Arguments: json.RawMessage(`{"ref":"E1"}`)},
+		{ID: 34, RunID: run + 1, Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E5",
+			Arguments: json.RawMessage(`{"ref":"E1"}`)},
 	}
 	_, snapshot, err := buildReportPage(r, steps, "服务告警", "api", "zh-CN", nil, pages.ReportPage{}, false, nil, nil)
 	if err != nil {
@@ -417,10 +423,21 @@ func TestReportSnapshotLinksOnlyTheCitedArchive(t *testing.T) {
 	if err := json.Unmarshal(encoded, &saved); err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range r.Evidence {
-		idx := slices.IndexFunc(saved.Sources, func(s pages.Source) bool { return s.Ref == e.Ref })
-		if idx < 0 || saved.Sources[idx].SourceID != r.ID || saved.Sources[idx].StepID != e.StepID {
-			t.Fatalf("snapshot source for %s: %+v", e.Ref, saved.Sources)
+	for _, want := range []struct {
+		ref, kind string
+		stepID    int64
+	}{
+		{"E2", "query_logql", 31},
+		{"E3", "query_promql", 0},
+		{"E4", "query_logql", 33},
+		{"E5", "query_logql", 0},
+	} {
+		idx := slices.IndexFunc(saved.Sources, func(s pages.Source) bool { return s.Ref == want.ref })
+		if idx < 0 {
+			t.Fatalf("snapshot source missing for %s: %+v", want.ref, saved.Sources)
+		}
+		if got := saved.Sources[idx]; got.SourceID != r.ID || got.Kind != want.kind || got.StepID != want.stepID {
+			t.Fatalf("snapshot source for %s = %+v, want %s step %d", want.ref, got, want.kind, want.stepID)
 		}
 	}
 }

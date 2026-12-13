@@ -125,6 +125,7 @@ html.report-print-active body {
   color: var(--rpt-ink);
   background: var(--rpt-surface-white);
   font-variant-numeric: tabular-nums lining-nums;
+  overflow-wrap: anywhere;
 }
 
 .report-doc-tabular {
@@ -252,12 +253,11 @@ html.report-print-active body {
   overflow-wrap: anywhere;
 }
 
-/* Executive Summary & Callout: shallow gray surface + 6px left accent stripe (§13.3 / §14) */
+/* Executive summary */
 .report-doc-summary {
   padding: 12pt 14pt;
   background: var(--rpt-callout-bg);
   border: 0.75pt solid var(--rpt-border);
-  border-left: var(--rpt-callout-bar-w) solid var(--rpt-accent);
   border-radius: var(--rpt-radius-sm);
   margin-bottom: var(--rpt-a4-sec-gap);
   break-inside: avoid;
@@ -298,6 +298,20 @@ html.report-print-active body {
   font-size: var(--rpt-a4-foot-pt);
   color: var(--rpt-accent);
   font-weight: 600;
+}
+
+.report-doc-ref a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media screen {
+  .report-doc :is(tr, figure)[id] { scroll-margin-top: 16px; }
+  .report-doc :is(tr, figure):target {
+    background-color: var(--rpt-callout-bg);
+    outline: 1px solid var(--rpt-accent);
+  }
 }
 
 .report-doc-summary-rows {

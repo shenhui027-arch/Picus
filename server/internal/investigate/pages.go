@@ -612,8 +612,12 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		switch {
 		case resolved && source.Ref != "":
 			sources[evidence.Ref] = pageStep(evidence.Ref, source, r.ID)
-			if source.ID > 0 && source.ID == evidence.StepID && r.RunID != nil && source.RunID == *r.RunID {
-				evidenceSteps[evidence.Ref] = source.ID
+			if evidence.StepID > 0 && r.RunID != nil {
+				// A result page can have its own archive while describing the original tool.
+				if source.ID == evidence.StepID && source.RunID == *r.RunID ||
+					step.Name == "read_result" && step.ID == evidence.StepID && step.RunID == *r.RunID {
+					evidenceSteps[evidence.Ref] = evidence.StepID
+				}
 			}
 		case evidence.Tool != "":
 			// Historical reports keep their original citation, finding and tool after steps expire.

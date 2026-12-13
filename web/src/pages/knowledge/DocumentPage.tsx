@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { Button, EmptyState, Page, PageHeader, Panel, StatusPill } from '../../ui';
+import { postmortemPath } from '../postmortem/api';
 import { fileUrl, useDocument, type KnowledgeDocument } from './api';
 import { AttrsDialog } from './AttrsDialog';
 import { actionLink, RowsSkeleton, useDateFormat, useKnowledgeAccess } from './common';
@@ -77,7 +78,7 @@ export function DocumentPage() {
             {back}
             {data.incident_id != null && (data.report_id
               ? <Link to={`/incidents/${data.incident_id}`} className={actionLink}>{t('document.fromReport', { id: data.report_id })}</Link>
-              : <Link to={`/incidents/${data.incident_id}?tab=postmortem`} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>)}
+              : <Link to={postmortemPath(data.incident_id, data.postmortem_id)} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>)}
             <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
             {canDelete && data.repo_id == null && <Button variant="danger" onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
           </div>

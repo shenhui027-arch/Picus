@@ -1396,7 +1396,7 @@
       "impact": "影響",
       "impactUnknown": "—（暫無量化影響資料）",
       "recommendations": "建議",
-      "noActionNeeded": "無需處理",
+      "noRecommendations": "未提供處理建議",
       "toc": "目錄",
       "risk": {
         "read_only": "只讀",
@@ -1520,7 +1520,7 @@
       "samplesLabel": "樣本 {{count}}",
       "fetchedLabel": "取數 {{time}}",
       "noQuery": "平台聚合口徑（無獨立查詢語句）",
-      "noQueryNote": "未列查詢語句的條目為平台聚合口徑。",
+      "noQueryNote": "查詢欄的“—”表示本版快照未提供查詢語句。",
       "normalFolded": "正常證據 {{count}} 項（已合併）",
       "emptyFolded": "空結果 {{count}} 項（已合併）",
       "unconfirmedTitle": "人工確認狀態",

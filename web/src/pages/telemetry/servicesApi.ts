@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import type { Coded } from '../../lib/coded';
 import { serviceEntriesQuery, type MiddlewareInstance } from '../devices/api';
 import type { TraceMetricNames } from './common';
-import { parseRangeSeconds, queryString, type TimeRange } from './query';
+import { fixedRange, parseRangeSeconds, queryString, type TimeRange } from './query';
 
 /** Missing or unreliable measurements leave the verdict unknown. */
 export type ServiceStatus = 'ok' | 'degraded' | 'down' | 'idle' | 'unknown';
@@ -182,7 +182,7 @@ export const identityKey = ({ environment, namespace, name }: Pick<ServiceSummar
 /** Fetch just the visible links once metrics arrive, even if the page chunk is still loading. */
 export function preloadServicePage(client: QueryClient, search: string, end: number) {
   const params = new URLSearchParams(search);
-  const range = { start: end - parseRangeSeconds(params.get('range')), end };
+  const range = fixedRange(params.get('from'), params.get('to')) ?? { start: end - parseRangeSeconds(params.get('range')), end };
   let active = true;
   void client.fetchQuery(servicePageQuery(range, serviceFilters(params))).then(data => {
     if (active && !document.hidden && data.items?.length) void client.prefetchQuery(serviceEntriesQuery(data.items.map(identityKey)));

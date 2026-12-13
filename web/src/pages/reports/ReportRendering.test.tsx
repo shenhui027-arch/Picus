@@ -747,6 +747,35 @@ it('keeps a finished investigation, the report choice and refutation separate fr
   }
 });
 
+it('puts the measured chart before review details and links only its primary archived evidence', () => {
+  const blocks: ResolvedBlock[] = [
+    { type: 'evidence', key: 'evidence', width: 'full', state: 'ok', fold: true, data: { rows: [
+      { ref: 'E7', tool: 'query_promql', finding: 'Elevated latency', state: 'abnormal' },
+      { ref: 'E8', tool: 'query_logql', finding: 'An unrelated event', state: 'normal' },
+    ] } },
+    { type: 'chart', key: 'metric-1', title: 'P99', width: 'half', state: 'ok', refs: ['prom:E7', 'E8'],
+      data: { kind: 'line', series: [{ label: 'P99', points: [[1000, 0], [2000, 2]] }] } },
+    { type: 'chart', key: 'metric-2', title: 'Alert', width: 'half', state: 'ok', refs: ['prom:alert-signal', 'E8'],
+      data: { kind: 'line', series: [{ label: 'Alert', points: [[1000, 0], [2000, 1]] }] } },
+  ];
+  const snapshot = {
+    header: { title: 'Checkout', verdict: 'root_cause' as const, impact: 'Two endpoints affected', points: ['Timeouts [E7] [E8]'] },
+    blocks, sources: [],
+  };
+  const html = render(<PageView investigation snapshot={snapshot} />);
+  expect(html).toContain('Two endpoints affected');
+  expect(html).toContain('aria-label="2 references"');
+  const first = html.indexOf('data-block-key="metric-1"');
+  const second = html.indexOf('data-block-key="metric-2"');
+  const evidence = html.indexOf('data-block-key="evidence"');
+  expect(first).toBeGreaterThan(0);
+  expect(first).toBeLessThan(second);
+  expect(second).toBeLessThan(evidence);
+  expect(html.slice(first, second)).toContain('E7 · Go to evidence');
+  expect(html.slice(first, evidence)).not.toContain('E8 · Go to evidence');
+  expect(blocks[0].key).toBe('evidence');
+});
+
 it('retains citations when the investigation headline already appears as the page title', () => {
   const title = 'Rejected connections';
   const snapshot = { header: { title, summary: title, verdict: 'root_cause' as const, refs: ['E1'] }, blocks: [], sources: [] };

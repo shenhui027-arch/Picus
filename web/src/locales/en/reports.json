@@ -1413,7 +1413,7 @@
       "impact": "Impact",
       "impactUnknown": "— (no quantified impact data)",
       "recommendations": "Recommendations",
-      "noActionNeeded": "No action required",
+      "noRecommendations": "No recommendations provided",
       "toc": "Contents",
       "risk": {
         "read_only": "Read-only",
@@ -1537,7 +1537,7 @@
       "samplesLabel": "{{count}} samples",
       "fetchedLabel": "Fetched {{time}}",
       "noQuery": "Platform aggregate (no standalone query)",
-      "noQueryNote": "Entries without a query use platform-aggregated definitions.",
+      "noQueryNote": "A dash means this snapshot has no query text for that source.",
       "normalFolded": "{{count}} normal evidence items (merged)",
       "emptyFolded": "{{count}} empty tool results (merged)",
       "unconfirmedTitle": "Review status",

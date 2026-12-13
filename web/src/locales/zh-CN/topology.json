@@ -731,10 +731,10 @@
       "new": "新发现"
     },
     "reason": {
-      "edge_offline": "Edge 离线，看不到",
-      "source_failed": "来源查询失败，看不到",
-      "source_stalled": "来源没有按时运行，看不到",
-      "source_partial": "来源这一轮没读全，看不到"
+      "edge_offline": "Edge 离线，采集已中断",
+      "source_failed": "数据源查询失败",
+      "source_stalled": "数据源未按时采集",
+      "source_partial": "本轮采集数据不完整"
     },
     "source": {
       "edge": "Edge",

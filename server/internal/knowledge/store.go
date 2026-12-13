@@ -51,6 +51,8 @@ type Document struct {
 	// IncidentID is the incident a case was written from; nil for every other document.
 	IncidentID  *int64 `json:"incident_id"`
 	CaseVersion *int64 `json:"-"`
+	// PostmortemID is the postmortem a case was saved from, when known.
+	PostmortemID *int64 `json:"postmortem_id,omitempty"`
 	// ReportID is the investigation report a case was saved from (SourceConfirmed, SourceRejected); 0 otherwise.
 	ReportID    int64  `json:"report_id,omitempty"`
 	RepoID      *int64 `json:"repo_id"`
@@ -62,13 +64,13 @@ type Document struct {
 }
 
 const documentColumns = `d.id, d.title, d.doc_type, d.format, d.source, d.owner, d.path, d.size_bytes,
-	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id, d.case_version,
+	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id, d.case_version, d.postmortem_id,
 	d.repo_id, d.service, d.environment, to_char(d.verified_at, 'YYYY-MM-DD'),
 	left(d.sha256, 12) || '.' || d.chunker_version::text, d.imported_from`
 
 func documentFields(d *Document) []any {
 	return []any{&d.ID, &d.Title, &d.Type, &d.Format, &d.Source, &d.Owner, &d.Path, &d.SizeBytes,
-		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion, &d.RepoID,
+		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion, &d.PostmortemID, &d.RepoID,
 		&d.Service, &d.Environment, &d.VerifiedAt, &d.Version, &d.ImportedFrom}
 }
 
@@ -80,6 +82,7 @@ type newDocument struct {
 	verifiedAt                                                            *string // YYYY-MM-DD
 	original                                                              []byte
 	incidentID                                                            *int64
+	postmortemID                                                          int64
 	caseVersion                                                           *int64
 	updatedAt                                                             time.Time
 	chunks                                                                []chunk
@@ -103,6 +106,39 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 	}
 	defer tx.Rollback(ctx)
 
+	if doc.postmortemID > 0 {
+		// Hold both rows so editing or reopening cannot invalidate this case before commit.
+		var episodeID *int64
+		err := tx.QueryRow(ctx, `SELECT p.episode_id, COALESCE(d.path, $4) FROM postmortems p
+			LEFT JOIN knowledge_documents d ON d.postmortem_id = p.id
+			WHERE p.id = $1 AND p.incident_id = $2 AND p.status = 'confirmed' AND p.version = $3 FOR SHARE OF p`,
+			doc.postmortemID, doc.incidentID, doc.caseVersion, doc.path).Scan(&episodeID, &doc.path)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Document{}, false, ErrCaseVersionConflict
+		}
+		if err != nil {
+			return Document{}, false, fmt.Errorf("lock case postmortem: %w", err)
+		}
+		var incidentID int64
+		err = tx.QueryRow(ctx, `SELECT id FROM incidents WHERE id = $1 AND status IN ('resolved', 'closed') FOR SHARE`,
+			doc.incidentID).Scan(&incidentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Document{}, false, ErrCaseVersionConflict
+		}
+		if err != nil {
+			return Document{}, false, fmt.Errorf("lock case incident: %w", err)
+		}
+		var current bool
+		err = tx.QueryRow(ctx, `SELECT max(id) IS NOT DISTINCT FROM $2 FROM incident_episodes WHERE incident_id = $1`,
+			incidentID, episodeID).Scan(&current)
+		if err != nil {
+			return Document{}, false, fmt.Errorf("check case episode: %w", err)
+		}
+		if !current {
+			return Document{}, false, ErrCaseVersionConflict
+		}
+	}
+
 	var id int64
 	var replaced bool
 	fileAttrs := doc.fileAttrs
@@ -117,14 +153,14 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 	// Check the case version against the row locked by the upsert before replacing its chunks.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version, chunker_version,
-			service, environment, verified_at, imported_from)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::text::date, $20)
+			service, environment, verified_at, imported_from, postmortem_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::text::date, $20, NULLIF($21::bigint, 0))
 		ON CONFLICT (path) DO UPDATE SET
 			title = EXCLUDED.title, format = EXCLUDED.format, source = EXCLUDED.source,
 			body = EXCLUDED.body, original = EXCLUDED.original, size_bytes = EXCLUDED.size_bytes,
 			sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at, imported_at = now(), imported_by = EXCLUDED.imported_by,
 			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version, chunker_version = EXCLUDED.chunker_version,
-			imported_from = EXCLUDED.imported_from,
+			imported_from = EXCLUDED.imported_from, postmortem_id = EXCLUDED.postmortem_id,
 			doc_type = CASE WHEN `+keepEdited("type")+` THEN knowledge_documents.doc_type ELSE EXCLUDED.doc_type END,
 			owner = CASE WHEN `+keepEdited("owner")+` THEN knowledge_documents.owner ELSE EXCLUDED.owner END,
 			service = CASE WHEN `+keepEdited("service")+` THEN knowledge_documents.service ELSE EXCLUDED.service END,
@@ -138,7 +174,7 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 		RETURNING id, xmax::text <> '0'`,
 		doc.title, doc.docType, doc.format, doc.source, doc.owner, doc.path, doc.body, doc.original, len(doc.original),
 		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion, version,
-		doc.service, doc.environment, doc.verifiedAt, fileAttrs, doc.importedFrom,
+		doc.service, doc.environment, doc.verifiedAt, fileAttrs, doc.importedFrom, doc.postmortemID,
 	).Scan(&id, &replaced)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if doc.caseVersion != nil {

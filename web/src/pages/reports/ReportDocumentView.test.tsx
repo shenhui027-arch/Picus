@@ -188,6 +188,32 @@ describe('ReportDocumentView', () => {
     expect(html).not.toContain('rca-investigation');
   });
 
+  it('targets grouped evidence and falls back to a visible source without inventing missing targets', () => {
+    const snap = sampleSnapshot();
+    snap.header.points = ['多项核查 [E1] [m2:E8] [m2:E8] [E99]'];
+    snap.blocks.push({
+      type: 'evidence', key: 'evidence', width: 'full', state: 'ok',
+      data: { rows: [{ ref: 'E7', refs: ['E7', 'm2:E8'], tool: 'query_promql', state: 'normal' }] },
+    });
+    const html = renderDocHtml(snap, 'rca-investigation', 'zh-CN', 'UTC');
+    expect(html).toContain('href="#ref-A-1">E1</a>');
+    expect(html).toContain('id="ref-A-1"');
+    expect(html.match(/href="#ref-B-1">m2:E8<\/a>/g)).toHaveLength(1);
+    expect(html).toContain('id="ref-B-1"');
+    expect(html).toContain('>E99</sup>');
+    expect(html).not.toContain('>E99</a>');
+    snap.header.points = [];
+    const fallback = renderDocHtml(snap, 'rca-investigation', 'zh-CN', 'UTC');
+    expect(fallback).toContain('href="#fig-1"');
+    expect(fallback).toContain('id="fig-1"');
+    snap.blocks = [{
+      type: 'evidence', key: 'evidence', width: 'full', state: 'ok',
+      data: { rows: [{ ref: 'E7', state: 'abnormal', tool: 'query_promql', finding: '请求超时' }] },
+    }];
+    const evidence = renderDocHtml(snap, 'rca-investigation', 'zh-CN', 'UTC');
+    expect(evidence).toContain('href="#ref-B-1">E7</a>');
+  });
+
   it('renders English A4 document with zero Chinese characters and English page counter', () => {
     const enSnap: PageSnapshot = {
       timezone: 'UTC',
@@ -406,7 +432,7 @@ describe('ReportDocumentView', () => {
 
     const zhHtml = renderDocHtml(snapWithAggregate, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
     expect(zhHtml).toContain('report-doc-appendix-note');
-    expect(zhHtml).toContain('未列查询语句的条目为平台聚合口径。');
+    expect(zhHtml).toContain(zhReports.doc.appendix.noQueryNote);
     expect(zhHtml).not.toContain('平台聚合口径（无独立查询语句）');
     expect(zhHtml).toContain('report-doc-id-col');
     expect(zhHtml).toContain('调用链详情 · 未判定');
@@ -443,7 +469,7 @@ describe('ReportDocumentView', () => {
     };
 
     const enHtml = renderDocHtml(enSnapWithAggregate, 'rca-investigation', 'en', 'UTC');
-    expect(enHtml).toContain('Entries without a query use platform-aggregated definitions.');
+    expect(enHtml).toContain(enReports.doc.appendix.noQueryNote);
     expect(enHtml).toContain('Trace detail · Unclassified');
     expect(enHtml).toContain('Metric query · Unknown');
     expect(enHtml).not.toMatch(/[\u4e00-\u9fff]/);

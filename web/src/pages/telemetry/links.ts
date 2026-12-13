@@ -1,4 +1,4 @@
-import { rangePresets, type TraceMetricNames } from './common';
+import { fixedRange, parseRangeSeconds, rangePresets, type TraceMetricNames } from './common';
 
 /**
  * Queries and links into the monitoring pages, built in one place so every page that points at
@@ -36,6 +36,13 @@ export const logsHref = (query: string, seconds?: number) => `/explore?${withPre
 
 interface ServiceIdentity { namespace?: string; environment?: string }
 interface FixedWindow { from?: number; to?: number }
+
+/** Preserve an exact selection before falling back to a rolling preset. */
+export function observationWindow(params: URLSearchParams) {
+  const fixed = fixedRange(params.get('from'), params.get('to'));
+  if (fixed) return { interval: { from: fixed.start, to: fixed.end } };
+  return { seconds: params.has('range') ? parseRangeSeconds(params.get('range')) : undefined };
+}
 
 function withWindow(params: URLSearchParams, window: FixedWindow | undefined, seconds?: number): URLSearchParams {
   if (window?.from !== undefined && window.to !== undefined) {

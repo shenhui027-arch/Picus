@@ -3,6 +3,7 @@ package postmortem
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -66,11 +67,34 @@ func (m *Module) byIncident(w http.ResponseWriter, r *http.Request, user auth.Us
 	if !ok {
 		return
 	}
-	m.writeView(w, r, user, id, http.StatusOK)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query["episode_id"])+len(query["postmortem_id"]) > 1 {
+		m.fail(w, r, invalid("episode_id 或 postmortem_id 只能提供一个正整数"))
+		return
+	}
+
+	var sel selection
+	for _, param := range []struct {
+		name string
+		id   *int64
+	}{
+		{"episode_id", &sel.EpisodeID},
+		{"postmortem_id", &sel.PostmortemID},
+	} {
+		if values := query[param.name]; len(values) != 0 {
+			value, err := strconv.ParseInt(values[0], 10, 64)
+			if err != nil || value <= 0 {
+				m.fail(w, r, invalid(param.name+" 要是正整数"))
+				return
+			}
+			*param.id = value
+		}
+	}
+	m.writeView(w, r, user, id, sel, http.StatusOK)
 }
 
-func (m *Module) writeView(w http.ResponseWriter, r *http.Request, user auth.User, incidentID int64, status int) {
-	v, err := m.view(r.Context(), user, incidentID)
+func (m *Module) writeView(w http.ResponseWriter, r *http.Request, user auth.User, incidentID int64, sel selection, status int) {
+	v, err := m.view(r.Context(), user, incidentID, sel)
 	if err != nil {
 		m.fail(w, r, err)
 		return
@@ -80,20 +104,30 @@ func (m *Module) writeView(w http.ResponseWriter, r *http.Request, user auth.Use
 
 func (m *Module) handleCreate(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var body struct {
-		IncidentID      int64 `json:"incident_id"`
-		LatestEpisodeID int64 `json:"latest_episode_id"`
+		IncidentID      int64  `json:"incident_id"`
+		LatestEpisodeID int64  `json:"latest_episode_id"`
+		EpisodeID       *int64 `json:"episode_id"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	if _, err := m.create(r.Context(), user, body.IncidentID, body.LatestEpisodeID); err != nil {
+	var episodeID int64
+	if body.EpisodeID != nil {
+		episodeID = *body.EpisodeID
+		if episodeID <= 0 {
+			m.fail(w, r, invalid("episode_id 要是正整数"))
+			return
+		}
+	}
+	p, err := m.create(r.Context(), user, body.IncidentID, body.LatestEpisodeID, episodeID)
+	if err != nil {
 		m.fail(w, r, err)
 		return
 	}
-	m.writeView(w, r, user, body.IncidentID, http.StatusCreated)
+	m.writeView(w, r, user, body.IncidentID, selection{PostmortemID: p.ID}, http.StatusCreated)
 }
 
-// changed runs one change of a postmortem and answers with the view of its incident.
+// changed runs one change of a postmortem and answers with its view.
 func (m *Module) changed(w http.ResponseWriter, r *http.Request, user auth.User, change func(id int64) (int64, error)) {
 	id, ok := m.idParam(w, r, "id", errPostmortemGone)
 	if !ok {
@@ -104,7 +138,7 @@ func (m *Module) changed(w http.ResponseWriter, r *http.Request, user auth.User,
 		m.fail(w, r, err)
 		return
 	}
-	m.writeView(w, r, user, incidentID, http.StatusOK)
+	m.writeView(w, r, user, incidentID, selection{PostmortemID: id}, http.StatusOK)
 }
 
 func (m *Module) handlePut(w http.ResponseWriter, r *http.Request, user auth.User) {

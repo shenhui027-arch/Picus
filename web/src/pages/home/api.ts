@@ -83,6 +83,7 @@ export interface Change {
   actor_name: string;
   id: number;
   parent_id: number;
+  postmortem_id?: number;
   /** An Edge's grants that changed ("edge.scope" only): actions, terminal, containers. */
   changed?: string[] | null;
 }

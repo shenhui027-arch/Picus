@@ -1396,7 +1396,7 @@
       "impact": "影响",
       "impactUnknown": "—（暂无量化影响数据）",
       "recommendations": "建议",
-      "noActionNeeded": "无需处理",
+      "noRecommendations": "未提供处理建议",
       "toc": "目录",
       "risk": {
         "read_only": "只读",
@@ -1520,7 +1520,7 @@
       "samplesLabel": "样本 {{count}}",
       "fetchedLabel": "取数 {{time}}",
       "noQuery": "平台聚合口径（无独立查询语句）",
-      "noQueryNote": "未列查询语句的条目为平台聚合口径。",
+      "noQueryNote": "查询栏的“—”表示本版快照未提供查询语句。",
       "normalFolded": "正常证据 {{count}} 项（已合并）",
       "emptyFolded": "空结果 {{count}} 项（已合并）",
       "unconfirmedTitle": "人工确认状态",
