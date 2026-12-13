@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { exploreLogQuery, logServiceScope, metricsHref, scopedLogsHref, tracesHref, traceServiceScope } from './links';
+import { exploreLogQuery, logServiceScope, metricsHref, scopedLogsHref, serviceSamplesQuery, tracesHref, traceServiceScope } from './links';
 
 it('carries the selected service identity and absolute time into logs and traces', () => {
   const identity = { namespace: 'shop', environment: 'prod', from: 1800000000, to: 1800000300 };
@@ -26,4 +26,10 @@ it('carries the selected service identity and absolute time into logs and traces
     namespace: '', environment: 'prod',
   });
   expect(traceServiceScope('shop', 'prod', { items: [], truncated: true })).toEqual({ namespace: 'shop', environment: 'prod' });
+});
+
+it('checks all span kinds without mixing services that share a name or requiring a rate', () => {
+  const metrics = { span_requests: 'calls_total', service_label: 'service_name', graph_requests: '', status_label: '', inbound_matcher: '' };
+  const query = serviceSamplesQuery(metrics, 'api"v2', '', 'prod');
+  expect(query).toBe(String.raw`count by (span_kind) (calls_total{service_name="api\"v2",service_namespace="",deployment_environment="prod"})`);
 });

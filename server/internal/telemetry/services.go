@@ -155,6 +155,7 @@ type serviceItem struct {
 	Instances      *int           `json:"instances"`
 	Trend          []point        `json:"trend"`
 	Dependencies   []dependency   `json:"dependencies"`
+	LastSampleAt   *time.Time     `json:"last_inbound_sample,omitempty"`
 	historicalOnly bool
 }
 
@@ -585,7 +586,9 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		}
 		if !usableRate {
 			reason := cause{Code: "no_recent_samples"}
-			if last != nil {
+			if !recent {
+				reason.Params = map[string]any{"history_days": int(knownLookback / (24 * time.Hour))}
+			} else if last != nil {
 				reason.Params = map[string]any{"minutes": int(data.end.Sub(*last) / time.Minute)}
 			}
 			own[id] = verdict{status: statusIdle, reason: reason}
@@ -681,7 +684,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 		item := serviceItem{
 			Name: id.name, Namespace: id.namespace, Environment: id.environment, Source: "traces", Status: status,
 			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: data.errorTrend[id], Dependencies: deps,
-			historicalOnly: !recent,
+			LastSampleAt: data.serviceLastSample(id), historicalOnly: !recent,
 		}
 		item.because(reason)
 		if n, ok := data.instances[id]; ok {
