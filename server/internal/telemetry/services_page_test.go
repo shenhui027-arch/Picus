@@ -12,6 +12,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"picus/internal/rcaeval"
 )
 
 const testServiceRange = "/?start=1790000000&end=1790003600"
@@ -242,5 +245,105 @@ func TestServicesPageDiscardsFutureTraceSamples(t *testing.T) {
 	out := readTestServicePage(t, newModule(prom.URL, "", ""), testServiceRange+"&page=1")
 	if out.Total != 4 || out.StatusCounts[statusUnknown] != 4 || out.Stats.RPS != nil {
 		t.Fatalf("future samples affected the current verdict: %+v", out)
+	}
+}
+
+func TestServiceTrendsOnlyReadVisibleIdentities(t *testing.T) {
+	const special = `b.+|"\`
+	counter := func(alt bool, name, namespace, environment, status string) rcaeval.Samples {
+		metric, service, code := "traces_spanmetrics_calls_total", "service", "status_code"
+		if alt {
+			metric, service, code = "traces_span_metrics_calls_total", "service_name", "otel_status_code"
+		}
+		return rcaeval.Samples{
+			Labels: []string{"__name__", metric, service, name, "service_namespace", namespace,
+				"deployment_environment", environment, "span_kind", "Server", code, status},
+			Times: []time.Time{fixedNow.Add(-time.Minute), fixedNow}, Values: []float64{0, 60},
+		}
+	}
+	store := rcaeval.PrometheusOf(
+		counter(false, "api", "shop", "dev", "Error"),
+		counter(true, "api", "shop", "dev", "Ok"),
+		counter(true, "api", "shop", "prod", "Ok"),
+		counter(false, special, "shop", "dev", "Ok"),
+		counter(false, special, "shop", "prod", "Error"),
+		counter(false, special, "store", "dev", "Error"),
+		counter(false, "broad", "shop", "dev", "Error"),
+	)
+	var queries, points atomic.Int32
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/query_range") {
+			store.ServeHTTP(w, r)
+			return
+		}
+		queries.Add(1)
+		before := store.Points()
+		store.ServeHTTP(w, r)
+		points.Add(int32(store.Points() - before))
+	}))
+	t.Cleanup(prom.Close)
+	m := newModule(prom.URL, "", "")
+	if _, err := m.Services(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	readTestServicePage(t, m, testServiceRange+"&page=1&q=no-match")
+	if queries.Load() != 0 {
+		t.Fatal("topology and empty pages should not read trends")
+	}
+	target := testServiceRange + "&page=1&page_size=3&sort=name&order=asc"
+	for range 2 {
+		out := readTestServicePage(t, m, target)
+		if out.Total != 6 || len(out.Items) != 3 || out.Items[2].Name != special {
+			t.Fatalf("page = %+v", out)
+		}
+		for i, want := range []float64{1, 0, 0} {
+			trend := out.Items[i].Trend
+			if len(trend) != 1 || *trend[0][1] != want {
+				t.Fatalf("item %d trend = %+v, want %v, warnings = %+v", i, trend, want, out.Warnings)
+			}
+		}
+	}
+	if queries.Load() != 2 || points.Load() != 4 {
+		t.Fatalf("want one query per dialect and four visible series including overlap, got %d queries and %d points", queries.Load(), points.Load())
+	}
+}
+
+func TestServicePageRetriesPartialTrendsWithoutLosingStaleHistory(t *testing.T) {
+	opts := fresh
+	opts.lastSample = 1790003000
+	healthy := promFixture(opts)
+	opts.errorRateWarning = true
+	partial := promFixture(opts)
+	var ranges atomic.Int32
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/query_range") && ranges.Add(1) == 1 {
+			partial.ServeHTTP(w, r)
+			return
+		}
+		healthy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(prom.Close)
+	m := newModule(prom.URL, "", "")
+	target := testServiceRange + "&page=1&q=shop-web"
+	for i, want := range []int{0, 2, 2} {
+		out := readTestServicePage(t, m, target)
+		if len(out.Items) != 1 {
+			t.Fatalf("expected one filtered item: %+v", out)
+		}
+		item := out.Items[0]
+		warned := slices.ContainsFunc(out.Warnings, func(c cause) bool { return c.Code == "error_trend_unavailable" })
+		if warned != (i == 0) || item.Trend == nil || len(item.Trend) != want ||
+			item.Status != statusUnknown || item.RPS != nil {
+			t.Fatalf("attempt %d: %+v", i, out)
+		}
+	}
+	if ranges.Load() != 2 {
+		t.Fatalf("expected retry and a cache hit, got %d range queries", ranges.Load())
+	}
+	full := readTestServicePage(t, m, testServiceRange+"&include_names=1")
+	if len(full.Items) != 4 || !slices.ContainsFunc(full.Items, func(item serviceResult) bool {
+		return item.Name == "shop-web" && len(item.Trend) == 2
+	}) {
+		t.Fatalf("unpaginated response should retain full trends: %+v", full)
 	}
 }
