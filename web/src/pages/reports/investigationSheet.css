@@ -104,7 +104,7 @@
 }
 
 @media screen {
-  .report-investigation-sheet {
+  .report-with-outline {
     scroll-margin-block-start: calc(var(--report-toolbar, 0px) + 8px);
   }
   .report-outline {
@@ -112,13 +112,28 @@
     inset-block-start: var(--report-toolbar, 0px);
     z-index: 10;
     display: flex;
-    gap: 20px;
     min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: thin;
     border-bottom: 1px solid var(--color-line);
     background: var(--color-panel);
   }
+  .report-outline-tabs {
+    position: relative;
+    display: flex;
+    gap: 20px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .report-reader [data-block-type="text"] [data-dash-body] {
+    max-width: 76ch;
+    overflow-wrap: anywhere;
+  }
+  .report-reader:lang(zh) [data-block-type="text"] [data-dash-body] { max-width: 52em; }
+  .report-reader [data-block-type="text"] [data-dash-natural] .space-y-1 {
+    font-size: 14px;
+    line-height: 1.75;
+    color: var(--color-fg);
+  }
+  .report-reader [data-block-type="text"] span.block:empty { height: 0.5em; }
   .report-outline button {
     flex: none;
     max-width: 16em;
@@ -144,12 +159,12 @@
     outline: 2px solid var(--color-accent-fg);
     outline-offset: -2px;
   }
-  .report-investigation-sheet .report-dash-grid > section[data-block-key],
+  .report-with-outline .report-dash-grid > section[data-block-key],
   .report-investigation-sheet :focus-visible {
     scroll-margin-block-start: calc(var(--report-toolbar, 0px) + 56px);
   }
   @container dash (max-width: 560px) {
-    .report-outline { gap: 16px; }
+    .report-outline-tabs { gap: 16px; }
     .report-investigation-sheet [data-block-type="timeline"] [data-event-at] { min-height: 32px; }
   }
 }

@@ -1,8 +1,10 @@
+import { List } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ResolvedBlock } from '../types';
 
-export function ReportOutline({ blocks, focusBlock }: {
+export function ReportOutline({ blocks, investigation, focusBlock }: {
+  investigation: boolean;
   blocks: { block: ResolvedBlock }[];
   focusBlock: (key: string) => void;
 }) {
@@ -18,13 +20,19 @@ export function ReportOutline({ blocks, focusBlock }: {
     timeline: t('blocks.defaultTitle.timeline'),
   };
   const sections = blocks.filter(({ block }) => block.type !== 'callout' || block.fold);
-  const firstChart = sections.find(({ block }) => block.type === 'chart')?.block;
+  const firstChart = investigation ? sections.find(({ block }) => block.type === 'chart')?.block : undefined;
+  const entries = sections.flatMap(({ block }) => {
+    if (firstChart && block.type === 'chart' && block !== firstChart) return [];
+    const label = block === firstChart ? t('blocks.defaultTitle.chart')
+      : (investigation && labels[block.key]) || block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
+    return [{ key: block.key, label }];
+  });
 
   useEffect(() => {
     const bar = nav.current;
     const sheet = bar?.parentElement;
     if (!bar || !sheet) return;
-    const targets = Array.from(sheet.querySelectorAll<HTMLElement>('.report-dash-grid > [data-block-key]'));
+    const targets = Array.from(sheet.querySelectorAll<HTMLElement>('.report-dash-grid > section[data-block-key]'));
     let frame = 0;
     const update = () => {
       frame = 0;
@@ -38,7 +46,9 @@ export function ReportOutline({ blocks, focusBlock }: {
           const bounds = el.getBoundingClientRect();
           return bounds.top <= edge && bounds.bottom > edge;
         });
-      setCurrent(active?.dataset.blockType === 'chart' ? firstChart?.key ?? '' : active?.dataset.blockKey ?? '');
+      const key = firstChart && active?.dataset.blockType === 'chart' ? firstChart.key : active?.dataset.blockKey;
+      // Keep the preceding section active in the gutter between cards.
+      if (key || !targets.length || targets[0].getBoundingClientRect().top > edge) setCurrent(key ?? '');
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
     const observer = new ResizeObserver(schedule);
@@ -54,7 +64,7 @@ export function ReportOutline({ blocks, focusBlock }: {
   }, [blocks, firstChart]);
 
   useEffect(() => {
-    const bar = nav.current;
+    const bar = nav.current?.querySelector<HTMLElement>('.report-outline-tabs');
     const button = bar?.querySelector<HTMLElement>('[aria-current]');
     if (!bar || !button) return;
     const left = button.offsetLeft;
@@ -66,26 +76,33 @@ export function ReportOutline({ blocks, focusBlock }: {
   const overview = () => {
     const sheet = nav.current?.parentElement;
     if (!sheet) return;
-    sheet.querySelector('header')?.focus({ preventScroll: true });
+    (sheet.querySelector<HTMLElement>(':scope > header') ?? sheet).focus({ preventScroll: true });
     sheet.scrollIntoView({ block: 'start' });
   };
 
   return (
     <nav ref={nav} aria-label={t('detail.outline')} className="report-outline print:hidden" data-export-hide="">
-      <button type="button" data-section-target="" aria-current={!current ? 'location' : undefined} onClick={overview}>
-        {t('detail.overview')}
-      </button>
-      {sections.map(({ block }) => {
-        if (block.type === 'chart' && block !== firstChart) return null;
-        const label = block.type === 'chart' ? t('blocks.defaultTitle.chart')
-          : labels[block.key] || block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
-        return (
-          <button key={block.key} type="button" data-section-target={block.key} title={label}
-            aria-current={block.key === current ? 'location' : undefined} onClick={() => focusBlock(block.key)}>
+      {entries.length > 4 && (
+        <label className="relative grid w-10 shrink-0 place-items-center text-muted hover:text-fg focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent">
+          <List size={16} aria-hidden />
+          <select aria-label={t('detail.outline')} className="absolute inset-0 w-full cursor-pointer opacity-0"
+            value={current} onChange={event => event.target.value ? focusBlock(event.target.value) : overview()}>
+            <option value="">{t('detail.overview')}</option>
+            {entries.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+      )}
+      <div className="report-outline-tabs">
+        <button type="button" data-section-target="" aria-current={!current ? 'location' : undefined} onClick={overview}>
+          {t('detail.overview')}
+        </button>
+        {entries.map(({ key, label }) => (
+          <button key={key} type="button" data-section-target={key} title={label}
+            aria-current={key === current ? 'location' : undefined} onClick={() => focusBlock(key)}>
             {label}
           </button>
-        );
-      })}
+        ))}
+      </div>
     </nav>
   );
 }

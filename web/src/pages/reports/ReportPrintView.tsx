@@ -93,7 +93,7 @@ export function ReportPrintView({
     return () => ro.disconnect();
   }, [layout]);
 
-  const exportData = exportQuery.data;
+  const exportData = exportQuery.isSuccess ? exportQuery.data : undefined;
   const lang = exportData?.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
   const effectiveTz = exportData
     ? resolveExportTimezone(exportData.timezone, exportData.snapshot.timezone, siteTz)
@@ -238,9 +238,8 @@ export function ReportPrintView({
     !isVersionUnavailable &&
     (backTo === `/reports/${pageId}` ||
       (cachedDetail ? version >= cachedDetail.current_version : version <= 1));
-  const reportTitle =
-    exportDoc?.cover.title ||
-    (cachedDetail ? resolveLabel(cachedDetail.title_key, cachedDetail.title) : '');
+  const reportTitle = exportDoc?.cover.title ||
+    (!hasError && cachedDetail?.version === version ? resolveLabel(cachedDetail.title_key, cachedDetail.title) : '');
 
   return (
     <div

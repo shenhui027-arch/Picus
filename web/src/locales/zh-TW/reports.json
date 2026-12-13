@@ -519,8 +519,8 @@
     "fieldPoints": "關鍵要點",
     "numericChanges": "數值變化",
     "identicalVersionsHint": "請選擇兩個不同的版本檢視變更內容。",
-    "unchangedBadge": "{{count}} 塊未變化",
-    "unchangedSummary": "{{count}} 個未變化區塊（已摺疊）",
+    "unchangedBadge": "其他可見區塊 {{count}}",
+    "unchangedSummary": "對比版本的其他可見區塊（{{count}}）",
     "showUnchanged": "展開檢視",
     "expandBlock": "展開區塊",
     "movedFromTo": "#{{from}} → #{{to}}",
@@ -541,7 +541,8 @@
       "changed": "~{{count}} 內容變化",
       "moved": "↕{{count}} 移動"
     },
-    "emptyFiltered": "當前篩選條件下沒有對應的變更積木塊"
+    "emptyFiltered": "當前篩選條件下沒有對應的變更積木塊",
+    "unchangedParagraphs": "{{count}} 段內容未變"
   },
   "subscription": {
     "subscribe": "訂閱",
@@ -634,22 +635,26 @@
     "readOnlyVisibility": "僅建立者或管理員可修改",
     "visibility": {
       "private": "僅自己與管理員",
-      "privateHint": "只在你的畫廊與詳情中可見，不向平台其他成員公開。",
+      "privateHint": "僅報告建立者和管理員可檢視。",
       "platform": "平台內公開",
-      "platformHint": "平台所有登入使用者都能檢視此報告快照。"
+      "platformHint": "平台成員登入後可檢視權限範圍內的內容。"
     },
     "updated": {
       "private": "已設為僅自己與管理員可見",
       "platform": "已設為平台內公開"
     },
     "updateFailed": "更新可見範圍失敗",
-    "latestLink": "永久連結（始終指向最新）",
-    "versionLink": "版本快照連結",
+    "latestLink": "閱讀連結 · 始終開啟最新版",
+    "versionLink": "閱讀連結 · 固定版本（保留期內可用）",
     "copyLink": "複製連結",
     "copyVersionLink": "複製版本連結",
     "sourceObjectHint": "這份報告由平台實體自動生成",
     "openSource": "前往原物件",
-    "done": "完成"
+    "done": "完成",
+    "apply": "更新可見範圍",
+    "accessHint": "當前受眾為{{audience}}。收件人需登入並具備存取權限，複製連結不會更改權限。",
+    "reading": "閱讀模式 · v{{version}}",
+    "openReport": "開啟完整報告"
   },
   "restore": {
     "trigger": "恢復已刪除",
