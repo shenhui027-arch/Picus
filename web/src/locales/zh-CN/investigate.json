@@ -5,7 +5,7 @@
     "queued": "排队中",
     "retrying": "排队重试中",
     "investigating": "调查中",
-    "awaiting_review": "待确认",
+    "awaiting_review": "待人工确认",
     "confirmed": "已确认",
     "rejected": "已否定",
     "inconclusive": "未能得出结论",
@@ -175,7 +175,6 @@
       "finishedAt": "完成于 {{time}}"
     }
   },
-  "candidateNotice": "该结论为候选，需人工确认。",
   "viewProcess": "查看调查过程",
   "onlyFailedCalls": "仅看异常调用",
   "review": {
@@ -429,6 +428,9 @@
     },
     "firstFailure": "最先出问题",
     "onset": "最早变化",
+    "compareCandidates": "对比 {{count}} 个候选",
+    "mixedEvidence": "有支持和反对证据",
+    "refuted": "算法首选已被反证推翻",
     "supports": "支持",
     "against": "反对",
     "refutation": "推翻尝试",

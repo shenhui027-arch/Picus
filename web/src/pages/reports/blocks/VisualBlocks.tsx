@@ -7,6 +7,7 @@ import { dayKey, formatClock, formatDateTime } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
 import { Badge, CopyButton, Expand, Tooltip, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
+import { hasMixedEvidence } from '../../investigate/RcaEvidence';
 import { formatSpan } from '../../investigate/format';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
@@ -83,7 +84,7 @@ function RcaCandidateRow({
   const barPct = barVal !== null && maxBar > 0 ? Math.max(8, Math.round((barVal / maxBar) * 100)) : 0;
 
   const statusTone: Tone =
-    item.status === 'adopted' ? 'ok' : item.status === 'excluded' ? 'neutral' : 'warn';
+    item.status === 'adopted' ? 'accent' : item.status === 'excluded' ? 'neutral' : 'warn';
   const statusLabel =
     item.status === 'adopted'
       ? t('ranking.adopted')
@@ -109,7 +110,7 @@ function RcaCandidateRow({
   const headerInner = (
     <>
       <span className="w-4 shrink-0 text-[12px] tabular-nums lining-nums text-dim">{index + 1}</span>
-      <span className="max-w-[180px] truncate font-mono text-[13px] font-semibold text-fg">
+      <span className="min-w-0 max-w-full break-all font-mono text-[13px] font-semibold text-fg">
         {item.object ?? tInv('unknown')}
       </span>
       {item.kind && (
@@ -121,11 +122,7 @@ function RcaCandidateRow({
             <div
               className={cx(
                 'h-full rounded-full transition-[width] motion-base',
-                item.status === 'adopted'
-                  ? 'bg-ok'
-                  : item.status === 'excluded'
-                    ? 'bg-dim/70'
-                    : 'bg-accent-fg',
+                item.status === 'excluded' ? 'bg-dim/70' : 'bg-accent-fg',
               )}
               style={{ width: `${barPct}%` }}
             />
@@ -143,7 +140,7 @@ function RcaCandidateRow({
                   key={dim}
                   className={cx(
                     'size-1.5 rounded-full',
-                    known ? (item.status === 'adopted' ? 'bg-ok' : 'bg-accent-fg') : 'bg-line-strong',
+                    known ? 'bg-accent-fg' : 'bg-line-strong',
                   )}
                 />
               );
@@ -160,6 +157,7 @@ function RcaCandidateRow({
           </div>
         )}
       </div>
+      {hasMixedEvidence(item) && <Badge tone="warn">{tInv('mixedEvidence')}</Badge>}
       <Badge tone={statusTone}>{statusLabel}</Badge>
       {!staticMode && hasDetails && (
         <ChevronRight

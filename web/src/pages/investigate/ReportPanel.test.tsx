@@ -76,6 +76,34 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   expect(confirmed).toContain(i18n.t('investigate:panel.humanConfirmed'));
 });
 
+it('links the latest ranked evidence and a refuted first choice without confirming a candidate', () => {
+  const client = new QueryClient();
+  client.setQueryData(['me'], { role: 'viewer' });
+  client.setQueryData(['investigate', 'incident', '24'], {
+    report: {
+      id: 90, incident_id: 24, status: 'awaiting_review', run_id: 505, reason_code: '', root_cause: 'Pool exhausted',
+      candidate: 'C2', refutation_checks: [{ check: 'Check upstream', result: 'refuted', refs: ['E1'] }],
+      created_at: '2026-11-01T08:05:00Z', tool_calls: 2, duration_ms: 300,
+    },
+    history: [], auto: { model_configured: true },
+  });
+  client.setQueryData(['investigate', 'steps', 90, 'tool', 'get_rca_candidates'], {
+    status: 'ok', full_result: JSON.stringify({ verdict: 'candidates', candidates: [
+      { id: 'C1', object: 'cache', supports: ['Slow'], against: ['Recovered before the incident'] },
+      { id: 'C2', object: 'pool', supports: ['Queue growth'] },
+    ] }),
+  });
+  const html = renderPanel(client, 24);
+  const summary = html.slice(0, html.indexOf('</nav>'));
+  expect(summary).toContain(i18n.t('investigate:status.awaiting_review'));
+  expect(summary).toContain(i18n.t('investigate:rca.compareCandidates', { count: 2 }));
+  expect(summary).toContain('cache');
+  expect(summary).toContain(i18n.t('investigate:rca.mixedEvidence'));
+  expect(summary).toContain(i18n.t('investigate:rca.refuted'));
+  expect(html).toContain('id="inv-candidates"');
+  expect(html).not.toContain(i18n.t('investigate:panel.humanConfirmed'));
+});
+
 it('points to available read-only checks without treating an inconclusive investigation as a finding', () => {
   const html = renderReport('viewer', 'inconclusive');
   expect(html).toContain(i18n.t('reports:detail.nextCheck.readOnly'));

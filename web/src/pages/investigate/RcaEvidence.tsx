@@ -35,7 +35,7 @@ interface Candidate {
 /** A service name that stands for services in more than one scope: what is summed by that name is mixed. */
 interface ScopeConflict { service?: string; scopes?: { namespace?: string; environment?: string }[] }
 
-interface CandidatesData extends RcaVerdictData {
+export interface CandidatesData extends RcaVerdictData {
   ambiguous_scope?: ScopeConflict[];
   alert_service?: string;
   baseline_minutes?: number; // set with verdict insufficient_baseline: how much history there was
@@ -275,6 +275,7 @@ function CandidateRow({
           {(candidate.recurring?.earlier?.length ?? 0) > 0 && (
             <Badge tone="warn">{t('recurring', { count: candidate.recurring?.earlier?.length ?? 0 })}</Badge>
           )}
+          {hasMixedEvidence(candidate) && <Badge tone="warn">{t('mixedEvidence')}</Badge>}
           {selected && <Badge tone="accent">{t('selected')}</Badge>}
           {reason !== undefined && <Badge>{t('ruledOut')}</Badge>}
           {!selected && reason === undefined && (
@@ -390,11 +391,31 @@ export function RcaScope({ data }: { data: Pick<CandidatesData, 'affected' | 'ex
   );
 }
 
-/** In the report body, under the root cause: the 5-dimension ranked candidates, which one the report chose, and what was ruled out. */
-export function RcaCandidates({ report, step }: { report: Report; step: Step | null | undefined }) {
+export function hasMixedEvidence(candidate: Candidate) {
+  return Boolean(candidate.supports?.length && candidate.against?.length);
+}
+
+/** Only compare signals attached to the same candidate. A ranking is not a review. */
+export function CandidateLink({ items, onClick }: { items: Candidate[]; onClick: () => void }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
-  const data = useMemo(() => (step ? parseStep<CandidatesData>(step) : null), [step]);
-  if (!data) return null;
+  const mixed = items.find(hasMixedEvidence);
+  if (!items.length) return null;
+  return (
+    <button type="button" onClick={onClick} className="inline-flex min-h-7 max-w-full flex-wrap items-center gap-x-2 text-left text-[13px] font-medium text-accent-fg hover:underline">
+      {items.length > 1 ? t('compareCandidates', { count: items.length }) : !mixed && t('title')}
+      {mixed && (
+        <strong className="min-w-0 font-medium text-warn [overflow-wrap:anywhere]">
+          {mixed.object || mixed.id} {t('mixedEvidence')}
+        </strong>
+      )}
+      <ChevronRight size={13} aria-hidden />
+    </button>
+  );
+}
+
+/** In the report body, under the root cause: the 5-dimension ranked candidates, which one the report chose, and what was ruled out. */
+export function RcaCandidates({ report, data }: { report: Report; data: CandidatesData }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const candidates = data.candidates ?? [];
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
   const ruledOutIndex = new Map((report.ruled_out ?? []).map((item, i) => [item.candidate, i]));
@@ -405,7 +426,7 @@ export function RcaCandidates({ report, step }: { report: Report; step: Step | n
   const maxBar = Math.max(1, ...candidates.map(c => candidateBarScore(c).bar ?? 0));
 
   return (
-    <div className={none && !leads ? 'flex flex-wrap items-baseline gap-x-4 gap-y-1' : 'flex flex-col gap-1.5'}>
+    <div id="inv-candidates" tabIndex={-1} className={none && !leads ? 'flex flex-wrap items-baseline gap-x-4 gap-y-1' : 'flex flex-col gap-1.5'}>
       <h3 className="investigation-heading mb-0">
         {leads ? t('leadsTitle') : none || insufficient ? t('analysisTitle') : t('title')}
         {!none && candidates.length > 0 && <span className="ml-2 text-xs font-normal tabular-nums text-muted">{candidates.length}</span>}
