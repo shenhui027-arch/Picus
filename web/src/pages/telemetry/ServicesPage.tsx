@@ -1,6 +1,7 @@
 import { createContext, memo, startTransition, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Layers, Pause, Play, Plug, RefreshCw, ShieldCheck } from 'lucide-react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { ApiError, errorText } from '../../lib/api';
@@ -16,6 +17,7 @@ import { serviceContext } from './serviceContext';
 import { ServiceTrend } from './ServiceTrend';
 import { ServiceComponents } from './ServiceComponents';
 import { serviceEntriesQuery } from '../devices/api';
+import { assetReturnState, useAssetJump } from '../devices/AssetReturn';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { useAssetFocus, useAssetOrigin, type AssetOrigin } from '../devices/assetOrigin';
 
@@ -78,7 +80,10 @@ const emphasis: Partial<Record<ServiceStatus, string>> = { down: 'font-semibold 
 function ServiceEvidence({ service, range, metrics, timeZone }: Pick<ServiceCellProps, 'service' | 'range' | 'metrics' | 'timeZone'>) {
   const { t } = useTranslation('telemetry');
   const { name, namespace, environment } = service;
-  const scope = { service: name, namespace, environment, from: range.start, to: range.end };
+  const { fixed, pages, jump } = useContext(ServicePages)!;
+  const state = { ...jump, assetRowId: pages.get(identityKey(service)) };
+  const scope = { service: name, namespace, environment, from: fixed?.start, to: fixed?.end };
+  const seconds = range.end - range.start;
   const coverage = useQuery({
     queryKey: ['telemetry', 'apm', 'coverage', name, namespace, environment, range.start, range.end],
     queryFn: () => fetchApmCoverage({ service: name, namespace: namespace || undefined, environment: environment || undefined }, range),
@@ -111,11 +116,11 @@ function ServiceEvidence({ service, range, metrics, timeZone }: Pick<ServiceCell
         </div>
       )}
       <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium text-accent-fg [&_a]:inline-flex [&_a]:items-center pointer-coarse:[&_a]:min-h-11">
-        {metrics && <Link to={metricsHref(serviceCallsQuery(metrics, name, namespace, environment), undefined, scope)}>{t('services.check.inbound')}</Link>}
-        {trafficUnknown && metrics && <Link to={metricsHref(serviceSamplesQuery(metrics, name, namespace, environment), undefined, scope)}>{t('services.check.byKind')}</Link>}
-        {historical && <Link to={tracesHref(name, undefined, { ...scope, from: range.end - historyDays * 86400, serviceScope: true })}>{t('services.check.historyTraces', { days: historyDays })}</Link>}
-        <Link to={tracesHref(name, undefined, { ...scope, serviceScope: true })}>{t('services.check.traces')}</Link>
-        <Link to={scopedLogsHref(scope)}>{t('services.check.logs')}</Link>
+        {metrics && <Link state={state} to={metricsHref(serviceCallsQuery(metrics, name, namespace, environment), seconds, scope)}>{t('services.check.inbound')}</Link>}
+        {trafficUnknown && metrics && <Link state={state} to={metricsHref(serviceSamplesQuery(metrics, name, namespace, environment), seconds, scope)}>{t('services.check.byKind')}</Link>}
+        {historical && <Link state={state} to={tracesHref(name, undefined, { ...scope, from: range.end - historyDays * 86400, to: range.end, serviceScope: true })}>{t('services.check.historyTraces', { days: historyDays })}</Link>}
+        <Link state={state} to={tracesHref(name, seconds, { ...scope, serviceScope: true })}>{t('services.check.traces')}</Link>
+        <Link state={state} to={scopedLogsHref(scope, seconds)}>{t('services.check.logs')}</Link>
       </div>
       {trafficUnknown && <div><ServiceDrawerButton instrumentation /></div>}
       {result ? (
@@ -225,7 +230,7 @@ function StatCell({ label, value, sub, tone }: { label: string; value: ReactNode
 }
 
 /** The traced services at a glance: how many and how they are, total traffic, overall error rate, the slowest. */
-function ServiceStats({ data }: { data: ServicePage }) {
+const ServiceStats = memo(function ServiceStats({ data }: { data: ServicePage }) {
   const { t } = useTranslation('telemetry');
   const { count, rps, error_rate: errorRate, busiest, worst, worst_error_rate: worstRate, slowest, p99_seconds: p99 } = data.stats;
   const { down = 0, degraded = 0 } = data.status_counts;
@@ -251,22 +256,33 @@ function ServiceStats({ data }: { data: ServicePage }) {
       <StatCell label={t('services.stats.p99')} value={p99 === null ? '—' : formatDuration(p99 * 1000)} sub={slowest || undefined} />
     </section>
   );
-}
+});
 
 // The asset lookup finishes after the metrics. Only links need to re-render when it resolves.
-const ServicePages = createContext<{ pages: ReadonlyMap<string, number>; from: string; search: string; fixed?: TimeRange } | null>(null);
+const ServicePages = createContext<{ pages: ReadonlyMap<string, number>; from: string; search: string; fixed?: TimeRange; jump: ReturnType<typeof useAssetJump> } | null>(null);
 
 function ServiceLink({ service, seconds }: { service: ServiceSummary; seconds: number }) {
   const { name, namespace, environment } = service;
-  const { pages, from, search, fixed } = useContext(ServicePages)!;
+  const { pages, from, search, fixed, jump } = useContext(ServicePages)!;
   const id = pages.get(identityKey(service));
   return (
     <Link
       to={id ? `/services/${id}?${search}` : tracesHref(name, seconds, { namespace, environment, serviceScope: true, from: fixed?.start, to: fixed?.end })}
-      state={id ? { from, rowId: id } : undefined}
+      state={id ? { from, rowId: id } : jump}
       className="min-w-0 font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg"
     >{name}</Link>
   );
+}
+
+// Grafana configuration can arrive after the metrics. Only insert the links at that point.
+const ServiceGrafana = createContext<TelemetryConfig | undefined>(undefined);
+
+function ServiceGrafanaLink({ service, metrics, range }: { service: ServiceSummary; metrics: TraceMetricNames; range: TimeRange }) {
+  const config = useContext(ServiceGrafana);
+  return config ? (
+    <GrafanaExploreLink compact config={config} source="prometheus" range={range}
+      query={serviceCallsQuery(metrics, service.name, service.namespace, service.environment, false)} />
+  ) : null;
 }
 
 interface ServiceCellProps {
@@ -275,16 +291,19 @@ interface ServiceCellProps {
   trendWindow?: ServiceTrendWindow;
   metrics?: TraceMetricNames;
   timeZone?: string;
-  config?: TelemetryConfig;
   assistantRange: ReturnType<typeof rangeToIso>;
-  labels: Record<'requests' | 'errorRate' | 'p99' | 'instances' | 'dependencies' | 'noDependencies', string>;
+  labels: Record<'requests' | 'errorRate' | 'p99' | 'instances' | 'dependencies' | 'noDependencies' | 'instancesHint' | 'demo', string> & {
+    t: TFunction<'telemetry'>;
+    statuses: Record<ServiceStatusKey, string>;
+  };
 }
 
 /** Keep a native keyboard trigger until the first activation, then let Radix own focus and dismissal. */
-function ServiceStatusButton({ service, range, metrics, timeZone }: Pick<ServiceCellProps, 'service' | 'range' | 'metrics' | 'timeZone'>) {
-  const { t } = useTranslation('telemetry');
+function ServiceStatusButton({ service, range, metrics, timeZone, labels }: Pick<ServiceCellProps, 'service' | 'range' | 'metrics' | 'timeZone' | 'labels'>) {
+  const { t, statuses } = labels;
   const [activated, setActivated] = useState(false);
-  const trafficUnknown = serviceStatusKey(service) === 'trafficUnknown';
+  const status = serviceStatusKey(service);
+  const trafficUnknown = status === 'trafficUnknown';
   const mounted = useKept(activated || null);
   const { reason_code: code, reason_params: params } = service;
   const reason = code && t(`services.reasons.${serviceReasonKey(code, params)}`, { ...reasonValues(params, timeZone), defaultValue: code });
@@ -298,7 +317,7 @@ function ServiceStatusButton({ service, range, metrics, timeZone }: Pick<Service
     >
       <span className="sr-only">{t('services.check.label', { name: service.name })}</span>
       <Badge tone={statusTones[service.status]} className="min-w-[min(5rem,100%)] max-w-full whitespace-normal text-balance">
-        {t(`services.status.${serviceStatusKey(service)}`)}
+        {statuses[status]}
         <ChevronDown size={12} aria-hidden className="shrink-0 motion-fast transition-transform group-data-[state=open]/status:rotate-180" />
       </Badge>
       {reason && <span className={`text-balance text-xs text-muted [overflow-wrap:anywhere] ${repeated ? '@[640px]:sr-only' : ''}`}>{reason}</span>}
@@ -310,7 +329,7 @@ function ServiceStatusButton({ service, range, metrics, timeZone }: Pick<Service
         {button}
         {mounted && (
           <Drawer open={activated} onClose={() => setActivated(false)} width="w-[min(28rem,100vw)]"
-            title={t('services.status.trafficUnknown')} meta={<span className="text-sm text-muted">{reason}</span>}>
+            title={statuses.trafficUnknown} meta={<span className="text-sm text-muted">{reason}</span>}>
             <ServiceEvidence service={service} range={range} metrics={metrics} timeZone={timeZone} />
           </Drawer>
         )}
@@ -329,8 +348,8 @@ function ServiceStatusButton({ service, range, metrics, timeZone }: Pick<Service
   );
 }
 
-const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, metrics, timeZone, config, assistantRange, labels }: ServiceCellProps) {
-  const { t } = useTranslation('telemetry');
+const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, metrics, timeZone, assistantRange, labels }: ServiceCellProps) {
+  const { t } = labels;
   const rps = service.rps === null ? '—' : t('services.rate', { value: rateNumber(service.rps) });
   const errors = service.error_rate === null ? '—' : formatPercent(service.error_rate);
   const p99 = service.p99_seconds === null ? '—' : formatDuration(service.p99_seconds * 1000);
@@ -341,11 +360,8 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
       <Td>
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
           <ServiceLink service={service} seconds={range.end - range.start} />
-          {service.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
-          {metrics && config && (
-            <GrafanaExploreLink compact config={config} source="prometheus" range={range}
-              query={serviceCallsQuery(metrics, service.name, service.namespace, service.environment, false)} />
-          )}
+          {service.environment === 'demo' && <StatusPill tone="info">{labels.demo}</StatusPill>}
+          {metrics && <ServiceGrafanaLink service={service} metrics={metrics} range={range} />}
           <span className="-my-1 shrink-0 [@media(hover:hover)]:opacity-0 motion-fast transition-opacity [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
             <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: assistantRange }} />
           </span>
@@ -359,13 +375,13 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
         <div className="text-xs text-muted @[800px]:hidden">{labels.instances} {instances}</div>
         {service.dependencies.length > 0 && <div className="text-xs text-muted @[1000px]:hidden">{labels.dependencies} <Dependencies service={service} /></div>}
       </Td>
-      <Td className="text-center"><ServiceStatusButton key={serviceStatusKey(service)} service={service} range={range} metrics={metrics} timeZone={timeZone} /></Td>
+      <Td className="text-center"><ServiceStatusButton key={serviceStatusKey(service)} labels={labels} service={service} range={range} metrics={metrics} timeZone={timeZone} /></Td>
       <Metric value={service.rps}>{rps}</Metric>
       <Metric value={service.error_rate} highlight={service.reason_code === 'error_rate' ? service.status : undefined}>{errors}</Metric>
       <Metric value={service.p99_seconds} highlight={service.reason_code === 'slow_p99' ? service.status : undefined}>{p99}</Metric>
       <Td className="hidden @[1000px]:table-cell"><ServiceTrend service={service} range={range} trendWindow={trendWindow} timeZone={timeZone} /></Td>
       <Td className="hidden text-right @[800px]:table-cell">
-        {service.instances === null ? <Tooltip content={t('services.instancesHint')}><span className="text-dim">—</span></Tooltip> : instances}
+        {service.instances === null ? <Tooltip content={labels.instancesHint}><span className="text-dim" aria-label={labels.instancesHint}>—</span></Tooltip> : instances}
       </Td>
       <Td className="hidden text-muted @[1000px]:table-cell">
         {service.dependencies.length ? <Dependencies service={service} /> : <span className="text-dim">{labels.noDependencies}</span>}
@@ -375,10 +391,14 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
 });
 
 // Resolving asset links should not render the filters, statistics and table header again.
-const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metrics, timeZone, config, origin, placeholder, frozen }:
+const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metrics, timeZone, origin, placeholder, frozen }:
   Omit<ServiceCellProps, 'service' | 'assistantRange' | 'labels'> & { rows: ServiceSummary[]; origin: AssetOrigin; placeholder: boolean; frozen: boolean }) {
   const { t } = useTranslation('telemetry');
   const labels = useMemo(() => ({
+    t,
+    statuses: Object.fromEntries(serviceStatusKeys.map(key => [key, t(`services.status.${key}`)])) as Record<ServiceStatusKey, string>,
+    instancesHint: t('services.instancesHint'),
+    demo: t('common.demo'),
     requests: t('services.table.requests'),
     errorRate: t('services.table.errorRate'),
     p99: t('services.table.p99'),
@@ -400,37 +420,28 @@ const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metric
     } else {
       context.set('range', String(range.end - range.start));
     }
-    return { pages, from: pathname + search, search: context.toString(), fixed };
+    return { pages, from: pathname + search, search: context.toString(), fixed, jump: assetReturnState(pathname, search) };
   }, [pages, pathname, search, frozen, range]);
 
-  // Keep the first paint small, then let React yield to input while mounting the remaining charts and controls.
-  const [limit, setLimit] = useState(5);
-  useEffect(() => {
-    if (limit >= rows.length) return;
-    startTransition(() => setLimit(rows.length));
-  }, [limit, rows.length]);
-  useAssetFocus(origin, !placeholder && !!entries.data && limit >= rows.length);
+  useAssetFocus(origin, !placeholder && !!entries.data);
   return (
     <ServicePages.Provider value={links}>
-      {rows.slice(0, limit).map((service, index) => {
+      {rows.map((service, index) => {
         const key = keys[index];
         return (
           <Tr key={key} data-asset-row={pages.get(key)} className="group align-middle">
             <ServiceCells service={service} range={range} trendWindow={trendWindow} metrics={metrics} timeZone={timeZone}
-              config={config} assistantRange={assistantRange} labels={labels} />
+              assistantRange={assistantRange} labels={labels} />
           </Tr>
         );
       })}
-      {/* Reserve the remaining compact rows so pagination doesn't flash into the first viewport. */}
-      {limit < rows.length && (
-        <tr aria-hidden><td colSpan={8} style={{ height: (rows.length - limit) * 51 }} /></tr>
-      )}
     </ServicePages.Provider>
   );
 });
 
 function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const { search: query } = useLocation();
+  const jump = useAssetJump();
   const telemetry = useTelemetryConfig().data;
   const config = telemetry?.grafana_url && telemetry.explore.prometheus ? telemetry : undefined;
   const { t } = useTranslation('telemetry');
@@ -521,6 +532,8 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const shownStart = trendWindow ? trendWindow.start_ms / 1000 : range.start;
   const shownEnd = trendWindow ? trendWindow.end_ms / 1000 : range.end;
   const shownRange = useMemo(() => ({ start: shownStart, end: shownEnd }), [shownStart, shownEnd]);
+  const frozen = !!fixed || !!snapshot;
+  const shownSeconds = shownEnd - shownStart;
   const traceMetrics = data?.trace_metrics;
   const rows = data?.items ?? [];
   const [showNamespaces, setShowNamespaces] = useState(false);
@@ -658,7 +671,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
           {ready && <div className={`grid gap-3 ${summaryColumns}`}>
             <ServiceStats data={data} />
             {showComponents && (
-              <ServiceComponents items={data.components} counts={data.component_counts} search={settled} onlyAbnormal={onlyAbnormal} seconds={seconds} />
+              <ServiceComponents items={data.components} counts={data.component_counts} search={settled} onlyAbnormal={onlyAbnormal} />
             )}
           </div>}
 
@@ -668,7 +681,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                 <p key={warning.code}>{t(`services.warnings.${warning.code}`, { ...warningValues(warning.params), defaultValue: warning.code })}</p>
               ))}
               <div className="mt-1 flex flex-wrap gap-x-4 text-accent-fg">
-                {data.requests_query && <Link to={metricsHref(data.requests_query, undefined, { from: shownStart, to: shownEnd })}>{t('services.check.metrics')}</Link>}
+                {data.requests_query && <Link state={jump} to={metricsHref(data.requests_query, shownSeconds, frozen ? { from: shownStart, to: shownEnd } : undefined)}>{t('services.check.metrics')}</Link>}
                 <button type="button" onClick={manualRefresh}>{t('common.retry')}</button>
               </div>
             </div>
@@ -702,8 +715,10 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                 </Tr>
               </THead>
               <TBody inert={services.isPlaceholderData && (data.page !== filters.page || settled !== filters.q)}>
-                <ServiceRows key={data.page} rows={rows} range={shownRange} frozen={!!fixed || !!snapshot} trendWindow={trendWindow} metrics={traceMetrics} timeZone={timeZone}
-                  config={config} origin={origin} placeholder={services.isPlaceholderData} />
+                <ServiceGrafana.Provider value={config}>
+                  <ServiceRows rows={rows} range={shownRange} frozen={frozen} trendWindow={trendWindow} metrics={traceMetrics} timeZone={timeZone}
+                    origin={origin} placeholder={services.isPlaceholderData} />
+                </ServiceGrafana.Provider>
               </TBody>
             </Table>
           </Panel>

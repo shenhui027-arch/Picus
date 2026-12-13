@@ -1,10 +1,13 @@
-import { memo, useState } from 'react';
+import { createContext, memo, useContext, useState } from 'react';
 import { Activity, ChevronDown, ChevronRight, Cpu, Database, FileText, Gauge, TriangleAlert, Workflow, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
+import { useAssetJump } from '../devices/AssetReturn';
+import { serviceContext } from './serviceContext';
+import { defaultRangeSeconds } from './query';
 import { Count, Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, SearchBox, StackBar, StatusPill, Tooltip, type Tone } from '../../ui';
 import { compareInstanceIdentity, componentAbnormal, componentRoleOrder, groupComponents, instancesByName, type NamedInstances } from './components';
-import { metricsHref, quoted, scopedLogsHref } from './links';
+import { metricsHref, observationWindow, quoted, scopedLogsHref } from './links';
 import { useComponentInstanceDetails, type ComponentCounts, type ComponentRole, type LivenessCheck, type ServiceComponent } from './servicesApi';
 
 const livenessTones: Record<ServiceComponent['liveness'], Tone> = { up: 'ok', partial: 'warn', down: 'bad', unknown: 'neutral' };
@@ -40,8 +43,10 @@ function Liveness({ component }: { component: ServiceComponent }) {
 }
 
 const maxShownPlaces = 2;
+const ComponentSearch = createContext('');
 
 function Places({ places }: { places: ServiceComponent['places'] }) {
+  const search = useContext(ComponentSearch);
   if (places.length === 0) return <span className="text-dim">—</span>;
   const shown = places.slice(0, maxShownPlaces);
   const more = places.length - shown.length;
@@ -49,7 +54,7 @@ function Places({ places }: { places: ServiceComponent['places'] }) {
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
       {shown.map(place => (
         place.device_id ? (
-          <Link key={place.name} to={`/devices/hosts/${place.device_id}`} className="motion-fast truncate font-mono text-xs text-fg transition-colors hover:text-accent-fg">{place.name}</Link>
+          <Link key={place.name} to={`/devices/hosts/${place.device_id}${search}`} className="motion-fast truncate font-mono text-xs text-fg transition-colors hover:text-accent-fg">{place.name}</Link>
         ) : (
           <span key={place.name} className="truncate font-mono text-xs text-muted">{place.name}</span>
         )
@@ -78,6 +83,7 @@ function Evidence({ component }: { component: ServiceComponent }) {
 const iconLink = 'motion-fast inline-flex size-7 items-center justify-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg';
 
 function InstanceMenuItems({ instances }: { instances: NamedInstances['instances'] }) {
+  const search = useContext(ComponentSearch);
   const details = useComponentInstanceDetails(instances);
   const identified = instances.map((instance, index) => {
     const detail = details[index].data?.instance;
@@ -90,7 +96,7 @@ function InstanceMenuItems({ instances }: { instances: NamedInstances['instances
     const identity = [host, address].filter(Boolean).join(' · ');
     return (
       <DropdownMenuItem key={id} asChild className="justify-between font-mono">
-        <Link to={`/devices/middleware/${id}`}>
+        <Link to={`/devices/middleware/${id}${search}`}>
           {identity && <span className="min-w-0 break-all">{identity}</span>}
           <span className="shrink-0 text-xs tabular-nums text-muted">#{id}</span>
         </Link>
@@ -101,6 +107,7 @@ function InstanceMenuItems({ instances }: { instances: NamedInstances['instances
 
 function InstanceChip({ group: { name, instances }, monitor = false }: { group: NamedInstances; monitor?: boolean }) {
   const { t } = useTranslation('telemetry');
+  const search = useContext(ComponentSearch);
   const Icon = monitor ? Gauge : Database;
   const hint = t(monitor ? 'services.components.monitorsHint' : 'services.components.middleware');
   const label = <><Icon size={11} aria-hidden />{monitor ? t('services.components.monitors', { name }) : name}</>;
@@ -111,7 +118,7 @@ function InstanceChip({ group: { name, instances }, monitor = false }: { group: 
   if (instances.length === 1) {
     return (
       <Tooltip content={hint}>
-        <Link to={`/devices/middleware/${instances[0].id}`} className={className}>{label}</Link>
+        <Link to={`/devices/middleware/${instances[0].id}${search}`} className={className}>{label}</Link>
       </Tooltip>
     );
   }
@@ -136,7 +143,8 @@ function InstanceChip({ group: { name, instances }, monitor = false }: { group: 
   );
 }
 
-function Row({ component, seconds }: { component: ServiceComponent; seconds: number }) {
+function Row({ component, time, jump }: { component: ServiceComponent; time: ReturnType<typeof observationWindow>; jump: ReturnType<typeof useAssetJump> }) {
+  const { seconds = defaultRangeSeconds, interval } = time;
   const { t } = useTranslation('telemetry');
   const abnormal = componentAbnormal(component);
   return (
@@ -170,12 +178,12 @@ function Row({ component, seconds }: { component: ServiceComponent; seconds: num
       <div role="cell" className="flex justify-end">
         {component.evidence.includes('scrape') && (
           <Tooltip content={t('services.components.metrics')}>
-            <Link to={metricsHref(`up{job=${quoted(component.name)}}`, seconds)} aria-label={t('services.components.metrics')} className={iconLink}><Activity size={14} aria-hidden /></Link>
+            <Link state={jump} to={metricsHref(`up{job=${quoted(component.name)}}`, seconds, interval)} aria-label={t('services.components.metrics')} className={iconLink}><Activity size={14} aria-hidden /></Link>
           </Tooltip>
         )}
         {component.evidence.includes('logs') && (
           <Tooltip content={t('services.components.logs')}>
-            <Link to={scopedLogsHref({ service: component.name }, seconds)} aria-label={t('services.components.logs')} className={iconLink}><FileText size={14} aria-hidden /></Link>
+            <Link state={jump} to={scopedLogsHref({ service: component.name, environment: component.environment, ...interval }, seconds)} aria-label={t('services.components.logs')} className={iconLink}><FileText size={14} aria-hidden /></Link>
           </Tooltip>
         )}
       </div>
@@ -200,7 +208,11 @@ const categoryIcons: Record<Category, LucideIcon> = {
 /** Above this many rows the dialog offers its own filter. */
 const filterFrom = 8;
 
-function ComponentTable({ items, seconds }: { items: ServiceComponent[]; seconds: number }) {
+function ComponentTable({ items }: { items: ServiceComponent[] }) {
+  const [params] = useSearchParams();
+  const search = serviceContext(params).toString();
+  const time = observationWindow(params);
+  const jump = useAssetJump();
   const { t } = useTranslation('telemetry');
   return (
     <div className="-mx-4 overflow-x-auto">
@@ -213,14 +225,16 @@ function ComponentTable({ items, seconds }: { items: ServiceComponent[]; seconds
           <span role="columnheader" className="sr-only">{t('services.components.table.links')}</span>
         </div>
         <div role="rowgroup">
-          {items.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} />)}
+          <ComponentSearch.Provider value={search ? `?${search}` : ''}>
+            {items.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} time={time} jump={jump} />)}
+          </ComponentSearch.Provider>
         </div>
       </div>
     </div>
   );
 }
 
-function CategoryDialog({ category, items, seconds, onClose }: { category: Category | null; items: ServiceComponent[]; seconds: number; onClose: () => void }) {
+function CategoryDialog({ category, items, onClose }: { category: Category | null; items: ServiceComponent[]; onClose: () => void }) {
   const { t } = useTranslation('telemetry');
   const [filter, setFilter] = useState('');
   // Keep the last category while the dialog animates out.
@@ -248,7 +262,7 @@ function CategoryDialog({ category, items, seconds, onClose }: { category: Categ
           )}
           {list.length === 0
             ? <p className="py-6 text-center text-[13px] text-muted">{t('services.components.noMatch')}</p>
-            : <ComponentTable items={list} seconds={seconds} />}
+            : <ComponentTable items={list} />}
         </DialogContent>
       )}
     </Dialog>
@@ -316,7 +330,7 @@ function CategoryCell({ category, items, total, onOpen }: { category: Category; 
  * none sinks below a long list: failed liveness first when there is any, then each role. A cell
  * opens its full list in a dialog.
  */
-export const ServiceComponents = memo(function ServiceComponents({ items, counts, search, onlyAbnormal, seconds }: { items: ServiceComponent[]; counts: ComponentCounts; search: string; onlyAbnormal: boolean; seconds: number }) {
+export const ServiceComponents = memo(function ServiceComponents({ items, counts, search, onlyAbnormal }: { items: ServiceComponent[]; counts: ComponentCounts; search: string; onlyAbnormal: boolean }) {
   const { t } = useTranslation('telemetry');
   const [open, setOpen] = useState<Category | null>(null);
   const groups = groupComponents(items, { search, onlyAbnormal });
@@ -343,7 +357,7 @@ export const ServiceComponents = memo(function ServiceComponents({ items, counts
           onOpen={() => setOpen(category)}
         />
       ))}
-      <CategoryDialog category={open} items={open ? lists[open] : []} seconds={seconds} onClose={() => setOpen(null)} />
+      <CategoryDialog category={open} items={open ? lists[open] : []} onClose={() => setOpen(null)} />
     </section>
   );
 });

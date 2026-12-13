@@ -15,8 +15,17 @@ export function projectTrend(trend: ServiceSummary['trend'], range: TimeRange, w
   const end = bounds?.end_ms ?? range.end * 1000;
   const step = bounds && Number.isFinite(bounds.step_seconds) && bounds.step_seconds > 0 ? bounds.step_seconds * 1000 : 0;
   // Older responses have no query cadence. Preserve their timestamps but don't infer continuity.
-  const samples = trend.filter(([ms, value]) => ms >= start && ms <= end && Number.isFinite(value)).sort((a, b) => a[0] - b[0]);
-  const peak = samples.reduce((max, [, value]) => Math.max(max, value), 0);
+  let peak = 0;
+  let sorted = true;
+  let previous = start;
+  const samples = trend.filter(([ms, value]) => {
+    if (!Number.isFinite(ms) || ms < start || ms > end || !Number.isFinite(value)) return false;
+    if (ms < previous) sorted = false;
+    previous = ms;
+    peak = Math.max(peak, value);
+    return true;
+  });
+  if (!sorted) samples.sort((a, b) => a[0] - b[0]);
   const scale = Math.max(peak, 0.05);
   const pixelsPerMs = (width - 4) / (end - start);
   let path = '';
@@ -65,11 +74,14 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const { points, width, height, path, peak, gaps, step } = chart;
-  if (!points.length) return <span role="img" aria-label={t('services.sparkline.empty')} className="text-dim">—</span>;
-
-  const peakLabel = t('services.sparkline.peak', { val: formatPercent(peak) });
-  const coverage = !step ? t('services.sparkline.noStep') : gaps ? t('services.sparkline.gaps') : '';
-  const label = [t('services.sparkline.label', { name: service.name, count: points.length }), peakLabel, coverage].filter(Boolean).join(' · ');
+  const { label, peakLabel, coverage } = useMemo(() => {
+    if (!points.length) return { label: t('services.sparkline.empty') };
+    const peakLabel = t('services.sparkline.peak', { val: formatPercent(peak) });
+    const coverage = !step ? t('services.sparkline.noStep') : gaps ? t('services.sparkline.gaps') : '';
+    const label = [t('services.sparkline.label', { name: service.name, count: points.length }), peakLabel, coverage].filter(Boolean).join(' · ');
+    return { label, peakLabel, coverage };
+  }, [t, points.length, peak, step, gaps, service.name]);
+  if (!points.length) return <span role="img" aria-label={label} className="text-dim">—</span>;
   const last = points.length - 1;
   const cursor = hover ?? focus;
   const selected = cursor === null ? undefined : points[Math.min(cursor, last)];
@@ -93,16 +105,13 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
   if (compact) return plot;
 
   return (
-    <div className="relative flex w-fit cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg"
-      onPointerMove={e => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        setHover(trendIndex(chart, (e.clientX - rect.left) * width / rect.width));
-      }}
+    <div className="relative flex w-fit cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg [&>svg]:pointer-events-none"
+      onPointerMove={e => setHover(trendIndex(chart, e.nativeEvent.offsetX))}
       onPointerLeave={() => setHover(null)}
       onPointerCancel={() => setHover(null)}
     >
       {plot}
-      <input type="range" className="sr-only" min={0} max={last} value={Math.min(focus ?? last, last)}
+      <input type="range" className="pointer-events-none sr-only" min={0} max={last} value={Math.min(focus ?? last, last)}
         aria-label={label} aria-valuetext={focus === null ? undefined : describe(points[Math.min(focus, last)])}
         onFocus={() => setFocus(last)}
         onChange={e => { setHover(null); setFocus(e.currentTarget.valueAsNumber); }}

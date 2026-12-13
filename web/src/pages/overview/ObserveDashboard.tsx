@@ -16,7 +16,7 @@ import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
 import { incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
 import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, useTimeRange } from '../telemetry/common';
-import { fetchServices, identityKey, type ServiceStatus } from '../telemetry/servicesApi';
+import { fetchServices, identityKey, serviceStatusKey, type ServiceStatus } from '../telemetry/servicesApi';
 import { ServiceTrend } from '../telemetry/ServiceTrend';
 import { type GraphQuery, type Layer, type NodeStatus, type TopoEdge, type TopoNode } from '../topology/api';
 import { goneState, layerOrder, severity as topoSeverity } from '../topology/labels';
@@ -64,8 +64,9 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
       return (b.rps ?? -1) - (a.rps ?? -1);
     })
     .slice(0, maxServicesShown), [items]);
-  const entries = useQuery(serviceEntriesQuery(sorted.map(identityKey)));
-  const pageByIdentity = new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id]));
+  const keys = useMemo(() => sorted.map(identityKey), [sorted]);
+  const entries = useQuery(serviceEntriesQuery(keys));
+  const pageByIdentity = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id])), [entries.data]);
   const okCount = sorted.filter(item => item.status === 'ok').length;
   const shownAbnormal = sorted.filter(item => item.status === 'down' || item.status === 'degraded').length;
   const otherCount = Math.max(0, sorted.length - okCount - shownAbnormal);
@@ -103,8 +104,14 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
           <span className="text-right">{t('common:overview.dashboard.latencyP99')}</span>
         </li>
         {sorted.map((service, index) => {
-          const nodeId = pageByIdentity.get(identityKey(service));
-          const to = nodeId ? `/services/${nodeId}` : service.status === 'down' || service.status === 'degraded' ? '/services?status=abnormal' : '/services';
+          const nodeId = pageByIdentity.get(keys[index]);
+          let to = `/services/${nodeId}`;
+          if (!nodeId) {
+            const fallback = new URLSearchParams({ q: service.name });
+            if (service.namespace) fallback.set('namespace', service.namespace);
+            if (service.status === 'down' || service.status === 'degraded') fallback.set('status', 'abnormal');
+            to = `/services?${fallback}`;
+          }
           const meta = [service.namespace, service.environment].filter(Boolean).join(' · ');
           const errClass =
             service.status === 'down'
@@ -113,7 +120,7 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
                 ? 'font-semibold text-warn'
                 : 'text-muted';
           return (
-            <li key={identityKey(service)} className={cx(gridRow, index > 0 && 'border-t border-panel-2')}>
+            <li key={keys[index]} className={cx(gridRow, index > 0 && 'border-t border-panel-2')}>
               <Link
                 to={to}
                 data-quiet-focus
@@ -126,7 +133,7 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
 
                 <TagCell>
                   <StatusPill tone={serviceStatusTone[service.status]}>
-                    {t(`telemetry:services.status.${service.status}`)}
+                    {t(`telemetry:services.status.${serviceStatusKey(service)}`)}
                   </StatusPill>
                 </TagCell>
 
