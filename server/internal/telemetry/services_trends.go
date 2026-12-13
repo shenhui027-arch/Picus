@@ -39,8 +39,12 @@ func serviceTrendQuery(trace traceMetrics, window string, ids []serviceIdentity)
 	return strings.Join(parts, " or ")
 }
 
+func serviceTrendStep(tr timeRange) int {
+	return max(60, (tr.seconds()+29)/30)
+}
+
 func (m *Module) serviceTrends(ctx context.Context, prom v1.API, tr timeRange, dialects traceMetricSet, ids []serviceIdentity) (map[serviceIdentity][]point, error) {
-	step := max(60, (tr.seconds()+29)/30)
+	step := serviceTrendStep(tr)
 	window := promDuration(max(step, 120))
 	read := func(trace traceMetrics) (model.Matrix, error) {
 		matrix, warnings, err := m.rangeMatrix(ctx, prom, serviceTrendQuery(trace, window, ids), tr, step)

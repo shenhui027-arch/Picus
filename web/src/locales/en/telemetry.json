@@ -169,7 +169,11 @@
     "instancesHint": "Instance count comes from the service.instance.id reported with traces",
     "sparkline": {
       "empty": "No trend data",
-      "label": "{{name}} error rate trend",
+      "label_one": "{{name}} error rate trend, {{count}} sample",
+      "label_other": "{{name}} error rate trend, {{count}} samples",
+      "missing": "No sample at this time",
+      "noStep": "Unknown sampling interval, showing points only",
+      "gaps": "Some intervals have no samples",
       "peak": "peak {{val}}"
     },
     "dependencies": {

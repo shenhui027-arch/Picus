@@ -14,8 +14,9 @@ import { useHomeIncidents, type ActiveIncident, type Change, type HomeIncidents 
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
 import { incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
-import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, useTimeRange } from '../telemetry/common';
-import { fetchServices, type ServiceStatus, type ServiceSummary } from '../telemetry/servicesApi';
+import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, useTimeRange, type TimeRange } from '../telemetry/common';
+import { fetchServices, type ServiceStatus, type ServiceSummary, type ServiceTrendWindow } from '../telemetry/servicesApi';
+import { ServiceTrend } from '../telemetry/ServiceTrend';
 import { type GraphQuery, type Layer, type NodeStatus, type TopoEdge, type TopoNode } from '../topology/api';
 import { goneState, layerOrder, severity as topoSeverity } from '../topology/labels';
 import { layerTierTone, tierTokens } from '../topology/map/visual';
@@ -36,13 +37,6 @@ const serviceStatusTone: Record<ServiceStatus, Tone> = {
   unknown: 'neutral',
 };
 
-const sparkColors: Partial<Record<ServiceStatus, string>> = {
-  down: 'stroke-bad',
-  degraded: 'stroke-warn',
-  unknown: 'stroke-line-strong',
-  idle: 'stroke-line-strong',
-};
-
 const maxServicesShown = 30;
 const maxNodesPerLayer = 3;
 const emptyGraphQuery: GraphQuery = {};
@@ -52,35 +46,10 @@ function identityKey(name: string, namespace: string, environment: string): stri
   return JSON.stringify([environment, namespace, name]);
 }
 
-function miniTrendPath(trend: [number, number][]): string {
-  const width = 64;
-  const top = 2;
-  const base = 18;
-  const peak = Math.max(...trend.map(point => point[1]), 0.05);
-  const y = (value: number) => (base - (value / peak) * (base - top)).toFixed(1);
-  if (trend.length === 1) return `M0 ${y(trend[0][1])}H${width}`;
-  return trend
-    .map(([, value], index) => `${index === 0 ? 'M' : 'L'}${((index / (trend.length - 1)) * width).toFixed(1)} ${y(value)}`)
-    .join('');
-}
-
-function MiniSparkline({ service }: { service: ServiceSummary }) {
-  if (service.trend.length === 0) return <span className="text-dim">—</span>;
-  return (
-    <svg aria-hidden width="64" height="20" viewBox="0 0 64 20" fill="none" className="shrink-0">
-      <path d="M0 18h64" className="stroke-line" />
-      <path
-        d={miniTrendPath(service.trend)}
-        className={sparkColors[service.status] ?? 'stroke-ok'}
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 function ServicesHealthPanel({
   items,
+  range,
+  trendWindow,
   total,
   loading,
   error,
@@ -89,6 +58,8 @@ function ServicesHealthPanel({
   pageByIdentity,
 }: {
   items: ServiceSummary[];
+  range: TimeRange;
+  trendWindow?: ServiceTrendWindow;
   total: number;
   loading: boolean;
   error?: boolean;
@@ -174,7 +145,7 @@ function ServicesHealthPanel({
                 </TagCell>
 
                 <span className="hidden @[520px]:flex @[520px]:justify-center">
-                  <MiniSparkline service={service} />
+                  <ServiceTrend compact service={service} range={range} trendWindow={trendWindow} />
                 </span>
 
                 <span className="col-span-2 flex items-center justify-between gap-3 text-xs tabular-nums @[520px]:contents">
@@ -740,6 +711,8 @@ export function ObserveDashboard({
       {hasServices && (
         <ServicesHealthPanel
           items={serviceItems}
+          range={range}
+          trendWindow={servicesQuery.data?.trend_window}
           total={servicesQuery.data?.total ?? serviceItems.length}
           loading={servicesQuery.isPending}
           error={servicesQuery.isError}
