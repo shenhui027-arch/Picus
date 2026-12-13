@@ -804,19 +804,30 @@ export function KvBlock({
   );
 }
 
+export function RefutationResult({ result }: { result: 'pass' | 'fail' | 'unknown' }) {
+  const { t } = useTranslation('reports');
+  return (
+    <span className={cx('shrink-0 text-[12px] font-medium', result === 'fail' ? 'text-warn' : 'text-muted')}>
+      {t(`refutation.${result}`)}
+    </span>
+  );
+}
+
 /** Verification / check list with pass / fail / unknown icons and superscript citations. */
 export function ChecklistBlock({
   data,
+  refutation,
   interpolations,
 }: {
   data: ChecklistBlockData;
+  refutation?: boolean;
   interpolations?: Interpolation[];
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   const { staticMode } = usePageRenderContext();
   const items = data.items ?? [];
-  if (items.length === 0) return null;
+  if (items.length === 0) return <p className="m-0 text-[13px] text-dim">{t('blocks.missingData')}</p>;
 
   return (
     <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
@@ -828,7 +839,9 @@ export function ChecklistBlock({
 
         return (
           <li key={idx} className="flex items-start gap-2.5 py-2 text-[13px] leading-5 first:pt-0 last:pb-0">
-            {staticMode ? (
+            {refutation ? (
+              <RefutationResult result={result} />
+            ) : staticMode ? (
               <span className="mt-0.5 inline-flex shrink-0 rounded-full">
                 <Icon size={15} aria-label={label} className={iconColor} />
               </span>
@@ -1624,7 +1637,7 @@ export function blockCountLabel(block: ResolvedBlock): string | null {
     const abnormal = counts.abnormal ?? 0;
     return abnormal > 0 ? `${abnormal}/${data.total}` : String(data.total);
   }
-  if (block.type === 'checklist' && Array.isArray(data.items) && data.items.length > 0) {
+  if (block.type === 'checklist' && block.key !== 'verification' && Array.isArray(data.items) && data.items.length > 0) {
     const items = data.items as { result?: string }[];
     const passed = items.filter(i => i.result === 'pass').length;
     return `${passed}/${items.length}`;

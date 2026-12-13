@@ -420,8 +420,8 @@
     "recurring": "Recurring · {{count}} before",
     "recurringEarlier": "Seen before at",
     "recurringNote": "— it did not start this time; the root cause still rests on this run's evidence.",
-    "selected": "Chosen",
-    "ruledOut": "Ruled out in report",
+    "selected": "Selected by report",
+    "ruledOut": "Ruled out by report",
     "noAnomaly": "No significant anomaly found",
     "noCandidates": "No candidates to list",
     "noAnomalyObserved": {

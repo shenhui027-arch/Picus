@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import { CheckCircle2, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, HelpCircle, Loader, LoaderCircle, Network, Terminal, XCircle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, Loader, LoaderCircle, Network, Terminal } from 'lucide-react';
 import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -42,7 +42,7 @@ import { EvidenceReader } from '../evidence/EvidenceReader';
 import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { usePageBySource } from '../reports/api';
 import { ReportLanguageBadge } from '../reports/ReportLanguageBadge';
-import { KvBlock } from '../reports/blocks/CoreBlocks';
+import { KvBlock, RefutationResult } from '../reports/blocks/CoreBlocks';
 import { localizeSnapshotBlocks, PageBlockCard } from '../reports/blocks/PageView';
 import { usePageLabels } from '../reports/labels';
 import { Disclosure, FactList } from '../../../packages/ui/src/detail';
@@ -1264,23 +1264,14 @@ function ReportView({
                   <div id="inv-checks" tabIndex={-1} className="investigation-section">
                     <Heading>
                       {t('panel.refutationChecks')}
-                      <span className="ml-2 text-xs font-normal tabular-nums text-muted">
-                        {tReports('checklist.passedSummary', { passed: checksList.filter(check => check.result === 'held').length, total: checksList.length })}
-                      </span>
+                      <span className="ml-2 text-xs font-normal tabular-nums text-muted">{checksList.length}</span>
                     </Heading>
                     <ul className="m-0 flex list-none flex-col p-0">
                       {checksList.map((c, idx) => {
                         const result = c.result === 'held' ? 'pass' : c.result === 'refuted' ? 'fail' : 'unknown';
-                        const Icon = result === 'pass' ? CheckCircle2 : result === 'fail' ? XCircle : HelpCircle;
-                        const iconColor = result === 'pass' ? 'text-ok' : result === 'fail' ? 'text-bad' : 'text-warn';
-                        const label = tReports(`checklist.${result}`);
                         return (
                           <li key={idx} className="flex items-start gap-2 border-b border-line py-2 text-[13px] leading-5 last:border-0">
-                            <Tooltip content={label}>
-                              <span tabIndex={0} className="mt-0.5 inline-flex shrink-0 rounded-full outline-offset-2">
-                                <Icon size={15} aria-label={label} className={iconColor} />
-                              </span>
-                            </Tooltip>
+                            <RefutationResult result={result} />
                             <span className={cx('min-w-0 flex-1 whitespace-pre-wrap', result === 'unknown' ? 'text-muted' : 'text-fg')}>
                               <CitedText text={c.check} />
                             </span>

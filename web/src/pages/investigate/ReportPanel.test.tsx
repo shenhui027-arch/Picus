@@ -59,7 +59,7 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   const operator = renderReport('operator', 'awaiting_review');
   const confirm = i18n.t('investigate:review.confirmButton');
   expect(operator).toContain(i18n.t('investigate:panel.candidate'));
-  expect(operator).toContain(i18n.t('reports:checklist.passedSummary', { passed: 0, total: 1 }));
+  expect(operator).toContain(i18n.t('reports:refutation.unknown'));
   expect(operator).toContain('No trace coverage');
   expect(operator).toContain(confirm);
   expect(operator).toContain('Three refused requests');
@@ -100,6 +100,7 @@ it('links the latest ranked evidence and a refuted first choice without confirmi
   expect(summary).toContain('cache');
   expect(summary).toContain(i18n.t('investigate:rca.mixedEvidence'));
   expect(summary).toContain(i18n.t('investigate:rca.refuted'));
+  expect(html).toContain(i18n.t('reports:refutation.fail'));
   expect(html).toContain('id="inv-candidates"');
   expect(html).not.toContain(i18n.t('investigate:panel.humanConfirmed'));
 });
