@@ -1,5 +1,7 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
-import { fetchServiceNames, fetchServicePage, fetchServices, serviceFilters, serviceStatusKey } from './servicesApi';
+import { serviceEntriesQuery } from '../devices/api';
+import { fetchServiceNames, fetchServices, identityKey, preloadServicePage, serviceFilters, servicePageQuery, serviceStatusKey } from './servicesApi';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -8,7 +10,7 @@ it('sends normalized filters and paging together, leaving existing dashboard cal
   vi.stubGlobal('fetch', fetchApi);
   const range = { start: 100, end: 200 };
   const params = new URLSearchParams({ page: '2', q: '  a&b  ', namespace: 'shop/a', status: 'abnormal', sort: 'rps', order: 'asc' });
-  await fetchServicePage(range, serviceFilters(params));
+  await servicePageQuery(range, serviceFilters(params)).queryFn();
   await fetchServices(range);
   expect(await fetchServiceNames(range)).toEqual(['checkout']);
   const [page, dashboard, names] = fetchApi.mock.calls.map(([path]) => Object.fromEntries(new URL(path, 'http://localhost').searchParams));
@@ -20,6 +22,47 @@ it('sends normalized filters and paging together, leaving existing dashboard cal
   expect(serviceFilters(new URLSearchParams('page=-2&sort=bad&status=idle,bad,trafficUnknown,idle'))).toMatchObject({
     page: 1, sort: 'status', order: 'desc', statuses: ['idle', 'trafficUnknown'],
   });
+});
+
+it('reuses the first page and its visible links when the route chunk arrives', async () => {
+  const client = new QueryClient();
+  const service = { name: 'api&a', namespace: 'shop', environment: 'prod' };
+  const fetchApi = vi.fn(async (path: string) => Response.json({
+    items: path.includes('/assets/') ? [{ ...service, id: 42 }] : [service],
+  }));
+  vi.stubGlobal('fetch', fetchApi);
+  vi.stubGlobal('document', { hidden: false });
+  const search = '?range=900&page=3&q=api&namespace=shop&status=abnormal&sort=name&order=asc';
+  preloadServicePage(client, search, 2000);
+  const query = servicePageQuery({ start: 1100, end: 2000 }, serviceFilters(new URLSearchParams(search)));
+  const page = await client.fetchQuery(query);
+  expect(fetchApi).toHaveBeenCalledTimes(2);
+  const links = await client.fetchQuery(serviceEntriesQuery(page.items.map(identityKey)));
+  expect(links.items?.[0].id).toBe(42);
+  expect(fetchApi).toHaveBeenCalledTimes(2);
+  const url = new URL(fetchApi.mock.calls[1][0], 'http://localhost');
+  expect(url.pathname).toBe('/api/v1/assets/services');
+  expect([...url.searchParams]).toEqual([['identity', '["prod","shop","api&a"]'], ['fields', 'identity']]);
+});
+
+it('does not resolve service links after leaving or silently repeat a failed first query on mount', async () => {
+  const client = new QueryClient();
+  const fetchApi = vi.fn().mockResolvedValueOnce(Response.json({ items: [{ name: 'old' }] }))
+    .mockResolvedValueOnce(Response.json({ error: 'unavailable' }, { status: 503 }));
+  vi.stubGlobal('fetch', fetchApi);
+  vi.stubGlobal('document', { hidden: false });
+  const leave = preloadServicePage(client, '', 5000);
+  leave();
+  const filters = serviceFilters(new URLSearchParams());
+  await client.fetchQuery(servicePageQuery({ start: 1400, end: 5000 }, filters));
+  preloadServicePage(client, '', 5001);
+  const query = servicePageQuery({ start: 1401, end: 5001 }, filters);
+  await expect(client.fetchQuery(query)).rejects.toMatchObject({ status: 503 });
+  const observer = new QueryObserver(client, query);
+  const unsubscribe = observer.subscribe(() => {});
+  expect(observer.getCurrentResult().isError).toBe(true);
+  expect(fetchApi).toHaveBeenCalledTimes(2);
+  unsubscribe();
 });
 
 it('distinguishes zero inbound traffic from unobserved traffic and unavailable metrics', () => {
