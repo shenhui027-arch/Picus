@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
@@ -16,6 +17,7 @@ const maxStatusIDs = 100
 func (m *Module) Register(r *httpapi.Router) {
 	const base = "/api/v1/postmortems"
 	r.Handle("GET "+base+"/status", "viewer", m.statuses)
+	r.Handle("GET "+base+"/action-items", "viewer", m.actionItems)
 	r.Handle("GET "+base+"/incident/{incidentID}", "viewer", m.byIncident)
 	r.Handle("POST "+base, "operator", m.handleCreate)
 	r.Handle("PUT "+base+"/{id}", "operator", m.handlePut)
@@ -60,6 +62,43 @@ func (m *Module) statuses(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		m.fail(w, r, invalid("查询参数格式无效"))
+		return
+	}
+
+	status := query.Get("status")
+	switch status {
+	case "", "open", "done", "overdue":
+	default:
+		m.fail(w, r, invalid("status 只能是 open、done、overdue 或留空"))
+		return
+	}
+	owner := strings.TrimSpace(query.Get("owner"))
+	if tooLong(owner, maxOwnerRunes) {
+		m.fail(w, r, invalid("owner 最多 100 字"))
+		return
+	}
+	offset := 0
+	if query.Has("offset") {
+		offset, err = strconv.Atoi(query.Get("offset"))
+		if err != nil || offset < 0 {
+			m.fail(w, r, invalid("offset 要是非负整数"))
+			return
+		}
+	}
+
+	today := time.Now().In(m.deps.Location).Format(time.DateOnly)
+	items, total, err := readActionItems(r.Context(), m.pool, status, owner, today, offset)
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 }
 
 func (m *Module) byIncident(w http.ResponseWriter, r *http.Request, user auth.User) {

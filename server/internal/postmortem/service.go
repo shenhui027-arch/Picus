@@ -564,6 +564,7 @@ const (
 	maxServiceItems  = 30
 	maxTimelineItems = 200
 	maxActionItems   = 50
+	maxEvidenceRunes = 500
 	maxOwnerRunes    = 100
 )
 
@@ -602,9 +603,17 @@ func check(e *Editable) error {
 	if len(e.ActionItems) > maxActionItems {
 		return invalid("后续改进最多 50 条")
 	}
-	for _, a := range e.ActionItems {
+	for i := range e.ActionItems {
+		a := &e.ActionItems[i]
 		if a.Text == "" || tooLong(a.Text, maxTimelineText) || tooLong(a.Owner, maxOwnerRunes) || (a.Status != "open" && a.Status != "done") {
 			return invalid("后续改进每条要有 1 到 500 字的内容、不超过 100 字的负责人，状态为 open 或 done")
+		}
+		a.Evidence = strings.TrimSpace(a.Evidence)
+		if tooLong(a.Evidence, maxEvidenceRunes) {
+			return invalid("完成证据最多 500 字")
+		}
+		if a.Status == "open" && a.Evidence != "" {
+			return invalid("完成证据只能填在已完成的行动项上")
 		}
 	}
 	for _, f := range e.AIFields {
