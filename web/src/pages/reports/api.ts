@@ -130,6 +130,7 @@ export function useUpdateVisibility(id: number) {
       }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['pages'] });
+      void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
     },
   });
 }
@@ -286,7 +287,9 @@ export function useFillReportCharts() {
     mutationFn: (reportId: number) =>
       api<FillChartsResult>(`/investigations/${reportId}/republish`, { method: 'POST', body: {} }),
     onSuccess: result => {
-      if (result.published) void client.invalidateQueries({ queryKey: ['pages'] });
+      if (!result.published) return;
+      void client.invalidateQueries({ queryKey: ['pages'] });
+      void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
     },
   });
 }
