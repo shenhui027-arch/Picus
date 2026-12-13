@@ -430,7 +430,6 @@ body {
   :is(.picus-th, .picus-td):not([align="center"]):first-child { padding-inline-start: var(--panel-gutter); }
   :is(.picus-th, .picus-td):not([align="center"]):last-child { padding-inline-end: var(--panel-gutter); }
   .picus-tbody > .picus-tr { border-color: color-mix(in srgb, var(--color-line) 75%, transparent); }
-  .picus-tr:focus-within:not([aria-selected="true"]) { background: var(--color-panel-2); }
 
   .picus-badge {
     min-height: 22px;
@@ -503,6 +502,7 @@ body {
     border-radius: 14px;
     background: var(--color-panel);
     box-shadow: var(--shadow-modal);
+    overflow-wrap: anywhere;
   }
 
   .ui-dialog-footer {
@@ -516,11 +516,17 @@ body {
   }
 
   .ui-dialog-title {
-    font-size: 18px;
+    font-size: clamp(16px, 2vw, 18px);
     font-weight: 620;
     line-height: 26px;
     letter-spacing: -.015em;
     overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 639px) {
+    .ui-dismiss { min-width: 36px; min-height: 36px; }
+    .ui-dialog-footer { padding-block: 10px; }
+    .ui-drawer > footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   }
 
   .ui-dismiss {

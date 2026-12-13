@@ -178,8 +178,8 @@ export function EmptyState({
       role={tone === 'bad' ? 'alert' : 'status'}
       className={
         compact
-          ? 'flex flex-col items-start gap-1.5 px-[var(--panel-gutter)] py-5'
-          : 'flex min-h-[190px] flex-col items-center justify-center gap-2 px-5 py-10 text-center'
+          ? 'flex min-w-0 flex-col items-start gap-1.5 px-[var(--panel-gutter)] py-5 [overflow-wrap:anywhere]'
+          : 'flex min-h-[150px] min-w-0 flex-col items-center justify-center gap-2 px-5 py-7 text-center [overflow-wrap:anywhere] sm:min-h-[190px] sm:py-10'
       }
     >
       {icon && (
@@ -200,7 +200,7 @@ export function EmptyState({
           {children}
         </div>
       )}
-      {action && <div className={compact ? '' : 'mt-1 flex flex-wrap items-center justify-center gap-2'}>{action}</div>}
+      {action && <div className={`flex max-w-full flex-wrap items-center gap-2 ${compact ? '' : 'mt-1 justify-center'}`}>{action}</div>}
     </div>
   );
 }

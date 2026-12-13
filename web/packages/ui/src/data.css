@@ -99,8 +99,25 @@
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  scroll-padding-inline: 14px;
+  scroll-padding-block-start: calc(var(--picus-control-height) + 8px);
   scrollbar-width: thin;
   scrollbar-color: var(--picus-line-strong) transparent;
+}
+
+/* Only show the scroll cue on the edge that still has columns out of view. */
+.picus-table-scroll {
+  background:
+    linear-gradient(to right, var(--picus-panel) 35%, transparent) left / 28px 100% local no-repeat,
+    linear-gradient(to left, var(--picus-panel) 35%, transparent) right / 28px 100% local no-repeat,
+    linear-gradient(to right, color-mix(in srgb, var(--picus-muted) 20%, transparent), transparent) left / 10px 100% scroll no-repeat,
+    linear-gradient(to left, color-mix(in srgb, var(--picus-muted) 20%, transparent), transparent) right / 10px 100% scroll no-repeat;
+}
+.picus-table-scroll > .picus-table > .picus-thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  box-shadow: 0 1px var(--picus-line);
 }
 
 .picus-table {
@@ -150,6 +167,7 @@
 tbody > .picus-tr { border-top: 1px solid var(--picus-line); }
 .picus-tr-action { cursor: pointer; }
 .picus-tr-action:focus-visible { background-color: var(--picus-panel-2); }
+.picus-tbody > .picus-tr:focus-within:not([aria-selected="true"]) { background-color: var(--picus-panel-2); }
 .picus-tr[aria-selected="true"] { background-color: var(--picus-selected); }
 
 .picus-sort, .picus-page-controls > button {
