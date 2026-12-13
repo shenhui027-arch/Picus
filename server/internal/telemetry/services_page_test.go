@@ -22,6 +22,11 @@ import (
 const testServiceRange = "/?start=1790000000&end=1790003600"
 
 type testServicePageResult struct {
+	TrendWindow struct {
+		Start int64 `json:"start_ms"`
+		End   int64 `json:"end_ms"`
+		Step  int   `json:"step_seconds"`
+	} `json:"trend_window"`
 	Snapshot     string           `json:"snapshot"`
 	Items        []serviceResult  `json:"items"`
 	Total        int              `json:"total"`
@@ -49,10 +54,13 @@ func TestPinnedServicePagesKeepTrendsAndRejectStaleOrForeignReads(t *testing.T) 
 	if first.Snapshot == "" || len(first.Items) < 2 {
 		t.Fatalf("expected frozen rows, got %d", len(first.Items))
 	}
+	if window := first.TrendWindow; window.Start != 1790000000000 || window.End != 1790003600000 || window.Step != 120 {
+		t.Fatalf("wrong trend window: %+v", window)
+	}
 	reads := requests.Load()
 	target := testServiceRange + "&page_size=1&page=2&snapshot=" + first.Snapshot
 	second := readTestServicePage(t, m, target)
-	if len(second.Items) != 1 || !reflect.DeepEqual(second.Items[0], first.Items[1]) || second.Snapshot != first.Snapshot {
+	if len(second.Items) != 1 || !reflect.DeepEqual(second.Items[0], first.Items[1]) || second.Snapshot != first.Snapshot || second.TrendWindow != first.TrendWindow {
 		t.Fatalf("pinned row changed: %+v", second)
 	}
 	rec := httptest.NewRecorder()
@@ -85,6 +93,9 @@ func TestServicesPageFiltersSortsAndSummarizes(t *testing.T) {
 	m := newModule(prom.URL, "", "")
 
 	legacy := readTestServicePage(t, m, testServiceRange)
+	if legacy.TrendWindow.Step != 120 || readTestServicePage(t, m, "/?start=1790003300&end=1790003600&page=1").TrendWindow.Step != 60 {
+		t.Fatal("service trends should cover about 30 intervals with a minimum step of one minute")
+	}
 	if legacy.Total != 4 || len(legacy.Items) != 4 || legacy.Page != 0 || legacy.ServiceNames != nil {
 		t.Fatalf("legacy response = %+v", legacy)
 	}

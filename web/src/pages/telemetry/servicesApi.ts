@@ -87,7 +87,15 @@ export interface LivenessCheck {
   reason?: 'host_unmanaged' | 'edge_stale' | 'listeners_missing' | 'edge_unavailable' | 'no_matching_process' | 'listeners_truncated' | 'loopback_only';
 }
 
+export interface ServiceTrendWindow {
+  start_ms: number;
+  end_ms: number;
+  step_seconds: number;
+}
+
 interface ServicesResult {
+  /** The exact Prometheus range, including while a previous page or snapshot is visible. */
+  trend_window?: ServiceTrendWindow;
   items: ServiceSummary[];
   total: number;
   components: ServiceComponent[];

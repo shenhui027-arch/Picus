@@ -169,7 +169,10 @@
     "instancesHint": "实例数来自调用链上报的 service.instance.id",
     "sparkline": {
       "empty": "没有趋势数据",
-      "label": "{{name}} 错误率趋势",
+      "label_other": "{{name}} 错误率趋势，{{count}} 个样本",
+      "missing": "此时无样本",
+      "noStep": "采样间隔未知，仅显示样本点",
+      "gaps": "部分时段无样本",
       "peak": "峰值 {{val}}"
     },
     "dependencies": {

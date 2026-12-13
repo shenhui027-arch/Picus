@@ -281,6 +281,11 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, user auth.User
 	body["components"] = snapshot.components
 	body["component_counts"] = countComponents(snapshot.components)
 	body["window_seconds"] = int(rateWindow.Seconds())
+	body["trend_window"] = map[string]any{
+		"start_ms":     tr.start.UnixMilli(),
+		"end_ms":       tr.end.UnixMilli(),
+		"step_seconds": serviceTrendStep(tr),
+	}
 	body["trace_metrics"] = snapshot.trace.labelsAndMetrics()
 	body["requests_query"] = snapshot.trace.serviceRate(traceInboundKinds, promDuration(int(rateWindow.Seconds())))
 	body["warnings"] = warnings

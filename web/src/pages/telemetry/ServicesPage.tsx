@@ -11,7 +11,8 @@ import { AskAssistant, Badge, Button, Drawer, EmptyState, FilterSelect, InfoTip,
 import { fetchApmCoverage, hasEbpfInstrumentation } from './apmApi';
 import { defaultRangeSeconds, formatDuration, formatPercent, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, serviceSamplesQuery, tracesHref } from './links';
-import { identityKey, servicePageQuery, ServiceRangeEnd, serviceFilters, serviceStatusKey, serviceStatusKeys, type ServiceDependency, type ServicePage, type ServiceSortKey, type ServiceStatus, type ServiceStatusKey, type ServiceSummary } from './servicesApi';
+import { identityKey, servicePageQuery, ServiceRangeEnd, serviceFilters, serviceStatusKey, serviceStatusKeys, type ServiceDependency, type ServicePage, type ServiceSortKey, type ServiceStatus, type ServiceStatusKey, type ServiceSummary, type ServiceTrendWindow } from './servicesApi';
+import { ServiceTrend } from './ServiceTrend';
 import { ServiceComponents } from './ServiceComponents';
 import { serviceEntriesQuery } from '../devices/api';
 import { lazyRetry } from '../../app/ErrorBoundary';
@@ -71,73 +72,6 @@ const statusTones: Record<ServiceStatus, Tone> = {
 
 // Literal class names so Tailwind can see them.
 const emphasis: Partial<Record<ServiceStatus, string>> = { down: 'font-semibold text-bad-text', degraded: 'font-semibold text-warn' };
-const trendColors: Partial<Record<ServiceStatus, string>> = { down: 'stroke-bad', degraded: 'stroke-warn', unknown: 'stroke-line-strong', idle: 'stroke-line-strong' };
-
-/** The error-rate line scaled to 0..max(peak, 5%), so a service with no errors does not look like it is spiking. */
-function trendPath(trend: [number, number][], peak: number): string {
-  const width = 120;
-  const top = 2;
-  const base = 26;
-  const point = (value: number) => (base - (value / peak) * (base - top)).toFixed(1);
-  if (trend.length === 1) return `M0 ${point(trend[0][1])}H${width}`;
-  return trend.map(([, value], index) => `${index === 0 ? 'M' : 'L'}${((index / (trend.length - 1)) * width).toFixed(1)} ${point(value)}`).join('');
-}
-
-function Sparkline({ service, timeZone }: { service: ServiceSummary; timeZone?: string }) {
-  const { t } = useTranslation('telemetry');
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const pts = service.trend;
-  const { peak, scalePeak, path } = useMemo(() => {
-    const peak = pts.reduce((max, point) => Math.max(max, point[1]), 0);
-    const scalePeak = Math.max(peak, 0.05);
-    return { peak, scalePeak, path: trendPath(pts, scalePeak) };
-  }, [pts]);
-  if (pts.length === 0) return <span aria-label={t('services.sparkline.empty')} className="text-dim">—</span>;
-  const safeIdx = hoverIdx !== null && hoverIdx < pts.length ? hoverIdx : null;
-  const hx = safeIdx === null ? 0 : pts.length === 1 ? 60 : (safeIdx / (pts.length - 1)) * 120;
-  const hy = safeIdx === null ? 14 : 26 - (pts[safeIdx][1] / scalePeak) * 24;
-
-  return (
-    <div className="relative flex w-fit">
-      <svg
-        role="img"
-        aria-label={t('services.sparkline.label', { name: service.name })}
-        width="120"
-        height="28"
-        viewBox="0 0 120 28"
-        fill="none"
-        onMouseMove={e => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const x = Math.max(0, Math.min(120, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 120));
-          const idx = pts.length === 1 ? 0 : Math.round((x / 120) * (pts.length - 1));
-          setHoverIdx(Math.min(pts.length - 1, Math.max(0, idx)));
-        }}
-        onMouseLeave={() => setHoverIdx(null)}
-        className="cursor-crosshair"
-      >
-        <path d="M0 26h120" className="stroke-line" />
-        <path d={path} className={trendColors[service.status] ?? 'stroke-ok'} strokeWidth="1.8" strokeLinejoin="round" />
-        {safeIdx !== null && (
-          <>
-            <line x1={hx} x2={hx} y1={2} y2={26} className="stroke-line-strong" strokeWidth="1" strokeDasharray="2 2" />
-            <circle cx={hx} cy={hy} r={2.8} className="fill-fg" />
-          </>
-        )}
-      </svg>
-      {safeIdx !== null && (
-        <div
-          role="tooltip"
-          className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-line-strong bg-panel px-2 py-1 font-mono text-[10px] leading-tight text-fg shadow-lg tabular-nums"
-        >
-          <span>{formatTime(pts[safeIdx][0], timeZone, 'time')}</span>
-          {' · '}
-          <span className="font-semibold">{formatPercent(pts[safeIdx][1])}</span>
-          <span className="ml-1.5 text-dim">({t('services.sparkline.peak', { val: formatPercent(peak) })})</span>
-        </div>
-      )}
-    </div>
-  );
-}
 
 /** Query Tempo only when a row is opened. Search coverage is independent of the Prometheus verdict. */
 function ServiceEvidence({ service, range, metrics, timeZone }: Pick<ServiceCellProps, 'service' | 'range' | 'metrics' | 'timeZone'>) {
@@ -337,6 +271,7 @@ function ServiceLink({ service, seconds }: { service: ServiceSummary; seconds: n
 interface ServiceCellProps {
   service: ServiceSummary;
   range: TimeRange;
+  trendWindow?: ServiceTrendWindow;
   metrics?: TraceMetricNames;
   timeZone?: string;
   config?: TelemetryConfig;
@@ -393,7 +328,7 @@ function ServiceStatusButton({ service, range, metrics, timeZone }: Pick<Service
   );
 }
 
-const ServiceCells = memo(function ServiceCells({ service, range, metrics, timeZone, config, assistantRange, labels }: ServiceCellProps) {
+const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, metrics, timeZone, config, assistantRange, labels }: ServiceCellProps) {
   const { t } = useTranslation('telemetry');
   const rps = service.rps === null ? '—' : t('services.rate', { value: rateNumber(service.rps) });
   const errors = service.error_rate === null ? '—' : formatPercent(service.error_rate);
@@ -427,7 +362,7 @@ const ServiceCells = memo(function ServiceCells({ service, range, metrics, timeZ
       <Metric value={service.rps}>{rps}</Metric>
       <Metric value={service.error_rate} highlight={service.reason_code === 'error_rate' ? service.status : undefined}>{errors}</Metric>
       <Metric value={service.p99_seconds} highlight={service.reason_code === 'slow_p99' ? service.status : undefined}>{p99}</Metric>
-      <Td className="hidden @[1000px]:table-cell"><Sparkline service={service} timeZone={timeZone} /></Td>
+      <Td className="hidden @[1000px]:table-cell"><ServiceTrend service={service} range={range} trendWindow={trendWindow} timeZone={timeZone} /></Td>
       <Td className="hidden text-right @[800px]:table-cell">
         {service.instances === null ? <Tooltip content={t('services.instancesHint')}><span className="text-dim">—</span></Tooltip> : instances}
       </Td>
@@ -439,7 +374,7 @@ const ServiceCells = memo(function ServiceCells({ service, range, metrics, timeZ
 });
 
 // Resolving asset links should not render the filters, statistics and table header again.
-const ServiceRows = memo(function ServiceRows({ rows, range, metrics, timeZone, config, origin, placeholder }:
+const ServiceRows = memo(function ServiceRows({ rows, range, trendWindow, metrics, timeZone, config, origin, placeholder }:
   Omit<ServiceCellProps, 'service' | 'assistantRange' | 'labels'> & { rows: ServiceSummary[]; origin: AssetOrigin; placeholder: boolean }) {
   const { t } = useTranslation('telemetry');
   const labels = useMemo(() => ({
@@ -461,7 +396,7 @@ const ServiceRows = memo(function ServiceRows({ rows, range, metrics, timeZone, 
         const key = keys[index];
         return (
           <Tr key={key} data-asset-row={pages.get(key)} className="group align-middle">
-            <ServiceCells service={service} range={range} metrics={metrics} timeZone={timeZone}
+            <ServiceCells service={service} range={range} trendWindow={trendWindow} metrics={metrics} timeZone={timeZone}
               config={config} assistantRange={assistantRange} labels={labels} />
           </Tr>
         );
@@ -715,7 +650,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                 </Tr>
               </THead>
               <TBody inert={services.isPlaceholderData && (data.page !== filters.page || settled !== filters.q)}>
-                <ServiceRows rows={rows} range={range} metrics={traceMetrics} timeZone={timeZone}
+                <ServiceRows rows={rows} range={range} trendWindow={data.trend_window} metrics={traceMetrics} timeZone={timeZone}
                   config={config} origin={origin} placeholder={services.isPlaceholderData} />
               </TBody>
             </Table>
