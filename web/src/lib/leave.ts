@@ -4,13 +4,14 @@ import { useBlocker } from 'react-router';
 /**
  * While `active` (there are unsaved edits), leaving asks first: the browser does it for a reload or
  * a closed tab; a move to another page inside the app (a link, navigate(), back and forward) is held
- * until the page answers with `stay` or `leave`. A move within the page (its query) goes through.
+ * until the page answers with `stay` or `leave`. A query change goes through unless it changes the edited record.
  */
-export function useLeaveGuard(active: boolean) {
+export function useLeaveGuard(active: boolean, selection?: (query: URLSearchParams) => string) {
   const pass = useRef(false);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     if (pass.current) { pass.current = false; return false; }
-    return active && currentLocation.pathname !== nextLocation.pathname;
+    return active && (currentLocation.pathname !== nextLocation.pathname ||
+      (!!selection && selection(new URLSearchParams(currentLocation.search)) !== selection(new URLSearchParams(nextLocation.search))));
   });
   useEffect(() => {
     if (!active) return;

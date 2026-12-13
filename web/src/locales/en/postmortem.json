@@ -48,8 +48,7 @@
     "disposal": "Response",
     "actionItems": "Follow-ups",
     "lessons": "Lessons learned",
-    "phase": "Phase",
-    "incidentDisposal": "Response across all episodes"
+    "phase": "Phase"
   },
   "impact": {
     "services": "Affected services",
@@ -168,5 +167,19 @@
     "phase": "Invalid timeline phase",
     "type": "Invalid follow-up type",
     "due": "The due date must be a valid date"
+  },
+  "rounds": {
+    "choose": "Select episode",
+    "number": "Episode {{number}}",
+    "unassigned": "Unassigned review #{{id}}",
+    "empty": "No review",
+    "noReview": "No postmortem for this episode yet",
+    "readOnly": "This review is read-only because its episode is unknown.",
+    "compare": "Compare episodes",
+    "with": "Compare with {{round}}",
+    "close": "End comparison",
+    "saved": "Comparing saved postmortems",
+    "field": "Field",
+    "latest": "View latest episode"
   }
 }

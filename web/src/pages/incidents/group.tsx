@@ -9,7 +9,7 @@ import { useCanOperate } from '../../lib/session';
 import { Badge, BlockError, Button, Dialog, DialogContent, DialogFooter, Expand, Input, SkeletonRows, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useGroupAction, useIncidentGroups, type GroupMember, type Incident, type IncidentGroup, type Reason } from './api';
-import { usePostmortemStatuses } from '../postmortem/api';
+import { postmortemPath, usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/PostmortemBadge';
 import { useIncidentOrigin } from './origin';
 import { incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
@@ -131,7 +131,7 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
                   {t('group.investigation', { id: member.id })}
                 </Link>
                 {(postmortem || over) && (
-                  <Link id={`incident-member-review-${member.id}`} to={`/incidents/${member.id}?tab=postmortem`} state={origin}
+                  <Link id={`incident-member-review-${member.id}`} to={postmortemPath(member.id, postmortem?.postmortem_id)} state={origin}
                     aria-label={t('list.openPostmortem', { id: member.id })} className="incident-jump me-2">
                     {postmortem ? <PostmortemBadge named status={postmortem.status} previous={!over || postmortem.previous} /> : t('list.postmortem')}
                   </Link>

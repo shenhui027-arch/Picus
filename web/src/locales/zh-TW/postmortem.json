@@ -48,8 +48,7 @@
     "disposal": "處置",
     "actionItems": "後續改進",
     "lessons": "經驗",
-    "phase": "階段",
-    "incidentDisposal": "事件全部處置"
+    "phase": "階段"
   },
   "impact": {
     "services": "受影響的服務",
@@ -168,5 +167,19 @@
     "phase": "時間線階段無效",
     "type": "改進措施類型無效",
     "due": "期限要是有效日期"
+  },
+  "rounds": {
+    "choose": "選擇復盤輪次",
+    "number": "第 {{number}} 輪",
+    "unassigned": "未歸屬復盤 #{{id}}",
+    "empty": "未復盤",
+    "noReview": "本輪尚未復盤",
+    "readOnly": "這份復盤沒有明確的輪次，只能檢視。",
+    "compare": "比較輪次",
+    "with": "對比{{round}}",
+    "close": "結束比較",
+    "saved": "比較已儲存的復盤",
+    "field": "專案",
+    "latest": "檢視最新輪次"
   }
 }

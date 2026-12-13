@@ -82,9 +82,9 @@ it('distinguishes an earlier confirmed postmortem from the active incident and i
   const member = { ...primary, id: 22, status: 'firing', title: 'Queue depth' };
   const group = { id: 49, primary_id: 21, member_count: 2, members: [primary, member], severity: 'P2', started_at: start, status: 'firing' };
   client.setQueryData(['incidents', 'groups', { status: '', severity: '', page: 1 }], { items: [group], total: 1 });
-  client.setQueryData(['postmortems', 'status', [21, 22]], new Map([[22, { status: 'confirmed', previous: false }]]));
+  client.setQueryData(['postmortems', 'status', [21, 22]], new Map([[22, { status: 'confirmed', previous: false, postmortem_id: 44 }]]));
   const html = renderList(client, 'status=all');
-  expect(html).toContain('href="/incidents/22?tab=postmortem"');
+  expect(html).toContain('href="/incidents/22?tab=postmortem&amp;postmortem_id=44"');
   expect(html).toContain(i18n.t('postmortem:previous.confirmed'));
   expect(html).not.toContain(i18n.t('postmortem:mark.confirmed'));
 });
@@ -105,18 +105,22 @@ it('refreshes coverage and prior review when a poll crosses a reopen or group ch
   expect(client.getQueryState(['postmortems', 'incident', 22])?.isInvalidated).toBe(false);
 });
 
-function renderPreviousDraft(over: boolean) {
+function renderPreviousDraft(over: boolean, unassigned = false) {
   const client = new QueryClient();
   client.setQueryData(['me'], { role: 'operator' });
-  client.setQueryData(['postmortems', 'incident', 21], {
-    eligible: true, latest_episode_id: 901, ai: { model_configured: true }, disposal: {}, page: { page_id: 42, version: 3 },
+  client.setQueryData(['postmortems', 'incident', 21, 'postmortem_id=44'], {
+    eligible: !unassigned, selected_episode_id: unassigned ? null : 900, latest_episode_id: 901,
+    episodes: [
+      { episode_id: unassigned ? null : 900, episode_number: unassigned ? null : 1, started_at: unassigned ? null : start, postmortem_id: 44, status: 'draft' },
+      { episode_id: 901, episode_number: 2, started_at: end, postmortem_id: 45, status: 'confirmed' },
+    ], ai: { model_configured: true }, disposal: {}, page: { page_id: 42, version: 3 },
     postmortem: { id: 44, incident_id: 21, status: 'draft', root_cause: 'Backlog', summary: '', lessons: '', version: 1, updated_at: end },
-    investigation: { report_id: 67, status: 'awaiting_review', root_cause: 'Queue saturation' },
-    durations: { episode_number: 1, episode_count: 2, detected_at: start, recovered_at: end,
+    investigation: unassigned ? null : { report_id: 67, status: 'awaiting_review', root_cause: 'Queue saturation' },
+    durations: unassigned ? null : { episode_number: 1, episode_count: 2, detected_at: start, recovered_at: end,
       duration_seconds: 300, detect_seconds: null, recover_seconds: 300, incident_span_seconds: null },
   });
   const router = createMemoryRouter([{ path: '/incidents/21', element: <PostmortemPanel incidentId={21} over={over} /> }],
-    { initialEntries: ['/incidents/21?tab=postmortem'] });
+    { initialEntries: ['/incidents/21?tab=postmortem&postmortem_id=44'] });
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
@@ -156,4 +160,15 @@ it('keeps prior reviews distinct after recovery and allows manual confirmation o
   const confirm = buttons.find(button => button.includes(i18n.t('postmortem:confirm.episode', { number: 1 })));
   expect(confirm).toBeDefined();
   expect(confirm).not.toContain('disabled');
+});
+
+it('keeps unassigned history readable by ID without giving it current timings or write controls', () => {
+  const html = renderPreviousDraft(true, true);
+  expect(html).toContain('Backlog');
+  expect(html).toContain(i18n.t('postmortem:rounds.unassigned', { id: 44 }));
+  expect(html).toContain(i18n.t('postmortem:rounds.readOnly'));
+  expect(html).toContain(i18n.t('postmortem:rounds.compare'));
+  expect(html).not.toContain(i18n.t('postmortem:durations.recovered'));
+  expect(html).not.toContain('<textarea');
+  expect(html).not.toContain(i18n.t('postmortem:confirm.button'));
 });

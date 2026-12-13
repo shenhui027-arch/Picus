@@ -1,7 +1,7 @@
 import { BookOpen, FileText, Sparkles } from 'lucide-react';
-import { useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { useIncidentOrigin } from '../incidents/origin';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
@@ -9,11 +9,12 @@ import { useLeaveGuard } from '../../lib/leave';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import { Badge, Button, ConfirmDialog, EmptyState, InfoTip, Panel, Spinner, StatusDot, TagInput, Tooltip } from '../../ui';
 import {
-  useCreatePostmortem, usePostmortemStep, usePostmortemView, useReloadPostmortem, useSavePostmortem,
+  reviewSelection, useCreatePostmortem, usePostmortemStep, usePostmortemView, useReloadPostmortem, useSavePostmortem,
   type AiField, type Postmortem, type PostmortemView,
 } from './api';
 import { createDraft, isDirty, isOutdated, keepChanges, newKey, saveBody, syncDraft, type Draft, type Form } from './draft';
 import { ActionItemsEditor, AiMark, Disposal, ImpactFacts, LongText, ReadText, Section, TimelineEditor } from './parts';
+import { EpisodePicker } from './EpisodePicker';
 import { PostmortemBadge } from './PostmortemBadge';
 
 /** A disabled button shows no tooltip of its own, so the reason hangs on a focusable wrapper. */
@@ -28,7 +29,8 @@ const aiFieldNames: AiField[] = ['summary', 'root_cause', 'lessons'];
 
 function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incidentId: number }) {
   const { t } = useTranslation('postmortem');
-  const canEdit = useCanOperate();
+  const unknownEpisode = !view.durations?.episode_number;
+  const canEdit = useCanOperate() && !unknownEpisode;
   const origin = useIncidentOrigin();
   const timezone = useTimezone();
   const postmortem = view.postmortem as Postmortem;
@@ -54,14 +56,13 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const busy = save.isPending || confirm.isPending || draft.isPending || saveCase.isPending;
   const failed = [save, confirm, draft, saveCase].find(mutation => mutation.isError)?.error ?? null;
   const conflict = isOutdated(editor, postmortem) || (failed instanceof ApiError && failed.code === 'postmortem.conflict');
-  const reopened = !view.eligible;
+  const reopened = !view.eligible && !unknownEpisode;
   const timing = view.durations;
   const previous = !!timing && timing.episode_number < timing.episode_count;
-  const unknownEpisode = timing?.episode_number === 0;
   const confirmLabel = previous && !unknownEpisode && !reopened
     ? t('confirm.episode', { number: timing.episode_number })
     : t('confirm.button');
-  const reloadView = useReloadPostmortem(incidentId);
+  const reloadView = useReloadPostmortem(incidentId, postmortem.id);
   const [reloading, setReloading] = useState<'load' | 'review' | null>(null);
 
   // A dialog must never transfer consent to a different draft, investigation or episode.
@@ -70,10 +71,10 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   if (question && (question.view.postmortem?.version !== postmortem.version ||
     question.view.latest_episode_id !== view.latest_episode_id || question.view.eligible !== view.eligible ||
     (asking === 'import' && question.view.investigation !== view.investigation))) ask(null);
-  const leave = useLeaveGuard(dirty && canEdit);
+  const leave = useLeaveGuard(dirty && canEdit, reviewSelection);
 
   const adopt = (next: PostmortemView) => {
-    if (!next.postmortem) return;
+    if (next.postmortem?.id !== postmortem.id) return;
     setEditor(createDraft(next.postmortem));
   };
   const reset = () => [save, confirm, draft, saveCase].forEach(mutation => mutation.reset());
@@ -107,7 +108,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
     try {
       const saved = await save.mutateAsync({ id: postmortem.id, body: saveBody(editor) });
       // PUT returns a fresh view. A second writer may have committed before that read.
-      if (saved.postmortem?.version !== editor.base.version + 1) return null;
+      if (saved.postmortem?.id !== postmortem.id || saved.postmortem.version !== editor.base.version + 1) return null;
       adopt(saved);
       return saved.eligible && saved.latest_episode_id === view.latest_episode_id ? saved.postmortem.version : null;
     } catch {
@@ -170,12 +171,11 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <PostmortemBadge status={postmortem.status} previous={reopened || previous} />
-        {view.durations && (view.durations.episode_count > 1 || unknownEpisode) && (
+        <PostmortemBadge status={postmortem.status} previous={reopened || previous || unknownEpisode} />
+        {unknownEpisode && <span className="text-[13px] text-muted">{t('rounds.readOnly')}</span>}
+        {view.durations && !unknownEpisode && view.durations.episode_count > 1 && (
           <span className="text-[13px] tabular-nums text-muted">
-            {view.durations.episode_number > 0
-              ? t('reviewEpisode', { number: view.durations.episode_number, total: view.durations.episode_count })
-              : t('unknownEpisode')}
+            {t('reviewEpisode', { number: view.durations.episode_number, total: view.durations.episode_count })}
           </span>
         )}
         {confirmed && postmortem.confirmed_at ? (
@@ -202,7 +202,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             </Link>
             <span className="text-xs tabular-nums text-dim">{t('page.version', { version: view.page.version })}</span>
           </span>
-        ) : (
+        ) : !unknownEpisode && (
           <span className="text-xs text-dim">{t('page.unpublished')}</span>
         )}
         {editable && (
@@ -304,9 +304,9 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
               {view.durations && <ImpactFacts durations={view.durations} timezone={timezone} />}
             </div>
           </Panel>
-          <Panel title={t(previous ? 'fields.incidentDisposal' : 'fields.disposal')}>
+          {!unknownEpisode && <Panel title={t('fields.disposal')}>
             <div className="px-4 py-2.5"><Disposal disposal={view.disposal} timezone={timezone} /></div>
-          </Panel>
+          </Panel>}
         </div>
       </div>
 
@@ -342,8 +342,20 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
 export function PostmortemPanel({ incidentId, over }: { incidentId: number; over: boolean }) {
   const { t } = useTranslation('postmortem');
   const canEdit = useCanOperate();
-  const view = usePostmortemView(incidentId);
+  const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  const selection = reviewSelection(params);
+  const view = usePostmortemView(incidentId, selection);
   const create = useCreatePostmortem(incidentId);
+
+  // Resolve an old incident-only link once. Background invalidation after a reopen
+  // must keep the editor on its original record, including an unsaved draft.
+  useEffect(() => {
+    if (selection || !view.data?.postmortem || view.isFetching || params.get('tab') !== 'postmortem') return;
+    const next = new URLSearchParams(params);
+    next.set('postmortem_id', String(view.data.postmortem.id));
+    setParams(next, { replace: true, state });
+  }, [selection, view.data, view.isFetching, params, setParams, state]);
 
   if (view.isPending) {
     return (
@@ -359,23 +371,42 @@ export function PostmortemPanel({ incidentId, over }: { incidentId: number; over
     );
   }
   if (!view.data) {
-    return <Panel><EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void view.refetch()}>{t('retry')}</Button>}>{view.error?.message}</EmptyState></Panel>;
+    return <Panel><EmptyState tone="bad" title={t('failed')} action={
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => void view.refetch()}>{t('retry')}</Button>
+        {selection && <Button size="sm" onClick={() => {
+          const next = new URLSearchParams(params);
+          next.delete('postmortem_id');
+          next.delete('episode_id');
+          setParams(next, { replace: true, state });
+        }}>{t('rounds.latest')}</Button>}
+      </div>
+    }>{view.error?.message}</EmptyState></Panel>;
   }
-  const eligible = over && view.data.eligible;
-  if (!view.data.postmortem) {
-    return (
-      <Panel className="page-enter">
-        <EmptyState
-          icon={<FileText size={20} />}
-          title={eligible ? t('empty.title') : t('empty.notOver')}
-          action={eligible && canEdit ? (
-            <Button variant="primary" disabled={create.isPending} onClick={() => create.mutate(view.data.latest_episode_id)}>{create.isPending && <Spinner />}{t('empty.start')}</Button>
-          ) : undefined}
-        >
-          {create.isError ? <span role="alert" className="text-bad">{create.error.message}</span> : undefined}
-        </EmptyState>
-      </Panel>
-    );
-  }
-  return <div className="page-enter"><PostmortemEditor key={view.data.postmortem.id} view={{ ...view.data, eligible }} incidentId={incidentId} /></div>;
+  const data = view.data;
+  const eligible = over && data.eligible;
+  const multiple = data.episodes?.length > 1;
+  const unassignedOnly = multiple && !data.latest_episode_id;
+  const emptyTitle = unassignedOnly ? t('rounds.choose')
+    : !eligible ? t('empty.notOver') : multiple ? t('rounds.noReview') : t('empty.title');
+  return (
+    <div className="page-enter flex min-w-0 flex-col gap-4">
+      {multiple && <EpisodePicker key={selection} view={data} incidentId={incidentId} disabled={create.isPending} />}
+      {data.postmortem ? (
+        <PostmortemEditor key={data.postmortem.id} view={{ ...data, eligible }} incidentId={incidentId} />
+      ) : (
+        <Panel>
+          <EmptyState
+            icon={<FileText size={20} />}
+            title={emptyTitle}
+            action={eligible && canEdit ? (
+              <Button variant="primary" disabled={create.isPending} onClick={() => create.mutate(data)}>{create.isPending && <Spinner />}{t('empty.start')}</Button>
+            ) : undefined}
+          >
+            {create.isError ? <span role="alert" className="text-bad">{create.error.message}</span> : undefined}
+          </EmptyState>
+        </Panel>
+      )}
+    </div>
+  );
 }

@@ -11,6 +11,7 @@ import { canVisitPath } from '../../app/nav';
 import { settingsSections } from '../../app/settings';
 import { useMe, useTimezone, type User } from '../../lib/session';
 import { isManagedAction, useActionName } from '../actions/parts';
+import { postmortemPath } from '../postmortem/api';
 import type { Change, HomeChanges } from './api';
 import { HomePanel, PanelFooter, panelLink, SkeletonRows, useAuditActionName, useDepartures } from './parts';
 
@@ -18,7 +19,7 @@ import { HomePanel, PanelFooter, panelLink, SkeletonRows, useAuditActionName, us
 const folded = 10;
 
 /** The page a configuration change belongs to, by the prefix of its audit action; null when there is nowhere to go. */
-const configPages: [prefix: string, page: (id: number) => string | null][] = [
+const configPages: [prefix: string, page: (id: number, postmortemId?: number) => string | null][] = [
   ['datasource.', () => '/settings/datasources'],
   ['workflow.', id => (id > 0 ? `/workflows/${id}` : '/workflows')],
   ['inspection.task.', id => (id > 0 ? `/inspections?task=${id}` : '/inspections')],
@@ -34,7 +35,7 @@ const configPages: [prefix: string, page: (id: number) => string | null][] = [
   ['topology.', () => '/topology'],
   ['imbot.', () => '/settings/imbot'],
   ['investigation.settings', () => '/settings/investigation'],
-  ['postmortem.', id => (id > 0 ? `/incidents/${id}?tab=postmortem` : '/incidents')],
+  ['postmortem.', (id, postmortemId) => (id > 0 ? postmortemPath(id, postmortemId) : '/incidents')],
 ];
 
 /** Settings sections only admins can open, by path ("/settings/kubernetes"). */
@@ -57,7 +58,7 @@ function target(change: Change, me: User | null | undefined): string | null {
       // A deleted object has no page of its own left; its list does, but a removed device has nowhere to go.
       if (change.action === 'device.remove') return null;
       const deleted = change.action.endsWith('.delete');
-      const page = configPages.find(([prefix]) => change.action.startsWith(prefix))?.[1](deleted ? 0 : change.id) ?? null;
+      const page = configPages.find(([prefix]) => change.action.startsWith(prefix))?.[1](deleted ? 0 : change.id, change.postmortem_id) ?? null;
       // The feed shows some configuration changes to every role; their settings page may still be admin-only.
       if (page && me?.role !== 'admin' && adminSettings.has(page)) return readerPages[page] ?? null;
       if (page && !canVisitPath(page, me?.role)) return null;

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterSelect, IconButton, InfoTip, PageHeader, Pagination, PinnedPage, SearchBox, Segmented, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
+import { postmortemPath } from '../postmortem/api';
 import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, type AttrFilter, type DocType, type KnowledgeDocument } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
 import { AttrTags, needsReview, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
@@ -243,7 +244,7 @@ export function KnowledgeListPage() {
                     <AttrTags doc={doc} spaced={false} />
                     {doc.incident_id != null && (
                       <Link
-                        to={doc.report_id ? `/incidents/${doc.incident_id}` : `/incidents/${doc.incident_id}?tab=postmortem`}
+                        to={doc.report_id ? `/incidents/${doc.incident_id}` : postmortemPath(doc.incident_id, doc.postmortem_id)}
                         className="text-dim hover:text-accent-fg"
                       >
                         {doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}
@@ -295,7 +296,7 @@ export function KnowledgeListPage() {
                         {doc.path}
                         <AttrTags doc={doc} />
                         {doc.incident_id != null && (
-                          <> · <Link to={doc.report_id ? `/incidents/${doc.incident_id}` : `/incidents/${doc.incident_id}?tab=postmortem`} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}</Link></>
+                          <> · <Link to={doc.report_id ? `/incidents/${doc.incident_id}` : postmortemPath(doc.incident_id, doc.postmortem_id)} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}</Link></>
                         )}
                       </span>
                     </Td>

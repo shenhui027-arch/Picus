@@ -92,6 +92,7 @@ export interface KnowledgeDocument {
   incident_id: number | null;
   /** The investigation report an investigation case was saved from; absent for other documents. */
   report_id?: number;
+  postmortem_id?: number;
   /** The repository source a release note comes from (it follows the source); null for every other document. */
   repo_id: number | null;
   /** '' when not set. */

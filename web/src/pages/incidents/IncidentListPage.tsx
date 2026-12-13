@@ -8,7 +8,7 @@ import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui';
 import { reportTone } from '../investigate/reportTone';
-import { usePostmortemStatuses } from '../postmortem/api';
+import { postmortemPath, usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/PostmortemBadge';
 import { cx } from '../../ui/cx';
 import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, useInvestigationStatuses, type ActiveAlert, type IncidentGroup } from './api';
@@ -155,7 +155,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
           </Tooltip>
         )}
         {canReview && (
-          <Link to={`/incidents/${id}?tab=postmortem`} state={origin}
+          <Link to={postmortemPath(id, postmortem?.postmortem_id)} state={origin}
             aria-label={t('list.openPostmortem', { id })}
             className="incident-investigation ui-swap relative z-10 inline-flex rounded text-xs text-accent-fg outline-offset-2 hover:underline">
             {postmortem ? <PostmortemBadge named status={postmortem.status} previous={!over || postmortem.previous} /> : t('list.postmortem')}
