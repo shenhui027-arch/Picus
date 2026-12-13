@@ -432,16 +432,16 @@ export function computeFitViewport(
 
 function fitFlowViewport(
   flow: ReturnType<typeof useReactFlow<FlowCanvasNode, FlowCanvasEdge>>,
-  container: HTMLElement | null,
+  size: { width: number; height: number },
   bounds: FlowBounds,
   padding: { x: number; top: number; bottom: number },
   duration: number,
   focusBounds?: FlowBounds | null,
   overview = false,
 ): boolean {
-  if (!container || !flow.viewportInitialized) return false;
+  if (!flow.viewportInitialized) return false;
   const vp = computeFitViewport(
-    { width: container.clientWidth, height: container.clientHeight },
+    size,
     bounds,
     padding,
     overview ? { min: CANVAS_MIN_ZOOM, max: MAX_FIT_ZOOM } : undefined,
@@ -1030,24 +1030,12 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchActiveIdx, setSearchActiveIdx] = useState(0);
-  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
-  const [flowReady, setFlowReady] = useState(false);
+  // React Flow already observes the canvas and publishes the dimensions it uses for culling.
+  const width = useStore(state => state.width);
+  const height = useStore(state => state.height);
+  const viewportSize = useMemo(() => ({ width, height }), [width, height]);
+  const flowReady = flow.viewportInitialized;
   const [moving, setMoving] = useState(false);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const measure = () => {
-      const width = el.clientWidth;
-      const height = el.clientHeight;
-      setViewportSize(prev => prev.width === width && prev.height === height ? prev : { width, height });
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
 
   // Reset system filter if selected system disappears.
   useEffect(() => {
@@ -1271,20 +1259,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     userInteractedRef.current = false;
   }, [fitScope]);
 
-  // Auto-collapse lowest-traffic secondary systems when width exceeds MIN_FIT_ZOOM capacity (§4.2).
-  useEffect(() => {
-    if (viewportSize.width <= 0 || selectedSystem !== 'all') return;
-    if (autoCollapsedScopeRef.current === fitScope) return;
-    autoCollapsedScopeRef.current = fitScope;
-    if (saved?.signature === structSig && saved.width === viewportSize.width && saved.height === viewportSize.height && saved.collapsedSystems === collapsedSystems) return;
-    if (manualCollapseScopeRef.current === fitScope) return;
-    const initial = collapsedSystems.size === 0 && hints.ranks.size === 0 ? layoutPlan : undefined;
-    const autoSet = pickAutoCollapsedSystems(stableStructure, viewportSize, fitPadding, focusKey, MIN_FIT_ZOOM, initial);
-    if (autoSet.size > 0) {
-      setCollapsedSystems(autoSet);
-    }
-  }, [viewportSize, selectedSystem, fitScope, stableStructure, fitPadding, focusKey, collapsedSystems, hints, layoutPlan, saved, structSig]);
-
   const initialFocusBounds = useMemo(() => {
     if (pathSelection) {
       const pathKeys = [pathSelection.focus, ...pathSelection.upstream, ...pathSelection.downstream];
@@ -1305,29 +1279,35 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     if (!flowReady || viewportSize.width <= 0 || viewportSize.height <= 0 || layoutPlan.bounds.width <= 0) {
       return;
     }
+    // Fit the final geometry directly. A fold needs a new layout before it can be framed.
+    const restore = saved?.signature === structSig && saved.width === viewportSize.width && saved.height === viewportSize.height;
+    if (selectedSystem === 'all' && autoCollapsedScopeRef.current !== fitScope) {
+      autoCollapsedScopeRef.current = fitScope;
+      if (!(restore && saved.collapsedSystems === collapsedSystems) && manualCollapseScopeRef.current !== fitScope) {
+        const initial = collapsedSystems.size === 0 && hints.ranks.size === 0 ? layoutPlan : undefined;
+        const autoSet = pickAutoCollapsedSystems(stableStructure, viewportSize, fitPadding, focusKey, MIN_FIT_ZOOM, initial);
+        if (autoSet.size > 0) {
+          setCollapsedSystems(autoSet);
+          return;
+        }
+      }
+    }
     const alreadyFittedScope = autoFittedScopeRef.current === fitScope;
     // Keep a deliberate pan or zoom. Until then, reframe on rotation and panel resize.
     const last = lastFitRef.current;
     const unchanged = last?.width === viewportSize.width && last.height === viewportSize.height && last.hasPathBar === hasPathBar;
     if (alreadyFittedScope && (userInteractedRef.current || unchanged)) return;
 
-    const frame = requestAnimationFrame(() => {
-      if (!last && saved?.signature === structSig && saved.width === viewportSize.width && saved.height === viewportSize.height) {
-        void flow.setViewport(saved.viewport);
-        autoFittedScopeRef.current = fitScope;
-        lastFitRef.current = { ...viewportSize, hasPathBar };
-        return;
-      }
-      if (fitFlowViewport(
-        flow, containerRef.current, layoutPlan.bounds, fitPadding,
-        alreadyFittedScope && last?.hasPathBar !== hasPathBar ? motionMs('base') : 0, initialFocusBounds,
-      )) {
-        autoFittedScopeRef.current = fitScope;
-        lastFitRef.current = { ...viewportSize, hasPathBar };
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [flowReady, viewportSize, layoutPlan.bounds, fitScope, fitPadding, hasPathBar, initialFocusBounds, flow, saved, structSig]);
+    if (!last && restore) {
+      void flow.setViewport(saved.viewport);
+    } else if (!fitFlowViewport(
+      flow, viewportSize, layoutPlan.bounds, fitPadding,
+      alreadyFittedScope && last?.hasPathBar !== hasPathBar ? motionMs('base') : 0, initialFocusBounds,
+    )) return;
+    autoFittedScopeRef.current = fitScope;
+    lastFitRef.current = { ...viewportSize, hasPathBar };
+  }, [flowReady, viewportSize, layoutPlan, fitScope, fitPadding, hasPathBar, initialFocusBounds, flow, saved, structSig,
+    selectedSystem, stableStructure, focusKey, collapsedSystems, hints]);
 
   const hasPathEntry = useMemo(() => {
     if (activeEntry === null || crumbs[0]?.key !== activeEntry) return false;
@@ -2306,7 +2286,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
               tooltipRef.current.style.translate = `${dx}px ${y - hovered.y}px`;
             }}
             onEdgeMouseLeave={() => setHovered(null)}
-            onInit={() => setFlowReady(true)}
             onMoveStart={event => {
               if (event) {
                 userInteractedRef.current = true;
@@ -2589,7 +2568,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                     setLocatedKey(null);
                     fitFlowViewport(
                       flow,
-                      containerRef.current,
+                      viewportSize,
                       layoutPlan.bounds,
                       fitPadding,
                       motionMs('slow'),

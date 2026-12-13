@@ -10,7 +10,7 @@ it('sends normalized filters and paging together, leaving existing dashboard cal
   vi.stubGlobal('fetch', fetchApi);
   const range = { start: 100, end: 200 };
   const params = new URLSearchParams({ page: '2', q: '  a&b  ', namespace: 'shop/a', status: 'abnormal', sort: 'rps', order: 'asc' });
-  await servicePageQuery(range, serviceFilters(params)).queryFn();
+  await new QueryClient().fetchQuery(servicePageQuery(range, serviceFilters(params)));
   await fetchServices(range);
   expect(await fetchServiceNames(range)).toEqual(['checkout']);
   const [page, dashboard, names] = fetchApi.mock.calls.map(([path]) => Object.fromEntries(new URL(path, 'http://localhost').searchParams));
@@ -43,6 +43,32 @@ it('reuses the first page and its visible links when the route chunk arrives', a
   const url = new URL(fetchApi.mock.calls[1][0], 'http://localhost');
   expect(url.pathname).toBe('/api/v1/assets/services');
   expect([...url.searchParams]).toEqual([['identity', '["prod","shop","api&a"]'], ['fields', 'identity']]);
+});
+
+it('starts visible identity lookups before notifying the table on page changes and skips obsolete responses', async () => {
+  const client = new QueryClient();
+  const service = { name: 'checkout', namespace: 'orders', environment: 'lab' };
+  const fetchApi = vi.fn(async (path: string) => {
+    if (path.includes('/assets/')) return Response.json({ items: [{ ...service, id: 42 }] });
+    const page = new URL(path, 'http://localhost').searchParams.get('page');
+    return Response.json({ items: [page === '2' ? { ...service, name: 'obsolete' } : service] });
+  });
+  vi.stubGlobal('fetch', fetchApi);
+  const page = (n: number) => servicePageQuery({ start: 100, end: 200 }, serviceFilters(new URLSearchParams({ page: String(n) })));
+  const observer = new QueryObserver(client, page(2));
+  const requestsAtRender: number[] = [];
+  const unsubscribe = observer.subscribe(result => {
+    if (result.isSuccess) requestsAtRender.push(fetchApi.mock.calls.length);
+  });
+  observer.setOptions(page(3));
+  await client.fetchQuery(page(3));
+  expect(requestsAtRender).toEqual([3]);
+  const identities = new URL(fetchApi.mock.calls[2][0], 'http://localhost');
+  expect(identities.pathname).toBe('/api/v1/assets/services');
+  expect(identities.searchParams.getAll('identity')).toEqual([identityKey(service)]);
+  expect((await client.fetchQuery(serviceEntriesQuery([identityKey(service)]))).items?.[0].id).toBe(42);
+  expect(fetchApi).toHaveBeenCalledTimes(3);
+  unsubscribe();
 });
 
 it('does not resolve service links after leaving or silently repeat a failed first query on mount', async () => {
