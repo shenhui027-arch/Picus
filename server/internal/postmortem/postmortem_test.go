@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -718,12 +719,93 @@ func TestActionSummary(t *testing.T) {
 	check(owner+"text", 1, 1, actionSummary{Total: 1, ReviewDue: 1, ReviewOverdue: 1, Recurring: 1})
 }
 
+func TestActionDateFilters(t *testing.T) {
+	ctx := t.Context()
+	site, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := testDatabase.Pool(t)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO incidents (id,group_key,title,severity,status,service,started_at,last_seen_at)
+		OVERRIDING SYSTEM VALUE SELECT id, id::text, 'Delay', 'P2', 'resolved', service, '2026-10-01', '2026-11-03'
+		FROM (VALUES (1,'queue'), (2,'queue'), (3,'other')) AS i(id,service);
+		INSERT INTO incident_episodes (id,incident_id,group_key,started_at,ended_at,ended_by)
+		OVERRIDING SYSTEM VALUE VALUES (11,1,'1','2026-10-01','2026-10-02','manual');
+		INSERT INTO postmortems (id,incident_id,episode_id,status,action_items) OVERRIDING SYSTEM VALUE VALUES
+			(21,1,11,'confirmed','[
+				{"text":"Before","status":"done","owner":"Pat","due":"2026-10-31","completed_at":"2026-11-01T03:59:59Z"},
+				{"text":"Start","status":"done","owner":"Pat","due":"2026-11-01","completed_at":"2026-11-01T04:00:00Z","reviewed_at":"2026-11-01T04:00:00Z","effect":"effective"},
+				{"text":"Late","status":"done","owner":"Pat","due":"2026-11-02","completed_at":"2026-11-02T04:59:59Z","reviewed_at":"2026-11-02T04:59:59Z","effect":"inconclusive"},
+				{"text":"After","status":"done","owner":"Pat","due":"2026-11-02","completed_at":"2026-11-02T05:00:00Z","reviewed_at":"2026-11-02T05:00:00Z"},
+				{"text":"Observation end","status":"done","owner":"Pat","completed_at":"2026-10-26T04:59:59Z"},
+				{"text":"Zero","status":"done","owner":"Pat","completed_at":"0001-01-01T00:00:00Z","reviewed_at":"0001-01-01T00:00:00Z"},
+				{"text":"No dates","status":"open","owner":"Pat"},
+				{"text":"Other owner","status":"done","owner":"Lee","completed_at":"2026-11-01T12:00:00Z"}
+			]'),
+			(22,2,NULL,'confirmed','[{"text":"Legacy","status":"done","owner":"Pat","completed_at":"2026-11-01T12:00:00Z",
+				"review_history":[{"reviewed_at":"2026-11-01T12:00:00Z","effect":"ineffective"}]}]'),
+			(23,3,NULL,'confirmed','[{"text":"Other service","status":"done","owner":"Pat","completed_at":"2026-11-01T12:00:00Z"}]');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, site)
+	check := func(query, status string, offset, wantTotal int, wantItems ...string) ([]actionRow, actionSummary) {
+		t.Helper()
+		filter := actionFilter{Owner: "Pat", Service: "queue", Status: status, Offset: offset, Today: now}
+		params, err := url.ParseQuery(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := parseActionDates(params, &filter); err != nil {
+			t.Fatal(err)
+		}
+		rows, total, summary, err := readActionItems(ctx, pool, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotItems := make([]string, 0, len(rows))
+		for _, row := range rows {
+			gotItems = append(gotItems, row.Item.Text)
+		}
+		if total != wantTotal || !slices.Equal(gotItems, wantItems) {
+			t.Fatalf("%s %s offset %d: got %v, total %d, want %v, total %d", query, status, offset, gotItems, total, wantItems, wantTotal)
+		}
+		return rows, summary
+	}
+	const day = "date_from=2026-11-01&date_to=2026-11-01"
+	check(day, "", 0, 1, "Start")
+	check("date_field=due&date_from=2026-11-01&date_to=2026-11-02", "", 0, 3, "Start", "Late", "After")
+
+	// The site day runs from 04:00 UTC on November 1 to 05:00 UTC on November 2.
+	const completed = "date_field=completed&"
+	wantSummary := actionSummary{Total: 3, Effective: 1, Inconclusive: 1, Unavailable: 1}
+	rows, summary := check(completed+day, "", 1, 3, "Late", "Legacy")
+	if rows[1].Observation != nil || summary != wantSummary {
+		t.Fatalf("dated page got legacy observation %+v and summary %+v", rows[1].Observation, summary)
+	}
+	_, summary = check(completed+day, "inconclusive", 1, 1)
+	if summary != wantSummary {
+		t.Fatalf("summary changed with status and offset: %+v", summary)
+	}
+	check(completed+"date_to=2026-11-01", "", 0, 5, "Before", "Start", "Late", "Legacy", "Observation end")
+	check(completed+"date_from=2026-11-02", "", 0, 1, "After")
+	check("date_field=observation_end&"+day, "", 0, 1, "Observation end")
+	check("date_field=reviewed&date_to=2026-11-01", "", 0, 2, "Start", "Late")
+	check("date_field=reviewed", "", 0, 8, "No dates", "Before", "Start", "Late", "After", "Legacy", "Observation end", "Zero")
+}
+
 func TestInvalidActionFilters(t *testing.T) {
 	m := New(nil, Deps{Location: time.UTC}, slog.Default())
 	for _, query := range []string{"status=draft", "offset=-1", "offset=bad", "owner=" + strings.Repeat("a", 101),
 		"status=mine", "owner_exact=true", "owner_exact=bad", "status=mine&owner=Pat",
 		"owner_kind=text&owner=Pat", "owner_kind=team&owner=Pat&owner_exact=true&owner_user_id=2",
-		"owner_user_id=2", "owner_kind=user&owner_exact=true&owner=Pat&owner_user_id=0", "owner_kind=unknown"} {
+		"owner_user_id=2", "owner_kind=user&owner_exact=true&owner=Pat&owner_user_id=0", "owner_kind=unknown",
+		"date_field=", "date_field=closed", "date_field=due&date_field=completed",
+		"date_from=", "date_to", "date_from=2026-02-29", "date_to=2026-1-01", "date_from=2026-01-01T00:00:00Z",
+		"date_from=2026-01-02&date_to=2026-01-01", "date_from=2026-01-01&date_from=2026-01-01",
+		"date_to=2026-01-01&date_to=2026-01-02"} {
 		out := httptest.NewRecorder()
 		m.actionItems(out, httptest.NewRequest("GET", "/?"+query, nil), auth.User{Role: "viewer"})
 		if out.Code != 400 {

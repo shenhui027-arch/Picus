@@ -146,12 +146,50 @@ func (m *Module) actionItems(w http.ResponseWriter, r *http.Request, user auth.U
 		return
 	}
 
+	if err := parseActionDates(query, &filter); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+
 	items, total, summary, err := readActionItems(r.Context(), m.pool, filter)
 	if err != nil {
 		m.fail(w, r, err)
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "summary": summary})
+}
+
+func parseActionDates(query url.Values, filter *actionFilter) error {
+	filter.DateField = "due"
+	if query.Has("date_field") {
+		if len(query["date_field"]) != 1 {
+			return invalid("date_field 只能指定一次")
+		}
+		filter.DateField = query.Get("date_field")
+		switch filter.DateField {
+		case "due", "completed", "observation_end", "reviewed":
+		default:
+			return invalid("date_field 只能是 due、completed、observation_end 或 reviewed")
+		}
+	}
+	for _, param := range []struct {
+		name string
+		date *string
+	}{
+		{"date_from", &filter.DateFrom},
+		{"date_to", &filter.DateTo},
+	} {
+		if values := query[param.name]; len(values) != 0 {
+			if len(values) != 1 || values[0] == "" || !validDue(values[0]) {
+				return invalid(param.name + " 要是单个 YYYY-MM-DD 格式的日期")
+			}
+			*param.date = values[0]
+		}
+	}
+	if filter.DateFrom != "" && filter.DateTo != "" && filter.DateFrom > filter.DateTo {
+		return invalid("date_from 不能晚于 date_to")
+	}
+	return nil
 }
 
 func (m *Module) byIncident(w http.ResponseWriter, r *http.Request, user auth.User) {
