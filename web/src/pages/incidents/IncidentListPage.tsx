@@ -158,7 +158,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
           <Link to={`/incidents/${id}?tab=postmortem`} state={origin}
             aria-label={t('list.openPostmortem', { id })}
             className="incident-investigation ui-swap relative z-10 inline-flex rounded text-xs text-accent-fg outline-offset-2 hover:underline">
-            {postmortem ? <PostmortemBadge named status={postmortem} reopened={!over} /> : t('list.postmortem')}
+            {postmortem ? <PostmortemBadge named status={postmortem.status} previous={!over || postmortem.previous} /> : t('list.postmortem')}
           </Link>
         )}
       </span>

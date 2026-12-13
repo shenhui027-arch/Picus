@@ -31,10 +31,12 @@
   "unsaved": "未儲存",
   "reopened": "事件已重新開啟",
   "conflict": {
-    "text": "有人更新了復盤",
+    "text": "復盤內容或事件輪次已更新",
     "reload": "載入最新版本",
     "keep": "保留我的修改",
-    "review": "這是最新版本。保留修改後，請再次儲存。"
+    "review": "這是最新版本。保留修改後，請再次儲存。",
+    "discard": "放棄修改並載入",
+    "compare": "檢視最新版本"
   },
   "save": "儲存",
   "aiMark": "來自 AI · 待確認",
@@ -46,7 +48,8 @@
     "disposal": "處置",
     "actionItems": "後續改進",
     "lessons": "經驗",
-    "phase": "階段"
+    "phase": "階段",
+    "incidentDisposal": "事件全部處置"
   },
   "impact": {
     "services": "受影響的服務",
@@ -111,7 +114,8 @@
   "confirm": {
     "button": "確認復盤",
     "aiTitle": "確認 AI 起草的內容？",
-    "aiText": "標著「來自 AI · 待確認」的內容會隨復盤一起作為你確認的結論。"
+    "aiText": "標著「來自 AI · 待確認」的內容會隨復盤一起作為你確認的結論。",
+    "episode": "確認第 {{number}} 輪"
   },
   "case": {
     "save": "存為案例",
@@ -124,7 +128,8 @@
     "blankLine": "時間線裡有空白的記錄",
     "blankItem": "後續改進裡有未填寫內容的事項",
     "noModel": "沒有配置可用的模型，無法起草",
-    "reopened": "事件恢復後才能進行這一步"
+    "reopened": "事件恢復後才能進行這一步",
+    "previous": "歷史復盤僅支援人工修訂，不能用新一輪的資料起草或存為案例"
   },
   "discard": {
     "title": "放棄未儲存的改動？",

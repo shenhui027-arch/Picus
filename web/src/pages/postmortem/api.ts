@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 
 export type PostmortemStatus = 'draft' | 'confirmed';
 export type AiField = 'summary' | 'root_cause' | 'lessons';
@@ -115,6 +115,8 @@ export interface DisposalRun {
 
 export interface PostmortemView {
   postmortem: Postmortem | null;
+  /** Latest incident episode observed by this reader, regardless of the reviewed episode. */
+  latest_episode_id: number;
   /** The incident is resolved or closed, so a postmortem may be started. False with a postmortem present: the incident was reopened. */
   eligible: boolean;
   impact: { started_at: string; ended_at: string | null; duration_seconds: number | null };
@@ -157,8 +159,8 @@ export function usePostmortemStatuses(incidentIds: number[]) {
   return useQuery({
     queryKey: ['postmortems', 'status', ids],
     queryFn: async () => {
-      const result = await api<{ items: { incident_id: number; status: PostmortemStatus }[] }>(`/postmortems/status?incident_ids=${ids.join(',')}`);
-      return new Map(result.items.map(item => [item.incident_id, item.status]));
+      const result = await api<{ items: { incident_id: number; status: PostmortemStatus; previous: boolean }[] }>(`/postmortems/status?incident_ids=${ids.join(',')}`);
+      return new Map(result.items.map(item => [item.incident_id, item]));
     },
     enabled: ids.length > 0,
     staleTime: 15_000,
@@ -172,6 +174,12 @@ function useViewMutation<T>(incidentId: number, request: (input: T) => Promise<P
   const client = useQueryClient();
   return useMutation({
     mutationFn: request,
+    onError: error => {
+      if (error instanceof ApiError && error.status === 409) {
+        void client.invalidateQueries({ queryKey: viewKey(incidentId) });
+        void client.invalidateQueries({ queryKey: ['postmortems', 'status'] });
+      }
+    },
     onSuccess: view => {
       client.setQueryData(viewKey(incidentId), view);
       void client.invalidateQueries({ queryKey: ['postmortems', 'status'] });
@@ -181,14 +189,17 @@ function useViewMutation<T>(incidentId: number, request: (input: T) => Promise<P
 }
 
 export function useCreatePostmortem(incidentId: number) {
-  return useViewMutation<void>(incidentId, () => api<PostmortemView>('/postmortems', { method: 'POST', body: { incident_id: incidentId } }));
+  return useViewMutation<number>(incidentId, latestEpisodeId => api<PostmortemView>('/postmortems', { method: 'POST', body: { incident_id: incidentId, latest_episode_id: latestEpisodeId } }));
 }
 
 export function useSavePostmortem(incidentId: number) {
   return useViewMutation<{ id: number; body: Editable & { version: number } }>(incidentId, ({ id, body }) => api<PostmortemView>(`/postmortems/${id}`, { method: 'PUT', body }));
 }
 
-/** confirm and draft (AI, may take a minute) carry the version read; case (save as / update the knowledge-base case) takes no body. */
+/** Every step acts on the reviewed revision. Confirmation also acknowledges the latest episode. */
 export function usePostmortemStep(incidentId: number, step: 'confirm' | 'draft' | 'case') {
-  return useViewMutation<{ id: number; version: number }>(incidentId, ({ id, version }) => api<PostmortemView>(`/postmortems/${id}/${step}`, { method: 'POST', body: step === 'case' ? {} : { version } }));
+  return useViewMutation<{ id: number; version: number; latestEpisodeId: number }>(incidentId, ({ id, version, latestEpisodeId }) =>
+    api<PostmortemView>(`/postmortems/${id}/${step}`, {
+      method: 'POST', body: step === 'confirm' ? { version, latest_episode_id: latestEpisodeId } : { version },
+    }));
 }

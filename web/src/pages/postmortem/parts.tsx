@@ -133,7 +133,7 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
           return (
             <li
               key={item.key} {...row}
-              className={cx('group flex items-start gap-2.5 border-t border-panel-2 py-1.5 first:border-t-0', fresh.has(item.key) && 'ui-reveal', row.className)}
+              className={cx('group flex flex-wrap items-start gap-x-2.5 gap-y-1 border-t border-panel-2 py-1.5 first:border-t-0', fresh.has(item.key) && 'ui-reveal', row.className)}
             >
               <Tooltip content={formatDateTime(item.at, timezone)}>
                 <time dateTime={item.at} className={`${timeWidth} shrink-0 pt-1.5 tabular-nums text-dim`}>{times[index]}</time>
@@ -148,7 +148,7 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
                   >
                     <SelectTrigger
                       aria-label={t('timeline.phase')}
-                      className="h-8 w-[92px] shrink-0 border-transparent bg-transparent px-2 text-xs hover:border-line-strong"
+                      className="h-8 w-[116px] shrink-0 border-transparent bg-transparent px-2 text-xs hover:border-line-strong"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -159,15 +159,15 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
                       ))}
                     </SelectContent>
                   </Select>
-                  {item.actor && <span className="shrink-0 pt-1.5 text-muted">{item.actor}</span>}
+                  {item.actor && <span className="max-w-full break-words pt-1.5 text-muted">{item.actor}</span>}
                   <Input
                     value={item.text} maxLength={500} aria-label={t('timeline.textOf', { time: times[index] })} aria-invalid={item.text.trim() ? undefined : true}
                     onChange={event => patch(item.key, { text: event.target.value })}
-                    className="flex-1 border-transparent bg-transparent hover:border-line-strong"
+                    className="order-last min-w-0 basis-full border-transparent bg-transparent hover:border-line-strong sm:order-none sm:flex-1"
                   />
                   <IconButton
                     label={t('timeline.remove')} size="md" tone="danger"
-                    className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                    className="ml-auto sm:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
                     onClick={() => leaving.leave(item.key, () => onChange(current => current.filter(other => other.key !== item.key)))}
                   >
                     <Trash2 size={14} aria-hidden />
@@ -196,7 +196,7 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
         >
           <Input type="datetime-local" aria-label={t('timeline.newTime')} value={when} onChange={event => setWhen(event.target.value)} aria-invalid={at ? undefined : true} className="flex-none basis-[196px] tabular-nums" />
           <Select value={phase || NONE} onValueChange={val => setPhase(val === NONE ? '' : (val as TimelinePhase))}>
-            <SelectTrigger aria-label={t('timeline.phase')} className="w-[100px] flex-none">
+            <SelectTrigger aria-label={t('timeline.phase')} className="w-[124px] flex-none">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

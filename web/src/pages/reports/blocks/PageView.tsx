@@ -22,7 +22,7 @@ import { CandidateLink, RcaScope } from '../../investigate/RcaEvidence';
 import { NextCheck } from '../../investigate/NextCheck';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { formatAbsDateTime, formatMetricValue, referenceTopologyLabel } from '../format';
-import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
+import { cleanReportConclusion, formatVerificationNotice, investigationVerdictKey, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import type { PanelExportFormat } from '../exportPanel';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
@@ -201,7 +201,7 @@ function BlockBody({
     case 'kv':
       return <KvBlock data={data as KvBlockData} interpolations={block.interpolations} />;
     case 'checklist':
-      return <ChecklistBlock data={data as ChecklistBlockData} interpolations={block.interpolations} />;
+      return <ChecklistBlock refutation={block.key === 'verification'} data={data as ChecklistBlockData} interpolations={block.interpolations} />;
     case 'text':
       return <TextBlock data={data as TextBlockData} refs={block.refs} interpolations={block.interpolations} />;
     case 'comparison':
@@ -629,7 +629,7 @@ export function PageBlockCard({
   const countLabel = timeline ? String(timeline.filter(event => !isQueryBoundary(event)).length)
     : evidenceSummary.length && evidence?.total ? t('deck.tableRowsCount', { count: evidence.total }) : blockCountLabel(block);
   const checklistSummary = (() => {
-    if (block.type !== 'checklist') return null;
+    if (block.type !== 'checklist' || block.key === 'verification') return null;
     const items = ((block.data ?? {}) as ChecklistBlockData).items ?? [];
     if (items.length === 0) return null;
     const passed = items.filter(i => i.result === 'pass').length;
@@ -1443,13 +1443,9 @@ export function PageView({
   const actions = (blocks.find(block => block.key === 'actions' && block.type === 'action_list')?.data as ActionListBlockData | undefined)?.items ?? [];
   const readOnlyActions = header.verdict === 'inconclusive' && actions.some(item => item.kind === 'read_only');
   const showActions = actions.length > 0 && (!readOnlyActions || actions.some(item => item.kind !== 'read_only'));
-  const verdictLabel = () => {
-    if (status === 'rejected') return t(header.verdict === 'root_cause' ? 'detail.rejectedRootCause' : 'detail.rejectedNoFault');
-    if (confirmed && investigation) return t(header.verdict === 'root_cause' ? 'detail.confirmedCause' : 'detail.confirmedNoFault');
-    if (confirmed) return t(`verdict.${header.verdict}`);
-    if (investigation && status === 'awaiting_review') return t(header.verdict === 'root_cause' ? 'detail.pendingCause' : 'detail.pendingNoFault');
-    return t(header.verdict === 'root_cause' ? 'detail.candidate' : 'detail.possibleNoFault');
-  };
+  const verdictKey = !investigation && confirmed
+    ? `verdict.${header.verdict}`
+    : investigationVerdictKey(header.verdict, !investigation && status === 'awaiting_review' ? undefined : status);
 
   const targetKeysByPick: Record<string, string> = {
     evidence_count: 'evidence',
@@ -1459,7 +1455,7 @@ export function PageView({
   };
 
   const statusDot =
-    status === 'confirmed' || status === 'done'
+    status === 'confirmed' || (!investigation && status === 'done')
       ? 'bg-ok'
       : status === 'awaiting_review' || status === 'inconclusive'
         ? 'bg-warn'
@@ -1532,7 +1528,10 @@ export function PageView({
                           {t(insufficientEvidence ? 'detail.inconclusive' : 'table.values.inconclusive')}
                         </span>
                       ) : (
-                        <Badge tone={confirmed ? 'ok' : investigation && status === 'awaiting_review' ? 'warn' : 'neutral'}>{verdictLabel()}</Badge>
+                        <Badge tone={confirmed ? 'ok' : investigation && status === 'awaiting_review' ? 'warn' : 'neutral'}>{verdictKey && t(verdictKey)}</Badge>
+                      )}
+                      {investigation && header.verdict !== 'inconclusive' && (status === 'done' || status === 'completed') && (
+                        <span className="text-muted">{t('doc.cover.unreviewed')}</span>
                       )}
                       {header.verdict !== 'inconclusive' && (confirmedBy || confirmedAt) && (
                         <span className="text-muted tabular-nums">{[confirmedBy, confirmedAt].filter(Boolean).join(' · ')}</span>

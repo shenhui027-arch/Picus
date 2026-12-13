@@ -106,10 +106,14 @@ func confirm(ctx context.Context, tx pgx.Tx, id int64, by string) (Postmortem, e
 type statusItem struct {
 	IncidentID int64  `json:"incident_id"`
 	Status     string `json:"status"`
+	Previous   bool   `json:"previous"`
 }
 
 func statuses(ctx context.Context, db querier, incidentIDs []int64) ([]statusItem, error) {
-	rows, err := db.Query(ctx, `SELECT incident_id, status FROM postmortems WHERE incident_id = ANY($1) ORDER BY incident_id`, incidentIDs)
+	rows, err := db.Query(ctx, `SELECT p.incident_id, p.status, EXISTS (
+		SELECT 1 FROM incident_episodes e WHERE e.incident_id = p.incident_id AND
+			(e.id > p.episode_id OR (p.episode_id IS NULL AND e.started_at > p.created_at))
+	) FROM postmortems p WHERE p.incident_id = ANY($1) ORDER BY p.incident_id`, incidentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list postmortem statuses: %w", err)
 	}

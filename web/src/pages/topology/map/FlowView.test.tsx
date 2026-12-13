@@ -13,6 +13,7 @@ import {
   buildFlowLayout,
   computeFitViewport,
   FlowView,
+  matchFlowComponents,
   MIN_FIT_ZOOM,
   pathBarArrowStep,
   pickAutoCollapsedSystems,
@@ -50,6 +51,18 @@ vi.mock('@xyflow/react', async importOriginal => {
 const comp = (key: string, kind: MapComponent['kind'] = 'service'): MapComponent => ({
   key, name: key, kind, family: '', abbr: '', tier: kind === 'service' ? 'app' : 'middleware', role: '',
   system_ids: ['sys'], depth: 0, instances: 1, topology: 'single', host_ids: [], node_ids: [1], status: 'ok',
+});
+
+it('finds exact and visible matches before truncating the list and identifies the matching host', () => {
+  const items = Array.from({ length: 9 }, (_, i) => comp('redis-' + i));
+  const hosts = new Map([[1, { name: 'edge-01' }], [2, { name: 'edge-02' }]]);
+  items.push(comp('redis'), { ...comp('cache'), name: 'Redis', host_ids: [1, 2] });
+  const results = matchFlowComponents(items, ' Redis ', new Set(['cache']), hosts);
+  expect(results).toHaveLength(8);
+  expect(results.slice(0, 2).map(hit => hit.component.key)).toEqual(['cache', 'redis']);
+  expect(matchFlowComponents(items, 'EDGE-02', new Set(), hosts)).toMatchObject([
+    { component: { key: 'cache' }, host: 'edge-02', onMap: false },
+  ]);
 });
 
 it('uses the incident node IDs even when a different failure is more severe', () => {

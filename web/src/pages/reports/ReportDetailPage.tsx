@@ -273,6 +273,9 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
     const verdict = page.snapshot.header.verdict;
     if (page.kind === 'investigation' && (verdict === 'root_cause' || verdict === 'no_fault') &&
         (raw === 'awaiting_review' || raw === 'confirmed' || raw === 'rejected')) return null;
+    if (page.kind === 'investigation' && (raw === 'done' || raw === 'completed')) {
+      return { label: t('detail.investigationComplete'), tone: 'neutral' };
+    }
     if (page.kind !== 'investigation' && page.snapshot.header.review === 'draft') {
       return { label: t('doc.cover.review.draft'), tone: 'neutral' };
     }
@@ -728,7 +731,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
             </div>
           )}
 
-          {page.snapshot.header.review === 'draft' && page.snapshot.header.footer_key && (
+          {!investigation && page.snapshot.header.review === 'draft' && page.snapshot.header.footer_key && (
             <div
               role="status"
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/35 bg-warn-soft/35 px-3.5 py-2 text-xs text-warn"

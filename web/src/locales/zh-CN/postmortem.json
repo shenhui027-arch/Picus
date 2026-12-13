@@ -31,10 +31,12 @@
   "unsaved": "未保存",
   "reopened": "事件已重新打开",
   "conflict": {
-    "text": "有人更新了复盘",
+    "text": "复盘内容或事件轮次已更新",
     "reload": "载入最新版本",
     "keep": "保留我的修改",
-    "review": "这是最新版本。保留修改后，请再次保存。"
+    "review": "这是最新版本。保留修改后，请再次保存。",
+    "discard": "放弃修改并载入",
+    "compare": "查看最新版本"
   },
   "save": "保存",
   "aiMark": "来自 AI · 待确认",
@@ -46,7 +48,8 @@
     "disposal": "处置",
     "actionItems": "后续改进",
     "lessons": "经验",
-    "phase": "阶段"
+    "phase": "阶段",
+    "incidentDisposal": "事件全部处置"
   },
   "impact": {
     "services": "受影响的服务",
@@ -111,7 +114,8 @@
   "confirm": {
     "button": "确认复盘",
     "aiTitle": "确认 AI 起草的内容？",
-    "aiText": "标着「来自 AI · 待确认」的内容会随复盘一起作为你确认的结论。"
+    "aiText": "标着「来自 AI · 待确认」的内容会随复盘一起作为你确认的结论。",
+    "episode": "确认第 {{number}} 轮"
   },
   "case": {
     "save": "存为案例",
@@ -124,7 +128,8 @@
     "blankLine": "时间线里有空白的记录",
     "blankItem": "后续改进里有未填写内容的事项",
     "noModel": "没有配置可用的模型，无法起草",
-    "reopened": "事件恢复后才能进行这一步"
+    "reopened": "事件恢复后才能进行这一步",
+    "previous": "历史复盘仅支持人工修订，不能用新一轮的资料起草或存为案例"
   },
   "discard": {
     "title": "放弃未保存的改动？",

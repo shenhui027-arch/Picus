@@ -134,6 +134,7 @@ function ArchViewPane({
 }
 
 function FlowViewPane({
+  selectedId,
   mapQuery,
   app,
   incidentNodes,
@@ -143,6 +144,7 @@ function FlowViewPane({
   editing,
   onEditComponent,
 }: {
+  selectedId: number | null;
   mapQuery: ReturnType<typeof useTopologyMap>;
   app: number | null;
   incidentNodes?: readonly number[];
@@ -167,7 +169,7 @@ function FlowViewPane({
   const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.orphans.length > 0));
 
   return (
-    <section aria-label={t('canvas.label')} className="flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0">
+    <section aria-label={t('canvas.label')} className={`flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0 ${selectedId !== null && !editing ? 'lg:mr-[340px]' : ''}`}>
       {scopedMap && mapQuery.isError && (
         <div className="px-4 pt-3 md:px-7">
           <WarningBanner title={t('state.refreshFailed')}>{mapQuery.error.message}</WarningBanner>
@@ -191,6 +193,7 @@ function FlowViewPane({
         {scopedMap && hasContent && (
           <div className="topo-fade-in absolute inset-0">
             <FlowView
+              selectedId={selectedId}
               map={scopedMap}
               incidentNodes={incidentNodes}
               autoFocus={autoFocus}
@@ -610,6 +613,7 @@ export function TopologyPage() {
           />
         ) : resolvedView === 'flow' ? (
           <FlowViewPane
+            selectedId={selectedId}
             mapQuery={mapQuery}
             key={incident ?? 'all'}
             app={app}

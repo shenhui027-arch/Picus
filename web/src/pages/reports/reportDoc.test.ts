@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildReportDoc, formatExportFileName, prepareDocTimelineEvents, TEMPLATE_SECTIONS } from './reportDoc';
+import { buildReportDoc, buildVersionExportDoc, formatExportFileName, prepareDocTimelineEvents, TEMPLATE_SECTIONS } from './reportDoc';
 import type { PageSnapshot } from './types';
 
 vi.mock('../../i18n', async () => ({
@@ -308,6 +308,35 @@ describe('reportDoc', () => {
       expect(TEMPLATE_SECTIONS[key]).toBeDefined();
       expect(TEMPLATE_SECTIONS[key].length).toBeGreaterThan(0);
     }
+  });
+
+  it('uses only the frozen investigation review and keeps rejected or inconclusive findings out of the review queue', () => {
+    const version = (status: string, verdict: 'no_fault' | 'inconclusive' = 'no_fault') => buildVersionExportDoc({
+      id: 7, version: 2, language: 'zh-TW', timezone: 'UTC', exported_at: '2026-11-24T00:00:00Z', status,
+      snapshot: {
+        header: { title: 'Checkout', verdict, review: 'confirmed', confirmed_by: 'Reviewer', confirmed_at: '2026-11-24T00:00:00Z',
+          footer_key: 'doc.cover.postmortemDraft' },
+        blocks: [], sources: [],
+      },
+    }, 'zh-TW');
+    for (const status of ['', 'passed', 'resolved', 'done', 'completed', 'awaiting_review', 'rejected']) {
+      const doc = version(status);
+      expect(doc.cover.review).toBeUndefined();
+      expect(doc.cover.confirmedBy).toBeUndefined();
+      expect(doc.cover.confirmedAt).toBeUndefined();
+      expect(doc.meta.aiUnconfirmed).toBe(true);
+      expect(doc.meta.footer).not.toContain('復盤草稿');
+    }
+    expect(version('awaiting_review').cover.status).toContain('待人工確認');
+    expect(version('rejected').meta.footer).toContain('已否定的無故障判斷');
+    expect(version('inconclusive', 'inconclusive').meta.footer).toContain('未能確定根因');
+    for (const doc of [version('rejected'), version('inconclusive', 'inconclusive')]) {
+      expect(JSON.stringify(doc)).not.toContain('待人工確認');
+    }
+    const confirmed = version('confirmed');
+    expect(confirmed.cover.confirmedBy).toBe('Reviewer');
+    expect(confirmed.cover.status).toContain('已人工確認無故障');
+    expect(confirmed.meta.footerNotice).toBeUndefined();
   });
 
   it('numbers sections consecutively, numbers figures and tables continuously across sections, and builds 1:1 Appendix A', () => {

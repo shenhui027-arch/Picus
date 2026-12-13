@@ -26,10 +26,12 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import {
   Activity,
+  Undo2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -917,6 +919,25 @@ const CoverageList = memo(function CoverageList({ components, onSelect }: { comp
   );
 });
 
+// Rank before limiting so an exact hit cannot disappear behind partial matches.
+export function matchFlowComponents(
+  components: MapComponent[], query: string, visible: { has: (key: string) => boolean },
+  hosts: ReadonlyMap<number, { name: string }>,
+) {
+  const term = query.trim().toLowerCase();
+  if (!term) return [];
+  const hits = [];
+  for (const component of components) {
+    const name = component.name.toLowerCase();
+    const host = component.host_ids.map(id => hosts.get(id)?.name).find(n => n?.toLowerCase().includes(term));
+    const rank = name === term ? 0 : name.startsWith(term) ? 1 : name.includes(term) ? 2
+      : component.family.toLowerCase().includes(term) || component.abbr.toLowerCase().includes(term) ? 3 : host ? 4 : -1;
+    if (rank < 0) continue;
+    hits.push({ component, rank, host: host ?? hosts.get(component.host_ids[0])?.name, onMap: visible.has(component.key) });
+  }
+  return hits.sort((a, b) => a.rank - b.rank || Number(b.onMap) - Number(a.onMap)).slice(0, 8);
+}
+
 const OrphanList = memo(function OrphanList({ items, onSelectNode }: { items: MapComponent[]; onSelectNode: (id: number) => void }) {
   const { t } = useTranslation('topology');
   const sorted = [...items].sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || compare(a.name, b.name));
@@ -948,7 +969,8 @@ const OrphanList = memo(function OrphanList({ items, onSelectNode }: { items: Ma
  */
 interface FlowViewProps {
   map: MapView;
-  onSelectNode: (nodeId: number) => void;
+  onSelectNode: (nodeId: number | null) => void;
+  selectedId?: number | null;
   incidentNodes?: readonly number[];
   autoFocus?: boolean;
   /** Edit mode: cards can be dragged and a click opens the correction panel instead of the node. */
@@ -966,7 +988,7 @@ export const FlowView = memo(function FlowView(props: FlowViewProps) {
   );
 });
 
-function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, editing = false, onEditComponent, onAssignSystem }: FlowViewProps) {
+function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, autoFocus = true, editing = false, onEditComponent, onAssignSystem }: FlowViewProps) {
   const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowCanvasNode, FlowCanvasEdge>();
   const colorMode = useColorMode();
@@ -1756,16 +1778,39 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
     onToggleCollapse: sysId => latestRef.current.handleToggleCollapse(sysId),
   }), []);
 
-  // Center viewport on a component key (used by search).
-  const centerOnKey = useCallback((key: string) => {
-    const pos = layoutPlan.result.nodes.get(key);
-    const el = containerRef.current;
-    if (!pos || !el || !flow.viewportInitialized) return;
-    void flow.setCenter(pos.x + pos.w / 2, pos.y + pos.h / 2, {
-      zoom: Math.max(flow.getZoom(), 1),
-      ...viewMotion('slow'),
-    });
-  }, [layoutPlan.result.nodes, flow]);
+  // Keep the first vantage point while inspecting several matches. Recenter only
+  // when the panel changes the available canvas, never after a manual pan.
+  const [origin, setOrigin] = useState<{
+    viewport: Viewport; focus: string | null; forks: Map<string, string>; node: number | null;
+  } | null>(null);
+  const [locatedKey, setLocatedKey] = useState<string | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setOrigin(null);
+    setLocatedKey(null);
+  }, [structSig, editing]);
+
+  useLayoutEffect(() => {
+    if (!locatedKey || locatedKey !== focusKey || !flow.viewportInitialized) return;
+    const box = layoutPlan.result.nodes.get(locatedKey);
+    if (!box || !viewportSize.width || !viewportSize.height) return;
+    const zoom = Math.max(flow.getZoom(), 1);
+    const x = viewportSize.width / 2 - (box.x + box.w / 2) * zoom;
+    const y = (viewportSize.height + fitPadding.top - fitPadding.bottom) / 2 - (box.y + box.h / 2) * zoom;
+    void flow.setViewport({ x, y, zoom }, viewMotion());
+  }, [locatedKey, focusKey, flow, layoutPlan.result.nodes, viewportSize, fitPadding]);
+
+  const restoreView = () => {
+    if (!origin) return;
+    setLocatedKey(null);
+    setFocusKey(origin.focus);
+    setForkChoices(origin.forks);
+    onSelectNode(origin.node);
+    void flow.setViewport(origin.viewport, viewMotion());
+    setOrigin(null);
+    searchInput.current?.focus({ preventScroll: true });
+  };
 
   // Keyboard navigation along the Path Bar (§5.4).
   useEffect(() => {
@@ -1798,32 +1843,28 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
 
   // Search box filtering over all components (including orphans).
   const trimmedSearch = searchQuery.trim().toLowerCase();
-  const searchMatches = useMemo(() => {
-    if (!trimmedSearch) return [];
-    const matches: MapComponent[] = [];
-    for (const c of map.components) {
-      if (c.name.toLowerCase().includes(trimmedSearch) ||
-          c.family.toLowerCase().includes(trimmedSearch) ||
-          c.abbr.toLowerCase().includes(trimmedSearch)) {
-        matches.push(c);
-        if (matches.length === 8) break;
-      }
-    }
-    return matches;
-  }, [map.components, trimmedSearch]);
-
+  const searchMatches = useMemo(
+    () => matchFlowComponents(map.components, trimmedSearch, layoutPlan.result.nodes, hostById),
+    [map.components, trimmedSearch, layoutPlan.result.nodes, hostById],
+  );
   const searchOpen = searchFocused && trimmedSearch !== '';
+  useLayoutEffect(() => {
+    if (searchOpen) document.getElementById(`${searchListId}-${searchActiveIdx}`)?.scrollIntoView({ block: 'nearest' });
+  }, [searchOpen, searchListId, searchActiveIdx]);
 
   const pickSearchComp = (comp: MapComponent) => {
     setSearchQuery('');
     setSearchActiveIdx(0);
-    setSearchFocused(false);
+    searchInput.current?.blur();
     if (layoutPlan.result.nodes.has(comp.key)) {
-      centerOnKey(comp.key);
+      if (!origin) setOrigin({ viewport: flow.getViewport(), focus: focusKey, forks: forkChoices, node: selectedId });
+      userInteractedRef.current = true;
+      setLocatedKey(comp.key);
+      handleSelectKey(comp.key);
+    } else if (comp.node_ids.length) {
+      setLocatedKey(null);
+      onSelectNode(comp.node_ids[0]);
     }
-    setFocusKey(comp.key);
-    setForkChoices(new Map());
-    if (comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
   };
 
   const onSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -1836,7 +1877,8 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
       e.preventDefault();
       setSearchActiveIdx(i => Math.max(i - 1, 0));
     } else if (e.key === 'Enter' && searchMatches[searchActiveIdx]) {
-      pickSearchComp(searchMatches[searchActiveIdx]);
+      e.preventDefault();
+      pickSearchComp(searchMatches[searchActiveIdx].component);
     } else if (e.key === 'Escape') {
       setSearchQuery('');
     }
@@ -1885,6 +1927,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
               <Search size={13} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
               <span className="sr-only">{t('map.searchPlaceholder')}</span>
               <input
+                ref={searchInput}
                 type="search"
                 value={searchQuery}
                 onChange={e => { setSearchQuery(e.target.value); setSearchActiveIdx(0); }}
@@ -1901,25 +1944,32 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
               />
             </label>
             {searchOpen && (
-              <div className="absolute left-0 top-9 z-40 max-sm:left-auto max-sm:right-0 max-sm:max-w-[calc(100vw-3rem)] w-[260px] overflow-hidden rounded-lg border border-line-strong bg-panel shadow-xl">
+              <div className="absolute left-0 top-9 z-40 max-sm:left-auto max-sm:right-0 max-sm:max-w-[calc(100vw-6rem)] w-[320px] max-h-[min(404px,48dvh)] overflow-y-auto overscroll-contain rounded-lg border border-line-strong bg-panel shadow-xl">
                 {searchMatches.length === 0 ? (
                   <p role="status" className="px-3 py-2 text-xs text-muted">{t('canvas.searchNone', { query: searchQuery.trim() })}</p>
                 ) : (
                   <ul id={searchListId} role="listbox" aria-label={t('map.searchPlaceholder')} className="m-0 list-none p-1">
-                    {searchMatches.map((comp, idx) => (
+                    {searchMatches.map(({ component: comp, onMap, host }, idx) => (
                       <li
                         key={comp.key}
                         id={`${searchListId}-${idx}`}
                         role="option"
                         aria-selected={idx === searchActiveIdx}
-                        onMouseEnter={() => setSearchActiveIdx(idx)}
-                        onMouseDown={e => { e.preventDefault(); pickSearchComp(comp); }}
+                        onMouseMove={() => setSearchActiveIdx(idx)}
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={() => pickSearchComp(comp)}
                         className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                          idx === searchActiveIdx ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg'
+                          idx === searchActiveIdx ? 'bg-accent-soft text-fg' : 'text-fg hover:bg-panel-2'
                         }`}
                       >
-                        <span className="min-w-0 flex-1 truncate">{comp.name}</span>
-                        <span className="shrink-0 text-[11px] text-dim">{comp.family || t(`kind.${comp.kind}`)}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-medium" title={comp.name}>{comp.name}</span>
+                          <span className="block truncate text-xs text-muted">
+                            {[host && !comp.name.includes(host) ? host : null, comp.family && comp.family.toLowerCase() !== comp.name.toLowerCase() ? comp.family : t(`kind.${comp.kind}`),
+                              comp.node_ids.length ? `#${comp.node_ids[0]}` : null].filter(Boolean).join(' · ')}
+                          </span>
+                        </span>
+                        <span className={`shrink-0 text-xs ${onMap ? 'text-accent-fg' : 'text-muted'}`}>{t(onMap ? 'canvas.locate' : 'canvas.details')}</span>
                       </li>
                     ))}
                   </ul>
@@ -2225,7 +2275,10 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
             onEdgeMouseLeave={() => setHovered(null)}
             onInit={() => setFlowReady(true)}
             onMoveStart={event => {
-              if (event) userInteractedRef.current = true;
+              if (event) {
+                userInteractedRef.current = true;
+                setLocatedKey(null);
+              }
               setHovered(null);
             }}
             onPaneClick={() => {
@@ -2407,6 +2460,18 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
 
           {/* Legend & Zoom Buttons (§4.4, §5.4) */}
           <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
+            {origin && (
+              <button
+                type="button"
+                className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-2.5 text-xs text-fg transition-colors hover:bg-panel-2"
+                onClick={restoreView}
+                aria-label={t('canvas.restoreView')}
+                title={t('canvas.restoreView')}
+              >
+                <Undo2 size={14} aria-hidden />
+                <span className="max-[460px]:sr-only">{t('canvas.restoreView')}</span>
+              </button>
+            )}
             <Popover>
               <PopoverTrigger asChild>
                 <button
@@ -2474,6 +2539,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
                   aria-label={t('canvas.zoomOut')}
                   onClick={() => {
                     userInteractedRef.current = true;
+                    setLocatedKey(null);
                     void flow.zoomOut(viewMotion());
                   }}
                   className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
@@ -2487,6 +2553,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
                   aria-label={t('canvas.fit')}
                   onClick={() => {
                     userInteractedRef.current = true;
+                    setLocatedKey(null);
                     fitFlowViewport(
                       flow,
                       containerRef.current,
@@ -2508,6 +2575,7 @@ function FlowViewInner({ map, onSelectNode, incidentNodes, autoFocus = true, edi
                   aria-label={t('canvas.zoomIn')}
                   onClick={() => {
                     userInteractedRef.current = true;
+                    setLocatedKey(null);
                     void flow.zoomIn(viewMotion());
                   }}
                   className="motion-fast grid h-full w-8 place-items-center text-fg transition-colors hover:bg-panel-2"

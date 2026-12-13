@@ -475,8 +475,9 @@
     "keyChecks": "Refutation checks",
     "openInvestigation": "View source investigation #{{id}}",
     "possibleNoFault": "Possibly no fault",
-    "rejectedRootCause": "Rejected root cause",
-    "rejectedNoFault": "Rejected no-fault finding"
+    "rejectedRootCause": "Rejected root cause candidate",
+    "rejectedNoFault": "Rejected no-fault finding",
+    "investigationComplete": "Investigation complete"
   },
   "diff": {
     "title": "Version diff",
@@ -721,6 +722,11 @@
     "unknown": "Unverified",
     "passedSummary": "{{passed}}/{{total}} passed"
   },
+  "refutation": {
+    "pass": "Still holds",
+    "fail": "Refuted",
+    "unknown": "Inconclusive"
+  },
   "actions": {
     "kind": {
       "read_only": "Read-only",
@@ -941,9 +947,9 @@
     }
   },
   "ranking": {
-    "adopted": "Chosen",
-    "excluded": "Excluded",
-    "undecided": "Unconfirmed",
+    "adopted": "Selected by report",
+    "excluded": "Ruled out by report",
+    "undecided": "Undecided",
     "coverage": "{{count}}/{{total}} dims"
   },
   "timeline": {
@@ -1399,7 +1405,8 @@
         "confirmed": "Confirmed"
       },
       "relatedInvestigation": "Related investigation",
-      "relatedPostmortem": "Related postmortem"
+      "relatedPostmortem": "Related postmortem",
+      "unreviewed": "Not confirmed by a reviewer"
     },
     "summary": {
       "title": "Executive summary",
@@ -1458,7 +1465,7 @@
       "impact": "Scope & Impact",
       "timeline": "Key Timeline",
       "rootCause": "Root Cause & Evidence",
-      "ruledOut": "Ruled-Out Hypotheses & Checks",
+      "ruledOut": "Candidates and Refutation Checks",
       "actions": "Remediation & Next Steps",
       "errorSignals": "Requests, Errors & Latency",
       "errorDistribution": "Error Breakdown",
@@ -1508,7 +1515,8 @@
       "improvementTracking": "Follow-up actions",
       "disposal": "Response & Recovery",
       "improvements": "Follow-up Actions",
-      "lessons": "Lessons Learned"
+      "lessons": "Lessons Learned",
+      "investigationEvidence": "Findings and Evidence"
     },
     "appendix": {
       "prefix": "Appendix {{letter}}",

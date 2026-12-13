@@ -518,7 +518,7 @@ function deriveTableSummaryNotes(
         if (adopted.length > 0) {
           pushNote(
             notes,
-            `${adopted[0].object || t.tr('blocks.unknown')}${adopted[0].reason ? ` · ${adopted[0].reason}` : ''}`,
+            `${t.tr('ranking.adopted')} · ${adopted[0].object || t.tr('blocks.unknown')}${adopted[0].reason ? ` · ${adopted[0].reason}` : ''}`,
             pageTitle,
             3,
           );
@@ -568,7 +568,7 @@ function deriveTableSummaryNotes(
     if (badRows > 0 && badRows < rows.length) {
       pushNote(notes, t.tr('deck.tableAbnormalCount', { count: badRows }), pageTitle, 3);
     }
-  } else if (block.type === 'checklist') {
+  } else if (block.type === 'checklist' && block.key !== 'verification') {
     const cl = (block.data ?? {}) as ChecklistBlockData;
     const items = cl.items ?? [];
     const passed = items.filter(i => i.result === 'pass').length;
@@ -859,7 +859,7 @@ function sliceRowsForDeck(
     const allRowSummaries = items.map(item => {
       const res = item.result === 'pass' || item.result === 'fail' ? item.result : 'unknown';
       return {
-        title: t.tr(`checklist.${res}`),
+        title: t.tr(`${block.key === 'verification' ? 'refutation' : 'checklist'}.${res}`),
         body: (item.label_key ? t.tr(item.label_key, item.label_params, item.text) : item.text) || '—',
       };
     });

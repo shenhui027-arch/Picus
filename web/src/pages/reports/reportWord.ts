@@ -14,6 +14,7 @@ import {
   createReportTranslator,
   formatExportFileName,
   prepareDocTimelineEvents,
+  reportConfirmation,
   type ReportAppendix,
   type ReportDoc,
   type ReportFigure,
@@ -439,25 +440,14 @@ function buildCoverElements(
     label: tr('doc.cover.generatedBy'),
     value: doc.cover.generatedBy,
   });
+  const confirmation = reportConfirmation(doc.cover);
   if (doc.cover.review === 'draft') {
     metaEntries.push({
       label: tr('doc.cover.status'),
       value: doc.cover.reviewLabel || tr('doc.cover.review.draft'),
     });
-  } else if (doc.cover.review === 'confirmed') {
-    metaEntries.push({
-      label: tr('doc.cover.confirmedBy'),
-      value: [doc.cover.reviewLabel || tr('doc.cover.review.confirmed'), doc.cover.confirmedBy, doc.cover.confirmedAt]
-        .filter(Boolean)
-        .join(' · '),
-    });
-  } else if (doc.cover.confirmedBy) {
-    metaEntries.push({
-      label: tr('doc.cover.confirmedBy'),
-      value: doc.cover.confirmedAt
-        ? `${doc.cover.confirmedBy} · ${doc.cover.confirmedAt}`
-        : doc.cover.confirmedBy,
-    });
+  } else if (confirmation) {
+    metaEntries.push({ label: tr('doc.cover.confirmedBy'), value: confirmation });
   }
 
   const metaWidths = normalizeColumnWidths(contentWidthTwips, 4, [14, 36, 14, 36]);
@@ -935,7 +925,7 @@ function formatTableBlockForWord(
       const formattedRows: StyledTableCellInput[][] = rcaItems.map((item, idx) => {
         const statusKey =
           item.status === 'adopted' ? 'adopted' : item.status === 'excluded' ? 'excluded' : 'undecided';
-        const statusColor = statusKey === 'adopted' ? OK : statusKey === 'undecided' ? WARN : INK_70;
+        const statusColor = statusKey === 'adopted' ? BRAND : statusKey === 'undecided' ? WARN : INK_70;
         const cleanReason = (item.reason ?? '').replace(/\s*\[(?:E\d+|m\d+:E\d+)\]/g, '').trim();
         return [
           { text: String(idx + 1), color: INK_50 },
@@ -1142,10 +1132,15 @@ function buildBlockElements(
   }
 
   if (block.type === 'checklist') {
-    const items = ((data as ChecklistBlockData).items ?? []);
+    const items = (data as ChecklistBlockData).items ?? [];
+    if (items.length === 0) {
+      out.push(new docx.Paragraph({ children: [new docx.TextRun({ text: tr('blocks.missingData'), color: INK_50 })] }));
+      return out;
+    }
     for (const item of items) {
       const result = item.result === 'pass' || item.result === 'fail' ? item.result : 'unknown';
-      const badge = tr(`checklist.${result}`);
+      const refutation = block.key === 'verification';
+      const badge = tr(`${refutation ? 'refutation' : 'checklist'}.${result}`);
       const text = (item.label_key ? lookup(item.label_key) : undefined) ?? item.text ?? '';
       if (!text.trim()) continue;
       out.push(
@@ -1156,9 +1151,10 @@ function buildBlockElements(
               text: `[${badge}] `,
               bold: true,
               size: 18,
-              color: result === 'pass' ? OK : result === 'fail' ? BAD : WARN,
+              color: refutation ? (result === 'fail' ? WARN : INK_70) : result === 'pass' ? OK : result === 'fail' ? BAD : WARN,
             }),
             new docx.TextRun({ text: text.trim(), size: 19, color: result === 'unknown' ? INK_70 : INK_100 }),
+            ...(item.refs ?? []).map(ref => new docx.TextRun({ text: ` [${ref}]`, size: 17, color: BRAND })),
           ],
         }),
       );

@@ -82,7 +82,7 @@ it('distinguishes an earlier confirmed postmortem from the active incident and i
   const member = { ...primary, id: 22, status: 'firing', title: 'Queue depth' };
   const group = { id: 49, primary_id: 21, member_count: 2, members: [primary, member], severity: 'P2', started_at: start, status: 'firing' };
   client.setQueryData(['incidents', 'groups', { status: '', severity: '', page: 1 }], { items: [group], total: 1 });
-  client.setQueryData(['postmortems', 'status', [21, 22]], new Map([[22, 'confirmed']]));
+  client.setQueryData(['postmortems', 'status', [21, 22]], new Map([[22, { status: 'confirmed', previous: false }]]));
   const html = renderList(client, 'status=all');
   expect(html).toContain('href="/incidents/22?tab=postmortem"');
   expect(html).toContain(i18n.t('postmortem:previous.confirmed'));
@@ -105,17 +105,17 @@ it('refreshes coverage and prior review when a poll crosses a reopen or group ch
   expect(client.getQueryState(['postmortems', 'incident', 22])?.isInvalidated).toBe(false);
 });
 
-it('disables confirmation on reopen even before the cached review updates and links the reviewed report', () => {
+function renderPreviousDraft(over: boolean) {
   const client = new QueryClient();
   client.setQueryData(['me'], { role: 'operator' });
   client.setQueryData(['postmortems', 'incident', 21], {
-    eligible: true, ai: { model_configured: true }, disposal: {}, page: null,
+    eligible: true, latest_episode_id: 901, ai: { model_configured: true }, disposal: {}, page: { page_id: 42, version: 3 },
     postmortem: { id: 44, incident_id: 21, status: 'draft', root_cause: 'Backlog', summary: '', lessons: '', version: 1, updated_at: end },
     investigation: { report_id: 67, status: 'awaiting_review', root_cause: 'Queue saturation' },
     durations: { episode_number: 1, episode_count: 2, detected_at: start, recovered_at: end,
       duration_seconds: 300, detect_seconds: null, recover_seconds: 300, incident_span_seconds: null },
   });
-  const router = createMemoryRouter([{ path: '/incidents/21', element: <PostmortemPanel incidentId={21} over={false} /> }],
+  const router = createMemoryRouter([{ path: '/incidents/21', element: <PostmortemPanel incidentId={21} over={over} /> }],
     { initialEntries: ['/incidents/21?tab=postmortem'] });
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
@@ -124,11 +124,36 @@ it('disables confirmation on reopen even before the cached review updates and li
       </QueryClientProvider>
     </I18nextProvider>,
   );
+  router.dispose();
+  return html;
+}
+
+it('disables confirmation on reopen even before the cached review updates and links the reviewed report', () => {
+  const html = renderPreviousDraft(false);
   expect(html).toContain('Backlog');
   expect(html).toContain(i18n.t('postmortem:reviewEpisode', { number: 1, total: 2 }));
   expect(html).toContain('href="/incidents/21?report=67#investigation"');
   expect(html).toContain(i18n.t('postmortem:import.report', { id: 67, state: i18n.t('postmortem:import.unconfirmed') }));
   const confirm = html.match(/<button\b[^>]*>.*?<\/button>/g)?.find(button => button.includes(i18n.t('postmortem:confirm.button')));
   expect(confirm).toContain('disabled');
-  router.dispose();
+});
+
+it('keeps prior reviews distinct after recovery and allows manual confirmation of only the reviewed episode', () => {
+  const client = new QueryClient();
+  const group = { id: 49, primary_id: 21, member_count: 1, members: [primary], severity: 'P2', started_at: start, status: 'resolved' };
+  client.setQueryData(['incidents', 'groups', { status: '', severity: '', page: 1 }], { items: [group], total: 1 });
+  client.setQueryData(['postmortems', 'status', [21]], new Map([[21, { status: 'confirmed', previous: true }]]));
+  const list = renderList(client, 'status=all');
+  expect(list).toContain(i18n.t('postmortem:previous.confirmed'));
+  expect(list).not.toContain(i18n.t('postmortem:mark.confirmed'));
+
+  const html = renderPreviousDraft(true);
+  expect(html).toContain('href="/reports/42/v/3"');
+  expect(html).toContain(i18n.t('postmortem:previous.draft'));
+  expect(html).not.toContain(i18n.t('postmortem:import.button'));
+  const buttons = html.match(/<button\b[^>]*>.*?<\/button>/g) ?? [];
+  expect(buttons.find(button => button.includes(i18n.t('postmortem:draft.button')))).toContain('disabled');
+  const confirm = buttons.find(button => button.includes(i18n.t('postmortem:confirm.episode', { number: 1 })));
+  expect(confirm).toBeDefined();
+  expect(confirm).not.toContain('disabled');
 });

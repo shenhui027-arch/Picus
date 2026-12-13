@@ -4,10 +4,11 @@ import enToolsets from '../../locales/en/toolsets.json';
 import zhInvestigate from '../../locales/zh-CN/investigate.json';
 import zhReports from '../../locales/zh-CN/reports.json';
 import zhToolsets from '../../locales/zh-CN/toolsets.json';
+import zhTwInvestigate from '../../locales/zh-TW/investigate.json';
 import zhTwReports from '../../locales/zh-TW/reports.json';
 import zhTwToolsets from '../../locales/zh-TW/toolsets.json';
 import { dateParts, formatAbsDateTime, referenceTopologyLabel, resolveExportTimezone } from './format';
-import { cleanReportConclusion, formatReportLabelParams } from './labels';
+import { cleanReportConclusion, formatReportLabelParams, investigationVerdictKey } from './labels';
 import { POSTMORTEM_TIMING_PICKS } from './blocks/postmortemTables';
 import type {
   ActionListBlockData,
@@ -57,6 +58,10 @@ export interface ReportCover {
   reviewLabel?: string;
   status: string; // translated, never a raw enum
   classification: string;
+}
+
+export function reportConfirmation(cover: ReportCover): string {
+  return [cover.review === 'confirmed' && cover.reviewLabel, cover.confirmedBy, cover.confirmedAt].filter(Boolean).join(' · ');
 }
 
 export interface ReportSummary {
@@ -160,7 +165,7 @@ export const TEMPLATE_SECTIONS: Record<string, SectionSpec[]> = {
   ],
   'rca-investigation': [
     { number: '1', titleKey: 'doc.sections.phenomenon', blockKeys: ['metric-1', 'metric-2', 'metric-3', 'timeline', 'impact'] },
-    { number: '2', titleKey: 'doc.sections.rootCause', blockKeys: ['topology', 'context'] },
+    { number: '2', titleKey: 'doc.sections.investigationEvidence', blockKeys: ['topology', 'context'] },
     { number: '3', titleKey: 'doc.sections.ruledOut', blockKeys: ['candidates', 'verification'] },
     { number: '4', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },
   ],
@@ -339,7 +344,7 @@ function createTranslator(language: string, timezone: string) {
   const { isEn, tr, lookup } = createReportTranslator(locale);
   const isTraditional = /^zh-TW\b/i.test(locale);
   const toolsetsDict = isEn ? enToolsets : isTraditional ? zhTwToolsets : zhToolsets;
-  const invDict = isEn ? enInvestigate : zhInvestigate;
+  const invDict = isEn ? enInvestigate : isTraditional ? zhTwInvestigate : zhInvestigate;
 
   const resolveLabel = (key?: string, fallback?: string, params?: Record<string, unknown>): string => {
     if (!key) return fallback ?? '';
@@ -667,7 +672,7 @@ function inferTemplateKey(snapshot: PageSnapshotExt, explicitKey: string): strin
     keys.has('action_items') ||
     keys.has('lessons') ||
     keys.has('root_cause') ||
-    snapshot.header.review !== undefined
+    (snapshot.header.review !== undefined && !snapshot.header.verdict)
   ) {
     return 'incident-postmortem';
   }
@@ -1324,9 +1329,8 @@ export function buildReportDoc(
 
   // 4. Cover fields.
   const kind = t.tr(`doc.kinds.${resolvedKey}`, undefined, t.tr(`templates.titles.${resolvedKey}`, undefined, t.tr('doc.kinds.default')));
-  const rawStatus = snap.header.status || (snap.header.verdict === 'inconclusive' ? 'inconclusive' : undefined);
-  const status = t.statusLabel(rawStatus);
-  const lowerStatus = (rawStatus ?? '').toLowerCase();
+  const investigation = resolvedKey === 'rca-investigation' || (resolvedKey !== 'incident-postmortem' && Boolean(snap.header.verdict));
+  const lowerStatus = snap.header.status?.trim().toLowerCase() ?? '';
   const isInconclusive = lowerStatus === 'inconclusive' || snap.header.verdict === 'inconclusive';
 
   const firstCallout = localizedBlocks.find(b => b.type === 'callout');
@@ -1424,35 +1428,34 @@ export function buildReportDoc(
 
   const reportNo = deriveReportNo(snap, resolvedKey, generatedIso, tz);
   const version = `v${snap.header.version ?? 1}`;
-  const confirmedBy = snap.header.confirmed_by?.trim() || undefined;
-  const confirmedStamp = formatAbsDateTime(snap.header.confirmed_at, tz);
+  // Postmortems carry their own review. A finished run and an adopted candidate
+  // say nothing about the review of the frozen investigation version.
+  const review: ReportCover['review'] = !investigation && (snap.header.review === 'draft' || snap.header.review === 'confirmed')
+    ? snap.header.review : undefined;
+  const reviewLabel = review ? t.tr(`doc.cover.review.${review}`) : undefined;
+  const confirmed = review ? review === 'confirmed' : lowerStatus === 'confirmed' && !isInconclusive;
+  const confirmedBy = confirmed ? snap.header.confirmed_by?.trim() || undefined : undefined;
+  const confirmedStamp = confirmed ? formatAbsDateTime(snap.header.confirmed_at, tz) : '';
   const confirmedAt = confirmedStamp ? `${confirmedStamp} (${tz})` : undefined;
   const generatedBy = snap.header.generated_by?.trim() || t.tr('doc.cover.generatedByDefault');
   const classification = t.classificationLabel(snap.header.classification);
+  const verdictKey = investigation && investigationVerdictKey(snap.header.verdict, lowerStatus);
+  const completed = investigation && (lowerStatus === 'done' || lowerStatus === 'completed');
+  const effectiveStatus = reviewLabel ?? (completed
+    ? t.tr('detail.investigationComplete')
+    : verdictKey ? t.tr(verdictKey) : t.statusLabel(lowerStatus || (investigation ? 'unknown' : undefined)));
 
-  const review: 'draft' | 'confirmed' | undefined =
-    snap.header.review === 'draft' || snap.header.review === 'confirmed'
-      ? snap.header.review
-      : undefined;
-  const reviewLabel = review ? t.tr(`doc.cover.review.${review}`) : undefined;
-  const effectiveStatus = reviewLabel ?? status;
-
-  const isAiUnconfirmed =
-    review === 'draft'
-      ? true
-      : review === 'confirmed'
-        ? false
-        : lowerStatus === 'awaiting_review' ||
-          lowerStatus === 'inconclusive' ||
-          (!['confirmed', 'done', 'resolved', 'passed'].includes(lowerStatus) &&
-            !confirmedBy &&
-            (snap.header.verdict !== undefined || resolvedKey === 'rca-investigation'));
-
-  const footerNotice = snap.header.footer_key
-    ? t.tr(snap.header.footer_key, undefined, t.tr('doc.cover.aiUnconfirmed'))
-    : isAiUnconfirmed
-      ? t.tr('doc.cover.aiUnconfirmed')
-      : undefined;
+  let footerNotice: string | undefined;
+  if (review === 'draft') {
+    footerNotice = t.tr(snap.header.footer_key || 'doc.cover.postmortemDraft', undefined, t.tr('doc.cover.postmortemDraft'));
+  } else if (!confirmed && investigation && (lowerStatus === 'rejected' || isInconclusive)) {
+    footerNotice = verdictKey ? t.tr(verdictKey) : t.statusLabel(lowerStatus);
+  } else if (!confirmed && lowerStatus === 'awaiting_review') {
+    footerNotice = t.tr('doc.cover.aiUnconfirmed');
+  } else if (!confirmed && investigation) {
+    footerNotice = t.tr('doc.cover.unreviewed');
+    if (completed && verdictKey) footerNotice = `${t.tr(verdictKey)} · ${footerNotice}`;
+  }
 
   const cover: ReportCover = {
     kind,
@@ -1570,11 +1573,11 @@ export function buildReportDoc(
   }
 
   const appendixCItems: ReportAppendix['items'] = [];
-  if (isAiUnconfirmed) {
+  if (footerNotice) {
     appendixCItems.push({
       id: `C-${appendixCItems.length + 1}`,
       title: t.tr('doc.appendix.unconfirmedTitle'),
-      body: review === 'draft' && footerNotice ? footerNotice : t.tr('doc.appendix.unconfirmedNote'),
+      body: lowerStatus === 'awaiting_review' && !review && !isInconclusive ? t.tr('doc.appendix.unconfirmedNote') : footerNotice,
     });
   }
   for (const gapBlock of gapBlocks) {
@@ -1650,7 +1653,7 @@ export function buildReportDoc(
   const meta: ReportMeta = {
     header: `${shortHeaderTitle} · ${classification} · ${effectiveStatus}`,
     footer: footerParts.join(' · '),
-    aiUnconfirmed: isAiUnconfirmed,
+    aiUnconfirmed: Boolean(footerNotice),
     ...(footerNotice ? { footerNotice } : {}),
     timezone: tz,
     figures: metaFigures,

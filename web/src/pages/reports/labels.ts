@@ -6,7 +6,18 @@ import { timelineLine } from '../incidents/timeline';
 import { labelVisualLength } from './blocks/chart/buildOption';
 import { draftRejectedDetail } from '../investigate/draftProblems';
 import { formatMetricValue } from './format';
-import type { EvidenceRowData, SnapshotWarning } from './types';
+import type { EvidenceRowData, ResolvedHeader, SnapshotWarning } from './types';
+
+/** Only a version's review status can confirm an investigation finding. */
+export function investigationVerdictKey(verdict: ResolvedHeader['verdict'], status?: string) {
+  if (verdict === 'inconclusive' || status === 'inconclusive') return 'table.values.inconclusive';
+  if (verdict !== 'root_cause' && verdict !== 'no_fault') return undefined;
+  const cause = verdict === 'root_cause';
+  if (status === 'confirmed') return cause ? 'detail.confirmedCause' : 'detail.confirmedNoFault';
+  if (status === 'rejected') return cause ? 'detail.rejectedRootCause' : 'detail.rejectedNoFault';
+  if (status === 'awaiting_review') return cause ? 'detail.pendingCause' : 'detail.pendingNoFault';
+  return cause ? 'detail.candidate' : 'detail.possibleNoFault';
+}
 
 export function useEvidenceToolLabel() {
   const { t } = useTranslation('toolsets');

@@ -158,14 +158,14 @@ function bodyWidthAt(span: number, width: number): number {
 }
 
 /** Wrapped line count of a 13px label; CJK glyphs take a full em, the rest about half. */
-function textLines(text: string | undefined, width: number): number {
+export function textLines(text: string | undefined, width: number): number {
   if (!text) return 1;
   let px = 0;
   for (const ch of text) px += ch.charCodeAt(0) > 0x2e7f ? 13 : 7;
   return Math.max(1, Math.ceil(px / Math.max(120, width)));
 }
 
-function isRcaRanking(data: RankingBlockData): boolean {
+export function isRcaRanking(data: RankingBlockData): boolean {
   return data.verdict !== undefined || (data.items ?? []).some(item => 'ranks' in item || 'object' in item);
 }
 

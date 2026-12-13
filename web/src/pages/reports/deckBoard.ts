@@ -1,7 +1,7 @@
-import { estimateBodyHeight, packDashboardBlocks } from './blocks/dashLayout';
+import { estimateBodyHeight, isRcaRanking, packDashboardBlocks, textLines } from './blocks/dashLayout';
 import { DECK_LAYOUT, isCompactChartBlock } from './layoutTokens';
 import type { ReportFigure, ReportTable } from './reportDoc';
-import type { LogExcerptBlockData, ResolvedBlock, TableBlockData, TimelineBlockData, WaterfallBlockData } from './types';
+import type { LogExcerptBlockData, RankingBlockData, RcaCandidateItem, ResolvedBlock, TableBlockData, TimelineBlockData, WaterfallBlockData } from './types';
 
 /**
  * Board slides: several small blocks share one 16:9 content field instead of each taking a
@@ -67,6 +67,15 @@ const BOARD_TYPES = new Set([
 export function deckBodyHeight(block: ResolvedBlock, span: number): number | null {
   if (!BOARD_TYPES.has(block.type)) return null;
   const data = block.data ?? {};
+  // Slides render a three-column table, without the interactive ranking's expanded evidence.
+  if (block.type === 'ranking' && isRcaRanking(data as RankingBlockData)) {
+    const rows = ((data as RankingBlockData).items ?? []) as RcaCandidateItem[];
+    const reasonWidth = boardCellWidth(span) - 220 - 140 - 80;
+    return rows.reduce((height, item) => {
+      const lines = Math.max(textLines(item.object, 180), textLines(item.reason, reasonWidth));
+      return height + TABLE_ROW + (lines - 1) * 24;
+    }, TABLE_HEAD);
+  }
   switch (block.type) {
     case 'table':
       return TABLE_HEAD + ((data as TableBlockData).rows?.length ?? 0) * TABLE_ROW;

@@ -395,7 +395,8 @@ function planMosaicLayout(template: PageTemplate, snapshot?: PageSnapshot): Mosa
 function semanticBarColor(semantic?: string, fallback: string = CAT_COLORS[0]): string {
   if (semantic === 'error' || semantic === 'bad' || semantic === 'critical') return 'var(--color-bad)';
   if (semantic === 'warn' || semantic === 'warning') return 'var(--color-warn)';
-  if (semantic === 'ok' || semantic === 'healthy' || semantic === 'adopted') return 'var(--color-ok)';
+  if (semantic === 'ok' || semantic === 'healthy') return 'var(--color-ok)';
+  if (semantic === 'adopted') return 'var(--color-accent-fg)';
   if (semantic === 'excluded' || semantic === 'neutral') return 'var(--color-dim)';
   return fallback;
 }
@@ -869,8 +870,7 @@ function MosaicRanking({ data, showText }: { data: RankingBlockData; showText: b
     <div className="flex h-full flex-col justify-center gap-1.5">
       {rcaItems.slice(0, 3).map((it, idx) => {
         const pct = typeof it.bar === 'number' && it.bar > 0 ? Math.max(8, Math.round(it.bar * 100)) : 20;
-        const color =
-          it.status === 'adopted' ? 'var(--color-ok)' : it.status === 'excluded' ? 'var(--color-dim)' : CAT_COLORS[0];
+        const color = semanticBarColor(it.status);
         return (
           <div key={idx} className="flex items-center gap-2 text-[10px] leading-none">
             <span className="size-1.5 shrink-0 rounded-full" style={{ background: color }} />
@@ -1820,7 +1820,7 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
         rows={(items as RcaCandidateItem[]).map(it => ({
           label: it.object || it.id || '—',
           value: (
-            <span className={it.status === 'adopted' ? 'text-ok' : 'text-dim'}>
+            <span className={it.status === 'adopted' ? 'text-accent-fg' : 'text-dim'}>
               {t(
                 `ranking.${it.status === 'adopted' ? 'adopted' : it.status === 'excluded' ? 'excluded' : 'undecided'}`,
               )}
@@ -1905,13 +1905,14 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
   if (block.type === 'checklist') {
     const items = (data as ChecklistBlockData).items ?? [];
     const count = (result: string) => items.filter(item => item.result === result).length;
+    const refutation = block.key === 'verification';
     return (
       <CoverSegments
         parts={[
-          { label: t('checklist.pass'), value: count('pass'), color: 'var(--color-ok)' },
-          { label: t('checklist.fail'), value: count('fail'), color: 'var(--color-bad)' },
+          { label: t(refutation ? 'refutation.pass' : 'checklist.pass'), value: count('pass'), color: refutation ? 'var(--color-accent-fg)' : 'var(--color-ok)' },
+          { label: t(refutation ? 'refutation.fail' : 'checklist.fail'), value: count('fail'), color: refutation ? 'var(--color-warn)' : 'var(--color-bad)' },
           {
-            label: t('checklist.unknown'),
+            label: t(refutation ? 'refutation.unknown' : 'checklist.unknown'),
             value: items.length - count('pass') - count('fail'),
             color: 'var(--color-dim)',
           },
