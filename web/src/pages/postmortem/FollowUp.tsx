@@ -1,6 +1,9 @@
 import { useTranslation } from 'react-i18next';
-import { formatDateTime } from '../../lib/format';
+import { Link } from 'react-router';
+import { Disclosure } from '../../../packages/ui/src/detail';
+import { dayKey, formatDateTime } from '../../lib/format';
 import { Button, FilterSelect, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '../../ui';
+import { useIncidentOrigin } from '../incidents/origin';
 import { reviewInputsChanged } from './draft';
 import { useActionOwners, type ActionItem, type Observation } from './api';
 
@@ -57,22 +60,80 @@ export function ActionOwner({ item, set }: Edit) {
   );
 }
 
-type Facts = { item: ActionItem; observation?: Observation; timezone?: string };
+type Facts = { item: ActionItem; observation?: Observation; timezone?: string; incidentId: number };
 
-export function ActionFacts({ item, observation, timezone, showReview = true }: Facts & { showReview?: boolean }) {
+export function PastReviews({ item, timezone }: Pick<Facts, 'item' | 'timezone'>) {
   const { t } = useTranslation('postmortem');
+  const history = item.review_history;
+  if (!history?.length) return null;
   const when = (at: string) => formatDateTime(at, timezone, { dateStyle: 'medium', timeStyle: 'short' });
   return (
+    <Disclosure title={t('effect.history', { count: history.length })} className="!border-0 text-xs leading-5 [overflow-wrap:anywhere]">
+      <ol className="m-0 list-none divide-y divide-line p-0">
+        {history.slice().reverse().map((review, index) => (
+          <li key={index} className="py-1.5 text-muted">
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <strong className="font-medium text-fg">{t(`effect.${review.effect}`)}</strong>
+              {review.reviewed_by && <span>{review.reviewed_by}</span>}
+              {review.reviewed_at && <time dateTime={review.reviewed_at}>{when(review.reviewed_at)}</time>}
+            </div>
+            <div className="whitespace-pre-wrap text-fg">{review.effect_note}</div>
+            <div>{t('items.text')} · {review.text}</div>
+            {review.evidence && <div className="whitespace-pre-wrap">{t('items.evidence')} · {review.evidence}</div>}
+            <div className="flex flex-wrap gap-x-2 tabular-nums">
+              {review.completed_at && <span>{t('effect.completed', { when: when(review.completed_at) })}</span>}
+              {review.observation_days > 0 && <span>{t('effect.window')} · {t('effect.days', { count: review.observation_days })}</span>}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Disclosure>
+  );
+}
+
+export function ActionFacts({ item, observation, timezone, incidentId, showReview = true }: Facts & { showReview?: boolean }) {
+  const { t } = useTranslation('postmortem');
+  const origin = useIncidentOrigin();
+  const when = (at: string) => formatDateTime(at, timezone, { dateStyle: 'medium', timeStyle: 'short' });
+  const recurrences = observation?.recurrences;
+  const clues = observation && <span className="text-warn">{t('effect.clues', { count: observation.count })}</span>;
+  return (
     <div className="flex min-w-0 flex-col gap-0.5 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
-      <div className="tabular-nums">
-        {item.completed_at ? t('effect.completed', { when: when(item.completed_at) }) : t('effect.unknown')}
-        {observation && <> · {t(observation.finished ? 'effect.finished' : 'effect.watching', {
+      <div className="flex flex-wrap gap-x-2 tabular-nums">
+        {!item.effect && observation?.review_due && (
+          <span className={observation.review_overdue ? 'font-medium text-bad-text' : 'font-medium text-warn'}>
+            {t(observation.review_overdue ? 'followUps.reviewOverdue' : 'followUps.reviewDue')}
+          </span>
+        )}
+        <span>{item.completed_at ? t('effect.completed', { when: when(item.completed_at) }) : t('effect.unknown')}</span>
+        {observation && <span>{t(observation.finished ? 'effect.finished' : 'effect.watching', {
           days: item.observation_days ?? 7, when: when(observation.ends_at),
-        })}</>}
+        })}</span>}
       </div>
-      {observation ? (
-        <div className={observation.count > 0 ? 'text-warn' : undefined}>
-          {observation.count > 0 ? t('effect.clues', { count: observation.count }) : t('effect.none')}
+      {observation && recurrences?.length ? (
+        <Disclosure title={clues} className="!border-0">
+          {observation.count > recurrences.length && <div>{t('effect.recent', { count: recurrences.length })}</div>}
+          <ol className="m-0 list-none p-0">
+            {recurrences.map(round => (
+              <li key={round.episode_id} className="flex flex-wrap items-baseline gap-x-2 py-0.5 tabular-nums">
+                <Link to={`/incidents/${incidentId}?tab=postmortem&episode_id=${round.episode_id}`} state={origin}
+                  className="text-accent-fg underline-offset-2 hover:underline focus-visible:underline">
+                  {t('rounds.number', { number: round.episode_number })}
+                </Link>
+                <time dateTime={round.started_at}>{when(round.started_at)}</time>
+                <span>– {round.ended_at ? (
+                  <time dateTime={round.ended_at}>
+                    {dayKey(round.started_at, timezone) === dayKey(round.ended_at, timezone)
+                      ? formatDateTime(round.ended_at, timezone, { timeStyle: 'short' }) : when(round.ended_at)}
+                  </time>
+                ) : t('effect.noEnd')}</span>
+              </li>
+            ))}
+          </ol>
+        </Disclosure>
+      ) : observation ? (
+        <div>
+          {observation.count > 0 ? clues : t('effect.none')}
           {observation.latest_at && <> · {t('effect.latest', { when: when(observation.latest_at) })}</>}
         </div>
       ) : item.completed_at && <div>{t('effect.noObservation')}</div>}
@@ -80,7 +141,7 @@ export function ActionFacts({ item, observation, timezone, showReview = true }: 
         <div className="whitespace-pre-wrap text-fg">
           {t('effect.review')} · {t(`effect.${item.effect}`)} · {item.effect_note}
         </div>
-      ) : <div>{t('effect.pending')}</div>)}
+      ) : !observation?.review_due && <div>{t('effect.pending')}</div>)}
       {item.effect && item.reviewed_by && item.reviewed_at && (
         <div>{t('effect.reviewer', { name: item.reviewed_by, when: when(item.reviewed_at) })}</div>
       )}
@@ -88,7 +149,7 @@ export function ActionFacts({ item, observation, timezone, showReview = true }: 
   );
 }
 
-export function EffectEditor({ item, set, observation, saved, timezone, confirmed, editable }: Facts & Edit & {
+export function EffectEditor({ item, set, observation, saved, timezone, confirmed, editable, incidentId }: Facts & Edit & {
   saved?: ActionItem; editable: boolean; confirmed: boolean;
 }) {
   const { t } = useTranslation('postmortem');
@@ -100,7 +161,7 @@ export function EffectEditor({ item, set, observation, saved, timezone, confirme
   return (
     <div className="ms-9 flex min-w-0 basis-full flex-col gap-2 pb-2">
       {justDone || changed ? <span className="text-xs text-muted">{t(justDone ? 'effect.onSave' : 'effect.changed')}</span> : (
-        <ActionFacts item={modified ? { ...item, reviewed_by: undefined } : item} observation={observation} timezone={timezone} showReview={!reviewable} />
+        <ActionFacts incidentId={incidentId} item={modified ? { ...item, reviewed_by: undefined } : item} observation={observation} timezone={timezone} showReview={!reviewable} />
       )}
       {editable && (justDone || item.completed_at) && (
         <div className="flex flex-wrap items-center gap-2">

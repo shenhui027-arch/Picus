@@ -1,9 +1,11 @@
 package postmortem
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -150,34 +152,50 @@ func prepareActions(ctx context.Context, tx pgx.Tx, current Postmortem, items []
 		item.CompletedAt = nil
 		item.ReviewedAt = nil
 		item.ReviewedBy = ""
+		item.ReviewHistory = slices.Clone(old.ReviewHistory)
 		if item.Status == "open" {
 			item.Effect = ""
 			item.EffectNote = ""
-			continue
-		}
-		item.CompletedAt = &now
-		if old.Status == "done" {
-			item.CompletedAt = old.CompletedAt
-			if old.ObservationDays == 0 {
-				old.ObservationDays = 7
-			}
-			if item.Text != old.Text || item.Evidence != old.Evidence || item.ObservationDays != old.ObservationDays {
-				item.Effect = ""
-				item.EffectNote = ""
-			}
-		}
-		if item.Effect == "" {
-			continue
-		}
-		if current.Status != StatusConfirmed || old.Status != "done" || old.CompletedAt == nil || old.CompletedAt.IsZero() || old.CompletedAt.After(now) {
-			return invalid("复核需要已确认的复盘及已记录的行动项完成时间")
-		}
-		if old.Effect == item.Effect && old.EffectNote == item.EffectNote {
-			item.ReviewedAt = old.ReviewedAt
-			item.ReviewedBy = old.ReviewedBy
 		} else {
-			item.ReviewedAt = &now
-			item.ReviewedBy = user.Username
+			item.CompletedAt = &now
+			if old.Status == "done" {
+				item.CompletedAt = old.CompletedAt
+				oldDays := old.ObservationDays
+				if oldDays == 0 {
+					oldDays = 7
+				}
+				if item.Text != old.Text || item.Evidence != old.Evidence || item.ObservationDays != oldDays {
+					item.Effect = ""
+					item.EffectNote = ""
+				}
+			}
+		}
+
+		reviewChanged := item.Effect != old.Effect || item.EffectNote != old.EffectNote
+		if item.Effect != "" {
+			if reviewChanged {
+				if current.Status != StatusConfirmed || current.EpisodeID == nil || old.Status != "done" ||
+					old.CompletedAt == nil || old.CompletedAt.IsZero() || old.CompletedAt.After(now) {
+					return invalid("复核需要已确认且关联事件轮次的复盘，以及已记录的行动项完成时间")
+				}
+				item.ReviewedAt = &now
+				item.ReviewedBy = user.Username
+			} else {
+				item.ReviewedAt = old.ReviewedAt
+				item.ReviewedBy = old.ReviewedBy
+			}
+		}
+		if old.Effect != "" && reviewChanged {
+			item.ReviewHistory = append(item.ReviewHistory, ActionReview{
+				Effect: old.Effect, EffectNote: old.EffectNote, ReviewedAt: old.ReviewedAt,
+				ReviewedBy: old.ReviewedBy, CompletedAt: old.CompletedAt, ObservationDays: old.ObservationDays,
+				Text: old.Text, Evidence: old.Evidence,
+			})
+		}
+	}
+	for _, old := range current.ActionItems {
+		if !used[old.ID] && (old.Effect != "" || len(old.ReviewHistory) > 0) {
+			return invalid("已有复核记录的行动项不能删除")
 		}
 	}
 	return nil
@@ -185,7 +203,21 @@ func prepareActions(ctx context.Context, tx pgx.Tx, current Postmortem, items []
 
 // The editor already has the later episodes in its read snapshot. Use the same
 // (completed, min(now, end)] interval as the paged follow-up query.
-func observeActions(items []ActionItem, later []episode, now time.Time) map[string]observation {
+func observeActions(items []ActionItem, later []episode, firstNumber int, confirmed bool, now time.Time) map[string]observation {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	recurrences := make([]recurrence, len(later))
+	for i, e := range later {
+		recurrences[i] = recurrence{
+			EpisodeID: e.ID, EpisodeNumber: firstNumber + i, StartedAt: e.StartedAt, EndedAt: e.EndedAt,
+		}
+	}
+	slices.SortFunc(recurrences, func(a, b recurrence) int {
+		if c := b.StartedAt.Compare(a.StartedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.EpisodeID, a.EpisodeID)
+	})
+
 	out := make(map[string]observation)
 	for _, item := range items {
 		if item.Status != "done" || item.CompletedAt == nil || item.CompletedAt.IsZero() || item.CompletedAt.After(now) {
@@ -195,15 +227,29 @@ func observeActions(items []ActionItem, later []episode, now time.Time) map[stri
 		if days == 0 {
 			days = 7
 		}
+		if days != 7 && days != 14 && days != 30 {
+			continue
+		}
 		end := item.CompletedAt.Add(time.Duration(days) * 24 * time.Hour)
-		o := observation{EndsAt: end, Finished: !end.After(now)}
-		for _, e := range later {
-			if e.StartedAt.After(*item.CompletedAt) && !e.StartedAt.After(now) && !e.StartedAt.After(end) {
+		finished := !end.After(now)
+		reviewDue := confirmed && finished && item.Effect == ""
+		o := observation{
+			EndsAt: end, Finished: finished, ReviewDue: reviewDue, ReviewOverdue: reviewDue && end.Before(today),
+			Recurrences: []recurrence{},
+		}
+		for _, e := range recurrences {
+			if !e.StartedAt.After(*item.CompletedAt) {
+				break
+			}
+			if !e.StartedAt.After(now) && !e.StartedAt.After(end) {
 				o.Count++
-				if o.LatestAt == nil || o.LatestAt.Before(e.StartedAt) {
-					o.LatestAt = &e.StartedAt
+				if len(o.Recurrences) < 5 {
+					o.Recurrences = append(o.Recurrences, e)
 				}
 			}
+		}
+		if o.Count > 0 {
+			o.LatestAt = &o.Recurrences[0].StartedAt
 		}
 		out[item.ID] = o
 	}

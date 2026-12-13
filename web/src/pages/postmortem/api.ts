@@ -42,6 +42,20 @@ export interface Observation {
   finished: boolean;
   count: number;
   latest_at?: string;
+  review_due: boolean;
+  review_overdue: boolean;
+  recurrences: { episode_id: number; episode_number: number; started_at: string; ended_at: string | null }[];
+}
+
+export interface ActionReview {
+  text: string;
+  evidence: string;
+  completed_at: string | null;
+  observation_days: number;
+  effect: 'effective' | 'ineffective' | 'inconclusive';
+  effect_note: string;
+  reviewed_at: string | null;
+  reviewed_by: string;
 }
 
 export interface ActionItem {
@@ -50,7 +64,8 @@ export interface ActionItem {
   owner_user_id?: number;
   completed_at?: string;
   observation_days?: number;
-  effect?: 'effective' | 'ineffective' | 'inconclusive' | '';
+  effect?: ActionReview['effect'] | '';
+  review_history?: ActionReview[];
   effect_note?: string;
   reviewed_at?: string;
   reviewed_by?: string;

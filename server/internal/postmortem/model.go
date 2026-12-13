@@ -57,23 +57,36 @@ const (
 var ActionTypes = []string{ActionPrevent, ActionMitigate, ActionDetect, ActionProcess}
 
 type ActionItem struct {
-	ID              string     `json:"id,omitempty"`
-	OwnerKind       string     `json:"owner_kind,omitempty"` // user, team, or empty for free text
-	OwnerUserID     int64      `json:"owner_user_id,omitempty"`
-	CompletedAt     *time.Time `json:"completed_at,omitempty"`
-	ObservationDays int        `json:"observation_days,omitempty"`
-	Effect          string     `json:"effect,omitempty"` // effective, ineffective, inconclusive
-	EffectNote      string     `json:"effect_note,omitempty"`
-	ReviewedAt      *time.Time `json:"reviewed_at,omitempty"`
-	ReviewedBy      string     `json:"reviewed_by,omitempty"`
-	Text            string     `json:"text"`
-	Owner           string     `json:"owner"`
-	Status          string     `json:"status"` // "open" or "done"
+	ID              string         `json:"id,omitempty"`
+	OwnerKind       string         `json:"owner_kind,omitempty"` // user, team, or empty for free text
+	OwnerUserID     int64          `json:"owner_user_id,omitempty"`
+	CompletedAt     *time.Time     `json:"completed_at,omitempty"`
+	ObservationDays int            `json:"observation_days,omitempty"`
+	Effect          string         `json:"effect,omitempty"` // effective, ineffective, inconclusive
+	EffectNote      string         `json:"effect_note,omitempty"`
+	ReviewedAt      *time.Time     `json:"reviewed_at,omitempty"`
+	ReviewedBy      string         `json:"reviewed_by,omitempty"`
+	ReviewHistory   []ActionReview `json:"review_history,omitempty"`
+	Text            string         `json:"text"`
+	Owner           string         `json:"owner"`
+	Status          string         `json:"status"` // "open" or "done"
 	// Type is one of ActionTypes, or "" for items written before types existed.
 	Type string `json:"type,omitempty"`
 	// Due is the deadline as a calendar date (YYYY-MM-DD) in the site zone; "" when none was set.
 	Due      string `json:"due,omitempty"`
 	Evidence string `json:"evidence,omitempty"`
+}
+
+// ActionReview records a superseded review and the action as it was reviewed.
+type ActionReview struct {
+	Effect          string     `json:"effect"`
+	EffectNote      string     `json:"effect_note"`
+	ReviewedAt      *time.Time `json:"reviewed_at"`
+	ReviewedBy      string     `json:"reviewed_by"`
+	CompletedAt     *time.Time `json:"completed_at"`
+	ObservationDays int        `json:"observation_days"`
+	Text            string     `json:"text"`
+	Evidence        string     `json:"evidence"`
 }
 
 type actionFilter struct {
@@ -84,11 +97,21 @@ type actionFilter struct {
 	Offset        int
 }
 
+type recurrence struct {
+	EpisodeID     int64      `json:"episode_id"`
+	EpisodeNumber int        `json:"episode_number"`
+	StartedAt     time.Time  `json:"started_at"`
+	EndedAt       *time.Time `json:"ended_at"`
+}
+
 type observation struct {
-	EndsAt   time.Time  `json:"ends_at"`
-	Finished bool       `json:"finished"`
-	Count    int        `json:"count"`
-	LatestAt *time.Time `json:"latest_at,omitempty"`
+	EndsAt        time.Time    `json:"ends_at"`
+	Finished      bool         `json:"finished"`
+	ReviewDue     bool         `json:"review_due"`
+	ReviewOverdue bool         `json:"review_overdue"`
+	Count         int          `json:"count"`
+	LatestAt      *time.Time   `json:"latest_at,omitempty"`
+	Recurrences   []recurrence `json:"recurrences"`
 }
 
 type actionRow struct {

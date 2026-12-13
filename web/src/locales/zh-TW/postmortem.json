@@ -70,7 +70,7 @@
   },
   "items": {
     "evidence": "完成證據",
-    "clearEvidence": "儲存後將清除完成時間、證據和複核記錄。切回已完成可保留。",
+    "clearEvidence": "重新開啟後，完成時間和證據將清空，已有複核會保留在歷史中。",
     "evidenceOptional": "完成證據（選填）",
     "empty": "沒有後續改進",
     "text": "改進事項",
@@ -89,7 +89,8 @@
       "mitigate": "緩解",
       "detect": "檢測",
       "process": "流程"
-    }
+    },
+    "keepReviewed": "已有複核記錄，不能刪除"
   },
   "followUps": {
     "dueSoon": "即將到期",
@@ -105,7 +106,11 @@
     "noMatch": "沒有符合篩選條件的改進項",
     "owner": "搜尋負責人",
     "source": "來源復盤",
-    "count": "{{count}} 項改進"
+    "count": "{{count}} 項改進",
+    "reviewDue": "複核到期",
+    "reviewOverdue": "複核逾期",
+    "reviewDueHint": "觀察期已結束且尚無複核結論，含已逾期的改進項。",
+    "reviewOverdueHint": "觀察期結束後的次日零時起，仍無複核結論即為逾期。按站點時間計算。"
   },
   "disposal": {
     "empty": "這次事件沒有審批單或工作流執行",
@@ -248,8 +253,11 @@
     "note": "複核說明",
     "missingNote": "請填寫複核說明",
     "onSave": "儲存後開始觀察",
-    "changed": "事項、完成證據或觀察視窗已變更。儲存將清除原複核，請重新複核。",
+    "changed": "事項、證據或觀察視窗已變更。儲存後需重新複核，原結論保留在歷史中。",
     "conflict": "雙方都改過改進項。保留其他修改會採用最新改進項，放棄本地改進項編輯。",
-    "keepOther": "採用最新改進項，保留其他修改"
+    "keepOther": "採用最新改進項，保留其他修改",
+    "history": "歷史複核 · {{count}} 條",
+    "recent": "僅顯示最近 {{count}} 輪",
+    "noEnd": "未記錄結束時間"
   }
 }

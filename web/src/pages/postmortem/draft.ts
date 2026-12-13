@@ -30,7 +30,8 @@ export function createDraft(postmortem: Postmortem): Draft {
 }
 
 export function hasActionDetails(item: ActionItem) {
-  return Boolean(item.owner_kind || item.owner.trim() || item.type || item.due?.trim() || (item.status === 'done' && item.evidence?.trim()));
+  return Boolean(item.owner_kind || item.owner.trim() || item.type || item.due?.trim() || item.effect ||
+    item.review_history?.length || (item.status === 'done' && item.evidence?.trim()));
 }
 
 export function reviewInputsChanged(item: ActionItem, saved?: ActionItem) {

@@ -277,7 +277,8 @@ func (m *Module) readView(ctx context.Context, tx pgx.Tx, incidentID int64, sel 
 		pm := m.present(p)
 		v.Postmortem = &pm
 		if selected >= 0 {
-			v.Observations = observeActions(pm.ActionItems, episodes[selected+1:], time.Now().UTC())
+			v.Observations = observeActions(pm.ActionItems, episodes[selected+1:], selected+2,
+				pm.Status == StatusConfirmed, time.Now().In(m.deps.Location))
 		}
 		if v.Page, err = m.pageRef(ctx, tx, p.ID); err != nil {
 			return View{}, err
