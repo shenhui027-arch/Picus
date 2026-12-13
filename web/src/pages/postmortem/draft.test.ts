@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Postmortem } from './api';
-import { createDraft, isDirty, isOutdated, keepChanges, saveBody, syncDraft } from './draft';
+import { actionConflict, createDraft, isDirty, isOutdated, keepChanges, saveBody, syncDraft } from './draft';
 
 it('saves completion evidence only on completed follow-ups, including when status is toggled before saving', () => {
   const draft = createDraft({
@@ -44,4 +44,37 @@ it('keeps a lessons-only edit on its original version until the newer root cause
   expect(isDirty(kept)).toBe(true);
   expect(isOutdated(kept, latest)).toBe(false);
   expect(saveBody(kept)).toMatchObject({ version: 2, root_cause: latest.root_cause, lessons: bob.form.lessons });
+});
+
+it('keeps the latest completion when a concurrent reopen invalidates a local review', () => {
+  const original = {
+    version: 3, status: 'confirmed', action_items: [{
+      id: 'a', text: 'Adjust timeout', owner_kind: 'user', owner_user_id: 8, owner: 'Lin',
+      status: 'done', observation_days: 14, completed_at: '2026-12-01T00:00:00Z',
+    }],
+  } as Postmortem;
+  const draft = createDraft(original);
+  const item = draft.form.action_items[0];
+  item.effect = 'inconclusive';
+  item.effect_note = '  Check next peak  ';
+  expect(saveBody(draft).action_items[0]).toEqual({
+    id: 'a', text: 'Adjust timeout', owner_kind: 'user', owner_user_id: 8, owner: 'Lin',
+    status: 'done', observation_days: 14, effect: 'inconclusive', effect_note: 'Check next peak',
+  });
+  item.evidence = 'Updated ticket';
+  expect(saveBody(draft).action_items[0]).not.toHaveProperty('effect');
+  item.evidence = '';
+  expect(saveBody(draft).action_items[0].effect).toBe('inconclusive');
+  item.status = 'open';
+  expect(saveBody(draft).action_items[0]).not.toHaveProperty('effect');
+  item.status = 'done';
+  draft.form.lessons = 'Retest';
+  const latest = createDraft({ ...original, version: 5, action_items: [{
+    ...original.action_items[0], completed_at: '2026-12-04T00:00:00Z',
+  }] });
+  expect(actionConflict(draft, latest)).toBe(true);
+  const kept = keepChanges(draft, latest, true);
+  expect(kept.form.action_items[0].completed_at).toBe('2026-12-04T00:00:00Z');
+  expect(saveBody(kept).action_items[0]).not.toHaveProperty('effect');
+  expect(saveBody(kept).lessons).toBe('Retest');
 });

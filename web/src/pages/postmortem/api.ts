@@ -37,7 +37,23 @@ export interface TimelineItem {
   omitted?: number;
 }
 
+export interface Observation {
+  ends_at: string;
+  finished: boolean;
+  count: number;
+  latest_at?: string;
+}
+
 export interface ActionItem {
+  id?: string;
+  owner_kind?: 'user' | 'team' | '';
+  owner_user_id?: number;
+  completed_at?: string;
+  observation_days?: number;
+  effect?: 'effective' | 'ineffective' | 'inconclusive' | '';
+  effect_note?: string;
+  reviewed_at?: string;
+  reviewed_by?: string;
   text: string;
   type?: ActionItemType | '';
   owner: string;
@@ -50,8 +66,18 @@ export interface ActionRow extends Pick<HistoryItem, 'incident_id' | 'postmortem
   episode_id: number | null;
   episode_number: number | null;
   item: ActionItem;
+  observation?: Observation;
   overdue: boolean;
   due_soon: boolean;
+}
+
+export function useActionOwners() {
+  return useQuery({
+    queryKey: ['postmortems', 'action-owners'],
+    queryFn: () => api<{ items: { id: number; username: string }[] }>('/postmortems/action-owners'),
+    staleTime: 60_000,
+    retry: false,
+  });
 }
 
 export const actionPageSize = 50;
@@ -170,6 +196,7 @@ export interface HistoryItem {
 }
 
 export interface PostmortemView {
+  observations?: Record<string, Observation>;
   history: HistoryItem[];
   selected_episode_id: number | null;
   episodes: EpisodeSummary[];

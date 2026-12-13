@@ -77,7 +77,7 @@ export function ReviewHistory({ incidentId, view }: { incidentId: number; view: 
                         <div className="min-w-0">
                           <div>{action.text}</div>
                           <div className="flex flex-wrap gap-x-2 text-xs text-muted">
-                            <span>{action.owner.trim() || t('history.unassigned')}</span>
+                            <span>{action.owner_kind && <>{t(`effect.${action.owner_kind}`)} · </>}{action.owner.trim() || t('history.unassigned')}</span>
                             <span className="tabular-nums">{action.due || t('items.noDue')}</span>
                           </div>
                           {action.evidence && (

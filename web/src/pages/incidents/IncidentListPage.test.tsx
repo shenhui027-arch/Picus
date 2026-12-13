@@ -52,6 +52,9 @@ it('links a filtered follow-up to its saved review and keeps completion evidence
   expect(html).toContain('href="/incidents/21?tab=postmortem&amp;postmortem_id=44"');
   expect(html).toContain(i18n.t('postmortem:history.round', { id: 21, number: 2 }));
   expect(html).toContain('Ticket &lt;73&gt;');
+  expect(html).toContain('href="/incidents/21"');
+  expect(html).toContain(i18n.t('postmortem:effect.unknown'));
+  expect(html).not.toContain(i18n.t('postmortem:effect.none'));
   expect(html).toContain(i18n.t('postmortem:history.status.done'));
   expect(html).toContain('value="Pat"');
   expect(html).not.toContain(i18n.t('postmortem:items.overdue'));
@@ -217,4 +220,21 @@ it('keeps unassigned history readable by ID without giving it current timings or
   expect(html).not.toContain(i18n.t('postmortem:durations.recovered'));
   expect(html).not.toContain('<textarea');
   expect(html).not.toContain(i18n.t('postmortem:confirm.button'));
+});
+
+it('shows later rounds as clues without assigning an effectiveness verdict', () => {
+  const client = new QueryClient();
+  client.setQueryData(['postmortems', 'action-items', { page: 1, owner: '', status: 'done' }], {
+    total: 1,
+    items: [{
+      incident_id: 21, postmortem_id: 44, episode_id: 302, episode_number: 2, title: primary.title, service: 'queue',
+      item: { id: 'a', owner: 'Pat', owner_kind: 'team', text: 'Reduce retries', status: 'done', completed_at: start },
+      observation: { ends_at: '2026-10-17T00:00:00Z', finished: false, count: 2, latest_at: end },
+    }],
+  });
+  const html = renderList(client, 'view=actions&action_status=done');
+  expect(html).toContain(i18n.t('postmortem:effect.clues', { count: 2 }));
+  expect(html).toContain(i18n.t('postmortem:effect.pending'));
+  expect(html).toContain(i18n.t('postmortem:effect.team'));
+  expect(html).not.toContain(i18n.t('postmortem:effect.ineffective'));
 });

@@ -37,6 +37,7 @@ import {
 } from './api';
 import { fromFieldValue, toFieldValue } from '../../lib/zone';
 import { hasActionDetails } from './draft';
+import { ActionOwner, EffectEditor } from './FollowUp';
 
 /** Text that came from AI and is waiting for a person. */
 export function AiMark() {
@@ -216,7 +217,10 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
 }
 
 /** Follow-up work: a line, type, who owns it, due date, and whether it is done. */
-export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, newKey }: {
+export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, newKey, saved, observations, confirmed }: {
+  saved: ActionItem[];
+  observations: PostmortemView['observations'];
+  confirmed: boolean;
   items: Keyed<ActionItem>[];
   onChange: (update: (items: Keyed<ActionItem>[]) => Keyed<ActionItem>[]) => void;
   editable: boolean;
@@ -241,6 +245,7 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
     <div className="flex flex-col gap-1">
       <ul className="m-0 flex list-none flex-col p-0">
         {shown.map(item => {
+          const original = item.id ? saved.find(action => action.id === item.id) : undefined;
           const done = item.status === 'done';
           const overdue = isActionItemOverdue(item.due, item.status, timezone);
           const row = leaving.rowProps(item.key);
@@ -258,7 +263,7 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
             </IconButton>
           );
           return (
-            <li key={item.key} {...row} className={cx('group flex flex-wrap items-center gap-2 py-1', fresh.has(item.key) && 'ui-reveal', row.className)}>
+            <li key={item.key} data-action-id={item.id ?? ''} {...row} className={cx('group flex flex-wrap items-center gap-2 py-1', fresh.has(item.key) && 'ui-reveal', row.className)}>
               {toggle}
               {editable ? (
                 <>
@@ -285,11 +290,7 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
                     onChange={event => set(item.key, { text: event.target.value })}
                     className={cx('min-w-[180px] flex-1 border-transparent bg-transparent hover:border-line-strong', done && 'text-muted line-through')}
                   />
-                  <Input
-                    value={item.owner} maxLength={100} aria-label={t('items.owner')} placeholder={t('items.owner')}
-                    onChange={event => set(item.key, { owner: event.target.value })}
-                    className="w-28 flex-none border-transparent bg-transparent hover:border-line-strong"
-                  />
+                  <ActionOwner item={item} set={patch => set(item.key, patch)} />
                   <Input
                     type="date"
                     value={item.due ?? ''}
@@ -304,7 +305,7 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
                   >
                     <Trash2 size={14} aria-hidden />
                   </IconButton>
-                  {!done && item.evidence?.trim() && (
+                  {!done && (item.evidence?.trim() || item.completed_at) && (
                     <p role="status" className="ms-9 basis-full text-xs text-warn">{t('items.clearEvidence')}</p>
                   )}
                   {done && (
@@ -320,7 +321,7 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
                 <>
                   <Badge tone="neutral">{item.type ? t(`items.types.${item.type}`) : t('items.noType')}</Badge>
                   <span className={cx('min-w-0 flex-1 break-words text-[13px]', done && 'text-muted line-through')}>{item.text}</span>
-                  {item.owner && <span className="shrink-0 text-xs text-muted">{item.owner}</span>}
+                  {item.owner && <span className="max-w-full text-xs text-muted [overflow-wrap:anywhere]">{item.owner_kind && <>{t(`effect.${item.owner_kind}`)} · </>}{item.owner}</span>}
                   {item.due && <span className="shrink-0 text-xs tabular-nums text-dim">{item.due}</span>}
                   {overdue && <Badge tone="bad">{t('items.overdue')}</Badge>}
                   {done && item.evidence && (
@@ -330,6 +331,8 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
                   )}
                 </>
               )}
+              {done && <EffectEditor item={item} saved={original} observation={item.id ? observations?.[item.id] : undefined}
+                editable={editable} confirmed={confirmed} timezone={timezone} set={patch => set(item.key, patch)} />}
             </li>
           );
         })}
