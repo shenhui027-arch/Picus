@@ -1,6 +1,6 @@
 import i18n from './i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { lazy, StrictMode, Suspense, useLayoutEffect, useRef, type ComponentType, type ReactNode, type RefObject } from 'react';
+import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router';
@@ -9,7 +9,7 @@ import { ErrorBoundary, lazyRetry } from './app/ErrorBoundary';
 import { allNavItems, canVisitPath } from './app/nav';
 import { ApiError, isPasswordChangeRequired } from './lib/api';
 import { followPasswordChangeRequired, followSessionExpired, usePasswordPromptSkipped, useMe } from './lib/session';
-import { isBuilt, pages, PagePreload } from './app/pages';
+import { isBuilt, pages, PagePreload, warmInitialPage } from './app/pages';
 import { ComingPage } from './pages/ComingPage';
 import { Button, EmptyState, Toaster, TooltipProvider } from './ui';
 import './styles.css';
@@ -61,6 +61,7 @@ function App() {
   const { t, ready } = useTranslation(undefined, { useSuspense: false });
   const me = useMe();
   const [promptSkipped, skipPrompt] = usePasswordPromptSkipped();
+  useEffect(warmInitialPage, []);
   if (!ready) return <div role="status" className="h-full" />;
   if (me.isPending) return <p role="status" className="grid h-full place-items-center text-[13px] text-muted">{t('loading')}</p>;
   if (me.isError && me.data === undefined) {

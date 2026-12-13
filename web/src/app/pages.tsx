@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, type ComponentType, type ReactNode } from 'react';
 import { matchPath, Navigate, useLocation } from 'react-router';
 import i18n from '../i18n';
 import { IncidentsPage } from '../pages/incidents/IncidentsPage';
@@ -8,22 +8,38 @@ import { preloadServicePage, ServiceRangeEnd } from '../pages/telemetry/services
 import { topologyMapQuery } from '../pages/topology/map/api';
 import { lazyRetry as lazy } from './ErrorBoundary';
 
+async function loadTopology() {
+  void i18n.loadNamespaces(['topology', 'topoRules']);
+  return { default: (await import('../pages/topology/TopologyPage')).TopologyPage };
+}
+
+async function loadServices() {
+  void i18n.loadNamespaces('telemetry');
+  return { default: (await import('../pages/telemetry/ServicesPage')).ServicesRoutes };
+}
+
+/** Overlap static assets with the session check. A failed import still goes through lazyRetry on navigation. */
+export function warmInitialPage() {
+  const { pathname } = window.location;
+  const load = matchPath('/topology', pathname) ? loadTopology : matchPath('/services', pathname) ? loadServices : undefined;
+  void load?.().catch(() => {});
+}
+
 /** Load first-render data and translations alongside the matched page chunk, after the access check. */
 export function PagePreload({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
   // Freeze the first window across chunk loading and second boundaries. The mounted list owns URL edits and debounce.
   const end = useMemo(() => matchPath('/services', pathname) ? Math.floor(Date.now() / 1000) : undefined, [pathname]);
   const client = useQueryClient();
+  // Queue the primary read ahead of background shell queries on connection-limited networks.
+  useLayoutEffect(() => {
+    if (matchPath('/topology', pathname)) void client.prefetchQuery(topologyMapQuery(null));
+    else if (end !== undefined && !document.hidden) return preloadServicePage(client, search, end);
+  }, [client, pathname, end]);
   useEffect(() => {
     const incident = matchPath('/incidents/:id', pathname);
     if (pathname === '/') void i18n.loadNamespaces('home');
-    else if (matchPath('/topology', pathname)) {
-      void client.prefetchQuery(topologyMapQuery(null));
-      void i18n.loadNamespaces(['topology', 'topoRules']);
-    } else if (matchPath('/services/*', pathname)) {
-      void i18n.loadNamespaces('telemetry');
-      if (end !== undefined && !document.hidden) return preloadServicePage(client, search, end);
-    } else if (matchPath('/devices/hosts/:id', pathname)) void i18n.loadNamespaces(['devices', 'silences', 'terminal', 'topology', 'restarts']);
+    else if (matchPath('/devices/hosts/:id', pathname)) void i18n.loadNamespaces(['devices', 'silences', 'terminal', 'topology', 'restarts']);
     else if (matchPath('/devices/*', pathname)) void i18n.loadNamespaces('devices');
     else if (matchPath('/incidents', pathname)) void i18n.loadNamespaces(['incidents', 'investigate']);
     else if (incident) {
@@ -37,7 +53,7 @@ export function PagePreload({ children }: { children: ReactNode }) {
     else if (matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname)) {
       void i18n.loadNamespaces(['reports', 'investigate', 'toolsets', 'incidents']);
     }
-  }, [client, pathname, end]);
+  }, [client, pathname]);
   return <ServiceRangeEnd.Provider value={end}>{children}</ServiceRangeEnd.Provider>;
 }
 
@@ -66,8 +82,8 @@ export const pages: Record<string, ComponentType> = {
   '/assistant/*': lazy(() => import('../pages/assistant/AssistantPage').then(module => ({ default: module.AssistantPage }))),
 
   '/observe': lazy(() => import('../pages/overview/GroupOverviewPage').then(module => ({ default: () => <module.GroupOverviewPage group="observe" /> }))),
-  '/topology': lazy(() => import('../pages/topology/TopologyPage').then(module => ({ default: module.TopologyPage }))),
-  '/services/*': lazy(() => import('../pages/telemetry/ServicesPage').then(module => ({ default: module.ServicesRoutes }))),
+  '/topology': lazy(loadTopology),
+  '/services/*': lazy(loadServices),
   '/explore': lazy(() => import('../pages/telemetry/ExplorePage').then(module => ({ default: module.ExplorePage }))),
   '/metrics': legacyRedirect('/explore', { tab: 'metrics' }),
   '/logs': legacyRedirect('/explore', { tab: 'logs' }),
