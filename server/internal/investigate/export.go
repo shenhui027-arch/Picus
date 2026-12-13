@@ -54,17 +54,17 @@ func (m *Module) corrections(ctx context.Context, incidentID int64, group *incid
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Correction])
 }
 
-// Conclusion returns the incident's latest report with a root cause or no-fault conclusion that was not rejected.
-func (m *Module) Conclusion(ctx context.Context, incidentID int64) (Report, bool, error) {
-	return conclusion(ctx, m.pool, incidentID)
+// Conclusion returns the incident's latest non-rejected report with a conclusion that matches the filter, if any.
+func (m *Module) Conclusion(ctx context.Context, incidentID int64, match func(Report) bool) (Report, bool, error) {
+	return conclusion(ctx, m.pool, incidentID, match)
 }
 
 // ConclusionIn reads the same conclusion inside the caller's transaction.
-func (m *Module) ConclusionIn(ctx context.Context, tx pgx.Tx, incidentID int64) (Report, bool, error) {
-	return conclusion(ctx, tx, incidentID)
+func (m *Module) ConclusionIn(ctx context.Context, tx pgx.Tx, incidentID int64, match func(Report) bool) (Report, bool, error) {
+	return conclusion(ctx, tx, incidentID, match)
 }
 
-func conclusion(ctx context.Context, db llm.Querier, incidentID int64) (Report, bool, error) {
+func conclusion(ctx context.Context, db llm.Querier, incidentID int64, match func(Report) bool) (Report, bool, error) {
 	history, err := incidentHistory(ctx, db, incidentID)
 	if err != nil {
 		return Report{}, false, err
@@ -77,7 +77,7 @@ func conclusion(ctx context.Context, db llm.Querier, incidentID int64) (Report, 
 		if err != nil {
 			return Report{}, false, err
 		}
-		if report.RootCause != "" || report.NoFault != "" {
+		if (report.RootCause != "" || report.NoFault != "") && (match == nil || match(report)) {
 			return report, true, nil
 		}
 	}

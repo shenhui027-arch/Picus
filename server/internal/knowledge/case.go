@@ -19,13 +19,19 @@ var ErrCaseVersionConflict = errors.New("a newer case version already exists")
 // CaseInput is a confirmed postmortem written out as a Markdown document.
 type CaseInput struct {
 	IncidentID      int64
+	PostmortemID    int64
 	Version         int64
 	Title, Markdown string
 }
 
-func casePath(incidentID int64) string { return fmt.Sprintf(casePathPrefix+"%d.md", incidentID) }
+func casePath(incidentID, postmortemID int64) string {
+	if postmortemID == 0 {
+		return fmt.Sprintf(casePathPrefix+"%d.md", incidentID)
+	}
+	return fmt.Sprintf(casePathPrefix+"%d-postmortem-%d.md", incidentID, postmortemID)
+}
 
-// SaveCase stores an incident case, replacing the previous document only when the version is current or newer.
+// SaveCase stores a postmortem case, replacing the previous document only when the version is current or newer.
 func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Document, error) {
 	select {
 	case m.importSlots <- struct{}{}:
@@ -33,7 +39,7 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 	case <-ctx.Done():
 		return Document{}, ctx.Err()
 	}
-	doc, err := m.prepare(ctx, casePath(in.IncidentID), []byte(in.Markdown), importDefaults{docType: "case", source: "事件复盘"}, user.Username)
+	doc, err := m.prepare(ctx, casePath(in.IncidentID, in.PostmortemID), []byte(in.Markdown), importDefaults{docType: "case", source: "事件复盘"}, user.Username)
 	if err != nil {
 		return Document{}, fmt.Errorf("prepare case: %w", err)
 	}
@@ -47,6 +53,7 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 	// resolve against the wrong directory; cases keep none.
 	doc.links = nil
 	doc.incidentID = &in.IncidentID
+	doc.postmortemID = in.PostmortemID
 	doc.caseVersion = &in.Version
 	stored, _, err := m.store.save(ctx, doc)
 	if err != nil {
@@ -56,11 +63,16 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 	return m.present(stored), nil
 }
 
-// CaseOf returns the case document saved from an incident, if it still exists.
-func (m *Module) CaseOf(ctx context.Context, incidentID int64) (Document, bool, error) {
+// CaseOf returns the case document saved from a postmortem, if it still exists.
+func (m *Module) CaseOf(ctx context.Context, incidentID, postmortemID int64) (Document, bool, error) {
+	const query = `SELECT ` + documentColumns + ` FROM knowledge_documents d WHERE d.incident_id = $1 AND d.doc_type = 'case'`
 	var d Document
-	err := m.store.pool.QueryRow(ctx, `SELECT `+documentColumns+` FROM knowledge_documents d WHERE d.incident_id = $1 AND d.doc_type = 'case' AND d.path LIKE '`+casePathPrefix+`%'`,
-		incidentID).Scan(documentFields(&d)...)
+	var err error
+	if postmortemID > 0 {
+		err = m.store.pool.QueryRow(ctx, query+` AND d.postmortem_id = $2`, incidentID, postmortemID).Scan(documentFields(&d)...)
+	} else {
+		err = m.store.pool.QueryRow(ctx, query+` AND d.path = $2`, incidentID, casePath(incidentID, 0)).Scan(documentFields(&d)...)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Document{}, false, nil
 	}

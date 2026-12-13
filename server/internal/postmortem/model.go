@@ -123,17 +123,34 @@ type Editable struct {
 	AIFields    []string       `json:"ai_fields"`
 }
 
+// selection identifies the requested episode or postmortem. Zero means unspecified.
+type selection struct {
+	EpisodeID    int64
+	PostmortemID int64
+}
+
+type EpisodeSummary struct {
+	EpisodeID     *int64     `json:"episode_id"`
+	EpisodeNumber *int       `json:"episode_number"`
+	StartedAt     *time.Time `json:"started_at"`
+	EndedAt       *time.Time `json:"ended_at"`
+	PostmortemID  *int64     `json:"postmortem_id"`
+	Status        *string    `json:"status"`
+}
+
 type View struct {
-	Postmortem      *Postmortem    `json:"postmortem"`
-	Eligible        bool           `json:"eligible"`
-	LatestEpisodeID int64          `json:"latest_episode_id"`
-	Impact          Impact         `json:"impact"`
-	Durations       *Durations     `json:"durations"` // nil without a postmortem
-	Page            *PageRef       `json:"page"`      // the published postmortem report; nil before its first publication
-	Investigation   *Investigation `json:"investigation"`
-	Disposal        Disposal       `json:"disposal"`
-	Case            *CaseRef       `json:"case"`
-	AI              AIState        `json:"ai"`
+	Postmortem        *Postmortem      `json:"postmortem"`
+	Eligible          bool             `json:"eligible"`
+	LatestEpisodeID   int64            `json:"latest_episode_id"`
+	SelectedEpisodeID *int64           `json:"selected_episode_id"`
+	Episodes          []EpisodeSummary `json:"episodes"`
+	Impact            Impact           `json:"impact"`
+	Durations         *Durations       `json:"durations"` // nil without a postmortem
+	Page              *PageRef         `json:"page"`      // the published postmortem report; nil before its first publication
+	Investigation     *Investigation   `json:"investigation"`
+	Disposal          Disposal         `json:"disposal"`
+	Case              *CaseRef         `json:"case"`
+	AI                AIState          `json:"ai"`
 }
 
 type Impact struct {

@@ -60,7 +60,7 @@ func TestInvestigationCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The postmortem case of the incident is not mistaken for an investigation case, nor the other way round.
-	if _, ok, _ := e.module.CaseOf(ctx, 5); ok {
+	if _, ok, _ := e.module.CaseOf(ctx, 5, 0); ok {
 		t.Fatal("CaseOf took an investigation case for the postmortem case")
 	}
 

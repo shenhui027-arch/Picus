@@ -88,8 +88,8 @@ func TestChangesAreCutToTheCallersRoleAndSurviveAFailedSource(t *testing.T) {
 	}
 
 	for _, item := range viewer.Items {
-		if item.Action == "postmortem.confirm" && item.ID != 9 {
-			t.Errorf("postmortem change opens %d, want its incident 9", item.ID)
+		if item.Action == "postmortem.confirm" && (item.ID != 9 || item.PostmortemID != 2) {
+			t.Errorf("postmortem change opens %+v, want review 2 of incident 9", item)
 		}
 	}
 

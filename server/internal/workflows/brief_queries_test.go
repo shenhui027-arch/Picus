@@ -65,9 +65,14 @@ func TestMonthEpisodeReportAssociation(t *testing.T) {
 			tx, start := beginMonthQueryTest(t)
 			first, second := start.Add(tc.first), start.Add(tc.second)
 			incidentID := insertMonthIncident(t, tx, first)
-			insertMonthEpisode(t, tx, incidentID, first)
+			firstID := insertMonthEpisode(t, tx, incidentID, first)
 			secondID := insertMonthEpisode(t, tx, incidentID, second)
 
+			if _, err := tx.Exec(t.Context(), `INSERT INTO postmortems(incident_id, episode_id, status, action_items)
+                VALUES ($1, $2, 'confirmed', '[{"text":"First","status":"done"}]'),
+                       ($1, $3, 'draft', '[{"text":"Second","status":"done"}]')`, incidentID, firstID, secondID); err != nil {
+				t.Fatal(err)
+			}
 			// A report that starts exactly at the reopen belongs only to the new episode.
 			if _, err := tx.Exec(t.Context(), `INSERT INTO investigation_reports (incident_id, trigger, status, started_at, finished_at, root_cause)
 				VALUES ($1, 'auto', 'confirmed', $2::timestamptz, $2::timestamptz + interval '1 minute', $3)`,
@@ -89,12 +94,27 @@ func TestMonthEpisodeReportAssociation(t *testing.T) {
 
 			var count int
 			var cause *string
+			var status string
 			if err := tx.QueryRow(t.Context(), `SELECT jsonb_array_length(payload::jsonb->'rows'),
-				payload::jsonb #>> '{rows,0,root_cause}' FROM (`+monthSQL+`) AS month(payload)`, "UTC").Scan(&count, &cause); err != nil {
+				payload::jsonb #>> '{rows,0,root_cause}', payload::jsonb #>> '{rows,0,postmortem}' FROM (`+monthSQL+`) AS month(payload)`, "UTC").Scan(&count, &cause, &status); err != nil {
 				t.Fatal(err)
 			}
 			if count != 1 {
 				t.Fatalf("got %d major rows, want 1", count)
+			}
+			if tc.includeSecond && status != "draft" || !tc.includeSecond && status != "confirmed" {
+				t.Fatalf("major row has status %s from the wrong episode", status)
+			}
+			var actions int
+			if err := tx.QueryRow(t.Context(), `SELECT (payload::jsonb->>'total')::int FROM (`+monthActionsSQL+`) AS month(payload)`, "UTC").Scan(&actions); err != nil {
+				t.Fatal(err)
+			}
+			wantActions := 1
+			if tc.first > 0 && tc.includeSecond {
+				wantActions++
+			}
+			if actions != wantActions {
+				t.Fatalf("got %d actions, want %d", actions, wantActions)
 			}
 			if tc.includeSecond && (cause == nil || *cause != rootCause) {
 				t.Fatal("major row is missing its episode's root cause")
