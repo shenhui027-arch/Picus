@@ -261,3 +261,18 @@ func TestEpisodeTimingInFrozenPage(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyReviewCannotDriftToLaterInvestigation(t *testing.T) {
+	start := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	firstEnd := start.Add(time.Minute)
+	episodes := []episode{{ID: 14, StartedAt: start, EndedAt: &firstEnd}, {ID: 28, StartedAt: start.Add(time.Hour)}}
+	old := Postmortem{CreatedAt: firstEnd}
+	for _, report := range []*investigate.Report{{CreatedAt: start.Add(2 * time.Hour)}, {CreatedAt: firstEnd.Add(time.Minute)}} {
+		if selected, attached := savedEpisode(episodes, old, report); selected != 0 || attached != nil {
+			t.Fatalf("legacy review selected %d with report %+v", selected, attached)
+		}
+	}
+	if selected, attached := savedEpisode(episodes[1:], old, &investigate.Report{CreatedAt: start.Add(2 * time.Hour)}); selected != -1 || attached != nil {
+		t.Fatalf("missing round bound to %d with report %+v", selected, attached)
+	}
+}

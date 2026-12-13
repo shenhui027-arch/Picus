@@ -80,12 +80,13 @@ func (m *Module) writeView(w http.ResponseWriter, r *http.Request, user auth.Use
 
 func (m *Module) handleCreate(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var body struct {
-		IncidentID int64 `json:"incident_id"`
+		IncidentID      int64 `json:"incident_id"`
+		LatestEpisodeID int64 `json:"latest_episode_id"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	if _, err := m.create(r.Context(), user, body.IncidentID); err != nil {
+	if _, err := m.create(r.Context(), user, body.IncidentID, body.LatestEpisodeID); err != nil {
 		m.fail(w, r, err)
 		return
 	}
@@ -119,13 +120,14 @@ func (m *Module) handlePut(w http.ResponseWriter, r *http.Request, user auth.Use
 
 func (m *Module) handleConfirm(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var body struct {
-		Version int64 `json:"version"`
+		Version         int64 `json:"version"`
+		LatestEpisodeID int64 `json:"latest_episode_id"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
 	m.changed(w, r, user, func(id int64) (int64, error) {
-		p, err := m.confirm(r.Context(), user, id, body.Version)
+		p, err := m.confirm(r.Context(), user, id, body.Version, body.LatestEpisodeID)
 		return p.IncidentID, err
 	})
 }
@@ -144,7 +146,13 @@ func (m *Module) handleDraft(w http.ResponseWriter, r *http.Request, user auth.U
 }
 
 func (m *Module) handleCase(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var body struct {
+		Version int64 `json:"version"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
 	m.changed(w, r, user, func(id int64) (int64, error) {
-		return m.saveCase(r.Context(), user, id)
+		return m.saveCase(r.Context(), user, id, body.Version)
 	})
 }

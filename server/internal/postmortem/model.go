@@ -124,15 +124,16 @@ type Editable struct {
 }
 
 type View struct {
-	Postmortem    *Postmortem    `json:"postmortem"`
-	Eligible      bool           `json:"eligible"`
-	Impact        Impact         `json:"impact"`
-	Durations     *Durations     `json:"durations"` // nil without a postmortem
-	Page          *PageRef       `json:"page"`      // the published postmortem report; nil before its first publication
-	Investigation *Investigation `json:"investigation"`
-	Disposal      Disposal       `json:"disposal"`
-	Case          *CaseRef       `json:"case"`
-	AI            AIState        `json:"ai"`
+	Postmortem      *Postmortem    `json:"postmortem"`
+	Eligible        bool           `json:"eligible"`
+	LatestEpisodeID int64          `json:"latest_episode_id"`
+	Impact          Impact         `json:"impact"`
+	Durations       *Durations     `json:"durations"` // nil without a postmortem
+	Page            *PageRef       `json:"page"`      // the published postmortem report; nil before its first publication
+	Investigation   *Investigation `json:"investigation"`
+	Disposal        Disposal       `json:"disposal"`
+	Case            *CaseRef       `json:"case"`
+	AI              AIState        `json:"ai"`
 }
 
 type Impact struct {

@@ -55,10 +55,21 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const failed = [save, confirm, draft, saveCase].find(mutation => mutation.isError)?.error ?? null;
   const conflict = isOutdated(editor, postmortem) || (failed instanceof ApiError && failed.code === 'postmortem.conflict');
   const reopened = !view.eligible;
+  const timing = view.durations;
+  const previous = !!timing && timing.episode_number < timing.episode_count;
+  const unknownEpisode = timing?.episode_number === 0;
+  const confirmLabel = previous && !unknownEpisode && !reopened
+    ? t('confirm.episode', { number: timing.episode_number })
+    : t('confirm.button');
   const reloadView = useReloadPostmortem(incidentId);
   const [reloading, setReloading] = useState<'load' | 'review' | null>(null);
 
-  const [asking, setAsking] = useState<'draft' | 'confirm' | 'import' | null>(null);
+  // A dialog must never transfer consent to a different draft, investigation or episode.
+  const [question, ask] = useState<{ action: 'draft' | 'confirm' | 'import'; view: PostmortemView } | null>(null);
+  const asking = question?.action;
+  if (question && (question.view.postmortem?.version !== postmortem.version ||
+    question.view.latest_episode_id !== view.latest_episode_id || question.view.eligible !== view.eligible ||
+    (asking === 'import' && question.view.investigation !== view.investigation))) ask(null);
   const leave = useLeaveGuard(dirty && canEdit);
 
   const adopt = (next: PostmortemView) => {
@@ -95,8 +106,10 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
     if (!dirty) return editor.base.version;
     try {
       const saved = await save.mutateAsync({ id: postmortem.id, body: saveBody(editor) });
+      // PUT returns a fresh view. A second writer may have committed before that read.
+      if (saved.postmortem?.version !== editor.base.version + 1) return null;
       adopt(saved);
-      return saved.eligible ? saved.postmortem?.version ?? null : null;
+      return saved.eligible && saved.latest_episode_id === view.latest_episode_id ? saved.postmortem.version : null;
     } catch {
       return null;
     }
@@ -106,7 +119,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
     reset();
     const version = await flush();
     if (version === null) return;
-    step.mutate({ id: postmortem.id, version }, { onSuccess: next => { adopt(next); after?.(next); } });
+    step.mutate({ id: postmortem.id, version, latestEpisodeId: view.latest_episode_id }, { onSuccess: next => { adopt(next); after?.(next); } });
   };
 
   const setText = (field: AiField, value: string) =>
@@ -114,11 +127,11 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const bump = (fields: AiField[]) => setRevisions(current => ({ ...current, ...Object.fromEntries(fields.map(field => [field, current[field] + 1])) }));
 
   const startDraft = () => {
-    setAsking(null);
+    ask(null);
     void runStep(draft, next => bump(next.postmortem?.ai_fields ?? []));
   };
   const importConclusion = () => {
-    setAsking(null);
+    ask(null);
     if (!view.investigation) return;
     setForm(current => ({ ...current, root_cause: conclusion, ai_fields: [...new Set<AiField>([...current.ai_fields, 'root_cause'])] }));
     bump(['root_cause']);
@@ -134,14 +147,14 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   );
   const rootCauseMissing = !form.root_cause.trim();
   const saveReason = blankLine ? t('reason.blankLine') : blankItem ? t('reason.blankItem') : confirmed && rootCauseMissing ? t('reason.rootCause') : null;
-  const confirmReason = reopened ? t('reason.reopened') : rootCauseMissing ? t('reason.rootCause') : saveReason;
-  const draftReason = reopened ? t('reason.reopened') : !view.ai.model_configured ? t('reason.noModel') : saveReason;
+  const confirmReason = reopened ? t('reason.reopened') : unknownEpisode ? t('unknownEpisode') : rootCauseMissing ? t('reason.rootCause') : saveReason;
+  const draftReason = previous ? t('reason.previous') : reopened ? t('reason.reopened') : !view.ai.model_configured ? t('reason.noModel') : saveReason;
   const investigation = view.investigation;
   // A report that found no fault is carried over as that finding, cut to what the field holds.
   const conclusion = Array.from(investigation?.root_cause || (investigation?.no_fault ? t('noFaultConclusion', { reason: investigation.no_fault }) : '')).slice(0, rootCauseMax).join('');
-  const canImport = canEdit && !confirmed && !!conclusion && conclusion !== form.root_cause;
+  const canImport = canEdit && !reopened && !previous && !confirmed && !!conclusion && conclusion !== form.root_cause;
   const investigationState = investigation?.status === 'confirmed' ? 'confirmed' : 'unconfirmed';
-  const casePending = reopened ? t('reason.reopened') : saveReason;
+  const casePending = previous ? t('reason.previous') : reopened ? t('reason.reopened') : saveReason;
 
   const textField = (field: AiField, label: string, max: number, extra?: ReactElement | false) => (
     <Section title={label} extra={<>{aiOn(field) && <AiMark />}{extra}</>}>
@@ -157,8 +170,8 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <PostmortemBadge status={postmortem.status} reopened={reopened} />
-        {view.durations && view.durations.episode_count > 1 && (
+        <PostmortemBadge status={postmortem.status} previous={reopened || previous} />
+        {view.durations && (view.durations.episode_count > 1 || unknownEpisode) && (
           <span className="text-[13px] tabular-nums text-muted">
             {view.durations.episode_number > 0
               ? t('reviewEpisode', { number: view.durations.episode_number, total: view.durations.episode_count })
@@ -184,7 +197,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
         )}
         {view.page ? (
           <span className="ui-reveal inline-flex items-center gap-1.5 text-[13px]">
-            <Link to={`/reports/${view.page.page_id}`} className="motion-fast inline-flex items-center gap-1.5 font-medium text-accent-fg transition-colors hover:underline">
+            <Link to={`/reports/${view.page.page_id}/v/${view.page.version}`} className="motion-fast inline-flex items-center gap-1.5 font-medium text-accent-fg transition-colors hover:underline">
               <FileText size={14} aria-hidden />{t('page.open')}
             </Link>
             <span className="text-xs tabular-nums text-dim">{t('page.version', { version: view.page.version })}</span>
@@ -196,7 +209,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {!confirmed && (
               <WithReason reason={draftReason}>
-                <Button disabled={busy || conflict || !!draftReason} onClick={() => (hasText ? setAsking('draft') : startDraft())}>
+                <Button disabled={busy || conflict || !!draftReason} onClick={() => (hasText ? ask({ action: 'draft', view }) : startDraft())}>
                   {draft.isPending ? <Spinner /> : <Sparkles size={14} aria-hidden />}
                   {draft.isPending ? t('draft.running') : t('draft.button')}
                 </Button>
@@ -212,8 +225,8 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             )}
             {!confirmed && (
               <WithReason reason={confirmReason}>
-                <Button variant={primary === 'confirm' ? 'primary' : 'secondary'} disabled={busy || conflict || !!confirmReason} onClick={() => (form.ai_fields.length > 0 ? setAsking('confirm') : void runStep(confirm))}>
-                  {confirm.isPending && <Spinner />}{t('confirm.button')}
+                <Button variant={primary === 'confirm' ? 'primary' : 'secondary'} disabled={busy || conflict || !!confirmReason} onClick={() => (form.ai_fields.length > 0 ? ask({ action: 'confirm', view }) : void runStep(confirm))}>
+                  {confirm.isPending && <Spinner />}{confirmLabel}
                 </Button>
               </WithReason>
             )}
@@ -232,15 +245,15 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
         {canEdit && (conflict || preview) && (
           <div className="ui-reveal flex basis-full flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-warn">
             <span role="alert">{t(preview ? 'conflict.review' : 'conflict.text')}</span>
-            <Button size="sm" disabled={!!reloading || busy} onClick={() => void reload('load')}>{reloading === 'load' && <Spinner />}{t('conflict.reload')}</Button>
-            <Button size="sm" disabled={!!reloading || busy} onClick={reviewOrKeep}>{reloading === 'review' && <Spinner />}{t('conflict.keep')}</Button>
+            <Button size="sm" disabled={!!reloading || busy} onClick={() => void reload('load')}>{reloading === 'load' && <Spinner />}{t(dirty ? 'conflict.discard' : 'conflict.reload')}</Button>
+            {dirty && <Button size="sm" disabled={!!reloading || busy} onClick={reviewOrKeep}>{reloading === 'review' && <Spinner />}{t(preview ? 'conflict.keep' : 'conflict.compare')}</Button>}
           </div>
         )}
         {failed && !conflict && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{failed.message}</p>}
       </div>
 
-      <div className="flex flex-wrap items-start gap-4">
-        <div inert={draft.isPending} className={`min-w-0 flex-[999_1_560px] motion-base transition-opacity ${draft.isPending ? 'opacity-60' : ''}`}>
+      <div inert={busy || !!reloading} className="flex flex-wrap items-start gap-4">
+        <div className={`min-w-0 flex-[999_1_560px] motion-base transition-opacity ${draft.isPending ? 'opacity-60' : ''}`}>
           <Panel>
             {textField('summary', t('fields.summary'), 2000)}
             <Section title={t('fields.timeline')} extra={<span className="-ml-2"><InfoTip>{t('timeline.onsetHint')}</InfoTip></span>}>
@@ -258,7 +271,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
                 {editable && canImport && (
                   <Button
                     variant="ghost" size="sm" className="ml-auto" disabled={busy || conflict}
-                    onClick={() => (form.root_cause.trim() ? setAsking('import') : importConclusion())}
+                    onClick={() => (form.root_cause.trim() ? ask({ action: 'import', view }) : importConclusion())}
                   >
                     <Sparkles size={13} aria-hidden />{t('import.button')}
                   </Button>
@@ -291,27 +304,27 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
               {view.durations && <ImpactFacts durations={view.durations} timezone={timezone} />}
             </div>
           </Panel>
-          <Panel title={t('fields.disposal')}>
+          <Panel title={t(previous ? 'fields.incidentDisposal' : 'fields.disposal')}>
             <div className="px-4 py-2.5"><Disposal disposal={view.disposal} timezone={timezone} /></div>
           </Panel>
         </div>
       </div>
 
       <ConfirmDialog
-        open={asking === 'draft'} onOpenChange={open => { if (!open) setAsking(null); }} tone="primary"
+        open={asking === 'draft'} onOpenChange={open => { if (!open) ask(null); }} tone="primary"
         title={t('draft.overwriteTitle')} confirm={t('draft.overwrite')} onConfirm={startDraft}
       >
         {t('draft.overwriteText')}
       </ConfirmDialog>
       <ConfirmDialog
-        open={asking === 'import'} onOpenChange={open => { if (!open) setAsking(null); }} tone="primary"
+        open={asking === 'import'} onOpenChange={open => { if (!open) ask(null); }} tone="primary"
         title={t('import.replaceTitle')} confirm={t('import.replace')} onConfirm={importConclusion}
       >
         {t('import.replaceText', { source: t(investigationState === 'confirmed' ? 'import.sourceConfirmed' : 'import.sourceUnconfirmed') })}
       </ConfirmDialog>
       <ConfirmDialog
-        open={asking === 'confirm'} onOpenChange={open => { if (!open) setAsking(null); }} tone="primary"
-        title={t('confirm.aiTitle')} confirm={t('confirm.button')} onConfirm={() => { setAsking(null); void runStep(confirm); }}
+        open={asking === 'confirm'} onOpenChange={open => { if (!open) ask(null); }} tone="primary"
+        title={t('confirm.aiTitle')} confirm={confirmLabel} onConfirm={() => { ask(null); void runStep(confirm); }}
       >
         {t('confirm.aiText')}
       </ConfirmDialog>
@@ -356,7 +369,7 @@ export function PostmortemPanel({ incidentId, over }: { incidentId: number; over
           icon={<FileText size={20} />}
           title={eligible ? t('empty.title') : t('empty.notOver')}
           action={eligible && canEdit ? (
-            <Button variant="primary" disabled={create.isPending} onClick={() => create.mutate()}>{create.isPending && <Spinner />}{t('empty.start')}</Button>
+            <Button variant="primary" disabled={create.isPending} onClick={() => create.mutate(view.data.latest_episode_id)}>{create.isPending && <Spinner />}{t('empty.start')}</Button>
           ) : undefined}
         >
           {create.isError ? <span role="alert" className="text-bad">{create.error.message}</span> : undefined}

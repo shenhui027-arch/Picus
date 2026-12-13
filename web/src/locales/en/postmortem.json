@@ -31,10 +31,12 @@
   "unsaved": "Unsaved",
   "reopened": "Incident reopened",
   "conflict": {
-    "text": "Someone updated the postmortem",
+    "text": "The postmortem or incident episode has changed",
     "reload": "Load latest version",
     "keep": "Keep my edits",
-    "review": "You're viewing the latest version. Choose Keep my edits, then save again."
+    "review": "You're viewing the latest version. Choose Keep my edits, then save again.",
+    "discard": "Discard edits and reload",
+    "compare": "Review latest version"
   },
   "save": "Save",
   "aiMark": "From AI · needs review",
@@ -46,7 +48,8 @@
     "disposal": "Response",
     "actionItems": "Follow-ups",
     "lessons": "Lessons learned",
-    "phase": "Phase"
+    "phase": "Phase",
+    "incidentDisposal": "Response across all episodes"
   },
   "impact": {
     "services": "Affected services",
@@ -111,7 +114,8 @@
   "confirm": {
     "button": "Confirm postmortem",
     "aiTitle": "Confirm the AI-drafted text?",
-    "aiText": "Text marked \"From AI · needs review\" becomes part of the conclusion you confirm."
+    "aiText": "Text marked \"From AI · needs review\" becomes part of the conclusion you confirm.",
+    "episode": "Confirm episode {{number}}"
   },
   "case": {
     "save": "Save as case",
@@ -124,7 +128,8 @@
     "blankLine": "The timeline has an empty entry",
     "blankItem": "A follow-up item has no text",
     "noModel": "No model is configured, so AI can't draft",
-    "reopened": "Wait until the incident is resolved again"
+    "reopened": "Wait until the incident is resolved again",
+    "previous": "Edit prior reviews manually. AI drafting and case export use the latest incident data."
   },
   "discard": {
     "title": "Discard unsaved changes?",

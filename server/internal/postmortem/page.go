@@ -64,7 +64,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p *Postmortem, user
 	if err != nil {
 		return fmt.Errorf("postmortem %d: %w", p.ID, err)
 	}
-	selected, report := reviewEpisode(episodes, p.EpisodeID, report)
+	selected, report := savedEpisode(episodes, *p, report)
 	// Older drafts acquire the same binding when they first publish with episode timings.
 	if p.EpisodeID == nil && selected >= 0 {
 		p.EpisodeID = &episodes[selected].ID

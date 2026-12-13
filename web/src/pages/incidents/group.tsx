@@ -133,7 +133,7 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
                 {(postmortem || over) && (
                   <Link id={`incident-member-review-${member.id}`} to={`/incidents/${member.id}?tab=postmortem`} state={origin}
                     aria-label={t('list.openPostmortem', { id: member.id })} className="incident-jump me-2">
-                    {postmortem ? <PostmortemBadge named status={postmortem} reopened={!over} /> : t('list.postmortem')}
+                    {postmortem ? <PostmortemBadge named status={postmortem.status} previous={!over || postmortem.previous} /> : t('list.postmortem')}
                   </Link>
                 )}
                 {related && memberIds.has(related) && related !== current

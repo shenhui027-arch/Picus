@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +92,7 @@ func TestDraftUsesHumanCorrections(t *testing.T) {
 	m := New(pool, Deps{Incidents: f, Investigations: f, Actions: f, Workflows: f, Topology: f, Knowledge: f, Models: f, Location: time.UTC},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	user := auth.User{ID: 1, Username: "ops", DisplayName: "运维", Role: "operator"}
-	p, err := m.create(ctx, user, f.incident.ID)
+	p, err := m.create(ctx, user, f.incident.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +142,7 @@ func TestConfirmPublishesWhileBothConnectionsAreInUse(t *testing.T) {
 		}
 	}
 	user := auth.User{ID: userID, Username: "publisher", Role: "operator"}
-	p, err := m.create(ctx, user, incidentID)
+	p, err := m.create(ctx, user, incidentID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +161,7 @@ func TestConfirmPublishesWhileBothConnectionsAreInUse(t *testing.T) {
 	}
 	// Keep the event writer's connection until confirmation returns. Confirmation owns the only
 	// other connection, so any publication read through the pool would block.
-	p, err = m.confirm(ctx, user, p.ID, p.Version)
+	p, err = m.confirm(ctx, user, p.ID, p.Version, 0)
 	if err != nil || p.Status != StatusConfirmed {
 		t.Fatalf("confirm = %+v, %v", p, err)
 	}
@@ -228,14 +230,14 @@ func TestPostmortemLifecycle(t *testing.T) {
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	user := auth.User{ID: 1, Username: "ops", DisplayName: "运维", Role: "operator"}
 
-	_, err := m.create(ctx, user, 9)
+	_, err := m.create(ctx, user, 9, 0)
 	wantRefusal(t, err, errIncidentOpen)
 
 	f.incident.Status, f.incident.ResolvedAt = incidents.StatusResolved, &resolved
-	_, err = m.create(ctx, user, 11)
+	_, err = m.create(ctx, user, 11, 0)
 	wantRefusal(t, err, errIncidentNotFound)
 
-	p, err := m.create(ctx, user, 9)
+	p, err := m.create(ctx, user, 9, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,10 +247,10 @@ func TestPostmortemLifecycle(t *testing.T) {
 	if want := []string{"payment-api", "checkout", "order-api"}; !slices.Equal(p.Services, want) {
 		t.Fatalf("services = %v, want %v", p.Services, want)
 	}
-	_, err = m.create(ctx, user, 9)
+	_, err = m.create(ctx, user, 9, 0)
 	wantRefusal(t, err, errExists)
 
-	_, err = m.confirm(ctx, user, p.ID, p.Version)
+	_, err = m.confirm(ctx, user, p.ID, p.Version, 0)
 	wantRefusal(t, err, errRootCause)
 
 	// While the model writes, the same postmortem cannot be drafted again, and what a person saves
@@ -282,11 +284,11 @@ func TestPostmortemLifecycle(t *testing.T) {
 
 	// An incident that fired again cannot have its root cause confirmed.
 	f.incident.Status = incidents.StatusFiring
-	_, err = m.confirm(ctx, user, p.ID, p.Version)
+	_, err = m.confirm(ctx, user, p.ID, p.Version, 0)
 	wantRefusal(t, err, errIncidentOpen)
 	f.incident.Status = incidents.StatusResolved
 
-	p, err = m.confirm(ctx, user, p.ID, p.Version)
+	p, err = m.confirm(ctx, user, p.ID, p.Version, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +298,18 @@ func TestPostmortemLifecycle(t *testing.T) {
 	_, err = m.draft(ctx, user, p.ID, p.Version)
 	wantRefusal(t, err, errConfirmedNoDraft)
 
-	if _, err := m.saveCase(ctx, user, p.ID); err != nil {
+	// An old client or a stale browser must not export a version it never reviewed.
+	for _, body := range []string{"{}", `{"version":1}`} {
+		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.SetPathValue("id", strconv.FormatInt(p.ID, 10))
+		response := httptest.NewRecorder()
+		m.handleCase(response, req, user)
+		if response.Code != 409 || len(f.saved) != 0 {
+			t.Fatalf("case body %q: response %d, saved %v", body, response.Code, f.saved)
+		}
+	}
+	if _, err := m.saveCase(ctx, user, p.ID, p.Version); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.saved) != 1 || f.saved[0].IncidentID != 9 || f.saved[0].Version != p.Version {
@@ -345,7 +358,7 @@ func TestPostmortemLifecycle(t *testing.T) {
 	for i := 259; i >= 0; i-- {
 		f.timeline = append(f.timeline, incidents.TimelineEntry{At: started.Add(time.Duration(i) * time.Second), Kind: "alert", Text: strings.Repeat("长", 1+i*3)})
 	}
-	long, err := m.create(ctx, user, 10)
+	long, err := m.create(ctx, user, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,5 +366,68 @@ func TestPostmortemLifecycle(t *testing.T) {
 	if len(long.Timeline) != 200 || long.Timeline[60].Omitted != 61 || long.Timeline[60].Text != "" || !last.At.Equal(started.Add(259*time.Second)) ||
 		!last.Truncated || len([]rune(last.Text)) > 500 {
 		t.Fatalf("long timeline: %d items, [60] omitted %d, last = %v %d runes", len(long.Timeline), long.Timeline[60].Omitted, last.At, len([]rune(last.Text)))
+	}
+}
+
+func TestReopenedDraftKeepsItsEpisode(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	start := now.Add(-time.Hour)
+	if _, err := pool.Exec(ctx, `INSERT INTO incidents (id,group_key,title,severity,status,started_at,last_seen_at,resolved_at)
+		OVERRIDING SYSTEM VALUE VALUES (9,'reopened','Queue delay','P1','resolved',$1,$2,$2)`, start, now); err != nil {
+		t.Fatal(err)
+	}
+	addEpisode := func(at time.Time) int64 {
+		t.Helper()
+		var id int64
+		if err := pool.QueryRow(ctx, `INSERT INTO incident_episodes (incident_id,group_key,started_at,ended_at,ended_by)
+			VALUES (9,'reopened',$1,$2,'manual') RETURNING id`, at, at.Add(time.Minute)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := addEpisode(start)
+	var second int64
+	f := &fakes{incident: incidents.Incident{ID: 9, Status: incidents.StatusResolved, StartedAt: start, ResolvedAt: &now}}
+	f.model = llmtest.NewFunc(func(int, llm.Request) llmtest.Step {
+		// The incident reopened and resolved again during generation, without a postmortem edit.
+		second = addEpisode(now.Add(-time.Minute))
+		return llmtest.Tools(llmtest.Call("1", draftTool, map[string]string{"summary": "late draft", "root_cause": "late finding", "lessons": "late lessons"}))
+	})
+	m := New(pool, Deps{Incidents: f, Investigations: f, Actions: f, Workflows: f, Topology: f, Knowledge: f, Models: f, Location: time.UTC}, slog.Default())
+	user := auth.User{Username: "ops", Role: "operator"}
+	p, err := m.create(ctx, user, 9, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.draft(ctx, user, p.ID, p.Version)
+	wantRefusal(t, err, errConflict)
+	view, err := m.view(ctx, user, 9)
+	if err != nil || view.LatestEpisodeID != second || view.Postmortem == nil || view.Postmortem.Version != p.Version || view.Postmortem.Summary != "" || view.Durations == nil || view.Durations.EpisodeNumber != 1 || view.Durations.EpisodeCount != 2 {
+		t.Fatalf("view after reopen = %+v, err %v", view, err)
+	}
+	items, err := statuses(ctx, pool, []int64{9})
+	if err != nil || len(items) != 1 || !items[0].Previous || items[0].Status != StatusDraft {
+		t.Fatalf("status = %+v, err %v", items, err)
+	}
+	_, err = m.create(ctx, user, 9, first)
+	wantRefusal(t, err, errConflict)
+	p, err = m.save(ctx, user, p.ID, Editable{Version: p.Version, RootCause: "First round"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{0, first} {
+		_, err = m.confirm(ctx, user, p.ID, p.Version, id)
+		wantRefusal(t, err, errConflict)
+	}
+	p, err = m.confirm(ctx, user, p.ID, p.Version, second)
+	if err != nil || p.Status != StatusConfirmed || p.EpisodeID == nil || *p.EpisodeID != first {
+		t.Fatalf("explicit historical confirmation = %+v, err %v", p, err)
+	}
+	_, err = m.saveCase(ctx, user, p.ID, p.Version)
+	wantRefusal(t, err, errConflict)
+	if len(f.saved) > 0 {
+		t.Fatal("a historical review was mixed with the latest response")
 	}
 }

@@ -219,6 +219,13 @@ func (m *Module) draft(ctx context.Context, user auth.User, id, version int64) (
 	if p.Version != version {
 		return Postmortem{}, errConflict
 	}
+	episodes, err := readEpisodes(ctx, m.pool, p.IncidentID)
+	if err != nil {
+		return Postmortem{}, err
+	}
+	if previousEpisode(episodes, p) {
+		return Postmortem{}, errConflict
+	}
 	if p.Status == StatusConfirmed {
 		return Postmortem{}, errConfirmedNoDraft
 	}
@@ -238,7 +245,7 @@ func (m *Module) draft(ctx context.Context, user auth.User, id, version int64) (
 		if report, ok, err := m.deps.Investigations.Conclusion(ctx, p.IncidentID); err != nil {
 			return Postmortem{}, err
 		} else if ok {
-			conclusion = &report
+			_, conclusion = savedEpisode(episodes, p, &report)
 		}
 	}
 	disposal, err := m.disposal(ctx, p.IncidentID)
@@ -277,6 +284,13 @@ func (m *Module) draft(ctx context.Context, user auth.User, id, version int64) (
 			return err
 		}
 		if current.Version != p.Version {
+			return errConflict
+		}
+		_, currentEpisodes, err := m.lockEligibleEpisodes(ctx, tx, current.IncidentID)
+		if err != nil {
+			return err
+		}
+		if latestEpisodeID(currentEpisodes) != latestEpisodeID(episodes) || previousEpisode(currentEpisodes, current) {
 			return errConflict
 		}
 		if current.Status == StatusConfirmed {
