@@ -376,6 +376,8 @@ it('shows both selected versions and the converted delta for a changed metric', 
   expect(html).toContain('750 ms');
   expect(html).toContain('>1 s<');
   expect(html).toContain('>+250 ms<');
+  expect(html).toContain('href="/reports/7/v/1?block=latency"');
+  expect(html).toContain('href="/reports/7/v/3?block=latency"');
 });
 
 it('compares and links two different brief pages even when both are at version one', () => {
@@ -1054,6 +1056,9 @@ it('offers archived records only with a frozen step link in an interactive repor
   expect(html).toContain('E1 · View recorded result');
   expect(html).not.toContain('E2 · View recorded result');
   expect(html).toContain('Summary only');
+  const unavailable = render(<PageView snapshot={snapshot} onReadEvidence={read} reportSourceId={31} initialEvidence="E8" />);
+  expect(unavailable).not.toContain('View recorded result');
+  expect(unavailable).toContain(i18n.t('reports:detail.targetUnavailable'));
   expect(render(<PageView snapshot={snapshot} staticMode onReadEvidence={read} />)).not.toContain('View recorded result');
   expect(render(<PageView snapshot={snapshot} preview onReadEvidence={read} />)).not.toContain('View recorded result');
   expect(read).not.toHaveBeenCalled();
@@ -1249,6 +1254,31 @@ it('shows a renamed text section and folds a run of unchanged paragraphs around 
   const html = await renderRoute(client, '/reports/7/diff?from=2&to=3');
   expect(html).toMatch(/<del[^>]*>Initial notes<\/del>.*<ins[^>]*>Final notes<\/ins>/s);
   expect(html).toMatch(/<details[^>]*>.*First paragraph.*Third paragraph.*<\/details>.*New finding/s);
+});
+
+it('does not treat a restricted baseline as proof of identical or unchanged content', async () => {
+  const client = new QueryClient();
+  const after: ResolvedBlock = { key: 'alert', title: 'New alert', type: 'text', state: 'ok', width: 'full', data: {} };
+  client.setQueryData(['pages', 'detail', 7, 'current'], {
+    title: 'Handover', current_version: 3, version: 3, snapshot: { blocks: [{ ...after, key: 'hidden', title: 'Filtered baseline' }] },
+  });
+  const key = ['pages', 'diff', 7, 2, 3];
+  const path = '/reports/7/diff?from=2&to=3';
+  client.setQueryData<VersionDiff>(key, { from: 2, to: 3, partial: true, blocks: [] });
+  const empty = await renderRoute(client, path);
+  expect(empty).toContain(i18n.t('reports:diff.noVisibleChanges'));
+  expect(empty).not.toContain(i18n.t('reports:diff.noChangesTitle', { from: 2, to: 3 }));
+  client.setQueryData<VersionDiff>(key, {
+    from: 2, to: 3, partial: true, blocks: [{ key: 'alert', changes: ['added'], after }],
+    header: { before: { title: 'Initial title', status: 'done' }, after: { title: 'Corrected title', status: 'done' } },
+  });
+  const changed = await renderRoute(client, path);
+  expect(changed).toContain(i18n.t('reports:diff.partial'));
+  expect(changed).toContain(i18n.t('reports:diff.summary.changed', { count: 1 }));
+  expect(changed).toContain(i18n.t('reports:diff.summary.added', { count: 1 }));
+  expect(changed).not.toContain('Filtered baseline');
+  expect(changed).not.toContain('/v/2?block=alert');
+  expect(changed).toContain('/v/3?block=alert');
 });
 
 it('prints the pinned version independently of the current report and gallery', async () => {

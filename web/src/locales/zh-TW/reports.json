@@ -433,6 +433,7 @@
     }
   },
   "detail": {
+    "targetUnavailable": "此版本中找不到指定的內容，或你無權檢視。",
     "backToGallery": "返回畫廊",
     "loadingTitle": "報告 #{{id}}",
     "invalidTitle": "無效的報告編號",
@@ -491,6 +492,13 @@
     "goToVersion": "跳轉到版本"
   },
   "diff": {
+    "backToDiff": "返回版本對比",
+    "review": "結論與稽核",
+    "impact": "影響",
+    "partial": "部分內容不可見，僅比較兩個版本中均可檢視的內容。",
+    "noVisibleChanges": "可見內容沒有變化",
+    "overview": "變化摘要",
+    "original": "v{{version}} 原文",
     "title": "版本差異",
     "compareButton": "版本對比",
     "comparePreviousIssue": "與上一期對比",

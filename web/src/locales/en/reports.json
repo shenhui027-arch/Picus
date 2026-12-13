@@ -436,6 +436,7 @@
     }
   },
   "detail": {
+    "targetUnavailable": "The requested content is missing or unavailable in this version.",
     "backToGallery": "Back to gallery",
     "loadingTitle": "Report #{{id}}",
     "invalidTitle": "Invalid report ID",
@@ -496,6 +497,13 @@
     "goToVersion": "Go to version"
   },
   "diff": {
+    "backToDiff": "Back to comparison",
+    "review": "Conclusion and review",
+    "impact": "Impact",
+    "partial": "Access is limited. Only content visible across both versions is compared.",
+    "noVisibleChanges": "No visible changes",
+    "overview": "Changes at a glance",
+    "original": "Open v{{version}}",
     "title": "Version diff",
     "compareButton": "Compare",
     "comparePreviousIssue": "Compare with previous issue",

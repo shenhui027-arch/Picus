@@ -4,6 +4,8 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { ApiError } from '../../lib/api';
 import { Button, EmptyState, Page, PageHeader, Panel, StatusPill } from '../../ui';
 import { usePagesGallery } from '../reports/api';
+import { positiveId } from '../reports/format';
+import { CaseComparison } from './CaseComparison';
 import { useReviewReturn } from '../postmortem/ReviewReturn';
 import { postmortemPath } from '../postmortem/api';
 import { fileUrl, useDocument, type KnowledgeDocument } from './api';
@@ -19,18 +21,33 @@ import { DocumentLinks } from './DocumentLinks';
  */
 export function DocumentPage() {
   const { t } = useTranslation('knowledge');
-  const id = Number(useParams().id);
-  const validId = Number.isInteger(id) && id > 0;
-  const doc = useDocument(validId ? id : null);
-  const [params] = useSearchParams();
+  const id = positiveId(useParams().id);
+  const doc = useDocument(id);
+  const [params, setParams] = useSearchParams();
   const { state, search } = useLocation();
   const sourceId = doc.data?.report_id ?? doc.data?.postmortem_id;
   const source = doc.data?.report_id ? 'report' : 'postmortem';
-  const pages = usePagesGallery({ source, sourceId }, !!sourceId && doc.isSuccess);
+  const pages = usePagesGallery({ source, sourceId }, !!sourceId && doc.isSuccess && doc.data.incident_id != null);
   // Only the gallery can resolve a visible page. Its ID differs from the report's source ID.
-  const report = pages.isSuccess && !pages.isPlaceholderData && sourceId
-    ? pages.data.items.find(item => item.source_type === source && item.source_id === sourceId)
+  const report = doc.isSuccess && pages.isSuccess && !pages.isPlaceholderData && sourceId
+    ? pages.data.items.find(item => item.source_type === source && item.source_id === sourceId &&
+      Number.isSafeInteger(item.id) && item.id > 0 && Number.isSafeInteger(item.current_version) && item.current_version > 0)
     : undefined;
+  const comparing = params.has('comparePage') || params.has('compareVersion');
+  const selected = positiveId(params.get('compareVersion'));
+  const pinned = report && positiveId(params.get('comparePage')) === report.id && selected && selected <= report.current_version
+    ? selected : null;
+  const compare = (version: number | null) => {
+    const next = new URLSearchParams(params);
+    if (report && version) {
+      next.set('comparePage', String(report.id));
+      next.set('compareVersion', String(version));
+    } else {
+      next.delete('comparePage');
+      next.delete('compareVersion');
+    }
+    setParams(next, { state, replace: true });
+  };
   const date = useDateFormat();
   const { canDelete, canEdit } = useKnowledgeAccess();
   const navigate = useNavigate();
@@ -53,7 +70,7 @@ export function DocumentPage() {
   const back = useReviewReturn() ?? (
     <Link to={list} className={actionLink}>{t(isSearch ? 'document.backToSearch' : 'document.backToList')}</Link>
   );
-  if (!validId || (doc.error instanceof ApiError && doc.error.status === 404)) {
+  if (!id || (doc.error instanceof ApiError && doc.error.status === 404)) {
     return (
       <Page>
         <PageHeader title={t('document.notFound')} actions={back} />
@@ -61,7 +78,7 @@ export function DocumentPage() {
       </Page>
     );
   }
-  if (doc.isError && !doc.data) {
+  if (doc.isError) {
     return (
       <Page>
         <PageHeader title={t('tabs.documents')} actions={back} />
@@ -95,7 +112,7 @@ export function DocumentPage() {
           </div>
         }
       />
-      <Panel className="px-5 py-[18px]">
+      <Panel className="@container/case px-5 py-[18px] [overflow-wrap:anywhere]">
         {stale && (
           <p role="status" className="ui-reveal mb-3 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] leading-5 text-warn">{t('document.staleCitation')}</p>
         )}
@@ -108,7 +125,7 @@ export function DocumentPage() {
             >
               {data.report_id ? t('document.fromReport', { id: data.report_id }) : t('document.fromIncident', { id: data.incident_id })}
             </Link>
-            {report && (
+            {report && !comparing && (
               <Link
                 to={`/reports/${report.id}/v/${report.current_version}?read=1`}
                 state={{ ...state, caseDocument: data.id, caseSearch: search }}
@@ -117,13 +134,31 @@ export function DocumentPage() {
                 {t('document.readReport', { version: report.current_version })}
               </Link>
             )}
+            {report && !comparing && <button type="button" className={actionLink} onClick={() => compare(report.current_version)}>
+              {t('document.compareSource')}
+            </button>}
+            {comparing && <button type="button" className={actionLink} onClick={() => compare(null)}>
+              {t('document.endComparison')}
+            </button>}
+            {(!sourceId || pages.isError || (pages.isSuccess && !pages.isPlaceholderData && (!report || (comparing && !pinned)))) && (
+              <span role="status" className="text-muted">
+                {t('document.sourceUnavailable')}{' '}
+                {pages.isError && <button type="button" className={actionLink} onClick={() => void pages.refetch()}>{t('retry')}</button>}
+              </span>
+            )}
           </div>
         )}
         {/* Document metadata: facts about this file, not explanation. */}
         <p className="mb-3 break-words border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
           {t('updatedOn', { date: date.day(data.updated_at) })} · <span className="break-all font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
         </p>
-        <DocumentBody doc={data} target={stale ? undefined : target} />
+        <div className={comparing && report && pinned ? 'grid gap-5 @min-[820px]/case:grid-cols-[minmax(0,1fr)_minmax(18rem,38%)]' : undefined}>
+          {comparing && report && pinned && data.incident_id != null && (
+            <CaseComparison report={report} version={pinned} onChange={compare}
+              returnState={{ ...state, caseDocument: data.id, caseSearch: search }} />
+          )}
+          <div className="min-w-0"><DocumentBody doc={data} target={stale ? undefined : target} /></div>
+        </div>
       </Panel>
       <DocumentLinks key={data.id} doc={data} />
       {dialog?.id === data.id && dialog.kind === 'edit' && <AttrsDialog doc={data} onClose={() => setDialog(null)} />}

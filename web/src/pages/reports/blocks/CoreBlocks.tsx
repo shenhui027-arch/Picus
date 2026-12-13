@@ -228,6 +228,7 @@ function KpiSparkline({ points, color }: { points: [number, number | null][]; co
 
 /** Hero KPI card following the 4-row anatomy (label, value+unit, compare/rollup, mini-trend or window). */
 export function SeriesMetricCard({
+  blockKey,
   title,
   items,
   refs,
@@ -236,6 +237,7 @@ export function SeriesMetricCard({
   subject,
   compact = false,
 }: {
+  blockKey?: string;
   title: string;
   items: ResolvedField[];
   refs?: string[];
@@ -277,7 +279,7 @@ export function SeriesMetricCard({
   const hasFooter = (sparklinePoints && sparklinePoints.length >= 2) || Boolean(scopeLine);
 
   return (
-    <article
+    <article data-block-key={blockKey} tabIndex={blockKey ? -1 : undefined}
       className={cx(
         'flex h-full min-w-0 flex-col justify-start gap-2 rounded-lg border border-line bg-panel',
         compact ? 'p-3' : 'p-3.5 @[480px]/dash:p-4',

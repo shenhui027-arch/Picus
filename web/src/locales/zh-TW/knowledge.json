@@ -188,6 +188,11 @@
     "report": "調查報告 #{{id}}"
   },
   "document": {
+    "compareSource": "對照來源報告",
+    "endComparison": "收起對照",
+    "sourceUnavailable": "來源報告或所選版本不可用。",
+    "sourceSnapshot": "來源報告",
+    "noSummary": "此版本未記錄摘要。",
     "notFound": "文件不存在，可能已被刪除",
     "backToList": "返回知識庫",
     "downloadOriginal": "下載原檔案",

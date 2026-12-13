@@ -188,6 +188,11 @@
     "report": "调查报告 #{{id}}"
   },
   "document": {
+    "compareSource": "对照来源报告",
+    "endComparison": "收起对照",
+    "sourceUnavailable": "来源报告或所选版本不可用。",
+    "sourceSnapshot": "来源报告",
+    "noSummary": "此版本未记录摘要。",
     "notFound": "文档不存在，可能已被删除",
     "backToList": "返回知识库",
     "downloadOriginal": "下载原文件",

@@ -99,14 +99,21 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
   const toolLabel = useEvidenceToolLabel();
   const timezone = useTimezone();
   const navigate = useNavigate();
-  const { state } = useLocation();
+  const { state, search } = useLocation();
+  const params = new URLSearchParams(search);
+  const comparison = state?.returnDiff;
+  const hasDiff = Number.isSafeInteger(comparison?.id) && comparison.id > 0 &&
+    Number.isSafeInteger(comparison.from) && comparison.from > 0 &&
+    Number.isSafeInteger(comparison.to) && comparison.to > 0;
   const gallery = { pathname: '/reports', search: state?.gallerySearch ?? '' };
   const fromCase = state?.caseDocument;
   const hasCase = Number.isSafeInteger(fromCase) && fromCase > 0;
-  const back = hasCase
-    ? { pathname: `/knowledge/documents/${fromCase}`, search: state.caseSearch }
-    : gallery;
-  const backLabel = hasCase ? t('detail.backToCase') : t('detail.backToGallery');
+  const back = hasDiff
+    ? { pathname: `/reports/${comparison.id}/diff`, search: comparison.previous ? '?previous=1' : `?from=${comparison.from}&to=${comparison.to}` }
+    : hasCase
+      ? { pathname: `/knowledge/documents/${fromCase}`, search: state.caseSearch }
+      : gallery;
+  const backLabel = hasDiff ? t('diff.backToDiff') : hasCase ? t('detail.backToCase') : t('detail.backToGallery');
   const queryClient = useQueryClient();
   const isAdmin = useIsAdmin();
   const deletePage = useDeletePage();
@@ -142,15 +149,15 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
   }, [pageId, versionNum, detail.isPending]);
 
   const page = detail.isSuccess ? detail.data : undefined;
-  const [record, setRecord] = useState<{ page: number; version: number; item: EvidenceItem } | null>(null);
+  const [record, setRecord] = useState<{ snapshot: NonNullable<typeof page>; item: EvidenceItem } | null>(null);
   const readEvidence = useCallback((source: SnapshotSource, row: EvidenceRowData) => {
     if (!page || !source.source_id || !source.step_id || page.source_id !== source.source_id) return;
     const item = reportCitation(queryClient, source.source_id, {
       ref: source.ref, step_id: source.step_id, tool: source.kind, finding: row.finding || row.summary || '',
     });
-    setRecord({ page: page.id, version: page.version, item });
+    setRecord({ snapshot: page, item });
   }, [page, queryClient]);
-  useEffect(() => setRecord(null), [page?.id, page?.version]);
+  useEffect(() => setRecord(null), [page, reading]);
   const savedTitle = page
     ? resolveLabel(page.title_key, page.title) || t('detail.loadingTitle', { id: pageId ?? '' })
     : t('detail.loadingTitle', { id: pageId ?? '' });
@@ -301,7 +308,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
           title={t('detail.invalidTitle')}
           actions={
             <Link
-              to={back} state={state}
+              to={back} state={{ ...state, returnDiff: undefined }}
               className={buttonClass({ variant: 'secondary', size: 'sm' })}
             >
               <ArrowLeft size={13} aria-hidden />
@@ -327,7 +334,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
     ? t('detail.openInvestigation', { id: page.source_id })
     : t('detail.openIncident');
   const isHistorical = Boolean(page && versionNum !== null && page.version < page.current_version);
-  const comparisonState = { ...state, reportVersion: versionNum };
+  const comparisonState = { ...state, returnDiff: undefined, reportVersion: page?.version ?? versionNum };
   const canCompare = Boolean(page && page.current_version >= 2);
   const compareFrom = page ? (page.version > 1 ? page.version - 1 : 1) : 1;
   const compareTo = page ? (page.version > 1 ? page.version : page.current_version) : 1;
@@ -371,7 +378,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
       >
         <div className={cx('flex min-w-0 flex-1 items-center gap-2', reading ? 'basis-28' : '@max-[560px]/toolbar:basis-full')}>
           <Link
-            to={back} state={state}
+            to={back} state={{ ...state, returnDiff: undefined }}
             aria-label={backLabel}
             className="motion-fast inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
           >
@@ -737,7 +744,10 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
             snapshot={page.snapshot}
             investigation={investigation}
             reading={reading}
-            onReadEvidence={investigation && !reading ? readEvidence : undefined}
+            onReadEvidence={investigation && !reading && page.source_type === 'report' ? readEvidence : undefined}
+            reportSourceId={page.source_id}
+            initialBlock={versionNum ? params.get('block') : null}
+            initialEvidence={versionNum ? params.get('evidence') : null}
             status={page.status}
             partial={page.partial}
             showHeader
@@ -756,7 +766,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
 
       {page && investigation && !reading && (
         <EvidenceDrawer key={`${page.id}:${page.version}`} onClose={() => setRecord(null)}
-          item={record?.page === page.id && record.version === page.version ? record.item : null} />
+          item={record?.snapshot === page ? record.item : null} />
       )}
       {page && !reading && shareOpen && (
         <ReportDialog onOpenChange={setShareOpen}>

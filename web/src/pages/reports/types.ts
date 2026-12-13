@@ -680,6 +680,7 @@ export interface BlockChange {
 }
 
 export interface VersionDiff {
+  partial?: boolean;
   from: number;
   to: number;
   before_path?: string;
