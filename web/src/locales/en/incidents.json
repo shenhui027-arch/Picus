@@ -122,6 +122,7 @@
       "resolved": "Resolved"
     },
     "relatedFault": "Group #{{group}} · {{title}}",
+    "ownReport": "Report #{{report}} for this incident",
     "viewAnalysis": "Report #{{report}} · Incident #{{incident}}",
     "empty": "No active alerts",
     "emptyHint": "No alerts are currently firing or resolving.",
@@ -203,6 +204,7 @@
     "retry": "Retry",
     "service": "Service",
     "started": "Started",
+    "reopenedAt": "Reopened {{time}}",
     "lastSeen": "Last seen",
     "alerts_one": "{{count}} trigger in total · {{firing}} firing",
     "alerts_other": "{{count}} triggers in total · {{firing}} firing",
@@ -390,6 +392,7 @@
     "activeMember": "Active #{{id}}",
     "primarySummary": "Primary #{{id}}",
     "noTargets": "No other active fault groups",
+    "moveIncident": "Move incident #{{id}} to a group",
     "groupNumber": "Group number",
     "moveConfirm": "Move",
     "reason": {

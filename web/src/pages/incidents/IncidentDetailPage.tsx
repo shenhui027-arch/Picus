@@ -11,7 +11,6 @@ import { formatAgo, formatDateTime, formatDuration } from '../../lib/format';
 import { useCanOperate, useMe, useTimezone } from '../../lib/session';
 import {
   AskAssistant,
-  BlockError,
   Button,
   ConfirmDialog,
   Dialog,
@@ -24,7 +23,6 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   Field,
-  Input,
   Labels,
   Panel,
   SkeletonRows,
@@ -48,10 +46,8 @@ import { AlertsPanel } from './AlertList';
 import { useIncidentReports } from '../investigate/api';
 import { runbooksOf } from './annotations';
 import {
-  useGroupAction,
   useIncident,
   useIncidentAction,
-  useIncidentGroups,
   type AlertRoute,
   type Incident,
   type IncidentActionInput,
@@ -59,7 +55,7 @@ import {
   type IncidentGroup,
   type TimelineEntry,
 } from './api';
-import { FlappingBadge, GroupPanel } from './group';
+import { FlappingBadge, GroupPanel, MoveGroupDialog } from './group';
 import { isHomeOrigin, useIncidentOrigin } from './origin';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime } from './time';
@@ -282,91 +278,6 @@ function CompactIncidentBrief({ incident }: { incident: Incident }) {
         </button>
       )}
     </div>
-  );
-}
-
-function MoveGroupDialog({
-  open,
-  onOpenChange,
-  incident,
-  group,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  incident: Incident;
-  group: IncidentGroup | null;
-}) {
-  const { t } = useTranslation('incidents');
-  const groups = useIncidentGroups({ status: 'firing,acknowledged', severity: '', page: 1 }, open);
-  const action = useGroupAction(incident.id);
-  const [typed, setTyped] = useState('');
-  const choices = (groups.data?.items ?? []).filter(g => g.id !== group?.id);
-  const typedId = /^#?\d+$/.test(typed.trim()) ? Number(typed.trim().replace('#', '')) : 0;
-  const moveTo = (groupId: number) =>
-    action.mutate(
-      { action: 'move', groupId },
-      {
-        onSuccess: () => {
-          onOpenChange(false);
-          setTyped('');
-        },
-      },
-    );
-
-  return (
-    <Dialog open={open} onOpenChange={next => { action.reset(); onOpenChange(next); }}>
-      <DialogContent size="sm" title={t('group.move')}>
-        <form
-          className="flex items-center gap-1.5"
-          onSubmit={event => {
-            event.preventDefault();
-            if (typedId > 0) moveTo(typedId);
-          }}
-        >
-          <Input
-            data-autofocus
-            value={typed}
-            onChange={event => { action.reset(); setTyped(event.target.value); }}
-            inputMode="numeric"
-            placeholder={t('group.groupNumber')}
-            aria-label={t('group.groupNumber')}
-            aria-invalid={typed.trim() !== '' && typedId === 0}
-            className="tabular-nums"
-          />
-          <Button type="submit" variant="primary" disabled={typedId === 0 || action.isPending}>
-            {t('group.moveConfirm')}
-          </Button>
-        </form>
-        {groups.isPending && <SkeletonRows rows={2} />}
-        {groups.isError && !groups.data && (
-          <BlockError message={groups.error.message} onRetry={() => void groups.refetch()} />
-        )}
-        {groups.data && choices.length === 0 && <p className="m-0 text-xs text-muted">{t('group.noTargets')}</p>}
-        <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
-          {choices.map(g => {
-            const primary = g.members[0];
-            return (
-              <li key={g.id}>
-                <button
-                  type="button"
-                  disabled={action.isPending}
-                  onClick={() => moveTo(g.id)}
-                  className="motion-fast flex w-full items-center gap-2 rounded-md border border-panel-2 px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-panel-2 disabled:opacity-50"
-                >
-                  <SeverityBadge severity={g.severity} />
-                  <span className="min-w-0 flex-1 truncate">{primary ? incidentTitle(primary, t) : `#${g.id}`}</span>
-                  {g.member_count > 1 && <span className="shrink-0 text-xs text-dim">{t('group.members', { count: g.member_count })}</span>}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        {action.isError && <p role="alert" className="m-0 text-xs text-bad">{action.error.message}</p>}
-        <DialogFooter>
-          <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>{t('actions.cancel')}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -618,6 +529,7 @@ export function IncidentDetailPage() {
   const labels = Object.entries(incident.labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const resolution = timeline.find(entry => entry.code === 'auto_reconciled' || entry.code === 'auto_resolved'
     || entry.code === 'marked_resolved' || entry.code === 'marked_resolved_while_firing' || entry.code === 'reopened')?.code;
+  const reopened = timeline.find(entry => entry.kind === 'system' && entry.code === 'reopened');
   const recoveryUnknown = resolution === 'auto_reconciled';
   const manual = resolution === 'marked_resolved' || resolution === 'marked_resolved_while_firing';
   const duration = formatDuration(incidentDuration(incident));
@@ -661,6 +573,9 @@ export function IncidentDetailPage() {
                     <span>{recoveryUnknown ? t('detail.reconciledRecovery') : t('detail.durationChip', { duration })}</span>
                   </span>
                 </Tooltip>
+                {reopened && <time className="tabular-nums" dateTime={reopened.at}>
+                  {t('detail.reopenedAt', { time: formatTime(reopened.at, timezone) })}
+                </time>}
                 {over && incident.resolved_at && !recoveryUnknown && (
                   <time className="tabular-nums" dateTime={incident.resolved_at}>{manual
                     ? t('detail.markedAt', { time: formatTime(incident.resolved_at, timezone) })
@@ -737,10 +652,11 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
   const over = incident.status === 'resolved' || incident.status === 'closed';
   const marks = usePostmortemStatuses([incident.id]);
   const status = marks.data?.get(incident.id);
-  const available = over || status !== undefined;
+  const [visited, setVisited] = useState(false);
+  // A direct review link still needs an authoritative response when the incident has reopened.
+  const available = visited || over || status !== undefined || params.get('tab') === postmortemTab;
   const tab = available && params.get('tab') === postmortemTab ? postmortemTab : 'overview';
   // Fetch the editor only on first visit, then preserve unsaved changes across tab switches.
-  const [visited, setVisited] = useState(false);
   useEffect(() => {
     if (tab === postmortemTab) setVisited(true);
   }, [tab]);
@@ -765,13 +681,13 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
       <Tabs value={tab} onValueChange={select} className="pt-2">
         <TabsList>
           <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
-          <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status} />}</TabsTrigger>
+          <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status} reopened={!over} />}</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="page-enter !pt-0">{children}</TabsContent>
         <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
           {(tab === postmortemTab || visited) && (
             <Suspense fallback={<SkeletonRows rows={3} />}>
-              <PostmortemPanel incidentId={incident.id} />
+              <PostmortemPanel incidentId={incident.id} over={over} />
             </Suspense>
           )}
         </TabsContent>
