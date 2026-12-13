@@ -17,7 +17,17 @@
     justify-content: start;
     gap: 8px;
   }
-  .report-investigation-sheet .report-dash-grid { gap: 0; }
+  .report-investigation-sheet .report-dash-grid { gap: 0 24px; }
+  .report-investigation-sheet [data-block-type="chart"] > div:first-child {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .report-investigation-sheet [data-block-type="chart"] h2 {
+    flex: 1 1 14rem;
+    text-wrap: pretty;
+    white-space: normal;
+    overflow: visible;
+  }
   .report-investigation-sheet .report-dash-grid > section:not(.report-block-card) {
     border-top: 1px solid var(--color-line);
     padding: 10px 0;

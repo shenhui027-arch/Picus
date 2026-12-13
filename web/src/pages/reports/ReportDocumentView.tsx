@@ -227,7 +227,7 @@ function DocumentFigure({ fig, isPair }: { fig: ReportFigure; isPair?: boolean }
       : undefined;
 
   return (
-    <figure className={cx('report-doc-figure', isPair && 'is-half')} data-figure-number={fig.number}>
+    <figure id={`fig-${fig.number}`} className={cx('report-doc-figure', isPair && 'is-half')} data-figure-number={fig.number}>
       <figcaption className="report-doc-figure-caption">
         <div className="report-doc-caption-title">
           <span className="report-doc-caption-num">{t('doc.figure.prefix', { number: fig.number })}</span>
@@ -552,6 +552,13 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
 
   const isLongDoc =
     doc.sections.length + doc.meta.figures.length + doc.meta.tables.length > 8;
+  // Prefer an evidence finding over its source metadata. Never link to a filtered-out row.
+  const refTargets = new Map<string, string>();
+  for (const app of doc.appendices) {
+    app.items.forEach((item, index) => {
+      for (const ref of item.refs ?? []) refTargets.set(ref, `#ref-${app.letter}-${index + 1}`);
+    });
+  }
   const confirmation = reportConfirmation(doc.cover);
   const noticeText = doc.meta.footerNotice || (doc.meta.aiUnconfirmed ? t('doc.cover.aiUnconfirmed') : '');
   const showAiBanner = Boolean(noticeText);
@@ -642,7 +649,14 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                 {doc.summary.points.map((pt, idx) => (
                   <li key={idx}>
                     <span>{pt.text}</span>
-                    {pt.ref && <sup className="report-doc-ref">{pt.ref}</sup>}
+                    {pt.refs?.map(ref => {
+                      const href = pt.figureNumber ? `#fig-${pt.figureNumber}` : refTargets.get(ref);
+                      return (
+                        <sup key={ref} className="report-doc-ref">
+                          {href ? <a href={href}>{ref}</a> : ref}
+                        </sup>
+                      );
+                    })}
                   </li>
                 ))}
               </ul>
@@ -674,7 +688,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                       ))}
                     </ol>
                   ) : (
-                    <span>{t('doc.summary.noActionNeeded')}</span>
+                    <span>{t('doc.summary.noRecommendations')}</span>
                   )}
                 </div>
               </div>
@@ -751,8 +765,8 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {app.items.map(item => (
-                          <tr key={item.id}>
+                        {app.items.map((item, index) => (
+                          <tr key={item.id} id={`ref-A-${index + 1}`}>
                             <td className="report-doc-id-col report-doc-tabular">{item.id}</td>
                             <td>
                               <div className="report-doc-app-item-title">{item.title}</div>
@@ -783,8 +797,8 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {app.items.map(item => (
-                        <tr key={item.id}>
+                      {app.items.map((item, index) => (
+                        <tr key={index} id={`ref-${app.letter}-${index + 1}`}>
                           <td className="report-doc-id-col report-doc-tabular">{item.id}</td>
                           <td className="report-doc-status-col">{item.title}</td>
                           <td>{item.body}</td>

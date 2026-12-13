@@ -147,6 +147,34 @@ body {
   border-collapse: collapse;
 }
 
+/* The offline document reflows on a phone, while its printed A4 geometry stays fixed. */
+@media screen and (max-width: 680px) {
+  .report-export-page:has(.report-doc) {
+    margin: 0;
+    padding: 20px 16px;
+    border: 0;
+    box-shadow: none;
+  }
+  .report-doc :is(.report-doc-meta-grid, .report-doc-figure-pair) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .report-doc .report-doc-kpis {
+    grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr)) !important;
+  }
+  .report-doc .report-doc-summary { padding: 12px; }
+  .report-doc .report-doc-summary-row {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .report-doc .report-doc-row-val { width: 100%; }
+  .report-doc :is(.report-doc-table-body, .report-doc-appendix, .report-doc-figure-canvas, .report-doc-block) {
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .report-doc .report-doc-appendix-table { min-width: 28rem; }
+  .report-doc [data-appendix="A"] .report-doc-appendix-table { min-width: 40rem; }
+}
+
 @media print {
   @page {
     background: #ffffff;

@@ -367,7 +367,7 @@ describe('reportWord', () => {
 
   it('exports the same neutral threshold decisions as the report document', async () => {
     const snapshot: PageSnapshot = {
-      header: { title: 'Checkout latency' },
+      header: { title: 'Checkout latency', points: ['Measured latency [E2] [m1:E5]'] },
       sources: [],
       blocks: [{
         key: 'metrics', type: 'stats', width: 'full', state: 'ok',
@@ -386,6 +386,9 @@ describe('reportWord', () => {
     const entries = await unpackDocxEntries(blob);
     const xml = new TextDecoder().decode(entries.get('word/document.xml'));
     expect(xml).toContain('Legacy threshold');
+    expect(xml).toContain('E2, m1:E5');
+    expect(xml).toContain('No recommendations provided');
+    expect(xml).not.toContain('No action required');
     const peakRun = (value: string) => [...xml.matchAll(/<w:r>.*?<\/w:r>/g)].find(([run]) => run.includes('>' + value + '</w:t>'))?.[0];
     expect(peakRun('7.8 s')).toContain('w:val="0F172A"');
     expect(peakRun('9.2 s')).toContain('w:val="0F172A"');
