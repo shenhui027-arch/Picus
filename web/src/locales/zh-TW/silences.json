@@ -16,7 +16,7 @@
   },
   "list": {
     "loading": "正在讀取靜默",
-    "failed": "讀不到 Alertmanager 的靜默",
+    "failed": "無法讀取 Alertmanager 靜默規則",
     "retry": "重試",
     "show": "顯示",
     "live": "生效中",

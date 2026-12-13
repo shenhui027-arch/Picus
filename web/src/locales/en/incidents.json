@@ -118,7 +118,8 @@
     "lastTriggered": "Latest {{time}}",
     "status": {
       "firing": "Firing",
-      "resolving": "Recovered, observing"
+      "resolving": "Observing",
+      "resolved": "Resolved"
     },
     "relatedFault": "Group #{{group}} · {{title}}",
     "viewAnalysis": "Report #{{report}} · Incident #{{incident}}",
@@ -134,7 +135,9 @@
       "lastTriggered": "Last triggered",
       "relatedFault": "Related fault"
     },
-    "cycleStart": "Cycle started {{time}}"
+    "cycleStart": "Cycle started {{time}}",
+    "observeUntil": "Observe until {{time}}",
+    "incident": "Incident #{{id}} · {{status}}"
   },
   "status": {
     "active": "Active",
@@ -170,7 +173,7 @@
       "status": "Status",
       "duration": "Duration",
       "assignee": "Assignee",
-      "investigation": "Investigation"
+      "investigation": "Investigation / review"
     },
     "groupCount_one": "{{count}} fault group",
     "groupCount_other": "{{count}} fault groups",
@@ -188,7 +191,9 @@
     "reset": "Reset filters",
     "openInvestigation": "View investigation coverage for incident #{{id}}. Related report: {{status}}",
     "triggers_one": "{{count}} trigger in total",
-    "triggers_other": "{{count}} triggers in total"
+    "triggers_other": "{{count}} triggers in total",
+    "postmortem": "Postmortem",
+    "openPostmortem": "View postmortem for incident #{{id}}"
   },
   "detail": {
     "back": "Back to incidents",
@@ -311,7 +316,11 @@
       "human": "Human",
       "system": "System",
       "ai": "AI"
-    }
+    },
+    "backAlerts": "Back to active alerts",
+    "resolvedAt": "Resolved {{time}}",
+    "closedAt": "Closed {{time}}",
+    "markedAt": "Marked resolved manually at {{time}}"
   },
   "actions": {
     "acknowledge": "Acknowledge",
@@ -323,13 +332,17 @@
     "confirmClose": "Close incident",
     "confirmResolve": "Mark resolved",
     "takeoverPrompt": "{{name}} owns this incident. Take it over?",
-    "closePrompt": "A closed incident can't be changed. Close it?",
+    "closePrompt": "A closed incident cannot reopen. A new alert will create a new incident.",
     "reason": {
       "closed": "The incident is closed",
       "alreadyMine": "You already own this incident",
       "alreadyResolved": "The incident is already resolved",
       "forbidden": "Only operators and admins can act on incidents"
-    }
+    },
+    "resolvePrompt": "Verify that service has recovered. You can then start a postmortem. If the alert fires again, this incident will reopen.",
+    "resolveAnyway": "Mark resolved anyway",
+    "note": "Resolution notes (optional)",
+    "noteHint": "Describe what you did and verified for the incident timeline."
   },
   "errors": {
     "not_found": "Incident not found",

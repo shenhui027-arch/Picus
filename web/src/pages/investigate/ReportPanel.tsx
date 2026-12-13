@@ -46,6 +46,7 @@ import { KvBlock } from '../reports/blocks/CoreBlocks';
 import { localizeSnapshotBlocks, PageBlockCard } from '../reports/blocks/PageView';
 import { usePageLabels } from '../reports/labels';
 import { Disclosure, FactList } from '../../../packages/ui/src/detail';
+import { NextCheck } from './NextCheck';
 import { reportTone } from './reportTone';
 import './investigation.css';
 import { BlockFold, PageRenderContext, type RefSourceMeta } from '../reports/blocks/RichText';
@@ -920,6 +921,7 @@ function ReportView({
     }
     return {
       sources,
+      investigation: true,
       timezone: pageQuery.detail?.snapshot.timezone,
       onInspectRef: (ref: string) => {
         const idx = evidence.findIndex(item => item.ref === ref);
@@ -1166,6 +1168,12 @@ function ReportView({
                   </div>
                 )}
 
+                {status === 'inconclusive' && !pageQuery.isPending && (
+                  <NextCheck
+                    blocks={snapshotBlocks}
+                    onReadOnly={report.actions?.some(item => item.kind === 'readonly') ? () => scrollToSection('inv-actions') : undefined}
+                  />
+                )}
                 {complete && !hasFinding && <p className="text-muted">{t('panel.missingConclusion')}</p>}
                 <div className="investigation-context">
                   {(report.object || hasTopology || impactKvData) && (

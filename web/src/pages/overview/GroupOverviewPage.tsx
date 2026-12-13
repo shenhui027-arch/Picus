@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { canAccessItem, primaryNavItems, type NavGroupKey, type NavItem } from '../../app/nav';
 import { useNavCounts, type NavCountEntry, type NavCountState, type NavCountValues } from '../../app/navApi';
+import { formatNumber } from '../../lib/format';
 import { useCanOperate, useComponents, useIsAdmin, useMe, useTimezone, type ComponentStatus } from '../../lib/session';
 import { Ago, Button, StackBar, PageHeader, PinnedPage, WarningBanner, type ChartSegment, type Tone } from '../../ui';
 import { useSkills } from '../skills/api';
@@ -194,13 +195,13 @@ function ModuleCard({
     detail = t(`overview.modules.${item.key}.subtitle`, { defaultValue: '' });
     if (item.key === 'services') {
       const parts: string[] = [];
-      if ((counts.down ?? 0) > 0) parts.push(t('overview.metrics.down', { count: counts.down ?? 0 }));
-      if ((counts.affected ?? 0) > 0) parts.push(t('overview.metrics.affected', { count: counts.affected ?? 0 }));
+      // The most severe count already appears in the badge.
+      if (counts.down && counts.affected) parts.push(t('overview.metrics.affected', { count: counts.affected }));
       if ((counts.components ?? 0) > 0) parts.push(t('overview.metrics.components', { count: counts.components ?? 0 }));
       if (parts.length > 0) detail = parts.join(' · ');
     } else if (item.key === 'devices') {
       detail = t('overview.metrics.devicesBreakdown', { hosts: counts.hosts ?? 0, middleware: counts.middleware ?? 0 });
-    } else if (item.key === 'security') {
+    } else if (item.key === 'security' && !counts.high_risk) {
       detail = t('overview.metrics.securityBreakdown', { count: counts.high_risk ?? 0 });
     } else if (item.key === 'explore' && connected) {
       detail = connected;
@@ -249,7 +250,7 @@ function ModuleCard({
       icon={item.icon}
       label={t(item.labelKey)}
       badge={badge}
-      value={state === 'ok' ? total : '—'}
+      value={state === 'ok' ? formatNumber(total) : '—'}
       unit={state === 'ok' ? t(`overview.modules.${item.key}.unit`, { defaultValue: t('overview.defaultUnit') }) : undefined}
       live={live}
       detail={detail}

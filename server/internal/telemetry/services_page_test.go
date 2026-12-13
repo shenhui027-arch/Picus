@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,12 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/auth"
 	"picus/internal/rcaeval"
 )
 
 const testServiceRange = "/?start=1790000000&end=1790003600"
 
 type testServicePageResult struct {
+	Snapshot     string           `json:"snapshot"`
 	Items        []serviceResult  `json:"items"`
 	Total        int              `json:"total"`
 	Page         int              `json:"page"`
@@ -31,6 +34,36 @@ type testServicePageResult struct {
 	Stats        servicePageStats `json:"stats"`
 	Components   []componentItem  `json:"components"`
 	Warnings     []cause          `json:"warnings"`
+}
+
+func TestPinnedServicePagesKeepTrendsAndRejectStaleOrForeignReads(t *testing.T) {
+	var requests atomic.Int32
+	source := promFixture(fresh)
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		source.ServeHTTP(w, r)
+	}))
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	first := readTestServicePage(t, m, testServiceRange+"&page=1&snapshot=create")
+	if first.Snapshot == "" || len(first.Items) < 2 {
+		t.Fatalf("expected frozen rows, got %d", len(first.Items))
+	}
+	reads := requests.Load()
+	target := testServiceRange + "&page_size=1&page=2&snapshot=" + first.Snapshot
+	second := readTestServicePage(t, m, target)
+	if len(second.Items) != 1 || !reflect.DeepEqual(second.Items[0], first.Items[1]) || second.Snapshot != first.Snapshot {
+		t.Fatalf("pinned row changed: %+v", second)
+	}
+	rec := httptest.NewRecorder()
+	m.services(rec, httptest.NewRequest(http.MethodGet, target, nil), auth.User{ID: 12, Role: "viewer"})
+	if rec.Code != http.StatusGone || call(m.services, strings.Replace(target, "1790003600", "1790003601", 1)).Code != http.StatusGone {
+		t.Fatal("other users and windows must not be able to read a pinned page")
+	}
+	m.serviceSnapshots.pinned[0].expires = time.Now().Add(-time.Second)
+	if call(m.services, target).Code != http.StatusGone || requests.Load() != reads {
+		t.Fatal("expired snapshot silently fetched live data")
+	}
 }
 
 func readTestServicePage(t *testing.T, m *Module, target string) testServicePageResult {

@@ -76,6 +76,14 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   expect(confirmed).toContain(i18n.t('investigate:panel.humanConfirmed'));
 });
 
+it('points to available read-only checks without treating an inconclusive investigation as a finding', () => {
+  const html = renderReport('viewer', 'inconclusive');
+  expect(html).toContain(i18n.t('reports:detail.nextCheck.readOnly'));
+  expect(html).toContain('id="inv-actions"');
+  expect(html).not.toContain('Connection refused');
+  expect(renderReport('viewer', 'confirmed')).not.toContain(i18n.t('reports:detail.nextCheck.readOnly'));
+});
+
 it('keeps the conclusion visible but mounts evidence buttons only after grouping or a snapshot fallback', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
   const lookup = ['pages', 'by-source', 'report', 90];

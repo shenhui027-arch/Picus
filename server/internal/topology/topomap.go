@@ -152,11 +152,7 @@ func (m *Module) mapHandler(w http.ResponseWriter, r *http.Request, _ auth.User)
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.app_not_found", "应用不存在")
 		return
 	}
-	summary, err := m.graphSummary(r.Context(), g, snap, data)
-	if err != nil {
-		// A missing scan history must not hide an otherwise usable map.
-		m.log.Warn("load topology map summary", "error", err)
-	}
+	summary := m.graphSummary(g, snap, data)
 	httpapi.WriteLargeJSON(w, r, struct {
 		MapView
 		Summary map[string]any `json:"summary,omitempty"`
@@ -256,7 +252,8 @@ func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]
 	}
 	components, keys := map[string]*MapComponent{}, map[int64]string{}
 	hosts := map[int64]int64{}
-	for _, view := range graphNodes(g, g.aliases, nil, nil) {
+	hostIDs := g.byKinds(map[string]bool{string(discover.KindHost): true})
+	for _, view := range graphNodes(g, g.aliases, nil, hostIDs) {
 		if view.SameMachineAs != 0 {
 			hosts[view.ID] = view.SameMachineAs
 		}

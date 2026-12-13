@@ -31,7 +31,7 @@
     "showAll": "查看全部"
   },
   "list": {
-    "failed": "审批列表没有加载出来",
+    "failed": "审批列表加载失败",
     "status": "状态",
     "action": "动作",
     "device": "目标",
@@ -397,7 +397,7 @@
     "noApproverTag": "无人可审批",
     "fullReason": "查看全文",
     "shortReason": "收起",
-    "failed": "申请详情没有加载出来",
+    "failed": "申请详情加载失败",
     "detailFailed": "详情读取失败：{{message}}"
   },
   "errors": {

@@ -23,6 +23,7 @@ export interface RefSourceMeta {
 export interface PageRenderContextValue {
   sources: Map<string, RefSourceMeta>;
   refIndexMap?: Map<string, number>;
+  investigation?: boolean;
   period?: { start: string; end: string };
   timezone?: string;
   onInspectRef?: (ref: string) => void;
@@ -96,10 +97,12 @@ export function referenceAction(ref: string, meta?: RefSourceMeta, onInspectRef?
 export function RefChips({
   refs,
   sourceRow = false,
+  compact = false,
   className,
 }: {
   refs?: string[] | null;
   sourceRow?: boolean;
+  compact?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation('reports');
@@ -120,6 +123,7 @@ export function RefChips({
   const label = single
     ? index ? t('blocks.refIndex', { index }) : t('blocks.reference')
     : t('blocks.refCount', { count: unique.length });
+  const caption = compact && single && index ? `[${index}]` : label;
   const triggerClass = cx(
     'motion-fast inline-flex min-h-6 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded px-1.5 align-baseline text-[12px] font-medium leading-4 tabular-nums transition-colors hover:bg-selected focus-visible:outline-2 focus-visible:outline-accent-fg data-[state=open]:bg-selected pointer-coarse:min-h-9 print:hidden',
     sourceRow ? 'text-muted' : 'ms-1 text-accent-fg',
@@ -140,7 +144,7 @@ export function RefChips({
       }>
         <button type="button" data-export-hide="" className={triggerClass} onClick={inspect}
           aria-label={`${label} · ${first} · ${inspectLabel}`}>
-          {label}
+          {caption}
         </button>
       </Tooltip>
     );
@@ -152,7 +156,7 @@ export function RefChips({
       <PopoverTrigger asChild>
         <button type="button" data-export-hide="" className={cx(triggerClass, 'group/ref')}
           aria-label={single ? `${label} · ${first}` : label}>
-          {label}
+          {caption}
           <ChevronDown size={12} aria-hidden className="motion-fast transition-transform group-data-[state=open]/ref:rotate-180" />
         </button>
       </PopoverTrigger>

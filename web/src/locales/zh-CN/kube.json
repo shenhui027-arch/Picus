@@ -4,8 +4,8 @@
   "retry": "重试",
   "refresh": "刷新",
   "empty": {
-    "admin": "还没有接入集群",
-    "viewer": "还没有接入集群，请联系管理员添加",
+    "admin": "尚未接入集群",
+    "viewer": "尚未接入集群，请联系管理员添加",
     "add": "去添加集群"
   },
   "cluster": {
@@ -29,7 +29,7 @@
   "list": {
     "truncated": "集群里的对象超过单次读取上限，列表不完整",
     "stale": "刷新失败，显示的是上一次读到的内容",
-    "missing": "部分类型读不到：{{items}}",
+    "missing": "部分资源类型读取失败：{{items}}",
     "missingItem": "{{kind}}（{{reason}}）",
     "missingSeparator": "；",
     "noMatch": "没有符合条件的对象"
@@ -150,7 +150,7 @@
     "capacity": "容量",
     "cores": "核",
     "memory": "内存 {{value}}",
-    "unreadable": "读不到",
+    "unreadable": "无法读取",
     "partial": "只读到一部分",
     "partialList": "对象超过单次读取上限，这里只是一部分",
     "workloadHealth": "工作负载健康",
@@ -266,7 +266,7 @@
     "title": "Kubernetes 集群",
     "add": "添加集群",
     "edit": "编辑",
-    "empty": "还没有接入集群",
+    "empty": "尚未接入集群",
     "deviceGone": "这台 Edge 已不存在",
     "columns": {
       "mode": "接入方式",

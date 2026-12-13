@@ -363,7 +363,7 @@ function Lines({ items }: { items: string[] }) {
 }
 
 /** The folds under the candidates: how far it reaches, what was ruled out, what could not be seen. */
-function Sections({ data }: { data: CandidatesData }) {
+export function RcaScope({ data }: { data: Pick<CandidatesData, 'affected' | 'excluded' | 'blind_spots'> }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const affected = data.affected ?? [];
   const excluded = data.excluded ?? [];
@@ -441,7 +441,7 @@ export function RcaCandidates({ report, step }: { report: Report; step: Step | n
           ))}
         </ol>
       )}
-      <Sections data={data} />
+      <RcaScope data={data} />
     </div>
   );
 }

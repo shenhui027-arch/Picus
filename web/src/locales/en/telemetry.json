@@ -56,6 +56,12 @@
     "run": "Run query"
   },
   "services": {
+    "freeze": "Freeze data",
+    "freezeHint": "Keep service status and trends consistent across pages for up to 5 minutes.",
+    "freezing": "Freezing data…",
+    "frozen": "Frozen at {{time}}",
+    "resume": "Resume live updates",
+    "expired": "This snapshot has expired. Resume live updates to continue.",
     "title": "Services",
     "empty": "No services found yet",
     "hint": "Sorted by severity by default. Requests, errors and latency use inbound trace metrics from the last {{minutes}} minutes. Select a status to check the evidence.",

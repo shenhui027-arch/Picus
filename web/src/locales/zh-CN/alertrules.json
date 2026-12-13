@@ -75,9 +75,9 @@
     "actions": "操作"
   },
   "list": {
-    "failed": "告警规则没有加载出来",
+    "failed": "告警规则加载失败",
     "empty": "还没有告警规则",
-    "emptyLoadError": "读不到内置规则，也没有已保存的自定义规则",
+    "emptyLoadError": "内置规则读取失败，且未保存自定义规则",
     "emptyFiltered": "没有符合条件的规则"
   },
   "actions": {
@@ -165,7 +165,7 @@
     "inSync": "已一致",
     "drifted_one": "{{count}} 处不一致",
     "drifted_other": "{{count}} 处不一致",
-    "unreadable": "读不到已加载的规则",
+    "unreadable": "已加载规则读取失败",
     "download": "下载规则文件",
     "visibleInSync": "可见字段一致",
     "unverified": "只核验了运行时接口能看到的字段，未核验：{{fields}}",

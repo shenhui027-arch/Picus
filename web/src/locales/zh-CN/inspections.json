@@ -24,7 +24,7 @@
     "devices": "{{count}} 台设备"
   },
   "list": {
-    "failed": "巡检任务没有加载出来",
+    "failed": "巡检任务加载失败",
     "empty": "还没有巡检任务",
     "emptyHint": "选择设备和检查项，按计划生成巡检报告。",
     "task": "任务",
@@ -91,7 +91,7 @@
   },
   "nodata": {
     "offline": "设备离线",
-    "unread": "读不到",
+    "unread": "无法读取",
     "edge_error": "Edge 出错",
     "bad_answer": "Edge 回答无法解析",
     "unknown_check": "Edge 不认识这项检查",
@@ -138,7 +138,7 @@
     "partial": "仅显示已返回的 {{count}} 项结果"
   },
   "report": {
-    "failed": "报告没有加载出来",
+    "failed": "报告加载失败",
     "never": "还没有运行过",
     "more": "+{{count}}",
     "all": "全部",
@@ -147,7 +147,7 @@
     "device": "设备"
   },
   "history": {
-    "failed": "历史运行没有加载出来",
+    "failed": "历史运行加载失败",
     "empty": "还没有运行记录",
     "manual": "手动 · {{name}}",
     "schedule": "定时"

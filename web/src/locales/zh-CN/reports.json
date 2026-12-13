@@ -450,6 +450,17 @@
     "incidentWindow": "调查时间窗",
     "inconclusive": "证据不足，未能确定根因",
     "candidate": "根因候选",
+    "confirmedCause": "人工确认的根因",
+    "confirmedNoFault": "已人工确认无故障",
+    "nextCheck": {
+      "title": "下一步",
+      "metrics": "核对告警前后的{{metric}}采样是否完整，再与正常时段对比。",
+      "source": "先核对取证失败的数据源能否访问，再查同一时段的记录。",
+      "topology": "核对告警对象的上下游依赖，比较各服务首次异常的时间。",
+      "compare": "对照异常记录和首次告警时间，检查同一时段的变更。",
+      "collect": "对比告警前后的指标和日志，定位最早出现异常的对象。",
+      "readOnly": "查看只读排查建议"
+    },
     "evidenceGaps": "证据缺口",
     "unresolved": "{{count}} 项待核对",
     "openGaps": "待补充的证据",
@@ -923,6 +934,7 @@
     "coverage": "{{count}}/{{total}} 维"
   },
   "timeline": {
+    "queryBounds": "查询窗口边界",
     "omitted": "其余 {{count}} 个事件已折叠",
     "showMore_one": "展开其余 {{count}} 条",
     "showMore_other": "展开其余 {{count}} 条",

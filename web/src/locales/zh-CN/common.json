@@ -95,16 +95,15 @@
       "highRisk": "高危 {{count}}",
       "findings": "待处理",
       "pending": "待审批",
-      "abnormal": "有故障",
+      "abnormal": "存在异常",
       "attention": "需关注",
       "unknownMajority": "多数未知",
       "partial": "部分未知",
       "ready": "已接入"
     },
     "metrics": {
-      "down": "故障 {{count}}",
       "affected": "受影响 {{count}}",
-      "components": "未接入调用链组件 {{count}}",
+      "components": "未接入调用链 {{count}}",
       "devicesBreakdown": "主机 {{hosts}} · 中间件 {{middleware}}",
       "securityBreakdown": "严重/高危发现 {{count}} 条",
       "discoveredComponents": "发现 {{count}} 个组件待接入调用链"
@@ -134,8 +133,8 @@
         "emptyHint": "尚未配置可查询数据源"
       },
       "devices": {
-        "unit": "台对象",
-        "subtitle": "主机与中间件状态与巡检详情",
+        "unit": "项资产",
+        "subtitle": "主机与中间件的状态和巡检记录",
         "absentHint": "安装 Edge 或录入纳管主机与中间件",
         "emptyHint": "暂无已纳管主机或中间件"
       },
@@ -146,7 +145,7 @@
         "emptyHint": "暂无已接入的 Kubernetes 集群"
       },
       "security": {
-        "unit": "条未关闭发现",
+        "unit": "项待处理风险",
         "subtitle": "主机漏洞、配置基线与异常告警",
         "absentHint": "主机安全扫描尚未接入数据源",
         "emptyHint": "当前无未关闭的主机安全风险"

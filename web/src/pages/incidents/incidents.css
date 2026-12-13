@@ -228,11 +228,11 @@
   .incident-table .incident-level-col { width: 64px; }
   /* Expanded member rows still contribute hidden columns to fixed table layout. */
   .incident-table .picus-th:nth-child(2) { width: 100%; }
-  .incident-table .incident-subject { padding-inline: 0 var(--panel-gutter, 16px); }
-  .incident-groups .picus-thead { display: none; }
-  .incident-groups .incident-subject { width: 100%; padding: 10px var(--panel-gutter, 16px); }
-  .incident-heading { padding-inline-end: 20px; }
-  .incident-groups .incident-title { max-width: calc(100% - 42px); }
+  .incident-table .picus-thead { display: none; }
+  .incident-table .incident-subject { width: 100%; padding: 10px var(--panel-gutter, 16px); }
+  .incident-groups .incident-heading { padding-inline-end: 20px; }
+  .incident-active-alerts .incident-compact .incident-progress { justify-content: start; }
+  .incident-table .incident-title { max-width: calc(100% - 42px); }
   .incident-open { top: 13px; }
   .incident-meta { margin-block-start: 3px; }
   .incident-compact { display: flex; margin-block-start: 5px; }

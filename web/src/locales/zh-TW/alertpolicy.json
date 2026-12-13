@@ -245,17 +245,17 @@
       "inSync": "已同步",
       "drifted_one": "{{count}} 處不一致",
       "drifted_other": "{{count}} 處不一致",
-      "unreadable": "讀不到執行配置",
+      "unreadable": "執行配置讀取失敗",
       "generateFailed": "無法生成配置",
       "unmanaged": "未接管",
       "runtimeDrifted": "執行中的路由與策略不一致",
       "runtimeUnconfirmed": "執行中的路由未確認"
     },
     "runtimeReason": {
-      "unreachable": "讀不到 Alertmanager 的執行配置",
+      "unreachable": "Alertmanager 執行配置讀取失敗",
       "unreadable": "Alertmanager 返回的執行配置無法解析",
       "generate_failed": "無法生成配置",
-      "hash_unreadable": "讀不到 Alertmanager 的配置雜湊，無法確認金鑰",
+      "hash_unreadable": "無法讀取 Alertmanager 的配置雜湊，無法確認金鑰",
       "secrets_differ": "金鑰或其它內容與生成的配置不同"
     },
     "driftHint": "重新下載配置並部署到 Alertmanager 後即可一致。",
@@ -358,7 +358,7 @@
   "errors": {
     "invalid_input": "匯入請求不完整",
     "preview_stale": "配置在預覽之後變了，請重新預覽",
-    "alertmanager_unreachable": "讀不到 Alertmanager 的執行配置",
+    "alertmanager_unreachable": "Alertmanager 執行配置讀取失敗",
     "hidden_secrets": "從執行中的 Alertmanager 讀到的配置隱藏了透傳接收器的金鑰，請上傳含金鑰的原始檔案",
     "not_latest": "只能回滾最近一次已生效的匯入",
     "rollback_conflict": "匯入寫入的條目或新建的管道之後又改過，不能整體回滾",

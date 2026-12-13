@@ -3,6 +3,7 @@ package telemetry
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"maps"
@@ -247,7 +248,41 @@ type serviceSnapshotEntry struct {
 type serviceSnapshotCache struct {
 	mu      sync.Mutex
 	entries []serviceSnapshotEntry
+	pinned  []serviceSnapshotEntry
 	flight  singleflight.Group
+}
+
+// A deliberate freeze includes trends for every page. Keep its lifetime and eviction
+// separate from the short live cache so other users' live refreshes cannot displace it.
+func serviceScope(base, loki config.Component, tr timeRange, directory *dialectCatalog) string {
+	sources := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", base.URL, base.AuthHeader, loki.URL, loki.AuthHeader))
+	return fmt.Sprintf("%p/%s/%s/%x/", directory, tr.start.UTC().Format(time.RFC3339Nano), tr.end.UTC().Format(time.RFC3339Nano), sources)
+}
+
+func (m *Module) pinScope(base config.Component, tr timeRange, userID int64) string {
+	return serviceScope(base, m.source(lokiSource.name), tr, activeDialects.Load()) + strconv.FormatInt(userID, 10) + "/"
+}
+
+func (c *serviceSnapshotCache) pin(scope string, value *serviceSnapshot) string {
+	token := rand.Text()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.pinned) == serviceSnapshotLimit {
+		c.pinned = slices.Delete(c.pinned, 0, 1)
+	}
+	c.pinned = append(c.pinned, serviceSnapshotEntry{scope + token, time.Now().Add(5 * time.Minute), value})
+	return token
+}
+
+func (c *serviceSnapshotCache) pinnedSnapshot(scope, token string) *serviceSnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, entry := range c.pinned {
+		if entry.key == scope+token && time.Now().Before(entry.expires) {
+			return entry.value
+		}
+	}
+	return nil
 }
 
 func (c *serviceSnapshotCache) read(key string) *serviceSnapshot {
@@ -290,10 +325,8 @@ func (m *Module) cachedServiceSnapshot(ctx context.Context, prom v1.API, base co
 		return value, err
 	}
 	loki := m.source(lokiSource.name)
-	sourceHash := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", base.URL, base.AuthHeader, loki.URL, loki.AuthHeader))
 	directory := activeDialects.Load()
-	key := fmt.Sprintf("%p/%t/%s/%s/%x", directory, fullTrends, tr.start.UTC().Format(time.RFC3339Nano),
-		tr.end.UTC().Format(time.RFC3339Nano), sourceHash)
+	key := serviceScope(base, loki, tr, directory) + strconv.FormatBool(fullTrends)
 	if value := cache.read(key); value != nil {
 		return value, nil
 	}

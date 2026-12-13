@@ -42,13 +42,43 @@ func mapServiceUnits(g *graph, components map[string]*MapComponent, keys map[int
 			names[family.Family] = append([]string{family.Family}, family.Aliases...)
 		}
 	}
-	var units []*MapComponent
+	// Index every way mapServiceInstance or the deployment and system fallbacks
+	// can match. Evidence only narrows the search; all candidates still compete.
+	units := map[string]*MapComponent{}
+	byInstance := map[string][]*MapComponent{}
+	byContainer := map[string][]*MapComponent{}
+	byAddress := map[string][]*MapComponent{}
+	byHost := map[int64][]*MapComponent{}
+	byFamily := map[string][]*MapComponent{}
 	for _, c := range components {
-		if c.Kind == MapKindMiddleware && len(names[c.Family]) > 0 && slices.ContainsFunc(c.NodeIDs, func(id int64) bool {
+		if c.Kind != MapKindMiddleware || len(names[c.Family]) == 0 || !slices.ContainsFunc(c.NodeIDs, func(id int64) bool {
 			return g.nodes[id].row.Attrs[discover.AttrPeerUnaddressed] != true
 		}) {
-			units = append(units, c)
+			continue
 		}
+		units[c.Key] = c
+		byFamily[c.Family] = append(byFamily[c.Family], c)
+		for _, id := range c.HostIDs {
+			byHost[id] = append(byHost[id], c)
+		}
+		for _, id := range c.NodeIDs {
+			member := g.nodes[id]
+			if member.stale || member.row.Attrs[discover.AttrPeerUnaddressed] == true {
+				continue
+			}
+			if instance, _ := member.row.Attrs["service.instance.id"].(string); instance != "" {
+				byInstance[instance] = append(byInstance[instance], c)
+			}
+			if container := instanceSocket(member.row.Attrs, member.row.Key).containerID; container != "" {
+				byContainer[container] = append(byContainer[container], c)
+			}
+			if address, _ := member.row.Attrs[discover.AttrAddress].(string); address != "" {
+				byAddress[address] = append(byAddress[address], c)
+			}
+		}
+	}
+	if len(units) == 0 {
+		return nil
 	}
 	containers := map[string]map[string]bool{}
 	for id, service := range g.placements {
@@ -60,24 +90,64 @@ func mapServiceUnits(g *graph, components map[string]*MapComponent, keys map[int
 			containers[key][container.row.Key] = true
 		}
 	}
-	placement := map[[2]string]bool{}
+	placement := map[string]map[*MapComponent]bool{}
 	for _, e := range g.edges {
-		if e.Relation == relationRunsOn && !e.Stale && keys[e.From] != "" && keys[e.To] != "" {
-			placement[[2]string{keys[e.From], keys[e.To]}] = true
+		if e.Relation != relationRunsOn || e.Stale {
+			continue
 		}
+		key, unit := keys[e.From], units[keys[e.To]]
+		if key == "" || unit == nil {
+			continue
+		}
+		if placement[key] == nil {
+			placement[key] = map[*MapComponent]bool{}
+		}
+		placement[key][unit] = true
 	}
 	aliases := map[string]string{}
 	for _, service := range components {
 		if service.Kind != MapKindService {
 			continue
 		}
+		placed := placement[service.Key]
+		possible := make(map[*MapComponent]bool, len(placed))
+		maps.Copy(possible, placed)
+		add := func(units []*MapComponent) {
+			for _, unit := range units {
+				possible[unit] = true
+			}
+		}
+		serviceContainers := containers[service.Key]
+		for _, id := range service.NodeIDs {
+			row := g.nodes[id].row
+			instance, _ := row.Attrs["service.instance.id"].(string)
+			address, _ := row.Attrs[discover.AttrAddress].(string)
+			add(byInstance[instance])
+			add(byContainer[instanceSocket(row.Attrs, row.Key).containerID])
+			add(byAddress[address])
+		}
+		for container := range serviceContainers {
+			add(byContainer[container])
+		}
+		for _, id := range service.HostIDs {
+			add(byHost[id])
+		}
+		serviceName := strings.TrimSpace(service.Name)
+		matchesName := func(name string) bool {
+			return strings.EqualFold(serviceName, strings.TrimSpace(name))
+		}
+		if len(service.HostIDs) == 0 {
+			for family, members := range byFamily {
+				if slices.ContainsFunc(names[family], matchesName) {
+					add(members)
+				}
+			}
+		}
 		var runtime, colocated, onPath []string
-		for _, unit := range units {
-			named := slices.ContainsFunc(names[unit.Family], func(name string) bool {
-				return strings.EqualFold(strings.TrimSpace(service.Name), strings.TrimSpace(name))
-			})
+		for unit := range possible {
+			named := slices.ContainsFunc(names[unit.Family], matchesName)
 			sameHost := slices.ContainsFunc(service.HostIDs, func(id int64) bool { return slices.Contains(unit.HostIDs, id) })
-			exact, local := placement[[2]string{service.Key, unit.Key}], false
+			exact, local := placed[unit], false
 			for _, serviceID := range service.NodeIDs {
 				src := g.nodes[serviceID].row
 				for _, memberID := range unit.NodeIDs {
@@ -85,7 +155,7 @@ func mapServiceUnits(g *graph, components map[string]*MapComponent, keys map[int
 					if member.stale || member.row.Attrs[discover.AttrPeerUnaddressed] == true {
 						continue
 					}
-					identity, scoped := mapServiceInstance(src, member.row, containers[service.Key], sameHost, named)
+					identity, scoped := mapServiceInstance(src, member.row, serviceContainers, sameHost, named)
 					exact, local = exact || identity, local || scoped
 				}
 			}

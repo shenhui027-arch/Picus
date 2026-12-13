@@ -77,7 +77,7 @@
   "list": {
     "failed": "告警規則沒有載入出來",
     "empty": "還沒有告警規則",
-    "emptyLoadError": "讀不到內建規則，也沒有已儲存的自定義規則",
+    "emptyLoadError": "內建規則讀取失敗，且未儲存自定義規則",
     "emptyFiltered": "沒有符合條件的規則"
   },
   "actions": {
@@ -165,7 +165,7 @@
     "inSync": "已一致",
     "drifted_one": "{{count}} 處不一致",
     "drifted_other": "{{count}} 處不一致",
-    "unreadable": "讀不到已載入的規則",
+    "unreadable": "已載入規則讀取失敗",
     "download": "下載規則檔案",
     "visibleInSync": "可見欄位一致",
     "unverified": "只核驗了執行時介面能看到的欄位，未核驗：{{fields}}",

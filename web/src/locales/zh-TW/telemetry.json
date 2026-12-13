@@ -56,6 +56,12 @@
     "run": "查詢"
   },
   "services": {
+    "freeze": "固定資料",
+    "freezeHint": "固定當前時段的服務狀態和趨勢，便於跨頁核對。最多保留 5 分鐘。",
+    "freezing": "正在固定資料…",
+    "frozen": "已固定至 {{time}}",
+    "resume": "恢復即時更新",
+    "expired": "固定資料已失效，請恢復即時更新",
     "title": "服務監控",
     "empty": "還沒有發現任何服務",
     "hint": "預設按異常程度排序。請求量、錯誤率和延遲來自最近 {{minutes}} 分鐘的入站呼叫鏈指標。點狀態檢視依據。",
@@ -116,7 +122,7 @@
         "host_unmanaged": "沒有裝 Edge 的主機對得上這個地址",
         "edge_stale": "這台主機的 Edge 報告太舊",
         "listeners_missing": "Edge 沒讀到監聽埠",
-        "edge_unavailable": "讀不到 Edge 的資料",
+        "edge_unavailable": "Edge 資料讀取失敗",
         "no_matching_process": "沒有監聽埠的程序叫這個名字",
         "listeners_truncated": "Edge 的監聽埠列表被上限截斷，查不到不代表沒在聽",
         "loopback_only": "埠只監聽在本機迴環地址，抓取目標連不到"
@@ -201,7 +207,7 @@
       "trace_metrics_stale_over": "最近 {{minutes}} 分鐘未查到入站樣本。請檢查呼叫鏈上報、指標生成和寫入。",
       "ambiguous_callers": "存在同名服務，而呼叫關係指標缺少名稱空間 / 環境標籤，無法區分呼叫方，這些呼叫沒有列入依賴；請在 Tempo 的 service_graphs 裡配置 dimensions 並開啟 enable_client_server_prefix",
       "loki_failed": "Loki 查詢失敗，只有日誌的元件沒有列出：{{error}}",
-      "history_unreadable": "讀不到 {{days}} 天內更早的呼叫鏈指標，只列出當前時間範圍裡有請求的服務，之前出現過、現在沒有請求的服務可能沒有列出：{{error}}",
+      "history_unreadable": "無法讀取近 {{days}} 天的歷史呼叫鏈指標。當前僅列出所選時段內有請求的服務：{{error}}",
       "error_rate_unavailable": "錯誤率查詢失敗或結果不完整，請檢查 Prometheus 查詢。",
       "error_trend_unavailable": "錯誤率趨勢查詢失敗或結果不完整，請檢查 Prometheus 查詢。",
       "trace_probe_unavailable": "呼叫鏈指標探測失敗，已按預設配置查詢，結果可能不完整。"
@@ -386,7 +392,7 @@
       "spans": "跨度數",
       "traceId": "Trace ID",
       "rootPending": "根跨度尚未上報",
-      "noServices": "還沒有服務上報呼叫鏈",
+      "noServices": "當前時段暫無呼叫鏈資料",
       "noServicesHint": "把應用的 OTLP 匯出地址指向本平台的 OTel Collector 後，呼叫鏈會出現在這裡。",
       "noMatch": "沒有符合條件的呼叫鏈",
       "noData": "這段時間沒有呼叫鏈",

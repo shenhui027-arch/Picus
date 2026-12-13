@@ -107,7 +107,7 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
               <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                 {member.id === current
                   ? <span className="font-medium">{title}</span>
-                  : <Link to={`/incidents/${member.id}`} state={origin} className="font-medium text-fg hover:text-accent-fg hover:underline">{title}</Link>}
+                  : <Link id={`incident-member-${member.id}`} to={`/incidents/${member.id}`} state={origin} className="font-medium text-fg hover:text-accent-fg hover:underline">{title}</Link>}
                 {member.id === current && <span className="text-xs font-medium text-accent-fg">{t('group.current')}</span>}
                 {primary && (
                   <Tooltip content={group.primary_pinned ? t('group.pinned') : t('group.primaryTip')}>
@@ -122,7 +122,7 @@ export function GroupMembers({ group, current, className }: { group: IncidentGro
                 <IncidentStatusPill status={member.status} incident={member} />
               </span>
               <span className="incident-member-basis col-start-2 col-end-[-1] min-w-0 text-xs text-muted">
-                <Link to={`/incidents/${member.id}#investigation`} state={origin} className="incident-jump me-2">
+                <Link id={`incident-member-report-${member.id}`} to={`/incidents/${member.id}#investigation`} state={origin} className="incident-jump me-2">
                   {t('group.investigation', { id: member.id })}
                 </Link>
                 {related && memberIds.has(related) && related !== current

@@ -106,7 +106,7 @@
     "residentBy": "由「{{rules}}」設為常駐",
     "residentDefault": "不在任何按需名單裡，預設常駐",
     "onDemandBy": "列在「{{rules}}」的按需名單裡",
-    "toolsUnknown": "暫時讀不到工具清單，只按規則裡寫到的工具推算",
+    "toolsUnknown": "工具清單暫不可用，當前僅統計規則指定的工具",
     "more_one": "還有 {{count}} 個",
     "more_other": "還有 {{count}} 個"
   },

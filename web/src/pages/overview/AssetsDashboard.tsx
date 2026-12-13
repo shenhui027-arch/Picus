@@ -145,14 +145,20 @@ function HostsOverviewPanel({
                     <DeviceStatus device={device} />
                   )}
                 </TagCell>
-                <span className="overview-meters col-span-full mt-1 flex items-center justify-between gap-2 @[520px]:col-auto @[520px]:mt-0">
-                  <Meter label={t('overview.dashboard.cpu')} value={metrics?.cpu_percent} />
-                  <Meter label={t('overview.dashboard.mem')} value={metrics?.memory_percent} />
-                  <Meter label={t('overview.dashboard.disk')} value={metrics?.disk_percent} />
-                </span>
-                <span className="hidden text-right @[680px]:block">
+                {metrics ? (
+                  <span className="overview-meters col-span-full mt-1 flex items-center justify-between gap-2 @[520px]:col-auto @[520px]:mt-0">
+                    <Meter label={t('overview.dashboard.cpu')} value={metrics.cpu_percent} />
+                    <Meter label={t('overview.dashboard.mem')} value={metrics.memory_percent} />
+                    <Meter label={t('overview.dashboard.disk')} value={metrics.disk_percent} />
+                  </span>
+                ) : (
+                  <span className="col-span-full text-xs text-muted @[520px]:col-auto @[520px]:text-right @[680px]:col-span-2">
+                    {device.last_seen_at ? <>{t('devices:columns.lastSeen')} <Ago at={device.last_seen_at} timezone={timezone} /></> : t('devices:values.never')}
+                  </span>
+                )}
+                {metrics && <span className="hidden text-right @[680px]:block">
                   {device.last_seen_at && <Ago at={device.last_seen_at} timezone={timezone} className="whitespace-nowrap text-xs tabular-nums text-dim" />}
-                </span>
+                </span>}
               </Link>
             </li>
           );
@@ -172,7 +178,7 @@ function HostsOverviewPanel({
                 : t('overview.dashboard.hostsSummaryPartial', { online, total: items.length, abnormal })}
             </span>
           </span>
-          <span className="tabular-nums">{t('overview.dashboard.avgUsage', { cpu: avgCpu, mem: avgMem, disk: avgDisk })}</span>
+          {hostMetrics.some(Boolean) && <span className="tabular-nums">{t('overview.dashboard.avgUsage', { cpu: avgCpu, mem: avgMem, disk: avgDisk })}</span>}
         </CardSummary>
       ) : null}
     </OverviewPanel>

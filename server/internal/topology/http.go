@@ -287,11 +287,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 		}
 		keep = intersect(keep, g.around(focusID, depth))
 	}
-	body, err := m.graphSummary(r.Context(), g, snap, data)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
+	body := m.graphSummary(g, snap, data)
 	if incidentID != 0 {
 		matched, title := []int64{}, ""
 		var translation incidents.TitleTranslation
@@ -343,10 +339,13 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 }
 
 // The map and graph share the page header and change cursor. Neither needs another inventory read.
-func (m *Module) graphSummary(ctx context.Context, g *graph, snap snapshot, data statusData) (map[string]any, error) {
-	lastFinished, err := m.store.lastFinished(ctx)
-	if err != nil {
-		return nil, err
+func (m *Module) graphSummary(g *graph, snap snapshot, data statusData) map[string]any {
+	// Use the same snapshot as the presence cursor.
+	var lastFinished *time.Time
+	for _, run := range snap.runs {
+		if run.FinishedAt != nil && (lastFinished == nil || run.FinishedAt.After(*lastFinished)) {
+			lastFinished = run.FinishedAt
+		}
 	}
 	unmanaged := 0
 	for _, n := range g.nodes {
@@ -366,7 +365,7 @@ func (m *Module) graphSummary(ctx context.Context, g *graph, snap snapshot, data
 		"now":              g.now,
 		"offline":          offlineCounts(raw),
 		"presence_cursor":  snap.cursor,
-	}, nil
+	}
 }
 
 // visible is the node id shows as: a folded interface shows as its owner.

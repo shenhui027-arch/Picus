@@ -103,6 +103,7 @@ interface ServicesResult {
 export type ServiceStatusKey = ServiceStatus | 'trafficUnknown';
 
 export interface ServicePage extends ServicesResult {
+  snapshot?: string;
   page: number;
   page_size: number;
   service_count: number;
@@ -152,14 +153,15 @@ export function serviceFilters(params: URLSearchParams) {
 
 export const ServiceRangeEnd = createContext<number | undefined>(undefined);
 
-export function servicePageQuery(range: TimeRange, filters: ReturnType<typeof serviceFilters>, refreshSeq = 0) {
+export function servicePageQuery(range: TimeRange, filters: ReturnType<typeof serviceFilters>, refreshSeq = 0, snapshot?: string) {
   return {
-    queryKey: ['telemetry', 'services', 'page', range.start, range.end, refreshSeq, filters],
+    queryKey: ['telemetry', 'services', 'page', range.start, range.end, refreshSeq, filters, snapshot],
     queryFn: () => {
       const { statuses, ...rest } = filters;
-      return api<ServicePage>(`/telemetry/services?${queryString(range, { ...rest, status: statuses.join(',') })}`);
+      return api<ServicePage>(`/telemetry/services?${queryString(range, { ...rest, status: statuses.join(','), snapshot })}`);
     },
     staleTime: 30_000,
+    ...(snapshot ? { gcTime: 0, refetchOnWindowFocus: false } : {}),
     retry: false,
     retryOnMount: false,
   };

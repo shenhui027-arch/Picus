@@ -61,7 +61,7 @@
     "noReason": "没有足以并组的关联",
     "topology": {
       "none": "没有拓扑数据，拓扑关系按未知处理",
-      "unavailable": "拓扑暂时读不到，拓扑关系按未知处理"
+      "unavailable": "拓扑数据暂不可用，拓扑关系按未知处理"
     },
     "unsavedHint": "按页面上尚未保存的规则计算",
     "labelsRequired": "两条告警都要有标签"

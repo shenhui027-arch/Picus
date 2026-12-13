@@ -56,6 +56,12 @@
     "run": "查询"
   },
   "services": {
+    "freeze": "固定数据",
+    "freezeHint": "固定当前时段的服务状态和趋势，便于跨页核对。最多保留 5 分钟。",
+    "freezing": "正在固定数据…",
+    "frozen": "已固定至 {{time}}",
+    "resume": "恢复实时更新",
+    "expired": "固定数据已失效，请恢复实时更新",
     "title": "服务监控",
     "empty": "还没有发现任何服务",
     "hint": "默认按异常程度排序。请求量、错误率和延迟来自最近 {{minutes}} 分钟的入站调用链指标。点状态查看依据。",
@@ -116,7 +122,7 @@
         "host_unmanaged": "没有装 Edge 的主机对得上这个地址",
         "edge_stale": "这台主机的 Edge 报告太旧",
         "listeners_missing": "Edge 没读到监听端口",
-        "edge_unavailable": "读不到 Edge 的数据",
+        "edge_unavailable": "Edge 数据读取失败",
         "no_matching_process": "没有监听端口的进程叫这个名字",
         "listeners_truncated": "Edge 的监听端口列表被上限截断，查不到不代表没在听",
         "loopback_only": "端口只监听在本机回环地址，抓取目标连不到"
@@ -201,7 +207,7 @@
       "trace_metrics_stale_over": "最近 {{minutes}} 分钟未查到入站样本。请检查调用链上报、指标生成和写入。",
       "ambiguous_callers": "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix",
       "loki_failed": "Loki 查询失败，只有日志的组件没有列出：{{error}}",
-      "history_unreadable": "读不到 {{days}} 天内更早的调用链指标，只列出当前时间范围里有请求的服务，之前出现过、现在没有请求的服务可能没有列出：{{error}}",
+      "history_unreadable": "无法读取近 {{days}} 天的历史调用链指标。当前仅列出所选时段内有请求的服务：{{error}}",
       "error_rate_unavailable": "错误率查询失败或结果不完整，请检查 Prometheus 查询。",
       "error_trend_unavailable": "错误率趋势查询失败或结果不完整，请检查 Prometheus 查询。",
       "trace_probe_unavailable": "调用链指标探测失败，已按默认配置查询，结果可能不完整。"
@@ -386,7 +392,7 @@
       "spans": "跨度数",
       "traceId": "Trace ID",
       "rootPending": "根跨度尚未上报",
-      "noServices": "还没有服务上报调用链",
+      "noServices": "当前时段暂无调用链数据",
       "noServicesHint": "把应用的 OTLP 导出地址指向本平台的 OTel Collector 后，调用链会出现在这里。",
       "noMatch": "没有符合条件的调用链",
       "noData": "这段时间没有调用链",

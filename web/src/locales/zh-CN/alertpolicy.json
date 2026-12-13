@@ -245,17 +245,17 @@
       "inSync": "已同步",
       "drifted_one": "{{count}} 处不一致",
       "drifted_other": "{{count}} 处不一致",
-      "unreadable": "读不到运行配置",
+      "unreadable": "运行配置读取失败",
       "generateFailed": "无法生成配置",
       "unmanaged": "未接管",
       "runtimeDrifted": "运行中的路由与策略不一致",
       "runtimeUnconfirmed": "运行中的路由未确认"
     },
     "runtimeReason": {
-      "unreachable": "读不到 Alertmanager 的运行配置",
+      "unreachable": "Alertmanager 运行配置读取失败",
       "unreadable": "Alertmanager 返回的运行配置无法解析",
       "generate_failed": "无法生成配置",
-      "hash_unreadable": "读不到 Alertmanager 的配置哈希，无法确认密钥",
+      "hash_unreadable": "无法读取 Alertmanager 的配置哈希，无法确认密钥",
       "secrets_differ": "密钥或其它内容与生成的配置不同"
     },
     "driftHint": "重新下载配置并部署到 Alertmanager 后即可一致。",
@@ -358,7 +358,7 @@
   "errors": {
     "invalid_input": "导入请求不完整",
     "preview_stale": "配置在预览之后变了，请重新预览",
-    "alertmanager_unreachable": "读不到 Alertmanager 的运行配置",
+    "alertmanager_unreachable": "Alertmanager 运行配置读取失败",
     "hidden_secrets": "从运行中的 Alertmanager 读到的配置隐藏了透传接收器的密钥，请上传含密钥的原始文件",
     "not_latest": "只能回滚最近一次已生效的导入",
     "rollback_conflict": "导入写入的条目或新建的渠道之后又改过，不能整体回滚",
