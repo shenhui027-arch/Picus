@@ -178,7 +178,7 @@
     "memberTotal_other": "{{count}} incidents total",
     "noTarget": "No object or service provided",
     "noInvestigation": "No investigation data available",
-    "investigationStatusTip": "View investigation · {{status}}",
+    "investigationStatusTip": "Related report · {{status}}. View scope and linked incident.",
     "alerts_one": "{{count}} alert",
     "alerts_other": "{{count}} alerts",
     "startedAt": "Started {{time}}",
@@ -186,7 +186,7 @@
     "recent": "Recent incidents",
     "unknownInvestigation": "Could not load investigation status",
     "reset": "Reset filters",
-    "openInvestigation": "View investigation for incident #{{id}}, {{status}}",
+    "openInvestigation": "View investigation coverage for incident #{{id}}. Related report: {{status}}",
     "triggers_one": "{{count}} trigger in total",
     "triggers_other": "{{count}} triggers in total"
   },

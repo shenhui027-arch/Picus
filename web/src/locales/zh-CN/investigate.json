@@ -70,10 +70,10 @@
   "group": {
     "faultGroup": "故障组",
     "viewReport": "查看故障组报告 #{{id}}",
-    "ownHint": "以事件 #{{id}} 为起点重新调查，保留故障组报告。",
+    "ownHint": "以事件 #{{id}} 为起点，调查时可参考同组事件。新报告归属该事件。",
     "coveredBy": "本次调查已纳入事件 #{{id}}。",
     "joinedLate": "事件 #{{id}} 在调查开始后加入，未纳入本次调查。",
-    "notShown": "事件 #{{id}} 已在组内，本次调查未读取它的详情。",
+    "notShown": "事件 #{{id}} 在组内，但本次调查未获取该事件的详情。",
     "joinedAfter_one": "调查开始后新加入的 {{count}} 个事件未覆盖",
     "joinedAfter_other": "调查开始后新加入的 {{count}} 个事件未覆盖",
     "notDelivered_one": "调查未收到 {{count}} 个组内事件的详情",
@@ -573,7 +573,10 @@
     "trigger": "发起方式",
     "contents": "调查报告目录",
     "snapshotAt": "事件 #{{id}} · 截至 {{time}}",
-    "suggestions": "建议操作"
+    "suggestions": "建议操作",
+    "jumpToReview": "前往复核",
+    "jumpToRecord": "前往补录",
+    "readOnly": "仅供查阅"
   },
   "historyOlder": "上一份报告",
   "historyNewer": "下一份报告",

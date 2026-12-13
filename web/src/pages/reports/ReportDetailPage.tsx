@@ -322,6 +322,9 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
     ((detail.error instanceof ApiError && detail.error.code === 'pages.deleted') ||
       loadDeletedPages().some(item => item.id === pageId));
   const hasOrigin = Boolean(page?.open_path && page.open_path !== page.path);
+  const originLabel = page?.kind === 'investigation' && page.source_type === 'report'
+    ? t('detail.openInvestigation', { id: page.source_id })
+    : t('detail.openIncident');
   const isHistorical = Boolean(page && versionNum !== null && page.version < page.current_version);
   const canCompare = Boolean(page && page.current_version >= 2);
   const compareFrom = page ? (page.version > 1 ? page.version - 1 : 1) : 1;
@@ -421,11 +424,11 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
           {page && (page.kind === 'investigation' || page.kind === 'postmortem') && hasOrigin && (
             <Link
               to={page.open_path}
-              aria-label={t('detail.openIncident')}
+              aria-label={originLabel} title={originLabel}
               className={cx(buttonClass({ variant: 'secondary', size: scrolled ? 'sm' : 'md' }), '@max-[560px]/toolbar:px-2!')}
             >
               <ExternalLink size={13} aria-hidden />
-              <span className="hidden @[720px]/toolbar:inline">{t('detail.openIncident')}</span>
+              <span className="hidden @[720px]/toolbar:inline">{originLabel}</span>
             </Link>
           )}
 
@@ -531,7 +534,7 @@ export function ReportDetailPage({ pageId, versionNum, detail }: {
                 {hasOrigin && (
                   <DropdownMenuItem onSelect={() => navigate(page.open_path)}>
                     <ExternalLink size={14} aria-hidden className="text-muted" />
-                    <span>{t('share.openSource')}</span>
+                    <span>{page.kind === 'investigation' ? originLabel : t('share.openSource')}</span>
                   </DropdownMenuItem>
                 )}
                 <Tooltip content={saveTemplateDisabledTip} disabled={canSaveTemplate || !saveTemplateDisabledTip}>

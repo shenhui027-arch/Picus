@@ -661,6 +661,16 @@ it('renders a published page on its assistant reply using the receipt version an
   expect(card).toContain('>v2<');
 });
 
+it('keeps an unconfirmed or rejected no-fault finding distinct from a confirmed verdict', () => {
+  const snapshot = { header: { title: 'Checkout', verdict: 'no_fault' as const }, blocks: [], sources: [] };
+  const view = (status: string) => render(<PageView snapshot={snapshot} status={status} />);
+  const confirmed = i18n.t('reports:verdict.no_fault');
+  expect(view('awaiting_review')).toContain(i18n.t('reports:detail.possibleNoFault'));
+  expect(view('rejected')).toContain(i18n.t('reports:detail.rejectedNoFault'));
+  expect(view('rejected')).not.toContain(confirmed);
+  expect(view('confirmed')).toContain(confirmed);
+});
+
 it('consolidates an inconclusive verdict and links only unresolved checks without changing the saved blocks', () => {
   const blocks: ResolvedBlock[] = [
     { type: 'callout', key: 'conclusion', title_key: 'pages.conclusion.insufficient_evidence', width: 'full', state: 'ok', data: { points: [] } },
