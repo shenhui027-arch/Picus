@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { Button, EmptyState, Page, PageHeader, Panel, StatusPill } from '../../ui';
+import { useReviewReturn } from '../postmortem/ReviewReturn';
 import { postmortemPath } from '../postmortem/api';
 import { fileUrl, useDocument, type KnowledgeDocument } from './api';
 import { AttrsDialog } from './AttrsDialog';
@@ -38,7 +39,7 @@ export function DocumentPage() {
     return section === null ? undefined : { section, ordinal: section };
   }, [section, ordinal]);
 
-  const back = <Link to="/knowledge?tab=documents" className={actionLink}>{t('document.backToList')}</Link>;
+  const back = useReviewReturn() ?? <Link to="/knowledge?tab=documents" className={actionLink}>{t('document.backToList')}</Link>;
   if (!validId || (doc.error instanceof ApiError && doc.error.status === 404)) {
     return (
       <Page>

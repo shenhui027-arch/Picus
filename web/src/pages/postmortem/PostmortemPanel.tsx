@@ -15,6 +15,7 @@ import {
 import { createDraft, isDirty, isOutdated, keepChanges, newKey, saveBody, syncDraft, type Draft, type Form } from './draft';
 import { ActionItemsEditor, AiMark, Disposal, ImpactFacts, LongText, ReadText, Section, TimelineEditor } from './parts';
 import { EpisodePicker } from './EpisodePicker';
+import { ReviewHistory } from './ReviewHistory';
 import { PostmortemBadge } from './PostmortemBadge';
 
 /** A disabled button shows no tooltip of its own, so the reason hangs on a focusable wrapper. */
@@ -304,6 +305,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
               {view.durations && <ImpactFacts durations={view.durations} timezone={timezone} />}
             </div>
           </Panel>
+          <ReviewHistory incidentId={incidentId} view={view} />
           {!unknownEpisode && <Panel title={t('fields.disposal')}>
             <div className="px-4 py-2.5"><Disposal disposal={view.disposal} timezone={timezone} /></div>
           </Panel>}
@@ -392,6 +394,7 @@ export function PostmortemPanel({ incidentId, over }: { incidentId: number; over
   return (
     <div className="page-enter flex min-w-0 flex-col gap-4">
       {multiple && <EpisodePicker key={selection} view={data} incidentId={incidentId} disabled={create.isPending} />}
+      {!data.postmortem && <ReviewHistory key={data.selected_episode_id} incidentId={incidentId} view={data} />}
       {data.postmortem ? (
         <PostmortemEditor key={data.postmortem.id} view={{ ...data, eligible }} incidentId={incidentId} />
       ) : (
@@ -403,7 +406,8 @@ export function PostmortemPanel({ incidentId, over }: { incidentId: number; over
               <Button variant="primary" disabled={create.isPending} onClick={() => create.mutate(data)}>{create.isPending && <Spinner />}{t('empty.start')}</Button>
             ) : undefined}
           >
-            {create.isError ? <span role="alert" className="text-bad">{create.error.message}</span> : undefined}
+            {create.isError ? <span role="alert" className="text-bad">{create.error.message}</span>
+              : !eligible && data.selected_episode_id && !data.history?.length ? t('history.empty') : undefined}
           </EmptyState>
         </Panel>
       )}

@@ -122,7 +122,22 @@ export interface EpisodeSummary {
   status: PostmortemStatus | null;
 }
 
+export interface HistoryItem {
+  incident_id: number;
+  postmortem_id: number;
+  episode_id: number;
+  episode_number: number;
+  same_incident: boolean;
+  service: string;
+  title: string;
+  started_at: string;
+  root_cause: string;
+  action_items: ActionItem[];
+  case: PostmortemView['case'];
+}
+
 export interface PostmortemView {
+  history: HistoryItem[];
   selected_episode_id: number | null;
   episodes: EpisodeSummary[];
   postmortem: Postmortem | null;
@@ -220,7 +235,10 @@ function useViewMutation<T>(incidentId: number, request: (input: T) => Promise<P
       const id = view.postmortem?.id;
       client.setQueriesData<PostmortemView>({ queryKey: key }, old =>
         old && (old.postmortem?.id === id || (!old.postmortem && old.selected_episode_id === view.selected_episode_id)) ? view : old);
-      void client.invalidateQueries({ queryKey: key });
+      // Another incident's history can point to this review and its case.
+      void client.invalidateQueries({ queryKey: ['postmortems', 'incident'], predicate: query =>
+        query.queryKey[2] === incidentId || !!(query.state.data as PostmortemView | undefined)?.history?.some(item => item.postmortem_id === id),
+      });
       void client.invalidateQueries({ queryKey: ['postmortems', 'status'] });
       void client.invalidateQueries({ queryKey: ['knowledge'] });
     },
