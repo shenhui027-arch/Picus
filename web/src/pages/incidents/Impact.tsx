@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
 import { ComparisonTable, Disclosure, Timeline, TimelineItem } from '../../../packages/ui/src/detail.js';
-import { formatDateTime } from '../../lib/format';
+import { Segmented } from '../../ui/Segmented';
+import { formatDateTime, formatNumber } from '../../lib/format';
 import { fetchApmLatency, type ApmLatencyResult } from '../telemetry/apmApi';
 import { formatDuration, formatPercent, formatUnit } from '../telemetry/common';
 import type { ImpactEntry, IncidentGroup } from './api';
@@ -28,46 +29,87 @@ export function redSample(data: Pick<ApmLatencyResult, 'step' | 'series'>, end: 
   return { rps: requests == null ? null : requests / step, errors: read('error_rate'), latency: read('p95_ms') };
 }
 
-function EntryMetrics({ entry, start, timezone }: { entry: ImpactEntry; start: number; timezone?: string }) {
+type Metric = keyof ReturnType<typeof redSample>;
+
+export function redChange(key: Metric, before: number | null, after: number | null) {
+  if (before == null || after == null) return null;
+  const difference = (after - before) * (key === 'errors' ? 100 : 1);
+  return formatNumber(difference, {
+    maximumSignificantDigits: 4, signDisplay: 'exceptZero',
+    ...(key === 'latency' && { style: 'unit', unit: 'millisecond', unitDisplay: 'short' }),
+  });
+}
+
+function EntryMetrics({ entry, start, end, timezone }: { entry: ImpactEntry; start: number; end?: number; timezone?: string }) {
   const { t } = useTranslation('incidents');
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'start' | 'end'>('start');
+  const compareEnd = end != null && mode === 'end';
+  const anchor = compareEnd ? end : start;
   const selector = { service: entry.path.at(-1)!, namespace: entry.namespace, environment: entry.environment };
-  const range = { start: start - step, end: start + step };
   const [now, setNow] = useState(Date.now);
-  const complete = range.end * 1000 <= now;
+  const readyAt = (anchor + step) * 1000;
+  const complete = readyAt <= now;
   useEffect(() => {
     if (!open || complete) return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, range.end * 1000 - Date.now()));
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, readyAt - Date.now()));
     return () => clearTimeout(timer);
-  }, [open, complete, range.end]);
-  const query = useQuery({
-    queryKey: ['telemetry', 'apm', 'impact', selector, start],
-    enabled: open && complete,
-    queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { step, summary: false }),
+  }, [open, complete, readyAt]);
+  const metrics = (from: number, to: number) => ({
+    queryKey: ['telemetry', 'apm', 'impact', selector, from, to],
+    queryFn: () => fetchApmLatency({ kind: 'service', selector }, { start: from, end: to }, { step, summary: false }),
     staleTime: 60_000,
     retry: false,
   });
-  const before = query.data && redSample(query.data, start);
-  const after = query.data && redSample(query.data, range.end);
-  const period = (from: number, to: number) => [from, to].map(seconds => formatDateTime(seconds * 1000, timezone,
-    { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })).join('–');
-  const row = (key: 'rps' | 'errors' | 'latency', format: (value: number) => string) => ({
-    key, label: t(`group.red.${key}`),
-    before: before?.[key] == null ? null : format(before[key]),
-    after: after?.[key] == null ? null : format(after[key]),
-  });
+  const base = useQuery({ ...metrics(start - step, start + step), enabled: open && complete });
+  const later = useQuery({ ...metrics(anchor, anchor + step), enabled: open && complete && compareEnd && base.isSuccess });
+  const comparison = compareEnd ? later : base;
+  const failed = base.isError ? base : comparison.isError ? comparison : null;
+  const before = base.data && redSample(base.data, start);
+  const after = comparison.data && redSample(comparison.data, anchor + step);
+  const source = (label: string, from: number) => {
+    const to = from + step;
+    const period = [from, to].map(seconds => formatDateTime(seconds * 1000, timezone,
+      { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })).join('–');
+    const date = formatDateTime(from * 1000, timezone, { month: '2-digit', day: '2-digit' });
+    return (
+      <Link className="text-accent-fg hover:underline" to={`/services/${entry.node_id}?from=${from}&to=${to}`}
+        title={t('group.red.source', { service: selector.service, date, period })}>
+        {label}<br />{compareEnd && <>{date}<br /></>}{period}
+      </Link>
+    );
+  };
+  const row = (key: Metric, format: (value: number) => string) => {
+    const left = before?.[key] ?? null;
+    const right = after?.[key] ?? null;
+    const value = redChange(key, left, right);
+    return {
+      key, label: t(`group.red.${key}`),
+      before: left == null ? null : format(left),
+      after: right == null ? null : format(right),
+      change: value == null ? null : key === 'errors' ? t('group.red.points', { value }) : key === 'rps' ? `${value}/s` : value,
+    };
+  };
+  const rows = [row('rps', value => formatUnit(value, 'rps')), row('errors', formatPercent), row('latency', formatDuration)];
   return (
     <Disclosure title={t('group.red.title')} open={open} onOpenChange={setOpen}>
-      {!complete ? <span>{t('group.red.wait')}</span> : query.isError ? (
-        <button type="button" className="text-accent-fg hover:underline" onClick={() => void query.refetch()}>{t('group.red.retry')}</button>
-      ) : !query.data ? <span role="status">{t('group.red.loading')}</span> : (
+      {end != null && (
+        <Segmented label={t('group.red.interval')} value={compareEnd ? 'end' : 'start'} onChange={setMode}
+          options={[{ value: 'start', label: t('group.red.after') }, { value: 'end', label: t('group.red.ended') }]} />
+      )}
+      {!complete ? <p className="my-1">{t(compareEnd ? 'group.red.waitEnd' : 'group.red.wait')}</p> : failed ? (
+        <button type="button" className="block text-accent-fg hover:underline" onClick={() => void failed.refetch()}>{t('group.red.retry')}</button>
+      ) : !before || !after ? <p className="my-1" role="status">{t('group.red.loading')}</p> : (
         <>
           <ComparisonTable aria-label={t('group.red.title')} metric={t('group.red.metric')}
-            before={<>{t('group.red.before')}<br />{period(range.start, start)}</>}
-            after={<>{t('group.red.after')}<br />{period(start, range.end)}</>}
-            missing={<MissingValue label={t('group.red.missing')} />}
-            rows={[row('rps', value => formatUnit(value, 'rps')), row('errors', formatPercent), row('latency', formatDuration)]} />
-          {Boolean(query.data.warnings?.length) && <span>{t('group.red.partial')}</span>}
+            before={source(t('group.red.before'), start - step)}
+            after={source(t(compareEnd ? 'group.red.ended' : 'group.red.after'), anchor)}
+            change={t('group.red.change')} missing={<MissingValue label={t('group.red.missing')} />} rows={rows} />
+          <div className="flex flex-wrap gap-x-3 text-xs text-muted">
+            {comparison.data?.source && <span>{comparison.data.source}</span>}
+            {rows.some(item => item.change == null) && <span>{t('group.red.incomplete')}</span>}
+            {Boolean(base.data?.warnings?.length || comparison.data?.warnings?.length) && <span>{t('group.red.partial')}</span>}
+          </div>
         </>
       )}
     </Disclosure>
@@ -89,6 +131,7 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
   const [othersOpen, setOthersOpen] = useState(false);
   const entries = impactEntries(impact);
   const start = group && Math.floor(Date.parse(group.started_at) / 1000);
+  const ended = group?.ended_at ? Math.floor(Date.parse(group.ended_at) / 1000) : undefined;
   const stamp = (iso: string) => <time dateTime={iso} title={formatDateTime(iso, timezone)}>{formatTime(iso, timezone)}</time>;
   const renderEntry = (entry: ImpactEntry) => {
     const { path, node_id: node, member } = entry;
@@ -104,8 +147,22 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
           {node != null && node > 0 && <Link to={`/topology?node=${node}`} className="text-accent-fg hover:underline">{t('detail.topology')}</Link>}
         </div>
         {(entry.namespace || entry.environment) && <div>{[entry.environment, entry.namespace].filter(Boolean).join(' · ')}</div>}
-        {path.length > 1 && <div className="text-fg">{path.join(' → ')}</div>}
-        {node != null && node > 0 && start != null && start > step && <EntryMetrics entry={entry} start={start} timezone={timezone} />}
+        {path.length > 1 && (
+          <div className="incident-impact-path">
+            {node != null && node > 0 ? (
+              <>
+                {current === member ? <strong className="text-fg">{path[0]}</strong> : (
+                  <Link className="text-accent-fg hover:underline" to={`/incidents/${member}`} state={origin}>{path[0]}</Link>
+                )}
+                {' → '}{path.length > 2 && path.slice(1, -1).join(' → ') + ' → '}
+                <Link className="font-semibold text-accent-fg hover:underline" to={`/topology?node=${node}`}>{path.at(-1)}</Link>
+              </>
+            ) : path.join(' → ')}
+          </div>
+        )}
+        {node != null && node > 0 && start != null && start > step && (
+          <EntryMetrics entry={entry} start={start} end={ended != null && ended >= start ? ended : undefined} timezone={timezone} />
+        )}
       </div>
     );
   };

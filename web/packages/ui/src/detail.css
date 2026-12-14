@@ -86,7 +86,7 @@
 .picus-comparison th:first-child { text-align: start; }
 .picus-comparison thead { color: var(--picus-muted); font-size: 12px; }
 .picus-comparison tbody tr { border-block-start: 1px solid var(--picus-line); }
-.picus-comparison td:last-child { font-weight: 600; }
+.picus-comparison td:last-child { font-weight: 600; word-break: keep-all; }
 .picus-comparison:has(th:nth-child(4)) { font-size: 12px; }
 .picus-comparison th:nth-child(4) { inline-size: 28%; }
 
