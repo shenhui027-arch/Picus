@@ -495,6 +495,17 @@
     "groupEnded": "事件组已结束",
     "signalResolved": "告警信号已恢复",
     "metricCaution": "事件组结束后，仍需核对业务指标。",
+    "trace": {
+      "inspect": "查看 {{name}} 的调用链样本",
+      "title": "{{name}} · 开始后 5 分钟",
+      "retry": "连接 Tempo 异常，点击重试",
+      "summary": "匹配 {{matched}} 条调用链，其中 {{errors}} 条入口报错",
+      "missing": "缺少可核对的入口样本，无法判断错误链路数。",
+      "downstream": "样本涉及的下游",
+      "seen": "{{traces}} 条链路",
+      "limited": "仅显示前 30 项下游关联。",
+      "caution": "按调用链去重，采样比例未知，无法推算受影响订单数。"
+    },
     "endpoints": {
       "title": "业务接口影响",
       "scope": "缺少命名空间或环境，无法区分同名服务的接口。",

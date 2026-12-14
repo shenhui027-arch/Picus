@@ -4,7 +4,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, GitCompareArrows, SlidersHorizont
 import { useTranslation } from 'react-i18next';
 import { useExploreParams } from './exploreNavigation';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, FilterBox, FilterSelect, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Segmented, Tooltip } from '../../ui';
+import { Badge, Button, FilterBox, FilterSelect, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Segmented, StaleStrip, Tooltip } from '../../ui';
 import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaLink, Pager, parseRangeSeconds, SourceErrorState, TimeRangePicker, useCursorPages, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader } from './ExploreTabs';
 import { traceServiceScope } from './links';
@@ -456,6 +456,9 @@ export function TracesPage() {
             </Button>
           }
         >
+          {services.isError && (
+            <StaleStrip message={t('common.traceServicesFailed')} onRetry={() => void services.refetch()} />
+          )}
           {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn [overflow-wrap:anywhere]">
             {t('scope.partial', { scope: [service, namespace, environment].filter(Boolean).join(' / ') })}
           </p>}
@@ -523,7 +526,7 @@ export function TracesPage() {
                   <span className="ui-skeleton rounded-lg" style={{ height: 150 }} />
                 </div>
               </Panel>
-            ) : search.isError ? null : (
+            ) : search.isError && !search.data ? null : (
               <Panel>
                 <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} onBrush={(start, end) => changeFixed({ start: Math.floor(start / 1000), end: Math.ceil(end / 1000) })} chartHeight={150}
                   first={search.data && (pages.page > 0 || !!search.data.next_cursor) ? pages.page * pageSize + 1 : undefined}
@@ -560,10 +563,11 @@ export function TracesPage() {
             </div>
           )}
           <div className="ui-scroll min-h-0 flex-1 overflow-y-auto">
+            {search.isError && search.data && <StaleStrip onRetry={() => void search.refetch()} />}
             {search.isPending ? (
               <TraceListSkeleton />
-            ) : search.isError ? (
-              <SourceErrorState error={search.error} onRetry={runSearch} />
+            ) : search.isError && !search.data ? (
+              <SourceErrorState error={search.error} onRetry={() => void search.refetch()} />
             ) : sortedItems.length === 0 ? (
               <TraceListEmpty
                 truncated={truncated}

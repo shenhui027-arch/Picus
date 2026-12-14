@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Button, buttonClass, Drawer, EmptyState, IconButton, Input, Panel, PinnedPage, StatusPill, Tooltip } from '../../ui';
+import { Button, buttonClass, Drawer, EmptyState, IconButton, Input, PinnedPage, StaleStrip, StatusPill, Tooltip } from '../../ui';
 import { errorMessage, fixedRange, GrafanaLink, isErrorLevel, isWarnLevel, logLevelTone, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader, exploreTabParams } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
@@ -426,7 +426,9 @@ function LogTable({ logs, traceSearch, onReset }: { logs: UseQueryResult<LogQuer
   }, [logs.data]);
 
   let body;
-  if (!logs.data) {
+  if (logs.isError && !logs.data) {
+    body = <SourceErrorState error={logs.error} onRetry={() => void logs.refetch()} />;
+  } else if (!logs.data) {
     body = <div className="px-4 py-4 md:px-5"><Skeleton height={160} /></div>;
   } else if (logs.data.items.length === 0) {
     body = <EmptyState title={t('logs.table.empty')} action={onReset && <Button size="sm" onClick={onReset}>{t('logs.table.resetQuery')}</Button>} />;
@@ -470,6 +472,7 @@ function LogTable({ logs, traceSearch, onReset }: { logs: UseQueryResult<LogQuer
       aria-label={t('logs.table.label')}
       className={`motion-base shrink-0 overflow-x-auto transition-opacity md:min-h-0 md:flex-1 md:shrink md:overflow-auto ${logs.isPlaceholderData ? 'opacity-60' : ''}`}
     >
+      {logs.isError && logs.data && <StaleStrip onRetry={() => void logs.refetch()} />}
       {body}
       <Drawer
         open={drawerTraceId !== null}
@@ -650,12 +653,6 @@ export function LogsPage() {
     >
       {!queryReady ? (
         <div className="px-4 py-5 md:px-7"><Skeleton height={24} /></div>
-      ) : logs.isError ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-7">
-          <Panel>
-            <SourceErrorState error={logs.error} onRetry={() => run(applied)} />
-          </Panel>
-        </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} onExclude={exclude} />

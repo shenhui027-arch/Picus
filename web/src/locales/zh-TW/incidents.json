@@ -495,6 +495,17 @@
     "groupEnded": "事件組已結束",
     "signalResolved": "告警訊號已恢復",
     "metricCaution": "事件組結束後，仍需核對業務指標。",
+    "trace": {
+      "inspect": "檢視 {{name}} 的呼叫鏈樣本",
+      "title": "{{name}} · 開始後 5 分鐘",
+      "retry": "連線 Tempo 異常，點選重試",
+      "summary": "匹配 {{matched}} 條呼叫鏈，其中 {{errors}} 條入口報錯",
+      "missing": "缺少可核對的入口樣本，無法判斷錯誤鏈路數。",
+      "downstream": "樣本涉及的下游",
+      "seen": "{{traces}} 條鏈路",
+      "limited": "僅顯示前 30 項下游關聯。",
+      "caution": "按呼叫鏈去重，取樣比例未知，無法推算受影響訂單數。"
+    },
     "endpoints": {
       "title": "業務介面影響",
       "scope": "缺少名稱空間或環境，無法區分同名服務的介面。",

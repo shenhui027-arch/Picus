@@ -749,6 +749,30 @@ it('shows grouped collection failures and gaps on the sheet and A4, with a read-
     .toContain(i18n.t('reports:detail.noEvidenceRows'));
 });
 
+it('puts the first unresolved evidence gap on the inconclusive print cover and keeps the action boundary on screen', () => {
+  const data: VersionExport = {
+    ...frozenVersion, template_key: 'rca-investigation', status: 'inconclusive',
+    snapshot: {
+      header: { title: 'Checkout', verdict: 'inconclusive' },
+      blocks: [
+        { type: 'checklist', key: 'gaps', width: 'full', state: 'ok', data: { items: [
+          { result: 'pass', text: 'Verified access' }, { result: 'unknown', text: 'Missing checkout spans' },
+        ] } },
+        { type: 'action_list', key: 'actions', width: 'full', state: 'ok', data: { items: [
+          { kind: 'approval', title: 'Change sampling' },
+        ] } },
+      ],
+      sources: [],
+    },
+  };
+  const cover = render(<ReportExportDocument data={data} />).split('class="report-doc-body"')[0];
+  expect(cover).toContain('Missing checkout spans');
+  expect(cover).not.toContain('Verified access');
+  const sheet = render(<PageView investigation snapshot={data.snapshot} status={data.status} />).split('</header>')[0];
+  expect(sheet).toContain(i18n.t('reports:actions.kind.approval'));
+  expect(sheet).toContain('Change sampling');
+});
+
 it('keeps a finished investigation, the report choice and refutation separate from human confirmation across layouts', () => {
   const data: VersionExport = {
     ...frozenVersion, template_key: 'rca-investigation',

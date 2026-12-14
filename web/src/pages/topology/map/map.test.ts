@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapComponent, MapLink } from './api';
 import { layoutLayered, type LayeredLink, type LayeredNode, type LayeredOptions } from './layoutLayered';
-import { pathCrumbs, pickDefaultIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
+import { indexFlowLinks, pathCrumbs, pickDefaultIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
 import {
   badgeShape,
   buildFlowEdgeGeometry,
@@ -58,6 +58,14 @@ const mkLink = (
 });
 
 describe('layoutLayered', () => {
+  it('keeps stable order without cross-rank links', () => {
+    const nodes = ['c', 'a', 'b'].map(key => ({ key, w: 168, h: 44, rank: 0 }));
+    const links = [{ from: 'c', to: 'a', weight: 1 }];
+    const initial = layoutLayered(nodes, [], baseOpts);
+    expect(initial.order.get(0)).toEqual(['a', 'b', 'c']);
+    expect(layoutLayered([...nodes].reverse(), links, baseOpts).order).toEqual(initial.order);
+  });
+
   it('places nodes in strict rank order with zero node or group overlaps (LR and TB)', () => {
     const nodes: LayeredNode[] = [
       { key: 'u1', w: 88, h: 34, rank: -1, group: 'lane:0:shop' },
@@ -175,7 +183,7 @@ describe('selectPath and pathCrumbs', () => {
   ];
 
   it('collects all upstream up to entries and all downstream down to leaves, excluding focus', () => {
-    const sel = selectPath(demoLinks, 'checkout');
+    const sel = selectPath(indexFlowLinks(demoLinks), 'checkout');
     expect(sel.focus).toBe('checkout');
     expect(sel.upstream).toEqual(new Set(['frontend-proxy', 'frontend']));
     expect(sel.downstream).toEqual(new Set(['payment', 'shipping', 'kafka', 'accounting', 'postgresql']));
@@ -195,7 +203,7 @@ describe('selectPath and pathCrumbs', () => {
       mkLink('c', 'a'),
       mkLink('c', 'db'),
     ];
-    const sel = selectPath(cyclic, 'b');
+    const sel = selectPath(indexFlowLinks(cyclic), 'b');
     expect(sel.upstream).toEqual(new Set(['entry', 'a', 'c']));
     expect(sel.downstream).toEqual(new Set(['c', 'a', 'db']));
     expect(sel.upstream.has('b')).toBe(false);
@@ -209,7 +217,7 @@ describe('selectPath and pathCrumbs', () => {
       mkLink('worker', 'api', { rps: 70 }),
       mkLink('api', 'db', { rps: 10 }),
     ];
-    expect(pathCrumbs(links, 'entry', 'db').map(({ key, rps }) => [key, rps])).toEqual([
+    expect(pathCrumbs(indexFlowLinks(links), 'entry', 'db').map(({ key, rps }) => [key, rps])).toEqual([
       ['entry', undefined],
       ['api', 100],
       ['db', 10],
@@ -217,7 +225,7 @@ describe('selectPath and pathCrumbs', () => {
   });
 
   it('builds pathCrumbs from entry through focus to leaf, picking busiest fork or chosen override', () => {
-    const crumbs = pathCrumbs(demoLinks, 'frontend-proxy', 'accounting');
+    const crumbs = pathCrumbs(indexFlowLinks(demoLinks), 'frontend-proxy', 'accounting');
     expect(crumbs.map(c => c.key)).toEqual([
       'frontend-proxy',
       'frontend',
@@ -231,11 +239,11 @@ describe('selectPath and pathCrumbs', () => {
     expect(feCrumb.forks).toEqual(['product-catalog', 'cart', 'checkout']);
 
     // Focus at checkout picks busiest downstream (payment 0.3), unless overridden via chosen.
-    const checkoutDefault = pathCrumbs(demoLinks, 'frontend-proxy', 'checkout');
+    const checkoutDefault = pathCrumbs(indexFlowLinks(demoLinks), 'frontend-proxy', 'checkout');
     expect(checkoutDefault.map(c => c.key)).toEqual(['frontend-proxy', 'frontend', 'checkout', 'payment']);
 
     const chosen = new Map([['checkout', 'kafka']]);
-    const checkoutChosen = pathCrumbs(demoLinks, 'frontend-proxy', 'checkout', chosen);
+    const checkoutChosen = pathCrumbs(indexFlowLinks(demoLinks), 'frontend-proxy', 'checkout', chosen);
     expect(checkoutChosen.map(c => c.key)).toEqual([
       'frontend-proxy',
       'frontend',
@@ -431,7 +439,7 @@ describe('visual helpers', () => {
       'service://flagd',
     ]);
     expect(
-      pickPrimaryEntry(links, ['service://fraud-detection', 'service://load-generator'], scope),
+      pickPrimaryEntry(indexFlowLinks(links), ['service://fraud-detection', 'service://load-generator'], scope),
     ).toBe('service://load-generator');
   });
 

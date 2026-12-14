@@ -186,7 +186,8 @@ function orderBucket(
   const needsDagre = [...byRank].some(([rank, nodes]) =>
     nodes.length > 1 && !options.memory?.get(rank)?.some(key => nodeMap.get(key)?.rank === rank),
   );
-  if (needsDagre && bucketNodes.length > 0) {
+  // Without cross-rank edges Dagre has no crossings to minimise. Keep stable key order.
+  if (needsDagre && bucketLinks.some(link => nodeMap.get(link.from)?.rank !== nodeMap.get(link.to)?.rank)) {
     const graph = new dagre.graphlib.Graph();
     graph.setGraph({
       rankdir: options.direction,

@@ -123,6 +123,9 @@ function ServiceEvidence({ service, range, metrics, timeZone }: Pick<ServiceCell
         <Link state={state} to={scopedLogsHref(scope, seconds)}>{t('services.check.logs')}</Link>
       </div>
       {trafficUnknown && <div><ServiceDrawerButton instrumentation /></div>}
+      {coverage.isError && (
+        <StaleStrip message={result ? undefined : t('services.check.unavailable')} onRetry={() => void coverage.refetch()} />
+      )}
       {result ? (
         <>
           <span>{t(result.search_limit_reached ? 'apm.traceMatchesLimited' : 'apm.traceMatches', { traces: result.traces_found })} · {t('apm.samplingUnknown')}</span>
@@ -131,9 +134,7 @@ function ServiceEvidence({ service, range, metrics, timeZone }: Pick<ServiceCell
           )}
           <span className="text-muted">{t('apm.redObserved')}</span>
         </>
-      ) : coverage.isError ? (
-        <span role="status" className="text-warn">{t('services.check.unavailable')}</span>
-      ) : <Skeleton height={36} />}
+      ) : !coverage.isError && <Skeleton height={36} />}
     </div>
   );
 }
@@ -433,6 +434,13 @@ const ServiceRows = memo(function ServiceRows({ rows, nodesResolved, range, tren
   useAssetFocus(origin, !placeholder && (nodesResolved || !!entries.data));
   return (
     <ServicePages.Provider value={links}>
+      {!nodesResolved && entries.isError && (
+        <Tr>
+          <Td colSpan={8}>
+            <StaleStrip message={t('common.assetLookupFailed')} onRetry={() => void entries.refetch()} />
+          </Td>
+        </Tr>
+      )}
       {rows.map((service, index) => {
         const key = keys[index];
         return (
