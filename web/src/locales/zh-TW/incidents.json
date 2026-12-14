@@ -502,21 +502,29 @@
       "summary": "匹配 {{matched}} 條呼叫鏈，其中 {{errors}} 條入口報錯",
       "missing": "缺少可核對的入口樣本，無法判斷錯誤鏈路數。",
       "downstream": "樣本涉及的下游",
-      "seen": "{{traces}} 條鏈路",
-      "limited": "僅顯示前 30 項下游關聯。",
-      "caution": "按呼叫鏈去重，取樣比例未知，無法推算受影響訂單數。"
+      "caution": "按呼叫鏈去重，取樣比例未知，無法推算受影響訂單數。",
+      "observed": "父子 Span 實測",
+      "inferred": "末跳由客戶端屬性推斷",
+      "insufficient": "樣本不足，無法確認下游呼叫路徑。",
+      "pathCaution": "箭頭表示呼叫方向，不能據此認定故障傳播或根因。",
+      "pathLimited": "部分路徑被截斷或無法還原。",
+      "failedSpan": "錯誤 Span",
+      "openTrace": "檢視樣本 {{id}}"
     },
     "endpoints": {
       "title": "業務介面影響",
       "scope": "缺少名稱空間或環境，無法區分同名服務的介面。",
       "endpoint": "介面",
-      "hint": "開始前後各 5 分鐘，按開始後估計失敗次數排序。各入口可能重疊，請勿相加。",
+      "hint": "開始前後各 5 分鐘，按開始後估計失敗次數排序。",
       "sample": "請求量 / 錯誤率",
-      "failures": "開始後估計失敗",
+      "failures": "估計失敗次數",
       "empty": "這兩個時段未採集到介面指標。",
       "limited": "每段僅返回請求量最高的 100 個介面，未列出的介面可能仍有流量。",
       "more": "再顯示 {{count}} 個介面",
-      "source": "檢視服務介面"
+      "source": "檢視服務介面",
+      "noBaseline": "缺少基線",
+      "noCurrent": "缺少開始後資料",
+      "low": "單段少於 {{minimum}} 次"
     }
   },
   "inspection": {

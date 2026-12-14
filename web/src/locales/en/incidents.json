@@ -505,21 +505,29 @@
       "summary": "{{matched}} matching traces, {{errors}} with an entry error",
       "missing": "Insufficient evidence to count traces with entry errors.",
       "downstream": "Downstream calls in this sample",
-      "seen": "Traces: {{traces}}",
-      "limited": "Only the first 30 downstream associations are shown.",
-      "caution": "Traces are counted once. The sampling rate is unknown, so affected orders cannot be estimated."
+      "caution": "Traces are counted once. The sampling rate is unknown, so affected orders cannot be estimated.",
+      "observed": "Observed parent and child spans",
+      "inferred": "Last hop inferred from client attributes",
+      "insufficient": "Too few samples to confirm downstream calls.",
+      "pathCaution": "Arrows show call direction. They do not establish fault propagation or root cause.",
+      "pathLimited": "Some paths were truncated or could not be reconstructed.",
+      "failedSpan": "Error span",
+      "openTrace": "View sample {{id}}"
     },
     "endpoints": {
       "title": "Endpoint impact",
       "scope": "Namespace or environment is missing. Endpoints for services with the same name cannot be distinguished.",
       "endpoint": "Endpoint",
-      "hint": "Five minutes before and after onset, ranked by estimated failures after onset. Do not add counts across overlapping entry points.",
+      "hint": "Five minutes before and after onset, ranked by estimated failures after onset.",
       "sample": "Requests / error rate",
-      "failures": "Est. failures after onset",
+      "failures": "Est. failures",
       "empty": "No endpoint metrics were collected in either window.",
       "limited": "Only the 100 busiest endpoints per window are shown. Endpoints outside the list may still have traffic.",
       "more": "Show {{count}} more",
-      "source": "View service endpoints"
+      "source": "View service endpoints",
+      "noBaseline": "No baseline",
+      "noCurrent": "No data after onset",
+      "low": "Under {{minimum}} requests in a window"
     }
   },
   "inspection": {

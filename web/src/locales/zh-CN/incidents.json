@@ -502,21 +502,29 @@
       "summary": "匹配 {{matched}} 条调用链，其中 {{errors}} 条入口报错",
       "missing": "缺少可核对的入口样本，无法判断错误链路数。",
       "downstream": "样本涉及的下游",
-      "seen": "{{traces}} 条链路",
-      "limited": "仅显示前 30 项下游关联。",
-      "caution": "按调用链去重，采样比例未知，无法推算受影响订单数。"
+      "caution": "按调用链去重，采样比例未知，无法推算受影响订单数。",
+      "observed": "父子 Span 实测",
+      "inferred": "末跳由客户端属性推断",
+      "insufficient": "样本不足，无法确认下游调用路径。",
+      "pathCaution": "箭头表示调用方向，不能据此认定故障传播或根因。",
+      "pathLimited": "部分路径被截断或无法还原。",
+      "failedSpan": "错误 Span",
+      "openTrace": "查看样本 {{id}}"
     },
     "endpoints": {
       "title": "业务接口影响",
       "scope": "缺少命名空间或环境，无法区分同名服务的接口。",
       "endpoint": "接口",
-      "hint": "开始前后各 5 分钟，按开始后估计失败次数排序。各入口可能重叠，请勿相加。",
+      "hint": "开始前后各 5 分钟，按开始后估计失败次数排序。",
       "sample": "请求量 / 错误率",
-      "failures": "开始后估计失败",
+      "failures": "估计失败次数",
       "empty": "这两个时段未采集到接口指标。",
       "limited": "每段仅返回请求量最高的 100 个接口，未列出的接口可能仍有流量。",
       "more": "再显示 {{count}} 个接口",
-      "source": "查看服务接口"
+      "source": "查看服务接口",
+      "noBaseline": "缺少基线",
+      "noCurrent": "缺少开始后数据",
+      "low": "单段少于 {{minimum}} 次"
     }
   },
   "inspection": {
