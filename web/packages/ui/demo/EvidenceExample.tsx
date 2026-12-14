@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   Badge, Button, ComparisonTable, DataState, Disclosure, EvidencePanel, FactList, FilterBar, GroupSummary, MissingValue,
-  Segmented, StatusLabel, TimeLabel,
+  Segmented, StatusLabel, Table, TableScroll, TBody, Td, Th, THead, TimeLabel, Tr,
 } from '../src/index';
 
 const sources = [
