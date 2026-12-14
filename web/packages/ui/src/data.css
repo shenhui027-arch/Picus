@@ -44,6 +44,7 @@
   color: var(--picus-tone);
   background: var(--picus-tone-soft);
   font: 600 12px/20px var(--picus-font);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -132,6 +133,7 @@
   width: 100%;
   border-collapse: collapse;
   font: 400 13px/20px var(--picus-font);
+  font-variant-numeric: tabular-nums;
   color: var(--picus-fg);
 }
 .picus-table[data-picus-density="compact"] {
@@ -152,7 +154,6 @@
   color: var(--picus-accent-text);
   background-color: var(--picus-accent-soft);
 }
-.picus-tbody { font-variant-numeric: tabular-nums; }
 .picus-th, .picus-td {
   box-sizing: border-box;
   padding: 6px 10px;
@@ -166,7 +167,6 @@
 .picus-td:not([colspan]) > .picus-badge:only-child {
   display: flex;
   inline-size: auto;
-  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 .picus-td[align="center"] > .picus-dot:only-child { display: block; margin-inline: auto; }
