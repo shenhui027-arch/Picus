@@ -14,6 +14,7 @@
 #   apply      apply a changed application.yaml and restart the platform
 #   catalog-check  check catalog.d (the site supplement directory) without restarting
 #   upgrade    move an installation to this package's newer version, backing up the database first
+#   rollback-check  check the last upgrade's rollback files and local image without changing the installation
 #   rollback   undo the last upgrade: restore its backup and the previous version's files
 #   backup     save the database, the platform data volume, catalog.d and application.yaml (--keep N prunes older backups)
 #   restore    replace the database with a backup; --full also restores the platform data volume and catalog.d
@@ -56,6 +57,7 @@ usage() {
   upgrade-check [--dir 目录] [--bundle 离线镜像包] [--min-free-mib MiB]  只读核对升级文件和磁盘空间，不调用 Docker
   upgrade    [--dir 目录] [--bundle 离线镜像包] [--min-free-mib MiB] [--yes] [--wait-timeout 秒]
              从新版本的发布包里运行，升级所需可用磁盘空间默认 1024 MiB
+  rollback-check [--dir 目录]                              只读核对回退文件和升级前的本机镜像
   rollback   [--dir 目录] [--yes] [--wait-timeout 秒]        撤销最近一次 upgrade
   backup     [--dir 目录] [--to 备份目录] [--keep 个数]
   restore    <备份目录> [--full] [--dir 目录] [--yes] [--no-safety-backup] [--wait-timeout 秒]
@@ -1460,10 +1462,7 @@ $rollback_note"
   config_notice
 }
 
-cmd_rollback() {
-  need_install
-  restore_lock
-  check_restore_progress
+check_rollback_files() {
   prev=$DIR/previous
   for f in BACKUP VERSION install.sh application.yaml .compose.env; do
     [ -f "$prev/$f" ] || die "没有可回退的升级：$prev 不存在或不完整（只有 upgrade 之后才能 rollback，且只能回退一次）。"
@@ -1471,6 +1470,7 @@ cmd_rollback() {
   bk=$(head -n 1 "$prev/BACKUP")
   to=$(head -n 1 "$prev/VERSION" | tr -d ' \r\n')
   current=$(installed_version)
+  [ -n "$current" ] && [ -n "$to" ] || die "当前版本或回退目标版本为空，无法回退。"
   backup_format=$prev/BACKUP_FORMAT
   backup_manifest=$prev/BACKUP.sha256
   verified_backup=""
@@ -1486,6 +1486,8 @@ cmd_rollback() {
     printf '%s\n' "$backup_hashes" | cmp -s "$backup_manifest" - ||
       die "升级备份 $bk 的校验和不匹配。"
     verified_backup=1
+  elif [ "$CMD" = rollback-check ]; then
+    warn "旧版升级快照没有备份校验清单，只能按旧版格式进行有限核验。"
   else
     warn "旧版升级快照没有备份校验清单，继续按旧版格式回退。"
   fi
@@ -1493,12 +1495,24 @@ cmd_rollback() {
   # a reinstall may have pointed at another build.
   prev_image=$(head -n 1 "$prev/IMAGE_ID" 2> /dev/null | tr -d ' \r\n')
   case $prev_image in
-    '' | unknown) die "升级快照里没有可用的升级前平台镜像 ID（升级时读不到 picus 容器的镜像），无法保证回退后运行的是 $to 原来的程序，不能自动回退。" ;;
+    sha256:?*) ;;
+    *) die "升级快照里没有可用的升级前平台镜像 ID（升级时读不到 picus 容器的镜像），无法保证回退后运行的是 $to 原来的程序，不能自动回退。" ;;
   esac
-  docker image inspect "$prev_image" > /dev/null 2>&1 ||
+  inspected_image=$(docker image inspect -f '{{.Id}}' "$prev_image" 2> /dev/null) ||
     die "升级前运行的平台镜像 $prev_image 已不在本机，回退只能换回数据、换不回程序，已中止，什么都没有改动。先把 Picus $to 的这个镜像重新加载到本机，再执行 rollback。"
-  current_db_host=$(database_host "$current" "$DIR/application.yaml") || exit 1
-  previous_db_host=$(database_host "$prev_image" "$prev/application.yaml") || exit 1
+  [ "$inspected_image" = "$prev_image" ] || die "本机镜像 ID 与升级前的平台镜像 $prev_image 不匹配。"
+  if [ "$CMD" = rollback-check ]; then
+    if [ -f "$prev/EXTERNAL_DATABASE" ] ||
+      { [ -z "$verified_backup" ] && [ -n "$bk" ] && [ -f "$bk/EXTERNAL_DATABASE" ]; }; then
+      previous_db_host=external
+    else
+      previous_db_host=postgres
+    fi
+    current_db_host=$previous_db_host
+  else
+    current_db_host=$(database_host "$current" "$DIR/application.yaml") || exit 1
+    previous_db_host=$(database_host "$prev_image" "$prev/application.yaml") || exit 1
+  fi
   rollback_db=""
   if [ -n "$verified_backup" ]; then
     db_type_error="升级备份 $bk 的数据库类型与当前配置、升级前配置或备份标记不一致。"
@@ -1516,6 +1530,8 @@ cmd_rollback() {
     fi
     [ -s "$bk/application.yaml" ] && [ -f "$bk/picus-data.tar" ] ||
       die "升级备份 $bk 缺少完整的 application.yaml 或 picus-data.tar。"
+    cmp -s "$prev/application.yaml" "$bk/application.yaml" ||
+      die "升级快照的 application.yaml 与升级备份中的文件不一致。"
   elif [ "$current_db_host" = postgres ] && [ "$previous_db_host" = postgres ] && [ ! -f "$prev/EXTERNAL_DATABASE" ]; then
     rollback_db=1
     [ -n "$bk" ] && [ -f "$bk/db.dump" ] || die "没有可回退的升级：升级前的备份 $bk 里没有 db.dump。"
@@ -1530,6 +1546,42 @@ cmd_rollback() {
       tar -tf "$bk/picus-data.tar" > /dev/null || die "备份 $bk 的 picus-data.tar 无法解析。"
     fi
   fi
+}
+
+cmd_rollback_check() {
+  need_install
+  [ ! -e "$DIR/.restore.lock" ] && [ ! -L "$DIR/.restore.lock" ] &&
+    [ ! -e "$DIR/.restore-progress" ] && [ ! -L "$DIR/.restore-progress" ] ||
+    die "发现恢复锁或未完成的恢复记录，请核实恢复状态后再预检。"
+  [ -s "$DIR/application.yaml" ] && [ -s "$ENVF" ] ||
+    die "安装配置缺失或为空，请核对 application.yaml 和 .compose.env。"
+  check_rollback_files
+  cmp -s "$DIR/application.yaml" "$prev/application.yaml" ||
+    warn "当前 application.yaml 与升级前不同，请在正式回退时复核数据库配置。"
+  say "Picus 回退预检：$current → $to"
+  say "升级前的平台镜像 ID：$prev_image"
+  say "升级备份路径：${bk:-未记录}"
+  if [ -n "$rollback_db" ]; then
+    say "按升级备份判断，数据库为内置 PostgreSQL。"
+  else
+    say "按升级备份判断，数据库为外置 PostgreSQL。请用升级前的外置 PostgreSQL 备份自行还原数据库。"
+  fi
+  if [ -n "$verified_backup" ]; then
+    say "升级备份 SHA-256：与清单一致。"
+  else
+    say "升级备份 SHA-256：旧版快照无清单。"
+    if [ -z "$bk" ] || [ ! -f "$bk/picus-data.tar" ]; then
+      warn "旧版快照未留下平台数据卷归档，回退时将保留当前数据卷。"
+    fi
+  fi
+  say "回退文件和本机镜像预检通过。未核对现场数据库配置，未试恢复。"
+}
+
+cmd_rollback() {
+  need_install
+  restore_lock
+  check_restore_progress
+  check_rollback_files
   if [ -n "$rollback_db" ]; then
     say "将用 $bk 恢复数据库，升级之后写入的数据会丢失。"
   else
@@ -1806,6 +1858,7 @@ case $CMD in
   apply | start) ALLOWED="--dir --wait-timeout" ;;
   upgrade-check) ALLOWED="--dir --bundle --min-free-mib" ;;
   upgrade) ALLOWED="--dir --bundle --min-free-mib --yes --wait-timeout" ;;
+  rollback-check) ALLOWED="--dir" ;;
   rollback) ALLOWED="--dir --yes --wait-timeout" ;;
   backup) ALLOWED="--dir --to --keep" ;;
   restore) ALLOWED="--dir --full --yes --no-safety-backup --wait-timeout" ;;
@@ -1921,6 +1974,7 @@ case $CMD in
     ;;
   upgrade-check) cmd_upgrade_check ;;
   upgrade) cmd_upgrade ;;
+  rollback-check) cmd_rollback_check ;;
   rollback) cmd_rollback ;;
   backup) cmd_backup ;;
   restore) cmd_restore ;;
