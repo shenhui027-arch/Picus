@@ -101,6 +101,8 @@ export interface IncidentGroup {
   status: IncidentStatus;
   ended_at: string | null;
   member_count: number;
+  /** From the member object back to its nearest entry service, including both ends. */
+  impact: { member: number; path: string[] } | null;
   members: GroupMember[];
   log?: GroupLog[];
 }

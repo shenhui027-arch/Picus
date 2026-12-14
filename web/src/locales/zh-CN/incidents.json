@@ -416,6 +416,12 @@
       "primary_earliest": "最早开始",
       "primary_manual": "人工指定"
     },
+    "impactEntry": "可能受影响的入口 · {{entry}}",
+    "impactMember": "关联事件 #{{id}}",
+    "impactPath": "潜在影响路径",
+    "impactDirect": "该事件的对象本身就是入口服务。",
+    "impactHint": "仅根据拓扑推断，无法据此确认业务损失。",
+    "impactUnknown": "暂无可用的拓扑路径，无法判断入口是否受影响。",
     "correlationOnly": "归并记录仅说明事件关联，无法据此确定根因。",
     "incomplete": "归并依据不完整",
     "pathMissing": "路径未记录",

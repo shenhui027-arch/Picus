@@ -58,7 +58,7 @@ import {
   type IncidentGroup,
   type TimelineEntry,
 } from './api';
-import { FlappingBadge, GroupPanel, MoveGroupDialog } from './group';
+import { FlappingBadge, GroupImpact, GroupPanel, MoveGroupDialog } from './group';
 import { isHomeOrigin, useIncidentOrigin } from './origin';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime } from './time';
@@ -621,6 +621,7 @@ export function IncidentDetailPage() {
         <div className="incident-workspace">
           <div className="incident-main">
             <CompactIncidentBrief key={incident.id} incident={incident} />
+            <GroupImpact impact={group?.impact ?? null} current={incident.id} />
             <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
             <HistoryDisclosure incidentId={incident.id} />
             <ReportPanel incidentId={incident.id} />
