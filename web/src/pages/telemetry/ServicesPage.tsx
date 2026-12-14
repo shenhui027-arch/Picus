@@ -447,7 +447,6 @@ const ServiceRows = memo(function ServiceRows({ rows, nodesResolved, range, tren
 });
 
 function ServicesPage({ origin }: { origin: AssetOrigin }) {
-  const { search: query } = useLocation();
   const jump = useAssetJump();
   const telemetry = useTelemetryConfig().data;
   const config = telemetry?.grafana_url && telemetry.explore.prometheus ? telemetry : undefined;
@@ -470,6 +469,13 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
     const timer = window.setTimeout(() => setSettled(filters.q), 250);
     return () => window.clearTimeout(timer);
   }, [filters.q, settled]);
+  // Reset scroll once per applied search, not for each intermediate URL.
+  const scrollKey = useMemo(() => {
+    const applied = new URLSearchParams(params);
+    applied.delete('q');
+    if (settled) applied.set('q', settled);
+    return applied.toString();
+  }, [params, settled]);
   const update = (changes: Record<string, string>) => {
     const next = new URLSearchParams(params);
     next.delete('page');
@@ -581,7 +587,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
 
   return (
     <PinnedPage
-      scrollKey={query}
+      scrollKey={scrollKey}
       header={
         <>
         <PageHeader
@@ -643,7 +649,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                       <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
                         <span aria-hidden className="truncate">{namespace || t('common.all')}</span>
                         <ChevronDown size={14} aria-hidden className="shrink-0 text-muted" />
-                        <select onPointerDown={() => setShowNamespaces(true)} onFocus={() => setShowNamespaces(true)}
+                        <select onPointerDown={() => setShowNamespaces(true)} onFocus={() => setShowNamespaces(true)} onBlur={() => setShowNamespaces(false)}
                           value={namespace} aria-label={t('services.namespaceFilter')} onChange={e => update({ namespace: e.target.value })}
                           className="absolute inset-0 h-full w-full cursor-pointer opacity-0">
                           {options}
@@ -709,7 +715,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
             </Panel>
           ) : (
           <Panel className="@container overflow-hidden" footer={data.total > data.page_size && (
-            <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={n => update({ page: String(n) })} />
+            <Pagination jump page={data.page} pageSize={data.page_size} total={data.total} onPage={n => update({ page: String(n) })} />
           )}>
             <Table density="compact" busy={services.isPlaceholderData} aria-label={t('services.table.label')} className="w-full table-fixed tabular-nums [overflow-wrap:anywhere] [&_th]:whitespace-nowrap">
               <THead>

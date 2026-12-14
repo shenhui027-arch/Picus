@@ -1,11 +1,11 @@
-import { createContext, memo, useContext, useState } from 'react';
+import { createContext, memo, useContext, useMemo, useState } from 'react';
 import { Activity, ChevronDown, ChevronRight, Cpu, Database, FileText, Gauge, TriangleAlert, Workflow, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { useAssetJump } from '../devices/AssetReturn';
 import { serviceContext } from './serviceContext';
 import { defaultRangeSeconds } from './query';
-import { Count, Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, SearchBox, StackBar, StatusPill, Tooltip, type Tone } from '../../ui';
+import { Count, Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Pagination, Popover, PopoverContent, PopoverTrigger, SearchBox, StackBar, StatusPill, Tooltip, type Tone } from '../../ui';
 import { compareInstanceIdentity, componentAbnormal, componentRoleOrder, groupComponents, instancesByName, type NamedInstances } from './components';
 import { metricsHref, observationWindow, quoted, scopedLogsHref } from './links';
 import { useComponentInstanceDetails, type ComponentCounts, type ComponentRole, type LivenessCheck, type ServiceComponent } from './servicesApi';
@@ -207,6 +207,7 @@ const categoryIcons: Record<Category, LucideIcon> = {
 
 /** Above this many rows the dialog offers its own filter. */
 const filterFrom = 8;
+const pageSize = 25;
 
 function ComponentTable({ items }: { items: ServiceComponent[] }) {
   const [params] = useSearchParams();
@@ -237,13 +238,16 @@ function ComponentTable({ items }: { items: ServiceComponent[] }) {
 function CategoryDialog({ category, items, onClose }: { category: Category | null; items: ServiceComponent[]; onClose: () => void }) {
   const { t } = useTranslation('telemetry');
   const [filter, setFilter] = useState('');
+  const [page, setPage] = useState(1);
   // Keep the last category while the dialog animates out.
   const [shown, setShown] = useState(category);
   if (category && category !== shown) {
     setShown(category);
     setFilter('');
+    setPage(1);
   }
-  const list = filter.trim() ? groupComponentsFlat(items, filter) : items;
+  const list = useMemo(() => filter.trim() ? groupComponentsFlat(items, filter) : items, [items, filter]);
+  const current = Math.min(page, Math.max(1, Math.ceil(list.length / pageSize)));
   return (
     <Dialog open={category !== null} onOpenChange={next => { if (!next) onClose(); }}>
       {shown && (
@@ -258,11 +262,16 @@ function CategoryDialog({ category, items, onClose }: { category: Category | nul
           )}
         >
           {items.length > filterFrom && (
-            <SearchBox value={filter} onChange={setFilter} label={t('services.components.filter')} placeholder={t('services.components.filter')} className="max-w-72" />
+            <SearchBox value={filter} onChange={value => { setFilter(value); setPage(1); }} label={t('services.components.filter')} placeholder={t('services.components.filter')} className="max-w-72" />
           )}
           {list.length === 0
             ? <p className="py-6 text-center text-[13px] text-muted">{t('services.components.noMatch')}</p>
-            : <ComponentTable items={list} />}
+            : <ComponentTable key={current} items={list.slice((current - 1) * pageSize, current * pageSize)} />}
+          {list.length > pageSize && (
+            <div className="-mx-4 shrink-0">
+              <Pagination jump page={current} pageSize={pageSize} total={list.length} onPage={setPage} />
+            </div>
+          )}
         </DialogContent>
       )}
     </Dialog>
