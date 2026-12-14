@@ -86,6 +86,7 @@ type GroupImpactProps = {
 export function GroupImpact({ impact, current, group, timezone, resolved, manual }: GroupImpactProps) {
   const { t } = useTranslation('incidents');
   const origin = useIncidentOrigin();
+  const [othersOpen, setOthersOpen] = useState(false);
   const entries = impactEntries(impact);
   const start = group && Math.floor(Date.parse(group.started_at) / 1000);
   const stamp = (iso: string) => <time dateTime={iso} title={formatDateTime(iso, timezone)}>{formatTime(iso, timezone)}</time>;
@@ -114,7 +115,11 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
         <>
           <h2 className="m-0 text-sm font-semibold text-fg">{t(impact?.truncated ? 'group.impactAtLeast' : 'group.impactCount', { count: entries.length })}</h2>
           {renderEntry(entries[0])}
-          {entries.length > 1 && <Disclosure title={t('group.impactMore', { count: entries.length - 1 })}>{entries.slice(1).map(renderEntry)}</Disclosure>}
+          {entries.length > 1 && (
+            <Disclosure title={t('group.impactMore', { count: entries.length - 1 })} open={othersOpen} onOpenChange={setOthersOpen}>
+              {othersOpen && entries.slice(1).map(renderEntry)}
+            </Disclosure>
+          )}
           <p className="m-0">{t('group.impactHint')}</p>
         </>
       ) : <p className="m-0">{t('group.impactUnknown')}</p>}

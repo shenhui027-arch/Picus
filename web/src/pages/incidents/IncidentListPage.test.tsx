@@ -133,7 +133,7 @@ it('shows the nearest entry even when its incident is outside the listed members
   );
   const multiple = detail({ ...impact, entries: [{ ...impact, node_id: 76 }, { member: 21, path: ['gateway'], node_id: 79 }], truncated: true });
   expect(multiple).toContain('href="/topology?node=76"');
-  expect(multiple).toContain('href="/topology?node=79"');
+  expect(multiple).toContain(i18n.t('incidents:group.impactMore', { count: 1 }));
   expect(multiple).toContain(i18n.t('incidents:group.impactTruncated'));
   expect(multiple).toContain(i18n.t('incidents:group.impactRelated'));
   const path = detail(impact);
