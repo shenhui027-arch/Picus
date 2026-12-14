@@ -61,7 +61,7 @@
   },
   "current": {
     "level": "級別",
-    "subject": "事件與影響對象",
+    "subject": "事件與影響物件",
     "priority": "優先檢視 {{severity}} #{{id}}",
     "owner": "負責人",
     "elapsed": "持續時間",
