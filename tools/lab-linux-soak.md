@@ -3,7 +3,7 @@
 在获准的维护窗口内，在平台机上按实际 PostgreSQL 容器名和 Edge 版本执行。以下示例观察约一小时。
 
 ```sh
-sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.30 81
+sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.31 81
 ```
 
 末项为总轮数，接受 2 至 1921 的十进制整数，不加前导零。首轮立即执行，每轮查询结束后等待 45 秒再取下一轮。81 轮包含 80 次等待，1921 轮包含 24 小时等待，实际用时还需加上查询耗时。每轮开启独立的只读事务，等待期间不占用数据库连接。
@@ -14,6 +14,10 @@ sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.30 81
 - 按数据库时间，设备心跳、主机版 Edge 心跳和指标采样时间都须在最近 45 秒内。恰好过期 45 秒或超前均不通过。
 - CPU、内存、磁盘使用率都须为 0 到 100 之间的 JSON 数值，含两个端点。字符串和缺失值均不通过。相同的指标检查也适用于 `collection` 和 `recovery` 的正常采集阶段。
 
+`soak`、`resources` 和 `endurance` 在观测中断时向标准错误输出当前进度，例如 `observation incomplete=yes round=3/81 completed=2 stage=query exit=17`。`completed` 只在整轮核验通过后更新。`stage` 可为容器检查 `containers`、查询 `query`、采集核验 `collection`、积压核验 `backlog`、容器统计 `stats`、磁盘 `disk`、身份比对 `identity`、轮间等待 `wait` 或汇总 `summary`。轮间等待时，`round` 指已结束的上一轮。
+
+收到 `HUP`、`INT` 和 `TERM` 时，退出码分别为 129、130 和 143。若脚本正在等待前台命令，可能在该命令结束后才处理信号。`SIGKILL` 可能没有中断提示，需结合退出码、轮次和预期摘要判断是否完整。保留原始错误，恢复后重新开始观察。
+
 检查仅能证明各观察窗口都有有效上报。窗口内的短时中断和历史数据是否完整，仍需结合控制台时间线核查。脚本不制造故障，不执行恢复操作。
 
 ## 同步观察平台容器和宿主机磁盘
@@ -21,7 +25,7 @@ sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.30 81
 在平台机上运行以下命令，可同步检查三台主机的采集状态和平台资源。示例使用默认容器名，末项换成需要观察的宿主机目录。版本按实际 Edge 版本填写。
 
 ```sh
-sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.30 81 picus /opt/picus
+sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.31 81 picus /opt/picus
 ```
 
 前 3 个参数与 `soak` 一致，随后依次指定平台容器和宿主机绝对路径。平台容器与数据库容器必须不同。建议先确认数据盘已挂载，再填写实际数据目录。若 Docker 数据和平台数据分盘，请分别观察对应的路径。
@@ -48,24 +52,27 @@ sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.30 81 picus /opt/picus
 | `memory_delta_mib`，已用内存变化，单位为 MiB | `memory_rising` | 比较同等负载、缓存预热后的多个窗口，核查空闲期内存是否回落。仅凭增长不能认定泄漏。 |
 | `disk_available_delta_kib`，可用空间变化，单位为 KiB | `disk_falling` | 负数表示可用空间减少。核实挂载点、日志增量、备份占用和同盘其他进程，再判断是否有足够的升级与回退空间。 |
 
-单次回落会使持续增长标记为 `no`，仍需检查净变化、峰值和磁盘最低值。采样中断时，标准错误中的 `resource_trend incomplete=yes round=2/81` 表示第 2 轮未完成核验。保留失败轮次和原始错误，恢复后重新采样，不能用缺失值补零或跨中断拼接趋势。进程被强制终止时可能没有中断提示，缺少最终摘要也应视为未完成。
+单次回落会使持续增长标记为 `no`，仍需检查净变化、峰值和磁盘最低值。`resources` 和 `endurance` 中断时，标准错误仍会输出 `resource_trend incomplete=yes round=3/81` 这样的标记。已有完整轮次时，`last_resources` 给出最后一个完整轮次的 `cpu_pct`、`memory_mib` 和 `disk_available_kib`。缺失数据应保留为缺失，中断后用新一轮完整观察判断趋势。
 
 ## 三机长测、积压与日志轮转
 
 在部署了平台和 PostgreSQL 的主机执行。仓库内使用以下路径，离线包解压后将脚本路径改为 `./lab-linux-check.sh`。示例观察至少 24 小时，首次验证可用 3 轮。先核对三个主机名、版本、容器名和数据盘。
 
 ```sh
-sh tools/lab-linux-check.sh endurance postgres 0.1.4-rc.30 1921 picus /opt/picus
+sh tools/lab-linux-check.sh endurance postgres 0.1.4-rc.31 1921 picus /opt/picus
 ```
 
-`endurance` 延续 `resources` 的身份、采集新鲜度、磁盘和资源趋势核对，每轮在同一只读事务内查询平台通知和告警结算情况，不读取消息内容。记录首轮和末轮的实际时间、全部标准输出、标准错误和退出码。采样期间如遇中断，按失败轮次查看三台主机的 `last_seen` 和 `collected`，对照采集器日志与监控时间线确认缺口。恢复后重新开始，不能把中断前后的观察拼成连续长测。
+`endurance` 延续 `resources` 的身份、采集新鲜度、磁盘和资源趋势核对，每轮在同一只读事务内查询平台通知和告警结算情况，不读取消息内容。记录首轮和末轮的实际时间、全部标准输出、标准错误和退出码。采样期间如遇中断，按失败阶段和轮次排查。涉及采集时，查看三台主机的 `last_seen` 和 `collected`，对照采集器日志与监控时间线确认缺口。已有完整轮次时，标准错误还会输出 `last_backlog`，包含最后一个完整轮次的 `notifications`、`oldest_seconds` 和 `overdue_cycles`。
 
 | 观察项 | 解释和处置 |
 |---|---|
 | `backlog pending`、`retrying`、`oldest_seconds` | 待发送和重试中的通知数，以及最早一条自创建以来的秒数。两类均为空时年龄为 0。若条数和年龄连续增长，核对投递历史、通道状态与平台错误日志。已暂缓、静默或最终失败的通知不计入，单独核对失败记录。 |
 | `overdue_cycles` | 已到观察期限但仍处于恢复观察中的周期数。后台约每 15 秒结算一次，单轮非零可能与结算错开。多轮持续非零时核对数据库可用性、结算错误和观察期限。 |
-| `backlog_summary` | 通知数首值、末值、峰值和到期周期峰值。仅统计平台业务表，不代表 Edge 本地缓冲或监控后端写入队列。退出成功只证明完成有效观测，不能代替对积压趋势的判断。 |
+| `backlog_summary` | 通知总数（`pending` 加 `retrying`）的 `notifications_start`、`notifications_end`、`notifications_peak`，最早通知年龄的 `oldest_seconds_start`、`oldest_seconds_end`、`oldest_seconds_peak`，以及到期周期的 `overdue_cycles_start`、`overdue_cycles_end`、`overdue_cycles_peak`。仅统计平台业务表，不代表 Edge 本地缓冲或监控后端写入队列。 |
+| `backlog_trend` | `samples` 为有效轮数。`notifications_delta`、`oldest_seconds_delta`、`overdue_cycles_delta` 均用末轮减首轮。至少三轮且每一步严格增长时，对应的 `notifications_rising`、`oldest_rising`、`overdue_cycles_rising` 才为 `yes`。持平或回落为 `no`，只有两轮时三个标记均为 `unknown`。 |
 | `log_rotation` | 首轮只核对平台与数据库实际容器的日志驱动和显式容量、份数。默认部署使用 `json-file`，`max-size=50m`、`max-file=3`。若现场策略不同，按运行配置评估保留量和可用空间。 |
+
+积压清空时最早通知年龄回到 0，年龄回落也可能发生在仍有较新通知待发送时。结合首末值和峰值核实积压是否消退。通知数或年龄持续增长时核对投递历史和通道，到期周期长期未清时核对结算日志，并对照同轮的 CPU、内存和磁盘变化。退出成功表示完成有效观测，仍需结合这些数据判断积压是否异常。
 
 脚本只核对 `json-file` 和 `local` 的显式轮转配置。缺少参数、驱动不同或无法读取时输出 `log_rotation verified=no`，继续采样，其他测项均完成后退出码为 3。此时仍需核对宿主机日志策略。采集中断或数据库查询失败优先返回相应错误，缺少最终摘要不能视作完成。
 
@@ -77,7 +84,7 @@ sh tools/lab-linux-check.sh endurance postgres 0.1.4-rc.30 1921 picus /opt/picus
 
 1. **平台重启**。先运行 `resources`，隔离平台重启后应能检测到容器中断或启动时间变化。重启后执行 `sh tools/lab-linux-check.sh platform 5280`，再检查登录后的事件和报告。核对已到期观察记录的首次读取结果，确认没有重复事件或重复通知。重新开始完整采样。
 2. **数据库短时不可用**。在采样跨越中断时确认请求失败被记录，检查依赖数据库的业务接口是否明确报告异常。数据库恢复后重新读取原有事件及复盘，核对关联和数量；仅健康页可访问不足以确认恢复。
-3. **Edge 重连**。目标主机和主机版 Edge 心跳均过期至少 45 秒且另两台正常后，执行 `sh tools/lab-linux-check.sh recovery postgres 0.1.4-rc.30 hadoop102`。看到 `stale_baseline=t` 后恢复该隔离节点的连接。随后两轮均须采集有效且身份不变。若实际缺少三台在线主机，记录单节点重连结果，三机检查单列为待验。
+3. **Edge 重连**。目标主机和主机版 Edge 心跳均过期至少 45 秒且另两台正常后，执行 `sh tools/lab-linux-check.sh recovery postgres 0.1.4-rc.31 hadoop102`。看到 `stale_baseline=t` 后恢复该隔离节点的连接。随后两轮均须采集有效且身份不变。若实际缺少三台在线主机，记录单节点重连结果，三机检查单列为待验。
 4. **升级中断**。先确认仍有无损恢复路径。中断后保留升级日志、恢复锁、进度记录、`previous/` 和对应备份，核对数据库切换阶段。若记录未完成，停止后续写入并按安装器提示核查原库、临时库和正式库，禁止手动绕过检查。使用发布包内的 `sh install.sh rollback-check --dir /opt/picus` 核对回退点。预检通过后，仍需在隔离副本实际恢复原库和匹配版本，核对历史业务数据，再完成一次升级。外置数据库需另行验证备份及恢复。
 
 ## 离线回归
