@@ -430,6 +430,9 @@
     "marked": "Current incident marked resolved",
     "ongoing": "Group still open",
     "ended": "All members resolved or closed",
+    "graph": "Entry paths",
+    "graphPath": "Path {{index}}",
+    "graphShared": "Shared by {{count}} paths",
     "red": {
       "title": "Entry metrics · 5-minute intervals",
       "metric": "Metric",
@@ -449,7 +452,26 @@
       "points": "{{value}} pp",
       "incomplete": "— means insufficient samples to determine a change.",
       "source": "View {{service}} metrics · {{date}} {{period}}",
-      "waitEnd": "Comparison is available 5 minutes after the group ends."
+      "waitEnd": "Comparison is available 5 minutes after the group ends.",
+      "check": "Check all entries",
+      "checking": "Checking entries…",
+      "grade": {
+        "multiple": "Multiple signals worsened",
+        "single": "One signal worsened",
+        "steady": "No clear deterioration",
+        "insufficient": "Insufficient evidence",
+        "failed": "Query failed"
+      },
+      "failures": "Est. {{value}} failed requests in the first 5 minutes",
+      "ruleLabel": "Screening rules",
+      "tooFew": "Missing or too few requests (minimum {{minimum}} per interval)",
+      "estimateNote": "Failures are requests × error rate. Entries may overlap. Do not sum them.",
+      "rules": "Screening only. Compare with the 5 minutes before group start, with at least {{minimum}} requests in both intervals. Flag error rate up by at least {{points}} pp or P95 up by at least {{percent}}% and {{delay}} ms. A rate drop of at least {{drop}}% is context only.",
+      "trend": "Samples after group end",
+      "minute": "+{{value}} min",
+      "relapse": "Deteriorated again",
+      "pending": "Awaiting sample",
+      "sampleNote": "Each point covers only the preceding 5 minutes. The gaps cannot establish continuous recovery."
     },
     "impactEntry": "Potentially affected entry · {{entry}}",
     "impactMember": "Related incident #{{id}}",

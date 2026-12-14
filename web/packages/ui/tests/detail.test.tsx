@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { CheckList, ComparisonTable, DetailGrid, DetailHeader, Disclosure, EvidencePanel, FactList, GroupSummary, MissingValue, PicusProvider, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
+import { CheckList, ComparisonTable, DetailGrid, DetailHeader, Disclosure, EvidencePanel, FactList, GroupSummary, MissingValue, PicusProvider, PropagationGraph, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
 
 it('keeps linked values paired with their terms and omits an empty summary', () => {
   expect(renderToString(<FactList facts={[]} />)).toBe('');
@@ -101,4 +101,22 @@ it('shows an optional change column with zero and unavailable changes kept disti
   expect(html).toContain('<th scope="col">Change</th>');
   expect(html).toContain('<td>3</td><td>3</td><td>0</td>');
   expect(html).toContain('<td>Unknown</td><td>0</td><td>Unknown</td>');
+});
+
+it('counts distinct paths by node identity, preserving loops, order and endpoint links', () => {
+  const labels = {
+    'aria-label': 'Propagation',
+    pathLabel: (n: number) => `Route ${n}`,
+    sharedLabel: (n: number) => `Shared by ${n}`,
+  };
+  expect(renderToString(<PropagationGraph {...labels} paths={[{ key: 'empty', nodes: [] }]} />)).toBe('');
+  const db = { key: 'db', label: <a href="/db">Primary</a> };
+  const html = renderToString(<PropagationGraph {...labels} paths={[
+    { key: 'a', nodes: [db, { key: 'x', label: 'Worker' }, db] },
+    { key: 'b', nodes: [db, { key: 'y', label: 'Worker' }, { key: 'api', label: <a href="/api">API</a> }] },
+  ]} />);
+  expect(html.match(/Shared by 2/g)).toHaveLength(3);
+  expect(html.match(/href="\/db"/g)).toHaveLength(3);
+  expect(html.match(/aria-pressed="false"/g)).toHaveLength(2);
+  expect(html).toMatch(/Route 1.*Primary.*Worker.*Primary.*Route 2.*Primary.*Worker.*href="\/api"/);
 });

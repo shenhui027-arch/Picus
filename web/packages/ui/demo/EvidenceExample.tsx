@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import {
-  Badge, Button, ComparisonTable, DataState, Disclosure, EvidencePanel, FactList, FilterBar, GroupSummary, MissingValue,
+  Badge, Button, ComparisonTable, DataState, Disclosure, EvidencePanel, FactList, FilterBar, GroupSummary, MissingValue, PropagationGraph,
   Segmented, StatusLabel, Table, TableScroll, TBody, Td, Th, THead, TimeLabel, Tr,
 } from '../src/index';
 
@@ -59,6 +59,19 @@ export function EvidenceExample() {
             ]} />
         )}
       </EvidencePanel>
+      <PropagationGraph aria-label="传播路径" pathLabel={n => `路径 ${n}`} sharedLabel={n => `${n} 条路径共用`}
+        paths={[
+          { key: 'db', nodes: [
+            { key: 'primary', label: <a href="#checks">支付主库</a> },
+            { key: 'payment', label: 'payment-api' },
+            { key: 'gateway', label: <a href="#history">网关</a> },
+          ] },
+          { key: 'checkout', nodes: [
+            { key: 'primary', label: <a href="#checks">支付主库</a> },
+            { key: 'payment', label: 'payment-api' },
+            { key: 'orders', label: <a href="#review">结算服务</a> },
+          ] },
+        ]} />
     </GroupSummary>
   );
 }

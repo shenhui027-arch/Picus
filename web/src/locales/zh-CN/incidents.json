@@ -427,6 +427,9 @@
     "marked": "当前事件被标记为已恢复",
     "ongoing": "事件组尚未结束",
     "ended": "成员均已恢复或关闭",
+    "graph": "入口传播路径",
+    "graphPath": "路径 {{index}}",
+    "graphShared": "{{count}} 条路径共用",
     "red": {
       "title": "入口指标 · 每段 5 分钟",
       "metric": "指标",
@@ -446,7 +449,26 @@
       "points": "{{value}} 个百分点",
       "incomplete": "— 表示采样不足，无法判断变化。",
       "source": "查看 {{service}} · {{date}} {{period}} 的服务指标",
-      "waitEnd": "事件组结束后满 5 分钟即可对比。"
+      "waitEnd": "事件组结束后满 5 分钟即可对比。",
+      "check": "检查全部入口",
+      "checking": "正在检查入口…",
+      "grade": {
+        "multiple": "多项恶化",
+        "single": "单项恶化",
+        "steady": "未见明显恶化",
+        "insufficient": "证据不足",
+        "failed": "查询失败"
+      },
+      "failures": "开始后 5 分钟估计失败 {{value}} 次",
+      "ruleLabel": "查看筛查规则",
+      "tooFew": "请求样本不足或缺失（每段至少 {{minimum}} 次）",
+      "estimateNote": "失败次数按请求数 × 错误率估算，各入口可能重叠，不可相加。",
+      "rules": "仅用于筛查。与组开始前 5 分钟比较，两段各至少 {{minimum}} 次请求。错误率升高至少 {{points}} 个百分点、P95 升高至少 {{percent}}% 且增加至少 {{delay}} 毫秒，各算一项。请求速率下降至少 {{drop}}% 仅作线索。",
+      "trend": "事件组结束后抽样",
+      "minute": "+{{value}} 分钟",
+      "relapse": "再次恶化",
+      "pending": "等待采样",
+      "sampleNote": "每个时点只看此前 5 分钟。间隔未采样，不能据此确认持续恢复。"
     },
     "impactEntry": "可能受影响的入口 · {{entry}}",
     "impactMember": "关联事件 #{{id}}",
