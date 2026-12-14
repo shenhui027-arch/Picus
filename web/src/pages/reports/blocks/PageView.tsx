@@ -1044,75 +1044,86 @@ function InvestigationReview({ blocks, gapCount, inconclusive, focusBlock }: {
 
   return (
     <div className="report-review">
-      <strong>{t('detail.observations')}</strong>
-      <div className="report-review-value">
-        {finding && (
-          <span className="basis-full">
-            {formatFinding(finding)}
-            <RefChips refs={[finding.ref, ...(finding.refs ?? [])]} compact />
-          </span>
-        )}
-        {evidence && data?.rows?.length ? (
-          <button type="button" onClick={() => focusBlock(evidence.key)} className="text-accent-fg">
-            {states.length ? states.map(({ state, count }) => (
-              <span key={state} className={cx((state === 'error' || state === 'empty' || state === 'unknown' || state === 'partial') && 'text-warn')}>
-                {t(`evidence.state.${state}`)} {count}
-              </span>
-            )) : t('blocks.defaultTitle.evidence')}
-            <ChevronRight size={13} aria-hidden />
-          </button>
-        ) : <span className="text-muted">{t('detail.noEvidenceRows')}</span>}
-      </div>
-      {candidates.length > 0 && (
-        <>
-          <strong>{t('detail.crossCheck')}</strong>
-          <div className="report-review-value">
-            <CandidateLink items={candidates} onClick={() => focusBlock('candidates')} />
-          </div>
-        </>
-      )}
-      {checks.length > 0 && (
-        <>
-          <strong>{t('detail.keyChecks')}</strong>
-          <div className="report-review-value">
-            <button type="button" onClick={() => focusBlock('verification')} className={refuted ? 'text-warn' : 'text-accent-fg'}>
-              {refuted && tInv('refuted')}
-              {held > 0 && <span>{t('refutation.pass')} {held}</span>}
-              {unknown > 0 && <span>{t('refutation.unknown')} {unknown}</span>}
-              <ChevronRight size={13} aria-hidden />
-            </button>
-          </div>
-        </>
-      )}
-      {gapLabel && (
-        <>
-          <strong>{t('detail.evidenceGaps')}</strong>
-          <div className="report-review-value">
-            {gaps ? (
-              <button type="button" onClick={() => focusBlock(gaps.key)} className="text-accent-fg">
-                {gapLabel}<ChevronRight size={13} aria-hidden />
-              </button>
-            ) : <span className="text-warn">{gapLabel}</span>}
-          </div>
-        </>
-      )}
-      {next >= 0 && (
-        <>
-          <strong>{t('blocks.defaultTitle.action_list')}</strong>
-          <div className="report-review-value">
-            <button type="button" onClick={() => focusBlock('actions')} className="report-review-action text-accent-fg">
-              <span><InterpolatedText text={actions[next].title} interpolations={actionBlock?.interpolations} at={`items[${next}].title`} /></span>
-              <ChevronRight size={13} aria-hidden />
-            </button>
-            <span className="flex flex-wrap gap-x-3 text-xs text-muted">
-              {Array.from(kinds, ([kind, count]) => (
-                <span key={kind} className={cx(kind === 'approval' && 'font-medium text-warn')}>{t(`actions.kind.${kind}`)} {count}</span>
-              ))}
+      <div className="report-review-findings">
+        <strong>{t('detail.observations')}</strong>
+        <div className="report-review-value">
+          {finding && (
+            <span className="basis-full">
+              {formatFinding(finding)}
+              <RefChips refs={[finding.ref, ...(finding.refs ?? [])]} compact />
             </span>
-          </div>
-        </>
+          )}
+          {evidence && data?.rows?.length ? (
+            <button type="button" onClick={() => focusBlock(evidence.key)} className="text-accent-fg">
+              {states.length ? states.map(({ state, count }) => (
+                <span key={state} className={cx((state === 'error' || state === 'empty' || state === 'unknown' || state === 'partial') && 'text-warn')}>
+                  {t(`evidence.state.${state}`)} {count}
+                </span>
+              )) : t('blocks.defaultTitle.evidence')}
+              <ChevronRight size={13} aria-hidden />
+            </button>
+          ) : <span className="text-muted">{t('detail.noEvidenceRows')}</span>}
+        </div>
+        {candidates.length > 0 && (
+          <>
+            <strong>{t('detail.crossCheck')}</strong>
+            <div className="report-review-value">
+              <CandidateLink items={candidates} onClick={() => focusBlock('candidates')} />
+            </div>
+          </>
+        )}
+        {checks.length > 0 && (
+          <>
+            <strong>{t('detail.keyChecks')}</strong>
+            <div className="report-review-value">
+              <button type="button" onClick={() => focusBlock('verification')} className={refuted ? 'text-warn' : 'text-accent-fg'}>
+                {refuted && tInv('refuted')}
+                {held > 0 && <span>{t('refutation.pass')} {held}</span>}
+                {unknown > 0 && <span>{t('refutation.unknown')} {unknown}</span>}
+                <ChevronRight size={13} aria-hidden />
+              </button>
+            </div>
+          </>
+        )}
+        {gapLabel && (
+          <>
+            <strong>{t('detail.evidenceGaps')}</strong>
+            <div className="report-review-value">
+              {gaps ? (
+                <button type="button" onClick={() => focusBlock(gaps.key)} className="text-accent-fg">
+                  {gapLabel}<ChevronRight size={13} aria-hidden />
+                </button>
+              ) : <span className="text-warn">{gapLabel}</span>}
+            </div>
+          </>
+        )}
+      </div>
+      {(next >= 0 || inconclusive) && (
+        <div className="report-review-next">
+          {inconclusive && <div className="report-review-check"><NextCheck blocks={blocks} /></div>}
+          {next >= 0 && (
+            <>
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <strong>{t('blocks.defaultTitle.action_list')}</strong>
+                <span className={cx('text-xs', actionKind(actions[next].kind) === 'approval' ? 'text-warn' : 'text-muted')}>
+                  {t(`actions.kind.${actionKind(actions[next].kind)}`)}
+                </span>
+              </div>
+              <div className="report-review-value">
+                <button type="button" onClick={() => focusBlock('actions')} className="report-review-action text-accent-fg">
+                  <span><InterpolatedText text={actions[next].title} interpolations={actionBlock?.interpolations} at={`items[${next}].title`} /></span>
+                  <ChevronRight size={13} aria-hidden />
+                </button>
+                {actions.length > 1 && <span className="flex flex-wrap gap-x-3 text-xs text-muted">
+                  {Array.from(kinds, ([kind, count]) => (
+                    <span key={kind} className={cx(kind === 'approval' && 'font-medium text-warn')}>{t(`actions.kind.${kind}`)} {count}</span>
+                  ))}
+                </span>}
+              </div>
+            </>
+          )}
+        </div>
       )}
-      {inconclusive && <div className="col-span-full"><NextCheck blocks={blocks} /></div>}
     </div>
   );
 }
@@ -1189,9 +1200,12 @@ export function PageView({
     });
   }, []);
 
+  const reviewOrigin = useRef<HTMLElement | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<TimelineEvent>();
   const eventOrigin = useRef<{ event: TimelineEvent; key: string } | null>(null);
   const focusBlock = useCallback((blockKey: string, eventID?: number) => {
+    const trigger = document.activeElement;
+    reviewOrigin.current = trigger instanceof HTMLElement && trigger.closest('.report-review') ? trigger : null;
     openBlocks([blockKey]);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -1715,7 +1729,7 @@ export function PageView({
         className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', investigation && 'report-investigation-sheet',
           showOutline && 'report-with-outline', reading && 'report-reader', className)}>
         {showOutline && (
-          <ReportOutline blocks={packedBlocks} investigation={investigation} focusBlock={focusBlock} />
+          <ReportOutline blocks={packedBlocks} investigation={investigation} focusBlock={focusBlock} reviewOrigin={reviewOrigin} />
         )}
         {missingTarget && <p role="status" className="m-0 text-[13px] text-muted">{t('detail.targetUnavailable')}</p>}
         {!preview && partial && (
