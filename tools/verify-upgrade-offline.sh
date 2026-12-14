@@ -148,6 +148,7 @@ case $1 in
             printf '%s\n' 'fake pg_dump' ;;
           'postgres sh -c pg_restore -l')
             cat > /dev/null
+            [ -z "${VERIFY_BAD_DUMP:-}" ] || exit 1
             printf '%s\n' 'pg_restore -l' >> "$VERIFY_EVENTS" ;;
           'postgres sh -c pg_restore '*)
             cat > /dev/null
@@ -324,7 +325,16 @@ case $1 in
   *) fail "未模拟的 Docker 调用：$*" ;;
 esac
 DOCKER
-chmod 755 "$work/bin/docker"
+cat > "$work/bin/df" <<'DF'
+#!/bin/sh
+[ "$1" = -Pk ] || exit 1
+printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+case "${VERIFY_FREE_KIB:-4194304}" in
+  error) exit 1 ;;
+  *) printf 'fixture 8388608 4194304 %s 50%% /\n' "${VERIFY_FREE_KIB:-4194304}" ;;
+esac
+DF
+chmod 755 "$work/bin/docker" "$work/bin/df"
 export PATH="$work/bin:$PATH"
 
 write_env() {
@@ -410,7 +420,7 @@ assert_tags() {  # assert_tags <version> <image ID>: both names of the version p
 setup_install upgrade-check "$old_version"
 cp -R "$install" "$scenario/before"
 check_files() {
-  sh "$pkg/install.sh" upgrade-check --dir "$install" --bundle "$scenario/platform.tar.gz" > "$output" 2>&1
+  sh "$pkg/install.sh" upgrade-check --dir "$install" --bundle "$scenario/platform.tar.gz" "$@" > "$output" 2>&1
 }
 make_bundle() {
   printf '[{"RepoTags":["picus/picus:%s"]}]\n' "$1" > "$scenario/manifest.json"
@@ -418,6 +428,17 @@ make_bundle() {
 }
 make_bundle "$VERIFY_VERSION"
 check_files || fail '完整匹配的镜像包应通过文件预检'
+VERIFY_FREE_KIB=2048 check_files --min-free-mib 2 || fail '可用空间刚好达到下限时应通过'
+if VERIFY_FREE_KIB=2047 check_files --min-free-mib 2; then fail '少 1 KiB 仍通过空间预检'; fi
+if VERIFY_FREE_KIB=error check_files; then fail '无法读取空间仍通过预检'; fi
+for bad in 0 01 -1 1.2 1000000000; do
+  if check_files --min-free-mib "$bad"; then fail "接受了无效空间下限 $bad"; fi
+done
+if VERIFY_FREE_KIB=1048575 sh "$pkg/install.sh" upgrade --dir "$install" --yes > "$output" 2>&1; then
+  fail '正式升级跳过了默认空间下限'
+fi
+[ ! -s "$VERIFY_LOG" ] || fail '空间不足仍调用了 Docker'
+printf '%s\n' '通过：升级预检和正式升级均核对可用空间，参数无效或读盘失败时阻断'
 assert_unchanged
 mkdir "$install/.restore.lock"
 if check_files; then fail '恢复锁未阻止预检'; fi
@@ -442,7 +463,7 @@ if ! VERIFY_LINEAGE=ok VERIFY_LOKI_AT_START="$scenario/loki-at-start.yaml" \
   sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '升级失败'
 fi
-upgrade_events=$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'up --no-start' labels 'up -d')
+upgrade_events=$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'pg_restore -l' 'up --no-start' labels 'up -d')
 assert_events "$upgrade_events"
 sed -e 's/retention_period: 168h/retention_period: 720h/' -e 's/retention_enabled: true/retention_enabled: false/' \
   "$pkg/config/loki.yaml" > "$scenario/loki-expected.yaml"
@@ -523,6 +544,11 @@ printf '%s\n' '通过：同版本、同一镜像的重装照常完成'
 
 upgrade_then() {  # upgrade_then <scenario name>: an upgrade from the old version, then its tags pointed elsewhere
   setup_install "$1" "$old_version"
+  if [ "$1" = rollback-image ]; then
+    mkdir -p "$VERIFY_DATA_ROOT/picus/skills/existing"
+    printf '%s\n' 'old skill content' > "$VERIFY_DATA_ROOT/picus/skills/existing/SKILL.md"
+    cp -R "$VERIFY_DATA_ROOT/picus" "$scenario/old-data"
+  fi
   if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
     fail '升级失败'
   fi
@@ -537,9 +563,30 @@ upgrade_then() {  # upgrade_then <scenario name>: an upgrade from the old versio
 
 upgrade_then rollback-image
 pre_upgrade=$(cat "$install/previous/BACKUP")
-mkdir -p "$scenario/old-data/skills/existing" "$VERIFY_DATA_ROOT/picus/skills/existing" "$VERIFY_DATA_ROOT/picus/skills/added"
-printf '%s\n' 'old skill content' > "$scenario/old-data/skills/existing/SKILL.md"
-tar -C "$scenario/old-data" -cf "$pre_upgrade/picus-data.tar" .
+[ -s "$install/previous/BACKUP.sha256" ] || fail '升级未保存回退校验清单'
+reject_damaged_backup() {
+  if sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
+    fail "回退未拒绝$1"
+  fi
+  assert_events ''
+  [ -d "$install/previous" ] && [ "$(cat "$install/VERSION")" = "$VERIFY_VERSION" ] || fail '拒绝回退后现场发生变化'
+}
+cp "$pre_upgrade/db.dump" "$scenario/good.dump"
+printf 'corrupt' >> "$pre_upgrade/db.dump"
+reject_damaged_backup '损坏的数据库备份'
+cp "$scenario/good.dump" "$pre_upgrade/db.dump"
+mv "$install/previous/BACKUP.sha256" "$scenario/saved.sha256"
+reject_damaged_backup '缺少校验清单的新版备份'
+mv "$scenario/saved.sha256" "$install/previous/BACKUP.sha256"
+printf 'extra' > "$pre_upgrade/catalog.d/untracked.yaml"
+reject_damaged_backup '备份目录多出的规则'
+rm "$pre_upgrade/catalog.d/untracked.yaml"
+cp "$install/application.yaml" "$scenario/current.yaml"
+sed '/^database:/a\  host: external.invalid' "$scenario/current.yaml" > "$install/application.yaml"
+reject_damaged_backup '数据库类型不一致'
+cp "$scenario/current.yaml" "$install/application.yaml"
+printf '%s\n' '通过：回退前检查摘要、文件集合和内外置库兼容性，拒绝后可修复并重试'
+mkdir -p "$VERIFY_DATA_ROOT/picus/skills/added"
 printf '%s\n' 'new skill content' > "$VERIFY_DATA_ROOT/picus/skills/existing/SKILL.md"
 printf '%s\n' 'extra file' > "$VERIFY_DATA_ROOT/picus/skills/existing/extra"
 printf '%s\n' 'added skill content' > "$VERIFY_DATA_ROOT/picus/skills/added/SKILL.md"
@@ -628,24 +675,29 @@ if sh "$install/install.sh" rollback --yes > "$output" 2>&1; then fail '已切�
 grep -Fq '继续：' "$output" && grep -Fq '复原：' "$output" || fail '已切换时缺少继续或复原指引'
 printf '%s\n' '通过：启动后容器镜像与升级前不符时，回退报失败'
 
-# Without a picus container the image before the upgrade is unknown: the upgrade goes on, but says so, and
-# the rollback refuses rather than guess.
-setup_install upgrade-no-container "$old_version"
-rm "$VERIFY_IMAGES/container"
-if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
-  fail '没有 picus 容器时升级失败'
+for missing in container image; do
+  setup_install "upgrade-no-$missing" "$old_version"
+  if [ "$missing" = container ]; then rm "$VERIFY_IMAGES/container"; else : > "$VERIFY_IMAGES/ids"; fi
+  cp -R "$install" "$scenario/before"
+  if VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes > "$output" 2>&1; then
+    fail "原容器或镜像不可用时不应升级：$missing"
+  fi
+  grep -Fq '镜像' "$output" || fail '缺少恢复原镜像提示'
+  assert_unchanged
+  assert_events ''
+done
+printf '%s\n' '通过：原容器或镜像不可用时升级在加载新镜像前停止'
+
+setup_install invalid-dump "$old_version"
+mkdir "$install/previous"
+printf 'existing' > "$install/previous/sentinel"
+if VERIFY_BAD_DUMP=1 VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes > "$output" 2>&1; then
+  fail 'pg_restore 无法读取升级备份时仍完成升级'
 fi
-grep -Fq '读不到当前 picus 容器的镜像 ID' "$output" || fail '没有 picus 容器时升级没有提示'
-[ "$(cat "$install/previous/IMAGE_ID")" = unknown ] || fail '没有 picus 容器时 previous/IMAGE_ID 应记为 unknown'
-cp -R "$install" "$scenario/before"
-: > "$VERIFY_EVENTS"
-if sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
-  fail '升级前镜像未知时回退应被拒绝'
-fi
-grep -Fq '不能自动回退' "$output" || fail '升级前镜像未知时回退缺少说明'
-assert_unchanged
-assert_events ''
-printf '%s\n' '通过：升级前镜像未知时升级照常、回退拒绝'
+grep -Fxq pg_dump "$VERIFY_EVENTS" || fail '未模拟升级备份'
+[ "$(cat "$install/previous/sentinel")" = existing ] && [ "$(cat "$install/VERSION")" = "$old_version" ] ||
+  fail '备份验证失败破坏了上次回退点'
+printf '%s\n' '通过：备份不可解析时保留当前版本和已有回退点'
 
 reject_upgrade() {  # reject_upgrade <scenario name> <installed version> <description>
   setup_install "$1" "$2"
