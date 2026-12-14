@@ -13,14 +13,69 @@ sleep() {
   [ "$1" = 45 ] || exit 90
   tick=$((tick + 1))
 }
+app_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+pg_id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+df() {
+  [ "$#" = 2 ] && [ "$1" = -Pk ] && [ "$2" = "/lab data" ] || return 91
+  fs=/dev/test
+  case "$tick" in 1) free=1234;; 2) free=0;; 3) free=8888;; *) free=2048;; esac
+  case "$fault:$tick" in
+    disk_error:2) return 9;;
+    disk_empty:2) return 0;;
+    disk_bad:2) free=-10;;
+    remount:2) fs=/dev/other;;
+  esac
+  echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+  echo "$fs 10000 $((10000 - free)) $free 80% /lab data"
+}
 docker() {
+  case "$1" in
+    inspect)
+      [ "$6" = picus ] && [ "$7" = pg ] || return 92
+      status=running
+      started=2026-12-14T01:02:03.456789123Z
+      case "$fault:$tick" in
+        stopped:2) status=exited;;
+        replaced:2) app_id=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc;;
+        db_replaced:2) pg_id=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd;;
+        restart:2) started=2026-12-14T01:03:00Z;;
+        no_id:1) app_id='';;
+        no_time:1) started='';;
+        same:1) pg_id=$app_id;;
+        inspect_error:1) return 18;;
+      esac
+      echo "$app_id $status $started"
+      [ "$fault" != no_pg ] || return 0
+      echo "$pg_id running 2026-12-13T01:02:03Z"
+      return 0;;
+    stats)
+      [ "$5" = "$app_id" ] || return 93
+      case "$fault:$tick" in
+        empty:2) return 0;;
+        malformed:2) echo '-- / --';;
+        no_cpu:2) echo '-- 1MiB / 2GiB';;
+        no_memory:2) echo '0.00% -- / 2GiB';;
+        no_limit:2) echo '0.00% 0B / 0B';;
+        negative:2) echo '-1.00% 4MiB / 2GiB';;
+        multi:2) printf '1%% 4MiB / 2GiB\n2%% 1MiB / 2GiB\n';;
+        stats_error:2) echo '1% 2MiB / 2GiB'; return 8;;
+        *:1) echo '0.00% 0B / 2GiB';;
+        *:2) echo '175.50% 1.5GiB / 2GiB';;
+        *:3) echo '1.25% 256MiB / 2GiB';;
+        *) echo '4.55% 1536KiB / 2GiB';;
+      esac
+      return 0;;
+    exec) ;;
+    *) return 94;;
+  esac
   cat >/dev/null
   echo "sample=$tick mode=$9" >&2
   device=101
   agent=201
   case "$fault:$tick" in
     device:3) device=301;;
-    agent:3) agent=401;;
+    agent:3|final_agent:4) agent=401;;
+    truncated:1) echo all_fresh=t; return 0;;
     query:3) return 17;;
   esac
   echo "hadoop101 id=$device agent=$agent matches=1"
@@ -42,10 +97,55 @@ def run_check(*args, fault=""):
                           capture_output=True, timeout=15, env=dict(os.environ, fault=fault))
 
 
+class ResourceTest(unittest.TestCase):
+    args = ("resources", "pg", "rc.28", "4", "picus", "/lab data")
+
+    def test_resource_trends(self):
+        result = run_check(*self.args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.count("mode=collection"), 4)
+        lines = result.stdout.splitlines()
+        self.assertEqual([s for s in lines if s.startswith("resources ")], [
+            "resources cpu_pct=0.00 memory_mib=0.00 disk_available_kib=1234",
+            "resources cpu_pct=175.50 memory_mib=1536.00 disk_available_kib=0",
+            "resources cpu_pct=1.25 memory_mib=256.00 disk_available_kib=8888",
+            "resources cpu_pct=4.55 memory_mib=1.50 disk_available_kib=2048",
+        ])
+        self.assertEqual(lines[-1], "resource_summary cpu_pct_start=0.00 cpu_pct_end=4.55 cpu_pct_peak=175.50 "
+                         "memory_mib_start=0.00 memory_mib_end=1.50 memory_mib_peak=1536.00 "
+                         "disk_available_kib_start=1234 disk_available_kib_end=2048 "
+                         "disk_available_kib_peak=8888 disk_available_kib_min=0")
+
+    def test_no_summary_when_observation_breaks(self):
+        for fault in ["truncated", "no_id", "no_time", "same", "no_pg", "inspect_error", "stopped", "replaced",
+                      "db_replaced", "restart", "empty", "malformed", "no_cpu", "no_memory", "no_limit",
+                      "negative", "multi", "stats_error", "disk_error", "disk_empty", "disk_bad", "remount",
+                      "agent", "stale", "query"]:
+            with self.subTest(fault=fault):
+                result = run_check(*self.args, fault=fault)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("resource_summary", result.stdout)
+                self.assertNotIn("round=4/4", result.stdout)
+
+    def test_last_identity_precedes_summary(self):
+        result = run_check(*self.args, fault="final_agent")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("round=4/4", result.stdout)
+        self.assertNotIn("resource_summary", result.stdout)
+
+    def test_invalid_arguments(self):
+        for tail in [(), ("picus",), ("-bad", "/"), ("pg", "/"), ("picus", "relative"), ("picus", "/", "more")]:
+            with self.subTest(tail=tail):
+                result = run_check(*self.args[:4], *tail)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertNotIn("sample=", result.stderr)
+
+
 class SamplingTest(unittest.TestCase):
     def test_soak(self):
         result = run_check("soak", "pg", "rc.25", "4")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("resources ", result.stdout)
         self.assertEqual(result.stderr.splitlines(), [f"sample={i} mode=collection" for i in range(1, 5)])
         self.assertEqual([s for s in result.stdout.splitlines() if s.startswith("round=")],
                          [f"round={i}/4" for i in range(1, 5)])
