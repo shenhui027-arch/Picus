@@ -133,6 +133,19 @@ check_licenses() {
 step deps/licenses check_licenses
 # With the development stack's settings, and layered the way install.sh layers it (placeholder values):
 # this only checks that the files are well formed.
+check_lab_preview() {
+  local config
+  config=$(docker compose -f tools/lab-preview.compose.yaml --env-file tools/lab-preview.env --profile fixtures config --format json) || return 1
+  node -e '
+    const {services} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const rc = services.app.image.match(/-rc\.(\d+)$/)?.[1];
+    if (!rc || Object.values(services).some(s => !s.container_name?.startsWith("picus-rc" + rc + "-"))) {
+      console.error("预览容器名称与平台镜像的 RC 版本不一致");
+      process.exit(1);
+    }
+  ' <<< "$config"
+}
+step lab/preview check_lab_preview
 step deploy/config docker compose -f deploy/compose.yaml --env-file deploy/config/dev/compose.env config -q
 step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=0.0.0 DATA_ROOT=/x docker compose -f deploy/compose.yaml \
   -f deploy/compose.release.yaml -f deploy/compose.external-observability.yaml -f deploy/compose.datadir.yaml config -q
