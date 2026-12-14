@@ -2,7 +2,7 @@
 # Run locally on an approved lab host. No SSH, writes, restarts or credential output.
 set -eu
 usage() {
-  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container] | continuity|collection postgres-container expected-edge-version | recovery postgres-container expected-edge-version hadoop10[123]" >&2
+  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container] | continuity|collection postgres-container expected-edge-version | recovery postgres-container expected-edge-version hadoop10[123] | soak postgres-container expected-edge-version rounds" >&2
   exit 2
 }
 
@@ -33,11 +33,20 @@ case "${1:-}" in
       printf '%s\n' "$response" | grep -Eq "$pattern" || { echo "Unexpected Picus response at $path" >&2; exit 1; }
     done
     ;;
-  heartbeats|continuity|collection|recovery)
+  heartbeats|continuity|collection|recovery|soak)
     recovering=''
+    soaking=''
+    rounds=2
     if [ "$1" = recovery ]; then
       [ "$#" = 4 ] || usage
       case "$4" in hadoop10[123]) recovering=$4;; *) usage;; esac
+      set -- collection "$2" "$3"
+    elif [ "$1" = soak ]; then
+      [ "$#" = 4 ] || usage
+      rounds=$4
+      case "$rounds" in ''|0*|*[!0-9]*|?????*) usage;; esac
+      [ "$rounds" -ge 2 ] && [ "$rounds" -le 1921 ] || usage
+      soaking=1
       set -- collection "$2" "$3"
     fi
     version=''
@@ -51,7 +60,11 @@ case "${1:-}" in
     db=${2-postgres}
     case "$db" in ''|-*|*[!a-zA-Z0-9_.-]*) usage;; esac
     mode=$1
+    round=1
     sample() {
+    if [ -n "$soaking" ]; then
+      printf 'round=%s/%s\n' "$round" "$rounds"
+    fi
     result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v expected="$1" -v mode="$2" -v recovering="$3"' sh "$version" "$mode" "$recovering" <<'SQL'
 \set ON_ERROR_STOP on
 BEGIN READ ONLY;
@@ -65,8 +78,11 @@ host AS (
              AND (a.metrics->>'at')::timestamptz > now() - interval '45 seconds'
              AND (a.metrics->>'at')::timestamptz <= now()
              AND jsonb_typeof(a.metrics->'cpu_percent') = 'number'
+             AND a.metrics->'cpu_percent' BETWEEN '0'::jsonb AND '100'::jsonb
              AND jsonb_typeof(a.metrics->'memory_percent') = 'number'
-             AND jsonb_typeof(a.metrics->'disk_percent') = 'number', false)) AS sampled
+             AND a.metrics->'memory_percent' BETWEEN '0'::jsonb AND '100'::jsonb
+             AND jsonb_typeof(a.metrics->'disk_percent') = 'number'
+             AND a.metrics->'disk_percent' BETWEEN '0'::jsonb AND '100'::jsonb, false)) AS sampled
   FROM devices d JOIN edge_agents a ON a.device_id = d.id AND a.runtime = 'host'
   JOIN expected e ON e.name = d.name
   WHERE :'mode' = 'collection'
@@ -118,10 +134,13 @@ SQL
     if [ "$1" != heartbeats ]; then
       # Non-overlapping freshness windows require every heartbeat to advance.
       ids=$(identities)
-      sleep 45
-      sample
-      [ "$ids" = "$(identities)" ] ||
-        { echo 'Device identity changed between samples' >&2; exit 1; }
+      while [ "$round" -lt "$rounds" ]; do
+        sleep 45
+        round=$((round + 1))
+        sample
+        [ "$ids" = "$(identities)" ] ||
+          { echo 'Device identity changed between samples' >&2; exit 1; }
+      done
     fi
     ;;
   *) usage;;
