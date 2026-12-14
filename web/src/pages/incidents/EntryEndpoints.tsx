@@ -8,10 +8,17 @@ import { formatNumber } from '../../lib/format';
 import { fetchApmCoverage, fetchApmEndpoints, type ApmCoverage, type ApmRedRow, type ApmServiceSelector } from '../telemetry/apmApi';
 import { formatPercent } from '../telemetry/common';
 import type { ImpactEntry } from './api';
+import { DownstreamSamples } from './DownstreamSamples';
 
 const pageSize = 5;
 const step = 300;
+const minimum = 100;
 type Reading = Pick<ApmRedRow, 'labels' | 'requests' | 'error_rate'>;
+
+function estimate(row?: Reading) {
+  return row?.requests == null || row.error_rate == null
+    ? null : { requests: row.requests, rate: row.error_rate, failures: Math.round(row.requests * row.error_rate) };
+}
 
 export function compareEndpoints(before: Reading[], after: Reading[]) {
   // Each response groups one service identity by span_name. Never sum overlapping lists.
@@ -19,10 +26,20 @@ export function compareEndpoints(before: Reading[], after: Reading[]) {
   const left = index(before);
   const right = index(after);
   return [...new Set([...right.keys(), ...left.keys()])].filter(name => name?.trim()).map(name => {
+    const prior = left.get(name);
     const current = right.get(name);
-    const failures = current?.requests == null || current.error_rate == null
-      ? null : Math.round(current.requests * current.error_rate);
-    return { name, before: left.get(name), after: current, failures };
+    const base = estimate(prior);
+    const next = estimate(current);
+    const low = base && next && Math.min(base.requests, next.requests) < minimum;
+    const change = base && next && !low ? {
+      failures: next.failures - base.failures,
+      requests: Math.round(next.requests) - Math.round(base.requests),
+      points: (next.rate - base.rate) * 100,
+    } : null;
+    return {
+      name, before: prior, after: current, baseline: base?.failures ?? null, failures: next?.failures ?? null,
+      reason: !base ? 'noBaseline' : !next ? 'noCurrent' : low ? 'low' : null, change,
+    };
   }).sort((a, b) => (b.failures ?? -1) - (a.failures ?? -1)
     || (b.after?.requests ?? -1) - (a.after?.requests ?? -1));
 }
@@ -55,17 +72,24 @@ function EndpointComparison({ entry, start }: Props) {
     retry: false,
   })) });
   const [before, after] = queries;
-  const rows = compareEndpoints(before.data?.items ?? [], after.data?.items ?? []);
+  const pending = queries.some(q => q.isPending);
+  const rows = pending ? [] : compareEndpoints(before.isSuccess ? before.data.items : [], after.isSuccess ? after.data.items : []);
   const missing = <MissingValue label={t('group.red.missing')} />;
-  const sample = (row?: Reading) => row && (
-    <>{row.requests == null ? missing : formatNumber(row.requests, { maximumFractionDigits: 0 })}
+  const sample = (row: Reading | undefined, failures: number | null) => row && (
+    <>
+      <strong className="block text-fg">{failures == null ? missing : formatNumber(failures)}</strong>
+      <span className="block text-muted">{row.requests == null ? missing : formatNumber(Math.round(row.requests))}</span>
       <span className="block text-muted">{row.error_rate == null ? missing : formatPercent(row.error_rate)}</span>
     </>
   );
-  const heading = (period: string) => <>{period}<span className="block">{t('group.endpoints.sample')}</span></>;
+  const signed = (value: number) => formatNumber(value, { signDisplay: 'exceptZero', maximumFractionDigits: 2 });
+  const heading = (period: string) => (
+    <>{period}<span className="block">{t('group.endpoints.failures')}</span>
+      <span className="block">{t('group.endpoints.sample')}</span></>
+  );
   return (
     <div className="mt-1 space-y-1 tabular-nums">
-      {queries.some(q => q.isPending) && <div role="status">{t('group.red.loading')}</div>}
+      {pending && <div role="status">{t('group.red.loading')}</div>}
       {queries.map((q, i) => q.isError && (
         <button type="button" key={i} className="block text-accent-fg hover:underline" disabled={q.isFetching}
           onClick={() => void q.refetch()}>{t(i ? 'group.red.after' : 'group.red.before')} · {t('group.red.retry')}</button>
@@ -75,18 +99,24 @@ function EndpointComparison({ entry, start }: Props) {
       {queries.some(q => q.data?.truncated) && <p className="my-1">{t('group.endpoints.limited')}</p>}
       {rows.length > 0 && (
         <>
-          <p className="my-1 text-muted">{t('group.endpoints.hint')}</p>
+          <p className="my-1 text-muted">{t('group.endpoints.hint')} {t('group.red.estimateNote')}</p>
           <ComparisonTable aria-label={t('group.endpoints.title')} metric={t('group.endpoints.endpoint')}
             before={heading(t('group.red.before'))} after={heading(t('group.red.after'))}
-            change={t('group.endpoints.failures')} missing={missing}
+            change={heading(t('group.red.change'))} missing={missing}
             rows={rows.slice(0, visible).map(row => ({
-              key: row.name, before: sample(row.before), after: sample(row.after),
+              key: row.name, before: sample(row.before, row.baseline), after: sample(row.after, row.failures),
               label: <button type="button" aria-expanded={selected === row.name}
                 aria-controls={selected === row.name ? panel : undefined}
                 aria-label={t('group.trace.inspect', { name: row.name })}
-                className="text-start text-accent-fg hover:underline aria-expanded:underline [overflow-wrap:anywhere]"
+                className="min-h-8 text-start text-accent-fg hover:underline aria-expanded:underline [overflow-wrap:anywhere]"
                 onClick={() => select(selected === row.name ? undefined : row.name)}>{row.name}</button>,
-              change: row.failures == null ? null : formatNumber(row.failures),
+              change: row.change ? (
+                <>
+                  <strong className="block text-fg">{signed(row.change.failures)}</strong>
+                  <span className="block font-normal text-muted">{signed(row.change.requests)}</span>
+                  <span className="block font-normal text-muted">{t('group.red.points', { value: signed(row.change.points) })}</span>
+                </>
+              ) : <span className="font-normal text-muted">{t(`group.endpoints.${row.reason}`, { minimum })}</span>,
             }))} />
           {selected && rows.some(row => row.name === selected) && (
             <TraceSample id={panel} selector={{ ...selector, endpoint: selected }} start={start} />
@@ -120,7 +150,7 @@ function TraceSample({ id, selector, start }: { id: string; selector: ApmService
   const data = query.data;
   const counts = data && traceCounts(data);
   return (
-    <section id={id} className="incident-endpoint-traces space-y-1 border-b border-line py-2" aria-live="polite">
+    <section id={id} className="incident-endpoint-traces [overflow-wrap:anywhere] space-y-1 border-b border-line py-2" aria-live="polite">
       <h4 className="m-0 font-semibold text-fg">{t('group.trace.title', { name: selector.endpoint })}</h4>
       {query.isPending && <span role="status">{t('group.red.loading')}</span>}
       {query.isError && <button type="button" className="text-accent-fg hover:underline" disabled={query.isFetching}
@@ -135,20 +165,7 @@ function TraceSample({ id, selector, start }: { id: string; selector: ApmService
             { label: t('devices:history.incompleteTrace'), value: data.partial_traces },
             { label: t('devices:history.unavailable'), value: data.traces_unavailable },
           ]} />
-          {data.downstream.length > 0 && (
-            <details>
-              <summary className="cursor-pointer text-accent-fg">{t('group.trace.downstream')}</summary>
-              <ul className="m-0 list-none p-0">
-                {data.downstream.map(item => (
-                  <li key={JSON.stringify([item.service, item.connection_type])} className="flex flex-wrap justify-between gap-x-2">
-                    <span>{item.service} · {item.connection_type}</span>
-                    <span>{t('group.trace.seen', { traces: item.traces })}</span>
-                  </li>
-                ))}
-              </ul>
-              {data.downstream_truncated && <p>{t('group.trace.limited')}</p>}
-            </details>
-          )}
+          <DownstreamSamples data={data} />
           <p className="text-muted">
             {t(data.search_limit_reached ? 'telemetry:apm.traceMatchesLimited' : 'telemetry:apm.traceMatches', { traces: data.traces_found })}
             {' · '}{t('group.trace.caution')}
