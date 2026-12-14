@@ -53,8 +53,9 @@ usage() {
              [--version 版本] [--skip-checks] [--wait-timeout 秒]
   apply      [--dir 目录] [--wait-timeout 秒]               改完 application.yaml 或 catalog.d 后执行
   catalog-check [--dir 目录]                               只校验 catalog.d（现场补充目录），不重启
-  upgrade-check [--dir 目录] [--bundle 离线镜像包]  只读核对升级文件，不调用 Docker
-  upgrade    [--dir 目录] [--bundle 离线镜像包] [--yes] [--wait-timeout 秒]   从新版本的发布包里运行
+  upgrade-check [--dir 目录] [--bundle 离线镜像包] [--min-free-mib MiB]  只读核对升级文件和磁盘空间，不调用 Docker
+  upgrade    [--dir 目录] [--bundle 离线镜像包] [--min-free-mib MiB] [--yes] [--wait-timeout 秒]
+             从新版本的发布包里运行，升级所需可用磁盘空间默认 1024 MiB
   rollback   [--dir 目录] [--yes] [--wait-timeout 秒]        撤销最近一次 upgrade
   backup     [--dir 目录] [--to 备份目录] [--keep 个数]
   restore    <备份目录> [--full] [--dir 目录] [--yes] [--no-safety-backup] [--wait-timeout 秒]
@@ -1272,6 +1273,40 @@ cmd_apply() {
   say "已应用 $DIR/application.yaml。访问地址：$(access_url)"
 }
 
+check_upgrade_space() {
+  backup_disk=$DIR/backups/upgrade
+  while [ ! -e "$backup_disk" ] && [ ! -L "$backup_disk" ]; do backup_disk=$(dirname "$backup_disk"); done
+  [ -d "$backup_disk" ] || die "升级备份路径的上级 $backup_disk 不是可用目录。"
+  backup_fs=""
+  for disk in "$backup_disk" "$DIR"; do
+    disk_usage=$(LC_ALL=C df -Pk "$disk" 2> /dev/null) || die "无法读取 $disk 的可用磁盘空间。"
+    disk_info=$(printf '%s\n' "$disk_usage" | awk '
+      NR == 2 && NF >= 6 && $4 ~ /^-?[0-9]+$/ {
+        printf "%.0f %s", int($4 / 1024), $1
+        for (i = 6; i <= NF; i++) printf " %s", $i
+        print ""
+      }') || die "无法解析 $disk 的可用磁盘空间。"
+    [ -n "$disk_info" ] || die "无法解析 $disk 的可用磁盘空间。"
+    disk_fs=${disk_info#* }
+    [ "$disk_fs" != "$backup_fs" ] || continue
+    backup_fs=$disk_fs
+    available_mib=${disk_info%% *}
+    [ "$available_mib" -ge "$MIN_FREE_MIB" ] ||
+      die "升级所需空间不足：$disk 可用 $available_mib MiB，要求至少 $MIN_FREE_MIB MiB。"
+    say "升级磁盘空间：$disk 可用 $available_mib MiB，要求至少 $MIN_FREE_MIB MiB。"
+  done
+}
+
+# Rebuild the manifest from the backup itself, never from paths supplied by a saved manifest.
+upgrade_backup_hashes() (
+  [ ! -L "$1" ] && cd "$1" || exit 1
+  links=$(find . -type l -print) || exit 1
+  [ -z "$links" ] || exit 1
+  hashes=$(find . -type f -exec sha256sum {} +) || exit 1
+  [ -n "$hashes" ] || exit 1
+  printf '%s\n' "$hashes" | LC_ALL=C sort -k 2
+)
+
 check_upgrade_files() {
   need_version
   need_install
@@ -1305,6 +1340,7 @@ check_upgrade_files() {
   fi
   verify_pkg
   verify_bundle
+  check_upgrade_space
 }
 
 read_upgrade_manifest() {
@@ -1328,7 +1364,17 @@ cmd_upgrade_check() {
 
 cmd_upgrade() {
   check_upgrade_files
-  upgrade_db_host=$(database_host "$from" "$DIR/application.yaml") || exit 1
+  # Rollback needs the actual image even if a version tag has moved.
+  before_image=$(container_image) || before_image=""
+  case $before_image in
+    sha256:?*) ;;
+    *) die "读不到当前 picus 容器的镜像 ID。请先恢复旧容器，再执行 upgrade。" ;;
+  esac
+  if ! inspected_image=$(docker image inspect -f '{{.Id}}' "$before_image" 2> /dev/null) ||
+    [ "$inspected_image" != "$before_image" ]; then
+    die "无法确认升级前的平台镜像 $before_image。请重新加载原镜像并恢复旧容器，再执行 upgrade。"
+  fi
+  upgrade_db_host=$(database_host "$before_image" "$DIR/application.yaml") || exit 1
   if [ "$upgrade_db_host" = postgres ]; then
     pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
     check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
@@ -1336,17 +1382,6 @@ cmd_upgrade() {
   else
     warn "数据库为外置，升级前请自行备份；本次升级无法自动回退数据库。"
     say "开始前会先把平台数据卷备份到 $DIR/backups/upgrade。"
-  fi
-  # The image running now goes into previous/, so a rollback starts this very program again, whatever its
-  # version's tag points to by then.
-  before_image=$(container_image) || before_image=""
-  [ -n "$before_image" ] ||
-    warn "读不到当前 picus 容器的镜像 ID（容器不存在？）。升级照常进行，但之后不能自动 rollback。"
-  # A reinstall of the same version only takes the same build: its tag is about to be repointed, and a later
-  # rollback could not tell the two apart. Without a container, the build the tag names is the installed one.
-  installed_image=""
-  if [ "$from" = "$VERSION" ]; then
-    installed_image=${before_image:-$(installed_build)}
   fi
   if [ ! -f "$DIR/config/loki.yaml" ]; then
     warn "按安装包默认配置，Loki 将启用 7 天日志保留，更早的日志会在首次清理时删除；如需更长，先修改安装包里的 config/loki.yaml 再执行升级。修改后请按部署手册更新该文件在 SHA256SUMS 中的校验和。"
@@ -1358,18 +1393,33 @@ cmd_upgrade() {
     docker load -i "$BUNDLE"
   fi
   platform_image "$(env_get IMAGE_REGISTRY)"
-  refuse_other_build "$installed_image"
+  if [ "$from" = "$VERSION" ]; then
+    refuse_other_build "$before_image"
+  fi
   # The new version checks application.yaml before anything changes.
   render "$VERSION" "$DIR/.compose.env.next"
   ENVF=$DIR/.compose.env.next
   prepare_images
   ENVF=$DIR/.compose.env
   do_backup "$DIR/backups/upgrade" upgrade "$upgrade_db_host" || die "备份失败，升级已中止，什么都没有改动。"
+  [ -s "$BACKUP_PATH/application.yaml" ] || die "升级备份 $BACKUP_PATH 的 application.yaml 缺失或为空。"
+  printf '%s' "$from" | cmp -s "$BACKUP_PATH/VERSION" - ||
+    die "升级备份 $BACKUP_PATH 的 VERSION 与当前版本 $from 不符。"
+  [ -f "$BACKUP_PATH/picus-data.tar" ] && tar -tf "$BACKUP_PATH/picus-data.tar" > /dev/null ||
+    die "升级备份 $BACKUP_PATH 的 picus-data.tar 无法解析。"
   if [ "$upgrade_db_host" = postgres ]; then
+    [ -f "$BACKUP_PATH/db.dump" ] && [ -s "$BACKUP_PATH/db.dump" ] &&
+      [ ! -e "$BACKUP_PATH/EXTERNAL_DATABASE" ] &&
+      pg 'pg_restore -l' < "$BACKUP_PATH/db.dump" > /dev/null ||
+      die "升级备份 $BACKUP_PATH 的数据库备份缺失、无法解析或数据库类型不符。"
     rollback_note="它会用 $BACKUP_PATH 恢复数据库和平台数据卷，并换回旧版本的文件。升级之后写入的数据会丢失。"
   else
+    [ -f "$BACKUP_PATH/EXTERNAL_DATABASE" ] && [ ! -e "$BACKUP_PATH/db.dump" ] ||
+      die "升级备份 $BACKUP_PATH 的外置数据库标记或备份内容不符。"
     rollback_note="它会还原平台数据卷和旧版本文件。请先用外置 PostgreSQL 的升级前备份自行还原数据库。"
   fi
+  backup_hashes=$(upgrade_backup_hashes "$BACKUP_PATH") ||
+    die "无法生成升级备份 $BACKUP_PATH 的校验清单。请检查备份内是否有符号链接或不可读的文件。"
 
   # previous/ is what rollback needs: the old files, the old version and the backup taken just now.
   rm -rf "$DIR/previous.tmp"
@@ -1386,7 +1436,9 @@ cmd_upgrade() {
   printf '%s\n' "$from" > "$DIR/previous.tmp/VERSION"
   printf '%s\n' "$BACKUP_PATH" > "$DIR/previous.tmp/BACKUP"
   [ "$upgrade_db_host" = postgres ] || : > "$DIR/previous.tmp/EXTERNAL_DATABASE"
-  printf '%s\n' "${before_image:-unknown}" > "$DIR/previous.tmp/IMAGE_ID"
+  printf '%s\n' "$before_image" > "$DIR/previous.tmp/IMAGE_ID"
+  printf '%s\n' "$backup_hashes" > "$DIR/previous.tmp/BACKUP.sha256"
+  printf '%s\n' 1 > "$DIR/previous.tmp/BACKUP_FORMAT"
   rm -rf "$DIR/previous"
   mv "$DIR/previous.tmp" "$DIR/previous"
   FAIL_HINT="升级没有完成。回到 $from：
@@ -1419,6 +1471,24 @@ cmd_rollback() {
   bk=$(head -n 1 "$prev/BACKUP")
   to=$(head -n 1 "$prev/VERSION" | tr -d ' \r\n')
   current=$(installed_version)
+  backup_format=$prev/BACKUP_FORMAT
+  backup_manifest=$prev/BACKUP.sha256
+  verified_backup=""
+  if [ -e "$backup_format" ] || [ -L "$backup_format" ] ||
+    [ -e "$backup_manifest" ] || [ -L "$backup_manifest" ]; then
+    [ -f "$backup_format" ] && [ ! -L "$backup_format" ] &&
+      [ -f "$backup_manifest" ] && [ ! -L "$backup_manifest" ] ||
+      die "升级快照的备份格式或校验清单不完整。"
+    printf '%s\n' 1 | cmp -s "$backup_format" - || die "升级快照的备份格式无法识别。"
+    [ -n "$bk" ] || die "升级快照未记录升级备份路径。"
+    backup_hashes=$(upgrade_backup_hashes "$bk") ||
+      die "无法读取升级备份 $bk 的校验内容。请检查备份内是否有符号链接或不可读的文件。"
+    printf '%s\n' "$backup_hashes" | cmp -s "$backup_manifest" - ||
+      die "升级备份 $bk 的校验和不匹配。"
+    verified_backup=1
+  else
+    warn "旧版升级快照没有备份校验清单，继续按旧版格式回退。"
+  fi
   # The program goes back by the image the platform ran before the upgrade, not by the version's tag, which
   # a reinstall may have pointed at another build.
   prev_image=$(head -n 1 "$prev/IMAGE_ID" 2> /dev/null | tr -d ' \r\n')
@@ -1430,7 +1500,23 @@ cmd_rollback() {
   current_db_host=$(database_host "$current" "$DIR/application.yaml") || exit 1
   previous_db_host=$(database_host "$prev_image" "$prev/application.yaml") || exit 1
   rollback_db=""
-  if [ "$current_db_host" = postgres ] && [ "$previous_db_host" = postgres ] && [ ! -f "$prev/EXTERNAL_DATABASE" ]; then
+  if [ -n "$verified_backup" ]; then
+    db_type_error="升级备份 $bk 的数据库类型与当前配置、升级前配置或备份标记不一致。"
+    if [ "$previous_db_host" = postgres ]; then
+      [ "$current_db_host" = postgres ] &&
+        [ ! -e "$prev/EXTERNAL_DATABASE" ] && [ ! -L "$prev/EXTERNAL_DATABASE" ] &&
+        [ ! -e "$bk/EXTERNAL_DATABASE" ] && [ -f "$bk/db.dump" ] && [ -s "$bk/db.dump" ] ||
+        die "$db_type_error"
+      rollback_db=1
+    else
+      [ "$current_db_host" != postgres ] &&
+        [ -f "$prev/EXTERNAL_DATABASE" ] && [ ! -L "$prev/EXTERNAL_DATABASE" ] &&
+        [ -f "$bk/EXTERNAL_DATABASE" ] && [ ! -e "$bk/db.dump" ] ||
+        die "$db_type_error"
+    fi
+    [ -s "$bk/application.yaml" ] && [ -f "$bk/picus-data.tar" ] ||
+      die "升级备份 $bk 缺少完整的 application.yaml 或 picus-data.tar。"
+  elif [ "$current_db_host" = postgres ] && [ "$previous_db_host" = postgres ] && [ ! -f "$prev/EXTERNAL_DATABASE" ]; then
     rollback_db=1
     [ -n "$bk" ] && [ -f "$bk/db.dump" ] || die "没有可回退的升级：升级前的备份 $bk 里没有 db.dump。"
   elif [ -n "$bk" ]; then
@@ -1718,8 +1804,8 @@ CMD=${1:-help}
 case $CMD in
   install) ALLOWED="--dir --port --grafana-port --otlp-grpc-port --otlp-http-port --data-dir --no-observability --registry --bundle --project --version --skip-checks --wait-timeout" ;;
   apply | start) ALLOWED="--dir --wait-timeout" ;;
-  upgrade-check) ALLOWED="--dir --bundle" ;;
-  upgrade) ALLOWED="--dir --bundle --yes --wait-timeout" ;;
+  upgrade-check) ALLOWED="--dir --bundle --min-free-mib" ;;
+  upgrade) ALLOWED="--dir --bundle --min-free-mib --yes --wait-timeout" ;;
   rollback) ALLOWED="--dir --yes --wait-timeout" ;;
   backup) ALLOWED="--dir --to --keep" ;;
   restore) ALLOWED="--dir --full --yes --no-safety-backup --wait-timeout" ;;
@@ -1734,7 +1820,7 @@ esac
 OPT_DIR="" PORT="" GRAFANA_PORT="" OTLP_GRPC_PORT="" OTLP_HTTP_PORT="" DATA_ROOT="" NO_OBS="" REGISTRY=""
 BUNDLE="" VERSION="" SKIP_CHECKS="" YES="" TO="" NO_SAFETY="" FOLLOW="" PURGE="" CONFIRM_PURGE=""
 OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300 FULL="" CATALOG_SRC="" CATALOG_KEPT=""
-RESTORED_COUNTS="" EXPECTED_SKILLS=0 VERIFY_FAILED=""
+RESTORED_COUNTS="" EXPECTED_SKILLS=0 VERIFY_FAILED="" MIN_FREE_MIB=1024
 unset PROJECT
 while [ $# -gt 0 ]; do
   case $1 in
@@ -1772,6 +1858,7 @@ while [ $# -gt 0 ]; do
         --confirm-purge) CONFIRM_PURGE=$2 ;;
         --output) OUTPUT=$2 ;;
         --wait-timeout) WAIT_TIMEOUT=$2 ;;
+        --min-free-mib) MIN_FREE_MIB=$2 ;;
       esac
       shift
       ;;
@@ -1794,6 +1881,9 @@ check_text --data-dir "$DATA_ROOT"
 # A leading zero would read as octal in shell arithmetic.
 case $KEEP in '') ;; 0* | *[!0-9]*) bad_usage "--keep 应为正整数：$KEEP" ;; esac
 case $WAIT_TIMEOUT in '' | 0* | *[!0-9]*) bad_usage "--wait-timeout 应为正整数（秒）：$WAIT_TIMEOUT" ;; esac
+case $MIN_FREE_MIB in
+  '' | 0* | *[!0-9]* | ??????????*) bad_usage "--min-free-mib 应为最多 9 位且无前导零的正整数：$MIN_FREE_MIB" ;;
+esac
 if [ -n "${PROJECT:-}" ] && ! printf '%s\n' "$PROJECT" | grep -Eq '^[a-z0-9][a-z0-9_-]*$'; then
   bad_usage "--project 只能用小写字母、数字、- 和 _，并以字母或数字开头：$PROJECT"
 fi
