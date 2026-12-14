@@ -373,8 +373,6 @@
     "title": "Fault group #{{id}}",
     "members_one": "{{count}} incident",
     "members_other": "{{count}} incidents",
-    "related_one": "{{count}} more incident",
-    "related_other": "{{count}} more incidents",
     "more_one": "{{count}} more incident — open any incident to see them all",
     "more_other": "{{count}} more incidents — open any incident to see them all",
     "primary": "Primary",
