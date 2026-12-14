@@ -646,6 +646,43 @@ func repeatCounts(calls []CallTrace) (afterSuccess, afterFailure int) {
 	return
 }
 
+// promQLTimeChanges compares a query with the last call matching its non-time arguments.
+func promQLTimeChanges(calls []CallTrace) int {
+	type previous struct {
+		args    string
+		success bool
+	}
+	seen := make(map[string]previous)
+	changes := 0
+	for _, c := range calls {
+		if c.Prefetch || c.Tool != "query_promql" {
+			continue
+		}
+		raw := json.RawMessage(c.Args)
+		if !json.Valid(raw) {
+			continue
+		}
+		full := canonical(raw)
+		var args map[string]json.RawMessage
+		if json.Unmarshal([]byte(full), &args) != nil {
+			continue
+		}
+		var query string
+		if json.Unmarshal(args["query"], &query) != nil || strings.TrimSpace(query) == "" {
+			continue
+		}
+		delete(args, "start")
+		delete(args, "end")
+		delete(args, "lookback_minutes")
+		key, _ := json.Marshal(args) // Values came from a valid JSON object.
+		if last := seen[string(key)]; last.success && last.args != full {
+			changes++
+		}
+		seen[string(key)] = previous{args: full, success: c.Status == agent.StepOK}
+	}
+	return changes
+}
+
 func callMix(calls []CallTrace) string {
 	counts := make(map[string]int)
 	for _, c := range calls {
@@ -678,7 +715,7 @@ func writeCallCosts(b *strings.Builder, results []Result) {
 			continue
 		}
 		if !header {
-			b.WriteString("\n## 单次调查开销\n\n每次运行内，按工具和完整参数匹配，区分上次成功或未成功。排除预取和提交，重复调用可能用于验证，不扣分。工具分布按工具名统计当次调用，排除预取、提交和无工具名的记录，含失败和无参数的调用。\n\n| 题目 | 次序 | 成功后同参 | 未成功后同参 | 失败调用 | 缓存读取 token | 未命中 token | 工具分布 |\n|---|---|---|---|---|---|---|---|\n")
+			b.WriteString("\n## 单次调查开销\n\n每次运行内，按工具和完整参数匹配，区分上次成功或未成功。排除预取和提交。PromQL 只与上一次非时间参数相同的查询比较，上次成功且只改了 start、end 或 lookback_minutes 时计入。重复查询和切换时间窗都可能用于验证，仅供开销诊断。工具分布按工具名统计当次调用，排除预取、提交和无工具名的记录，含失败和无参数的调用。\n\n| 题目 | 次序 | 成功后同参 | 未成功后同参 | 同表达式换时间参数 | 失败调用 | 草稿退回 | 未录制 | 缓存读取 token | 未命中 token | 工具分布 |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
 			header = true
 		}
 		repeated, retries := repeatCounts(r.Calls)
@@ -687,7 +724,8 @@ func writeCallCosts(b *strings.Builder, results []Result) {
 		if m.CacheReported {
 			cache = fmt.Sprintf("%d | %d", m.CacheReadTokens, m.CacheMissTokens)
 		}
-		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %s | %s |\n", cell(r.Name), max(r.Attempt, 1), repeated, retries, m.FailedCalls, cache, cell(callMix(r.Calls)))
+		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %d | %d | %d | %s | %s |\n", cell(r.Name), max(r.Attempt, 1), repeated, retries,
+			promQLTimeChanges(r.Calls), m.FailedCalls, m.RejectedDrafts, m.Unrecorded, cache, cell(callMix(r.Calls)))
 	}
 }
 
