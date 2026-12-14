@@ -246,16 +246,48 @@ func TestFusionEntry(t *testing.T) {
 	f.edge(105, 1, 7, "belongs_to", nil, 0)
 	f.snap.nodes[0].Attrs[discover.AttrEntry] = true // web
 	v := newFusionView(build(f.snap, staleAfter, true, true), nil)
-	if path, ok := v.Entry([]int64{4}, 3); !ok || !reflect.DeepEqual(path, []string{"host-db", "pg", "api", "web"}) {
-		t.Errorf("from host-db: %v %v", path, ok)
+	if got := v.Entries([]int64{4}, 3, ""); len(got) != 1 || !reflect.DeepEqual(got[0].Path, []string{"host-db", "pg", "api", "web"}) {
+		t.Errorf("from host-db: %v", got)
 	}
-	if path, ok := v.Entry([]int64{4}, 2); ok {
-		t.Errorf("from host-db within 2 hops: %v", path)
+	if got := v.Entries([]int64{4}, 2, ""); len(got) != 0 {
+		t.Errorf("from host-db within 2 hops: %v", got)
 	}
-	if path, ok := v.Entry([]int64{1}, 2); !ok || !reflect.DeepEqual(path, []string{"web"}) {
-		t.Errorf("web itself: %v %v", path, ok)
+	if got := v.Entries([]int64{1}, 2, ""); len(got) != 1 || !reflect.DeepEqual(got[0].Path, []string{"web"}) {
+		t.Errorf("web itself: %v", got)
 	}
-	if path, ok := v.Entry([]int64{5}, 4); ok {
-		t.Errorf("from host-b: %v", path)
+	if got := v.Entries([]int64{5}, 4, ""); len(got) != 0 {
+		t.Errorf("from host-b: %v", got)
+	}
+}
+
+func TestFusionEntriesRespectHostScopeCyclesAndIdentity(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "host", 0)
+	f.node(2, "service", "unrelated", 0)
+	f.node(3, "service", "orders", 0)
+	f.node(4, "service", "gateway", 0)
+	f.node(5, "service", "gateway", 0)
+	for _, id := range []int{2, 4, 5} {
+		f.snap.nodes[id-1].Attrs[discover.AttrEntry] = true
+	}
+	f.snap.nodes[3].Attrs[discover.AttrNamespace] = "shop"
+	f.snap.nodes[3].Attrs[discover.AttrEnvironment] = "prod"
+	f.edge(101, 2, 1, "runs_on", nil, 0)
+	f.edge(102, 3, 1, "runs_on", nil, 0)
+	f.edge(103, 5, 3, "calls", nil, 0)
+	f.edge(104, 4, 3, "calls", nil, 0)
+	f.edge(105, 3, 4, "calls", nil, 0)
+	f.edge(106, 4, 2, "calls", nil, 0)
+	v := newFusionView(build(f.snap, staleAfter, true, true), nil)
+	all := v.Entries([]int64{1}, 6, "")
+	if len(all) != 3 || all[0].NodeID != 2 || all[1].NodeID != 4 || all[2].NodeID != 5 {
+		t.Fatalf("all: %+v", all)
+	}
+	selected := v.Entries([]int64{1}, 6, "Orders")
+	if len(selected) != 2 || selected[0].Namespace != "shop" || selected[0].Environment != "prod" || !reflect.DeepEqual(selected[0].Path, []string{"host", "orders", "gateway"}) || selected[1].NodeID != 5 {
+		t.Fatalf("on host: %+v", selected)
+	}
+	if got := v.Entries([]int64{99}, 6, ""); len(got) != 0 {
+		t.Fatalf("unknown: %+v", got)
 	}
 }
