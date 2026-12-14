@@ -2,7 +2,7 @@
 # Run locally on an approved lab host. No SSH, writes, restarts or credential output.
 set -eu
 usage() {
-  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container] | continuity|collection postgres-container expected-edge-version | recovery postgres-container expected-edge-version hadoop10[123] | soak postgres-container expected-edge-version rounds | resources postgres-container expected-edge-version rounds platform-container /absolute/disk-path" >&2
+  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container] | continuity|collection postgres-container expected-edge-version | recovery postgres-container expected-edge-version hadoop10[123] | soak postgres-container expected-edge-version rounds | resources|endurance postgres-container expected-edge-version rounds platform-container /absolute/disk-path" >&2
   exit 2
 }
 
@@ -33,17 +33,20 @@ case "${1:-}" in
       printf '%s\n' "$response" | grep -Eq "$pattern" || { echo "Unexpected Picus response at $path" >&2; exit 1; }
     done
     ;;
-  heartbeats|continuity|collection|recovery|soak|resources)
+  heartbeats|continuity|collection|recovery|soak|resources|endurance)
     recovering=''
     soaking=''
     resources=''
+    endurance=false
+    rotation_ok=yes
     rounds=2
     if [ "$1" = recovery ]; then
       [ "$#" = 4 ] || usage
       case "$4" in hadoop10[123]) recovering=$4;; *) usage;; esac
       set -- collection "$2" "$3"
-    elif [ "$1" = soak ] || [ "$1" = resources ]; then
-      if [ "$1" = resources ]; then
+    elif [ "$1" = soak ] || [ "$1" = resources ] || [ "$1" = endurance ]; then
+      if [ "$1" != soak ]; then
+        if [ "$1" = endurance ]; then endurance=true; fi
         [ "$#" = 6 ] || usage
         resources=1
         platform=$5
@@ -84,6 +87,49 @@ case "${1:-}" in
     fi
     container_ids=''
     disk_source=''
+    check_rotation() {
+      rotation=$(docker inspect --type container --format '{{.Id}}|{{.HostConfig.LogConfig.Type}}|{{with .HostConfig.LogConfig.Config}}{{index . "max-size"}}|{{index . "max-file"}}{{else}}|{{end}}' "$platform" "$db") || {
+        echo 'Could not inspect platform/Postgres log rotation' >&2
+        return 1
+      }
+      rotation_result=$(printf '%s\n' "$rotation" | awk -F '[|]' -v containers="$container_ids" '
+        function valid_size(size,   unit, power, bytes) {
+          size = tolower(size)
+          if (size !~ /^[+]?([0-9]+([.][0-9]*)?|[.][0-9]+) ?(b|[kmgtp](i?b)?)?$/) return 0
+          unit = size
+          sub(/^[+0-9. ]+/, "", unit)
+          power = unit == "" || unit == "b" ? 0 : index("kmgtp", substr(unit, 1, 1))
+          bytes = (size + 0) * 1000 ^ power
+          return bytes >= 1 && bytes < 9223372036854775808
+        }
+        BEGIN { split(containers, expected, /[ \n]/) }
+        NR > 2 || ("id=" $1) != ("id=" expected[3 * NR - 2]) {
+          error = "Container identity changed during log rotation check"
+          exit 1
+        }
+        { role = NR == 1 ? "platform" : "postgres" }
+        NF != 4 || ($2 != "json-file" && $2 != "local") {
+          error = "Missing or unsupported logging driver for " role
+          exit 1
+        }
+        !valid_size($3) {
+          error = "Missing or invalid log rotation max-size for " role
+          exit 1
+        }
+        $4 !~ /^[+]?[0-9]+$/ || $4 + 0 <= 0 {
+          error = "Missing or invalid log rotation max-file for " role
+          exit 1
+        }
+        { result[NR] = "log_rotation role=" role " driver=" $2 " max_size=" $3 " max_file=" $4 }
+        END {
+          if (error != "") { print error; exit 1 }
+          if (NR != 2) { print "Missing platform/Postgres log rotation record"; exit 1 }
+          print result[1]
+          print result[2]
+        }
+      ') || { printf '%s\n' "$rotation_result" >&2; return 1; }
+      printf '%s\n' "$rotation_result"
+    }
     inspect_containers() {
       inspected=$(docker inspect --type container --format '{{.Id}} {{.State.Status}} {{.State.StartedAt}}' "$platform" "$db") || return 1
       current_containers=$(printf '%s\n' "$inspected" | awk '
@@ -182,8 +228,14 @@ case "${1:-}" in
     fi
     if [ -n "$resources" ]; then
       inspect_containers
+      if [ "$endurance" = true ] && [ "$round" = 1 ]; then
+        if ! check_rotation; then
+          rotation_ok=no
+          echo 'log_rotation verified=no; continuing resource checks' >&2
+        fi
+      fi
     fi
-    result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v expected="$1" -v mode="$2" -v recovering="$3"' sh "$version" "$mode" "$recovering" <<'SQL'
+    result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v expected="$1" -v mode="$2" -v recovering="$3" -v endurance="$4"' sh "$version" "$mode" "$recovering" "$endurance" <<'SQL'
 \set ON_ERROR_STOP on
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '5s';
@@ -222,6 +274,15 @@ SELECT string_agg(format('%s id=%s agent=%s matches=%s last_seen=%s fresh=%s ver
                     ELSE fresh AND (:'mode' <> 'collection' OR coalesce(agents = 1 AND sampled, false)) END) AS sample_ok,
        (:'recovering' <> '') AS baseline
 FROM checks LEFT JOIN host USING (name) \gset
+\if :endurance
+SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
+       count(*) FILTER (WHERE status = 'retrying') AS retrying,
+       coalesce(floor(extract(epoch FROM now() - min(created_at))), 0) AS oldest_seconds,
+       (SELECT count(*) FROM incident_alert_cycles
+        WHERE status = 'resolving' AND resolve_after <= now()) AS overdue
+FROM notify_deliveries WHERE status IN ('pending', 'retrying') \gset
+\echo backlog pending=:pending retrying=:retrying oldest_seconds=:oldest_seconds overdue_cycles=:overdue
+\endif
 ROLLBACK;
 \echo :summary
 \if :baseline
@@ -242,6 +303,26 @@ SQL
         }
         END { if (count != 3) exit 1 }
       ' || { echo 'Incomplete collection identities' >&2; exit 1; }
+      if [ "$endurance" = true ]; then
+        backlog=$(printf '%s\n' "$result" | awk -F '[ =]' '
+          /^backlog / {
+            if (++found > 1 || NF != 9 || $2 != "pending" || $4 != "retrying" ||
+                $6 != "oldest_seconds" || $8 != "overdue_cycles") exit 1
+            for (i = 3; i <= 9; i += 2) if ($i !~ /^[0-9]+$/) exit 1
+            printf "%.0f %s\n", $3 + $5, $9
+          }
+          END { if (!found) exit 1 }
+        ') || { echo 'Missing or invalid backlog sample' >&2; exit 1; }
+        notifications=${backlog% *}
+        overdue=${backlog#* }
+        if [ "$round" = 1 ]; then
+          first_notifications=$notifications
+          peak_notifications=$notifications
+          peak_overdue=$overdue
+        fi
+        if [ "$notifications" -gt "$peak_notifications" ]; then peak_notifications=$notifications; fi
+        if [ "$overdue" -gt "$peak_overdue" ]; then peak_overdue=$overdue; fi
+      fi
       sample_resources
     fi
     }
@@ -271,6 +352,10 @@ SQL
           { echo 'Device identity changed between samples' >&2; exit 1; }
       done
     fi
+    if [ "$endurance" = true ]; then
+      printf 'backlog_summary notifications_start=%s notifications_end=%s notifications_peak=%s overdue_cycles_peak=%s\n' \
+        "$first_notifications" "$notifications" "$peak_notifications" "$peak_overdue"
+    fi
     if [ -n "$resources" ]; then
       awk -v start="$resource_start" -v current="$resource_end" -v aggregate="$resource_aggregate" -v samples="$round" 'BEGIN {
         split(start, s)
@@ -281,6 +366,10 @@ SQL
         if (samples < 3) p[5] = p[6] = p[7] = "unknown"
         printf "resource_trend samples=%s cpu_delta_pp=%.2f memory_delta_mib=%.2f disk_available_delta_kib=%.0f cpu_rising=%s memory_rising=%s disk_falling=%s\n", samples, c[1] - s[1], c[2] - s[2], c[3] - s[3], p[5], p[6], p[7]
       }'
+    fi
+    if [ "$rotation_ok" = no ]; then
+      trap - EXIT
+      exit 3
     fi
     ;;
   *) usage;;
