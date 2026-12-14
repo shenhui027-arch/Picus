@@ -407,6 +407,32 @@ assert_tags() {  # assert_tags <version> <image ID>: both names of the version p
   done
 }
 
+setup_install upgrade-check "$old_version"
+cp -R "$install" "$scenario/before"
+check_files() {
+  sh "$pkg/install.sh" upgrade-check --dir "$install" --bundle "$scenario/platform.tar.gz" > "$output" 2>&1
+}
+make_bundle() {
+  printf '[{"RepoTags":["picus/picus:%s"]}]\n' "$1" > "$scenario/manifest.json"
+  (cd "$scenario" && tar -czf platform.tar.gz manifest.json && sha256sum platform.tar.gz > platform.tar.gz.sha256)
+}
+make_bundle "$VERIFY_VERSION"
+check_files || fail '完整匹配的镜像包应通过文件预检'
+assert_unchanged
+mkdir "$install/.restore.lock"
+if check_files; then fail '恢复锁未阻止预检'; fi
+rmdir "$install/.restore.lock"
+make_bundle "$old_version"
+if check_files; then fail '镜像版本不匹配仍通过预检'; fi
+make_bundle "$VERIFY_VERSION"
+printf 'changed' >> "$scenario/platform.tar.gz"
+if check_files; then fail '损坏的镜像包仍通过预检'; fi
+rm "$scenario/platform.tar.gz.sha256"
+if check_files; then fail '校验和缺失仍通过预检'; fi
+assert_unchanged
+[ ! -s "$VERIFY_LOG" ] || fail '升级文件预检调用了 Docker'
+printf '%s\n' '通过：升级文件预检只读，识别恢复锁、版本不匹配和校验异常'
+
 setup_install upgrade "$old_version"
 sed -e 's/retention_period: 168h/retention_period: "720h" # Site retention/' \
   -e 's/retention_enabled: true/retention_enabled: false/' \
