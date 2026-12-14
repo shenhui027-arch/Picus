@@ -62,7 +62,7 @@ usage() {
   backup     [--dir 目录] [--to 备份目录] [--keep 个数]
   restore    <备份目录> [--full] [--dir 目录] [--yes] [--no-safety-backup] [--wait-timeout 秒]
              不加 --full：只恢复数据库（原地回退）；--full：完整换机恢复，数据库、平台数据卷、catalog.d 一起还原并验证
-  status     [--dir 目录]
+  status     [--dir 目录]                                    检查服务，未就绪时返回非零退出码
   logs       [--dir 目录] [-f] [服务名]
   reset-password [--dir 目录] [用户名]                    忘了口令时用：给该用户（默认 admin）一个临时口令，登录后必须改
   start      [--dir 目录] [--wait-timeout 秒]
@@ -315,21 +315,41 @@ pg_healthy() {
 # platform's account and database.
 pg() { dc exec -T postgres sh -c "$@"; }
 
+expected_services() {
+  if ! expected=$(dc config --services); then
+    say "无法读取 Compose 服务清单。" >&2
+    return 1
+  fi
+  # tempo-init, picus-config and alertmanager-config exit once they have done their one job, so they are never "running".
+  if ! expected=$(printf '%s\n' "$expected" | grep -vx -e tempo-init -e picus-config -e alertmanager-config) ||
+    [ -z "$expected" ]; then
+    say "Compose 配置没有需要检查的服务。" >&2
+    return 1
+  fi
+}
+
+check_services() {
+  if ! running=$(dc ps --status running --services); then
+    say "无法读取正在运行的 Compose 服务。" >&2
+    return 1
+  fi
+  pending=""
+  for s in $expected; do
+    printf '%s\n' "$running" | grep -Fqx "$s" || pending="$pending $s"
+  done
+  case " $pending " in *" postgres "*) ;; *) pg_healthy || pending="$pending postgres" ;; esac
+  case " $pending " in *" picus "*) ;; *) picus_healthy || pending="$pending picus" ;; esac
+  return 0
+}
+
 wait_healthy() {
   deadline=$(($(date +%s) + WAIT_TIMEOUT))
-  # tempo-init, picus-config and alertmanager-config exit once they have done their one job, so they are never "running".
-  expected=$(dc config --services | grep -vx -e tempo-init -e picus-config -e alertmanager-config || true)
+  expected_services || return 1
   say "等待服务就绪（最长 $WAIT_TIMEOUT 秒）……"
   while :; do
-    running=$(dc ps --status running --services 2> /dev/null || true)
-    pending=""
-    for s in $expected; do
-      printf '%s\n' "$running" | grep -qx "$s" || pending="$pending $s"
-    done
-    case " $pending " in *" postgres "*) ;; *) pg_healthy || pending="$pending postgres" ;; esac
-    case " $pending " in *" picus "*) ;; *) picus_healthy || pending="$pending picus" ;; esac
+    check_services || return 1
     if [ -z "$pending" ]; then
-      say "平台健康检查通过，所有容器都在运行。"
+      say "平台健康检查通过，所有常驻服务都在运行。"
       return 0
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
@@ -1733,8 +1753,15 @@ cmd_status() {
   need_install
   say "版本：$(installed_version)    项目：$(env_get COMPOSE_PROJECT_NAME)    安装目录：$DIR"
   dc ps
-  if picus_healthy; then say "健康检查：通过"; else say "健康检查：不通过（sh $DIR/install.sh logs picus 查看日志）"; fi
   say "访问地址：$(access_url)"
+  expected_services || return 1
+  check_services || return 1
+  if [ -n "$pending" ]; then
+    say "健康检查：不通过，未就绪的服务：$pending" >&2
+    for s in $pending; do say "  sh $DIR/install.sh logs $s" >&2; done
+    return 1
+  fi
+  say "健康检查：通过"
 }
 
 # A docker-group installer can read the catalog but only picus can remove files inside ui/.
