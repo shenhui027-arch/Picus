@@ -1,4 +1,5 @@
-import { useId, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Pagination } from './data.js';
 import { Button } from './controls.js';
 import { cx } from './cx.js';
 
@@ -65,29 +66,61 @@ export type PropagationGraphProps = Omit<ComponentProps<'div'>, 'children'> & {
   /** One-based path number. */
   pathLabel: (index: number) => string;
   sharedLabel: (count: number) => string;
+  /** Maximum mounted paths. Sharing is always calculated across all paths. */
+  pageSize?: number;
+  previousLabel?: string;
+  nextLabel?: string;
 };
 
 /** Each lane keeps its original direction, including loops and links supplied by the host. */
-export function PropagationGraph({ paths, pathLabel, sharedLabel, className, ...props }: PropagationGraphProps) {
+export function PropagationGraph({
+  paths, pathLabel, sharedLabel, pageSize = 8, previousLabel = 'Previous page', nextLabel = 'Next page', className, ...props
+}: PropagationGraphProps) {
   const [selected, setSelected] = useState<string | null>(null);
-  const lanes = paths.filter(path => path.nodes.length);
+  const [requested, setRequested] = useState(1);
+  const first = useRef<HTMLButtonElement>(null);
+  const { lanes, counts, indices } = useMemo(() => {
+    const lanes = paths.filter(path => path.nodes.length);
+    const counts = new Map<string, number>();
+    const indices = new Map<string, number>();
+    lanes.forEach((path, index) => {
+      indices.set(path.key, index);
+      for (const key of new Set(path.nodes.map(node => node.key))) {
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    });
+    return { lanes, counts, indices };
+  }, [paths]);
+  const size = Number.isSafeInteger(pageSize) && pageSize > 0 ? pageSize : 8;
+  const pages = Math.ceil(lanes.length / size);
+  const page = Math.min(requested, pages);
+  const start = (page - 1) * size;
+  const selectedIndex = selected == null ? undefined : indices.get(selected);
+  const highlighted = new Set(selectedIndex == null ? [] : lanes[selectedIndex].nodes.map(node => node.key));
+  const focusPath = useRef(false);
+  useEffect(() => {
+    if (focusPath.current) first.current?.focus();
+    focusPath.current = false;
+  }, [requested, selected]);
   if (!lanes.length) return null;
-  const counts = new Map<string, number>();
-  const highlighted = new Set<string>();
-  for (const path of lanes) {
-    for (const key of new Set(path.nodes.map(node => node.key))) {
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      if (path.key === selected) highlighted.add(key);
-    }
-  }
   return (
     <div role="group" {...props} className={cx('picus-propagation', className)}>
-      {lanes.map(({ key, nodes }, index) => {
+      {pages > 1 && (
+        <Pagination aria-label={props['aria-label']} page={page} pageCount={pages}
+          previousLabel={previousLabel} nextLabel={nextLabel}
+          onPageChange={next => { focusPath.current = true; setRequested(next); }}>
+          {selectedIndex != null && (selectedIndex < start || selectedIndex >= start + size)
+            ? <Button size="sm" aria-pressed variant="primary"
+                onClick={() => { focusPath.current = true; setSelected(null); }}>{pathLabel(selectedIndex + 1)}</Button>
+            : <span>{start + 1}–{Math.min(start + size, lanes.length)} / {lanes.length}</span>}
+        </Pagination>
+      )}
+      {lanes.slice(start, start + size).map(({ key, nodes }, index) => {
         const active = selected === key;
-        const name = pathLabel(index + 1);
+        const name = pathLabel(start + index + 1);
         return (
           <div key={key} className="picus-propagation-path" data-active={active || undefined}>
-            <Button size="sm" variant={active ? 'primary' : 'secondary'} aria-pressed={active}
+            <Button ref={index === 0 ? first : undefined} size="sm" variant={active ? 'primary' : 'secondary'} aria-pressed={active}
               onClick={() => setSelected(active ? null : key)}>{name}</Button>
             <ol role="list" aria-label={name}>
               {nodes.map((node, step) => {

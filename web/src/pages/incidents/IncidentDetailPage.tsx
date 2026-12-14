@@ -623,7 +623,8 @@ export function IncidentDetailPage() {
           <div className="incident-main">
             <CompactIncidentBrief key={incident.id} incident={incident} />
             <GroupImpact key={group?.id} impact={group?.impact ?? null} current={incident.id} group={group} timezone={timezone}
-              resolved={over && !recoveryUnknown ? incident.resolved_at : null} manual={manual} />
+              resolved={over && !recoveryUnknown ? incident.resolved_at : null} manual={manual}
+              firing={incident.firing_count} signalResolved={resolution === 'auto_resolved' && incident.firing_count === 0} />
             <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
             <HistoryDisclosure incidentId={incident.id} />
             <ReportPanel incidentId={incident.id} />

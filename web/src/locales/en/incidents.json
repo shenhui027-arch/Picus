@@ -471,7 +471,8 @@
       "minute": "+{{value}} min",
       "relapse": "Deteriorated again",
       "pending": "Awaiting sample",
-      "sampleNote": "Each point covers only the preceding 5 minutes. The gaps cannot establish continuous recovery."
+      "sampleNote": "Each point covers only the preceding 5 minutes. The gaps cannot establish continuous recovery.",
+      "summary": "Entries checked {{checked}} · Degraded {{affected}} · Inconclusive {{unknown}}"
     },
     "impactEntry": "Potentially affected entry · {{entry}}",
     "impactMember": "Related incident #{{id}}",
@@ -490,7 +491,25 @@
     "current": "Current incident",
     "investigation": "Investigation for #{{id}}",
     "notListed_one": "{{count}} more incident omitted",
-    "notListed_other": "{{count}} more incidents omitted"
+    "notListed_other": "{{count}} more incidents omitted",
+    "graphPrev": "Previous paths",
+    "graphNext": "Next paths",
+    "moreEntries": "Show more entries",
+    "groupEnded": "Group ended",
+    "signalResolved": "Alert signals cleared",
+    "metricCaution": "Check service metrics independently after the group ends.",
+    "endpoints": {
+      "title": "Endpoint impact",
+      "scope": "Namespace or environment is missing. Endpoints for services with the same name cannot be distinguished.",
+      "endpoint": "Endpoint",
+      "hint": "Five minutes before and after onset, ranked by estimated failures after onset. Do not add counts across overlapping entry points.",
+      "sample": "Requests / error rate",
+      "failures": "Est. failures after onset",
+      "empty": "No endpoint metrics were collected in either window.",
+      "limited": "Only the 100 busiest endpoints per window are shown. Endpoints outside the list may still have traffic.",
+      "more": "Show {{count}} more",
+      "source": "View service endpoints"
+    }
   },
   "inspection": {
     "title": "Inspection: {{device}} {{check}} {{status}}",

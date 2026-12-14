@@ -2,19 +2,40 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { MissingValue } from '../../../packages/ui/src/data.js';
+import { Button } from '../../../packages/ui/src/controls.js';
+import { MissingValue, SkeletonRows } from '../../../packages/ui/src/data.js';
 import { ComparisonTable, Disclosure, PropagationGraph, Timeline, TimelineItem } from '../../../packages/ui/src/detail.js';
 import { Segmented } from '../../ui/Segmented';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { fetchApmLatency, type ApmLatencyResult } from '../telemetry/apmApi';
 import { formatDuration, formatPercent, formatUnit } from '../telemetry/common';
 import type { ImpactEntry, IncidentGroup } from './api';
+import { EntryEndpoints } from './EntryEndpoints';
 import { useIncidentOrigin } from './origin';
 import { formatTime } from './time';
 
-export function impactEntries(impact: IncidentGroup['impact']) {
+function impactPaths(impact: IncidentGroup['impact']) {
   if (!impact) return [];
   return (impact.entries ?? [impact]).filter(e => e.member > 0 && e.path?.length && e.path.every(node => node.trim()));
+}
+
+// Paths can converge. Attribute a metric series only once, preserving every route in the graph.
+function scopeKey(entry: ImpactEntry) {
+  return JSON.stringify([entry.namespace ?? '', entry.environment ?? '', entry.path.at(-1)]);
+}
+
+function uniqueEntries(paths: ImpactEntry[]) {
+  const scopes = new Map<string, ImpactEntry>();
+  for (const path of paths) {
+    const key = scopeKey(path);
+    const prior = scopes.get(key);
+    if (!prior || (!prior.node_id && path.node_id)) scopes.set(key, path);
+  }
+  return [...scopes.values()];
+}
+
+export function impactEntries(impact: IncidentGroup['impact']) {
+  return uniqueEntries(impactPaths(impact));
 }
 
 const step = 300;
@@ -78,7 +99,7 @@ function ScreeningNote() {
   );
 }
 
-function EntryRanking({ entries, start }: { entries: ImpactEntry[]; start: number }) {
+function EntryRanking({ entries, start, title }: { entries: ImpactEntry[]; start: number; title: string }) {
   const { t } = useTranslation('incidents');
   const client = useQueryClient();
   const check = useQuery({
@@ -86,24 +107,24 @@ function EntryRanking({ entries, start }: { entries: ImpactEntry[]; start: numbe
     enabled: false,
     retry: false,
     queryFn: async ({ signal }) => {
-      const pending = entries.values();
-      const results: { entry: ImpactEntry; grade: Grade; evidence?: ReturnType<typeof screenImpact> }[] = [];
+      const pending = entries.entries();
+      const results: { index: number; entry: ImpactEntry; grade: Grade; evidence?: ReturnType<typeof screenImpact> }[] = [];
       async function worker() {
-        for (const entry of pending) {
+        for (const [index, entry] of pending) {
           if (signal.aborted) return;
           try {
             const data = await client.fetchQuery(metrics(entry, start - step, start + step));
             const evidence = screenImpact(redSample(data, start), redSample(data, start + step));
-            results.push({ entry, grade: evidence.grade, evidence });
+            results.push({ index, entry, grade: evidence.grade, evidence });
           } catch {
-            results.push({ entry, grade: 'failed' });
+            results.push({ index, entry, grade: 'failed' });
           }
         }
       }
       await Promise.all([worker(), worker()]);
       return results.sort((a, b) => grades.indexOf(a.grade) - grades.indexOf(b.grade)
         || (b.evidence?.failures ?? -1) - (a.evidence?.failures ?? -1)
-        || entries.indexOf(a.entry) - entries.indexOf(b.entry));
+        || a.index - b.index);
     },
   });
   const [now, setNow] = useState(Date.now);
@@ -113,25 +134,39 @@ function EntryRanking({ entries, start }: { entries: ImpactEntry[]; start: numbe
     const timer = setTimeout(() => setNow(Date.now()), Math.max(0, readyAt - Date.now()));
     return () => clearTimeout(timer);
   }, [now, readyAt]);
+  const affected = check.data?.filter(row => row.grade === 'multiple' || row.grade === 'single').length;
+  const unknown = check.data?.filter(row => row.grade === 'insufficient' || row.grade === 'failed').length;
   return (
-    <div className="my-1">
-      <button type="button" disabled={now < readyAt || check.isFetching} className="incident-impact-check text-accent-fg hover:underline disabled:text-muted"
-        onClick={() => void check.refetch()}>{t(check.isFetching ? 'group.red.checking' : 'group.red.check')}</button>
-      {now < readyAt && <span className="ms-2">{t('group.red.wait')}</span>}
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-sm font-semibold text-fg">{title}</h2>
+        <Button size="sm" disabled={now < readyAt || check.isFetching} className="incident-impact-check"
+          onClick={() => void check.refetch()}>{t(check.isFetching ? 'group.red.checking' : 'group.red.check')}</Button>
+      </div>
+      {now < readyAt && <p className="my-1">{t('group.red.wait')}</p>}
+      {check.isFetching && !check.data && <SkeletonRows rows={Math.min(entries.length, 3)} label={t('group.red.checking')} />}
       {check.data && (
         <>
-          <ol className="incident-impact-ranking m-0 list-none divide-y divide-line p-0" aria-live="polite">
+          <p className="my-2 text-fg tabular-nums" role="status">
+            {t('group.red.summary', { checked: check.data.length, affected, unknown })}
+          </p>
+          <ol className="incident-impact-ranking m-0 list-none divide-y divide-line border-y border-line p-0 tabular-nums" aria-busy={check.isFetching}>
             {check.data.map(({ entry, grade, evidence }) => (
-              <li key={entry.node_id} data-grade={grade} className="flex flex-wrap items-baseline gap-x-3 py-1.5">
-                <Link className="font-semibold text-accent-fg hover:underline" to={`/services/${entry.node_id}?from=${start - step}&to=${start + step}`}>
-                  {[entry.path.at(-1), entry.environment, entry.namespace].filter(Boolean).join(' · ')}
-                </Link>
+              <li key={scopeKey(entry)} data-grade={grade}>
+                <div>
+                  <Link className="font-semibold text-accent-fg hover:underline" to={`/services/${entry.node_id}?from=${start - step}&to=${start + step}`}>
+                    {entry.path.at(-1)}
+                  </Link>
+                  <div>{[entry.environment, entry.namespace].filter(Boolean).join(' · ')}</div>
+                </div>
                 <strong className={grade === 'multiple' || grade === 'single' ? 'text-warn' : 'text-fg'}>{t(`group.red.grade.${grade}`)}</strong>
-                {evidence && !evidence.complete && <span>{t(evidence.enough ? 'group.red.missing' : 'group.red.tooFew', thresholds)}</span>}
-                {evidence?.errors && <span>{t('group.red.errors')} ↑</span>}
-                {evidence?.latency && <span>{t('group.red.latency')} ↑</span>}
-                {evidence?.traffic && <span>{t('group.red.rps')} ↓</span>}
-                {evidence?.failures != null && <span>{t('group.red.failures', { value: formatNumber(evidence.failures) })}</span>}
+                <div className="flex flex-wrap gap-x-3">
+                  {evidence?.errors && <span>{t('group.red.errors')} ↑</span>}
+                  {evidence?.latency && <span>{t('group.red.latency')} ↑</span>}
+                  {evidence?.traffic && <span>{t('group.red.rps')} ↓</span>}
+                  {evidence && !evidence.complete && <span>{t(evidence.enough ? 'group.red.missing' : 'group.red.tooFew', thresholds)}</span>}
+                </div>
+                {evidence?.enough && evidence.failures != null && <span className="text-fg">{t('group.red.failures', { value: formatNumber(evidence.failures) })}</span>}
               </li>
             ))}
           </ol>
@@ -269,6 +304,7 @@ function EntryMetrics({ entry, start, end, timezone }: { entry: ImpactEntry; sta
             {rows.some(item => item.change == null) && <span>{t('group.red.incomplete')}</span>}
             {Boolean(base.data?.warnings?.length || comparison.data?.warnings?.length) && <span>{t('group.red.partial')}</span>}
           </div>
+          {open && !compareEnd && <EntryEndpoints entry={entry} start={start} />}
           {compareEnd && open && base.data && (
             <RecoveryTrend key={end} entry={entry} end={end} baseline={before} initial={redSample(base.data, start + step)} first={after} />
           )}
@@ -285,13 +321,19 @@ type GroupImpactProps = {
   timezone?: string;
   resolved?: string | null;
   manual?: boolean;
+  firing?: number;
+  signalResolved?: boolean;
 };
 
-export function GroupImpact({ impact, current, group, timezone, resolved, manual }: GroupImpactProps) {
+export function GroupImpact({ impact, current, group, timezone, resolved, manual, firing, signalResolved }: GroupImpactProps) {
   const { t } = useTranslation('incidents');
   const origin = useIncidentOrigin();
   const [othersOpen, setOthersOpen] = useState(false);
-  const entries = impactEntries(impact);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [visible, setVisible] = useState(6);
+  const paths = impactPaths(impact);
+  const entries = uniqueEntries(paths);
+  const title = t(impact?.truncated ? 'group.impactAtLeast' : 'group.impactCount', { count: entries.length });
   const eligible = entries.filter(entry => entry.node_id != null && entry.node_id > 0);
   const start = group && Math.floor(Date.parse(group.started_at) / 1000);
   const ended = group?.ended_at ? Math.floor(Date.parse(group.ended_at) / 1000) : undefined;
@@ -300,7 +342,7 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
     const { path, node_id: node, member } = entry;
     const label = t('group.impactMember', { id: member });
     return (
-      <div className="incident-impact-entry space-y-1 py-1" key={node ?? JSON.stringify([member, path])}>
+      <div className="incident-impact-entry space-y-1 py-2" key={scopeKey(entry)}>
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h3 className="m-0 text-sm font-semibold text-fg">{path.at(-1)}</h3>
           <span>{path.length === 1 ? t('group.impactDirect') : t('group.impactRelated')}</span>
@@ -330,18 +372,20 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
     );
   };
   return (
-    <section aria-label={t('group.impactPath')} className="incident-impact space-y-1 py-1 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+    <section aria-label={t('group.impactPath')} className="incident-impact space-y-2 border-t border-line pt-3 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
       {entries.length ? (
         <>
-          <h2 className="m-0 text-sm font-semibold text-fg">{t(impact?.truncated ? 'group.impactAtLeast' : 'group.impactCount', { count: entries.length })}</h2>
-          {eligible.length > 0 && start != null && start > step && <EntryRanking entries={eligible} start={start} />}
-          {entries.length > 1 && (
-            <details className="incident-impact-graph">
-              <summary className="cursor-pointer text-accent-fg">{t('group.graph')}</summary>
-              <PropagationGraph aria-label={t('group.graph')}
+          {eligible.length > 0 && start != null && start > step
+            ? <EntryRanking entries={eligible} start={start} title={title} />
+            : <h2 className="m-0 text-sm font-semibold text-fg">{title}</h2>}
+          {paths.length > 1 && (
+            <details className="incident-impact-graph" onToggle={event => setGraphOpen(event.currentTarget.open)}>
+              <summary className="cursor-pointer text-accent-fg">{t('group.graph')} · {paths.length}</summary>
+              {graphOpen && <PropagationGraph aria-label={t('group.graph')}
+                previousLabel={t('group.graphPrev')} nextLabel={t('group.graphNext')}
                 pathLabel={index => t('group.graphPath', { index })} sharedLabel={count => t('group.graphShared', { count })}
-                paths={entries.map(({ member, node_id: node, path, environment, namespace }) => ({
-                  key: JSON.stringify([member, node, path]),
+                paths={paths.map(({ member, node_id: node, path, environment, namespace }, index) => ({
+                  key: JSON.stringify([member, node, path, index]),
                   nodes: path.map((name, i) => {
                     const entry = i === path.length - 1 && node != null && node > 0;
                     const key = entry ? `entry:${node}` : JSON.stringify([environment, namespace, name]);
@@ -349,13 +393,16 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
                       : i === 0 && member !== current ? <Link to={`/incidents/${member}`} state={origin}>{name}</Link> : name;
                     return { key, label };
                   }),
-                }))} />
+                }))} />}
             </details>
           )}
           {renderEntry(entries[0])}
           {entries.length > 1 && (
             <Disclosure title={t('group.impactMore', { count: entries.length - 1 })} open={othersOpen} onOpenChange={setOthersOpen}>
-              {othersOpen && entries.slice(1).map(renderEntry)}
+              {othersOpen && entries.slice(1, visible).map(renderEntry)}
+              {othersOpen && entries.length > visible && (
+                <Button size="sm" onClick={() => setVisible(n => n + 5)}>{t('group.moreEntries')}</Button>
+              )}
             </Disclosure>
           )}
           <p className="m-0">{t('group.impactHint')}</p>
@@ -363,12 +410,17 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
       ) : <p className="m-0">{t('group.impactUnknown')}</p>}
       {impact?.truncated && <p className="m-0">{t('group.impactTruncated')}</p>}
       {group && (
-        <Disclosure title={t('group.recovery')} summary={group.ended_at ? stamp(group.ended_at) : t('group.ongoing')}>
+        <Disclosure title={t('group.recovery')} summary={group.ended_at ? (
+          <>{t('group.groupEnded')} · {stamp(group.ended_at)}</>
+        ) : t('group.ongoing')}>
           <Timeline>
             <TimelineItem time={stamp(group.started_at)}>{t('group.started')}</TimelineItem>
             {resolved && <TimelineItem time={stamp(resolved)}>{t(manual ? 'group.marked' : 'group.resolved')}</TimelineItem>}
+            {signalResolved && resolved && <TimelineItem>{t('group.signalResolved')}</TimelineItem>}
+            {firing != null && firing > 0 && <TimelineItem><span className="text-warn">{t('group.firingAlerts', { count: firing })}</span></TimelineItem>}
             <TimelineItem time={group.ended_at && stamp(group.ended_at)}>{t(group.ended_at ? 'group.ended' : 'group.ongoing')}</TimelineItem>
           </Timeline>
+          {group.ended_at && <p className="mb-0 mt-2">{t('group.metricCaution')}</p>}
         </Disclosure>
       )}
     </section>
