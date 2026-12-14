@@ -85,11 +85,17 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
   const ownerKind = exactOwner ? params.get('owner_kind') || undefined : undefined;
   const ownerUserId = ownerKind === 'user' ? params.get('owner_user_id') || undefined : undefined;
   const service = (params.get('service') ?? '').trim();
+  const dateField = params.get('date_field') || undefined;
+  const dateFrom = params.get('date_from') || undefined;
+  const dateTo = params.get('date_to') || undefined;
   const actions = useActionItems({
     status: actionStatus, owner, page, service: service || undefined, exactOwner: exactOwner || undefined,
-    ownerKind, ownerUserId, userId: mine ? me?.id : undefined,
+    ownerKind, ownerUserId, userId: mine ? me?.id : undefined, dateField, dateFrom, dateTo,
   }, isActions && (!mine || !!username));
-  const resetActions = () => update({ owner: '', owner_exact: '', owner_kind: '', owner_user_id: '', service: '', action_status: '', page: '' });
+  const resetActions = () => update({
+    owner: '', owner_exact: '', owner_kind: '', owner_user_id: '', service: '', action_status: '', page: '',
+    date_field: '', date_from: '', date_to: '',
+  });
   const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page }, view === 'incidents');
   // Nothing in progress under the default view: the most recent incidents fill the page instead of an empty box.
   const calm = !groups.isPlaceholderData && view === 'incidents' && status === defaultStatus && severity === '' && page === 1 && groups.data?.total === 0;
@@ -387,7 +393,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
       <PinnedPage
         scroll={inConfig ? 'page' : 'card'}
         fill={paged}
-        scrollKey={isActions ? JSON.stringify([view, page, actionStatus, owner, exactOwner, ownerKind, ownerUserId, service]) : `${view}:${page}`}
+        scrollKey={isActions ? JSON.stringify([view, page, actionStatus, owner, exactOwner, ownerKind, ownerUserId, service, dateField, dateFrom, dateTo]) : `${view}:${page}`}
         footer={paged && <Pagination page={page} pageSize={size} total={total} onPage={value => update({ page: String(value) })} />}
         header={(
           <>
@@ -548,7 +554,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             ? <EmptyState title={tReview('followUps.noIdentity')} action={
               <Button size="sm" onClick={resetActions}>{t('list.reset')}</Button>
             } />
-            : <ActionItemsTable query={actions} status={actionStatus} filtered={!!(actionStatus || owner || service)}
+            : <ActionItemsTable query={actions} status={actionStatus} filtered={!!(actionStatus || owner || service || dateFrom || dateTo)}
               returnRow={returnRow} reset={resetActions} />)}
         </TabsContent>
         <TabsContent value="rules" className="page-enter !pt-0">

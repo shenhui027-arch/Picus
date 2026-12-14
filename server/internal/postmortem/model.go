@@ -96,6 +96,9 @@ type actionFilter struct {
 	OwnerKind     string
 	OwnerUserID   int64
 	ExactOwner    bool
+	DateField     string
+	DateFrom      string
+	DateTo        string
 	Today         time.Time
 	Offset        int
 }

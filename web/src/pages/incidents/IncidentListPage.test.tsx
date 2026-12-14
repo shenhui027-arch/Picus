@@ -281,3 +281,29 @@ it('keeps the all-page review counts when an exact owner and service have no mat
     expect(renderList(client, other)).not.toContain(i18n.t('postmortem:followUps.allStatuses', { count: 57 }));
   }
 });
+
+it('scopes both the second page and its all-status totals to the selected date range, owner and service', () => {
+  const client = new QueryClient();
+  const filter = { page: 2, owner: 'Pat', service: 'queue', status: 'recurring',
+    dateField: 'completed', dateFrom: '2026-10-01', dateTo: '2026-10-10' };
+  client.setQueryData(['postmortems', 'action-items', filter], {
+    total: 51, summary: { total: 63, review_due: 12, review_overdue: 3, recurring: 51, unavailable: 2, effective: 31, ineffective: 0, inconclusive: 4 },
+    items: [{
+      incident_id: 21, postmortem_id: 44, episode_id: 302, episode_number: 2, title: primary.title, service: 'queue',
+      item: { id: 'a', owner: 'Pat', text: 'Limit retries', status: 'done', completed_at: start, effect: 'effective', effect_note: 'Verified by Pat' },
+      observation: { ends_at: end, finished: true, count: 1, review_due: false, review_overdue: false,
+        recurrences: [{ episode_id: 311, episode_number: 3, started_at: end, ended_at: null }] },
+    }],
+  });
+  const url = 'view=actions&page=2&owner=Pat&service=queue&action_status=recurring&date_field=completed&date_from=2026-10-01&date_to=2026-10-10';
+  const html = renderList(client, url);
+  expect(html).toContain(i18n.t('postmortem:dates.completed') + ' · 2026-10-01 – 2026-10-10');
+  expect(html).toContain(i18n.t('postmortem:followUps.allStatuses', { count: 63 }));
+  expect(html).toContain('href="/incidents/21?tab=postmortem&amp;episode_id=311"');
+  expect(html).toContain('Verified by Pat');
+  for (const other of [url.replace('completed', 'due'), url.replace('10-01', '10-02'), url.replace('10-10', '10-09')]) {
+    const changed = renderList(client, other);
+    expect(changed).not.toContain('Verified by Pat');
+    expect(changed).not.toContain(i18n.t('postmortem:followUps.allStatuses', { count: 63 }));
+  }
+});

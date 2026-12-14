@@ -2,9 +2,16 @@ import type { ComponentProps, KeyboardEvent, MouseEvent, ReactElement } from 're
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import {
-  Badge, DataState, FilterBar, Notice, Pagination, Skeleton, StatusDot, StatusLabel,
+  Badge, DataState, FilterBar, Notice, Pagination, Skeleton, SkeletonRows, StatusDot, StatusLabel,
   Table, TableScroll, TBody, Td, Th, THead, TimeLabel, Tr,
 } from '../src/data.js';
+
+it('announces the loading list once regardless of the number of rows', () => {
+  const html = renderToStaticMarkup(<SkeletonRows rows={5} label="正在加载服务" />);
+  expect(html.match(/role="status"/g)).toHaveLength(1);
+  expect(html).toContain('aria-label="正在加载服务"');
+  expect(html.match(/<div aria-hidden="true"/g)).toHaveLength(5);
+});
 
 it('keeps a named filter group, local table density, visible status and machine-readable time', () => {
   const html = renderToStaticMarkup(<>

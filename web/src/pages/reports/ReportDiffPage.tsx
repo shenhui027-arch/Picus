@@ -53,7 +53,7 @@ import {
 } from './diffText';
 import { formatMetricValue, positiveId } from './format';
 import { ReportVersionSelect } from './ReportVersionSelect';
-import { usePageLabels } from './labels';
+import { investigationVerdictKey, usePageLabels } from './labels';
 import type {
   BlockChange,
   BlockChangeKind,
@@ -62,6 +62,7 @@ import type {
   HeaderDiff,
   ResolvedBlock,
   TextBlockData,
+  VersionDiff,
 } from './types';
 
 type DiffViewMode = 'side-by-side' | 'unified';
@@ -455,6 +456,7 @@ function HeaderMetaRow({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const verdict = investigationVerdictKey(header.verdict, header.status);
   return (
     <div
       className={cx(
@@ -471,11 +473,14 @@ function HeaderMetaRow({
             {header.object}
           </span>
         )}
-        {header.status && (
+        {verdict ? <Badge tone="neutral">{t(verdict)}</Badge> : header.status && (
           <Badge tone="neutral">
             {t(`table.values.${header.status}`, { defaultValue: header.status })}
           </Badge>
         )}
+        {header.review && <span>{t(`doc.cover.review.${header.review}`, { defaultValue: header.review })}</span>}
+        {header.gap_count !== undefined && <span>{t('detail.evidenceGaps')} {header.gap_count}</span>}
+        {header.impact && <span className="basis-full">{t('diff.impact')} · {header.impact}</span>}
         {(header.badges ?? []).map((badge, idx) => (
           <span
             key={`${badge.ref}-${badge.pick}-${idx}`}
@@ -539,11 +544,15 @@ function HeaderDiffSection({
   const metaChanged =
     (header.before.object ?? '') !== (header.after.object ?? '') ||
     header.before.status !== header.after.status ||
+    header.before.review !== header.after.review ||
+    header.before.verdict !== header.after.verdict ||
+    header.before.impact !== header.after.impact ||
+    header.before.gap_count !== header.after.gap_count ||
     (header.before.badges?.length ?? 0) > 0 ||
     (header.after.badges?.length ?? 0) > 0;
 
   return (
-    <section className="overflow-hidden rounded-lg border border-line border-l-[3px] border-l-warn bg-panel">
+    <section id="change-" tabIndex={-1} className="scroll-mt-4 overflow-hidden rounded-lg border border-line border-l-[3px] border-l-warn bg-panel">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <div className="flex items-center gap-2">
           <h2 className="m-0 text-[14px] font-semibold leading-5 text-fg">{t('diff.headerTitle')}</h2>
@@ -985,6 +994,80 @@ function BlockDiffCard({
   );
 }
 
+/** The diff endpoint has already removed anything hidden on either side. */
+function ChangeOverview({ diff, changes, pageId, previousIssue, showHeader }: {
+  diff: VersionDiff;
+  changes: BlockChange[];
+  pageId: number;
+  previousIssue: boolean;
+  showHeader: boolean;
+}) {
+  const { t } = useTranslation('reports');
+  const { resolveLabel } = usePageLabels();
+  const { state } = useLocation();
+  const { from, to } = diff;
+  const back = { ...state, returnDiff: { id: pageId, from, to, previous: previousIssue } };
+  const before = previousIssue ? diff.before_path : `/reports/${pageId}/v/${from}`;
+  const after = previousIssue ? diff.after_path : `/reports/${pageId}/v/${to}`;
+  const rows = changes.map(change => {
+    const block = change.after ?? change.before;
+    const title = block && (resolveLabel(block.title_key, block.title, block.title_params) ||
+      t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }));
+    return {
+      key: change.key, title: title || change.key,
+      kinds: change.changes.map(kind => t(`diff.badges.${kind}`)).join(' · '),
+      before: !!change.before, after: !!change.after,
+    };
+  });
+  if (showHeader && diff.header) {
+    const { before: left, after: right } = diff.header;
+    const fields = [
+      (left.title !== right.title || left.title_key !== right.title_key) && t('diff.fieldTitle'),
+      (left.summary !== right.summary || left.summary_key !== right.summary_key) && t('diff.fieldSummary'),
+      (left.status !== right.status || left.verdict !== right.verdict || left.review !== right.review) && t('diff.review'),
+      left.impact !== right.impact && t('diff.impact'),
+      left.gap_count !== right.gap_count && t('detail.evidenceGaps'),
+    ].filter(Boolean);
+    rows.unshift({ key: '', title: fields.join(' · ') || t('diff.headerTitle'), kinds: t('diff.badges.changed'), before: true, after: true });
+  }
+  if (!rows.length) return null;
+  return (
+    <nav aria-label={t('diff.overview')} className="border-y border-line py-2 text-[13px]">
+      <h2 className="my-1 text-sm font-semibold">{t('diff.overview')}</h2>
+      <ul className="m-0 max-h-60 list-none divide-y divide-line overflow-y-auto p-0">
+        {rows.map(row => {
+          const suffix = row.key ? `?block=${encodeURIComponent(row.key)}` : '';
+          const jump = () => {
+            const target = document.getElementById(`change-${row.key}`);
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView({ block: 'start' });
+          };
+          return (
+            <li key={row.key} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1">
+              <button type="button" onClick={jump}
+                className="flex min-h-8 min-w-0 flex-1 basis-48 items-center gap-x-2 text-start hover:text-accent-fg focus-visible:outline-accent-fg">
+                <span className="shrink-0 text-xs text-muted">{row.kinds}</span>
+                <span className="min-w-0 text-balance font-medium">{row.title}</span>
+                <ChevronRight size={13} aria-hidden className="shrink-0 text-dim" />
+              </button>
+              <span className="ms-auto flex flex-wrap gap-x-4 text-xs font-medium text-accent-fg">
+                {row.before && before && <Link className="py-2 hover:underline" to={before + suffix} state={back}
+                  aria-label={`${previousIssue ? t('diff.previousIssue') : t('diff.original', { version: from })} · ${row.title}`}>
+                  {previousIssue ? t('diff.previousIssue') : t('diff.original', { version: from })}
+                </Link>}
+                {row.after && after && <Link className="py-2 hover:underline" to={after + suffix} state={back}
+                  aria-label={`${previousIssue ? t('diff.currentIssue') : t('diff.original', { version: to })} · ${row.title}`}>
+                  {previousIssue ? t('diff.currentIssue') : t('diff.original', { version: to })}
+                </Link>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
 function DiffSkeleton({ label }: { label: string }) {
   return (
     <div role="status" aria-label={label} className="space-y-4">
@@ -1036,7 +1119,7 @@ export function ReportDiffPage() {
   const diffQuery = usePageDiff(page ? pageId : null, fromVersion, toVersion, previousIssue);
   const diff = page && diffQuery.isSuccess ? diffQuery.data : undefined;
   const needTargetFetch =
-    !!diff && !isEmptyDiff(diff) && !previousIssue && !page?.partial &&
+    !!diff && !diff.partial && !isEmptyDiff(diff) && !previousIssue && !page?.partial &&
     toVersion !== null &&
     page !== undefined &&
     toVersion !== page.current_version;
@@ -1059,7 +1142,7 @@ export function ReportDiffPage() {
 
   useEffect(() => setChangeFilter('all'), [pageId, fromVersion, toVersion, previousIssue]);
   const counts = useMemo(() => {
-    const c: Record<BlockChangeKind, number> = { added: 0, removed: 0, changed: 0, moved: 0 };
+    const c: Record<BlockChangeKind, number> = { added: 0, removed: 0, changed: diff?.header ? 1 : 0, moved: 0 };
     for (const b of diff?.blocks ?? []) {
       for (const kind of b.changes) c[kind] += 1;
     }
@@ -1074,7 +1157,7 @@ export function ReportDiffPage() {
   }, [changeFilter, diff]);
 
   const unchangedBlocks = useMemo(() => {
-    if (!diff || !targetSnapshot?.blocks || isEmptyDiff(diff)) return [];
+    if (!diff || diff.partial || !targetSnapshot?.blocks || isEmptyDiff(diff)) return [];
     const rawUnchanged = collectUnchangedBlocks(diff.blocks, targetSnapshot.blocks);
     return localizeSnapshotBlocks(rawUnchanged, targetSnapshot.warnings, resolveLabel, t);
   }, [diff, targetSnapshot, resolveLabel, t]);
@@ -1096,14 +1179,14 @@ export function ReportDiffPage() {
     );
   }
 
-  const pageTitle = page
-    ? page.display_title || resolveLabel(page.title_key, page.title) || t('detail.loadingTitle', { id: pageId })
-    : t('detail.loadingTitle', { id: pageId });
+  const titleSource = diff?.header?.after ?? target ?? page;
+  const pageTitle = (titleSource && 'display_title' in titleSource && titleSource.display_title) ||
+    resolveLabel(titleSource?.title_key, titleSource?.title) || t('detail.loadingTitle', { id: pageId });
 
   // The comparison target can be the latest version even when the reader came from an older one.
   const backVersion = Number.isSafeInteger(state?.reportVersion) && state.reportVersion > 0
     ? state.reportVersion
-    : !previousIssue && page && toVersion !== page.current_version ? toVersion : null;
+    : !previousIssue ? toVersion : null;
   const backTarget = backVersion ? `/reports/${pageId}/v/${backVersion}` : `/reports/${pageId}`;
 
   const isVersionUnavailable =
@@ -1303,7 +1386,9 @@ export function ReportDiffPage() {
             {describeError(detail.error ?? diffQuery.error, t('detail.notFoundHint'))}
           </EmptyState>
         </div>
-      ) : !diff ? null : isEmptyDiff(diff) ? (
+      ) : !diff ? null : diff.partial && isEmptyDiff(diff) ? (
+        <EmptyState title={t('diff.noVisibleChanges')}>{t('diff.partial')}</EmptyState>
+      ) : isEmptyDiff(diff) ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line border-l-[3px] border-l-ok bg-panel px-4 py-4">
           <div className="flex items-start gap-2.5">
             <CheckCircle2 size={18} aria-hidden className="mt-0.5 shrink-0 text-ok" />
@@ -1321,6 +1406,7 @@ export function ReportDiffPage() {
         </div>
       ) : (
         <div className="space-y-4">
+          {diff.partial && <p role="status" className="m-0 text-[13px] text-muted">{t('diff.partial')}</p>}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {counts.added > 0 && <Badge tone="ok">{t('diff.summary.added', { count: counts.added })}</Badge>}
@@ -1352,6 +1438,8 @@ export function ReportDiffPage() {
             )}
           </div>
 
+          <ChangeOverview diff={diff} changes={filteredBlocks} pageId={pageId} previousIssue={previousIssue}
+            showHeader={changeFilter === 'all' || changeFilter === 'changed'} />
           {diff.header && (changeFilter === 'all' || changeFilter === 'changed') && (
             <HeaderDiffSection
               header={diff.header}
@@ -1371,15 +1459,16 @@ export function ReportDiffPage() {
           ) : (
             <div className="space-y-4">
               {filteredBlocks.map(change => (
-                <BlockDiffCard
-                  key={change.key}
-                  change={change}
-                  from={diff.from}
-                  to={diff.to}
-                  previousIssue={previousIssue}
-                  viewMode={viewMode}
-                  timezone={timezone}
-                />
+                <div key={change.key} id={`change-${change.key}`} tabIndex={-1} className="scroll-mt-4 rounded-lg">
+                  <BlockDiffCard
+                    change={change}
+                    from={diff.from}
+                    to={diff.to}
+                    previousIssue={previousIssue}
+                    viewMode={viewMode}
+                    timezone={timezone}
+                  />
+                </div>
               ))}
             </div>
           )}

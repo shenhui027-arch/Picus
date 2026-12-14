@@ -433,6 +433,7 @@
     }
   },
   "detail": {
+    "targetUnavailable": "此版本中找不到指定的内容，或你无权查看。",
     "backToGallery": "返回画廊",
     "loadingTitle": "报告 #{{id}}",
     "invalidTitle": "无效的报告编号",
@@ -491,6 +492,13 @@
     "goToVersion": "跳转到版本"
   },
   "diff": {
+    "backToDiff": "返回版本对比",
+    "review": "结论与审核",
+    "impact": "影响",
+    "partial": "部分内容不可见，仅比较两个版本中均可查看的内容。",
+    "noVisibleChanges": "可见内容没有变化",
+    "overview": "变化摘要",
+    "original": "v{{version}} 原文",
     "title": "版本差异",
     "compareButton": "版本对比",
     "comparePreviousIssue": "与上一期对比",

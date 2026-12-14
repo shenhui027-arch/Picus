@@ -4,7 +4,7 @@
 
 ## 安装和使用
 
-把安装包放在项目目录，执行 `npm install ./picus-ui-0.5.1.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
+把安装包放在项目目录，执行 `npm install ./picus-ui-0.6.0.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
 
 ```tsx
 import { useState } from 'react';
@@ -34,7 +34,7 @@ export default function Example() {
 | Segmented、Switch | 分段选择使用 `value/options/onChange`，方向键跳过禁用项。开关基于原生复选框，用 `checked/onCheckedChange` 或 `defaultChecked`，需提供可访问名称。 |
 | Table、TableScroll、THead、TBody、Tr、Th、Td | 使用原生表格。给横向滚动区命名。排序由宿主持有，活动列使用 `sort` 和 `onSort`。可点击行支持 Enter 和空格，行内控件单独处理点击。 |
 | Pagination | 页码从 1 开始，使用 `page/pageCount/onPageChange`。上页、下页、导航区名称由调用方提供。 |
-| Badge、StatusDot、DataState、Notice、Skeleton | 状态文字由调用方提供。缺失、空结果、错误、加载和过期分别用 missing、empty、error、loading、stale。保留旧数据时应标明更新时间，并提供重试。 |
+| Badge、StatusDot、DataState、Notice、Skeleton、SkeletonRows | 列表首载使用 SkeletonRows，传入本地化 label 和预计行数 rows。 状态文字由调用方提供。缺失、空结果、错误、加载和过期分别用 missing、empty、error、loading、stale。保留旧数据时应标明更新时间，并提供重试。 |
 | DetailHeader、Disclosure、Timeline、TimelineItem、SeriesLegend | 详情支持标题级别、标题旁的 `status`、元信息和操作插槽。折叠保留内容状态。图例由宿主持有选择，单选隔离某系列，再次点击返回 null，显示全部。 |
 | TrendLine | 按真实时间间隔绘制单条趋势。传入升序的 `[时间, 数值或 null]` 序列 `points`、首尾采样时间 `range` 和同单位正步长 `step`。缺失或超过一个步长的间隔断线，单个样本保留为点。提供 `label`、`formatTime`、`formatValue`、`gapLabel`、`missing`。鼠标悬停、触摸拖动或方向键逐点读数。可选 `bounds` 指定最小显示范围。 |
 | StateTimeline | 传入 `label` 和按显示顺序排列的 `items`。每项包含唯一的 `key`、`time`、`status`，可配 `tone` 和 `detail`。宿主决定状态及其证据。 |
@@ -90,4 +90,4 @@ pnpm ui:preview
 
 - `ui:dev` 启动独立文档站。`ui:preview` 生成可直接打开的 `ui-preview/index.html`，可用 `#history` 试用可筛选、排序的实例趋势和状态变化，用 `#review` 定位事件复核，用 `#checks` 对比完整和部分采集的实例详情，或用 `#evidence` 查看可切换指标、日志和缺失追踪的故障组示例。
 - `ui:build` 单独编译 ESM 和类型。`ui:pack` 会重新构建，在 web 目录生成版本化的 tgz。安装包不含演示页、测试、服务端或 React 副本。
-- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.5.1.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。
+- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.6.0.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。

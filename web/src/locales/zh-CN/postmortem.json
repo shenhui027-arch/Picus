@@ -268,6 +268,24 @@
     "keepOther": "采用最新改进项，保留其他修改",
     "history": "历史复核 · {{count}} 条",
     "recent": "仅显示最近 {{count}} 轮",
-    "noEnd": "未记录结束时间"
+    "noEnd": "未记录结束时间",
+    "openRound": "查看第 {{number}} 轮",
+    "back": "返回原改进项"
+  },
+  "dates": {
+    "range": "日期范围",
+    "field": "日期类型",
+    "due": "截止日期",
+    "completed": "完成日期",
+    "observation_end": "观察结束日期",
+    "reviewed": "复核日期",
+    "from": "开始日期",
+    "to": "结束日期",
+    "since": "{{date}} 起",
+    "until": "截至 {{date}}",
+    "reversed": "结束日期不能早于开始日期。",
+    "hint": "按站点时间，含首尾两天。未记录该日期的改进项会被排除。",
+    "clear": "清除日期",
+    "apply": "应用"
   }
 }
