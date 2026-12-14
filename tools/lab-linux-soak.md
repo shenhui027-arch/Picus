@@ -3,7 +3,7 @@
 在获准的维护窗口内，在平台机上按实际 PostgreSQL 容器名和 Edge 版本执行。以下示例观察约一小时。
 
 ```sh
-sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.27 81
+sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.28 81
 ```
 
 末项为总轮数，接受 2 至 1921 的十进制整数，不加前导零。首轮立即执行，每轮查询结束后等待 45 秒再取下一轮。81 轮包含 80 次等待，1921 轮包含 24 小时等待，实际用时还需加上查询耗时。每轮开启独立的只读事务，等待期间不占用数据库连接。
@@ -16,9 +16,31 @@ sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.27 81
 
 检查仅能证明各观察窗口都有有效上报。窗口内的短时中断和历史数据是否完整，仍需结合控制台时间线核查。脚本不制造故障，不执行恢复操作。
 
+## 同步观察平台容器和宿主机磁盘
+
+在平台机上运行以下命令，可同步检查三台主机的采集状态和平台资源。示例使用默认容器名，末项换成需要观察的宿主机目录。版本按实际 Edge 版本填写。
+
+```sh
+sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.28 81 picus /opt/picus
+```
+
+前 3 个参数与 `soak` 一致，随后依次指定平台容器和宿主机绝对路径。平台容器与数据库容器必须不同。建议先确认数据盘已挂载，再填写实际数据目录。若 Docker 数据和平台数据分盘，请分别观察对应的路径。
+
+每轮保留原有的采集检查，并通过 `docker inspect` 核对两个容器的完整 ID、运行状态和启动时间。脚本用 `docker stats --no-stream` 读取平台容器资源，用 `df -Pk` 读取指定路径所在文件系统的可用容量。每轮输出一行 `resources`。最后一轮的全部检查通过后才输出 `resource_summary`。
+
+| 字段 | 含义 |
+|---|---|
+| `cpu_pct` | 平台容器 CPU 使用率。多核并行时可超过 100%。 |
+| `memory_mib` | Docker 报告的容器已用内存，统一换算为 MiB。 |
+| `disk_available_kib` | 宿主机文件系统可用容量，单位 KiB。它包含同一文件系统上其他业务的影响。 |
+
+摘要中 `_start`、`_end` 和 `_peak` 分别为首轮值、末轮值和所有采样点的最高值。磁盘另有 `_min`，代表观察到的最低可用容量。可用容量为 0 时应立即核实磁盘状态。脚本不设置资源告警阈值，退出码 0 只说明采集和观测数据通过检查。
+
+若容器停止、重启或替换，文件系统来源变化，资源缺失、格式异常或命令失败，脚本会返回非零且不会输出最终摘要。请保留失败前的输出，排除异常后重新开始一轮完整观察。采样点之间的瞬时峰值可能漏过，实际用时还包括每次容器统计和数据库查询的耗时。
+
 ## 离线回归
 
-从仓库根目录执行 `python tools/test_lab_linux_check.py -v`。默认用 shell 函数替代 Docker 和等待，验证轮次、身份变化、提前退出和既有命令。要同时验证查询，在有 Node.js 和隔离安装的 `@electric-sql/pglite` 的目录上设置 `PICUS_PGLITE_DIR`。以下为可复现的本地测试命令。
+从仓库根目录执行 `python tools/test_lab_linux_check.py -v`。默认用 shell 函数替代 Docker、磁盘查询和等待，验证轮次、容器变化、资源单位换算、峰值、提前退出和既有命令。要同时验证查询，在有 Node.js 和隔离安装的 `@electric-sql/pglite` 的目录上设置 `PICUS_PGLITE_DIR`。以下为可复现的本地测试命令。
 
 ```sh
 npm install --prefix .evaltmp/soak --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.3

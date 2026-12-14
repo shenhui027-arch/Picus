@@ -2,7 +2,7 @@
 # Run locally on an approved lab host. No SSH, writes, restarts or credential output.
 set -eu
 usage() {
-  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container] | continuity|collection postgres-container expected-edge-version | recovery postgres-container expected-edge-version hadoop10[123] | soak postgres-container expected-edge-version rounds" >&2
+  echo "usage: sh lab-linux-check.sh edge | platform [port] | heartbeats [postgres-container] | continuity|collection postgres-container expected-edge-version | recovery postgres-container expected-edge-version hadoop10[123] | soak postgres-container expected-edge-version rounds | resources postgres-container expected-edge-version rounds platform-container /absolute/disk-path" >&2
   exit 2
 }
 
@@ -33,16 +33,28 @@ case "${1:-}" in
       printf '%s\n' "$response" | grep -Eq "$pattern" || { echo "Unexpected Picus response at $path" >&2; exit 1; }
     done
     ;;
-  heartbeats|continuity|collection|recovery|soak)
+  heartbeats|continuity|collection|recovery|soak|resources)
     recovering=''
     soaking=''
+    resources=''
     rounds=2
     if [ "$1" = recovery ]; then
       [ "$#" = 4 ] || usage
       case "$4" in hadoop10[123]) recovering=$4;; *) usage;; esac
       set -- collection "$2" "$3"
-    elif [ "$1" = soak ]; then
-      [ "$#" = 4 ] || usage
+    elif [ "$1" = soak ] || [ "$1" = resources ]; then
+      if [ "$1" = resources ]; then
+        [ "$#" = 6 ] || usage
+        resources=1
+        platform=$5
+        disk_path=$6
+        case "$platform" in ''|-*|*[!a-zA-Z0-9_.-]*) usage;; esac
+        [ "$platform" != "$2" ] || usage
+        case "$disk_path" in /*) ;; *) usage;; esac
+        export LC_ALL=C
+      else
+        [ "$#" = 4 ] || usage
+      fi
       rounds=$4
       case "$rounds" in ''|0*|*[!0-9]*|?????*) usage;; esac
       [ "$rounds" -ge 2 ] && [ "$rounds" -le 1921 ] || usage
@@ -61,9 +73,104 @@ case "${1:-}" in
     case "$db" in ''|-*|*[!a-zA-Z0-9_.-]*) usage;; esac
     mode=$1
     round=1
+    container_ids=''
+    disk_source=''
+    inspect_containers() {
+      inspected=$(docker inspect --type container --format '{{.Id}} {{.State.Status}} {{.State.StartedAt}}' "$platform" "$db") || return 1
+      current_containers=$(printf '%s\n' "$inspected" | awk '
+        NF != 3 || length($1) != 64 || $1 ~ /[^0-9a-f]/ || $2 != "running" { exit 1 }
+        $3 !~ /^[1-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]([.][0-9]+)?Z$/ { exit 1 }
+        NR == 1 { first = $1 }
+        NR == 2 && ("id=" $1) == ("id=" first) { exit 1 }
+        { print $1, $2, $3 }
+        END { if (NR != 2) exit 1 }
+      ') || { echo 'Invalid or inactive platform/Postgres container' >&2; return 1; }
+      if [ -z "$container_ids" ]; then
+        container_ids=$current_containers
+      elif [ "$current_containers" != "$container_ids" ]; then
+        echo 'Container identity or start time changed between samples' >&2
+        return 1
+      fi
+    }
+    sample_resources() {
+      raw_stats=$(docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' "${container_ids%% *}") || return 1
+      inspect_containers || return 1
+      stats=$(printf '%s\n' "$raw_stats" | awk '
+        function mib(value,   unit) {
+          if (value !~ /^[0-9]+([.][0-9]+)?(B|KiB|MiB|GiB|TiB)$/)
+            return -1
+          unit = value
+          sub(/^[0-9.]+/, "", unit)
+          return (value + 0) * scale[unit]
+        }
+        BEGIN {
+          scale["B"] = 1 / 1048576
+          scale["KiB"] = 1 / 1024
+          scale["MiB"] = 1
+          scale["GiB"] = 1024
+          scale["TiB"] = 1048576
+        }
+        NF == 4 && $1 ~ /^[0-9]+([.][0-9]+)?%$/ && $3 == "/" {
+          memory = mib($2)
+          limit = mib($4)
+          if (memory >= 0 && limit > 0) {
+            cpu = $1
+            sub(/%$/, "", cpu)
+            valid = 1
+          }
+        }
+        END {
+          if (NR != 1 || !valid) exit 1
+          printf "%s %.17g\n", cpu, memory
+        }
+      ') || { echo 'Invalid platform CPU or memory stats' >&2; return 1; }
+      raw_disk=$(df -Pk "$disk_path") || return 1
+      disk=$(printf '%s\n' "$raw_disk" | awk '
+        NR == 2 && match($0, /[[:blank:]]+[0-9]+[[:blank:]]+[0-9]+[[:blank:]]+[0-9]+[[:blank:]]+[0-9]+%[[:blank:]]+/) {
+          source = substr($0, 1, RSTART - 1)
+          mount = substr($0, RSTART + RLENGTH)
+          split(substr($0, RSTART + 1, RLENGTH - 1), fields)
+        }
+        END {
+          if (NR != 2 || source !~ /[^[:blank:]]/ || mount !~ /^\//) exit 1
+          print fields[3], source
+        }
+      ') || { echo 'Invalid disk space sample' >&2; return 1; }
+      available=${disk%% *}
+      source=${disk#* }
+      if [ -z "$disk_source" ]; then
+        disk_source=$source
+      elif [ "$source" != "$disk_source" ]; then
+        echo 'Disk filesystem source changed between samples' >&2
+        return 1
+      fi
+      resource_end="$stats $available"
+      if [ "$round" = 1 ]; then
+        resource_start=$resource_end
+        resource_peak=$resource_end
+        disk_min=$available
+      else
+        extrema=$(awk -v current="$resource_end" -v peak="$resource_peak" -v minimum="$disk_min" 'BEGIN {
+          split(current, c)
+          split(peak, p)
+          for (i = 1; i <= 3; i++) if (c[i] + 0 > p[i] + 0) p[i] = c[i]
+          if (c[3] + 0 < minimum + 0) minimum = c[3]
+          print p[1], p[2], p[3], minimum
+        }') || return 1
+        resource_peak=${extrema% *}
+        disk_min=${extrema##* }
+      fi
+      awk -v current="$resource_end" 'BEGIN {
+        split(current, c)
+        printf "resources cpu_pct=%.2f memory_mib=%.2f disk_available_kib=%s\n", c[1], c[2], c[3]
+      }'
+    }
     sample() {
     if [ -n "$soaking" ]; then
       printf 'round=%s/%s\n' "$round" "$rounds"
+    fi
+    if [ -n "$resources" ]; then
+      inspect_containers
     fi
     result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v expected="$1" -v mode="$2" -v recovering="$3"' sh "$version" "$mode" "$recovering" <<'SQL'
 \set ON_ERROR_STOP on
@@ -115,6 +222,17 @@ SQL
     )
     printf '%s\n' "$result"
     case "$result" in *all_fresh=t|*stale_baseline=t) ;; *) exit 1;; esac
+    if [ -n "$resources" ]; then
+      # Require all three identities even if the client returned only the final SQL flag.
+      printf '%s\n' "$result" | awk '
+        /^hadoop10[123] / {
+          if (seen[$1]++ || $2 !~ /^id=[0-9]+$/ || $3 !~ /^agent=[0-9]+$/) exit 1
+          count++
+        }
+        END { if (count != 3) exit 1 }
+      ' || { echo 'Incomplete collection identities' >&2; exit 1; }
+      sample_resources
+    fi
     }
     identities() {
       printf '%s\n' "$result" | awk '/^hadoop10[123] / {print $1, $2, $3}'
@@ -141,6 +259,14 @@ SQL
         [ "$ids" = "$(identities)" ] ||
           { echo 'Device identity changed between samples' >&2; exit 1; }
       done
+    fi
+    if [ -n "$resources" ]; then
+      awk -v start="$resource_start" -v current="$resource_end" -v peak="$resource_peak" -v minimum="$disk_min" 'BEGIN {
+        split(start, s)
+        split(current, c)
+        split(peak, p)
+        printf "resource_summary cpu_pct_start=%.2f cpu_pct_end=%.2f cpu_pct_peak=%.2f memory_mib_start=%.2f memory_mib_end=%.2f memory_mib_peak=%.2f disk_available_kib_start=%s disk_available_kib_end=%s disk_available_kib_peak=%s disk_available_kib_min=%s\n", s[1], c[1], p[1], s[2], c[2], p[2], s[3], c[3], p[3], minimum
+      }'
     fi
     ;;
   *) usage;;
