@@ -84,6 +84,48 @@ func TestAPMCoverageReportsSearchLimitIndependentlyOfSampling(t *testing.T) {
 	}
 }
 
+func TestAPMCoverageCountsUniqueScopedEntryErrors(t *testing.T) {
+	const resource = `{"resource":{"attributes":[
+		{"key":"service.name","value":{"stringValue":"checkout"}},
+		{"key":"service.namespace","value":{"stringValue":"store"}},
+		{"key":"deployment.environment.name","value":{"stringValue":"prod"}},
+		{"key":"service.instance.id","value":{"stringValue":"one"}}]},
+		"scopeSpans":[{"spans":[%s]}]}`
+	const failed = `{"name":"pay","kind":2,"startTimeUnixNano":"1790000000000000000","status":{"code":2}}`
+	const successful = `{"name":"pay","kind":2,"startTimeUnixNano":"1790000300000000000","status":{"code":1}}`
+	const serverError = `{"name":"pay","kind":2,"startTimeUnixNano":"1790000300000000000","attributes":[{"key":"http.response.status_code","value":{"intValue":"503"}}]}`
+	wrongScope := []string{
+		strings.Replace(failed, "1790000000", "1789999999", 1),
+		strings.Replace(failed, "1790000000", "1790003600", 1),
+		strings.Replace(failed, "pay", "cart", 1),
+		strings.Replace(failed, `"kind":2`, `"kind":3`, 1),
+	}
+	other := []string{fmt.Sprintf(resource, strings.Join(wrongScope, ","))}
+	for _, attr := range []string{"checkout", "store", "prod", "one"} {
+		other = append(other, fmt.Sprintf(strings.Replace(resource, attr, "other", 1), failed))
+	}
+	const path = "/api/v2/traces/0000000000000000000000000000000"
+	tempo := newFakeStore(map[string]canned{
+		"/api/search": {200, `{"traces":[{"traceID":"a"},{"traceID":"0A"},{"traceID":"b"},{"traceID":"c"},{"traceID":"d"},{"traceID":"e"}]}`},
+		path + "a":    {200, `{"status":"PARTIAL","batches":[` + fmt.Sprintf(resource, failed+","+failed) + `]}`},
+		path + "b":    {200, `{"batches":[` + fmt.Sprintf(resource, successful) + "," + strings.Join(other, ",") + `]}`},
+		path + "c":    {200, `{"batches":[` + strings.Join(other, ",") + `]}`},
+		path + "d":    {200, `{"batches":[` + fmt.Sprintf(resource, serverError) + `]}`},
+		path + "e":    {404, `{}`},
+	})
+	defer tempo.Close()
+	m := newModule("", "", tempo.URL)
+	body := decode(t, call(m.apmCoverage, "/?service=checkout&endpoint=pay&namespace=store&environment=prod&instance=one"+rangeQuery))
+	for key, want := range map[string]float64{
+		"traces_found": 5, "traces_inspected": 4, "traces_unavailable": 1,
+		"partial_traces": 1, "matched_traces": 3, "error_traces": 2,
+	} {
+		if body[key] != want {
+			t.Fatalf("%s: want %v, got %v", key, want, body)
+		}
+	}
+}
+
 const lokiStreams = `{"status":"success","data":{"resultType":"streams","result":[
  {"stream":{"service_name":"order-api","detected_level":"ERROR","trace_id":"abc"},"values":[["1790000003000000000","boom",{"k":"v"}],["1790000001000000000","first"]]},
  {"stream":{"service_name":"cart-api","level":"info"},"values":[["1790000002000000000","middle"]]}]}}`

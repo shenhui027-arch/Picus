@@ -18,6 +18,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/rca"
 )
 
 const logTraceField = `(?i)(?:^|[\s{,])["']?trace[_-]?id["']?\s*[:=]\s*["']?`
@@ -230,6 +231,8 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 	dependencies := map[[2]string]int{}
 	partial := 0
 	checked, unresolved := 0, 0
+	matched, failed := 0, 0
+	startMS, endMS := float64(tr.start.UnixMicro())/1000, float64(tr.end.UnixMicro())/1000
 	for i, trace := range sampled {
 		if sampleErrors[i] != "" {
 			unresolved++
@@ -240,16 +243,24 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 			partial++
 		}
 		var roots []*spanView
+		hasError := false
 		for i := range trace.Spans {
 			span := &trace.Spans[i]
-			if !matchesCoverageSpan(span, q) {
+			if !matchesCoverageSpan(span, q) || span.Start < startMS || span.Start >= endMS {
 				continue
 			}
 			roots = append(roots, span)
+			hasError = hasError || classifyRCASpan(*span) == rca.SpanFailed
 			value := cmp.Or(span.Instrumentation, "unknown")
 			if !slices.Contains(sources, value) {
 				sources = append(sources, value)
 			}
+		}
+		if len(roots) > 0 {
+			matched++
+		}
+		if hasError {
+			failed++
 		}
 		if endpoint := q.Get("endpoint"); endpoint != "" {
 			children := traceChildren(trace)
@@ -294,6 +305,7 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 		"source": base.Label, "window": apmWindow(tr), "traces_found": len(idSet),
 		"search_limit_reached": len(refs) >= maxTraceLimit, "sampling": "unknown",
 		"instrumentation": sources, "traces_inspected": checked, "traces_unavailable": unresolved,
+		"matched_traces": matched, "error_traces": failed,
 		"partial_traces": partial, "downstream": downstreams[:min(30, len(downstreams))], "downstream_truncated": len(downstreams) > 30,
 	})
 }
