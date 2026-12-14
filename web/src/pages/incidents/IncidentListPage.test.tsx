@@ -7,7 +7,7 @@ import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
 import { incidentContextChanged, refreshIncidentContext, type IncidentDetail, type IncidentGroup } from './api';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
-import { GroupImpact } from './group';
+import { GroupImpact, redSample } from './Impact';
 import { IncidentListPage } from './IncidentListPage';
 
 vi.mock('../../i18n', async () => {
@@ -131,6 +131,11 @@ it('shows the nearest entry even when its incident is outside the listed members
       <MemoryRouter><GroupImpact impact={value} current={21} /></MemoryRouter>
     </I18nextProvider>,
   );
+  const multiple = detail({ ...impact, entries: [{ ...impact, node_id: 76 }, { member: 21, path: ['gateway'], node_id: 79 }], truncated: true });
+  expect(multiple).toContain('href="/topology?node=76"');
+  expect(multiple).toContain(i18n.t('incidents:group.impactMore', { count: 1 }));
+  expect(multiple).toContain(i18n.t('incidents:group.impactTruncated'));
+  expect(multiple).toContain(i18n.t('incidents:group.impactRelated'));
   const path = detail(impact);
   expect(path).toContain('queue-01 → worker → public-api');
   expect(path).toContain('href="/incidents/84"');
@@ -344,4 +349,13 @@ it('scopes both the second page and its all-status totals to the selected date r
     expect(changed).not.toContain('Verified by Pat');
     expect(changed).not.toContain(i18n.t('postmortem:followUps.allStatuses', { count: 63 }));
   }
+});
+
+it('matches RED samples to exact interval ends without shifting a missing bucket or losing zero', () => {
+  const data = { step: 300, series: {
+    requests: [[600000, 150], [900000, 0]], error_rate: [[900000, 0]], p95_ms: [[600000, 80]],
+    apdex: [], p50_ms: [], p99_ms: [],
+  } } satisfies Parameters<typeof redSample>[0];
+  expect(redSample(data, 600)).toEqual({ rps: 0.5, errors: null, latency: 80 });
+  expect(redSample(data, 900)).toEqual({ rps: 0, errors: 0, latency: null });
 });
