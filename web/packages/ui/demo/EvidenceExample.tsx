@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import {
-  Badge, Button, DataState, Disclosure, EvidencePanel, FactList, FilterBar, GroupSummary, MissingValue,
-  Segmented, StatusLabel, Table, TableScroll, TBody, Td, Th, THead, TimeLabel, Tr,
+  Badge, Button, ComparisonTable, DataState, Disclosure, EvidencePanel, FactList, FilterBar, GroupSummary, MissingValue,
+  Segmented, StatusLabel, TimeLabel,
 } from '../src/index';
 
 const sources = [
@@ -51,15 +51,12 @@ export function EvidenceExample() {
         ) : source === 'logs' ? (
           <code>WARN upstream_request_timeout route=/api/payments/checkout upstream=payments-primary.service.cluster.local elapsed_ms=820</code>
         ) : (
-          <TableScroll aria-label="支付接口延迟">
-            <Table density="compact">
-              <THead><Tr><Th>指标</Th><Th align="right">触发值</Th><Th align="right">阈值</Th></Tr></THead>
-              <TBody>
-                <Tr><Td>P99 延迟</Td><Td align="right">820 ms</Td><Td align="right">500 ms</Td></Tr>
-                <Tr><Td>P50 延迟</Td><Td align="right">91 ms</Td><Td align="right"><MissingValue label="未设置阈值" /></Td></Tr>
-              </TBody>
-            </Table>
-          </TableScroll>
+          <ComparisonTable aria-label="支付接口延迟" metric="指标" before="触发前 5 分钟" after="触发后 5 分钟"
+            missing={<MissingValue label="未采集" />} rows={[
+              { key: 'p95', label: 'P95 延迟', before: '91 ms', after: '820 ms' },
+              { key: 'errors', label: '错误率', before: '0%', after: '3.1%' },
+              { key: 'requests', label: '请求数', before: null, after: 1260 },
+            ]} />
         )}
       </EvidencePanel>
     </GroupSummary>
