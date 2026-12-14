@@ -229,6 +229,8 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 		Traces         int    `json:"traces"`
 	}
 	dependencies := map[[2]string]int{}
+	paths := make([]coveragePath, 0, 30)
+	pathsIncomplete := false
 	partial := 0
 	checked, unresolved := 0, 0
 	matched, failed := 0, 0
@@ -236,6 +238,7 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 	for i, trace := range sampled {
 		if sampleErrors[i] != "" {
 			unresolved++
+			pathsIncomplete = pathsIncomplete || q.Get("endpoint") != ""
 			continue
 		}
 		checked++
@@ -264,6 +267,9 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 		if endpoint := q.Get("endpoint"); endpoint != "" {
 			children := traceChildren(trace)
+			found, incomplete := coveragePaths(trace, children, roots, cap(paths)-len(paths))
+			paths = append(paths, found...)
+			pathsIncomplete = pathsIncomplete || incomplete
 			seen := map[*spanView]bool{}
 			subtree := traceView{TraceID: trace.TraceID, Partial: trace.Partial}
 			for _, root := range roots {
@@ -306,6 +312,7 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 		"search_limit_reached": len(refs) >= maxTraceLimit, "sampling": "unknown",
 		"instrumentation": sources, "traces_inspected": checked, "traces_unavailable": unresolved,
 		"matched_traces": matched, "error_traces": failed,
+		"paths": paths, "paths_incomplete": pathsIncomplete,
 		"partial_traces": partial, "downstream": downstreams[:min(30, len(downstreams))], "downstream_truncated": len(downstreams) > 30,
 	})
 }
@@ -316,4 +323,178 @@ func matchesCoverageSpan(span *spanView, q url.Values) bool {
 		(q.Get("namespace") == "" || span.namespace == q.Get("namespace")) &&
 		(q.Get("environment") == "" || span.environment == q.Get("environment")) &&
 		(q.Get("instance") == "" || span.instance == q.Get("instance"))
+}
+
+type coverageHop struct {
+	Service     string `json:"service"`
+	Namespace   string `json:"namespace,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	Failed      bool   `json:"failed,omitempty"`
+}
+
+type coveragePath struct {
+	Hops     []coverageHop `json:"hops"`
+	TraceID  string        `json:"trace_id"`
+	Inferred bool          `json:"inferred,omitempty"`
+}
+
+// coveragePaths follows actual parent IDs within one trace. A peer hint may
+// terminate a path, but must never be used to join disconnected branches.
+func coveragePaths(trace traceView, children map[string][]*spanView, roots []*spanView, limit int) ([]coveragePath, bool) {
+	const hopLimit = 8
+	paths := []coveragePath{}
+	if len(roots) == 0 {
+		return paths, true
+	}
+
+	incomplete := trace.Partial
+	byID := make(map[string]*spanView, len(trace.Spans))
+	for i := range trace.Spans {
+		span := &trace.Spans[i]
+		if _, duplicate := byID[span.SpanID]; strings.Trim(span.SpanID, "0") == "" || duplicate {
+			byID[span.SpanID] = nil
+			incomplete = true
+			continue
+		}
+		byID[span.SpanID] = span
+	}
+	for i := range trace.Spans {
+		if parent := trace.Spans[i].ParentID; parent != "" && byID[parent] == nil {
+			incomplete = true
+		}
+	}
+
+	identity := func(hop coverageHop) ServiceID {
+		return ServiceID{Name: hop.Service, Namespace: hop.Namespace, Environment: hop.Environment}
+	}
+	type pathKey [hopLimit]ServiceID
+	index := map[pathKey]int{}
+	prefixes := map[pathKey]bool{}
+	keys := []pathKey{}
+	record := func(hops []coverageHop, inferred bool) {
+		if len(hops) < 2 {
+			return
+		}
+		var key pathKey
+		for i, hop := range hops {
+			if i > 1 {
+				prefixes[key] = true
+			}
+			key[i] = identity(hop)
+		}
+		// Keep one actual occurrence. Combining failures from separate calls
+		// would make unrelated errors look like a single propagation chain.
+		if i, ok := index[key]; ok {
+			path := &paths[i]
+			failed := func(hop coverageHop) bool { return hop.Failed }
+			if path.Inferred && !inferred || path.Inferred == inferred &&
+				!slices.ContainsFunc(path.Hops, failed) && slices.ContainsFunc(hops, failed) {
+				*path = coveragePath{Hops: slices.Clone(hops), TraceID: trace.TraceID, Inferred: inferred}
+			}
+			return
+		}
+		index[key] = len(paths)
+		keys = append(keys, key)
+		paths = append(paths, coveragePath{Hops: slices.Clone(hops), TraceID: trace.TraceID, Inferred: inferred})
+	}
+
+	type frame struct {
+		span            *spanView
+		hops            []coverageHop
+		nextChild       int
+		hasInboundChild bool
+	}
+	work := 0
+	active := map[*spanView]bool{}
+	stack := []frame{}
+	cut := func(parent *frame) {
+		incomplete = true
+		if parent != nil {
+			record(parent.hops, false)
+		}
+	}
+	enter := func(span *spanView, parent *frame) {
+		work++
+		if active[span] {
+			incomplete = true
+			return
+		}
+		if byID[span.SpanID] != span || span.Service == "" || span.Service == "unknown_service" {
+			cut(parent)
+			return
+		}
+		hop := coverageHop{
+			Service: span.Service, Namespace: span.namespace, Environment: span.environment,
+			Failed: classifyRCASpan(*span) == rca.SpanFailed,
+		}
+		var hops []coverageHop
+		if parent != nil {
+			hops = slices.Clone(parent.hops)
+			if identity(hops[len(hops)-1]) == identity(hop) {
+				hops[len(hops)-1].Failed = hops[len(hops)-1].Failed || hop.Failed
+				active[span] = true
+				stack = append(stack, frame{span: span, hops: hops})
+				return
+			}
+			if span.Kind != "server" && span.Kind != "consumer" || len(hops) == hopLimit {
+				cut(parent)
+				return
+			}
+		}
+		active[span] = true
+		stack = append(stack, frame{span: span, hops: append(hops, hop)})
+	}
+
+walk:
+	for _, root := range roots {
+		if work == rcaTraceSpanLimit {
+			incomplete = true
+			break
+		}
+		enter(root, nil)
+		for len(stack) != 0 {
+			current := &stack[len(stack)-1]
+			span := current.span
+			childSpans := children[span.SpanID]
+			if current.nextChild < len(childSpans) {
+				if work == rcaTraceSpanLimit {
+					cut(current)
+					break walk
+				}
+				child := childSpans[current.nextChild]
+				current.nextChild++
+				current.hasInboundChild = current.hasInboundChild || child.Kind == "server" || child.Kind == "consumer"
+				enter(child, current)
+				continue
+			}
+
+			if (span.Kind == "client" || span.Kind == "producer") && !current.hasInboundChild {
+				attrs := span.Attributes
+				peer := cmp.Or(attrs["peer.service"], attrs["db.name"], attrs["db.namespace"],
+					attrs["messaging.destination.name"], attrs["server.address"])
+				if peer == "" || peer == span.Service || len(current.hops) == hopLimit {
+					cut(current)
+				} else {
+					record(append(current.hops, coverageHop{Service: peer}), true)
+				}
+			} else if len(childSpans) == 0 {
+				record(current.hops, false)
+			}
+			delete(active, span)
+			stack = stack[:len(stack)-1]
+		}
+	}
+
+	kept := paths[:0]
+	for i, path := range paths {
+		if prefixes[keys[i]] {
+			continue
+		}
+		if len(kept) >= limit {
+			incomplete = true
+			break
+		}
+		kept = append(kept, path)
+	}
+	return kept, incomplete
 }
