@@ -1,4 +1,5 @@
 import { useId, useState, type ComponentProps, type ReactNode } from 'react';
+import { Button } from './controls.js';
 import { cx } from './cx.js';
 
 export type EvidenceFact = { key?: string; label: ReactNode; value: ReactNode };
@@ -33,26 +34,78 @@ export type ComparisonTableProps = Omit<ComponentProps<'table'>, 'children'> & {
 export function ComparisonTable({ metric, before, after, change, rows, missing, className, ...props }: ComparisonTableProps) {
   if (!rows.length) return null;
   return (
-    <table {...props} className={cx('picus-comparison', className)}>
-      <thead>
-        <tr>
-          <th scope="col">{metric}</th>
-          <th scope="col">{before}</th>
-          <th scope="col">{after}</th>
-          {change != null && <th scope="col">{change}</th>}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map(row => (
-          <tr key={row.key}>
-            <th scope="row">{row.label}</th>
-            <td>{row.before ?? missing}</td>
-            <td>{row.after ?? missing}</td>
-            {change != null && <td>{row.change ?? missing}</td>}
+    <div className="picus-comparison-wrap">
+      <table {...props} className={cx('picus-comparison', className)}>
+        <thead>
+          <tr>
+            <th scope="col">{metric}</th>
+            <th scope="col">{before}</th>
+            <th scope="col">{after}</th>
+            {change != null && <th scope="col">{change}</th>}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {rows.map(row => (
+            <tr key={row.key}>
+              <th scope="row">{row.label}</th>
+              <td>{row.before ?? missing}</td>
+              <td>{row.after ?? missing}</td>
+              {change != null && <td>{row.change ?? missing}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export type PropagationGraphProps = Omit<ComponentProps<'div'>, 'children'> & {
+  'aria-label': string;
+  paths: readonly { key: string; nodes: readonly { key: string; label: ReactNode }[] }[];
+  /** One-based path number. */
+  pathLabel: (index: number) => string;
+  sharedLabel: (count: number) => string;
+};
+
+/** Each lane keeps its original direction, including loops and links supplied by the host. */
+export function PropagationGraph({ paths, pathLabel, sharedLabel, className, ...props }: PropagationGraphProps) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const lanes = paths.filter(path => path.nodes.length);
+  if (!lanes.length) return null;
+  const counts = new Map<string, number>();
+  const highlighted = new Set<string>();
+  for (const path of lanes) {
+    for (const key of new Set(path.nodes.map(node => node.key))) {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (path.key === selected) highlighted.add(key);
+    }
+  }
+  return (
+    <div role="group" {...props} className={cx('picus-propagation', className)}>
+      {lanes.map(({ key, nodes }, index) => {
+        const active = selected === key;
+        const name = pathLabel(index + 1);
+        return (
+          <div key={key} className="picus-propagation-path" data-active={active || undefined}>
+            <Button size="sm" variant={active ? 'primary' : 'secondary'} aria-pressed={active}
+              onClick={() => setSelected(active ? null : key)}>{name}</Button>
+            <ol role="list" aria-label={name}>
+              {nodes.map((node, step) => {
+                const count = counts.get(node.key)!;
+                return (
+                  <li key={step} className="picus-propagation-node" data-shared={count > 1 || undefined}
+                    data-highlighted={highlighted.has(node.key) || undefined}>
+                    {step > 0 && <svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" fill="none"
+                      stroke="currentColor" strokeWidth="1.5"><path d="M1 7h17m-5-5 5 5-5 5" /></svg>}
+                    <span>{node.label}{count > 1 && <small>{sharedLabel(count)}</small>}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

@@ -7,7 +7,7 @@ import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
 import { incidentContextChanged, refreshIncidentContext, type IncidentDetail, type IncidentGroup } from './api';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
-import { GroupImpact, redChange, redSample } from './Impact';
+import { GroupImpact, redChange, redSample, relapseAt, screenImpact } from './Impact';
 import { IncidentListPage } from './IncidentListPage';
 
 vi.mock('../../i18n', async () => {
@@ -367,4 +367,18 @@ it('uses absolute rates, percentage points and signed latency without inferring 
   expect(redChange('errors', 0, 0)).toBe('0');
   expect(redChange('latency', 600, null)).toBeNull();
   expect(redChange('errors', null, 0)).toBeNull();
+});
+
+it('screens independent entry samples without treating tiny counts or missing metrics as recovery', () => {
+  const normal = { rps: 100, errors: 0.01, latency: 100 };
+  const spike = { rps: 50, errors: 0.2, latency: 1000 };
+  expect(screenImpact(normal, spike)).toMatchObject({ grade: 'multiple', failures: 3000, traffic: true });
+  expect(screenImpact(normal, { ...normal, latency: 199 })).toMatchObject({ grade: 'steady' });
+  expect(screenImpact(normal, { ...normal, latency: 200 }).grade).toBe('single');
+  expect(screenImpact(normal, { ...spike, rps: 5 / 300 }).grade).toBe('insufficient');
+  expect(screenImpact(normal, { ...normal, errors: null })).toMatchObject({ grade: 'insufficient', failures: null });
+  expect(screenImpact(normal, { ...normal, errors: 0, rps: 0 })).toMatchObject({ grade: 'insufficient', failures: 0 });
+  expect(relapseAt('multiple', ['steady', 'multiple', 'steady'])).toBe(1);
+  expect(relapseAt('multiple', ['insufficient', 'multiple', undefined])).toBe(-1);
+  expect(relapseAt('insufficient', ['steady', 'multiple', 'steady'])).toBe(-1);
 });

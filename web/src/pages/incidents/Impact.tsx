@@ -1,9 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
-import { ComparisonTable, Disclosure, Timeline, TimelineItem } from '../../../packages/ui/src/detail.js';
+import { ComparisonTable, Disclosure, PropagationGraph, Timeline, TimelineItem } from '../../../packages/ui/src/detail.js';
 import { Segmented } from '../../ui/Segmented';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { fetchApmLatency, type ApmLatencyResult } from '../telemetry/apmApi';
@@ -40,13 +40,178 @@ export function redChange(key: Metric, before: number | null, after: number | nu
   });
 }
 
+function metrics(entry: ImpactEntry, from: number, to: number) {
+  const selector = { service: entry.path.at(-1)!, namespace: entry.namespace, environment: entry.environment };
+  return {
+    queryKey: ['telemetry', 'apm', 'impact', selector, from, to],
+    queryFn: () => fetchApmLatency({ kind: 'service', selector }, { start: from, end: to }, { step, summary: false }),
+    staleTime: 60_000,
+    retry: false,
+  };
+}
+
+type Sample = ReturnType<typeof redSample>;
+const grades = ['multiple', 'single', 'steady', 'insufficient', 'failed'] as const;
+type Grade = typeof grades[number];
+const thresholds = { minimum: 100, points: 1, percent: 50, delay: 100, drop: 30 };
+
+export function screenImpact(before: Sample, after: Sample) {
+  const { minimum, points, percent, delay, drop } = thresholds;
+  const enough = before.rps != null && after.rps != null && Math.min(before.rps, after.rps) * step >= minimum;
+  const errors = enough && before.errors != null && after.errors != null && after.errors >= before.errors + points / 100;
+  const latency = enough && before.latency != null && after.latency != null
+    && after.latency >= before.latency + Math.max(delay, before.latency * percent / 100);
+  const traffic = before.rps != null && before.rps > 0 && after.rps != null && after.rps <= before.rps * (1 - drop / 100);
+  const complete = enough && before.errors != null && after.errors != null && before.latency != null && after.latency != null;
+  const grade: Grade = errors && latency ? 'multiple' : errors || latency ? 'single' : complete ? 'steady' : 'insufficient';
+  const failures = after.rps == null || after.errors == null ? null : Math.round(after.rps * step * after.errors);
+  return { grade, errors, latency, traffic, failures, enough, complete };
+}
+
+function ScreeningNote() {
+  const { t } = useTranslation('incidents');
+  return (
+    <details className="my-1 text-xs text-muted">
+      <summary className="cursor-pointer">{t('group.red.ruleLabel')}</summary>
+      <p className="my-1">{t('group.red.rules', thresholds)}</p>
+    </details>
+  );
+}
+
+function EntryRanking({ entries, start }: { entries: ImpactEntry[]; start: number }) {
+  const { t } = useTranslation('incidents');
+  const client = useQueryClient();
+  const check = useQuery({
+    queryKey: ['incidents', 'impact-ranking', start, entries],
+    enabled: false,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const pending = entries.values();
+      const results: { entry: ImpactEntry; grade: Grade; evidence?: ReturnType<typeof screenImpact> }[] = [];
+      async function worker() {
+        for (const entry of pending) {
+          if (signal.aborted) return;
+          try {
+            const data = await client.fetchQuery(metrics(entry, start - step, start + step));
+            const evidence = screenImpact(redSample(data, start), redSample(data, start + step));
+            results.push({ entry, grade: evidence.grade, evidence });
+          } catch {
+            results.push({ entry, grade: 'failed' });
+          }
+        }
+      }
+      await Promise.all([worker(), worker()]);
+      return results.sort((a, b) => grades.indexOf(a.grade) - grades.indexOf(b.grade)
+        || (b.evidence?.failures ?? -1) - (a.evidence?.failures ?? -1)
+        || entries.indexOf(a.entry) - entries.indexOf(b.entry));
+    },
+  });
+  const [now, setNow] = useState(Date.now);
+  const readyAt = (start + step) * 1000;
+  useEffect(() => {
+    if (now >= readyAt) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, readyAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [now, readyAt]);
+  return (
+    <div className="my-1">
+      <button type="button" disabled={now < readyAt || check.isFetching} className="incident-impact-check text-accent-fg hover:underline disabled:text-muted"
+        onClick={() => void check.refetch()}>{t(check.isFetching ? 'group.red.checking' : 'group.red.check')}</button>
+      {now < readyAt && <span className="ms-2">{t('group.red.wait')}</span>}
+      {check.data && (
+        <>
+          <ol className="incident-impact-ranking m-0 list-none divide-y divide-line p-0" aria-live="polite">
+            {check.data.map(({ entry, grade, evidence }) => (
+              <li key={entry.node_id} data-grade={grade} className="flex flex-wrap items-baseline gap-x-3 py-1.5">
+                <Link className="font-semibold text-accent-fg hover:underline" to={`/services/${entry.node_id}?from=${start - step}&to=${start + step}`}>
+                  {[entry.path.at(-1), entry.environment, entry.namespace].filter(Boolean).join(' · ')}
+                </Link>
+                <strong className={grade === 'multiple' || grade === 'single' ? 'text-warn' : 'text-fg'}>{t(`group.red.grade.${grade}`)}</strong>
+                {evidence && !evidence.complete && <span>{t(evidence.enough ? 'group.red.missing' : 'group.red.tooFew', thresholds)}</span>}
+                {evidence?.errors && <span>{t('group.red.errors')} ↑</span>}
+                {evidence?.latency && <span>{t('group.red.latency')} ↑</span>}
+                {evidence?.traffic && <span>{t('group.red.rps')} ↓</span>}
+                {evidence?.failures != null && <span>{t('group.red.failures', { value: formatNumber(evidence.failures) })}</span>}
+              </li>
+            ))}
+          </ol>
+          <p className="my-1">{t('group.red.estimateNote')}</p>
+          <ScreeningNote />
+        </>
+      )}
+    </div>
+  );
+}
+
+const recoveryMinutes = [5, 15, 30];
+
+export function relapseAt(initial: Grade, samples: (Grade | undefined)[]) {
+  if (initial !== 'multiple' && initial !== 'single') return -1;
+  let improved = false;
+  return samples.findIndex(grade => {
+    if (grade === 'steady') improved = true;
+    return improved && (grade === 'multiple' || grade === 'single');
+  });
+}
+
+function RecoveryTrend({ entry, end, baseline, initial, first }: {
+  entry: ImpactEntry; end: number; baseline: Sample; initial: Sample; first: Sample;
+}) {
+  const { t } = useTranslation('incidents');
+  const [now, setNow] = useState(Date.now);
+  const cutoffs = recoveryMinutes.map(minutes => end + minutes * 60);
+  const next = cutoffs.find(time => time * 1000 > now);
+  useEffect(() => {
+    if (next == null) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, next * 1000 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [next]);
+  const queries = useQueries({ queries: cutoffs.slice(1).map(to => ({
+    ...metrics(entry, to - step, to), enabled: to * 1000 <= now,
+  })) });
+  const samples = [first, ...queries.map((q, i) => q.data && redSample(q.data, cutoffs[i + 1]))];
+  const levels = samples.map(sample => sample && screenImpact(baseline, sample).grade);
+  const relapse = relapseAt(screenImpact(baseline, initial).grade, levels);
+  return (
+    <section className="incident-impact-recovery mt-2 text-xs" data-relapse={relapse >= 0 || undefined}>
+      <h4 className="m-0 font-semibold">{t('group.red.trend')}</h4>
+      <ol className="m-0 list-none divide-y divide-line p-0 tabular-nums">
+        {cutoffs.map((to, i) => {
+          const query = queries[i - 1];
+          const sample = samples[i];
+          return (
+            <li key={to} className="flex flex-wrap items-baseline gap-x-3 py-1" data-grade={levels[i]}>
+              <span>{t('group.red.minute', { value: recoveryMinutes[i] })}</span>
+              {sample ? (
+                <>
+                  <Link className="text-accent-fg hover:underline" to={`/services/${entry.node_id}?from=${to - step}&to=${to}`}>
+                    {t(`group.red.grade.${levels[i]}`)}
+                  </Link>
+                  <span>{t('group.red.errors')} {sample.errors == null ? '—' : formatPercent(sample.errors)}</span>
+                  <span>P95 {sample.latency == null ? '—' : formatDuration(sample.latency)}</span>
+                  {relapse === i && <strong className="text-warn">{t('group.red.relapse')}</strong>}
+                  {Boolean(query?.data?.warnings?.length) && <span>{t('group.red.partial')}</span>}
+                </>
+              ) : query?.isError ? (
+                <button type="button" className="text-accent-fg hover:underline" onClick={() => void query.refetch()}>{t('group.red.retry')}</button>
+              ) : <span>{t(to * 1000 > now ? 'group.red.pending' : 'group.red.loading')}</span>}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="my-1 text-muted">{t('group.red.sampleNote')}</p>
+      <ScreeningNote />
+    </section>
+  );
+}
+
 function EntryMetrics({ entry, start, end, timezone }: { entry: ImpactEntry; start: number; end?: number; timezone?: string }) {
   const { t } = useTranslation('incidents');
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'start' | 'end'>('start');
   const compareEnd = end != null && mode === 'end';
   const anchor = compareEnd ? end : start;
-  const selector = { service: entry.path.at(-1)!, namespace: entry.namespace, environment: entry.environment };
+  const service = entry.path.at(-1)!;
   const [now, setNow] = useState(Date.now);
   const readyAt = (anchor + step) * 1000;
   const complete = readyAt <= now;
@@ -55,14 +220,8 @@ function EntryMetrics({ entry, start, end, timezone }: { entry: ImpactEntry; sta
     const timer = setTimeout(() => setNow(Date.now()), Math.max(0, readyAt - Date.now()));
     return () => clearTimeout(timer);
   }, [open, complete, readyAt]);
-  const metrics = (from: number, to: number) => ({
-    queryKey: ['telemetry', 'apm', 'impact', selector, from, to],
-    queryFn: () => fetchApmLatency({ kind: 'service', selector }, { start: from, end: to }, { step, summary: false }),
-    staleTime: 60_000,
-    retry: false,
-  });
-  const base = useQuery({ ...metrics(start - step, start + step), enabled: open && complete });
-  const later = useQuery({ ...metrics(anchor, anchor + step), enabled: open && complete && compareEnd && base.isSuccess });
+  const base = useQuery({ ...metrics(entry, start - step, start + step), enabled: open && complete });
+  const later = useQuery({ ...metrics(entry, anchor, anchor + step), enabled: open && complete && compareEnd && base.isSuccess });
   const comparison = compareEnd ? later : base;
   const failed = base.isError ? base : comparison.isError ? comparison : null;
   const before = base.data && redSample(base.data, start);
@@ -74,7 +233,7 @@ function EntryMetrics({ entry, start, end, timezone }: { entry: ImpactEntry; sta
     const date = formatDateTime(from * 1000, timezone, { month: '2-digit', day: '2-digit' });
     return (
       <Link className="text-accent-fg hover:underline" to={`/services/${entry.node_id}?from=${from}&to=${to}`}
-        title={t('group.red.source', { service: selector.service, date, period })}>
+        title={t('group.red.source', { service, date, period })}>
         {label}<br />{compareEnd && <>{date}<br /></>}{period}
       </Link>
     );
@@ -110,6 +269,9 @@ function EntryMetrics({ entry, start, end, timezone }: { entry: ImpactEntry; sta
             {rows.some(item => item.change == null) && <span>{t('group.red.incomplete')}</span>}
             {Boolean(base.data?.warnings?.length || comparison.data?.warnings?.length) && <span>{t('group.red.partial')}</span>}
           </div>
+          {compareEnd && open && base.data && (
+            <RecoveryTrend key={end} entry={entry} end={end} baseline={before} initial={redSample(base.data, start + step)} first={after} />
+          )}
         </>
       )}
     </Disclosure>
@@ -130,6 +292,7 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
   const origin = useIncidentOrigin();
   const [othersOpen, setOthersOpen] = useState(false);
   const entries = impactEntries(impact);
+  const eligible = entries.filter(entry => entry.node_id != null && entry.node_id > 0);
   const start = group && Math.floor(Date.parse(group.started_at) / 1000);
   const ended = group?.ended_at ? Math.floor(Date.parse(group.ended_at) / 1000) : undefined;
   const stamp = (iso: string) => <time dateTime={iso} title={formatDateTime(iso, timezone)}>{formatTime(iso, timezone)}</time>;
@@ -171,6 +334,24 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
       {entries.length ? (
         <>
           <h2 className="m-0 text-sm font-semibold text-fg">{t(impact?.truncated ? 'group.impactAtLeast' : 'group.impactCount', { count: entries.length })}</h2>
+          {eligible.length > 0 && start != null && start > step && <EntryRanking entries={eligible} start={start} />}
+          {entries.length > 1 && (
+            <details className="incident-impact-graph">
+              <summary className="cursor-pointer text-accent-fg">{t('group.graph')}</summary>
+              <PropagationGraph aria-label={t('group.graph')}
+                pathLabel={index => t('group.graphPath', { index })} sharedLabel={count => t('group.graphShared', { count })}
+                paths={entries.map(({ member, node_id: node, path, environment, namespace }) => ({
+                  key: JSON.stringify([member, node, path]),
+                  nodes: path.map((name, i) => {
+                    const entry = i === path.length - 1 && node != null && node > 0;
+                    const key = entry ? `entry:${node}` : JSON.stringify([environment, namespace, name]);
+                    const label = entry ? <Link to={`/topology?node=${node}`}>{name}</Link>
+                      : i === 0 && member !== current ? <Link to={`/incidents/${member}`} state={origin}>{name}</Link> : name;
+                    return { key, label };
+                  }),
+                }))} />
+            </details>
+          )}
           {renderEntry(entries[0])}
           {entries.length > 1 && (
             <Disclosure title={t('group.impactMore', { count: entries.length - 1 })} open={othersOpen} onOpenChange={setOthersOpen}>
