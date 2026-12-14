@@ -56,11 +56,9 @@ type TopologyView interface {
 	Component(hosts []int64, component, instance string) []int64
 	// Link is the closest relation between any node of a and any node of b within maxHops.
 	Link(a, b []int64, maxHops int) Link
-	// Entry finds the closest entry service (one users or a traffic source call directly) that is one
-	// of the nodes or depends on one of them, walking from the nodes to what calls, depends on or runs
-	// on them, within maxHops. path runs from the node to the entry service, by name; ok is false when
-	// there is none.
-	Entry(nodes []int64, maxHops int) (path []string, ok bool)
+	// Entries returns the shortest paths from the objects to distinct entry services,
+	// nearest first. A component placed on its host must pass through firstService.
+	Entries(nodes []int64, maxHops int, firstService string) []ImpactEntry
 }
 
 // Topology gives fusion its view; set with UseTopology. Without it every relation is unknown.
