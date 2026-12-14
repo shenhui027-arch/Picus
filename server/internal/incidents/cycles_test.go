@@ -69,6 +69,8 @@ func TestAlertCycleCountsRetriggersAndSettlesAfterTheWindow(t *testing.T) {
 		t.Fatalf("cycles after recovery: %+v", got)
 	}
 	e.passStabilityWindow()
+	// The first periodic sweep after startup must not queue a second notification.
+	e.passStabilityWindow()
 	settled := e.changes.of(ChangeCycleSettled)
 	if got := e.cycles(inc.ID); len(got) != 1 || got[0].Status != "resolved" {
 		t.Fatalf("cycles after the window: %+v", got)

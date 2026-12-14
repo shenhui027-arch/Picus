@@ -4,14 +4,47 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"picus/internal/httpapi"
 )
+
+func TestAlertSettlementBeforeServingAndRetryAfterTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var attempts int
+		startAlertSettlement(ctx, slog.New(slog.DiscardHandler), func(pass context.Context) error {
+			attempts++
+			if attempts == 1 {
+				// Simulate an unavailable database while restoring a site.
+				<-pass.Done()
+			}
+			return pass.Err()
+		})
+		if attempts != 1 {
+			t.Fatalf("settlement attempts before serving = %d, want 1", attempts)
+		}
+		time.Sleep(16 * time.Second)
+		synctest.Wait()
+		if attempts != 2 {
+			t.Fatalf("settlement attempts after the first tick = %d, want 2", attempts)
+		}
+		cancel()
+		synctest.Wait()
+		time.Sleep(16 * time.Second)
+		synctest.Wait()
+		if attempts != 2 {
+			t.Fatalf("settlement continued after shutdown, attempts = %d", attempts)
+		}
+	})
+}
 
 type shutdownModule struct {
 	httpapi.Module
