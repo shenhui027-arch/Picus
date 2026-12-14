@@ -166,6 +166,32 @@ func reconcileRestoredDB(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
+func startAlertSettlement(ctx context.Context, log *slog.Logger, settle func(context.Context) error) {
+	runSettlement := func(settleCtx context.Context) {
+		if err := settle(settleCtx); err != nil && ctx.Err() == nil {
+			log.Warn("settle alert cycles", "error", err)
+		}
+	}
+
+	// Settle overdue cycles before starting the alert pusher and serving requests.
+	startupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	runSettlement(startupCtx)
+	cancel()
+
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				runSettlement(ctx)
+			}
+		}
+	}()
+}
+
 func run(log *slog.Logger, path string) error {
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -607,20 +633,7 @@ func run(log *slog.Logger, path string) error {
 			log.Warn("refresh legacy fault group primary reasons", "error", err)
 		}
 	}()
-	go func() {
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := incidentService.SettleCycles(ctx); err != nil && ctx.Err() == nil {
-					log.Warn("settle alert cycles", "error", err)
-				}
-			}
-		}
-	}()
+	startAlertSettlement(ctx, log, incidentService.SettleCycles)
 	go alertPusher.Run(ctx)
 	// A data source that stays unreachable opens an incident: investigations cannot read it meanwhile.
 	go sourcewatch.New(pool, sources, incidentService, log).Run(ctx)
