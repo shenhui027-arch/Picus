@@ -132,7 +132,7 @@ function ServiceEvidence({ service, range, metrics, timeZone }: Pick<ServiceCell
           <span className="text-muted">{t('apm.redObserved')}</span>
         </>
       ) : coverage.isError ? (
-        <span role="status" className="text-warn">{t('services.check.unavailable')}</span>
+        <StaleStrip message={t('services.check.unavailable')} onRetry={() => void coverage.refetch()} />
       ) : <Skeleton height={36} />}
     </div>
   );
@@ -433,6 +433,13 @@ const ServiceRows = memo(function ServiceRows({ rows, nodesResolved, range, tren
   useAssetFocus(origin, !placeholder && (nodesResolved || !!entries.data));
   return (
     <ServicePages.Provider value={links}>
+      {!nodesResolved && entries.isError && (
+        <Tr>
+          <Td colSpan={8}>
+            <StaleStrip message={t('common.assetLookupFailed')} onRetry={() => void entries.refetch()} />
+          </Td>
+        </Tr>
+      )}
       {rows.map((service, index) => {
         const key = keys[index];
         return (
