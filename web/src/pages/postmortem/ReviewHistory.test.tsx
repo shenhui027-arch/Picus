@@ -4,6 +4,7 @@ import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { expect, it } from 'vitest';
 import { loadDocumentI18n } from '../../i18n';
+import { IncidentHistory } from './ReviewHistory';
 import { PostmortemPanel } from './PostmortemPanel';
 import { useReviewReturn } from './ReviewReturn';
 
@@ -17,7 +18,7 @@ it('shows confirmed history before recovery with distinct action statuses and li
     same_incident: false, service: 'worker', title: 'Slow jobs', root_cause: 'Lock contention',
     case: { document_id: 19, stale: true },
     action_items: [
-      { text: 'Reduce retries', status: 'done', owner: 'Lin', due: '2001-01-01', evidence: 'Verified in drill #73' },
+      { id: 'fix-1', effect: 'ineffective', effect_note: 'Queue still stalled', text: 'Reduce retries', status: 'done', owner: 'Lin', due: '2001-01-01', evidence: 'Verified in drill #73' },
       { text: 'Update guide', status: 'open', owner: '' },
       { text: 'Rate limit', status: 'open', owner: 'Pat', due: '2001-01-02' },
     ],
@@ -48,6 +49,23 @@ it('shows confirmed history before recovery with distinct action statuses and li
   expect(html).toContain('2001-01-02');
   expect(html).not.toContain(t('empty.start'));
   expect(html).not.toContain('<input');
+
+  const overview = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/incidents/71']}>
+          <IncidentHistory incidentId={71} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+  expect(overview).toContain(t('history.scope'));
+  expect(overview).toContain('id="overview-history-42"');
+  expect(overview).toContain('href="/incidents/23?tab=postmortem&amp;postmortem_id=42#follow-up-42-fix-1"');
+  expect(overview).toContain(t('effect.ineffective'));
+  expect(overview).toContain('Queue still stalled');
+  expect(overview).not.toContain(t('effect.effective'));
+  expect(overview).not.toContain('<input');
 });
 
 it('returns only to a specific internal episode, preserving the time window and matched row', async () => {
@@ -55,16 +73,17 @@ it('returns only to a specific internal episode, preserving the time window and 
   function ReturnLink() {
     return useReviewReturn();
   }
-  const render = (incident: unknown) => renderToStaticMarkup(
+  const render = (incident: unknown, overview = false) => renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <MemoryRouter initialEntries={[{ pathname: '/knowledge/documents/19', state: {
-        reviewReturn: { incident, episode: 73, review: 42, window: { from: '100', to: '200', snapshot: 'private' } },
+        reviewReturn: { overview, incident, episode: 73, review: 42, window: { from: '100', to: '200', snapshot: 'private' } },
       } }]}>
         <ReturnLink />
       </MemoryRouter>
     </I18nextProvider>,
   );
   expect(render(71)).toContain('href="/incidents/71?tab=postmortem&amp;episode_id=73&amp;from=100&amp;to=200#review-history-42"');
+  expect(render(71, true)).toContain('href="/incidents/71?from=100&amp;to=200#overview-history-42"');
   expect(render('https://invalid.example')).toBe('');
 });
 

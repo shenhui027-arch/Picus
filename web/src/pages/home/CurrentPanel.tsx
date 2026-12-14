@@ -24,6 +24,10 @@ const findingText: Partial<Record<FindingStatus, string>> = {
   failed: 'text-bad',
 };
 
+function targetName({ object, service }: ActiveIncident | HomeAlert) {
+  return [object, service !== object && service].filter(Boolean).join(' · ');
+}
+
 /** An investigation that was never started says nothing worth a line. */
 const hasFinding = (incident: ActiveIncident) => !!incident.finding && incident.finding.status !== 'skipped';
 
@@ -62,7 +66,8 @@ function Evidence({ incident }: { incident: ActiveIncident }) {
   const scope = [...new Set([incident.service, incident.object, labels?.namespace, labels?.environment || labels?.env].filter(Boolean))];
   const finding = hasFinding(incident);
   return (
-    <EvidencePanel className="watch-evidence" title={t('current.evidence')} metadata={<code>#{incident.id}</code>}
+    <EvidencePanel className="watch-evidence" title={t('current.evidence')}
+      metadata={<span>{incident.group_id > 0 && <>{ti('group.title', { id: incident.group_id })} · </>}#{incident.id}</span>}
       subject={incidentTitle(incident, ti)}
       facts={[
         { label: t('current.scope'), value: scope.length ? scope.join(' / ') : t('current.scopeUnknown') },
@@ -85,7 +90,7 @@ function Evidence({ incident }: { incident: ActiveIncident }) {
   );
 }
 
-function ActiveRows({ items, total, at }: { items: ActiveIncident[]; total: number; at?: number }) {
+function ActiveRows({ items, at }: { items: ActiveIncident[]; at?: number }) {
   const { t } = useTranslation('home');
   const { t: ti } = useTranslation('incidents');
   const [params, setParams] = useSearchParams();
@@ -104,10 +109,9 @@ function ActiveRows({ items, total, at }: { items: ActiveIncident[]; total: numb
   }, [params]);
   return (
     <div className="border-t border-line">
-      {(added > 0 || total > items.length) && (
+      {added > 0 && (
         <div className="flex flex-wrap items-center gap-3 px-4 py-2 text-xs text-muted">
-          {added > 0 && <button type="button" className={panelLink} onClick={() => setOrder(ordered.map(item => item.id))}>{t('current.new', { count: added })}</button>}
-          {total > items.length && <Link className={cx(panelLink, 'ml-auto')} to="/incidents">{t('current.preview', { shown: rows.length, total })}</Link>}
+          <button type="button" className={panelLink} onClick={() => setOrder(ordered.map(item => item.id))}>{t('current.new', { count: added })}</button>
         </div>
       )}
       <div className="watch-focus">
@@ -139,7 +143,7 @@ function ActiveRows({ items, total, at }: { items: ActiveIncident[]; total: numb
                     <span className="watch-severity"><SeverityBadge severity={incident.severity} /></span>
                     <Link className="watch-subject" to={`/incidents/${incident.id}`} state={{ from: `/?incident=${incident.id}` }}>
                       <span className={current ? 'break-words' : 'truncate'}>{title}</span>
-                      <span className="truncate">{incident.service || incident.object || t('current.scopeUnknown')}</span>
+                      <span className="truncate">{targetName(incident) || t('current.scopeUnknown')}</span>
                     </Link>
                     <span className={cx('watch-owner truncate', assignee ? 'text-muted' : 'text-warn')}>{assignee || t('incidents.unassigned')}</span>
                     <span className="watch-duration">{formatDuration(at ? at - Date.parse(incident.started_at) : incidentDuration(incident))}</span>
@@ -198,6 +202,7 @@ function UnmergedAlertRow({ alert, timezone, arrived, gone, onGone }: {
             <span className="relative z-10 block truncate">{title}</span>
           </Tooltip>
         </Link>
+        <span className="truncate text-xs text-muted">{targetName(alert) || t('list.noTarget')}</span>
         <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs">
           <span className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Swap token={firing ? 'firing' : 'resolving'} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
@@ -302,7 +307,7 @@ export function CurrentPanel({ status }: { status: Situation }) {
   if (!active) return null;
   return (
     <>
-      {items.length > 0 && <ActiveRows items={items} total={active.total} at={stale ? active.lastSuccessAt : undefined} />}
+      {items.length > 0 && <ActiveRows items={items} at={stale ? active.lastSuccessAt : undefined} />}
       {(rows.length > 0 || (!!alerts && !items.length)) && (
         <div className="border-t border-line">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[13px]">

@@ -370,8 +370,6 @@
     "title": "故障組 #{{id}}",
     "members_one": "{{count}} 個事件",
     "members_other": "{{count}} 個事件",
-    "related_one": "另 {{count}} 個事件",
-    "related_other": "另 {{count}} 個事件",
     "more_one": "還有 {{count}} 個事件，開啟任一事件檢視全部",
     "more_other": "還有 {{count}} 個事件，開啟任一事件檢視全部",
     "primary": "主事件",

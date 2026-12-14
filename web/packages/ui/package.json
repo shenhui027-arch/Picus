@@ -1,6 +1,6 @@
 {
   "name": "@picus/ui",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Scoped React components for data-rich operational interfaces",
   "license": "UNLICENSED",
   "type": "module",

@@ -424,7 +424,6 @@ body {
     box-shadow: 0 1px var(--color-line);
   }
 
-  .picus-table { font-variant-numeric: tabular-nums; }
   .picus-thead, .ui-list-scroll .picus-thead {
     background-color: color-mix(in srgb, var(--color-panel-2) 48%, var(--color-panel));
     color: var(--color-muted);
@@ -443,7 +442,6 @@ body {
     border-radius: 5px;
     line-height: 18px;
     text-align: center;
-    font-variant-numeric: tabular-nums;
     font-weight: 550;
   }
 
@@ -464,6 +462,10 @@ body {
   .ui-popover {
     width: 18rem;
     max-width: calc(100vw - 1rem);
+    max-height: var(--radix-popover-content-available-height, calc(100dvh - 1rem));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 8px;
     padding: 14px;
     font-size: 13px;
     line-height: 20px;

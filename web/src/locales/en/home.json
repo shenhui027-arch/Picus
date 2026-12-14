@@ -1,10 +1,10 @@
 {
   "title": "Shift overview",
   "situation": {
-    "critical_one": "{{count}} P1 critical",
-    "critical_other": "{{count}} P1 critical",
-    "attention_one": "{{count}} active incident",
-    "attention_other": "{{count}} active incidents"
+    "critical_one": "{{count}} P1 fault group",
+    "critical_other": "{{count}} P1 fault groups",
+    "attention_one": "{{count}} active fault group",
+    "attention_other": "{{count}} active fault groups"
   },
   "loadFailed": "Couldn't load",
   "retry": "Retry",
@@ -20,7 +20,7 @@
     "failed": "Some updates failed"
   },
   "tiles": {
-    "incidents": "Active incident groups",
+    "incidents": "Active fault groups",
     "alerts": "Firing alerts",
     "hosts": "Hosts online",
     "todo": "Waiting for me",
@@ -63,7 +63,8 @@
   },
   "current": {
     "level": "Priority",
-    "subject": "Incident / service",
+    "subject": "Incident / target",
+    "priority": "Check {{severity}} #{{id}} first",
     "owner": "Owner",
     "elapsed": "Duration",
     "start": "Started",
@@ -84,7 +85,7 @@
     "investigate": "View investigation",
     "open": "View incident",
     "new": "Show new groups ({{count}})",
-    "preview": "Showing {{shown}} of {{total}} groups · View all"
+    "preview": "Loaded {{shown}} of {{total}} groups · View all"
   },
   "assets": {
     "title": "Asset health",
