@@ -993,16 +993,33 @@ export function matchFlowComponents(
 ) {
   const term = query.trim().toLowerCase();
   if (!term) return [];
-  const hits = [];
+  const hits: { component: MapComponent; rank: number; host: string | undefined; onMap: boolean }[] = [];
   for (const component of components) {
     const name = component.name.toLowerCase();
-    const host = component.host_ids.map(id => hosts.get(id)?.name).find(n => n?.toLowerCase().includes(term));
+    let host: string | undefined;
+    for (const id of component.host_ids) {
+      const name = hosts.get(id)?.name;
+      if (name?.toLowerCase().includes(term)) {
+        host = name;
+        break;
+      }
+    }
     const rank = name === term ? 0 : name.startsWith(term) ? 1 : name.includes(term) ? 2
       : component.family.toLowerCase().includes(term) || component.abbr.toLowerCase().includes(term) ? 3 : host ? 4 : -1;
     if (rank < 0) continue;
-    hits.push({ component, rank, host: host ?? hosts.get(component.host_ids[0])?.name, onMap: visible.has(component.key) });
+    const onMap = visible.has(component.key);
+    // Keep only the best eight, preserving source order within each priority.
+    let index = hits.length;
+    while (index > 0) {
+      const previous = hits[index - 1];
+      if (previous.rank < rank || (previous.rank === rank && (previous.onMap || !onMap))) break;
+      index--;
+    }
+    if (index >= 8) continue;
+    hits.splice(index, 0, { component, rank, host: host ?? hosts.get(component.host_ids[0])?.name, onMap });
+    if (hits.length > 8) hits.pop();
   }
-  return hits.sort((a, b) => a.rank - b.rank || Number(b.onMap) - Number(a.onMap)).slice(0, 8);
+  return hits;
 }
 
 const OrphanList = memo(function OrphanList({ items, onSelectNode }: { items: MapComponent[]; onSelectNode: (id: number) => void }) {
@@ -1387,19 +1404,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     return crumbs.length > 1 && !map.links.some(l => l.to === activeEntry && l.from !== activeEntry);
   }, [activeEntry, crumbs, rawCompByKey, projection.sysEntrySet, map.links]);
 
-  // Determine which hub incoming edges should dynamically reveal on hover or Path Mode.
-  const hoverTargets = useMemo(() => {
-    const keys = new Set<string>();
-    for (const link of projection.visibleLinks) {
-      if (stableStructure.hubKeys.has(link.to) || layoutPlan.result.stubs.has(`${link.from}>${link.to}`)) {
-        keys.add(layoutPlan.collapsedMemberToNode.get(link.from) ?? link.from);
-        keys.add(layoutPlan.collapsedMemberToNode.get(link.to) ?? link.to);
-      }
-    }
-    return keys;
-  }, [projection.visibleLinks, stableStructure.hubKeys, layoutPlan]);
-  const activeNodeKey = hovered?.kind === 'node' && hoverTargets.has(hovered.key) ? hovered.key : null;
-
   // Build React Flow nodes using latest live `map` status/metrics without changing positions.
   const baseNodes = useMemo<FlowCanvasNode[]>(() => {
     const out: FlowCanvasNode[] = [];
@@ -1630,7 +1634,8 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   }, [baseNodes, pathSelection]);
 
   // Build React Flow edges (folded hub edges appear only on hover or when in active path mode).
-  const { flowEdges, linkByEdgeId } = useMemo(() => {
+  const { baseEdges, linkByEdgeId, reveals } = useMemo(() => {
+    const reveals = new Map<string, FlowCanvasEdge[]>();
     const edges: FlowCanvasEdge[] = [];
     const byId = new Map<string, MapLink>();
 
@@ -1678,11 +1683,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       if (!route) continue;
       const livePrimary = agg.items[0];
 
-      // Check if a folded hub edge should be revealed right now.
       const onPath = agg.items.some(item => pathSelection?.links.has(`${item.from}>${item.to}`));
-      const touchesHover = activeNodeKey !== null && (agg.from === activeNodeKey || agg.to === activeNodeKey);
-      if (agg.isHub && !onPath && !touchesHover) continue;
-
       let totalRps: number | undefined;
       let worstStatus: MapStatus = 'unknown';
       let maxErr: number | undefined;
@@ -1704,7 +1705,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
         : undefined;
       const metricLabel = onPath && agg.items.length === 1 ? linkMetricsText({ rps: totalRps, p95_ms: livePrimary.p95_ms }) : '';
       const stubGeom = layoutPlan.result.stubs.get(id);
-      const revealFull = !stubGeom || onPath || touchesHover || focusKey === agg.from || focusKey === agg.to;
+      const revealFull = !stubGeom || onPath || focusKey === agg.from || focusKey === agg.to;
       const stubData = !revealFull && stubGeom
         ? {
             points: stubGeom.points,
@@ -1714,12 +1715,12 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
         : undefined;
 
       byId.set(id, { ...livePrimary, rps: totalRps, err_rate: maxErr, status: worstStatus });
-      edges.push({
+      const edge: FlowCanvasEdge = {
         id,
         source: agg.from,
         target: agg.to,
         type: 'flow',
-        zIndex: onPath ? 3 : worstStatus === 'bad' || worstStatus === 'warn' || stubData ? 2 : style === 'sync' || style === 'manual' ? 1 : 0,
+        zIndex: onPath ? 3 : worstStatus === 'bad' || worstStatus === 'warn' ? 2 : style === 'sync' || style === 'manual' ? 1 : 0,
         className: `flow-edge flow-edge-${style} ${toneCls} ${statusCls} ${activeCls}`,
         data: {
           points: route.points,
@@ -1731,13 +1732,35 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
           label: metricLabel || undefined,
           errorLabel,
           aggregateCount: agg.items.length > 1 ? agg.items.length : undefined,
-          stub: stubData,
         },
-      });
+      };
+      if ((agg.isHub && !onPath) || stubData) {
+        for (const key of [agg.from, agg.to]) {
+          const list = reveals.get(key);
+          if (list) list.push(edge);
+          else reveals.set(key, [edge]);
+        }
+        if (agg.isHub && !onPath) continue;
+      }
+      edges.push(stubData ? { ...edge, zIndex: 2, data: { ...edge.data!, stub: stubData } } : edge);
     }
 
-    return { flowEdges: edges, linkByEdgeId: byId };
-  }, [projection.visibleLinks, layoutPlan, pathSelection, focusKey, rawCompByKey, stableStructure.hubKeys, activeNodeKey]);
+    return { baseEdges: edges, linkByEdgeId: byId, reveals };
+  }, [projection.visibleLinks, layoutPlan, pathSelection, focusKey, rawCompByKey, stableStructure.hubKeys]);
+
+  // Only replace short stubs and add folded links touching the hovered card.
+  const revealed = hovered?.kind === 'node' ? reveals.get(hovered.key) : undefined;
+  const flowEdges = useMemo(() => {
+    if (!revealed) return baseEdges;
+    const full = new Map(revealed.map(edge => [edge.id, edge]));
+    const edges = baseEdges.map(edge => {
+      const replacement = full.get(edge.id);
+      if (!replacement) return edge;
+      full.delete(edge.id);
+      return replacement;
+    });
+    return edges.concat([...full.values()]);
+  }, [baseEdges, revealed]);
 
   // Highlight stylesheet: hover (direct neighbours) or Path Mode (upstream + downstream), dimming rest to 0.25.
   const highlightCss = useMemo(() => {
@@ -1753,10 +1776,11 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
         }
       }
       // Keep the lane frame of any lit node un-dimmed.
+      for (const u of layoutPlan.userNodes) {
+        if (litNodes.has(u.id)) litNodes.add(u.groupKey);
+      }
       for (const [gk, meta] of layoutPlan.laneGroupMeta) {
-        if (meta.members.some(m => litNodes.has(m.key)) || layoutPlan.userNodes.some(u => u.groupKey === gk && litNodes.has(u.id))) {
-          litNodes.add(gk);
-        }
+        if (meta.members.some(m => litNodes.has(m.key))) litNodes.add(gk);
       }
       return (
         `${scope} .react-flow__node{--flow-dim:.25}` +
