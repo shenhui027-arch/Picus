@@ -120,3 +120,16 @@ it('counts distinct paths by node identity, preserving loops, order and endpoint
   expect(html.match(/aria-pressed="false"/g)).toHaveLength(2);
   expect(html).toMatch(/Route 1.*Primary.*Worker.*Primary.*Route 2.*Primary.*Worker.*href="\/api"/);
 });
+
+it('mounts only the visible paths while counting shared nodes across all pages', () => {
+  const paths = Array.from({ length: 1000 }, (_, i) => ({
+    key: String(i), nodes: [{ key: 'db', label: 'Primary' }, { key: String(i), label: 'Gateway' }],
+  }));
+  const html = renderToString(<PropagationGraph aria-label="Impact" paths={paths} pageSize={3}
+    previousLabel="Earlier" nextLabel="Later" pathLabel={n => `Route ${n}`} sharedLabel={n => `Shared by ${n}`} />);
+  expect(html.match(/Shared by 1000/g)).toHaveLength(3);
+  expect(html.match(/aria-pressed="false"/g)).toHaveLength(3);
+  expect(html).toContain('aria-label="Earlier"');
+  expect(html).toContain('aria-label="Later"');
+  expect(html).not.toContain('Route 4');
+});

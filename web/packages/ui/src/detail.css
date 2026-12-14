@@ -116,6 +116,12 @@
   font: 400 13px/1.5 var(--picus-font);
   overflow-wrap: anywhere;
 }
+.picus-propagation > .picus-pagination {
+  padding: 4px 0 8px;
+  border-top: 0;
+  border-bottom: 1px solid var(--picus-line);
+  font-size: 12px;
+}
 .picus-propagation-path {
   display: grid;
   grid-template-columns: fit-content(25%) minmax(0, 1fr);
