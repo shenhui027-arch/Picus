@@ -4,7 +4,22 @@ import { defineConfig } from 'vite';
 
 // In development the console runs on its own port and forwards API calls to the server.
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'preload-shell-translations',
+      // The HTML language is also i18next's fallback. Every route needs both
+      // namespaces before it can render, even when a second locale is selected.
+      transformIndexHtml(_, { bundle }) {
+        return Object.values(bundle ?? {}).flatMap(chunk =>
+          chunk.type === 'chunk' && /[/\\]locales[/\\]zh-CN[/\\](common|errors)\.json$/.test(chunk.facadeModuleId ?? '')
+            ? [{ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href: '/' + chunk.fileName } }]
+            : [],
+        );
+      },
+    },
+  ],
   build: {
     rolldownOptions: {
       output: {
