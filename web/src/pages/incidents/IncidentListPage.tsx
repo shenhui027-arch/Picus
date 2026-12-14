@@ -215,7 +215,12 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
     const primary = primaryMember(group);
     if (!primary) return [];
     const many = group.member_count > 1;
-    const active = many && memberProgress(group.members, group.member_count).firstActive;
+    const progress = many ? memberProgress(group.members, group.member_count) : undefined;
+    const active = progress?.firstActive;
+    const scope = many && [
+      t('group.members', { count: group.member_count }),
+      progress?.counts && t('group.activeCount', { count: progress.counts.active }),
+    ].filter(Boolean).join(' · ');
     const expanded = many && open.has(group.id);
     const duration = formatDuration(groupDuration(group));
     const started = t('list.startedAt', { time: formatTime(group.started_at, timezone) });
@@ -243,7 +248,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             <FlappingBadge member={primary} />
           </span>
           <span className="incident-meta">
-            {target && <span className="text-fg @[960px]:hidden">{[target, service].filter(Boolean).join(' · ')}</span>}
+            <span className="text-fg @[960px]:hidden">{target ? [target, service].filter(Boolean).join(' · ') : <MissingValue label={t('list.noTarget')} />}</span>
             <span>{[
               many && t('group.title', { id: group.id }),
               many ? t('group.primarySummary', { id: primary.id }) : `#${primary.id}`,
@@ -254,7 +259,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
               <button
                 type="button"
                 aria-expanded={expanded}
-                aria-label={`${t(expanded ? 'group.collapse' : 'group.expand')} · ${t('group.title', { id: group.id })} · ${t('group.related', { count: group.member_count - 1 })}`}
+                aria-label={`${t(expanded ? 'group.collapse' : 'group.expand')} · ${t('group.title', { id: group.id })} · ${scope}`}
                 onClick={() => toggle(group.id)}
                 className={cx(
                   'incident-toggle motion-fast relative z-10 inline-flex items-center gap-0.5 rounded-md border px-1.5 text-xs leading-5 transition-colors',
@@ -262,7 +267,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
                 )}
               >
                 <ChevronRight size={12} aria-hidden className={cx('motion-base transition-transform', expanded && 'rotate-90')} />
-                {t('group.related', { count: group.member_count - 1 })}
+                {scope}
               </button>
             )}
             <time dateTime={group.started_at} className="ml-auto @[760px]:hidden">{started}</time>
@@ -337,7 +342,12 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             <Link id={`incident-alert-${cycle.id}`} to={`/incidents/${alert.id}`} state={origin} className="incident-title after:absolute after:inset-0">{incidentTitle(alert, t)}</Link>
           </span>
           <span className="incident-meta">
-            {[t('alerts.incident', { id: alert.id, status: t(`status.${alert.status}`) }), alert.object || alert.service].filter(Boolean).join(' · ')}
+            <span className="text-fg">
+              {alert.object || alert.service
+                ? [alert.object, alert.service !== alert.object && alert.service].filter(Boolean).join(' · ')
+                : <MissingValue label={t('list.noTarget')} />}
+            </span>
+            <span>{t('alerts.incident', { id: alert.id, status: t(`status.${alert.status}`) })}</span>
             {alert.alert_count > cycle.trigger_count && <span>{t('list.triggers', { count: alert.alert_count })}</span>}
             {(cycle.trigger_count > 1 || alert.alert_count > cycle.trigger_count) && (
               <time dateTime={cycle.opened_at} className="tabular-nums">

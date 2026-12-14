@@ -109,10 +109,20 @@ it('keeps the expanded member accessible and opens the recovered primary’s pos
   client.setQueryData(['investigate', 'incident', 'status', [21]], { statuses: { 21: 'confirmed' } });
   const html = renderList(client, 'status=all');
   expect(html).toContain('id="incident-member-22"');
+  expect(html).toContain(i18n.t('incidents:group.activeCount', { count: 1 }));
   expect(html).toContain('href="/incidents/22#investigation"');
   expect(html).toContain('href="/incidents/21?tab=postmortem"');
   expect(html).toContain(i18n.t('investigate:panel.humanConfirmed'));
   expect(html).not.toContain('href="/incidents/22?tab=postmortem"');
+});
+
+it('shows the group size without extrapolating active incidents from a partial member list', () => {
+  const client = new QueryClient();
+  const group = { id: 49, primary_id: 21, member_count: 12, members: [primary], severity: 'P2', started_at: start, status: 'firing' };
+  client.setQueryData(['incidents', 'groups', { status: '', severity: '', page: 1 }], { items: [group], total: 1 });
+  const html = renderList(client, 'status=all');
+  expect(html).toContain(i18n.t('incidents:group.members', { count: 12 }));
+  expect(html).not.toContain(i18n.t('incidents:group.activeCount', { count: 0 }));
 });
 
 it('keeps cycle and incident counts separate and targets the report owner after regrouping', () => {
