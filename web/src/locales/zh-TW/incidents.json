@@ -428,7 +428,7 @@
     "ongoing": "事件組尚未結束",
     "ended": "成員均已恢復或關閉",
     "red": {
-      "title": "入口指標 · 事件組開始前後各 5 分鐘",
+      "title": "入口指標 · 每段 5 分鐘",
       "metric": "指標",
       "before": "開始前",
       "after": "開始後",
@@ -439,7 +439,14 @@
       "partial": "資料來源返回警告，部分指標可能不完整。",
       "retry": "指標查詢失敗，點選重試",
       "loading": "正在讀取入口指標…",
-      "wait": "事件組開始後滿 5 分鐘即可對比。"
+      "wait": "事件組開始後滿 5 分鐘即可對比。",
+      "change": "變化",
+      "interval": "對比時段",
+      "ended": "結束後",
+      "points": "{{value}} 個百分點",
+      "incomplete": "— 表示取樣不足，無法判斷變化。",
+      "source": "檢視 {{service}} · {{date}} {{period}} 的服務指標",
+      "waitEnd": "事件組結束後滿 5 分鐘即可對比。"
     },
     "impactEntry": "可能受影響的入口 · {{entry}}",
     "impactMember": "關聯事件 #{{id}}",
