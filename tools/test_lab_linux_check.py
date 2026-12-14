@@ -33,6 +33,18 @@ docker() {
   case "$1" in
     inspect)
       [ "$6" = picus ] && [ "$7" = pg ] || return 92
+      case "$5" in
+        *max-size*)
+          echo "$app_id|json-file|50m|3"
+          case "$fault" in
+            log_missing) echo "$pg_id|json-file||3";;
+            log_unsupported) echo "$pg_id|journald|50m|3";;
+            log_changed) echo "$app_id|json-file|50m|3";;
+            log_error) return 27;;
+            *) echo "$pg_id|local|20m|5";;
+          esac
+          return 0;;
+      esac
       status=running
       started=2026-12-14T01:02:03.456789123Z
       case "$fault:$tick" in
@@ -82,6 +94,13 @@ docker() {
     truncated:1) echo all_fresh=t; return 0;;
     query:3) return 17;;
   esac
+  if [ "${11}" = true ]; then
+    case "$fault:$tick" in
+      backlog_missing:2) ;;
+      backlog_bad:2) echo "backlog pending=0 retrying=1 oldest_seconds=-5 overdue_cycles=0";;
+      *) echo "backlog pending=$tick retrying=1 oldest_seconds=30 overdue_cycles=2";;
+    esac
+  fi
   echo "hadoop101 id=$device agent=$agent matches=1"
   echo "hadoop102 id=102 agent=202 matches=1"
   echo "hadoop103 id=103 agent=203 matches=1"
@@ -176,6 +195,36 @@ class ResourceTest(unittest.TestCase):
                 self.assertNotIn("resource_trend", result.stderr)
 
 
+class EnduranceTest(unittest.TestCase):
+    args = ("endurance", "pg", "rc.30", "4", "picus", "/lab data")
+
+    def test_rotation_and_backlog(self):
+        result = run_check(*self.args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("log_rotation role="), 2)
+        self.assertIn("role=platform driver=json-file max_size=50m max_file=3", result.stdout)
+        self.assertEqual(result.stdout.count("backlog pending="), 4)
+        self.assertIn("backlog_summary notifications_start=2 notifications_end=5 notifications_peak=5 "
+                      "overdue_cycles_peak=2", result.stdout)
+
+    def test_unverified_rotation_keeps_observations(self):
+        for fault in ("log_missing", "log_changed", "log_error", "log_unsupported"):
+            with self.subTest(fault=fault):
+                result = run_check(*self.args, fault=fault)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn("log_rotation verified=no", result.stderr)
+                self.assertIn("resource_trend samples=4", result.stdout)
+                self.assertNotIn("incomplete=yes", result.stderr)
+
+    def test_interruption_has_no_summary(self):
+        for fault in ("backlog_missing", "backlog_bad", "stale", "query", "final_agent"):
+            with self.subTest(fault=fault):
+                result = run_check(*self.args, fault=fault)
+                self.assertEqual(result.returncode, 17 if fault == "query" else 1, result.stderr)
+                self.assertNotIn("_summary", result.stdout)
+                self.assertIn("incomplete=yes", result.stderr)
+
+
 class SamplingTest(unittest.TestCase):
     def test_soak(self):
         result = run_check("soak", "pg", "rc.25", "4")
@@ -243,6 +292,15 @@ class CollectionSQLTest(unittest.TestCase):
         cases["runtime"] = sql.replace("'host' AS runtime", "'k8s' AS runtime")
         cases["agent version"] = sql.replace("'rc.25' AS edge_version, jsonb", "'old' AS edge_version, jsonb")
         cases["device version"] = sql.replace("'rc.25' AS edge_version FROM", "'old' AS edge_version FROM")
+        backlog = SCRIPT.split(r"\if :endurance", 1)[1].split(r"\gset", 1)[0]
+        cases["backlog"] = """
+          WITH notify_deliveries(status, created_at) AS (VALUES
+            ('pending', now() - interval '1 second'), ('retrying', now() - interval '45 seconds'),
+            ('sent', now() - interval '2 hours'), ('held', now() - interval '3 hours')),
+          incident_alert_cycles(status, resolve_after) AS (VALUES
+            ('resolving', now()), ('resolving', now() + interval '1 hour'), ('resolved', now()))
+          SELECT pending = 1 AND retrying = 1 AND oldest_seconds = 45 AND overdue = 1 AS sample_ok
+          FROM (""" + backlog + ") b"
         runner = """
           const { PGlite } = require('@electric-sql/pglite');
           (async () => {
@@ -259,7 +317,7 @@ class CollectionSQLTest(unittest.TestCase):
         result = subprocess.run(["node", "-e", runner], cwd=os.environ["PICUS_PGLITE_DIR"],
                                 input=json.dumps(cases), text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {name: name == "valid" for name in cases})
+        self.assertEqual(json.loads(result.stdout), {name: name in {"valid", "backlog"} for name in cases})
 
 
 if __name__ == "__main__":
