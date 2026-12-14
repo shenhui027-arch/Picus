@@ -3,7 +3,7 @@
 在获准的维护窗口内，在平台机上按实际 PostgreSQL 容器名和 Edge 版本执行。以下示例观察约一小时。
 
 ```sh
-sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.26 81
+sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.27 81
 ```
 
 末项为总轮数，接受 2 至 1921 的十进制整数，不加前导零。首轮立即执行，每轮查询结束后等待 45 秒再取下一轮。81 轮包含 80 次等待，1921 轮包含 24 小时等待，实际用时还需加上查询耗时。每轮开启独立的只读事务，等待期间不占用数据库连接。

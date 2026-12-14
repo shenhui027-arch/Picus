@@ -24,22 +24,31 @@ export type ComparisonTableProps = Omit<ComponentProps<'table'>, 'children'> & {
   metric: ReactNode;
   before: ReactNode;
   after: ReactNode;
+  change?: ReactNode;
   missing: ReactNode;
-  rows: readonly { key: string; label: ReactNode; before: ReactNode; after: ReactNode }[];
+  rows: readonly { key: string; label: ReactNode; before: ReactNode; after: ReactNode; change?: ReactNode }[];
 };
 
 /** The host supplies units and comparable periods. Never interpret a missing value as zero. */
-export function ComparisonTable({ metric, before, after, rows, missing, className, ...props }: ComparisonTableProps) {
+export function ComparisonTable({ metric, before, after, change, rows, missing, className, ...props }: ComparisonTableProps) {
   if (!rows.length) return null;
   return (
     <table {...props} className={cx('picus-comparison', className)}>
-      <thead><tr><th scope="col">{metric}</th><th scope="col">{before}</th><th scope="col">{after}</th></tr></thead>
+      <thead>
+        <tr>
+          <th scope="col">{metric}</th>
+          <th scope="col">{before}</th>
+          <th scope="col">{after}</th>
+          {change != null && <th scope="col">{change}</th>}
+        </tr>
+      </thead>
       <tbody>
         {rows.map(row => (
           <tr key={row.key}>
             <th scope="row">{row.label}</th>
             <td>{row.before ?? missing}</td>
             <td>{row.after ?? missing}</td>
+            {change != null && <td>{row.change ?? missing}</td>}
           </tr>
         ))}
       </tbody>

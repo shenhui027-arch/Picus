@@ -7,7 +7,7 @@ import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
 import { incidentContextChanged, refreshIncidentContext, type IncidentDetail, type IncidentGroup } from './api';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
-import { GroupImpact, redSample } from './Impact';
+import { GroupImpact, redChange, redSample } from './Impact';
 import { IncidentListPage } from './IncidentListPage';
 
 vi.mock('../../i18n', async () => {
@@ -358,4 +358,13 @@ it('matches RED samples to exact interval ends without shifting a missing bucket
   } } satisfies Parameters<typeof redSample>[0];
   expect(redSample(data, 600)).toEqual({ rps: 0.5, errors: null, latency: 80 });
   expect(redSample(data, 900)).toEqual({ rps: 0, errors: 0, latency: null });
+});
+
+it('uses absolute rates, percentage points and signed latency without inferring recovery from missing samples', () => {
+  expect(redChange('errors', 0.005, 0.032)).toBe('+2.7');
+  expect(redChange('rps', 2, 0)).toBe('-2');
+  expect(redChange('latency', 80, 110)).toContain('+30');
+  expect(redChange('errors', 0, 0)).toBe('0');
+  expect(redChange('latency', 600, null)).toBeNull();
+  expect(redChange('errors', null, 0)).toBeNull();
 });
