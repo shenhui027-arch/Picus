@@ -51,10 +51,10 @@ export function EvidenceExample() {
         ) : source === 'logs' ? (
           <code>WARN upstream_request_timeout route=/api/payments/checkout upstream=payments-primary.service.cluster.local elapsed_ms=820</code>
         ) : (
-          <ComparisonTable aria-label="支付接口延迟" metric="指标" before="触发前 5 分钟" after="触发后 5 分钟"
+          <ComparisonTable aria-label="支付接口延迟" metric="指标" before="触发前 5 分钟" after="触发后 5 分钟" change="变化"
             missing={<MissingValue label="未采集" />} rows={[
-              { key: 'p95', label: 'P95 延迟', before: '91 ms', after: '820 ms' },
-              { key: 'errors', label: '错误率', before: '0%', after: '3.1%' },
+              { key: 'p95', label: 'P95 延迟', before: '91 ms', after: '820 ms', change: '+729 ms' },
+              { key: 'errors', label: '错误率', before: '0%', after: '3.1%', change: '+3.1 个百分点' },
               { key: 'requests', label: '请求数', before: null, after: 1260 },
             ]} />
         )}

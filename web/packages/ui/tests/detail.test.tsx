@@ -91,3 +91,14 @@ it('associates both periods with their metric and preserves measured zero', () =
   expect(html).toContain('<th scope="row">RPS</th><td>0</td><td>Unknown</td>');
   expect(html.match(/scope="col"/g)).toHaveLength(3);
 });
+
+it('shows an optional change column with zero and unavailable changes kept distinct', () => {
+  const html = renderToString(<ComparisonTable metric="Metric" before="Before" after="After" change="Change" missing="Unknown"
+    rows={[
+      { key: 'rps', label: 'RPS', before: 3, after: 3, change: 0 },
+      { key: 'errors', label: 'Errors', before: null, after: 0 },
+    ]} />);
+  expect(html).toContain('<th scope="col">Change</th>');
+  expect(html).toContain('<td>3</td><td>3</td><td>0</td>');
+  expect(html).toContain('<td>Unknown</td><td>0</td><td>Unknown</td>');
+});

@@ -4,7 +4,7 @@
 
 ## 安装和使用
 
-把安装包放在项目目录，执行 `npm install ./picus-ui-0.7.0.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
+把安装包放在项目目录，执行 `npm install ./picus-ui-0.8.0.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
 
 ```tsx
 import { useState } from 'react';
@@ -42,7 +42,7 @@ export default function Example() {
 | DetailTable | 传入 `label`、`rows`、`rowKey`、`columns` 和 `missing`。每列包含 `key`、`label` 和 `render`，表头与内容共享 `align` 和 `className`，可选 `sort` 与 `onSort`。宿主管理排序、筛选和详情选择，空值使用缺失提示。 |
 | DetailGrid | 使用 `fields` 描述详情字段。每项包含 `label`、`value`，可选 `key`、补充说明 `note` 和整行展示的 `fullWidth`。仅当值为 null 或 undefined 时使用 `missing`。内容宽度达到 560px 时排成两列，小于 260px 时标签在值上方。 |
 | CheckList | 传入 `items`，每项包含唯一的 `key`、核查对象 `label`、带文字的结果 `status` 和可选依据 `detail`。空数组不渲染。由宿主判断采集是否完整，并通过 `aria-label` 为列表命名。 |
-| ComparisonTable | 传入 metric、before、after 三个表头，rows 含 key、label 和前后两列值。missing 仅替代 null 或 undefined，数值 0 保留。单位和采样时段由调用方标注。 |
+| ComparisonTable | 传入 metric、before、after 三个表头，rows 含 key、label 和前后两列值。missing 仅替代 null 或 undefined，数值 0 保留。传入 change 表头可展示第四列，rows[].change 由调用方按相同单位计算，缺任意一侧时留空。单位和采样时段由调用方标注。 |
 | FactList | 用原生 dl 配对展示字段。传入 facts 数组，每项含 label、value 和可选的稳定 key。默认 aligned 对齐多行，inline 适合紧凑摘要，标签和值一起换行。空数组不占位，缺失值请显式传入 MissingValue。 |
 | GroupSummary、EvidencePanel | 摘要的 `title` 可放主事件链接，`severity`、`count`、`metadata`、`status` 和 `actions` 均可选。子节点放成员或证据。证据区默认由三级标题命名，`headingLevel` 支持 2 至 4，`subject` 为证据主体，`facts` 为标签和值，`children` 为图表或原文，`actions` 放后续操作。 |
 | FilterBar、StatusLabel、TimeLabel、MissingValue | 为筛选组提供 `label`，筛选条件由宿主管理，清空操作放在 `actions`。状态点旁的文字必填。时间的 `dateTime` 传机器可读值，`children` 与可选的第二行 `secondary` 传格式化内容。缺失值的 `label` 描述缺失原因，默认显示破折号。 |
@@ -91,4 +91,4 @@ pnpm ui:preview
 
 - `ui:dev` 启动独立文档站。`ui:preview` 生成可直接打开的 `ui-preview/index.html`，可用 `#history` 试用可筛选、排序的实例趋势和状态变化，用 `#review` 定位事件复核，用 `#checks` 对比完整和部分采集的实例详情，或用 `#evidence` 查看可切换指标、日志和缺失追踪的故障组示例。
 - `ui:build` 单独编译 ESM 和类型。`ui:pack` 会重新构建，在 web 目录生成版本化的 tgz。安装包不含演示页、测试、服务端或 React 副本。
-- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.7.0.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。
+- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.8.0.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。
