@@ -5,28 +5,45 @@ import { Link, useLocation, useSearchParams } from 'react-router';
 import { Disclosure } from '../../../packages/ui/src/detail';
 import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Panel } from '../../ui';
+import { Badge, Button, Panel, SkeletonRows } from '../../ui';
 import { isActionItemOverdue } from '../reports/blocks/postmortemTables';
-import { postmortemPath, type PostmortemView } from './api';
+import { PastReviews } from './FollowUp';
+import { postmortemPath, usePostmortemView, type PostmortemView } from './api';
 
-export function ReviewHistory({ incidentId, view }: { incidentId: number; view: PostmortemView }) {
+export function IncidentHistory({ incidentId }: { incidentId: number }) {
+  const { t } = useTranslation('postmortem');
+  const { state } = useLocation();
+  const episode = state?.historyEpisode;
+  const view = usePostmortemView(incidentId, Number.isSafeInteger(episode) && episode > 0 ? `episode_id=${episode}` : '');
+  if (view.isPending) return <SkeletonRows rows={2} />;
+  if (view.isError) return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+      {t('failed')} <Button size="sm" onClick={() => void view.refetch()}>{t('retry')}</Button>
+    </div>
+  );
+  if (!view.data.history?.length) return <p className="text-sm text-muted">{t('history.empty')}</p>;
+  return <ReviewHistory incidentId={incidentId} view={view.data} overview />;
+}
+
+export function ReviewHistory({ incidentId, view, overview = false }: { incidentId: number; view: PostmortemView; overview?: boolean }) {
   const { t } = useTranslation('postmortem');
   const timezone = useTimezone();
   const { hash, state } = useLocation();
   const [params] = useSearchParams();
-  const selected = view.history?.find(item => hash === `#review-history-${item.postmortem_id}`);
+  const anchor = overview ? 'overview-history' : 'review-history';
+  const selected = view.history?.find(item => hash === `#${anchor}-${item.postmortem_id}`);
   useEffect(() => {
     if (selected) document.getElementById(hash.slice(1))?.focus();
   }, [hash, selected?.postmortem_id]);
   if (!view.history?.length) return null;
 
-  return (
-    <Panel title={t('history.title')}>
-      <div className="divide-y divide-line px-4 text-[13px] leading-5 [overflow-wrap:anywhere]">
+  const content = (
+      <div className="divide-y divide-line text-[13px] leading-5 [overflow-wrap:anywhere]">
+        <p className="mb-2 text-xs text-muted">{t('history.scope')}</p>
         {view.history.map((item, index) => {
           const { incident_id, postmortem_id, episode_number, action_items, same_incident } = item;
           const back = { reviewReturn: {
-            incident: incidentId, episode: view.selected_episode_id, review: postmortem_id,
+            overview, incident: incidentId, episode: view.selected_episode_id, review: postmortem_id,
             from: state?.from, assetFrom: state?.assetFrom,
             window: { range: params.get('range'), from: params.get('from'), to: params.get('to') },
           } };
@@ -38,7 +55,7 @@ export function ReviewHistory({ incidentId, view }: { incidentId: number; view: 
           return (
             <article className="scroll-mt-4 py-3" key={postmortem_id}>
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <Link id={`review-history-${postmortem_id}`} state={back} to={postmortemPath(incident_id, postmortem_id)}
+                <Link id={`${anchor}-${postmortem_id}`} state={back} to={postmortemPath(incident_id, postmortem_id)}
                   className="font-medium text-accent-fg hover:underline">
                   {t('history.round', { id: incident_id, number: episode_number })}
                 </Link>
@@ -83,6 +100,19 @@ export function ReviewHistory({ incidentId, view }: { incidentId: number; view: 
                           {action.evidence && (
                             <p className="mt-1 whitespace-pre-wrap"><span className="me-2 text-muted">{t('items.evidence')}</span>{action.evidence}</p>
                           )}
+                          {action.status === 'done' && (
+                            <div className="mt-1 text-xs leading-5">
+                              <Link state={back} className="text-accent-fg hover:underline"
+                                to={postmortemPath(incident_id, postmortem_id) + (action.id ? `#follow-up-${postmortem_id}-${encodeURIComponent(action.id)}` : '')}>
+                                {t('effect.review')} · {action.effect ? t(`effect.${action.effect}`) : t('history.unreviewed')}
+                              </Link>
+                              {action.reviewed_at && action.reviewed_by && <span className="ms-2 text-muted">
+                                {t('effect.reviewer', { name: action.reviewed_by, when: formatDateTime(action.reviewed_at, timezone) })}
+                              </span>}
+                              {action.effect_note && <p className="whitespace-pre-wrap">{action.effect_note}</p>}
+                            </div>
+                          )}
+                          <PastReviews item={action} timezone={timezone} />
                         </div>
                       </li>
                     ))}
@@ -93,6 +123,6 @@ export function ReviewHistory({ incidentId, view }: { incidentId: number; view: 
           );
         })}
       </div>
-    </Panel>
   );
+  return overview ? content : <Panel title={t('history.title')}><div className="px-4">{content}</div></Panel>;
 }

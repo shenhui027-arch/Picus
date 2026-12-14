@@ -528,6 +528,8 @@
     "dirty": "Save or discard your edit above before merging"
   },
   "pastCases": {
+    "reviews": "View reviews for incident #{{id}}",
+    "excerpt": "View historical excerpt used in this investigation",
     "title": "Past cases consulted",
     "loadFailed": "Couldn't load past cases: {{message}}",
     "kind": {

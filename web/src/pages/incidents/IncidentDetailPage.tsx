@@ -65,6 +65,8 @@ import { formatTime } from './time';
 import { timelineLine } from './timeline';
 import './incidents.css';
 
+const IncidentHistory = lazyRetry(async () => ({ default: (await import('../postmortem/ReviewHistory')).IncidentHistory }));
+
 const kindIcon = { alert: Bell, human: UserRound, system: History, ai: Bot };
 
 function Activity({ entries }: { entries: TimelineEntry[] }) {
@@ -620,6 +622,7 @@ export function IncidentDetailPage() {
           <div className="incident-main">
             <CompactIncidentBrief key={incident.id} incident={incident} />
             <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
+            <HistoryDisclosure incidentId={incident.id} />
             <ReportPanel incidentId={incident.id} />
           </div>
           <div id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} role="region" className="incident-activity">
@@ -632,6 +635,21 @@ export function IncidentDetailPage() {
         </div>
       </Sections>
     </div>
+  );
+}
+
+function HistoryDisclosure({ incidentId }: { incidentId: number }) {
+  const { t } = useTranslation('postmortem');
+  const { hash } = useLocation();
+  const [open, setOpen] = useState(hash.startsWith('#overview-history-'));
+  return (
+    <Disclosure title={t('history.overview')} open={open} onOpenChange={setOpen}>
+      {open && (
+        <Suspense fallback={<SkeletonRows rows={2} />}>
+          <IncidentHistory incidentId={incidentId} />
+        </Suspense>
+      )}
+    </Disclosure>
   );
 }
 

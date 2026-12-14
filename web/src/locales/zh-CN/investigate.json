@@ -518,6 +518,8 @@
     "dirty": "先保存或撤回上面的修改，再并入"
   },
   "pastCases": {
+    "reviews": "查看事件 #{{id}} 的复盘",
+    "excerpt": "查看调查时引用的历史摘录",
     "title": "参考的历史案例",
     "loadFailed": "历史案例读取失败：{{message}}",
     "kind": {
