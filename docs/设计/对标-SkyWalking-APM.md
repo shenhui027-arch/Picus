@@ -239,7 +239,13 @@ SkyWalking 最新稳定版：OAP 11.1.0（2026-11-06）、Java Agent 9.8.0、Rov
 
 `/logs/query` 的日志行增加可选 `trace_id`，取自 Loki 标签、结构化元数据或日志行中常见的 `trace_id` 字段，前端可用其请求 `/traces/{id}`。反向关联在链路或指定 span 的时间窗查同 ID 日志，`items` 同日志查询，默认 30 行，上限 100。指定服务或 span 时，`service_error_log_count` 是该服务同窗口内 Loki 已归类的 error/fatal 日志计数，包含其它 trace 的日志。该名称须由 Loki 存为 `service_name`。`/traces/{id}` 增加 `instrumentation: string[]`，各 span 可带 `instrumentation`，可见值为 `obi`、`beyla` 或 `other`。
 
-`/apm/coverage` 返回 `{source,window,traces_found,search_limit_reached,sampling,instrumentation,traces_inspected,traces_unavailable,partial_traces,downstream,downstream_truncated}`。Tempo 搜索上限为 100 条，命中数按 trace ID 去重，抽取最多 5 条详情补充来源。采集策略缺少可信证据时，`sampling` 为 `unknown`。指定端点时，`downstream` 返回抽样子树中直接调用的 `[{service,connection_type,traces}]`，按观测到该依赖的链路数排序，最多 30 行。
+`/apm/coverage` 返回 `{source,window,traces_found,search_limit_reached,sampling,instrumentation,traces_inspected,traces_unavailable,matched_traces,error_traces,partial_traces,downstream,downstream_truncated,paths,paths_incomplete}`。Tempo 搜索上限为 100 条，命中数按 trace ID 去重，抽取最多 5 条详情补充来源。采集策略缺少可信证据时，`sampling` 为 `unknown`。指定端点时，`downstream` 返回抽样子树中直接调用的 `[{service,connection_type,traces}]`，按观测到该依赖的链路数排序，最多 30 行。
+
+`matched_traces` 和 `error_traces` 分别统计样本中匹配入口和入口报错的链路数。指定 `endpoint` 时，`paths` 返回最多 30 条样本路径，每条为 `{trace_id,hops,inferred?}`，可用 `trace_id` 回查原始链路。每个 `hop` 为 `{service,namespace?,environment?,failed?}`。
+
+- 从窗口内符合筛选条件的入口出发，沿同一条链路的父子 span 追踪。连续同服务、同命名空间、同环境的 span 折叠为一跳，跨服务由服务端或消费者 span 确认。同一条链路中的相同路径去重，不按共享服务名拼接分支。
+- `inferred=true` 只表示末跳来自客户端或生产者属性，目标的环境和命名空间未知。此前各跳仍有父子 span 佐证。仅当该跳有实际错误 span 时才标记 `failed=true`。调用方向和错误标记均不能证明故障传播方向或根因。
+- 每条链路最多遍历 2,000 个 span，每条路径最多 8 跳（含入口）。样本不可用、链路残缺、父子关系有歧义或达到上限导致省略时，`paths_incomplete=true`。缺少能还原的下游路径或未指定端点时返回空数组，不能据此判断没有下游调用。
 
 ### 告警与剖析
 
