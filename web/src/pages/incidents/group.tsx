@@ -275,35 +275,6 @@ export function ActiveMember({ member, current }: { member: GroupMember; current
   );
 }
 
-export function impactEntry(impact: IncidentGroup['impact']) {
-  if (impact && impact.member > 0 && impact.path?.every(node => node.trim())) return impact.path.at(-1);
-}
-
-export function GroupImpact({ impact, current }: { impact: IncidentGroup['impact']; current: number }) {
-  const { t } = useTranslation('incidents');
-  const origin = useIncidentOrigin();
-  const entry = impactEntry(impact);
-  if (!impact || !entry) return <p className="m-0 text-xs text-muted">{t('group.impactUnknown')}</p>;
-  const member = t('group.impactMember', { id: impact.member });
-  return (
-    <section aria-label={t('group.impactPath')} className="space-y-1 py-1 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <h2 className="m-0 text-sm font-semibold text-fg">{t('group.impactEntry', { entry })}</h2>
-        {current === impact.member ? <span>{member} · {t('group.current')}</span> : (
-          <Link to={`/incidents/${impact.member}`} state={origin} className="text-accent-fg hover:underline">{member}</Link>
-        )}
-      </div>
-      {impact.path.length > 1 ? (
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span>{t('group.impactPath')}</span>
-          <span className="text-fg">{impact.path.join(' → ')}</span>
-        </div>
-      ) : <div>{t('group.impactDirect')}</div>}
-      <p className="m-0">{t('group.impactHint')}</p>
-    </section>
-  );
-}
-
 export function GroupPanel({ incident, group }: { incident: Incident; group: IncidentGroup | null }) {
   const { t } = useTranslation('incidents');
   const action = useGroupAction(incident.id);

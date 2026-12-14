@@ -91,6 +91,14 @@ export interface GroupLog {
   detail: { reason?: Reason; from?: number; [key: string]: unknown };
 }
 
+export interface ImpactEntry {
+  member: number;
+  path: string[];
+  node_id?: number;
+  namespace?: string;
+  environment?: string;
+}
+
 /** The incidents of one fault; members come primary first. */
 export interface IncidentGroup {
   id: number;
@@ -102,7 +110,7 @@ export interface IncidentGroup {
   ended_at: string | null;
   member_count: number;
   /** From the member object back to its nearest entry service, including both ends. */
-  impact: { member: number; path: string[] } | null;
+  impact: (ImpactEntry & { entries?: ImpactEntry[]; truncated?: boolean }) | null;
   members: GroupMember[];
   log?: GroupLog[];
 }

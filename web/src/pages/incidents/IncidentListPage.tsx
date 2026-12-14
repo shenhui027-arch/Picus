@@ -13,7 +13,8 @@ import { ActionFilters, ActionItemsTable, actionStatuses } from './ActionItemsTa
 import { PostmortemBadge } from '../postmortem/PostmortemBadge';
 import { cx } from '../../ui/cx';
 import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, useInvestigationStatuses, type ActiveAlert, type IncidentGroup } from './api';
-import { ActiveMember, FlappingBadge, groupDuration, GroupMembers, impactEntry, memberProgress } from './group';
+import { ActiveMember, FlappingBadge, groupDuration, GroupMembers, memberProgress } from './group';
+import { impactEntries } from './Impact';
 import { useIncidentOrigin } from './origin';
 import { assigneeName, IncidentStatusPill, IncidentSuppressionPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime } from './time';
@@ -214,7 +215,8 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
   const rows = (group: IncidentGroup) => {
     const primary = primaryMember(group);
     if (!primary) return [];
-    const entry = impactEntry(group.impact);
+    const entries = impactEntries(group.impact);
+    const entry = entries[0]?.path.at(-1);
     const many = group.member_count > 1;
     const progress = many ? memberProgress(group.members, group.member_count) : undefined;
     const active = progress?.firstActive;
@@ -271,7 +273,13 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
                 {scope}
               </button>
             )}
-            {entry && <span className="max-w-full truncate text-fg" title={entry}>{t('group.impactEntry', { entry })}</span>}
+            {entry && (
+              <span className="max-w-full truncate text-fg" title={entry}>
+                {entries.length > 1 || group.impact?.truncated
+                  ? t(group.impact?.truncated ? 'group.impactAtLeast' : 'group.impactCount', { count: entries.length }) + ' · ' + entry
+                  : t('group.impactEntry', { entry })}
+              </span>
+            )}
             <time dateTime={group.started_at} className="ml-auto @[760px]:hidden">{started}</time>
           </span>
           {primary.firing_count > 0 && (primary.status === 'resolved' || primary.status === 'closed') && (

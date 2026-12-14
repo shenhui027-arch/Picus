@@ -40,15 +40,22 @@ func nodeID(name string) int64 {
 	return int64(len(fakeNames))
 }
 
-// Entry walks from the node to what depends on it, one listed link at a time.
-func (f *fakeTopology) Entry(nodes []int64, maxHops int) ([]string, bool) {
-	paths := [][]string{{fakeNames[nodes[0]-1]}}
+// Entries walks from the node to what depends on it, one listed link at a time.
+func (f *fakeTopology) Entries(nodes []int64, maxHops int, firstService string) []ImpactEntry {
+	var result []ImpactEntry
+	seen := map[string]bool{}
+	names := fakeNames
+	paths := [][]string{{names[nodes[0]-1]}}
 	for hop := 0; hop <= maxHops; hop++ {
 		var next [][]string
 		for _, p := range paths {
 			x := p[len(p)-1]
+			if seen[x] || hop == 1 && firstService != "" && !strings.EqualFold(firstService, x) {
+				continue
+			}
+			seen[x] = true
 			if f.entries[x] {
-				return p, true
+				result = append(result, ImpactEntry{NodeID: nodeID(x), Path: p})
 			}
 			for pair, l := range f.links {
 				switch {
@@ -61,7 +68,7 @@ func (f *fakeTopology) Entry(nodes []int64, maxHops int) ([]string, bool) {
 		}
 		paths = next
 	}
-	return nil, false
+	return result
 }
 
 func (f *fakeTopology) known(name string) bool {
@@ -1670,5 +1677,44 @@ func TestInvestigationAttachesWithFusionEvidence(t *testing.T) {
 	if codes := reasonCodes(member); !slices.Equal(codes, []string{"same_object", "investigation"}) ||
 		member.RelatedTo == nil || *member.RelatedTo != cpu.ID || member.Score <= 0 {
 		t.Fatalf("member: %+v", member)
+	}
+}
+
+func TestImpactRanksDistinctEntriesAndPreservesLegacyPath(t *testing.T) {
+	topo := topoOf()
+	topo.entries = map[string]bool{}
+	f := fuser{cfg: config.Defaults().Fusion, view: topo}
+	db := &fusionItem{ID: 7, nodes: []int64{nodeID("shared-db")}}
+	if got := f.impact([]*fusionItem{db}); got != nil {
+		t.Fatalf("unknown impact: %+v", got)
+	}
+	first := nodeID("edge-0")
+	for i := 0; i <= MaxImpactEntries; i++ {
+		name := fmt.Sprintf("edge-%d", i)
+		nodeID(name)
+		topo.entries[name] = true
+		key, l := dependsOn(LinkCalls, name, "shared-db")
+		topo.links[key] = l
+		if i == MaxImpactEntries-1 {
+			got := f.impact([]*fusionItem{db})
+			if got == nil || len(got.Entries) != MaxImpactEntries || got.Truncated || got.Entries[0].NodeID != first {
+				t.Fatalf("at limit: %+v", got)
+			}
+		}
+	}
+	direct := &fusionItem{ID: 12, nodes: []int64{first}}
+	tie := &fusionItem{ID: 3, nodes: db.nodes}
+	got := f.impact([]*fusionItem{db, direct, tie})
+	if got == nil || !got.Truncated || len(got.Entries) != MaxImpactEntries || got.Member != direct.ID || !slices.Equal(got.Path, []string{"edge-0"}) {
+		t.Fatalf("ranking: %+v", got)
+	}
+	for i, e := range got.Entries[1:] {
+		if e.Member != tie.ID || e.NodeID <= got.Entries[i].NodeID {
+			t.Fatalf("shared destination: %+v", got)
+		}
+	}
+	var legacy Impact
+	if err := json.Unmarshal([]byte(`{"member":7,"path":["shared-db","edge"]}`), &legacy); err != nil || legacy.Member != 7 || len(legacy.Path) != 2 || legacy.Truncated {
+		t.Fatalf("legacy row: %+v", legacy)
 	}
 }

@@ -517,16 +517,22 @@ func (r replayTopology) callChain(a, b string, maxHops int) []string {
 	return nil
 }
 
-// Entry walks from the node to what depends on it, one listed relation at a time.
-func (r replayTopology) Entry(nodes []int64, maxHops int) ([]string, bool) {
+// Entries walks from the node to what depends on it, one listed relation at a time.
+func (r replayTopology) Entries(nodes []int64, maxHops int, firstService string) []incidents.ImpactEntry {
+	var result []incidents.ImpactEntry
+	seen := map[string]bool{}
 	names := r.names()
 	paths := [][]string{{names[nodes[0]-1]}}
 	for hop := 0; hop <= maxHops; hop++ {
 		var next [][]string
 		for _, p := range paths {
 			x := p[len(p)-1]
+			if seen[x] || hop == 1 && firstService != "" && !strings.EqualFold(firstService, x) {
+				continue
+			}
+			seen[x] = true
 			if r.entries[x] {
-				return p, true
+				result = append(result, incidents.ImpactEntry{NodeID: int64(slices.Index(names, x) + 1), Path: p})
 			}
 			for pair, l := range r.links {
 				switch {
@@ -539,5 +545,5 @@ func (r replayTopology) Entry(nodes []int64, maxHops int) ([]string, bool) {
 		}
 		paths = next
 	}
-	return nil, false
+	return result
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,7 +69,7 @@ type fusionView struct {
 	mu      sync.Mutex
 	located map[string][]int64
 	links   map[string]incidents.Link
-	entries map[string][]string
+	entries map[string][]incidents.ImpactEntry
 }
 
 func newFusionView(g *graph, aliases []aliasRow) *fusionView {
@@ -362,14 +363,15 @@ func (v *fusionView) Link(a, b []int64, maxHops int) incidents.Link {
 	return link
 }
 
-// Entry walks back to the closest entry service along calls, dependencies and where services run.
-func (v *fusionView) Entry(nodes []int64, maxHops int) ([]string, bool) {
-	key := fmt.Sprint(nodes, maxHops)
+// Entries walks against calls, dependencies and placement. Sorting each
+// frontier also fixes the predecessor when several shortest paths tie.
+func (v *fusionView) Entries(nodes []int64, maxHops int, firstService string) []incidents.ImpactEntry {
+	key := fmt.Sprint(nodes, maxHops, ":", firstService)
 	v.mu.Lock()
 	result, cached := v.entries[key]
 	v.mu.Unlock()
 	if cached {
-		return result, result != nil
+		return result
 	}
 
 	parents := map[int64]int64{}
@@ -384,25 +386,25 @@ func (v *fusionView) Entry(nodes []int64, maxHops int) ([]string, bool) {
 		}
 	}
 	for hop := 0; len(frontier) > 0; hop++ {
-		matches := map[int64]bool{}
+		slices.Sort(frontier)
 		for _, id := range frontier {
 			n := v.g.nodes[id]
-			if n.kind() == string(discover.KindService) && n.row.Attrs[discover.AttrEntry] == true {
-				matches[id] = true
+			if hop == 0 && firstService != "" || n.kind() != string(discover.KindService) || n.row.Attrs[discover.AttrEntry] != true {
+				continue
 			}
-		}
-		if len(matches) > 0 {
-			for _, id := range v.g.order {
-				if !matches[id] {
-					continue
-				}
-				result = make([]string, hop+1)
-				for i := hop; i >= 0; i-- {
-					result[i] = v.g.nodes[id].row.Name
-					id = parents[id]
-				}
+			path := make([]string, hop+1)
+			for i, x := hop, id; i >= 0; i-- {
+				path[i] = v.g.nodes[x].row.Name
+				x = parents[x]
+			}
+			namespace, _ := n.row.Attrs[discover.AttrNamespace].(string)
+			environment, _ := n.row.Attrs[discover.AttrEnvironment].(string)
+			result = append(result, incidents.ImpactEntry{NodeID: id, Path: path, Namespace: namespace, Environment: environment})
+			if len(result) > incidents.MaxImpactEntries {
 				break
 			}
+		}
+		if len(result) > incidents.MaxImpactEntries {
 			break
 		}
 		if hop >= maxHops {
@@ -411,7 +413,7 @@ func (v *fusionView) Entry(nodes []int64, maxHops int) ([]string, bool) {
 		var next []int64
 		for _, x := range frontier {
 			for _, e := range v.g.adj[x] {
-				if e.To != x {
+				if e.To != x || e.excluded() {
 					continue
 				}
 				switch e.Relation {
@@ -426,6 +428,9 @@ func (v *fusionView) Entry(nodes []int64, maxHops int) ([]string, bool) {
 				if n := v.g.nodes[y]; n == nil || hub(n.kind()) {
 					continue
 				}
+				if hop == 0 && firstService != "" && !strings.EqualFold(firstService, strings.TrimSpace(v.g.nodes[y].row.Name)) {
+					continue
+				}
 				parents[y] = x
 				next = append(next, y)
 			}
@@ -434,11 +439,11 @@ func (v *fusionView) Entry(nodes []int64, maxHops int) ([]string, bool) {
 	}
 	v.mu.Lock()
 	if v.entries == nil || len(v.entries) >= maxMemo {
-		v.entries = map[string][]string{}
+		v.entries = map[string][]incidents.ImpactEntry{}
 	}
 	v.entries[key] = result
 	v.mu.Unlock()
-	return result, result != nil
+	return result
 }
 
 func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {

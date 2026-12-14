@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,11 +28,23 @@ const (
 	SourceInvestigation = "investigation"
 )
 
-// Impact is how a fault group reaches its users: the member whose object is an entry service or is
-// depended on by one, and the path from that object to the entry service.
+// MaxImpactEntries bounds the stored paths and the detail and list responses.
+const MaxImpactEntries = 8
+
+type ImpactEntry struct {
+	Member      int64    `json:"member"`
+	Path        []string `json:"path"`
+	NodeID      int64    `json:"node_id,omitempty"`
+	Namespace   string   `json:"namespace,omitempty"`
+	Environment string   `json:"environment,omitempty"`
+}
+
+// Impact keeps the nearest entry at the top level for older readers.
 type Impact struct {
-	Member int64    `json:"member"`
-	Path   []string `json:"path"`
+	Member    int64         `json:"member"`
+	Path      []string      `json:"path"`
+	Entries   []ImpactEntry `json:"entries,omitempty"`
+	Truncated bool          `json:"truncated"`
 }
 
 // Group is a fault group: the incidents of one fault, and which of them is the primary.
@@ -608,24 +621,53 @@ func (s *Service) RefreshLegacyPrimaryReasons(ctx context.Context) error {
 	return nil
 }
 
-// refreshImpact picks the eligible member nearest an entry service, the smaller id on a tie.
-// A component placed by its host needs the path to go through its own service first.
-func (s *Service) refreshImpact(ctx context.Context, tx pgx.Tx, f fuser, groupID int64, members []*fusionItem) error {
-	var impact *Impact
-	if f.view != nil {
-		for _, it := range members {
-			if len(it.nodes) == 0 {
+// Each member contributes at most the first MaxImpactEntries+1 destinations.
+// The extra destination proves truncation even when members share paths.
+func (f fuser) impact(members []*fusionItem) *Impact {
+	if f.view == nil {
+		return nil
+	}
+	var entries []ImpactEntry
+	for _, it := range members {
+		if len(it.nodes) == 0 {
+			continue
+		}
+		var first string
+		if it.onHost && !f.hostFault(it) {
+			first = strings.TrimSpace(it.Service)
+			if first == "" {
 				continue
-			}
-			path, ok := f.view.Entry(it.nodes, f.cfg.Hops)
-			if !ok || it.onHost && !f.hostFault(it) && (len(path) < 2 || !sameService(it.Service, path[1])) {
-				continue
-			}
-			if impact == nil || len(path) < len(impact.Path) || (len(path) == len(impact.Path) && it.ID < impact.Member) {
-				impact = &Impact{Member: it.ID, Path: path}
 			}
 		}
+		for _, entry := range f.view.Entries(it.nodes, f.cfg.Hops, first) {
+			entry.Member = it.ID
+			entries = append(entries, entry)
+		}
 	}
+	if len(entries) == 0 {
+		return nil
+	}
+	slices.SortFunc(entries, func(a, b ImpactEntry) int {
+		return cmp.Or(cmp.Compare(len(a.Path), len(b.Path)), cmp.Compare(a.Member, b.Member), cmp.Compare(a.NodeID, b.NodeID))
+	})
+	result := &Impact{Member: entries[0].Member, Path: entries[0].Path}
+	seen := map[int64]bool{}
+	for _, e := range entries {
+		if seen[e.NodeID] {
+			continue
+		}
+		if len(result.Entries) == MaxImpactEntries {
+			result.Truncated = true
+			break
+		}
+		seen[e.NodeID] = true
+		result.Entries = append(result.Entries, e)
+	}
+	return result
+}
+
+func (s *Service) refreshImpact(ctx context.Context, tx pgx.Tx, f fuser, groupID int64, members []*fusionItem) error {
+	impact := f.impact(members)
 	var encoded []byte
 	if impact != nil {
 		encoded, _ = json.Marshal(impact)

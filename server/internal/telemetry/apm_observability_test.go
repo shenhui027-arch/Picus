@@ -261,3 +261,43 @@ func TestApmProfilesUsesDefaultTypeAndDiscoveredIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestApmLatencyIncidentWindows(t *testing.T) {
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = r.ParseForm()
+		q := r.Form.Get("query")
+		if strings.HasPrefix(q, traceProbePrefix) {
+			fmt.Fprint(w, promVector())
+			return
+		}
+		if r.Form.Get("start") != "1770000000" || r.Form.Get("end") != "1770000300" || r.Form.Get("step") != "300" || !strings.Contains(q, "[300s]") {
+			t.Errorf("incident windows: %v", r.Form)
+		}
+		result := "[]"
+		switch {
+		case strings.Contains(q, "histogram_quantile(0.95"):
+			result = `[{"metric":{},"values":[[1770000300,"420"]]}]`
+		case strings.Contains(q, " unless "):
+			result = `[{"metric":{},"values":[[1770000000,"0"],[1770000300,"0.15"]]}]`
+		case strings.HasPrefix(q, "sum by () (increase("):
+			result = `[{"metric":{},"values":[[1770000000,"600"],[1770000300,"300"]]}]`
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":%s}}`, result)
+	}))
+	defer prom.Close()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/apm/latency?service=checkout&summary=0&step=300&start=1769999700&end=1770000300", nil)
+	newModule(prom.URL, "", "").apmLatency(w, r, auth.User{})
+	var got struct {
+		Step   int
+		Series map[string][][2]float64
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatalf("latency %d: %s", w.Code, w.Body)
+	}
+	requests, errors, p95 := got.Series["requests"], got.Series["error_rate"], got.Series["p95_ms"]
+	if got.Step != 300 || len(requests) != 2 || requests[0] != [2]float64{1770000000000, 600} || requests[1] != [2]float64{1770000300000, 300} || len(errors) != 2 || errors[0][1] != 0 || errors[1][1] != 0.15 || len(p95) != 1 || p95[0] != [2]float64{1770000300000, 420} {
+		t.Fatalf("incident RED: %+v", got)
+	}
+}
