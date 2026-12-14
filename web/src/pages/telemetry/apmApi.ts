@@ -84,6 +84,12 @@ export interface ApmCoverage {
   partial_traces: number;
   downstream: { service: string; connection_type: string; traces: number }[];
   downstream_truncated: boolean;
+  paths?: {
+    trace_id: string;
+    inferred?: boolean;
+    hops: { service: string; namespace?: string; environment?: string; failed?: boolean }[];
+  }[];
+  paths_incomplete?: boolean;
 }
 
 export interface ApmAlertTemplate {
