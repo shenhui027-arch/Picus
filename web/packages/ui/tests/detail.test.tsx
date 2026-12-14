@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { CheckList, DetailGrid, DetailHeader, Disclosure, EvidencePanel, FactList, GroupSummary, MissingValue, PicusProvider, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
+import { CheckList, ComparisonTable, DetailGrid, DetailHeader, Disclosure, EvidencePanel, FactList, GroupSummary, MissingValue, PicusProvider, SeriesLegend, Timeline, TimelineItem } from '../src/index.js';
 
 it('keeps linked values paired with their terms and omits an empty summary', () => {
   expect(renderToString(<FactList facts={[]} />)).toBe('');
@@ -83,4 +83,11 @@ it('distinguishes missing observations from zeroes in a named inspection', () =>
   expect(html).toContain('<dd>0<div');
   expect(html).toContain('>TCP<');
   expect(html.match(/Unavailable/g)).toHaveLength(1);
+});
+
+it('associates both periods with their metric and preserves measured zero', () => {
+  const html = renderToString(<ComparisonTable metric="Metric" before="Before" after="After" missing="Unknown"
+    rows={[{ key: 'rps', label: 'RPS', before: 0, after: null }]} />);
+  expect(html).toContain('<th scope="row">RPS</th><td>0</td><td>Unknown</td>');
+  expect(html.match(/scope="col"/g)).toHaveLength(3);
 });
