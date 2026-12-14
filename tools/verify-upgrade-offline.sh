@@ -561,9 +561,58 @@ upgrade_then() {  # upgrade_then <scenario name>: an upgrade from the old versio
   : > "$VERIFY_EVENTS"
 }
 
+# Keep a separate Docker trace so the check cannot hide a write behind a successful rollback later.
+rollback_check() {
+  expected=$1
+  shift
+  snapshot=$(mktemp -d "$scenario/check.XXXXXX")
+  cp -R "$install" "$snapshot/before"
+  # A lock created and removed within this invocation would escape the final diff.
+  printf '%s\n' '#!/bin/sh' ': > "$VERIFY_LOG.mkdir"' 'exit 1' > "$snapshot/mkdir"
+  chmod 755 "$snapshot/mkdir"
+  rc=0
+  PATH="$snapshot:$PATH" VERIFY_LOG="$snapshot/docker.log" \
+    sh "$pkg/install.sh" rollback-check --dir "$install" "$@" > "$output" 2>&1 || rc=$?
+  [ ! -e "$snapshot/docker.log.mkdir" ] || fail '回退预检尝试创建目录或获取恢复锁'
+  diff -r "$snapshot/before" "$install" || fail '回退预检更改了安装目录'
+  if [ -s "$snapshot/docker.log" ]; then
+    awk -F '\t' 'NF != 6 || $1 != "docker" || $2 != "image" || $3 != "inspect" || $4 != "-f" ||
+               $5 != "{{.Id}}" || $6 != "sha256:installed" {exit 1}' "$snapshot/docker.log" ||
+      fail '回退预检调用了原镜像检查以外的 Docker 命令'
+  fi
+  [ "$rc" = "$expected" ] || fail "回退预检退出码 $rc，预期 $expected"
+  if [ "$rc" = 0 ]; then
+    [ -s "$snapshot/docker.log" ] && grep -Fq 'sha256:installed' "$output" || fail '预检未确认旧镜像 ID'
+    grep -Fq "$old_version" "$output" && grep -Fq "$VERIFY_VERSION" "$output" || fail '预检未列出回退版本'
+  fi
+  ! grep -Eq 'fake-password|已回退到' "$output" || fail '预检输出配置内容或误报回退完成'
+}
+
 upgrade_then rollback-image
 pre_upgrade=$(cat "$install/previous/BACKUP")
 [ -s "$install/previous/BACKUP.sha256" ] || fail '升级未保存回退校验清单'
+rollback_check 0
+grep -Fq '内置' "$output" && grep -Fq 'SHA-256' "$output" || fail '未说明内置库和备份校验结果'
+rollback_check 2 --yes
+mv "$install/.compose.env" "$scenario/current.env"
+rollback_check 1
+mv "$scenario/current.env" "$install/.compose.env"
+printf 'changed' >> "$install/previous/application.yaml"
+rollback_check 1
+cp "$pre_upgrade/application.yaml" "$install/previous/application.yaml"
+mkdir "$install/.restore.lock"
+rollback_check 1
+rmdir "$install/.restore.lock"
+printf '%s\n' switching > "$install/.restore-progress"
+rollback_check 1
+rm "$install/.restore-progress"
+printf '%s\n' unknown > "$install/previous/IMAGE_ID"
+rollback_check 1
+printf '%s\n' sha256:installed > "$install/previous/IMAGE_ID"
+: > "$install/previous/EXTERNAL_DATABASE"
+rollback_check 1
+rm "$install/previous/EXTERNAL_DATABASE"
+printf '%s\n' '通过：只读预检核对原镜像和备份，拒绝恢复锁、恢复记录、未知镜像和矛盾的库标记'
 reject_damaged_backup() {
   if sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
     fail "回退未拒绝$1"
@@ -573,16 +622,21 @@ reject_damaged_backup() {
 }
 cp "$pre_upgrade/db.dump" "$scenario/good.dump"
 printf 'corrupt' >> "$pre_upgrade/db.dump"
+rollback_check 1
 reject_damaged_backup '损坏的数据库备份'
 cp "$scenario/good.dump" "$pre_upgrade/db.dump"
 mv "$install/previous/BACKUP.sha256" "$scenario/saved.sha256"
+rollback_check 1
 reject_damaged_backup '缺少校验清单的新版备份'
 mv "$scenario/saved.sha256" "$install/previous/BACKUP.sha256"
 printf 'extra' > "$pre_upgrade/catalog.d/untracked.yaml"
+rollback_check 1
 reject_damaged_backup '备份目录多出的规则'
 rm "$pre_upgrade/catalog.d/untracked.yaml"
 cp "$install/application.yaml" "$scenario/current.yaml"
 sed '/^database:/a\  host: external.invalid' "$scenario/current.yaml" > "$install/application.yaml"
+rollback_check 0
+grep -Fq 'application.yaml' "$output" || fail '预检未提醒现场配置变化'
 reject_damaged_backup '数据库类型不一致'
 cp "$scenario/current.yaml" "$install/application.yaml"
 printf '%s\n' '通过：回退前检查摘要、文件集合和内外置库兼容性，拒绝后可修复并重试'
@@ -637,6 +691,8 @@ grep -Fq '它会还原平台数据卷和旧版本文件' "$output" || fail '外�
 external_backup=$(cat "$install/previous/BACKUP")
 [ -s "$external_backup/picus-data.tar" ] && [ ! -e "$external_backup/db.dump" ] || fail '外置库升级没有正确保存数据卷'
 : > "$VERIFY_EVENTS"
+rollback_check 0
+grep -Fq '外置' "$output" && grep -Fq '自行' "$output" || fail '外置库未提示单独恢复'
 if ! sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '外置 PostgreSQL 平台回退失败'
 fi
@@ -650,6 +706,7 @@ printf '%s\n' '通过：外置 PostgreSQL 升级保存平台数据，回退还�
 upgrade_then rollback-image-gone
 grep -Fxv sha256:installed "$VERIFY_IMAGES/ids" > "$scenario/ids" || true
 mv "$scenario/ids" "$VERIFY_IMAGES/ids"
+rollback_check 1
 cp -R "$install" "$scenario/before"
 if sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '升级前的镜像不在本机时回退应被拒绝'
@@ -813,6 +870,8 @@ printf '%s\n' "$scenario/backup" > "$install/previous/BACKUP"
 printf '%s\n' "$old_version" > "$install/previous/VERSION"
 cp "$install/install.sh" "$install/application.yaml" "$install/.compose.env" "$install/previous/"
 printf '%s\n' sha256:installed > "$install/previous/IMAGE_ID"
+rollback_check 0
+grep -Fq '旧版' "$output" && grep -Fq '保留当前数据卷' "$output" || fail '旧快照未说明完整性和数据卷恢复限制'
 if VERIFY_RESTORE_LINEAGE=empty sh "$install/install.sh" rollback --yes > "$output" 2>&1; then
   fail '回退应拒绝空数据库备份'
 fi
@@ -831,6 +890,7 @@ printf '%s\n' "$old_version" > "$install/previous/VERSION"
 cp "$install/install.sh" "$install/application.yaml" "$install/.compose.env" "$install/previous/"
 printf '%s\n' sha256:installed > "$install/previous/IMAGE_ID"
 cp -R "$install" "$scenario/before"
+rollback_check 1
 if sh "$install/install.sh" rollback --yes > "$output" 2>&1; then
   fail '回退应拒绝版本不符的备份'
 fi
