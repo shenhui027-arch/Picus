@@ -468,7 +468,8 @@
       "minute": "+{{value}} 分鐘",
       "relapse": "再次惡化",
       "pending": "等待取樣",
-      "sampleNote": "每個時點只看此前 5 分鐘。間隔未取樣，不能據此確認持續恢復。"
+      "sampleNote": "每個時點只看此前 5 分鐘。間隔未取樣，不能據此確認持續恢復。",
+      "summary": "已檢查 {{checked}} 個入口 · {{affected}} 個出現惡化 · {{unknown}} 個待核實"
     },
     "impactEntry": "可能受影響的入口 · {{entry}}",
     "impactMember": "關聯事件 #{{id}}",
@@ -487,7 +488,25 @@
     "current": "當前事件",
     "investigation": "檢視 #{{id}} 的調查",
     "notListed_one": "另有 {{count}} 個事件未列出",
-    "notListed_other": "另有 {{count}} 個事件未列出"
+    "notListed_other": "另有 {{count}} 個事件未列出",
+    "graphPrev": "上一頁路徑",
+    "graphNext": "下一頁路徑",
+    "moreEntries": "顯示更多入口",
+    "groupEnded": "事件組已結束",
+    "signalResolved": "告警訊號已恢復",
+    "metricCaution": "事件組結束後，仍需核對業務指標。",
+    "endpoints": {
+      "title": "業務介面影響",
+      "scope": "缺少名稱空間或環境，無法區分同名服務的介面。",
+      "endpoint": "介面",
+      "hint": "開始前後各 5 分鐘，按開始後估計失敗次數排序。各入口可能重疊，請勿相加。",
+      "sample": "請求量 / 錯誤率",
+      "failures": "開始後估計失敗",
+      "empty": "這兩個時段未採集到介面指標。",
+      "limited": "每段僅返回請求量最高的 100 個介面，未列出的介面可能仍有流量。",
+      "more": "再顯示 {{count}} 個介面",
+      "source": "檢視服務介面"
+    }
   },
   "inspection": {
     "title": "巡檢發現：{{device}} {{check}}{{status}}",

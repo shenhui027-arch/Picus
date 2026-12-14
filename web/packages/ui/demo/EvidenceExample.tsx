@@ -59,7 +59,7 @@ export function EvidenceExample() {
             ]} />
         )}
       </EvidencePanel>
-      <PropagationGraph aria-label="传播路径" pathLabel={n => `路径 ${n}`} sharedLabel={n => `${n} 条路径共用`}
+      <PropagationGraph aria-label="传播路径" pageSize={2} previousLabel="上一页" nextLabel="下一页" pathLabel={n => `路径 ${n}`} sharedLabel={n => `${n} 条路径共用`}
         paths={[
           { key: 'db', nodes: [
             { key: 'primary', label: <a href="#checks">支付主库</a> },
@@ -70,6 +70,11 @@ export function EvidenceExample() {
             { key: 'primary', label: <a href="#checks">支付主库</a> },
             { key: 'payment', label: 'payment-api' },
             { key: 'orders', label: <a href="#review">结算服务</a> },
+          ] },
+          { key: 'ledger', nodes: [
+            { key: 'primary', label: <a href="#checks">支付主库</a> },
+            { key: 'ledger-api', label: 'ledger-api' },
+            { key: 'billing', label: '对账服务' },
           ] },
         ]} />
     </GroupSummary>

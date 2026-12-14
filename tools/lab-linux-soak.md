@@ -3,7 +3,7 @@
 在获准的维护窗口内，在平台机上按实际 PostgreSQL 容器名和 Edge 版本执行。以下示例观察约一小时。
 
 ```sh
-sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.28 81
+sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.29 81
 ```
 
 末项为总轮数，接受 2 至 1921 的十进制整数，不加前导零。首轮立即执行，每轮查询结束后等待 45 秒再取下一轮。81 轮包含 80 次等待，1921 轮包含 24 小时等待，实际用时还需加上查询耗时。每轮开启独立的只读事务，等待期间不占用数据库连接。
@@ -21,7 +21,7 @@ sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.28 81
 在平台机上运行以下命令，可同步检查三台主机的采集状态和平台资源。示例使用默认容器名，末项换成需要观察的宿主机目录。版本按实际 Edge 版本填写。
 
 ```sh
-sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.28 81 picus /opt/picus
+sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.29 81 picus /opt/picus
 ```
 
 前 3 个参数与 `soak` 一致，随后依次指定平台容器和宿主机绝对路径。平台容器与数据库容器必须不同。建议先确认数据盘已挂载，再填写实际数据目录。若 Docker 数据和平台数据分盘，请分别观察对应的路径。
@@ -38,9 +38,30 @@ sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.28 81 picus /opt/picus
 
 若容器停止、重启或替换，文件系统来源变化，资源缺失、格式异常或命令失败，脚本会返回非零且不会输出最终摘要。请保留失败前的输出，排除异常后重新开始一轮完整观察。采样点之间的瞬时峰值可能漏过，实际用时还包括每次容器统计和数据库查询的耗时。
 
+## 判断资源趋势
+
+完整观察后，`resource_summary` 下一行的 `resource_trend` 给出有效样本数和各项变化。差值一律用末轮减首轮。至少三轮且每一对相邻样本都严格朝指定方向变化时，相应标记才为 `yes`。出现一次持平或反向变化即为 `no`。只有两轮时仍提供差值，三个方向均为 `unknown`。
+
+| 变化量 | 趋势标记 | 若持续变化，下一步核对 |
+|---|---|---|
+| `cpu_delta_pp`，CPU 使用率变化，单位为百分点 | `cpu_rising` | 对照同一时段的请求量、任务积压及请求耗时，观察流量回落后 CPU 是否下降。 |
+| `memory_delta_mib`，已用内存变化，单位为 MiB | `memory_rising` | 比较同等负载、缓存预热后的多个窗口，核查空闲期内存是否回落。仅凭增长不能认定泄漏。 |
+| `disk_available_delta_kib`，可用空间变化，单位为 KiB | `disk_falling` | 负数表示可用空间减少。核实挂载点、日志增量、备份占用和同盘其他进程，再判断是否有足够的升级与回退空间。 |
+
+单次回落会使持续增长标记为 `no`，仍需检查净变化、峰值和磁盘最低值。采样中断时，标准错误中的 `resource_trend incomplete=yes round=2/81` 表示第 2 轮未完成核验。保留失败轮次和原始错误，恢复后重新采样，不能用缺失值补零或跨中断拼接趋势。进程被强制终止时可能没有中断提示，缺少最终摘要也应视为未完成。
+
+## 隔离演练验收顺序
+
+仅在获准的隔离副本中制造中断。先核对容器、数据卷和端口均属于演练副本，保留可恢复的原库、配置、密钥和匹配镜像。记录故障前后的时间、容器启动时间、设备与 Edge ID、历史事件和报告数量，证据中不要包含凭据。以下检查脚本均为只读。离线包使用解压目录中的 `lab-linux-check.sh`，按现场替换端口、容器名、目录和版本。
+
+1. **平台重启**。先运行 `resources`，隔离平台重启后应能检测到容器中断或启动时间变化。重启后执行 `sh tools/lab-linux-check.sh platform 5280`，再检查登录后的事件和报告。核对已到期观察记录的首次读取结果，确认没有重复事件或重复通知。重新开始完整采样。
+2. **数据库短时不可用**。在采样跨越中断时确认请求失败被记录，检查依赖数据库的业务接口是否明确报告异常。数据库恢复后重新读取原有事件及复盘，核对关联和数量；仅健康页可访问不足以确认恢复。
+3. **Edge 重连**。目标主机和主机版 Edge 心跳均过期至少 45 秒且另两台正常后，执行 `sh tools/lab-linux-check.sh recovery postgres 0.1.4-rc.29 hadoop102`。看到 `stale_baseline=t` 后恢复该隔离节点的连接。随后两轮均须采集有效且身份不变。若实际缺少三台在线主机，记录单节点重连结果，三机检查单列为待验。
+4. **升级中断**。先确认仍有无损恢复路径。中断后保留升级日志、恢复锁、进度记录、`previous/` 和对应备份，核对数据库切换阶段。若记录未完成，停止后续写入并按安装器提示核查原库、临时库和正式库，禁止手动绕过检查。使用发布包内的 `sh install.sh rollback-check --dir /opt/picus` 核对回退点。预检通过后，仍需在隔离副本实际恢复原库和匹配版本，核对历史业务数据，再完成一次升级。外置数据库需另行验证备份及恢复。
+
 ## 离线回归
 
-从仓库根目录执行 `python tools/test_lab_linux_check.py -v`。默认用 shell 函数替代 Docker、磁盘查询和等待，验证轮次、容器变化、资源单位换算、峰值、提前退出和既有命令。要同时验证查询，在有 Node.js 和隔离安装的 `@electric-sql/pglite` 的目录上设置 `PICUS_PGLITE_DIR`。以下为可复现的本地测试命令。
+从仓库根目录执行 `python tools/test_lab_linux_check.py -v`。默认用 shell 函数替代 Docker、磁盘查询和等待，验证轮次、容器变化、资源单位换算、峰值、趋势及中断标记、提前退出和既有命令。要同时验证查询，在有 Node.js 和隔离安装的 `@electric-sql/pglite` 的目录上设置 `PICUS_PGLITE_DIR`。以下为可复现的本地测试命令。
 
 ```sh
 npm install --prefix .evaltmp/soak --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.3

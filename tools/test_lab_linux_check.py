@@ -20,6 +20,7 @@ df() {
   fs=/dev/test
   case "$tick" in 1) free=1234;; 2) free=0;; 3) free=8888;; *) free=2048;; esac
   case "$fault:$tick" in
+    rising:*|plateau:*) free=$((1000 - tick * 20));;
     disk_error:2) return 9;;
     disk_empty:2) return 0;;
     disk_bad:2) free=-10;;
@@ -51,6 +52,9 @@ docker() {
     stats)
       [ "$5" = "$app_id" ] || return 93
       case "$fault:$tick" in
+        mixed:*) echo "$((10 - tick))% $((tick * 4))MiB / 2GiB";;
+        plateau:2) echo '1% 4MiB / 2GiB';;
+        rising:*|plateau:*) echo "$tick% $((tick * 4))MiB / 2GiB";;
         empty:2) return 0;;
         malformed:2) echo '-- / --';;
         no_cpu:2) echo '-- 1MiB / 2GiB';;
@@ -98,7 +102,7 @@ def run_check(*args, fault=""):
 
 
 class ResourceTest(unittest.TestCase):
-    args = ("resources", "pg", "rc.28", "4", "picus", "/lab data")
+    args = ("resources", "pg", "rc.29", "4", "picus", "/lab data")
 
     def test_resource_trends(self):
         result = run_check(*self.args)
@@ -111,10 +115,33 @@ class ResourceTest(unittest.TestCase):
             "resources cpu_pct=1.25 memory_mib=256.00 disk_available_kib=8888",
             "resources cpu_pct=4.55 memory_mib=1.50 disk_available_kib=2048",
         ])
-        self.assertEqual(lines[-1], "resource_summary cpu_pct_start=0.00 cpu_pct_end=4.55 cpu_pct_peak=175.50 "
+        self.assertEqual(lines[-2], "resource_summary cpu_pct_start=0.00 cpu_pct_end=4.55 cpu_pct_peak=175.50 "
                          "memory_mib_start=0.00 memory_mib_end=1.50 memory_mib_peak=1536.00 "
                          "disk_available_kib_start=1234 disk_available_kib_end=2048 "
                          "disk_available_kib_peak=8888 disk_available_kib_min=0")
+
+        self.assertEqual(lines[-1], "resource_trend samples=4 cpu_delta_pp=4.55 memory_delta_mib=1.50 "
+                         "disk_available_delta_kib=814 cpu_rising=no memory_rising=no disk_falling=no")
+
+    def test_continuous_growth_requires_three_samples_and_strict_steps(self):
+        for count, fault, rising, falling in [(2, "rising", "unknown", "unknown"),
+                                              (3, "rising", "yes", "yes"),
+                                              (4, "plateau", "no", "yes")]:
+            with self.subTest(count=count, fault=fault):
+                result = run_check(*self.args[:3], str(count), *self.args[4:], fault=fault)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines()[-1],
+                                 f"resource_trend samples={count} cpu_delta_pp={count - 1:.2f} "
+                                 f"memory_delta_mib={(count - 1) * 4:.2f} "
+                                 f"disk_available_delta_kib={-20 * (count - 1)} "
+                                 f"cpu_rising={rising} memory_rising={rising} disk_falling={falling}")
+
+    def test_memory_increases_independently_of_falling_cpu(self):
+        result = run_check(*self.args, fault="mixed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1],
+                         "resource_trend samples=4 cpu_delta_pp=-3.00 memory_delta_mib=12.00 "
+                         "disk_available_delta_kib=814 cpu_rising=no memory_rising=yes disk_falling=no")
 
     def test_no_summary_when_observation_breaks(self):
         for fault in ["truncated", "no_id", "no_time", "same", "no_pg", "inspect_error", "stopped", "replaced",
@@ -126,11 +153,18 @@ class ResourceTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertNotIn("resource_summary", result.stdout)
                 self.assertNotIn("round=4/4", result.stdout)
+                self.assertNotIn("resource_trend", result.stdout)
+                last = [s for s in result.stdout.splitlines() if s.startswith("round=")][-1]
+                self.assertEqual(result.stderr.splitlines()[-1], f"resource_trend incomplete=yes {last}")
+                if fault == "query":
+                    self.assertEqual(result.returncode, 17)
 
     def test_last_identity_precedes_summary(self):
         result = run_check(*self.args, fault="final_agent")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("round=4/4", result.stdout)
+        self.assertIn("resource_trend incomplete=yes round=4/4", result.stderr)
+        self.assertNotIn("resource_trend", result.stdout)
         self.assertNotIn("resource_summary", result.stdout)
 
     def test_invalid_arguments(self):
@@ -139,6 +173,7 @@ class ResourceTest(unittest.TestCase):
                 result = run_check(*self.args[:4], *tail)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertNotIn("sample=", result.stderr)
+                self.assertNotIn("resource_trend", result.stderr)
 
 
 class SamplingTest(unittest.TestCase):
@@ -156,6 +191,7 @@ class SamplingTest(unittest.TestCase):
                 result = run_check("soak", "pg", "rc.25", "1921", fault=fault)
                 self.assertEqual(result.returncode, 17 if fault == "query" else 1, result.stderr)
                 self.assertEqual(result.stderr.count("sample="), 3)
+                self.assertNotIn("resource_trend", result.stderr)
 
     def test_invalid_rounds_before_query(self):
         for args in [(), ("",), ("0",), ("1",), ("02",), ("-2",), ("2.5",), ("1922",),
@@ -164,6 +200,7 @@ class SamplingTest(unittest.TestCase):
                 result = run_check("soak", "pg", "rc.25", *args)
                 self.assertEqual(result.returncode, 2)
                 self.assertNotIn("sample=", result.stderr)
+                self.assertNotIn("resource_trend", result.stderr)
 
     def test_existing_modes(self):
         for args, samples in [(("heartbeats",), 1), (("continuity", "pg", "rc.25"), 2),
