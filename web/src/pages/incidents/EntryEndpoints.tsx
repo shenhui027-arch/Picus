@@ -1,11 +1,11 @@
-import { useQueries } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
-import { ComparisonTable } from '../../../packages/ui/src/detail.js';
+import { ComparisonTable, FactList } from '../../../packages/ui/src/detail.js';
 import { formatNumber } from '../../lib/format';
-import { fetchApmEndpoints, type ApmRedRow } from '../telemetry/apmApi';
+import { fetchApmCoverage, fetchApmEndpoints, type ApmCoverage, type ApmRedRow, type ApmServiceSelector } from '../telemetry/apmApi';
 import { formatPercent } from '../telemetry/common';
 import type { ImpactEntry } from './api';
 
@@ -44,6 +44,8 @@ export function EntryEndpoints({ entry, start }: Props) {
 
 function EndpointComparison({ entry, start }: Props) {
   const { t } = useTranslation('incidents');
+  const panel = useId();
+  const [selected, select] = useState<string>();
   const [visible, setVisible] = useState(pageSize);
   const selector = { service: entry.path.at(-1)!, namespace: entry.namespace, environment: entry.environment };
   const queries = useQueries({ queries: [start - step, start].map(from => ({
@@ -78,9 +80,17 @@ function EndpointComparison({ entry, start }: Props) {
             before={heading(t('group.red.before'))} after={heading(t('group.red.after'))}
             change={t('group.endpoints.failures')} missing={missing}
             rows={rows.slice(0, visible).map(row => ({
-              key: row.name, label: row.name, before: sample(row.before), after: sample(row.after),
+              key: row.name, before: sample(row.before), after: sample(row.after),
+              label: <button type="button" aria-expanded={selected === row.name}
+                aria-controls={selected === row.name ? panel : undefined}
+                aria-label={t('group.trace.inspect', { name: row.name })}
+                className="text-start text-accent-fg hover:underline aria-expanded:underline [overflow-wrap:anywhere]"
+                onClick={() => select(selected === row.name ? undefined : row.name)}>{row.name}</button>,
               change: row.failures == null ? null : formatNumber(row.failures),
             }))} />
+          {selected && rows.some(row => row.name === selected) && (
+            <TraceSample id={panel} selector={{ ...selector, endpoint: selected }} start={start} />
+          )}
           {visible < rows.length && (
             <button type="button" className="me-3 text-accent-fg hover:underline" onClick={() => setVisible(n => n + pageSize)}>
               {t('group.endpoints.more', { count: Math.min(pageSize, rows.length - visible) })}
@@ -91,5 +101,60 @@ function EndpointComparison({ entry, start }: Props) {
       <Link className="inline-block text-accent-fg hover:underline"
         to={`/services/${entry.node_id}?tab=endpoints&from=${start - step}&to=${start + step}`}>{t('group.endpoints.source')}</Link>
     </div>
+  );
+}
+
+export function traceCounts(data: Pick<ApmCoverage, 'matched_traces' | 'error_traces'>) {
+  const { matched_traces: matched, error_traces: errors } = data;
+  return matched != null && matched > 0 && errors != null ? { matched, errors } : null;
+}
+
+function TraceSample({ id, selector, start }: { id: string; selector: ApmServiceSelector; start: number }) {
+  const { t } = useTranslation(['incidents', 'devices', 'telemetry']);
+  const query = useQuery({
+    queryKey: ['telemetry', 'apm', 'coverage', selector, start, start + step],
+    queryFn: () => fetchApmCoverage(selector, { start, end: start + step }),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const data = query.data;
+  const counts = data && traceCounts(data);
+  return (
+    <section id={id} className="incident-endpoint-traces space-y-1 border-b border-line py-2" aria-live="polite">
+      <h4 className="m-0 font-semibold text-fg">{t('group.trace.title', { name: selector.endpoint })}</h4>
+      {query.isPending && <span role="status">{t('group.red.loading')}</span>}
+      {query.isError && <button type="button" className="text-accent-fg hover:underline" disabled={query.isFetching}
+        onClick={() => void query.refetch()}>{t('group.trace.retry')}</button>}
+      {data && (
+        <>
+          <p className={counts?.errors ? 'text-warn' : 'text-fg'}>
+            {counts ? t('group.trace.summary', counts) : t('group.trace.missing')}
+          </p>
+          <FactList layout="inline" facts={[
+            { label: t('devices:history.inspected'), value: data.traces_inspected },
+            { label: t('devices:history.incompleteTrace'), value: data.partial_traces },
+            { label: t('devices:history.unavailable'), value: data.traces_unavailable },
+          ]} />
+          {data.downstream.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-accent-fg">{t('group.trace.downstream')}</summary>
+              <ul className="m-0 list-none p-0">
+                {data.downstream.map(item => (
+                  <li key={JSON.stringify([item.service, item.connection_type])} className="flex flex-wrap justify-between gap-x-2">
+                    <span>{item.service} · {item.connection_type}</span>
+                    <span>{t('group.trace.seen', { traces: item.traces })}</span>
+                  </li>
+                ))}
+              </ul>
+              {data.downstream_truncated && <p>{t('group.trace.limited')}</p>}
+            </details>
+          )}
+          <p className="text-muted">
+            {t(data.search_limit_reached ? 'telemetry:apm.traceMatchesLimited' : 'telemetry:apm.traceMatches', { traces: data.traces_found })}
+            {' · '}{t('group.trace.caution')}
+          </p>
+        </>
+      )}
+    </section>
   );
 }

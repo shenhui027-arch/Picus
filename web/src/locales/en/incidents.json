@@ -498,6 +498,17 @@
     "groupEnded": "Group ended",
     "signalResolved": "Alert signals cleared",
     "metricCaution": "Check service metrics independently after the group ends.",
+    "trace": {
+      "inspect": "Inspect traces for {{name}}",
+      "title": "{{name}} · First 5 minutes",
+      "retry": "Tempo query failed. Retry",
+      "summary": "{{matched}} matching traces, {{errors}} with an entry error",
+      "missing": "Insufficient evidence to count traces with entry errors.",
+      "downstream": "Downstream calls in this sample",
+      "seen": "Traces: {{traces}}",
+      "limited": "Only the first 30 downstream associations are shown.",
+      "caution": "Traces are counted once. The sampling rate is unknown, so affected orders cannot be estimated."
+    },
     "endpoints": {
       "title": "Endpoint impact",
       "scope": "Namespace or environment is missing. Endpoints for services with the same name cannot be distinguished.",

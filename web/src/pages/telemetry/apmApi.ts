@@ -78,6 +78,8 @@ export interface ApmCoverage {
   sampling: 'unknown';
   instrumentation: string[];
   traces_inspected: number;
+  matched_traces?: number;
+  error_traces?: number;
   traces_unavailable: number;
   partial_traces: number;
   downstream: { service: string; connection_type: string; traces: number }[];
