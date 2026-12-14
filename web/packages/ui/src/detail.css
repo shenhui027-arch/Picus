@@ -82,11 +82,13 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.picus-comparison :is(th, td) { padding: 6px 4px; text-align: end; font-weight: 400; }
+.picus-comparison :is(th, td) { padding: 6px min(1%, 4px); text-align: end; font-weight: 400; }
 .picus-comparison th:first-child { text-align: start; }
 .picus-comparison thead { color: var(--picus-muted); font-size: 12px; }
 .picus-comparison tbody tr { border-block-start: 1px solid var(--picus-line); }
 .picus-comparison td:last-child { font-weight: 600; }
+.picus-comparison:has(th:nth-child(4)) { font-size: 12px; }
+.picus-comparison th:nth-child(4) { inline-size: 28%; }
 
 .picus-evidence-body { min-inline-size: 0; }
 .picus-evidence-actions { margin-block-start: auto; gap: 8px; }
