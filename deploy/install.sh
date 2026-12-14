@@ -53,6 +53,7 @@ usage() {
              [--version 版本] [--skip-checks] [--wait-timeout 秒]
   apply      [--dir 目录] [--wait-timeout 秒]               改完 application.yaml 或 catalog.d 后执行
   catalog-check [--dir 目录]                               只校验 catalog.d（现场补充目录），不重启
+  upgrade-check [--dir 目录] [--bundle 离线镜像包]  只读核对升级文件，不调用 Docker
   upgrade    [--dir 目录] [--bundle 离线镜像包] [--yes] [--wait-timeout 秒]   从新版本的发布包里运行
   rollback   [--dir 目录] [--yes] [--wait-timeout 秒]        撤销最近一次 upgrade
   backup     [--dir 目录] [--to 备份目录] [--keep 个数]
@@ -1271,14 +1272,29 @@ cmd_apply() {
   say "已应用 $DIR/application.yaml。访问地址：$(access_url)"
 }
 
-cmd_upgrade() {
+check_upgrade_files() {
   need_version
   need_install
-  restore_lock
-  check_restore_progress
+  if [ "$CMD" = upgrade-check ]; then
+    [ ! -e "$DIR/.restore.lock" ] && [ ! -e "$DIR/.restore-progress" ] ||
+      die "发现恢复锁或未完成的恢复记录，请核实恢复状态后再预检。"
+    [ -s "$DIR/application.yaml" ] && [ -s "$DIR/.compose.env" ] ||
+      die "安装配置缺失或为空，请核对 application.yaml 和 .compose.env。"
+    command -v sha256sum >/dev/null 2>&1 || die "升级预检需要 sha256sum。"
+    [ -s "$PKG/SHA256SUMS" ] || die "升级预检需要发布包的 SHA256SUMS。"
+    if [ -n "$BUNDLE" ]; then
+      [ -s "$BUNDLE.sha256" ] || die "升级预检需要离线镜像包的 .sha256 校验文件。"
+      [ "$(awk 'NR == 1 {sub(/^[^[:space:]]+[[:space:]]+[*]?/, ""); print}' "$BUNDLE.sha256")" = "$(basename "$BUNDLE")" ] ||
+        die "校验文件中的镜像包名称不匹配。"
+    fi
+  else
+    restore_lock
+    check_restore_progress
+  fi
   [ "$PKG" != "$DIR" ] || die "upgrade 要从新版本的发布包目录运行，而不是安装目录。"
   [ "$PKG" != "$DIR/previous" ] || die "不要从 $DIR/previous 运行 upgrade。要回到升级前的版本，用：sh $DIR/install.sh rollback"
   from=$(installed_version)
+  [ -n "$from" ] || die "无法读取已安装版本，请核对 $DIR/VERSION。"
   from_edge=$(head -n 1 "$DIR/EDGE_VERSION" 2> /dev/null || true)
   if [ "$from" = "$VERSION" ]; then
     say "将重新安装 Picus $VERSION（与当前版本相同）。"
@@ -1289,6 +1305,29 @@ cmd_upgrade() {
   fi
   verify_pkg
   verify_bundle
+}
+
+read_upgrade_manifest() {
+  manifest=$(tar -xOf "$BUNDLE" manifest.json 2> /dev/null) ||
+    manifest=$(tar -xOzf "$BUNDLE" manifest.json) ||
+    die "离线镜像包 $BUNDLE 缺少 Docker 镜像清单。"
+  case $manifest in *picus/picus-edge:*) die "离线镜像包 $BUNDLE 混有 Edge 镜像，请使用单独的平台镜像包。" ;; esac
+}
+
+cmd_upgrade_check() {
+  check_upgrade_files
+  if [ -n "$BUNDLE" ]; then
+    read_upgrade_manifest
+    case $manifest in
+      *\"picus/picus:"$VERSION"\"*) ;;
+      *) die "离线镜像清单中未找到 picus/picus:$VERSION。" ;;
+    esac
+  fi
+  say "升级文件预检通过。未启动服务，未检查数据库谱系、配置兼容性或回滚镜像。"
+}
+
+cmd_upgrade() {
+  check_upgrade_files
   upgrade_db_host=$(database_host "$from" "$DIR/application.yaml") || exit 1
   if [ "$upgrade_db_host" = postgres ]; then
     pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
@@ -1315,10 +1354,7 @@ cmd_upgrade() {
   [ -n "$YES" ] || confirm "继续吗？" y
 
   if [ -n "$BUNDLE" ]; then
-    manifest=$(tar -xOf "$BUNDLE" manifest.json 2> /dev/null) ||
-      manifest=$(tar -xOzf "$BUNDLE" manifest.json) ||
-      die "离线镜像包 $BUNDLE 缺少 Docker 镜像清单。"
-    case $manifest in *picus/picus-edge:*) die "离线镜像包 $BUNDLE 混有 Edge 镜像，请使用单独的平台镜像包。" ;; esac
+    read_upgrade_manifest
     docker load -i "$BUNDLE"
   fi
   platform_image "$(env_get IMAGE_REGISTRY)"
@@ -1682,6 +1718,7 @@ CMD=${1:-help}
 case $CMD in
   install) ALLOWED="--dir --port --grafana-port --otlp-grpc-port --otlp-http-port --data-dir --no-observability --registry --bundle --project --version --skip-checks --wait-timeout" ;;
   apply | start) ALLOWED="--dir --wait-timeout" ;;
+  upgrade-check) ALLOWED="--dir --bundle" ;;
   upgrade) ALLOWED="--dir --bundle --yes --wait-timeout" ;;
   rollback) ALLOWED="--dir --yes --wait-timeout" ;;
   backup) ALLOWED="--dir --to --keep" ;;
@@ -1792,6 +1829,7 @@ case $CMD in
     need_install
     check_catalog "$(installed_version)" || die "$DIR/catalog.d 有误（见上面），改正后重新执行。"
     ;;
+  upgrade-check) cmd_upgrade_check ;;
   upgrade) cmd_upgrade ;;
   rollback) cmd_rollback ;;
   backup) cmd_backup ;;
