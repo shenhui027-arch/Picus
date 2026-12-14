@@ -6,7 +6,7 @@ import { useExploreParams } from './exploreNavigation';
 import { errorText } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { useIsAdmin } from '../../lib/session';
-import { Badge, Button, ChartSkeleton, EmptyState, FilterSelect, IconButton, InfoTip, Panel, PinnedPage, Segmented, Tooltip } from '../../ui';
+import { Badge, Button, ChartSkeleton, EmptyState, FilterSelect, IconButton, InfoTip, Panel, PinnedPage, Segmented, StaleStrip, Tooltip } from '../../ui';
 import { buildOverlaySeries } from './anomalyOverlay';
 import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader } from './ExploreTabs';
@@ -113,7 +113,7 @@ function AnomalyOverlayCard({
     [valueResult.data, upperResult.data, t],
   );
   const hasPoints = series.some(s => s.points.some(([, value]) => value !== null));
-  const partialError = (valueResult.isError && upperResult.data) ? valueResult.error : (upperResult.isError && valueResult.data) ? upperResult.error : null;
+  const curves = [[valueResult, 'metrics.anomalyCurrent'], [upperResult, 'metrics.anomalyUpper']] as const;
 
   let body;
   if (valueResult.isError && upperResult.isError && !valueResult.data && !upperResult.data) {
@@ -156,12 +156,13 @@ function AnomalyOverlayCard({
         <GrafanaLink compact source="prometheus" query={valueQuery} range={range} label={t('common.grafana.openPanel')} />
         <IconButton label={t('metrics.queryClose')} onClick={onClose}><X size={15} aria-hidden /></IconButton>
       </div>
-      {partialError && (
-        <div role="alert" className="flex items-center justify-between gap-2 border-b border-panel-2 bg-bad-soft px-3.5 py-1.5 text-xs text-bad-text">
-          <span className="truncate">{errorMessage(partialError)}</span>
-          <Button size="sm" variant="ghost" onClick={() => { void valueResult.refetch(); void upperResult.refetch(); }}>{t('common.retry')}</Button>
-        </div>
-      )}
+      {(valueResult.data || upperResult.data) && curves.map(([curve, key]) => curve.isError && (
+        <StaleStrip
+          key={key}
+          message={t('common.curveFailed', { name: t(key), reason: errorMessage(curve.error) })}
+          onRetry={() => void curve.refetch()}
+        />
+      ))}
       {body}
     </section>
   );
@@ -379,6 +380,9 @@ export function MetricsPage() {
         </div>
       ) : (
       <div className="flex flex-col gap-3.5 px-4 pb-7 pt-5 md:px-7">
+        {hostLabel && hosts.isError && (
+          <StaleStrip message={t('common.metricHostsFailed')} onRetry={() => void hosts.refetch()} />
+        )}
         {adhoc && (
           <div className="grid grid-cols-1">
             {adhocUpper ? (

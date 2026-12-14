@@ -69,6 +69,7 @@ export interface ReportSummary {
   points: ReportPoint[]; // 2–3, each "assertion + number + (figure/table/evidence ref)"
   impact: string; // "scope · degree · duration"; unknown parts written as "—（…）"
   evidenceReview?: string;
+  openGap?: string;
   recommendations: {
     text: string;
     risk: 'read_only' | 'approval' | 'ticket' | 'immediate' | 'follow_up' | 'prevent' | 'manual';
@@ -1523,6 +1524,7 @@ export function buildReportDoc(
 
   // Keep limitations visible on the cover even when the findings are grouped in the appendix.
   const evidenceReview: string[] = [];
+  let openGap: string | undefined;
   if (investigation) {
     const evidence = evidenceBlocks.find(block => block.key === 'evidence') ?? evidenceBlocks[0];
     const data = evidence?.data as EvidenceBlockData | undefined;
@@ -1534,6 +1536,15 @@ export function buildReportDoc(
       .filter(item => item.result !== 'pass');
     const count = Math.max(open.length, snap.header.gap_count ?? 0);
     if (count) evidenceReview.push(t.tr('detail.gapBadge', { count }));
+    if (isInconclusive) {
+      for (const item of open) {
+        const text = item.label_key ? t.resolveLabel(item.label_key, item.text, item.label_params) : item.text;
+        if (text?.trim()) {
+          openGap = text.trim();
+          break;
+        }
+      }
+    }
   }
 
   const summary: ReportSummary = {
@@ -1541,6 +1552,7 @@ export function buildReportDoc(
     points,
     impact,
     ...(evidenceReview.length ? { evidenceReview: evidenceReview.join(' · ') } : {}),
+    ...(openGap && { openGap }),
     recommendations,
     kpis,
   };

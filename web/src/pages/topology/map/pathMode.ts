@@ -43,8 +43,8 @@ function sortByTraffic(links: MapLink[]): MapLink[] {
   });
 }
 
-/** Computes the selection over the map's links; cycles are walked once. Pure. */
-export function selectPath(links: MapLink[], focus: string): PathSelection {
+/** Reuse one index for every system's entry ranking and subsequent path selections. */
+export function indexFlowLinks(links: MapLink[]) {
   const incoming = new Map<string, MapLink[]>();
   const outgoing = new Map<string, MapLink[]>();
 
@@ -59,6 +59,12 @@ export function selectPath(links: MapLink[], focus: string): PathSelection {
     else incoming.set(link.to, [link]);
   }
 
+  return { incoming, outgoing };
+}
+
+type FlowIndex = ReturnType<typeof indexFlowLinks>;
+
+export function selectPath({ incoming, outgoing }: FlowIndex, focus: string): PathSelection {
   const upstream = new Set<string>();
   const downstream = new Set<string>();
   const selectedLinks = new Set<string>();
@@ -103,15 +109,7 @@ export interface PathCrumb {
 }
 
 /** The path bar from an entry through focus to one leaf, choosing the busiest branch at each fork unless chosen. */
-export function pathCrumbs(links: MapLink[], entry: string, focus: string, chosen?: Map<string, string>): PathCrumb[] {
-  const outgoing = new Map<string, MapLink[]>();
-  for (const link of links) {
-    if (link.from === link.to) continue;
-    const outList = outgoing.get(link.from);
-    if (outList) outList.push(link);
-    else outgoing.set(link.from, [link]);
-  }
-
+export function pathCrumbs({ outgoing }: FlowIndex, entry: string, focus: string, chosen?: Map<string, string>): PathCrumb[] {
   const sortedOutgoing = new Map<string, MapLink[]>();
   for (const [key, list] of outgoing) {
     sortedOutgoing.set(key, sortByTraffic(list));
@@ -189,7 +187,7 @@ export function pathCrumbs(links: MapLink[], entry: string, focus: string, chose
  * then widest downstream reach, then non-TCP outgoing evidence, then preferred keys, then key order.
  */
 export function pickPrimaryEntry(
-  links: MapLink[],
+  { outgoing }: FlowIndex,
   candidates: string[],
   reachableScope: ReadonlySet<string>,
   preferredKeys?: ReadonlySet<string>,
@@ -197,14 +195,6 @@ export function pickPrimaryEntry(
   const unique = [...new Set(candidates)].filter(Boolean);
   if (unique.length === 0) return null;
   if (unique.length === 1) return unique[0];
-
-  const outgoing = new Map<string, MapLink[]>();
-  for (const link of links) {
-    if (link.from === link.to) continue;
-    const list = outgoing.get(link.from);
-    if (list) list.push(link);
-    else outgoing.set(link.from, [link]);
-  }
 
   const scored = unique.map(key => {
     const out = outgoing.get(key) ?? [];

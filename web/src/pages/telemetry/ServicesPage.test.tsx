@@ -90,7 +90,7 @@ it('distinguishes a lone zero, unsampled time and legacy point-only data in both
   }
 });
 
-it('keeps each service link scoped to its own identity and time range as asset IDs arrive', () => {
+it('keeps each service link scoped to its own identity and time range as asset IDs arrive', async () => {
   const client = new QueryClient();
   const range = { start: 1000, end: 22600 };
   const filters = serviceFilters(new URLSearchParams('range=21600'));
@@ -115,7 +115,15 @@ it('keeps each service link scoped to its own identity and time range as asset I
   const initial = render();
   expect(initial).toContain('namespace=shop');
   expect(initial).toContain('namespace=lab');
-  client.setQueryData(serviceEntriesQuery(items.map(identityKey)).queryKey, { items: [{ ...items[1], id: 42 }] });
+  const lookup = serviceEntriesQuery(items.map(identityKey));
+  client.setQueryDefaults(lookup.queryKey, { retryOnMount: false });
+  await client.prefetchQuery({ ...lookup, retry: false, queryFn: async () => { throw new Error('asset lookup'); } });
+  const unavailable = render();
+  expect(unavailable).toMatch(/<td[^>]*colSpan="8"[^>]*><div role="status"/i);
+  expect(unavailable).toContain('namespace=shop');
+  expect(unavailable).toContain('namespace=lab');
+  expect(unavailable).not.toContain('data-asset-row=');
+  client.setQueryData(lookup.queryKey, { items: [{ ...items[1], id: 42 }] });
   const resolved = render();
   expect(resolved).toContain('data-asset-row="42"');
   expect(resolved).toContain('href="/services/42?range=21600"');

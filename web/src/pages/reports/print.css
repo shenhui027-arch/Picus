@@ -2625,6 +2625,9 @@ html.report-print-active body {
   }
 
   .report-doc-summary-row + .report-doc-summary-row { margin-top: 5pt; }
+  .report-doc-summary-row,
+  .report-doc-recommendations li { break-inside: avoid; }
+  .report-doc-summary-row .report-doc-row-val { overflow-wrap: anywhere; }
   .report-doc-toc-label { display: block; break-after: avoid; }
   .report-doc-toc-list li { margin-top: 3pt; break-inside: avoid; }
   .report-doc :is(.report-doc-title, .report-doc-section-title, .report-doc-row-val, .report-doc-block, .report-doc-table-wrap) {

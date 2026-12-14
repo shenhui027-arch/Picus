@@ -1,9 +1,10 @@
 import { List } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ResolvedBlock } from '../types';
 
-export function ReportOutline({ blocks, investigation, focusBlock }: {
+export function ReportOutline({ blocks, investigation, focusBlock, reviewOrigin }: {
+  reviewOrigin: RefObject<HTMLElement | null>;
   investigation: boolean;
   blocks: { block: ResolvedBlock }[];
   focusBlock: (key: string) => void;
@@ -76,6 +77,12 @@ export function ReportOutline({ blocks, investigation, focusBlock }: {
   const overview = () => {
     const sheet = nav.current?.parentElement;
     if (!sheet) return;
+    const origin = reviewOrigin.current;
+    if (origin && sheet.contains(origin) && origin.getClientRects().length) {
+      origin.focus({ preventScroll: true });
+      origin.scrollIntoView({ block: 'center' });
+      return;
+    }
     (sheet.querySelector<HTMLElement>(':scope > header') ?? sheet).focus({ preventScroll: true });
     sheet.scrollIntoView({ block: 'start' });
   };

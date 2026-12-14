@@ -73,7 +73,8 @@ import { UserBadge } from './ComponentBadge';
 import { ComponentCard } from './ComponentCard';
 import { FlowEdge, type FlowEdgeData } from './FlowEdge';
 import { layoutLayered, type LayeredLink, type LayeredNode } from './layoutLayered';
-import { pathCrumbs, pickDefaultIncidentFocus, pickIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
+import { Pagination } from '../../../../packages/ui/src/data.js';
+import { indexFlowLinks, pathCrumbs, pickDefaultIncidentFocus, pickIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
 import {
   CARD_HEIGHT,
   detectHubs,
@@ -471,6 +472,7 @@ export interface FlowProjection {
   entryTrafficBySys: Map<string, number>;
   connectedComps: MapComponent[];
   visibleLinks: MapLink[];
+  linkIndex: ReturnType<typeof indexFlowLinks>;
   sharedKeys: Set<string>;
   laneMembers: Map<string, MapComponent[]>;
   hubKeys: Set<string>;
@@ -517,6 +519,7 @@ export function projectFlowMap(
   }
 
   const visibleLinks = selectedSystem === 'all' ? rawVisibleLinks : rawVisibleLinks.filter(l => inScopeKeys.has(l.from) && inScopeKeys.has(l.to));
+  const linkIndex = indexFlowLinks(visibleLinks);
   const connectedKeys = new Set<string>();
   const outDegree = new Map<string, number>();
   for (const l of visibleLinks) {
@@ -598,7 +601,7 @@ export function projectFlowMap(
       sys.derived && sys.id.startsWith('derived:')
         ? new Set([sys.id.slice('derived:'.length)])
         : undefined;
-    const primary = pickPrimaryEntry(visibleLinks, candidates, sysMemberKeys, preferred);
+    const primary = pickPrimaryEntry(linkIndex, candidates, sysMemberKeys, preferred);
     if (primary) primaryEntryBySys.set(sys.id, primary);
   }
 
@@ -613,6 +616,7 @@ export function projectFlowMap(
     entryTrafficBySys,
     connectedComps,
     visibleLinks,
+    linkIndex,
     sharedKeys,
     laneMembers,
     hubKeys,
@@ -958,31 +962,74 @@ const SystemPicker = memo(function SystemPicker({ systems, value, onChange }: {
   );
 });
 
-// The count is always visible. Let the popover mount its potentially large list only when open.
+const COMPONENT_PAGE_SIZE = 20;
+
+function ComponentList({ items, label, detail, onSelect, scroll }: {
+  items: MapComponent[];
+  label: string;
+  detail: (comp: MapComponent) => string | undefined;
+  onSelect: (comp: MapComponent) => void;
+  scroll?: boolean;
+}) {
+  const { t } = useTranslation('ui');
+  const [requested, setRequested] = useState(1);
+  const pages = Math.ceil(items.length / COMPONENT_PAGE_SIZE);
+  const page = Math.min(requested, pages);
+  const first = useRef<HTMLButtonElement>(null);
+  const focusFirst = useRef(false);
+  useLayoutEffect(() => {
+    if (focusFirst.current) {
+      focusFirst.current = false;
+      first.current?.focus();
+    }
+  }, [page]);
+  return (
+    <>
+      <ul className={scroll ? 'm-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0' : 'm-0 flex list-none flex-col gap-0.5 p-0'}>
+        {items.slice((page - 1) * COMPONENT_PAGE_SIZE, page * COMPONENT_PAGE_SIZE).map((comp, i) => (
+          <li key={comp.key}>
+            <button
+              ref={i === 0 ? first : undefined}
+              type="button"
+              onClick={() => onSelect(comp)}
+              className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
+            >
+              <span className="min-w-0 flex-1 truncate text-fg">{comp.name}</span>
+              <span className="max-w-1/2 truncate text-[11px] text-dim">{detail(comp)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {pages > 1 && (
+        <Pagination
+          aria-label={label}
+          page={page}
+          pageCount={pages}
+          previousLabel={t('pagination.previous')}
+          nextLabel={t('pagination.next')}
+          onPageChange={next => {
+            focusFirst.current = true;
+            setRequested(next);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 const CoverageList = memo(function CoverageList({ components, onSelect }: { components: MapComponent[]; onSelect: (key: string) => void }) {
   const { t } = useTranslation('topology');
-  const unknownComps = components.filter(c => c.status === 'unknown').sort((a, b) => compare(a.name, b.name));
+  const unknownComps = useMemo(() => components.filter(c => c.status === 'unknown').sort((a, b) => compare(a.name, b.name)), [components]);
   return unknownComps.length === 0 ? (
     <p className="text-xs text-muted">{t('map.coverageAllKnown')}</p>
   ) : (
-    <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
-      {unknownComps.map(comp => (
-        <li key={comp.key}>
-          <button
-            type="button"
-            onClick={() => onSelect(comp.key)}
-            className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
-          >
-            <span className="min-w-0 flex-1 truncate text-fg">{comp.name}</span>
-            <span className="shrink-0 text-[11px] text-dim">
-              {comp.reason
-                ? codeText('reason', comp.reason.code, comp.reason.params ?? undefined)
-                : t('map.coverageUnknown')}
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <ComponentList
+      scroll
+      items={unknownComps}
+      label={t('map.coverageTitle')}
+      onSelect={comp => onSelect(comp.key)}
+      detail={comp => comp.reason ? codeText('reason', comp.reason.code, comp.reason.params ?? undefined) : t('map.coverageUnknown')}
+    />
   );
 });
 
@@ -1022,27 +1069,22 @@ export function matchFlowComponents(
   return hits;
 }
 
-const OrphanList = memo(function OrphanList({ items, onSelectNode }: { items: MapComponent[]; onSelectNode: (id: number) => void }) {
+const OrphanList = memo(function OrphanList({ items, reason, onSelectNode }: {
+  items: MapComponent[];
+  reason: OrphanReason;
+  onSelectNode: (id: number) => void;
+}) {
   const { t } = useTranslation('topology');
-  const sorted = [...items].sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || compare(a.name, b.name));
-  const labels = new Map(ALL_KINDS.map(kind => [kind, t(`kind.${kind}`)]));
+  const sorted = useMemo(() => [...items].sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || compare(a.name, b.name)), [items]);
   return (
-    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-      {sorted.map(comp => (
-        <li key={comp.key}>
-          <button
-            type="button"
-            onClick={() => {
-              if (comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
-            }}
-            className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
-          >
-            <span className="min-w-0 flex-1 truncate">{comp.name}</span>
-            <span className="shrink-0 text-[11px] text-dim">{comp.family || labels.get(comp.kind)}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <ComponentList
+      items={sorted}
+      label={t(`map.orphanReason.${reason}`)}
+      detail={comp => comp.family || t(`kind.${comp.kind}`)}
+      onSelect={comp => {
+        if (comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
+      }}
+    />
   );
 });
 
@@ -1263,8 +1305,8 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   // Path mode selection & breadcrumbs.
   const pathSelection = useMemo(() => {
     if (!focusKey) return null;
-    return selectPath(projection.visibleLinks, focusKey);
-  }, [focusKey, projection.visibleLinks]);
+    return selectPath(projection.linkIndex, focusKey);
+  }, [focusKey, projection.linkIndex]);
 
   const activeEntry = useMemo(() => {
     if (!focusKey || !pathSelection) return null;
@@ -1285,18 +1327,18 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       return c?.role === 'entry' || projection.sysEntrySet.has(k);
     });
     if (upstreamEntries.length > 0) {
-      return pickPrimaryEntry(projection.visibleLinks, upstreamEntries, scope, preferred) ?? upstreamEntries[0];
+      return pickPrimaryEntry(projection.linkIndex, upstreamEntries, scope, preferred) ?? upstreamEntries[0];
     }
     // Fall back to any upstream root with 0 incoming links.
     const hasIncoming = new Set(projection.visibleLinks.map(l => l.to));
     const roots = [...pathSelection.upstream].filter(k => !hasIncoming.has(k));
-    return pickPrimaryEntry(projection.visibleLinks, roots, scope, preferred) ?? focusKey;
+    return pickPrimaryEntry(projection.linkIndex, roots, scope, preferred) ?? focusKey;
   }, [focusKey, pathSelection, rawCompByKey, projection]);
 
   const crumbs = useMemo(() => {
     if (!focusKey || !activeEntry) return [];
-    return pathCrumbs(projection.visibleLinks, activeEntry, focusKey, forkChoices);
-  }, [focusKey, activeEntry, projection.visibleLinks, forkChoices]);
+    return pathCrumbs(projection.linkIndex, activeEntry, focusKey, forkChoices);
+  }, [focusKey, activeEntry, projection.linkIndex, forkChoices]);
 
   // The summary always includes abnormal links, even if all components look healthy.
   const healthSummary = useMemo(
@@ -2529,7 +2571,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                               </Link>
                             )}
                           </div>
-                          <OrphanList items={items} onSelectNode={onSelectNode} />
+                          <OrphanList reason={reason} items={items} onSelectNode={onSelectNode} />
                         </div>
                       );
                     })}

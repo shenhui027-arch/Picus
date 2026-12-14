@@ -675,6 +675,13 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                 </div>
               )}
 
+              {doc.summary.openGap && (
+                <div className="report-doc-summary-row">
+                  <span className="report-doc-row-label">{t('detail.openGaps')}</span>
+                  <span className="report-doc-row-val">{doc.summary.openGap}</span>
+                </div>
+              )}
+
               <div className="report-doc-summary-row">
                 <span className="report-doc-row-label">{t('doc.summary.recommendations')}</span>
                 <div className="report-doc-row-val">
