@@ -468,7 +468,8 @@
       "minute": "+{{value}} 分钟",
       "relapse": "再次恶化",
       "pending": "等待采样",
-      "sampleNote": "每个时点只看此前 5 分钟。间隔未采样，不能据此确认持续恢复。"
+      "sampleNote": "每个时点只看此前 5 分钟。间隔未采样，不能据此确认持续恢复。",
+      "summary": "已检查 {{checked}} 个入口 · {{affected}} 个出现恶化 · {{unknown}} 个待核实"
     },
     "impactEntry": "可能受影响的入口 · {{entry}}",
     "impactMember": "关联事件 #{{id}}",
@@ -487,7 +488,25 @@
     "current": "当前事件",
     "investigation": "查看 #{{id}} 的调查",
     "notListed_one": "另有 {{count}} 个事件未列出",
-    "notListed_other": "另有 {{count}} 个事件未列出"
+    "notListed_other": "另有 {{count}} 个事件未列出",
+    "graphPrev": "上一页路径",
+    "graphNext": "下一页路径",
+    "moreEntries": "显示更多入口",
+    "groupEnded": "事件组已结束",
+    "signalResolved": "告警信号已恢复",
+    "metricCaution": "事件组结束后，仍需核对业务指标。",
+    "endpoints": {
+      "title": "业务接口影响",
+      "scope": "缺少命名空间或环境，无法区分同名服务的接口。",
+      "endpoint": "接口",
+      "hint": "开始前后各 5 分钟，按开始后估计失败次数排序。各入口可能重叠，请勿相加。",
+      "sample": "请求量 / 错误率",
+      "failures": "开始后估计失败",
+      "empty": "这两个时段未采集到接口指标。",
+      "limited": "每段仅返回请求量最高的 100 个接口，未列出的接口可能仍有流量。",
+      "more": "再显示 {{count}} 个接口",
+      "source": "查看服务接口"
+    }
   },
   "inspection": {
     "title": "巡检发现：{{device}} {{check}}{{status}}",

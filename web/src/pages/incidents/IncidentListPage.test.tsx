@@ -7,7 +7,7 @@ import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
 import { incidentContextChanged, refreshIncidentContext, type IncidentDetail, type IncidentGroup } from './api';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
-import { GroupImpact, redChange, redSample, relapseAt, screenImpact } from './Impact';
+import { GroupImpact, impactEntries, redChange, redSample, relapseAt, screenImpact } from './Impact';
 import { IncidentListPage } from './IncidentListPage';
 
 vi.mock('../../i18n', async () => {
@@ -381,4 +381,11 @@ it('screens independent entry samples without treating tiny counts or missing me
   expect(relapseAt('multiple', ['steady', 'multiple', 'steady'])).toBe(1);
   expect(relapseAt('multiple', ['insufficient', 'multiple', undefined])).toBe(-1);
   expect(relapseAt('insufficient', ['steady', 'multiple', 'steady'])).toBe(-1);
+});
+
+it('counts a convergent metric scope once without merging namespaces or environments', () => {
+  const entry = { member: 1, path: ['worker', 'api'], namespace: 'shop', environment: 'qa', node_id: 9 };
+  const entries = [entry, { ...entry, member: 2, path: ['queue', 'api'], node_id: 12 },
+    { ...entry, namespace: 'catalog' }, { ...entry, environment: 'prod' }];
+  expect(impactEntries({ ...entry, entries })).toEqual([entry, ...entries.slice(2)]);
 });
