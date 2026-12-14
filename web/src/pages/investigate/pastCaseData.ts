@@ -7,6 +7,7 @@ export interface PastCase {
   report_id?: number;
   matched: string[];
   lesson?: string;
+  content?: string;
 }
 
 /** The history cases a similar_incidents call gave the model; none when it found nothing (a concluded call) or cannot be read. */

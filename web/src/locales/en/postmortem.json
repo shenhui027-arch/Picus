@@ -204,6 +204,10 @@
     "due": "The due date must be a valid date"
   },
   "history": {
+    "overview": "Past cases and follow-up actions",
+    "scope": "Confirmed reviews from earlier episodes or the same service. Verify the cause of this incident separately.",
+    "unreviewed": "No verdict yet",
+    "backOverview": "Back to incident #{{id}} overview",
     "title": "Confirmed past reviews",
     "empty": "No earlier confirmed reviews found",
     "round": "Incident #{{id}} · Episode {{number}}",

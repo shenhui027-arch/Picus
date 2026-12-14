@@ -11,19 +11,20 @@ export function useReviewReturn() {
   if (!back || ![back.incident, back.review].every(id => Number.isSafeInteger(id) && id > 0)) return null;
   if (clue ? typeof clue.action !== 'string' || !/^[\w-]+$/.test(clue.action)
     : !Number.isSafeInteger(back.episode) || back.episode <= 0) return null;
-  const params = new URLSearchParams({ tab: 'postmortem' });
+  const overview = !clue && back.overview === true;
+  const params = new URLSearchParams(overview ? undefined : { tab: 'postmortem' });
   if (clue) params.set('postmortem_id', String(back.review));
-  else params.set('episode_id', String(back.episode));
-  const anchor = clue ? `follow-up-${back.review}-${clue.action}` : `review-history-${back.review}`;
+  else if (!overview) params.set('episode_id', String(back.episode));
+  const anchor = clue ? `follow-up-${back.review}-${clue.action}` : `${overview ? 'overview' : 'review'}-history-${back.review}`;
   for (const key of ['range', 'from', 'to']) {
     const value = back.window?.[key];
     if (typeof value === 'string' && value) params.set(key, value);
   }
   return (
     <Link className="motion-fast inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg"
-      to={`/incidents/${back.incident}?${params}#${anchor}`}
-      state={{ from: back.from, assetFrom: back.assetFrom, reviewReturn: clue?.reviewReturn }}>
-      <ChevronLeft size={14} aria-hidden />{clue ? t('effect.back') : t('history.back', { id: back.incident })}
+      to={`/incidents/${back.incident}${params.size ? `?${params}` : ''}#${anchor}`}
+      state={{ from: back.from, assetFrom: back.assetFrom, reviewReturn: clue?.reviewReturn, historyEpisode: overview ? back.episode : undefined }}>
+      <ChevronLeft size={14} aria-hidden />{clue ? t('effect.back') : t(overview ? 'history.backOverview' : 'history.back', { id: back.incident })}
     </Link>
   );
 }
