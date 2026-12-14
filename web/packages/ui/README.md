@@ -4,7 +4,7 @@
 
 ## 安装和使用
 
-把安装包放在项目目录，执行 `npm install ./picus-ui-0.6.1.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
+把安装包放在项目目录，执行 `npm install ./picus-ui-0.6.2.tgz`。使用可以导入 CSS 的构建工具，在应用入口引入一次样式。
 
 ```tsx
 import { useState } from 'react';
@@ -90,4 +90,4 @@ pnpm ui:preview
 
 - `ui:dev` 启动独立文档站。`ui:preview` 生成可直接打开的 `ui-preview/index.html`，可用 `#history` 试用可筛选、排序的实例趋势和状态变化，用 `#review` 定位事件复核，用 `#checks` 对比完整和部分采集的实例详情，或用 `#evidence` 查看可切换指标、日志和缺失追踪的故障组示例。
 - `ui:build` 单独编译 ESM 和类型。`ui:pack` 会重新构建，在 web 目录生成版本化的 tgz。安装包不含演示页、测试、服务端或 React 副本。
-- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.6.1.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。
+- 发布新版本时同步更新包版本和文档中的安装文件名。在空白 React 项目安装 tgz，检查类型、SSR、浏览器加载、键盘与主题隔离。确认目标私有仓库、作用域和访问权限后，对同一份 tgz 执行 `npm publish ./picus-ui-0.6.2.tgz --registry <私有仓库地址> --access restricted`。本项目无自动发布步骤。
