@@ -419,6 +419,12 @@
       "primary_earliest": "Started first",
       "primary_manual": "Chosen by a person"
     },
+    "impactEntry": "Potentially affected entry · {{entry}}",
+    "impactMember": "Related incident #{{id}}",
+    "impactPath": "Potential impact path",
+    "impactDirect": "The incident is on the entry service itself.",
+    "impactHint": "Inferred from topology. This does not establish business loss.",
+    "impactUnknown": "No topology path available. Impact on entry services is unknown.",
     "correlationOnly": "Grouping shows a connection between incidents. It does not establish the root cause.",
     "incomplete": "Incomplete grouping evidence",
     "pathMissing": "Path unavailable",
