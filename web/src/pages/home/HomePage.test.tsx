@@ -53,7 +53,7 @@ it('separates webhook intake, server probes and read-only access from a verified
 it('keeps known faults and follows the selected incident when logs are missing', () => {
   const items: HomeIncidents['items'] = [1, 2].map(id => ({
     group_key: '', group_id: id, description: '', status: 'firing', assignee_name: '', alert_count: 1, last_seen_at: '2026-01-02T10:05:00Z',
-    resolved_at: null, closed_at: null, rule: '', object_kind: '', object: '', finding: null,
+    resolved_at: null, closed_at: null, rule: '', object_kind: '', object: 'pod-' + id, finding: null,
     id, severity: 'P1', title: 'Checkout ' + id, service: 'checkout', started_at: '2026-01-02T10:00:00Z',
     labels: { namespace: 'payments-' + id }, firing_count: 1, assignee: id === 2 ? 'ops' : '',
   }));
@@ -61,6 +61,9 @@ it('keeps known faults and follows the selected incident when logs are missing',
   const html = render({ missing: 'Loki', data, path: '/?incident=2' });
   expect(html).toContain('Not configured · ' + home.components.role.Loki);
   expect(html).toContain('Checkout 1');
+  expect(html).toContain('Check P1 #1 first · pod-1');
+  expect(html).toContain('pod-2 · checkout');
+  expect(render({ data: { ...data, stale: true } })).not.toContain('Check P1');
   expect(html).toContain('payments-2');
   expect(html).not.toContain('payments-1');
   expect(html).toContain('href="/incidents/2"');

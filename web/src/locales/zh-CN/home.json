@@ -1,10 +1,10 @@
 {
   "title": "值班概览",
   "situation": {
-    "critical_one": "{{count}} 个 P1 紧急事件",
-    "critical_other": "{{count}} 个 P1 紧急事件",
-    "attention_one": "{{count}} 个进行中事件",
-    "attention_other": "{{count}} 个进行中事件"
+    "critical_one": "{{count}} 个 P1 故障组",
+    "critical_other": "{{count}} 个 P1 故障组",
+    "attention_one": "{{count}} 个进行中故障组",
+    "attention_other": "{{count}} 个进行中故障组"
   },
   "loadFailed": "读取失败",
   "retry": "重试",
@@ -20,7 +20,7 @@
     "failed": "部分数据更新失败"
   },
   "tiles": {
-    "incidents": "进行中的事件组",
+    "incidents": "进行中的故障组",
     "alerts": "触发中的告警",
     "hosts": "主机在线",
     "todo": "待我处理",
@@ -61,7 +61,8 @@
   },
   "current": {
     "level": "级别",
-    "subject": "事件与服务",
+    "subject": "事件与影响对象",
+    "priority": "优先查看 {{severity}} #{{id}}",
     "owner": "负责人",
     "elapsed": "持续时间",
     "start": "开始时间",
@@ -81,8 +82,8 @@
     "scopeUnknown": "影响对象待核实",
     "investigate": "查看调查",
     "open": "查看事件",
-    "new": "显示 {{count}} 个新事件组",
-    "preview": "仅列出 {{shown}} / {{total}} 个事件组，查看全部"
+    "new": "显示 {{count}} 个新故障组",
+    "preview": "已加载 {{shown}} / {{total}} 个故障组，查看全部"
   },
   "assets": {
     "title": "资产健康",

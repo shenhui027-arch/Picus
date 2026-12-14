@@ -1,10 +1,10 @@
 {
   "title": "值班概覽",
   "situation": {
-    "critical_one": "{{count}} 個 P1 緊急事件",
-    "critical_other": "{{count}} 個 P1 緊急事件",
-    "attention_one": "{{count}} 個進行中事件",
-    "attention_other": "{{count}} 個進行中事件"
+    "critical_one": "{{count}} 個 P1 故障組",
+    "critical_other": "{{count}} 個 P1 故障組",
+    "attention_one": "{{count}} 個進行中故障組",
+    "attention_other": "{{count}} 個進行中故障組"
   },
   "loadFailed": "讀取失敗",
   "retry": "重試",
@@ -20,7 +20,7 @@
     "failed": "部分資料更新失敗"
   },
   "tiles": {
-    "incidents": "進行中的事件組",
+    "incidents": "進行中的故障組",
     "alerts": "觸發中的告警",
     "hosts": "主機線上",
     "todo": "待我處理",
@@ -61,7 +61,8 @@
   },
   "current": {
     "level": "級別",
-    "subject": "事件與服務",
+    "subject": "事件與影響對象",
+    "priority": "優先檢視 {{severity}} #{{id}}",
     "owner": "負責人",
     "elapsed": "持續時間",
     "start": "開始時間",
@@ -81,8 +82,8 @@
     "scopeUnknown": "影響物件待核實",
     "investigate": "檢視調查",
     "open": "檢視事件",
-    "new": "顯示 {{count}} 個新事件組",
-    "preview": "僅列出 {{shown}} / {{total}} 個事件組，檢視全部"
+    "new": "顯示 {{count}} 個新故障組",
+    "preview": "已載入 {{shown}} / {{total}} 個故障組，檢視全部"
   },
   "assets": {
     "title": "資產健康",

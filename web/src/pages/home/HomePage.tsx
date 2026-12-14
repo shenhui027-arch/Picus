@@ -1,5 +1,5 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
-import { CircleAlert, CircleCheck, PlugZap, RefreshCw, TriangleAlert, Unplug } from 'lucide-react';
+import { ChevronRight, CircleAlert, CircleCheck, PlugZap, RefreshCw, TriangleAlert, Unplug } from 'lucide-react';
 import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -14,7 +14,7 @@ import { ChangesPanel } from './ChangesPanel';
 import { ComponentsStrip } from './ComponentsStrip';
 import { CurrentPanel, RecentResolved } from './CurrentPanel';
 import { panelLink, SkeletonRows } from './parts';
-import { situation, type Situation } from './situation';
+import { byPriority, situation, type Situation } from './situation';
 import { Tiles } from './Tiles';
 import { TodoPanel } from './TodoPanel';
 import './watch.css';
@@ -36,6 +36,7 @@ function Summary({ status, admin, retry }: { status: Situation; admin: boolean; 
     !admin && state === 'disconnected' && t('coverage.askAdmin'),
   ].filter(Boolean);
   const p1 = active?.by_severity.P1 ?? 0;
+  const priority = state === 'active' && active?.items?.length ? [...active.items].sort(byPriority)[0] : undefined;
   let label: string;
   if (state === 'active') {
     label = p1 ? t('situation.critical', { count: p1 })
@@ -61,13 +62,29 @@ function Summary({ status, admin, retry }: { status: Situation; admin: boolean; 
       <div className="watch-condition" role="status">
         <Icon size={18} aria-hidden className={cx('mt-0.5 shrink-0', clear ? 'text-ok' : bad ? 'text-bad' : quiet ? 'text-muted' : 'text-warn')} />
         <div className="min-w-0 [overflow-wrap:anywhere]">
-          <h2 className="text-base font-semibold leading-6 tabular-nums">{label}</h2>
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <h2 className="text-base font-semibold leading-6 tabular-nums">{label}</h2>
+            {priority && (
+              <Link to={`/incidents/${priority.id}`} state={{ from: `/?incident=${priority.id}` }}
+                className={cx(panelLink, 'inline-flex min-w-0 max-w-full items-center gap-1 font-medium pointer-coarse:min-h-11')}>
+                <span className="truncate">
+                  {t('current.priority', { severity: priority.severity, id: priority.id })}
+                  {(priority.object || priority.service) && ` · ${priority.object || priority.service}`}
+                </span>
+                <ChevronRight size={14} className="shrink-0" aria-hidden />
+              </Link>
+            )}
+          </div>
           {issues.length > 0 && <p className="mt-1 text-[13px] leading-5 text-muted">{issues.join(' · ')}</p>}
         </div>
       </div>
       <div className="watch-actions">
         {state !== 'denied' && (
-          <Link to="/incidents" className={cx(panelLink, 'inline-flex min-h-8 items-center pointer-coarse:min-h-11')}>{t('incidents.all')}</Link>
+          <Link to="/incidents" className={cx(panelLink, 'inline-flex min-h-8 items-center pointer-coarse:min-h-11')}>
+            {active && active.total > (active.items?.length ?? 0)
+              ? t('current.preview', { shown: active.items?.length ?? 0, total: active.total })
+              : t('incidents.all')}
+          </Link>
         )}
         {retryable && <Button onClick={retry} className="pointer-coarse:min-h-11">{t('retry')}</Button>}
         {setup && (
