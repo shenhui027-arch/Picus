@@ -24,7 +24,7 @@ import { Actions, Choices, Fields, Feedback, Labels, Tables, Tokens } from './Ex
 const pages = [
   { id: 'events', group: '场景示例', name: '事件工作台', icon: LayoutDashboard, keywords: '事件工作台 incidents' },
   { id: 'review', group: '场景示例', name: '事件复核', icon: ClipboardCheck, keywords: '详情 时间线 复核' },
-  { id: 'evidence', group: '场景示例', name: '故障组与证据', icon: Layers, keywords: 'GroupSummary EvidencePanel FactList FilterBar MissingValue TimeLabel StatusLabel 证据 缺失 筛选 时间', example: Evidence },
+  { id: 'evidence', group: '场景示例', name: '故障组与证据', icon: Layers, keywords: 'GroupSummary EvidencePanel ComparisonTable PropagationGraph 传播路径 对比 FactList FilterBar MissingValue TimeLabel StatusLabel 证据 缺失 筛选 时间', example: Evidence },
   { id: 'history', group: '场景示例', name: '趋势与实例变化', icon: Table2, keywords: 'TrendLine CountFilter DetailTable StateTimeline 趋势 时间线 实例 筛选 多维表格', example: History },
   { id: 'checks', group: '场景示例', name: '实例详情与采集核查', icon: ListTree, keywords: 'CheckList DetailGrid DetailHeader 状态 缺失 采集 主机 容器', example: Checks },
   { id: 'start', group: '指南', name: '快速接入', icon: BookOpen, keywords: '安装 npm PicusProvider PicusMark' },
@@ -77,6 +77,7 @@ export default function App() {
 function Evidence() {
   return (
     <>
+      <p>切换数据源查看触发证据。选中一条路径可突出沿途节点和其他路径的共用节点，再次选择恢复全图。</p>
       <div className="guide-preview guide-details"><EvidenceExample /></div>
       <Code file="EvidenceExample.tsx" text={`import { PicusProvider } from '@picus/ui';
 import '@picus/ui/styles.css';
