@@ -70,7 +70,7 @@
 }
 .picus-evidence-facts[data-layout="inline"] > div {
   min-inline-size: 0;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto auto;
   gap: 6px;
 }
 .picus-evidence-body { min-inline-size: 0; }
@@ -186,7 +186,6 @@
 .picus-disclosure + .picus-disclosure { border-block-start: 0; }
 
 .picus-disclosure-toggle, .picus-series-legend > button {
-  display: flex;
   gap: 8px;
   align-items: center;
   cursor: pointer;
@@ -200,6 +199,9 @@
 }
 
 .picus-disclosure-toggle {
+  display: grid;
+  grid-template-columns: max-content auto;
+  grid-auto-flow: column;
   width: 100%;
   min-height: var(--picus-row-height);
   padding: 7px 4px;
@@ -213,7 +215,7 @@
   font: 400 12px/1.5 var(--picus-font);
 }
 
-.picus-disclosure-toggle svg:first-child { flex: none; transition: transform var(--picus-base) var(--picus-ease); }
+.picus-disclosure-toggle svg:first-child { transition: transform var(--picus-base) var(--picus-ease); }
 .picus-disclosure-toggle[aria-expanded="false"] svg:first-child { transform: rotate(-90deg); }
 .picus-disclosure-toggle[aria-expanded="false"]:dir(rtl) svg:first-child { transform: rotate(90deg); }
 .picus-disclosure-body:not([hidden]) { padding-block: 4px 12px; }
@@ -268,6 +270,7 @@
 }
 
 .picus-series-legend > button {
+  display: flex;
   padding: 4px 8px;
   border-radius: calc(var(--picus-radius) - 2px);
   min-height: calc(var(--picus-control-height) - 4px);
