@@ -73,6 +73,15 @@ case "${1:-}" in
     case "$db" in ''|-*|*[!a-zA-Z0-9_.-]*) usage;; esac
     mode=$1
     round=1
+    if [ -n "$resources" ]; then
+      trap '
+        status=$?
+        if [ "$status" -ne 0 ]; then
+          printf "resource_trend incomplete=yes round=%s/%s\n" "$round" "$rounds" >&2 || :
+        fi
+        exit "$status"
+      ' EXIT
+    fi
     container_ids=''
     disk_source=''
     inspect_containers() {
@@ -144,22 +153,24 @@ case "${1:-}" in
         echo 'Disk filesystem source changed between samples' >&2
         return 1
       fi
-      resource_end="$stats $available"
       if [ "$round" = 1 ]; then
-        resource_start=$resource_end
-        resource_peak=$resource_end
-        disk_min=$available
+        resource_start="$stats $available"
+        # Fields 1..3 hold peaks, 4 the disk minimum, 5..7 the unbroken trend flags.
+        resource_aggregate="$resource_start $available yes yes yes"
       else
-        extrema=$(awk -v current="$resource_end" -v peak="$resource_peak" -v minimum="$disk_min" 'BEGIN {
+        resource_aggregate=$(awk -v current="$stats $available" -v previous="$resource_end" -v aggregate="$resource_aggregate" 'BEGIN {
           split(current, c)
-          split(peak, p)
+          split(previous, prev)
+          split(aggregate, p)
           for (i = 1; i <= 3; i++) if (c[i] + 0 > p[i] + 0) p[i] = c[i]
-          if (c[3] + 0 < minimum + 0) minimum = c[3]
-          print p[1], p[2], p[3], minimum
+          if (c[3] + 0 < p[4] + 0) p[4] = c[3]
+          if (c[1] + 0 <= prev[1] + 0) p[5] = "no"
+          if (c[2] + 0 <= prev[2] + 0) p[6] = "no"
+          if (c[3] + 0 >= prev[3] + 0) p[7] = "no"
+          print p[1], p[2], p[3], p[4], p[5], p[6], p[7]
         }') || return 1
-        resource_peak=${extrema% *}
-        disk_min=${extrema##* }
       fi
+      resource_end="$stats $available"
       awk -v current="$resource_end" 'BEGIN {
         split(current, c)
         printf "resources cpu_pct=%.2f memory_mib=%.2f disk_available_kib=%s\n", c[1], c[2], c[3]
@@ -261,11 +272,14 @@ SQL
       done
     fi
     if [ -n "$resources" ]; then
-      awk -v start="$resource_start" -v current="$resource_end" -v peak="$resource_peak" -v minimum="$disk_min" 'BEGIN {
+      awk -v start="$resource_start" -v current="$resource_end" -v aggregate="$resource_aggregate" -v samples="$round" 'BEGIN {
         split(start, s)
         split(current, c)
-        split(peak, p)
+        split(aggregate, p)
+        minimum = p[4]
         printf "resource_summary cpu_pct_start=%.2f cpu_pct_end=%.2f cpu_pct_peak=%.2f memory_mib_start=%.2f memory_mib_end=%.2f memory_mib_peak=%.2f disk_available_kib_start=%s disk_available_kib_end=%s disk_available_kib_peak=%s disk_available_kib_min=%s\n", s[1], c[1], p[1], s[2], c[2], p[2], s[3], c[3], p[3], minimum
+        if (samples < 3) p[5] = p[6] = p[7] = "unknown"
+        printf "resource_trend samples=%s cpu_delta_pp=%.2f memory_delta_mib=%.2f disk_available_delta_kib=%.0f cpu_rising=%s memory_rising=%s disk_falling=%s\n", samples, c[1] - s[1], c[2] - s[2], c[3] - s[3], p[5], p[6], p[7]
       }'
     fi
     ;;
