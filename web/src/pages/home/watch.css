@@ -117,11 +117,25 @@
   .watch-evidence.picus-evidence {
     --picus-evidence-padding: 12px var(--panel-gutter);
     flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    align-items: center;
     gap: 10px;
   }
   .watch-evidence .picus-evidence-subject { font-size: 16px; font-weight: 600; line-height: 23px; }
-  .watch-finding { padding-top: 10px; border-top: 1px solid var(--color-line); }
-  .watch-streams { display: grid; gap: var(--page-gap); grid-template-columns: minmax(0, 1fr); }
+  .watch-streams { display: grid; gap: var(--panel-gutter); grid-template-columns: minmax(0, 1fr); }
+
+  .watch-single .watch-queue { max-height: none; }
+  .watch-single .watch-row[aria-current] { background: var(--color-panel); }
+  .watch-single .watch-row, .watch-single .watch-columns {
+    grid-template-columns: 36px minmax(0, 1fr) minmax(72px, 15%) minmax(74px, 16%);
+    padding-inline-end: var(--panel-gutter);
+  }
+  .watch-single .watch-evidence { border-top: 1px solid var(--color-line); }
+  .watch-single .picus-evidence-subject { display: none; }
+  .watch-evidence :is(.picus-evidence-header, .picus-evidence-subject, .picus-evidence-facts) { grid-column: 1 / -1; }
+  .watch-evidence .picus-evidence-actions { grid-column: 2; margin-block-start: 0; }
 
   @container (width < 720px) {
     .watch-tile:nth-child(3)::before { display: none; }
@@ -131,10 +145,21 @@
     .watch-tile:nth-child(n+2) { border: 0; padding-inline-start: clamp(16px, 2.3cqi, 36px); }
   }
   @container (min-width: 840px) {
-    .watch-focus, .watch-streams {
+    .watch-focus:not(.watch-single), .watch-streams {
       display: grid;
       grid-template-columns: minmax(0, 7fr) minmax(288px, 4fr);
     }
+    .watch-single .watch-evidence {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 30%) auto;
+      gap: 4px 16px;
+    }
+    .watch-single .picus-evidence-header, .watch-single .picus-evidence-facts { grid-column: 1; }
+    .watch-single .picus-evidence-meta { margin-inline-start: 4px; }
+    .watch-single .picus-evidence-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+    .watch-single .picus-evidence-facts > div { display: flex; gap: 6px; }
+    .watch-single .picus-evidence-facts dt { flex: none; }
+    .watch-single .picus-evidence-body { grid-area: 1 / 2 / 3 / 3; justify-self: end; }
+    .watch-single .picus-evidence-actions { grid-area: 1 / 3 / 3 / 4; }
   }
   @container (width < 840px) {
     .watch-queue { max-height: max(440px, 60dvh); }
@@ -152,6 +177,7 @@
       gap: 0 6px;
       padding-inline: 10px 5px;
     }
+    .watch-single .watch-row { grid-template-columns: 30px minmax(0, 1fr) minmax(60px, 23%); }
     .watch-subject, .watch-severity { grid-row: 1 / 3; }
     .watch-owner, .watch-duration { grid-column: 3; text-align: end; }
     .watch-preview { grid-column: 4; grid-row: 1 / 3; }
