@@ -87,7 +87,15 @@ export interface ApmCoverage {
   paths?: {
     trace_id: string;
     inferred?: boolean;
-    hops: { service: string; namespace?: string; environment?: string; failed?: boolean }[];
+    hops: {
+      service: string;
+      namespace?: string;
+      environment?: string;
+      failed?: boolean;
+      shared_callers?: number;
+      start_offset_ms?: number;
+      clock_conflict?: boolean;
+    }[];
   }[];
   paths_incomplete?: boolean;
 }
