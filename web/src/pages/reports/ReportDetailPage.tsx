@@ -330,6 +330,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
     ((detail.error instanceof ApiError && detail.error.code === 'pages.deleted') ||
       loadDeletedPages().some(item => item.id === pageId));
   const hasOrigin = Boolean(!reading && page?.open_path && page.open_path !== page.path);
+  const showOrigin = hasOrigin && (investigation || page?.kind === 'postmortem');
   const originLabel = page?.kind === 'investigation' && page.source_type === 'report'
     ? t('detail.openInvestigation', { id: page.source_id })
     : t('detail.openIncident');
@@ -367,13 +368,13 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
       : '';
 
   return (
-    <Page className={cx('print:block print:px-0', reading && 'mx-auto w-full max-w-[920px]')}>
+    <Page className={cx('gap-3 print:block print:px-0', reading && 'mx-auto w-full max-w-[920px]')}>
       <div ref={toolbarRef}
         className={cx(
-          '@container/toolbar sticky top-0 z-20 -mx-(--page-gutter) -mt-(--page-inset) -mb-2 flex flex-wrap items-center justify-between gap-2 px-(--page-gutter) transition-[background-color,border-color,padding] motion-fast print:hidden',
+          '@container/toolbar sticky top-0 z-20 -mx-(--page-gutter) -mt-(--page-inset) flex flex-wrap items-center justify-between gap-2 px-(--page-gutter) transition-colors motion-fast print:hidden',
           scrolled
             ? 'border-b border-line bg-bg py-2'
-            : 'border-b border-transparent bg-bg pb-1 pt-4',
+            : 'border-b border-transparent bg-bg pt-3',
         )}
       >
         <div className={cx('flex min-w-0 flex-1 items-center gap-2', reading ? 'basis-28' : '@max-[560px]/toolbar:basis-full')}>
@@ -419,11 +420,11 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
             </div>
           )}
 
-          {page && (page.kind === 'investigation' || page.kind === 'postmortem') && hasOrigin && (
+          {page && showOrigin && (
             <Link
               to={page.open_path}
               aria-label={originLabel} title={originLabel}
-              className={cx(buttonClass({ variant: 'secondary', size: scrolled ? 'sm' : 'md' }), '@max-[560px]/toolbar:px-2!')}
+              className={cx(buttonClass({ variant: 'primary', size: scrolled ? 'sm' : 'md' }), '@max-[560px]/toolbar:px-2!')}
             >
               <ExternalLink size={13} aria-hidden />
               <span className="hidden @[720px]/toolbar:inline">{originLabel}</span>
@@ -498,7 +499,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
           )}
 
           {page && (
-            <Button size={scrolled ? 'sm' : 'md'} variant="primary" className="@max-[560px]/toolbar:px-2!" aria-label={t('gallery.share')} onClick={() => setShareOpen(true)}>
+            <Button size={scrolled ? 'sm' : 'md'} variant={showOrigin ? 'secondary' : 'primary'} className="@max-[560px]/toolbar:px-2!" aria-label={t('gallery.share')} onClick={() => setShareOpen(true)}>
               <Share2 size={13} aria-hidden />
               <span className="hidden @[360px]/toolbar:inline">{t('gallery.share')}</span>
             </Button>
@@ -579,7 +580,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
       <header ref={titleRef} className="min-w-0">
         <h1
           className={cx(
-            'm-0 [overflow-wrap:anywhere] text-[22px] font-semibold leading-[30px] tracking-tight text-fg',
+            'ui-page-heading m-0 text-fg',
             // The sheet omits a repeated headline. Keep the only copy legible on touch screens.
             !reading && investigation && page.snapshot.header.summary?.trim() !== pageTitle.trim() && 'line-clamp-2 print:line-clamp-none',
           )}
@@ -588,7 +589,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
           {pageTitle}
         </h1>
         {page && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5 text-muted">
             {investigation ? (
               <span className="font-medium text-fg">{showTemplateBadge ? templateLabel : kindLabel}</span>
             ) : (

@@ -181,7 +181,7 @@ function Jumps({ service }: { service: Service }) {
   const { interval, seconds = defaultRangeSeconds } = observationWindow(params);
   const context = { service: service.name, namespace: service.namespace, environment: service.environment, ...interval };
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="grid grid-cols-2 gap-2 @[480px]:flex @[480px]:flex-wrap max-[400px]:[&>*]:px-2">
       <JumpLink to={traced && traceMetrics ? metricsHref(serviceCallsQuery(traceMetrics, service.name, service.namespace, service.environment), seconds, context) : null} reason={t('service.jump.metricsNone')}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
@@ -280,7 +280,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
   };
 
   return (
-    <Page>
+    <Page className="@container gap-3">
       <AssetHeader
         crumbs={crumbs}
         now={now}
@@ -289,7 +289,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
           <>
             <TypeChip node={service} />
             <span className="inline-flex items-center gap-1.5">
-              <span className="text-xs text-muted">{t('service.apm.currentStatus')}</span>
+              <span className="text-xs text-muted @max-[480px]:sr-only">{t('service.apm.currentStatus')}</span>
               <NodeStatus status={service.status} />
             </span>
             {service.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
@@ -375,7 +375,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
             }}
           />
 
-          <div className="grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="grid items-start gap-4 @[880px]:grid-cols-[minmax(0,1fr)_minmax(320px,34%)]">
             <div className="flex min-w-0 flex-col gap-4">
               <ServiceMetadata service={service} now={now} coverage={coverage} coverageError={coverageQuery.error}
                 retry={() => void coverageQuery.refetch()} />

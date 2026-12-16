@@ -173,16 +173,16 @@ export function HeroSummaryStrip({
 
   return (
     <div className="space-y-2">
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-panel)] border border-line bg-line sm:grid-cols-3 xl:grid-cols-6">
+      <dl className="grid grid-cols-2 gap-px border-y border-line bg-line @[330px]:grid-cols-3 @[840px]:grid-cols-6">
         {cards.map(card => (
-          <div key={card.label} className="flex min-w-0 flex-col bg-panel px-3 py-3 sm:px-4">
+          <div key={card.label} className="flex min-w-0 flex-col bg-bg px-2.5 py-2 @[560px]:px-4">
             <div className="flex flex-wrap items-center justify-between gap-1">
               <dt className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
-                <span className="truncate">{card.label}</span>
+                <span className="[overflow-wrap:anywhere]">{card.label}</span>
               </dt>
               {card.delta}
             </div>
-            <dd className={`mt-1.5 text-base font-semibold leading-6 tabular-nums [overflow-wrap:anywhere] sm:text-xl ${card.muted ? 'text-dim' : card.tone}`}>
+            <dd className={`mt-1 leading-5 tabular-nums [overflow-wrap:anywhere] ${card.muted ? 'text-[13px] text-muted' : 'text-base font-semibold @[560px]:text-lg ' + card.tone}`}>
               {card.value}
             </dd>
             {card.sub && <p className="mt-0.5 text-xs text-muted tabular-nums">{card.sub}</p>}
@@ -310,6 +310,15 @@ export function ServiceLatencyGrid({
       <Panel title={t('service.apm.latencyGrid')}>
         <EmptyState tone="bad" title={errorMessage(query.error)} action={<Button size="sm" onClick={() => void query.refetch()}>{t('list.retry')}</Button>} />
       </Panel>
+    );
+  }
+
+  if (!throughputSeries.length && !percentileSeries.length && !qualitySeries.length && !query.data?.heatmap.length) {
+    return (
+      <Missing className="flex-wrap items-center border-y border-line">
+        <strong className="mr-3 font-medium text-fg">{t('service.apm.latencyGrid')}</strong>
+        {t('service.apm.noChartData')}
+      </Missing>
     );
   }
 
@@ -476,7 +485,7 @@ export function TopEndpointsPair({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <HomePanel
         title={t('service.apm.topSlow')}
-        scrollHeight="sm"
+        scrollHeight={slowQuery.data?.items?.length ? 'sm' : undefined}
         scrollAt="lg"
         warning={slowQuery.data && slowQuery.isError ? errorMessage(slowQuery.error) : undefined}
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}
@@ -485,7 +494,7 @@ export function TopEndpointsPair({
       </HomePanel>
       <HomePanel
         title={t('service.apm.topError')}
-        scrollHeight="sm"
+        scrollHeight={errQuery.data?.items?.length ? 'sm' : undefined}
         scrollAt="lg"
         warning={errQuery.data && errQuery.isError ? errorMessage(errQuery.error) : undefined}
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}

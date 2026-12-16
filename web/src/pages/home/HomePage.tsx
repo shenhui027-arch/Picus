@@ -36,7 +36,7 @@ function Summary({ status, admin, retry }: { status: Situation; admin: boolean; 
     !admin && state === 'disconnected' && t('coverage.askAdmin'),
   ].filter(Boolean);
   const p1 = active?.by_severity.P1 ?? 0;
-  const priority = state === 'active' && active?.items?.length ? [...active.items].sort(byPriority)[0] : undefined;
+  const priority = state === 'active' && active?.items && active.items.length > 1 ? [...active.items].sort(byPriority)[0] : undefined;
   let label: string;
   if (state === 'active') {
     label = p1 ? t('situation.critical', { count: p1 })
