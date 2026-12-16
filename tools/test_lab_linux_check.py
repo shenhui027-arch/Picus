@@ -11,6 +11,9 @@ STUB = r"""
 tick=1
 sleep() {
   [ "$1" = 45 ] || exit 90
+  if [ "$fault:$tick" = interrupted_wait:1 ]; then
+    kill -TERM "$$"
+  fi
   tick=$((tick + 1))
 }
 app_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -98,6 +101,8 @@ docker() {
     case "$fault:$tick" in
       backlog_missing:2) ;;
       backlog_bad:2) echo "backlog pending=0 retrying=1 oldest_seconds=-5 overdue_cycles=0";;
+      backlog_cleared:2) echo "backlog pending=0 retrying=0 oldest_seconds=0 overdue_cycles=0";;
+      backlog_aging:*) echo "backlog pending=1 retrying=1 oldest_seconds=$((15 * tick)) overdue_cycles=$((tick - 1))";;
       *) echo "backlog pending=$tick retrying=1 oldest_seconds=30 overdue_cycles=2";;
     esac
   fi
@@ -224,6 +229,49 @@ class EnduranceTest(unittest.TestCase):
                 self.assertNotIn("_summary", result.stdout)
                 self.assertIn("incomplete=yes", result.stderr)
 
+    def test_interruption_details(self):
+        for fault, failed_round, stage, code in [
+            ("query", 3, "query", 17),
+            ("final_agent", 4, "identity", 1),
+            ("disk_error", 2, "disk", 9),
+            ("inspect_error", 1, "containers", 18),
+        ]:
+            with self.subTest(fault=fault):
+                result = run_check(*self.args, fault=fault)
+                completed = failed_round - 1
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn(f"observation incomplete=yes round={failed_round}/4 completed={completed} "
+                              f"stage={stage} exit={code}", result.stderr.splitlines())
+                self.assertNotIn("_summary", result.stdout)
+                self.assertNotIn("_trend", result.stdout)
+                if completed == 0:
+                    self.assertNotIn("last_resources", result.stderr)
+                    self.assertNotIn("last_backlog", result.stderr)
+                    continue
+                resources = (
+                    "cpu_pct=0.00 memory_mib=0.00 disk_available_kib=1234",
+                    "cpu_pct=175.50 memory_mib=1536.00 disk_available_kib=0",
+                    "cpu_pct=1.25 memory_mib=256.00 disk_available_kib=8888",
+                )
+                self.assertIn(f"last_resources {resources[completed - 1]}", result.stderr.splitlines())
+                self.assertIn(f"last_backlog notifications={completed + 1} oldest_seconds=30 overdue_cycles=2",
+                              result.stderr.splitlines())
+
+    def test_backlog_trend(self):
+        for fault, count, deltas, rising in [
+            ("", 4, (3, 0, 0), ("yes", "no", "no")),
+            ("", 2, (1, 0, 0), ("unknown", "unknown", "unknown")),
+            ("backlog_cleared", 4, (3, 0, 0), ("no", "no", "no")),
+            ("backlog_aging", 4, (0, 45, 3), ("no", "yes", "yes")),
+        ]:
+            with self.subTest(fault=fault, count=count):
+                result = run_check(*self.args[:3], str(count), *self.args[4:], fault=fault)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"backlog_trend samples={count} notifications_delta={deltas[0]} "
+                              f"oldest_seconds_delta={deltas[1]} overdue_cycles_delta={deltas[2]} "
+                              f"notifications_rising={rising[0]} oldest_rising={rising[1]} "
+                              f"overdue_cycles_rising={rising[2]}", result.stdout.splitlines())
+
 
 class SamplingTest(unittest.TestCase):
     def test_soak(self):
@@ -241,6 +289,24 @@ class SamplingTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 17 if fault == "query" else 1, result.stderr)
                 self.assertEqual(result.stderr.count("sample="), 3)
                 self.assertNotIn("resource_trend", result.stderr)
+
+    def test_missing_soak_identities(self):
+        result = run_check("soak", "pg", "rc.31", "3", fault="truncated")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("observation incomplete=yes round=1/3 completed=0 stage=collection exit=1",
+                      result.stderr.splitlines())
+        self.assertNotIn("round=2", result.stdout)
+
+    def test_interrupted_wait(self):
+        for args in [("soak", "pg", "rc.25", "4"), EnduranceTest.args]:
+            with self.subTest(mode=args[0]):
+                result = run_check(*args, fault="interrupted_wait")
+                self.assertEqual(result.returncode, 143, result.stderr)
+                self.assertIn("observation incomplete=yes round=1/4 completed=1 stage=wait exit=143",
+                              result.stderr.splitlines())
+                self.assertEqual(result.stderr.count("sample="), 1)
+                self.assertNotIn("_summary", result.stdout)
+                self.assertNotIn("_trend", result.stdout)
 
     def test_invalid_rounds_before_query(self):
         for args in [(), ("",), ("0",), ("1",), ("02",), ("-2",), ("2.5",), ("1922",),

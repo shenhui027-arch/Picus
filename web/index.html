@@ -10,6 +10,8 @@
         if (localStorage.getItem('picus.theme') === 'light') document.documentElement.dataset.theme = 'light'
       } catch {}
     </script>
+    <!-- Match the same-origin fetch in useMe while the application bundle downloads. -->
+    <link rel="preload" as="fetch" href="/api/v1/auth/me" crossorigin />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Picus</title>
   </head>

@@ -76,14 +76,24 @@ case "${1:-}" in
     case "$db" in ''|-*|*[!a-zA-Z0-9_.-]*) usage;; esac
     mode=$1
     round=1
-    if [ -n "$resources" ]; then
+    if [ -n "$soaking" ]; then
+      completed=0
+      stage=collection
+      last_sample=''
       trap '
         status=$?
         if [ "$status" -ne 0 ]; then
-          printf "resource_trend incomplete=yes round=%s/%s\n" "$round" "$rounds" >&2 || :
+          printf "observation incomplete=yes round=%s/%s completed=%s stage=%s exit=%s\n" "$round" "$rounds" "$completed" "$stage" "$status" >&2 || :
+          if [ -n "$last_sample" ]; then printf "%s\n" "$last_sample" >&2 || :; fi
+          if [ -n "$resources" ]; then
+            printf "resource_trend incomplete=yes round=%s/%s\n" "$round" "$rounds" >&2 || :
+          fi
         fi
         exit "$status"
       ' EXIT
+      trap 'exit 129' HUP
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
     fi
     container_ids=''
     disk_source=''
@@ -131,7 +141,8 @@ case "${1:-}" in
       printf '%s\n' "$rotation_result"
     }
     inspect_containers() {
-      inspected=$(docker inspect --type container --format '{{.Id}} {{.State.Status}} {{.State.StartedAt}}' "$platform" "$db") || return 1
+      stage=containers
+      inspected=$(docker inspect --type container --format '{{.Id}} {{.State.Status}} {{.State.StartedAt}}' "$platform" "$db")
       current_containers=$(printf '%s\n' "$inspected" | awk '
         NF != 3 || length($1) != 64 || $1 ~ /[^0-9a-f]/ || $2 != "running" { exit 1 }
         $3 !~ /^[1-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]([.][0-9]+)?Z$/ { exit 1 }
@@ -148,8 +159,10 @@ case "${1:-}" in
       fi
     }
     sample_resources() {
-      raw_stats=$(docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' "${container_ids%% *}") || return 1
-      inspect_containers || return 1
+      stage=stats
+      raw_stats=$(docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' "${container_ids%% *}")
+      inspect_containers
+      stage=stats
       stats=$(printf '%s\n' "$raw_stats" | awk '
         function mib(value,   unit) {
           if (value !~ /^[0-9]+([.][0-9]+)?(B|KiB|MiB|GiB|TiB)$/)
@@ -179,7 +192,8 @@ case "${1:-}" in
           printf "%s %.17g\n", cpu, memory
         }
       ') || { echo 'Invalid platform CPU or memory stats' >&2; return 1; }
-      raw_disk=$(df -Pk "$disk_path") || return 1
+      stage=disk
+      raw_disk=$(df -Pk "$disk_path")
       disk=$(printf '%s\n' "$raw_disk" | awk '
         NR == 2 && match($0, /[[:blank:]]+[0-9]+[[:blank:]]+[0-9]+[[:blank:]]+[0-9]+[[:blank:]]+[0-9]+%[[:blank:]]+/) {
           source = substr($0, 1, RSTART - 1)
@@ -217,10 +231,11 @@ case "${1:-}" in
         }') || return 1
       fi
       resource_end="$stats $available"
-      awk -v current="$resource_end" 'BEGIN {
+      resource_line=$(awk -v current="$resource_end" 'BEGIN {
         split(current, c)
         printf "resources cpu_pct=%.2f memory_mib=%.2f disk_available_kib=%s\n", c[1], c[2], c[3]
-      }'
+      }')
+      printf '%s\n' "$resource_line"
     }
     sample() {
     if [ -n "$soaking" ]; then
@@ -235,6 +250,7 @@ case "${1:-}" in
         fi
       fi
     fi
+    stage=query
     result=$(docker exec -i "$db" sh -ec 'exec psql -Xq -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v expected="$1" -v mode="$2" -v recovering="$3" -v endurance="$4"' sh "$version" "$mode" "$recovering" "$endurance" <<'SQL'
 \set ON_ERROR_STOP on
 BEGIN READ ONLY;
@@ -293,8 +309,9 @@ ROLLBACK;
 SQL
     )
     printf '%s\n' "$result"
+    stage=collection
     case "$result" in *all_fresh=t|*stale_baseline=t) ;; *) exit 1;; esac
-    if [ -n "$resources" ]; then
+    if [ -n "$soaking" ]; then
       # Require all three identities even if the client returned only the final SQL flag.
       printf '%s\n' "$result" | awk '
         /^hadoop10[123] / {
@@ -303,31 +320,54 @@ SQL
         }
         END { if (count != 3) exit 1 }
       ' || { echo 'Incomplete collection identities' >&2; exit 1; }
+    fi
+    if [ -n "$resources" ]; then
       if [ "$endurance" = true ]; then
+        stage=backlog
         backlog=$(printf '%s\n' "$result" | awk -F '[ =]' '
           /^backlog / {
             if (++found > 1 || NF != 9 || $2 != "pending" || $4 != "retrying" ||
                 $6 != "oldest_seconds" || $8 != "overdue_cycles") exit 1
             for (i = 3; i <= 9; i += 2) if ($i !~ /^[0-9]+$/) exit 1
-            printf "%.0f %s\n", $3 + $5, $9
+            printf "%.0f %s %s\n", $3 + $5, $7, $9
           }
           END { if (!found) exit 1 }
         ') || { echo 'Missing or invalid backlog sample' >&2; exit 1; }
-        notifications=${backlog% *}
-        overdue=${backlog#* }
         if [ "$round" = 1 ]; then
-          first_notifications=$notifications
-          peak_notifications=$notifications
-          peak_overdue=$overdue
+          backlog_start=$backlog
+          backlog_aggregate="$backlog yes yes yes"
+        else
+          backlog_aggregate=$(awk -v current="$backlog" -v previous="$backlog_end" -v aggregate="$backlog_aggregate" 'BEGIN {
+            split(current, c)
+            split(previous, prev)
+            split(aggregate, p)
+            for (i = 1; i <= 3; i++) {
+              if (c[i] + 0 > p[i] + 0) p[i] = c[i]
+              if (c[i] + 0 <= prev[i] + 0) p[i + 3] = "no"
+            }
+            print p[1], p[2], p[3], p[4], p[5], p[6]
+          }')
         fi
-        if [ "$notifications" -gt "$peak_notifications" ]; then peak_notifications=$notifications; fi
-        if [ "$overdue" -gt "$peak_overdue" ]; then peak_overdue=$overdue; fi
+        backlog_end=$backlog
       fi
       sample_resources
     fi
     }
     identities() {
       printf '%s\n' "$result" | awk '/^hadoop10[123] / {print $1, $2, $3}'
+    }
+    complete_sample() {
+      # Save diagnostics only after the whole round, including identity comparison.
+      if [ -n "$resources" ]; then
+        if [ "$endurance" = true ]; then
+          set -- $backlog_end
+          last_sample="last_$resource_line
+last_backlog notifications=$1 oldest_seconds=$2 overdue_cycles=$3"
+        else
+          last_sample="last_$resource_line"
+        fi
+      fi
+      completed=$round
     }
     if [ -n "$recovering" ]; then
       echo "Checking stale heartbeat for $recovering before recovery"
@@ -344,17 +384,28 @@ SQL
     if [ "$1" != heartbeats ]; then
       # Non-overlapping freshness windows require every heartbeat to advance.
       ids=$(identities)
+      complete_sample
       while [ "$round" -lt "$rounds" ]; do
+        stage=wait
         sleep 45
         round=$((round + 1))
         sample
+        stage=identity
         [ "$ids" = "$(identities)" ] ||
           { echo 'Device identity changed between samples' >&2; exit 1; }
+        complete_sample
       done
     fi
+    stage=summary
     if [ "$endurance" = true ]; then
-      printf 'backlog_summary notifications_start=%s notifications_end=%s notifications_peak=%s overdue_cycles_peak=%s\n' \
-        "$first_notifications" "$notifications" "$peak_notifications" "$peak_overdue"
+      awk -v start="$backlog_start" -v current="$backlog_end" -v aggregate="$backlog_aggregate" -v samples="$round" 'BEGIN {
+        split(start, s)
+        split(current, c)
+        split(aggregate, p)
+        printf "backlog_summary notifications_start=%s notifications_end=%s notifications_peak=%s overdue_cycles_peak=%s oldest_seconds_start=%s oldest_seconds_end=%s oldest_seconds_peak=%s overdue_cycles_start=%s overdue_cycles_end=%s\n", s[1], c[1], p[1], p[3], s[2], c[2], p[2], s[3], c[3]
+        if (samples < 3) p[4] = p[5] = p[6] = "unknown"
+        printf "backlog_trend samples=%s notifications_delta=%.0f oldest_seconds_delta=%.0f overdue_cycles_delta=%.0f notifications_rising=%s oldest_rising=%s overdue_cycles_rising=%s\n", samples, c[1] - s[1], c[2] - s[2], c[3] - s[3], p[4], p[5], p[6]
+      }'
     fi
     if [ -n "$resources" ]; then
       awk -v start="$resource_start" -v current="$resource_end" -v aggregate="$resource_aggregate" -v samples="$round" 'BEGIN {

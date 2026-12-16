@@ -11,11 +11,25 @@ it('pairs exact span names once, ranks estimated failures, and distinguishes abs
   const unmeasured = sample('GET /health', 12, null);
   const rows = compareEndpoints([old, gone], [read, pay, pay, unmeasured, sample('', 1, 1)]);
   expect(rows).toEqual([
-    { name: 'POST /pay', before: old, after: pay, failures: 25 },
-    { name: 'GET /pay', before: undefined, after: read, failures: 0 },
-    { name: 'GET /health', before: undefined, after: unmeasured, failures: null },
-    { name: 'GET /orders', before: gone, after: undefined, failures: null },
+    { name: 'POST /pay', before: old, after: pay, baseline: 2, failures: 25,
+      reason: null, change: { failures: 23, requests: -115, points: 19 } },
+    { name: 'GET /pay', before: undefined, after: read, baseline: null, failures: 0, reason: 'noBaseline', change: null },
+    { name: 'GET /health', before: undefined, after: unmeasured, baseline: null, failures: null, reason: 'noBaseline', change: null },
+    { name: 'GET /orders', before: gone, after: undefined, baseline: 4, failures: null, reason: 'noCurrent', change: null },
   ]);
+});
+
+it('keeps volume and error rate separate and withholds changes for sparse or incomplete windows', () => {
+  const sample = (requests: number, error_rate: number | null) => ({ labels: { span_name: '/api' }, requests, error_rate });
+  const compare = (before: ReturnType<typeof sample>, after: ReturnType<typeof sample>) =>
+    compareEndpoints([before], [after])[0];
+  expect(compare(sample(100, 0.1), sample(200, 0.1)).change).toEqual({ failures: 10, requests: 100, points: 0 });
+  expect(compare(sample(100, 0.1), sample(100, 0)).change).toEqual({ failures: -10, requests: 0, points: -10 });
+  expect(compare(sample(100, 0), sample(100, 0)).change).toEqual({ failures: 0, requests: 0, points: 0 });
+  expect(compare(sample(99, 0), sample(200, 1))).toMatchObject({ failures: 200, change: null, reason: 'low' });
+  expect(compare(sample(100, 1), sample(0, 0))).toMatchObject({ failures: 0, change: null, reason: 'low' });
+  expect(compare(sample(100, null), sample(100, 1))).toMatchObject({ baseline: null, change: null, reason: 'noBaseline' });
+  expect(compare(sample(100, 0), sample(100, null))).toMatchObject({ failures: null, change: null, reason: 'noCurrent' });
 });
 
 it('only reports a zero entry error count when matching traces were inspected', () => {
