@@ -41,7 +41,8 @@ export function compareEndpoints(before: Reading[], after: Reading[]) {
       reason: !base ? 'noBaseline' : !next ? 'noCurrent' : low ? 'low' : null, change,
     };
   }).sort((a, b) => (b.failures ?? -1) - (a.failures ?? -1)
-    || (b.after?.requests ?? -1) - (a.after?.requests ?? -1));
+    || (b.after?.requests ?? -1) - (a.after?.requests ?? -1)
+    || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 type Props = { entry: ImpactEntry; start: number };
@@ -159,6 +160,7 @@ function TraceSample({ id, selector, start }: { id: string; selector: ApmService
         <>
           <p className={counts?.errors ? 'text-warn' : 'text-fg'}>
             {counts ? t('group.trace.summary', counts) : t('group.trace.missing')}
+            {counts && !!data.unknown_entry_traces && <> · {t('group.trace.unknownEntry', { count: data.unknown_entry_traces })}</>}
           </p>
           <FactList layout="inline" facts={[
             { label: t('devices:history.inspected'), value: data.traces_inspected },
