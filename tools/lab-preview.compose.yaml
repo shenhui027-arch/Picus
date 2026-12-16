@@ -1,12 +1,21 @@
 # 单套本机演练。外部卷须由使用者先准备，缺失时拒绝创建空环境。
 name: picus-preview
+x-lab: &lab
+  restart: "no"
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   db:
     image: pgvector/pgvector:pg17
     container_name: picus-${PICUS_LAB_RC:?}-preview-pg
     pull_policy: never
-    restart: unless-stopped
+    <<: *lab
     mem_limit: 560m
+    memswap_limit: 560m
     cpus: 1.5
     command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
     environment:
@@ -28,7 +37,7 @@ services:
     image: ${PICUS_LAB_IMAGE:?}
     container_name: picus-${PICUS_LAB_RC:?}-preview
     pull_policy: never
-    restart: unless-stopped
+    <<: *lab
     network_mode: service:db
     depends_on:
       db:
@@ -36,6 +45,7 @@ services:
       prom:
         condition: service_started
     mem_limit: 480m
+    memswap_limit: 480m
     cpus: 2
     command: ["--config", "/etc/picus/application.yaml"]
     volumes:
@@ -46,9 +56,10 @@ services:
     image: python:3.12-alpine
     container_name: picus-${PICUS_LAB_RC:?}-exporter
     pull_policy: never
-    restart: unless-stopped
+    <<: *lab
     read_only: true
     mem_limit: 64m
+    memswap_limit: 64m
     cpus: 0.5
     networks:
       default:
@@ -60,9 +71,10 @@ services:
     image: prom/prometheus:v3.5.0
     container_name: picus-${PICUS_LAB_RC:?}-prom
     pull_policy: never
-    restart: unless-stopped
+    <<: *lab
     depends_on: [exporter]
     mem_limit: 360m
+    memswap_limit: 360m
     cpus: 1
     volumes:
       - history:/prometheus
@@ -78,8 +90,9 @@ services:
     image: picus-lab/repository:fixture-v1
     container_name: picus-${PICUS_LAB_RC:?}-repository
     pull_policy: never
-    restart: unless-stopped
+    <<: *lab
     mem_limit: 64m
+    memswap_limit: 64m
     cpus: 0.5
     read_only: true
     tmpfs: ["/tmp:mode=1777,size=8m"]

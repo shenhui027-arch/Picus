@@ -81,7 +81,7 @@ def report(rows, inventory):
     return sum(missing for _, _, missing in groups.values())
 
 
-def check(inventory=False):
+def check(inventory=False, budget_mib=0):
     if "vmware-vmx.exe" in read("tasklist.exe", "/FI", "IMAGENAME eq vmware-vmx.exe", "/NH", encoding="mbcs").lower():
         raise ValueError("检测到 VMware 虚拟机进程")
     running = read("wsl.exe", "--list", "--running", "--quiet", encoding="utf-16-le").splitlines()
@@ -94,8 +94,9 @@ def check(inventory=False):
     except (ValueError, IndexError, KeyError):
         raise ValueError("读取本机环境异常") from None
     print(f"WSL 可用内存 {available} MiB，剩余交换空间 {swap} MiB", flush=True)
-    low_memory = available < 3072 or (swap_total and swap < 1024)
-    low_memory_reason = "资源紧张，建议错峰执行整栈门禁和离线构建"
+    required = max(3072, budget_mib + 1536)
+    low_memory = available < required or (swap_total and swap < min(1024, swap_total))
+    low_memory_reason = f"资源紧张，本次至少需要 {required} MiB 可用内存及充足的交换空间"
     if low_memory and not inventory:
         raise ValueError(low_memory_reason)
     endpoint = json.loads(read("docker", "context", "inspect", "--format", "{{json .Endpoints.docker.Host}}"))
@@ -115,14 +116,18 @@ def check(inventory=False):
         raise ValueError(low_memory_reason)
     if missing:
         raise ValueError("容器内存样本缺失")
+    return endpoint
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory", action="store_true", help="列出各组运行容器和内存用量")
+    parser.add_argument("--budget-mib", type=int, default=0, help="计划新增容器的总内存上限（MiB）")
     args = parser.parse_args()
+    if args.budget_mib < 0:
+        parser.error("内存预算不能为负数")
     try:
-        check(inventory=args.inventory)
+        check(inventory=args.inventory, budget_mib=args.budget_mib)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
         reason = str(exc) if type(exc) is ValueError else "读取本机环境异常"
         sys.exit(f"预检未通过，{reason}")

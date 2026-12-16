@@ -108,6 +108,14 @@ docker() {
   fi
   echo "hadoop101 id=$device agent=$agent matches=1"
   echo "hadoop102 id=102 agent=202 matches=1"
+  if [ "${11}" = true ]; then
+    case "$fault:$tick" in
+      no_size:2) ;;
+      bad_size:2) echo "database_bytes=0";;
+      *:2) echo "database_bytes=8192";;
+      *) echo "database_bytes=$((4096 - tick))";;
+    esac
+  fi
   echo "hadoop103 id=103 agent=203 matches=1"
   if [ -n "${10}" ]; then
     echo stale_baseline=t
@@ -211,6 +219,15 @@ class EnduranceTest(unittest.TestCase):
         self.assertEqual(result.stdout.count("backlog pending="), 4)
         self.assertIn("backlog_summary notifications_start=2 notifications_end=5 notifications_peak=5 "
                       "overdue_cycles_peak=2", result.stdout)
+
+    def test_database_growth_requires_complete_samples(self):
+        result = run_check(*self.args)
+        self.assertIn("database_summary samples=4 start_bytes=4095 end_bytes=4092 peak_bytes=8192 delta_bytes=-3", result.stdout)
+        for fault in ("no_size", "bad_size"):
+            result = run_check(*self.args, fault=fault)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("completed=1 stage=database_size", result.stderr)
+            self.assertNotIn("database_summary", result.stdout)
 
     def test_unverified_rotation_keeps_observations(self):
         for fault in ("log_missing", "log_changed", "log_error", "log_unsupported"):

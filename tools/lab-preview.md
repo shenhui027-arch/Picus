@@ -10,6 +10,12 @@
 
 ## 准备条件
 
+预览按需启动。Docker 重启后需要手动启动这套预览。五个服务的内存上限共 1528 MiB，均禁用额外交换空间，日志每个文件上限 10 MB，每个服务最多保留 3 个文件。向量模型不随预览启动。
+
+在 Windows 上执行 `python tools/lab-preflight.py --budget-mib 1528`。可用内存需同时满足 3072 MiB 下限和新增预算之外预留 1536 MiB 的要求。交换空间已启用时，至少保留 1024 MiB，容量不足 1024 MiB 时要求完全空闲。预检失败时先释放资源。
+
+隔离故障脚本可用 `python tools/lab-run.py --budget-mib 640 --timeout 1800 python <演练脚本>` 启动。预算用于准入判断，脚本仍须给容器设置内存和 CPU 上限。临时容器和网络同时使用环境变量 `PICUS_LAB_RUN_ID` 构造标签 `picus.lab.run=<编号>` 和名称前缀 `picus-lab-<编号>-`。仅限无持久数据的临时资源，不可标记共享资源。正常退出、异常和超时后，启动器按完整 ID 清理本次容器及匿名卷，再清理网络。Docker 管理接口不可用或启动器被强制终止时，恢复后按运行编号核对残留，不做全局清理。
+
 这份配置用于恢复已准备好的演练环境。初次安装 Picus 请用 [部署文档](../docs/部署.md)。不可使用生产数据或真实被管机器进行演练。
 
 - 本地 Docker Desktop 使用 Linux 容器。运行 `python tools/lab-preflight.py --inventory` 查看内存、交换空间、版本数量和配套资源。不要同时启动 VMware 虚拟机。
@@ -51,8 +57,8 @@ python tools/lab-preflight.py --inventory
 ```sh
 sh lab-linux-check.sh platform 5280
 sh lab-linux-check.sh heartbeats postgres
-sh lab-linux-check.sh continuity postgres 0.1.4-rc.31
-sh lab-linux-check.sh collection postgres 0.1.4-rc.31
+sh lab-linux-check.sh continuity postgres 0.1.4-rc.32
+sh lab-linux-check.sh collection postgres 0.1.4-rc.32
 ```
 
 第一条只访问回环地址，逐项输出健康检查、公开配置和首页的状态码与请求秒数。第二条在平台自带 PostgreSQL 容器内开启只读事务，按库时间检查 hadoop101、hadoop102、hadoop103 的记录数和最后心跳。每台必须恰有一条记录，心跳在过去 45 秒内且时间没有超前。静态快照应判为过期。后两条请填写实际预期的 Edge 版本。脚本间隔 45 秒读取两次，要求每台主机 ID 保持一致、版本精确匹配且两次心跳分别落在不重叠的新鲜度窗口内。两次采样之间不持有数据库事务。第四条还检查每台机器仅有一个主机版 Edge，采集器 ID 跨窗口一致，版本匹配、采样时间和心跳均在窗口内，CPU、内存和磁盘用量均有数值。零值有效。Kubernetes 采集器不能代替主机采集器。缺少任一数值需检查采集权限或设备情况。这些检查只能确认两个时点的状态，不能排除中间有短时中断。
@@ -65,7 +71,7 @@ sh lab-linux-check.sh edge
 
 ### 已有心跳中断后的恢复核验
 
-仅当目标主机和主机版 Edge 的心跳均已过期至少 45 秒、另外两台仍正常时，在平台机运行 `sh lab-linux-check.sh recovery postgres 0.1.4-rc.31 hadoop102`，按实际主机和版本替换参数。脚本只观测，不主动断网或重启。第一轮核对过期状态，若目标原本在线则不能证明发生过恢复。随后间隔 45 秒检查两次，三台均须恢复有效采集，设备和采集器 ID 跨三次采样不变。若第二轮仍未恢复，检查连接和采集状态。心跳过期本身不能证明网络故障。
+仅当目标主机和主机版 Edge 的心跳均已过期至少 45 秒、另外两台仍正常时，在平台机运行 `sh lab-linux-check.sh recovery postgres 0.1.4-rc.32 hadoop102`，按实际主机和版本替换参数。脚本只观测，不主动断网或重启。第一轮核对过期状态，若目标原本在线则不能证明发生过恢复。随后间隔 45 秒检查两次，三台均须恢复有效采集，设备和采集器 ID 跨三次采样不变。若第二轮仍未恢复，检查连接和采集状态。心跳过期本身不能证明网络故障。
 
 ### 跨主机结算演练
 
@@ -75,4 +81,4 @@ sh lab-linux-check.sh edge
 
 ### 持续采集核验
 
-在平台机上执行 `sh lab-linux-check.sh soak postgres 0.1.4-rc.31 81`，按实际容器名和 Edge 版本替换参数。连续观察约一小时，任一轮心跳过期、采集器身份变化或指标越界都会停止。详见 [持续采集核验](lab-linux-soak.md)。
+在平台机上执行 `sh lab-linux-check.sh soak postgres 0.1.4-rc.32 81`，按实际容器名和 Edge 版本替换参数。连续观察约一小时，任一轮心跳过期、采集器身份变化或指标越界都会停止。详见 [持续采集核验](lab-linux-soak.md)。
