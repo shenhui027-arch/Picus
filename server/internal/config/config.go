@@ -485,6 +485,9 @@ type Component struct {
 	Name string
 	Role string
 	URL  string // empty when not configured
+	// AutoDiscover marks a fallback address with no declared stack or source. Its first
+	// successful probe confirms this dependency exists before outages can raise alerts.
+	AutoDiscover bool `json:"-"`
 	// ProbePath is a real, cheap read the status checks send rather than a readiness endpoint: a
 	// compatible backend or a Grafana proxy answers queries without having one.
 	ProbePath string
@@ -589,9 +592,9 @@ func Parse(data []byte) (Config, error) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return cfg, fmt.Errorf("不是有效的 YAML：%w", err)
 	}
-	var retired []string
+	var keys fileKeys
 	if len(doc.Content) > 0 {
-		if err := checkNode(doc.Content[0], reflect.TypeOf(cfg), "", &retired); err != nil {
+		if err := checkNode(doc.Content[0], reflect.TypeOf(cfg), "", &keys); err != nil {
 			return cfg, err
 		}
 		// checkNode may have normalised values; decode what it left.
@@ -605,8 +608,8 @@ func Parse(data []byte) (Config, error) {
 			return cfg, err
 		}
 	}
-	cfg.Retired = retired
-	if err := cfg.finish(); err != nil {
+	cfg.Retired = keys.retired
+	if err := cfg.finish(keys.bundled); err != nil {
 		return cfg, err
 	}
 	return cfg, nil
@@ -620,9 +623,14 @@ var retiredKeys = map[string]bool{
 
 var durationType = reflect.TypeOf(time.Duration(0))
 
+type fileKeys struct {
+	retired []string
+	bundled bool // deploy.observability.bundled was explicitly set
+}
+
 // checkNode walks the document against the struct, so an unknown key or a value of the wrong type is
 // reported with its full path, which the decoder's own errors do not give.
-func checkNode(n *yaml.Node, t reflect.Type, path string, retired *[]string) error {
+func checkNode(n *yaml.Node, t reflect.Type, path string, keys *fileKeys) error {
 	if t.Kind() == reflect.Slice {
 		if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
 			return nil
@@ -634,7 +642,7 @@ func checkNode(n *yaml.Node, t reflect.Type, path string, retired *[]string) err
 			if path == "skills.user_dirs" && item.Tag == "!!null" {
 				return fmt.Errorf("%s[%d] 应为非空的绝对路径（第 %d 行）", path, i, item.Line)
 			}
-			if err := checkNode(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i), retired); err != nil {
+			if err := checkNode(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i), keys); err != nil {
 				return err
 			}
 		}
@@ -646,6 +654,9 @@ func checkNode(n *yaml.Node, t reflect.Type, path string, retired *[]string) err
 		}
 		if n.Tag == "!!null" {
 			return nil
+		}
+		if path == "deploy.observability.bundled" {
+			keys.bundled = true
 		}
 		if path == "server.report_language" && n.Value == "" {
 			return fmt.Errorf("%s 应为 zh-CN、zh-TW 或 en：%q", path, n.Value)
@@ -685,13 +696,13 @@ func checkNode(n *yaml.Node, t reflect.Type, path string, retired *[]string) err
 		}
 		ft, ok := fields[key]
 		if !ok && retiredKeys[p] {
-			*retired = append(*retired, p)
+			keys.retired = append(keys.retired, p)
 			continue
 		}
 		if !ok {
 			return fmt.Errorf("未知的配置项 %s（第 %d 行）", p, n.Content[i].Line)
 		}
-		if err := checkNode(n.Content[i+1], ft, p, retired); err != nil {
+		if err := checkNode(n.Content[i+1], ft, p, keys); err != nil {
 			return err
 		}
 		kept = append(kept, n.Content[i], n.Content[i+1])
@@ -720,7 +731,7 @@ var (
 )
 
 // finish checks the values and works out the derived settings.
-func (c *Config) finish() error {
+func (c *Config) finish(bundledDeclared bool) error {
 	var errs []string
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 	c.Catalog.check(bad)
@@ -1010,26 +1021,30 @@ func (c *Config) finish() error {
 	}
 
 	if d.Observability.Bundled {
-		def := func(v *string, bundled string) {
-			if *v == "" {
-				*v = bundled
-			}
-		}
-		def(&c.Datasources.Prometheus.URL, "http://prometheus:9090")
-		def(&c.Datasources.Loki.URL, "http://loki:3100")
-		def(&c.Datasources.Tempo.URL, "http://tempo:3200")
-		def(&c.Datasources.Alertmanager.URL, "http://alertmanager:9093")
-		def(&c.Datasources.Grafana.URL, "http://grafana:3000")
 		c.RulesDir, c.PrometheusReloadURL = "/rules", "http://prometheus:9090/-/reload"
 		c.AlertmanagerConfigDir = "/alertmanager-config"
 		c.AlertmanagerReloadURL = "http://alertmanager:9093/-/reload"
 	}
+	// Older Compose configurations may omit bundled. ComposeEnv requires the Grafana
+	// admin password for a bundled stack, so these sources are still expected at startup.
+	discover := !bundledDeclared && d.Observability.GrafanaAdminPassword == ""
+	source := func(name, role string, address *string, fallback, probe string) Component {
+		component := Component{Name: name, Role: role, ProbePath: probe}
+		if d.Observability.Bundled && *address == "" {
+			*address = fallback
+			component.AutoDiscover = discover
+		}
+		component.URL = *address
+		return component
+	}
+	grafana := source("Grafana", "看板与深入分析", &c.Datasources.Grafana.URL, "http://grafana:3000", "/api/health")
+	grafana.PublicURL = c.Datasources.Grafana.PublicURL
 	c.Components = []Component{
-		{Name: "Prometheus", Role: "指标与告警规则", URL: c.Datasources.Prometheus.URL, ProbePath: "/api/v1/query?query=vector(1)"},
-		{Name: "Loki", Role: "日志", URL: c.Datasources.Loki.URL, ProbePath: "/loki/api/v1/labels"},
-		{Name: "Tempo", Role: "调用链", URL: c.Datasources.Tempo.URL, ProbePath: "/api/v2/search/tags"},
-		{Name: "Alertmanager", Role: "告警路由", URL: c.Datasources.Alertmanager.URL, ProbePath: "/api/v2/status"},
-		{Name: "Grafana", Role: "看板与深入分析", URL: c.Datasources.Grafana.URL, ProbePath: "/api/health", PublicURL: c.Datasources.Grafana.PublicURL},
+		source("Prometheus", "指标与告警规则", &c.Datasources.Prometheus.URL, "http://prometheus:9090", "/api/v1/query?query=vector(1)"),
+		source("Loki", "日志", &c.Datasources.Loki.URL, "http://loki:3100", "/loki/api/v1/labels"),
+		source("Tempo", "调用链", &c.Datasources.Tempo.URL, "http://tempo:3200", "/api/v2/search/tags"),
+		source("Alertmanager", "告警路由", &c.Datasources.Alertmanager.URL, "http://alertmanager:9093", "/api/v2/status"),
+		grafana,
 	}
 	return nil
 }

@@ -58,11 +58,13 @@ type Incidents interface {
 }
 
 type state struct {
-	downSince time.Time // first failure of the current run of failures; zero while answering
-	status    httpapi.ComponentStatus
-	good      int  // good probes in a row
-	raised    bool // this run of failures has its incident
-	resolved  bool // the recovery check succeeded for this streak of good probes
+	url          string
+	autoDiscover bool
+	downSince    time.Time // first failure of the current run of failures; zero while answering
+	status       httpapi.ComponentStatus
+	good         int  // good probes in a row
+	raised       bool // this run of failures has its incident
+	resolved     bool // the recovery check succeeded for this streak of good probes
 }
 
 // Module watches the sources.
@@ -109,9 +111,13 @@ func (m *Module) Run(ctx context.Context) {
 func (m *Module) Round(ctx context.Context) error {
 	var components []config.Component
 	for _, c := range m.sources.Components() {
-		if c.URL != "" {
-			components = append(components, c)
+		if c.URL == "" {
+			m.mu.Lock()
+			delete(m.states, c.Name)
+			m.mu.Unlock()
+			continue
 		}
+		components = append(components, c)
 	}
 	statuses := make([]httpapi.ComponentStatus, len(components))
 	var wait sync.WaitGroup
@@ -142,8 +148,15 @@ func (m *Module) Round(ctx context.Context) error {
 func (m *Module) settle(ctx context.Context, c config.Component, status httpapi.ComponentStatus, now time.Time) error {
 	m.mu.Lock()
 	s := m.states[c.Name]
-	if s == nil {
-		s = &state{}
+	if s == nil || s.url != c.URL || s.autoDiscover != c.AutoDiscover {
+		// A fallback URL alone does not prove this source is deployed. Once it answers,
+		// keep watching it until the address or configuration changes.
+		if c.AutoDiscover && status.Status != "ok" {
+			delete(m.states, c.Name)
+			m.mu.Unlock()
+			return nil
+		}
+		s = &state{url: c.URL, autoDiscover: c.AutoDiscover}
 		m.states[c.Name] = s
 	}
 	s.status = status

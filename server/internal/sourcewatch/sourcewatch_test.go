@@ -13,6 +13,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/datasources"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/testdb"
@@ -93,6 +94,67 @@ func incidentRows(t *testing.T) []row {
 	return out
 }
 
+func TestWatchOnlyDeclaredOrPreviouslyReachableSources(t *testing.T) {
+	load := func(yaml string) Sources {
+		t.Helper()
+		cfg, err := config.Parse([]byte(yaml))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return datasources.New(nil, nil, cfg, slog.Default())
+	}
+	w := &watch{at: time.Now().UTC(), down: true}
+	w.m = New(nil, load("database: {host: localhost}"), nil, slog.Default())
+	w.m.now = func() time.Time { return w.at }
+	w.m.probe = func(_ context.Context, c config.Component) httpapi.ComponentStatus {
+		if c.URL == "" {
+			t.Errorf("probed disabled source %s", c.Name)
+		}
+		if c.Name == "Loki" && !w.down {
+			return httpapi.ComponentStatus{Status: "ok"}
+		}
+		return httpapi.ComponentStatus{Status: "down"}
+	}
+	for range 9 { // through minute eight, past RaiseAfter
+		w.round(t)
+		if len(w.m.states) != 0 {
+			t.Fatal("an undeclared fallback started an outage before its first successful probe")
+		}
+	}
+	w.down = false
+	w.round(t)
+	w.down = true
+	checkNewOutage := func(count int) {
+		t.Helper()
+		start := w.at
+		w.round(t)
+		if s := w.m.states["Loki"]; len(w.m.states) != count || s == nil || !s.downSince.Equal(start) {
+			t.Fatalf("expected %d monitored sources and a fresh Loki outage at %v, got %+v", count, start, w.m.states)
+		}
+	}
+	checkNewOutage(1) // the previously reachable fallback
+	w.m.sources = load("datasources: {loki: {url: 'http://loki:3100'}}")
+	checkNewOutage(1) // an explicit source even if its URL equals the fallback
+	w.m.sources = load("deploy: {observability: {bundled: false}}")
+	w.round(t)
+	if len(w.m.states) != 0 {
+		t.Fatal("disabled source retained its failure streak")
+	}
+	w.m.sources = load("deploy: {observability: {bundled: false}}\ndatasources: {loki: {url: 'http://loki:3100'}}")
+	checkNewOutage(1)
+	w.m.sources = load("datasources: {loki: {url: 'http://external:3100'}}")
+	checkNewOutage(1)
+	w.m.sources = load("deploy: {observability: {bundled: true}}")
+	checkNewOutage(5)
+	w.m.sources = load("")
+	w.round(t)
+	if len(w.m.states) != 0 {
+		t.Fatal("returning to unconfirmed fallbacks kept the declared stack's failure streak")
+	}
+	w.m.sources = load("deploy: {observability: {grafana_admin_password: test}}")
+	checkNewOutage(5) // existing Compose deployment without an explicit bundled key
+}
+
 func TestOutageOpensOneIncidentAndRecoveryResolvesIt(t *testing.T) {
 	w := setup(t)
 	w.down = true
@@ -158,13 +220,22 @@ func TestOpenIncidentFromBeforeARestartIsResolved(t *testing.T) {
 	for range 4 {
 		w.round(t)
 	}
-	// Picus restarts: the module starts again with no memory of the outage.
-	w.m = New(testPool, w.m.sources, w.m.incidents, w.m.log)
-	w.m.now = func() time.Time { return w.at }
-	w.m.probe = func(_ context.Context, c config.Component) httpapi.ComponentStatus {
-		return httpapi.ComponentStatus{Name: c.Name, Status: "ok", Code: "ready"}
-	}
+	// Disabling a source does not prove recovery, even after a restart.
+	w.m.sources = fixed{{Name: "Loki"}}
 	w.round(t)
+	cfg, err := config.Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := New(testPool, fixed{cfg.Component("Loki")}, w.m.incidents, w.m.log)
+	next.now, next.probe = w.m.now, w.m.probe
+	w.m = next
+	w.round(t) // the fallback still fails
+	w.down = false
+	w.round(t)
+	if got := incidentRows(t); len(got) != 1 || got[0].status != incidents.StatusFiring {
+		t.Fatalf("incident closed before two successful probes: %+v", got)
+	}
 	w.round(t)
 	if got := incidentRows(t); len(got) != 1 || got[0].status != incidents.StatusResolved {
 		t.Fatalf("incidents = %+v", got)
