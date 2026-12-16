@@ -427,7 +427,8 @@
     "marked": "當前事件被標記為已恢復",
     "ongoing": "事件組尚未結束",
     "ended": "成員均已恢復或關閉",
-    "graph": "入口傳播路徑",
+    "graph": "入口關聯路徑",
+    "impactDirection": "箭頭從告警節點反查入口，表示可能受影響的方向。",
     "graphPath": "路徑 {{index}}",
     "graphShared": "{{count}} 條路徑共用",
     "red": {
@@ -506,7 +507,11 @@
       "observed": "父子 Span 實測",
       "inferred": "末跳由客戶端屬性推斷",
       "insufficient": "樣本不足，無法確認下游呼叫路徑。",
-      "pathCaution": "箭頭表示呼叫方向，不能據此認定故障傳播或根因。",
+      "pathCaution": "箭頭從呼叫方指向下游。時間相對入口 Span 開始，不能據此判斷報錯先後或根因。",
+      "scopeMissing": "部分服務缺少環境或名稱空間，相關呼叫未計入共同依賴。",
+      "sharedDependency": "共同依賴 · 樣本中有 {{count}} 個直接呼叫方",
+      "timeMissing": "缺少開始時間",
+      "clockConflict": "時間衝突",
       "pathLimited": "部分路徑被截斷或無法還原。",
       "failedSpan": "錯誤 Span",
       "openTrace": "檢視樣本 {{id}}"

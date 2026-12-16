@@ -427,7 +427,8 @@
     "marked": "当前事件被标记为已恢复",
     "ongoing": "事件组尚未结束",
     "ended": "成员均已恢复或关闭",
-    "graph": "入口传播路径",
+    "graph": "入口关联路径",
+    "impactDirection": "箭头从告警节点反查入口，表示可能受影响的方向。",
     "graphPath": "路径 {{index}}",
     "graphShared": "{{count}} 条路径共用",
     "red": {
@@ -506,7 +507,11 @@
       "observed": "父子 Span 实测",
       "inferred": "末跳由客户端属性推断",
       "insufficient": "样本不足，无法确认下游调用路径。",
-      "pathCaution": "箭头表示调用方向，不能据此认定故障传播或根因。",
+      "pathCaution": "箭头从调用方指向下游。时间相对入口 Span 开始，不能据此判断报错先后或根因。",
+      "scopeMissing": "部分服务缺少环境或命名空间，相关调用未计入共同依赖。",
+      "sharedDependency": "共同依赖 · 样本中有 {{count}} 个直接调用方",
+      "timeMissing": "缺少开始时间",
+      "clockConflict": "时间冲突",
       "pathLimited": "部分路径被截断或无法还原。",
       "failedSpan": "错误 Span",
       "openTrace": "查看样本 {{id}}"

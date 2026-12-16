@@ -431,6 +431,7 @@
     "ongoing": "Group still open",
     "ended": "All members resolved or closed",
     "graph": "Entry paths",
+    "impactDirection": "Arrows lead from the alerting node back to potentially affected entries.",
     "graphPath": "Path {{index}}",
     "graphShared": "Shared by {{count}} paths",
     "red": {
@@ -509,7 +510,11 @@
       "observed": "Observed parent and child spans",
       "inferred": "Last hop inferred from client attributes",
       "insufficient": "Too few samples to confirm downstream calls.",
-      "pathCaution": "Arrows show call direction. They do not establish fault propagation or root cause.",
+      "pathCaution": "Arrows point from caller to downstream service. Times are relative to the entry span start and cannot establish error order or root cause.",
+      "scopeMissing": "Calls missing an environment or namespace are excluded from shared dependency counts.",
+      "sharedDependency": "Shared dependency · {{count}} direct callers in this sample",
+      "timeMissing": "Start time missing",
+      "clockConflict": "Conflicting timestamps",
       "pathLimited": "Some paths were truncated or could not be reconstructed.",
       "failedSpan": "Error span",
       "openTrace": "View sample {{id}}"

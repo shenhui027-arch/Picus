@@ -299,6 +299,7 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 			}
 		}
 	}
+	markSharedDependencies(paths)
 	slices.Sort(sources)
 	downstreams := make([]downstream, 0, len(dependencies))
 	for key, count := range dependencies {
@@ -326,10 +327,13 @@ func matchesCoverageSpan(span *spanView, q url.Values) bool {
 }
 
 type coverageHop struct {
-	Service     string `json:"service"`
-	Namespace   string `json:"namespace,omitempty"`
-	Environment string `json:"environment,omitempty"`
-	Failed      bool   `json:"failed,omitempty"`
+	Service       string   `json:"service"`
+	Namespace     string   `json:"namespace,omitempty"`
+	Environment   string   `json:"environment,omitempty"`
+	Failed        bool     `json:"failed,omitempty"`
+	SharedCallers int      `json:"shared_callers,omitempty"`
+	StartOffsetMS *float64 `json:"start_offset_ms,omitempty"`
+	ClockConflict bool     `json:"clock_conflict,omitempty"`
 }
 
 type coveragePath struct {
@@ -439,6 +443,17 @@ func coveragePaths(trace traceView, children map[string][]*spanView, roots []*sp
 			if span.Kind != "server" && span.Kind != "consumer" || len(hops) == hopLimit {
 				cut(parent)
 				return
+			}
+			// Use this occurrence's inbound span. A failed local child does
+			// not tell us when the service first failed.
+			entry := stack[0].span
+			if span.Start > 0 && entry.Start > 0 {
+				offset := span.Start - entry.Start
+				if entry.ClockSkewMs != 0 || span.ClockSkewMs != 0 || offset < 0 || span.Start < parent.span.Start {
+					hop.ClockConflict = true
+				} else {
+					hop.StartOffsetMS = &offset
+				}
 			}
 		}
 		active[span] = true
