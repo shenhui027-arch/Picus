@@ -99,32 +99,65 @@ function ScreeningNote() {
   );
 }
 
-function EntryRanking({ entries, start, title }: { entries: ImpactEntry[]; start: number; title: string }) {
+type RankedEntry = {
+  index: number; entry: ImpactEntry; grade: Grade; evidence?: ReturnType<typeof screenImpact>; later?: Grade;
+};
+
+export function impactChange(rows: Pick<RankedEntry, 'grade' | 'later'>[], total: number, truncated: boolean) {
+  let comparable = 0, before = 0, after = 0, added = 0, cleared = 0;
+  for (const { grade, later } of rows) {
+    if (!later || grade === 'failed' || grade === 'insufficient' || later === 'failed' || later === 'insufficient') continue;
+    comparable++;
+    if (grade !== 'steady') before++;
+    if (later !== 'steady') after++;
+    if (grade === 'steady' && later !== 'steady') added++;
+    if (grade !== 'steady' && later === 'steady') cleared++;
+  }
+  const direction = truncated || comparable < total || !comparable ? 'unknown'
+    : after > before ? 'expanded' : after < before ? 'narrowed' : added ? 'shifted' : 'unchanged';
+  return { comparable, before, after, added, cleared, direction };
+}
+
+function EntryRanking({ entries, start, end, title, total, truncated }: {
+  entries: ImpactEntry[]; start: number; end?: number; title: string; total: number; truncated: boolean;
+}) {
   const { t } = useTranslation('incidents');
   const client = useQueryClient();
   const check = useQuery({
-    queryKey: ['incidents', 'impact-ranking', start, entries],
+    queryKey: ['incidents', 'impact-ranking', start, end, entries],
     enabled: false,
     retry: false,
     queryFn: async ({ signal }) => {
       const pending = entries.entries();
-      const results: { index: number; entry: ImpactEntry; grade: Grade; evidence?: ReturnType<typeof screenImpact> }[] = [];
+      const results: RankedEntry[] = [];
+      const compareEnd = end != null && end >= start + step && (end + step) * 1000 <= Date.now();
       async function worker() {
         for (const [index, entry] of pending) {
           if (signal.aborted) return;
           try {
             const data = await client.fetchQuery(metrics(entry, start - step, start + step));
-            const evidence = screenImpact(redSample(data, start), redSample(data, start + step));
-            results.push({ index, entry, grade: evidence.grade, evidence });
+            const baseline = redSample(data, start);
+            const evidence = screenImpact(baseline, redSample(data, start + step));
+            const row: RankedEntry = { index, entry, grade: evidence.grade, evidence };
+            results.push(row);
+            if (!compareEnd || signal.aborted || !evidence.complete || data.warnings?.length) continue;
+            try {
+              const sample = await client.fetchQuery(metrics(entry, end, end + step));
+              const later = screenImpact(baseline, redSample(sample, end + step));
+              row.later = later.complete && !sample.warnings?.length && sample.source === data.source ? later.grade : 'insufficient';
+            } catch {
+              row.later = 'failed';
+            }
           } catch {
             results.push({ index, entry, grade: 'failed' });
           }
         }
       }
       await Promise.all([worker(), worker()]);
-      return results.sort((a, b) => grades.indexOf(a.grade) - grades.indexOf(b.grade)
+      results.sort((a, b) => grades.indexOf(a.grade) - grades.indexOf(b.grade)
         || (b.evidence?.failures ?? -1) - (a.evidence?.failures ?? -1)
         || a.index - b.index);
+      return { results, compareEnd };
     },
   });
   const [now, setNow] = useState(Date.now);
@@ -134,8 +167,10 @@ function EntryRanking({ entries, start, title }: { entries: ImpactEntry[]; start
     const timer = setTimeout(() => setNow(Date.now()), Math.max(0, readyAt - Date.now()));
     return () => clearTimeout(timer);
   }, [now, readyAt]);
-  const affected = check.data?.filter(row => row.grade === 'multiple' || row.grade === 'single').length;
-  const unknown = check.data?.filter(row => row.grade === 'insufficient' || row.grade === 'failed').length;
+  const rows = check.data?.results;
+  const affected = rows?.filter(row => row.grade === 'multiple' || row.grade === 'single').length;
+  const unknown = rows?.filter(row => row.grade === 'insufficient' || row.grade === 'failed').length;
+  const change = check.data?.compareEnd && impactChange(check.data.results, total, truncated);
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -145,13 +180,20 @@ function EntryRanking({ entries, start, title }: { entries: ImpactEntry[]; start
       </div>
       {now < readyAt && <p className="my-1">{t('group.red.wait')}</p>}
       {check.isFetching && !check.data && <SkeletonRows rows={Math.min(entries.length, 3)} label={t('group.red.checking')} />}
-      {check.data && (
+      {rows && (
         <>
           <p className="my-2 text-fg tabular-nums" role="status">
-            {t('group.red.summary', { checked: check.data.length, affected, unknown })}
+            {t('group.red.summary', { checked: rows.length, affected, unknown })}
+            {change ? (
+              <span className="block">
+                <strong>{t(`group.red.direction.${change.direction}`)}</strong>
+                {' · '}{t('group.red.comparable', { ...change, total })}
+                {change.comparable > 0 && <> · {t('group.red.movement', change)}</>}
+              </span>
+            ) : end != null && <span className="block text-muted">{t(end < start + step ? 'group.red.overlap' : 'group.red.waitEnd')}</span>}
           </p>
           <ol className="incident-impact-ranking m-0 list-none divide-y divide-line border-y border-line p-0 tabular-nums" aria-busy={check.isFetching}>
-            {check.data.map(({ entry, grade, evidence }) => (
+            {rows.map(({ entry, grade, evidence, later }) => (
               <li key={scopeKey(entry)} data-grade={grade}>
                 <div>
                   <Link className="font-semibold text-accent-fg hover:underline" to={`/services/${entry.node_id}?from=${start - step}&to=${start + step}`}>
@@ -165,6 +207,7 @@ function EntryRanking({ entries, start, title }: { entries: ImpactEntry[]; start
                   {evidence?.latency && <span>{t('group.red.latency')} ↑</span>}
                   {evidence?.traffic && <span>{t('group.red.rps')} ↓</span>}
                   {evidence && !evidence.complete && <span>{t(evidence.enough ? 'group.red.missing' : 'group.red.tooFew', thresholds)}</span>}
+                  {change && <span className="text-fg">{t('group.red.ended')} · {t(`group.red.grade.${later ?? 'insufficient'}`)}</span>}
                 </div>
                 {evidence?.enough && evidence.failures != null && <span className="text-fg">{t('group.red.failures', { value: formatNumber(evidence.failures) })}</span>}
               </li>
@@ -334,9 +377,10 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
   const paths = impactPaths(impact);
   const entries = uniqueEntries(paths);
   const title = t(impact?.truncated ? 'group.impactAtLeast' : 'group.impactCount', { count: entries.length });
-  const eligible = entries.filter(entry => entry.node_id != null && entry.node_id > 0);
+  const eligible = entries.filter(entry => entry.node_id != null && entry.node_id > 0 && entry.environment?.trim() && entry.namespace?.trim());
   const start = group && Math.floor(Date.parse(group.started_at) / 1000);
-  const ended = group?.ended_at ? Math.floor(Date.parse(group.ended_at) / 1000) : undefined;
+  const end = group?.ended_at ? Math.floor(Date.parse(group.ended_at) / 1000) : undefined;
+  const ended = end != null && start != null && end >= start ? end : undefined;
   const stamp = (iso: string) => <time dateTime={iso} title={formatDateTime(iso, timezone)}>{formatTime(iso, timezone)}</time>;
   const renderEntry = (entry: ImpactEntry) => {
     const { path, node_id: node, member } = entry;
@@ -366,7 +410,7 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
           </div>
         )}
         {node != null && node > 0 && start != null && start > step && (
-          <EntryMetrics entry={entry} start={start} end={ended != null && ended >= start ? ended : undefined} timezone={timezone} />
+          <EntryMetrics entry={entry} start={start} end={ended} timezone={timezone} />
         )}
       </div>
     );
@@ -376,8 +420,9 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
       {entries.length ? (
         <>
           {eligible.length > 0 && start != null && start > step
-            ? <EntryRanking entries={eligible} start={start} title={title} />
+            ? <EntryRanking entries={eligible} start={start} end={ended} title={title} total={entries.length} truncated={!!impact?.truncated} />
             : <h2 className="m-0 text-sm font-semibold text-fg">{title}</h2>}
+          {eligible.length < entries.length && <p className="m-0">{t('group.red.unscoped', { count: entries.length - eligible.length })}</p>}
           {paths.some(({ path }) => path.length > 1) && <p className="m-0">{t('group.impactDirection')}</p>}
           {paths.length > 1 && (
             <details className="incident-impact-graph" onToggle={event => setGraphOpen(event.currentTarget.open)}>

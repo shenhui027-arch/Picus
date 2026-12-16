@@ -473,7 +473,18 @@
       "relapse": "Deteriorated again",
       "pending": "Awaiting sample",
       "sampleNote": "Each point covers only the preceding 5 minutes. The gaps cannot establish continuous recovery.",
-      "summary": "Entries checked {{checked}} · Degraded {{affected}} · Inconclusive {{unknown}}"
+      "summary": "First 5 min · Entries checked {{checked}} · Degraded {{affected}} · Inconclusive {{unknown}}",
+      "direction": {
+        "unknown": "Overall change unknown",
+        "expanded": "More entries degraded",
+        "narrowed": "Fewer entries degraded",
+        "shifted": "Same count, different entries",
+        "unchanged": "Degraded entries unchanged"
+      },
+      "comparable": "Comparable entries {{comparable}} / {{total}}",
+      "movement": "Degraded in the 5 min after start vs. after end: {{before}} → {{after}} ({{added}} new, {{cleared}} no longer degraded)",
+      "overlap": "The sampling windows overlap. Change in scope is unknown.",
+      "unscoped": "{{count}} entries lack a node, environment or namespace and were skipped. Unscoped metrics may include other services with the same name."
     },
     "impactEntry": "Potentially affected entry · {{entry}}",
     "impactMember": "Related incident #{{id}}",
@@ -503,21 +514,31 @@
       "inspect": "Inspect traces for {{name}}",
       "title": "{{name}} · First 5 minutes",
       "retry": "Tempo query failed. Retry",
-      "summary": "{{matched}} matching traces, {{errors}} with an entry error",
+      "summary": "{{matched}} matching traces · Entry errors observed in {{errors}}",
       "missing": "Insufficient evidence to count traces with entry errors.",
       "downstream": "Downstream calls in this sample",
       "caution": "Traces are counted once. The sampling rate is unknown, so affected orders cannot be estimated.",
       "observed": "Observed parent and child spans",
       "inferred": "Last hop inferred from client attributes",
       "insufficient": "Too few samples to confirm downstream calls.",
-      "pathCaution": "Arrows point from caller to downstream service. Times are relative to the entry span start and cannot establish error order or root cause.",
-      "scopeMissing": "Calls missing an environment or namespace are excluded from shared dependency counts.",
+      "pathCaution": "Entry and downstream inbound spans are compared. A trace can show both patterns. Arrows show calls and offsets are relative to entry start. Neither establishes error order or cause.",
+      "scopeMissing": "Calls missing an environment or namespace are excluded from comparisons and shared dependency counts.",
       "sharedDependency": "Shared dependency · {{count}} direct callers in this sample",
       "timeMissing": "Start time missing",
       "clockConflict": "Conflicting timestamps",
       "pathLimited": "Some paths were truncated or could not be reconstructed.",
-      "failedSpan": "Error span",
-      "openTrace": "View sample {{id}}"
+      "failedSpan": "Includes an error span",
+      "openTrace": "View sample {{id}}",
+      "unknownEntry": "Unknown entry status in {{count}}",
+      "compared": "Comparable traces shown: {{compared}} · Errors on both sides: {{both}} · One side only: {{one}}",
+      "noComparison": "Too few comparable inbound spans to assess error co-occurrence.",
+      "pair": {
+        "both": "Entry and hop failed",
+        "entry_only": "Entry error only",
+        "downstream_only": "Hop error only",
+        "neither": "No entry or hop error",
+        "unknown": "Inbound outcomes not comparable"
+      }
     },
     "endpoints": {
       "title": "Endpoint impact",

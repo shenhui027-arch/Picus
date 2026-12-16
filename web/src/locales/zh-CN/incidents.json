@@ -470,7 +470,18 @@
       "relapse": "再次恶化",
       "pending": "等待采样",
       "sampleNote": "每个时点只看此前 5 分钟。间隔未采样，不能据此确认持续恢复。",
-      "summary": "已检查 {{checked}} 个入口 · {{affected}} 个出现恶化 · {{unknown}} 个待核实"
+      "summary": "开始后 5 分钟 · 已检查 {{checked}} 个入口 · {{affected}} 个恶化 · {{unknown}} 个待核实",
+      "direction": {
+        "unknown": "无法判断整体范围变化",
+        "expanded": "恶化范围扩大",
+        "narrowed": "恶化范围缩小",
+        "shifted": "恶化数量相同，入口有变化",
+        "unchanged": "恶化入口未变"
+      },
+      "comparable": "可比入口 {{comparable}} / {{total}}",
+      "movement": "开始后与结束后各 5 分钟，恶化 {{before}} → {{after}} 个（新增 {{added}}，不再恶化 {{cleared}}）",
+      "overlap": "起止采样时段重叠，无法判断范围变化。",
+      "unscoped": "{{count}} 个入口缺少节点、环境或命名空间，未参与批量检查。缺少范围的指标可能包含同名服务。"
     },
     "impactEntry": "可能受影响的入口 · {{entry}}",
     "impactMember": "关联事件 #{{id}}",
@@ -500,21 +511,31 @@
       "inspect": "查看 {{name}} 的调用链样本",
       "title": "{{name}} · 开始后 5 分钟",
       "retry": "连接 Tempo 异常，点击重试",
-      "summary": "匹配 {{matched}} 条调用链，其中 {{errors}} 条入口报错",
+      "summary": "匹配 {{matched}} 条调用链，观测到 {{errors}} 条入口报错",
       "missing": "缺少可核对的入口样本，无法判断错误链路数。",
       "downstream": "样本涉及的下游",
       "caution": "按调用链去重，采样比例未知，无法推算受影响订单数。",
       "observed": "父子 Span 实测",
       "inferred": "末跳由客户端属性推断",
       "insufficient": "样本不足，无法确认下游调用路径。",
-      "pathCaution": "箭头从调用方指向下游。时间相对入口 Span 开始，不能据此判断报错先后或根因。",
-      "scopeMissing": "部分服务缺少环境或命名空间，相关调用未计入共同依赖。",
+      "pathCaution": "比较入口与下游的入站 Span，同一链路可有多种结果。箭头表示调用方向，时间相对入口开始，无法据此判断报错先后或根因。",
+      "scopeMissing": "缺少环境或命名空间的调用不参与共现和共同依赖判断。",
       "sharedDependency": "共同依赖 · 样本中有 {{count}} 个直接调用方",
       "timeMissing": "缺少开始时间",
       "clockConflict": "时间冲突",
       "pathLimited": "部分路径被截断或无法还原。",
-      "failedSpan": "错误 Span",
-      "openTrace": "查看样本 {{id}}"
+      "failedSpan": "含错误 Span",
+      "openTrace": "查看样本 {{id}}",
+      "unknownEntry": "{{count}} 条入口状态不明",
+      "compared": "所列样本中 {{compared}} 条链路可比 · 错误共现 {{both}} 条 · 单侧报错 {{one}} 条",
+      "noComparison": "缺少可比的入站 Span，无法判断错误是否共现。",
+      "pair": {
+        "both": "入口与此跳均报错",
+        "entry_only": "入口报错，此跳未报错",
+        "downstream_only": "入口未报错，此跳报错",
+        "neither": "入口与此跳均未报错",
+        "unknown": "入站状态不可比"
+      }
     },
     "endpoints": {
       "title": "业务接口影响",
