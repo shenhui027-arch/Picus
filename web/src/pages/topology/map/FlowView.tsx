@@ -256,7 +256,7 @@ const FlowLaneNode = memo(function FlowLaneNode({ data }: NodeProps<Node<LaneNod
           </button>
         </Tooltip>
         {entryName && !collapsed && (
-          <span className="truncate text-[11px] text-topo-sub">
+          <span className="flow-lane-entry truncate text-[11px] text-topo-sub">
             {t('map.laneEntry', { name: entryName })}
           </span>
         )}
@@ -361,6 +361,7 @@ export interface FlowBounds {
 
 export const MIN_FIT_ZOOM = 0.85;
 export const MAX_FIT_ZOOM = 1.0;
+const PHONE_FIT_ZOOM = 0.6;
 const CANVAS_MIN_ZOOM = 0.25;
 
 /** Computes tight bounding box for a set of placed node keys. Pure. */
@@ -402,7 +403,7 @@ export function computeFitViewport(
   const availW = Math.max(120, container.width - padding.x * 2);
   const availH = Math.max(120, container.height - padding.top - padding.bottom);
   const rawZoom = Math.min(availW / bounds.width, availH / bounds.height);
-  const minZoom = zoomLimits?.min ?? (container.width < 640 && !focusBounds ? 0.6 : MIN_FIT_ZOOM);
+  const minZoom = zoomLimits?.min ?? (container.width < 640 && !focusBounds ? PHONE_FIT_ZOOM : MIN_FIT_ZOOM);
   const zoom = Math.min(zoomLimits?.max ?? MAX_FIT_ZOOM, Math.max(minZoom, rawZoom));
   const scaledW = bounds.width * zoom;
   const scaledH = bounds.height * zoom;
@@ -413,7 +414,8 @@ export function computeFitViewport(
 
   const topY = padding.top - bounds.minY * zoom;
   const minPanY = container.height - padding.bottom - (bounds.minY + bounds.height) * zoom;
-  let y = scaledH <= availH ? padding.top + Math.min(36, (availH - scaledH) / 3) - bounds.minY * zoom : topY;
+  const offsetY = container.width < 640 && !zoomLimits ? (availH - scaledH) / 2 : Math.min(36, (availH - scaledH) / 3);
+  let y = topY + Math.max(0, offsetY);
 
   if (focusBounds && focusBounds.width > 0 && focusBounds.height > 0) {
     if (scaledW > availW) {
@@ -1430,10 +1432,17 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
 
     if (!last && restore) {
       void flow.setViewport(saved.viewport);
-    } else if (!fitFlowViewport(
-      flow, viewportSize, layoutPlan.bounds, fitPadding,
-      alreadyFittedScope && last?.hasPathBar !== hasPathBar ? motionMs('base') : 0, initialFocusBounds,
-    )) return;
+    } else {
+      // A clipped shared column can push the entry lanes below the fold. Fit the lanes first on phones.
+      const { bounds, sharedFrame, result } = layoutPlan;
+      const lanesOnly = viewportSize.width < 640 && !initialFocusBounds && sharedFrame &&
+        bounds.width * PHONE_FIT_ZOOM > viewportSize.width - fitPadding.x * 2;
+      const frame = lanesOnly ? computeTargetBounds(result.groups.keys(), result.groups) ?? bounds : bounds;
+      if (!fitFlowViewport(
+        flow, viewportSize, frame, fitPadding,
+        alreadyFittedScope && last?.hasPathBar !== hasPathBar ? motionMs('base') : 0, initialFocusBounds,
+      )) return;
+    }
     autoFittedScopeRef.current = fitScope;
     lastFitRef.current = { ...viewportSize, hasPathBar };
   }, [flowReady, viewportSize, layoutPlan, fitScope, fitPadding, hasPathBar, initialFocusBounds, flow, saved, structSig,
