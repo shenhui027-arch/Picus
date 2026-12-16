@@ -30,7 +30,8 @@ func TestMain(m *testing.M) {
 
 type fixed []config.Component
 
-func (f fixed) Components() []config.Component { return f }
+func (f fixed) Components() []config.Component                           { return f }
+func (f fixed) ConfirmDiscovery(context.Context, config.Component) error { return nil }
 
 // watch runs rounds on a clock the test moves; down says whether Loki fails its probe.
 type watch struct {
@@ -95,7 +96,7 @@ func incidentRows(t *testing.T) []row {
 }
 
 func TestWatchOnlyDeclaredOrPreviouslyReachableSources(t *testing.T) {
-	load := func(yaml string) Sources {
+	load := func(yaml string) httpapi.ComponentSource {
 		t.Helper()
 		cfg, err := config.Parse([]byte(yaml))
 		if err != nil {
@@ -153,6 +154,57 @@ func TestWatchOnlyDeclaredOrPreviouslyReachableSources(t *testing.T) {
 	}
 	w.m.sources = load("deploy: {observability: {grafana_admin_password: test}}")
 	checkNewOutage(5) // existing Compose deployment without an explicit bundled key
+}
+
+func TestDiscoveredFallbackDownAtRestartStillRaisesAndRecovers(t *testing.T) {
+	w := setup(t)
+	ctx := t.Context()
+	if _, err := testPool.Exec(ctx, "TRUNCATE datasource_discovery, datasources"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restart := func() {
+		t.Helper()
+		sources := datasources.New(testPool, nil, cfg, w.m.log)
+		if err := sources.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+		next := New(testPool, sources, w.m.incidents, w.m.log)
+		next.now = w.m.now
+		next.probe = func(_ context.Context, c config.Component) httpapi.ComponentStatus {
+			if c.Name == "Loki" && !w.down {
+				return httpapi.ComponentStatus{Status: "ok", Code: "ready"}
+			}
+			return httpapi.ComponentStatus{Status: "down", Code: "no_response"}
+		}
+		w.m = next
+	}
+	restart()
+	w.round(t) // only Loki answers
+	w.down = true
+	restart()
+	for range 4 {
+		w.round(t)
+	}
+	restart()
+	for range 4 {
+		w.round(t)
+	}
+	if got := incidentRows(t); len(got) != 1 || got[0].service != "loki" || got[0].status != incidents.StatusFiring {
+		t.Fatalf("expected one outage for the known fallback only: %+v", got)
+	}
+	w.down = false
+	w.round(t)
+	if got := incidentRows(t); len(got) != 1 || got[0].status != incidents.StatusFiring {
+		t.Fatalf("resolved on the first good probe: %+v", got)
+	}
+	w.round(t)
+	if got := incidentRows(t); len(got) != 1 || got[0].status != incidents.StatusResolved {
+		t.Fatalf("expected recovery on the second good probe: %+v", got)
+	}
 }
 
 func TestOutageOpensOneIncidentAndRecoveryResolvesIt(t *testing.T) {

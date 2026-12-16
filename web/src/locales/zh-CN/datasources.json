@@ -11,7 +11,6 @@
     "status": "状态",
     "actions": "操作"
   },
-  "notConfigured": "未配置",
   "origin": {
     "default": "默认",
     "saved": "已修改",
@@ -24,8 +23,11 @@
     "bearer": "Bearer 令牌"
   },
   "status": {
-    "ok": "正常",
-    "down": "无响应",
+    "connected": "已接入",
+    "error": "连接异常",
+    "pending": "待接入",
+    "pendingTip": "默认地址尚未探测成功。首次成功后，持续连接失败会触发告警。",
+    "disabled": "主动停用",
     "not_configured": "未配置",
     "ms": "{{ms}} 毫秒"
   },
@@ -43,6 +45,8 @@
   },
   "form": {
     "url": "地址",
+    "disable": "停用",
+    "disableTip": "停用会停止探测并清除已保存的地址和凭据。已有事件不会自动恢复。",
     "publicUrl": "浏览器访问地址",
     "publicUrlTip": "用户在浏览器里打开 Grafana 用的地址；留空则不显示跳转到 Grafana 的链接",
     "auth": "认证方式",

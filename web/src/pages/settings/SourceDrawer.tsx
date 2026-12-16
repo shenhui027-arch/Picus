@@ -134,7 +134,7 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
     save.reset();
     preview.reset();
   };
-  // No address means not configured, so there is nothing to sign in to either.
+  // Saving an empty direct address disables monitoring and clears credentials.
   const sent = (): Draft => (viaGrafana
     ? { ...unset, grafana_uid: draft.grafana_uid }
     : draft.url.trim() ? { ...trimmed(draft), grafana_uid: '' } : unset);
@@ -213,7 +213,7 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
         <Button onClick={onDone}>{t('form.cancel')}</Button>
         <Button type="submit" variant="primary" disabled={busy || (viaGrafana && !picked)}>
           {busy && <Spinner />}
-          {t('form.save')}
+          {t(!viaGrafana && !draft.url.trim() ? 'form.disable' : 'form.save')}
         </Button>
       </footer>
       <ConfirmDialog
@@ -303,6 +303,7 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
             <Input {...control} data-autofocus value={draft.url} onChange={e => change({ url: e.target.value })} placeholder="http://host:port" spellCheck={false} className="font-mono" />
           )}
         </Field>
+        {!draft.url.trim() && <p role="status" className="text-[13px] text-muted">{t('form.disableTip')}</p>}
         {source.kind === 'grafana' && (
           <Field label={<span className="inline-flex items-center gap-1">{t('form.publicUrl')}<InfoTip side="right">{t('form.publicUrlTip')}</InfoTip></span>} error={fieldError('public_url')}>
             {control => <Input {...control} value={draft.public_url} onChange={e => change({ public_url: e.target.value })} placeholder="https://grafana.example.com" spellCheck={false} className="font-mono" />}

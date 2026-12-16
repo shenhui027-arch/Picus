@@ -15,10 +15,11 @@ import (
 
 // ComponentStatus is the live state of one part of the platform, as shown on the home page.
 type ComponentStatus struct {
-	Name   string `json:"name"`
-	Role   string `json:"role"`
-	Status string `json:"status"` // "ok", "down" or "not_configured"
-	Detail string `json:"detail"`
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	Status    string `json:"status"`              // "ok", "down" or "not_configured"
+	Lifecycle string `json:"lifecycle,omitempty"` // data sources only
+	Detail    string `json:"detail"`
 	// Code is a stable name for Detail that the console translates: connected, unreachable, not_configured,
 	// bad_url, no_response, bad_response, auth_failed and bad_status (Value is the HTTP status for both),
 	// or ready (Value is the response time in ms).
@@ -38,6 +39,7 @@ func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // data source settings; without one the list comes from the environment configuration.
 type ComponentSource interface {
 	Components() []config.Component
+	ConfirmDiscovery(context.Context, config.Component) error
 }
 
 // componentStatuses probes the database and every configured component at the same time.
@@ -45,7 +47,10 @@ type ComponentSource interface {
 func (s *Server) componentStatuses(ctx context.Context) []ComponentStatus {
 	ctx, cancel := context.WithTimeout(ctx, componentTimeout)
 	defer cancel()
-	components := s.componentList()
+	components := s.cfg.Components
+	if s.componentSource != nil {
+		components = s.componentSource.Components()
+	}
 	statuses := make([]ComponentStatus, len(components)+1)
 	var wait sync.WaitGroup
 	wait.Add(len(statuses))
@@ -61,7 +66,25 @@ func (s *Server) componentStatuses(ctx context.Context) []ComponentStatus {
 	for i, component := range components {
 		go func(i int, component config.Component) {
 			defer wait.Done()
-			statuses[i+1] = Probe(ctx, s.probeClient, component)
+			status := Probe(ctx, s.probeClient, component)
+			switch {
+			case component.Disabled:
+				status.Lifecycle = "disabled"
+			case component.URL == "":
+				status.Lifecycle = "not_configured"
+			case status.Status == "ok":
+				status.Lifecycle = "connected"
+				if component.AutoDiscover && !component.Discovered && s.componentSource != nil {
+					if err := s.componentSource.ConfirmDiscovery(ctx, component); err != nil {
+						s.log.Warn("record data source discovery", "name", component.Name, "error", err)
+					}
+				}
+			case component.AutoDiscover && !component.Discovered:
+				status.Lifecycle = "pending"
+			default:
+				status.Lifecycle = "error"
+			}
+			statuses[i+1] = status
 		}(i, component)
 	}
 	wait.Wait()
