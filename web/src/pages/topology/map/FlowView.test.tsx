@@ -133,6 +133,8 @@ it('fits a short lane on a phone but keeps an active fault readable inside the f
   const inset = { x: 12, top: 22, bottom: 100 };
   const initial = computeFitViewport(screen, lane, inset)!;
   expect(zoomDetailTier(initial.zoom)).toBe('mid');
+  expect(initial.y + (lane.minY + lane.height / 2) * initial.zoom)
+    .toBeCloseTo((screen.height + inset.top - inset.bottom) / 2);
   expect(initial.x + (lane.minX + lane.width) * initial.zoom).toBeLessThanOrEqual(screen.width - inset.x);
   const focus = { minX: 412, minY: 80, width: 144, height: 44 };
   const active = computeFitViewport(screen, lane, inset, undefined, focus)!;

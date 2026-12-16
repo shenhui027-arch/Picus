@@ -58,6 +58,7 @@
 .gallery-columns > :last-child { text-align: right; }
 .gallery-report {
   position: relative;
+  isolation: isolate;
   align-items: center;
   min-width: 0;
   padding: 10px var(--panel-gutter);
@@ -90,6 +91,7 @@
   content: '';
   position: absolute;
   inset: 0;
+  z-index: 1;
 }
 .gallery-copy h2 a:focus-visible { outline: none; }
 .gallery-report:has(h2 a:focus-visible) {
@@ -122,9 +124,10 @@
 }
 
 /* The report title links the whole row. Related links, tips and actions keep their own hit targets. */
-.gallery-context > *, .gallery-state > [tabindex], .gallery-actions { position: relative; }
+.gallery-context > *, .gallery-state > [tabindex], .gallery-actions { position: relative; z-index: 2; }
 .gallery-context > :is(a, [tabindex]):focus-visible { outline-offset: 2px; }
 .gallery-preview {
+  isolation: isolate;
   grid-column: 2;
   grid-row: 1;
   width: clamp(196px, 23cqi, 304px);
@@ -191,8 +194,12 @@
   .gallery-search { flex: 1 0 100%; min-width: 0; }
   .gallery-filters .gallery-window { flex: 1 1 110px; }
   .gallery-filters { gap: 8px; }
-  .gallery-report { padding-inline: 2px; }
+  .gallery-report { padding: 14px 0 10px; row-gap: 10px; }
+  .gallery-copy h2 { font-size: 16px; }
+  .gallery-copy p { line-height: 19px; }
+  .gallery-meta { min-width: 0; }
+  .gallery-state { --picus-badge-min-width: auto; }
   .gallery-copy, .gallery-preview { grid-column: 1 / -1; }
   .gallery-preview { grid-row: auto; width: 100%; max-width: 380px; }
-  .gallery-actions :is(a, button) { width: 34px; height: 34px; }
+  .gallery-actions :is(a, button) { width: 36px; height: 36px; }
 }

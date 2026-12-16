@@ -53,6 +53,8 @@ export function ComponentCard({
     width - CARD_CHROME_W - (isEntry ? ENTRY_PILL_W : 0) - (isNew ? NEW_PILL_W : 0),
   );
   const displayName = middleEllipsisToWidth(component.name, textBudget, 13, 600);
+  // At middle zoom the entry label and secondary line give way to a larger name.
+  const compactName = middleEllipsisToWidth(component.name, width - CARD_CHROME_W - (isNew ? NEW_PILL_W : 0), 18, 600);
 
   const statusCls =
     component.status === 'bad'
@@ -115,8 +117,11 @@ export function ComponentCard({
         <ComponentBadge component={component} />
         <span className="flow-card-text min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate whitespace-nowrap text-[13px] font-semibold leading-[18px] text-fg">
+            <span className="flow-full-name min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-fg">
               {displayName}
+            </span>
+            <span className="flow-compact-name hidden min-w-0 flex-1 truncate text-[18px] font-semibold leading-6 text-fg">
+              {compactName}
             </span>
             {isEntry && (
               <span className="flow-entry-pill shrink-0 rounded border border-line-strong bg-panel-2 px-1 py-px text-[11px] font-medium leading-[13px] text-muted">

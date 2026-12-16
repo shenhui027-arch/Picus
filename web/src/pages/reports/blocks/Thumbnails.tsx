@@ -1597,30 +1597,31 @@ function CoverTimelineStrip({ data }: { data: TimelineBlockData }) {
     events[0];
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-1.5 text-[11px] leading-[16px]">
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex items-center gap-1.5 text-xs leading-4">
         <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ background: timelineTone(lead.kind) }} />
-        <span className="shrink-0 tabular-nums lining-nums text-muted">{clock(lead.at)}</span>
-        <span className="truncate text-fg">{resolveTimelineEvent(lead)}</span>
+        <span className="truncate font-medium text-fg">{resolveTimelineEvent(lead)}</span>
+        {(lead.at !== start || end === start) && <span className="ml-auto shrink-0 tabular-nums text-muted">{clock(lead.at)}</span>}
       </div>
-      <div className="relative h-3">
-        <span aria-hidden className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-line-strong" />
-        {events.map((ev, idx) => (
-          <span
-            key={idx}
-            aria-hidden
-            className="absolute top-1/2 size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-panel"
-            style={{
-              left: `${end === start ? 50 : 1.5 + ((ev.at - start) / span) * 97}%`,
-              background: timelineTone(ev.kind),
-            }}
-          />
-        ))}
-      </div>
-      <div className="flex items-center justify-between text-[11px] leading-[14px] tabular-nums lining-nums text-dim">
-        <span>{clock(start)}</span>
-        {end !== start && <span>{clock(end)}</span>}
-      </div>
+      {end !== start && (
+        <div className="flex items-center gap-3 text-xs leading-4 tabular-nums text-muted">
+          <span>{clock(start)}</span>
+          <div aria-hidden className="relative h-px min-w-0 flex-1 bg-line-strong">
+            {events.map((ev, idx) => (
+              <span
+                key={idx}
+                className="absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-panel"
+                style={{
+                  left: `${((ev.at - start) / span) * 100}%`,
+                  background: timelineTone(ev.kind),
+                  zIndex: ev === lead ? 1 : undefined,
+                }}
+              />
+            ))}
+          </div>
+          <span>{clock(end)}</span>
+        </div>
+      )}
     </div>
   );
 }
