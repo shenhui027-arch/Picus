@@ -77,6 +77,12 @@ class PreflightTest(unittest.TestCase):
         self.assertNotIn("private-name", self.output.getvalue())
         self.assertFalse(any("rc11" in line and "rc12" in line for line in self.output.getvalue().splitlines()))
 
+    def test_reserves_memory_for_other_projects_before_contacting_docker(self):
+        self.read.side_effect = ["", "docker-desktop", memory(available=3583)]
+        with self.assertRaisesRegex(ValueError, "3584"):
+            check(budget_mib=2048)
+        self.assertEqual(self.read.call_count, 3)
+
     def test_inventory_reports_pressure_after_one_anonymous_snapshot(self):
         stats = "\n".join([
             "picus-rc11-preview\t128MiB / 16GiB",

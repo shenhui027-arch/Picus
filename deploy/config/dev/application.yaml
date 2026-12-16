@@ -21,4 +21,5 @@ topology:
 
 deploy:
   observability:
+    bundled: true
     grafana_admin_password: picus-dev

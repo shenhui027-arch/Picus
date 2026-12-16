@@ -179,7 +179,7 @@ func TestAPMCoverageLinksOnlySelectedEndpointToSample(t *testing.T) {
 			 ]}]},
 			{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"bank"}}]},
 			 "scopeSpans":[{"spans":[
-			   {"spanId":"3","parentSpanId":"1","kind":2,"status":{"code":2}},
+			   {"spanId":"3","parentSpanId":"1","kind":2,"startTimeUnixNano":"1790000000012000000","status":{"code":2}},
 			   {"spanId":"4","parentSpanId":"2","kind":2},
 			   {"spanId":"5","parentSpanId":"4","kind":3,"attributes":[{"key":"db.name","value":{"stringValue":"unrelated"}}]}
 			 ]}]}
@@ -189,9 +189,70 @@ func TestAPMCoverageLinksOnlySelectedEndpointToSample(t *testing.T) {
 	m := newModule("", "", tempo.URL)
 	body := decode(t, call(m.apmCoverage, "/?service=checkout&endpoint=pay"+rangeQuery))
 	want := []any{map[string]any{"trace_id": id, "hops": []any{
-		map[string]any{"service": "checkout"}, map[string]any{"service": "bank", "failed": true},
+		map[string]any{"service": "checkout"}, map[string]any{"service": "bank", "failed": true, "start_offset_ms": float64(12)},
 	}}}
 	if !reflect.DeepEqual(body["paths"], want) || body["paths_incomplete"] != false {
 		t.Fatalf("unexpected endpoint paths: %v", body)
+	}
+}
+
+func TestCoverageHopTimingUsesInboundSpanWithinOneOccurrence(t *testing.T) {
+	trace := traceView{TraceID: "trace", Spans: []spanView{
+		{SpanID: "entry", Service: "entry", Kind: "server", Start: 100},
+		{SpanID: "client", ParentID: "entry", Service: "entry", Kind: "client", Start: 105},
+		{SpanID: "api", ParentID: "client", Service: "api", Kind: "server", Start: 112},
+		{SpanID: "local", ParentID: "api", Service: "api", Kind: "internal", Start: 118, Status: "error"},
+		{SpanID: "store", ParentID: "local", Service: "store", Kind: "server", Start: 117},
+		{SpanID: "queue", ParentID: "entry", Service: "queue", Kind: "consumer", Start: 100},
+		{SpanID: "skew", ParentID: "entry", Service: "skew", Kind: "server", Start: 200, ClockSkewMs: 10},
+		{SpanID: "unknown", ParentID: "entry", Service: "unknown", Kind: "server"},
+	}}
+	paths, incomplete := coveragePaths(trace, traceChildren(trace), []*spanView{&trace.Spans[0]}, 30)
+	if incomplete || len(paths) != 4 {
+		t.Fatalf("unexpected paths: %+v, incomplete=%v", paths, incomplete)
+	}
+	api := paths[0].Hops[1]
+	if !api.Failed || api.StartOffsetMS == nil || *api.StartOffsetMS != 12 || api.ClockConflict {
+		t.Fatalf("incorrect inbound offset: %+v", api)
+	}
+	for _, hop := range []coverageHop{paths[0].Hops[2], paths[2].Hops[1]} {
+		if hop.StartOffsetMS != nil || !hop.ClockConflict {
+			t.Fatalf("expected time conflict: %+v", hop)
+		}
+	}
+	same, unknown := paths[1].Hops[1], paths[3].Hops[1]
+	if same.StartOffsetMS == nil || *same.StartOffsetMS != 0 || unknown.StartOffsetMS != nil || unknown.ClockConflict {
+		t.Fatalf("zero offset %+v must differ from missing time %+v", same, unknown)
+	}
+}
+
+func TestSharedDependenciesCountDistinctScopedCallersOnly(t *testing.T) {
+	hop := func(name string) coverageHop {
+		return coverageHop{Service: name, Environment: "prod", Namespace: "shop"}
+	}
+	api, worker, db := hop("api"), hop("worker"), hop("db")
+	staging, unscoped, other := db, worker, db
+	staging.Environment, unscoped.Environment, other.Namespace = "staging", " ", "other"
+	paths := []coveragePath{
+		{TraceID: "one", Hops: []coverageHop{api, db}},
+		{TraceID: "two", Hops: []coverageHop{api, db}},
+		{TraceID: "two", Hops: []coverageHop{worker, db, hop("peer")}, Inferred: true},
+		{TraceID: "two", Hops: []coverageHop{worker, staging}},
+		{TraceID: "two", Hops: []coverageHop{worker, other}},
+		{TraceID: "two", Hops: []coverageHop{unscoped, db}},
+		{TraceID: "two", Hops: []coverageHop{db, db}},
+		{TraceID: "two", Hops: []coverageHop{hop("batch"), db}, Inferred: true},
+	}
+	markSharedDependencies(paths)
+	for i, path := range paths {
+		for j, h := range path.Hops {
+			want := 0
+			if i < 3 && j == 1 {
+				want = 2
+			}
+			if h.SharedCallers != want {
+				t.Fatalf("path %d hop %d: got %d shared callers, want %d", i, j, h.SharedCallers, want)
+			}
+		}
 	}
 }

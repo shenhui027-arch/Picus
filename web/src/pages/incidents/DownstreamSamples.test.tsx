@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { expect, it } from 'vitest';
 import type { ApmCoverage } from '../telemetry/apmApi';
 import { DownstreamSamples } from './DownstreamSamples';
+import { formatDuration } from '../telemetry/common';
 
 async function render(paths: ApmCoverage['paths']) {
   const i18n = createInstance();
@@ -31,6 +32,7 @@ it('keeps observed scope changes and inferred targets tied to their own trace', 
   expect(html).toContain('pathLimited');
   expect(html).toContain('pathCaution');
   expect(html).not.toContain('legacy');
+  expect(html).not.toContain('scopeMissing');
 });
 
 it('does not invent a path from a flat downstream list', async () => {
@@ -40,4 +42,21 @@ it('does not invent a path from a flat downstream list', async () => {
     expect(html).not.toContain('legacy');
     expect(html).not.toContain('trace=');
   }
+});
+
+it('distinguishes simultaneous, missing and conflicting start times and only labels observed dependencies', async () => {
+  const entry = { service: 'checkout', environment: 'prod', namespace: 'shop' };
+  const html = await render([
+    { trace_id: 'abcdef0123456789', hops: [entry, { ...entry, service: 'cart', start_offset_ms: 0 },
+      { ...entry, service: 'orders', shared_callers: 2, start_offset_ms: 12 }] },
+    { trace_id: 'abcdef0123456790', hops: [entry, { service: 'bank' },
+      { ...entry, service: 'inventory', clock_conflict: true }] },
+    { trace_id: 'abcdef0123456791', hops: [entry, { service: 'peer' }], inferred: true },
+  ]);
+  expect(html).toContain('scopeMissing');
+  expect(html).toContain('+' + formatDuration(0));
+  expect(html).toContain('+' + formatDuration(12));
+  expect(html).toMatch(/orders.*sharedDependency.*bank.*timeMissing.*inventory.*clockConflict.*peer/);
+  expect(html.match(/timeMissing/g)).toHaveLength(1);
+  expect(html.match(/sharedDependency/g)).toHaveLength(1);
 });

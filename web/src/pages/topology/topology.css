@@ -465,6 +465,14 @@ html[data-theme='light'] .flow-card {
 }
 
 /* Three-tier semantic zoom detail without inverse font scaling. */
+.picus-flow.flow-zoom-mid .flow-compact-name { display: block; }
+.picus-flow.flow-zoom-mid .flow-lane button > span,
+.picus-flow.flow-zoom-mid .flow-shared-frame span,
+.picus-flow.flow-zoom-mid .flow-capsule { font-size: 16px; }
+.picus-flow.flow-zoom-mid .flow-lane > div > span { font-size: 14px; }
+.picus-flow.flow-zoom-mid .flow-capsule { padding-inline: 4px; }
+.picus-flow.flow-zoom-mid .flow-lane-entry,
+.picus-flow.flow-zoom-mid .flow-full-name,
 .picus-flow.flow-zoom-mid .flow-card-sub,
 .picus-flow.flow-zoom-mid .flow-host-dots,
 .picus-flow.flow-zoom-mid .flow-entry-pill {

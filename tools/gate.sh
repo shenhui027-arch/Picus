@@ -139,6 +139,13 @@ check_lab_preview() {
   node -e '
     const {services} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
     const rc = services.app.image.match(/-rc\.(\d+)$/)?.[1];
+    for (const s of Object.values(services)) {
+      if (s.restart !== "no" || !s.mem_limit || s.memswap_limit !== s.mem_limit || !s.cpus ||
+          !s.logging?.options?.["max-size"] || !s.logging.options["max-file"]) {
+        console.error("预览服务缺少资源限制、按需启动策略或日志轮转", s.container_name);
+        process.exit(1);
+      }
+    }
     if (!rc || Object.values(services).some(s => !s.container_name?.startsWith("picus-rc" + rc + "-"))) {
       console.error("预览容器名称与平台镜像的 RC 版本不一致");
       process.exit(1);

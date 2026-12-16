@@ -297,6 +297,8 @@ SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
        (SELECT count(*) FROM incident_alert_cycles
         WHERE status = 'resolving' AND resolve_after <= now()) AS overdue
 FROM notify_deliveries WHERE status IN ('pending', 'retrying') \gset
+SELECT pg_database_size(current_database()) AS database_bytes \gset
+\echo database_bytes=:database_bytes
 \echo backlog pending=:pending retrying=:retrying oldest_seconds=:oldest_seconds overdue_cycles=:overdue
 \endif
 ROLLBACK;
@@ -349,6 +351,20 @@ SQL
           }')
         fi
         backlog_end=$backlog
+        stage=database_size
+        database_end=$(printf '%s\n' "$result" | awk -F= '
+          /^database_bytes=/ {
+            if (++found > 1 || NF != 2 || $2 !~ /^[1-9][0-9]*$/) exit 1
+            print $2
+          }
+          END { if (!found) exit 1 }
+        ') || { echo 'Missing or invalid database size' >&2; exit 1; }
+        if [ "$round" = 1 ]; then
+          database_start=$database_end
+          database_peak=$database_end
+        elif [ "$database_end" -gt "$database_peak" ]; then
+          database_peak=$database_end
+        fi
       fi
       sample_resources
     fi
@@ -362,7 +378,8 @@ SQL
         if [ "$endurance" = true ]; then
           set -- $backlog_end
           last_sample="last_$resource_line
-last_backlog notifications=$1 oldest_seconds=$2 overdue_cycles=$3"
+last_backlog notifications=$1 oldest_seconds=$2 overdue_cycles=$3
+last_database_bytes=$database_end"
         else
           last_sample="last_$resource_line"
         fi
@@ -398,6 +415,8 @@ last_backlog notifications=$1 oldest_seconds=$2 overdue_cycles=$3"
     fi
     stage=summary
     if [ "$endurance" = true ]; then
+      printf "database_summary samples=%s start_bytes=%s end_bytes=%s peak_bytes=%s delta_bytes=%s\n" \
+        "$round" "$database_start" "$database_end" "$database_peak" "$((database_end - database_start))"
       awk -v start="$backlog_start" -v current="$backlog_end" -v aggregate="$backlog_aggregate" -v samples="$round" 'BEGIN {
         split(start, s)
         split(current, c)

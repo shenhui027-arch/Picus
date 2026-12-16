@@ -56,7 +56,7 @@ export function AuditSection() {
         {log.data && total > 0 && (
           <>
             <TableScroll aria-label={t('title')} className={`motion-base transition-opacity ${stale ? 'opacity-60' : ''}`} aria-busy={stale}>
-              <Table className="min-w-[760px]">
+              <Table className="ui-record-table audit-records min-w-[760px]">
                 <THead>
                   <Tr>
                     <Th className="w-[19%]">{t('columns.at')}</Th>

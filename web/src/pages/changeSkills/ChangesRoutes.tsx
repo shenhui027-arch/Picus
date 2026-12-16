@@ -130,7 +130,7 @@ function ChangeListPage() {
       )}
       {list.data && items.length === 0 && !pastEnd && <EmptyState title={t('change.empty')} />}
       {items.length > 0 && (
-        <Table className="min-w-[780px]">
+        <Table className="ui-record-table change-records min-w-[780px]">
           <THead>
             <Tr>
               <Th>{t('plan.title')}</Th>

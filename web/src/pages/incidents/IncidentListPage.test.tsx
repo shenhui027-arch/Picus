@@ -140,10 +140,12 @@ it('shows the nearest entry even when its incident is outside the listed members
   expect(path).toContain('queue-01 → worker → public-api');
   expect(path).toContain('href="/incidents/84"');
   expect(path).toContain(i18n.t('incidents:group.impactHint'));
+  expect(path).toContain(i18n.t('incidents:group.impactDirection'));
   const direct = detail({ member: 21, path: ['gateway'] });
   expect(direct).toContain('gateway');
   expect(direct).toContain(i18n.t('incidents:group.impactDirect'));
   expect(direct).not.toContain('href=');
+  expect(direct).not.toContain(i18n.t('incidents:group.impactDirection'));
   for (const missing of [null, { member: 21, path: [] }, { member: 21, path: ['db', ' ', 'api'] }]) {
     expect(detail(missing)).toContain(i18n.t('incidents:group.impactUnknown'));
   }

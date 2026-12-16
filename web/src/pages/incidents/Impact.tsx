@@ -378,6 +378,7 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
           {eligible.length > 0 && start != null && start > step
             ? <EntryRanking entries={eligible} start={start} title={title} />
             : <h2 className="m-0 text-sm font-semibold text-fg">{title}</h2>}
+          {paths.some(({ path }) => path.length > 1) && <p className="m-0">{t('group.impactDirection')}</p>}
           {paths.length > 1 && (
             <details className="incident-impact-graph" onToggle={event => setGraphOpen(event.currentTarget.open)}>
               <summary className="cursor-pointer text-accent-fg">{t('group.graph')} · {paths.length}</summary>

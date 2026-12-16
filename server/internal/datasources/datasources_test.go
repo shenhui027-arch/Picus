@@ -121,6 +121,22 @@ func confirmUnbindQuery(items []unboundSource) string {
 	return "confirm_unbind=" + url.QueryEscape(strings.Join(tokens, ","))
 }
 
+func TestSavedAddressOverridesDiscoveryEvenAtTheFallbackURL(t *testing.T) {
+	cfg, err := config.Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(nil, nil, cfg, slog.Default())
+	loki := s.Source("Loki")
+	if !loki.AutoDiscover || loki.URL == "" {
+		t.Fatal("expected a fallback Loki address")
+	}
+	savedSources := s.build(map[string]saved{"loki": {URL: loki.URL}})
+	if sourceNamed(savedSources, "Loki").AutoDiscover || !sourceNamed(savedSources, "Tempo").AutoDiscover {
+		t.Fatal("saving Loki must enable monitoring for Loki alone")
+	}
+}
+
 func TestSavedSettingsApplyAtOnceAndNeverLeakTheSecret(t *testing.T) {
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")

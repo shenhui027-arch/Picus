@@ -150,6 +150,7 @@ func (s *Service) build(rows map[string]saved) []config.Component {
 		c.Name = k.name
 		if r, ok := rows[k.kind]; ok {
 			c.URL, c.PublicURL = r.URL, r.PublicURL
+			c.AutoDiscover = false
 			var secret []byte
 			if r.Secret != nil {
 				var err error
