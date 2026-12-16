@@ -137,6 +137,52 @@ func TestSavedAddressOverridesDiscoveryEvenAtTheFallbackURL(t *testing.T) {
 	}
 }
 
+func TestDiscoveryDoesNotSurviveDisableResetOrAddressChange(t *testing.T) {
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx := t.Context()
+	if _, err := testPool.Exec(ctx, "TRUNCATE datasource_discovery, datasources, audit_log"); err != nil {
+		t.Fatal(err)
+	}
+	load := func(address string) *Service {
+		t.Helper()
+		cfg := config.Config{Components: []config.Component{{Name: "Loki", URL: address, AutoDiscover: true}}}
+		s := New(testPool, nil, cfg, slog.Default())
+		if err := s.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	const endpoint = "http://loki:3100"
+	s := load(endpoint)
+	first := s.Source("Loki")
+	if err := s.ConfirmDiscovery(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if rec := send(s.put, http.MethodPut, "loki", `{"url":"","auth_type":"bearer"}`); rec.Code != http.StatusOK || !s.Source("Loki").Disabled {
+		t.Fatalf("disable: %d", rec.Code)
+	}
+	if rec := send(s.deleteSaved, http.MethodDelete, "loki", ""); rec.Code != http.StatusOK {
+		t.Fatalf("reset: %d", rec.Code)
+	}
+	if err := s.ConfirmDiscovery(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if c := s.Source("Loki"); c.Disabled || !c.AutoDiscover || c.Discovered || load(endpoint).Source("Loki").Discovered {
+		t.Fatal("a late probe reactivated a reset source")
+	}
+	if err := s.ConfirmDiscovery(ctx, s.Source("Loki")); err != nil {
+		t.Fatal(err)
+	}
+	if !load(endpoint).Source("Loki").Discovered {
+		t.Fatal("fresh confirmation was lost")
+	}
+	if load("http://different:3100").Source("Loki").Discovered || load(endpoint).Source("Loki").Discovered {
+		t.Fatal("switching endpoints kept stale discovery state")
+	}
+}
+
 func TestSavedSettingsApplyAtOnceAndNeverLeakTheSecret(t *testing.T) {
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")

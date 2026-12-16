@@ -4,7 +4,9 @@
 package datasources
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -128,15 +130,119 @@ func (s *Service) rows(ctx context.Context, q interface {
 }
 
 func (s *Service) reload(ctx context.Context) error {
-	// Serialize startup reloads with saves and resets.
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
 
-	rows, err := s.rows(ctx, s.pool)
-	if err != nil {
+	var list []config.Component
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, mutationLockSQL); err != nil {
+			return fmt.Errorf("lock datasources: %w", err)
+		}
+		rows, err := s.rows(ctx, tx)
+		if err != nil {
+			return err
+		}
+		list = s.build(rows)
+		return s.restoreDiscovery(ctx, tx, list)
+	}); err != nil {
 		return err
 	}
-	list := s.build(rows)
+	s.current.Store(&list)
+	return nil
+}
+
+func (s *Service) restoreDiscovery(ctx context.Context, tx pgx.Tx, list []config.Component) error {
+	rows, err := tx.Query(ctx, `SELECT kind, endpoint_hash FROM datasource_discovery`)
+	if err != nil {
+		return fmt.Errorf("list discovered datasources: %w", err)
+	}
+	defer rows.Close()
+
+	var stale []string
+	for rows.Next() {
+		var kind string
+		var storedHash []byte
+		if err := rows.Scan(&kind, &storedHash); err != nil {
+			return fmt.Errorf("read discovered datasource: %w", err)
+		}
+		name, known := nameOf(kind)
+		i := slices.IndexFunc(list, func(c config.Component) bool { return c.Name == name })
+		if known && i >= 0 {
+			hash := endpointHash(list[i])
+			if hash != nil && bytes.Equal(hash, storedHash) {
+				list[i].Discovered = true
+				continue
+			}
+		}
+		stale = append(stale, kind)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list discovered datasources: %w", err)
+	}
+	if len(stale) > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM datasource_discovery WHERE kind = ANY($1)`, stale); err != nil {
+			return fmt.Errorf("remove stale datasource discovery: %w", err)
+		}
+	}
+	return nil
+}
+
+func endpointHash(c config.Component) []byte {
+	if !c.AutoDiscover || c.URL == "" {
+		return nil
+	}
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return nil
+	}
+	u.User = nil
+	u.RawQuery, u.ForceQuery = "", false
+	u.Fragment, u.RawFragment = "", ""
+	hash := sha256.Sum256([]byte(u.String()))
+	return hash[:]
+}
+
+// ConfirmDiscovery records the first successful probe of a still-current implicit source.
+func (s *Service) ConfirmDiscovery(ctx context.Context, c config.Component) error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+
+	list := s.Components()
+	i := slices.IndexFunc(list, func(item config.Component) bool { return item.Name == c.Name })
+	if i < 0 {
+		return nil
+	}
+	current := list[i]
+	if current.URL != c.URL || current.Revision != c.Revision || current.Discovered {
+		return nil
+	}
+	hash := endpointHash(current)
+	if hash == nil {
+		return nil
+	}
+	if s.pool != nil {
+		kind := kinds[i].kind
+		var overridden bool
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, mutationLockSQL); err != nil {
+				return fmt.Errorf("lock datasources: %w", err)
+			}
+			// Another replica may have saved an override while this probe was in flight.
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM datasources WHERE kind = $1)`, kind).Scan(&overridden); err != nil || overridden {
+				return err
+			}
+			_, err := tx.Exec(ctx, `INSERT INTO datasource_discovery (kind, endpoint_hash)
+				VALUES ($1, $2)
+				ON CONFLICT (kind) DO UPDATE SET
+					endpoint_hash = EXCLUDED.endpoint_hash, first_seen_at = EXCLUDED.first_seen_at
+				WHERE datasource_discovery.endpoint_hash <> EXCLUDED.endpoint_hash`, kind, hash)
+			return err
+		})
+		if err != nil || overridden {
+			return err
+		}
+	}
+	list[i].Discovered = true
 	s.current.Store(&list)
 	return nil
 }
@@ -151,6 +257,7 @@ func (s *Service) build(rows map[string]saved) []config.Component {
 		if r, ok := rows[k.kind]; ok {
 			c.URL, c.PublicURL = r.URL, r.PublicURL
 			c.AutoDiscover = false
+			c.Disabled = r.URL == "" && r.GrafanaUID == ""
 			var secret []byte
 			if r.Secret != nil {
 				var err error
@@ -334,6 +441,15 @@ func (s *Service) mutate(ctx context.Context, kind, address string, confirmed *s
 		return Source{}, err
 	}
 	list := s.build(rows)
+	for i, k := range kinds {
+		list[i].Revision = s.Source(k.name).Revision
+		if k.kind == kind || slices.ContainsFunc(unbound, func(item unboundSource) bool { return item.Kind == k.kind }) {
+			list[i].Revision++
+		}
+	}
+	if err := s.restoreDiscovery(ctx, tx, list); err != nil {
+		return Source{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Source{}, err
 	}

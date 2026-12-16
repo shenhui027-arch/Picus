@@ -34,15 +34,14 @@ type Server struct {
 	consoleGzip consoleGzipCache
 	log         *slog.Logger
 
-	pingDatabase  func(context.Context) error
-	probeClient   *http.Client
-	componentList func() []config.Component // what the status list probes
+	pingDatabase    func(context.Context) error
+	probeClient     *http.Client
+	componentSource ComponentSource
 }
 
 // New builds the handler. pingDatabase reports whether the database answers; it backs the component status list.
 func New(authService *auth.Service, cfg config.Config, version string, console fs.FS, log *slog.Logger, pingDatabase func(context.Context) error, modules ...Module) http.Handler {
 	s := &Server{auth: authService, cfg: cfg, version: version, console: console, log: log, pingDatabase: pingDatabase, probeClient: &http.Client{CheckRedirect: NoRedirect}}
-	s.componentList = func() []config.Component { return cfg.Components }
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -59,7 +58,7 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	router := &Router{mux: mux, authenticate: s.requireUser, public: true, tokenScopes: make(map[string]string)}
 	for _, module := range modules {
 		if source, ok := module.(ComponentSource); ok {
-			s.componentList = source.Components
+			s.componentSource = source
 		}
 		module.Register(router)
 	}

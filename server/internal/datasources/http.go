@@ -111,7 +111,7 @@ func kindOf(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 // draftOf reads and checks the form body, and cleans the addresses: the address first, then the
-// sign-in, so an error names the first thing to fix. An empty address means "not configured",
+// sign-in, so an error names the first thing to fix. Saving an empty address disables the source,
 // unless needURL (a test has nothing to probe without one). A body without auth_type means no sign-in.
 func draftOf(w http.ResponseWriter, r *http.Request, kind string, needURL bool) (Draft, bool) {
 	var d Draft
@@ -139,6 +139,9 @@ func draftOf(w http.ResponseWriter, r *http.Request, kind string, needURL bool) 
 	if needURL && d.URL == "" {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.url_required", "请填写地址")
 		return d, false
+	}
+	if d.URL == "" {
+		return Draft{AuthType: "none"}, true
 	}
 	if kind != "grafana" {
 		d.PublicURL = "" // only Grafana is opened by the browser
