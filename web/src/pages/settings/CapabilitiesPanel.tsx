@@ -82,7 +82,7 @@ function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }
     </span>
   ) : null;
   return (
-    <section className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-panel-2 bg-bg/40 ${panelHeightClass('xs', 'sm')}`}>
+    <section className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-panel-2 bg-bg/40 ${present.length ? panelHeightClass('xs', 'sm') : ''}`}>
       <header className="flex shrink-0 items-center gap-2 border-b border-panel-2/60 px-3 py-2.5">
         <span className="font-semibold">{t(`caps.object.${object.object}`)}</span>
         <StatusPill tone={statusTone[object.status]}>{t(`caps.status.${object.status}`)}</StatusPill>
@@ -95,24 +95,26 @@ function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }
           </Tooltip>
         )}
       </header>
-      <ScrollFade surface="bg" contentClassName="gap-2 px-3 py-2.5">
-        {/* A probe that failed as a whole says so once, above the cards. */}
-        {object.reason_code && !caps.error && <p className="text-xs text-bad-text">{errorText(object.reason_code, object.reason_params, t('caps.status.failed'))}</p>}
-        {present.length > 0 && (
-          <ul className="flex flex-wrap gap-1">
-            {present.map(series => {
-              const meaning = seriesMeaning(series, tTelemetry);
-              return (
-                <Tooltip key={series.name} content={meaning} disabled={!meaning}>
-                  <li tabIndex={0} className="min-w-0 max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11px] leading-5 text-code-fg">
-                    {series.name}
-                  </li>
-                </Tooltip>
-              );
-            })}
-          </ul>
-        )}
-      </ScrollFade>
+      {(present.length > 0 || (object.reason_code && !caps.error)) && (
+        <ScrollFade surface="bg" contentClassName="gap-2 px-3 py-2.5">
+          {/* A probe that failed as a whole says so once, above the cards. */}
+          {object.reason_code && !caps.error && <p className="text-xs text-bad-text">{errorText(object.reason_code, object.reason_params, t('caps.status.failed'))}</p>}
+          {present.length > 0 && (
+            <ul className="flex flex-wrap gap-1">
+              {present.map(series => {
+                const meaning = seriesMeaning(series, tTelemetry);
+                return (
+                  <Tooltip key={series.name} content={meaning} disabled={!meaning}>
+                    <li tabIndex={0} className="min-w-0 max-w-full truncate rounded bg-panel-2 px-1.5 font-mono text-[11px] leading-5 text-code-fg">
+                      {series.name}
+                    </li>
+                  </Tooltip>
+                );
+              })}
+            </ul>
+          )}
+        </ScrollFade>
+      )}
       {missing.length > 0 && (
         <div className="shrink-0 border-t border-panel-2/60 px-3 py-1.5">
           <Tooltip content={<ul className="flex flex-col gap-0.5">{missing.map(series => <li key={series.name}><span className="font-mono">{series.name}</span> {seriesMeaning(series, tTelemetry)}</li>)}</ul>}>
