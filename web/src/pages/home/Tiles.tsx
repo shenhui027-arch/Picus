@@ -4,13 +4,13 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { ComponentStatus } from '../../lib/session';
-import { Count, Swap } from '../../ui';
+import { Count, Swap, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useRestartSummary } from '../restarts/api';
 import type { HomeAssets, HomeTodo } from './api';
 import type { Situation } from './situation';
 
-type Note = { text: string; tone?: 'bad' | 'warn' | 'quiet' } | null;
+type Note = { text: string; tone?: 'bad' | 'warn' | 'quiet'; inline?: boolean } | null;
 const noteColor = { bad: 'text-bad-text', warn: 'text-warn', quiet: 'text-muted' };
 
 const ink = { bad: 'text-bad-text', warn: 'text-warn', accent: 'text-accent-text', neutral: 'text-fg' };
@@ -24,7 +24,9 @@ function Tile({ to, label, value, total, note, tone = 'neutral' }: {
   tone?: keyof typeof ink;
 }) {
   const { t } = useTranslation('home');
-  const shownNote: Note = value === null ? { text: t('loadFailed'), tone: 'warn' } : note ?? null;
+  // Keep data quality warnings visible. The breakdown belongs to the whole tile.
+  const warning = value === null ? t('loadFailed') : note?.inline ? note.text : null;
+  const detail = typeof value === 'number' && note && !note.inline ? note : null;
   const body = (
     <>
       <span className="watch-metric-name">
@@ -38,14 +40,19 @@ function Tile({ to, label, value, total, note, tone = 'neutral' }: {
             {value === null ? '—' : <Count value={value} />}
             {total !== undefined && value !== null && <span className="text-sm font-normal text-muted"> / <Count value={total} /></span>}
           </span>}
-        {shownNote && <Swap token={shownNote.text} className={cx('text-xs', noteColor[shownNote.tone ?? 'quiet'])}>{shownNote.text}</Swap>}
+        {warning && <Swap token={warning} className="text-xs text-warn">{warning}</Swap>}
       </span>
     </>
   );
   const frame = cx('watch-tile group', to && 'motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:-outline-offset-2');
-  if (!to) return <div className={frame}>{body}</div>;
-  if (to.startsWith('#')) return <a href={to} className={frame}>{body}</a>;
-  return <Link to={to} className={frame}>{body}</Link>;
+  const tile = !to ? <div className={frame} tabIndex={detail ? 0 : undefined}>{body}</div>
+    : to.startsWith('#') ? <a href={to} className={frame}>{body}</a>
+    : <Link to={to} className={frame}>{body}</Link>;
+  return (
+    <Tooltip disabled={!detail} content={detail && <span className={noteColor[detail.tone ?? 'quiet']}>{detail.text}</span>}>
+      {tile}
+    </Tooltip>
+  );
 }
 
 export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
@@ -69,7 +76,8 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
   const hostValue = hosts ? (hosts.state === 'ok' ? hosts.ok + hosts.warn : hosts.state === 'absent' ? t('assets.absent') : null) : assets.isError ? null : undefined;
   const hostsTo = hosts?.state === 'absent' ? '/settings/edge' : hosts && hosts.warn + hosts.bad > 0 ? '/devices?health=abnormal' : '/devices';
   const hostsUnknownMajority = hosts?.state === 'ok' && (hosts.health === 'unknown_majority' || (hosts.total > 0 && hosts.unknown > hosts.total / 2));
-  const hostsNote = assets.isError || hosts?.stale ? { text: t('notes.previous'), tone: 'warn' as const }
+  const previous = { text: t('notes.previous'), inline: true };
+  const hostsNote = assets.isError || hosts?.stale ? previous
     : hosts?.state === 'ok' && (hosts.bad + hosts.warn > 0 || hostsUnknownMajority)
     ? {
         text: [
@@ -88,7 +96,6 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
   const unknown = state === 'denied' ? t('coverage.denied') : state === 'failed' ? null : state === 'loading' ? undefined : t('notes.unknownCount');
   const count = (value: number | undefined) => value === undefined || state === 'loading' || (!value && !stale && state === 'disconnected') ? unknown : value;
   const recorded = status.limited && state !== 'loading' && state !== 'disconnected' ? { text: t('notes.recorded') } : null;
-  const previous = { text: t('notes.previous'), tone: 'warn' as const };
   let last: ReactNode;
   if (viewer) {
     const list = components.data;
@@ -121,7 +128,7 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
         tone={typeof todoValue === 'number' && todoValue > 0 ? 'accent' : 'neutral'}
         note={
           todo.isError ? previous : failed
-            ? { text: t('notes.partial'), tone: 'warn' }
+            ? { text: t('notes.partial'), inline: true }
             : approvals > 0
               ? { text: t('notes.approvals', { count: approvals }) }
               : todoIncidents > 0

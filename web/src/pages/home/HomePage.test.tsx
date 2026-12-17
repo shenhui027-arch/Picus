@@ -50,6 +50,18 @@ it('separates webhook intake, server probes and read-only access from a verified
   expect(render()).toContain(home.coverage.empty);
 });
 
+it('keeps the summary focused on counts without hiding stale readings', () => {
+  const data = { ...empty, total: 1, by_severity: { P2: 1 } };
+  const summary = (stale: boolean) => render({ data: { ...data, stale }, configured: false })
+    .split('class="watch-metrics"')[1].split('<section')[0];
+  const current = summary(false);
+  expect(current).toContain('href="/incidents"');
+  expect(current).toContain('href="/incidents?view=alerts"');
+  expect(current).not.toContain('1 P2');
+  expect(current).not.toContain(home.notes.recorded);
+  expect(summary(true)).toContain(home.notes.previous);
+});
+
 it('keeps known faults and follows the selected incident when logs are missing', () => {
   const items: HomeIncidents['items'] = [1, 2].map(id => ({
     group_key: '', group_id: id, description: '', status: 'firing', assignee_name: '', alert_count: 1, last_seen_at: '2026-01-02T10:05:00Z',
