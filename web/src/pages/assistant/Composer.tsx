@@ -1,5 +1,5 @@
 import { PopoverAnchor } from '@radix-ui/react-popover';
-import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, ScrollText, Server, Siren, Square, Table2, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useId, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -12,6 +12,7 @@ import { ContextRing } from './ContextRing';
 import { ModelPicker } from './ModelPicker';
 import { filterTemplates, SlashTemplateMenu, TemplateChip, TemplateToolbarButton } from './TemplatePicker';
 import type { ModelOption } from './api';
+import type { FollowupSelection } from './a2ui/followup';
 import type { ChatVariant } from './Chat';
 import type { Reasoning, Usage } from './types';
 
@@ -166,6 +167,26 @@ function SubjectChip({ subject, previous, onDismiss, trailing }: { subject: Page
   );
 }
 
+function SelectionChip({ selection, clear }: { selection: FollowupSelection; clear: () => void }) {
+  const { t } = useTranslation('assistant');
+  const Icon = selection.ref.kind === 'table' ? Table2 : ChartLine;
+  const source = [selection.label, selection.detail].filter(Boolean).join(' · ');
+  return (
+    <span className="ui-swap inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border border-line bg-panel-2/70 pl-2 pr-0.5 text-xs">
+      <Icon size={13} aria-hidden className="shrink-0 text-accent-fg" />
+      <Tooltip content={source}>
+        <span role="status" className="min-w-0 truncate font-medium">{source}</span>
+      </Tooltip>
+      <Tooltip content={t('followup.remove')}>
+        <button type="button" aria-label={t('followup.remove')} onClick={clear}
+          className="motion-fast grid size-6 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-line hover:text-fg">
+          <X size={12} aria-hidden />
+        </button>
+      </Tooltip>
+    </span>
+  );
+}
+
 export interface ComposerSettings {
   modelId: number | null;
   reasoning: Reasoning;
@@ -193,6 +214,8 @@ export function Composer({
   subject = null,
   lastSubject = null,
   onDismissSubject,
+  selection,
+  onClearSelection,
   templates,
   template = null,
   onTemplateChange,
@@ -226,6 +249,8 @@ export function Composer({
   subject?: PageSubject | null;
   lastSubject?: PageSubject | null;
   onDismissSubject?: () => void;
+  selection?: FollowupSelection;
+  onClearSelection?: () => void;
   templates?: PageTemplate[];
   template?: PageTemplate | null;
   onTemplateChange?: (template: PageTemplate | null) => void;
@@ -308,20 +333,22 @@ export function Composer({
               inputRef.current?.focus();
             }) : undefined
           }
-          trailing={
-            template ? (
-              <TemplateChip
-                template={template}
-                onDismiss={
-                  onTemplateChange &&
-                  (() => {
-                    onTemplateChange(null);
-                    inputRef.current?.focus();
-                  })
-                }
-              />
-            ) : undefined
-          }
+          trailing={(selection || template) && (
+            <>
+              {selection && (
+                <SelectionChip selection={selection} clear={() => {
+                  onClearSelection?.();
+                  inputRef.current?.focus({ preventScroll: true });
+                }} />
+              )}
+              {template && (
+                <TemplateChip template={template} onDismiss={onTemplateChange && (() => {
+                  onTemplateChange(null);
+                  inputRef.current?.focus();
+                })} />
+              )}
+            </>
+          )}
         />
         {busy && onSteer && (
           <div role="status" className="ui-reveal flex items-center gap-2 border-b border-panel-2 bg-bg/40 px-4 py-1.5 text-[11.5px] text-muted">
@@ -357,7 +384,7 @@ export function Composer({
             rows={1}
             value={draft}
             disabled={missing}
-            placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t('composer.placeholder')}
+            placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t(selection ? 'followup.placeholder' : 'composer.placeholder')}
             style={{ outline: 'none' }}
             onChange={event => {
               setDismissedDraft(null);

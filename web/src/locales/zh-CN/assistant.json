@@ -50,7 +50,18 @@
     "toBottom": "回到底部",
     "disclaimer": "由模型生成，结论需人工确认。"
   },
+  "followup": {
+    "remove": "移除追问选区",
+    "placeholder": "想了解所选数据的什么情况？",
+    "table": "回复 #{{message}} · 表格 {{component}}",
+    "chart": "回复 #{{message}} · 图表 {{component}}",
+    "step": "步骤 #{{id}}",
+    "rowCount": "已选 {{count}} 行",
+    "rows": "第 {{rows}} 行"
+  },
   "errors": {
+    "selection_invalid": "选区无效或原回复已不可用，请重新选择。",
+    "selection_too_large": "选区内容过多，请减少选中行或缩短时间范围。",
     "no_stream": "服务器没有返回数据流",
     "no_model": "暂无可用模型",
     "too_many": "同时进行的回复太多，请等其中一个结束",

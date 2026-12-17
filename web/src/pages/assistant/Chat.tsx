@@ -10,6 +10,7 @@ import { useIsAdmin } from '../../lib/session';
 import { Button, buttonClass, EmptyState, IconButton, SkeletonRows, Tooltip, toast } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import type { PageTemplate } from '../reports/types';
+import type { FollowupRef, FollowupSelection } from './a2ui/followup';
 import { Composer, type ComposerSettings } from './Composer';
 import { ContextPanel } from './ContextPanel';
 import { ConvertReportDialog } from './ConvertReportDialog';
@@ -84,6 +85,13 @@ interface LiveState {
 interface Pending {
   key: string;
   text: string;
+  selection?: FollowupRef;
+}
+
+interface ComposerDraft {
+  text: string;
+  selection?: FollowupSelection;
+  template?: PageTemplate | null;
 }
 
 const retryable = new Set(['failed', 'stopped', 'limit']);
@@ -162,8 +170,24 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   const templatesQuery = usePageTemplates(true, 'assistant');
   const templateItems = templatesQuery.data?.items ?? [];
 
-  const [draft, setDraft] = useState('');
-  const [selectedTemplate, setSelectedTemplate] = useState<PageTemplate | null>(null);
+  // Keep unsent text and its source together, scoped to this chat and conversation.
+  const [drafts, setDrafts] = useState(() => new Map<string | undefined, ComposerDraft>());
+  const { text: draft, selection, template: selectedTemplate } = drafts.get(id) ?? { text: '' };
+  const updateDraft = useCallback((change: (current: ComposerDraft) => ComposerDraft, target = id) => {
+    setDrafts(previous => {
+      const next = new Map(previous);
+      const value = change(previous.get(target) ?? { text: '' });
+      if (value.text || value.selection || value.template) next.set(target, value);
+      else next.delete(target);
+      return next;
+    });
+  }, [id]);
+  function setDraft(value: string | ((text: string) => string)) {
+    updateDraft(current => ({ ...current, text: typeof value === 'string' ? value : value(current.text) }));
+  }
+  function setSelectedTemplate(template: PageTemplate | null) {
+    updateDraft(current => ({ ...current, template }));
+  }
   const [convertState, setConvertState] = useState<{ open: boolean; messageId?: number }>({ open: false });
   const [liveState, setLiveState] = useState<LiveState | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -191,6 +215,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // The conversation on screen as of the latest render, for a send that was waiting meanwhile.
   const idRef = useRef(id);
   idRef.current = id;
+  const selectSource = useCallback((source: FollowupSelection | null) => {
+    if (!id || idRef.current !== id) return;
+    updateDraft(current => ({ ...current, selection: source ?? undefined }));
+    setSendError(null);
+    if (source && !source.ref.rows?.length) inputRef.current?.focus({ preventScroll: true });
+  }, [id, updateDraft, inputRef]);
   // Counts sends; a send whose number is no longer the current one has lost the view (the reader moved on,
   // or sent again) and must not touch what is on screen.
   const opRef = useRef(0);
@@ -246,9 +276,10 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     }
     // Another stored conversation answers with its own model, and the last one's error is not about it;
     // a conversation that a send has just created keeps what it was sent with.
-    if (id !== undefined && sendingRef.current !== id) {
-      setPicked(null);
+    if (sendingRef.current !== id) {
+      if (id !== undefined) setPicked(null);
       setSendError(null);
+      setNoModel(false);
     }
     if (id === undefined && strandedRef.current) {
       const text = strandedRef.current;
@@ -273,7 +304,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   useEffect(() => {
     if (!prompt || prompt.seq === placedRef.current) return;
     placedRef.current = prompt.seq;
-    setDraft(prompt.text);
+    updateDraft(current => ({ ...current, text: prompt.text, selection: undefined }));
     const element = inputRef.current;
     if (!element) return;
     element.focus({ preventScroll: true });
@@ -303,7 +334,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   const ours = busy && (sendingRef.current === 'pending' || sendingRef.current === id);
   let tail: Message[] = [];
   if (live) tail = answering ? [live.assistant] : [live.user, live.assistant];
-  else if (ours && pending) tail = pending.text ? [placeholder(-1, 'user', pending.text), placeholder(-2, 'assistant', '')] : [placeholder(-2, 'assistant', '')];
+  else if (ours && pending) tail = pending.text ? [{ ...placeholder(-1, 'user', pending.text), selection: pending.selection }, placeholder(-2, 'assistant', '')] : [placeholder(-2, 'assistant', '')];
   const messages: ShownMessage[] = [...stored, ...tail].map(message => ({
     message,
     key: message.id === -1 ? `${pending?.key}-u` : message.id === -2 ? `${pending?.key}-a` : keysRef.current.get(message.id),
@@ -401,7 +432,10 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   /** Sends `text`, answers a question with `answer`, or with neither retries the last reply; all stream the same way. */
   async function reply(text: string | null, answer?: Answering, uiAction = false) {
     const lang = i18n.resolvedLanguage ?? 'zh-CN';
-    const activeTpl = text !== null && !answer && !uiAction ? selectedTemplate : null;
+    if (working || sendingRef.current !== null) return;
+    const manual = text !== null && !answer && !uiAction;
+    const activeTpl = manual ? selectedTemplate : null;
+    const source = manual ? selection : undefined;
     const outgoingText = text;
     setSendError(null);
     setNoModel(false);
@@ -413,14 +447,11 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     sendingRef.current = id ?? 'pending';
     steersRef.current = [];
     const key = `out-${++sentCount.current}`;
-    setPending({ key, text: outgoingText ?? '' });
+    setPending({ key, text: outgoingText ?? '', selection: source?.ref });
     if (answer) setAnswering(answer);
     else if (text === null) setReplacing(retryId);
     // What the reader did with an interface block leaves what they are typing alone.
-    else if (!uiAction) {
-      setDraft('');
-      setSelectedTemplate(null);
-    }
+    else if (manual) updateDraft(() => ({ text: '' }));
     follow.toBottom();
     let convId = id;
     // The reply's message, once the server has started it.
@@ -432,7 +463,8 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       language: lang,
       ...(activeTpl ? { template_key: activeTpl.key } : {}),
     };
-    const context: ReplyContext | undefined = !answer && !uiAction && text !== null && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
+    const context: ReplyContext | undefined = manual && !source && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
+    if (source) options.selection = source.ref;
     if (context) options.context = context;
     try {
       if (convId === undefined) {
@@ -451,6 +483,14 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
         // Set before moving there so the id change is not mistaken for the reader leaving.
         sendingRef.current = convId;
         enterRef.current = { id: convId, after: 0 };
+        const createdId = convId;
+        setDrafts(previous => {
+          const next = new Map(previous);
+          const first = next.get(undefined);
+          if (first) next.set(createdId, first);
+          next.delete(undefined);
+          return next;
+        });
         onOpen(convId);
       }
       const target = convId;
@@ -482,12 +522,22 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       if (mine() && !controller.signal.aborted) {
         if (error instanceof ApiError && error.code === replyCodes.noModel) setNoModel(true);
         else setSendError(error instanceof ApiError ? error.message : t('page.sendFailed'));
-        // Nothing was accepted: give the text back so it is not lost.
-        if (replyId === null && text !== null && !uiAction) setDraft(current => (current === '' ? text : current));
         // Answered elsewhere, skipped or expired meanwhile: show the card as it is now.
         if (replyId === null && answer && convId !== undefined) void client.invalidateQueries({ queryKey: conversationKey(convId) });
       }
     } finally {
+      // A refusal or a stream that ended before start never acknowledged this draft.
+      if (manual && replyId === null && !controller.signal.aborted && mine()) {
+        updateDraft(current => ({
+          text: current.text && current.text !== draft ? [draft, current.text].join('\n') : draft,
+          selection: current.selection ?? source,
+          template: current.template ?? activeTpl,
+        }), convId);
+      } else if (source && replyId === null && idRef.current !== convId) {
+        // Navigation canceled the request. Never overwrite a newer draft or populate the new chat.
+        updateDraft(current => current.text || current.selection || current.template ? current
+          : { text: draft, selection: source, template: activeTpl }, convId);
+      }
       if (convId !== undefined && replyId !== null) {
         // The server's copy is the truth; the streamed one stays on screen (and the reply counts as
         // running) until the server has stored how it ended.
@@ -499,7 +549,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
         const unused = unusedSteers(steersRef.current, liveRef.current?.live.assistant.steps ?? []);
         steersRef.current = [];
         // Back in front of whatever is being typed now, so neither is lost.
-        if (unused.length > 0) setDraft(current => [...unused, current.trim()].filter(Boolean).join('\n'));
+        if (unused.length > 0) updateDraft(current => ({ ...current, text: [...unused, current.text.trim()].filter(Boolean).join('\n') }), convId);
         setLiveState(null);
         setPending(null);
         setReplacing(null);
@@ -550,7 +600,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   }
 
   function pick(question: string) {
-    setDraft(question);
+    updateDraft(current => ({ ...current, text: question, selection: undefined }));
     inputRef.current?.focus();
   }
 
@@ -559,8 +609,11 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   const title = detail.data?.conversation.title || t('newConversation');
   const canNew = id !== undefined || draft !== '';
   const startNew = () => {
-    setDraft('');
-    setSelectedTemplate(null);
+    setDrafts(previous => {
+      const next = new Map(previous);
+      next.delete(undefined);
+      return next;
+    });
     setConvertState({ open: false });
     setSendError(null);
     onOpen(undefined);
@@ -631,6 +684,8 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
         answering={answering}
         onAnswer={working ? undefined : answerOne}
         onUiAction={working ? undefined : sendUiAction}
+        selection={selection}
+        onSelect={working || missing || !model || detail.data?.conversation.id !== Number(id) ? undefined : selectSource}
         compactions={detail.data?.compactions}
         onConvertMessage={canConvert ? (messageId => setConvertState({ open: true, messageId })) : undefined}
         onReusePrompt={pick}
@@ -724,8 +779,10 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
                 if (next.reasoning !== undefined) setReasoningPick(next.reasoning);
                 if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
               }}
-              subject={subject}
-              lastSubject={lastSubject}
+              selection={selection}
+              onClearSelection={() => selectSource(null)}
+              subject={selection ? null : subject}
+              lastSubject={selection ? null : lastSubject}
               onDismissSubject={onDismissSubject}
               templates={templateItems}
               template={selectedTemplate}
@@ -735,7 +792,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
               onSend={() => void reply(draft.trim())}
               onOpenTools={() => showContext(true, true)}
               onStop={stop}
-              onSteer={busy ? steer : undefined}
+              onSteer={busy && !selection && !(pending?.selection && !live) ? steer : undefined}
             />
             {centered && !missing && <Examples onPick={pick} />}
           </div>

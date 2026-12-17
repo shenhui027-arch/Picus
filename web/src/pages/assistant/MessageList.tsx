@@ -2,13 +2,14 @@ import { ChevronRight, CircleAlert, CircleStop, FileText, MousePointerClick, Rot
 import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PicusMark } from '../../app/PicusMark';
-import { formatRecent } from '../../lib/format';
+import { formatClock, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Button, CopyButton, Expand } from '../../ui';
+import { Button, CopyButton, Expand, Tooltip } from '../../ui';
 import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
 import { byMessage, type Feedback } from '../feedback/state';
-import { A2uiReplyContext } from './a2ui/context';
+import type { FollowupRef, FollowupSelection } from './a2ui/followup';
+import { A2uiReplyContext, type A2uiReply } from './a2ui/context';
 import { parseAction } from './a2ui/format';
 import { isShowUi, ShownUi } from './a2ui/ShownUi';
 import type { Compaction } from './api';
@@ -91,12 +92,31 @@ function ActionBubble({ content }: { content: string }) {
   );
 }
 
+function SelectionSource({ source, timezone }: { source: FollowupRef; timezone?: string }) {
+  const { t } = useTranslation('assistant');
+  const rows = source.rows?.map(row => row + 1);
+  const range = source.from_ms != null && source.to_ms != null
+    ? t('subject.range', { from: formatClock(source.from_ms, timezone, true), to: formatClock(source.to_ms, timezone, true) })
+    : null;
+  const label = t(`followup.${source.kind}`, { message: source.message_id, component: source.component_id });
+  const detail = rows?.length ? t('followup.rows', { rows: rows.join(', ') }) : range;
+  const compact = rows && rows.length > 8 ? t('followup.rowCount', { count: rows.length }) : detail;
+  return (
+    <Tooltip content={[label, t('followup.step', { id: source.step_id }), detail].filter(Boolean).join(' · ')}>
+      <span tabIndex={0} className="max-w-[85%] rounded text-end text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+        {label}{compact && <> · {compact}</>}
+      </span>
+    </Tooltip>
+  );
+}
+
 const UserMessage = memo(function UserMessage({ message, timezone }: { message: Message; timezone: string | undefined }) {
   // Re-rendered on a language change: the time is worded in the chosen language.
   useTranslation();
-  const isAction = parseAction(message.content) !== null;
+  const isAction = !message.selection && parseAction(message.content) !== null;
   return (
     <div className="assistant-user">
+      {message.selection && <SelectionSource source={message.selection} timezone={timezone} />}
       {isAction ? (
         <ActionBubble content={message.content} />
       ) : (
@@ -160,13 +180,15 @@ function buildMessageLookup(message: Message, conversationByRef: Map<string, Ste
   return { byRef };
 }
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, historical, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, onReusePrompt }: {
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, selection, onSelect, historical, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, onReusePrompt }: {
   message: Message; timezone: string | undefined; live: boolean; livePageState?: PagePublishState; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
   onAnswer?: AnswerQuestion;
   /** Given while what the reader does with an interface block can be sent. */
   onUiAction?: (content: string) => void;
+  selection?: FollowupSelection;
+  onSelect?: A2uiReply['onSelect'];
   historical: boolean;
   /** Given once the conversation is stored: its replies take feedback. */
   conversationId?: number;
@@ -179,7 +201,12 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   const { t } = useTranslation('assistant');
 
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
-  const ui = useMemo(() => ({ onAction: historical || live ? undefined : onUiAction, timezone, historical }), [onUiAction, timezone, historical, live]);
+  const ui = useMemo<A2uiReply>(() => {
+    const reply = { onAction: historical || live ? undefined : onUiAction, timezone, historical };
+    if (!onSelect || !conversationId || live || message.status !== 'complete' || !Number.isSafeInteger(message.id) || message.id <= 0 ||
+        !message.steps?.some(step => Number.isSafeInteger(step.id) && step.id > 0 && isShowUi(step))) return reply;
+    return { ...reply, messageId: message.id, selection, onSelect };
+  }, [onUiAction, timezone, historical, live, onSelect, conversationId, message, selection]);
   const pages = message.pages ?? [];
   const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
   const publishFailure = pageFailureReason(message);
@@ -295,6 +322,8 @@ export function MessageList({
   answering,
   onAnswer,
   onUiAction,
+  selection,
+  onSelect,
   compactions,
   conversationId,
   onConvertMessage,
@@ -317,6 +346,8 @@ export function MessageList({
   onAnswer?: AnswerQuestion;
   /** Sends what the reader did with an interface block; absent while a reply is being written. */
   onUiAction?: (content: string) => void;
+  selection?: FollowupSelection;
+  onSelect?: A2uiReply['onSelect'];
   /** Where older turns were summarized for the model; each is a divider after the last message it covers. */
   compactions?: Compaction[];
   /** The stored conversation the messages are of; undefined while it is a new one. */
@@ -384,6 +415,8 @@ export function MessageList({
                   onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
                   historical={message !== messages.at(-1)?.message}
                   onUiAction={onUiAction}
+                  selection={selection?.ref.message_id === message.id ? selection : undefined}
+                  onSelect={onSelect}
                   conversationId={conversationId}
                   feedback={feedbackOf.get(message.id) ?? null}
                   conversationByRef={conversationByRef}
