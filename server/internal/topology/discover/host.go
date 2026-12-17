@@ -316,7 +316,8 @@ func sameListenerService(a, b *edgeproto.ServiceIdentity) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return *a == *b
+	// Export destinations can vary across workers sharing the same listener.
+	return a.Name == b.Name && a.Namespace == b.Namespace && a.Environment == b.Environment && a.Source == b.Source
 }
 
 type recognized struct {

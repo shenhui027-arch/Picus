@@ -11,17 +11,13 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// The OpenTelemetry identity of a process, from its environment, so the server can tell which
-// process or container a traced service runs in. Of /proc/<pid>/environ only two variables are
-// looked at, OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES; every other entry is skipped
-// unread, and nothing of the file is logged, kept or reported beyond the parsed identity. Reading
-// another user's environ takes the same CAP_SYS_PTRACE as resolving its sockets; a process that
-// cannot be read or has gone is skipped.
+// A process's OpenTelemetry identity tells the server where a traced service runs. From
+// /proc/<pid>/environ the Edge reads OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES and the four
+// OTLP endpoint settings. It reports only the parsed identity and sanitized endpoint authorities.
+// Reading another user's environ takes the same CAP_SYS_PTRACE as resolving its sockets.
 //
-// A JVM may be given its identity as system properties instead, as OpenTelemetry's Java agent
-// reads them: -Dotel.service.name and -Dotel.resource.attributes among the JVM's options, each
-// taking precedence over its environment variable. Only those two options are taken from the
-// command line.
+// For Java processes, the corresponding OpenTelemetry system properties among the JVM options
+// take precedence over their matching environment variables.
 
 const (
 	// environLimit is how much of one environ file is read; entries past it are not seen.
@@ -61,10 +57,14 @@ func (s *serviceIdentities) of(pid int32) *edgeproto.ServiceIdentity {
 	environ, err := s.proc.ReadFile(pidPath(pid, "environ"), environLimit)
 	if err == nil {
 		name, attrs = environOTel(environ)
-	} else if s.denied == nil && errors.Is(err, os.ErrPermission) {
-		s.denied = err
+	} else {
+		environ = nil
+		if s.denied == nil && errors.Is(err, os.ErrPermission) {
+			s.denied = err
+		}
 	}
-	if propName, propAttrs, ok := jvmOTel(s.args(pid)); ok {
+	args := s.args(pid)
+	if propName, propAttrs, ok := jvmOTel(args); ok {
 		if propName != "" {
 			name = propName
 		}
@@ -73,6 +73,9 @@ func (s *serviceIdentities) of(pid int32) *edgeproto.ServiceIdentity {
 		}
 	}
 	identity := identityFrom(name, attrs)
+	if identity != nil {
+		identity.OTLPTargets = otlpTargets(environ, args)
+	}
 	s.cache[pid] = identity
 	return identity
 }
@@ -108,6 +111,66 @@ func jvmOTel(args []string) (name string, attrs *string, ok bool) {
 		}
 	}
 	return name, attrs, true
+}
+
+// otlpTargets reports one configured authority per signal in traces, metrics, logs order.
+func otlpTargets(environ []byte, args []string) [3]edgeproto.OTLPTarget {
+	settings := [...]struct {
+		env, jvm         string
+		endpoint, source string
+	}{
+		{env: "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=", jvm: "-Dotel.exporter.otlp.traces.endpoint="},
+		{env: "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=", jvm: "-Dotel.exporter.otlp.metrics.endpoint="},
+		{env: "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=", jvm: "-Dotel.exporter.otlp.logs.endpoint="},
+		{env: "OTEL_EXPORTER_OTLP_ENDPOINT=", jvm: "-Dotel.exporter.otlp.endpoint="},
+	}
+	for len(environ) > 0 {
+		entry, rest, complete := bytes.Cut(environ, []byte{0})
+		if !complete {
+			break
+		}
+		for i := range settings {
+			setting := &settings[i]
+			if value, ok := bytes.CutPrefix(entry, []byte(setting.env)); ok {
+				setting.endpoint = edgeproto.SafeOTLPEndpoint(string(value))
+				setting.source = "env"
+				break
+			}
+		}
+		environ = rest
+	}
+	if len(args) > 0 && path.Base(args[0]) == "java" {
+		options := jvmOptions(args)
+		for i := 0; i < len(options); i++ {
+			option := options[i]
+			if javaValueOptions[option] {
+				i++ // skip the launcher option's operand
+				continue
+			}
+			for j := range settings {
+				setting := &settings[j]
+				if value, ok := strings.CutPrefix(option, setting.jvm); ok {
+					setting.endpoint = edgeproto.SafeOTLPEndpoint(value)
+					setting.source = "jvm"
+					break
+				}
+			}
+		}
+	}
+	var targets [3]edgeproto.OTLPTarget
+	for i, signal := range [...]string{"traces", "metrics", "logs"} {
+		setting, scope := settings[i], "signal"
+		// Only an absent setting inherits the global endpoint.
+		if setting.source == "" {
+			setting, scope = settings[3], "global"
+		}
+		if setting.endpoint != "" {
+			targets[i] = edgeproto.OTLPTarget{
+				Signal: signal, Endpoint: setting.endpoint, Source: setting.source, Scope: scope,
+			}
+		}
+	}
+	return targets
 }
 
 // jvmOptions are a java command line's options to the JVM: the arguments before the main class,
