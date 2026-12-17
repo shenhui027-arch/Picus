@@ -7,6 +7,8 @@ import i18n from '../../i18n';
 import { ApiError } from '../../lib/api';
 import { TooltipProvider } from '../../ui';
 import { ReportPanel } from './ReportPanel';
+import { ReviewForm } from './ReviewForm';
+import type { Report } from './api';
 import { reportCitation } from './reportEvidence';
 
 vi.mock('../../i18n', async () => {
@@ -29,6 +31,7 @@ function renderReport(role: string, status: string) {
   client.setQueryData(['investigate', 'incident', '24'], {
     report: {
       id: 90, incident_id: 24, status, run_id: null, reason_code: '', root_cause: 'Connection refused', object: 'payments',
+      headline: 'Payment errors', rca_agreement: 'top',
       gaps: ['No trace coverage'], refutation_checks: [{ check: 'Check for retries', result: 'inconclusive', refs: [] }],
       tool_calls: 1, duration_ms: 300, window_start: '2026-11-01T07:30:00Z', window_end: '2026-11-01T08:00:00Z', created_at: '2026-11-01T08:05:00Z',
       evidence: [{ ref: 'E1', step_id: 1, tool: 'logs', finding: 'Three refused requests' }],
@@ -65,15 +68,46 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   expect(operator).toContain('Three refused requests');
   expect(operator).toContain('Inspect upstream logs');
   expect(operator.indexOf('Three refused requests')).toBeLessThan(operator.indexOf('Inspect upstream logs'));
-  expect(operator.indexOf('Inspect upstream logs')).toBeLessThan(operator.indexOf(confirm));
+  expect(operator).toContain('Payment errors');
+  expect(operator).toContain(i18n.t('investigate:agreement.top'));
+  expect(operator.indexOf('Payment errors')).toBeLessThan(operator.indexOf('Connection refused'));
+  expect(operator.indexOf('Connection refused')).toBeLessThan(operator.indexOf(confirm));
+  expect(operator.indexOf(confirm)).toBeLessThan(operator.indexOf('Three refused requests'));
+  expect(operator).toContain('aria-haspopup="dialog"');
+  expect(operator).not.toContain('type="submit"');
   expect(operator).not.toContain(i18n.t('investigate:panel.faultTimeline'));
-  expect(operator.indexOf('No trace coverage')).toBeLessThan(operator.indexOf(confirm));
   expect(operator).toContain('Errors by service');
   expect(operator).toContain(i18n.t('reports:blocks.missingData'));
   expect(renderReport('viewer', 'awaiting_review')).not.toContain(confirm);
   const confirmed = renderReport('operator', 'confirmed');
   expect(confirmed).not.toContain(i18n.t('investigate:panel.candidate'));
   expect(confirmed).toContain(i18n.t('investigate:panel.humanConfirmed'));
+});
+
+it.each(['confirm', 'reject'] as const)('presents evidence, gaps, checks and suggestions before submitting %s', decision => {
+  const report = {
+    root_cause: 'Connection refused [E1]', object: 'payments',
+    evidence: [{ ref: 'E1', step_id: 1, tool: 'logs', finding: 'Three refused requests' }],
+    gaps: ['No trace coverage'],
+    refutation_checks: [{ check: 'Check for retries', result: 'refuted', refs: ['E1'] }],
+    actions: [{ kind: 'readonly', title: 'Inspect upstream logs' }],
+  } as Report;
+  const form = (pending: boolean) => renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <TooltipProvider>
+        <ReviewForm report={report} cited={['E1']} systemGaps={['Missing metrics']} decision={decision}
+          pending={pending} error={null} onCancel={vi.fn()} onSubmit={vi.fn()} />
+      </TooltipProvider>
+    </I18nextProvider>,
+  );
+  const html = form(false);
+  const submit = html.indexOf('type="submit"');
+  expect(submit).toBeGreaterThan(0);
+  for (const finding of ['Three refused requests', 'No trace coverage', 'Missing metrics', 'Check for retries',
+    i18n.t('reports:refutation.fail'), 'Inspect upstream logs']) {
+    expect(html.slice(0, submit)).toContain(finding);
+  }
+  expect(form(true)).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
 });
 
 it('links the latest ranked evidence and a refuted first choice without confirming a candidate', () => {
@@ -240,7 +274,7 @@ it('keeps an explicit report pinned while resolving its current incident, even i
   const client = new QueryClient();
   client.setQueryData(['me'], { role: 'operator' });
   const requested = {
-    id: 441, incident_id: 808, status: 'awaiting_review', trigger: 'auto', root_cause: 'Original finding',
+    id: 441, incident_id: 808, status: 'awaiting_review', trigger: 'auto', root_cause: 'Original finding', object: 'payments',
     run_id: null, reason_code: '', created_at: '2026-11-01T08:05:00Z', duration_ms: 300, tool_calls: 0,
   };
   const latest = { ...requested, id: 901, incident_id: 822, root_cause: 'Unrelated finding' };

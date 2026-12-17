@@ -1,25 +1,28 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import { ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, Loader, LoaderCircle, Network, Terminal } from 'lucide-react';
-import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, CircleCheck, Ellipsis, ExternalLink, History, Network, Terminal } from 'lucide-react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { lazyRetry } from '../../app/ErrorBoundary';
 import { PicusMark } from '../../app/PicusMark';
 import type { Coded } from '../../lib/coded';
-import { formatClock, formatPercent } from '../../lib/format';
+import { formatClock } from '../../lib/format';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
-import { formatTokens } from '../../lib/tokens';
 import {
   Ago,
   Badge,
   BlockError,
   Button,
   CopyButton,
+  Dialog,
+  DialogContent,
   EmptyState,
   Expand,
   IconButton,
   Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Select,
   SelectContent,
   SelectItem,
@@ -34,8 +37,8 @@ import {
 import { buttonClass } from '../../ui/Button';
 import { prefersReducedMotion } from '../../ui/chart/theme';
 import { cx } from '../../ui/cx';
-import { ModelCalls } from '../assistant/ModelCalls';
-import { failureText, retryParams } from '../assistant/retry';
+import type { Step } from '../assistant/types';
+import { failureText } from '../assistant/retry';
 import { useToolDisplayName } from '../assistant/toolDisplay';
 import { EvidenceContent, type EvidenceItem } from '../evidence/EvidenceDrawer';
 import { EvidenceReader } from '../evidence/EvidenceReader';
@@ -46,6 +49,8 @@ import { KvBlock, RefutationResult } from '../reports/blocks/CoreBlocks';
 import { localizeSnapshotBlocks, PageBlockCard } from '../reports/blocks/PageView';
 import { usePageLabels } from '../reports/labels';
 import { Disclosure, FactList } from '../../../packages/ui/src/detail';
+import { InvestigationProcess } from './InvestigationProcess';
+import { ReviewForm } from './ReviewForm';
 import { NextCheck } from './NextCheck';
 import { investigationLabel, reportTone } from './reportTone';
 import './investigation.css';
@@ -60,7 +65,6 @@ import type {
 } from '../reports/types';
 import {
   fetchReportStep,
-  fetchReportThinking,
   isActive,
   useIncidentReports,
   useLatestStep,
@@ -69,14 +73,12 @@ import {
   useReview,
   useRunInvestigation,
   useSteerInvestigation,
-  useStepPages,
   useUnreview,
   type ActionKind,
   type ActionResult,
   type AutoState,
   type Evidence,
   type HistoryEntry,
-  type ManualCauseInput,
   type Report,
 } from './api';
 import { CompareEvidence } from './CompareEvidence';
@@ -91,8 +93,6 @@ import { RelatedAlerts } from './Related';
 import { evidenceQuery, evidenceRecord, reportCitation } from './reportEvidence';
 import { reportAddress } from './reportAddress';
 import { QuietMark, Truncated } from './Truncated';
-
-const ProcessTurns = lazyRetry(async () => ({ default: (await import('./ProcessTurns')).ProcessTurns }));
 
 function useReason() {
   const { t } = useTranslation('investigate', { keyPrefix: 'reason' });
@@ -132,111 +132,6 @@ function admittedNote(report: Report, t: TFunction<'investigate'>): string {
   return '';
 }
 
-function InvestigatingProgress({
-  retry,
-  pages,
-  showProcess,
-  onToggleProcess,
-}: {
-  retry: Report['retry'];
-  pages: ReturnType<typeof useStepPages>;
-  showProcess: boolean;
-  onToggleProcess: () => void;
-}) {
-  const { t } = useTranslation('investigate');
-  const { t: tAssistant } = useTranslation('assistant');
-  const toolDisplay = useToolDisplayName();
-
-  const allSteps = pages.data?.steps ?? [];
-  const calls = allSteps.filter(step => step.kind === 'tool' || step.kind === 'delegate');
-  const runningCalls = calls.filter(step => step.status === 'running');
-  const completedCount = calls.filter(step => step.status !== 'running').length;
-  const failedCount = calls.filter(step => step.status === 'error' || step.status === 'denied').length;
-  const latestRunning = runningCalls[runningCalls.length - 1] ?? null;
-  const recentCalls = calls.slice(-3);
-
-  const primaryLabel = retry
-    ? tAssistant('notices.model_retry', retryParams(retry))
-    : latestRunning
-      ? `${t('progress.runningStep', { name: toolDisplay(latestRunning.name, latestRunning.kind === 'delegate') })}${runningCalls.length > 1 ? ` (+${runningCalls.length - 1})` : ''}`
-      : t('investigatingNote');
-
-  return (
-    <div
-      key={retry ? `retry-${retry.attempt}` : 'working'}
-      role="status"
-      className={cx('ui-reveal', retry && 'text-warn')}
-    >
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
-        <LoaderCircle size={14} aria-hidden className={cx('shrink-0 animate-spin', retry ? 'text-warn' : 'text-accent-fg')} />
-        <span className={cx('min-w-0 flex-1 truncate font-medium', retry ? 'text-warn' : 'text-fg')}>
-          {primaryLabel}
-        </span>
-        {calls.length > 0 && (
-          <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums">
-            <span className="text-muted">
-              {t(pages.hasEarlier ? 'progress.loadedCompletedSteps' : 'progress.completedSteps', { count: completedCount })}
-            </span>
-            {failedCount > 0 && (
-              <span className="inline-flex items-center gap-1 text-bad-text">
-                <StatusDot tone="bad" size="xs" />
-                {t('progress.failedSteps', { count: failedCount })}
-              </span>
-            )}
-          </span>
-        )}
-      </div>
-
-      {!retry && pages.error && !pages.data ? (
-        <p className="m-0 mt-2 pl-[22px] text-xs text-bad-text">{t('stepsFailed', { message: pages.error.message })}</p>
-      ) : !retry && calls.length === 0 && (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pl-[22px]">
-          <span className="text-xs text-dim">{t(pages.isPending ? 'stepsLoading' : 'progress.noCalls')}</span>
-          <span aria-hidden className="ui-skeleton h-1.5 w-28 rounded-full" />
-        </div>
-      )}
-
-      {!showProcess && recentCalls.length > 0 && (
-        <div className="mt-2 flex flex-col gap-1 border-t border-panel-2/80 pt-2 pl-[22px] text-xs">
-          {recentCalls.map(call => {
-            const callFailed = call.status === 'error' || call.status === 'denied';
-            const callSummary = callFailed ? call.error || call.summary : call.summary;
-            return (
-              <div key={call.id} className="flex min-w-0 items-center gap-1.5">
-                {call.status === 'running' ? (
-                  <LoaderCircle size={11} aria-hidden className="shrink-0 animate-spin text-accent-fg" />
-                ) : callFailed ? (
-                  <CircleX size={11} aria-hidden className="shrink-0 text-bad" />
-                ) : (
-                  <CircleCheck size={11} aria-hidden className="shrink-0 text-ok" />
-                )}
-                <Tooltip content={call.name}>
-                  <span className="shrink-0 font-medium text-muted">
-                    {toolDisplay(call.name, call.kind === 'delegate')}
-                  </span>
-                </Tooltip>
-                {callSummary && <span className="min-w-0 flex-1 truncate text-dim">{callSummary}</span>}
-                {call.status !== 'running' && call.duration_ms >= 100 && (
-                  <span className="shrink-0 font-mono tabular-nums text-dim">{formatSpan(call.duration_ms)}</span>
-                )}
-              </div>
-            );
-          })}
-          {calls.length > 3 && (
-            <button
-              type="button"
-              onClick={onToggleProcess}
-              className="mt-0.5 self-start text-xs font-medium text-accent-fg hover:underline"
-            >
-              {t('progress.showAllProcess')}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function SteerBox({ reportId }: { reportId: number }) {
   const { t } = useTranslation('investigate');
   const [clue, setClue] = useState('');
@@ -273,6 +168,8 @@ function agreementShown(report: Report): boolean {
 
 function Agreement({ report }: { report: Report }) {
   const { t } = useTranslation('investigate');
+  const { t: tReports } = useTranslation('reports');
+  if (report.rca_agreement === 'no_candidates') return <Badge tone="neutral">{tReports('agreement.no_candidates')}</Badge>;
   if (!agreementShown(report)) return null;
   const agreement = report.rca_agreement as 'top' | 'lower' | 'outside';
   const label = t(`agreement.${agreement}`);
@@ -483,42 +380,6 @@ const EvidenceSection = memo(function EvidenceSection({
   );
 });
 
-function Process({ reportId, pages, active }: { reportId: number; pages: ReturnType<typeof useStepPages>; active: boolean }) {
-  const { t } = useTranslation('investigate');
-  const steps = pages.data?.steps;
-  const earlier = pages.data ? Math.max(0, pages.data.total - pages.data.steps.length) : 0;
-  return (
-    <div className="flex flex-col gap-2">
-      {pages.isPending && <SkeletonRows rows={2} label={t('processLoading')} />}
-      {pages.error && (
-        <BlockError message={t('processFailed', { message: pages.error.message })} retryLabel={t('retry')} onRetry={pages.retry} className="px-0 py-2" />
-      )}
-      {pages.hasEarlier && (
-        <button
-          type="button"
-          disabled={pages.loadingEarlier}
-          onClick={pages.loadEarlier}
-          className="motion-fast inline-flex items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-[13px] font-medium text-accent-fg transition-colors hover:bg-panel-2 disabled:opacity-60"
-        >
-          {pages.loadingEarlier ? <Loader size={14} aria-hidden className="animate-spin" /> : <ChevronUp size={14} aria-hidden />}
-          {t('processEarlier', { count: earlier })}
-        </button>
-      )}
-      {steps && steps.length === 0 && <p className="m-0 text-[13px] text-dim">{active ? t('processEmptyRunning') : t('processEmpty')}</p>}
-      {steps && steps.length > 0 && (
-        <Suspense fallback={<SkeletonRows rows={2} label={t('processLoading')} />}>
-          <ProcessTurns steps={steps} active={active} loadStep={id => fetchReportStep(reportId, id)} loadThinking={id => fetchReportThinking(reportId, id)} />
-        </Suspense>
-      )}
-      {steps && !active && !pages.hasEarlier && (
-        <div className="flex text-xs text-dim">
-          <ModelCalls steps={steps} />
-        </div>
-      )}
-    </div>
-  );
-}
-
 function GapsFold({ report, gaps, open, onOpenChange }: { report: Report; gaps: string[]; open: boolean; onOpenChange: (value: boolean) => void }) {
   const { t } = useTranslation('investigate');
   const system = report.system_gaps ?? [];
@@ -640,38 +501,6 @@ function Actions({ report }: { report: Report }) {
   );
 }
 
-function ReviewForm({ title, confirmLabel, pending, error, manual = false, onSubmit, onCancel }: { title: string; confirmLabel: string; pending: boolean; error: string | null; manual?: boolean; onSubmit: (input: ManualCauseInput) => void; onCancel: () => void }) {
-  const { t } = useTranslation('investigate', { keyPrefix: 'review' });
-  const [note, setNote] = useState('');
-  const [rootCause, setRootCause] = useState('');
-  const [object, setObject] = useState('');
-  return (
-    <form
-      className="ui-reveal flex flex-col gap-2 border-t border-line pt-3 text-[13px]"
-      onSubmit={event => {
-        event.preventDefault();
-        if (!manual || rootCause.trim()) {
-          onSubmit({ root_cause: rootCause.trim(), object: object.trim(), note: note.trim() });
-        }
-      }}
-    >
-      <p className="m-0">{title}</p>
-      {manual && (
-        <>
-          <Input autoFocus required value={rootCause} onChange={event => setRootCause(event.target.value)} maxLength={2000} aria-label={t('manualCause')} placeholder={t('manualCause')} />
-          <Input value={object} onChange={event => setObject(event.target.value)} maxLength={200} aria-label={t('manualObject')} placeholder={t('manualObject')} />
-        </>
-      )}
-      <Input autoFocus={!manual} value={note} onChange={event => setNote(event.target.value)} maxLength={500} aria-label={t('note')} placeholder={t('note')} />
-      {error && <p role="alert" className="m-0 text-bad">{error}</p>}
-      <div className="flex gap-2">
-        <Button type="submit" variant="primary" size="sm" disabled={pending || (manual && !rootCause.trim())}>{confirmLabel}</Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>{t('cancel')}</Button>
-      </div>
-    </form>
-  );
-}
-
 function HistorySelect({ history, latestId, value, onChange }: { history: HistoryEntry[]; latestId: number; value: number; onChange: (id: number | null) => void }) {
   const { t } = useTranslation('investigate');
   const timezone = useTimezone();
@@ -679,32 +508,26 @@ function HistorySelect({ history, latestId, value, onChange }: { history: Histor
   const index = history.findIndex(entry => entry.id === value);
   const pick = (id: number) => onChange(id === latestId ? null : id);
   return (
-    <nav aria-labelledby={labelID} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-      <span id={labelID}>{t('historyCount', { count: history.length })}</span>
-      <div className="flex min-w-0 max-w-full flex-[0_1_392px] items-center gap-1">
-        <IconButton label={t('historyOlder')} disabled={index < 0 || index >= history.length - 1}
-          onClick={() => pick(history[index + 1].id)}><ChevronLeft size={15} aria-hidden /></IconButton>
-        <Select value={String(value)} onValueChange={next => pick(Number(next))}>
-          <SelectTrigger aria-labelledby={labelID} className="flex-1">
-            <SelectValue>{index >= 0 ? `#${value} · ${formatClock(history[index].created_at, timezone, true)} · ${t(`trigger.${history[index].trigger}`)}` : undefined}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {history.map(entry => (
-              <SelectItem key={entry.id} value={String(entry.id)} textValue={`#${entry.id}`}>
-                #{entry.id} · {formatClock(entry.created_at, timezone, true)} · {t(investigationLabel(entry.status, entry.reason_code), { defaultValue: entry.status })} · {t(`trigger.${entry.trigger}`)}{entry.id === latestId ? t('latestMark') : ''}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <IconButton label={t('historyNewer')} disabled={index <= 0}
-          onClick={() => pick(history[index - 1].id)}><ChevronRight size={15} aria-hidden /></IconButton>
-      </div>
-      {value !== latestId && (
-        <button type="button" className="min-h-7 text-accent-fg hover:underline" onClick={() => onChange(null)}>
-          {t('historyLatest', { id: latestId })}
-        </button>
-      )}
-    </nav>
+    <div className="investigation-history">
+      <span className="sr-only" id={labelID}>{t('historyCount', { count: history.length })}</span>
+      <IconButton label={t('historyOlder')} disabled={index < 0 || index >= history.length - 1}
+        onClick={() => pick(history[index + 1].id)}><ChevronLeft size={15} aria-hidden /></IconButton>
+      <Select value={String(value)} onValueChange={next => pick(Number(next))}>
+        <SelectTrigger aria-labelledby={labelID} className="h-7 w-auto gap-1 px-2 bg-transparent">
+          <History size={13} aria-hidden className="shrink-0 text-muted" />
+          <SelectValue>#{value}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {history.map(entry => (
+            <SelectItem key={entry.id} value={String(entry.id)} textValue={`#${entry.id}`}>
+              #{entry.id} · {formatClock(entry.created_at, timezone, true)} · {t(investigationLabel(entry.status, entry.reason_code), { defaultValue: entry.status })} · {t(`trigger.${entry.trigger}`)}{entry.id === latestId ? t('latestMark') : ''}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <IconButton label={t('historyNewer')} disabled={index <= 0}
+        onClick={() => pick(history[index - 1].id)}><ChevronRight size={15} aria-hidden /></IconButton>
+    </div>
   );
 }
 
@@ -792,11 +615,34 @@ function RelatedRecords({ report, canOperate }: { report: Report; canOperate: bo
   );
 }
 
-function shortHeadline(text: string, maxRunes = 40): string {
-  const clean = extractInlineRefs(text).clean.split(/(?<=。)|\n/)[0].trim();
-  const chars = [...clean];
-  if (chars.length <= maxRunes) return clean;
-  return `${chars.slice(0, maxRunes - 1).join('')}…`;
+function ConclusionBody({ text, manual }: { text: string; manual?: boolean }) {
+  const { t } = useTranslation('investigate');
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const body = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const el = body.current;
+    if (!el || expanded) return;
+    const measure = () => setClipped(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+
+  return (
+    <div>
+      <p ref={body} className={cx('m-0 whitespace-pre-wrap text-[13px] leading-5 text-muted', !expanded && 'line-clamp-3 print:line-clamp-none')}>
+        {manual || !expanded ? text : <CitedText text={text} />}
+      </p>
+      {(clipped || expanded) && (
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="investigation-link">
+          <ChevronRight size={13} aria-hidden className={cx('motion-base transition-transform', expanded && 'rotate-90')} />
+          {t(expanded ? 'panel.collapseConclusion' : 'panel.expandConclusion')}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function ReportView({
@@ -827,8 +673,8 @@ function ReportView({
   const now = useNow(active);
 
   const client = useQueryClient();
-  const [showProcess, setShowProcess] = useState(false);
-  const [showFullConclusion, setShowFullConclusion] = useState(false);
+  const [processSteps, setProcessSteps] = useState<Step[]>();
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [openGaps, setOpenGaps] = useState<boolean>();
   const [openEvidence, setOpenEvidence] = useState<Set<number>>(() => new Set());
   const [highlightedRef, setHighlightedRef] = useState<{ ref: string } | null>(null);
@@ -840,8 +686,6 @@ function ReportView({
   const ranking = useMemo(() => candidates.data && !candidates.isError && report.run_id !== null
     ? parseStep<CandidatesData>(candidates.data) : null, [candidates.data, candidates.isError, report.run_id]);
   const unreview = useUnreview(report.id);
-  const purged = report.process_purged_at != null;
-  const pages = useStepPages(report.id, report.run_id, (showProcess || status === 'investigating') && !purged, active);
   const [reviewing, setReviewing] = useState<'confirm' | 'reject' | 'manual' | null>(null);
   const confirm = useReview(report.id, 'confirm');
   const reject = useReview(report.id, 'reject');
@@ -859,7 +703,10 @@ function ReportView({
   const noFault = complete && !hasRootCause ? report.no_fault?.trim() ?? '' : '';
   const hasFinding = hasRootCause || Boolean(noFault);
   const needsReview = hasFinding && status === 'awaiting_review';
-  const showReview = canOperate && !reviewing && (canRecord || needsReview);
+  const showReview = canOperate && (canRecord || needsReview);
+  const decisionPending = reviewing === 'manual' ? record.isPending : review.isPending;
+  const confirmLabel = t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton');
+  const rejectLabel = t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton');
   const absolute = (iso: string) => formatClock(iso, timezone, true);
   const retrying = status === 'queued' && report.reason_code === 'retry_scheduled';
   const investigated = report.reason_params?.investigated;
@@ -873,11 +720,10 @@ function ReportView({
           value: <Link state={state} to={`/incidents/${investigated}`} className="text-accent-fg hover:underline">#{investigated}</Link>,
         },
       ] : []),
-      ...(timeWindow ? [{ label: t('window'), value: timeWindow }] : []),
-      ...(report.trigger ? [{ label: t('panel.trigger'), value: t(`trigger.${report.trigger}`) }] : []),
+      ...(!hasFinding && timeWindow ? [{ label: t('window'), value: timeWindow }] : []),
     ]} />
   );
-  const title = status === 'skipped' ? t('noAutoTitle') : ran ? t('panel.resultTitle') : t('panel.investigation');
+  const title = status === 'skipped' ? t('noAutoTitle') : report.mode === 'algorithm_only' ? t('panel.investigation') : t('panel.resultTitle');
   const reason = reasonOf(report);
   const admitted = status === 'skipped' ? '' : admittedNote(report, t);
 
@@ -940,14 +786,14 @@ function ReportView({
     (ref: string, citedText?: string): EvidenceItem | null => {
       const ev = evidenceByRef.get(ref);
       if (ev) return reportCitation(client, report.id, ev, citedText);
-      const preview = pages.data?.steps.find(step => step.ref === ref);
+      const preview = !report.process_purged_at && processSteps?.find(step => step.ref === ref);
       if (!preview) return null;
       return {
         ...evidenceRecord(ref, preview, undefined, citedText),
         loadFull: async () => evidenceRecord(ref, await fetchReportStep(report.id, preview.id), undefined, citedText),
       };
     },
-    [client, evidenceByRef, pages.data?.steps, report.id],
+    [client, evidenceByRef, processSteps, report.id, report.process_purged_at],
   );
 
   const toggleEvidenceRow = useCallback((index: number) => {
@@ -967,6 +813,7 @@ function ReportView({
   const readOnlyJump = status === 'inconclusive' && !pageQuery.isPending && report.actions?.some(item => item.kind === 'readonly');
   const showActionJump = hasActions && (!readOnlyJump || report.action_results?.length || report.actions?.some(item => item.kind !== 'readonly'));
   const scrollToSection = (sectionId: string, expandGaps = false) => {
+    setToolsOpen(false);
     if (expandGaps) setOpenGaps(true);
     requestAnimationFrame(() => {
       const section = document.getElementById(sectionId);
@@ -983,39 +830,30 @@ function ReportView({
     () => extractInlineRefs([report.headline, conclusionFullText].filter(Boolean).join(' ')).refs,
     [report.headline, conclusionFullText],
   );
-  const conclusionHeadline = useMemo(() => {
-    const headline = extractInlineRefs(report.headline ?? '').clean;
-    if (headline) return headline;
-    if (conclusionFullText) return shortHeadline(conclusionFullText, 100);
-    return '';
-  }, [report.headline, conclusionFullText]);
-
   const conclusionBody = report.manual_root_cause ? conclusionFullText : extractInlineRefs(conclusionFullText ?? '').clean;
-  const hasLongConclusion =
-    Boolean(conclusionFullText) &&
-    (conclusionBody !== conclusionHeadline ||
-      Boolean(report.truncated_fields?.includes(hasRootCause ? 'root_cause' : 'no_fault')));
+  const conclusionHeadline = extractInlineRefs(report.headline ?? '').clean;
+  const showBody = Boolean(conclusionHeadline && conclusionBody && conclusionBody !== conclusionHeadline);
 
   const topologyData = (snapshotTopologyBlock?.data ?? null) as TopologyBlockData | null;
   const impactKvData: KvBlockData | null = useMemo(() => {
     // The canonical impact block repeats the report object and the agreement badge.
     const data = snapshotImpactBlock?.data as KvBlockData | undefined;
     const pairs = (data?.pairs ?? []).filter(pair =>
-      !(pair.field?.pick === 'object' && report.object) && !(pair.field?.pick === 'agreement' && agreementShown(report)),
+      !(pair.field?.pick === 'object' && report.object) && !(pair.field?.pick === 'agreement' && hasRootCause && !report.manual_root_cause && (agreementShown(report) || report.rca_agreement === 'no_candidates')),
     );
     if (report.rca_top_object && !noFault && report.rca_agreement !== 'top') {
       pairs.push({ key: t('panel.algorithmTopLabel'), text: report.rca_top_object });
     }
     return pairs.length > 0 ? { pairs } : null;
-  }, [snapshotImpactBlock, report, noFault, t]);
+  }, [snapshotImpactBlock, report, hasRootCause, noFault, t]);
 
   const hasTopology = Boolean(topologyData?.nodes?.length);
   const hasTimeline = Boolean(timeline?.events?.length);
 
-  const showGapJump = gapCount > 0 && !gapsExpanded;
+  const showGapJump = gapCount > 0;
   const rankedCandidates = ranking?.verdict === 'candidates' ? ranking.candidates ?? [] : [];
   const refuted = checksList.some(check => check.result === 'refuted');
-  const showSectionLinks = rankedCandidates.length > 0 || hasTimeline || evidence.length > 4 || showActionJump || hasChecks || showGapJump || showReview;
+  const showSectionLinks = hasTimeline || evidence.length > 0 || showActionJump || hasChecks || showGapJump || showReview;
   const runLabel = auto.model_configured === false ? t('panel.runAlgorithm') : status === 'skipped' ? t('start') : t('rerun');
   const startRun = <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={onCurrent} />;
   const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy' | 'manualBy') => (
@@ -1038,50 +876,74 @@ function ReportView({
   const reportMeta = (
     <>
       {admitted && <p className="m-0 text-[13px] leading-5 text-muted">{admitted}</p>}
-      {latestId && history.length > 1 && <HistorySelect history={history} latestId={latestId} value={report.id} onChange={onPick} />}
+      {reportTarget}
+      {report.mode === 'algorithm_only' && status !== 'skipped' && !(canRecord && reason) && <ModelHint admin={admin} />}
     </>
   );
-  const inputTokens = report.input_tokens ?? 0;
-  const outputTokens = report.output_tokens ?? 0;
-  const hasTokenUsage = inputTokens > 0 || outputTokens > 0;
-  const runSummary = hasTokenUsage ? t('tokenUsage', {
-    input: formatTokens(inputTokens),
-    output: formatTokens(outputTokens),
-  }) : '';
-  const cacheHit = inputTokens > 0 && report.cache_read_tokens != null
-    ? t('runCacheHitRate', { rate: formatPercent(report.cache_read_tokens / inputTokens) })
-    : '';
-  const runUsage = [runSummary, cacheHit].filter(Boolean).join(' · ');
 
   return (
     <InvestigateEvidenceContext.Provider value={resolveEvidence}>
       <PageRenderContext.Provider value={refContext}>
         <section id="investigation" aria-label={title} className="investigation">
         <header className="investigation-header">
-          <PicusMark size={20} className="text-accent-fg" />
-          <h2 className="text-[15px] font-semibold leading-6">
-            {title} <span className="text-[13px] font-normal tabular-nums text-muted">#{report.id}</span>
-          </h2>
-          {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : investigationLabel(status, report.reason_code))}</Badge>}
-          {historical && <Badge tone="neutral">{t(latestId ? 'historyReadOnly' : 'panel.readOnly')}</Badge>}
-          {report.mode === 'algorithm_only' && report.reason_code !== 'no_model' && <Badge tone="neutral">{t('algorithmOnly')}</Badge>}
-          <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
-          {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
-          {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
-          <div className="investigation-tools">
-            {pageQuery.summary && (
-              <Link to={pageQuery.summary.path} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent-fg hover:bg-panel-2/60 hover:underline">
-                <span>{t('panel.openSnapshot')}</span>
-                <ExternalLink size={12} aria-hidden />
-              </Link>
-            )}
-            {!historical && (complete || status === 'inconclusive') && <ReportFeedback reportId={report.id} />}
-            {canOperate && status !== 'skipped' && !active && !joinedAfter && !recurredAfter && !notDelivered && startRun}
+          <div className="investigation-title">
+            <PicusMark size={17} className="shrink-0 text-accent-fg" />
+            <h2 className="text-sm font-semibold">{title}</h2>
+            {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : investigationLabel(status, report.reason_code))}</Badge>}
+            {historical && <Badge tone="neutral">{t(latestId ? 'historyReadOnly' : 'panel.readOnly')}</Badge>}
+            {report.mode === 'algorithm_only' && report.reason_code !== 'no_model' && <Badge tone="neutral">{t('algorithmOnly')}</Badge>}
+            <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} />
+            {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
+            {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
           </div>
-          <div className="investigation-runtime">
-            {reportTarget}
-            {ran && <Ago at={finishedAt} timezone={timezone} />}
-            {report.mode === 'algorithm_only' && status !== 'skipped' && !(canRecord && reason) && <ModelHint admin={admin} />}
+          <div className="investigation-tools">
+            {latestId && history.length > 1
+              ? <HistorySelect history={history} latestId={latestId} value={report.id} onChange={onPick} />
+              : <span className="text-xs tabular-nums text-muted">#{report.id}</span>}
+            {historical && latestId && (
+              <button type="button" className="investigation-link" onClick={() => onPick(null)}>{t('historyLatest', { id: latestId })}</button>
+            )}
+            {canOperate && status !== 'skipped' && !active && !joinedAfter && !recurredAfter && !notDelivered && startRun}
+            <Popover open={toolsOpen} onOpenChange={setToolsOpen}>
+              <PopoverTrigger asChild>
+                <IconButton label={t('panel.more')} tooltip={false}><Ellipsis size={17} aria-hidden /></IconButton>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="investigation-popover" aria-label={t('panel.more')}>
+                <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted">
+                  {report.trigger && <span>{t('panel.trigger')} · {t(`trigger.${report.trigger}`)}</span>}
+                  <Ago at={ran ? finishedAt : startedAt} timezone={timezone} />
+                </div>
+                {pageQuery.summary && (
+                  <Link to={pageQuery.summary.path} className="investigation-link">
+                    {t('panel.openSnapshot')}<ExternalLink size={13} aria-hidden />
+                  </Link>
+                )}
+                {ran && showSectionLinks && (
+                  <nav className="investigation-summary" aria-label={t('panel.contents')}>
+                    {showGapJump && <button type="button" onClick={() => scrollToSection('inv-gaps', true)}>{t('panel.jumpToGaps')}</button>}
+                    {evidence.length > 0 && <button type="button" onClick={() => scrollToSection('inv-evidence')}>{t('panel.jumpToEvidence')}</button>}
+                    {hasChecks && (
+                      <button type="button" onClick={() => scrollToSection('inv-checks')}>
+                        {t('panel.jumpToChecks')}
+                      </button>
+                    )}
+                    {showActionJump && (
+                      <button type="button" onClick={() => scrollToSection('inv-actions')}>
+                        {suggestionCount ? t('panel.suggestions') : t('actions.title')}
+                        {suggestionCount > 0 && <span>{suggestionCount}</span>}
+                      </button>
+                    )}
+                    {hasTimeline && <button type="button" onClick={() => scrollToSection('inv-timeline')}>{t('panel.faultTimeline')}</button>}
+                    {showReview && (
+                      <button type="button" onClick={() => scrollToSection('inv-review')}>
+                        {t(canRecord ? 'panel.jumpToRecord' : 'panel.jumpToReview')}
+                      </button>
+                    )}
+                  </nav>
+                )}
+                {!historical && (complete || status === 'inconclusive') && <ReportFeedback reportId={report.id} />}
+              </PopoverContent>
+            </Popover>
           </div>
         </header>
         <div className="investigation-body">
@@ -1115,65 +977,50 @@ function ReportView({
               <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={onCurrent} />
             </div>
           )}
-          {status === 'investigating' && (
-            <InvestigatingProgress
-              retry={report.retry}
-              pages={pages}
-              showProcess={showProcess}
-              onToggleProcess={() => setShowProcess(true)}
-            />
-          )}
+          {active && <InvestigationProcess report={report} onStepsChange={setProcessSteps} />}
           {(status === 'investigating' || retrying) && canOperate && <SteerBox reportId={report.id} />}
 
           {ran && (
             <>
                 {hasFinding && (
                   <div className="investigation-finding" data-state={status}>
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <h3 className="text-[14px] font-semibold">
-                        {status === 'awaiting_review' ? t(hasRootCause ? 'panel.candidate' : 'panel.possibleNoFault') : hasRootCause
-                          ? t(report.manual_root_cause ? 'review.manualRecorded' : status === 'rejected' ? 'rejectedRootCause' : 'rootCause')
-                          : t(status === 'rejected' ? 'rejectedNoFault' : 'noFault')}
+                    <div className="investigation-badges">
+                      <h3>
+                        <Badge tone={status === 'awaiting_review' ? 'info' : reportTone[status]}>
+                          {status === 'awaiting_review' ? t(hasRootCause ? 'panel.candidate' : 'panel.possibleNoFault') : hasRootCause
+                            ? t(report.manual_root_cause ? 'review.manualRecorded' : status === 'rejected' ? 'rejectedRootCause' : 'rootCause')
+                            : t(status === 'rejected' ? 'rejectedNoFault' : 'noFault')}
+                        </Badge>
                       </h3>
+                      {report.object && (
+                        <span className="investigation-object">
+                          <span className="sr-only">{t('object')} </span>
+                          <code>{report.object}</code><Truncated report={report} field="object" />
+                        </span>
+                      )}
                       {hasRootCause && !report.manual_root_cause && <Agreement report={report} />}
                       {noFault && report.rca_top_object && (
-                        <span className="font-mono text-xs text-muted">
-                          {t('noFaultRuledOut')} {report.rca_top_object}
+                        <span className="font-mono text-xs text-muted">{t('noFaultRuledOut')} {report.rca_top_object}</span>
+                      )}
+                      {timeWindow && (
+                        <span className="ms-auto text-xs tabular-nums text-muted">
+                          <span className="sr-only">{t('window')} </span>{timeWindow}
                         </span>
                       )}
                     </div>
-
                     <p className="investigation-headline">
-                      {conclusionHeadline}
+                      {conclusionHeadline || conclusionBody || conclusionFullText}
                       {!report.manual_root_cause && <InvestigateRefChips refs={cited} citedText={conclusionFullText} maxVisible={3} className="ms-1.5" />}
                       <Truncated report={report} field={hasRootCause ? 'root_cause' : 'no_fault'} />
                     </p>
-
-                    {hasLongConclusion && (
-                      <div className="flex flex-col gap-1">
-                        <button
-                          type="button"
-                          aria-expanded={showFullConclusion}
-                          onClick={() => setShowFullConclusion(prev => !prev)}
-                          className="motion-fast inline-flex w-fit items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
-                        >
-                          <ChevronRight size={13} aria-hidden className={cx('motion-base transition-transform', showFullConclusion && 'rotate-90')} />
-                          {showFullConclusion ? t('panel.collapseConclusion') : t('panel.expandConclusion')}
-                        </button>
-                        <Expand open={showFullConclusion}>
-                          <p className="mt-1 whitespace-pre-wrap text-[14px] leading-[22px] text-fg">
-                            {report.manual_root_cause ? conclusionFullText : <CitedText text={conclusionFullText} />}
-                          </p>
-                        </Expand>
-                      </div>
-                    )}
+                    {showBody && <ConclusionBody text={conclusionFullText} manual={report.manual_root_cause} />}
                   </div>
                 )}
 
                 {status === 'confirmed' && report.reviewed_at && reviewedBy(report.manual_root_cause ? 'manualBy' : 'confirmedBy')}
                 {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
                 {canRecord && reason && (
-                  <div className="investigation-reason">
+                  <div className="investigation-reason" data-state={status}>
                     {status === 'inconclusive' && (
                       <h3 className="investigation-headline">{t(report.reason_code === 'no_model' ? 'outcome.noAnalysis' : 'outcome.undetermined')}</h3>
                     )}
@@ -1194,51 +1041,68 @@ function ReportView({
                 {complete && !hasFinding && <p className="text-muted">{t('panel.missingConclusion')}</p>}
                 {groupNote}
                 {reportMeta}
-                <div className="investigation-context">
-                  {(report.object || hasTopology || impactKvData) && (
-                    <div className="investigation-scope">
-                      {report.object && (
-                        <span className="min-w-0 text-muted">
-                          {t('object')} <code className="text-code-fg">{report.object}</code><Truncated report={report} field="object" />
-                        </span>
-                      )}
-                      {impactKvData && <KvBlock data={impactKvData} />}
-                      {hasTopology ? (
-                        <button type="button" onClick={() => scrollToSection('inv-topology')} className="investigation-link">
-                          <Network size={13} aria-hidden />{t('panel.viewTopology')}
-                        </button>
-                      ) : report.object && (
-                        <Link to={`/topology?incident=${incidentId}`} className="investigation-link">
-                          <Network size={13} aria-hidden />{t('panel.viewTopology')}
-                        </Link>
-                      )}
-                    </div>
-                  )}
-                  {showSectionLinks && (
-                    <nav className="investigation-summary" aria-label={t('panel.contents')}>
-                      {showGapJump && <button type="button" onClick={() => scrollToSection('inv-gaps', true)}>{t('panel.jumpToGaps')}</button>}
-                      {evidence.length > 0 && <button type="button" onClick={() => scrollToSection('inv-evidence')}>{t('panel.jumpToEvidence')}</button>}
-                      <CandidateLink items={rankedCandidates} onClick={() => scrollToSection('inv-candidates')} />
-                      {hasChecks && (
-                        <button type="button" onClick={() => scrollToSection('inv-checks')}>
-                          {refuted ? <strong className="font-medium text-warn">{t('rca.refuted')}</strong> : t('panel.jumpToChecks')}
-                        </button>
-                      )}
-                      {showActionJump && (
-                        <button type="button" onClick={() => scrollToSection('inv-actions')}>
-                          {suggestionCount ? t('panel.suggestions') : t('actions.title')}
-                          {suggestionCount > 0 && <span>{suggestionCount}</span>}
-                        </button>
-                      )}
-                      {hasTimeline && <button type="button" onClick={() => scrollToSection('inv-timeline')}>{t('panel.faultTimeline')}</button>}
-                      {showReview && (
-                        <button type="button" onClick={() => scrollToSection('inv-review')}>
-                          {t(canRecord ? 'panel.jumpToRecord' : 'panel.jumpToReview')}
-                        </button>
-                      )}
-                    </nav>
-                  )}
-                </div>
+                {(showReview || hasTopology || report.object || rankedCandidates.length > 0 || refuted) && (
+                  <div id={showReview ? 'inv-review' : undefined} tabIndex={showReview ? -1 : undefined} className="investigation-review">
+                    {showReview && (canRecord ? (
+                      <Button size="sm" aria-haspopup="dialog" onClick={() => { record.reset(); setReviewing('manual'); }}>
+                        {t('review.manualButton')}
+                      </Button>
+                    ) : (
+                      <>
+                        <Button size="sm" variant="primary" aria-haspopup="dialog" onClick={() => { confirm.reset(); setReviewing('confirm'); }}>
+                          <CircleCheck size={14} aria-hidden />{confirmLabel}
+                        </Button>
+                        <Button size="sm" aria-haspopup="dialog" onClick={() => { reject.reset(); setReviewing('reject'); }}>
+                          {rejectLabel}
+                        </Button>
+                        <span className="text-xs text-muted">{t('review.hint')}</span>
+                      </>
+                    ))}
+                    {!hasFinding && report.object && <code className="investigation-object">{report.object}<Truncated report={report} field="object" /></code>}
+                    <CandidateLink items={rankedCandidates} onClick={() => scrollToSection('inv-candidates')} />
+                    {refuted && (
+                      <button type="button" className="text-xs font-medium text-warn hover:underline" onClick={() => scrollToSection('inv-checks')}>
+                        {t('rca.refuted')}
+                      </button>
+                    )}
+                    {hasTopology ? (
+                      <Button size="sm" className="investigation-topology" onClick={() => scrollToSection('inv-topology')}>
+                        <Network size={14} aria-hidden />{t('panel.viewTopology')}
+                      </Button>
+                    ) : report.object && (
+                      <Link to={`/topology?incident=${incidentId}`} className={cx(buttonClass({ size: 'sm' }), 'investigation-topology')}>
+                        <Network size={14} aria-hidden />{t('panel.viewTopology')}
+                      </Link>
+                    )}
+                  </div>
+                )}
+                {showReview && reviewing && (reviewing === 'manual' ? canRecord : needsReview) && (
+                  <Dialog open onOpenChange={open => { if (!open && !decisionPending) setReviewing(null); }}>
+                    <DialogContent
+                      size="lg"
+                      title={reviewing === 'manual' ? t('review.manualButton') : reviewing === 'confirm' ? confirmLabel : rejectLabel}
+                      description={reviewing === 'manual' ? undefined : reviewing === 'confirm' ? t('review.confirmPrompt') : t(noFault ? 'review.rejectNoFaultPrompt' : 'review.rejectPrompt')}
+                    >
+                      <ReviewForm
+                        report={report}
+                        cited={cited}
+                        systemGaps={report.system_gaps?.map(gap => systemGapText(gap, t)) ?? []}
+                        decision={reviewing}
+                        pending={decisionPending}
+                        error={(reviewing === 'manual' ? record.error : review.error)?.message ?? null}
+                        onSubmit={input => {
+                          const onSuccess = () => setReviewing(null);
+                          if (reviewing === 'manual') record.mutate(input, { onSuccess });
+                          else review.mutate(input.note, { onSuccess });
+                        }}
+                        onCancel={() => setReviewing(null)}
+                      />
+                    </DialogContent>
+                  </Dialog>
+                )}
+
+                <InvestigationProcess report={report} onStepsChange={setProcessSteps} />
+                {impactKvData && <KvBlock data={impactKvData} />}
 
                 {gapCount > 0 && (
                   <div id="inv-gaps" tabIndex={-1} className="scroll-mt-4">
@@ -1317,44 +1181,6 @@ function ReportView({
                   ) : ranking && <RcaCandidates report={report} data={ranking} />
                 )}
 
-                {showReview && (
-                  <div id="inv-review" tabIndex={-1} className="investigation-review">
-                    <h3 className="mr-1 text-[14px] font-semibold">{t('review.title')}</h3>
-                    {canRecord ? (
-                      <Button size="sm" onClick={() => { record.reset(); setReviewing('manual'); }}>
-                        {t('review.manualButton')}
-                      </Button>
-                    ) : (
-                      <>
-                        <Button size="sm" variant="primary" onClick={() => { confirm.reset(); setReviewing('confirm'); }}>
-                          {t(noFault ? 'review.confirmNoFaultButton' : 'review.confirmButton')}
-                        </Button>
-                        <Button size="sm" onClick={() => { reject.reset(); setReviewing('reject'); }}>
-                          {t(noFault ? 'review.rejectNoFaultButton' : 'review.rejectButton')}
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
-                {canOperate && needsReview && (reviewing === 'confirm' || reviewing === 'reject') && (
-                  <ReviewForm
-                    title={reviewing === 'confirm' ? t('review.confirmPrompt') : t(noFault ? 'review.rejectNoFaultPrompt' : 'review.rejectPrompt')}
-                    confirmLabel={reviewing === 'confirm' ? t('review.confirmSubmit') : t('review.rejectSubmit')}
-                    pending={review.isPending}
-                    error={review.isError ? review.error.message : null}
-                    onSubmit={({ note }) => review.mutate(note, { onSuccess: () => setReviewing(null) })}
-                    onCancel={() => setReviewing(null)}
-                  />
-                )}
-
-                {canOperate && reviewing === 'manual' && canRecord && (
-                  <ReviewForm manual title={t('review.manualButton')} confirmLabel={t('review.manualSubmit')}
-                    pending={record.isPending} error={record.isError ? record.error.message : null}
-                    onSubmit={input => record.mutate(input, { onSuccess: () => setReviewing(null) })}
-                    onCancel={() => setReviewing(null)}
-                  />
-                )}
-
                 {pageQuery.isError && (
                   <BlockError message={t('panel.snapshotFailed')} retryLabel={t('retry')} onRetry={pageQuery.refetch} className="px-0 py-2" />
                 )}
@@ -1390,25 +1216,6 @@ function ReportView({
             </>
           )}
 
-          {status !== 'skipped' && (
-            <div className="flex flex-col gap-2 border-t border-line pt-3">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                <button type="button" aria-expanded={showProcess} onClick={() => setShowProcess(value => !value)} className="inline-flex min-w-0 flex-wrap items-center gap-1 text-left text-[13px] font-medium text-accent-fg hover:underline">
-                  <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${showProcess ? 'rotate-90' : ''}`} />
-                  {t('viewProcess')}
-                  {ran && runUsage && (
-                    <span className="ml-1 text-xs font-normal tabular-nums text-muted">
-                      · {runUsage}
-                    </span>
-                  )}
-                </button>
-                {ran && report.tool_calls > 0 && <span className="text-xs text-muted">{t('panel.calls', { count: report.tool_calls })}</span>}
-                {ran && <span className="text-xs text-muted">{t('panel.statDuration')} {formatSpan(report.duration_ms)}</span>}
-                {report.model_name && <span className="text-xs text-dim sm:ml-auto">{t('modelName', { name: report.model_name })}</span>}
-              </div>
-              <Expand open={showProcess}>{purged ? <p className="m-0 text-[13px] text-dim">{t('processPurged')}</p> : <Process reportId={report.id} pages={pages} active={active} />}</Expand>
-            </div>
-          )}
         </div>
       </section>
       </PageRenderContext.Provider>
@@ -1559,7 +1366,7 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
   if (picked !== null && !entries.some(entry => entry.id === report.id)) entries.push(report);
   return (
     <ReportView
-      key={report.id} report={report} history={entries} latestId={reports.data.report?.id} auto={auto} incidentId={incidentId}
+      key={`${report.id}:${report.run_id}`} report={report} history={entries} latestId={reports.data.report?.id} auto={auto} incidentId={incidentId}
       onPick={id => setViewId(covered && id === null && reports.data.report ? reports.data.report.id : id)}
       onCurrent={() => setViewId(null)}
       groupNote={covered && covered.report_id !== report.id && (
