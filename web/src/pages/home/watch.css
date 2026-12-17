@@ -1,11 +1,8 @@
 @layer components {
-  .watch-board, .watch-stream {
+  .watch-board {
     display: flex;
     flex-direction: column;
     min-width: 0;
-    gap: var(--page-gap);
-  }
-  .watch-board {
     max-width: 1680px;
     margin-inline: auto;
     padding: var(--panel-gutter) var(--page-gutter) 36px;
@@ -38,29 +35,34 @@
   .watch-metrics {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    border-block: 1px solid var(--color-line);
+    gap: var(--panel-gutter);
   }
   .watch-tile {
-    position: relative;
+    --metric-ink: var(--color-dim);
     display: grid;
-    align-content: start;
-    align-items: start;
     grid-row: span 2;
     grid-template-rows: subgrid;
-    gap: 2px;
-    padding: 9px var(--panel-gutter);
+    gap: 6px;
+    padding: 14px var(--panel-gutter);
     overflow-wrap: anywhere;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-panel);
+    background: var(--color-panel);
   }
-  .watch-tile:nth-child(odd) { padding-inline-start: 0; }
-  .watch-tile:nth-child(n+3) { border-block-start: 1px solid var(--color-line); }
-  .watch-tile:not(:first-child)::before {
-    content: '';
-    position: absolute;
-    inset: 12px auto 12px 0;
-    border-inline-start: 1px solid var(--color-line);
+  .watch-tile[data-tone="bad"] { --metric-ink: var(--color-bad); }
+  .watch-tile[data-tone="warn"] { --metric-ink: var(--color-warn); }
+  .watch-tile[data-tone="accent"] { --metric-ink: var(--color-accent-fg); }
+  .watch-tile:is([data-tone="bad"], [data-tone="warn"]) {
+    background: color-mix(in srgb, var(--metric-ink) 6%, var(--color-panel));
+    border-color: color-mix(in srgb, var(--metric-ink) 28%, var(--color-line));
   }
-  .watch-metric-name { gap: 4px; font-size: 13px; font-weight: 500; color: var(--color-muted); }
-  .watch-number { font-size: 23px; line-height: 28px; font-weight: 600; letter-spacing: -.02em; }
+  a.watch-tile:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--metric-ink) 9%, var(--color-panel));
+    border-color: color-mix(in srgb, var(--metric-ink) 48%, var(--color-line));
+  }
+  .watch-metric-name { justify-content: space-between; font-size: 13px; font-weight: 500; color: var(--color-muted); }
+  .watch-metric-name svg { color: var(--metric-ink); }
+  .watch-number { font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -.02em; }
 
   .watch-current {
     overflow: clip;
@@ -127,8 +129,11 @@
   .watch-streams { display: grid; gap: var(--panel-gutter); grid-template-columns: minmax(0, 1fr); }
 
   .watch-single .watch-queue { max-height: none; }
+  .watch-single .watch-columns { display: none; }
+  .watch-single .watch-subject > :first-child { font-size: 14px; }
   .watch-single .watch-row[aria-current] { background: var(--color-panel); }
-  .watch-single .watch-row, .watch-single .watch-columns {
+  .watch-single .watch-row {
+    padding-block: 12px;
     grid-template-columns: 36px minmax(0, 1fr) minmax(72px, 15%) minmax(74px, 16%);
     padding-inline-end: var(--panel-gutter);
   }
@@ -137,15 +142,16 @@
   .watch-evidence :is(.picus-evidence-header, .picus-evidence-subject, .picus-evidence-facts) { grid-column: 1 / -1; }
   .watch-evidence .picus-evidence-actions { grid-column: 2; margin-block-start: 0; }
 
-  @container (width < 720px) {
-    .watch-tile:nth-child(3)::before { display: none; }
-  }
+  .watch-wide { grid-column: 1 / -1; }
   @container (min-width: 720px) {
     .watch-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .watch-tile:nth-child(n+2) { border: 0; padding-inline-start: clamp(16px, 2.3cqi, 36px); }
+  }
+  @container (min-width: 940px) {
+    .watch-streams { grid-template-columns: minmax(0, 8fr) minmax(320px, 5fr); }
+    .watch-streams > :last-child:nth-child(odd) { grid-column: 1 / -1; }
   }
   @container (min-width: 840px) {
-    .watch-focus:not(.watch-single), .watch-streams {
+    .watch-focus:not(.watch-single) {
       display: grid;
       grid-template-columns: minmax(0, 7fr) minmax(288px, 4fr);
     }
@@ -166,6 +172,10 @@
     .watch-evidence.picus-evidence { background: color-mix(in srgb, var(--color-selected) 35%, var(--color-panel)); gap: 8px; }
     .watch-evidence .picus-evidence-subject { display: none; }
     .watch-preview[aria-pressed="true"] svg { transform: rotate(90deg); }
+  }
+  @container (560px <= width < 840px) {
+    .watch-single .picus-evidence-facts { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+    .watch-single .picus-evidence-facts > div { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
   }
   @container (width < 560px) {
     .watch-heading { row-gap: 2px; }

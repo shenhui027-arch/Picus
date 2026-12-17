@@ -124,7 +124,7 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
   return (
     <div
       // Clips the panel while it slides; the left inset leaves room for the floating shadow.
-      className={`assistant-column fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:z-auto dock:shrink-0 dock:[clip-path:inset(0)] print:hidden ${documentScroll ? 'dock:sticky dock:top-0 dock:h-dvh dock:self-start' : 'dock:relative'} ${open ? 'dock:w-[440px]' : 'dock:w-0'} ${shown ? '' : 'invisible'}`}
+      className={`assistant-column fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:z-auto dock:shrink-0 dock:overflow-clip dock:[clip-path:inset(0)] print:hidden ${documentScroll ? 'dock:sticky dock:top-0 dock:h-dvh dock:self-start' : 'dock:relative'} ${open ? 'dock:w-[440px]' : 'dock:w-0'} ${shown ? '' : 'invisible'}`}
     >
       <aside
         ref={asideRef}

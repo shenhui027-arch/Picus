@@ -110,18 +110,16 @@ function rehypeAssistantContent() {
         const child = node.children[i];
         if (child.type === 'text' && child.value) {
           const text = child.value;
-          CITE_GROUP_RE.lastIndex = 0;
-          if (!CITE_GROUP_RE.test(text)) {
+          if (!text.includes('[')) {
             prefix = (prefix + text).slice(-300);
             continue;
           }
           const combined = prefix + text;
           const offset = prefix.length;
-          CITE_GROUP_RE.lastIndex = 0;
           const out: HastNode[] = [];
           let last = 0;
-          let m: RegExpExecArray | null;
-          while ((m = CITE_GROUP_RE.exec(text)) !== null) {
+          // Extracting the sentence also uses CITE_GROUP_RE. Keep this iterator's cursor independent.
+          for (const m of text.matchAll(CITE_GROUP_RE)) {
             if (m.index > last) {
               out.push({ type: 'text', value: text.slice(last, m.index) });
             }
@@ -141,7 +139,7 @@ function rehypeAssistantContent() {
             }
             last = m.index + m[0].length;
           }
-          if (last < text.length) {
+          if (last > 0 && last < text.length) {
             out.push({ type: 'text', value: text.slice(last) });
           }
           if (out.length > 0) {

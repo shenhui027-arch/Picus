@@ -8,7 +8,7 @@ import { BlockError, useArrivals, type PanelHeight, type PanelHeightBreak } from
 import { cx } from '../../ui/cx';
 import { RiskBadge, useActionName } from '../actions/parts';
 import { incidentTitle, SeverityBadge } from '../incidents/parts';
-import type { HomeTodo, TodoItem, TodoKind, TodoSourceName } from './api';
+import { actionableOrder, todoBreakdown, type HomeTodo, type TodoItem, type TodoKind, type TodoSourceName } from './api';
 import { HomePanel, PanelFooter, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
 
 /** Maximum waiting items shown in the home card before offering expansion or a full-list link. */
@@ -17,7 +17,6 @@ const maxVisible = 5;
 const sourceOf: Record<TodoKind, TodoSourceName> = {
   approval: 'approvals', unclaimed: 'incidents', mine: 'incidents', terminal: 'terminal', rejected: 'requests', expired: 'requests', inspection: 'inspections',
 };
-const actionableOrder: TodoSourceName[] = ['approvals', 'incidents', 'terminal', 'inspections'];
 const sourceList: Record<TodoSourceName, string> = {
   approvals: '/approvals', incidents: '/incidents', terminal: '/terminal', requests: '/approvals?scope=mine', inspections: '/inspections',
 };
@@ -117,7 +116,7 @@ export function TodoPanel({ query, activeFollowup, scrollHeight, scrollAt, class
   const arrived = useArrivals(visibleItems?.map(key));
   const { rows, done } = useDepartures(visibleItems, key);
   const sources = data?.sources ?? [];
-  const actionableSources = sources.filter(source => source.name !== 'requests');
+  const actionableSources = todoBreakdown(sources);
   const failed = sources.filter(source => source.state === 'error').map(source => t(`todo.sources.${source.name}`));
   const total = Math.max(
     actionableSources.reduce((sum, source) => sum + source.total, 0),

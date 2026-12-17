@@ -130,6 +130,7 @@ export function HomePage() {
   const updated = status.active && (status.active.lastSuccessAt ?? incidents.dataUpdatedAt);
   const items = status.active?.items ?? [];
   const showTodo = !viewer && !todoEmpty;
+  const wideCurrent = !showTodo || items.length !== 1 || !!status.active?.unmerged_alerts?.length;
 
   return (
     <div className="@container">
@@ -153,29 +154,25 @@ export function HomePage() {
         </header>
 
         <Tiles status={status} assets={assets} todo={todo} components={components} viewer={viewer} showTodo={showTodo} />
-        <section aria-label={t('current.title')} className="watch-current">
-          <Summary status={status} admin={admin} retry={refresh} />
-          {status.known && <Suspense fallback={<SkeletonRows rows={3} lead />}><CurrentPanel status={status} /></Suspense>}
-        </section>
-
         <div className="watch-streams">
-          <div className="watch-stream">
-            {showTodo && (
-              <Suspense fallback={<SkeletonRows rows={2} lead />}>
-                <TodoPanel id="home-todo" query={todo} activeFollowup={{
-                  awaitingReview: items.filter(item => item.finding?.status === 'awaiting_review').length,
-                  unassigned: items.filter(item => !item.assignee).length,
-                }} />
-              </Suspense>
-            )}
-            <AssetsPanel query={assets} admin={admin} />
-          </div>
-          <div className="watch-stream">
-            <Suspense fallback={<SkeletonRows rows={2} />}>
-              <ChangesPanel query={changes} limit={5} />
-              {status.active && items.length + (status.active.unmerged_alerts?.length ?? 0) <= 3 && <RecentResolved />}
+          <section aria-label={t('current.title')}
+            className={cx('watch-current @container', wideCurrent && 'watch-wide')}>
+            <Summary status={status} admin={admin} retry={refresh} />
+            {status.known && <Suspense fallback={<SkeletonRows rows={3} lead />}><CurrentPanel status={status} /></Suspense>}
+          </section>
+          {showTodo && (
+            <Suspense fallback={<SkeletonRows rows={2} lead />}>
+              <TodoPanel id="home-todo" query={todo} activeFollowup={{
+                awaitingReview: items.filter(item => item.finding?.status === 'awaiting_review').length,
+                unassigned: items.filter(item => !item.assignee).length,
+              }} />
             </Suspense>
-          </div>
+          )}
+          <AssetsPanel query={assets} admin={admin} />
+          <Suspense fallback={<SkeletonRows rows={2} />}>
+            <ChangesPanel query={changes} limit={6} />
+            {status.active && items.length + (status.active.unmerged_alerts?.length ?? 0) <= 3 && <RecentResolved />}
+          </Suspense>
         </div>
         <ComponentsStrip id="home-components" query={components} admin={admin} />
       </div>

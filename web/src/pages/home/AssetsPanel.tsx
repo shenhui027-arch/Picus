@@ -73,16 +73,30 @@ function idleLabel(asset: Asset, t: TFunction<'home'>): string {
   return (asset.traffic_unknown ?? 0) > 0 ? t('assets.health.trafficUnknown') : t('assets.health.idle');
 }
 
-/** The idle count, with the part that has no recent samples named for what it is. */
-function IdleCounts({ asset }: { asset: Asset }) {
+/** Keep the legend and the bar in the same order, including idle assets without samples. */
+function HealthDistribution({ asset }: { asset: Asset }) {
   const { t } = useTranslation('home');
   const { idle, trafficUnknown } = idleSplit(asset);
+  const entries = [
+    [asset.ok, 'bg-ok', `${t('assets.healthyPrefix')} ${formatNumber(asset.ok)}`],
+    [asset.warn, 'bg-warn', t('assets.health.warn', { count: asset.warn })],
+    [asset.bad, 'bg-bad', t('assets.health.bad', { count: asset.bad })],
+    [asset.unknown, 'bg-dim', t('assets.health.unknown', { count: asset.unknown })],
+    [idle, 'bg-line-strong', t('assets.idleCount', { count: idle })],
+    [trafficUnknown, 'bg-accent-fg/60', t('assets.trafficUnknownCount', { count: trafficUnknown })],
+  ] as const;
+  const visible = entries.filter(([count]) => count > 0);
   return (
     <>
-      {idle > 0 && <span className="text-muted">{t('assets.idleCount', { count: idle })}</span>}
-      {trafficUnknown > 0 && (
-        <span className="text-muted">{t('assets.trafficUnknownCount', { count: trafficUnknown })}</span>
-      )}
+      <HealthBar total={asset.total} segments={visible} />
+      <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+        {visible.map(([, color, label]) => (
+          <span key={color} className="inline-flex items-center gap-1.5">
+            <span aria-hidden className={cx('size-2 rounded-sm', color)} />
+            {label}
+          </span>
+        ))}
+      </span>
     </>
   );
 }
@@ -157,7 +171,7 @@ function IssueSummary({ asset, health, footnote }: { asset: Asset; health: Asset
     );
   const rest = Math.max(asset.warn + asset.bad, issues.length) - listed.length;
   const text = groups.join(t('assets.separator')) + (rest > 0 ? t('assets.more', { count: rest }) : '');
-  return <span className="truncate text-fg">{text}</span>;
+  return <span className="truncate text-muted">{text}</span>;
 }
 
 function AssetRow({ asset, stale, footnote }: { asset: Asset; stale: boolean; footnote?: string }) {
@@ -166,23 +180,26 @@ function AssetRow({ asset, stale, footnote }: { asset: Asset; stale: boolean; fo
   const health = deriveHealth(asset);
   const badge = healthDisplay(asset, health, t);
   const readable = asset.state === 'ok';
+  const chart = readable && !stale && asset.total > 0;
+  const showIssues = chart ? !!asset.issues?.length || asset.partial : health !== 'healthy';
   return (
-    <Link to={target(asset)} className="motion-fast flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px] transition-colors hover:bg-panel-2 focus-visible:-outline-offset-2">
+    <Link to={target(asset)} className="motion-fast flex min-w-0 flex-col gap-2 px-4 py-3 text-[13px] transition-colors hover:bg-panel-2 focus-visible:-outline-offset-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="inline-flex items-center gap-2 font-medium">
           <Icon size={15} aria-hidden className="text-muted" />{t(`assets.kinds.${asset.kind}`)}
         </span>
-        <StatusPill tone={stale ? 'warn' : badge.tone}>{stale ? t('notes.previous') : badge.label}</StatusPill>
+        {(!chart || asset.partial || health === 'unknown_majority') && (
+          <StatusPill tone={stale ? 'warn' : badge.tone}>{stale ? t('notes.previous') : badge.label}</StatusPill>
+        )}
         {readable && <span className="ml-auto flex items-center gap-1.5 text-xs text-muted">
           {t('assets.healthyPrefix')}
           <span className="text-sm font-medium tabular-nums text-fg">{formatNumber(asset.ok)} / {formatNumber(asset.total)}</span>
         </span>}
       </div>
-      {readable && !stale && <HealthBar ok={asset.ok} warn={asset.warn} bad={asset.bad} total={asset.total} />}
-      {(health !== 'healthy' || asset.partial || footnote) && (
+      {chart && <HealthDistribution asset={asset} />}
+      {(showIssues || footnote) && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           <IssueSummary asset={asset} health={health} footnote={footnote} />
-          {asset.idle > 0 && <IdleCounts asset={asset} />}
           {asset.partial && health !== 'partial' && <span className="text-warn">{t('assets.health.partial')}</span>}
           {footnote && health !== 'error' && <span>{footnote}</span>}
         </div>

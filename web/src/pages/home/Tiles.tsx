@@ -1,5 +1,5 @@
 import type { UseQueryResult } from '@tanstack/react-query';
-import { ChevronRight } from 'lucide-react';
+import { Activity, Bell, CircleAlert, ListChecks, Server, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -7,7 +7,7 @@ import type { ComponentStatus } from '../../lib/session';
 import { Count, Swap, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useRestartSummary } from '../restarts/api';
-import type { HomeAssets, HomeTodo } from './api';
+import { todoBreakdown, type HomeAssets, type HomeTodo } from './api';
 import type { Situation } from './situation';
 
 type Note = { text: string; tone?: 'bad' | 'warn' | 'quiet'; inline?: boolean } | null;
@@ -15,9 +15,10 @@ const noteColor = { bad: 'text-bad-text', warn: 'text-warn', quiet: 'text-muted'
 
 const ink = { bad: 'text-bad-text', warn: 'text-warn', accent: 'text-accent-text', neutral: 'text-fg' };
 
-function Tile({ to, label, value, total, note, tone = 'neutral' }: {
+function Tile({ to, icon: Icon, label, value, total, note, tone = 'neutral' }: {
   to?: string;
   label: string;
+  icon: LucideIcon;
   value: number | string | null | undefined;
   total?: number;
   note?: Note;
@@ -31,7 +32,7 @@ function Tile({ to, label, value, total, note, tone = 'neutral' }: {
     <>
       <span className="watch-metric-name">
         {label}
-        {to && <ChevronRight size={13} aria-hidden className="shrink-0 text-dim motion-fast transition-transform motion-safe:group-hover:translate-x-0.5" />}
+        <Icon size={16} aria-hidden className="shrink-0" />
       </span>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
         {value === undefined ? <span aria-hidden className="ui-skeleton my-1 h-6 w-12 rounded" />
@@ -44,10 +45,10 @@ function Tile({ to, label, value, total, note, tone = 'neutral' }: {
       </span>
     </>
   );
-  const frame = cx('watch-tile group', to && 'motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:-outline-offset-2');
-  const tile = !to ? <div className={frame} tabIndex={detail ? 0 : undefined}>{body}</div>
-    : to.startsWith('#') ? <a href={to} className={frame}>{body}</a>
-    : <Link to={to} className={frame}>{body}</Link>;
+  const frame = 'watch-tile motion-fast transition-colors focus-visible:-outline-offset-2';
+  const tile = !to ? <div className={frame} data-tone={tone} tabIndex={detail ? 0 : undefined}>{body}</div>
+    : to.startsWith('#') ? <a href={to} className={frame} data-tone={tone}>{body}</a>
+    : <Link to={to} className={frame} data-tone={tone}>{body}</Link>;
   return (
     <Tooltip disabled={!detail} content={detail && <span className={noteColor[detail.tone ?? 'quiet']}>{detail.text}</span>}>
       {tile}
@@ -70,7 +71,6 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
   const { active, alerts, stale, state } = status;
   const p1 = active?.by_severity.P1 ?? 0;
   const p2 = active?.by_severity.P2 ?? 0;
-  const pendingReviews = (active?.items ?? []).filter(item => item.finding?.status === 'awaiting_review').length;
 
   const hosts = assets.data?.items.find(asset => asset.kind === 'hosts');
   const hostValue = hosts ? (hosts.state === 'ok' ? hosts.ok + hosts.warn : hosts.state === 'absent' ? t('assets.absent') : null) : assets.isError ? null : undefined;
@@ -102,7 +102,7 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
     const down = list?.filter(component => component.status === 'down').length ?? 0;
     last = (
       <Tile
-        to="#home-components" label={t('tiles.components')}
+        to="#home-components" icon={Activity} label={t('tiles.components')}
         value={list ? list.filter(component => component.status === 'ok').length : components.isError ? null : undefined} total={list?.length}
         note={components.isError ? previous : down > 0 ? { text: t('notes.down', { count: down }), tone: 'bad' } : null}
         tone={down > 0 ? 'bad' : 'neutral'}
@@ -110,36 +110,22 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
     );
   } else {
     const sources = todo.data?.sources ?? [];
-    const failed = sources.some(source => source.state === 'error');
-    const approvals = sources.find(source => source.name === 'approvals')?.total ?? 0;
-    const todoIncidents = sources.find(source => source.name === 'incidents')?.total ?? 0;
+    const breakdown = todoBreakdown(sources);
+    const actionableTotal = breakdown.reduce((sum, source) => sum + source.total, 0);
+    const failed = sources.some(source => source.state === 'error')
+      || (todo.data?.actionable_total != null && todo.data.actionable_total !== actionableTotal);
+    const detail = breakdown.map(({ name, total }) => `${t(`todo.sources.${name}`)} ${total}`).join(' · ');
     const hasP1Todo = todo.data?.items?.some(item => (item.kind === 'unclaimed' || item.kind === 'mine') && item.severity === 'P1');
-    const todoInspections = sources.find(source => source.name === 'inspections')?.total ?? 0;
-    const requestsTotal = sources.find(source => source.name === 'requests')?.total ?? 0;
-    const actionableTotal =
-      sources
-        .filter(source => source.name !== 'requests')
-        .reduce((sum, source) => sum + source.total, 0);
     const todoValue = todo.data ? (todo.data.actionable_total ?? actionableTotal) : todo.isError ? null : undefined;
     last = (
       <Tile
-        to={showTodo ? '#home-todo' : undefined} label={t('tiles.todo')}
+        to={showTodo ? '#home-todo' : undefined} icon={ListChecks} label={t('tiles.todo')}
         value={todoValue}
         tone={typeof todoValue === 'number' && todoValue > 0 ? 'accent' : 'neutral'}
         note={
           todo.isError ? previous : failed
             ? { text: t('notes.partial'), inline: true }
-            : approvals > 0
-              ? { text: t('notes.approvals', { count: approvals }) }
-              : todoIncidents > 0
-                ? { text: t('notes.todoIncidents', { count: todoIncidents }), tone: hasP1Todo ? 'bad' : 'quiet' }
-                : todoInspections > 0
-                  ? { text: t('notes.todoInspections', { count: todoInspections }), tone: 'warn' }
-                  : pendingReviews > 0
-                    ? { text: t('notes.pendingReviews', { count: pendingReviews }) }
-                    : requestsTotal > 0
-                      ? { text: t('notes.requests', { count: requestsTotal }) }
-                      : null
+            : detail ? { text: detail, tone: hasP1Todo ? 'bad' : 'quiet' } : null
         }
       />
     );
@@ -148,7 +134,7 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
   return (
     <div className="watch-metrics">
       <Tile
-        to={state === 'denied' ? undefined : '/incidents'} label={t('tiles.incidents')}
+        to={state === 'denied' ? undefined : '/incidents'} icon={CircleAlert} label={t('tiles.incidents')}
         value={count(active?.total)}
         note={stale ? previous : active?.total === 0 ? recorded
           : p1 > 0 ? { text: t('notes.p1', { count: p1 }), tone: 'bad' }
@@ -156,13 +142,13 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
         tone={p1 > 0 ? 'bad' : p2 > 0 ? 'warn' : 'neutral'}
       />
       <Tile
-        to={state === 'denied' ? undefined : '/incidents?view=alerts'} label={t('tiles.alerts')}
+        to={state === 'denied' ? undefined : '/incidents?view=alerts'} icon={Bell} label={t('tiles.alerts')}
         value={count(alerts)}
         note={stale ? previous : alerts === 0 ? recorded : null}
         tone={alerts ? 'warn' : 'neutral'}
       />
       <Tile
-        to={hostsTo} label={t('tiles.hosts')} value={hostValue} total={hosts?.state === 'ok' ? hosts.total : undefined}
+        to={hostsTo} icon={Server} label={t('tiles.hosts')} value={hostValue} total={hosts?.state === 'ok' ? hosts.total : undefined}
         note={hostsNote}
         tone={hosts?.state === 'ok' ? (hosts.bad > 0 ? 'bad' : hosts.warn > 0 ? 'warn' : 'neutral') : 'neutral'}
       />
