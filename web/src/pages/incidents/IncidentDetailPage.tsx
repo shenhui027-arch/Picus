@@ -25,6 +25,7 @@ import {
   Field,
   Labels,
   Panel,
+  ScrollFade,
   SkeletonRows,
   StatusPill,
   Tabs,
@@ -76,28 +77,30 @@ function Activity({ entries }: { entries: TimelineEntry[] }) {
   return (
     <Panel title={<>{t('detail.timeline.title')} <span className="incident-count">{entries.length}</span></>}>
       {entries.length === 0 ? <p className="incident-empty">{t('detail.timeline.empty')}</p> : (
-        <Timeline className="incident-history">
-          {entries.map(entry => {
-            const Icon = kindIcon[entry.kind];
-            const kind = t(`detail.kind.${entry.kind}`);
-            return (
-              <TimelineItem
-                key={entry.id}
-                data-kind={entry.kind}
-                icon={<Icon size={13} />}
-                time={(
-                  <Tooltip content={formatDateTime(entry.at, timezone)}>
-                    <time dateTime={entry.at} tabIndex={0}>{formatTime(entry.at, timezone)}</time>
-                  </Tooltip>
-                )}
-              >
-                <span className="sr-only">{kind} </span>
-                {entry.kind === 'human' && entry.actor && <strong className="font-semibold text-fg">{entry.actor} </strong>}
-                <span className="whitespace-pre-line">{timelineLine(entry, t)}</span>
-              </TimelineItem>
-            );
-          })}
-        </Timeline>
+        <ScrollFade className="incident-scroll">
+          <Timeline className="incident-history">
+            {entries.map(entry => {
+              const Icon = kindIcon[entry.kind];
+              const kind = t(`detail.kind.${entry.kind}`);
+              return (
+                <TimelineItem
+                  key={entry.id}
+                  data-kind={entry.kind}
+                  icon={<Icon size={13} />}
+                  time={(
+                    <Tooltip content={formatDateTime(entry.at, timezone)}>
+                      <time dateTime={entry.at} tabIndex={0}>{formatTime(entry.at, timezone)}</time>
+                    </Tooltip>
+                  )}
+                >
+                  <span className="sr-only">{kind} </span>
+                  {entry.kind === 'human' && entry.actor && <strong className="font-semibold text-fg">{entry.actor} </strong>}
+                  <span className="whitespace-pre-line">{timelineLine(entry, t)}</span>
+                </TimelineItem>
+              );
+            })}
+          </Timeline>
+        </ScrollFade>
       )}
     </Panel>
   );

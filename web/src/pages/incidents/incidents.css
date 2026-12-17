@@ -199,10 +199,8 @@
   flex-direction: column;
   gap: 16px;
 }
+.incident-scroll { max-height: min(55vh, 520px); }
 .incident-history, .incident-alerts {
-  overflow-y: auto;
-  max-height: min(55vh, 520px);
-  scrollbar-width: thin;
   font-size: 13px;
   line-height: 21px;
   padding: var(--panel-gutter, 16px);
