@@ -10,6 +10,10 @@ export interface EChartProps {
   height?: number;
   className?: string;
   ariaLabel?: string;
+  timeSelection?: {
+    range?: [number, number];
+    onSelect: (from: number, to: number) => void;
+  };
 }
 
 export function EChart({
@@ -17,10 +21,12 @@ export function EChart({
   height = 220,
   className,
   ariaLabel,
+  timeSelection,
 }: EChartProps) {
   const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<EChartsType | null>(null);
+  const bandRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [retry, setRetry] = useState(0);
 
@@ -68,6 +74,63 @@ export function EChart({
     };
   }, [option, retry]);
 
+  useEffect(() => {
+    const chart = instanceRef.current;
+    const host = hostRef.current;
+    const band = bandRef.current;
+    if (status !== 'ready' || !chart || !host || !band || !timeSelection) return;
+    const axis = { xAxisIndex: 0 };
+    let drag: { id: number; start: number } | undefined;
+    const position = (event: PointerEvent) => {
+      const rect = host.getBoundingClientRect();
+      return [(event.clientX - rect.left) * host.clientWidth / rect.width,
+        (event.clientY - rect.top) * host.clientHeight / rect.height];
+    };
+    function paint(a: number, b: number) {
+      if (!band) return;
+      band.hidden = !Number.isFinite(a) || !Number.isFinite(b);
+      band.style.left = Math.min(a, b) + 'px';
+      band.style.width = Math.max(2, Math.abs(b - a)) + 'px';
+    }
+    const restore = () => {
+      if (drag) return;
+      const range = timeSelection.range;
+      if (range) paint(chart.convertToPixel(axis, range[0]), chart.convertToPixel(axis, range[1]));
+      else band.hidden = true;
+    };
+    const start = (e: PointerEvent) => {
+      if (!e.isPrimary || e.button !== 0 || !chart.containPixel({ gridIndex: 0 }, position(e))) return;
+      host.setPointerCapture(e.pointerId);
+      drag = { id: e.pointerId, start: position(e)[0] };
+    };
+    const move = (e: PointerEvent) => {
+      if (drag?.id === e.pointerId) paint(drag.start, position(e)[0]);
+    };
+    const finish = (e: PointerEvent) => {
+      if (drag?.id !== e.pointerId) return;
+      const x = drag.start;
+      drag = undefined;
+      restore();
+      if (e.type !== 'pointerup') return;
+      const a = chart.convertFromPixel(axis, x);
+      const b = chart.convertFromPixel(axis, position(e)[0]);
+      if (Number.isFinite(a) && Number.isFinite(b)) timeSelection.onSelect(Math.min(a, b), Math.max(a, b));
+    };
+    restore();
+    chart.on('rendered', restore);
+    host.addEventListener('pointerdown', start);
+    host.addEventListener('pointermove', move);
+    host.addEventListener('pointerup', finish);
+    host.addEventListener('lostpointercapture', finish);
+    return () => {
+      if (!chart.isDisposed()) chart.off('rendered', restore);
+      host.removeEventListener('pointerdown', start);
+      host.removeEventListener('pointermove', move);
+      host.removeEventListener('pointerup', finish);
+      host.removeEventListener('lostpointercapture', finish);
+    };
+  }, [status, timeSelection]);
+
   return (
     <div
       className={className ? `relative w-full ${className}` : 'relative w-full'}
@@ -82,7 +145,10 @@ export function EChart({
           </Button>
         </div>
       )}
-      <div ref={hostRef} className="h-full w-full" role="img" aria-label={ariaLabel} aria-hidden={status !== 'ready'} />
+      <div ref={hostRef} className={timeSelection ? 'h-full w-full cursor-crosshair touch-pan-y select-none' : 'h-full w-full'} role="img" aria-label={ariaLabel} aria-hidden={status !== 'ready'} />
+      {timeSelection && <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+        <div ref={bandRef} hidden className="absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15" />
+      </div>}
     </div>
   );
 }

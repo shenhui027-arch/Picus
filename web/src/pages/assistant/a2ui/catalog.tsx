@@ -190,7 +190,7 @@ const ChartApi = {
 };
 
 const Chart = createComponentImplementation(ChartApi, ({ props, context }) => (
-  <ChartView {...props} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  <ChartView {...props} componentId={context.componentModel.id} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
 ));
 
 const SparklineApi = {

@@ -1,10 +1,14 @@
-import { ChartPie, Table } from 'lucide-react';
+import { ChartPie, MousePointer2, Table } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
 import { exactReading, reportUnit } from './format';
-import { Donut, IconButton, Tooltip } from '../../../ui';
+import { Button, Donut, IconButton, Tooltip } from '../../../ui';
+import { formatDateTime } from '../../../lib/format';
+import { useA2uiReply } from './context';
+import { useSource } from './source';
+import { sampleRange, sampleTimes } from './chartRange';
 import { formatShare } from '../../../ui/MiniCharts';
 import { formatMetricValue } from '../../reports/format';
 import { ChartDataTable } from '../../reports/blocks/chart/ChartDataTable';
@@ -166,17 +170,61 @@ function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) 
   );
 }
 
-export function ChartView({ evidence, ...props }: ChartProps & { evidence?: Snapshot }) {
+export function ChartView({ evidence, componentId = '', ...props }: ChartProps & { evidence?: Snapshot; componentId?: string }) {
   const { t } = useTranslation('assistant');
+  const source = useSource(componentId);
+  const { messageId, selection, onSelect, timezone } = useA2uiReply();
+  const [editing, setEditing] = useState(false);
+  const [empty, setEmpty] = useState(false);
+  const times = evidence && (props.kind === 'line' || props.kind === 'area') && source && messageId && onSelect
+    ? sampleTimes(evidence) : [];
+  const ref = selection?.ref;
+  const range: [number, number] | undefined = ref?.kind === 'chart' && ref.message_id === messageId
+    && ref.step_id === source?.step_id && ref.component_id === source.component_id
+    && ref.from_ms !== undefined && ref.to_ms !== undefined ? [ref.from_ms, ref.to_ms] : undefined;
+  const time = (ms: number) => formatDateTime(ms, timezone, { dateStyle: 'short', timeStyle: 'medium' });
+  function select(from: number, to: number) {
+    if (!source || !messageId || !onSelect) return;
+    const span = sampleRange(times, from, to);
+    setEmpty(!span);
+    if (!span) return;
+    const [from_ms, to_ms] = span;
+    onSelect({
+      ref: { ...source, kind: 'chart', message_id: messageId, from_ms, to_ms },
+      label: props.title || t('a2ui.period.title'),
+      detail: from_ms === to_ms ? time(from_ms) : time(from_ms) + ' – ' + time(to_ms),
+    });
+    setEditing(false);
+  }
   const data = chartData(props, evidence?.items ?? null, evidence && [evidence.start * 1000, evidence.end * 1000]);
   return (
     <figure className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       {data?.kind === 'donut' ? <DonutFigure title={props.title} data={data} /> : (
         <>
-          {props.title && <figcaption className="text-[13px] font-medium text-fg">{props.title}</figcaption>}
+          {(props.title || times.length > 0) && <figcaption className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium text-fg">
+            <span className="[overflow-wrap:anywhere]">{props.title || t('a2ui.period.title')}</span>
+            {times.length > 0 && <Button type="button" size="sm" variant="ghost" aria-expanded={editing}
+              onClick={() => setEditing(!editing)}><MousePointer2 size={14} aria-hidden />{t('a2ui.period.choose')}</Button>}
+          </figcaption>}
+          {editing && times.length > 0 && <form className="flex flex-wrap items-center gap-2 text-xs" onSubmit={e => {
+            e.preventDefault();
+            const values = new FormData(e.currentTarget);
+            select(Number(values.get('from')), Number(values.get('to')));
+          }}>
+            {(['from', 'to'] as const).map((name, index) => (
+              <label key={name} className="flex items-center gap-1 text-muted">{t(`a2ui.period.${name}`)}
+                <select name={name} defaultValue={range?.[index] ?? times[index ? times.length - 1 : 0]}
+                  className="rounded border border-line bg-panel px-1 py-1 text-fg tabular-nums">
+                  {times.map(ms => <option key={ms} value={ms}>{time(ms)}</option>)}
+                </select>
+              </label>
+            ))}
+            <Button type="submit" size="sm">{t('a2ui.period.add')}</Button>
+          </form>}
+          {empty && <span role="status" className="text-xs text-warn">{t('a2ui.period.empty')}</span>}
           {data ? (
             <Suspense fallback={<ChartSkeleton height={180} />}>
-              <ChartBlock data={data} compact />
+              <ChartBlock data={data} compact timeSelection={times.length ? { range, onSelect: select } : undefined} />
             </Suspense>
           ) : !props.query && <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>}
         </>
