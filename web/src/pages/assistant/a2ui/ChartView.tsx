@@ -1,7 +1,11 @@
-import { Suspense } from 'react';
+import { ChartPie, Table } from 'lucide-react';
+import { Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { chartRanges, SnapshotNote, type Snapshot } from './evidence';
+import { Donut, IconButton } from '../../../ui';
+import { formatMetricValue } from '../../reports/format';
+import { ChartDataTable } from '../../reports/blocks/chart/ChartDataTable';
 import { ChartSkeleton } from '../../../ui/ChartSkeleton';
 import type { ChartBlockData, ChartKind, ChartPoint, ChartSankeyLink, ResolvedField } from '../../reports/types';
 import { seriesName, type RangeSeries } from '../../telemetry/metricsApi';
@@ -106,17 +110,73 @@ export function chartData(props: ChartProps, series: RangeSeries[] | null): Char
   return { kind: kind as ChartKind, unit, stack: kind === 'stacked_bar', categories: items.map(item => ({ label: item.label, value: item.value, series: item.series, unit })) };
 }
 
+const categoryColors = ['accent-fg', 'info', 'ok', 'warn', 'bad', 'dim'];
+const statusColors = new Map([
+  ['ok', 'ok'], ['degraded', 'warn'], ['down', 'bad'], ['idle', 'dim'], ['traffic_unknown', 'accent-fg'],
+]);
+
+/** A requested donut keeps every category visible, including small failure counts. */
+function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) {
+  const { t } = useTranslation('reports');
+  const [table, setTable] = useState(false);
+  const segments = (data.slices ?? []).map(({ label, value }, index) => {
+    const name = label || String(index + 1);
+    const ink = statusColors.get(name) ?? categoryColors[index % categoryColors.length];
+    return { label: name, value, color: `var(--color-${ink})` };
+  });
+  const total = segments.reduce((sum, item) => sum + item.value, 0);
+  const valid = total > 0 && Number.isFinite(total) && segments.every(item => item.value >= 0);
+  const center = formatMetricValue(total, data.unit);
+
+  return (
+    <>
+      <figcaption className="flex min-w-0 items-center justify-between gap-2 text-[13px] font-medium text-fg">
+        <span className="[overflow-wrap:anywhere]">{title || t('chart.kinds.donut')}</span>
+        {valid && (
+          <IconButton label={table ? t('chart.showChart') : t('chart.showTable')} aria-pressed={table} onClick={() => setTable(!table)}>
+            {table ? <ChartPie size={15} /> : <Table size={15} />}
+          </IconButton>
+        )}
+      </figcaption>
+      {table || !valid ? <ChartDataTable data={data} /> : (
+        <div className="@container">
+          <div className="mx-auto flex max-w-xl flex-col items-center gap-4 py-2 @min-[25rem]:flex-row @min-[25rem]:gap-8">
+            <Donut segments={segments} size={148} thickness={18}
+              center={center.length <= 10 ? <span className={center.length > 7 ? 'text-sm' : 'text-lg'}>{center}</span> : undefined} />
+            <ul className="grid max-h-64 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 overflow-y-auto text-[13px] tabular-nums">
+              {segments.map(({ label, value, color }, index) => (
+                <li key={index} className="col-span-full grid min-h-8 grid-cols-subgrid items-center gap-x-4 border-b border-line last:border-none">
+                  <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
+                    <span aria-hidden className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: color }} />
+                    {label}
+                  </span>
+                  <span className="text-right font-medium">{formatMetricValue(value, data.unit)}</span>
+                  <span className="text-right text-muted">{Math.round(value / total * 1000) / 10}%</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function ChartView({ evidence, ...props }: ChartProps & { evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
   const data = chartData(props, evidence?.items ?? null);
   return (
     <figure className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
-      {props.title && <figcaption className="text-xs font-medium text-muted">{props.title}</figcaption>}
-      {data ? (
-        <Suspense fallback={<ChartSkeleton height={180} />}>
-          <ChartBlock data={data} compact />
-        </Suspense>
-      ) : !props.query && <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>}
+      {data?.kind === 'donut' ? <DonutFigure title={props.title} data={data} /> : (
+        <>
+          {props.title && <figcaption className="text-xs font-medium text-muted">{props.title}</figcaption>}
+          {data ? (
+            <Suspense fallback={<ChartSkeleton height={180} />}>
+              <ChartBlock data={data} compact />
+            </Suspense>
+          ) : !props.query && <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>}
+        </>
+      )}
       {props.query && <SnapshotNote evidence={evidence} />}
     </figure>
   );
