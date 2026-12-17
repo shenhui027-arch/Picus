@@ -27,8 +27,7 @@ const (
 	// Reasons of an unknown liveness that the port check does not have.
 	LivenessNoHost = "no_host" // known only from traces: no source says which machine it listens on
 	LivenessNotTCP = "not_tcp" // the port check only reads TCP listeners
-	// It listens inside a container and no port of the host leads to it (not published, or no
-	// container list to say so): the host's listening ports say nothing about it.
+	// No current private listener was observed and no host port leads to the container.
 	LivenessInContainer = "in_container"
 )
 
@@ -77,8 +76,8 @@ type MiddlewareInstance struct {
 	// Liveness is LivenessUp, LivenessDown or LivenessUnknown, from telemetry.PortChecker on the
 	// host and port: "ok" is up; "fail" is down, except that a listener bound to loopback only is
 	// up with the reason kept; "unknown" keeps its reason. Without a host it is unknown with
-	// LivenessNoHost, inside a container no host port leads to with LivenessInContainer, on a protocol
-	// other than tcp with LivenessNotTCP.
+	// LivenessNoHost. Private TCP sockets need a current Edge sighting in the same container,
+	// otherwise LivenessInContainer. Other protocols have LivenessNotTCP.
 	Liveness       string     `json:"liveness"`
 	LivenessReason string     `json:"liveness_reason"`
 	Sources        []string   `json:"sources"`
@@ -566,6 +565,7 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 		socket = instanceSocket(n.row.Attrs, n.row.Key)
 		instance.Protocol, instance.Port = socket.protocol, socket.port
 	}
+	var privateListening bool
 	seen := map[int64]bool{}
 	for _, e := range a.g.adj[id] {
 		switch {
@@ -574,9 +574,14 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 			if host.Kind == string(discover.KindHost) {
 				instance.Host = &host
 				for _, source := range e.Sources {
-					if process, _ := source.row.Detail["process"].(string); process != "" {
+					if process, _ := source.row.Detail["process"].(string); instance.Process == "" {
 						instance.Process = process
-						break
+					}
+					if socket.scope == discover.ScopeContainer && source.Source == string(discover.SourceEdge) &&
+						source.Via == "listen" && !source.Stale && source.row.Detail["container"] == socket.containerID {
+						attrs := a.g.nodes[e.To].row.Attrs
+						private, _ := attrs[discover.AttrContainerListeners].(map[string]any)
+						privateListening = attrs[discover.AttrListenersMissing] == false && slices.Contains(instancePorts(private, socket.containerID), socket.port)
 					}
 				}
 			}
@@ -593,10 +598,13 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 	switch {
 	case instance.Host == nil:
 		instance.LivenessReason = LivenessNoHost
-	case socket.scope == discover.ScopeContainer:
-		instance.LivenessReason = LivenessInContainer
 	case instance.Protocol != "tcp":
 		instance.LivenessReason = LivenessNotTCP
+	case socket.scope == discover.ScopeContainer:
+		instance.LivenessReason = LivenessInContainer
+		if privateListening {
+			instance.Liveness, instance.LivenessReason = LivenessUp, ""
+		}
 	case len(ports) > 0:
 		state, reason := a.check(instance.Host.Name, ports[0])
 		instance.LivenessReason = reason

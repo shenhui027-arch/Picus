@@ -102,8 +102,8 @@ func TestNamespaceConnections(t *testing.T) {
 	p := labHost()
 	ctx := context.Background()
 	scan := scanProcesses(ctx, p)
-	if scan.containerOf[200] != cid('a') || scan.containerOf[100] != "" {
-		t.Errorf("containers of host processes: %v", scan.containerOf)
+	if scan.hostContainerOf[200] != cid('a') || scan.hostContainerOf[100] != "" {
+		t.Errorf("containers of host processes: %v", scan.hostContainerOf)
 	}
 	if _, ok := scan.scopes[cid('a')]; ok {
 		t.Errorf("a host-network container has a scope of its own: %v", scan.scopes)
@@ -147,7 +147,7 @@ func TestNamespaceConnections(t *testing.T) {
 		tcp("ESTABLISHED", "192.168.10.101", 45000, "192.168.10.100", 3307, 200),
 	}
 	for i := range host {
-		host[i].container = scan.containerOf[host[i].pid]
+		host[i].container = scan.hostContainerOf[host[i].pid]
 	}
 	conns, dropped := foldConnections(append(host, socks...), func(pid int32) string { return names[pid] }, 100)
 	if dropped != 0 {
@@ -210,14 +210,13 @@ func TestNamespaceRebuiltContainer(t *testing.T) {
 	}
 }
 
-// Without readable namespace links (old kernels, or no CAP_SYS_PTRACE) only the host is seen, and
-// containers on the host's network are still told apart.
+// Unreadable namespace links preserve cgroup membership but cannot prove host networking.
 func TestNamespaceUnreadable(t *testing.T) {
 	ctx := context.Background()
 	p := labHost()
 	delete(p.links, "self/ns/net")
 	scan := scanProcesses(ctx, p)
-	if len(scan.namespaces) != 0 || scan.containerOf[200] != cid('a') || scan.containerOf[300] != cid('b') {
+	if len(scan.namespaces) != 0 || len(scan.hostContainerOf) != 0 || len(scan.members[cid('a')]) == 0 || len(scan.members[cid('b')]) == 0 {
 		t.Errorf("scan %+v", scan)
 	}
 	listeners, socks := namespaceSockets(ctx, p, scan, func(int32) string { return "" })

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/edgeproto"
 	"picus/internal/topology/discover"
 )
 
@@ -326,6 +327,69 @@ func TestMiddlewareInContainerLiveness(t *testing.T) {
 	if !ok || m.Port != 3306 || m.Protocol != "tcp" || m.Host == nil || m.Liveness != LivenessUnknown || m.LivenessReason != LivenessInContainer || m.Process != "mysqld" {
 		t.Errorf("in-container instance = %+v", m)
 	}
+}
+
+func TestMiddlewarePrivateListenerEvidence(t *testing.T) {
+	listeners := []edgeproto.Listener{
+		{Container: "pg1", NetScope: "netns:11", PID: 10, Protocol: "tcp", Port: 5432, Process: "postgres"},
+		{Container: "pg2", NetScope: "netns:12", PID: 20, Protocol: "tcp", Port: 5432, Process: "postgres"},
+		{Container: "cache", NetScope: "netns:13", PID: 30, Protocol: "tcp", Port: 6379, Process: "valkey-server"},
+	}
+	host := discover.ManagedHost{DeviceID: 1, Name: "docker"}
+	seen := edgeproto.HostObservation{Listeners: listeners}
+	obs := discover.FromHost(host, seen, nil)
+	f := newFixture()
+	f.node(1, "host", host.Name, 0)
+	ids := map[string]int64{"pg1": 2, "pg2": 3, "cache": 4}
+	for _, n := range obs.Nodes {
+		if n.Kind == discover.KindMiddleware {
+			container := n.Attrs[discover.AttrContainerID].(string)
+			id := ids[container]
+			f.node(id, "middleware", n.Name, 1)
+			row := &f.snap.nodes[len(f.snap.nodes)-1]
+			row.Key, row.Attrs = n.Key, n.Attrs
+			for _, e := range obs.Edges {
+				if e.From == n.Ref && e.To == n.Owner && e.Relation == discover.RunsOn {
+					f.edge(id*10, id, 1, "runs_on", e.Detail, 0)
+				}
+			}
+		}
+	}
+	check := func(up ...string) {
+		t.Helper()
+		for _, n := range discover.FromHost(host, seen, nil).Nodes {
+			if n.Kind == discover.KindHost {
+				// Mimic JSONB merging facts into the same host on each observation.
+				raw, err := json.Marshal(n.Attrs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(raw, &f.snap.nodes[0].Attrs); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		a := newAssets(build(f.snap, staleAfter, true, false), nil, nil, statusData{})
+		for container, id := range ids {
+			m, ok := a.MiddlewareByID(id)
+			want, reason := LivenessUnknown, LivenessInContainer
+			if slices.Contains(up, container) {
+				want, reason = LivenessUp, ""
+			}
+			if !ok || m.Liveness != want || m.LivenessReason != reason {
+				t.Errorf("%s: got %s/%s, want %s/%s", container, m.Liveness, m.LivenessReason, want, reason)
+			}
+		}
+	}
+	check("pg1", "pg2", "cache")
+	seen.Listeners = listeners[1:]
+	seen.Incomplete = map[string]string{"listeners": "permission_denied"}
+	check("pg2", "cache")
+	seen.Listeners = nil // previous attributes survive a failed read
+	check()
+	seen.Listeners = listeners
+	f.snap.now = testNow.Add(time.Hour)
+	check()
 }
 
 func TestNavigationMiddlewareCount(t *testing.T) {

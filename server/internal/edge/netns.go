@@ -42,17 +42,17 @@ func containerOfCgroup(cgroup []byte) string {
 }
 
 // scanProcesses walks proc once. For every numeric entry it reads ns/net and cgroup (at most 64
-// KiB); a process that is in a container is recorded in containerOf and members whatever its
+// KiB); a process that is in a container is recorded in members whatever its
 // namespace, and also in namespaces and scopes (netScopeOf) when its namespace is not the one of
 // "self/ns/net". A process that has exited is skipped; the first os.ErrPermission is kept in
-// denied. When the Edge's own namespace cannot be read, namespaces stays empty and containerOf
+// denied. When the Edge's own namespace cannot be read, namespaces stays empty and members
 // is still filled. ctx running out sets cut and returns what was read. The maps are never nil.
 func scanProcesses(ctx context.Context, proc procReader) *procScan {
 	scan := &procScan{
-		namespaces:  map[string][]nsMember{},
-		containerOf: map[int32]string{},
-		members:     map[string][]int32{},
-		scopes:      map[string]string{},
+		namespaces:      map[string][]nsMember{},
+		hostContainerOf: map[int32]string{},
+		members:         map[string][]int32{},
+		scopes:          map[string]string{},
 	}
 	if ctx.Err() != nil {
 		scan.cut = true
@@ -89,11 +89,11 @@ func scanProcesses(ctx context.Context, proc procReader) *procScan {
 		if container == "" {
 			continue
 		}
-		scan.containerOf[pid] = container
 		scan.members[container] = append(scan.members[container], pid)
 		if selfErr == nil && linkErr == nil {
 			member := nsMember{pid: pid, container: container}
 			if link == self {
+				scan.hostContainerOf[pid] = container
 				scan.hostMembers = append(scan.hostMembers, member)
 			} else {
 				scan.namespaces[link] = append(scan.namespaces[link], member)
@@ -165,9 +165,6 @@ func namespaceSockets(ctx context.Context, proc procReader, scan *procScan, proc
 		for _, container := range containers {
 			sockets := groups[container]
 			group, _ := buildListeners(sockets, procName, len(sockets))
-			for i := range group {
-				group[i].Container, group[i].NetScope = container, scope
-			}
 			listeners = append(listeners, group...)
 		}
 	}

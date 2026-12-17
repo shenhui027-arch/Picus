@@ -175,9 +175,11 @@ type Listener struct {
 	Port     uint16 `json:"port"`
 	PID      int32  `json:"pid"`
 	Process  string `json:"process"`
-	// Container is the full id of the container whose own network namespace the socket is in;
-	// Address and Port are then as seen inside the container. Empty for the host's own sockets.
+	// Container is the full id of the socket holder's container, including host-network containers.
 	Container string `json:"container,omitempty"`
+	// HostNetwork confirms the holder shares the host namespace. Older reports can omit
+	// NetScope even on private sockets, so an empty NetScope alone is not proof.
+	HostNetwork bool `json:"host_network,omitempty"`
 	// NetScope is the network namespace the socket is in: NetScopeHost, or "netns:<inode>" for a
 	// namespace of its own, which every container in it shares (the containers of one pod).
 	NetScope string `json:"net_scope,omitempty"`
