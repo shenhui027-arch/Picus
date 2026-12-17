@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -18,14 +20,16 @@ const serviceOverviewSchema = `{
   "additionalProperties": false,
   "properties": {
     "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "查询范围的分钟数，默认 60。服务发现至少回看 24 小时，请求量、错误率和延迟固定取最近 5 分钟。"},
-    "service": {"type": "string", "description": "按名称精确查一个服务或组件，忽略大小写。"}
+    "service": {"type": "string", "description": "按名称精确查一个服务或组件，忽略大小写。"},
+    "top_error_rate": {"type": "integer", "minimum": 1, "maximum": 20, "description": "近 5 分钟入站请求错误率前 N 名。全量降序，排除无请求和缺失值，与 service 互斥。"}
   }
 }`
 
 func (t *toolset) getServiceOverview() agent.Tool {
-	return tool("get_service_overview", "应用性能", []string{"服务健康", "故障总览", "service health", "RED"},
-		brief("要看各服务现在是否健康时用：返回健康状态、请求量、错误率、P99 和下游依赖的状态。", agent.RoleAssistant, agent.RoleInvestigation),
-		"调查起步时查服务当前健康和异常下游。services 是有调用链的服务，含状态和原因、rps（次/秒）、error_rate（0–1）、p99_seconds（秒）、实例数和下游状态。"+
+	return tool("get_service_overview", "应用性能", []string{"服务错误率排行", "服务健康", "故障总览", "service health", "RED"},
+		brief("当前服务错误率排行用 top_error_rate。查服务健康时返回状态、请求量、错误率、P99 和下游依赖的状态。", agent.RoleAssistant, agent.RoleInvestigation),
+		"当前服务错误率排行必须传 top_error_rate，直接取前 N 名，用 service_label 展示，勿合并命名空间或环境。排行只返回服务身份、status、rps、error_rate（0–1），total 是筛选前的服务数。"+
+			"调查起步时查服务当前健康和异常下游。services 是有调用链的服务，含状态和原因、rps（次/秒）、error_rate（0–1）、p99_seconds（秒）、实例数和下游状态。"+
 			"状态 ok 正常，degraded 降级，down 故障，unknown 指标停更或缺失。idle 需结合原因和 rps 判断：rps 为 0 是确认零请求，为 null 是近期没有可用样本或速率、流量未知。无请求时错误率和延迟为 null。warnings 说明指标缺失。trace_metrics 给出当前指标名、延迟单位和查询匹配器。"+
 			"status_counts 单独计数：idle 是确认零请求，traffic_unknown 是局部流量未知。"+
 			"components 是从日志或 Prometheus 抓取发现的组件，含总数、角色计数 role_counts 和存活计数 liveness_counts（up 存活、partial 部分异常、down 无响应、unknown 未知）。"+
@@ -113,10 +117,34 @@ type componentsOut struct {
 	Note   string         `json:"note,omitempty"`
 }
 
+// ServiceErrorRanking is the current inbound error-rate ranking shared with the UI.
+type ServiceErrorRanking struct {
+	Window        windowOut         `json:"window"`
+	RateWindowSec int               `json:"rate_window_seconds"`
+	TraceMetrics  map[string]string `json:"trace_metrics,omitempty"`
+	Total         int               `json:"total"`
+	TopErrorRate  int               `json:"top_error_rate"`
+	Services      []RankedService   `json:"services"`
+	Warnings      []string          `json:"warnings,omitempty"`
+	Note          string            `json:"note,omitempty"`
+}
+
+// RankedService preserves the source precision and the full service identity.
+type RankedService struct {
+	ServiceLabel string  `json:"service_label"`
+	Name         string  `json:"name"`
+	Namespace    string  `json:"namespace"`
+	Environment  string  `json:"environment"`
+	Status       string  `json:"status"`
+	RPS          float64 `json:"rps"`
+	ErrorRate    float64 `json:"error_rate"`
+}
+
 func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	var a struct {
 		LookbackMinutes *int   `json:"lookback_minutes"`
 		Service         string `json:"service"`
+		TopErrorRate    *int   `json:"top_error_rate"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return agent.ToolResult{}, err
@@ -127,7 +155,19 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	}
 	q := url.Values{}
 	win.values(q)
+	want := strings.TrimSpace(a.Service)
+	if n := a.TopErrorRate; n != nil {
+		if *n < 1 || *n > 20 || want != "" {
+			return agent.ToolResult{}, userError("top_error_rate 需要是 1 到 20 的整数，不能与 service 同时使用")
+		}
+		// The service page sorts the full snapshot before slicing, with missing rates last.
+		q.Set("page", "1")
+		q.Set("page_size", strconv.Itoa(*n))
+		q.Set("sort", "error_rate")
+		q.Set("order", "desc")
+	}
 	var resp struct {
+		Total int `json:"total"`
 		Items []struct {
 			Name         string         `json:"name"`
 			Namespace    string         `json:"namespace"`
@@ -193,9 +233,39 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		out.Warnings = append(out.Warnings, telemetry.ReasonText(warning.Code, warning.Params))
 	}
 
-	want := strings.TrimSpace(a.Service)
-	var names []string
 	var targets []agent.Target
+	if n := a.TopErrorRate; n != nil {
+		// The requested lookback is for discovery. The ranking only covers the rate window.
+		win.start = win.end.Add(-time.Duration(resp.WindowSeconds) * time.Second)
+		ranking := ServiceErrorRanking{
+			Window: win.out(), RateWindowSec: out.RateWindowSec, TraceMetrics: out.TraceMetrics,
+			Total: resp.Total, TopErrorRate: *n, Services: []RankedService{}, Warnings: out.Warnings,
+		}
+		// Escape only delimiters, keeping non-ASCII labels readable.
+		escape := strings.NewReplacer("%", "%25", "/", "%2F")
+		for _, item := range resp.Items {
+			if item.RPS == nil || *item.RPS <= 0 || item.ErrorRate == nil {
+				continue
+			}
+			label := escape.Replace(item.Name)
+			if item.Namespace != "" || item.Environment != "" {
+				label = escape.Replace(item.Namespace) + "/" + escape.Replace(item.Environment) + "/" + label
+			}
+			ranking.Services = append(ranking.Services, RankedService{
+				ServiceLabel: label, Name: item.Name, Namespace: item.Namespace, Environment: item.Environment,
+				Status: item.Status, RPS: *item.RPS, ErrorRate: *item.ErrorRate,
+			})
+			targets = appendTarget(targets, map[string]string{
+				"service_name": item.Name, "service_namespace": item.Namespace, "deployment_environment": item.Environment,
+			})
+		}
+		if len(ranking.Services) == 0 {
+			ranking.Note = "没有同时具备入站请求和可用错误率的服务。"
+			return win.withSpan(result(ranking, summaryNoData))
+		}
+		return win.withTargets(targets)(result(ranking, fmt.Sprintf("近 %d 秒服务入站错误率前 %d 名", resp.WindowSeconds, len(ranking.Services))))
+	}
+	var names []string
 	for _, item := range resp.Items {
 		names = append(names, item.Name)
 		if want != "" && !strings.EqualFold(item.Name, want) {
