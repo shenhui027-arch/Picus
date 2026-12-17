@@ -49,7 +49,7 @@ export function CitationChip({ code, resolve }: { code: string; resolve: () => E
 
   return (
     <>
-      <TooltipPrimitive.Root open={tipOpen && drawerItem === null} onOpenChange={setTipOpen}>
+      <CitationPreview open={tipOpen && drawerItem === null} onOpenChange={setTipOpen}>
         <TooltipPrimitive.Trigger asChild>
           <button
             type="button"
@@ -106,10 +106,27 @@ export function CitationChip({ code, resolve }: { code: string; resolve: () => E
             </div>
           </TooltipPrimitive.Content>
         </TooltipPrimitive.Portal>
-      </TooltipPrimitive.Root>
+      </CitationPreview>
 
       <EvidenceDrawer item={drawerItem} onClose={() => setDrawerItem(null)} />
     </>
+  );
+}
+
+/** Radix shares the pointer transit area across a provider. A wide preview
+ * overlaps adjacent chips' approach paths, so each citation owns its own
+ * transit area. Radix still closes the previous tooltip on the next open. */
+function CitationPreview({ open, onOpenChange, children }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <TooltipPrimitive.Provider delayDuration={0}>
+      <TooltipPrimitive.Root open={open} onOpenChange={onOpenChange}>
+        {children}
+      </TooltipPrimitive.Root>
+    </TooltipPrimitive.Provider>
   );
 }
 
