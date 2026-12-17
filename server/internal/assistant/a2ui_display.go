@@ -200,7 +200,10 @@ func readUIPanels(ctx context.Context, tx pgx.Tx, conversation, message int64) (
 // Keep sibling tables available while projecting the visible figures. A
 // report must never publish a bar ranking that contradicts its source panel.
 func (p *uiPanel) prepareReport() {
-	p.conflicts = rankingConflicts(serviceRankings(p.args.Components), p.evidence)
+	p.conflicts = p.evidence.Conflicts
+	if len(p.conflicts) == 0 {
+		p.conflicts = rankingConflicts(serviceRankings(p.args.Components), p.evidence)
+	}
 	p.args.Components = p.reportFigures()
 }
 

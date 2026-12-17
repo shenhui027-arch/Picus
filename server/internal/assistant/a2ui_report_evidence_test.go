@@ -1,0 +1,120 @@
+package assistant
+
+import (
+	"encoding/json"
+	"testing"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/pages"
+	"picus/internal/telemetry"
+)
+
+func TestReportSnapshotEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(map[string]any, *uiSnapshot)
+	}{
+		{"wrong window", func(c map[string]any, s *uiSnapshot) { c["range"] = "15m" }},
+		{"outside window", func(_ map[string]any, s *uiSnapshot) { s.Items[0].Points[0][0] = 999.0 }},
+		{"duplicate timestamp", func(_ map[string]any, s *uiSnapshot) { s.Items[0].Points[1][0] = 1000.0 }},
+		{"missing source", func(_ map[string]any, s *uiSnapshot) { s.Source = " " }},
+		{"missing series", func(_ map[string]any, s *uiSnapshot) { s.Items[0].Points[0][1] = nil }},
+		{"invalid value", func(_ map[string]any, s *uiSnapshot) { s.Items[0].Points[1][1] = "1" }},
+		{"missing last value", func(c map[string]any, _ *uiSnapshot) { c["kind"] = "bar" }},
+		{"duplicate legend", func(_ map[string]any, s *uiSnapshot) { s.Items = append(s.Items, s.Items[0]) }},
+		{"multiple gauge values", func(c map[string]any, s *uiSnapshot) {
+			c["kind"] = "gauge"
+			s.Items = append(s.Items, telemetry.RangeSeries{Labels: map[string]string{"job": "b"}, Points: s.Items[0].Points})
+		}},
+		{"valid", nil},
+		{"static", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := map[string]any{"id": "root", "component": "Chart", "kind": "line", "query": "up", "unit": "  rpm "}
+			s := uiSnapshot{Start: 1, End: 3601, Query: "up", Source: "Prometheus", Items: []telemetry.RangeSeries{{Labels: map[string]string{}, Points: [][2]any{{1000.0, 0.0}, {3601000.0, nil}}}}}
+			if tc.name == "static" {
+				delete(c, "query")
+				c["kind"] = "bar"
+				c["items"] = []any{map[string]any{"label": "a", "value": 0.0}}
+			}
+			if tc.edit != nil {
+				tc.edit(c, &s)
+			}
+			panel := uiPanel{args: uiRecord{Components: []map[string]any{c}}, evidence: uiPresentation{Version: 1, Snapshots: map[string]uiSnapshot{"root": s}}}
+			panel.prepareReport()
+			var doc pages.Document
+			sources := map[string]pages.Source{}
+			issue := (pageRefs{user: auth.User{Role: "viewer"}, panels: []uiPanel{panel}}).appendFigures(&doc, sources)
+			if tc.edit != nil {
+				if issue == nil || issue.Code != "template_data_missing" || len(sources) != 0 {
+					t.Fatalf("published invalid snapshot: %+v", issue)
+				}
+				return
+			}
+			if issue != nil || len(doc.Blocks) != 1 {
+				t.Fatalf("conversion failed: %+v", issue)
+			}
+			src := sources[doc.Blocks[0].Ref]
+			var data struct {
+				Unit       string
+				Categories []figureValue
+				Series     []telemetry.RangeSeries
+			}
+			if err := json.Unmarshal(src.Result, &data); err != nil || data.Unit != "rpm" {
+				t.Fatalf("wrong unit: %s", src.Result)
+			}
+			if tc.name == "static" {
+				if len(data.Categories) != 1 || data.Categories[0].Value != 0 || src.Meta.Query != "" {
+					t.Fatalf("mixed snapshot with static values: %+v", src)
+				}
+			} else if len(data.Series) != 1 || len(data.Series[0].Points) != 2 || data.Series[0].Points[0][1] != 0.0 || data.Series[0].Points[1][1] != nil {
+				t.Fatalf("lost zero or gap: %s", src.Result)
+			}
+		})
+	}
+}
+
+func TestStaticSparklineOrdinalAxis(t *testing.T) {
+	panel := uiPanel{args: uiRecord{Components: []map[string]any{
+		{"id": "root", "component": "Sparkline", "values": []any{0.0, 7.0}},
+	}}}
+	panel.prepareReport()
+	var doc pages.Document
+	sources := map[string]pages.Source{}
+	if issue := (pageRefs{user: auth.User{Role: "viewer"}, panels: []uiPanel{panel}}).appendFigures(&doc, sources); issue != nil {
+		t.Fatal(issue)
+	}
+	snapshot, err := pages.ResolveValidated(doc, sources)
+	if err != nil || len(snapshot.Blocks) != 1 {
+		t.Fatalf("resolve: %v, %+v", err, snapshot)
+	}
+	wire, err := json.Marshal(snapshot.Blocks[0].Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		TimeX  *bool `json:"time_x"`
+		Series []telemetry.RangeSeries
+	}
+	if err := json.Unmarshal(wire, &data); err != nil || data.TimeX == nil || *data.TimeX || len(data.Series) != 1 || len(data.Series[0].Points) != 2 || data.Series[0].Points[1] != [2]any{1.0, 7.0} {
+		t.Fatalf("static series lost its index axis: %s", wire)
+	}
+}
+
+func TestReportIgnoresModelEvidence(t *testing.T) {
+	const args = `{"components":[{"id":"root","component":"BarList","items":[{"label":"a","value":0}]}],"presentation":{"version":1,"snapshots":{},"ranking_conflicts":["fake"]}}`
+	step := agent.Step{Kind: agent.StepTool, Name: showUITool, Status: agent.StepOK, Arguments: json.RawMessage(args)}
+	for _, blocked := range []bool{false, true} {
+		if blocked {
+			step.Presentation = json.RawMessage(`{"version":1,"snapshots":{},"ranking_conflicts":["table"]}`)
+		}
+		panels := finalUIPanels([]agent.Step{step})
+		panels[0].prepareReport()
+		var doc pages.Document
+		issue := (pageRefs{panels: panels}).appendFigures(&doc, map[string]pages.Source{})
+		if (issue != nil) != blocked || (len(doc.Blocks) == 0) != blocked {
+			t.Fatalf("wrong conflict source: %+v", issue)
+		}
+	}
+}

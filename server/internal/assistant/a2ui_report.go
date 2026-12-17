@@ -39,15 +39,14 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 			}
 			id, _ := c["id"].(string)
 			query, _ := c["query"].(string)
-			snap := panel.evidence.Snapshots[id]
+			var snap uiSnapshot
 			rank, ranked := panel.evidence.Rankings[id]
-			ranked = ranked && name == "BarList"
-			if ranked {
-				// The source projection has already materialized static items.
-				snap = uiSnapshot{}
-			}
-			if query != "" && (snap.Query != strings.TrimSpace(query) || snap.End <= snap.Start || len(snap.Items) == 0) {
-				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史图表缺少原始查询快照，请重新生成回复后再转换"}
+			ranked = ranked && name == "BarList" && query == ""
+			if query != "" {
+				snap = panel.evidence.Snapshots[id]
+				if !reportSnapshotMatches(c, snap) {
+					return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史图表缺少有效查询快照，请重新生成回复后再转换"}
+				}
 			}
 			if len(doc.Blocks) >= 12 {
 				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "报告区块超出上限，请选择包含较少图表的回复"}
@@ -88,6 +87,45 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 	return nil
 }
 
+// Check historical evidence against the same request and point bounds as readSnapshot.
+// Stored JSON numbers in RangeSeries.Points decode as float64, including Unix milliseconds.
+func reportSnapshotMatches(c map[string]any, snap uiSnapshot) bool {
+	query, _ := c["query"].(string)
+	span, _ := c["range"].(string)
+	if strings.TrimSpace(snap.Query) != strings.TrimSpace(query) || strings.TrimSpace(snap.Source) == "" ||
+		snap.Start < 0 || snap.End <= snap.Start || snap.End > 8_640_000_000_000 ||
+		snap.End-snap.Start != uiRangeSeconds(span) || len(snap.Items) == 0 {
+		return false
+	}
+	for _, s := range snap.Items {
+		if s.Labels == nil || len(s.Points) == 0 || len(s.Points) > 241 {
+			return false
+		}
+		previous := -1.0
+		observed := false
+		for _, p := range s.Points {
+			ms, ok := p[0].(float64)
+			if !ok || ms != math.Trunc(ms) || ms <= previous || ms < float64(snap.Start*1000) || ms > float64(snap.End*1000) {
+				return false
+			}
+			previous = ms
+			if p[1] != nil {
+				if _, ok := p[1].(float64); !ok {
+					return false
+				}
+				observed = true
+			}
+		}
+		if !observed {
+			return false
+		}
+	}
+	name, _ := c["component"].(string)
+	kind, _ := c["kind"].(string)
+	legend, _ := c["legend"].(string)
+	return validateSnapshotSeries(name, kind, legend, snap) == nil
+}
+
 func stamp(sec int64) string { return time.Unix(sec, 0).UTC().Format(time.RFC3339) }
 
 var legendSlot = regexp.MustCompile(`\{\{\s*([\w.]+)\s*\}\}`)
@@ -116,7 +154,8 @@ type figureValue struct {
 func frozenChart(c map[string]any, snap uiSnapshot, ref string) map[string]any {
 	kind, _ := c["kind"].(string)
 	unit, _ := c["unit"].(string)
-	switch strings.ToLower(strings.TrimSpace(unit)) {
+	unit = strings.TrimSpace(unit)
+	switch strings.ToLower(unit) {
 	case "percent", "pct":
 		unit = "%"
 	case "sec", "seconds", "second":
@@ -150,6 +189,7 @@ func frozenChart(c map[string]any, snap uiSnapshot, ref string) map[string]any {
 			if len(values) == 0 {
 				return nil
 			}
+			out["time_x"] = false // Static Sparkline values have ordinal positions, not timestamps.
 			var points [][2]any
 			for i, x := range values {
 				points = append(points, [2]any{i, x})
@@ -204,12 +244,14 @@ func frozenChart(c map[string]any, snap uiSnapshot, ref string) map[string]any {
 			}
 		}
 		for _, s := range snap.Items {
-			for j := len(s.Points) - 1; j >= 0; j-- {
-				if value, ok := s.Points[j][1].(float64); ok {
-					items = append(items, figureValue{Label: displayLegend(legend, s.Labels), Value: value, Unit: unit})
-					break
-				}
+			if len(s.Points) == 0 {
+				return nil
 			}
+			value, ok := s.Points[len(s.Points)-1][1].(float64)
+			if !ok {
+				return nil
+			}
+			items = append(items, figureValue{Label: displayLegend(legend, s.Labels), Value: value, Unit: unit})
 		}
 		if len(items) == 0 {
 			return nil
