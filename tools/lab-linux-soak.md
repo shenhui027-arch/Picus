@@ -5,7 +5,7 @@
 在获准的维护窗口内，在平台机上按实际 PostgreSQL 容器名和 Edge 版本执行。以下示例观察约一小时。
 
 ```sh
-sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.32 81
+sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.33 81
 ```
 
 末项为总轮数，接受 2 至 1921 的十进制整数，不加前导零。首轮立即执行，每轮查询结束后等待 45 秒再取下一轮。81 轮包含 80 次等待，1921 轮包含 24 小时等待，实际用时还需加上查询耗时。每轮开启独立的只读事务，等待期间不占用数据库连接。
@@ -27,7 +27,7 @@ sh tools/lab-linux-check.sh soak postgres 0.1.4-rc.32 81
 在平台机上运行以下命令，可同步检查三台主机的采集状态和平台资源。示例使用默认容器名，末项换成需要观察的宿主机目录。版本按实际 Edge 版本填写。
 
 ```sh
-sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.32 81 picus /opt/picus
+sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.33 81 picus /opt/picus
 ```
 
 前 3 个参数与 `soak` 一致，随后依次指定平台容器和宿主机绝对路径。平台容器与数据库容器必须不同。建议先确认数据盘已挂载，再填写实际数据目录。若 Docker 数据和平台数据分盘，请分别观察对应的路径。
@@ -61,7 +61,7 @@ sh tools/lab-linux-check.sh resources postgres 0.1.4-rc.32 81 picus /opt/picus
 在部署了平台和 PostgreSQL 的主机执行。仓库内使用以下路径，离线包解压后将脚本路径改为 `./lab-linux-check.sh`。示例观察至少 24 小时，首次验证可用 3 轮。先核对三个主机名、版本、容器名和数据盘。
 
 ```sh
-sh tools/lab-linux-check.sh endurance postgres 0.1.4-rc.32 1921 picus /opt/picus
+sh tools/lab-linux-check.sh endurance postgres 0.1.4-rc.33 1921 picus /opt/picus
 ```
 
 `endurance` 延续 `resources` 的身份、采集新鲜度、磁盘和资源趋势核对，每轮在同一只读事务内查询平台通知和告警结算情况，不读取消息内容。记录首轮和末轮的实际时间、全部标准输出、标准错误和退出码。采样期间如遇中断，按失败阶段和轮次排查。涉及采集时，查看三台主机的 `last_seen` 和 `collected`，对照采集器日志与监控时间线确认缺口。已有完整轮次时，标准错误还会输出 `last_backlog`，包含最后一个完整轮次的 `notifications`、`oldest_seconds` 和 `overdue_cycles`。
@@ -86,7 +86,7 @@ sh tools/lab-linux-check.sh endurance postgres 0.1.4-rc.32 1921 picus /opt/picus
 
 1. **平台重启**。先运行 `resources`，隔离平台重启后应能检测到容器中断或启动时间变化。重启后执行 `sh tools/lab-linux-check.sh platform 5280`，再检查登录后的事件和报告。核对已到期观察记录的首次读取结果，确认没有重复事件或重复通知。重新开始完整采样。
 2. **数据库短时不可用**。在采样跨越中断时确认请求失败被记录，检查依赖数据库的业务接口是否明确报告异常。数据库恢复后重新读取原有事件及复盘，核对关联和数量；仅健康页可访问不足以确认恢复。
-3. **Edge 重连**。目标主机和主机版 Edge 心跳均过期至少 45 秒且另两台正常后，执行 `sh tools/lab-linux-check.sh recovery postgres 0.1.4-rc.32 hadoop102`。看到 `stale_baseline=t` 后恢复该隔离节点的连接。随后两轮均须采集有效且身份不变。若实际缺少三台在线主机，记录单节点重连结果，三机检查单列为待验。
+3. **Edge 重连**。目标主机和主机版 Edge 心跳均过期至少 45 秒且另两台正常后，执行 `sh tools/lab-linux-check.sh recovery postgres 0.1.4-rc.33 hadoop102`。看到 `stale_baseline=t` 后恢复该隔离节点的连接。随后两轮均须采集有效且身份不变。若实际缺少三台在线主机，记录单节点重连结果，三机检查单列为待验。
 4. **升级中断**。先确认仍有无损恢复路径。中断后保留升级日志、恢复锁、进度记录、`previous/` 和对应备份，核对数据库切换阶段。若记录未完成，停止后续写入并按安装器提示核查原库、临时库和正式库，禁止手动绕过检查。使用发布包内的 `sh install.sh rollback-check --dir /opt/picus` 核对回退点。预检通过后，仍需在隔离副本实际恢复原库和匹配版本，核对历史业务数据，再完成一次升级。外置数据库需另行验证备份及恢复。
 
 ## 离线回归

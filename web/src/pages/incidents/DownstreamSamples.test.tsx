@@ -4,7 +4,7 @@ import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { expect, it } from 'vitest';
 import type { ApmCoverage } from '../telemetry/apmApi';
-import { DownstreamSamples } from './DownstreamSamples';
+import { DownstreamSamples, traceEvidence } from './DownstreamSamples';
 import { formatDuration } from '../telemetry/common';
 
 async function render(paths: ApmCoverage['paths']) {
@@ -42,6 +42,23 @@ it('does not invent a path from a flat downstream list', async () => {
     expect(html).not.toContain('legacy');
     expect(html).not.toContain('trace=');
   }
+});
+
+it('counts known inbound pairs once per trace and outcome and keeps counterexamples inspectable', async () => {
+  const entry = { service: 'entry', namespace: 'shop', environment: 'prod' };
+  const hop = { ...entry, service: 'api' };
+  const paths: NonNullable<ApmCoverage['paths']> = [
+    { trace_id: '01', hops: [entry, { ...hop, error_pair: 'both' }] },
+    { trace_id: '01', hops: [entry, { ...hop, error_pair: 'both' }, { ...hop, service: 'db', error_pair: 'entry_only' }] },
+    { trace_id: '02', hops: [entry, { ...hop, error_pair: 'downstream_only' }] },
+    { trace_id: '03', hops: [entry, { ...hop, error_pair: 'neither' }] },
+    { trace_id: '04', hops: [entry, { ...hop, failed: true }] },
+    { trace_id: '05', hops: [entry, { service: 'peer' }], inferred: true },
+  ];
+  expect(traceEvidence(paths)).toEqual({ compared: 3, both: 1, one: 2 });
+  expect(traceEvidence(paths.slice(4))).toEqual({ compared: 0, both: 0, one: 0 });
+  const html = await render(paths);
+  expect(html).toMatch(/pair.entry_only.*trace=01.*pair.downstream_only.*trace=02.*pair.neither.*trace=03.*pair.unknown.*trace=04/);
 });
 
 it('distinguishes simultaneous, missing and conflicting start times and only labels observed dependencies', async () => {

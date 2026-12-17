@@ -10,6 +10,8 @@ it('pairs exact span names once, ranks estimated failures, and distinguishes abs
   const gone = sample('GET /orders', 5, 0.8);
   const unmeasured = sample('GET /health', 12, null);
   const rows = compareEndpoints([old, gone], [read, pay, pay, unmeasured, sample('', 1, 1)]);
+  const tied = [read, sample('GET /orders', 500, 0)];
+  expect(compareEndpoints([], tied)).toEqual(compareEndpoints([], [...tied].reverse()));
   expect(rows).toEqual([
     { name: 'POST /pay', before: old, after: pay, baseline: 2, failures: 25,
       reason: null, change: { failures: 23, requests: -115, points: 19 } },

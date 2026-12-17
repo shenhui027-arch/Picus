@@ -487,7 +487,10 @@ type Component struct {
 	URL  string // empty when not configured
 	// AutoDiscover marks a fallback address with no declared stack or source. Its first
 	// successful probe confirms this dependency exists before outages can raise alerts.
-	AutoDiscover bool `json:"-"`
+	AutoDiscover bool   `json:"-"`
+	Discovered   bool   `json:"-"` // this fallback previously answered a live probe
+	Disabled     bool   `json:"-"` // an administrator saved an empty address
+	Revision     uint64 `json:"-"` // invalidates probes still in flight during a settings change
 	// ProbePath is a real, cheap read the status checks send rather than a readiness endpoint: a
 	// compatible backend or a Grafana proxy answers queries without having one.
 	ProbePath string

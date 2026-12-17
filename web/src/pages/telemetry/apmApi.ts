@@ -80,6 +80,7 @@ export interface ApmCoverage {
   traces_inspected: number;
   matched_traces?: number;
   error_traces?: number;
+  unknown_entry_traces?: number;
   traces_unavailable: number;
   partial_traces: number;
   downstream: { service: string; connection_type: string; traces: number }[];
@@ -92,6 +93,7 @@ export interface ApmCoverage {
       namespace?: string;
       environment?: string;
       failed?: boolean;
+      error_pair?: 'both' | 'entry_only' | 'downstream_only' | 'neither';
       shared_callers?: number;
       start_offset_ms?: number;
       clock_conflict?: boolean;

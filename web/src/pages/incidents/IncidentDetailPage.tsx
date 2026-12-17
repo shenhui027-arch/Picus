@@ -561,9 +561,15 @@ export function IncidentDetailPage() {
         incident={incident}
         header={hasTabs => (
           <DetailHeader
-            className={cx('incident-header', hasTabs && 'border-b-0')}
+            className={cx('incident-header', hasTabs && 'border-b-0 pb-0')}
             back={<BackLink />}
             title={incidentTitle(incident, t)}
+            status={(
+              <span className="inline-flex items-center gap-2">
+                <SeverityBadge severity={incident.severity} />
+                <IncidentStatusPill status={incident.status} incident={incident} />
+              </span>
+            )}
             actions={(
               <HeaderActions
                 key={incident.id}
@@ -575,8 +581,6 @@ export function IncidentDetailPage() {
             )}
             metadata={(
               <>
-                <SeverityBadge severity={incident.severity} />
-                <IncidentStatusPill status={incident.status} incident={incident} />
                 <span className="tabular-nums">#{incident.id}</span>
                 {incident.group_id > 0 && (!group || group.member_count <= 1) && <span>{t('group.title', { id: incident.group_id })}</span>}
                 {self && <FlappingBadge member={self} />}
@@ -626,8 +630,8 @@ export function IncidentDetailPage() {
               resolved={over && !recoveryUnknown ? incident.resolved_at : null} manual={manual}
               firing={incident.firing_count} signalResolved={resolution === 'auto_resolved' && incident.firing_count === 0} />
             <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
-            <HistoryDisclosure incidentId={incident.id} />
             <ReportPanel incidentId={incident.id} />
+            <HistoryDisclosure incidentId={incident.id} />
           </div>
           <div id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} role="region" className="incident-activity">
             <Activity entries={timeline} />

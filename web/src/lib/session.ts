@@ -136,6 +136,8 @@ export interface ComponentStatus {
   name: string;
   role: string;
   status: 'ok' | 'down' | 'not_configured';
+  /** Only the live data source poll reports lifecycle. Database and draft probes omit it. */
+  lifecycle?: 'not_configured' | 'pending' | 'connected' | 'error' | 'disabled';
   detail: string;
   /** Stable code for `detail`, translated by the home page; `value` fills its placeholder. */
   code?: string;

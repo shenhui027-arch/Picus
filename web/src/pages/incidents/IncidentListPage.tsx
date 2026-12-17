@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, BellOff, ChevronRight, History, RotateCcw, Search, SlidersHorizontal, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, BellOff, ChevronRight, History, RotateCcw, Search, SlidersHorizontal, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type Dispatch, type MouseEvent, type RefObject, type SetStateAction } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
@@ -177,7 +177,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             <Link to={`/incidents/${id}#investigation`} state={origin}
               aria-label={t('list.openInvestigation', { id, status: progress })}
               className="incident-investigation ui-swap relative z-10 inline-flex rounded outline-offset-2">
-              <Badge tone={reportTone[status]}>{progress}</Badge>
+              <Badge tone={reportTone[status]}>{progress}<ArrowUpRight size={12} aria-hidden className="shrink-0" /></Badge>
             </Link>
           </Tooltip>
         )}
@@ -230,7 +230,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
     const target = primary.object || primary.service;
     const service = primary.service !== target && primary.service;
     const assignee = assigneeName(primary);
-    const owner = <span className={assignee ? 'text-fg' : 'text-muted'}>{assignee || t('unassigned')}</span>;
+    const owner = <span className={assignee ? 'text-fg' : group.status === 'firing' ? 'text-warn' : 'text-muted'}>{assignee || t('unassigned')}</span>;
     const investigation = investigationCell(primary);
     const state = <span className="incident-progress"><IncidentStatusPill status={group.status} incident={many ? undefined : primary} /></span>;
     const rememberGroup = rememberRow(`incident-group-${group.id}`);

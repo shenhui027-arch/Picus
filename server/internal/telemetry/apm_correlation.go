@@ -193,6 +193,9 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 	if m.failTrace(w, r, err) {
 		return
 	}
+	slices.SortFunc(refs, func(a, b traceSummary) int {
+		return cmp.Or(cmp.Compare(b.startNS, a.startNS), cmp.Compare(a.TraceID, b.TraceID))
+	})
 	idSet := make(map[string]bool, len(refs))
 	sample := make([]string, 0, 5)
 	for _, ref := range refs {
@@ -229,11 +232,12 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 		Traces         int    `json:"traces"`
 	}
 	dependencies := map[[2]string]int{}
-	paths := make([]coveragePath, 0, 30)
+	const pathLimit = 30
+	paths := make([]coveragePath, 0, pathLimit)
 	pathsIncomplete := false
 	partial := 0
 	checked, unresolved := 0, 0
-	matched, failed := 0, 0
+	matched, failed, unknown := 0, 0, 0
 	startMS, endMS := float64(tr.start.UnixMicro())/1000, float64(tr.end.UnixMicro())/1000
 	for i, trace := range sampled {
 		if sampleErrors[i] != "" {
@@ -247,13 +251,16 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 		var roots []*spanView
 		hasError := false
+		uncertain := trace.Partial
 		for i := range trace.Spans {
 			span := &trace.Spans[i]
 			if !matchesCoverageSpan(span, q) || span.Start < startMS || span.Start >= endMS {
 				continue
 			}
 			roots = append(roots, span)
-			hasError = hasError || classifyRCASpan(*span) == rca.SpanFailed
+			status := classifyRCASpan(*span)
+			hasError = hasError || status == rca.SpanFailed
+			uncertain = uncertain || status == rca.SpanUnknown
 			value := cmp.Or(span.Instrumentation, "unknown")
 			if !slices.Contains(sources, value) {
 				sources = append(sources, value)
@@ -264,10 +271,12 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 		if hasError {
 			failed++
+		} else if len(roots) > 0 && uncertain {
+			unknown++
 		}
 		if endpoint := q.Get("endpoint"); endpoint != "" {
 			children := traceChildren(trace)
-			found, incomplete := coveragePaths(trace, children, roots, cap(paths)-len(paths))
+			found, incomplete := coveragePaths(trace, children, roots, pathLimit)
 			paths = append(paths, found...)
 			pathsIncomplete = pathsIncomplete || incomplete
 			seen := map[*spanView]bool{}
@@ -299,6 +308,11 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 			}
 		}
 	}
+	slices.SortFunc(paths, compareCoveragePaths)
+	if len(paths) > pathLimit {
+		paths = paths[:pathLimit]
+		pathsIncomplete = true
+	}
 	markSharedDependencies(paths)
 	slices.Sort(sources)
 	downstreams := make([]downstream, 0, len(dependencies))
@@ -312,7 +326,7 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 		"source": base.Label, "window": apmWindow(tr), "traces_found": len(idSet),
 		"search_limit_reached": len(refs) >= maxTraceLimit, "sampling": "unknown",
 		"instrumentation": sources, "traces_inspected": checked, "traces_unavailable": unresolved,
-		"matched_traces": matched, "error_traces": failed,
+		"matched_traces": matched, "error_traces": failed, "unknown_entry_traces": unknown,
 		"paths": paths, "paths_incomplete": pathsIncomplete,
 		"partial_traces": partial, "downstream": downstreams[:min(30, len(downstreams))], "downstream_truncated": len(downstreams) > 30,
 	})
@@ -331,6 +345,7 @@ type coverageHop struct {
 	Namespace     string   `json:"namespace,omitempty"`
 	Environment   string   `json:"environment,omitempty"`
 	Failed        bool     `json:"failed,omitempty"`
+	ErrorPair     string   `json:"error_pair,omitempty"`
 	SharedCallers int      `json:"shared_callers,omitempty"`
 	StartOffsetMS *float64 `json:"start_offset_ms,omitempty"`
 	ClockConflict bool     `json:"clock_conflict,omitempty"`
@@ -342,13 +357,29 @@ type coveragePath struct {
 	Inferred bool          `json:"inferred,omitempty"`
 }
 
+func compareCoveragePaths(a, b coveragePath) int {
+	hops := slices.CompareFunc(a.Hops, b.Hops, func(a, b coverageHop) int {
+		return cmp.Or(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Environment, b.Environment))
+	})
+	return cmp.Or(hops, cmp.Compare(a.TraceID, b.TraceID))
+}
+
 // coveragePaths follows actual parent IDs within one trace. A peer hint may
 // terminate a path, but must never be used to join disconnected branches.
+// The ordered roots and child groups are also used to bound the topology walk.
 func coveragePaths(trace traceView, children map[string][]*spanView, roots []*spanView, limit int) ([]coveragePath, bool) {
 	const hopLimit = 8
 	paths := []coveragePath{}
 	if len(roots) == 0 {
 		return paths, true
+	}
+
+	compareSpans := func(a, b *spanView) int {
+		return cmp.Or(cmp.Compare(a.Start, b.Start), cmp.Compare(a.SpanID, b.SpanID))
+	}
+	slices.SortFunc(roots, compareSpans)
+	for _, childSpans := range children {
+		slices.SortFunc(childSpans, compareSpans)
 	}
 
 	incomplete := trace.Partial
@@ -447,6 +478,9 @@ func coveragePaths(trace traceView, children map[string][]*spanView, roots []*sp
 			// Use this occurrence's inbound span. A failed local child does
 			// not tell us when the service first failed.
 			entry := stack[0].span
+			if !trace.Partial {
+				hop.ErrorPair = coverageErrorPair(hops, hop, entry, span)
+			}
 			if span.Start > 0 && entry.Start > 0 {
 				offset := span.Start - entry.Start
 				if entry.ClockSkewMs != 0 || span.ClockSkewMs != 0 || offset < 0 || span.Start < parent.span.Start {
@@ -505,11 +539,8 @@ walk:
 		if prefixes[keys[i]] {
 			continue
 		}
-		if len(kept) >= limit {
-			incomplete = true
-			break
-		}
 		kept = append(kept, path)
 	}
-	return kept, incomplete
+	slices.SortFunc(kept, compareCoveragePaths)
+	return kept[:min(limit, len(kept))], incomplete || len(kept) > limit
 }

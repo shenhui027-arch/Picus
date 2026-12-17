@@ -9,6 +9,32 @@ import (
 	"picus/internal/config"
 )
 
+func TestLiveSourceLifecycle(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ready" {
+			_, _ = w.Write([]byte("{}"))
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer api.Close()
+	s := Server{probeClient: api.Client(), pingDatabase: func(context.Context) error { return nil }}
+	s.cfg.Components = []config.Component{
+		{Name: "unset"},
+		{Name: "disabled", Disabled: true},
+		{Name: "fallback", URL: api.URL, AutoDiscover: true},
+		{Name: "healthy", URL: api.URL, ProbePath: "/ready", AutoDiscover: true},
+		{Name: "known", URL: api.URL, AutoDiscover: true, Discovered: true},
+		{Name: "explicit", URL: api.URL},
+	}
+	got := s.componentStatuses(t.Context())
+	for i, want := range []string{"", "not_configured", "disabled", "pending", "connected", "error", "error"} {
+		if got[i].Lifecycle != want {
+			t.Errorf("%s lifecycle = %q, want %q", got[i].Name, got[i].Lifecycle, want)
+		}
+	}
+}
+
 func TestProbeReportsWhatTheComponentActuallyAnswers(t *testing.T) {
 	ready := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/ready" {

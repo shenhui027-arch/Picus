@@ -1,18 +1,19 @@
 /* Keep investigation snapshots on one reading surface. Other dashboards retain their own layout. */
 @media screen {
   .report-investigation-sheet {
-    padding: clamp(14px, 1.8vw, 26px);
+    padding: 12px var(--panel-gutter) var(--panel-gutter);
     gap: 10px;
     border-radius: var(--radius-panel, 12px);
     border: 1px solid var(--color-line);
     background: var(--color-panel);
     overflow-wrap: anywhere;
   }
+  .report-investigation-sheet.report-with-outline { padding-block-start: 0; }
   .report-review {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px 28px;
-    margin-top: 12px;
+    gap: 8px 20px;
+    margin-top: 10px;
     padding-block: 8px;
     border-block: 1px solid var(--color-line);
     font-size: 13px;
@@ -24,7 +25,7 @@
     grid-template-columns: fit-content(9rem) minmax(0, 1fr);
     align-content: start;
     align-items: baseline;
-    gap: 4px 20px;
+    gap: 2px 16px;
   }
   .report-review-next {
     min-width: 0;
@@ -36,8 +37,8 @@
   .report-review-check + div { margin-top: 6px; }
   .report-review-next .report-review-value { align-items: start; flex-direction: column; }
   @container dash (min-width: 740px) {
-    .report-review:has(.report-review-next) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-block: 14px; }
-    .report-review-next { border-inline-start: 1px solid var(--color-line); padding-inline-start: 24px; }
+    .report-review:has(.report-review-next) { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); padding-block: 12px; }
+    .report-review-next { border-inline-start: 1px solid var(--color-line); padding-inline-start: 20px; }
     .report-review-check > div { flex-direction: column; align-items: start; }
     .report-review-check > div > span { flex: none; }
   }
@@ -184,7 +185,7 @@
     scroll-margin-block-start: calc(var(--report-toolbar, 0px) + 56px);
   }
   @container dash (max-width: 560px) {
-    .report-outline-tabs { gap: 16px; }
+    .report-outline-tabs { gap: 12px; }
     .report-investigation-sheet [data-block-type="timeline"] [data-event-at] { min-height: 32px; }
   }
 }

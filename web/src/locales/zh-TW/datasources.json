@@ -11,7 +11,6 @@
     "status": "狀態",
     "actions": "操作"
   },
-  "notConfigured": "未配置",
   "origin": {
     "default": "預設",
     "saved": "已修改",
@@ -24,8 +23,11 @@
     "bearer": "Bearer 權杖"
   },
   "status": {
-    "ok": "正常",
-    "down": "無響應",
+    "connected": "已接入",
+    "error": "連線異常",
+    "pending": "待接入",
+    "pendingTip": "預設地址尚未探測成功。首次成功後，持續連線失敗會觸發告警。",
+    "disabled": "主動停用",
     "not_configured": "未配置",
     "ms": "{{ms}} 毫秒"
   },
@@ -43,6 +45,8 @@
   },
   "form": {
     "url": "地址",
+    "disable": "停用",
+    "disableTip": "停用會停止探測並清除已儲存的地址和憑據。已有事件不會自動恢復。",
     "publicUrl": "瀏覽器存取地址",
     "publicUrlTip": "使用者在瀏覽器裡開啟 Grafana 用的地址；留空則不顯示跳轉到 Grafana 的連結",
     "auth": "認證方式",

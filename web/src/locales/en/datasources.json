@@ -11,7 +11,6 @@
     "status": "Status",
     "actions": "Actions"
   },
-  "notConfigured": "Not configured",
   "origin": {
     "default": "Default",
     "saved": "Modified",
@@ -24,8 +23,11 @@
     "bearer": "Bearer token"
   },
   "status": {
-    "ok": "OK",
-    "down": "No response",
+    "connected": "Connected",
+    "error": "Connection error",
+    "pending": "Pending",
+    "pendingTip": "The default URL has yet to respond. After the first successful check, sustained failures trigger an alert.",
+    "disabled": "Disabled",
     "not_configured": "Not configured",
     "ms": "{{ms}} ms"
   },
@@ -43,6 +45,8 @@
   },
   "form": {
     "url": "URL",
+    "disable": "Disable",
+    "disableTip": "Disabling stops checks and clears the saved URL and credentials. Open incidents stay open.",
     "publicUrl": "Browser URL",
     "publicUrlTip": "The address users' browsers open Grafana at; leave empty to hide links to Grafana",
     "auth": "Authentication",

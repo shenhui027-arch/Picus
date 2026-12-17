@@ -1,6 +1,42 @@
 package telemetry
 
-import "strings"
+import (
+	"strings"
+
+	"picus/internal/rca"
+)
+
+func scopedHop(hop coverageHop) bool {
+	name := strings.TrimSpace(hop.Service)
+	return name != "" && name != "unknown_service" &&
+		strings.TrimSpace(hop.Namespace) != "" && strings.TrimSpace(hop.Environment) != ""
+}
+
+// Compare inbound spans on this occurrence only. The hop's Failed bit can
+// also describe a local child, including a retry that the caller handled.
+func coverageErrorPair(prefix []coverageHop, hop coverageHop, entry, downstream *spanView) string {
+	if !scopedHop(hop) {
+		return ""
+	}
+	for _, previous := range prefix {
+		if !scopedHop(previous) {
+			return ""
+		}
+	}
+	left, right := classifyRCASpan(*entry), classifyRCASpan(*downstream)
+	switch {
+	case left == rca.SpanUnknown || right == rca.SpanUnknown:
+		return ""
+	case left == rca.SpanFailed && right == rca.SpanFailed:
+		return "both"
+	case left == rca.SpanFailed:
+		return "entry_only"
+	case right == rca.SpanFailed:
+		return "downstream_only"
+	default:
+		return "neither"
+	}
+}
 
 func markSharedDependencies(paths []coveragePath) {
 	type dependency struct {
@@ -9,10 +45,7 @@ func markSharedDependencies(paths []coveragePath) {
 	}
 	dependencies := make(map[ServiceID]*dependency)
 	identity := func(hop coverageHop) (ServiceID, bool) {
-		name := strings.TrimSpace(hop.Service)
-		valid := name != "" && name != "unknown_service" &&
-			strings.TrimSpace(hop.Namespace) != "" && strings.TrimSpace(hop.Environment) != ""
-		return ServiceID{Name: hop.Service, Namespace: hop.Namespace, Environment: hop.Environment}, valid
+		return ServiceID{Name: hop.Service, Namespace: hop.Namespace, Environment: hop.Environment}, scopedHop(hop)
 	}
 	for _, path := range paths {
 		end := len(path.Hops)

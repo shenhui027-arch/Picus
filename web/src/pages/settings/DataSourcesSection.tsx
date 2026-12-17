@@ -12,7 +12,9 @@ import { CapabilitiesPanel } from './CapabilitiesPanel';
 import { SourceDrawer } from './SourceDrawer';
 import { probeText } from './parts';
 
-const statusTone: Record<ComponentStatus['status'], Tone> = { ok: 'ok', down: 'bad', not_configured: 'neutral' };
+const statusTone: Record<NonNullable<ComponentStatus['lifecycle']>, Tone> = {
+  not_configured: 'neutral', pending: 'neutral', connected: 'ok', error: 'bad', disabled: 'neutral',
+};
 
 /** Settings → data sources: where the five observability components are, how to sign in to them, and whether they answer. */
 export function DataSourcesSection() {
@@ -67,7 +69,7 @@ export function DataSourcesSection() {
                   <SourceRow
                     key={source.kind}
                     source={source}
-                    status={byName.get(source.name)}
+                    status={components.isError ? undefined : byName.get(source.name)}
                     statusLoading={components.isPending}
                     selected={editing?.kind === source.kind}
                     onEdit={() => { setRebind(null); setEditing(source); }}
@@ -141,7 +143,7 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
           ? <span className="flex min-w-0 items-center gap-1.5"><Badge tone="accent">Grafana</Badge><Tooltip content={source.grafana_name}><span tabIndex={0} className="truncate rounded-sm">{source.grafana_name}</span></Tooltip></span>
           : source.url
             ? <Tooltip content={source.url}><span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-code-fg">{source.url}</span></Tooltip>
-            : <span className="text-dim">{t('notConfigured')}</span>}
+            : <span className="text-dim">—</span>}
       </Td>
       <Td className="text-muted"><span className="mr-1 text-xs text-dim sm:hidden">{t('columns.auth')}</span>{source.grafana_uid ? '—' : t(`auth.${source.auth_type}`)}</Td>
       <Td><LiveStatus status={status} loading={statusLoading} /></Td>
@@ -162,12 +164,14 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
 /** The pill from the 15-second status poll. A refetch keeps the last answer on screen, so the cell never blinks. */
 function LiveStatus({ status, loading }: { status?: ComponentStatus; loading: boolean }) {
   const { t } = useTranslation(['datasources', 'home']);
-  if (!status) return loading ? <span aria-hidden className="ui-skeleton inline-block h-5 w-14 rounded" /> : <span className="text-dim">—</span>;
-  const ms = status.status === 'ok' && status.code === 'ready' ? status.value ?? 0 : undefined;
-  const pill = <StatusPill tone={statusTone[status.status]}>{t(`status.${status.status}`)}</StatusPill>;
+  if (!status?.lifecycle) return loading ? <span aria-hidden className="ui-skeleton inline-block h-5 w-14 rounded" /> : <span className="text-dim">—</span>;
+  const state = status.lifecycle;
+  const ms = state === 'connected' && status.code === 'ready' ? status.value : undefined;
+  const pill = <StatusPill tone={statusTone[state]}>{t(`status.${state}`)}</StatusPill>;
+  const detail = state === 'pending' ? t('status.pendingTip') : state === 'error' ? probeText(t, status) : undefined;
   return (
-    <span key={status.status} className="ui-swap inline-flex items-center gap-2">
-      {status.status === 'down' ? <Tooltip content={probeText(t, status)}><span tabIndex={0} className="inline-flex">{pill}</span></Tooltip> : pill}
+    <span key={state} className="ui-swap inline-flex items-center gap-2">
+      {detail ? <Tooltip content={detail}><span tabIndex={0} className="inline-flex">{pill}</span></Tooltip> : pill}
       {ms !== undefined && <span className="text-xs tabular-nums text-dim">{t('status.ms', { ms })}</span>}
     </span>
   );

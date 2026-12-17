@@ -85,7 +85,7 @@ function Evidence({ incident }: { incident: ActiveIncident }) {
         </Link>
       }
     >
-      {finding ? <div className="watch-finding"><Finding incident={incident} /></div> : null}
+      {finding ? <Finding incident={incident} /> : null}
     </EvidencePanel>
   );
 }
@@ -114,7 +114,7 @@ function ActiveRows({ items, at }: { items: ActiveIncident[]; at?: number }) {
           <button type="button" className={panelLink} onClick={() => setOrder(ordered.map(item => item.id))}>{t('current.new', { count: added })}</button>
         </div>
       )}
-      <div className="watch-focus">
+      <div className={cx('watch-focus', rows.length === 1 && 'watch-single')}>
         <div className="watch-queue">
           <div aria-hidden="true" className="watch-columns">
             <span>{t('current.level')}</span><span>{t('current.subject')}</span>
@@ -131,7 +131,7 @@ function ActiveRows({ items, at }: { items: ActiveIncident[]; at?: number }) {
                     aria-current={current ? 'true' : undefined}
                     className="watch-row"
                     onKeyDown={event => {
-                      if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowDown', 'ArrowUp', ' '].includes(event.key)) return;
+                      if (rows.length === 1 || event.altKey || event.ctrlKey || event.metaKey || !['ArrowDown', 'ArrowUp', ' '].includes(event.key)) return;
                       event.preventDefault();
                       const next = index + (event.key === ' ' ? 0 : event.key === 'ArrowDown' ? 1 : -1);
                       if (!rows[next]) return;
@@ -147,18 +147,20 @@ function ActiveRows({ items, at }: { items: ActiveIncident[]; at?: number }) {
                     </Link>
                     <span className={cx('watch-owner truncate', assignee ? 'text-muted' : 'text-warn')}>{assignee || t('incidents.unassigned')}</span>
                     <span className="watch-duration">{formatDuration(at ? at - Date.parse(incident.started_at) : incidentDuration(incident))}</span>
-                    <button type="button" className="watch-preview" aria-pressed={current}
-                      aria-label={t('current.showEvidence', { title })} title={t('current.evidence')} onClick={() => choose(incident.id)}>
-                      <ChevronRight size={16} aria-hidden />
-                    </button>
+                    {rows.length > 1 && (
+                      <button type="button" className="watch-preview" aria-pressed={current}
+                        aria-label={t('current.showEvidence', { title })} title={t('current.evidence')} onClick={() => choose(incident.id)}>
+                        <ChevronRight size={16} aria-hidden />
+                      </button>
+                    )}
                   </div>
-                  {current && <div className="@[840px]:hidden"><Evidence incident={incident} /></div>}
+                  {current && <div className={rows.length > 1 ? '@[840px]:hidden' : undefined}><Evidence incident={incident} /></div>}
                 </li>
               );
             })}
           </ul>
         </div>
-        <div className="hidden min-w-0 border-l border-line @[840px]:flex"><Evidence incident={selected} /></div>
+        {rows.length > 1 && <div className="hidden min-w-0 border-l border-line @[840px]:flex"><Evidence incident={selected} /></div>}
       </div>
     </div>
   );

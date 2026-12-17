@@ -9,8 +9,8 @@
 // "datasource:<name>:<first failure>", so a later outage is a new incident), as a local alert:
 // Alertmanager routes and silences it like any other, and incidents raises it directly when
 // Alertmanager cannot (it may be the source that is down). Two good probes in a row resolve it.
-// The state lives in memory: after a restart an open incident is still resolved once its source
-// answers, and a source still down opens a new one only after RaiseAfter again.
+// Discovery survives a restart. Failure and recovery streaks start afresh, so a source
+// still down opens a new incident only after RaiseAfter again.
 package sourcewatch
 
 import (
@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,11 +47,6 @@ const (
 	keyPrefix = "datasource:"
 )
 
-// Sources lists the components to watch (datasources.Service).
-type Sources interface {
-	Components() []config.Component
-}
-
 // Incidents is the part of incidents.Service the module calls.
 type Incidents interface {
 	Open(ctx context.Context, tx pgx.Tx, in incidents.NewIncident) (incidents.Incident, error)
@@ -60,6 +56,7 @@ type Incidents interface {
 type state struct {
 	url          string
 	autoDiscover bool
+	revision     uint64
 	downSince    time.Time // first failure of the current run of failures; zero while answering
 	status       httpapi.ComponentStatus
 	good         int  // good probes in a row
@@ -70,7 +67,7 @@ type state struct {
 // Module watches the sources.
 type Module struct {
 	pool      *pgxpool.Pool
-	sources   Sources
+	sources   httpapi.ComponentSource
 	incidents Incidents
 	client    *http.Client
 	log       *slog.Logger
@@ -82,7 +79,7 @@ type Module struct {
 }
 
 // New returns the module; Run starts it.
-func New(pool *pgxpool.Pool, sources Sources, incs Incidents, log *slog.Logger) *Module {
+func New(pool *pgxpool.Pool, sources httpapi.ComponentSource, incs Incidents, log *slog.Logger) *Module {
 	m := &Module{pool: pool, sources: sources, incidents: incs, log: log, now: time.Now,
 		client: &http.Client{CheckRedirect: httpapi.NoRedirect}, states: map[string]*state{}}
 	m.probe = func(ctx context.Context, component config.Component) httpapi.ComponentStatus {
@@ -134,7 +131,18 @@ func (m *Module) Round(ctx context.Context) error {
 	}
 	now := m.now().UTC()
 	var errs []error
+	current := m.sources.Components()
 	for i, c := range components {
+		if !slices.ContainsFunc(current, func(active config.Component) bool {
+			return active.Name == c.Name && active.Revision == c.Revision && active.URL == c.URL
+		}) {
+			continue // the source changed while probing
+		}
+		if c.AutoDiscover && !c.Discovered && statuses[i].Status == "ok" {
+			if err := m.sources.ConfirmDiscovery(ctx, c); err != nil {
+				errs = append(errs, fmt.Errorf("%s discovery: %w", c.Name, err))
+			}
+		}
 		if err := m.settle(ctx, c, statuses[i], now); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", c.Name, err))
 		}
@@ -148,15 +156,15 @@ func (m *Module) Round(ctx context.Context) error {
 func (m *Module) settle(ctx context.Context, c config.Component, status httpapi.ComponentStatus, now time.Time) error {
 	m.mu.Lock()
 	s := m.states[c.Name]
-	if s == nil || s.url != c.URL || s.autoDiscover != c.AutoDiscover {
+	if s == nil || s.url != c.URL || s.autoDiscover != c.AutoDiscover || s.revision != c.Revision {
 		// A fallback URL alone does not prove this source is deployed. Once it answers,
 		// keep watching it until the address or configuration changes.
-		if c.AutoDiscover && status.Status != "ok" {
+		if c.AutoDiscover && !c.Discovered && status.Status != "ok" {
 			delete(m.states, c.Name)
 			m.mu.Unlock()
 			return nil
 		}
-		s = &state{url: c.URL, autoDiscover: c.AutoDiscover}
+		s = &state{url: c.URL, autoDiscover: c.AutoDiscover, revision: c.Revision}
 		m.states[c.Name] = s
 	}
 	s.status = status

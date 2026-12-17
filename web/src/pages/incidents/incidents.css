@@ -1,9 +1,8 @@
 /* The list responds to the available pane, including when the assistant dock is open. */
 .incident-list, .incident-detail { container-type: inline-size; }
 .incident-ingest {
-  border: 1px solid color-mix(in srgb, var(--color-warn) 24%, transparent);
-  background: var(--color-warn-soft);
-  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-warn-soft) 70%, var(--color-bg));
+  border-radius: 6px;
   font-size: 13px;
   line-height: 20px;
   overflow-wrap: anywhere;
@@ -12,7 +11,7 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 9px 12px;
+  padding: 7px 12px;
   color: var(--color-warn);
   font-weight: 550;
   list-style: none;
@@ -34,6 +33,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.incident-list .ui-pinned-head {
+  padding-block: var(--panel-gutter) 12px;
+  gap: 10px;
+}
 .incident-viewbar, .incident-filters {
   display: flex;
   flex-wrap: wrap;
@@ -57,11 +60,11 @@
   table-layout: fixed;
   overflow-wrap: anywhere;
 }
-.incident-table .picus-th { height: calc(var(--control-height, 36px) + 5px); }
-.incident-table .picus-td { padding-block: max(8px, calc(var(--row-height, 48px) / 2 - 13px)); }
+.incident-table .picus-th { height: var(--control-height, 36px); }
+.incident-table .picus-td { padding-block: max(6px, calc(var(--row-height, 48px) / 2 - 16px)); }
 .incident-table .incident-level-col { width: 72px; }
 .incident-table .incident-state-col { width: 104px; }
-.incident-table .incident-review-col { width: 124px; }
+.incident-table .incident-review-col { width: 136px; }
 .incident-table .incident-owner-col { width: clamp(124px, 12cqi, 180px); }
 .incident-table .incident-time-col { width: 128px; }
 .incident-table .incident-alert-status-col { width: 144px; }
@@ -143,17 +146,18 @@
 .incident-membership .incident-member { padding-inline: 12px; }
 .incident-member-basis { overflow-wrap: anywhere; }
 .incident-table .picus-td[align="center"] .incident-progress .picus-badge { width: 76px; }
-.incident-table .incident-review-cell[align="center"] .incident-progress .picus-badge { width: 100px; }
+.incident-table .incident-review-cell[align="center"] .incident-progress .picus-badge { width: 112px; }
 .incident-table .incident-alert-cell[align="center"] .incident-progress .picus-badge { width: 112px; }
 .incident-table:lang(en) .picus-td[align="center"] .incident-progress .picus-badge { width: 100%; }
 .incident-table:lang(en) .picus-td[align="center"] .incident-progress > span { width: 100%; justify-content: center; }
 
 .incident-detail {
-  padding: 20px var(--page-gutter, 28px) 32px;
+  padding: var(--panel-gutter) var(--page-gutter) 32px;
   overflow-wrap: anywhere;
 }
+.incident-header { row-gap: 8px; }
 .incident-header .picus-detail-heading { flex-basis: 400px; }
-.incident-header .picus-detail-meta { gap: 7px 10px; margin-top: 10px; }
+.incident-header .picus-detail-meta { gap: 4px 12px; margin-top: 6px; }
 .incident-header .picus-detail-actions { max-width: 100%; }
 .incident-header .picus-detail-actions > div { max-width: 100%; }
 .incident-object {
@@ -187,7 +191,8 @@
   .incident-impact-ranking > li > :nth-child(n+3) { grid-column: auto; }
   .incident-impact-ranking > li > span:last-child { grid-column: 4; text-align: end; }
 }
-.incident-workspace { margin-block-start: 18px; }
+.incident-workspace { margin-block-start: 12px; }
+.incident-workspace .incident-main { gap: 12px; }
 .incident-workspace, .incident-main, .incident-context {
   min-width: 0;
   display: flex;
