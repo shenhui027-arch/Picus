@@ -260,6 +260,24 @@ func TestMapComponentsAndRoles(t *testing.T) {
 	}
 }
 
+func TestMapPendingTraceKeepsHistoricalEvidence(t *testing.T) {
+	f := stateFixture()
+	f.attr(2, discover.AttrActiveSince, testNow.Add(-5*time.Minute).Format(time.RFC3339))
+	f.call(10, 1, 2, time.Hour)
+	f.snap.edges[0].Detail["rate"] = 42.0
+	g := judgeEdges(f)
+	if e := g.edges[0]; e.presence.State != presencePending || e.Stale || !e.Sources[0].Stale {
+		t.Fatalf("expected a pending call with an expired trace source: %+v", e)
+	}
+	if links := buildMap(g, nil).Links; len(links) != 1 || links[0].Evidence != MapEvidenceTrace || links[0].RPS != nil || links[0].ErrRate != nil {
+		t.Errorf("pending trace alone: %+v", links)
+	}
+	f.edge(11, 1, 2, relationTalksTo, map[string]any{"port": 8443}, 0)
+	if links := buildMap(judgeEdges(f), nil).Links; len(links) != 1 || links[0].Evidence != MapEvidenceTCP || links[0].RPS != nil || links[0].Port != 8443 {
+		t.Errorf("pending trace with current TCP: %+v", links)
+	}
+}
+
 func TestMapLinksPreferCurrentEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name, relation, evidence, mode string

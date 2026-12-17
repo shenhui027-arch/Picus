@@ -764,10 +764,12 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 		if e.presence.State == presenceDisconnected || e.presence.State == presenceKnownOffline {
 			link.Status = statusBad
 		}
-		if e.Stale && current[pair] {
+		// Pending presence can clear edge staleness while every source is stale.
+		historical := e.Stale || (len(e.Sources) > 0 && !slices.ContainsFunc(e.Sources, func(s edgeSource) bool { return !s.Stale }))
+		if historical && current[pair] {
 			return
 		}
-		if !e.Stale && !current[pair] {
+		if !historical && !current[pair] {
 			// Keep historical evidence only when no current edge reaches this pair.
 			link.Evidence, link.Mode, link.Port = "", MapModeSync, 0
 			current[pair] = true
@@ -791,7 +793,7 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 					link.messagingDestinations[name] = struct{}{}
 				}
 			}
-			if s.Source != string(discover.SourceTraces) || (s.Stale && !e.Stale) {
+			if s.Source != string(discover.SourceTraces) || (s.Stale && !historical) {
 				continue
 			}
 			evidence = MapEvidenceTrace
