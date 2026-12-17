@@ -32,7 +32,7 @@ const a2uiCard = `{"components":[
 
 func runShowUI(t *testing.T, s *showing, args string) (agent.ToolResult, error) {
 	t.Helper()
-	return s.tool().Run(context.Background(), auth.User{}, json.RawMessage(args))
+	return s.tool().RunWithSteps(context.Background(), auth.User{}, json.RawMessage(args), nil)
 }
 
 func TestShowUIAccepts(t *testing.T) {

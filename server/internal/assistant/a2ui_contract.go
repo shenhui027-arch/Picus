@@ -263,6 +263,7 @@ func inspectUI(raw json.RawMessage, figure func(string, uiNode, any)) (showUIArg
 	}
 	var problems []string
 	nodes := map[string]uiNode{}
+	var originals []map[string]any
 	for i, component := range comps {
 		path := fmt.Sprintf("components[%d]", i)
 		c, _ := component.(map[string]any)
@@ -281,6 +282,8 @@ func inspectUI(raw json.RawMessage, figure func(string, uiNode, any)) (showUIArg
 			problems = append(problems, fmt.Sprintf("%s.id %q 重复", path, id))
 			continue
 		}
+		originals = append(originals, c)
+		c = maps.Clone(c)
 		delete(c, "id")
 		delete(c, "component")
 		if weight, ok := c["weight"]; ok {
@@ -307,6 +310,7 @@ func inspectUI(raw json.RawMessage, figure func(string, uiNode, any)) (showUIArg
 	if err := checkA2UITree(nodes, obj["data"], figure); err != nil {
 		return args, []string{err.Error()}
 	}
+	args.rankGroups = serviceRankings(originals)
 	// Preserve the submitted component JSON for the snapshot and step record.
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return args, []string{err.Error()}

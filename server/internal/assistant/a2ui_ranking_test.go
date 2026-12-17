@@ -30,8 +30,14 @@ func TestReportServiceRanking(t *testing.T) {
 			step := agent.Step{Kind: agent.StepTool, Name: showUITool, Status: agent.StepOK, Arguments: json.RawMessage(raw)}
 			panels := finalUIPanels([]agent.Step{step})
 			groups := serviceRankings(panels[0].args.Components)
-			if len(groups) != 1 || groups[0].top != 5 || groups[0].consistent() == tc.conflict {
+			if len(groups) != 1 || groups[0].top != 5 || (len(rankingConflicts(groups, uiPresentation{})) > 0) != tc.conflict {
 				t.Fatalf("unexpected ranking: %+v", groups)
+			}
+			var shown struct {
+				Presentation uiPresentation `json:"presentation"`
+			}
+			if err := json.Unmarshal(displayStep(step).Arguments, &shown); err != nil || (len(shown.Presentation.Conflicts) > 0) != tc.conflict {
+				t.Fatalf("wrong replay diagnostic: %v", err)
 			}
 			panels[0].prepareReport()
 			var doc pages.Document

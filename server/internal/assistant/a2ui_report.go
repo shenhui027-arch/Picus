@@ -29,6 +29,9 @@ func hasFrozenFigures(panels []uiPanel) bool {
 
 func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.Source) *pages.Issue {
 	for _, panel := range p.panels {
+		if len(panel.conflicts) > 0 {
+			return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史服务错误率排行与明细表不一致，请重新生成回复后再转换"}
+		}
 		for i, c := range panel.args.Components {
 			name, _ := c["component"].(string)
 			if name != "Chart" && name != "Sparkline" && name != "BarList" {
@@ -59,12 +62,6 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 			data := frozenChart(c, snap, ref)
 			if data == nil {
 				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "图表原始数据不完整，无法转换为报告"}
-			}
-			if ranking, ok := panel.rankings[id]; ok {
-				items, _ := data["categories"].([]figureValue)
-				if !ranking.matches(items) {
-					return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史服务错误率排行与明细表不一致，请重新生成回复后再转换"}
-				}
 			}
 			raw, err := json.Marshal(data)
 			if err != nil {

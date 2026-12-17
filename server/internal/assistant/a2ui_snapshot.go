@@ -18,8 +18,10 @@ const (
 )
 
 type uiPresentation struct {
-	Version   int                   `json:"version"`
-	Snapshots map[string]uiSnapshot `json:"snapshots"`
+	Conflicts []string                    `json:"ranking_conflicts,omitempty"`
+	Rankings  map[string]uiServiceRanking `json:"service_rankings,omitempty"`
+	Version   int                         `json:"version"`
+	Snapshots map[string]uiSnapshot       `json:"snapshots"`
 }
 
 type uiSnapshot struct {
@@ -38,7 +40,7 @@ func (m *Module) snapshotUI(ctx context.Context, user auth.User, args showUIArgs
 		start int64
 	}
 	cache := make(map[window]uiSnapshot)
-	presentation := uiPresentation{Version: 1, Snapshots: make(map[string]uiSnapshot)}
+	presentation := uiPresentation{Version: 1, Rankings: args.rankings, Snapshots: make(map[string]uiSnapshot)}
 	end := time.Now().Unix()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -113,7 +115,7 @@ func (m *Module) snapshotUI(ctx context.Context, user auth.User, args showUIArgs
 		}
 		presentation.Snapshots[id] = snapshot
 	}
-	if len(cache) == 0 {
+	if len(cache) == 0 && len(args.rankings) == 0 {
 		return nil, nil
 	}
 	out, err := json.Marshal(presentation)

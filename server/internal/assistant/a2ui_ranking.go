@@ -111,13 +111,30 @@ func rankingColumns(c map[string]any) (service, metric, rank int) {
 	return service, metric, rank
 }
 
-func (r serviceRanking) consistent() bool {
-	if r.table == nil {
-		return true
+// The conversation and its report use the same visible, sorted rows. Missing
+// query evidence is handled separately, never recovered with a live read.
+func rankingConflicts(groups []serviceRanking, p uiPresentation) []string {
+	var conflicts []string
+	for _, r := range groups {
+		if r.table == nil {
+			continue
+		}
+		id, _ := r.bar["id"].(string)
+		var snap uiSnapshot
+		if q, _ := r.bar["query"].(string); q != "" {
+			snap = p.Snapshots[id]
+			if snap.Query != strings.TrimSpace(q) || len(snap.Items) == 0 {
+				continue
+			}
+		}
+		data := frozenChart(r.bar, snap, "")
+		items, _ := data["categories"].([]figureValue)
+		if !r.matches(items) {
+			tableID, _ := r.table["id"].(string)
+			conflicts = append(conflicts, tableID)
+		}
 	}
-	data := frozenChart(r.bar, uiSnapshot{}, "")
-	items, _ := data["categories"].([]figureValue)
-	return r.matches(items)
+	return conflicts
 }
 
 // Compare the displayed ranking after BarList sorting and truncation.
@@ -126,6 +143,8 @@ func (r serviceRanking) matches(items []figureValue) bool {
 	if len(items) == 0 || len(items) != len(rows) {
 		return false
 	}
+	cols, _ := r.table["columns"].([]any)
+	allowFraction := !strings.ContainsAny(fmt.Sprint(cols[r.metric]), "%％")
 	for pos, raw := range rows {
 		row, _ := raw.([]any)
 		if len(row) <= max(r.service, r.metric, r.rank) {
@@ -133,7 +152,7 @@ func (r serviceRanking) matches(items []figureValue) bool {
 		}
 		label, _ := row[r.service].(string)
 		label = strings.TrimSpace(label)
-		if label != strings.TrimSpace(items[pos].Label) || !rankingValueMatches(row[r.metric], items[pos].Value) {
+		if label != strings.TrimSpace(items[pos].Label) || !rankingNumberMatches(row[r.metric], items[pos].Value, allowFraction) {
 			return false
 		}
 		if r.rank >= 0 && strings.TrimSpace(fmt.Sprint(row[r.rank])) != strconv.Itoa(pos+1) {
@@ -143,7 +162,7 @@ func (r serviceRanking) matches(items []figureValue) bool {
 	return true
 }
 
-func rankingValueMatches(cell any, percent float64) bool {
+func rankingNumberMatches(cell any, percent float64, allowFraction bool) bool {
 	text := strings.TrimSpace(fmt.Sprint(cell))
 	number := strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(text, "%"), "％"))
 	value, err := strconv.ParseFloat(number, 64)
@@ -155,5 +174,5 @@ func rankingValueMatches(cell any, percent float64) bool {
 		_, decimals, _ := strings.Cut(number, ".")
 		tolerance += .5 * math.Pow10(-len(decimals))
 	}
-	return math.Abs(value-percent) <= tolerance || number == text && value >= 0 && value <= 1 && math.Abs(value*100-percent) <= 1e-9
+	return math.Abs(value-percent) <= tolerance || allowFraction && number == text && value >= 0 && value <= 1 && math.Abs(value*100-percent) <= 1e-9
 }
