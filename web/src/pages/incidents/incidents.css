@@ -159,6 +159,9 @@
 .incident-header .picus-detail-title > h1 { font-size: 20px; }
 .incident-header .picus-detail-heading { flex-basis: 400px; }
 .incident-header .picus-detail-meta { gap: 4px 10px; margin-top: 6px; }
+@container (min-width: 960px) {
+  .incident-header .incident-jump { display: none; }
+}
 .incident-header .picus-detail-actions { max-width: 100%; }
 .incident-header .picus-detail-actions > div { max-width: 100%; }
 .incident-object {
@@ -180,6 +183,14 @@
 .incident-context .incident-history { padding: 14px 16px; }
 .incident-context .incident-scroll { max-height: min(48vh, 440px); }
 .incident-detail .investigation-header { padding: 12px 16px; }
+.incident-detail .investigation-scope { flex-basis: 100%; }
+.incident-detail .investigation-summary {
+  gap: 4px 16px;
+  padding-block: 3px;
+  font-size: 12px;
+}
+.incident-detail .investigation-summary button:not(:hover, :focus-visible) { color: var(--color-muted); }
+.incident-detail .investigation-summary button:is(:hover, :focus-visible) { color: var(--color-accent-fg); }
 .incident-detail .investigation-body { padding: 16px; }
 .incident-detail .investigation-finding {
   padding: 13px 15px;

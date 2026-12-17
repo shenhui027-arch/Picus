@@ -269,7 +269,7 @@ export function ActiveMember({ member, current }: { member: GroupMember; current
   const label = t(member.firing_count > 0 ? 'group.firingMember' : 'group.activeMember', { id: member.id });
   if (member.id === current) return <div className={member.firing_count > 0 ? 'text-bad-text' : 'text-muted'}>{label}</div>;
   return (
-    <Link to={`/incidents/${member.id}`} state={origin} className="relative z-10 block text-accent-fg hover:underline">
+    <Link to={`/incidents/${member.id}`} state={origin} title={incidentTitle(member, t)} className="relative z-10 block text-accent-fg hover:underline">
       {label} · {incidentTitle(member, t)}
     </Link>
   );

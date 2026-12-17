@@ -298,10 +298,10 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             <span className="mt-1 block text-xs text-bad-text">{t('group.firingAlerts', { count: primary.firing_count })}</span>
           )}
           {active && active.id !== primary.id && (
-            <span className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-              <ActiveMember member={active} />
+            <span className="mt-1 flex items-center gap-2 text-xs">
+              <span className="min-w-0 [&>a]:truncate"><ActiveMember member={active} /></span>
               {investigations.data?.statuses[active.id] === 'awaiting_review' && (
-                <Link to={`/incidents/${active.id}#investigation`} state={origin} className="relative z-10 inline-flex">
+                <Link to={`/incidents/${active.id}#investigation`} state={origin} className="relative z-10 inline-flex shrink-0" aria-label={t('list.openInvestigation', { id: active.id, status: tInv('status.awaiting_review') })}>
                   <Badge tone="accent">{tInv('status.awaiting_review')}<ArrowUpRight size={12} aria-hidden /></Badge>
                 </Link>
               )}
