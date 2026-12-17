@@ -3,7 +3,7 @@ import { MessageProcessor, type ActionPayload, type ProcessableMessagePayload, t
 import { Suspense, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary, lazyRetry as lazy } from '../../../app/ErrorBoundary';
-import { A2uiFallback, A2uiPlaceholder } from './A2uiPlaceholder';
+import { A2uiFallback, A2uiPlaceholder, MetricScopeWarning } from './A2uiPlaceholder';
 import { assistantCatalog } from './catalog';
 import type { Step } from '../types';
 import { rendererSurface } from './surface';
@@ -88,6 +88,7 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
     <MarkdownComponentContext.Provider value={TextMarkdown}>
       <EvidenceContext.Provider value={snapshots}>
         <div className="picus-a2ui ui-reveal flex flex-col gap-3" data-idle={onAction || historical ? undefined : ''}>
+          <MetricScopeWarning args={args} />
           <RankingWarnings.Provider value={warnings}>
             {[...processor.model.surfacesMap.values()].map(surface => (
               <A2uiSurface key={surface.id} surface={surface} />

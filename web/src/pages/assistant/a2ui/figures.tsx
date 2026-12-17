@@ -81,8 +81,9 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
   const path = sparkPath(values, 120, 40, evidence);
   const unit = reportUnit(props.unit, false);
   const samples = evidence?.items[0].points;
-  const latest = samples ? samples.at(-1)?.[1] ?? undefined : values.at(-1);
-  const first = samples ? samples[0][1] : values[0];
+  const end = samples?.at(-1);
+  const latest = evidence ? (end?.[0] === evidence.end * 1000 ? end[1] ?? undefined : undefined) : values.at(-1);
+  const first = evidence ? (samples?.[0]?.[0] === evidence.start * 1000 ? samples[0][1] : null) : values[0];
   const change = values.length > 1 && first !== null && first !== 0 && latest !== undefined
     ? ((latest - first) / Math.abs(first)) * 100 : null;
   const ink = figureInk[props.tone ?? 'neutral'];

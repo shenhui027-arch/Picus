@@ -95,6 +95,29 @@ describe('metric evidence', () => {
     expect(readSnapshot(many, { ...line, kind: 'gauge' })).toBeUndefined();
   });
 
+  it('uses one observation time for categorical readings and keeps genuine trend gaps', () => {
+    const items = [{ labels: { host: 'a' }, points: [[1000000, 1], [4600000, 2]] },
+      { labels: { host: 'b' }, points: [[1000000, 3]] }];
+    const partial = query({ ...snapshot, items });
+    expect(readSnapshot(partial, line)?.items).toHaveLength(2);
+    expect(readSnapshot(partial, { ...line, legend: 'same' })).toBeUndefined();
+    for (const kind of ['bar', 'stacked_bar', 'donut', 'pie']) {
+      expect(readSnapshot(partial, { ...line, kind })).toBeUndefined();
+    }
+    expect(readSnapshot(partial, { ...line, component: 'BarList' })).toBeUndefined();
+    expect(readSnapshot(query({ ...snapshot, items: items.slice(1) }), { ...line, kind: 'gauge' })).toBeUndefined();
+  });
+
+  it('avoids silently summing ambiguous categories or overlaying duplicate cells', () => {
+    const item = { label: 'a', value: 1 };
+    const point = { x: 1, y: 'a', value: 2 };
+    for (const bad of [
+      { ...bar, items: [item, { ...item, series: 'value' }] },
+      { id: 'root', component: 'BarList', items: [item, item] },
+      { id: 'root', component: 'Chart', kind: 'heatmap', points: [point, { ...point, x: '1' }] },
+    ]) expect(prepareSurface({ components: [bad] }, fullCatalog)).toBeNull();
+  });
+
   it('keeps all bars and ranks the complete input before taking top N', () => {
     const series = Array.from({ length: 9 }, (_, i) => ({ labels: { host: String(i) }, points: [[1000000, i === 8 ? 999 : i]] as [number, number][] }));
     for (const order of [series, [...series].reverse()]) {

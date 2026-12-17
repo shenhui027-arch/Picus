@@ -58,3 +58,14 @@ it('offers a page-number field once the samples run past two pages', () => {
     else expect(onPage).toHaveBeenCalledWith(called);
   }
 });
+
+it('keeps every heatmap cell reachable and uses sample numbers for static series', () => {
+  const points = Array.from({ length: 101 }, (_, i) => ({ x: i, y: 'checkout', value: i }));
+  const html = renderToStaticMarkup(<ChartDataTable data={{ kind: 'heatmap', points }} />);
+  expect(bodyRows(html)).toBe(50);
+  expect(html).toContain('1–50 of 101');
+  const spark = renderToStaticMarkup(<ChartDataTable data={{ kind: 'line', time_x: false,
+    series: [{ label: 'samples', points: [[0, 70], [1, 80]] }] }} />);
+  expect(spark).toContain('>1</td>');
+  expect(spark).not.toContain('00:00:00');
+});
