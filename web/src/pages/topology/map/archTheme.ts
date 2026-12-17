@@ -257,7 +257,7 @@ export const DEFAULT_ARCH_LABELS_ZH: ArchLabels = {
   legendBad: '故障',
   legendUnknown: '无数据',
   moreUnits: count => `+${count} 个单元`,
-  orphanCount: count => `另有 ${count} 个未接入组件`,
+  orphanCount: count => `另有 ${count} 个组件无拓扑连线`,
   observabilityCount: count => `${count} 个`,
 };
 
@@ -287,14 +287,14 @@ export const DEFAULT_ARCH_LABELS_EN: ArchLabels = {
   legendBad: 'Down',
   legendUnknown: 'No data',
   moreUnits: count => `+${count} units`,
-  orphanCount: count => `${count} other unconnected component${count === 1 ? '' : 's'}`,
+  orphanCount: count => `${count} other component${count === 1 ? '' : 's'} with no topology links`,
   observabilityCount: count => `${count} unit${count === 1 ? '' : 's'}`,
 };
 
 const DEFAULT_ARCH_LABELS_TW: ArchLabels = {
   ...DEFAULT_ARCH_LABELS_ZH,
   moreUnits: count => `+${count} 個單元`,
-  orphanCount: count => `另有 ${count} 個未接入元件`,
+  orphanCount: count => `另有 ${count} 個元件無拓撲連線`,
   observabilityCount: count => `${count} 個`,
 };
 

@@ -96,10 +96,10 @@ import {
 } from './visual';
 
 type ComponentKind = MapComponent['kind'];
-type OrphanReason = MapOrphan['reason'];
+type OrphanReason = MapOrphan['reason'] | 'links_not_shown';
 
 const ALL_KINDS: ComponentKind[] = ['service', 'middleware', 'external', 'workload'];
-const ORPHAN_REASONS: OrphanReason[] = ['not_traced', 'no_traffic', 'unresolved_peer', 'client_only', 'infra_only'];
+const ORPHAN_REASONS: OrphanReason[] = ['links_not_shown', 'not_traced', 'no_traffic', 'unresolved_peer', 'client_only', 'infra_only'];
 
 interface FlowActions {
   onClickComponent: (key: string) => void;
@@ -538,8 +538,9 @@ export function projectFlowMap(
   for (const comp of kindFiltered) {
     if (!inScopeKeys.has(comp.key)) continue;
     if (!connectedKeys.has(comp.key) || orphanReasonByKey.has(comp.key)) {
-      const reason = orphanReasonByKey.get(comp.key) ?? 'no_traffic';
-      const group = trayGroups.get(reason) ?? trayGroups.get('no_traffic')!;
+      // Internal links and links outside the current filters say nothing about traffic.
+      const reason = orphanReasonByKey.get(comp.key) ?? 'links_not_shown';
+      const group = trayGroups.get(reason) ?? trayGroups.get('links_not_shown')!;
       group.push(comp);
     } else {
       connectedComps.push(comp);
