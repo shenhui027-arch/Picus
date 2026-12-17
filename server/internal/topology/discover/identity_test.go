@@ -257,3 +257,68 @@ func TestAlignInferredNeedsTheSameHost(t *testing.T) {
 		_ = name
 	}
 }
+
+func TestExitedOneShotServiceInference(t *testing.T) {
+	host := linkHost(106, "h106", "192.168.10.106/24")
+	for _, tc := range []struct {
+		name, state, lifecycle, oneoff, declared, want string
+	}{
+		{"bootstrap", "exited", "oneshot", "False", "", ""},
+		{"checkout", "exited", "", "True", "", ""},
+		{"tempo-init", "exited", "", "False", "", "tempo-init"},
+		{"alertmanager-config", "exited", "", "", "", "alertmanager-config"},
+		{"payment", "restarting", "", "False", "", "payment"},
+		{"worker", "running", "oneshot", "", "", "worker"},
+		{"seed", "exited", "oneshot", "", "inventory", "inventory"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := edgeproto.Container{ID: ctID('a'), Name: tc.name, State: tc.state, Labels: map[string]string{}}
+			for key, value := range map[string]string{
+				"com.docker.compose.service": tc.name, "com.docker.compose.oneoff": tc.oneoff,
+				"picus.lifecycle": tc.lifecycle, "picus.service": tc.declared,
+			} {
+				if value != "" && edgeproto.KeepContainerLabel(key) {
+					c.Labels[key] = value
+				}
+			}
+			o := FromHost(host, edgeproto.HostObservation{Containers: []edgeproto.Container{c}}, nil)
+			if n := byKey(t, o, KindContainer, c.ID); n.Attrs[AttrContainerState] != tc.state {
+				t.Fatalf("lost container state: %+v", n)
+			}
+			if !slices.ContainsFunc(o.Edges, func(e Edge) bool {
+				return e.From == "ct:"+c.ID && e.Relation == RunsOn && e.To == "self"
+			}) {
+				t.Error("lost container placement")
+			}
+			services := nodesWhere(o, func(n Node) bool { return n.Kind == KindService })
+			if tc.want == "" && len(services) != 0 || tc.want != "" && (len(services) != 1 || services[0].Name != tc.want) {
+				t.Fatalf("services = %+v, want %q", services, tc.want)
+			}
+		})
+	}
+}
+
+func TestAlignInferredRejectsConflictingEvidence(t *testing.T) {
+	host := linkHost(107, "h107", "192.168.10.107/24")
+	here := []string{DeviceKey(107)}
+	for _, tc := range []struct {
+		reason, ns, env string
+		known           KnownService
+	}{
+		{"namespace", "store", "", KnownService{Name: "checkout", Namespace: "other", HostKeys: here}},
+		{"environment", "", "stage", KnownService{Name: "payment", Environment: "prod", HostKeys: here}},
+		{"host key despite matching hostname", "store", "", KnownService{Name: "checkout", HostKeys: []string{DeviceKey(108)}, HostNames: []string{"h107"}}},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			seen := edgeproto.HostObservation{Listeners: []edgeproto.Listener{{Protocol: "tcp", Address: "0.0.0.0", Port: 9000, PID: 41, Process: tc.known.Name,
+				Service: &edgeproto.ServiceIdentity{Name: tc.known.Name, Namespace: tc.ns, Environment: tc.env, Source: edgeproto.IdentitySourceSystemd}}}}
+			o := AlignInferred(FromHost(host, seen, nil), []KnownService{tc.known})
+			key := ServiceKey(tc.ns, tc.env, tc.known.Name)
+			byKey(t, o, KindService, key)
+			listeners, _ := byKey(t, o, KindHost, here[0]).Attrs["listeners"].([]map[string]any)
+			if len(listeners) != 1 || listeners[0][AttrListenerService] != key {
+				t.Errorf("unexpected listener identity: %+v", listeners)
+			}
+		})
+	}
+}

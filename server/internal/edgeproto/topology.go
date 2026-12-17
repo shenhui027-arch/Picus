@@ -148,6 +148,7 @@ func (s *ServiceIdentity) Inferred() bool { return s != nil && s.Source != Ident
 const (
 	LabelComposeProject = "com.docker.compose.project"
 	LabelComposeService = "com.docker.compose.service"
+	LabelComposeOneoff  = "com.docker.compose.oneoff"
 	LabelKubeName       = "app.kubernetes.io/name"
 	LabelKubePartOf     = "app.kubernetes.io/part-of"
 	LabelKubeInstance   = "app.kubernetes.io/instance"
@@ -159,8 +160,8 @@ const (
 // conventional labels above. Nothing else of a container's labels leaves the machine.
 func KeepContainerLabel(key string) bool {
 	switch key {
-	case LabelComposeProject, LabelComposeService, LabelKubeName, LabelKubePartOf, LabelKubeInstance,
-		LabelKubeComponent, LabelApp:
+	case LabelComposeProject, LabelComposeService, LabelComposeOneoff,
+		LabelKubeName, LabelKubePartOf, LabelKubeInstance, LabelKubeComponent, LabelApp:
 		return true
 	}
 	return strings.HasPrefix(key, "picus.")

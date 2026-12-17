@@ -126,7 +126,7 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 //   - a container without either, whose labels name a service (labelIdentity), or whose processes
 //     an identity is inferred for (a JVM's): the same, via "label" or the inferred identity's
 //     source; not for a container that is a component (notServices) or that a traced service was
-//     tied to by its host name (traced), which already says what runs there;
+//     tied to by its host name (traced), or a one-shot container that has exited;
 //   - a host process holding a listener with an identity (Listener.Service, Listener.Container
 //     empty): its service runs_on the host (via "otel", or the inferred identity's source, with
 //     the process name in the detail); an inferred identity not for a component process.
@@ -188,7 +188,7 @@ func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation, trac
 				}
 				b.note("declared_conflict", map[string]any{"container": container, "declared": declared, "observed": name})
 			}
-		} else if declared == "" && !components.containers[c.ID] && !traced[c.ID] {
+		} else if declared == "" && !components.containers[c.ID] && !traced[c.ID] && !exitedOneShot(c) {
 			identity := labelIdentity(c)
 			if identity == nil && c.Service.Inferred() && c.Service.Name != "" {
 				identity = c.Service
