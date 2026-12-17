@@ -5,6 +5,15 @@ import { Button } from '../Button';
 import { ChartSkeleton } from '../ChartSkeleton';
 import { loadECharts, type EChartsCoreOption, type EChartsType } from './echartsCore';
 import { prefersReducedMotion } from './theme';
+import { scatterBox } from './scatterBox';
+
+type ScatterPoint = { x: string | number; y: string | number; series?: string };
+
+function pointerPosition(host: HTMLElement, event: PointerEvent) {
+  const rect = host.getBoundingClientRect();
+  return [(event.clientX - rect.left) * host.clientWidth / rect.width,
+    (event.clientY - rect.top) * host.clientHeight / rect.height];
+}
 
 export interface EChartProps {
   option: EChartsCoreOption;
@@ -12,6 +21,11 @@ export interface EChartProps {
   className?: string;
   ariaLabel?: string;
   onMark?: (series: number, index: number, type: string | undefined, shift: boolean) => void;
+  scatterSelection?: {
+    points: ScatterPoint[];
+    indices: number[];
+    onSelect: (rows: number[], append: boolean) => void;
+  };
   timeSelection?: {
     categories?: number[];
     ranges?: [number, number][];
@@ -27,12 +41,17 @@ export function EChart({
   className,
   ariaLabel,
   onMark,
+  scatterSelection,
   timeSelection,
 }: EChartProps) {
   const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<EChartsType | null>(null);
   const bandRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const marksRef = useRef<HTMLDivElement>(null);
+  const scatterLegend = useRef<Record<string, boolean>>({});
+  const brushing = !!scatterSelection;
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [retry, setRetry] = useState(0);
 
@@ -65,6 +84,7 @@ export function EChart({
           animationDurationUpdate: reduced ? 0 : 300,
           animationEasingUpdate: 'cubicOut',
           ...option,
+          ...(brushing && option.legend ? { legend: { ...option.legend, selected: scatterLegend.current } } : {}),
         },
         { notMerge: true },
       );
@@ -78,7 +98,7 @@ export function EChart({
     return () => {
       cancelled = true;
     };
-  }, [option, retry]);
+  }, [option, retry, brushing]);
 
   useEffect(() => {
     const chart = instanceRef.current;
@@ -91,6 +111,73 @@ export function EChart({
     chart.on('click', pick);
     return () => { if (!chart.isDisposed()) chart.off('click', pick); };
   }, [status, onMark]);
+
+  useEffect(() => {
+    const chart = instanceRef.current;
+    const host = hostRef.current;
+    const box = boxRef.current;
+    const marks = marksRef.current;
+    if (status !== 'ready' || !chart || !host || !box || !marks || !scatterSelection) return;
+    const { points, indices, onSelect } = scatterSelection;
+    const grid = { gridIndex: 0 };
+    // Project the original rows through the rendered axes. Series grouping
+    // can reorder points, and a hidden series must never enter a new box.
+    const project = (point: ScatterPoint) => {
+      if (scatterLegend.current[point.series || 'points'] === false) return;
+      const xy = chart.convertToPixel(grid, [point.x, point.y]);
+      return xy?.every(Number.isFinite) ? xy : undefined;
+    };
+    const restore = () => {
+      indices.forEach((row, i) => {
+        const mark = marks.children[i];
+        if (!(mark instanceof HTMLElement)) return;
+        const xy = points[row] && project(points[row]);
+        mark.hidden = !xy;
+        if (xy) mark.style.transform = `translate(${xy[0]}px,${xy[1]}px)`;
+      });
+    };
+    const legendChanged = (event: unknown) => {
+      scatterLegend.current = (event as { selected: Record<string, boolean> }).selected;
+      restore();
+    };
+    const detach = bindRangeGesture(host, down => {
+      const start = pointerPosition(host, down);
+      // Allow starting in the plot margins so a point on an axis can
+      // be enclosed. A short movement still belongs to the native click.
+      let dragging = false;
+      return {
+        move(event) {
+          const bounds = scatterBox(start, pointerPosition(host, event));
+          if (!dragging && Math.hypot(bounds.width, bounds.height) < 4) return false;
+          dragging = true;
+          box.hidden = false;
+          box.style.left = bounds.left + 'px';
+          box.style.top = bounds.top + 'px';
+          box.style.width = bounds.width + 'px';
+          box.style.height = bounds.height + 'px';
+          return true;
+        },
+        finish(event) {
+          box.hidden = true;
+          if (!dragging || !event) return;
+          const bounds = scatterBox(start, pointerPosition(host, event));
+          const rows = points.flatMap((point, index) => bounds.contains(project(point)) ? [index] : []);
+          if (rows.length) onSelect(rows, down.shiftKey);
+        },
+      };
+    });
+    restore();
+    chart.on('rendered', restore);
+    chart.on('legendselectchanged', legendChanged);
+    return () => {
+      detach();
+      box.hidden = true;
+      if (!chart.isDisposed()) {
+        chart.off('rendered', restore);
+        chart.off('legendselectchanged', legendChanged);
+      }
+    };
+  }, [status, scatterSelection]);
 
   useEffect(() => {
     const chart = instanceRef.current;
@@ -110,11 +197,7 @@ export function EChart({
       return chart.convertToPixel(axis, Math.max(0, index));
     };
     let dragging = false;
-    const position = (event: PointerEvent) => {
-      const rect = host.getBoundingClientRect();
-      return [(event.clientX - rect.left) * host.clientWidth / rect.width,
-        (event.clientY - rect.top) * host.clientHeight / rect.height];
-    };
+    const position = (event: PointerEvent) => pointerPosition(host, event);
     function paint(a: number, b: number, target = band) {
       if (!target) return;
       target.hidden = !Number.isFinite(a) || !Number.isFinite(b);
@@ -180,7 +263,13 @@ export function EChart({
           </Button>
         </div>
       )}
-      <div ref={hostRef} className={timeSelection ? 'h-full w-full cursor-crosshair touch-pan-y select-none' : 'h-full w-full'} role="img" aria-label={ariaLabel} aria-hidden={status !== 'ready'} />
+      <div ref={hostRef} className={timeSelection || brushing ? 'h-full w-full cursor-crosshair touch-pan-y select-none' : 'h-full w-full'} role="img" aria-label={ariaLabel} aria-hidden={status !== 'ready'} />
+      {scatterSelection && <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+        <div ref={boxRef} hidden className="absolute border border-accent-fg bg-accent-fg/15" />
+        <div ref={marksRef}>
+          {scatterSelection.indices.map(row => <span key={row} className="absolute -top-2 -left-2 size-4 rounded-full border-2 border-accent-fg" />)}
+        </div>
+      </div>}
       {timeSelection && <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
         <div ref={bandRef} hidden className="absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15" />
         {timeSelection.ranges?.map(([a, b]) => <div key={a + '-' + b} hidden className="absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15" />)}

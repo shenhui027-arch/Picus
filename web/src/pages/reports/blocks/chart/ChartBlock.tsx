@@ -80,6 +80,7 @@ export default function ChartBlock({
   blockKey,
   compact,
   timeSelection,
+  scatterSelection,
   onMark,
   viewMode,
   onViewModeChange,
@@ -89,6 +90,7 @@ export default function ChartBlock({
   blockKey?: string;
   compact?: boolean;
   timeSelection?: EChartProps['timeSelection'];
+  scatterSelection?: EChartProps['scatterSelection'];
   onMark?: (rows: number[], shift: boolean) => void;
   viewMode?: 'chart' | 'table';
   onViewModeChange?: (mode: 'chart' | 'table') => void;
@@ -289,6 +291,7 @@ export default function ChartBlock({
       ) : (
         <>
           <EChart
+            scatterSelection={scatterSelection}
             timeSelection={timeSelection && { ...timeSelection, categories: compiled.timeCategories }}
             onMark={onMark && compiled.sourceRows && ((series, index, type, shift) => {
               const rows = compiled.sourceRows?.(series, index, type);

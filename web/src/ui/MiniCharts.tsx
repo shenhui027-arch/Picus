@@ -88,7 +88,7 @@ export function Donut({
           })}
         </svg>
       </span>
-      {center !== undefined && <span className="absolute inset-0 grid place-items-center text-[11px] font-semibold tabular-nums text-fg">{center}</span>}
+      {center !== undefined && <span className="pointer-events-none absolute inset-0 grid place-items-center text-[11px] font-semibold tabular-nums text-fg">{center}</span>}
     </span>
   );
 }

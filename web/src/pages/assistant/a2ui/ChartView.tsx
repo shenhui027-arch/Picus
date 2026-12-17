@@ -127,7 +127,7 @@ function DonutFigure({ title, data, pick }: { title?: string; data: ChartBlockDa
   const valid = total > 0 && Number.isFinite(total) && segments.every(item => item.value >= 0);
   const selected = active === null ? undefined : segments[active];
   const center = selected ? formatShare(selected.value, total) : formatMetricValue(total, data.unit);
-  const highlighted = selected ? segments.map(item => item === selected ? item : {
+  const highlighted = selected || pick.indices.length ? segments.map((item, i) => (selected ? item === selected : pick.indices.includes(i)) ? item : {
     ...item, color: `color-mix(in srgb, ${item.color} 30%, transparent)`,
   }) : segments;
 
@@ -276,6 +276,14 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
                 onClick={enabled && scalar && !table ? () => pick.toggle() : undefined}>
                 <ChartBlock data={data} compact hideToolbar={enabled}
                   onMark={enabled && !times.length && !scalar ? selectMarks : undefined}
+                  scatterSelection={enabled && props.kind === 'scatter' && !dated ? {
+                    points, indices: pick.indices,
+                    onSelect(rows, append) {
+                      const next = append ? [...new Set([...pick.indices, ...rows])] : rows;
+                      setOverflow(next.length > tableSelectionLimit);
+                      pick.setIndices(next);
+                    },
+                  } : undefined}
                   viewMode={enabled ? (table ? 'table' : 'chart') : undefined}
                   timeSelection={times.length ? { range: ranges.at(-1), ranges, onSelect: select, onClear: pick.clear } : undefined} />
               </div>
