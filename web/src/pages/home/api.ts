@@ -112,6 +112,16 @@ export interface TodoItem extends IncidentTitle {
 
 export type TodoSourceName = 'approvals' | 'incidents' | 'terminal' | 'requests' | 'inspections';
 
+export const actionableOrder: TodoSourceName[] = ['approvals', 'incidents', 'terminal', 'inspections'];
+
+/** Use source totals even when the server only returns a preview of the items. */
+export function todoBreakdown(sources: HomeTodo['sources']) {
+  return actionableOrder.flatMap(name => {
+    const source = sources?.find(entry => entry.name === name);
+    return source?.state === 'ok' && source.total > 0 ? [source] : [];
+  });
+}
+
 export interface HomeTodo {
   items: TodoItem[] | null;
   sources: { name: TodoSourceName; state: 'ok' | 'error'; total: number }[] | null;

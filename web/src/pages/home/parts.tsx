@@ -95,22 +95,14 @@ export function Quiet({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * The share of ok / warn / bad in one bar, unknown and idle as the neutral rest. Each layer is a full
- * bar scaled to its running total, so a change slides the boundaries with a transform alone.
- */
-export function HealthBar({ ok, warn, bad, total, className }: { ok: number; warn: number; bad: number; total: number; className?: string }) {
-  const share = (value: number) => (total > 0 ? Math.min(1, value / total) : 0);
-  const layers: [string, number][] = [
-    ['bg-line-strong', total > 0 ? 1 : 0],
-    ['bg-bad', share(ok + warn + bad)],
-    ['bg-warn', share(ok + warn)],
-    ['bg-ok', share(ok)],
-  ];
+export function HealthBar({ total, segments }: {
+  total: number;
+  segments: readonly (readonly [count: number, color: string, label: string])[];
+}) {
   return (
-    <span aria-hidden className={cx('relative block h-1.5 overflow-hidden rounded-full bg-panel-2', className)}>
-      {layers.map(([fill, scale]) => (
-        <span key={fill} className={cx('motion-slow absolute inset-0 origin-left transition-transform', fill)} style={{ transform: `scaleX(${scale})` }} />
+    <span aria-hidden className="flex h-3 overflow-hidden rounded-sm bg-panel-2">
+      {segments.map(([count, color]) => (
+        <span key={color} className={cx('motion-slow transition-[width]', color)} style={{ width: `${100 * count / total}%` }} />
       ))}
     </span>
   );

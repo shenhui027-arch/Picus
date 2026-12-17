@@ -145,8 +145,8 @@ function ActiveRows({ items, at }: { items: ActiveIncident[]; at?: number }) {
                       <span className={current ? 'break-words' : 'truncate'}>{title}</span>
                       <span className="truncate">{targetName(incident) || t('current.scopeUnknown')}</span>
                     </Link>
-                    <span className={cx('watch-owner truncate', assignee ? 'text-muted' : 'text-warn')}>{assignee || t('incidents.unassigned')}</span>
-                    <span className="watch-duration">{formatDuration(at ? at - Date.parse(incident.started_at) : incidentDuration(incident))}</span>
+                    <span className={cx('watch-owner truncate', assignee ? 'text-muted' : 'text-warn')}><span className="sr-only">{t('current.owner')} </span>{assignee || t('incidents.unassigned')}</span>
+                    <span className="watch-duration"><span className="sr-only">{t('current.elapsed')} </span>{formatDuration(at ? at - Date.parse(incident.started_at) : incidentDuration(incident))}</span>
                     {rows.length > 1 && (
                       <button type="button" className="watch-preview" aria-pressed={current}
                         aria-label={t('current.showEvidence', { title })} title={t('current.evidence')} onClick={() => choose(incident.id)}>
