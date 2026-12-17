@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { CopyButton } from '../../../ui/CopyButton';
 import { highlight, type TokenKind } from './highlight';
 import { IconView } from './icons';
+import type { LayoutMode } from './surface';
 import { TextMarkdown } from './markdown';
 
 /**
@@ -26,14 +27,14 @@ const toneStyle: Record<LayoutTone, { ink: string; soft: string; edge: string; I
  * Columns that fill the width: as many as `columns` while each stays at least `min` wide, fewer on a
  * narrow screen, one on a phone.
  */
-export function GridView({ columns = 2, kids }: { columns?: number; kids: ReactNode[] }) {
+export function GridView({ columns = 2, kids, mode }: { columns?: number; kids: ReactNode[]; mode?: LayoutMode }) {
   const n = Math.min(Math.max(Math.round(columns), 1), 4);
-  // Three or four columns hold figures, which stay legible narrower; one or two hold charts.
-  const least = n >= 3 ? '8.5rem' : '13rem';
+  // Budget a 2:1 drawing area at the 180px skeleton height, plus axes/legend and panel padding.
+  const least = mode === 'plot' ? 'calc(2 * 180px + 6rem + 1.5rem)' : n >= 3 ? '8.5rem' : '13rem';
   const style = {
-    '--picus-cols': `repeat(auto-fit, minmax(min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n}))), 1fr))`,
+    '--picus-cols': mode === 'stack' ? 'minmax(0, 1fr)'
+      : `repeat(auto-fit, minmax(min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n}))), 1fr))`,
   } as CSSProperties;
-  // On a phone a grid of figures becomes one column of wide rows rather than leaving a cell alone.
   return (
     <div className="@container">
       <div className="picus-a2ui-grid grid gap-3 [grid-template-columns:var(--picus-cols)] @max-[30rem]:grid-cols-1" style={style}>
@@ -82,7 +83,7 @@ export function CalloutView({ tone = 'info', title, text }: { tone?: LayoutTone;
 }
 
 /** The headline of an answer: what is going on in one line, its status, and the figures under it. */
-export function SummaryView({ title, text, tone = 'neutral', status, kids }: { title: string; text?: string; tone?: LayoutTone; status?: string; kids: ReactNode[] }) {
+export function SummaryView({ title, text, tone = 'neutral', status, kids, compact }: { compact?: boolean; title: string; text?: string; tone?: LayoutTone; status?: string; kids: ReactNode[] }) {
   const style = toneStyle[tone];
   return (
     <div className="flex flex-col gap-3">
@@ -102,8 +103,8 @@ export function SummaryView({ title, text, tone = 'neutral', status, kids }: { t
           )}
         </div>
       </div>
-      {/* The figures under a headline form one strip, divided by hairlines however they wrap. */}
-      {kids.length > 0 && <div className="picus-a2ui-strip grid gap-px overflow-hidden rounded-xl border border-panel-2 bg-bg/30">{kids}</div>}
+      {/* Only direct figures share a strip. Sections and groups use the full reading width. */}
+      {compact ? <div className="picus-a2ui-strip grid gap-px rounded-xl border border-panel-2 bg-bg/30">{kids}</div> : kids}
     </div>
   );
 }

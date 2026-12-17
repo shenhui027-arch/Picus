@@ -1,9 +1,11 @@
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../../../ui/Tooltip';
 import { lastValue } from './ChartView';
-import { reportUnit } from './format';
+import { formatClock } from '../../../lib/format';
+import { useA2uiReply } from './context';
+import { exactReading, reportUnit } from './format';
 import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
 
 /** Status tones as the model writes them, and their ink. */
@@ -77,10 +79,23 @@ export function sparkPath(values: number[], width: number, height: number, evide
 export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
   const gradient = useId();
+  const { timezone } = useA2uiReply();
+  const [hover, setHover] = useState<number | null>(null);
+  const [focus, setFocus] = useState<number | null>(null);
   const values = props.values ?? evidence?.items[0].points.flatMap(([, v]) => v === null ? [] : [v]) ?? [];
   const path = sparkPath(values, 120, 40, evidence);
   const unit = reportUnit(props.unit, false);
   const samples = evidence?.items[0].points;
+  const last = (samples ?? values).length - 1;
+  const cursor = hover ?? focus;
+  const index = Math.min(cursor ?? last, last);
+  const position = (i: number) => evidence && samples
+    ? (samples[i][0] / 1000 - evidence.start) / (evidence.end - evidence.start)
+    : i / last;
+  const describe = (i: number) => {
+    const at = samples ? formatClock(samples[i][0], timezone, true) : `#${i + 1}`;
+    return `${at} · ${exactReading(samples ? samples[i][1] : values[i], unit)}`;
+  };
   const end = samples?.at(-1);
   const latest = evidence ? (end?.[0] === evidence.end * 1000 ? end[1] ?? undefined : undefined) : values.at(-1);
   const first = evidence ? (samples?.[0]?.[0] === evidence.start * 1000 ? samples[0][1] : null) : values[0];
@@ -111,16 +126,55 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
           </div>
         </div>
         {path ? (
-          <svg viewBox="0 0 120 40" preserveAspectRatio="none" className="h-10 w-full overflow-visible @min-[18rem]:w-28 @min-[18rem]:shrink-0" aria-hidden>
-            <defs>
-              <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={ink} stopOpacity="0.24" />
-                <stop offset="100%" stopColor={ink} stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            <path d={path.area} fill={`url(#${gradient})`} />
-            <path d={path.line} fill="none" stroke={ink} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-          </svg>
+          <div className="relative h-10 w-full cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg @min-[18rem]:w-28 @min-[18rem]:shrink-0"
+            onPointerMove={e => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const x = (e.clientX - rect.left) / rect.width;
+              if (x < position(0) || x > position(last)) {
+                setHover(null);
+                return;
+              }
+              let nearest = 0;
+              for (let i = 1; i <= last; i++) {
+                if (Math.abs(position(i) - x) <= Math.abs(position(nearest) - x)) nearest = i;
+              }
+              setHover(nearest);
+            }}
+            onPointerLeave={() => setHover(null)}
+            onPointerCancel={() => setHover(null)}
+          >
+            <svg viewBox="0 0 120 40" preserveAspectRatio="none" className="pointer-events-none size-full overflow-visible" aria-hidden>
+              <defs>
+                <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={ink} stopOpacity="0.24" />
+                  <stop offset="100%" stopColor={ink} stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <path d={path.area} fill={`url(#${gradient})`} />
+              <path d={path.line} fill="none" stroke={ink} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            </svg>
+            <input type="range" className="pointer-events-none sr-only" min={0} max={last} value={Math.min(focus ?? last, last)}
+              aria-label={props.label || t('a2ui.trend')} aria-valuetext={describe(Math.min(focus ?? last, last))}
+              onFocus={() => { setHover(null); setFocus(last); }}
+              onChange={e => { setHover(null); setFocus(e.currentTarget.valueAsNumber); }}
+              onBlur={() => setFocus(null)}
+              onKeyDown={e => {
+                if (e.key === 'Escape' && cursor !== null) {
+                  e.preventDefault();
+                  setHover(null);
+                  setFocus(null);
+                }
+              }}
+            />
+            {cursor !== null && (
+              <>
+                <span aria-hidden className="pointer-events-none absolute inset-y-0 border-l border-dashed border-muted" style={{ left: `${position(index) * 100}%` }} />
+                <div role="tooltip" className="pointer-events-none absolute right-0 bottom-full z-20 mb-1 w-max max-w-[min(100cqw,18rem)] rounded-md border border-line-strong bg-float px-2 py-1 text-xs tabular-nums text-fg shadow-float [overflow-wrap:anywhere]">
+                  {describe(index)}
+                </div>
+              </>
+            )}
+          </div>
         ) : latest !== undefined && <span className="text-xs text-dim">{t('a2ui.singleValue')}</span>}
       </div>
       {props.query && <SnapshotNote evidence={evidence} />}
@@ -185,7 +239,7 @@ export function BarList({ evidence, ...props }: BarListProps & { evidence?: Snap
             const width = top > 0 ? Math.max(0, Math.min(100, (row.value / top) * 100)) : 0;
             return (
               <Tooltip key={index} content={
-                <span className="[overflow-wrap:anywhere]">{row.label}{row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}</span>
+                <span className="[overflow-wrap:anywhere]">{row.label} · {exactReading(row.value, unit)}{row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}</span>
               }>
                 <li tabIndex={0} className="col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
                   <span className="truncate text-fg">{row.label}</span>

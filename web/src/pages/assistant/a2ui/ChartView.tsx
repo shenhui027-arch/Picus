@@ -3,8 +3,8 @@ import { Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
-import { reportUnit } from './format';
-import { Donut, IconButton } from '../../../ui';
+import { exactReading, reportUnit } from './format';
+import { Donut, IconButton, Tooltip } from '../../../ui';
 import { formatShare } from '../../../ui/MiniCharts';
 import { formatMetricValue } from '../../reports/format';
 import { ChartDataTable } from '../../reports/blocks/chart/ChartDataTable';
@@ -110,6 +110,9 @@ const statusColors = new Map([
 function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) {
   const { t } = useTranslation('reports');
   const [table, setTable] = useState(false);
+  const [hover, setHover] = useState<number | null>(null);
+  const [focus, setFocus] = useState<number | null>(null);
+  const active = hover ?? focus;
   const segments = (data.slices ?? []).map(({ label, value }, index) => {
     const name = label || String(index + 1);
     const ink = statusColors.get(name) ?? categoryColors[index % categoryColors.length];
@@ -117,7 +120,11 @@ function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) 
   });
   const total = segments.reduce((sum, item) => sum + item.value, 0);
   const valid = total > 0 && Number.isFinite(total) && segments.every(item => item.value >= 0);
-  const center = formatMetricValue(total, data.unit);
+  const selected = active === null ? undefined : segments[active];
+  const center = selected ? formatShare(selected.value, total) : formatMetricValue(total, data.unit);
+  const highlighted = selected ? segments.map(item => item === selected ? item : {
+    ...item, color: `color-mix(in srgb, ${item.color} 30%, transparent)`,
+  }) : segments;
 
   return (
     <>
@@ -132,18 +139,24 @@ function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) 
       {table || !valid ? <ChartDataTable data={data} /> : (
         <div className="@container">
           <div className="mx-auto flex max-w-xl flex-col items-center gap-4 py-2 @min-[25rem]:flex-row @min-[25rem]:gap-8">
-            <Donut segments={segments} size={148} thickness={18}
+            <Donut segments={highlighted} size={148} thickness={18}
               center={center.length <= 10 ? <span className={center.length > 7 ? 'text-sm' : 'text-lg'}>{center}</span> : undefined} />
             <ul className="grid max-h-64 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 overflow-y-auto text-[13px] tabular-nums">
               {segments.map(({ label, value, color }, index) => (
-                <li key={index} className="col-span-full grid min-h-8 grid-cols-subgrid items-center gap-x-4 border-b border-line last:border-none">
-                  <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
-                    <span aria-hidden className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: color }} />
-                    {label}
-                  </span>
-                  <span className="text-right font-medium">{formatMetricValue(value, data.unit)}</span>
-                  <span className="text-right text-muted">{formatShare(value, total)}</span>
-                </li>
+                <Tooltip key={index} content={<span className="[overflow-wrap:anywhere]">{label} · {exactReading(value, data.unit)} · {formatShare(value, total)}</span>}>
+                  <li tabIndex={0} className="col-span-full grid min-h-8 grid-cols-subgrid items-center gap-x-4 rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
+                    onPointerEnter={() => setHover(index)} onPointerLeave={() => setHover(null)}
+                    onFocus={() => { setHover(null); setFocus(index); }} onBlur={() => setFocus(null)}
+                    onKeyDown={e => { if (e.key === 'Escape') { setHover(null); setFocus(null); } }}
+                  >
+                    <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
+                      <span aria-hidden className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: color }} />
+                      {label}
+                    </span>
+                    <span className="text-right font-medium">{formatMetricValue(value, data.unit)}</span>
+                    <span className="text-right text-muted">{formatShare(value, total)}</span>
+                  </li>
+                </Tooltip>
               ))}
             </ul>
           </div>

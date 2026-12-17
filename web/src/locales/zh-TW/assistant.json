@@ -379,6 +379,7 @@
     "rankingMismatch": "圖表和表格的服務、順序或數值不一致，請分別核對來源。",
     "noSnapshot": "歷史快照不可用",
     "snapshot": "{{source}} 快照 · {{start}} – {{end}}",
+    "trend": "趨勢",
     "singleValue": "僅有一個有效值，無法繪製趨勢",
     "topRows": "顯示前 {{shown}} 項，共 {{total}} 項",
     "pastAction": "只能從最新回覆傳送操作",

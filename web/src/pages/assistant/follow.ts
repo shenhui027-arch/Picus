@@ -11,12 +11,12 @@ const nearBottom = 48;
  * followed the same way. Outside a reply the view stays put: opening a row grows the page downward
  * instead of pushing the row out of sight. `unread` says the reply went on below while the reader was away.
  */
-export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRef: RefObject<HTMLDivElement | null>, active: boolean) {
+export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRef: RefObject<HTMLDivElement | null>, active: boolean, hasMessages: boolean) {
   const stick = useRef(true);
   const activeRef = useRef(active);
   activeRef.current = active;
-  // For a moment after opening a conversation, late layout (fonts, tables) is followed too.
-  const pinnedUntil = useRef(0);
+  // Lazy charts can settle across several renders. Follow them until the reader interacts with the content.
+  const followLayout = useRef(true);
   const lastTop = useRef(0);
   const lastHeight = useRef(0);
   const [atBottom, setAtBottom] = useState(true);
@@ -26,10 +26,21 @@ export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRe
     const box = scrollRef.current;
     const content = contentRef.current;
     if (!box || !content) return;
-    const observer = new ResizeObserver(() => {
+    // A short window can scroll the welcome screen too. It starts at the heading, never the last example.
+    if (!hasMessages) {
+      box.scrollTop = 0;
+      stick.current = true;
+      setAtBottom(true);
+      setUnread(false);
+      return;
+    }
+    const observer = new ResizeObserver(entries => {
+      // A resized pane or a growing composer moves the bottom even when no reply is streaming.
+      // Follow the resulting chart reflow, but leave readers of earlier messages where they are.
+      if (stick.current && entries.some(entry => entry.target === box)) followLayout.current = true;
       const grew = box.scrollHeight > lastHeight.current;
       lastHeight.current = box.scrollHeight;
-      const following = activeRef.current || performance.now() < pinnedUntil.current;
+      const following = activeRef.current || followLayout.current;
       if (stick.current && following) {
         box.scrollTop = box.scrollHeight;
         lastTop.current = box.scrollTop;
@@ -39,11 +50,11 @@ export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRe
     observer.observe(content);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [scrollRef, contentRef]);
+  }, [scrollRef, contentRef, hasMessages]);
 
   const onScroll = useCallback(() => {
     const box = scrollRef.current;
-    if (!box) return;
+    if (!box || !hasMessages) return;
     const bottom = box.scrollHeight - box.scrollTop - box.clientHeight < nearBottom;
     // Only the reader moves the view up: following and the smooth return both move it down.
     if (bottom) stick.current = true;
@@ -51,33 +62,36 @@ export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRe
     lastTop.current = box.scrollTop;
     setAtBottom(bottom);
     if (bottom) setUnread(false);
-  }, [scrollRef]);
+  }, [scrollRef, hasMessages]);
 
   const toBottom = useCallback(
     (smooth = true) => {
       const box = scrollRef.current;
       stick.current = true;
-      if (!box) return;
-      if (!smooth) pinnedUntil.current = performance.now() + 800;
+      if (!box || !hasMessages) return;
+      followLayout.current = true;
       const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       box.scrollTo({ top: box.scrollHeight, behavior: smooth && !reduce ? 'smooth' : 'auto' });
     },
-    [scrollRef],
+    [scrollRef, hasMessages],
   );
 
-  /** Keeps following (if the reader is at the end) through the layout changes of the next moment: a page loading, the server's copy replacing the streamed one. */
+  /** Keep the end in view as a page loads or the server's copy replaces a streamed reply. */
   const settle = useCallback(() => {
-    pinnedUntil.current = performance.now() + 800;
+    followLayout.current = true;
     const box = scrollRef.current;
-    if (box && stick.current) box.scrollTop = box.scrollHeight;
-  }, [scrollRef]);
+    if (box && hasMessages && stick.current) box.scrollTop = box.scrollHeight;
+  }, [scrollRef, hasMessages]);
+
+  // Expanding a row should leave the row in view, even while a chart is still loading.
+  const interact = useCallback(() => { followLayout.current = false; }, []);
 
   /** Stop following (older messages were put on top, keep the reader where they were). */
   const release = useCallback(() => {
     stick.current = false;
   }, []);
 
-  return { atBottom, unread, onScroll, toBottom, settle, release };
+  return { atBottom, unread, onScroll, toBottom, settle, release, interact };
 }
 
 /**

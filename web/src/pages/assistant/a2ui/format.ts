@@ -90,6 +90,12 @@ export function reportUnit(unit: string | undefined, gauge: boolean): string | u
   return unit?.trim();
 }
 
+export function exactReading(value: number | null, unit = ''): string {
+  if (value === null) return '—';
+  const { reading, suffix } = statReading(String(value), unit);
+  return reading + suffix;
+}
+
 export function statReading(value: string, unit = '') {
   const reading = value.trim() || '—';
   const suffix = reportUnit(unit, false) ?? '';

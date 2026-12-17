@@ -14,6 +14,7 @@ import { Composer, type ComposerSettings } from './Composer';
 import { ContextPanel } from './ContextPanel';
 import { ConvertReportDialog } from './ConvertReportDialog';
 import { MessageList, type ShownMessage } from './MessageList';
+import { isShowUi } from './a2ui/ShownUi';
 import { unusedSteers } from './activity';
 import { conversationKey, conversationsKey, createConversation, discardConversation, fetchConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useCompactConversation, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
@@ -212,7 +213,6 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // or before the reader came back here): shown as in progress, followed, and it can be stopped from here.
   const elsewhere = busy ? undefined : detail.data?.messages.find(message => message.status === 'streaming');
   const working = busy || elsewhere !== undefined;
-  const follow = useFollow(scrollRef, contentRef, working);
 
   function showContext(open: boolean, tools = false) {
     if (!panel && !narrow && !compactWidth && follow.atBottom) follow.settle();
@@ -269,12 +269,6 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     },
     [],
   );
-  // The conversation's messages arriving, and the server's copy replacing the streamed reply, keep the end in view.
-  const loaded = detail.data !== undefined;
-  useEffect(() => {
-    if (loaded || !busy) follow.settle();
-  }, [loaded, busy, follow.settle]);
-
   // A quick question lands in the input for the reader to send or change; the same one is not placed twice.
   const placedRef = useRef(0);
   useEffect(() => {
@@ -315,6 +309,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     message,
     key: message.id === -1 ? `${pending?.key}-u` : message.id === -2 ? `${pending?.key}-a` : keysRef.current.get(message.id),
   }));
+  const follow = useFollow(scrollRef, contentRef, working, messages.length > 0);
+  // The conversation's messages arriving, and the server's copy replacing the streamed reply, keep the end in view.
+  const loaded = detail.data !== undefined;
+  useEffect(() => {
+    if (loaded || !busy) follow.settle();
+  }, [loaded, busy, follow.settle]);
   const hasMore = older ? older.hasMore : !!detail.data?.has_more;
   // A note the platform added afterwards (no run, no model: an external call's outcome) does not hide the reply before it.
   const lastMessage = [...messages].reverse().find(({ message: m }) => !(m.role === 'assistant' && m.run_id === null && !m.model_name && m.id > 0))?.message;
@@ -575,7 +575,9 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // The page's blank conversation: the welcome and the input sit together in the middle, until the first message.
   // Not while a send is under way: between the conversation being created and the view moving to it there
   // can be a render with nothing to show, and the input must not bounce back to the middle for it.
-  const centered = !panel && !busy && messages.length === 0 && (id === undefined || (!detail.isPending && !detail.isError));
+  const welcome = !busy && messages.length === 0 && (id === undefined || (!detail.isPending && !detail.isError));
+  const centered = !panel && welcome;
+  const layout = welcome ? 'welcome' : messages.some(({ message }) => message.steps?.some(isShowUi)) ? 'dashboard' : 'conversation';
 
   // Another conversation's content settles in; a conversation that a send has just created is already on screen.
   const revealedRef = useRef<string | null>(null);
@@ -638,12 +640,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     );
   }
 
-  // On the page the messages and the input share one reading width (800px of text), centered in the room there is.
-  const note = `m-0 mx-auto w-full ${panel ? 'max-w-[840px] px-5' : 'max-w-[848px] px-6'}`;
+  // Notes share the reading width of the messages and composer, including wide dashboards.
+  const note = 'assistant-note m-0';
   return (
     <div ref={workspace} className="flex h-full min-w-0">
       {/* A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's. */}
-      <div className="@container assistant-chat flex-1" data-variant={variant} data-welcome={centered || undefined}>
+      <div className="@container assistant-chat flex-1" data-variant={variant} data-layout={layout}>
         {header({
           id: unavailable ? undefined : id,
           title,
@@ -668,12 +670,8 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
         })}
         {centered && <div aria-hidden className="assistant-spacer" />}
         <div className="assistant-reading">
-          <div
-            ref={scrollRef}
-            onScroll={follow.onScroll}
-            className={`h-full overflow-y-auto ${panel ? 'overscroll-contain [scrollbar-color:var(--color-line-strong)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]' : '[scrollbar-gutter:stable_both-edges]'}`}
-          >
-            <div ref={contentRef} className="assistant-content">
+          <div ref={scrollRef} onScroll={follow.onScroll} className="assistant-scroll" data-at-bottom={follow.atBottom || undefined}>
+            <div ref={contentRef} className="assistant-content" onPointerDownCapture={follow.interact} onKeyDownCapture={follow.interact}>
               {body}
             </div>
           </div>

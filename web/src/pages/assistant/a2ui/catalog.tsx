@@ -13,6 +13,7 @@ import { chartRanges, EvidenceContext, RankingWarnings } from './evidence';
 import { chartKinds, ChartView } from './ChartView';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
+import { LayoutContext } from './context';
 import { IconView } from './icons';
 import { catalogId, statReading } from './format';
 
@@ -231,7 +232,9 @@ const GridApi = {
   schema: z.object({ children: CommonSchemas.ChildList, columns: z.number().int().min(1).max(4).optional() }),
 };
 
-const Grid = createComponentImplementation(GridApi, ({ props, buildChild }) => <GridView columns={props.columns} kids={drawKids(props.children, buildChild)} />);
+const Grid = createComponentImplementation(GridApi, ({ props, buildChild, context }) => (
+  <GridView mode={useContext(LayoutContext).get(context.componentModel.id)} columns={props.columns} kids={drawKids(props.children, buildChild)} />
+));
 
 const SectionApi = {
   name: 'Section',
@@ -265,8 +268,8 @@ const SummaryApi = {
   }),
 };
 
-const Summary = createComponentImplementation(SummaryApi, ({ props, buildChild }) => (
-  <SummaryView title={props.title} text={props.text} status={props.status} tone={props.tone} kids={drawKids(props.children, buildChild)} />
+const Summary = createComponentImplementation(SummaryApi, ({ props, buildChild, context }) => (
+  <SummaryView compact={useContext(LayoutContext).get(context.componentModel.id) === 'compact'} title={props.title} text={props.text} status={props.status} tone={props.tone} kids={drawKids(props.children, buildChild)} />
 ));
 
 const CodeBlockApi = {

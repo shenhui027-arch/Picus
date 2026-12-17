@@ -21,6 +21,7 @@ it('renders a donut immediately and keeps the smallest category distinct in the 
   expect(html.match(/stroke-dasharray=/g)).toHaveLength(items.length);
   const rows = [...html.matchAll(/<li\b[^>]*>(.*?)<\/li>/g)].map(([, row]) => row.replace(/<[^>]+>/g, ' ').trim().split(/\s+/));
   expect(rows).toHaveLength(items.length);
+  expect(html.match(/<li[^>]*tabindex="0"/gi)).toHaveLength(items.length);
   expect(rows).toContainEqual(['down', '69', '6.9%']);
 });
 
@@ -76,6 +77,7 @@ it('keeps a trailing gap without presenting the previous reading as current', as
     </I18nextProvider>,
   );
   expect(html).toContain('L60.0,');
+  expect(html).toMatch(/aria-valuetext="[^"]+ · —"/);
   expect(html.replace(/<[^>]+>/g, '')).toContain('—');
   expect(html.replace(/<[^>]+>/g, '')).not.toContain('%');
 });
@@ -106,4 +108,16 @@ it('does not label a small positive donut share as zero or the rest as 100%', as
   expect(Number(arcs[1][1])).toBeGreaterThan(0);
   expect(html).toContain('&lt;0.1%');
   expect(html).toContain('&gt;99.9%');
+});
+
+it('exposes the precise sample and ordinal to keyboard readers without rounding to the headline', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { assistant: {} } } });
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <Sparkline label="CPU" values={[0.1, 0.29012345]} unit="ratio" />
+    </I18nextProvider>,
+  );
+  expect(html).toContain('aria-valuetext="#2 · 29.012345%"');
+  expect(html).toContain('aria-label="CPU"');
 });
