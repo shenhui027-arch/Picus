@@ -110,7 +110,7 @@ func (snap uiServiceRanking) matches(r serviceRanking) bool {
 					return false
 				}
 			case "rps", "req/s", "请求速率", "請求速率":
-				if !rankingNumberMatches(cells[j], snap.Rows[i].RPS, false) {
+				if strings.ContainsAny(fmt.Sprint(cells[j]), "%％") || !rankingNumberMatches(cells[j], snap.Rows[i].RPS, false) {
 					return false
 				}
 			default:

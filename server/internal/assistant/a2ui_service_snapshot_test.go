@@ -31,6 +31,7 @@ func TestInboundRankingBindsOneObservation(t *testing.T) {
 		strings.ReplaceAll(raw, "32.07", "1.69"),
 		strings.Replace(raw, "32.07%", "32.01%", 1),
 		strings.Replace(raw, `"down",1,`, `"down",19,`, 1),
+		strings.Replace(raw, `"down",1,`, `"down","1%",`, 1),
 		strings.Replace(raw, `"down",1,`, `"ok",1,`, 1),
 	} {
 		if _, err := run(wrong, source); err == nil {
