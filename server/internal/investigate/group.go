@@ -902,6 +902,7 @@ type coverage struct {
 }
 
 type coveredBy struct {
+	ReasonCode string `json:"reason_code,omitempty"`
 	ReportID   int64  `json:"report_id"`
 	IncidentID int64  `json:"incident_id"`
 	Status     string `json:"status"`
@@ -934,7 +935,7 @@ func (m *Module) coverageOf(ctx context.Context, incidentID int64, own *Report) 
 		if err != nil {
 			return nil, err
 		}
-		ref := &coveredBy{ReportID: r.ID, IncidentID: r.IncidentID, Status: r.Status}
+		ref := &coveredBy{ReasonCode: full.ReasonCode, ReportID: r.ID, IncidentID: r.IncidentID, Status: r.Status}
 		switch {
 		case looked(full, *self):
 			c.CoveredBy = ref

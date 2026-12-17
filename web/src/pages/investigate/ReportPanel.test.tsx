@@ -211,13 +211,29 @@ it('provides both the newer group coverage and the incident’s own report witho
   });
   const group = renderPanel(client, 808);
   expect(group).toContain(i18n.t('investigate:group.joinedLate', { id: 808 }));
-  expect(group).toContain(i18n.t('investigate:group.viewOwn', { id: 808, report: 112 }));
-  expect(group).not.toContain(report.root_cause);
+  expect(group).toContain('href="/incidents/822?report=441#investigation"');
+  expect(group).toContain(report.root_cause);
   const own = renderPanel(client, 808, 112);
   expect(own).toContain(report.root_cause);
   expect(own).toContain('href="/incidents/807"');
-  expect(own).toContain(i18n.t('investigate:group.coverage', { id: 441 }));
+  expect(own).toContain(i18n.t('investigate:group.viewReport', { id: 441 }));
   expect(own).not.toContain(i18n.t('investigate:rerun'));
+});
+
+it('keeps a member’s pending decision visible when another incident has a newer covering report', () => {
+  const client = new QueryClient();
+  client.setQueryData(['me'], { role: 'viewer' });
+  const report = {
+    id: 112, incident_id: 808, status: 'awaiting_review', trigger: 'manual', root_cause: 'Member candidate',
+    reason_code: '', reason_params: {}, run_id: null, created_at: '2026-11-01T08:05:00Z', duration_ms: 100, tool_calls: 0,
+  };
+  client.setQueryData(['investigate', 'incident', '808'], {
+    report, history: [report], auto: { model_configured: true },
+    group: { group_id: 309, covered_by: { incident_id: 822, report_id: 441, status: 'confirmed' } },
+  });
+  const html = renderPanel(client, 808);
+  expect(html).toContain('Member candidate');
+  expect(html).toContain('href="/incidents/822?report=441#investigation"');
 });
 
 it('keeps an explicit report pinned while resolving its current incident, even if history is stale', () => {

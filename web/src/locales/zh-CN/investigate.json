@@ -29,6 +29,15 @@
   "retry": "重试",
   "neverInvestigated": "这个事件还没有调查过。",
   "skippedFallback": "这个事件没有发起自动调查。",
+  "outcome": {
+    "algorithm": "仅算法取证",
+    "unavailable": "模型不可用",
+    "insufficient": "证据不足",
+    "noModel": "调查时未配置可用的默认模型，仅执行了算法取证。",
+    "noAnalysis": "未进行 AI 分析",
+    "configured": "当前已配置调查模型，可重新分析。",
+    "undetermined": "本次未能确定根因"
+  },
   "algorithmOnly": "仅算法",
   "modelsLink": "配置模型",
   "noModel": "尚未配置事件调查用的默认模型，可先运行仅算法调查",

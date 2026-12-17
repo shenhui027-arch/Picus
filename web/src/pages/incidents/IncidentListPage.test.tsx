@@ -391,3 +391,13 @@ it('counts a convergent metric scope once without merging namespaces or environm
     { ...entry, namespace: 'catalog' }, { ...entry, environment: 'prod' }];
   expect(impactEntries({ ...entry, entries })).toEqual([entry, ...entries.slice(2)]);
 });
+
+it('distinguishes an algorithm-only investigation from an evidence gap', () => {
+  const client = new QueryClient();
+  const group = { id: 49, primary_id: 21, member_count: 1, members: [primary], severity: 'P2', started_at: start, status: 'resolved' };
+  client.setQueryData(['incidents', 'groups', { status: '', severity: '', page: 1 }], { items: [group], total: 1 });
+  for (const [reason, key] of [['no_model', 'algorithm'], ['model_inconclusive', 'insufficient'], ['model_unavailable', 'unavailable']]) {
+    client.setQueryData(['investigate', 'incident', 'status', [21]], { statuses: { 21: 'inconclusive' }, reasons: { 21: reason } });
+    expect(renderList(client, 'status=all')).toContain(i18n.t('investigate:outcome.' + key));
+  }
+});

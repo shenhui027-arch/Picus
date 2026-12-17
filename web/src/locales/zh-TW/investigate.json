@@ -29,6 +29,15 @@
   "retry": "重試",
   "neverInvestigated": "這個事件還沒有調查過。",
   "skippedFallback": "這個事件沒有發起自動調查。",
+  "outcome": {
+    "algorithm": "僅演算法取證",
+    "unavailable": "模型不可用",
+    "insufficient": "證據不足",
+    "noModel": "調查時未配置可用的預設模型，僅執行了演算法取證。",
+    "noAnalysis": "未進行 AI 分析",
+    "configured": "當前已配置調查模型，可重新分析。",
+    "undetermined": "本次未能確定根因"
+  },
   "algorithmOnly": "僅演算法",
   "modelsLink": "配置模型",
   "noModel": "尚未配置事件調查用的預設模型，可先執行僅演算法調查",

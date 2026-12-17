@@ -47,7 +47,7 @@ import { localizeSnapshotBlocks, PageBlockCard } from '../reports/blocks/PageVie
 import { usePageLabels } from '../reports/labels';
 import { Disclosure, FactList } from '../../../packages/ui/src/detail';
 import { NextCheck } from './NextCheck';
-import { reportTone } from './reportTone';
+import { investigationLabel, reportTone } from './reportTone';
 import './investigation.css';
 import { BlockFold, PageRenderContext, type RefSourceMeta } from '../reports/blocks/RichText';
 import { TimelineBlock, TopologyBlock } from '../reports/blocks/VisualBlocks';
@@ -681,15 +681,17 @@ function HistorySelect({ history, latestId, value, onChange }: { history: Histor
   return (
     <nav aria-labelledby={labelID} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
       <span id={labelID}>{t('historyCount', { count: history.length })}</span>
-      <div className="flex min-w-0 max-w-full flex-[0_1_440px] items-center gap-1">
+      <div className="flex min-w-0 max-w-full flex-[0_1_392px] items-center gap-1">
         <IconButton label={t('historyOlder')} disabled={index < 0 || index >= history.length - 1}
           onClick={() => pick(history[index + 1].id)}><ChevronLeft size={15} aria-hidden /></IconButton>
         <Select value={String(value)} onValueChange={next => pick(Number(next))}>
-          <SelectTrigger aria-labelledby={labelID} className="flex-1"><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-labelledby={labelID} className="flex-1">
+            <SelectValue>{index >= 0 ? `#${value} · ${formatClock(history[index].created_at, timezone, true)} · ${t(`trigger.${history[index].trigger}`)}` : undefined}</SelectValue>
+          </SelectTrigger>
           <SelectContent>
             {history.map(entry => (
               <SelectItem key={entry.id} value={String(entry.id)} textValue={`#${entry.id}`}>
-                #{entry.id} · {formatClock(entry.created_at, timezone, true)} · {t(`status.${entry.status}`, { defaultValue: entry.status })} · {t(`trigger.${entry.trigger}`)}{entry.id === latestId ? t('latestMark') : ''}
+                #{entry.id} · {formatClock(entry.created_at, timezone, true)} · {t(investigationLabel(entry.status, entry.reason_code), { defaultValue: entry.status })} · {t(`trigger.${entry.trigger}`)}{entry.id === latestId ? t('latestMark') : ''}
               </SelectItem>
             ))}
           </SelectContent>
@@ -798,7 +800,7 @@ function shortHeadline(text: string, maxRunes = 40): string {
 }
 
 function ReportView({
-  report, history, latestId, auto, incidentId, onPick, onCurrent, groupReportId, joinedAfter = 0, recurredAfter = 0, notDelivered = 0,
+  report, history, latestId, auto, incidentId, onPick, onCurrent, groupNote, joinedAfter = 0, recurredAfter = 0, notDelivered = 0,
 }: {
   report: Report;
   history: HistoryEntry[];
@@ -807,7 +809,7 @@ function ReportView({
   incidentId: string | number;
   onPick: (id: number | null) => void;
   onCurrent: () => void;
-  groupReportId?: number;
+  groupNote?: ReactNode;
   joinedAfter?: number;
   recurredAfter?: number;
   notDelivered?: number;
@@ -1033,6 +1035,12 @@ function ReportView({
     </p>
   );
 
+  const reportMeta = (
+    <>
+      {admitted && <p className="m-0 text-[13px] leading-5 text-muted">{admitted}</p>}
+      {latestId && history.length > 1 && <HistorySelect history={history} latestId={latestId} value={report.id} onChange={onPick} />}
+    </>
+  );
   const inputTokens = report.input_tokens ?? 0;
   const outputTokens = report.output_tokens ?? 0;
   const hasTokenUsage = inputTokens > 0 || outputTokens > 0;
@@ -1054,9 +1062,9 @@ function ReportView({
           <h2 className="text-[15px] font-semibold leading-6">
             {title} <span className="text-[13px] font-normal tabular-nums text-muted">#{report.id}</span>
           </h2>
-          {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : status === 'confirmed' ? 'panel.humanConfirmed' : `status.${status}`)}</Badge>}
+          {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : investigationLabel(status, report.reason_code))}</Badge>}
           {historical && <Badge tone="neutral">{t(latestId ? 'historyReadOnly' : 'panel.readOnly')}</Badge>}
-          {report.mode === 'algorithm_only' && <Badge tone="neutral">{t('algorithmOnly')}</Badge>}
+          {report.mode === 'algorithm_only' && report.reason_code !== 'no_model' && <Badge tone="neutral">{t('algorithmOnly')}</Badge>}
           <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
           {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
@@ -1077,8 +1085,8 @@ function ReportView({
           </div>
         </header>
         <div className="investigation-body">
-          {groupReportId && <button type="button" className="investigation-link self-start" onClick={onCurrent}>{t('group.coverage', { id: groupReportId })}</button>}
-          {latestId && history.length > 1 && <HistorySelect history={history} latestId={latestId} value={report.id} onChange={onPick} />}
+          {!ran && groupNote}
+          {!ran && reportMeta}
           {status === 'skipped' && (
             <>
               <p className="m-0 text-[13px] leading-5 text-muted">{reason || t('skippedFallback')}</p>
@@ -1086,7 +1094,6 @@ function ReportView({
             </>
           )}
 
-          {admitted && <p className="m-0 text-[13px] leading-5 text-muted">{admitted}</p>}
           {status === 'queued' && (
             <p className="m-0 text-[13px] text-muted">
               {retrying
@@ -1121,7 +1128,7 @@ function ReportView({
           {ran && (
             <>
                 {hasFinding && (
-                  <div className="investigation-finding">
+                  <div className="investigation-finding" data-state={status}>
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <h3 className="text-[14px] font-semibold">
                         {status === 'awaiting_review' ? t(hasRootCause ? 'panel.candidate' : 'panel.possibleNoFault') : hasRootCause
@@ -1166,11 +1173,15 @@ function ReportView({
                 {status === 'confirmed' && report.reviewed_at && reviewedBy(report.manual_root_cause ? 'manualBy' : 'confirmedBy')}
                 {status === 'rejected' && report.reviewed_at && reviewedBy(noFault ? 'rejectedNoFaultBy' : 'rejectedBy')}
                 {canRecord && reason && (
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <p className={status === 'failed' ? 'investigation-headline text-bad-text' : 'm-0 text-[13px] leading-5 text-muted'}>
-                      {reason}
+                  <div className="investigation-reason">
+                    {status === 'inconclusive' && (
+                      <h3 className="investigation-headline">{t(report.reason_code === 'no_model' ? 'outcome.noAnalysis' : 'outcome.undetermined')}</h3>
+                    )}
+                    <p className={status === 'failed' ? 'investigation-headline text-bad-text' : 'text-[13px] leading-5 text-muted'}>
+                      {report.reason_code === 'no_model' && auto.model_configured
+                        ? [t('outcome.noModel'), t('outcome.configured')].join(' ') : reason}
                     </p>
-                    {report.mode === 'algorithm_only' && <ModelHint admin={admin} />}
+                    {report.mode === 'algorithm_only' && !auto.model_configured && <ModelHint admin={admin} />}
                   </div>
                 )}
 
@@ -1181,6 +1192,8 @@ function ReportView({
                   />
                 )}
                 {complete && !hasFinding && <p className="text-muted">{t('panel.missingConclusion')}</p>}
+                {groupNote}
+                {reportMeta}
                 <div className="investigation-context">
                   {(report.object || hasTopology || impactKvData) && (
                     <div className="investigation-scope">
@@ -1492,8 +1505,10 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
   }
 
   const covered = group?.covered_by ?? group?.not_shown ?? group?.joined_late;
-  if (reportId === null && group && covered) {
-    const coverKey = group.covered_by ? 'group.coveredBy' : group.not_shown ? 'group.notShown' : 'group.joinedLate';
+  const coverKey = group?.covered_by ? 'group.coveredBy' : group?.not_shown ? 'group.notShown' : 'group.joinedLate';
+  // A later group investigation that didn't see this incident cannot replace its own findings.
+  const showGroup = !report || report.status === 'skipped' || (group?.covered_by && report.status !== 'awaiting_review');
+  if (reportId === null && group && covered && showGroup) {
     return (
       <NeutralBox title={t('group.reportTitle')}>
         <div className="investigation-body items-start">
@@ -1501,7 +1516,7 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
             <p className="investigation-headline">{t(coverKey, { id: incidentId })}</p>
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
               <ReportFacts groupId={group.group_id} reportId={covered.report_id} incidentId={covered.incident_id} />
-              <Badge tone={reportTone[covered.status]}>{t(covered.status === 'confirmed' ? 'panel.humanConfirmed' : `status.${covered.status}`)}</Badge>
+              <Badge tone={reportTone[covered.status]}>{t(investigationLabel(covered.status, covered.reason_code))}</Badge>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1547,7 +1562,15 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
       key={report.id} report={report} history={entries} latestId={reports.data.report?.id} auto={auto} incidentId={incidentId}
       onPick={id => setViewId(covered && id === null && reports.data.report ? reports.data.report.id : id)}
       onCurrent={() => setViewId(null)}
-      groupReportId={covered?.report_id !== report.id ? covered?.report_id : undefined}
+      groupNote={covered && covered.report_id !== report.id && (
+        <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+          <span>{t(coverKey, { id: incidentId })}</span>
+          <Link state={location.state} className="investigation-link"
+            to={`/incidents/${covered.incident_id}?report=${covered.report_id}#investigation`}>
+            {t('group.viewReport', { id: covered.report_id })}
+          </Link>
+        </div>
+      )}
       joinedAfter={coverage?.joined_after} recurredAfter={coverage?.recurred_after} notDelivered={coverage?.not_delivered}
     />
   );

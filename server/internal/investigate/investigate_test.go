@@ -690,9 +690,9 @@ func TestManualRun(t *testing.T) {
 		t.Fatalf("manual run = %+v", withModel)
 	}
 	wantHistory := []historyItem{
-		{ID: withModel.ID, Status: StatusInconclusive, Trigger: "manual", CreatedAt: withModel.CreatedAt},
-		{ID: withoutModel.ID, Status: StatusInconclusive, Trigger: "manual", CreatedAt: withoutModel.CreatedAt},
-		{ID: skipped.ID, Status: StatusSkipped, Trigger: "auto", CreatedAt: skipped.CreatedAt},
+		{ID: withModel.ID, ReasonCode: withModel.ReasonCode, Status: StatusInconclusive, Trigger: "manual", CreatedAt: withModel.CreatedAt},
+		{ID: withoutModel.ID, ReasonCode: withoutModel.ReasonCode, Status: StatusInconclusive, Trigger: "manual", CreatedAt: withoutModel.CreatedAt},
+		{ID: skipped.ID, ReasonCode: skipped.ReasonCode, Status: StatusSkipped, Trigger: "auto", CreatedAt: skipped.CreatedAt},
 	}
 	if v := latest(t, incidentID); !slices.Equal(v.History, wantHistory) || !v.Auto.ModelConfigured || !v.Auto.Enabled {
 		t.Fatalf("incident view = %+v", v)

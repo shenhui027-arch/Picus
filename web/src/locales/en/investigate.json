@@ -29,6 +29,15 @@
   "retry": "Retry",
   "neverInvestigated": "This incident hasn't been investigated yet.",
   "skippedFallback": "No automatic investigation was started for this incident.",
+  "outcome": {
+    "algorithm": "Evidence only",
+    "unavailable": "Model unavailable",
+    "insufficient": "Insufficient evidence",
+    "noModel": "No default model was available at the time. Only algorithmic evidence was collected.",
+    "noAnalysis": "AI analysis did not run",
+    "configured": "An investigation model is available now. You can rerun the analysis.",
+    "undetermined": "Root cause undetermined"
+  },
   "algorithmOnly": "Algorithm only",
   "modelsLink": "Configure model",
   "noModel": "No default investigation model is set. You can run an algorithm-only investigation.",

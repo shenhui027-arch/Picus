@@ -629,20 +629,20 @@ export function IncidentDetailPage() {
         <div className="incident-workspace">
           <div className="incident-main">
             <CompactIncidentBrief key={incident.id} incident={incident} />
+            <ReportPanel incidentId={incident.id} />
             <GroupImpact key={group?.id} impact={group?.impact ?? null} current={incident.id} group={group} timezone={timezone}
               resolved={over && !recoveryUnknown ? incident.resolved_at : null} manual={manual}
               firing={incident.firing_count} signalResolved={resolution === 'auto_resolved' && incident.firing_count === 0} />
-            <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
-            <ReportPanel incidentId={incident.id} />
             <HistoryDisclosure incidentId={incident.id} />
           </div>
-          <div id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} role="region" className="incident-activity">
-            <Activity entries={timeline} />
-            <aside className="incident-context">
-              <LabelsPanel key={incident.id} groupKey={incident.group_key} labels={labels} />
-              <AlertsPanel incident={incident} alerts={alerts} />
-            </aside>
-          </div>
+          <aside className="incident-context">
+            <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
+            <div id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} role="region" className="incident-activity">
+              <Activity entries={timeline} />
+            </div>
+            {alerts.length > 0 && <AlertsPanel incident={incident} alerts={alerts} />}
+            <LabelsPanel key={incident.id} groupKey={incident.group_key} labels={labels} />
+          </aside>
         </div>
       </Sections>
     </div>

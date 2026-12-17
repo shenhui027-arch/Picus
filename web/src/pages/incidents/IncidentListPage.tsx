@@ -7,7 +7,7 @@ import { MissingValue, TimeLabel } from '../../../packages/ui/src/data.js';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useMe, useTimezone } from '../../lib/session';
 import { Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui';
-import { reportTone } from '../investigate/reportTone';
+import { investigationLabel, reportTone } from '../investigate/reportTone';
 import { actionPageSize, postmortemPath, useActionItems, usePostmortemStatuses } from '../postmortem/api';
 import { ActionFilters, ActionItemsTable, actionStatuses } from './ActionItemsTable';
 import { PostmortemBadge } from '../postmortem/PostmortemBadge';
@@ -107,7 +107,16 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
     [view, listed],
   );
   const postmortems = usePostmortemStatuses(primaryIds);
-  const investigations = useInvestigationStatuses(primaryIds);
+  // The row also links the first active member. A pending review belongs to
+  // that member, even if the group's primary incident has a different report.
+  const investigationIds = useMemo(() => [
+    ...primaryIds,
+    ...(view === 'incidents' ? listed?.items.flatMap(g => {
+      const member = g.member_count > 1 && memberProgress(g.members, g.member_count).firstActive;
+      return member && member.id !== g.primary_id ? [member.id] : [];
+    }) ?? [] : []),
+  ], [listed, primaryIds, view]);
+  const investigations = useInvestigationStatuses(investigationIds);
   const alerts = useQuery({
     queryKey: ['incidents', 'alerts', { severity, page }],
     queryFn: () => fetchActiveAlerts({ page, severity }),
@@ -166,14 +175,17 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
     const postmortem = postmortems.data?.get(id);
     const over = incidentStatus === 'resolved' || incidentStatus === 'closed';
     const canReview = postmortem || over;
-    const progress = status && tInv(status === 'confirmed' ? 'panel.humanConfirmed' : `status.${status}`);
+    const reason = investigations.data?.reasons?.[id];
+    const progress = status && tInv(investigationLabel(status, reason));
+    const tip = status === 'inconclusive' && reason === 'no_model'
+      ? tInv('outcome.noModel') : t('list.investigationStatusTip', { status: progress });
     if (!status && !canReview && !investigations.isError) return null;
     return (
       <span className="incident-progress">
         {investigations.isError ? (
           <span className="text-xs text-warn">{t('list.unknownInvestigation')}</span>
         ) : status && (
-          <Tooltip content={t('list.investigationStatusTip', { status: progress })}>
+          <Tooltip content={tip}>
             <Link to={`/incidents/${id}#investigation`} state={origin}
               aria-label={t('list.openInvestigation', { id, status: progress })}
               className="incident-investigation ui-swap relative z-10 inline-flex rounded outline-offset-2">
@@ -286,7 +298,14 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             <span className="mt-1 block text-xs text-bad-text">{t('group.firingAlerts', { count: primary.firing_count })}</span>
           )}
           {active && active.id !== primary.id && (
-            <span className="mt-1 block text-xs"><ActiveMember member={active} /></span>
+            <span className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+              <ActiveMember member={active} />
+              {investigations.data?.statuses[active.id] === 'awaiting_review' && (
+                <Link to={`/incidents/${active.id}#investigation`} state={origin} className="relative z-10 inline-flex">
+                  <Badge tone="accent">{tInv('status.awaiting_review')}<ArrowUpRight size={12} aria-hidden /></Badge>
+                </Link>
+              )}
+            </span>
           )}
           <span className="incident-compact">
             {state}
