@@ -507,6 +507,7 @@ export function IncidentDetailPage() {
   const manual = resolution === 'marked_resolved' || resolution === 'marked_resolved_while_firing';
   const duration = formatDuration(incidentDuration(incident));
   const over = incident.status === 'resolved' || incident.status === 'closed';
+  const stillFiring = over && incident.firing_count > 0;
 
   return (
     <div className="incident-detail">
@@ -531,7 +532,7 @@ export function IncidentDetailPage() {
               <>
                 <SeverityBadge severity={incident.severity} />
                 <IncidentStatusPill status={incident.status} incident={incident} />
-                {over && incident.firing_count > 0 && (
+                {stillFiring && (
                   <StatusPill tone="bad">{t('detail.stillFiring', { count: incident.firing_count })}</StatusPill>
                 )}
                 <span className="font-mono">#{incident.id}</span>
@@ -561,7 +562,9 @@ export function IncidentDetailPage() {
                 <span className="inline-flex flex-wrap items-center gap-x-1.5">
                   <Bell size={13} aria-hidden />
                   {t('list.triggers', { count: incident.alert_count })}
-                  {!over && incident.firing_count > 0 && <span className="text-bad-text">{t('group.firingAlerts', { count: incident.firing_count })}</span>}
+                  {!stillFiring && (
+                    <span className={cx(incident.firing_count > 0 && 'text-bad-text')}>{t('group.firingAlerts', { count: incident.firing_count })}</span>
+                  )}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <UserRound size={13} aria-hidden />
@@ -657,36 +660,31 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
     if (tab === postmortemTab) setVisited(true);
   }, [tab]);
 
-  if (!available) {
-    return (
-      <>
-        {header(null)}
-        {children}
-      </>
-    );
-  }
   const select = (value: string) => {
     const next = new URLSearchParams(params);
     if (value === postmortemTab) next.set('tab', value);
     else next.delete('tab');
     setParams(next, { replace: true, state });
   };
+  // Keep the header mounted if a poll unlocks the review while an action dialog is open.
   return (
     <Tabs value={tab} onValueChange={select}>
-      {header(
+      {header(available && (
         <TabsList className="incident-sections" aria-label={incidentTitle(incident, t)}>
           <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
           <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status.status} previous={!over || status.previous} />}</TabsTrigger>
-        </TabsList>,
+        </TabsList>
+      ))}
+      {available ? <TabsContent value="overview" className="page-enter !pt-0">{children}</TabsContent> : children}
+      {available && (
+        <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
+          {(tab === postmortemTab || visited) && (
+            <Suspense fallback={<SkeletonRows rows={3} />}>
+              <PostmortemPanel incidentId={incident.id} over={over} />
+            </Suspense>
+          )}
+        </TabsContent>
       )}
-      <TabsContent value="overview" className="page-enter !pt-0">{children}</TabsContent>
-      <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
-        {(tab === postmortemTab || visited) && (
-          <Suspense fallback={<SkeletonRows rows={3} />}>
-            <PostmortemPanel incidentId={incident.id} over={over} />
-          </Suspense>
-        )}
-      </TabsContent>
     </Tabs>
   );
 }

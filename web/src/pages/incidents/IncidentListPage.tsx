@@ -233,7 +233,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
     const active = progress?.firstActive;
     const scope = many && [
       t('group.members', { count: group.member_count }),
-      progress?.counts && progress.counts.active > 0 && t('group.activeCount', { count: progress.counts.active }),
+      progress?.counts && t('group.activeCount', { count: progress.counts.active }),
     ].filter(Boolean).join(' · ');
     const expanded = many && open.has(group.id);
     const duration = formatDuration(groupDuration(group));
@@ -268,7 +268,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
           <span className="incident-meta">
             <span className="tabular-nums">{many ? t('group.primarySummary', { id: primary.id }) : `#${primary.id}`}</span>
             {many && primary.status !== group.status && <span>{t(`status.${primary.status}`)}</span>}
-            {target && <span className="incident-target">{target}</span>}
+            {target ? <span className="incident-target">{target}</span> : <MissingValue label={t('list.noTarget')} />}
             <span>{t('list.triggers', { count: primary.alert_count })}</span>
             {stillFiring && <span className="font-medium text-bad-text">{t('detail.stillFiring', { count: primary.firing_count })}</span>}
             {many && (
